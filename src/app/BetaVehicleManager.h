@@ -105,7 +105,6 @@ class BetaVehicleManager {
         const BuildingCampus* building_{};
         NativeMudTerrain* activeSoil_{};
     public:
-        Session& Instance(){return session_;}
         Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false)
             :source_(LoadVehicle(env)),session_(source_,EarthFreeRoam()?XMFLOAT4{building.LodExtent().x,building.LodExtent().y,building.LodExtent().z,30000.f}:building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
@@ -397,14 +396,6 @@ public:
     bool RiderFourTrax()const{return fourTrax_&&rider_==slots_.front().get();}
     bool RiderMunicipal()const{return municipal_&&rider_==municipal_;}
     bool RiderBike()const{return !RiderMunicipal()&&slots_.size()>1&&rider_==slots_[1].get();}
-    WorldPoint MunicipalSeat()const{
-        if(!municipal_)Fail("Municipal test requires the Earth handling yard");
-        return municipal_->SeatPosition();
-    }
-    void DriveMunicipal(FrameInput& f,VehicleLab::MunicipalCommand c,bool freelook,double dt){
-        municipal_->Instance().Desktop(f,c,freelook,dt);
-        municipal_->Publish(poses_);municipal_->UpdateAudio(f.focused);
-    }
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();

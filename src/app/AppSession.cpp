@@ -3931,23 +3931,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
 }
 
 LoopResult RunDesktop(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND window,InputSystem& input,
-                      SceneData& scene,WorldRegistry& world,JobSystem& jobs,RenderContributions contributions,
+                      const SceneData& scene,WorldRegistry& world,JobSystem& jobs,RenderContributions contributions,
                       bool logo,bool& developer,NavigationContinuity& navigation,DiagnosticCapture& diagnostic,
-                      const OrbitProfile& profile,const MaterialProfiles& materialProfiles,BuildingCampus* building,
-                      TerrBenchFlora* flora){
-    std::optional<BetaVehicleManager> machines;
-    std::optional<SurfaceSupply> yard;
-    if(LaunchSessionMode()==SessionMode::Beta&&building&&flora&&EarthFreeRoam()){
-        machines.emplace(scene,*building,*flora,BetaSpawn(*building),XMFLOAT3{},false,false);
-        contributions=machines->Bind(contributions);
-        ReserveRuntimeMeshPages(scene,0u,64u);
-        yard.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5);
-        if(scene.earthBackdropTexture==Invalid){
-            scene.earthBackdropTexture=uint32_t(scene.textures.size());
-            scene.textures.push_back(EarthBackdrop(*ActiveEarthAtlas));
-        }
-        scene.earthBackdropCenter=building->Territory().Body().center;
-    }
+                      const OrbitProfile& profile,const MaterialProfiles& materialProfiles,BuildingCampus* building){
     PostMessageW(window,OutputWindowMessage,1,0);
     Graphics graphics;DiagnosticLine("etape=dx12_ecran\r\n");graphics.InitializeDesktop();
     RECT rectangle{};if(!GetClientRect(window,&rectangle))Fail("Desktop client area");
@@ -3969,7 +3955,6 @@ LoopResult RunDesktop(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND 
     };
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement_ecran\r\n");configure();
-    if(yard)yard->Prime(graphics,world,machines->MunicipalSeat());
     const bool traceEnabled=!diagnosticLogPath.empty();
     graphics.SetDlssDiagnostic(traceEnabled);
     graphics.SetCutDiagnostic(traceEnabled);
@@ -3990,35 +3975,18 @@ LoopResult RunDesktop(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND 
         if(width!=desktop.Width()||height!=desktop.Height()){graphics.ReleaseOutput();desktop.Resize(width,height);configure();}
         const auto controls=controller.Poll(++frameId,width,height,input.ActionCount(),GetForegroundWindow()==window);
         navigation={controls.input.head,true,controls.input.insideSphere!=Invalid};
-        if(!machines&&controls.toggleDeveloper){developer=!developer;graphics.SetDeveloperMode(developer);}
+        if(controls.toggleDeveloper){developer=!developer;graphics.SetDeveloperMode(developer);}
         if(controls.quit){stop.store(true,std::memory_order_relaxed);if(rtxVerbose)DiagnosticLine("rtx_stop_request source=desktop_controls\r\n");break;}
-        if(!machines&&controls.toggleOutput){switchOutput=true;break;}
+        if(controls.toggleOutput){switchOutput=true;break;}
         XRFrame frame{};frame.begun=frame.render=frame.ready=frame.tracked=true;frame.viewCount=1;
         frame.color=desktop.CurrentIndex();frame.depth=0;frame.input=controls.input;
-        if(!machines)passages.Update(frame,traceEnabled);
+        passages.Update(frame,traceEnabled);
         frame.vp[0]=controls.vp;frame.inverseVP[0]=controls.inverseVP;frame.eyes[0]=controls.eye;
         if(previousFrameQpc){
             const double elapsed=QpcSeconds(controls.input.targetDisplayQpc-previousFrameQpc);
             if(elapsed>0.0)frame.displayPeriod=XrDuration(std::clamp(elapsed,.00001,.05)*1e9);
         }
         previousFrameQpc=controls.input.targetDisplayQpc;
-        if(machines){
-            const auto& l=controls.leftStick;const auto& r=controls.rightStick;
-            const auto dt=std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05);
-            auto& f=frame.input;
-            f.farClipMeters=OasisWorldFarMeters;
-            machines->DriveMunicipal(f,{l.x,l.y,r.x,r.y,controls.gas,controls.brake,
-                bool(controls.pressed&XINPUT_GAMEPAD_B),bool(controls.pressed&XINPUT_GAMEPAD_X),
-                bool(controls.pressed&XINPUT_GAMEPAD_A)},bool(controls.buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER),dt);
-            const auto view=XMMatrixInverse(nullptr,Matrix(f.head));
-            const auto vp=view*XMMatrixPerspectiveFovLH(XM_PIDIV2,float(width)/float(height),f.SceneFarZ(),f.SceneNearZ());
-            XMStoreFloat4x4(&frame.vp[0],vp);XMStoreFloat4x4(&frame.inverseVP[0],XMMatrixInverse(nullptr,vp));
-            frame.eyes[0]=f.head.p;
-            const auto p=f.head.p;
-            frame.worldEyes[0]=WorldPoint{p.x,p.y,p.z}+f.headResidual;
-            frame.worldEyesValid=true;
-            yard->Advance(graphics,world,frame.worldEyes[0],f.time,double(height)*.5,dt);
-        }
         const bool pageUp=(GetAsyncKeyState(VK_PRIOR)&0x8000)!=0;
         pageUpHeld=pageUp;
         if(building){
@@ -4031,9 +3999,9 @@ LoopResult RunDesktop(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND 
         for(uint32_t hand=0;hand<2;++hand){
             auto& shot=frame.shotHands[hand];
             shot.aim.pose=frame.input.head;shot.aim.tracked=frame.input.focused;
-            shot.fired=!machines&&frame.input.Pressed(hand==0?actions.primary:actions.secondary,hand);
+            shot.fired=frame.input.Pressed(hand==0?actions.primary:actions.secondary,hand);
         }
-        if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,machines.has_value());
+        if(building&&scene.solarSystem)building->AtmosphereContext(frame.input);
         world.SetViewer(frame.input.head.p.x,frame.input.head.p.z);
         DlssDiagnosticCapture::Sample timing{};
         timing.wanted=true;
@@ -4401,7 +4369,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         }
         auto& activeScene=campusScene?*campusScene:source;
         const auto result=desktop?RunDesktop(stop,frameSeen,window,input,activeScene,world,jobs,contributions,
-                  logo,developer,navigation,diagnostic,orbitProfile,materialProfiles,building?&*building:nullptr,terrFlora?&*terrFlora:nullptr):
+                  logo,developer,navigation,diagnostic,orbitProfile,materialProfiles,building?&*building:nullptr):
             RunVr(stop,frameSeen,window,input,config,activeScene,world,jobs,
                   pair?WorldContributions(world,false,true):contributions,logo,navigation,diagnostic,
                   automatedDlss,solarCalibration,shuttleCalibration,

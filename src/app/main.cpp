@@ -45,8 +45,6 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
         }else if(!mg2Review)diagnosticDirectory.clear();
         else if(diagnosticDirectory.empty())diagnosticDirectory=L"diagnostics\\mg2-review";
     }
-    if(betaMode&&!planetBenchmark&&!mg2Review&&GetEnvironmentVariableW(L"OASIS_MUNICIPAL_FLAT",reviewValue,4u)==1u&&reviewValue[0]==L'1')
-        desktop=true;
     const auto sphereScenarios=unsigned(solarCalibration)+unsigned(passageCalibration)+unsigned(shuttleCalibration);
     const bool sphereDiagnostic=sphereScenarios!=0u;
     const bool sessionLaunch=OASIS::LaunchSessionMode()!=OASIS::SessionMode::Default;

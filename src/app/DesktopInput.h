@@ -12,9 +12,6 @@ struct DesktopControls {
     FrameInput input;
     XMFLOAT4X4 vp{},inverseVP{};
     XMFLOAT3 eye{};
-    XMFLOAT2 leftStick{},rightStick{};
-    WORD buttons{},pressed{};
-    float gas{},brake{};
     bool toggleDeveloper{},toggleOutput{},quit{};
 };
 
@@ -88,9 +85,6 @@ public:
             (up-down)*0.55f*dt,(-sine*move.x+cosine*move.y)*1.35f*dt};
 
         DesktopControls result{};
-        result.leftStick=move;result.rightStick=look;
-        result.buttons=buttons;result.pressed=pressed;
-        result.gas=up;result.brake=down;
         if(solarSystem_){
             position_=Add(position_,displacement);
             result.input.sceneUnitsPerMeter=1.f;

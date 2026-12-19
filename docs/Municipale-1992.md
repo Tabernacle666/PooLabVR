@@ -6,7 +6,9 @@
 
 Sur `team/capacites`, lancer `pull_compile_run.bat` pour la première compilation VR, puis `run.bat`. À Montréal, partir du point d’arrivée vers le bassin. La machine est à 17 m devant et 6 m à droite du départ, entre la fosse de terre et le gros tas de gravelle. Les outils de rechange restent 4 m à droite du véhicule à son emplacement initial.
 
-Pour l’essai à la manette sur écran, utiliser `municipal-flat.bat build` la première fois, puis `municipal-flat.bat`. Ce mode solo commence directement au volant. Appuyer deux fois sur Retour pour quitter. En VR, serrer une poignée près de la porte pour monter, puis les deux pour démarrer. Maintenir B pour descendre.
+Les modes sur écran sont dans [team/multiplayer](https://github.com/Tabernacle666/PooLabVR/blob/team/multiplayer/docs/MULTIPLAYER.md), avec le menu habituel Solo et Split.
+
+En VR, serrer une poignée près de la porte pour monter, puis les deux pour démarrer. Maintenir B pour descendre.
 
 ## Commandes
 
@@ -18,7 +20,6 @@ Pour l’essai à la manette sur écran, utiliser `municipal-flat.bat build` la 
 | Stick gauche vertical | Baisser ou lever la niveleuse si installée | Allonger ou ramener le balancier |
 | Stick droit vertical | Tirer pour monter, pousser pour descendre | Tirer pour lever la flèche, pousser pour creuser |
 | Stick droit horizontal | À gauche pour caver, à droite pour vider ou orienter la lame | À gauche pour refermer le godet, à droite pour vider |
-| RB et stick droit sur écran | Regarder autour de soi | Regarder dans la fouille |
 
 Le changement de poste exige l’arrêt. La conduite reste verrouillée pendant le pivotement et le repli. La rétro attend l’appui des deux patins. Si un patin est dans le vide, revenir au volant et se repositionner.
 

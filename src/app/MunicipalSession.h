@@ -19,8 +19,6 @@ class MunicipalSession {
     VehicleInteraction rider;
     RiderCamera camera;
     int64_t last{};
-    bool flat{};
-    double look{},nod{};
     uint32_t Id(std::string_view name)const{
         auto it=names.find(name);
         if(it==names.end())Fail("Missing municipal GLB pivot");
@@ -191,9 +189,9 @@ public:
         return wheels;
     }
     void Start(){}
-    bool Running()const{return flat||rider.Running();}
-    bool Mounted()const{return flat||rider.Occupied();}
-    bool Seated()const{return flat||rider.Seated();}
+    bool Running()const{return rider.Running();}
+    bool Mounted()const{return rider.Occupied();}
+    bool Seated()const{return rider.Seated();}
     void LeaveSeat(){rider.ResetSeat();last=0;d.speed=0;}
     static constexpr bool SupportsHandLamp=false;
     bool HandLampActive()const{return false;}
@@ -229,18 +227,6 @@ public:
         View(f,local,out);
         if(raw)f.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&out));
         f.trackingRevision=camera.Revision();
-    }
-    void Desktop(FrameInput& f,MunicipalCommand c,bool freelook,double dt){
-        flat=true;
-        if(freelook){
-            look=std::clamp(look+c.rx*dt*2.3,-2.5,2.5);
-            nod=std::clamp(nod-c.ry*dt*1.8,-1.2,1.3);c.rx=c.ry=0;
-        }
-        if(c.seat)look=nod=0;
-        Simulate(c,dt);
-        XMFLOAT4X4 out;
-        View(f,XMMatrixRotationRollPitchYaw(float(nod+.19),float(look),0)*XMMatrixTranslation(0,2.27f,0)*Seat(),out);
-        f.head=FromMatrix(XMLoadFloat4x4(&out));f.headResidual=f.trackingResidual;
     }
     static constexpr EngineModel SoundModel=EngineModel::Turbo3900;
     EngineTelemetry EngineSound()const{
