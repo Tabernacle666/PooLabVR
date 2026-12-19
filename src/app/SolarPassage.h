@@ -96,6 +96,9 @@ public:
     }
     void LevelRig()noexcept{AlignLocalUp();}
     XMMATRIX RigRotation()const noexcept{return Rotation();}
+    void RebaseHeading(float delta)noexcept{
+        if(delta!=0.f)SetRotation(XMMatrixRotationY(delta)*Rotation());
+    }
     void RotateRig(XMFLOAT3 headFromPivot,FXMMATRIX delta)noexcept{
         const auto before=Rotation();const auto after=delta*before;
         head_=head_+Position(Sub(TransformDirection(headFromPivot,after),TransformDirection(headFromPivot,before)));

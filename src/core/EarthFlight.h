@@ -23,6 +23,7 @@ private:
     double pulse_{},time_{},recoilFrom_{};
     bool radial_{};
     double eyeHeight_;
+    double heading_{},neutralPitch_{};
     std::array<double,2> reach_{};
 
     static double Smooth(double t){
@@ -37,6 +38,32 @@ public:
     explicit EarthFlight(double eyeHeight):eyeHeight_(eyeHeight){}
     bool Active()const{return mode_!=Mode::Flight;}
     double Pitch()const{return pitch_;}
+    float Heading()const{return float(heading_);}
+    float NeutralPitch()const{return float(neutralPitch_);}
+    float ViewPitch()const{return float(pitch_*(1.-neutralPitch_/Nadir));}
+    // At nadir, a yaw about the planet normal would be pure screen roll.
+    float TurnGain()const{return float(std::cos(pitch_));}
+
+    // Tracking space is +Z forward, +Y up. Match the current gaze ray
+    // without baking the headset's roll into the horizon or hand axes.
+    // Return the opposite yaw for the level rig to keep screen north fixed.
+    float CenterOn(WorldPoint front,double fraction=1.){
+        const double horizontal=std::hypot(front.x,front.z);
+        const double yaw=horizontal>1.e-6?std::atan2(front.x,front.z):heading_;
+        const double delta=std::remainder(yaw-heading_,2.*std::numbers::pi)*fraction;
+        heading_=std::remainder(heading_+delta,2.*std::numbers::pi);
+        neutralPitch_+=(std::atan2(-front.y,horizontal)-neutralPitch_)*fraction;
+        return float(-delta);
+    }
+    // Use only the remaining ascent to close any change of gaze since
+    // takeoff. Freeze the reference once framed, including during a grab.
+    float FrameAscent(WorldPoint front,double previousPitch){
+        // Called once per flight step, including the transition into orbit.
+        // A second climb after a close release can already be at nadir.
+        if(Active())return CenterOn(front);
+        if(previousPitch>=Nadir||pitch_<=previousPitch)return 0.f;
+        return CenterOn(front,(pitch_-previousPitch)/(Nadir-previousPitch));
+    }
     double Fit()const{return fit_;}
     double Exit()const{return exit_;}
     double Reach(unsigned i)const{return reach_[i];}
@@ -67,6 +94,7 @@ public:
         held_=0;reach_={};last_={};
         radial_=false;
         pitch_=returnHeight_=pulse_=time_=recoilFrom_=0.;
+        heading_=neutralPitch_=0.;
     }
     void Interrupt(){
         if(mode_==Mode::Held||mode_==Mode::Ready)mode_=Mode::OpenHands;

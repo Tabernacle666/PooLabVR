@@ -73,7 +73,6 @@ class StandardVrInput {
     Pose lastSolarRaw_{};
     SolarPassage solarPassage_;
     EarthFlight earthFlight_{PedestrianEyeHeight};
-    float earthHeading_{};
     double EarthFloor(WorldPoint point)const;
     void MoveEarthView(const FrameInput&,double elapsed);
     bool tubeEnabled_{},tubeInside_{},tubeExitPending_{};

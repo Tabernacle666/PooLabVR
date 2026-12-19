@@ -5,7 +5,54 @@
 
 using namespace OASIS;
 
+// Apply the same row-vector rotations as SolarPassage in the local level
+// frame. -Y points to the centre at every site, including the poles.
+static void CheckFraming(){
+    const auto yaw=[](WorldPoint v,double a){
+        return WorldPoint{v.x*std::cos(a)+v.z*std::sin(a),v.y,v.z*std::cos(a)-v.x*std::sin(a)};
+    };
+    const auto tilt=[](WorldPoint v,double a){
+        return WorldPoint{v.x,v.y*std::cos(a)-v.z*std::sin(a),v.z*std::cos(a)+v.y*std::sin(a)};
+    };
+    const Planet body{};
+    constexpr WorldPoint down{0,-1,0},forward{0,0,1};
+    constexpr double rad=std::numbers::pi/180.;
+    double worst=0.;
+    for(double start:{-179.,0.,47.,179.})for(double finish:{-179.,-54.,0.,72.,179.})
+    for(double pitch:{-25.,0.,16.}){
+        EarthFlight flight(1.52);
+        flight.SetHalfAngle(45.*rad);
+        flight.CenterOn(yaw(forward,start*rad));
+        flight.Travel(300.,0,-1.,1.,1.,1./72.);
+        double rig=0.;
+        const auto view=[&](WorldPoint ray){
+            return yaw(tilt(yaw(ray,-flight.Heading()),flight.ViewPitch()),flight.Heading()+rig);
+        };
+        const auto arrival=yaw(tilt(forward,pitch*rad),finish*rad);
+        for(double h:{1000.,20000.,500000.,flight.Fit()+1.}){
+            const double before=flight.Pitch();
+            flight.AfterTravel(body,{0,h,0},h,.25);
+            rig+=flight.FrameAscent(arrival,before);
+            // Changing tracking yaw cannot roll the transported tangent.
+            assert((yaw(forward,flight.Heading()+rig)-yaw(forward,start*rad)).Length()<1.e-6);
+        }
+        assert(flight.Active()&&flight.TurnGain()<1.e-6);
+        const auto error=(view(arrival)-down).Length();
+        assert(error<1.e-6);
+        worst=std::max(worst,error);
+        // A real head turn after arrival remains visible. Manual recenter
+        // brings the same destination back into view without spinning it.
+        const auto left=yaw(arrival,-30.*rad);
+        assert((view(left)-down).Length()>.4);
+        rig+=flight.CenterOn(left);
+        assert((view(left)-down).Length()<1.e-6);
+        assert((yaw(forward,flight.Heading()+rig)-yaw(forward,start*rad)).Length()<1.e-6);
+    }
+    std::cout<<"60 orbital poses, max centre error (unit ray)="<<worst<<"\n";
+}
+
 int main(int argc,char** argv){
+    CheckFraming();
     assert(argc==2);
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
     PlanetSurface surface{};
