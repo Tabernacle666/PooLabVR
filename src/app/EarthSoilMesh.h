@@ -69,24 +69,38 @@ struct EarthSoilCut {
         }
         Fan(poly,emit);
     }
-    struct Neighbours {const Leaf *west{},*east{},*south{},*north{};};
-    template<class Emit> void SmoothDetail(Neighbours sides,Emit emit)const{
-        // Only read immutable heights already admitted for this page. Share the
-        // centred slope across leaf borders, using one-sided slopes at open edges.
+    using Neighbours=std::array<const Leaf*,9>;
+    template<class Emit> void SmoothDetail(Neighbours tiles,Emit emit)const{
+        // Only read immutable heights already admitted for this page.
+        tiles[4]=leaf.get();
         const auto& h=leaf->height;
         constexpr double cell=EarthSoilAdmission::Cell;
         std::array<Sample,441> v;
         std::array<unsigned,441> outside{};
         for(int y=0;y<=20;++y)for(int x=0;x<=20;++x){
             const auto i=y*21+x;
-            const double left=x?h[i-1]:sides.west?sides.west->height[i+19]:h[i];
-            const double right=x<20?h[i+1]:sides.east?sides.east->height[i-19]:h[i];
-            const double low=y?h[i-21]:sides.south?sides.south->height[i+19*21]:h[i];
-            const double high=y<20?h[i+21]:sides.north?sides.north->height[i-19*21]:h[i];
-            const double dx=(right-left)/((!x&&!sides.west)||(x==20&&!sides.east)?cell:2.*cell);
-            const double dy=(high-low)/((!y&&!sides.south)||(y==20&&!sides.north)?cell:2.*cell);
+            double dx=0.,dy=0.;
+            if(x>0&&x<20&&y>0&&y<20){
+                dx=(double(h[i+1])-h[i-1])/(2.*cell);
+                dy=(double(h[i+21])-h[i-21])/(2.*cell);
+            }else{
+                // Snapshots can differ by a fraction of a millimetre. Average
+                // the incident slopes in a common order on both sides of a
+                // seam, including all resident tiles at a four-way corner.
+                int nx=0,ny=0;
+                for(int ty=(y==0?-1:0);ty<=(y==20?1:0);++ty)
+                for(int tx=(x==0?-1:0);tx<=(x==20?1:0);++tx){
+                    const auto* t=tiles[4+ty*3+tx];
+                    if(!t)continue;
+                    const int u=x-20*tx,w=y-20*ty,j=w*21+u;
+                    const int l=u>0,r=u<20,b=w>0,a=w<20;
+                    dx+=double(t->height[j+r])-t->height[j-l];nx+=l+r;
+                    dy+=double(t->height[j+21*a])-t->height[j-21*b];ny+=b+a;
+                }
+                dx/=nx*cell;dy/=ny*cell;
+            }
             const auto p=leaf->Position({leaf->key.x*2.+x*cell,leaf->key.y*2.+y*cell},h[i]);
-            const auto n=(p-leaf->center)*(1./Planet::Radius)-leaf->east*dx-leaf->north*dy;
+            const auto n=(p-leaf->center)*(1./(Planet::Radius+h[i]))-leaf->east*dx-leaf->north*dy;
             v[i]={p,n*(1./n.Length())};
             for(unsigned j=4;j<planes.size();++j)if(Distance(j,p)<0.)outside[i]|=1u<<j;
         }
