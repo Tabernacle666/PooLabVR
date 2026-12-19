@@ -41,6 +41,7 @@ struct EarthGeo {
 // RESOLVE biome numbers are deliberately kept, with 0=ocean, 15=permanent
 // snow/ice (also high elevation), 16=inland water. The ID is not an RGB colour.
 struct EarthSample {
+    static constexpr uint8_t MontrealMud=17; // runtime override, never stored in the source atlas
     uint8_t biome{}; float height{};
     bool Water()const{return biome==0||biome==16;}
     bool Desert()const{return biome==13;}
@@ -52,7 +53,7 @@ struct EarthSample {
         case 11:return .04f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
     }
     float ConiferShare()const{return biome==5||biome==6||biome==11?.99f:biome==3?.9f:biome==1?.005f:.35f;}
-    bool Grass()const{return !Water()&&!Desert()&&!Ice();}
+    bool Grass()const{return biome!=MontrealMud&&!Water()&&!Desert()&&!Ice();}
 };
 class EarthAtlas {
     struct Grid {
@@ -103,7 +104,7 @@ public:
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
         }
-        fingerprint_^=montreal_.Fingerprint();fingerprint_*=1099511628211ull;
+        fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
     uint64_t Fingerprint()const{return fingerprint_;}
     uint8_t MontrealZone(WorldPoint relative)const{
@@ -137,7 +138,7 @@ public:
             if(&g==&detail_.front()){
                 const auto rel=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
                 const auto zone=MontrealZone(rel)&7u;
-                if(zone>=1u&&zone<=4u)d.biome=4u;
+                if(zone>=1u&&zone<=4u)d.biome=EarthSample::MontrealMud;
                 else if(zone==5u)d.biome=16u;
                 if(auto h=montreal_.Height(c.lat,c.lon)){
                     const auto f=std::clamp(std::min({c.lon+74.03,-73.42-c.lon,c.lat-45.37,45.74-c.lat})/.025,0.,1.);

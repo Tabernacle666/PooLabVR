@@ -325,7 +325,16 @@ public:
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
     VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
-    void ReleaseForRespawn(){if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}releaseBeforeBoard_=true;}
+    void ReleaseForRespawn(){
+        if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
+        if(EarthFreeRoam()&&!slots_.empty()){
+            // Menu respawn works even after dismounting on another continent.
+            slots_.front()->ResetParking();
+            slots_.front()->Publish(poses_);
+            earthResetCycle_=0;
+        }
+        releaseBeforeBoard_=true;
+    }
     bool Mounted()const{return rider_!=nullptr;}
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
     void EarthResetCycle(){

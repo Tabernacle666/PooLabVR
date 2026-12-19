@@ -8,9 +8,8 @@ int main(int argc,char** argv){
     using namespace OASIS;
     using namespace Matter;
     using namespace VehicleLab;
-    assert(argc==3);
+    assert(argc>=2);
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
-    ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(argv[2]);
     const auto& atlas=*ActiveEarthAtlas;
     PlanetSurface surface{{{0,-Planet::Radius,0}}};
     EarthSoilAdmission admission(atlas,surface);
@@ -74,6 +73,6 @@ int main(int argc,char** argv){
     }
     const auto montreal=EarthGeo::Direction(45.505,-73.587)*Planet::Radius;
     assert(atlas.MontrealPark(montreal)&&EarthMatter::Technical(montreal,atlas));
-    assert(atlas.MayContainVegetation(montreal,7000.));
+    assert(IslandMud(EarthMatter::RecipeAt(montreal,atlas)));
     std::cout<<"Mont Royal destination material "<<unsigned(EarthMatter::RecipeAt(montreal,atlas))<<"\n";
 }

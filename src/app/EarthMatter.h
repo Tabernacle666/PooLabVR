@@ -40,28 +40,30 @@ public:
         if(geo.biome==10||geo.biome==12)return Material::Dry;
         return Material::Grass;
     }
+    // Same 32-bit value noise as EarthPigment in earth_soil.hlsli. Sample
+    // only at recipe creation, never per wheel or per frame.
+    static double MarshWeight(double x,double z){
+        const auto octave=[&](double scale){
+            const double u=x/scale,v=z/scale;
+            const auto a=int32_t(std::floor(u)),b=int32_t(std::floor(v));
+            const auto corner=[](int32_t i,int32_t j){
+                uint32_t h=uint32_t(i)*0x9e3779b9u^uint32_t(j)*0x85ebca6bu;
+                h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;
+                return double(h&65535u)/65535.;
+            };
+            const auto fade=[](double f){return f*f*(3.-2.*f);};
+            const double t=fade(u-a);
+            return std::lerp(std::lerp(corner(a,b),corner(a+1,b),t),
+                             std::lerp(corner(a,b+1),corner(a+1,b+1),t),fade(v-b));
+        };
+        return .68*octave(105.)+.32*octave(32.);
+    }
     static Material RecipeAt(WorldPoint relative,const EarthAtlas& atlas){
-        const auto geo=atlas.At(relative);
-        const auto zone=atlas.MontrealZone(relative);
-        if((zone&7u)>=1u&&(zone&7u)<=4u){
+        if(atlas.MontrealIsland(relative)){
             const auto d=relative*(Planet::Radius/relative.Length());
-            // Roads are firm even in the shore bands or in Mont Royal park.
-            if(ActiveEarthRoadMask&&ActiveEarthRoadMask->At(d.x,d.z))return Material::Asphalt;
-            switch(zone&7u){
-                case 1:return Material::GrassFatal;
-                case 2:return Material::GrassMud;
-                case 3:return Material::GrassSand;
-            }
-            if(zone&8u){
-                const auto n=Matter::FieldNoise(d.x,d.z,85.,666u),mineral=Matter::FieldNoise(d.x,d.z,120.,1994u);
-                if(geo.height>185.f&&n>.45)return Material::SnowGrass;
-                if(atlas.MontrealSlope(relative)>.13&&mineral>.50)return Material::Gravel;
-                if(n<.33)return Material::Mud;
-                if(mineral>.72)return Material::Sand;
-            }
-            return Material::Grass;
+            return MarshWeight(d.x,d.z)>.56?Material::PlanetMarsh:Material::PlanetMud;
         }
-        return Recipe(geo);
+        return Recipe(atlas.At(relative));
     }
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
@@ -74,7 +76,7 @@ public:
         }
     }
     static bool Technical(WorldPoint relative,const EarthAtlas& atlas){
-        if(atlas.MontrealIsland(relative)){const auto r=RecipeAt(relative,atlas);return r!=Material::Grass&&r!=Material::Asphalt;}
+        if(atlas.MontrealIsland(relative))return true;
         const auto g=atlas.At(relative);
         return !g.Water()&&(g.Desert()||g.Ice()||g.biome==11);
     }
@@ -89,15 +91,7 @@ inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
 inline float EarthTerrainClass(WorldPoint relative){
     const auto geo=ActiveEarthAtlas->At(relative);
     if(geo.Water())return float(geo.biome)+1.f;
-    if(ActiveEarthAtlas->MontrealIsland(relative)){
-        switch(EarthMatter::RecipeAt(relative,*ActiveEarthAtlas)){
-            case Matter::FieldMaterial::Gravel:return 19.f;
-            case Matter::FieldMaterial::Sand:return 20.f;
-            case Matter::FieldMaterial::Mud:return 21.f;
-            case Matter::FieldMaterial::SnowGrass:return 22.f;
-            default:return 18.f;
-        }
-    }
+    if(geo.biome==EarthSample::MontrealMud)return 26.f;
     if(geo.Desert())return 14.f; // virgin planetary sand recipe
     if(geo.Ice())return 16.f; // virgin planetary snow recipe
     return float(geo.biome)+1.f;

@@ -4,9 +4,8 @@
 int main(int argc,char** argv){
     using namespace OASIS;
     using namespace OASIS::Matter;
-    assert(argc==3);
+    assert(argc>=2);
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
-    ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(argv[2]);
     const auto& atlas=*ActiveEarthAtlas;
     PlanetSurface planet{{{0.,-Planet::Radius,0.}}};
     EarthSoilAdmission admission(atlas,planet);

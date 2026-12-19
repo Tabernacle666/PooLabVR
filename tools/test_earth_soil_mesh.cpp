@@ -1,14 +1,12 @@
 #include "../src/app/EarthSoilMesh.h"
-#include "../src/app/EarthRoadMesh.h"
 #include "../src/app/VehicleFourTraxDynamics.h"
 #include <cassert>
 #include <iostream>
 int main(int argc,char** argv){
     using namespace OASIS;
     using namespace Matter;
-    assert(argc==3);
+    assert(argc>=2);
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
-    ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(argv[2]);
     PlanetSurface s{{{0.,-Planet::Radius,0.}}};
     EarthSoilAdmission admission(*ActiveEarthAtlas,s);
     WorldPoint point{};bool found=false;
@@ -45,17 +43,5 @@ int main(int argc,char** argv){
         });
     }
     assert(rendered&&highestDelta>.01);
-    assert(ActiveEarthRoadMask->HasVectors()&&ActiveEarthRoadMask->VectorCount()>100000);
-    size_t roadTriangles=0,markings=0;
-    const auto spawn=s.body.center+EarthGeo::Direction(45.51,-73.65)*Planet::Radius;
-    s.LocalTriangles(spawn,150.,[&](WorldPoint a,WorldPoint b,WorldPoint c){
-        MontrealRoadTriangles(s.body,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z,float material){
-            ++roadTriangles;if(material>23.)++markings;
-            assert(material>=23.&&material<=25.);
-            assert(std::abs(x.y)<300.&&std::abs(y.y)<300.&&std::abs(z.y)<300.);
-        });
-    });
-    assert(roadTriangles&&markings);
-    std::cout<<"roads "<<ActiveEarthRoadMask->VectorCount()<<", local ribbons "<<roadTriangles<<", marks "<<markings<<"\n";
     std::cout<<"Mont Royal exact native slope, real tyre support, deposited columns and 10cm mesh triangles: "<<rendered<<"\n";
 }

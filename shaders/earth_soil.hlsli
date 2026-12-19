@@ -2,7 +2,7 @@
 #define OASIS_EARTH_SOIL_HLSLI
 bool EarthBarren(float biome){
     const uint b=(uint)round(biome);
-    return b==14u||b==16u||b==20u||b==22u;
+    return b==14u||b==16u||b==20u||b==22u||b==26u;
 }
 // Broad, continuous pigment. Use low-frequency world UVs rather than
 // magnifying the photograph of grass or hashing individual far-world pixels.
@@ -21,7 +21,18 @@ float EarthPeriodicPigment(float2 p,int mask){
     return lerp(lerp(EarthPigmentCorner(k&mask),EarthPigmentCorner((k+int2(1,0))&mask),t.x),
                 lerp(EarthPigmentCorner((k+int2(0,1))&mask),EarthPigmentCorner((k+1)&mask),t.x),t.y);
 }
-float3 EarthBarrenColor(float biome,float2 uv){
+float3 EarthBarrenColor(float biome,float2 uv,out float rough){
+    rough=.97f;
+    if(round(biome)==26.f){
+        // EarthMatter::MarshWeight, in metres. Both native and deformed
+        // triangles see one continuous field, including reflected hits.
+        const float2 p=uv*2.1f;
+        const float broad=EarthPigment(p/105.f),detail=EarthPigment(p/32.f);
+        const float wet=smoothstep(.52f,.60f,.68f*broad+.32f*detail);
+        rough=lerp(.76f,.25f,wet);
+        return lerp(float3(.184f,.092f,.043f),float3(.048f,.039f,.022f),wet)
+            *lerp(.80f,1.20f,detail);
+    }
     const bool snow=round(biome)==16.f||round(biome)==22.f;
     const float pigment=.7f*EarthPigment(uv*.028f)+.3f*EarthPigment(uv*.17f);
     const float3 color=snow?float3(.54f,.64f,.76f):float3(.53f,.32f,.15f);
@@ -50,16 +61,5 @@ float3 EarthSoilColor(float3 base,float biome){
         else if(b==0u||b==16u)c=float3(.015f,.04f,.06f);
         const float detail=clamp(dot(base,float3(.299f,.587f,.114f))*2.f,.65f,1.35f);
     return c*detail;
-}
-float2 MontrealRoadUV(float2 soilUv){
-    return (soilUv*2.1f-float2(-30000.f,-16000.f))/float2(50000.f,42000.f);
-}
-float3 MontrealRoadColor(float3 grass,float mask,float2 uv){
-    // One existing material sample; the line's material is an artistic
-    // surface class, not an extra instance or a road collision mesh.
-    if(mask<=0.f)return grass;
-    const float h=frac(sin(dot(floor(uv*32.f),float2(127.1f,311.7f)))*43758.5453f);
-    const float3 street=h<.10f?float3(.36f,.22f,.115f):h<.17f?float3(.56f,.40f,.24f):float3(.10f,.10f,.095f);
-    return lerp(grass,street,saturate(mask));
 }
 #endif

@@ -1,5 +1,4 @@
-// Portable A/B at the two FourTrax reset positions. Arguments are the
-// unpacked Earth atlas directory and montreal_roads.mask.
+// Portable FourTrax A/B. Pass the unpacked Earth atlas directory.
 #include "../src/app/EarthSoilAdmission.h"
 #include "../src/app/VehicleFourTraxDynamics.h"
 #include <cassert>
@@ -11,6 +10,7 @@ using namespace VehicleLab;
 struct Result {
     size_t versions{},passive{},contactWork{},transfers{};
     double distance{};
+    size_t stamps{},tailWork{},tailLeaves{};
 };
 static Result Run(EarthGeo::Coord site,bool enabled){
     PlanetSurface surface{{{0,-Planet::Radius,0}}};
@@ -24,7 +24,7 @@ static Result Run(EarthGeo::Coord site,bool enabled){
     const auto p=r->Local(origin);
     FourTraxDynamics d;
     d.ChangeSoil(&r->drive,0.);
-    d.x=p.x;d.z=p.y;d.speed=.8;
+    d.x=p.x;d.z=p.y;d.speed=.8;d.SetEngine(true);
     d.yaw=std::atan2(EarthGeo::Dot(forward,r->east),EarthGeo::Dot(forward,r->north));
     int ticks=0;
     Result result;
@@ -38,6 +38,15 @@ static Result Run(EarthGeo::Coord site,bool enabled){
         if(frame<2*72)result.contactWork+=r->mobility.LastWork();
         const auto leaves=admission.SnapshotChanges();
         if(!frame)assert(!leaves.empty());
+        if(frame>=2*72){
+            result.tailWork+=r->mobility.LastWork();
+            result.tailLeaves+=leaves.size();
+        }
+        if(enabled&&site.lat>40.&&frame>=3*72)assert(leaves.empty()&&!r->mobility.LastWork());
+        for(const auto& l:leaves){
+            if(l->substrate==Matter::FieldMaterial::PlanetMarsh)assert(!l->print);
+            if(l->print)++result.stamps;
+        }
         result.versions+=leaves.size();
         assert(r->Owns({d.x,d.z}));
     }
@@ -78,9 +87,30 @@ static void CheckPrint(){
 }
 int main(int argc,char** argv){
     CheckPrint();
-    assert(argc==3);
+    assert(argc>=2);
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
-    ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(argv[2]);
+    // Find interior patches near home on the same noise field used in-game.
+    for(bool marsh:{false,true}){
+        bool checked=false;
+        for(int x=24;x<700&&!checked;x+=32)for(int z=24;z<700&&!checked;z+=32){
+            const auto site=EarthGeo::Geographic({double(x),Planet::Radius,double(z)});
+            bool uniform=true;
+            for(int i=-6;i<=6;i+=2)for(int j=-6;j<=9;j+=2){
+                const auto weight=EarthMatter::MarshWeight(x+i,z+j);
+                uniform&=marsh?weight>.62:weight<.50;
+            }
+            if(!uniform)continue;
+            const auto before=Run(site,false),after=Run(site,true);
+            std::cout<<(marsh?"Marsh":"Mud")<<" "<<x<<","<<z<<" versions "<<before.versions<<" -> "<<after.versions
+                <<", work "<<before.passive<<" -> "<<after.passive<<", tail "<<before.tailWork<<" -> "<<after.tailWork
+                <<", tail leaves "<<after.tailLeaves<<", prints "<<after.stamps<<std::endl;
+            assert(after.versions>0&&after.versions<before.versions);
+            if(marsh)assert(!after.stamps&&after.passive<before.passive);
+            else assert(after.stamps&&after.passive==0);
+            checked=true;
+        }
+        assert(checked);
+    }
     for(auto site:{EarthGeo::Coord{24.,15.},EarthGeo::Coord{-85.,40.}}){
         const auto before=Run(site,false),after=Run(site,true);
         assert(after.versions>0&&after.versions<before.versions);

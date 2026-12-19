@@ -241,6 +241,11 @@ struct PlanetSurface {
         }
     }
 private:
+    bool SplitMountEdge(WorldPoint mid)const{
+        if(!EarthFreeRoam())return false;
+        static const auto mount=EarthGeo::Direction(45.505,-73.587)*Planet::Radius;
+        return Distance2(mid-body.center-mount)<2100.*2100.;
+    }
     template<class Emit> void Contour(WorldPoint lo,std::array<double,3> size,
                                     const std::array<bool,6>& fine,Emit& emit)const{
         constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
@@ -280,7 +285,12 @@ private:
         std::sort(points.begin(),points.end(),[&](WorldPoint a,WorldPoint b){return angle(a)<angle(b);});
         for(size_t i=0;i<points.size();++i){
             const auto a=points[i],b=points[(i+1)%points.size()];
-            if(dot(cross(a-center,b-center),n)>0)emit(center,a,b);
+            if(dot(cross(a-center,b-center),n)<=0.)continue;
+            // Match a refined native edge when the stock crosses the park.
+            if(Distance2(b-a)<=3.*Step*Step&&SplitMountEdge((a+b)*.5)){
+                const auto mid=body.Surface((a+b)*.5);
+                emit(center,a,mid);emit(center,mid,b);
+            }else emit(center,a,b);
         }
     }
 
@@ -312,7 +322,34 @@ private:
         const auto u=cross(normal,std::abs(normal.x)<.9?axes[0]:axes[1]),v=cross(normal,u);
         const auto angle=[&](WorldPoint a){return std::atan2(dot(a-center,v),dot(a-center,u));};
         std::sort(points.begin(),points.begin()+n,[&](WorldPoint a,WorldPoint b){return angle(a)<angle(b);});
-        for(unsigned i=2;i<n;++i)emit(points[0],points[i-1],points[i]);
+        // Sample the existing ~20 m DTM at half spacing on Mount Royal.
+        // Every user of Polygon (mesh, tyre support and ray) gets the same
+        // splits. A shared edge decides solely from its own midpoint.
+        const bool local=EarthFreeRoam()&&lo.y>body.center.y&&
+            std::abs(lo.x-body.center.x-4900.)<2300.&&std::abs(lo.z-body.center.z+550.)<2300.;
+        for(unsigned j=2;j<n;++j){
+            if(!local){emit(points[0],points[j-1],points[j]);continue;}
+            const WorldPoint v[]{points[0],points[j-1],points[j]};
+            WorldPoint m[3];
+            unsigned count=0,split=0,whole=0;
+            for(unsigned i=0;i<3;++i){
+                const auto mid=(v[i]+v[(i+1)%3])*.5;
+                if(SplitMountEdge(mid)){
+                    ++count;split=i;m[i]=body.Surface(mid);
+                }else whole=i;
+            }
+            if(!count)emit(v[0],v[1],v[2]);
+            else if(count==1){
+                emit(v[split],m[split],v[(split+2)%3]);
+                emit(m[split],v[(split+1)%3],v[(split+2)%3]);
+            }else if(count==2){
+                const auto a=whole,b=(a+1)%3,c=(a+2)%3;
+                emit(v[a],v[b],m[b]);emit(v[a],m[b],m[c]);emit(m[c],m[b],v[c]);
+            }else{
+                for(unsigned i=0;i<3;++i)emit(v[i],m[i],m[(i+2)%3]);
+                emit(m[0],m[1],m[2]);
+            }
+        }
     }
 };
 

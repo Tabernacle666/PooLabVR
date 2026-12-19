@@ -86,11 +86,12 @@ inline constexpr bool ReceptionForgiving(unsigned band){
 }
 inline constexpr double ReceptionDepthM=2.;
 enum class Bed : unsigned char { Fatal, Forgiving, Dry, Sand, Gravel, Asphalt, Pool };
-enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss, GrassMud, GrassFatal, GrassSand, PlanetSand, PlanetSnow };
+enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss, GrassMud, GrassFatal, GrassSand, PlanetSand, PlanetSnow, PlanetMud, PlanetMarsh };
+inline bool IslandMud(FieldMaterial m){return m==FieldMaterial::PlanetMud||m==FieldMaterial::PlanetMarsh;}
 inline bool FieldWet(FieldMaterial m){return m==FieldMaterial::Marsh||m==FieldMaterial::Water;}
 inline bool FieldGrass(FieldMaterial m){return m==FieldMaterial::Grass||m==FieldMaterial::SnowGrass||m==FieldMaterial::Marsh||m==FieldMaterial::GrassMud||m==FieldMaterial::GrassFatal||m==FieldMaterial::GrassSand;}
 inline unsigned FieldKind(FieldMaterial m){
-    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2,1,1,1,5,8};return kinds[unsigned(m)];
+    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2,1,1,1,5,8,4,0};return kinds[unsigned(m)];
 }
 inline double FieldNoise(double x,double z,double scale,uint64_t salt){
     x/=scale;z/=scale;
@@ -188,7 +189,7 @@ class SoilPatch {
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     uint64_t surfaceRevision_{};
-    bool dryPlanetField_{},settledSnow_{};
+    bool dryPlanetField_{},settledSnow_{},islandMud_{},wheelSettlement_{};
     // A physical wake event is distinct from a rendered surface revision.
     std::set<SoilCellKey> mobilityChanges_;
     bool InCore(SoilCellKey k)const{return k.x>=0&&k.y>=0&&k.x<width_&&k.y<height_;}
@@ -211,6 +212,8 @@ class SoilPatch {
         case FieldMaterial::Sand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
         // Three 10 cm cells over rigid support. Once exposed, the base
         // uses ordinary firm tyre friction without a second mobile layer.
+        case FieldMaterial::PlanetMud:c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
+        case FieldMaterial::PlanetMarsh:c.thicknessM=.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
         case FieldMaterial::PlanetSand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
         case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.60;c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
@@ -325,6 +328,7 @@ class SoilPatch {
         const auto& a=ActiveHistory(before);const auto& b=ActiveHistory(after);
         // Final at contact or landing. A displaced column still changes the
         // height field immediately, but need not wake a passive 3x3 stencil.
+        if(islandMud_&&FieldAt(key)==FieldMaterial::PlanetMud)return;
         if(SnowAtRest(after)||(settledSnow_&&after.thicknessM<=0.&&a.snowFraction>=.5))return;
         // Drainage is analytic and can only strengthen an otherwise
         // unchanged bank. Timestamps and passive drainage are not wakes.
@@ -398,13 +402,16 @@ public:
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
     }
-    // Only homogeneous desert and ice charts opt in. A mud deposit can
+    // Stable, compactable beds share native support. A mud deposit can
     // still flow on ice when the exposed material is predominantly mud.
     void SetPlanetTrace(FieldMaterial kind){
-        dryPlanetField_=kind==FieldMaterial::PlanetSand||kind==FieldMaterial::PlanetSnow;
+        islandMud_=IslandMud(kind);
+        wheelSettlement_=kind==FieldMaterial::PlanetSand||kind==FieldMaterial::PlanetMarsh;
+        dryPlanetField_=islandMud_||kind==FieldMaterial::PlanetSand||kind==FieldMaterial::PlanetSnow;
         settledSnow_=kind==FieldMaterial::PlanetSnow;
     }
-    bool WheelSettlement()const noexcept{return dryPlanetField_&&!settledSnow_;}
+    bool WheelSettlement()const noexcept{return wheelSettlement_;}
+    bool IslandTrace()const noexcept{return islandMud_;}
     bool SnowAtRest(const SoilColumn& c)const{return settledSnow_&&ActiveHistory(c).snowFraction>=.5;}
     bool MosaicField()const noexcept{return HasField();}
     FieldMaterial FieldTile(int64_t x,int64_t z)const noexcept{

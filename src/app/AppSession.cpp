@@ -4031,7 +4031,6 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     wchar_t legacy[4]{};
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
-        ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(std::filesystem::path(AssetPath(L"earth/montreal_roads.mask")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         ReceptionTreeProfile=ReceptionTrees::Med;
         DiagnosticLine("terre1 atlas=real free_roam=1 spawn=Montreal boost=1,10,100\r\n");
@@ -4223,27 +4222,6 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                     if(campusScene->materialNames[i]=="Island soil"){
                         auto& material=campusScene->materials[i];
                         material.unlit=EarthFreeRoam()?19u:18u;
-                        if(EarthFreeRoam()&&!ActiveEarthRoadMask->HasVectors()){
-                            const auto& road=*ActiveEarthRoadMask;
-                            TextureData map{};map.width=road.width;map.height=road.height;map.format=DXGI_FORMAT_R8_UNORM;
-                            std::vector<uint8_t> pixels(size_t(map.width)*map.height);
-                            for(size_t j=0;j<pixels.size();++j)pixels[j]=road.Pixel(j)?255u:0u;
-                            for(unsigned w=map.width,h=map.height;;w=std::max(1u,w/2),h=std::max(1u,h/2)){
-                                map.offsets.push_back(map.bytes.size());++map.mips;
-                                for(auto v:pixels)map.bytes.push_back(std::byte(v));
-                                if(w==1&&h==1)break;
-                                std::vector<uint8_t> next(size_t(w/2)*(h/2));
-                                for(unsigned y=0;y<h/2;++y)for(unsigned x=0;x<w/2;++x){
-                                    const size_t j=size_t(y*2)*w+x*2;
-                                    next[size_t(y)*(w/2)+x]=uint8_t((unsigned(pixels[j])+pixels[j+1]+pixels[j+w]+pixels[j+w+1])/4);
-                                }
-                                pixels=std::move(next);
-                            }
-                            material.emissive=uint32_t(campusScene->textures.size());
-                            material.samplers[3]=uint32_t(campusScene->samplers.size());
-                            campusScene->samplers.push_back({9987,9729,33071,33071});
-                            campusScene->textures.push_back(std::move(map));
-                        }
                     }
             }
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){

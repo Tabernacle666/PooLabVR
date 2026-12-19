@@ -4,7 +4,6 @@
 #include "EarthMatter.h"
 #include "EarthSoilAdmission.h"
 #include "EarthSoilMesh.h"
-#include "EarthRoadMesh.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include <future>
@@ -333,9 +332,6 @@ class SurfaceSupply {
             };
             EmitOutsideSites(surface,matter,0,a,b,c,
                 [&](WorldPoint x,WorldPoint y,WorldPoint z){outside(outside,0,x,y,z);});
-            if(EarthFreeRoam())MontrealRoadTriangles(surface.body,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z,float material){
-                const auto n=ReliefNormal(surface,x,y,z);vertex(x,material,n);vertex(y,material,n);vertex(z,material,n);
-            });
         };
         if(!EarthFreeRoam()){
             // Other planets have no editable charts. Stream their geometry
@@ -412,7 +408,9 @@ class SurfaceSupply {
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
                     constexpr float classes[]{21,18,18,19,21,20,19,21,22,23};
-                    const float biome=classes[std::min(unsigned(leaf->cover[cell]),9u)];
+                    const auto cover=unsigned(leaf->cover[cell]);
+                    const bool mud=Matter::IslandMud(leaf->substrate)&&(cover==0||cover==4||cover==3);
+                    const float biome=mud?26.f:classes[std::min(cover,9u)];
                     vertex(a.point,biome,a.normal);vertex(b.point,biome,b.normal);vertex(c.point,biome,c.normal);
                     if(!leaf->print)return;
                     const auto& mark=(*leaf->print)[cell];

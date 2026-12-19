@@ -69,6 +69,7 @@ public:
         WorldPoint center,up,east,north;
         std::array<float,441> height{};
         std::array<uint8_t,400> cover{};
+        Matter::FieldMaterial substrate{};
         FourTraxPrint::Image print;
         Matter::Tangent2 Local(WorldPoint p)const{
             const auto q=p-center;const double scale=Planet::Radius/Dot(q,up);
@@ -94,8 +95,8 @@ public:
         bool timed_{},changing_{},held_{};
         uint64_t seenRevision_{};
         TraceCadence cadence_;
-        bool passiveSand_{};
-        double sandElapsed_{};
+        bool passiveStep_{};
+        double settleElapsed_{};
         // Ownership is immutable. Remember the result of the geographic
         // query only in the 2 m squares visited by physical operations.
         using Ownership=std::array<int8_t,N*N>;
@@ -140,9 +141,9 @@ public:
                     const int x=std::countr_zero(mask);
                     const CellKey v{k.x*N+x,k.y*N+y};
                     const auto i=y*(N+1)+x;
-                    const double h=soil.GridHeight(v);
+                    const double h=VisibleRelief(v);
                     if(!old){
-                        // On the two dry recipes the virgin surface is exactly Ground.
+                        // On these planetary recipes the virgin surface is exactly Ground.
                         changed|=std::abs(h)>=.001;
                     }else{
                         const float value=float(Ground({v.x*Cell,v.y*Cell})+h);
@@ -159,7 +160,7 @@ public:
                 }
                 if(!changed)continue;
                 if(!old)FillLeaf(k,next);
-                drive.tirePrint.Apply(next,old,&d.covers);
+                if(next.substrate!=Matter::FieldMaterial::PlanetMarsh)drive.tirePrint.Apply(next,old,&d.covers);
                 auto leaf=std::make_shared<const Leaf>(std::move(next));
                 leaves_[k]=leaf;
                 if(changes)changes->push_back(std::move(leaf));
@@ -196,7 +197,19 @@ public:
             const auto kind=recipes_.front();
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
-            if(timed_)patch.SetPlanetTrace(kind);
+            // One chart can straddle both muds and the firm shoreline.
+            // Asphalt here is the existing off-domain placeholder.
+            using Material=Matter::FieldMaterial;
+            const bool island=enableTiming&&!timed_&&
+                std::any_of(recipes_.begin(),recipes_.end(),Matter::IslandMud)&&
+                std::all_of(recipes_.begin(),recipes_.end(),[](auto r){
+                    return Matter::IslandMud(r)||r==Material::Asphalt;
+                });
+            if(island){
+                const bool marsh=std::find(recipes_.begin(),recipes_.end(),Material::PlanetMarsh)!=recipes_.end();
+                patch.SetPlanetTrace(marsh?Material::PlanetMarsh:Material::PlanetMud);
+                timed_=true;
+            }else if(timed_)patch.SetPlanetTrace(kind);
             surface_.LocalTriangles(anchor,Side,[&](WorldPoint a,WorldPoint b,WorldPoint c){
                 const auto x=Local(a),y=Local(b),z=Local(c);
                 if(std::max({x.x,y.x,z.x})< -4.||std::min({x.x,y.x,z.x})>Side+4.||
@@ -245,32 +258,32 @@ public:
             return surface_.body.center+Unit(Radial(p))*(Planet::Radius+altitude);
         }
         void Tick(double dt){
-            // Consume the very same MT2 sample for diffusion and publication.
-            // Wheel/tool edits and parcels always run immediately. Never replay
-            // missed steps, or give a new contact time from before its arrival.
-            passiveSand_=dt>0.&&timed_&&recipes_.front()==Matter::FieldMaterial::PlanetSand&&
-                mobility.ActiveCells()&&!mobility.HasContact()&&!patch.PendingMobility()&&mobility.Parcels().empty();
-            if(passiveSand_){
-                sandElapsed_+=dt;
-                const bool due=cadence_.Due(std::llround((patch.TimeS()+dt)*1.e9),!changing_);
-                mobility.Step(dt,due?std::exchange(sandElapsed_,0.):0.);
+            // Only marsh levelling uses the publication clock. Contact,
+            // ejection and parcel flight still use their real physical step.
+            if(dt<=0.)return;
+            const bool wasSettling=passiveStep_;
+            passiveStep_=patch.IslandTrace()&&patch.WheelSettlement()&&
+                (mobility.ActiveCells()||patch.PendingMobility()||!mobility.Parcels().empty());
+            if(passiveStep_){
+                settleElapsed_+=dt;
+                const bool due=cadence_.Due(std::llround((patch.TimeS()+dt)*1.e9),!wasSettling);
+                mobility.Step(dt,due?std::exchange(settleElapsed_,0.):0.);
             }else{
-                if(dt>0.)sandElapsed_=0.;
+                settleElapsed_=0.;
                 mobility.Step(dt);
             }
         }
         void Publish(LeafList& changes,TraceStats& stats,bool held){
             const bool leaving=held_&&!held;
             held_=held;
-            if(passiveSand_&&sandElapsed_>0.&&!leaving)return;
             const bool fresh=seenRevision_!=patch.SurfaceRevision();
             seenRevision_=patch.SurfaceRevision();
             if(fresh)++stats.changedFrames;
             if(!patch.PendingSurface()){changing_=false;drive.tirePrint.Finish();return;}
             // Finalize any unsampled tail on the first quiet frame or departure.
             // Until then the patch retains a union of keys, never old meshes.
-            const bool take=!timed_||leaving||!fresh||passiveSand_||
-                cadence_.Due(std::llround(patch.TimeS()*1.e9),!changing_);
+            const bool take=!timed_||leaving||!fresh||
+                (passiveStep_?(!changing_||settleElapsed_==0.):cadence_.Due(std::llround(patch.TimeS()*1.e9),!changing_));
             changing_=fresh&&!leaving;
             if(!take)return;
             ++stats.sampledFrames;
@@ -278,11 +291,22 @@ public:
             Snapshot(&changes);
             stats.publishedLeaves+=changes.size()-before;
         }
+        double VisibleRelief(CellKey v)const{
+            const double h=soil.GridHeight(v);
+            // The opaque slurry masks the submerged rut. Keep the displaced
+            // banks and the true bed under the wheels. Test the four touching
+            // columns so adjacent meshes agree even at a material boundary.
+            if(h>=0.||!patch.IslandTrace())return h;
+            for(int y=-1;y<=0;++y)for(int x=-1;x<=0;++x)
+                if(patch.FieldAt({v.x+x,v.y+y})!=Matter::FieldMaterial::PlanetMarsh)return h;
+            return std::max(-.02,h);
+        }
         void FillLeaf(CellKey k,Leaf& l)const{
+            l.substrate=patch.FieldTile(k.x,k.y);
             l.key=k;l.region=key;l.center=surface_.body.center;l.up=up;l.east=east;l.north=north;
             for(int y=0;y<=N;++y)for(int x=0;x<=N;++x){
                 const CellKey v{k.x*N+x,k.y*N+y};
-                l.height[y*(N+1)+x]=float(Ground({v.x*Cell,v.y*Cell})+soil.GridHeight(v));
+                l.height[y*(N+1)+x]=float(Ground({v.x*Cell,v.y*Cell})+VisibleRelief(v));
             }
             for(int y=0;y<N;++y)for(int x=0;x<N;++x)
                 l.cover[y*N+x]=uint8_t(patch.SurfaceKind({k.x*N+x,k.y*N+y}));
@@ -301,7 +325,8 @@ public:
                     if(error<.001f)continue;
                 }
                 const auto previous=leaves_.find(k);
-                drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
+                if(l->substrate!=Matter::FieldMaterial::PlanetMarsh)
+                    drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
                 leaves_[k]=std::move(l);
                 if(changes)changes->push_back(leaves_.at(k));
             }

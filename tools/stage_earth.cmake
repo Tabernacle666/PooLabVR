@@ -37,8 +37,6 @@ if(NOT ready)
 endif()
 file(COPY_FILE "${SOURCE_ROOT}/README.md" "${TARGET_ROOT}/README.md" ONLY_IF_DIFFERENT)
 
-file(COPY_FILE "${SOURCE_ROOT}/montreal_roads.mask" "${TARGET_ROOT}/montreal_roads.mask" ONLY_IF_DIFFERENT)
-
 # Montreal's measured ground and 5 m shoreline are an independent update.
 file(GLOB montreal_chunks "${SOURCE_ROOT}/pack/montreal.tar.xz.*")
 list(SORT montreal_chunks)
@@ -64,30 +62,4 @@ if(NOT montreal_old STREQUAL montreal_signature OR
         WORKING_DIRECTORY "${TARGET_ROOT}" COMMAND_ERROR_IS_FATAL ANY)
     file(REMOVE "${TARGET_ROOT}/montreal.tar.xz")
     file(WRITE "${TARGET_ROOT}/montreal.version" "${montreal_signature}")
-endif()
-
-# Exact-width road centreline geometry, independently versioned.
-file(GLOB road_chunks "${SOURCE_ROOT}/pack/roadvectors.tar.xz.*")
-list(SORT road_chunks)
-if(NOT road_chunks)
-    message(FATAL_ERROR "Missing Montreal road vector pack")
-endif()
-set(road_signature "")
-foreach(chunk IN LISTS road_chunks)
-    file(SHA256 "${chunk}" hash)
-    string(APPEND road_signature "${hash}")
-endforeach()
-string(SHA256 road_signature "${road_signature}")
-set(road_old "")
-if(EXISTS "${TARGET_ROOT}/roadvectors.version")
-    file(READ "${TARGET_ROOT}/roadvectors.version" road_old)
-endif()
-if(NOT road_old STREQUAL road_signature OR NOT EXISTS "${TARGET_ROOT}/montreal_roads.vec")
-    file(REMOVE "${TARGET_ROOT}/roadvectors.version")
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E cat ${road_chunks}
-        OUTPUT_FILE "${TARGET_ROOT}/roadvectors.tar.xz" COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND "${CMAKE_COMMAND}" -E tar xf roadvectors.tar.xz
-        WORKING_DIRECTORY "${TARGET_ROOT}" COMMAND_ERROR_IS_FATAL ANY)
-    file(REMOVE "${TARGET_ROOT}/roadvectors.tar.xz")
-    file(WRITE "${TARGET_ROOT}/roadvectors.version" "${road_signature}")
 endif()

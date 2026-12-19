@@ -1,45 +1,43 @@
 #include "../src/core/PlanetSurface.h"
-#include "../src/core/EarthRoadMask.h"
 #include "../src/app/EarthMatter.h"
 #include <cassert>
 #include <iostream>
 int main(int argc,char** argv){
     using namespace OASIS;
-    assert(argc==3);
+    assert(argc>=2);
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
-    ActiveEarthRoadMask=std::make_unique<EarthRoadMask>(argv[2]);
     const auto& atlas=*ActiveEarthAtlas;
-    ActiveEarthMatter=std::make_unique<EarthMatter>(atlas);
     assert(atlas.MontrealIsland(EarthGeo::Direction(45.51,-73.65)*Planet::Radius));
     assert(!atlas.MontrealIsland(EarthGeo::Direction(45.62,-73.75)*Planet::Radius));
     PlanetSurface s{{{0.,-Planet::Radius,0.}}};
     using M=Matter::FieldMaterial;
-    bool found[4]{},road=false; double summit=0.;
-    for(double x=-29997.5;x<20000.;x+=45.)for(double z=-15997.5;z<26000.;z+=45.){
+    size_t firm=0,wet=0;
+    for(double x=-29997.5;x<20000.;x+=60.)for(double z=-15997.5;z<26000.;z+=60.){
         WorldPoint d{x,std::sqrt(Planet::Radius*Planet::Radius-x*x-z*z),z};
-        auto zone=atlas.MontrealZone(d);
-        if(zone&8u)summit=std::max(summit,double(atlas.At(d).height));
-        auto band=zone&7u;
-        if(band<1||band>3)continue;
-        auto r=EarthMatter::RecipeAt(d,atlas);
-        if(ActiveEarthRoadMask->At(x,z)){assert(r==M::Asphalt&&!EarthMatter::Technical(d,atlas));road=true;continue;}
-        assert(r==(band==1?M::GrassFatal:band==2?M::GrassMud:M::GrassSand));
-        if(!found[band]){
-            auto c=ActiveEarthMatter->Column(d);
-            assert(c.cover==Matter::SoilCover::Grass);
-            found[band]=true;
-        }
+        if(!atlas.MontrealIsland(d))continue;
+        const auto geo=atlas.At(d);
+        assert(!geo.Grass()&&geo.TreeWeight()==0.f&&!geo.Water());
+        assert(EarthMatter::Technical(d,atlas)&&EarthTerrainClass(d)==26.f);
+        const auto kind=EarthMatter::RecipeAt(d,atlas);
+        assert(Matter::IslandMud(kind));
+        if(kind==M::PlanetMarsh)++wet;else ++firm;
     }
-    assert(found[1]&&found[2]&&found[3]&&road&&summit>210.&&summit<240.);
-    std::cout<<"Mont Royal measured summit (sampled): "<<summit<<" m\n";
-    auto sahara=EarthGeo::Direction(24,15)*Planet::Radius;
-    assert(EarthMatter::Technical(sahara,atlas));
-    assert(ActiveEarthMatter->SurfaceKind(sahara)==5);
-    size_t roads=0;for(size_t i=0;i<size_t(ActiveEarthRoadMask->width)*ActiveEarthRoadMask->height;++i)roads+=ActiveEarthRoadMask->Pixel(i);
-    assert(roads>1000000);
-    Matter::SoilPatch mud(.1,100,.01,100);
-    mud.ConfigureProceduralField([](int64_t,int64_t){return Matter::FieldMaterial::GrassMud;});
-    auto c=mud.Read({50,50});
-    assert(c.cover==Matter::SoilCover::Grass&&c.rooted&&c.history.forgivingMudFraction>0.);
-    std::cout<<"Montreal island, measured shoreline bands and elevation, road mask, technical sand, grass-over-mud OK; street pixels "<<roads<<"\n";
+    assert(firm&&wet);
+    std::cout<<"Island samples: mud "<<firm<<", marsh "<<wet<<"\n";
+    for(double z:{0.,5.})assert(EarthMatter::RecipeAt({0.,Planet::Radius,z},atlas)==M::PlanetMud);
+    const auto mount=EarthGeo::Direction(45.505,-73.587)*Planet::Radius;
+    size_t count=0;
+    double error=0.,peak=0.;
+    for(int x=-1600;x<=1600;x+=13)for(int z=-1600;z<=1600;z+=13){
+        const auto p=mount+WorldPoint{double(x),0.,double(z)};
+        if(!atlas.MontrealPark(p))continue;
+        const auto hit=s.RadialContact(s.body.center+p);
+        assert(hit);
+        const double h=s.body.Altitude(*hit);
+        error+=std::abs(h-atlas.At(p).height);
+        peak=std::max(peak,h);
+        ++count;
+    }
+    assert(count>10000&&peak>230.&&peak<235.&&error/count<.30);
+    std::cout<<"Mount Royal: "<<count<<" samples, DTM mean absolute error "<<error/count<<" m, peak "<<peak<<" m\n";
 }

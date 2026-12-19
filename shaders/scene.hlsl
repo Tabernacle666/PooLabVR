@@ -1101,10 +1101,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(receptionSoil)s.extra.w=14u;
     const bool hydro=s.extra.w==17u||earthSoil;
     float2 hydroSample=0.f;
-    float montrealRoad=0.f;
-    const float2 roadUv=MontrealRoadUV(i.uv);
-    if(earthSoil&&i.uv1.y>17.5f&&s.emissive!=0xffffffffu&&all(roadUv>=0.f)&&all(roadUv<=1.f))
-        montrealRoad=SampleMaterial(s.emissive,s,3,roadUv,roadUv).r;
+    float soilRoughness=.97f;
     if(hydro){
         // Exterior soil carries signed coast in metres. Do not stretch
         // the campus texture's outermost texels across the planet.
@@ -1258,7 +1255,8 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(!barren){float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
-    if(earthSoil)base=MontrealRoadColor(barren?EarthBarrenColor(i.uv1.y,i.uv):EarthSoilColor(base,i.uv1.y),montrealRoad,roadUv);
+    if(barren)base=EarthBarrenColor(i.uv1.y,i.uv,soilRoughness);
+    else if(earthSoil)base=EarthSoilColor(base,i.uv1.y);
     if(barren){
         // World-locked, filtered grain. No geometric displacement, extra
         // texture allocations or high-frequency specular sparkles.
@@ -1343,7 +1341,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         roughness=lerp(roughness,s.extra.w==12u?.26f:.43f,wet);
         s.opticalPolicy.y=lerp(s.opticalPolicy.y,.04f,wet);
     }
-    [branch]if(printed&&pixelWidth<.018f)ShadeFourTrax(printUV,fromEye,pixelWidth,base,n);
+    [branch]if(printed&&soilRoughness>.5f&&pixelWidth<.018f)ShadeFourTrax(printUV,fromEye,pixelWidth,base,n);
     // PBR plaster must not reflect like varnished metal even when a scanned
     // roughness map contains local dark texels.
     if(s.extra.w==9u)roughness=max(roughness,.82f);
@@ -1400,7 +1398,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #else
     occlusion=surfaceAo;
 #endif
-    if(barren){roughness=.97f;metal=0.f;occlusion=1.f;}
+    if(barren){roughness=soilRoughness;metal=0.f;occlusion=1.f;}
     } // Full material path.
     // Last implicit-LOD material sample and all derivatives are above.
     // Helpers have no render-target contribution: no light-list traversal,

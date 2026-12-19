@@ -198,7 +198,7 @@ public:
         for(auto& p:parcels_)if(p.wheel){p.wheel=0;p.flightAge=0.;}
     }
     void MarkContact(SoilCellKey k){
-        if(!patch_.WheelSettlement())return;
+        if(!patch_.WheelSettlement()||(patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh))return;
         for(auto y=k.y-1;y<=k.y+1;++y){
             const auto bit=unsigned(k.x&63);
             auto& row=footprint_[{k.x>>6,y}];
@@ -209,7 +209,6 @@ public:
             else footprint_[{(k.x>>6)+1,y}]|=1;
         }
     }
-    bool HasContact()const noexcept{return !footprint_.empty();}
     size_t ActiveCells()const{return active_.size();}
     size_t LastWork()const noexcept{return lastWork_;}
     size_t LastSnowWork()const noexcept{return lastSnowWork_;}
@@ -266,16 +265,17 @@ public:
         patch_.Transfer(moves);
     }
     void Step(double dt){Step(dt,dt);}
-    // Only the passive sand stencil can integrate a longer interval. The
+    // Only the passive settling stencil can integrate a longer interval. The
     // material clock and every airborne parcel still use the actual step.
     void Step(double dt,double settleDt) {
         lastWork_=lastSnowWork_=lastSnowTransfers_=0;
         if(dt<=0.)return;
-        auto footprint=std::exchange(footprint_,{});
         patch_.AdvanceTime(dt);
-        if(settleDt<=0.&&parcels_.empty()&&!patch_.PendingMobility())return;
-        ConsumeWakes();
-        if(parcels_.empty()&&active_.empty())return;
+        // Keep only the union of changed keys and wheel spans until the
+        // next wet-surface sample. No stencil expansion on skipped frames.
+        if(settleDt<=0.&&parcels_.empty())return;
+        if(settleDt>0.)ConsumeWakes();
+        if(parcels_.empty()&&active_.empty()){footprint_.clear();return;}
         const double cell=patch_.CellSize();
         // Integrate ballistic clods, then deposit the exact carried volume
         // into the receiving material column on contact with the surface.
@@ -433,6 +433,8 @@ public:
             auto [parcel,elapsed]=spawned[i];
             if(!advance(parcel,elapsed))parcels_.push_back(std::move(parcel));
         }
+        if(settleDt<=0.)return;
+        auto footprint=std::exchange(footprint_,{});
         // Nine-point isotropic diffusion stencil, with a cohesive yield
         // threshold and actual neighbour distances. Normalised conductance
         // distributes at most half of a local height imbalance per exchange.
@@ -456,10 +458,12 @@ public:
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
             double sleepRelief=passiveThreshold;
+            if(patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh)continue;
             if(patch_.WheelSettlement()){
                 const auto row=footprint.find({k.x>>6,k.y});
-                if(row==footprint.end()||!(row->second&(uint64_t(1)<<(k.x&63))))continue;
-                sleepRelief=.0001; // 0.1 mm of excess above the physical yield head.
+                const bool loaded=row!=footprint.end()&&(row->second&(uint64_t(1)<<(k.x&63)));
+                if(loaded)sleepRelief=patch_.IslandTrace()?.001:.0001;
+                else if(!patch_.IslandTrace())continue; // sand stops with the wheel
             }
             ++lastWork_;
             const auto source=patch_.Read(k);
