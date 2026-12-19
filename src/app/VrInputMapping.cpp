@@ -75,6 +75,27 @@ double StandardVrInput::EarthFloor(WorldPoint point)const{
     return ActiveEarthAtlas->At(point-body.center).height;
 }
 
+void StandardVrInput::PrepareArrival(){
+    const auto& body=building_->Territory().Body();
+    const auto head=solarPassage_.WorldHead();
+    if(!earthFlight_.WantsLanding(body.Altitude(head)-EarthFloor(head)))return;
+    const auto up=body.Up(head);
+    solarPassage_.FollowUp({float(up.x),float(up.y),float(up.z)});
+    const auto f=TransformDirection({0,0,1},XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation());
+    const auto arrival=EarthArrival::Plan(body,*ActiveEarthAtlas,head,{f.x,f.y,f.z},
+        [this](WorldPoint p){return EarthFloor(p);},
+        [this](WorldPoint p,double r){return vehicles_&&vehicles_->ArrivalClear(*building_,p,r);});
+    if(!arrival||!vehicles_->AwaitArrival(body,*arrival)){
+        earthFlight_.CancelArrival();
+        DiagnosticLine("earth_arrival=unavailable\r\n");
+        return;
+    }
+    if(ActivePlanetSoil)ActivePlanetSoil->Admit(arrival->site);
+    building_->ResetVrBody();
+    earthFlight_.BeginLanding(body,head,arrival->site);
+    DiagnosticLine("earth_arrival=begin seconds=3 vehicle=fourtrax idle=1\r\n");
+}
+
 void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){
     const auto& a=StandardVrActions();
     const auto local=XMMatrixRotationY(-earthFlight_.Heading())*XMMatrixRotationX(-earthFlight_.NeutralPitch());
@@ -279,7 +300,20 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         const bool starting=!anchored_||initialPosePending_;
         const bool continuous=input.focused&&!starting&&!boardShuttle&&!anchorPending_&&!solarRecenterPending_&&trackingContinuous_&&
             elapsed>0.&&elapsed<=.25;
-        if(continuous&&EarthInHand()){
+        if(continuous&&earthFlight_.Landing()){
+            // The route owns locomotion. OpenXR still applies the live head
+            // orientation and the stereo eye offsets on the descending rig.
+            const auto& body=building_->Territory().Body();
+            solarPassage_.SetWorldHead(earthFlight_.Descend(body,elapsed));
+            locomotionTime_=input.targetDisplayTime;
+            if(!earthFlight_.Landing()){
+                building_->ResetVrBody();
+                buildingGravity_=true;betaPosture_=0;betaPostureOffset_=0.f;
+                respawnGripLock_=landingRelease_=true;
+                ++trackingRevision_;
+                DiagnosticLine("earth_arrival=landed\r\n");
+            }
+        }else if(continuous&&EarthInHand()){
             MoveEarthView(input,elapsed);
             solarPassage_.Advance({},Sub(raw->p,lastSolarRaw_.p),lastSolarTime_,input,false,true,
                                   earthFlight_.ViewPitch(),earthFlight_.Heading());
@@ -374,6 +408,11 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             anchored_=true;initialPosePending_=anchorPending_=solarRecenterPending_=false;
             locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
             if(revision)++trackingRevision_;
+        }
+        if(continuous&&earth&&earthFlight_.Returning()&&vehicles_){
+            PrepareArrival();
+            if(earthFlight_.Landing())
+                solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(*raw)));
         }
         lastSolarRaw_=*raw;
     }
@@ -633,10 +672,15 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     // locomotion can use this frame's thumbstick for turning or stance.
     const auto& controls=StandardVrActions();
     bool aboard=false,boardShuttle=false;
+    if(landingRelease_){
+        const auto move=input.Vector(controls.move);
+        if(move.x==0.f&&move.y==0.f)landingRelease_=false;
+        else input.State(controls.move).vector={};
+    }
     if(EarthInHand()){
         input.controlContext=ControlContext::Pedestrian;
         input.crossingCount=0;
-        SolarFrame(input,raw,trackingToWorld,{},input.Pressed(controls.recenter),false,0);
+        SolarFrame(input,raw,trackingToWorld,{},!earthFlight_.Landing()&&input.Pressed(controls.recenter),false,0);
         return false;
     }
     if(respawnGripLock_&&input.Analog(controls.grab,0)<.05f&&input.Analog(controls.grab,1)<.05f)respawnGripLock_=false;

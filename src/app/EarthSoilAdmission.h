@@ -191,8 +191,7 @@ public:
             for(size_t z=0;z<RecipeSide;++z)for(size_t x=0;x<RecipeSide;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto material=EarthMatter::RecipeAt(p,atlas_);
-                recipes_[z*RecipeSide+x]=material==Matter::FieldMaterial::Water?
-                    Matter::FieldMaterial::Asphalt:material;
+                recipes_[z*RecipeSide+x]=material;
             }
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
@@ -201,12 +200,12 @@ public:
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
             // One chart can straddle both muds and the firm shoreline.
-            // Asphalt here is the existing off-domain placeholder.
+            // Wet and dry columns may share the same physical chart.
             using Material=Matter::FieldMaterial;
             const bool island=enableTiming&&!timed_&&
                 std::any_of(recipes_.begin(),recipes_.end(),Matter::IslandMud)&&
                 std::all_of(recipes_.begin(),recipes_.end(),[](auto r){
-                    return Matter::IslandMud(r)||r==Material::Asphalt;
+                    return Matter::IslandMud(r)||r==Material::Water;
                 });
             if(island){
                 const bool marsh=std::find(recipes_.begin(),recipes_.end(),Material::PlanetMarsh)!=recipes_.end();
@@ -296,6 +295,9 @@ public:
         }
         double VisibleRelief(CellKey v)const{
             const double h=soil.GridHeight(v);
+            // The native mesh is the air/water interface. Keep the lowered
+            // hard floor in the contact solver only, including at tile seams.
+            if(patch.FieldAt(v)==Matter::FieldMaterial::Water)return std::max(0.,h);
             // The opaque slurry masks the submerged rut. Keep the displaced
             // banks and the true bed under the wheels. Test the four touching
             // columns so adjacent meshes agree even at a material boundary.
@@ -432,8 +434,8 @@ public:
         // A final sub-stride move can cross a chart boundary or a coast.
         // Acquire() can also have selected a different chart for a vehicle.
         const auto rel=viewer-surface_.body.center;
-        const bool land=rel.Length()>0.&&EarthMatter::Technical(rel,atlas_);
-        if(!lastProbe_||delta>=2.||land!=bool(active_)||(land&&active_&&Locate(rel)!=active_->key)){
+        const bool valid=rel.Length()>0.&&EarthMatter::Technical(rel,atlas_);
+        if(!lastProbe_||delta>=2.||valid!=bool(active_)||(valid&&active_&&Locate(rel)!=active_->key)){
             lastProbe_=viewer;
             clearance_=Clearance(viewer);
             Activate(viewer,clearance_);
@@ -482,11 +484,42 @@ public:
         auto* region=Admit(point);
         return region?regions_.at(region->key):nullptr;
     }
+    // CAPACITES spray packets, with positions in the permanent Earth frame.
+    struct Wake {
+        WorldPoint at,up;
+        double age,life,radius;
+        uint32_t seed,effect;
+    };
+private:
+    std::vector<Wake> wakes_;
+    uint32_t seed_{};
+    void WheelWater(Region& region,double dt){
+        auto& drive=region.drive;
+        drive.wakeClock=std::max(0.,drive.wakeClock-dt);
+        if(drive.wakeClock>0.){drive.wetContacts={};return;}
+        for(auto& wet:drive.wetContacts){
+            if(wet.depth>.008&&wet.speed>.08){
+                const auto k=region.patch.Key(wet.point);
+                const double level=region.Ground(wet.point)+region.patch.SurfaceDelta(k)+wet.depth;
+                const auto at=region.Position(wet.point,level+.013);
+                const auto up=surface_.body.Up(at);
+                wakes_.push_back({at,up,0.,.84,.38+std::min(.85,wet.speed*.14),++seed_,3});
+                const double force=std::clamp(wet.speed/11.,0.,1.5)*std::min(1.,wet.depth/.04);
+                if(force>.035)wakes_.push_back({at,up,0.,.24+.20*force,.08+.78*force,++seed_,2});
+                drive.wakeClock=std::clamp(.35-.06*wet.speed,.105,.35);
+            }
+            wet={};
+        }
+    }
+public:
+    const auto& Wakes()const{return wakes_;}
     void Tick(double dt){
+        std::erase_if(wakes_,[&](Wake& w){w.age+=dt;return w.age>=w.life;});
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
             region->Tick(dt);
+            WheelWater(*region,dt);
             stats_.passiveCells+=region->mobility.LastWork();
             stats_.snowTransfers+=region->mobility.LastSnowTransfers();
         }

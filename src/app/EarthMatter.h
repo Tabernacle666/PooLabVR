@@ -76,8 +76,9 @@ public:
             pages_[face]=std::move(patch);
         }
     }
-    static bool Technical(WorldPoint relative,const EarthAtlas& atlas){
-        return !atlas.At(relative).Water();
+    static bool Technical(WorldPoint relative,const EarthAtlas&){
+        // Every atlas biome now has physical support, including lakes and sea.
+        return EarthGeo::Dot(relative,relative)>0.;
     }
     const Matter::SoilPatch& Patch(unsigned face)const{return *pages_.at(face);}
     Matter::SoilPatch& Patch(unsigned face){return *pages_.at(face);}

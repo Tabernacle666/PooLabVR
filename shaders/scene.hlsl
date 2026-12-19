@@ -1358,7 +1358,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     [branch]if(hydro&&hydroSample.x>.001f){
         const float wet=saturate(hydroSample.x);
-        const float depth=12.f*hydroSample.y/max(wet,.001f);
+        // Resolve the hard bed through the shallow film at wheel scale.
+        // At orbital footprints preserve the existing filtered ocean colour.
+        const float nativeDepth=12.f*hydroSample.y/max(wet,.001f);
+        const float depth=earthSoil?lerp(EarthFilmDepth(),nativeDepth,geography.weight):nativeDepth;
         // Water surface normals in world metres, with phase/footprint shared
         // between both eyes. Keep long-wave structure and filter tiny ripples.
         const float2 p=i.uv*2.1f;

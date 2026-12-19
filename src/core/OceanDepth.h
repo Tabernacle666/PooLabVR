@@ -4,6 +4,10 @@
 // shelf continuously to dry soil, preserving the 12 m optical profile.
 #ifdef __cplusplus
 namespace OASIS {
+inline constexpr
+#endif
+float EarthFilmDepth(){return .04f;}
+#ifdef __cplusplus
 inline
 #endif
 float OceanDepth(float coast){

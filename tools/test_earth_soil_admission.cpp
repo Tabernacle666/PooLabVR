@@ -25,25 +25,29 @@ int main(int argc,char** argv){
         assert(r->patch.Read(r->patch.Key(p)).thicknessM>0.);
         assert(admission.Admit(g+planet.body.Up(g)*5000.)==r);
         assert(admission.Admit(g+planet.body.Up(g)*384400000.)==r);
-        assert(!admission.Admit(point(0.,-140.)));
-        assert(admission.ResidentRegions()==0);
+        assert(admission.Admit(point(0.,-140.)));
+        assert(admission.ResidentRegions()==1);
     }
     // Cross the globe via the viewer path alone, before any tyre or tool.
     std::array<bool,18> seen{};
     for(int lat=-89;lat<=89;++lat)for(int lon=-180;lon<180;++lon){
         const auto rel=EarthGeo::Direction(lat+.23,lon+.37)*Planet::Radius;
         const auto geo=atlas.At(rel);
-        assert(EarthMatter::Technical(rel,atlas)==!geo.Water());
+        assert(EarthMatter::Technical(rel,atlas));
         if(seen.at(geo.biome))continue;
         const auto g=point(lat+.23,lon+.37);
         const auto up=planet.body.Up(g);
         admission.Update(g+up*5001.);
-        assert(bool(admission.Active())==!geo.Water());
+        assert(bool(admission.Active()));
         admission.Update(g+up*5000.);
-        assert(bool(admission.Active())==!geo.Water());
+        assert(bool(admission.Active()));
         admission.Update(g+up*1.6);
         if(geo.Water()){
-            assert(!admission.Active()&&!admission.Floor(g));
+            assert(admission.Active()&&admission.Floor(g));
+            const auto& r=*admission.Active();
+            const auto k=r.patch.Key(r.Local(g));
+            assert(r.patch.Read(k).thicknessM==0.);
+            assert(std::abs(r.patch.WaterDepth(k)-EarthFilmDepth())<1.e-6);
         }else{
             auto* region=admission.Active();
             assert(region&&admission.Floor(g));
@@ -67,9 +71,9 @@ int main(int argc,char** argv){
     r->patch.Deposit(margin,snow);
     assert(r->patch.Edits().size()==before);
     const auto mass=r->patch.EditedVolumeDelta();assert(mass>0.);
-    assert(!admission.Admit(point(0.,-140.)));
-    assert(admission.ResidentRegions()==1);
+    assert(admission.Admit(point(0.,-140.)));
+    assert(admission.ResidentRegions()==2);
     assert(admission.Admit(desert)==r&&r->patch.EditedVolumeDelta()==mass);
-    assert(!admission.Admit(point(0.,-140.)));
-    std::cout<<"Sahara, both poles, metric chart, virgin eviction, retained material edit, ocean rejection OK\n";
+    assert(admission.Admit(point(0.,-140.)));
+    std::cout<<"Sahara, both poles, metric chart, virgin eviction, retained material edit, shallow lake and ocean OK\n";
 }

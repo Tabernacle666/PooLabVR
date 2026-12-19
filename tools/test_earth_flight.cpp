@@ -134,11 +134,11 @@ int main(int argc,char** argv){
     assert((body.Up(p)-before).Length()<1.e-10);
     const auto grabbed=body.Altitude(p);
     assert(std::abs(grabbed-fit*.975*.91)<1.e-5);
-    for(auto& hand:hands){hand.position.z-=.12;hand.position.y+=.06;}
+    for(auto& hand:hands){hand.position.z-=.09;hand.position.y+=.06;}
     run();
     assert(body.Up(p).z<0.);
     const auto pulled=body.Altitude(p);
-    assert(std::abs(pulled-grabbed*std::exp(-3.84))<1.e-5);
+    assert(std::abs(pulled-grabbed*std::exp(-2.88))<1.e-5);
     hands[0].pressure=0.;run(10);
     assert(std::abs(body.Altitude(p)-pulled)<1.e-5);
     hands[1].pressure=0.;run(16);

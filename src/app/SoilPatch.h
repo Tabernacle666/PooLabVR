@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilContact.h"
+#include "../core/OceanDepth.h"
 #include <compare>
 #include <array>
 #include <cstdint>
@@ -189,7 +190,7 @@ class SoilPatch {
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     uint64_t surfaceRevision_{};
-    bool dryPlanetField_{},settledSnow_{},islandMud_{},wheelSettlement_{};
+    bool nativeRelief_{},settledSnow_{},islandMud_{},wheelSettlement_{};
     // A physical wake event is distinct from a rendered surface revision.
     std::set<SoilCellKey> mobilityChanges_;
     bool InCore(SoilCellKey k)const{return k.x>=0&&k.y>=0&&k.x<width_&&k.y<height_;}
@@ -218,7 +219,10 @@ class SoilPatch {
         case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.60;c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
         case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
-        case FieldMaterial::Water:c.thicknessM=.18;c.history=BedHistory(Bed::Forgiving);break;
+        case FieldMaterial::Water:
+            // On Earth the water is a film over a rigid, non-excavable bed.
+            if(!nativeRelief_){c.thicknessM=.18;c.history=BedHistory(Bed::Forgiving);}
+            break;
         default:
             const auto bed=m==FieldMaterial::GrassFatal?Bed::Fatal:m==FieldMaterial::GrassSand?Bed::Sand:
                 (m==FieldMaterial::Marsh||m==FieldMaterial::Moss||m==FieldMaterial::GrassMud?Bed::Forgiving:Bed::Dry);
@@ -401,7 +405,7 @@ public:
                                   bool nativeRelief=false){
         // An external terrain already supplies the elevation of virgin land.
         // The workshop's 18 cm pool depression would open a step at every cut.
-        dryPlanetField_=nativeRelief;
+        nativeRelief_=nativeRelief;
         fieldMap_.reset();fieldProvider_=std::move(provider);forgivingField_=true;
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
@@ -411,7 +415,7 @@ public:
     void SetPlanetTrace(FieldMaterial kind){
         islandMud_=IslandMud(kind);
         wheelSettlement_=kind==FieldMaterial::PlanetSand||kind==FieldMaterial::PlanetMarsh;
-        dryPlanetField_=islandMud_||kind==FieldMaterial::PlanetSand||kind==FieldMaterial::PlanetSnow;
+        nativeRelief_=islandMud_||kind==FieldMaterial::PlanetSand||kind==FieldMaterial::PlanetSnow;
         settledSnow_=kind==FieldMaterial::PlanetSnow;
     }
     bool WheelSettlement()const noexcept{return wheelSettlement_;}
@@ -437,7 +441,8 @@ public:
             unsigned(FieldCorner(x+1,z+1)<0.)*4u|unsigned(FieldCorner(x+1,z)<0.)*8u;
     }
     double FieldHeight(double x,double z)const noexcept{
-        if(dryPlanetField_||!HasField())return 0.;
+        if(!HasField())return 0.;
+        if(nativeRelief_)return FieldAt(Key({x,z}))==FieldMaterial::Water?-EarthFilmDepth():0.;
         x/=FieldTileM;z/=FieldTileM;
         const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
         const double u=x-ix,v=z-iz,a=FieldCorner(ix,iz),d=FieldCorner(ix+1,iz+1);

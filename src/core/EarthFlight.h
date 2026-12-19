@@ -13,15 +13,17 @@ public:
     struct Hand { WorldPoint position{}; double pressure{}; bool tracked{}; };
     using Hands=std::array<Hand,2>;
     static constexpr double SlowHeight=200.;
+    static constexpr double ArrivalHeight=100000.,ArrivalSeconds=3.;
     static constexpr double Nadir=std::numbers::pi/2.;
 private:
-    enum class Mode { Flight, OpenHands, Ready, Held, Recoil };
+    enum class Mode { Flight, OpenHands, Ready, Held, Recoil, Landing };
     Mode mode_=Mode::Flight;
     unsigned held_{};
     WorldPoint last_{};
     double half_{},fit_{},exit_{},pitch_{},returnHeight_{};
     double pulse_{},time_{},recoilFrom_{};
-    bool radial_{};
+    bool radial_{},returning_{};
+    WorldPoint launch_{},touchdown_{};
     double eyeHeight_;
     double heading_{},neutralPitch_{};
     std::array<double,2> reach_{};
@@ -92,7 +94,7 @@ public:
     void Reset(){
         mode_=Mode::Flight;
         held_=0;reach_={};last_={};
-        radial_=false;
+        radial_=returning_=false;
         pitch_=returnHeight_=pulse_=time_=recoilFrom_=0.;
         heading_=neutralPitch_=0.;
     }
@@ -125,7 +127,7 @@ public:
     WorldPoint AfterTravel(const Planet& body,WorldPoint head,double clearance,double dt){
         const double h=body.Altitude(head);
         if(fit_>0.&&h>=fit_){
-            mode_=Mode::OpenHands;
+            mode_=Mode::OpenHands;returning_=false;
             pitch_=Nadir;
             return body.center+body.Up(head)*(Planet::Radius+fit_);
         }
@@ -138,6 +140,34 @@ public:
         pitch_+=std::clamp(target-pitch_,-dt*2.,dt*2.);
         return head;
     }
+    bool Returning()const{return returning_;}
+    void CancelArrival(){returning_=false;Interrupt();}
+    bool Landing()const{return mode_==Mode::Landing;}
+    bool WantsLanding(double clearance)const{
+        // Held registers the crossing before the last physical head delta.
+        return returning_&&!Landing()&&(mode_==Mode::Held||clearance<=ArrivalHeight+.001);
+    }
+    void BeginLanding(const Planet& body,WorldPoint head,WorldPoint site){
+        mode_=Mode::Landing;returning_=false;
+        launch_=head;touchdown_=site+body.Up(site)*eyeHeight_;
+        held_=0;reach_={};time_=0.;pitch_=Nadir;
+    }
+    WorldPoint Descend(const Planet& body,double dt){
+        time_=std::min(ArrivalSeconds,time_+dt);
+        const double t=time_/ArrivalSeconds;
+        if(time_>=ArrivalSeconds-1.e-9){
+            const auto eye=touchdown_;
+            Reset();
+            return eye;
+        }
+        // Equal ratios of remaining distance, with zero endpoint velocity.
+        // Keep the ground in view until the last part of the approach.
+        const double progress=Smooth(t);
+        const double start=body.Altitude(launch_),end=body.Altitude(touchdown_);
+        const double height=end+std::expm1((1.-progress)*std::log1p(std::max(0.,start-end)));
+        pitch_=Nadir*(1.-Smooth((t-.64)/.36));
+        return body.Surface(launch_+(touchdown_-launch_)*progress,height);
+    }
     // Hands are in the neutral tracking frame, before any locomotion or
     // virtual glove offsets. right and north are the transported screen axes.
     template<class Floor>
@@ -145,7 +175,7 @@ public:
                           const Hands& hands,double dt,Floor floor){
         double h=body.Altitude(head);
         auto up=body.Up(head);
-        if(mode_==Mode::Flight)return head;
+        if(mode_==Mode::Flight||Landing())return head;
         if(mode_==Mode::OpenHands){
             if(hands[0].pressure<.06&&hands[1].pressure<.06)mode_=Mode::Ready;
             return head;
@@ -182,7 +212,7 @@ public:
             h=recoilFrom_+(end-recoilFrom_)*Smooth(time_/.20);
             if(time_>=.20){
                 if(h<exit_){
-                    mode_=Mode::Flight;
+                    mode_=Mode::Flight;returning_=true;
                     radial_=true;
                     returnHeight_=h-floor(head);
                 }else mode_=Mode::OpenHands;
@@ -206,7 +236,13 @@ public:
             if(held_==3)h*=std::exp(32.*d.z);
             h=std::min(fit_,h);
             const auto point=body.center+up*(Planet::Radius+h);
-            h=std::max(h,floor(point)+eyeHeight_);
+            const double bed=floor(point);
+            // A fast pull may cross the entire atmosphere in one input sample.
+            if(held_==3&&h<=bed+ArrivalHeight){
+                h=std::min(body.Altitude(head),bed+ArrivalHeight);
+                returning_=true;
+            }
+            h=std::max(h,bed+eyeHeight_);
         }else return head;
         return body.center+up*(Planet::Radius+h);
     }

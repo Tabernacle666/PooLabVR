@@ -1,5 +1,6 @@
 #pragma once
 #include "TerrBench.h"
+#include "EarthArrival.h"
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
 #include "VehicleBikeSession.h"
@@ -61,7 +62,8 @@ class BetaVehicleManager {
         virtual void Lights(SceneLight&)const=0;
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
-        virtual void UpdateAudio(bool)=0;
+        virtual bool AwaitRider(const VehicleLab::RoadPose&)=0;
+        virtual void UpdateAudio(bool,float)=0;
         virtual void ResetParking()=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
@@ -244,14 +246,21 @@ class BetaVehicleManager {
             if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
             else return {};
         }
-        void UpdateAudio(bool enabled)override{
+        bool AwaitRider(const VehicleLab::RoadPose& pose)override{
+            if constexpr(requires{session_.AwaitRider(pose);})return session_.AwaitRider(pose);
+            return false;
+        }
+        void UpdateAudio(bool enabled,float gain)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
-                audio_->Update(session_.EngineSound());
+                auto sound=session_.EngineSound();
+                sound.gain*=gain;
+                audio_->Update(sound);
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
         }
     };
+    const TerrBenchFlora& flora_;
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
     XMFLOAT3 bigRedSpawn_;
     std::vector<std::unique_ptr<Slot>> slots_;
@@ -297,7 +306,7 @@ class BetaVehicleManager {
     }
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
-        :bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
+        :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
         if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
             bigRedTuning_=VehicleLab::FactoryFourTrax;
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
@@ -306,6 +315,23 @@ public:
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
+    }
+    bool ArrivalClear(const BuildingCampus& building,WorldPoint p,double radius)const{
+        if(!ReceptionHasTrees()||ReceptionTreeProfile==ReceptionTrees::None)return true;
+        return flora_.VehicleSpawnClear(building,{float(p.x),float(p.y),float(p.z)},float(radius),2.1f);
+    }
+    bool AwaitArrival(const Planet& body,const EarthArrival& arrival){
+        if(rider_||slots_.empty())return false;
+        switch(arrival.vehicle){
+        case ArrivalVehicle::FourTrax:{
+            const VehicleLab::RoadPose pose{body.Up(arrival.parking)*Planet::Radius,arrival.right,0.};
+            if(!slots_.front()->AwaitRider(pose))return false;
+            slots_.front()->Publish(poses_);
+            releaseBeforeBoard_=true;
+            earthResetCycle_=0;
+            return true;
+        }}
+        return false;
     }
     VehicleLab::RoadPose BigRedParking()const{return slots_.front()->Parking();}
     bool RestoreBigRed(const VehicleLab::RoadPose& p){
@@ -419,7 +445,17 @@ public:
         return owns;
     }
     void TrackingChanged(TrackingEvent e){for(const auto& slot:slots_)slot->TrackingChanged(e);}
-    void UpdateAudio(bool enabled){for(const auto& slot:slots_)slot->UpdateAudio(enabled);}
+    void UpdateAudio(bool enabled,const FrameInput* listener=nullptr){
+        for(const auto& slot:slots_){
+            float gain=1.f;
+            if(listener&&EarthFreeRoam()&&!slot->Mounted()){
+                const auto p=listener->head.p;
+                const double d=(WorldPoint{p.x,p.y,p.z}+listener->headResidual-slot->SeatPosition()).Length();
+                gain=float(1.5/std::max(1.5,d));
+            }
+            slot->UpdateAudio(enabled,gain);
+        }
+    }
     RenderContributions Bind(RenderContributions base){
         base_=base;base.context=this;
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){

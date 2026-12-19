@@ -128,6 +128,9 @@ class AtcSoilDrive {
 public:
     AtcSoilSetup setup{};
     FourTraxPrint tirePrint;
+    struct WetContact {Matter::Tangent2 point;double speed,depth;};
+    std::array<WetContact,4> wetContacts{};
+    double wakeClock{};
     std::array<double,4> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
     explicit AtcSoilDrive(AtcSoilSetup s):setup(s){}
     void SetRoadPlane(double height,double pitch,double roll,double yaw,double waterDepth){
@@ -297,7 +300,7 @@ public:
         .5*setup.pitchInertia*pitchRate_*pitchRate_+.5*setup.rollInertia*rollRate_*rollRate_+setup.massKg*setup.gravity*heave_;}
     std::array<double,4> supportHeightM{},supportSlope{},supportForceN{};
     double undersideLoadN{},undersideGapM{};
-    void ClearContacts(){tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
+    void ClearContacts(){wetContacts={};wakeClock=0.;tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
 
     // Only soil contact keys and tread registrations belong to a region.
     // Keep the body in its vertical datum and rotate tire strain into the new axes.
@@ -447,10 +450,12 @@ public:
             rollMoment+=side*totalY+s.centerOfMassHeightM*(cosY*totalX-sinY*totalZ);
             const double torque=-traction*Radius(i);
             if(Front(i))frontTorque+=torque;else rearTorque+=torque;
+            wetContacts[i]={};
             const double water=patch_?patch_->WaterDepth(key):0.;
             if(water>0.){
                 const double immersion=std::clamp(water,0.,2.*Radius(i));
                 const double speed=std::hypot(wx,wz);
+                if(load>0.)wetContacts[i]={center,std::max(speed,std::abs(peripheral)),water};
                 const double drag=.5*1000.*1.1*f.width*immersion*speed;
                 fx-=drag*wx;fz-=drag*wz;
                 moment+=f.offset.y*(-drag*wx)-f.offset.x*(-drag*wz);

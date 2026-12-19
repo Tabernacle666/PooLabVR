@@ -76,6 +76,22 @@ class SurfaceSupply {
     std::vector<Edit> edits_;
     std::set<GpuTileKey> preparingKeys_;
     double soilTime_{};
+    std::vector<SoilSprayBlock> waterBlocks_;
+    void PublishWater(Graphics& graphics){
+        const bool clear=!waterBlocks_.empty();
+        waterBlocks_.clear();
+        for(const auto& w:technical_->Wakes()){
+            const auto p=SplitPosition(w.at);
+            // Same packed planetary water, impact and ring flags as CAPACITES.
+            const uint32_t code=3u|4u|8u|(w.effect<<4)|0xffdc9900u;
+            const float grain=w.effect==3?.018f:.018f*float(w.radius);
+            waterBlocks_.push_back({{p.high.x,p.high.y,p.high.z,float(w.radius)},
+                {float(w.up.x),float(w.up.y),float(w.up.z),float(w.age/w.life)},
+                {p.low.x,p.low.y,p.low.z,0.f},
+                {w.seed*2654435761u,64u,code,std::bit_cast<uint32_t>(grain)}});
+        }
+        if(clear||!waterBlocks_.empty())graphics.SetSoilSpray(waterBlocks_);
+    }
     size_t visibleLeaves_{},detailSlots_{},poolSlots_{};
     struct DetailGroup {
         Leaves leaves;
@@ -825,6 +841,7 @@ public:
         demand_=std::move(desired);
         const auto soilStart=Clock::now();
         UpdateTechnical(viewer,time,projection,residencyChanged,view,dt>0.?displacement:WorldPoint{});
+        if(technical_)PublishWater(graphics);
         const auto now=Clock::now();
         if(technical_){
             const double ms=duration<double,std::milli>(now-soilStart).count();

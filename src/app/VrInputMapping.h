@@ -74,6 +74,8 @@ class StandardVrInput {
     SolarPassage solarPassage_;
     EarthFlight earthFlight_{PedestrianEyeHeight};
     double EarthFloor(WorldPoint point)const;
+    bool landingRelease_{};
+    void PrepareArrival();
     void MoveEarthView(const FrameInput&,double elapsed);
     bool tubeEnabled_{},tubeInside_{},tubeExitPending_{};
     XMFLOAT3 tubePortal_{},tubeBody_{},tubeRawPivot_{};

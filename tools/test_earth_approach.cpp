@@ -63,10 +63,10 @@ int main(int argc,char** argv){
         if(!atlas.At(up*Planet::Radius).Water())continue;
         const auto eye=g+up*3000.;
         const auto p=EarthApproach::Ground(planet,eye,east-up*.92,3000.);
-        if(!p||!EarthMatter::Technical(*p-planet.body.center,atlas))continue;
+        if(!p||atlas.At(*p-planet.body.center).Water())continue;
         EarthSoilAdmission soil(atlas,planet);
         cycle(soil,eye,{east,EarthGeo::Direction(90.,lon),up,-1,1,-1,1});
-        assert(!soil.Active()&&!soil.Floor(g)&&soil.Floor(*p));
+        assert(soil.Active()&&soil.Floor(g)&&soil.Floor(*p));
         std::cout<<"Coast over water at lon="<<lon<<", land ahead prepared\n";
         return 0;
     }

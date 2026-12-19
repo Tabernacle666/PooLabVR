@@ -3069,7 +3069,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         if(vehicles){
-            vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
+            vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input);
             if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),frame.input.targetDisplayTime,
                 [&](uint32_t id,auto contacts){return graphics.CrushContinentalGrass(id,contacts);});
         }
@@ -4085,7 +4085,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         // Skip the entire botanical catalogue and population in Earth free roam.
         PlanetComposition=ReceptionComposition::Ground;
         ReceptionTreeProfile=ReceptionTrees::None;
-        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_land plants=0 spawn=Montreal boost=agl_200m orbit=stereo_90pct\r\n");
+        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes water_cm=4 arrival_s=3 plants=0 spawn=Montreal boost=agl_200m orbit=stereo_90pct\r\n");
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;

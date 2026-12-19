@@ -10,7 +10,7 @@ namespace OASIS {
 // native soil vertices and botanical roots, independently of the current eye,
 // chart, residency or LOD. Positive values are on the water side.
 struct OceanGeography {
-    static float Depth(float coast){return OceanDepth(coast);}
+    static float Depth(float coast){return EarthFreeRoam()?(coast>0.f?EarthFilmDepth():0.f):OceanDepth(coast);}
     static float Coast(WorldPoint relative){
         if(EarthFreeRoam())return ActiveEarthAtlas->At(relative).Water()?100.f:-100.f;
         if(FirstPlanetReception)return -1.f;

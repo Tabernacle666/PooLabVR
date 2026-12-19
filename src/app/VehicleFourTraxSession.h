@@ -144,7 +144,7 @@ class FourTraxSession final {
         Rotate("TRX_BRAKE_R",{0,1,0},command_.front*.35);
         Rotate("TRX_REAR_BRAKE_PEDAL",{1,0,0},command_.rear*.35);
         Rotate("TRX_SHIFT",{1,0,0},(int(vehicle_.gear)>int(previous)?1:int(vehicle_.gear)<int(previous)?-1:0)*.35);
-        Rotate("TRX_IGNITION",{0,1,0},rider_.Seated()?.35:0.);
+        Rotate("TRX_IGNITION",{0,1,0},vehicle_.engineRunning?.35:0.);
     }
     bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
         const auto& actions=StandardVrActions();
@@ -210,7 +210,7 @@ class FourTraxSession final {
                       front,rear?1.:0.,
                       AtcShift(command_.gear,step,vehicle_.speed)};
         }
-        accumulated_+=(rider_.Running()||demo_)?dt:0.;
+        accumulated_+=((rider_.Seated()&&rider_.Running())||demo_)?dt:0.;
         double frontRadians=0.,rearRadians=0.;
         bool firstStep=true,steppedOnSoil=false;
         while(accumulated_>=FourTraxDynamics::Tick&&!Complete()){
@@ -377,7 +377,16 @@ public:
         Apply({},0.,0.,vehicle_.gear);
         return true;
     }
+    bool AwaitRider(const RoadPose& parking){
+        if(Mounted()||!RestoreParking(parking))return false;
+        rider_.StartParked();
+        vehicle_.SetEngine(false);
+        vehicle_.SetEngine(true);
+        Apply({},0.,0.,vehicle_.gear);
+        return true;
+    }
     void Relocate(float x,float z,float yaw=0.f) {
+        if(!Mounted()&&rider_.Running()){rider_.ResetSeat();vehicle_.SetEngine(false);}
         if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}
         ++grassRelocation_;
