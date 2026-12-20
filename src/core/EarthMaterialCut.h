@@ -146,7 +146,22 @@ public:
         const auto q=EarthGeo::Geographic(mid-center);
         if(!Kenogami::Inside(q.lat,q.lon)){emit(a,b,c);return;}
         const auto col=atlas.Hydrography().Query(q.lat,q.lon);
-        if(col.Margin()>1.03*radius){emit(a,b,c);return;}
+        // Measure a 10 m change of land use only on dry faces. Keep the
+        // original subdivisions at surveyed banks and rights of way.
+        const bool clear=col.Margin()>1.03*radius;
+        const auto coverBoundary=[&](){
+            if(radius<=10.||pixel>=10./16.||col.Wet()>0.||col.wetland>0.||
+               col.clearing>0.||col.launch<23.||col.bank> -4.)return false;
+            const auto land=atlas.Hydrography().Land(q.lat,q.lon);
+            if(!land||(land>>5)*10.>1.03*radius)return false;
+            const auto differs=[&](WorldPoint p){
+                const auto v=EarthGeo::Geographic(p-center);
+                const auto id=atlas.Hydrography().Land(v.lat,v.lon)&31;
+                return id&&id!=(land&31);
+            };
+            return differs(a)||differs(b)||differs(c);
+        };
+        if(clear&&!coverBoundary()){emit(a,b,c);return;}
         // Preserve both edges of the narrowest dry channel at native
         // resolution. Elsewhere the bank remains continuous inside a face.
         if(native&&radius<=3.&&std::abs(col.trail)>radius&&std::abs(col.stream)>radius&&
@@ -168,7 +183,7 @@ public:
                 (std::abs(col.wetland)<=radius&&std::abs(col.wetland)<40.)||
                 (std::abs(col.clearing)<=radius&&std::abs(col.clearing)<40.)||
                 (std::abs(col.bank+4.)<=radius&&col.bank> -40.&&pixel<4.));
-            if(!shore&&!strip){emit(a,b,c);return;}
+            if(!clear&&!shore&&!strip&&!coverBoundary()){emit(a,b,c);return;}
         }
         const auto ab=(a+b)*.5,bc=(b+c)*.5,ca=(a+c)*.5;
         Regional(a,ab,ca,emit,native);Regional(ab,b,bc,emit,native);

@@ -36,3 +36,60 @@ c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami.cpp src/app/VehicleE
 - Gouvernement du Québec, MRNF, [GRHQ](https://www.donneesquebec.ca/recherche/fr/dataset/grhq), [région 06](https://diffusion.mern.gouv.qc.ca/diffusion/RGQ/Vectoriel/Carte_Topo/Local/GRHQ/FGDB/06/06.zip). Gouvernement du Québec, MELCCFP, [Cartographie des milieux humides potentiels](https://www.donneesquebec.ca/recherche/dataset/milieux-humides-potentiels). [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Extraits, reprojection, simplification et calcul des largeurs pour le jeu.
 - Axes indépendants © [les contributeurs d’OpenStreetMap](https://www.openstreetmap.org/copyright), via [OpenInfraMap](https://openinframap.org/about), [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Couche source axes_osm.geojson incluse. Emprises estimées et piste de jeu dérivée fournies avec le compilateur. Le périmètre contient aussi des indices visuels issus de données Copernicus Sentinel modifiées (2026).
 - [GLO-30 W072](https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N48_00_W072_00_DEM/Copernicus_DSM_COG_10_N48_00_W072_00_DEM.tif) et [W073](https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N48_00_W073_00_DEM/Copernicus_DSM_COG_10_N48_00_W073_00_DEM.tif). Contains modified Copernicus DEM data (2021), © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA. All rights reserved.
+
+## Occupation du sol, campagne 2026
+
+La zone de mesure est le triangle de 100,6794 km² en projection transverse de Mercator locale centrée sur 48,375° N et 71,79° O, ellipsoïde GRS80. Joindre les trois repères dans cette projection avant de découper les parcelles. À la limite nord, la parcelle 6298854 entre sur 0,16 ha. Une intersection directe en degrés la manque. Le rectangle de calcul englobe aussi le départ et les abords du lac, hors des totaux.
+
+La BDPPAD recoupe 220 parcelles sur 1 834,73 ha, dont 17 avec le blé en première production, 9 avec le canola, 6 avec le pâturage et 33 avec le foin. 48 ne renseignent pas le premier code. La parcelle 6279097 annonce 50 % de foin. Ces 49 parcelles prennent une teinte par parcelle selon l'indice de végétation moyen, sans attribution de culture. Pour les autres, l'apparence entière représente la culture majoritaire de 2026. Les couleurs estivales évoquent la floraison ou la maturité sans simuler un calendrier unique.
+
+| ID local | Usage | État |
+|---|---|---|
+| 1 à 12 | Pâturage, blé, canola, foin, avoine, orge, maïs, soya, pommes de terre, maraîchage, autres cultures et jachères | Herbe technique et teintes par groupe |
+| 13, 21, 22 | Champ sans majorité identifiable, sec ou vert | Herbe, estimation spectrale |
+| 14, 15 | Boisé, lisière | Mousse et herbe, arbres admissibles à terme |
+| 16, 20 | Milieu ouvert, indéterminé | Herbe, sans arbres |
+| 17, 18, 19 | Sol exposé, surface aménagée probable, emprise routière | Terre sèche provisoire, sans chaussée ni bâtiment |
+
+La palette partagée est dans `src/core/EarthCover.inc`. Les entrées sont indépendantes des 17 biomes. Le rendu reçoit 26 + ID local. La terre mise à nu et les dépôts restent prioritaires lors de la déformation. Le journal d'atterrissage expose `land`. La photo reste hors du jeu. Le moteur lit une grille de 4 440 × 1 334 octets, alignée en degrés, depuis 72,08° O et 48,32° N vers le nord-est, à 7 400 colonnes et 11 120 lignes par degré. Les cinq bits bas stockent l'ID et les trois autres la distance conservatrice au prochain contour en cellules.
+
+L'eau, la grève, les milieux humides potentiels, la piste et les couloirs techniques conservent la priorité. L'export de contrôle les numérote de 23 à 27 dans cet ordre. AQréseau réserve 10 m de chaque côté des nationales et 6 m ailleurs. Ces largeurs de travail sur 64,81 km d'axes dans le triangle seront à remplacer par les emprises réelles d'urbanisme. Les cultures passent ensuite, avant la classification des autres surfaces.
+
+Les seuls candidats aux arbres dans le secteur combinent couvert arboré WorldCover, NDVI supérieur à 0,48, moyenne RVB inférieure à 86 et au moins trois cellules candidates sur neuf, cellule centrale comprise. La lisière correspond au premier rang de cellules après exclusion des routes et champs. Le masque est une hypothèse à contrôler, particulièrement près des coupes, des courtes haies et des chalets. Aucun peuplement activé. En comptant les centres des cellules après arbitrage moteur et en normalisant à la surface du triangle, on trouve 61,30 km² de boisés et 2,97 km² de lisières. Ensemble, en connexité par côtés, 91 fragments atteignent 0,5 ha. Le plus grand couvre 11,30 km². La résolution de la grille peut scinder ou relier des îlots réels.
+
+### Contrôles terrain à lever
+
+| Repère | Latitude N | Longitude O | Indice et doute |
+|---|---:|---:|---|
+| A | 48,369685 | 71,701959 | Excavation claire au sud du 3e Rang, roche ou sable |
+| B | 48,378768 | 71,884932 | Cour à l'est de la route Saint-André, matériaux ou bois |
+| C | 48,375171 | 71,788176 | Parcelle 6279672 au nord du 4e Rang, deux productions non précisées |
+| D | 48,362038 | 71,556584 | Boucles près du départ, circuit à confirmer hors triangle |
+
+### Coût et essais
+
+La subdivision supplémentaire teste les variations entre centre et sommets des faces sèches de rayon supérieur à 10 m. Pour la sélection distante, elle intervient quand 10 m dépassent 16 unités de projection MG2, soit moins de 0,625 m par unité. Les IDs restent lus au centre des faces plus grossières. Les limites peuvent donc être anguleuses et les rubans étroits se perdre. Ce réglage concerne uniquement le raffinement des nouveaux contours. Au départ, projection 1 472, la première coupe à 8 m de rayon et quatre unités de projection donnait 2 370 493 triangles distants. La coupe retenue en donne 553 909 comme avant. En projection 3 072, elle passe de 1 665 362 à 1 667 261.
+
+Avec la même requête de pages natives de 1 km que le test de charge, le comptage de Regional en mode natif donne au départ 211 185 puis 239 376 triangles. Dans le champ de canola à 48,384164° N et 71,796959° O, il passe de 195 147 à 228 732. Ces nombres décrivent la géométrie source demandée, avant visibilité et sans mesure du temps GPU.
+
+### Sources du couvert et reconstruction
+
+- Gouvernement du Québec, La Financière agricole du Québec, [BDPPAD 2026](https://www.fadq.qc.ca/fileadmin/geo4tb/BDPPAD/BDPPAD_V03_2026.zip) du 2 décembre et MRNF, [AQréseau](https://www.donneesquebec.ca/recherche/dataset/adresses-quebec), novembre 2026. Extraits régionaux de géométries et d'attributs, reprojection et classification. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+- © ESA WorldCover consortium, [WorldCover 2021 v200](https://doi.org/10.5281/zenodo.7254221), CC BY 4.0, extraction et reclassement. Contient des données Copernicus Sentinel modifiées (2026), scène S2C_18UYU_20260926_0_L2A. Les seuils sont locaux et empiriques.
+
+Pour reproduire le paquet depuis la racine du dépôt avec les dépendances précédentes, utiliser les TIFF complets de cette acquisition. Les entrées vectorielles datées sont jointes pour conserver les limites de parcelles et de voirie.
+
+```sh
+python -m zipfile -e assets/earth/kenogami-cover-inputs.zip cover-input
+base=https://sentinel-cogs.s3.us-west-2.amazonaws.com/sentinel-s2-l2a-cogs/18/U/YU/2026/9/S2C_18UYU_20260926_0_L2A
+curl -fL "$base/B04.tif" -o cover-input/red.tif
+curl -fL "$base/B08.tif" -o cover-input/nir.tif
+curl -fL "$base/TCI.tif" -o cover-input/tci2.tif
+for id in 072 075; do
+    curl -fL "https://esa-worldcover.s3.eu-central-1.amazonaws.com/v200/2021/map/ESA_WorldCover_10m_2021_v200_N48W${id}_Map.tif" -o "cover-input/wc$id.tif"
+done
+python tools/build_kenogami_cover.py cover-input assets/earth/pack/kenogami-cover.tar.xz
+cmake -DSOURCE_ROOT=assets/earth -DTARGET_ROOT=earth-test -P tools/stage_earth.cmake
+c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_cover.cpp -o cover-test
+./cover-test earth-test ids.bin
+```

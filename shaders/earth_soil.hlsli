@@ -8,6 +8,9 @@ uint EarthPaint(float biome){
 #define BIOME(id,rgb,bed) case id+1: return (Earth_##bed<<24)|rgb;
 #include "../src/core/EarthBiomes.inc"
 #undef BIOME
+#define COVER(id,name,rgb,bed) case id+26: return (Earth_##bed<<24)|rgb;
+#include "../src/core/EarthCover.inc"
+#undef COVER
         case 19:return 0x019E988Du; // gravel
         case 20:return 0x02E3AD65u;
         case 21:return 0x018B6E50u; // exposed earth

@@ -244,10 +244,10 @@ class SurfaceSupply {
             const auto ground=ActiveEarthAtlas->At(geo);
             std::snprintf(line,sizeof(line),
                 "planet_landing lat=%.6f lon=%.6f biome=%u floor=%d distance_m=%.3f native_route=%d contact_requested=%d detail_group_route=%d "
-                "facies=%u river=%d ocean_m=%.1f rock_m=%.2f glim=%u koppen=%u flora=%u fauna=%u\r\n",
+                "facies=%u land=%u river=%d ocean_m=%.1f rock_m=%.2f glim=%u koppen=%u flora=%u fauna=%u\r\n",
                 geo.lat,geo.lon,unsigned(ground.biome),int(bool(floor)),
                 floor?(*floor-previous_).Length():-1.,int(native),int(bool(contact_)),int(detail),
-                unsigned(ground.facies),int(crust.riverAxis),crust.oceanDepthM.value_or(-1.f),crust.rockDepthM.value_or(-1.f),
+                unsigned(ground.facies),unsigned(ground.land),int(crust.riverAxis),crust.oceanDepthM.value_or(-1.f),crust.rockDepthM.value_or(-1.f),
                 unsigned(crust.lithology),unsigned(crust.koppen),unsigned(crust.flora),unsigned(crust.fauna));
             DiagnosticLine(line);
         }
@@ -473,8 +473,9 @@ class SurfaceSupply {
                 }
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
-                    const auto sample=leaf->mixedBank?ActiveEarthAtlas->At((a.point+b.point+c.point)*(1./3.)-surface.body.center):
+                    auto sample=leaf->mixedBank?ActiveEarthAtlas->At((a.point+b.point+c.point)*(1./3.)-surface.body.center):
                         EarthSample{leaf->biome,0.f,1.f,leaf->facies};
+                    if(!leaf->mixedBank)sample.land=leaf->land;
                     const float biome=EarthDetailClass(sample,leaf->cover[cell]);
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);

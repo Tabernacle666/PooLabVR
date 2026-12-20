@@ -57,6 +57,12 @@ struct KenogamiLaunch {
 };
 // RESOLVE biome numbers are deliberately kept, with 0=ocean, 15=permanent
 // snow/ice (also high elevation), 16=inland water. The ID is not an RGB colour.
+enum class EarthCover:uint8_t {
+    None=0,
+#define COVER(id,name,rgb,bed) name=id,
+#include "EarthCover.inc"
+#undef COVER
+};
 struct EarthSample {
     static constexpr uint8_t MontrealMud=17; // runtime override, never stored in the source atlas
     uint8_t biome{}; float height{};
@@ -66,8 +72,17 @@ struct EarthSample {
     // Signed horizontal distance, positive in water. 100 denotes the
     // pre-existing global coast encoding outside regional hydrography.
     float bank=100.f,waterDepth=0.f;
+    EarthCover land=EarthCover::None;
     bool Regional()const{return bank!=100.f;}
     EarthBed Bed()const{
+        if(land!=EarthCover::None){
+            switch(land){
+#define COVER(id,name,rgb,bed) case EarthCover::name:return EarthBed::bed;
+#include "EarthCover.inc"
+#undef COVER
+            default:break;
+            }
+        }
         switch(facies){
         case EarthFacies::Strand:return EarthBed::Strand;
         case EarthFacies::Scree:return EarthBed::Scree;
@@ -81,6 +96,9 @@ struct EarthSample {
     bool Tropical()const{return biome==1;}
     float TreeWeight()const{
         if(facies!=EarthFacies::Native)return 0.f;
+        if(land==EarthCover::Woodland)return 1.f;
+        if(land==EarthCover::WoodEdge)return .38f;
+        if(land!=EarthCover::None||Regional())return 0.f;
         switch(biome){case 1:case 2:case 3:case 4:case 5:case 6:return 1.f;
         case 7:return .28f;case 8:return .12f;case 9:return .18f;case 10:return .08f;
         case 11:return .04f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
@@ -264,6 +282,7 @@ public:
                 else if(col.wetland>0.)s.biome=9;
                 else if(col.trail>0.)s.biome=7;
                 else if(col.clearing>0.)s.biome=8;
+                else s.land=EarthCover(lakes_.Land(c.lat,c.lon)&31);
             }
             return s;
         }

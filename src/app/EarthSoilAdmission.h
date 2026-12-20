@@ -74,6 +74,7 @@ public:
         Matter::FieldMaterial substrate{};
         uint8_t biome{};
         EarthFacies facies{};
+        EarthCover land{};
         bool mixedBank{};
         FourTraxPrint::Image print;
         Matter::Tangent2 Local(WorldPoint p)const{
@@ -342,7 +343,7 @@ public:
             l.key=k;l.region=key;l.center=surface_.body.center;l.up=up;l.east=east;l.north=north;
             // One geographic lookup per 2 m recipe instead of per triangle.
             const auto sample=atlas_.At(l.Mid()-l.center);
-            l.biome=sample.biome;l.facies=sample.facies;
+            l.biome=sample.biome;l.facies=sample.facies;l.land=sample.land;
             l.mixedBank=sample.Regional()&&std::abs(sample.bank)<=1.5;
             for(int y=0;y<=N;++y)for(int x=0;x<=N;++x){
                 const CellKey v{k.x*N+x,k.y*N+y};

@@ -17,7 +17,8 @@ class Kenogami {
     struct Edge { float x,y,u,v,width,kind; };
     static_assert(sizeof(Edge)==24);
     std::vector<int16_t> dem_;
-    std::vector<uint8_t> flags_;
+    std::vector<uint8_t> flags_,land_;
+    static constexpr int LandW=4440,LandH=1334;
     std::vector<Edge> edges_;
     std::vector<uint32_t> first_,refs_;
     template<class F> void Bins(const Edge& e,F use)const{
@@ -44,6 +45,12 @@ public:
             for(size_t i=0;i<bytes;++i){hash^=uint8_t(p[i]);hash*=1099511628211ull;}
         };
         read(dem_,N*(H*3+1));read(flags_,W*H);read(edges_,count);
+        f.close();
+        f.open(dir/"kenogami-cover.bin",std::ios::binary);
+        if(!f.read(tag,8)||std::string_view(tag,8)!="LAND0001")
+            throw std::runtime_error("TERRE: missing/invalid kenogami-cover.bin");
+        read(land_,LandW*LandH);
+        for(auto v:land_)if(!(v&31)||(v&31)>22)throw std::runtime_error("TERRE: invalid land cover");
         first_.resize(W*H+1);
         for(const auto& e:edges_){
             if(!(std::abs(e.x)<70000&&std::abs(e.u)<70000&&std::abs(e.y)<24000&&std::abs(e.v)<24000&&
@@ -54,6 +61,13 @@ public:
         for(size_t i=1;i<first_.size();++i)first_[i]+=first_[i-1];
         refs_.resize(first_.back());auto cursor=first_;
         for(uint32_t j=0;j<count;++j)Bins(edges_[j],[&](int i){refs_[cursor[i]++]=j;});
+    }
+    // Lower five bits select the cover. Upper three give a lower bound
+    // on the distance to a change of class in tens of metres.
+    uint8_t Land(double lat,double lon)const{
+        const double x=(lon+72.08)*7400.,y=(lat-48.32)*11120.;
+        if(x<0.||x>=LandW||y<0.||y>=LandH)return 0;
+        return land_[int(y)*LandW+int(x)];
     }
     struct Column {
         double elevation,blend,bank,stream,wetland,trail,clearing,launch;

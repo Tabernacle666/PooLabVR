@@ -100,7 +100,7 @@ inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
 // per vertex would alias every triangle spanning more than one repeat.
 inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float biome){
     // EarthBarrenColor computes broad non-periodic pigment in world XZ.
-    if(biome==20.f||biome==22.f||(biome>=23.f&&biome<=26.f)||
+    if((biome>=43.f&&biome<=45.f)||biome==20.f||biome==22.f||(biome>=23.f&&biome<=26.f)||
        (biome>=1.f&&biome<=17.f&&(EarthBiomes[unsigned(biome)-1].bed==EarthBed::Sable||
                                    EarthBiomes[unsigned(biome)-1].bed==EarthBed::Neige)))
         return {float(p.x/2.1),float(p.z/2.1)};
@@ -113,6 +113,7 @@ inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float bi
 // Each virgin cell retains the atlas ID. A different exposed layer may
 // override it after excavation or deposition. Water never reveals the bed.
 inline float EarthClass(EarthSample geo){
+    if(geo.land!=EarthCover::None)return 26.f+float(geo.land);
     if(geo.facies!=EarthFacies::Native)return 22.f+float(geo.facies);
     return geo.biome==EarthSample::MontrealMud?26.f:float(geo.biome)+1.f;
 }
