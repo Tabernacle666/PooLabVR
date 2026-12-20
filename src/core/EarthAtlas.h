@@ -308,6 +308,9 @@ public:
                 const auto zone=MontrealZone(rel)&7u;
                 if(zone>=1u&&zone<=4u)d.biome=EarthSample::MontrealMud;
                 else if(zone==5u)d.biome=16u;
+                // The legacy local grid replaces the coast and elevations,
+                // but has no river bits. Preserve mapped axes on wet ground.
+                d.riverAxis=d.Water()&&s.riverAxis;
                 if(auto h=montreal_.Height(c.lat,c.lon)){
                     const auto f=std::clamp(std::min({c.lon+74.03,-73.42-c.lon,c.lat-45.37,45.74-c.lat})/.025,0.,1.);
                     // Water is a simple surface, not a bathymetric collision bottom.

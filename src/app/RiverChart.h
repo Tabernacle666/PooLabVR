@@ -1,20 +1,58 @@
 #pragma once
 #include "RiverReach.h"
+#include <memory>
 #include "SoilPatch.h"
 #include "../core/KenogamiSurvey.h"
 
 namespace OASIS {
-// Maps a single, permanent soil chart to stream coordinates. The field never
-// follows a hand, a wheel or a camera. It is created only at ground contact.
+// Persistent, planet-relative anchor. A reach can cross several soil pages,
+// but its water inventory and inlet/outlet are integrated exactly once.
+struct RiverSite {
+    WorldPoint center,along;
+    double datum;
+    std::shared_ptr<RiverReach> state;
+    bool stocked{};
+    // A surveyed vector has priority. Else infer a tangent from the principal
+    // direction of neighbouring occupied 1/480 degree river-mask samples.
+    // A wet pixel alone (lake, marsh, ocean) is never a river source.
+    static Kenogami::Axis Axis(const EarthAtlas& atlas,EarthGeo::Coord c){
+        const auto sample=atlas.At(c);
+        if(sample.Regional()){
+            const auto& map=atlas.Hydrography();
+            if(map.Query(c.lat,c.lon).bank>0.)return {};
+            return map.Reach(c.lat,c.lon);
+        }
+        if(!sample.riverAxis)return {};
+        const double scale=std::cos(c.lat*EarthGeo::Rad);
+        double xx=0.,xy=0.,yy=0.;
+        const auto neighbour=[&](int x,int y){
+            return EarthGeo::Coord{std::clamp(c.lat+y/480.,-90.,90.),std::remainder(c.lon+x/480.,360.)};
+        };
+        for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x){
+            if((x||y)&&atlas.At(neighbour(x,y)).riverAxis){
+                xx+=x*x*scale*scale;xy+=x*y*scale;yy+=y*y;
+            }
+        }
+        const double dx=atlas.At(neighbour(-1,0),false).height-atlas.At(neighbour(1,0),false).height;
+        const double dy=atlas.At(neighbour(0,-1),false).height-atlas.At(neighbour(0,1),false).height;
+        const double angle=std::hypot(xx-yy,2.*xy)>1.e-6?.5*std::atan2(2.*xy,xx-yy):std::atan2(dy*scale,dx);
+        const double e=std::cos(angle),n=std::sin(angle);
+        const double sign=e*dx+n*dy*scale<0.?-1.:1.;
+        return {c.lat,c.lon,e*sign,n*sign,1.5};
+    }
+};
+
+// Local metric projection of the same reach on each intersected chart.
 struct RiverChart {
     using XY=Matter::Tangent2;
     using Point=RiverReach::Point;
     static constexpr double Apron=1.;
     XY center,along;
     double datum;
-    RiverReach flow;
-    RiverChart(XY origin,XY tangent,double altitude,double width,double slope)
-        :center(origin),along(tangent),datum(altitude),flow(width,slope){}
+    std::shared_ptr<RiverReach> state;
+    RiverReach& flow;
+    RiverChart(XY origin,XY tangent,const RiverSite& site)
+        :center(origin),along(tangent),datum(site.datum),state(site.state),flow(*state){}
     XY Local(Point p)const{
         return {center.x+p.s*along.x-p.n*along.y,center.y+p.s*along.y+p.n*along.x};
     }
@@ -33,22 +71,18 @@ struct RiverChart {
         const double t=std::max(0.,d/Apron);
         return std::lerp(datum+flow.Bed(p),native,t*t*(3.-2.*t));
     }
+    // A coarse global river pixel includes both banks. Reserve the dry
+    // approach beyond the wet solver's edge for the rider and the ATV.
+    static bool Approach(Point p){
+        return std::abs(p.s)<3.&&p.n<=-RiverReach::Bank&&p.n> -7.25;
+    }
     double Sample(XY v,bool moisture)const{
         const auto p=Coordinates(v);
-        if(!RiverReach::Inside(p))return -1.;
+        if(!RiverReach::Inside(p))return !moisture&&Approach(p)?0.:-1.;
         const auto& c=flow.At(p);
         if(!moisture)return c.water;
         return std::abs(p.n)<=flow.radius+.45?c.moisture:-1.;
     }
-    void Tick(double dt,const Matter::SoilPatch& patch,double dryingRate){
-        const double dx=patch.CellSize();
-        if(flow.Due(dt))flow.ReadBed(patch.SurfaceRevision(),[&](auto add){
-            for(const auto& [k,c]:patch.Edits()){
-                const auto p=Coordinates({(k.x+.5)*dx,(k.y+.5)*dx});
-                if(RiverReach::Inside(p))add(p,patch.SurfaceRelief(k)*dx*dx);
-            }
-        });
-        flow.Advance(dt,dryingRate);
-    }
+
 };
 }

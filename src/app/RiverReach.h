@@ -52,7 +52,10 @@ public:
     double Bed(Point p)const{
         const double r=std::abs(p.n)/radius;
         const double shape=.016*std::sin(p.s*.82+.6*p.n)*std::min(1.,r);
-        const double shelf=p.n>0?.41:.64;
+        // The working bank descends continuously to the thalweg. A hard
+        // step here would leave the blade suspended over the material.
+        if(p.n<=-radius)return -grade*p.s+shape+.18*(-p.n-radius);
+        const double shelf=.41;
         const double crest=shelf*std::min(1.,std::max(0.,(r-1.)*2.));
         return -grade*p.s+shape+(r<1.?-.17*(1.-r*r):crest+.18*std::max(0.,std::abs(p.n)-radius-.82));
     }

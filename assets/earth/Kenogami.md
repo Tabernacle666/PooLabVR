@@ -1,4 +1,8 @@
-# Départ libre au lac Kénogami
+# Kénogami sur la branche moteur
+
+Le bouton du lanceur qui exécute `run.bat` démarre directement [l’essai de barrage](#essai-de-barrage-en-amont-du-lac-moïse).
+
+## Départ optionnel à la plage avec `run.bat plage`
 
 Le repère de jeu est à 48,36047° N et 71,55620° O. Il se trouve sur la rive nord du secteur ouest, hors du triangle de 100,68 km² Chambord – lac Gamelin – cap à l’Aigle. Le triangle délimite le relevé des zones humides et des petits cours d’eau. L’emprise du relief et des surfaces hydrographiques est plus grande pour laisser naviguer sur le réservoir. Le repère et les profondeurs sont des choix de jeu. Cette carte ne convient pas à la navigation réelle.
 
@@ -105,17 +109,25 @@ c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_cover.cpp -o cover-t
 
 ## Essai de barrage en amont du lac Moïse
 
-Ouvrir `Kenogami.bat` sous Windows ou lancer directement l’une des commandes suivantes. Les boutons démarrent des sessions distinctes. Les ressources végétales sont choisies avant le chargement de la scène.
+Le bouton habituel du lanceur suffit. Le choix de la végétation se fait avant la création de la scène.
 
 | Commande | Contenu de la session |
 | --- | --- |
-| `run.bat` | Plage habituelle du Kéno, SPX et FourTrax, sans végétation |
-| `run.bat riviere` | Départ à pied sur la berge du tronçon pilote, FourTrax à proximité |
-| `run.bat bassin` | Même essai et détection locale des autres tronçons admissibles du triangle |
-| `run.bat champs` | Bassin et hautes herbes colorées selon les cultures et pâturages cartographiés |
-| `run.bat boise` | Champs et arbres dans les boisés et lisières identifiés, avec dégagement autour du départ |
+| `run.bat` | Berge du tributaire du lac Moïse, FourTrax avec lame relevée, moteur au ralenti, terre devant le quad, sans végétation |
+| `run.bat riviere` ou `run.bat bassin` | Alias du même essai |
+| `run.bat champs` | Même essai avec les hautes herbes selon les cultures et pâturages cartographiés |
+| `run.bat boise` | Champs et arbres dans les boisés et lisières identifiés |
+| `run.bat plage` | Ancien départ avec SPX et FourTrax sans lame, hors essai hydraulique |
 
-À pied, appuyer sur **A à droite** pour passer de Basalt au MatterGun Scoria. Près du tronçon actif, la version **orange** dépose 85 L de gravier et de terre par tir. Viser en contrebas et balayer plusieurs fois la même ligne d’une berge à l’autre en tenant la gâchette droite environ sept secondes. L’axe de visée intersecte la pente du lit initial pour éviter que les tirs successifs se rapprochent de la main avec la croissance du tas. Relâcher la gâchette. Observer à trois mètres en aval et sur la rive basse. Une nouvelle pression sur A donne la version **cyan** qui creuse une brèche. À distance de la rivière, Scoria reprend ses modes boue et neige.
+### Essayer la lame et le MatterGun
+
+1. Relâcher les grips, puis en serrer un à fond près du siège. Le FourTrax pointe à travers le tas vers la rivière.
+2. Une fois assis, appuyer sur **X à gauche** pour descendre la lame. Le treuil prend environ 1,13 s. X la remonte. À pied, X garde sa fonction de posture.
+3. Garder un grip serré, centrer le stick droit puis le pousser à droite pour passer du neutre en première. Doser la gâchette droite. Avancer à travers la terre, remonter la lame, reculer et reprendre une passe. À l’arrêt, deux impulsions à gauche depuis la première passent par le neutre puis la marche arrière.
+4. Surveiller les fuites aux extrémités du barrage. Le volume transporté dépend de la trajectoire, de la vitesse et de la hauteur de lame. Le tas mesure environ 2 m³ au départ. Chaque nouvelle visite retrouve la matière restante dans la session.
+5. À pied, **A à droite** fait défiler les outils. Scoria projette sa boue ou sa neige habituelle à la gâchette droite. Chaque salve lance quatre paquets de 8 L soumis à la gravité. Pour rouvrir une brèche, déplacer la matière avec la lame.
+
+Dans les modes d’essai, choisir une rivière depuis l’orbite ou rejoindre sa berge en déplacement libre. L’atterrissage automatique conserve le tronçon choisi pendant les trois secondes de descente et vérifie le dégagement sur la rive. Le quad pointe vers le tas. Le solveur suspend le tronçon à 64 m de hauteur au-dessus du terrain, à plus de 64 m de son centre au sol ou quand un autre tronçon prend le relais. Il reprend son état au retour dans la même session.
 
 ### Temps de jeu
 
@@ -138,7 +150,8 @@ Le segment permanent GRHQ `10f899aef2ed5894e05358f2298e1981` relie un plan d’e
 
 - Le calcul local couvre 16 × 10 m au pas de 25 cm. Il échange de l’eau entre cellules à 24 Hz avec quatre sous-pas. Le relief des colonnes de sol technique de 10 cm est réparti par volume sur cette grille. La couche mobile de 12 cm passe de la boue amusante à la terre sèche. Les matériaux déposés restent dans le sol. La composition optique par œil utilise la profondeur de scène et l’épaisseur traversée. La SPX interroge les mêmes colonnes d’eau.
 - Sur le pilote, deux réserves et une succession de sections de transport suivent les volumes en amont et en aval. Le débit sortant atteint le lac après propagation. Les berges distantes restent fixes. Le modèle ne recharge pas le lac par les pluies.
-- En mode bassin, chaque secteur candidat est filtré selon l’axe permanent, la continuité du lit et la place disponible pour le raccord au terrain. Un seul tronçon voisin est actif à la fois. Les autres tronçons utilisent un débit nominal local et ne forment pas encore un réseau connecté. Les régions modifiées restent en mémoire pendant la session.
+- Les vecteurs permanents de la GRHQ fournissent position, direction et largeur dans le relevé du Kénogami. Ailleurs, le masque de rivière de l’atlas mondial a un pas de 1/480° (environ 232 m nord-sud). Le jeu ancre le segment au point visé dans la cellule identifiée. Il estime sa direction par les cellules voisines et le relief, et utilise une demi-largeur de jeu de 1,5 m. Une rive, une courbe ou un débit estimés ne constituent pas un relevé métrique. Les lacs, marais, fossés intermittents et océans sans axe de rivière sont exclus.
+- Une seule grille hydraulique couvre les pages de sol traversées. La lame et les paquets de Scoria peuvent transporter la matière entre pages. Chaque tronçon a son propre état pendant la session. Seul le pilote est relié aux deux réserves. La succession de tronçons indépendants ne propage pas une onde à l’échelle du bassin.
 - Les champs reprennent les IDs du couvert, avec des hauteurs de jeu allant de 38 cm à 1,68 m. Le profil boisé exige un ID de boisé ou de lisière et le respect de la marge de rive.
 
 ### Reproduction sans casque
@@ -152,4 +165,6 @@ c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_survey.cpp -o survey
 ./survey-test earth-test
 ```
 
-Le premier applique 35 dépôts à partir de la cinquième seconde puis une série d’aspirations à partir de la soixantième. Il vérifie la conservation, la mise à sec, la remise en eau par le côté avec une crête émergée, la brèche, les horloges et le retour sur les lieux. Le second échantillonne le triangle sur une grille d’environ 10 m puis teste une admission par secteur candidat. Les nombres de secteurs ne mesurent ni le nombre de rivières ni le coût graphique.
+Le premier test sépare le barrage calibré (conservation, exposition, séchage, contournement, brèche) de la conduite simulée du FourTrax. Il vérifie le déplacement de terre sèche, le retour sur le site, la pause de l’autre tronçon, les tirs de boue et de neige et le passage de la lame entre deux pages en Amazonie.
+
+Le second échantillonne le triangle tous les 10 m environ et teste un point par secteur contenant un axe permanent. Il simule la descente depuis 100 km en 216 images. Chaque arrivée doit retrouver le même tronçon, un tas d’au moins 25 cm à son centre et un point de stationnement à sec. Ce sont des tests CPU sans casque.

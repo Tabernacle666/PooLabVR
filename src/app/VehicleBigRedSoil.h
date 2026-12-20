@@ -208,10 +208,10 @@ public:
         const auto offset=BodyOffset(m.yaw);
         const Matter::Tangent2 edge{m.x-originX_+offset.x+sn*edgeFore,m.z-originZ_+offset.y+cs*edgeFore};
         const auto base=[&](Matter::Tangent2 p){return groundHeight_?Background(this,p):0.;};
-        const auto cutAt=[&](Matter::SoilCellKey k,Matter::Tangent2 p,double side,double lift){
-            const auto soil=patch_->Read(k);
+        const auto cutAt=[&](Matter::SoilPatch::Address at,Matter::Tangent2 p,double side,double lift){
+            const auto soil=at.patch->Read(at.key);
             const double movable=Matter::SoilPatch::PackedGravel(soil)?0.:Matter::SoilPatch::Movable(soil);
-            const double surface=base(p)+patch_->SurfaceDelta(k);
+            const double surface=base(p)+at.patch->SurfaceDelta(at.key);
             const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_;
             return std::pair{std::min(movable,std::clamp(surface-lip-lift,0.,.438)),surface-movable-lip};
         };
@@ -220,18 +220,18 @@ public:
         for(int j=0;j<count;++j){
             const double side=width*((j+.5)/count-.5);
             const Matter::Tangent2 p{edge.x+cs*side,edge.y-sn*side};
-            const auto k=patch_->Key(p);
-            if(patch_->InMatterDomain(k))plowFloatM=std::max(plowFloatM,cutAt(k,p,side,0.).second);
+            const auto at=patch_->ResolveTool(patch_->Key(p));
+            if(at.patch)plowFloatM=std::max(plowFloatM,cutAt(at,p,side,0.).second);
         }
         double force=0.;
         for(int j=0;j<count;++j){
             const double side=width*((j+.5)/count-.5);
             const Matter::Tangent2 p{edge.x+cs*side,edge.y-sn*side};
-            const auto k=patch_->Key(p);
-            if(!patch_->InMatterDomain(k))continue;
-            const double cut=cutAt(k,p,side,plowFloatM).first;
+            const auto at=patch_->ResolveTool(patch_->Key(p));
+            if(!at.patch)continue;
+            const double cut=cutAt(at,p,side,plowFloatM).first;
             if(cut<=0.)continue;
-            const auto mat=patch_->BearingMaterial(patch_->Read(k),material_);
+            const auto mat=at.patch->BearingMaterial(at.patch->Read(at.key),material_);
             force+=(mat.residualCohesionPa+mat.bulkDensityKgM3*9.81*cut*.5)*cut*(width/count);
         }
         if(!transfer||travel<=0.)return std::min(force,9000.);
@@ -247,11 +247,12 @@ public:
             std::map<Matter::SoilCellKey,double> incoming;
             for(auto z=low.y;z<=high.y;++z)for(auto x=low.x;x<=high.x;++x){
                 const Matter::SoilCellKey k{x,z};
-                if(!patch_->InMatterDomain(k))continue;
                 const Matter::Tangent2 p{(x+.5)*cell,(z+.5)*cell};
                 const double dx=p.x-edge.x,dz=p.y-edge.y,along=dx*sn+dz*cs,side=dx*cs-dz*sn;
                 if(along<start||along>=end||side<-.5*width||side>=.5*width)continue;
-                const double cut=cutAt(k,p,side,plowFloatM).first;
+                const auto at=patch_->ResolveTool(k);
+                if(!at.patch)continue;
+                const double cut=cutAt(at,p,side,plowFloatM).first;
                 if(cut<=0.)continue;
                 // Fill a wedge in front, not an infinitely tall one-cell
                 // stack. Once a cell reaches the lip's usable height, the
@@ -262,9 +263,11 @@ public:
                 for(int row=1;row<=16&&remaining>1.e-9;++row){
                     const Matter::Tangent2 target{p.x+sn*cell*row,p.y+cs*cell*row};
                     const auto dest=patch_->Key(target);
-                    if(dest==last||!patch_->InMatterDomain(dest))continue;
+                    if(dest==last)continue;
+                    const auto to=patch_->ResolveTool(dest);
+                    if(!to.patch)continue;
                     last=dest;
-                    const double height=base(target)+patch_->SurfaceDelta(dest);
+                    const double height=base(target)+to.patch->SurfaceDelta(to.key);
                     const double capacity=std::max(0.,lip+.42-height-incoming[dest]);
                     const double amount=std::min(remaining,capacity);
                     if(amount>0.){moves.push_back({k,dest,amount});incoming[dest]+=amount;remaining-=amount;}
@@ -274,11 +277,28 @@ public:
                 if(remaining>1.e-9){
                     const double spill=std::copysign(width*.5-std::abs(side)+cell,side);
                     const auto dest=patch_->Key({p.x+sn*cell+cs*spill,p.y+cs*cell-sn*spill});
-                    if(dest!=k&&patch_->InMatterDomain(dest))moves.push_back({k,dest,remaining});
+                    if(dest!=k&&patch_->ResolveTool(dest).patch)moves.push_back({k,dest,remaining});
                 }
             }
             if(!moves.empty()){
-                if(mobility_)mobility_->Push(moves);else patch_->Transfer(moves);
+                if(!patch_->HasNeighbour()){
+                    patch_->Transfer(moves);
+                    continue;
+                }
+                // Group transactions per owner. Extract all cross-page
+                // parcels before delivering any, so this slab cannot carry
+                // material it has just received a second time.
+                using Address=Matter::SoilPatch::Address;
+                std::vector<std::pair<Address,Matter::SoilColumn>> deliveries;
+                std::map<Matter::SoilPatch*,std::vector<Matter::SoilTransfer>> local;
+                for(const auto& move:moves){
+                    const auto from=patch_->ResolveTool(move.from),to=patch_->ResolveTool(move.to);
+                    if(!from.patch||!to.patch)continue;
+                    if(from.patch==to.patch)local[from.patch].push_back({from.key,to.key,move.depthM});
+                    else deliveries.push_back({to,from.patch->Extract(from.key,move.depthM)});
+                }
+                for(auto& [owner,batch]:local)owner->Transfer(batch);
+                for(auto& [to,parcel]:deliveries)to.patch->Deposit(to.key,parcel);
             }
         }
         return std::min(force,9000.);

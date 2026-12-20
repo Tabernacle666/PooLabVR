@@ -174,6 +174,12 @@ struct SoilTransfer {
 };
 
 class SoilPatch {
+public:
+    // Explicit transfer address for finite tools spanning a chart seam.
+    // Core wheel ownership and the local passive stencil remain unchanged.
+    struct Address {SoilPatch* patch{};SoilCellKey key{};};
+private:
+    std::function<Address(SoilCellKey)> neighbour_;
     double cellM_;
     std::int64_t width_,height_;
     double initialDepthM_,timeS_{},cohesionScale_{1.};
@@ -453,9 +459,10 @@ public:
     void BindRiver(std::function<double(SoilCellKey,bool)> sample){river_=std::move(sample);}
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{
         if(river_&&river_(k,true)>=0.)return FieldMaterial::PlanetMud;
-        if(cellProvider_&&InCore(k))return cellProvider_(k);
-        return FieldTile(int64_t(std::floor((k.x+.5)*cellM_/FieldTileM)),
-                         int64_t(std::floor((k.y+.5)*cellM_/FieldTileM)));
+        const auto m=cellProvider_&&InCore(k)?cellProvider_(k):
+            FieldTile(int64_t(std::floor((k.x+.5)*cellM_/FieldTileM)),int64_t(std::floor((k.y+.5)*cellM_/FieldTileM)));
+        if(m==FieldMaterial::Water&&river_&&river_(k,false)>=0.)return FieldMaterial::Dry;
+        return m;
     }
     double FieldCorner(int64_t x,int64_t z)const noexcept{
         // The shore is shared by dry and wet neighbours; no vertical crack.
@@ -468,6 +475,9 @@ public:
     }
     double FieldHeight(double x,double z)const noexcept{
         if(!HasField())return 0.;
+        // A river chart already supplies the physical bed and both banks.
+        // Do not lower them again by the atlas water film.
+        if(river_&&river_(Key({x,z}),false)>=0.)return 0.;
         if(nativeRelief_)return FieldAt(Key({x,z}))==FieldMaterial::Water?-EarthFilmDepth():0.;
         x/=FieldTileM;z/=FieldTileM;
         const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
@@ -478,6 +488,15 @@ public:
     double SurfaceRelief(SoilCellKey k)const{
         const auto it=edited_.find(k);
         return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k);
+    }
+    // The vertex stencil can straddle two owners. Read the other side
+    // without duplicating its edits or counting them twice in the water grid.
+    double SampleRelief(SoilCellKey k)const{
+        if(neighbour_&&!InMatterDomain(k)){
+            const auto other=neighbour_(k);
+            return other.patch?other.patch->SurfaceRelief(other.key):0.;
+        }
+        return SurfaceRelief(k);
     }
     double BaseVertexHeight(SoilCellKey k)const noexcept{return FieldHeight(k.x*cellM_,k.y*cellM_);}
     // This reception has a rigid, slippery basal layer. It is not a change
@@ -537,6 +556,12 @@ public:
     // Optional immutable geographical ownership/firm-ground boundary.
     // The CAPACITES laboratory continues to use its rectangular halo.
     void SetMatterDomain(std::function<bool(SoilCellKey)> domain){transportDomain_=std::move(domain);}
+    void BindNeighbour(std::function<Address(SoilCellKey)> resolve){neighbour_=std::move(resolve);}
+    bool HasNeighbour()const{return bool(neighbour_);}
+    Address ResolveTool(SoilCellKey k){
+        if(InMatterDomain(k))return {this,k};
+        return neighbour_?neighbour_(k):Address{};
+    }
     bool InMatterDomain(SoilCellKey k)const noexcept{
         const bool in=transportHalo_<0||(k.x>=-transportHalo_&&k.y>=-transportHalo_&&
             k.x<width_+transportHalo_&&k.y<height_+transportHalo_);

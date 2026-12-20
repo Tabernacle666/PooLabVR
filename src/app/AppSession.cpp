@@ -3254,15 +3254,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         TrackRightTool(frame,actions,!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
-            if(equipped){
-                bool river=false;
-                if(planetaryProjector&&ActivePlanetSoil&&frame.toolExit){
-                    const auto p=frame.toolExit->p;
-                    river=ActivePlanetSoil->RiverTool(WorldPoint{p.x,p.y,p.z}+frame.input.headResidual);
-                }
-                frame.soilProjectorMode=river?(orbit.SoilProjectorSnow()?SoilProjectorMode::Suction:SoilProjectorMode::Fill):
-                    (orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud);
-            }
+            if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;
             auto& shot=frame.shotHands[1u];
             const bool held=frame.input.Down(actions.secondary,1u);
             const bool switching=frame.input.Pressed(actions.equipRightTool,1u);
@@ -3277,7 +3269,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
                 if(now>=nextMatterShot){
                     bool supplied=false;
-                    const bool snow=orbit.SoilProjectorSnow();
+                    const bool snow=frame.soilProjectorMode==SoilProjectorMode::Snow;
                     if(planetaryProjector&&ActivePlanetSoil){
                         const auto p=frame.toolExit->p;
                         const auto origin=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
@@ -4082,10 +4074,12 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
+        KenoMode=KenoPass::Basin; // Default beta scene, including direct launcher starts.
         wchar_t keno[16]{};
         const auto len=GetEnvironmentVariableW(L"OASIS_KENO",keno,16u);
         if(len>0&&len<16){
-            if(!_wcsicmp(keno,L"riviere"))KenoMode=KenoPass::River;
+            if(!_wcsicmp(keno,L"plage"))KenoMode=KenoPass::Beach;
+            else if(!_wcsicmp(keno,L"riviere"))KenoMode=KenoPass::River;
             else if(!_wcsicmp(keno,L"bassin"))KenoMode=KenoPass::Basin;
             else if(!_wcsicmp(keno,L"champs"))KenoMode=KenoPass::Crops;
             else if(!_wcsicmp(keno,L"boise"))KenoMode=KenoPass::Woods;

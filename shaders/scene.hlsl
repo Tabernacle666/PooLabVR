@@ -1103,8 +1103,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     float riverMud=-1.f;
     [branch]if(earthSoil&&riverBounds.w>0.f){
         const float3 p=riverEye[i.view].xyz+RiverVector(fromEye);
-        if(abs(p.x)<riverAxes[0].w&&abs(p.z)<riverAxes[2].w&&abs(p.y)<16.f){
+        const bool approach=abs(p.x)<3.f&&p.z<=-riverAxes[2].w&&p.z> -7.25f;
+        if(((abs(p.x)<riverAxes[0].w&&abs(p.z)<riverAxes[2].w)||approach)&&abs(p.y)<16.f){
             i.uv1.x=-100.f;
+            if(round(i.uv1.y)==17.f)i.uv1.y=21.f;
             if(abs(p.z)<riverBounds.z+.45f&&round(i.uv1.y)!=19.f&&round(i.uv1.y)!=20.f&&round(i.uv1.y)!=22.f){
                 i.uv1.y=21.f;
                 riverMud=float(RiverCode(int2(RiverGrid(p.xz)))>>28)/15.f;

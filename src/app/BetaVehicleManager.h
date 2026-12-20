@@ -140,7 +140,9 @@ class BetaVehicleManager {
             if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>){
                 if(EarthFreeRoam()){
                     const auto q=KenoMode==KenoPass::Beach?KenogamiLaunch::Quad():KenogamiSurvey::Quad();
-                    const VehicleLab::RoadPose launch{q,EarthGeo::LongitudeEast(EarthGeo::Geographic(q).lon),KenoMode==KenoPass::Beach?KenogamiLaunch::QuadYaw:0.f};
+                    const auto axis=KenoMode==KenoPass::Beach?EarthGeo::LongitudeEast(EarthGeo::Geographic(q).lon):
+                        KenogamiSurvey::BankRight(q,KenogamiSurvey::Across());
+                    const VehicleLab::RoadPose launch{q,axis,KenoMode==KenoPass::Beach?KenogamiLaunch::QuadYaw:0.f};
                     if(!(session_.Mounted()?session_.RestoreParking(launch):session_.AwaitRider(launch)))
                         Fail("TERRE FourTrax launch");
                     return;

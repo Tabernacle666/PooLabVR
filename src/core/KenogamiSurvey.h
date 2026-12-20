@@ -21,8 +21,13 @@ struct KenogamiSurvey {
         const auto e=Downstream(),u=Centre()*(1./Planet::Radius);
         return {e.y*u.z-e.z*u.y,e.z*u.x-e.x*u.z,e.x*u.y-e.y*u.x};
     }
-    static WorldPoint Player(){return Centre()-Across()*3.5;}
-    static WorldPoint Quad(){return Player()-Downstream()*3.-Across()*2.;}
+    static constexpr double Parking=-5.8,Offset=1.35;
+    static WorldPoint Quad(){return Centre()+Across()*Parking;}
+    static WorldPoint Player(){return Quad()-Downstream()*Offset;}
+    static WorldPoint BankRight(WorldPoint radial,WorldPoint forward){
+        WorldPoint r{radial.y*forward.z-radial.z*forward.y,radial.z*forward.x-radial.x*forward.z,radial.x*forward.y-radial.y*forward.x};
+        return r*(1./r.Length());
+    }
     // Standing height in metres, inferred from the summer parcel ID.
     static constexpr float CropHeight(EarthCover land){
         switch(land){

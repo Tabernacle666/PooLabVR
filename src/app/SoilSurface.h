@@ -20,8 +20,8 @@ class SoilSurface {
         return x/d - (x%d < 0 ? 1 : 0);
     }
     double VertexHeight(SoilCellKey v) const {
-        if(patch_.MosaicField())return patch_.BaseVertexHeight(v)+.25*(patch_.SurfaceRelief(v)+patch_.SurfaceRelief({v.x-1,v.y})+
-            patch_.SurfaceRelief({v.x,v.y-1})+patch_.SurfaceRelief({v.x-1,v.y-1}));
+        if(patch_.MosaicField())return patch_.BaseVertexHeight(v)+.25*(patch_.SampleRelief(v)+patch_.SampleRelief({v.x-1,v.y})+
+            patch_.SampleRelief({v.x,v.y-1})+patch_.SampleRelief({v.x-1,v.y-1}));
         return .25*(patch_.SurfaceDelta(v)+patch_.SurfaceDelta({v.x-1,v.y})
             +patch_.SurfaceDelta({v.x,v.y-1})+patch_.SurfaceDelta({v.x-1,v.y-1}));
     }

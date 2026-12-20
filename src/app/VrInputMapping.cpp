@@ -82,7 +82,13 @@ void StandardVrInput::PrepareArrival(){
     const auto up=body.Up(head);
     solarPassage_.FollowUp({float(up.x),float(up.y),float(up.z)});
     const auto f=TransformDirection({0,0,1},XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation());
-    const auto arrival=EarthArrival::Plan(body,*ActiveEarthAtlas,head,{f.x,f.y,f.z},
+    std::optional<EarthArrival> arrival;
+    if(ActivePlanetSoil&&vehicles_){
+        arrival=ActivePlanetSoil->RiverArrival(head);
+        if(arrival&&(!vehicles_->ArrivalClear(*building_,arrival->site,.55)||
+                     !vehicles_->ArrivalClear(*building_,arrival->parking,1.35)))arrival.reset();
+    }
+    if(!arrival)arrival=EarthArrival::Plan(body,*ActiveEarthAtlas,head,{f.x,f.y,f.z},
         [this](WorldPoint p){return EarthFloor(p);},
         [this](WorldPoint p,double r){return vehicles_&&vehicles_->ArrivalClear(*building_,p,r);});
     if(!arrival||!vehicles_->AwaitArrival(body,*arrival)){

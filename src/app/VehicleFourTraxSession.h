@@ -145,6 +145,26 @@ class FourTraxSession final {
         Rotate("TRX_REAR_BRAKE_PEDAL",{1,0,0},command_.rear*.35);
         Rotate("TRX_SHIFT",{1,0,0},(int(vehicle_.gear)>int(previous)?1:int(vehicle_.gear)<int(previous)?-1:0)*.35);
         Rotate("TRX_IGNITION",{0,1,0},vehicle_.engineRunning?.35:0.);
+        if(vehicle_.bladeAttached){
+            double angle=vehicle_.BladeCommandRadians();
+            if(vehicle_.soilDrive&&vehicle_.bladeAngle<12.99){
+                const double lift=vehicle_.soilDrive->plowFloatM;
+                const double derivative=1.268*std::cos(angle)+.205*std::sin(angle);
+                angle+=std::atan2(lift,std::max(.3,derivative));
+            }
+            Rotate("TRX_PLOW_LIFT",{1,0,0},angle);
+            const auto fair=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_FAIRLEAD")));
+            const double target=vehicle_.bladeUp?13.:0.;
+            const auto hook=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_HOOK")));
+            const ATC::Vec span{hook.x-fair.x,hook.y-fair.y,hook.z-fair.z};
+            const auto cable=Node("TRX_WINCH_CABLE");
+            poses_[cable].pose.p=fair;
+            poses_[cable].pose.q=Quaternion(ATC::Between({0,1,0},span.unit()));
+            poses_[cable].scale={1.f,float(span.length()),1.f};
+            Rotate("TRX_WINCH_DRUM",{1,0,0},(.228219-span.length())/.042);
+            const bool moving=std::abs(target-vehicle_.bladeAngle)>.01;
+            Rotate("TRX_WINCH_TOGGLE",{1,0,0},moving?(vehicle_.bladeUp?-.21:.21):0.);
+        }
     }
     bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
         const auto& actions=StandardVrActions();
@@ -200,6 +220,7 @@ class FourTraxSession final {
         const auto before=vehicle_.gear;
         if(!demo_){
             const bool seated=active&&rider_.Seated();
+            if(seated&&vehicle_.bladeAttached&&frame.Pressed(actions.gravity,0))vehicle_.bladeUp=!vehicle_.bladeUp;
             const bool handsOn=seated&&(leftGrip||rightGrip);
             const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
             const int step=shift_.Update(frame.Vector(actions.turn).x,handsOn);
@@ -266,10 +287,9 @@ public:
         if(scene.nodeNames.size()!=poses_.size())Fail("TRX300FW rig names");
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names_.emplace(scene.nodeNames[i],i);
         root_=Node("TRX_ROOT");
-        // Drop the entire plow assembly before lamp preparation, collision
-        // extraction and rig publication. The cable is a sibling of the chassis.
+        vehicle_.SetBlade(EarthFreeRoam()&&KenoMode!=KenoPass::Beach);
         const auto mount=Node("TRX_PLOW_MOUNT"),cable=Node("TRX_WINCH_CABLE");
-        std::erase_if(scene.objects,[&](const auto& part){
+        if(!vehicle_.bladeAttached)std::erase_if(scene.objects,[&](const auto& part){
             auto node=scene.meshes.motions.at(part.mesh).node;
             while(node!=Invalid){
                 if(node==mount||node==cable)return true;
@@ -361,6 +381,7 @@ public:
         if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
         vehicle_.Drive().ClearContacts();
         vehicle_.axlesInitialized=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
+        vehicle_.SetBlade(vehicle_.bladeAttached);
         vehicle_.rearOmega=vehicle_.frontOmega=0.;
         vehicle_.gear=AtcGear::Neutral;command_={};command_.gear=vehicle_.gear;
         vehicle_.frontWheelDelta=vehicle_.rearWheelDelta=0.;

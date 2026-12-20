@@ -2,6 +2,7 @@
 // Run with the prepared earth directory. No XR or graphics device required.
 #include "EarthSoilAdmission.h"
 #include "PlanetReception.h"
+#include "VehicleFourTraxDynamics.h"
 #include "SpxWater.h"
 #include "../src/forest/ForestData.h"
 #include <chrono>
@@ -65,6 +66,144 @@ static void Transit(){
     Check(open.SinkDelta()>blocked.SinkDelta()&&std::abs(blocked.StorageChange())<1.e-8,"missing downstream signal");
 }
 
+static double InChannel(const RiverReach& w){
+    double volume=0.;
+    for(int i=0;i<RiverReach::Count;++i){
+        const auto p=RiverReach::Center(i);
+        if(std::abs(p.n)<w.radius)
+            volume+=std::max(0.,w.Cells()[i].floor-w.Bed(p))*RiverReach::Area;
+    }
+    return volume;
+}
+
+static void PushBank(const EarthAtlas& atlas,const PlanetSurface& surface){
+    using namespace VehicleLab;
+    EarthSoilAdmission a(atlas,surface);
+    const auto site=surface.body.center+KenogamiSurvey::Centre();
+    const auto arrival=a.RiverArrival(site);
+    Check(bool(arrival),"bank landing");
+    auto r=a.Acquire(arrival->parking);
+    Check(r&&r->river&&r.get()==a.Flowing(),"pilot parking chart");
+    const auto& c=*r->river;
+    const auto uv=r->Local(surface.body.center+KenogamiSurvey::Quad());
+    Check((surface.body.Surface(arrival->parking)-surface.body.Surface(surface.body.center+KenogamiSurvey::Quad())).Length()<.04,
+          "arrival vs launcher");
+    const auto right=KenogamiSurvey::BankRight(KenogamiSurvey::Quad(),KenogamiSurvey::Across());
+    Check(EarthGeo::Dot(arrival->right,right)>.9999,"wrong heading");
+    const auto measure=[&]{
+        double m=0.;
+        for(const auto& [k,col]:r->patch.Edits()){
+            const auto p=r->river->Coordinates({(k.x+.5)*.1,(k.y+.5)*.1});
+            if(p.n<-1.4)m+=std::max(0.,r->patch.SurfaceRelief(k))*.01;
+        }
+        return m;
+    };
+    const double initial=measure();
+    Check(initial>1.&&InChannel(c.flow)<1.e-8,"missing initial material");
+    FourTraxDynamics d;
+    r->drive.setup=FourTraxSoilSetup();d.soilDrive=&r->drive;
+    d.x=uv.x;d.z=uv.y;
+    const auto heading=KenogamiSurvey::Across();
+    d.yaw=std::atan2(EarthGeo::Dot(heading,r->east),EarthGeo::Dot(heading,r->north));
+    d.SetEngine(true);d.SetBlade(true);d.bladeUp=false;
+    for(int i=0;i<720;++i){
+        d.Step({0.,i<160?0.:.95,0.,0.,i<160?AtcGear::Neutral:AtcGear::First},0.,64.,0.,64.);
+        a.Tick(FourTraxDynamics::Tick);
+        if(c.Coordinates({d.x,d.z}).n> -1.65)break;
+    }
+    const double end=measure(),fill=InChannel(c.flow);
+    double drySoil=0.;
+    for(const auto& [k,col]:r->patch.Edits()){
+        const auto p=c.Coordinates({(k.x+.5)*.1,(k.y+.5)*.1});
+        if(std::abs(p.n)<c.flow.radius)drySoil+=.01*col.looseM*col.looseHistory.dryEarthFraction;
+    }
+    std::printf("dry loose earth in bed %.4f m3\n",drySoil);
+    std::printf("physical blade stock %.3f -> %.3f m3, channel gain %.4f m3\n",initial,end,fill);
+    Check(!d.bladeUp&&d.bladeAngle==0.&&end<initial-.03&&fill>.02&&drySoil>.01,"no physical push into channel");
+    a.Update(site+surface.body.Up(site)*5000.);
+    Check(!a.Flowing(),"airborne simulation");
+    a.Update(arrival->site+surface.body.Up(arrival->site)*1.72);
+    Check(r->river&&std::abs(measure()-end)<1.e-6&&std::abs(InChannel(r->river->flow)-fill)<1.e-6,
+          "duplicate stock or lost dam");
+}
+
+static void PlanetRivers(const EarthAtlas& atlas,const PlanetSurface& surface){
+    const auto world=[&](double lat,double lon){
+        return surface.body.center+EarthGeo::Direction(lat,lon)*Planet::Radius;
+    };
+    const EarthGeo::Coord amazon{-3.098958333333,-59.88854166667};
+    const auto at=world(amazon.lat,amazon.lon);
+    EarthSoilAdmission a(atlas,surface);
+    Check(!a.RiverArrival(world(0.,-140.))&&!a.RiverArrival(world(24.,15.)),"ocean or desert became river");
+    Check(!a.RiverArrival(surface.body.center+KenogamiLaunch::Berth()),"lake became river");
+    const auto arrival=a.RiverArrival(at);
+    Check(arrival.has_value()&&a.Flowing(),"global mask not active");
+    const auto& w=a.Flowing()->river->flow;
+    const auto bank=a.Acquire(arrival->parking);
+    Check(bank&&bank->river&&bank->patch.WaterDepth(bank->patch.Key(bank->Local(arrival->parking)))==0.,"submerged parking");
+    a.Tick(.25);
+    const double parked=w.Balance().seconds;
+    Check(a.RiverArrival(surface.body.center+KenogamiSurvey::Centre()).has_value(),"second landing");
+    a.Tick(.5);
+    Check(w.Balance().seconds==parked&&a.Flowing()->river->flow.Balance().seconds>.49,"two simultaneous solvers");
+    Check(a.RiverArrival(at).has_value(),"remote landing");
+    Check(&a.Flowing()->river->flow==&w,"lost remote state");
+
+    // Find an unplanned landing where a projectile must cross a cube-page
+    // boundary to hit the centre. Exercise both unmodified Scoria modes.
+    for(int step=-45;step<=45;++step){
+        EarthSoilAdmission b(atlas,surface);
+        const auto origin=at+EarthGeo::LongitudeEast(amazon.lon)*step;
+        if(!b.RiverArrival(origin))continue;
+        auto* r=b.Flowing();
+        const auto& c=*r->river;
+        const auto muzzle=r->Position(c.Local({-3.,0.}),c.datum+1.6);
+        auto shooter=b.Acquire(muzzle);
+        if(!shooter||shooter.get()==r)continue;
+        const auto dest=r->Position(c.Local({0.,0.}),c.datum+.36);
+        const auto ray=dest-muzzle;
+        auto& flow=c.flow;
+        b.Tick(.125);
+        for(bool snow:{false,true}){
+            const double before=InChannel(flow);
+            Check(b.Project(muzzle,ray*(1./ray.Length()),snow),"no Scoria supply");
+            const auto& parcels=shooter->mobility.Parcels();
+            Check(parcels.size()==4&&InChannel(flow)==before,"instantaneous stamp");
+            for(const auto& p:parcels)Check(p.volumeM3==.008&&(snow?p.history.snowFraction:p.history.forgivingMudFraction)==1.,"wrong ammo");
+            for(int i=0;i<72;++i)b.Tick(1./72.);
+            const double gain=InChannel(flow)-before;
+            std::printf("global seam shot snow=%d gain=%.5f m3\n",int(snow),gain);
+            Check(parcels.empty()&&gain>.03&&gain<.034,"lost projectile at page boundary");
+        }
+        // Isolate one swept slab just before a cut. The first receiving
+        // column across the cut must gain the actual dry parcel.
+        for(double along=-3.;along<=0.;along+=.025){
+            const auto key=shooter->patch.Key(shooter->river->Local({along,0.}));
+            if(!shooter->patch.InMatterDomain(key))continue;
+            const Matter::Tangent2 p{(key.x+.5)*.1,(key.y+.5)*.1};
+            for(const auto delta:{Matter::SoilCellKey{1,0},{0,1},{-1,0},{0,-1}}){
+                const auto to=shooter->patch.ResolveTool({key.x+delta.x,key.y+delta.y});
+                if(to.patch!=&r->patch)continue;
+                const auto earth=[&]{
+                    const auto col=to.patch->Read(to.key);
+                    return col.looseM*col.looseHistory.dryEarthFraction*.01;
+                };
+                const double before=earth();
+                Matter::SoilHistory dry{};dry.dryEarthFraction=1.;
+                shooter->patch.Deposit(key,{.24,dry});
+                VehicleLab::AtcSoilMotion sweep{p.x-.02*delta.x,p.y-.02*delta.y,
+                    std::atan2(double(delta.x),double(delta.y)),1.};
+                shooter->drive.PlowSweep(sweep,0.,shooter->Ground(p),.8,.04);
+                std::printf("seam blade %.6f m3 transferred\n",earth()-before);
+                Check(earth()-before>.001,"seam stopped the blade");
+                return;
+            }
+        }
+        Check(false,"no two adjacent owners");
+    }
+    Check(false,"no seam fixture found");
+}
+
 int main(int argc,char** argv){
     if(argc!=2)return 2;
     Clocks();
@@ -88,13 +227,13 @@ int main(int argc,char** argv){
     Check(!atlas.At(KenogamiSurvey::Player()).Water()&&!atlas.At(KenogamiSurvey::Quad()).Water(),"parking");
     EarthSoilAdmission baseline(atlas,s);
     baseline.Update(p);
-    Check(!baseline.Flowing()&&!baseline.RiverTool(p),"default world");
+    Check(!baseline.Flowing(),"default world");
     KenoMode=KenoPass::River;
     EarthSoilAdmission a(atlas,s);
     ActivePlanetSoil=&a; // Registered by SurfaceSupply in game.
     a.Update(p);
     auto* r=a.Active();
-    Check(r&&a.Flowing()==r&&a.RiverTool(p),"pilot not activated");
+    Check(r&&a.Flowing()==r,"pilot not activated");
     auto& c=*r->river;
     auto& w=c.flow;
     const auto bed=r->patch.Key(c.Local({3.,0.}));
@@ -104,20 +243,26 @@ int main(int argc,char** argv){
     const auto l=r->Local(p);
     std::printf("pilot grade=%.4f Q=%.4f m3/s spawn_ground_delta=%.3f m leaves=%zu\n",
         w.grade,w.Discharge(),r->Ground(l)-r->NativeGround(l),changes.size());
-    const auto emit=[&](double n,bool suction){
-        const auto d=r->Position(c.Local({0.,n}),c.datum)-p;
-        Check(a.Project(p,d*(1./d.Length()),suction),"projector missed the stream");
+    // Known geometry isolates conservation, exposure and bypass from the
+    // rider's steering. Player tools use the real physics path tested below.
+    std::vector<std::pair<Matter::SoilCellKey,double>> wall;
+    const auto build=[&]{
+        Matter::SoilHistory earth{};earth.dryEarthFraction=1.;
+        const auto origin=r->patch.Key(c.center);
+        for(int j=-37;j<=37;++j)for(int i=-37;i<=37;++i){
+            const Matter::SoilCellKey k{origin.x+i,origin.y+j};
+            const auto pos=c.Coordinates({(k.x+.5)*.1,(k.y+.5)*.1});
+            if(std::abs(pos.s)>.48||pos.n>1.7||pos.n< -3.55)continue;
+            const double h=1.-w.Bed(pos);
+            r->patch.Deposit(k,{h,earth});wall.emplace_back(k,h);
+        }
     };
     double wet=0.,dry=0.,returning=0.,side=0.,maxUp=0.;
-    int shots=0;
     size_t leaves=0;
     const auto t=std::chrono::steady_clock::now();
     for(int i=0;i<72*72;++i){
-        if(shots<35&&i>=72*5+shots*15){
-            emit(1.-std::abs(10-shots%20)*.2,false);
-            ++shots;
-        }
-        if(i>=72*60&&i<72*66&&(i-72*60)%15==0)emit(0.,true);
+        if(i==72*5)build();
+        if(i==72*60)for(auto [k,h]:wall)r->patch.Extract(k,h);
         a.Tick(1./72.);
         leaves+=a.SnapshotChanges().size();
         if(i%3!=2)continue;
@@ -164,4 +309,6 @@ int main(int argc,char** argv){
     a.Update(p);
     Check(a.Flowing()==r,"pilot was not restored");
     ActivePlanetSoil=nullptr;
+    PushBank(atlas,s);
+    PlanetRivers(atlas,s);
 }

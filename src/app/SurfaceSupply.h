@@ -476,8 +476,10 @@ class SurfaceSupply {
                     auto sample=leaf->mixedBank?ActiveEarthAtlas->At((a.point+b.point+c.point)*(1./3.)-surface.body.center):
                         EarthSample{leaf->biome,0.f,1.f,leaf->facies};
                     if(!leaf->mixedBank)sample.land=leaf->land;
-                    const float biome=leaf->riverBed&&leaf->cover[cell]==6u?19.f:
-                        EarthDetailClass(sample,leaf->cover[cell]);
+                    const auto cover=leaf->cover[cell];
+                    const float biome=leaf->riverBed&&cover==6u?19.f:
+                        leaf->riverBed&&cover==8u?22.f:
+                        leaf->riverBed&&cover==5u?20.f:EarthDetailClass(sample,cover);
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
                     AppendVertex(surface,batch,c.point,biome,c.normal);

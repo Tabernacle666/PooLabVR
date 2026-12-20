@@ -96,17 +96,21 @@ class SoilMobility {
         for(const auto key:patch_.TakeMobilityChanges())Activate(key);
     }
     void DepositParcel(const MudParcel& p){
-        if(!InDomain(p.p))return;
+        const bool supplied=p.supplyFootprintM>0.;
+        if(!supplied&&!InDomain(p.p))return;
         const double r=std::max(p.Radius(),p.supplyFootprintM),cell=patch_.CellSize(),area=cell*cell;
         const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
         std::vector<std::pair<SoilCellKey,double>> cells;
         double sum=0.;
         for(auto y=first.y;y<=last.y;++y)for(auto x=first.x;x<=last.x;++x){
             const double a=CircleCellArea(r,x*cell-p.p.x,(x+1)*cell-p.p.x,y*cell-p.p.y,(y+1)*cell-p.p.y);
-            if(a>0.){cells.push_back({{x,y},a});sum+=a;}
+            if(a>0.&&(!supplied||patch_.ResolveTool({x,y}).patch)){cells.push_back({{x,y},a});sum+=a;}
         }
         if(sum<=0.){const auto k=patch_.Key(p.p);patch_.Deposit(k,{p.volumeM3/area,p.history});return;}
-        for(const auto& [key,weight]:cells){patch_.Deposit(key,{p.volumeM3*weight/(sum*area),p.history});}
+        for(const auto& [key,weight]:cells){
+            const auto at=supplied?patch_.ResolveTool(key):SoilPatch::Address{&patch_,key};
+            if(at.patch)at.patch->Deposit(at.key,{p.volumeM3*weight/(sum*area),p.history});
+        }
     }
 public:
     SoilMobility(SoilPatch& p,SoilMaterial m,double density=1600.,double gravity=9.81)
@@ -130,7 +134,7 @@ public:
         if(!std::isfinite(position.x)||!std::isfinite(position.y)||!std::isfinite(height)||
            !std::isfinite(velocity.x)||!std::isfinite(velocity.y)||!std::isfinite(vertical)||
            !std::isfinite(volumeM3)||!std::isfinite(footprintM)||
-           volumeM3<=0.||footprintM<=0.||!InDomain(position))return false;
+           volumeM3<=0.||footprintM<=0.||!patch_.ResolveTool(patch_.Key(position)).patch)return false;
         MudParcel parcel{nextId_++,position,velocity,height,vertical,volumeM3,history};
         parcel.supplyFootprintM=footprintM;
         parcels_.push_back(parcel);return true;
@@ -301,10 +305,12 @@ public:
                     const double h=std::min(remaining,maxStep);
                     const auto position=[&](double t){return Tangent2{p.p.x+p.velocity.x*t,p.p.y+p.velocity.y*t};};
                     const auto height=[&](double t){return p.height+p.vertical*t-.5*gravity_*t*t;};
+                    // Keep the original ballistic frame through an internal
+                    // seam. Only the receiving column changes ownership.
                     const auto clearance=[&](double t){return height(t)-radius-surface_.Height(position(t));};
-                    if(!InDomain(p.p))return true;
+                    if(!patch_.ResolveTool(patch_.Key(p.p)).patch)return true;
                     if(clearance(0.)<=0.){DepositParcel(p);return true;}
-                    if(!InDomain(position(h)))return true; // existing absorbing site boundary
+                    if(!patch_.ResolveTool(patch_.Key(position(h))).patch)return true;
                     if(clearance(h)<=0.){
                         double lo=0.,hi=h;
                         for(int i=0;i<10;++i){const double mid=(lo+hi)*.5;if(clearance(mid)>0.)lo=mid;else hi=mid;}
@@ -426,7 +432,7 @@ public:
         };
         // Compact once; repeated erase moves the entire tail for every landing.
         std::erase_if(parcels_,[&](MudParcel& parcel){
-            if(!InDomain(parcel.p))return true;
+            if(parcel.supplyFootprintM<=0.&&!InDomain(parcel.p))return true;
             return !parcel.wheel&&advance(parcel,0.);
         });
         for(size_t i=0;i<spawned.size();++i){
