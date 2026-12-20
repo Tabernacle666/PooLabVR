@@ -12,7 +12,7 @@ class MuseumWriter {
     std::future<void> writing;
     // Private, version-specific restart file. Only finished rooms go in the snapshot.
     struct Checkpoint {
-        uint32_t marker=0x4d555304;
+        uint32_t marker=0x4d555305;
         int room{};
         TourReport data{};
     };
@@ -21,7 +21,7 @@ public:
     static void restore(Museum& m,const std::filesystem::path& folder){
         std::ifstream file(folder/"museum.resume",std::ios::binary);
         Checkpoint c;
-        if(!file.read(reinterpret_cast<char*>(&c),sizeof c) || c.marker!=0x4d555304 ||
+        if(!file.read(reinterpret_cast<char*>(&c),sizeof c) || c.marker!=0x4d555305 ||
            c.room<0 || c.room>=rooms || c.data.used<0 || c.data.used>c.room*levels ||
            c.data.failed<0 || c.data.failed>c.room)return;
         for(int j=0;j<c.data.used;j++){
@@ -42,7 +42,7 @@ public:
         if(writing.valid() && partial &&
            writing.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
         try{
-            writing=std::async(std::launch::async,[folder,report=museum.report,room=museum.room,partial,previous=std::move(writing)]{
+            writing=std::async(std::launch::async,[folder,report=museum.report,room=museum.visitIndex,partial,previous=std::move(writing)]{
                 if(previous.valid())previous.wait();
                 auto target=folder/"museum.csv", temp=folder/"museum.tmp",resume=folder/"museum.resume";
                 std::error_code ec;
@@ -63,7 +63,7 @@ public:
                 for(int i=0;i<report.used;i++){
                     auto& s=report.rows[i];
                     auto n=std::max(1,s.frames);
-                    file<<s.room<<','<<s.level<<','<<units[s.room-1]<<','<<s.load<<','<<s.frames<<','<<s.elapsed<<','
+                    file<<s.room<<','<<s.level<<','<<units[tourOrder[s.room-1]]<<','<<s.load<<','<<s.frames<<','<<s.elapsed<<','
                         <<(s.elapsed>0?s.frames/s.elapsed:0)<<','<<s.late<<','<<s.worst<<','<<s.cpu/n<<',';
                     if(s.gpuSamples)file<<s.gpu/s.gpuSamples;
                     file<<','<<s.triangles/n<<','<<s.workers/n<<','<<s.result<<'\n';

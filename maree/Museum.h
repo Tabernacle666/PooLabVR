@@ -1,11 +1,23 @@
 #pragma once
 #include "Pilot.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 
 namespace OASIS::Maree {
 // A bounded snapshot is published at each room boundary. No file I/O on the render thread.
 inline constexpr int rooms=10, levels=11;
+// Warm median at step 7 on the 720x720 stereo software renderer. IDs stay
+// stable for meshes, narration and arcade. Only the guided route changes.
+inline constexpr std::array<int,rooms> tourOrder{4,9,5,8,6,3,2,7,1,0};
+static_assert([]{
+    std::array<bool,rooms> seen{};
+    for(int id:tourOrder){
+        if(id<0 || id>=rooms || seen[id])return false;
+        seen[id]=true;
+    }
+    return true;
+}());
 inline constexpr const char* units[rooms]={"cups","butterflies","glass","draws","harmonics",
                                           "fetches","mirrors","plants","ants","sources"};
 struct TourReport {
@@ -34,7 +46,7 @@ struct Museum {
     };
     static constexpr float beat=1.04f, intro=5.65f;
     bool active{}, arcade{}, rested{}, muted{}, suspended{}, publish{};
-    int room{}, level{}, score{}, soundId{}, hitId{}, clip=-1;
+    int room{}, visitIndex{}, level{}, score{}, soundId{}, hitId{}, clip=-1;
     double time{}, total{}, previous=-1, stepStart{}, restAt{}, hitAt=-2, lock{};
     float aimX{},aimY{},targetX{},targetY{},radius{},hitX{},hitY{};
     bool aimed{}, won{}, disabled{};
@@ -51,6 +63,8 @@ struct Museum {
     int quantity() const {return exhibit()?loads[room][rested?0:level]:1;}
     void speak(int n){clip=n; ++soundId;}
     void enter(int n){
+        visitIndex=arcade || n<0 || n>=rooms ? n :
+            int(std::find(tourOrder.begin(),tourOrder.end(),n)-tourOrder.begin());
         room=n; disabled=false; level=0; time=stepStart=0; rested=false; hitAt=-2; score=0; lock=0; won=false;
         sample={}; triangles=workers=0;
         if(fixed() && exhibit())publish=true;
@@ -71,16 +85,17 @@ struct Museum {
         }
         sample={}; stepStart=time;
     }
+    void visit(int index){enter(index==rooms?rooms:tourOrder[index]);}
     void finishRoom(){
-        if(room+1==rooms){report.complete=true;publish=true;}
-        enter(room+1);
+        if(visitIndex+1==rooms){report.complete=true;publish=true;}
+        visit(visitIndex+1);
     }
     void recover(const char* reason="error"){
         if(!fixed() || !exhibit())return;
         disabled=true;
         if(rested)return;
         if(!sample.frames){
-            sample.room=room+1;sample.load=quantity();sample.level=level;
+            sample.room=visitIndex+1;sample.load=quantity();sample.level=level;
             std::snprintf(sample.result,sizeof sample.result,"%s",reason);
             if(report.used<int(report.rows.size()))report.rows[report.used++]=sample;
             sample={};
@@ -137,7 +152,7 @@ struct Museum {
                 int next=std::max(0,resumeRoom);
                 resumeRoom=-1;
                 if(next==rooms){report.complete=true;publish=true;}
-                enter(next);
+                visit(next);
             }
             return;
         }
@@ -150,7 +165,7 @@ struct Museum {
             return;
         }
         if(dt>0 && time>.8){
-            sample.room=room+1;sample.level=level;sample.load=quantity();
+            sample.room=visitIndex+1;sample.level=level;sample.load=quantity();
             ++sample.frames;sample.elapsed+=dt;
             sample.worst=std::max(sample.worst,dt*1000.);
             sample.late+=dt>1.35/72.;

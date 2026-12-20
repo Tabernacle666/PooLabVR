@@ -172,11 +172,10 @@ struct Live : Stereo {
                 draw(r,m.quantity()-1,1);draw(r);
             }else draw(r,m.quantity());
         }
+        if(!m.arcade)return;
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,translucent);
-        if(m.arcade){
-            if(!m.won){draw(works.halo);draw(works.reticle);}
-            if(m.time-m.hitAt<.55)draw(works.spark,m.won?96:32);
-        }
+        if(!m.won){draw(works.halo);draw(works.reticle);}
+        if(m.time-m.hitAt<.55)draw(works.spark,m.won?96:32);
         vkCmdBindVertexBuffers(cmd,0,1,&type.handle,&zero);
         vkCmdDraw(cmd,lettering.size(),1,0,0);
     }

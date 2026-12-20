@@ -16,8 +16,11 @@ static Museum tour(int hz, bool slow, bool spike){
     Lettering labels;
     while(m.active){
         m.advance(t,in,in,-1,.1);
-        labels.update(m);
-        assert(labels.size() && labels.size()<Lettering::maxVertices);
+        assert(!labels.update(m) && labels.size()==0);
+        if(m.exhibit()){
+            assert(m.room==tourOrder[m.visitIndex]);
+            assert(m.clip==1+2*m.room || m.clip==2+2*m.room);
+        }
         assert(m.total<210);
         t+=spike && m.level==2 && !m.rested?.12:slow && m.level>=3?1./36:1./hz;
     }
@@ -37,6 +40,8 @@ int main(){
     assert(slow.report.failed==10 && slow.report.used==40 && slow.total<normal.total);
     assert(!spike.report.failed && spike.report.used==30);
     for(int j=0;j<rooms;j++){
+        const auto& step=normal.report.rows[levels*j+7];
+        assert(step.room==j+1 && step.load==Museum::loads[tourOrder[j]][7]);
         assert(std::string(normal.report.rows[11*j+10].result)=="ceiling");
         assert(std::string(slow.report.rows[4*j+3].result)=="saturated");
         assert(std::string(spike.report.rows[3*j+2].result)=="guard");
@@ -56,6 +61,11 @@ int main(){
         assert(Hud::pick(ArcadeMenu,Strategy,key.cx(),key.cy())==150+j);
         Museum g;
         g.begin(j);
+        Lettering overlay;
+        assert(overlay.update(g) && overlay.size()>0);
+        Museum cold;
+        cold.begin();
+        assert(!overlay.update(cold) && overlay.size()==0);
         auto old=in;
         for(int tick=0;tick<72*16 && !g.won;tick++){
             auto aim=in;
@@ -94,6 +104,12 @@ int main(){
     std::string line;
     std::getline(f,line);std::getline(f,line);
     assert(line.find(",SATURATION,10,10,")!=std::string::npos);
+    std::getline(f,line);
+    for(int i=0;i<slow.report.used;++i){
+        std::getline(f,line);
+        int j=i/4;
+        assert(line.starts_with(std::to_string(j+1)+","+std::to_string(i%4)+","+units[tourOrder[j]]+","));
+    }
     f.close();
     Museum broken;
     broken.begin();
@@ -101,8 +117,8 @@ int main(){
     bool sawLast=false;
     for(int i=0;i<20000 && broken.active;++i){
         broken.advance(double(i)/72,in,in,-1,1);
-        if(broken.room==5 && broken.level==1)broken.recover();
-        if(broken.room==9)sawLast=true;
+        if(broken.visitIndex==5 && broken.level==1)broken.recover();
+        if(broken.visitIndex==9)sawLast=true;
     }
     assert(sawLast && broken.report.complete && !broken.fixed());
     assert(std::string(broken.report.rows[56].result)=="error");
@@ -111,7 +127,7 @@ int main(){
     stall.advance(0,in,in,-1,0);
     stall.advance(6,in,in,-1,0);
     stall.advance(90,in,in,-1,0);
-    assert(stall.room==1 && std::string(stall.report.rows[0].result)=="timeout");
+    assert(stall.room==tourOrder[1] && std::string(stall.report.rows[0].result)=="timeout");
     // Simulate loss of the entire process, then restart the next room.
     {MuseumWriter writer;writer.collect(stall,dest);}
     Museum restart;
@@ -121,7 +137,7 @@ int main(){
     restart.begin();
     restart.advance(0,in,in,-1,0);
     restart.advance(6,in,in,-1,0);
-    assert(restart.room==2 && restart.report.used==2);
+    assert(restart.room==tourOrder[2] && restart.report.used==2);
     restart.advance(7,leave,in,-1,0);
     {MuseumWriter writer;writer.collect(restart,dest);}
     assert(!std::filesystem::exists(dest/"museum.resume"));
