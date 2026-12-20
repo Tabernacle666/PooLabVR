@@ -9,14 +9,17 @@
 #include "VehicleLampOptics.h"
 #include "VehicleGrassWheel.h"
 #include "Assets.h"
+#include <cstdio>
 #include <unordered_map>
 
+namespace OASIS { void DiagnosticLine(const char*) noexcept; }
 namespace OASIS::VehicleLab {
 enum class TourRig { Civic, Frost, Coach, Water, Pomona, F190 };
 template<TourRig Kind> class CanadaSession {
     static constexpr bool gt=Kind==TourRig::Pomona;
     Gt94Driver driver;
     float headSide{},headForward{1.f};
+    double nextDriveLog{};
     G27::Controls rig;
     G27::Blades blades;
     G27::GearDisplay display;
@@ -86,7 +89,7 @@ template<TourRig Kind> class CanadaSession {
         if constexpr(gt){
             driver.Animate(nodes,road,d,dt);
             Rotate("STEERING",0,0,physical?-7.854*rig.input.steer:-1.18*driver.wheel);
-            display.Show(driver.visible,rig,d.gear,Running()&&physical);
+            display.Show(driver.visible,rig,d.gear,Running()&&rig.input.device&&!rig.input.pad);
             blades.Sweep(nodes,wipe);
             for(const auto& side:blades.parts)for(auto id:side)driver.visible[id]=wipers||wipe>0.||rig.input.device;
             return;
@@ -366,7 +369,7 @@ public:
             }
             else{
                 const auto previousDevice=rig.input.device;
-                rig.Update(G27::Read(),dt,d.speed,d.gear,gt?6:4,gt&&driver.console.selected==GT94::Rescue,gt&&driver.console.mapOpen);
+                rig.Update(G27::Read(),dt,d.speed,d.gear,gt?6:4,gt&&driver.console.selected==GT94::Rescue,gt&&driver.console.mapOpen,gt);
                 if(previousDevice&&previousDevice!=rig.input.device){driver.ClearControls();parking=false;}
                 if(!rig.input.device)parking=false;
                 if(rig.startStop&&event!=VehicleInteraction::Event::Start){
@@ -379,6 +382,8 @@ public:
                     }
                     d.diesel.reset();driver.ClearControls();timeLeft=0.;
                 }
+                if constexpr(gt)if(Running()&&(rig.startStop||event==VehicleInteraction::Event::Start))
+                    rig.Automatic();
                 if(rig.Edge(G27::Wiper))wipers=!wipers;
                 if constexpr(truck)TruckControls();
             }
@@ -429,6 +434,19 @@ public:
                     if(boat)WaterStep(input.x,input.y,reverse>.12f?0.:slow?.32*gas:gas);
                     else LandStep(SpxDynamics::tick,physical||pad?rig.Steering():
                         gt||(truck&&driver.held)?driver.wheel:input.x,gas,reverse);
+                }
+            }
+            if constexpr(gt)if(Running()&&dt>0.){
+                nextDriveLog-=dt;
+                if(nextDriveLog<=0.){
+                    nextDriveLog=1.;
+                    char line[360];
+                    std::snprintf(line,sizeof line,
+                        "GT94 source=%s mode=%s gate=%d gear=%d kmh=%.1f rpm=%.0f gas=%.3f brake=%.3f clutchPedal=%.3f lock=%.2f torqueNm=%.1f boostBar=%.2f grade=%.3f soilN=%.0f grip=%.2f\r\n",
+                        driver.console.state[GT94::Drive]?"crt":physical?"g27":pad?"pad":"quest",
+                        rig.manual?"H":rig.hold>0.?"paddle":"auto",rig.input.Gate(),d.gear,d.speed*3.6,d.rpm,
+                        d.throttle,d.brake,rig.input.clutch,d.lock,d.torqueNm,d.boost,-std::tan(road.support.pitch),d.drag,d.adhesion);
+                    DiagnosticLine(line);
                 }
             }
             Animate(dt);
@@ -485,9 +503,7 @@ public:
         if constexpr(gt||truck)t.exterior=driver.exterior;
         if constexpr(!boat&&!gt)t.aperture=unsigned(glass||opened);
         if constexpr(gt){
-            t.fanRpm=float(d.turboRpm);t.boostBar=float(d.boost);t.afr=float(d.afr);
-            t.turbineRpm=float(d.turbine);t.lock=float(d.lock);
-            t.rally=d.rally;t.aperture=unsigned(driver.console.Glass());
+            d.Sound(t);t.aperture=unsigned(driver.console.Glass());
         }
         return t;
     }

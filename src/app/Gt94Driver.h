@@ -125,7 +125,7 @@ struct Gt94Driver {
         }
         if(rig.Edge(G27::Lights))console.state[GT94::Lights]=console.state[GT94::Lights]>=2?1:2;
         if(rig.Edge(G27::Beam))console.state[GT94::Lights]=console.state[GT94::Lights]==3?2:3;
-        if(rig.manual||rig.hold>0.||rig.input.clutch>.1||rig.input.brake>.05||
+        if(rig.manual||rig.hold>0.||rig.input.brake>.05||
            (rig.driving&&std::abs(rig.Steering())>.13))console.state[GT94::Drive]=0;
         if(f.Pressed(a.gravity,0))console.state[GT94::Lights]=(console.state[GT94::Lights]+1)%4;
         if(std::abs(d.speed)<.2)d.rally=console.state[GT94::Wheels]!=0;

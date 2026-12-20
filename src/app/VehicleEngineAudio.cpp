@@ -132,7 +132,7 @@ struct VehicleEngineAudio::Stream {
         static_assert(GT94::V8::rate==VehicleEngineDsp::SampleRate);
         VehicleCabin cabin(model);
         EngineTelemetry motor{};
-        std::array<EngineStems,BlockFrames> left{},right{};
+        std::array<EngineStems,BlockFrames> stems{};
         // Both voices share the existing device, queue and worker. Allocate
         // the auxiliary voice off the VR thread once, before the first snap.
         std::unique_ptr<VehicleEngineDsp> auxiliary;
@@ -157,7 +157,7 @@ struct VehicleEngineAudio::Stream {
                 std::unique_lock lock(state,std::try_to_lock);
                 if(lock)motor=target;
             }
-            if(v8)v8->Render(samples,motor,left,right);
+            if(v8)v8->Render(stems,motor);
             else dsp->Render(samples,motor);
             if(auxiliary){
                 const auto b=blower.load(std::memory_order_acquire);
@@ -174,7 +174,7 @@ struct VehicleEngineAudio::Stream {
                 }
             }
             for(std::size_t i=0;i<samples.size();++i){
-                const auto pair=cabin.Tick(motor,samples[i],left[i],right[i]);
+                const auto pair=cabin.Tick(motor,samples[i],stems[i]);
                 for(unsigned ch=0;ch<2;++ch)
                     slot.samples[2*i+ch]=static_cast<std::int16_t>(pair[ch]*32767.f);
             }

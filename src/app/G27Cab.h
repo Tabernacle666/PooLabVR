@@ -34,7 +34,7 @@ inline void Signal(RenderScene& scene,XMFLOAT3 p,XMFLOAT3 direction){
 // One seven-segment position in the gap below KM/H, plus a mode
 // indicator. No overlay and no extra text pass in either eye.
 struct GearDisplay {
-    unsigned segments[8]{};
+    unsigned segments[8]{},automatic[7]{};
     void Add(SceneData& scene,unsigned root){
         const auto amber=Material(scene,true);
         constexpr int offsets[][2]={{0,2},{1,1},{1,-1},{0,-2},{-1,-1},{-1,1},{0,0},{2,-2}};
@@ -42,12 +42,19 @@ struct GearDisplay {
             const bool across=i==0||i==3||i==6;
             segments[i]=Part(scene,root,amber,{across?.015f:.0035f,i!=7&&!across?.014f:.0035f,.0015f});
             scene.nodes[segments[i]].pose.p={-.453f+.008f*offsets[i][0],.659f+.008f*offsets[i][1],-.294f};
+            if(i<7){
+                const auto size=scene.nodes[segments[i]].scale;
+                automatic[i]=Part(scene,root,amber,size);
+                scene.nodes[automatic[i]].pose.p=scene.nodes[segments[i]].pose.p;
+                scene.nodes[automatic[i]].pose.p.x-=.024f;
+            }
         }
     }
     void Show(std::vector<bool>& visible,const Controls& c,int gear,bool enabled)const{
         constexpr unsigned masks[]{80,6,91,79,102,109,125}; // r, 1 ... 6
         const unsigned bits=c.Neutral()?84u:masks[std::clamp(gear,0,6)];
         for(unsigned i=0;i<7;++i)visible[segments[i]]=enabled&&(bits&Bit(i));
+        for(unsigned i=0;i<7;++i)visible[automatic[i]]=enabled&&!c.manual&&(119u&Bit(i)); // A
         visible[segments[7]]=enabled&&(c.manual||(c.hold>0.&&c.blink<.36));
     }
 };

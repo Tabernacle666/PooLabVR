@@ -76,6 +76,37 @@ void dieselChecks(){
 #ifdef G27_TEST_DRIVE
 #include "drive.h"
 using OASIS::VehicleLab::CanadaDrive;
+void touringChecks(){
+    CanadaDrive d;d.gt=true;d.rpm=550.;
+    Controls c;
+    constexpr double dt=1./120.;
+    auto read=[&](unsigned keys,double gas=0.,double clutch=.61){
+        auto r=Decode(42,keys,0xffff,0.,gas,0.,clutch);
+        c.Update(r,dt,d.speed,d.gear,6,false,false,true);
+    };
+    // A forward gate left at shutdown and a nonzero clutch axis must
+    // neither latch first nor decouple the automatic transmission.
+    read(Bit(First));c.Automatic();read(Bit(First));
+    assert(c.armed&&!c.driving&&!c.Override());
+    for(int i=0;i<5400;++i){
+        read(Bit(First),1.);
+        assert(c.driving&&!c.Override());
+        d.Step(dt,0.,c.input.gas,c.input.brake,false,0.,&c);
+    }
+    std::printf("GT94 G27 D after 45 s %.2f km/h g%d\n",d.speed*3.6,d.gear);
+    assert(d.speed*3.6>250.&&d.gear==4);
+    read(0);assert(!c.Override());
+    d.speed=0.;d.gear=1;
+    read(Bit(First+2),0.,1.);assert(c.manual&&c.gear==3&&c.Engage(dt)==0.);
+    read(Bit(First+2)|Bit(Auto));assert(!c.Override()&&c.coupling==1.);
+    read(Bit(First+2));read(0);assert(!c.Override());
+    read(Bit(Up));assert(!c.manual&&c.Override()&&c.gear==2);
+    for(int i=0;i<301;++i)read(0);
+    assert(!c.Override());
+    read(Bit(Reverse));assert(c.manual&&c.gear==-1);
+    c.Automatic();read(Bit(Reverse),1.);assert(!c.armed&&!c.driving);
+    read(0);assert(c.armed&&!c.Override());
+}
 void driveChecks(bool truck){
     CanadaDrive car{};
     car.gt=!truck;car.bus=car.shortFrame=truck;car.rpm=truck?700.:550.;
@@ -124,7 +155,7 @@ void driveChecks(bool truck){
 int main(){
     inputChecks();dieselChecks();
 #ifdef G27_TEST_DRIVE
-    driveChecks(false);driveChecks(true);
+    touringChecks();driveChecks(false);driveChecks(true);
 #endif
     std::puts("G27 checks passed");
 }

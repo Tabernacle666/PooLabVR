@@ -59,6 +59,20 @@ struct CanadaDrive {
     static constexpr double airDensity=1.225, dragArea=1.09, efficiency=.88;
     double turbine{},lock{},holdGear{},turboRpm{},boost{},gate{},afr=14.7;
     double torqueNm{},slipSpeed{},cruiseTrim{};
+    double airGps{},fuelGps{},manifoldBar=-.78,exhaustBar{},intakeK=298.,exhaustK=650.;
+    double compressorKgS{},tipMach{},surgeMargin=1.,chokeMargin=1.;
+    // Shared by the live session and offline renderer. Keep clutch torque
+    // out of the cylinder charge: a disconnected crank still pumps air.
+    template<class T> void Sound(T& t)const{
+        t.rpm=float(rpm);t.throttle=float(throttle);t.combustionLoad=float(load);
+        t.gear=gear;t.fanRpm=float(turboRpm);t.boostBar=float(boost);t.afr=float(afr);
+        t.turbineRpm=float(turbine);t.lock=float(lock);t.rollingSpeed=float(std::abs(speed));
+        t.slipSpeed=float(slipSpeed);t.braking=float(brake);t.rally=rally;
+        t.airGps=float(airGps);t.fuelGps=float(fuelGps);t.exhaustBar=float(exhaustBar);
+        t.manifoldBar=float(manifoldBar);t.intakeK=float(intakeK);t.exhaustK=float(exhaustK);
+        t.compressorKgS=float(compressorKgS);t.tipMach=float(tipMach);
+        t.surgeMargin=float(surgeMargin);t.chokeMargin=float(chokeMargin);
+    }
     double RoadLoad(double v)const{
         return .0145*9.81*Mass()+.5*airDensity*dragArea*v*v+drag;
     }
@@ -67,7 +81,8 @@ struct CanadaDrive {
     void Charge(double dt,double pedal){
         constexpr double rad=2.*std::numbers::pi/60.,inertia=2.2e-5;
         const double omega=turboRpm*rad;
-        const double flow=.0035*rpm/120.*.84*1.18*(.04+.96*pedal)*(1.+boost);
+        const double opening=.04+.96*pedal;
+        const double flow=.0035*rpm/120.*.84*1.18*opening*(1.+boost);
         const double compressor=flow*1005.*293.*(std::pow(1.+boost,2./7.)-1.)/.70;
         const double losses=compressor+95.+5.5e-6*omega*omega;
         const double raw=flow*pedal*145000.*.68;
@@ -80,6 +95,23 @@ struct CanadaDrive {
         boost+=-std::expm1(-dt*18.)*(.94*spool*spool-boost);
         const double rich=std::clamp((pedal*(1.+boost)-.61)/.98,0.,1.);
         afr+=-std::expm1(-dt*16.)*(14.7-2.4*rich-afr);
+        const auto lag=[dt](double& y,double x,double rate){y+=-std::expm1(-dt*rate)*(x-y);};
+        const double bypassAir=std::clamp(180./std::max(550.,rpm),.04,.28);
+        lag(manifoldBar,std::lerp(bypassAir,1.+boost,pedal)-1.,18.);
+        lag(intakeK,298.+boost*72.*.42,2.8);
+        airGps=1000.*.0035*rpm/120.*.84*(1.+manifoldBar)*100000./(287.05*intakeK);
+        const bool cut=pedal<.01&&rpm>1600.&&turbine>1300.&&shift<=0.;
+        lag(fuelGps,cut?0.:airGps/afr,16.);
+        const double charge=std::clamp((1.+manifoldBar)/1.72,0.,1.);
+        lag(exhaustK,410.+500.*charge+115.*(rpm/8800.)*load,2.2);
+        const double exhaustKgS=.001*(airGps+std::min(fuelGps,airGps/14.7));
+        lag(exhaustBar,.02+std::min(1.8,exhaustKgS/.27)*(.34+.82*(1.-gate)),6.);
+        const double tip=std::numbers::pi*.060*turboRpm/60.;
+        const double phi=flow*287.05*intakeK/(100000.*std::numbers::pi*.023*.023*std::max(1.,tip));
+        compressorKgS=flow*std::sqrt(intakeK/288.15);
+        tipMach=tip/std::sqrt(1.4*287.05*intakeK);
+        surgeMargin=std::clamp((phi-.03)/.03,-1.,3.);
+        chokeMargin=std::clamp((.125-phi)/.125,-1.,1.);
     }
     double GTStep(double dt,int range,int requested,double coupling,double slope,G27::Controls* wheel){
         const double shaft=std::abs(speed)*60.*axle/(2.*std::numbers::pi*Radius());
@@ -156,7 +188,9 @@ struct CanadaDrive {
             // coasts in neutral until the driver actually moves the lever.
             range=wheel->Neutral()?0:wheel->manual&&wheel->gear<0?-1:1;
             if(wheel->Override()&&wheel->gear>0)requested=wheel->gear;
-            coupling=wheel->Engage(dt);
+            // The GT in D (including temporary paddle overrides) has
+            // a converter. Only the H box has a pedal-operated clutch.
+            coupling=gt&&!wheel->manual?1.:wheel->Engage(dt);
             brake=hold?1.:reverse;
             throttle=brake>.05?0.:gas;
         }

@@ -27,11 +27,13 @@ struct EngineTelemetry {
     float braking{},slipSpeed{},steer{},contact{1.f},pavement{1.f};
     // Block, intake, turbo, muffler, transmission, tyres, wind, body.
     std::array<float,8> mix{1,1,1,1,1,1,1,1};
+    float airGps{},fuelGps{},manifoldBar{-.6f},exhaustBar{},intakeK{298},exhaustK{650};
+    float compressorKgS{},tipMach{},surgeMargin{1},chokeMargin{1};
     unsigned cabin{}; // automatic, machinery, car, luxury
 };
 
 struct EngineStems {
-    float block{},intake{},exhaust{};
+    float block{},intake{},exhaust{},compressor{},otherTail{};
 };
 
 struct CylinderSound {
@@ -93,7 +95,6 @@ struct EngineSoundProfile {
     bool waterJet{};
     float cycleDegrees{720.f};
     bool diesel{};
-    unsigned bank{}; // 1 or 2 for the GT flat crank
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -103,7 +104,7 @@ public:
     static constexpr unsigned SampleRate = 48000;
 
     explicit VehicleEngineDsp(const EngineSoundProfile& profile);
-    void Render(std::span<float> out, EngineTelemetry target, std::span<EngineStems> stems={});
+    void Render(std::span<float> out, EngineTelemetry target);
 
 private:
     static constexpr std::size_t CycleSamples = 4096;
@@ -131,8 +132,6 @@ private:
     std::array<Delay, CylinderSound::MaxCylinders> intakeRunners_, exhaustRunners_;
     Delay downpipe_, chamber1_, interconnect_, chamber2_, tailpipe_;
     Resonator block_, plenum_, manifold_;
-    std::array<float,4> cylinderFill_{1,1,1,1};
-    float pulseNoise_{};
     float phase_{}, rpm_{}, throttle_{}, charge_{}, gain_{1.f};
     float chamber1Filtered_{}, chamber2Filtered_{};
     float previous_{}, dc_{};

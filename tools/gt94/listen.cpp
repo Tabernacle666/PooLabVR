@@ -27,28 +27,48 @@ static CanadaDrive steady(double target,double grade=0.,bool rally=false){
 }
 static EngineTelemetry telemetry(const CanadaDrive& d){
     EngineTelemetry t;
-    t.rpm=float(d.rpm);t.throttle=float(d.throttle);t.combustionLoad=float(d.load);
-    t.gear=d.gear;t.fanRpm=float(d.turboRpm);t.boostBar=float(d.boost);t.afr=float(d.afr);
-    t.turbineRpm=float(d.turbine);t.lock=float(d.lock);t.rollingSpeed=float(std::abs(d.speed));
-    t.slipSpeed=float(d.slipSpeed);t.braking=float(d.brake);t.rally=d.rally;
+    d.Sound(t);
     return t;
 }
 static void direction(EngineTelemetry t,int bus,float head){
     VehicleCabin cabin(EngineModel::PomonaV8);
     V8 v8;
-    std::array<EngineStems,480> a,b;
-    std::array<float,480> mono;
+    std::array<EngineStems,480> stems;
     t.mix.fill(0);t.mix[bus]=1;t.headSide=head;t.headForward=0;
     double l=0,r=0;
     for(int n=0;n<100;++n){
-        v8.Render(mono,t,a,b);
+        v8.Render(stems,t);
         for(unsigned i=0;i<480;++i){
-            auto y=cabin.Tick(t,0,a[i],b[i]);
+            auto y=cabin.Tick(t,0,stems[i]);
             if(n>50){l+=y[0]*y[0];r+=y[1]*y[1];}
         }
     }
     assert(l+r>.001);
     assert((bus==2)==(head>0)?r>2*l:l>2*r);
+}
+// Measure both buses on the same accelerating engine. A directional
+// whistle must remain audible without masking the combustion pulses.
+static void compressorCheck(){
+    CanadaDrive d;d.gt=true;d.rpm=550.;
+    VehicleCabin turbo(EngineModel::PomonaV8),engine(EngineModel::PomonaV8);
+    V8 v8;
+    std::array<EngineStems,400> stems;
+    double air=0.,motor=0.;
+    for(int n=0;n<1200;++n){
+        d.Step(dt,0.,1.,0.,false,0.);
+        auto t=telemetry(d);
+        v8.Render(stems,t);
+        t.mix.fill(0);t.mix[2]=1;
+        auto other=t;other.mix[2]=0;other.mix[0]=other.mix[1]=other.mix[3]=1;
+        for(auto frame:stems){
+            auto a=turbo.Tick(t,0,frame),b=engine.Tick(other,0,frame);
+            if(n<240)continue;
+            air+=a[0]*a[0]+a[1]*a[1];
+            motor+=b[0]*b[0]+b[1]*b[1];
+        }
+    }
+    assert(motor>0.&&air>0.&&air<.01*motor);
+    std::printf("Cabin turbo vs engine %.1f dB\n",10*std::log10(air/motor));
 }
 static double roadEnergy(EngineModel model,EngineTelemetry t,bool treble=false){
     VehicleCabin cabin(model);
@@ -104,11 +124,11 @@ int main(int argc,char** argv){
     assert(steady(0,-.06).speed>vmax.speed&&steady(0,.06).speed<vmax.speed);
     for(int bus:{2,3})for(float head:{-1.f,1.f})direction(telemetry(hill),bus,head);
     roadChecks(telemetry(d));
+    compressorCheck();
     if(argc<2)return 0;
     V8 v8;
     VehicleCabin cabin(EngineModel::PomonaV8);
-    std::array<EngineStems,480> a,b;
-    std::array<float,480> mono;
+    std::array<EngineStems,480> stems;
     std::ofstream out(argv[1],std::ios::binary);
     // Level road, climb looking left/right, descent, kickdown, lift and open roof.
     int frame=0;
@@ -126,9 +146,9 @@ int main(int argc,char** argv){
         t.headSide=float(std::sin(yaw));t.headForward=float(std::cos(yaw));
         t.exterior=sec>=20.&&sec<25.;
         t.aperture=sec>=32.?3:0;
-        v8.Render(mono,t,a,b);
+        v8.Render(stems,t);
         for(unsigned i=0;i<480;++i){
-            auto pair=cabin.Tick(t,0,a[i],b[i]);
+            auto pair=cabin.Tick(t,0,stems[i]);
             for(float y:pair){
                 assert(std::isfinite(y)&&std::abs(y)<=1.f);
                 auto sample=int(y*32767*std::min({1.,sec*10.,(36.-sec)*4.}));

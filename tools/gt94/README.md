@@ -59,7 +59,7 @@ Trip.h est un prototype C++20 sans dépendance graphique. Le test utilise un tra
 
 ## Transmission et écoute
 
-La GT94 garde le V8 3,5 L à vilebrequin plat, la propulsion et le ralenti chaud de 550 tr/min. Le modèle ajoute un turbo à inertie avec décharge régulée à 0,72 bar. Les paramètres de Fairlady 0.10.1 repris incluent les harmoniques, le calage des soupapes, les conduits, les deux chambres du silencieux, les pertes du turbo, les bornes de richesse et les caractéristiques du convertisseur. La courbe de couple, les débits, les deux bancs, les gains et les rapports sont adaptés à la GT.
+La GT94 garde le V8 3,5 L à vilebrequin plat, la propulsion et le ralenti chaud de 550 tr/min. Le modèle ajoute un turbo à inertie avec décharge régulée à 0,72 bar. Le V6 de référence et le V8 utilisent le même traitement issu de Fairlady 0.10.1. Les impulsions de combustion excitent le bloc, l’admission et les conduits d’échappement. Le V8 alimente deux silencieux distincts. Le bruit du compresseur dépend du débit, du régime du turbo et de la pression dans l’admission. La fréquence de rotation de l’arbre ne génère plus de note indépendante. La coupure de carburant en décélération agit directement sur la combustion.
 
 Le convertisseur verrouillé donne un rapport pompe/turbine de 1. La quatrième est directe, la cinquième vaut 0,73 et la sixième 0,521. Le pont vaut 2,95. À 180 km/h stabilisés, les pneus route donnent 2 250 tr/min et les rallye 2 245. Le régulateur du CRT reste à 100 km/h avec progression du trajet ×1, ×4 ou ×8. La pente affecte le couple demandé dans les trois modes.
 

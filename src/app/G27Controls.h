@@ -46,6 +46,7 @@ struct Controls {
     Report input{};
     unsigned pressed{},range{};
     int dx{},dy{},signal{},selection{},gear{};
+    bool parkedGate{};
     bool armed{},driving{},manual{},startStop{},rescue{},turned{};
     double ignition{},confirm{},highlight{},blink{},hold{},coupling=1.;
     bool Edge(Button b)const{return (pressed&Bit(b))!=0;}
@@ -58,6 +59,13 @@ struct Controls {
         const unsigned setting=range;
         *this={};range=setting;
     }
+    // The GT starts in D. A gate already held at boarding/ignition is
+    // parking history, not a selection. Wait for a fresh shift through N.
+    void Automatic(){
+        manual=false;gear=0;hold=0.;coupling=1.;
+        parkedGate=input.Gate()!=0;
+        if(input.Gate()<0)driving=armed=false;
+    }
     // A long press must begin in the valid context. A held key on reconnect,
     // a change of tile or a moving vehicle cannot finish an earlier press.
     bool Long(Button b,bool valid,double dt,double& timer,double threshold){
@@ -68,9 +76,11 @@ struct Controls {
         }
         return false;
     }
-    void Update(Report r,double dt,double speed,int actual,int top,bool sos=false,bool mapOpen=false){
+    void Update(Report r,double dt,double speed,int actual,int top,bool sos=false,bool mapOpen=false,bool touring=false){
         if(!r.device||r.device!=input.device){
-            Reset();input=r;armed=r.device&&r.gas==0.&&r.Gate()==0;
+            Reset();input=r;
+            if(touring)Automatic();
+            armed=r.device&&r.gas==0.&&(touring?r.Gate()>=0:r.Gate()==0);
             return;
         }
         const auto old=input;
@@ -79,9 +89,10 @@ struct Controls {
         pressed=r.buttons&~old.buttons;
         dx=dy=0;
         if(!old.x&&!old.y){dx=r.x;dy=r.y;}
-        if(!armed&&r.gas==0.&&r.Gate()==0)armed=true;
-        if(armed&&(r.gas>0.||r.brake>0.||std::abs(r.steer-old.steer)>.002||r.clutch>.08||
-                   r.Gate()||Edge(Up)||Edge(Down)||Edge(Auto)))driving=true;
+        if(!armed&&r.gas==0.&&(r.Gate()==0||(touring&&parkedGate&&r.Gate()>0)))armed=true;
+        if(touring&&parkedGate&&!r.Gate())parkedGate=false;
+        if(armed&&(r.gas>0.||r.brake>0.||std::abs(r.steer-old.steer)>.002||((!touring||manual)&&r.clutch>.08)||
+                   (r.Gate()&&!parkedGate)||Edge(Up)||Edge(Down)||Edge(Auto)))driving=true;
         startStop=Long(Ignition,!mapOpen&&stopped&&r.gas==0.,dt,ignition,.85);
         rescue=Long(OK,sos&&stopped&&!dx&&!dy&&r.gas==0.,dt,confirm,1.5);
         if(Edge(Sensitivity)&&stopped)range=(range+1)%3;
@@ -97,7 +108,8 @@ struct Controls {
         if(!driving)return;
         hold=std::max(0.,hold-dt);
         const int gate=r.Gate();
-        if(gate!=old.Gate()){
+        if(touring&&Edge(Auto)&&speed>=-.12&&gate>=0){Automatic();return;}
+        if(gate!=old.Gate()&&!parkedGate&&(!touring||gate||manual)){
             manual=true;hold=0.;
             // Require a fresh selection after a direction conflict.
             gear=gate>top||(gate<0&&!stopped)||(gate>0&&speed<-.12)?0:gate;

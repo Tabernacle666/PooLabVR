@@ -68,15 +68,16 @@ class VehicleCabin {
     std::uint32_t seed=0x9465;
     float Noise(){seed=seed*1664525u+1013904223u;return float(seed>>8)/8388608.f-1.f;}
     EngineModel model;
-    Source motor[2],tail[2],compressor;
-    Filter seal,inside,side,forward,aperture,road,paved,slip,wind,rpm,shaft,charge,rich,spin,pressure,fluid;
-    Filter flutter[2],buffet,spoolDrift,bus[8],rubber[2],air[2],body,thump,tip,rumble[2],flow;
-    float tread[2]{},mesh{},converter{},driven{},rotor{},gearHit{},previousBoost{},vent{};
+    Source motor,tail[2],compressor;
+    Filter seal,inside,side,forward,aperture,road,paved,slip,wind,rpm,shaft,charge,rich,fluid;
+    Filter ventLow,ductLow,buffet,bus[8],rubber[2],air[2],body,thump,rumble[2],caseLow,boxLow;
+    float tread[2]{},mesh{},converter{},driven{},gearHit{};
+    Stereo previous{},hp{};
     int lastGear=-1;
 public:
     explicit VehicleCabin(EngineModel m):model(m){}
     std::array<float,2> Tick(const EngineTelemetry& t,float mono,
-                             EngineStems a={},EngineStems b={}){
+                             EngineStems engine={}){
         const auto cab=Cabin(model,t.cabin);
         const float interior=inside.Tick(t.exterior?0.f:1.f,.0007f);
         constexpr float ports[]{0.f,.68f,.52f,1.f};
@@ -92,7 +93,6 @@ public:
         const float crank=rpm.Tick(t.rpm,.0012f);
         const float turbine=shaft.Tick(t.turbineRpm,.0012f);
         const float load=charge.Tick(t.combustionLoad,.00065f);
-        const float boost=pressure.Tick(t.boostBar,.0008f);
         const float fuel=rich.Tick(std::clamp((14.7f-t.afr)/2.4f,0.f,1.f),.0006f);
         float gain[8];
         for(unsigned i=0;i<8;++i)gain[i]=bus[i].Tick(t.mix[i],.001f);
@@ -100,33 +100,24 @@ public:
         Stereo out{};
         const float turbulence=Noise();
         if(model==EngineModel::PomonaV8){
-            const EngineStems banks[]{a,b};
-            const float rush=flow.Tick(turbulence,.33f)*load;
-            for(int i=0;i<2;++i){
-                const float offset=(i?.37f:-.37f)*front;
-                const auto& c=banks[i];
-                const float engine=gain[0]*c.block*.52f+
-                    gain[1]*(c.intake*.32f+rush*.085f);
-                out.Add(motor[i].Tick(engine,.89f*pan+offset,front,wall,pass(cab.engine)));
-                // Rich charge reinforces the low-frequency exhaust pressure.
-                const float bass=rumble[i].Tick(c.exhaust,.027f);
-                const float eddy=flutter[i].Tick(Noise(),.038f);
-                const float exhaust=(c.exhaust*(3.7f-1.6f*boost)+bass*(1.f+5.f*fuel)+
-                    eddy*(.022f+load*.31f)*(1.f+13.f*std::abs(bass)))*gain[3];
-                out.Add(tail[i].Tick(exhaust,-.89f*pan+offset,-front,wall,pass(cab.tail)));
+            // The duct has already radiated its pressure wave. There is
+            // no separate shaft oscillator, artificial vent or intake hiss.
+            const float nose=gain[0]*engine.block+gain[1]*(.21f*engine.intake);
+            out.Add(motor.Tick(nose,pan,front,wall,pass(cab.engine)));
+            // Pressure in the charge system is not sound pressure at the
+            // listener. Two acoustic high passes reject bulk surge flow.
+            const float vent=engine.compressor-ventLow.Tick(engine.compressor,.026f);
+            const float duct=vent-ductLow.Tick(vent,.026f);
+            out.Add(compressor.Tick(gain[2]*.19f*duct,pan,front,wall,pass(cab.engine)));
+            for(int bank=0;bank<2;++bank){
+                const float x=bank?engine.otherTail:engine.exhaust;
+                const float bass=rumble[bank].Tick(x,.028f);
+                const float rear=gain[3]*(x+(1.f+fuel*2.f)*bass);
+                const float direction=-.94f*pan+(bank?.32f:-.32f)*front;
+                out.Add(tail[bank].Tick(rear*10.f,direction,-front,wall,pass(cab.tail)));
             }
-            const float drift=spoolDrift.Tick(turbulence,.002f);
-            const float hz=spin.Tick(t.fanRpm/60.f,.0008f)*(1.f+.046f*drift);
-            const float whistle=Wave(rotor,hz);
-            const float blade=std::sin(6.2831853f*10.f*rotor)*std::clamp((2180.f-hz)/500.f,0.f,1.f);
-            vent=std::max(vent*.99982f,(previousBoost-boost)*8000.f);
-            previousBoost=boost;
-            const float hiss=tip.Tick(turbulence,.38f);
-            const float turbo=boost*(load+.12f)*(.049f*whistle+.006f*blade+.105f*hiss)+
-                              .048f*std::min(1.f,vent)*hiss;
-            out.Add(compressor.Tick(gain[2]*turbo,pan,front,wall*.56f,pass(cab.engine)));
         }else{
-            out.Add(motor[0].Tick(gain[0]*mono,pan,front,wall,pass(cab.engine)));
+            out.Add(motor.Tick(gain[0]*mono,pan,front,wall,pass(cab.engine)));
         }
         const Tread set=Tyres(model,t.rally);
         const float roll=std::clamp((v-2.f)/38.f,0.f,1.6f)*set.volume*t.contact;
@@ -141,7 +132,7 @@ public:
             const float hz=speed*set.blocks/(6.2831853f*set.radius);
             const float pattern=Wave(tread[i],hz*(i?.997f:1.003f)*(1.f+.08f*roadBody));
             const float rubberBand=rubber[i].Tick(white,set.hiss);
-            const float hiss=rubberBand*(.135f+.24f*scrub)+pattern*set.pitch*(.085f+.13f*white);
+            const float hiss=rubberBand*(.135f+.24f*scrub)+pattern*set.pitch*(.015f+.13f*white);
             const float tyre=roll*pass(cab.tyres)*std::lerp(.28f*roadBody+.05f*white,hiss,asphalt);
             const float leak=air[i].Tick(white,.105f+.10f*open);
             const float breeze=windLevel*(.174f*leak+.26f*roadBody);
@@ -153,7 +144,10 @@ public:
             const float tooth=Wave(mesh,turbine/60.f*teeth[std::clamp(t.gear,0,6)]);
             const float slipRatio=fluid.Tick((1.f-t.lock)*std::min(1.f,std::abs(crank-turbine)/1700.f),.001f);
             const float pump=Wave(converter,crank*31.f/60.f)+.64f*Wave(driven,turbine*29.f/60.f);
-            trans=(.004f+.014f*load)*tooth*std::min(v*.25f,1.f)+slipRatio*(.011f*pump+.04f*roadBody);
+            // The case transmits vibration under torque and fluid slip.
+            // Avoid a permanent free-running gear or pump tone.
+            trans=caseLow.Tick(.009f*load*tooth*std::min(v*.25f,1.f),.095f)+
+                  boxLow.Tick(slipRatio*(.004f*pump+.038f*roadBody),.14f);
         }
         if(lastGear>=0&&t.gear!=lastGear)gearHit=.09f;
         lastGear=t.gear;
@@ -168,7 +162,11 @@ public:
             if(model!=EngineModel::PomonaV8)return std::copysign(.8f+.2f*std::tanh((std::abs(x)-.8f)*5),x);
             return std::tanh(x*volume);
         };
-        return {limit(out.l+chassis),limit(out.r+chassis)};
+        Stereo y{limit(out.l+chassis),limit(out.r+chassis)};
+        if(model!=EngineModel::PomonaV8)return {y.l,y.r};
+        hp={y.l-previous.l+.995f*hp.l,y.r-previous.r+.995f*hp.r};
+        previous=y;
+        return {std::clamp(hp.l,-1.f,1.f),std::clamp(hp.r,-1.f,1.f)};
     }
 };
 }
