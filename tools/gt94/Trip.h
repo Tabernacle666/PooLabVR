@@ -6,35 +6,53 @@
 #include <limits>
 
 namespace OASIS::GT94 {
-enum Tile { Weather, Drive, Clock, Rescue, Lights, Wheels };
+enum Tile { Weather, Drive, Clock, Rescue, Lights, Wheels, Windows };
+enum class Opening { None, Side, TTop, All };
+struct Cruise {
+    double mechanicalKmh;
+    double travelFactor;
+    double EffectiveKmh()const{return mechanicalKmh*travelFactor;}
+};
 struct Console {
-    // sunny/rain/snow/hell, off/100/400/800, live/pause/day/night/blackout,
-    // momentary rescue, off/instruments/low/high, touring/rally
-    std::array<int,6> state{};
+    // Panels on the CRT: weather, drive, clock, windows / rescue, lights, wheels.
+    // Respect the original indices of the first six commands.
+    std::array<int,7> state{};
     Tile selected=Weather;
     bool neutral=true,held=false;
-    bool Input(double x,double y,bool option) {
+    Opening Glass()const{return static_cast<Opening>(state[Windows]);}
+    bool SidesOpen()const{return Glass()==Opening::Side||Glass()==Opening::All;}
+    bool RoofOpen()const{return Glass()==Opening::TTop||Glass()==Opening::All;}
+    // x,y: left stick. aDown: physical A, sampled once per input frame.
+    // Only a rising A edge activates a tile. A true return is a rescue request.
+    bool Input(double x,double y,bool aDown) {
         const double magnitude=std::max(std::abs(x),std::abs(y));
-        if(magnitude<.32) neutral=true;
+        if(magnitude<.32)neutral=true;
         if(neutral && magnitude>.68){
             neutral=false;
-            int col=selected%3,row=selected/3;
-            if(std::abs(x)>std::abs(y)) col=(col+(x>0?1:2))%3;
-            else row=1-row;
-            selected=Tile(row*3+col);
+            constexpr Tile next[]={Drive,Clock,Windows,Lights,Wheels,Rescue,Weather};
+            constexpr Tile prev[]={Windows,Weather,Drive,Wheels,Rescue,Lights,Clock};
+            constexpr Tile vertical[]={Rescue,Lights,Wheels,Weather,Drive,Clock,Wheels};
+            if(std::abs(x)>std::abs(y))selected=(x>0?next:prev)[selected];
+            else selected=vertical[selected];
         }
-        const bool edge=option&&!held;
-        held=option;
+        const bool edge=aDown&&!held;
+        held=aDown;
         if(!edge)return false;
         if(selected==Rescue){state[Drive]=0;return true;}
-        constexpr int count[]={4,4,5,1,4,2};
+        constexpr int count[]={4,4,5,1,4,2,4};
         state[selected]=(state[selected]+1)%count[selected];
         return false;
     }
-    double TargetKmh(double metresLeft,bool brake,bool steeringOverride){
+    Cruise Command(double metresLeft,bool brake,bool steeringOverride){
         if(brake||steeringOverride||metresLeft<=0.)state[Drive]=0;
-        constexpr double speed[]={0,100,400,800};
-        return std::min(speed[state[Drive]],3.6*std::sqrt(2.*5.*std::max(0.,metresLeft)));
+        constexpr double factors[]={1.,1.,4.,8.};
+        if(!state[Drive])return {0.,1.};
+        // Scale route advancement only. Shed the multiplier before terminal braking.
+        const double limit=3.6*std::sqrt(10.*metresLeft);
+        return {std::min(100.,limit),std::clamp(limit/100.,1.,factors[state[Drive]])};
+    }
+    double TargetKmh(double metresLeft,bool brake,bool steeringOverride){
+        return Command(metresLeft,brake,steeringOverride).EffectiveKmh();
     }
 };
 struct Trip {
