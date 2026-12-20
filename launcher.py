@@ -67,11 +67,12 @@ class Launcher:
         self.button(top, 'quit', 'Quitter').pack(side='right', padx=4)
         self.button(top, 'refresh', 'Actualiser').pack(side='right', padx=4)
         self.button(top, 'update', '').pack(side='right', padx=4)
-        self.flat = self.label('FLAT   —   GAMEPAD REQUIS')
+        self.flat = self.label('FLAT   /   ATELIER AUDIO')
         row = tk.Frame(self.body, bg=INK)
         row.pack(fill='x')
         for key in ('solo', 'split'):
             self.button(row, key, key.upper(), 15).pack(side='left', expand=True, fill='both', padx=4)
+        self.button(row, 'fairlady', 'FAIRLADY', 15).pack(side='left', expand=True, fill='both', padx=4)
         self.settings = self.label('', 10)
         self.label('VR SOLO', 12)
         self.grid = tk.Frame(self.body, bg=INK)
@@ -126,7 +127,8 @@ class Launcher:
         lag = f' · +{self.lag}' if self.lag else ''
         action = self.busy.get('update', 'Pull | Compile | Restart')
         self.buttons['update'].config(text=f'Lanceur{lag} · {action}')
-        self.flat.config(text='FLAT   —   GAMEPAD REQUIS     /     Multiplayer')
+        self.flat.config(text='FLAT  ·  MANETTE REQUISE POUR SOLO ET SPLIT        /        ATELIER AUDIO')
+        self.buttons['fairlady'].config(text='FAIRLADY   ·   ' + self.busy.get('fairlady', 'Ouvrir'))
         for mode in ('solo', 'split'):
             self.buttons[mode].config(text=f'{mode.upper()}   ·   {self.action_text(ws.FLAT)}')
         mats = ('Boue', 'Neige', 'Eau', 'Mousse')
@@ -139,7 +141,7 @@ class Launcher:
         for key, button in self.buttons.items():
             if key.startswith('team/'):
                 button.grid_forget()
-        self.visible = ['solo', 'split']
+        self.visible = ['solo', 'split', 'fairlady']
         for i, (key, _) in enumerate(vr[self.page*n:(self.page+1)*n]):
             if key not in self.buttons:
                 self.button(self.grid, key, '')
@@ -161,6 +163,8 @@ class Launcher:
                 state = self.states.get(branch)
                 disabled = (not state or self.scanning or branch in self.busy
                             or (self.active is not None and state.action == 'Jouer'))
+            elif key == 'fairlady':
+                disabled = self.active is not None
             elif key in ('prev', 'next'):
                 disabled = not self.last
             elif key in ('update', 'refresh'):
@@ -239,6 +243,21 @@ class Launcher:
             self.page = (self.page + (1 if key == 'next' else -1)) % (self.last+1)
             self.draw()
             return
+        if key == 'fairlady':
+            self.active = key
+            def done(f):
+                self.busy.pop(key, None)
+                self.active = None
+                if f.exception():
+                    messagebox.showerror('Fairlady', str(f.exception()), parent=self.root)
+                self.status.config(text='Fairlady · ' + ('Erreur' if f.exception() else 'Fermé'))
+                self.draw()
+            def stage(label):
+                self.progress(key, label)
+                self.status.config(text='Fairlady · ' + label)
+            stage('Préparation…')
+            self.submit(lambda: ws.run_fairlady(lambda label: self.events.put((stage, label))), done)
+            return
         mode = key
         if mode in ('solo', 'split'):
             key = ws.FLAT
@@ -312,16 +331,12 @@ class Launcher:
     def move(self, d):
         i = self.visible.index(self.cursor)
         if abs(d) == 3:
-            if i < 2 and d < 0:
+            if i < 3 and d < 0:
                 self.cursor = 'update'
                 return self.draw()
             if self.cursor == 'update' and d > 0:
                 self.cursor = 'solo'
                 return self.draw()
-            if i < 2 and d > 0:
-                d = 2
-            elif 2 <= i <= 4 and d < 0:
-                d = min(1,i-2)-i
         self.cursor = self.visible[max(0, min(i+d, len(self.visible)-1))]
         self.draw()
 

@@ -264,3 +264,55 @@ def execute(branch, state, playing, choice=None, progress=None):
 def order(item):
     branch, state = item
     return (-(state.behind if state.behind is not None else -1), branch)
+
+
+def fairlady_cmake():
+    """Also support the CMake bundled with Visual Studio on a normal desktop PATH."""
+    import shutil
+    command = shutil.which('cmake')
+    if command:
+        return command
+    vswhere = Path(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)')) / 'Microsoft Visual Studio/Installer/vswhere.exe'
+    if vswhere.is_file():
+        result = subprocess.run([str(vswhere), '-latest', '-products', '*', '-utf8',
+                                 '-find', r'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'],
+                                capture_output=True, encoding='utf-8', creationflags=FLAGS)
+        if result.stdout.strip():
+            return result.stdout.strip().splitlines()[0]
+    raise RuntimeError('Fairlady requiert CMake et les outils C++ de Visual Studio.')
+
+
+def run_fairlady(progress):
+    source = ROOT / 'fairlady'
+    build = ROOT / '.oasis-local' / 'fairlady'
+    build.mkdir(parents=True, exist_ok=True)
+    exe = build / 'Release' / 'FairladyLab.exe'
+    log = build / 'fairlady.log'
+    stamp_file = build / 'sources.sha256'
+    fingerprint = hashlib.sha256()
+    for path in sorted(source.rglob('*')):
+        if path.is_file() and 'build' not in path.relative_to(source).parts:
+            fingerprint.update(path.relative_to(source).as_posix().encode('utf-8'))
+            fingerprint.update(digest(path).encode('ascii'))
+    revision = fingerprint.hexdigest()
+    with log.open('wb') as output:
+        def run(args):
+            result = subprocess.run(args, cwd=build, stdout=output, stderr=subprocess.STDOUT,
+                                    creationflags=FLAGS)
+            if result.returncode:
+                output.flush()
+                detail = log.read_bytes().decode('utf-8', 'replace')[-1050:]
+                raise RuntimeError(f'Fairlady · code {result.returncode}\n{detail}\n{log}')
+        if not (exe.is_file() and stamp_file.is_file() and
+                stamp_file.read_text().strip() == revision and
+                all((exe.parent / 'assets' / p.name).is_file() for p in (source / 'assets').glob('*.png'))):
+            progress('Compilation…')
+            cmake = fairlady_cmake()
+            stamp_file.unlink(missing_ok=True)
+            run([cmake, '-S', str(source), '-B', str(build), '-A', 'x64'])
+            run([cmake, '--build', str(build), '--config', 'Release', '--target', 'FairladyLab', '--parallel'])
+            if not exe.is_file():
+                raise RuntimeError(f'Exécutable Fairlady absent. Journal {log}')
+            stamp_file.write_text(revision)
+        progress('Ouvert')
+        run([str(exe), '--windowed'])

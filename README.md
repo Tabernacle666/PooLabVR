@@ -2,7 +2,7 @@
 
 Dans OASIS-INTEGRATION, ouvrir `run.bat` avec Git et Python 3.10+ (Tk)
 sous Windows 10 ou 11. `pull_compile_run.bat` actualise aussi le lanceur
-en avance rapide. Aucun moteur ne se compile dans ce dossier.
+en avance rapide. Les jeux se compilent dans les copies des équipes.
 
 ## Mettre à jour le lanceur
 
@@ -14,6 +14,40 @@ redémarre. Les copies Flat et VR restent inchangées.
 
 Le bouton est grisé pendant une tâche ou une partie. En cas d’erreur,
 le lanceur reste ouvert et affiche la cause.
+
+## Fairlady · Atelier audio
+
+Le bouton **Fairlady** à droite de Split ouvre la banque de moteurs. La première ouverture compile l’atelier Windows x64 avec CMake 3.21 ou plus récent, Visual Studio avec les outils C++ et le SDK Windows. Les ouvertures suivantes réutilisent le programme jusqu’à une modification des sources ou des ressources. Le journal se trouve dans `.oasis-local/fairlady/fairlady.log`. Fairlady fait partie d’`integration` et suit la mise à jour du lanceur. Aucune installation d’équipe ni connexion de casque ou de manette n’est nécessaire.
+
+| Commande | Fonction |
+|---|---|
+| Clic sur une carte ou croix puis A | Charger la recette et démarrer au ralenti |
+| RT / LT ou W / S | Accélérer et freiner dans tous les écrans |
+| Curseur Gaz en bas | Maintenir une ouverture pendant l’édition. Espace ou Relâcher ramène à zéro. Les commandes physiques reprennent la main dès qu’on les actionne. |
+| Curseur Pente, bouton Plat | Régler la route de −10 à +10 % ou revenir sur le plat |
+| F1 / F2 | Conduite ou montage de la chaîne mécanique |
+| F3 / F5 | Éditeur de son ou mixage |
+| F4 | Banc, charge de 0 à 6 000 N, pente, forces et convertisseur |
+| F6 ou B | Revenir à la banque. X alterne entre origine et réglages personnels avant de choisir un moteur. |
+| F7 / F8 | Réglages mécaniques ou visuels |
+| M / F11 | Couper le son ou basculer en plein écran |
+
+Les cartes chargent les **recettes d’origine** par défaut. Les deux Z31 ont les mêmes paramètres, y compris la cylindrée totale. Seul le nombre de cylindres change. Le K10 350, le 6,2 IDI et le six cylindres 6BT ont chacun leurs propres paramètres. Ces cinq cartes emploient le DSP, le laboratoire d’ondes et le mélangeur de Fairlady 0.10.1.
+
+Dans l’éditeur, enregistrer la référence du composant ou du mélangeur avec **Seal**. Recharger depuis **Mes réglages enregistrés**. Chaque moteur a une clé distincte sous `%LOCALAPPDATA%\FairladyLab\Library\References`. Un enregistrement garde la version précédente du composant en `.bak`. Le retour au son d’origine conserve les réglages enregistrés. Un changement de moteur réinitialise les essais non enregistrés et la charge du banc.
+
+Les onze cartes OASIS reprennent les DSP de `team/vehicules` à la révision `f74e6f8`. Ce sont des copies versionnées pour préserver le son d’une révision. Le banc Fairlady fournit le régime et la charge. Sa transmission et ses résistances sont des approximations pour ces cartes, y compris la GT94. Les bruits de contact avec le terrain, les accessoires et les interactions du jeu ne sont pas simulés intégralement. F3 et F5 donnent les commandes propres à ces moteurs. Sur les dix profils classiques on règle le bloc, l’admission, l’échappement, les conduits et l’absorption. Sur la GT94 on règle les sources du mélange d’habitacle. Utiliser **Enregistrer pour ce moteur** pour garder le réglage. Les éditions restent locales à Fairlady.
+
+### Vérification des recettes
+
+Le test `original_signals` rejoue les 28 secondes de pédale des deux Z31 et des deux V8 K10. Il compare les niveaux de chaque seconde aux rendus originaux avant les fondus et l’encodage. La tolérance couvre les différences de calcul entre plateformes. Pour une comparaison échantillon par échantillon sur le même compilateur, passer un répertoire existant à `bank_check`. Les fichiers de 0 à 3 sont respectivement la Z31 Legacy, la Z31 V8, le 350 et le 6,2 en mono flottant 32 bits à 48 kHz.
+
+```sh
+python -m unittest
+cmake -S fairlady -B .oasis-local/tests -DCMAKE_BUILD_TYPE=Release
+cmake --build .oasis-local/tests --config Release
+ctest --test-dir .oasis-local/tests -C Release --output-on-failure
+```
 
 ## Flat — gamepad requis
 
