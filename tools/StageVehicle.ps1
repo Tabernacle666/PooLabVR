@@ -1,5 +1,5 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('civic','frost','spx','bike','bigred','fourtrax','berco48','municipal','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('gt94','civic','frost','spx','bike','bigred','fourtrax','berco48','municipal','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -9,6 +9,7 @@ $package = switch ($Vehicle) {
     'hydrant' { @{Archive='PATCH-002-borne-fontaine.zip';Model='borne_fontaine_rouge01.glb'} }
     'shelter' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/abribus_montreal_patine.gltf'} }
     'shed' { @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'} }
+    'gt94' { @{Archive='GT94.zip';Model='GT94.glb'} }
     'civic' { @{Archive='PATCH-017-civic-cx-1994.zip';Model='civic-cx-1994.glb'} }
     'frost' { @{Archive='PATCH-018-civic-cx-1994-frost-white.tar.xz';Model='civic-cx-1994-frost-white.glb'} }
     'spx' { @{Archive='PATCH-015-spx-1994.zip';Model='spx.glb'} }

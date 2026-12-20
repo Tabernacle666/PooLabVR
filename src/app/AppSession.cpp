@@ -2865,6 +2865,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     // CAPACITES: observation camera for the Big Red soil experiment. The
     // rider's actual tracking/hand rig remains first-person for interaction.
     bool bigRedThirdPerson=true;
+    std::optional<std::array<float,3>> beforeGT;
     bool bigRedViewFallbackHeld=(GetAsyncKeyState('V')&0x8000)!=0;
     float bigRedOrbitYaw=0.f,bigRedOrbitPitch=.38f;
     bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
@@ -3436,6 +3437,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(betaMode){
+            const auto* gt=vehicles?vehicles->RiderGT():nullptr;
+            const int gtWeather=gt?gt->Dashboard().state[GT94::Weather]:0;
+            if(gt){
+                if(!beforeGT)beforeGT=std::array<float,3>{atmosphere.skyMode,atmosphere.weatherRain,atmosphere.weatherSnow};
+                constexpr float modes[]={0.f,4.f,1.f,2.f,3.f};
+                atmosphere.skyMode=modes[gt->Dashboard().state[GT94::Clock]];
+                atmosphere.weatherSnow=gtWeather==2?1.f:0.f;
+                atmosphere.weatherRain=gtWeather==1||gtWeather==3?1.f:0.f;
+            }else if(beforeGT){
+                atmosphere.skyMode=(*beforeGT)[0];atmosphere.weatherRain=(*beforeGT)[1];atmosphere.weatherSnow=(*beforeGT)[2];
+                beforeGT.reset();
+            }
             // Only the analytic light uses this clock; leave vehicle and world time alone.
             if(frame.input.solarTime>=0.){
                 const double source=frame.input.solarTime,period=BetaSkyPeriod;
@@ -3475,7 +3488,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto eyePoint=frame.input.head.p;
             const float altitude=frame.input.earthSurface?frame.input.radialAir.w:float(building->Territory().Body().Altitude(
                 WorldPoint{eyePoint.x,eyePoint.y,eyePoint.z}+frame.input.headResidual));
-            const bool clear=mg2Review||frame.input.earthBareTerrain||EarthFreeRoam();
+            const bool clear=mg2Review||(gt?gtWeather==0:(frame.input.earthBareTerrain||EarthFreeRoam()));
+            if(gt&&!clear)frame.input.weatherPhysicalIntensity=gtWeather==3?2.f:.9f;
             frame.input.earthGust=0.f;
             if(frame.input.earthBarrenKind&&!mg2Review){
                 const auto g=EarthGust::At(frame.input.weatherTime,frame.input.earthBarrenKind);
@@ -3571,6 +3585,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
             // R3 shares the pedestrian noclip binding. Only a seated rider gets this view.
             if((viewPresses&1u)||frame.input.Pressed(actions.noclip,1u))bigRedThirdPerson=!bigRedThirdPerson;
+            if(auto* gt=vehicles->RiderGT())gt->Exterior(bigRedThirdPerson);
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
@@ -3591,7 +3606,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const auto forward=cross(right,up);
                 constexpr float distance=4.5f;
                 const float horizontal=distance*std::cos(bigRedOrbitPitch);
-                const auto offset=right*(horizontal*std::sin(bigRedOrbitYaw))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(bigRedOrbitYaw));
+                float orbitHeading=bigRedOrbitYaw;
+                if(const auto* gt=vehicles->RiderGT()){
+                    const auto heading=gt->Heading();
+                    orbitHeading-=float(std::atan2(EarthGeo::Dot(heading,right),EarthGeo::Dot(heading,forward)));
+                }
+                const auto offset=right*(horizontal*std::sin(orbitHeading))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(orbitHeading));
                 const auto eye=*observationFocus-up*.65+offset;
                 const auto view=XMMatrixLookAtLH(XMVectorZero(),
                     XMVectorSet(float(-offset.x),float(-offset.y),float(-offset.z),1.f),

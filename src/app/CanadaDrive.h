@@ -42,16 +42,16 @@ struct TouringTyre {
     }
 };
 struct CanadaDrive {
-    bool bus{},frost{};
+    bool bus{},frost{},gt{},rally{};
     FSeries94::BusPowertrain diesel{};
     double speed{},yaw{},steer{},rpm=820.,throttle{},brake{},load{},shift{},spin[4]{};
     int gear=1;
     double drag{},adhesion=1.;
-    double Radius()const{return bus?.5095:frost?.2826:.2876;}
-    double Front()const{return bus?0.:frost?1.232:1.28;}
-    double Rear()const{return bus?-6.5024:frost?-1.338:-1.29;}
-    double Track(bool front)const{return bus?1.95:front?1.475:1.465;}
-    double Mass()const{return bus?FSeries94::BusPowertrain::mass:1040.;}
+    double Radius()const{return gt?(rally?.32695:.32615):bus?.5095:frost?.2826:.2876;}
+    double Front()const{return gt?1.24:bus?0.:frost?1.232:1.28;}
+    double Rear()const{return gt?-1.24:bus?-6.5024:frost?-1.338:-1.29;}
+    double Track(bool front)const{return gt?(front?(rally?1.605:1.585):(rally?1.657:1.617)):bus?1.95:front?1.475:1.465;}
+    double Mass()const{return gt?1280.:bus?FSeries94::BusPowertrain::mass:1040.;}
     void Step(double dt,double steerInput,double gas,double reverse,bool hold,double slope){
         const double pedal=gas-reverse;
         const int range=std::abs(speed)>.10?(speed<0.?-1:1):pedal<-.05?-1:1;
@@ -63,6 +63,24 @@ struct CanadaDrive {
             acceleration=diesel.step(dt,speed,Radius(),hold||brake>0.?0:range,throttle,true);
             rpm=diesel.rpm;gear=range<0?0:diesel.gear;
             load=std::clamp(diesel.engineTorqueNm/546.,0.,1.);
+        }else if(gt){
+            constexpr double ratios[]{3.40,3.55,2.27,1.65,1.26,1.01,.76};
+            int next=gear;
+            if(range<0&&speed<.15)next=0;
+            else if(gear==0&&speed>-.15)next=1;
+            else if(gear>0&&shift<=0.){
+                if(gear<6&&rpm>2900.+5520.*throttle)++next;
+                else if(gear>1&&rpm<1350.+2100.*throttle)--next;
+            }
+            if(next!=gear){gear=next;shift=.15;}
+            shift=std::max(0.,shift-dt);
+            const double ratio=ratios[gear]*3.92;
+            const double shaft=std::abs(speed)*60.*ratio/(2.*std::numbers::pi*Radius());
+            rpm=std::lerp(rpm,std::clamp(shaft,550.+2300.*throttle,8900.),1.-std::exp(-dt*22.));
+            load=throttle*std::clamp(1.-shift/.13,0.,1.)*std::clamp((8800.-rpm)/240.,0.,1.);
+            const double torque=rpm<2000.?std::lerp(90.,240.,(rpm-550.)/1450.):
+                rpm<6000.?365.-125.*std::pow((rpm-6000.)/4000.,2.):365.-.000003*(rpm-6000.)*(rpm-6000.);
+            acceleration=(gear?1.:-1.)*load*torque*ratio*.89/(Radius()*Mass());
         }else{
             // Five physical ratios, assisted clutch and rev matching for VR.
             constexpr double ratios[]{3.153,3.250,1.761,1.172,.909,.702};

@@ -295,6 +295,8 @@ class BetaVehicleManager {
     Model<VehicleLab::MunicipalSession>* municipal_{};
     using Watercraft=VehicleLab::CanadaSession<VehicleLab::TourRig::Water>;
     Model<Watercraft>* watercraft_{};
+    using Pomona=VehicleLab::CanadaSession<VehicleLab::TourRig::Pomona>;
+    Model<Pomona>* pomona_{};
     Model<VehicleLab::FourTraxSession>* quad_{};
     Canada::Roadside services_;
     WorldPoint centre_{};
@@ -379,6 +381,11 @@ public:
             };
             slots_.push_back(std::make_unique<Model<BikeSession>>(scene,building,bay(6),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
             slots_.push_back(std::make_unique<Model<BigRedSession>>(scene,building,bay(-6),L"OASIS_BIGRED_GLB",3u,FactoryBigRed,night));
+            if(GetEnvironmentVariableW(L"OASIS_GT94_GLB",nullptr,0)){
+                auto gt=std::make_unique<Model<Pomona>>(scene,building,bay(-3),L"OASIS_GT94_GLB",4u,bigRedTuning_,night);
+                pomona_=gt.get();slots_.push_back(std::move(gt));
+                DiagnosticLine("GT94 ready: Montreal bay -3, -38\r\n");
+            }
             auto craft=std::make_unique<Model<Watercraft>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",7u,bigRedTuning_,night);
             watercraft_=craft.get();craft->visible=false;slots_.push_back(std::move(craft));
         }else if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
@@ -447,7 +454,8 @@ public:
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
     bool RiderFourTrax()const{return fourTrax_&&rider_==slots_.front().get();}
     bool RiderMunicipal()const{return municipal_&&rider_==municipal_;}
-    bool RiderTour()const{return watercraft_&&rider_==watercraft_;}
+    Pomona* RiderGT()const{return pomona_&&rider_==pomona_?&pomona_->Vehicle():nullptr;}
+    bool RiderTour()const{return (watercraft_&&rider_==watercraft_)||RiderGT()!=nullptr;}
     bool RiderBike()const{return !RiderMunicipal()&&slots_.size()>1&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){

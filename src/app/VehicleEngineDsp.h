@@ -6,7 +6,7 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390, Rotax657, Turbo3900, Civic1500, FordDiesel66 };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390, Rotax657, Turbo3900, Civic1500, FordDiesel66, PomonaV8 };
 
 struct EngineTelemetry {
     float rpm{};
@@ -19,6 +19,9 @@ struct EngineTelemetry {
     float swivel{},deflector{},hoist{};
     unsigned stoneSerial{};
     float jetWet{}; // Fraction of pump charge, independent of engine load.
+    unsigned aperture{};
+    float rollingSpeed{};
+    bool exterior{},rally{};
 };
 
 struct CylinderSound {

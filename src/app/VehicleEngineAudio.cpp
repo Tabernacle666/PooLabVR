@@ -1,4 +1,5 @@
 #include "VehicleEngineAudio.h"
+#include "../../tools/gt94/V8.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -86,7 +87,8 @@ struct VehicleEngineAudio::Stream {
     std::atomic<AudioTarget> blower{},rotor{};
     std::atomic<bool> blowerMiss{};
     std::atomic<float> hydraulic{},turbo{},pump{};
-    std::atomic<unsigned> endStop{};
+    std::atomic<unsigned> endStop{},cabin{};
+    std::atomic<float> roadSpeed{};
     std::atomic<int> gear{-1};
     std::atomic<float> swivel{},deflector{},hoist{};
     std::atomic<unsigned> stones{};
@@ -126,7 +128,13 @@ struct VehicleEngineAudio::Stream {
             return;
         }
 
-        VehicleEngineDsp dsp(EngineProfile(model));
+        std::unique_ptr<VehicleEngineDsp> dsp;
+        std::unique_ptr<GT94::V8> v8;
+        if(model==EngineModel::PomonaV8)v8=std::make_unique<GT94::V8>();
+        else dsp=std::make_unique<VehicleEngineDsp>(EngineProfile(model));
+        static_assert(GT94::V8::rate==VehicleEngineDsp::SampleRate);
+        double rpm=550.,noise=0.,roadGain=0.;
+        uint32_t seed=94;
         // Both voices share the existing device, queue and worker. Allocate
         // the auxiliary voice off the VR thread once, before the first snap.
         std::unique_ptr<VehicleEngineDsp> auxiliary;
@@ -151,7 +159,22 @@ struct VehicleEngineAudio::Stream {
             motor.jetWet=pump.load(std::memory_order_relaxed);
             motor.toolLoad=hydraulic.load(std::memory_order_relaxed);
             motor.stoneSerial=endStop.load(std::memory_order_relaxed);
-            dsp.Render(samples,motor);
+            if(v8){
+                const unsigned mode=cabin.load(std::memory_order_relaxed);
+                const auto glass=static_cast<GT94::Opening>(mode&3u);
+                const bool outside=(mode&4u)!=0;
+                const double speed=roadSpeed.load(std::memory_order_relaxed);
+                const double tire=std::min(1.,speed/65.)*((mode&8u)?.33:.21)*(outside?1.:mode&3u?.67:.34);
+                const double step=(motor.rpm-rpm)/samples.size();
+                for(auto& sample:samples){
+                    rpm+=step;
+                    const auto pair=v8->Tick(rpm,motor.throttle,outside,glass);
+                    seed=seed*1664525u+1013904223u;
+                    noise+=.19*(seed/2147483648.-1.-noise);
+                    roadGain+=.0004*(tire-roadGain);
+                    sample=motor.rpm>0?float(std::tanh(motor.gain*(.47*(pair[0]+pair[1])+noise*roadGain))):0.f;
+                }
+            }else dsp->Render(samples,motor);
             if(auxiliary){
                 const auto b=blower.load(std::memory_order_acquire);
                 if(b.rpm>0.f)tailBlocks=14;
@@ -189,6 +212,8 @@ VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_un
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
 void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
+    stream_->cabin.store(telemetry.aperture|(telemetry.exterior?4u:0u)|(telemetry.rally?8u:0u),std::memory_order_relaxed);
+    stream_->roadSpeed.store(telemetry.rollingSpeed,std::memory_order_relaxed);
     stream_->turbo.store(telemetry.fanRpm,std::memory_order_relaxed);
     stream_->pump.store(telemetry.jetWet,std::memory_order_relaxed);
     stream_->hydraulic.store(telemetry.toolLoad,std::memory_order_relaxed);
