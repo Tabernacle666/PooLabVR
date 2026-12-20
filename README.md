@@ -46,6 +46,7 @@ Le bouton **Fairlady** à droite de Split ouvre la banque de moteurs. La premiè
 | F7 / F8 | Réglages mécaniques ou visuels |
 | M / F11 | Couper le son ou basculer en plein écran |
 | F9 sur une carte Devil | [Atelier de construction et plages de réglage](fairlady/ATELIER.md) |
+| F10 ou bouton Studio | [Ford 6,6 TD et WRX 2,0 T · fiches mécaniques, banc et console](fairlady/STUDIO.md) |
 
 **23 cartes**. Les références sont Viper pour le V10, Cobra pour le V8 sport et K10 350 pour le V8 de berline ou de camion. La Gallardo garde sa cadence régulière. Les Z31 Devil V6 et V8 gardent la mécanique de juillet. Le V4 Devil de 1,48 L est un point de départ pour construire une variante. La Cobra correspond au bloc isolé du quatrième passage, sans prétention de reproduire la mécanique d’un 427.
 

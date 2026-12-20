@@ -25,7 +25,7 @@
 
 namespace fairlady {
 
-enum class AppView : std::uint8_t { Drive, Workbench, WaveLab, RoadDyno, Mixer, Vehicles, System, Bank, DevilLab };
+enum class AppView : std::uint8_t { Drive, Workbench, WaveLab, RoadDyno, Mixer, Vehicles, System, Bank, DevilLab, Studio };
 enum class WaveLabPage : std::uint8_t { EngineSource, WavePath, TurboFlow, Radiators };
 enum class GaugeKind : std::uint8_t { Rpm, Speed, ConverterSlip, Boost };
 
@@ -116,6 +116,19 @@ private:
     void SelectModule(ModuleType type);
     void ApplyPreset(VehiclePreset preset);
     void DrawBank();
+    void OpenStudio(bool diesel);
+    void LeaveStudio();
+    void StudioScreen(bool draw,float x=0,float y=0);
+    void StudioDrag(float x,float y);
+    void StudioFile(bool save);
+    studio::Frame rig_{};
+    studio::Spec alternate_{};
+    int studioPage_=0,studioDrag_=-1;
+    bool studioFine_=false;
+    float studioStartX_=0,studioStartY_=0,studioStartValue_=0;
+    bool useB_=false;
+    float studioGas_{},studioBrake_{},studioGrade_{},studioDyno_{},studioClock_{};
+    std::wstring studioNote_;
     void DrawDevil();
     void ClickDevil(float x,float y);
     void MoveDevil(float x,int i);

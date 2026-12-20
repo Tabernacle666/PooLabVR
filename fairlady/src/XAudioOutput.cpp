@@ -91,6 +91,26 @@ void XAudioOutput::Shutdown() {
     for (auto& slot : slots_) slot.inUse.store(false);
 }
 
+void XAudioOutput::PublishStudio(const studio::Frame& frame,bool reset){
+    auto replacement=reset?std::make_shared<studio::Synth>():nullptr;
+    std::lock_guard lock(stateMutex_);
+    studioFrame_=frame;
+    if(reset){
+        studioVoice_.swap(replacement);
+        studioLevels_={};
+        testFrame_=-1;
+    }
+}
+studio::Levels XAudioOutput::StudioLevels()const{
+    std::lock_guard lock(stateMutex_);
+    return studioLevels_;
+}
+void XAudioOutput::LeaveStudio(){
+    std::lock_guard lock(stateMutex_);
+    studioVoice_.reset();
+    control_={};
+}
+
 void XAudioOutput::UpdateControl(const AudioControlFrame& control) {
     std::lock_guard lock(stateMutex_);
     control_ = control;
@@ -455,10 +475,15 @@ bool XAudioOutput::SubmitSlot(BufferSlot& slot) {
     std::array<float, 1024 * 2> temp{};
     std::array<float, 1024> monitor{};
     std::shared_ptr<BankVoice> voice;
+    std::shared_ptr<studio::Synth> instrument;
+    studio::Frame frame;
+    studio::Levels levels;
     AudioControlFrame control;
     AudioParameters parameters;
     {
         std::lock_guard lock(stateMutex_);
+        instrument=studioVoice_;
+        if(instrument)frame=studioFrame_;
         voice = voice_;
         control = control_;
         parameters = parameters_;
@@ -471,7 +496,10 @@ bool XAudioOutput::SubmitSlot(BufferSlot& slot) {
     }
 
     AudioMeters meters{};
-    if (voice) voice->Render(temp.data(), monitor.size(), control, parameters, meters, monitor.data());
+    if(instrument){
+        instrument->Render(frame,temp.data(),monitor.size(),levels);
+        if(parameters.muted)temp.fill(0);
+    }else if (voice) voice->Render(temp.data(), monitor.size(), control, parameters, meters, monitor.data());
     for (std::size_t i = 0; i < temp.size(); ++i) {
         const float v = std::clamp(temp[i], -1.0f, 1.0f);
         slot.pcm[i] = static_cast<std::int16_t>(std::lrint(v * 32767.0f));
@@ -479,6 +507,7 @@ bool XAudioOutput::SubmitSlot(BufferSlot& slot) {
 
     {
         std::lock_guard lock(stateMutex_);
+        if(instrument&&instrument==studioVoice_)studioLevels_=levels;
         meters_ = meters;
         waveform_.resize(512);
         for (std::size_t i = 0; i < waveform_.size(); ++i) {

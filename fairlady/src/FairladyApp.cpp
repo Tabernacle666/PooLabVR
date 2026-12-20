@@ -731,15 +731,30 @@ void FairladyApp::Update(float dt) {
     if (activeView_ == AppView::Bank) {
         if (edges & 0x4000) usePersonal_ = !usePersonal_;
         if (edges & 1) selection_ = std::max(0, selection_-4);
-        if (edges & 2) selection_ = std::min(int(std::size(cards))-1, selection_+4);
+        if (edges & 2) selection_ = std::min(int(std::size(cards)), selection_+4);
         if (edges & 4) selection_ = std::max(0, selection_-1);
-        if (edges & 8) selection_ = std::min(int(std::size(cards))-1, selection_+1);
-        if (edges & 0x1000) Choose(cards[selection_]);
-    } else if (edges & 0x2000) activeView_ = AppView::Bank;
+        if (edges & 8) selection_ = std::min(int(std::size(cards)), selection_+1);
+        if (edges & 0x1000) {if(selection_==int(std::size(cards)))OpenStudio(true);else Choose(cards[selection_]);}
+    } else if (edges & 0x2000) {
+        if(activeView_==AppView::Studio)LeaveStudio();
+        else activeView_=AppView::Bank;
+    }
     float throttle = focused && pad.connected ? pad.rightTrigger : 0.f;
     float brake = focused && pad.connected ? pad.leftTrigger : 0.f;
     if (focused && (GetAsyncKeyState('W') & 0x8000)) throttle = 1.f;
     if (focused && (GetAsyncKeyState('S') & 0x8000)) brake = 1.f;
+    if(activeView_==AppView::Studio){
+        if(throttle>.03f||brake>.03f)studioGas_=studioBrake_=0;
+        studioClock_=std::min(.1f,studioClock_+dt);
+        constexpr float step=1.f/240;
+        while(studioClock_>=step){
+            rig_.state.Step(rig_.rig,step,std::max(throttle,studioGas_),std::max(brake,studioBrake_),studioGrade_,studioDyno_);
+            studioClock_-=step;
+        }
+        audio_.PublishStudio(rig_);
+        UpdateMouseLogical();
+        return;
+    }
     if (throttle > .03f || brake > .03f) pedal_ = 0.f;
     if (simulation_.State().engineRunning) throttle = std::max(throttle, pedal_);
     simulation_.SetControls(throttle, brake);
@@ -783,8 +798,9 @@ void FairladyApp::Render() {
                                 D2D1::Matrix3x2F::Translation(uiOffsetX_, uiOffsetY_));
 
     renderTarget_->FillRectangle(D2D1::RectF(0, 0, kCanvasW, kCanvasH), brushBackground_.Get());
-    DrawTopBar();
-    if (activeView_ == AppView::Bank) {
+    if(activeView_!=AppView::Studio)DrawTopBar();
+    if(activeView_==AppView::Studio)StudioScreen(true);
+    else if (activeView_ == AppView::Bank) {
         DrawBank();
     } else if(activeView_==AppView::DevilLab && Devil(activePreset_)){
         DrawDevil();
@@ -808,7 +824,7 @@ void FairladyApp::Render() {
     } else {
         DrawConfiguration();
     }
-    DrawFooter();
+    if(activeView_!=AppView::Studio)DrawFooter();
 
     const HRESULT hr = renderTarget_->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
@@ -1201,7 +1217,8 @@ void FairladyApp::Choose(VehiclePreset preset) {
 
 void FairladyApp::DrawBank() {
     DrawPanel(D2D1::RectF(12,82,1908,1008),4);
-    DrawText(L"Banque de moteurs",D2D1::RectF(42,104,830,150),fontLarge_.Get(),brushText_.Get());
+    DrawRoundedButton(D2D1::RectF(618,102,1084,152),L"STUDIO   ·   F10      Ford 6,6  /  WRX 2,0",true,true);
+    DrawText(L"Banque de moteurs",D2D1::RectF(42,104,611,150),fontLarge_.Get(),brushText_.Get());
     DrawText(L"Clic ou croix + A   Démarrer au ralenti       B   Retour       X   Origine / personnel",
              D2D1::RectF(44,164,1110,204),fontBody_.Get(),brushMuted_.Get());
     DrawRoundedButton(D2D1::RectF(1128,106,1460,161),L"Recettes d’origine",true,!usePersonal_);
@@ -1225,6 +1242,9 @@ void FairladyApp::DrawBank() {
                  fontTitle_.Get(),selected?brushBronze_.Get():brushText_.Get());
         DrawText(item.detail,D2D1::RectF(x,y+72,card.right-12,y+108),fontBody_.Get(),brushMuted_.Get());
     }
+    const auto extra=RecipeCard(int(std::size(cards)));
+    DrawRoundedButton(extra,L"F10     STUDIO    /    Ford et WRX",true,
+        selection_==int(std::size(cards))||PointInRect(mouseLogicalX_,mouseLogicalY_,extra));
     DrawText(L"F1   Conduite      F2   Mécanique      F3   Son      F4   Banc      F5   Mixage      F6   Banque      F7   Réglages      F8   Visuels      F9   Atelier Devil",
              D2D1::RectF(44,950,1878,994),fontBody_.Get(),brushMuted_.Get());
 }
@@ -2978,13 +2998,14 @@ void FairladyApp::UpdateMouseLogical() {
     ScreenToClient(hwnd_, &mouseClient_);
     mouseLogicalX_ = (static_cast<float>(mouseClient_.x) - uiOffsetX_) / std::max(uiScale_, 0.0001f);
     mouseLogicalY_ = (static_cast<float>(mouseClient_.y) - uiOffsetY_) / std::max(uiScale_, 0.0001f);
-    if (labDrag_>=0 || (draggingNode_ && draggedNode_) || audioSliderDragging_ >= 0 || configSliderDragging_ >= 0) {
+    if (studioDrag_>=0 || labDrag_>=0 || (draggingNode_ && draggedNode_) || audioSliderDragging_ >= 0 || configSliderDragging_ >= 0) {
         OnMouseMove(mouseLogicalX_, mouseLogicalY_);
     }
 }
 
 void FairladyApp::OnLeftButtonDown(float x, float y) {
     mouseDown_ = true;
+    if(activeView_==AppView::Studio){StudioScreen(false,x,y);return;}
 
     if (PointInRect(x, y, D2D1::RectF(268, 8, 374, 62))) { activeView_ = AppView::Drive; return; }
     if (PointInRect(x, y, D2D1::RectF(378, 8, 520, 62))) { activeView_ = AppView::Workbench; return; }
@@ -3019,6 +3040,7 @@ void FairladyApp::OnLeftButtonDown(float x, float y) {
     }
     if(activeView_==AppView::DevilLab&&Devil(activePreset_)){ClickDevil(x,y);return;}
     if(activeView_==AppView::Bank) {
+        if(PointInRect(x,y,RecipeCard(int(std::size(cards))))||PointInRect(x,y,D2D1::RectF(618,102,1084,152))){OpenStudio(true);return;}
         if(PointInRect(x,y,D2D1::RectF(1128,106,1460,161)))usePersonal_=false;
         if(PointInRect(x,y,D2D1::RectF(1480,106,1878,161)))usePersonal_=true;
         for(int i=0;i<int(std::size(cards));++i) {
@@ -3492,6 +3514,7 @@ void FairladyApp::OnLeftButtonDown(float x, float y) {
 }
 
 void FairladyApp::OnLeftButtonUp(float, float) {
+    studioDrag_=-1;
     labDrag_ = -1;
     mouseDown_ = false;
     draggingNode_ = false;
@@ -3502,6 +3525,7 @@ void FairladyApp::OnLeftButtonUp(float, float) {
 }
 
 void FairladyApp::OnMouseMove(float x, float y) {
+    if(activeView_==AppView::Studio){StudioDrag(x,y);return;}
     if (labDrag_ >= 0) { DriveSlider(x); return; }
     if (audioSliderDragging_ >= 0) {
         if (audioSliderDragging_ >= 200 && audioSliderDragging_ < 300) {
@@ -3921,6 +3945,16 @@ void FairladyApp::HandleDroppedFiles(HDROP drop) {
         files.emplace_back(path);
     }
     DragFinish(drop);
+    if(files.size()==1 && files[0].extension()==L".flrig"){
+        studio::Spec spec;
+        if(studio::Load(files.front(),spec,studioNote_)){
+            OpenStudio(spec.diesel);rig_.rig=spec;
+            audio_.PublishStudio(rig_,true);
+            studioNote_=L"Fiche importée en A  ·  B garde la référence";
+        }else if(activeView_!=AppView::Studio){referenceToast_=studioNote_;referenceToastSeconds_=4;}
+        return;
+    }
+    if(activeView_==AppView::Studio){studioNote_=L"Déposer une seule fiche .flrig";return;}
     VehicleAssetPack created{};
     if (userLibrary_.ImportVehicleAssets(files,
         Entry(activePreset_).key, created)) {
@@ -4057,6 +4091,7 @@ LRESULT FairladyApp::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
             if (wParam != SIZE_MINIMIZED) Resize(LOWORD(lParam), HIWORD(lParam));
             return 0;
         case WM_CAPTURECHANGED:
+            studioDrag_=-1;
             labDrag_ = -1;
             return 0;
         case WM_LBUTTONDOWN:
@@ -4080,6 +4115,17 @@ LRESULT FairladyApp::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
         case WM_KEYDOWN:
             if (wParam == VK_F11) { ToggleFullscreen(); return 0; }
             if (wParam == VK_ESCAPE && fullscreen_) { LeaveFullscreen(); return 0; }
+            if(activeView_==AppView::Studio){
+                if(wParam==VK_F2||wParam==VK_F4||wParam==VK_F5)studioDrag_=-1;
+                if(wParam==VK_F6||wParam==VK_ESCAPE)LeaveStudio();
+                else if(wParam==VK_F5)studioPage_=7;
+                else if(wParam==VK_F4)studioPage_=6;
+                else if(wParam==VK_F2)studioPage_=0;
+                else if(wParam==VK_SPACE)studioGas_=studioBrake_=0;
+                else if(wParam=='M')audio_.ToggleMute();
+                return 0;
+            }
+            if(wParam==VK_F10){OpenStudio(true);return 0;}
             if (wParam == VK_F1) { activeView_ = AppView::Drive; return 0; }
             if (wParam == VK_F2) { activeView_ = AppView::Workbench; return 0; }
             if (wParam == VK_F3) { activeView_ = AppView::WaveLab; return 0; }
@@ -4090,10 +4136,14 @@ LRESULT FairladyApp::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
             if(wParam==VK_F9 && Devil(activePreset_)){activeView_=AppView::DevilLab;return 0;}
             if (wParam == VK_SPACE) { reprise_=-1;pedal_ = 0; return 0; }
             if (activeView_ == AppView::Bank) {
-                if (wParam == VK_RETURN) { Choose(cards[selection_]); return 0; }
+                if (wParam == VK_RETURN) {
+                    if(selection_==int(std::size(cards)))OpenStudio(true);
+                    else Choose(cards[selection_]);
+                    return 0;
+                }
                 if (wParam == VK_LEFT || wParam == VK_RIGHT || wParam == VK_UP || wParam == VK_DOWN) {
                     const int delta = wParam == VK_LEFT ? -1 : wParam == VK_RIGHT ? 1 : wParam == VK_UP ? -4 : 4;
-                    selection_ = std::clamp(selection_+delta,0,int(std::size(cards))-1);
+                    selection_ = std::clamp(selection_+delta,0,int(std::size(cards)));
                     return 0;
                 }
             }
@@ -4103,6 +4153,7 @@ LRESULT FairladyApp::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
             if (wParam == VK_RETURN && simulation_.CanStart()) { simulation_.StartEngine(); return 0; }
             return 0;
         case WM_SYSKEYDOWN:
+            if(wParam==VK_F10){if(activeView_!=AppView::Studio)OpenStudio(true);return 0;}
             if (wParam == VK_RETURN && (lParam & (1 << 29))) { ToggleFullscreen(); return 0; }
             break;
         case WM_CLOSE:

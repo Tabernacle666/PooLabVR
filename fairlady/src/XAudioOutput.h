@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "Bank.h"
+#include "Studio.h"
 
 namespace fairlady {
 
@@ -28,6 +29,9 @@ public:
     void Shutdown();
     [[nodiscard]] bool IsAvailable() const { return available_.load(); }
 
+    void PublishStudio(const studio::Frame& frame,bool reset=false);
+    studio::Levels StudioLevels()const;
+    void LeaveStudio();
     void UpdateControl(const AudioControlFrame& control);
     [[nodiscard]] AudioParameters Parameters() const;
     void Select(VehiclePreset id, const AudioParameters& parameters);
@@ -83,6 +87,9 @@ private:
     mutable std::mutex stateMutex_;
     AudioControlFrame control_{};
     AudioParameters parameters_{};
+    std::shared_ptr<studio::Synth> studioVoice_;
+    studio::Frame studioFrame_{};
+    studio::Levels studioLevels_{};
     int testFrame_=-1;
     bool shortTest_=false,gallardo_=false;
     float testIdle_=850,testLimit_=6500;

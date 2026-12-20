@@ -8,9 +8,9 @@ if(MSVC)
 endif()
 add_library(FairladyCore STATIC
     src/PowertrainSimulation.cpp src/ProceduralAudioDSP.cpp src/UserLibrary.cpp
-    src/Bank.cpp oasis/VehicleEngineDsp.cpp)
+    src/Bank.cpp src/Studio.cpp src/StudioFile.cpp oasis/VehicleEngineDsp.cpp)
 if(WIN32)
-    add_executable(FairladyLab WIN32 src/main.cpp src/FairladyApp.cpp
+    add_executable(FairladyLab WIN32 src/main.cpp src/FairladyApp.cpp src/StudioView.cpp
         src/GamepadInput.cpp src/XAudioOutput.cpp)
     target_link_libraries(FairladyLab PRIVATE FairladyCore d3d11 dxgi d2d1 dwrite
         windowscodecs xinput xaudio2 shell32 ole32)
@@ -22,7 +22,7 @@ if(WIN32)
     set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT FairladyLab)
 endif()
 enable_testing()
-foreach(test core_smoke bank_check z31_july devil_check)
+foreach(test core_smoke bank_check z31_july devil_check studio_check)
     add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE FairladyCore)
     add_test(NAME ${test} COMMAND ${test})
