@@ -261,7 +261,7 @@ struct Stereo {
         }
     }
     void shaders(VkDescriptorSetLayout panelLayout={},const uint32_t* vert=nullptr,size_t vs=0,
-                 const uint32_t* frag=nullptr,size_t fs=0,bool panel=false){
+                 const uint32_t* frag=nullptr,size_t fs=0,bool panel=false,int art=0){
         VkPipelineShaderStageCreateInfo stages[2]{};
         for(int k=0;k<2;++k){
             VkShaderModuleCreateInfo sc{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -277,7 +277,7 @@ struct Stereo {
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         lc.pushConstantRangeCount=1; lc.pPushConstantRanges=&range;
         if(panelLayout){ lc.setLayoutCount=1; lc.pSetLayouts=&panelLayout; }
-        if(!panel){
+        if(!panel && !art){
             ok(vkCreatePipelineLayout(device,&lc,nullptr,&layout),"layout");
             cleanup.push_back([this]{vkDestroyPipelineLayout(device,layout,nullptr);});
         }
@@ -321,6 +321,11 @@ struct Stereo {
             blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
             blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        }
+        if(art){
+            vi.vertexBindingDescriptionCount=1;
+            vi.vertexAttributeDescriptionCount=3;
+            if(art==2)ds.depthTestEnable=ds.depthWriteEnable=VK_FALSE;
         }
         if(panel){
             vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;

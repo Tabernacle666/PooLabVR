@@ -4,7 +4,7 @@
 #include <fstream>
 
 namespace OASIS::Maree {
-enum Sheet { Playing, MainMenu, PlanetMenu, ComfortMenu, SeatMenu, GraphicsMenu, PerfMenu, TimingMenu };
+enum Sheet { Playing, MainMenu, PlanetMenu, ComfortMenu, SeatMenu, GraphicsMenu, PerfMenu, TimingMenu, ArcadeMenu };
 inline bool tuning(Sheet s) { return s == GraphicsMenu || s == PerfMenu || s == TimingMenu; }
 enum Knob { Shadow=7, Reflection, Water, Glass, Resolution, Geometry, Counter, TerrainHz, Actors, Decor, Readouts, ShadowsHz };
 struct Setting {
@@ -95,6 +95,7 @@ struct Hud {
     static constexpr float density = 700;
     static constexpr Box map{0, 0, 164, 164}, hamburger{170, 0, 72, 79}, swap{170, 85, 72, 79};
     static constexpr Box info{0, 170, 242, 82}, commands{520, 0, 560, 252}, flight{520, 72, 560, 180};
+    static constexpr Box tour{390,6,310,44}, arcade{710,6,218,44};
     static constexpr Box window{140, 0, 800, 252};
     static constexpr Box back{777, 7, 148, 38}, restore{610, 7, 156, 38}, other{412, 7, 189, 38};
     static constexpr int trackMin = 334, trackMax = 746;
@@ -125,7 +126,12 @@ struct Hud {
             if (menu == PlanetMenu) {
                 for (int i = 0; i < 9; i++)
                     if (atlas(i).has(x, y)) return 100 + i;
+            } else if (menu == ArcadeMenu) {
+                if (back.has(x,y)) return 111;
+                for(int i=0;i<5;i++) if(tileKey(i).has(x,y)) return 150+i;
             } else if (menu == MainMenu) {
+                if(tour.has(x,y)) return 140;
+                if(arcade.has(x,y)) return 141;
                 for (int i = 0; i < 8; i++)
                     if (tileKey(i).has(x, y)) return shortcuts[i];
             } else {

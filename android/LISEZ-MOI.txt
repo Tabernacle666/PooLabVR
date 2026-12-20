@@ -1,6 +1,13 @@
-OASIS Marée | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.2.0
+OASIS Marée | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.3.0
 
-Mise à jour depuis la version 0.1.0
+Lanceur integration
+Lanceur > Pull | Compile | Restart puis Quest 3S > Déployer par USB.
+Y > Musée Vulkan / Bench lance la visite. X coupe la voix et B sort.
+Y > Arcade ouvre les cinq défis. Gâchette droite ou A pour jouer.
+Après la visite, rebranche le casque et clique sur Rapport musée.
+Le fichier .oasis-local/quest3s-musee.csv reste sur le PC.
+
+Autre méthode de mise à jour depuis 0.1.0 ou 0.2.0
 Quitte la partie avec Y > Quitter. Branche le Quest et lance le nouveau
 deploy.bat depuis le dossier extrait. Conserve la version déjà installée.
 La signature et le nom du paquet sont les mêmes.

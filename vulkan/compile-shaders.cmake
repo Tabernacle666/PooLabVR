@@ -1,6 +1,6 @@
 # Optional regeneration. The Windows build uses the checked-in SPIR-V.
 find_program(COMPILER NAMES glslang glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
-foreach(name live panel)
+foreach(name live panel gallery)
     foreach(stage vert frag)
         set(id ${name}_${stage})
         execute_process(COMMAND "${COMPILER}" -V --target-env vulkan1.1 -g0 --vn ${id} ${name}.${stage} -o ${id}.inc

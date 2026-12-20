@@ -60,7 +60,7 @@ struct Touch {
     }
     static V vec(XrVector3f v) { return {v.x, v.y, v.z}; }
     static Q quat(XrQuaternionf q) { return {q.x, q.y, q.z, q.w}; }
-    void update(Scene& scene, XrSession session, XrSpace local, XrTime time, bool focused, XrView* views) {
+    void update(Scene& scene, XrSession session, XrSpace local, XrTime time, bool focused, XrView* views, double gpuMs=-1, double cpuMs=0) {
         auto& g = *scene.game;
         Input in;
         in.head = (vec(views[0].pose.position) + vec(views[1].pose.position)) * .5f;
@@ -113,17 +113,28 @@ struct Touch {
                 in.dir = quat(loc.pose.orientation).turn({0, 0, -1});
             if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) in.aim = vec(loc.pose.position);
         }
-        if (g.seat.track(double(time) * 1.e-9, in.focus, reset, in.head, head)) g.align();
+        if (g.seat.track(double(time) * 1.e-9, in.focus, reset, in.head, head) && !g.museum.active) g.align();
         in.aim = g.seat.position(in.aim);
         in.dir = g.seat.inverse.turn(in.dir);
         in.look = g.seat.inverse.turn(in.look);
         in.head = {};
-        g.stepFrame(double(time) * 1.e-9, in);
+        if(g.museum.active){
+            g.last=double(time)*1.e-9;
+            g.museum.advance(Museum::clock(),in,g.prev,gpuMs,cpuMs);
+            g.prev=in;
+            if(!g.museum.active){
+                g.openSheet(g.museum.arcade?ArcadeMenu:MainMenu);
+                g.cameraPose(in);
+                g.painted=-1;
+            }
+        }else g.stepFrame(double(time)*1.e-9,in);
         if (g.destination != g.sector) {
             Archive::travel(g);
             g.cameraPose(in);
         }
-        display(g, true);
+        if(g.museum.active){
+            g.rig={}; g.camera={};g.scale=1;
+        }else display(g,true);
         scene.origin = {g.camera.x, g.camera.y, g.camera.z};
         scene.light = scene.origin + WorldPoint{-1000, 360, -310};
         for (int i = 0; i < 2; i++) {

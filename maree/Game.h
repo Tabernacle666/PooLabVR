@@ -2,6 +2,7 @@
 #include "Console.h"
 #include "Motion.h"
 #include "Seat.h"
+#include "Museum.h"
 #include <memory>
 #include <optional>
 
@@ -10,6 +11,7 @@ struct Game {
     uint32_t sector{}, destination{};
     Sheet menu = Playing;
     Preferences prefs;
+    Museum museum;
     int setting(Knob k) const {
         if (!baseline || k == Counter) return prefs.value[k];
         // Compare against the first standalone build without discarding custom settings.
@@ -273,6 +275,12 @@ struct Game {
                 destination = neighbor(i);
                 if (destination == sector) openSheet(Playing);
             }
+            return;
+        }
+        if (k == 141) { openSheet(ArcadeMenu); return; }
+        if (k == 140 || (k >= 150 && k < 155)) {
+            openSheet(Playing);
+            museum.begin(k == 140 ? -1 : k-150);
             return;
         }
         if (k >= 100) {

@@ -43,6 +43,7 @@ class FrameCost {
                        "p95,draw_max,interval_p50,interval_p95,interval_max\n",
                        log);
     }
+    void skip(){ previous={}; lastSubmit={}; lastState=-1; }
     void begin() { start = Clock::now(); }
     void prepared() { draw = Clock::now(); }
     void acquired() { end = Clock::now(); }

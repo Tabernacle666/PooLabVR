@@ -6,6 +6,7 @@
 #include <openxr/openxr_platform.h>
 #include "../maree/Touch.h"
 #include "../maree/FrameCost.h"
+#include "../museum/Report.h"
 #include <thread>
 #ifdef _WIN32
 #include "../maree/Audio.h"
@@ -24,6 +25,7 @@ struct Headset final : Stereo::Runtime {
     bool firstImage=true;
 #endif
     Live gpu;
+    double cpuMs{};
     TerrainCache terrain;
     Touch touch;
     FrameCost cost;
@@ -273,7 +275,8 @@ struct Headset final : Stereo::Runtime {
                 }
                 cost.begin();
                 XrView renderEyes[2]{views[0],views[1]};
-                touch.update(scene,session,local,end.displayTime,focused,renderEyes);
+                auto cpuStart=Museum::clock();
+                touch.update(scene,session,local,end.displayTime,focused,renderEyes,gpu.gpuMs,cpuMs);
                 Eyes eyes{};
                 auto& game=*scene.game;
                 const auto rect=gpu.extentFor(game);
@@ -287,12 +290,21 @@ struct Headset final : Stereo::Runtime {
                     submitted[i].pose=views[i].pose; submitted[i].fov=f;
                     submitted[i].subImage={chain,{{0,0},{int32_t(rect.width),int32_t(rect.height)}},i};
                 }
-                pool.Recycle(retired);
-                retired.clear();
-                pool.changed.clear();
-                scene.world->populate(*scene.world,pool,cuts,retired);
-                auto batch=sample(game,*scene.world,cuts,pack,scene.error,false,&eyes,&terrain);
-                bool shadows=gpu.shade.update(game,*scene.world);
+                Frame batch;
+                bool shadows=false;
+                if(game.museum.active){
+                    game.museum.report.width=rect.width;
+                    game.museum.report.height=rect.height;
+                    terrain.count=0;
+                }else{
+                    pool.Recycle(retired);
+                    retired.clear();
+                    pool.changed.clear();
+                    scene.world->populate(*scene.world,pool,cuts,retired);
+                    batch=sample(game,*scene.world,cuts,pack,scene.error,false,&eyes,&terrain);
+                    shadows=gpu.shade.update(game,*scene.world);
+                }
+                cpuMs=1000.*(Museum::clock()-cpuStart);
                 cost.prepared();
                 uint32_t index{};
                 XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -301,14 +313,17 @@ struct Headset final : Stereo::Runtime {
                 Xr(xrWaitSwapchainImage(chain,&ready),"Wait image");
                 cost.acquired();
                 gpu.render(index,eyes,game,batch,shadows);
-                cost.measure(game,game.setting(Counter),gpu.gpuMs,batch.triangles);
-                cost.submitted(scene.game->mode);
+                cpuMs+=gpu.recordMs;
+                if(!game.museum.active){
+                    cost.measure(game,game.setting(Counter),gpu.gpuMs,batch.triangles);
+                    cost.submitted(scene.game->mode);
+                }else cost.skip();
                 XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 Xr(xrReleaseSwapchainImage(chain,&release),"Release");
                 end.layers=&base;end.layerCount=1;
             }
         }
-        if(scene.game&&!tracked)scene.game->seat.suspend();
+        if(scene.game&&!tracked){scene.game->seat.suspend();scene.game->museum.pause();}
         Xr(xrEndFrame(session,&end),"End frame");
 #ifdef __ANDROID__
         if(firstImage && end.layerCount){
@@ -376,8 +391,14 @@ int main(int argc,char** argv){
         headset.open(pack);
 #if defined(_WIN32) || defined(__ANDROID__)
         Sound sound;
+#ifdef __ANDROID__
+        sound.open(mobile.activity->assetManager);
+#else
         sound.open();
 #endif
+#endif
+        MuseumWriter reports;
+        const auto reportFolder=save.parent_path();
         while(headset.Poll()){
 #ifdef __ANDROID__
             if(mobile.finish) break;
@@ -386,6 +407,10 @@ int main(int argc,char** argv){
                 Archive::save(*game,save);
                 game->seat.pending=true;
             }
+            if(!headset.running || !headset.focused || !mobile.ready()){
+                sound.pause();
+                game->museum.pause();
+            }
 #endif
             if(!headset.running){
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -393,6 +418,7 @@ int main(int argc,char** argv){
             }
             const bool editing=game->menu!=Playing;
             headset.tick(scene,pool,cuts,pack);
+            reports.collect(game->museum,reportFolder);
             if(editing && game->menu==Playing) persist();
 #if defined(_WIN32) || defined(__ANDROID__)
             if(headset.focused) sound.play(*game);
@@ -402,6 +428,8 @@ int main(int argc,char** argv){
                 headset.exiting=true;
             }
         }
+        if(game->museum.active)game->museum.stop();
+        reports.collect(game->museum,reportFolder);
         persist();
         Archive::save(*game,save);
     }catch(const std::exception& e){

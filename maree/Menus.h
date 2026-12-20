@@ -43,9 +43,18 @@ inline void paintMenu(Game& g) {
         for (int i = 0; i < 9; i++) c.key(Hud::atlas(i), list[i], hit == 100 + i, i == 4);
         return;
     }
+    if (g.menu == ArcadeMenu) {
+        c.text(155,18,"ARCADE  /  MUSEE VULKAN",C::Gold,3);
+        c.key(Hud::back,"RETOUR",hit==111);
+        const char* names[]={"PORCELAINE","PAPILLONS","MEDUSES","ORGUE","SOLEIL"};
+        for(int j=0;j<5;j++) c.key(Hud::tileKey(j),names[j],hit==150+j,false,C::Cyan);
+        c.center(630,185,"HUIT SUCCES  /  B POUR SORTIR",C::Lit);
+        return;
+    }
     if (g.menu == MainMenu) {
         c.text(158, 19, "MAREE INVERSE", C::Gold, 3);
-        c.text(732, 22, "Y  /  REPRENDRE", C::Cyan);
+        c.key(Hud::tour,"MUSEE VULKAN / BENCH",hit==140,false,C::Gold);
+        c.key(Hud::arcade,"ARCADE",hit==141,false,C::Cyan);
         const char* labels[] = {"REPRENDRE",
                                 "CONFORT",
                                 "OPTIONS",

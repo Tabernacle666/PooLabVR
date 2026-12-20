@@ -5,16 +5,22 @@
 #include "live_frag.inc"
 #include "panel_vert.inc"
 #include "panel_frag.inc"
+#include "gallery_vert.inc"
+#include "gallery_frag.inc"
+#include "../museum/Lettering.h"
 
 namespace OASIS::Raster {
 struct Live : Stereo {
     VkPipeline world{},overlay{};
     VkDescriptorSet board{};
     VkFence complete{};
-    Buffer console,ground;
+    Buffer console,ground,exhibit,type;
+    VkPipeline sculpture{},translucent{};
+    Sculpture works;
+    Lettering lettering;
     GroundShade shade;
     bool timed{};
-    double gpuMs=-1;
+    double gpuMs=-1,recordMs{};
     uint64_t copied=UINT64_MAX;
     VkExtent2D extentFor(const Game& g) const {
         auto scaled=[&](uint32_t n){return std::max(1u,n*uint32_t(g.setting(Resolution))/100);};
@@ -52,10 +58,59 @@ struct Live : Stereo {
         world=pipeline;
         shaders(set,panel_vert,sizeof(panel_vert),panel_frag,sizeof(panel_frag),true);
         overlay=pipeline;
+        works.build();
+        exhibit=buffer(works.size()*sizeof(Sculpture::Point),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,true);
+        std::memcpy(exhibit.map,works.mesh.data(),exhibit.size);
+        type=buffer(Lettering::maxVertices*sizeof(Sculpture::Point),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,true);
+        lettering.mesh.reserve(Lettering::maxVertices);
+        shaders(set,gallery_vert,sizeof(gallery_vert),gallery_frag,sizeof(gallery_frag),false,1);
+        sculpture=pipeline;
+        shaders(set,gallery_vert,sizeof(gallery_vert),gallery_frag,sizeof(gallery_frag),false,2);
+        translucent=pipeline;
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fc.flags=VK_FENCE_CREATE_SIGNALED_BIT;
         ok(vkCreateFence(device,&fc,nullptr,&complete),"frame fence");
         cleanup.push_back([this]{vkDestroyFence(device,complete,nullptr);});
+    }
+    void prepareGallery(const Museum& m){
+        Console::Row rows[5]{};
+        rows[0]={{float(m.room),float(m.time),float(m.quantity())},float(m.arcade)};
+        rows[1]={{m.targetX,m.targetY,m.radius},float(m.aimed)};
+        rows[2]={{m.aimX,m.aimY,sat(1-float(m.time-m.hitAt)*3)},float(m.lock)};
+        float fade=m.arcade?1.f:smooth(float(m.time)*2.5f);
+        if(m.rested)fade*=smooth(float(std::max(13.,m.restAt+2.2)-m.time)*2.5f);
+        rows[3]={{fade,float(m.score),float(m.won)},float(m.rested)};
+        rows[4]={{m.hitX,m.hitY,float(m.time-m.hitAt)},0};
+        std::memcpy(console.map,rows,sizeof(rows));
+        copied=UINT64_MAX;
+        if(lettering.update(m)){
+            if(lettering.size()>Lettering::maxVertices)lettering.mesh.clear();
+            else std::memcpy(type.map,lettering.mesh.data(),lettering.size()*sizeof(Sculpture::Point));
+        }
+    }
+    void drawGallery(const Museum& m){
+        VkDeviceSize zero{};
+        vkCmdBindVertexBuffers(cmd,0,1,&exhibit.handle,&zero);
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,sculpture);
+        auto draw=[&](Sculpture::Range r,unsigned n=1,unsigned start=0){vkCmdDraw(cmd,r.count,n,r.first,start);};
+        draw(works.sky);
+        if(m.exhibit()){
+            auto r=works.objects[m.room];
+            if(m.room==2)vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,translucent);
+            if(m.room==3){
+                for(int i=0;i<m.quantity();++i)draw(r,1,i);
+            }else if(m.room==4)draw(r);
+            else if(m.room==2 && m.quantity()>1){
+                draw(r,m.quantity()-1,1);draw(r);
+            }else draw(r,m.quantity());
+        }
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,translucent);
+        if(m.arcade){
+            if(!m.won){draw(works.halo);draw(works.reticle);}
+            if(m.time-m.hitAt<.55)draw(works.spark,m.won?96:32);
+        }
+        vkCmdBindVertexBuffers(cmd,0,1,&type.handle,&zero);
+        vkCmdDraw(cmd,lettering.size(),1,0,0);
     }
     void render(uint32_t image,const Eyes& eyes,const Game& game,const Frame& frame,bool shadowChanged){
         ok(vkWaitForFences(device,1,&complete,VK_TRUE,UINT64_MAX),"previous draw");
@@ -66,17 +121,21 @@ struct Live : Stereo {
             if(vkGetQueryPoolResults(device,queries,0,2,sizeof(stamp),stamp,8,VK_QUERY_RESULT_64_BIT)==VK_SUCCESS)
                 gpuMs=double((stamp[1]-stamp[0]) & (UINT64_MAX>>(64-bits)))*period*1.e-6;
         }
-        timed=bits && game.setting(Counter)==2;
+        double start=game.museum.active?Museum::clock():0.;
+        timed=bits && (game.museum.active || game.setting(Counter)==2);
         const auto bytes=frame.instances.size()*sizeof(MG2::Instance);
         const auto count=frame.ground.size()*sizeof(uint32_t);
         if(bytes>poses.size||count>ground.size) throw std::runtime_error("MG2 frame buffer overflow");
         if(bytes) std::memcpy(poses.map,frame.instances.data(),bytes);
+        if(game.museum.active) prepareGallery(game.museum);
+        else {
         auto* dst=static_cast<uint8_t*>(console.map);
         bool refresh=copied!=game.hudRevision;
         std::memcpy(dst,&game.console,refresh?sizeof(Console):sizeof(game.console.data));
         copied=game.hudRevision;
         std::memcpy(dst+19*sizeof(Console::Row),&shade.mapping,sizeof(shade.mapping));
         if(shadowChanged) std::memcpy(dst+sizeof(Console),shade.texels.data(),shade.texels.size());
+        }
         begin();
         if(timed){
             vkCmdResetQueryPool(cmd,queries,0,2);
@@ -108,10 +167,13 @@ struct Live : Stereo {
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&board,0,nullptr);
         for(unsigned i=0;i<2;++i)
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,64*i,64,&eyes.eye[i]);
+        if(game.museum.active)drawGallery(game.museum);
+        else {
         frame.record(cmd,vkCmdDrawIndexed);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,overlay);
         if(game.console.data[17].v.z>0 && !game.seat.cue) vkCmdDraw(cmd,4,1,0,1);
         vkCmdDraw(cmd,4,1,0,0);
+        }
         vkCmdEndRenderPass(cmd);
         if(timed) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queries,1);
         ok(vkEndCommandBuffer(cmd),"finish frame");
@@ -119,6 +181,7 @@ struct Live : Stereo {
         VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submitInfo.commandBufferCount=1; submitInfo.pCommandBuffers=&cmd;
         ok(vkQueueSubmit(queue,1,&submitInfo,complete),"submit frame");
+        recordMs=game.museum.active?1000.*(Museum::clock()-start):0.;
     }
 };
 }

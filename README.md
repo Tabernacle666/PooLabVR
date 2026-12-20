@@ -1,8 +1,32 @@
 # OASIS Marée · Quest 3S autonome
 
-Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. La version Android utilise une synthèse stéréo AAudio simplifiée avec des tonalités de recentrage.
+Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. Le mixeur Android AAudio applique aux sources un décalage entre les oreilles (jusqu’à 0,625 ms à 48 kHz), une différence de niveau et un filtre d’ombre de la tête. L’orientation suit le casque. C’est une approximation binaurale sans HRTF individuelle.
 
-## Installation USB sous Windows
+## Musée Vulkan et arcade · 0.3.0
+
+Dans le lanceur de `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. La signature est conservée. Débrancher quand la colonie apparaît.
+
+**Y → Musée Vulkan / Bench** ouvre la visite. **X** coupe ou rétablit la voix française embarquée. **B** ou **Y** ramène au menu. La colonie reste en mémoire et sa simulation est suspendue. Le musée remplace le HUD et les compteurs. La résolution choisie reste active. Pour comparer deux visites, garder le même réglage et regarder les œuvres.
+
+| Salle | Ce que la charge fait croître | Plafond par image |
+| --- | --- | ---: |
+| Le service impérial | Instances d’une seule tasse de 768 triangles | 12 000 tasses |
+| L’impôt sur les ailes | Sommets animés des ailes de papier | 200 000 papillons |
+| Les veuves de verre | Couches translucides qui se recouvrent | 560 méduses |
+| La messe des machines | Commandes de dessin distinctes pour des groupes de cinq tuyaux | 4 600 commandes |
+| Le dernier soleil | Itérations du shader par fragment du disque | 192 itérations |
+
+Les plafonds sont des bornes de sécurité. Une tasse copiée mille fois conserve son unique maillage en mémoire, mais représente 768 000 triangles soumis par vue. La visite isole le rendu Vulkan multivue, sans sélection de terrain MG2 ni simulation de bataille.
+
+Le chronomètre suit le temps actif, avec pause si le suivi ou le focus est perdu. Une visite ordinaire dure environ 76 à 103 s, avec arrêt à 110 s à la prochaine mise à jour. Aucune attente d’un nombre d’images pour changer de palier. Après une introduction par salle, la charge augmente toutes les 1,04 s. À partir de 0,45 s et cinq échantillons, un quart des intervalles au-delà de 18,75 ms ou une cadence inférieure à 60 images/s après exclusion du pire intervalle confirme une saturation. Un intervalle isolé de plus de 80 ms ou un temps GPU supérieur à 65 ms pendant la montée provoque un repli de précaution. La charge retombe à un objet et la narration peut se terminer.
+
+Le rapport rassemble les paliers en mémoire dans un tableau fixe. Un travailleur écrit `files/museum.csv` par remplacement atomique après la dernière salle ou en cas de sortie. **Rapport musée** dans le lanceur récupère le dernier rapport par USB. Les intervalles décrivent la boucle de l’application avec une cible de 72 Hz. La colonne CPU couvre préparation, enregistrement et soumission hors attentes explicites. La durée GPU concerne les deux yeux ensemble et reste vide si les horodatages sont indisponibles. Aucun chiffre ne mesure directement les images présentées par le compositeur.
+
+- `saturated` signale une saturation soutenue, `guard` un repli de précaution, `ceiling` le plafond atteint.
+- `FAILED_NO_SATURATION` signale une visite terminée sans saturation confirmée. Une sortie anticipée donne `INCOMPLETE`.
+- **Y → Arcade** donne accès à cinq défis. Pointer avec la manette droite et utiliser **A** ou la gâchette. Toucher les tasses, attraper les papillons, maintenir la méduse dans le viseur, synchroniser les anneaux de l’orgue ou intercepter le soleil. Huit réussites allument les huit losanges. **A** passe au défi suivant, **B** retourne au choix des défis.
+
+## Installation USB sous Windows avec le déployeur séparé
 
 Suivre le [guide de configuration](android/LISEZ-MOI.txt). Quitter Quest Link en gardant le câble branché et lancer **deploy.bat** depuis le dossier extrait. Le lanceur Windows embarque [l’APK signé de test](android/test/OASIS-Quest3S.apk), installe par USB et vérifie la première soumission stéréo OpenXR. Débrancher quand la colonie apparaît. La sauvegarde reste dans les fichiers privés de l’application `com.oasis.maree.quest3s`.
 
