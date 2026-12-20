@@ -275,7 +275,7 @@ void VehicleEngineDsp::Reconfigure(const EngineSoundProfile& p,float mechanical,
     manifold_.Configure(Helmholtz(p.exhaust,std::sqrt(1.4f*287.05f*p.exhaustTemperatureK)),.16f+.10f*p.exhaust.wallLoss);
 }
 
-void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
+void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target,fairlady::wiring::Ports* ports) {
     const auto& p = profile_;
     const auto& engine = p.engine;
     const float rpm = std::isfinite(target.rpm) ? std::clamp(target.rpm, 0.f, 12000.f) : 0.f;
@@ -391,7 +391,8 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float intakeAir = (.45f * intake * intakeDirect + .85f * plenum_.Process(intake)) * p.intakeGain;
         exhaust *= inverseCount * exhaustDirect;
         const float pop=afterfire_*pressureScale;
-        const float collector = .58f * exhaust + .82f * manifold_.Process(exhaust+pop)+pop;
+        float collector = .58f * exhaust + .82f * manifold_.Process(exhaust+pop)+pop;
+        if(ports)collector=ports->Gas(collector);
         const float first = downpipe_.Process(collector, p.downpipeM * exhaustSamplesM) * downpipeLoss * firstT;
         const float firstEcho = chamber1_.Process(first, 2.f * p.firstChamber.lengthM * exhaustSamplesM,
                                                  firstR, p.firstChamber.absorption);
@@ -403,8 +404,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
                                                    secondR, p.secondChamber.absorption);
         const float secondRadiation=ChamberRadiation(.62f*second+.52f*secondEcho,
             p.secondChamber.absorption,secondFilter,chamber2Filtered_);
-        const float tail = tailpipe_.Process(secondRadiation * tailT,
-                                             p.tailpipeM * exhaustSamplesM) * tailLoss * p.exhaustGain;
+        const float outlet = tailpipe_.Process(secondRadiation * tailT,
+                                             p.tailpipeM * exhaustSamplesM) * tailLoss;
+        if(ports)ports->Outlet(outlet);
+        const float tail=outlet*p.exhaustGain;
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
         const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
@@ -446,12 +449,6 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
                 (.18f+.26f*throttle_)*wash*(1.f+.29f*tone));
         }
         if(p.auxiliary){
-            gxGain_=Approach(gxGain_,motorGain,smooth);
-            // Full intake and falling RPM bring out the low resonances of
-            // the single cylinder. Do not low-pass the snow leaving the chute.
-            const float strain=Unit((2200.f-rpm_)/300.f)*Unit((throttle_-.72f)/.24f);
-            gxBody_+=.034f*(engineVoice-gxBody_);
-            engineVoice=gxGain_*std::lerp(engineVoice,gxBody_*1.25f,.62f*strain);
             fanRpm_=Approach(fanRpm_,target.fanRpm,smooth);
             bladeLoad_=Approach(bladeLoad_,Unit(target.toolLoad),smooth);
             fanPhase_=Wrap(fanPhase_+fanRpm_/(60.f*SampleRate));
@@ -496,6 +493,23 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
             gearPhase_+=TwoPi*(170.f+gearHit_*420.f)/SampleRate;
             implement+=gearHit_*(std::sin(gearPhase_)+.35f*std::sin(gearPhase_*3.62f));
             gearHit_*=.99875f;
+        }
+        if(ports){
+            namespace w=fairlady::wiring;
+            w::Frame pins{};
+            pins[w::Block]=blockAir;pins[w::Intake]=intakeAir;pins[w::Tail]=tail;
+            pins[w::Valve]=mechanical*mechanical_;pins[w::Implement]=implement;
+            ports->Route(pins);
+            engineVoice=pins[w::Block]+pins[w::Intake]+pins[w::Tail]+pins[w::Valve];
+            implement=pins[w::Implement];
+        }
+        if(p.auxiliary){
+            gxGain_=Approach(gxGain_,motorGain,smooth);
+            // Full intake and falling RPM bring out the low resonances of
+            // the single cylinder. Do not low-pass the snow leaving the chute.
+            const float strain=Unit((2200.f-rpm_)/300.f)*Unit((throttle_-.72f)/.24f);
+            gxBody_+=.034f*(engineVoice-gxBody_);
+            engineVoice=gxGain_*std::lerp(engineVoice,gxBody_*1.25f,.62f*strain);
         }
         const float mix = engineVoice + implement*accessory_;
         dc_ = mix - previous_ + dcPole * dc_;

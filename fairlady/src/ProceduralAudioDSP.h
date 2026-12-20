@@ -1,4 +1,5 @@
 #pragma once
+#include "Ports.h"
 
 #include <array>
 #include <cstddef>
@@ -349,7 +350,7 @@ public:
                   const AudioControlFrame& control,
                   const AudioParameters& parameters,
                   AudioMeters* meters = nullptr,
-                  float* monitorMono = nullptr);
+                  float* monitorMono = nullptr, wiring::Ports* ports=nullptr);
 
 private:
     class DelayLine {

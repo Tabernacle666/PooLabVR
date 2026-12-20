@@ -15,7 +15,7 @@ float helm(float c,float mm,float litres,float neck){
     return c/tau*std::sqrt(.25f*pi*d*d/(litres*.001f*(neck+.85f*d)));
 }
 }
-float Spec::Litres()const{return .25f*pi*bore*bore*stroke*Count()*1.e-6f;}
+float Spec::Litres()const{return displacement>0?displacement:.25f*pi*bore*bore*stroke*Count()*1.e-6f;}
 float Spec::Torque(float speed)const{
     if(speed<=rpm.front())return torque.front();
     for(int i=1;i<10;i++)if(speed<=rpm[i])
@@ -29,7 +29,7 @@ float Spec::Primary(int cylinder)const{
     return sum/Count();
 }
 float Spec::Patch(int i)const{
-    const float newtons=mass*9.81f*(i?1-loadFront:loadFront)/(i&&diesel?4:2);
+    const float newtons=mass*9.81f*(i?1-loadFront:loadFront)/(i?(rearContacts?rearContacts:diesel?4:2):2);
     return newtons/(pressure*width*.85f);
 }
 Spec Factory(bool diesel){
@@ -72,7 +72,7 @@ Spec Factory(bool diesel){
 
 // Net torque is a measured/full-boost envelope, not a second torque multiplier.
 // The AT governor sees output speed. The 5MT has driver-assisted clutch and shifts.
-void Motion::Step(const Spec& s,float dt,float gas,float stop,float slope,float dyno){
+void Motion::Step(const Spec& s,float dt,float gas,float stop,float slope,float dyno,float combustion){
     dt=std::clamp(dt,.00001f,.01f);pedal=unit(gas);brake=unit(stop);grade=slope;
     if(!rpm)rpm=s.idle;
     const float rad=tau/60,output=speed*s.axle/(s.radius*rad);
@@ -129,7 +129,7 @@ void Motion::Step(const Spec& s,float dt,float gas,float stop,float slope,float 
     smooth(boost,want,1-std::exp(-dt/(want>boost?s.spool:.095f)));
     rotor=std::sqrt(unit(boost/(s.boost+.001f)))*(s.diesel?105000:138000);
     const float fill=(1+boost)/(1+s.boost*charge*charge);
-    float indicated=(available+friction)*rack*fill;
+    float indicated=combustion>=0?(available+friction)*combustion:(available+friction)*rack*fill;
     if(rpm<s.idle+100)indicated=std::max(indicated,friction+std::max(0.f,pumpTorque)+.5f*(s.idle-rpm));
     torque=indicated-friction;
     load=unit(indicated/(available+friction));
@@ -164,11 +164,11 @@ float Synth::Mode::Tick(float x){
 }
 void Synth::LP::Tune(float hz){k=1-std::exp(-tau*hz/rate);}
 
-void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& levels){
+void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& levels,wiring::Ports* ports){
     const auto& s=frame.rig;const auto& f=frame.state;
     const float sound=std::sqrt(1.36f*287*std::max(295.f,f.temp));
     const int cylinders=s.Count();
-    const float volume=s.Litres()/cylinders;
+    const float volume=s.Litres()/(s.externalCount?s.externalCount:cylinders);
     const float scale=std::sqrt(volume/.8f);
     const float compression=std::sqrt(s.compression/12);
     const float inletHz=helm(346,s.mouth,s.plenum,.1f);
@@ -276,6 +276,7 @@ void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& level
         }
         const float manifold=gas+.65f*collector.Tick(gas);
         float jet=turbine.Tick(manifold*(1-.50f*s.turbine));
+        if(ports)jet=ports->Gas(jet);
         // Negative reflection of the expansion at the silencer feeds the next pulse.
         const float reflected=returnLine.Tick(reflection,s.down*rate/sound);
         float direct=down.Tick(jet+reflected,s.down*rate/sound);
@@ -283,11 +284,12 @@ void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& level
         reflection=direct*std::clamp((expansion-1)/(expansion+1),-.70f,.70f)*(1-.4f*s.absorb);
         float bounced=can.Tick(direct,2*s.can*rate/sound);
         float outlet=pipe.Tick(silencer.Tick(direct-.65f*(1-s.absorb)*bounced),s.pipe*rate/sound);
-        const float monitor=s.tap==1?manifold:s.tap==2?jet:s.tap==3?direct:outlet;
+        if(ports)ports->Outlet(outlet);
+        const float monitor=s.tap==1?(ports&&ports->External()?jet:manifold):s.tap==2?jet:s.tap==3?direct:outlet;
         float tail=monitor-prevJet;prevJet+=.003f*tail;
         float hit=pressure-prevBlock;prevBlock+=.003f*hit;
         float pulse=block.Tick(hit);
-        float shake=mount.Tick(rock);
+        float shake=mount.Tick(ports?ports->Structure(rock):rock);
         float chatter=clank.Tick(valves*3.4f);
         float hiss=air.Tick(Noise());
         float throat=intake.Tick(suction+.24f*hiss,s.inlet*rate/346);
@@ -314,19 +316,28 @@ void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& level
         const float roadNoise=s.contact*roll*widthGain*((.044f+.10f*s.rough+.052f*concrete)*rubber+
             (.075f+.19f*gravel)*low+.062f*pattern+.16f*stones+.09f*brake*white);
         float rush=wind.Tick(Noise())*velocity*velocity*s.wind*(.17f+.48f*s.aperture);
-        const float shell=body.Tick(pulse*.29f+rock*.30f+s.contact*roll*(low+stones*4)+s.impact*bump*white);
+        const float vibration=pulse*.29f+rock*.30f;
+        const float shell=body.Tick((ports?ports->Structure(vibration):vibration)+s.contact*roll*(low+stones*4)+s.impact*bump*white);
         const float physicalMount=s.coupling*shake;
         // Optional ear calibration only. No changes to event angles or torque.
         float colour=s.colour?1.f:0.f;
-        const float source[tracks]={
+        float source[tracks]={
             scale*(.28f*hit+.41f*pulse+flexion),
             (s.diesel?.235f:.058f)*(click.Tick(valves)+chatter)+metal,
             (.03f+.056f*flow)*(gulps*.63f+.6f*hiss),
             turbo,
             scale*(.36f+.12f*colour)*std::sqrt(s.boreOut/65)*std::tanh(1.85f*tail),
             transmission,roadNoise,
-            .27f*shell+flexion*.34f*s.coupling+physicalMount*(.48f+colour*1.15f)+rush
+            .27f*shell+((ports&&ports->External())?0.f:flexion)*.34f*s.coupling+physicalMount*(.48f+colour*1.15f)+rush
         };
+        if(ports){
+            constexpr int io[]={wiring::Block,wiring::Valve,wiring::Intake,wiring::Turbo,
+                                 wiring::Tail,wiring::Gear,wiring::Tyre,wiring::Shell};
+            wiring::Frame pins{};
+            for(int i=0;i<tracks;i++)pins[io[i]]=source[i];
+            ports->Route(pins);
+            for(int i=0;i<tracks;i++)source[i]=pins[io[i]];
+        }
         float l=0,r=0;
         for(int i=0;i<tracks;i++){
             auto& ch=channels[i];

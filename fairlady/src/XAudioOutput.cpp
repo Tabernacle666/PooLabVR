@@ -91,9 +91,16 @@ void XAudioOutput::Shutdown() {
     for (auto& slot : slots_) slot.inUse.store(false);
 }
 
+void XAudioOutput::PublishLoom(std::shared_ptr<const wiring::Program> p,const wiring::Clock& c,bool reset){
+    auto fresh=reset&&p&&p->ready?std::make_shared<wiring::Player>(*p):nullptr;
+    std::lock_guard lock(stateMutex_);
+    if(reset){player_.swap(fresh);testFrame_=-1;meters_={};}
+    program_.swap(p);clock_=c;
+}
 void XAudioOutput::PublishStudio(const studio::Frame& frame,bool reset){
     auto replacement=reset?std::make_shared<studio::Synth>():nullptr;
     std::lock_guard lock(stateMutex_);
+    if(reset){player_.reset();program_.reset();}
     studioFrame_=frame;
     if(reset){
         studioVoice_.swap(replacement);
@@ -113,13 +120,13 @@ void XAudioOutput::LeaveStudio(){
 
 void XAudioOutput::Silence(){
     std::lock_guard lock(stateMutex_);
-    studioVoice_.reset();voice_.reset();control_={};meters_={};testFrame_=-1;
+    player_.reset();program_.reset();studioVoice_.reset();voice_.reset();control_={};meters_={};testFrame_=-1;
 }
 void XAudioOutput::Publish(const Patch& patch,const AudioControlFrame& control,bool reset){
     auto fresh=reset?std::make_shared<BankVoice>(patch.id):nullptr;
     std::lock_guard lock(stateMutex_);
     if(reset){
-        voice_.swap(fresh);
+        player_.reset();program_.reset();voice_.swap(fresh);
         studioVoice_.reset();meters_={};testFrame_=-1;
     }
     control_=control;native_=patch.native;
@@ -165,6 +172,9 @@ bool XAudioOutput::SubmitSlot(BufferSlot& slot) {
     std::array<float, 1024 * 2> temp{};
     std::array<float, 1024> monitor{};
     std::shared_ptr<BankVoice> voice;
+    std::shared_ptr<const wiring::Program> program;
+    std::shared_ptr<wiring::Player> player;
+    wiring::Clock shaft;
     std::shared_ptr<studio::Synth> instrument;
     studio::Frame frame;
     studio::Levels levels;
@@ -173,6 +183,7 @@ bool XAudioOutput::SubmitSlot(BufferSlot& slot) {
     AudioParameters parameters;
     {
         std::lock_guard lock(stateMutex_);
+        player=player_;program=program_;shaft=clock_;
         instrument=studioVoice_;
         if(instrument)frame=studioFrame_;
         voice = voice_;native=native_;
@@ -187,7 +198,10 @@ bool XAudioOutput::SubmitSlot(BufferSlot& slot) {
     }
 
     AudioMeters meters{};
-    if(instrument){
+    if(player&&program){
+        player->Render(*program,shaft,temp.data(),monitor.size(),meters);
+        if(parameters.muted)temp.fill(0);
+    }else if(instrument){
         instrument->Render(frame,temp.data(),monitor.size(),levels);
         if(parameters.muted)temp.fill(0);
     }else if (voice) voice->Render(temp.data(), monitor.size(), control, parameters, meters, monitor.data(),&native);

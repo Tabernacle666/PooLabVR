@@ -70,12 +70,21 @@ struct Native {
     int cabin=0,opening=0;
     bool outside=false;
 };
+// The component compiler instantiates algorithms, never a vehicle ID.
+enum class Kernel { Classic, July, Mono, Twin, Sport, Studio };
+enum class Response { Flat, Fan, ThreeWheel, FourWheel, Motorcycle, Truck, Hydraulic };
+struct VoiceDesign {
+    Kernel kernel{};
+    Response response{};
+    static VoiceDesign From(VehiclePreset id);
+};
 class BankVoice {
 public:
     explicit BankVoice(VehiclePreset id);
+    BankVoice(VoiceDesign design,const Native& native);
     ~BankVoice();
     void Render(float* stereo, std::size_t frames, const AudioControlFrame& frame,
-                const AudioParameters& p, AudioMeters& meters, float* monitor,const Native* native=nullptr);
+                const AudioParameters& p, AudioMeters& meters, float* monitor,const Native* native=nullptr,wiring::Ports* ports=nullptr);
 private:
     struct State;
     std::unique_ptr<State> state;

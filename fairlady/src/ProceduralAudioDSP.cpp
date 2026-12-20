@@ -421,7 +421,7 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
                                   const AudioControlFrame& target,
                                   const AudioParameters& p,
                                   AudioMeters* meters,
-                                  float* monitorMono) {
+                                  float* monitorMono,wiring::Ports* ports) {
     if (!out || frames == 0) return;
 
     AudioMeters localMeters{};
@@ -678,6 +678,7 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
             std::clamp(smooth_.engineLoad, 0.0f, 1.0f) *
             (1.0f - std::clamp(p.exhaust.turbinePressureTransmissionAtFullLoad, 0.05f, 1.0f));
         exhaustGas *= turbineTransmission;
+        if(ports)exhaustGas=ports->Gas(exhaustGas);
         const float currentExhaustC = std::max(120.0f, GasSpeedOfSound(smooth_.exhaustTemperatureK));
         const float downpipeDelaySamples = p.exhaust.downpipeLengthM / currentExhaustC * sampleRate_;
         exhaustGas = downpipeDelay_.Process(exhaustGas, downpipeDelaySamples) *
@@ -715,6 +716,7 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
         const float tailDelaySamples = p.exhaust.tailpipeLengthM / currentExhaustC * sampleRate_;
         const float tailGas = tailpipeDelay_.Process(chamber2Out * tailTransmission, tailDelaySamples) *
                               std::exp(-p.exhaust.wallLossNepersPerM * p.exhaust.tailpipeLengthM);
+        if(ports)ports->Outlet(tailGas);
         float tailpipeAir = tailGas * p.exhaust.tailpipeRadiationEfficiency;
 
         std::array<float, kWaveStageCount> stages{};
@@ -1034,6 +1036,19 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
         // below is a declared monitor calibration plus mixer trims; it does not
         // create or alter any mechanical source.
         const float referenceAmplitude = std::max(1.0e-5f, p.outputReferenceAmplitude);
+        float exits[2]{};
+        if(devilVoice){
+            const float travel=sampleRate_/std::sqrt(1.4f*287.f*std::max(smooth_.exhaustTemperatureK,295.f));
+            for(int i=0;i<2;i++)exits[i]=split_.Exit(i,ports?ports->Side(split[i],i):split[i],travel,recipe);
+        }
+        if(ports){
+            wiring::Frame pins{};
+            std::copy(buses.begin(),buses.end(),pins.begin());
+            pins[wiring::Left]=exits[0];pins[wiring::Right]=exits[1];
+            ports->Route(pins);
+            std::copy_n(pins.begin(),buses.size(),buses.begin());
+            exits[0]=pins[wiring::Left];exits[1]=pins[wiring::Right];
+        }
         if(devilVoice){
             // Apply the regular channel strips before radiation. Bus 2 controls
             // the common outlet and both side pipes, with independent EQ state.
@@ -1044,10 +1059,9 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
                 localMeters.busPeak[i]=std::max(localMeters.busPeak[i],std::abs(x*recipe.drive));
                 if(!p.isolated||i==0)core+=x;
             }
-            const float travel=sampleRate_/std::sqrt(1.4f*287.f*std::max(smooth_.exhaustTemperatureK,295.f));
             std::array<float,2> side{};
             for(int i=0;i<2;i++){
-                auto y=split_.Exit(i,split[i],travel,recipe);
+                auto y=exits[i];
                 y=ProcessMixerChannel(sideMixer_[i],p.busMixer[2],y)*gains[2];
                 localMeters.busPeak[2]=std::max(localMeters.busPeak[2],std::abs(y*recipe.drive));
                 if(!p.isolated)side[i]=y;

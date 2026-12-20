@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(FairladyLab VERSION 0.10.1 LANGUAGES CXX)
+project(FairladyLab VERSION 0.11.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(MSVC)
@@ -8,16 +8,16 @@ if(MSVC)
 endif()
 add_library(FairladyCore STATIC
     src/PowertrainSimulation.cpp src/ProceduralAudioDSP.cpp src/UserLibrary.cpp
-    src/Bank.cpp src/Rack.cpp src/Studio.cpp src/StudioFile.cpp oasis/VehicleEngineDsp.cpp)
+    src/Loom.cpp src/LoomPlayer.cpp src/Bank.cpp src/Rack.cpp src/Studio.cpp src/StudioFile.cpp oasis/VehicleEngineDsp.cpp)
 if(WIN32)
-    add_executable(FairladyLab WIN32 src/main.cpp src/FairladyApp.cpp src/StudioView.cpp src/RackView.cpp
+    add_executable(FairladyLab WIN32 src/main.cpp src/FairladyApp.cpp src/StudioView.cpp src/RackView.cpp src/LoomView.cpp
         src/GamepadInput.cpp src/XAudioOutput.cpp)
     target_link_libraries(FairladyLab PRIVATE FairladyCore d3d11 dxgi d2d1 dwrite
         xinput xaudio2 shell32 ole32)
     set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT FairladyLab)
 endif()
 enable_testing()
-foreach(test core_smoke bank_check z31_july devil_check studio_check rack_check)
+foreach(test core_smoke bank_check z31_july devil_check studio_check rack_check loom_check loom_swap)
     add_executable(${test} tests/${test}.cpp)
     target_link_libraries(${test} PRIVATE FairladyCore)
     add_test(NAME ${test} COMMAND ${test})

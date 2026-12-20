@@ -44,9 +44,12 @@ Le bouton **Fairlady** ouvre directement les 25 instruments. La compilation Wind
 | Maj + glisser | Réglage fin, course divisée par dix |
 | F2 / F4 / F5 | Bloc, banc ou courbe, console |
 | F6 ou B | Retour à la banque, arrêt du son |
+| F8 | Câblage libre depuis la banque ou démontage de la fiche active en pièces |
 | F9 | Accès aux deux lignes quand elles sont présentes et audibles |
 | F10 | [Ford 6,6 TD et WRX 2,0 T](fairlady/STUDIO.md) |
 | M / F11 | Muet ou plein écran |
+
+**Câblage libre** accepte les pièces des 25 fiches. F4 choisit la provenance, F2 règle la pièce et F5 relie les pistes à la console. Les montages **.flwire** peuvent être déposés dans la fenêtre. [Monter un moteur et croiser les pièces](fairlady/STUDIO.md#câblage-libre--f8).
 
 Les 23 cartes historiques ouvrent leurs propres modules et conservent leurs algorithmes de synthèse. Une recette **.flpatch** reprend le modèle de base, l’ordre d’allumage et les réglages exposés par cette architecture. Le Ford Grognon et la WRX utilisent les fiches **.flrig** et la console stéréo huit pistes. Les deux types de fiches peuvent être déposés dans la fenêtre. Avant de quitter une carte, enregistrer les variantes à conserver. Les sauvegardes restent locales.
 

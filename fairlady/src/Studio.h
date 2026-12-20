@@ -1,4 +1,5 @@
 #pragma once
+#include "Ports.h"
 #include <array>
 #include <cstdint>
 #include <filesystem>
@@ -23,6 +24,8 @@ struct Strip {
 struct Spec {
     bool diesel=true, automatic=true, outside=false, colour=true, equal=false;
     int ground=0,tap=0; // Tail monitor: outlet, collector, turbine, before muffler
+    int rearContacts{},externalCount{};
+    float displacement{}; // External crankshaft, litres
     float bore=111.76f,stroke=111.76f,compression=16.7f,idle=700,limit=2600,flywheel=1.65f;
     // Acoustic estimates only. The first Ford revision had these paths off.
     float torsion=.74f, branches=.78f, lash=.46f, rack=.58f;
@@ -65,7 +68,7 @@ struct Motion {
     float rpm{},speed{},pedal{},brake{},boost{},torque{},shaft{},load{},fuel{},temp=400;
     float hold{},change{},clutch{},slip{},grade{},rotor{},air{};
     int gear=1,last=1;
-    void Step(const Spec& s,float dt,float gas,float stop,float slope,float dyno=0);
+    void Step(const Spec& s,float dt,float gas,float stop,float slope,float dyno=0,float combustion=-1);
 };
 struct Frame {Spec rig;Motion state;};
 struct Levels {
@@ -102,6 +105,6 @@ class Synth {
     bool initialized=false;
     int lastGear=1;
 public:
-    void Render(const Frame& frame,float* stereo,std::size_t count,Levels& levels);
+    void Render(const Frame& frame,float* stereo,std::size_t count,Levels& levels,wiring::Ports* ports=nullptr);
 };
 }

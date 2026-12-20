@@ -290,6 +290,9 @@ public:
     void StartEngine();
     void StopEngine();
     void SetControls(float throttle, float brake);
+    void SetCircuits(bool fuel06,bool gearbox06){externalCircuits_=true;fuel06_=fuel06;gearbox06_=gearbox06;}
+    void OnShaft(float dt,float rpm,float speed,float pedal);
+    void SetCurve(const std::array<float,10>& rpm,const std::array<float,10>& torque){curveRpm_=rpm;curveNm_=torque;}
     void Update(float dtSeconds);
 
     [[nodiscard]] const PowertrainConfig& Config() const { return config_; }
@@ -314,7 +317,9 @@ private:
     float PredictedRpmForGear(int gear) const;
     float AvailableWheelForceForGear(int gear) const;
 
+    bool externalCircuits_{},fuel06_{},gearbox06_{};
     PowertrainConfig config_{};
+    std::array<float,10> curveRpm_{},curveNm_{};
     PowertrainState state_{};
     std::array<bool, static_cast<std::size_t>(ModuleType::Count)> installed_{};
 };

@@ -1,4 +1,5 @@
 #pragma once
+#include "../src/Ports.h"
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -106,7 +107,7 @@ public:
     explicit VehicleEngineDsp(const EngineSoundProfile& profile);
     void Tune(const EngineSoundProfile& factory, const std::array<float,7>& factors);
     void Reconfigure(const EngineSoundProfile& p,float mechanical,float accessory);
-    void Render(std::span<float> out, EngineTelemetry target);
+    void Render(std::span<float> out, EngineTelemetry target,fairlady::wiring::Ports* ports=nullptr);
 
 private:
     static constexpr std::size_t CycleSamples = 4096;

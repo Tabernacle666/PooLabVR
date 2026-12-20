@@ -27,10 +27,13 @@ void FairladyApp::SelectCard(){
     else OpenRack(Patch::Factory(cards[selection_-2]));
 }
 void FairladyApp::BankScreen(bool draw,float x,float y){
+    auto wire=box(603,32,347,66);
+    if(!draw&&inside(x,y,wire)){OpenLoom(false);return;}
     if(draw){
+        DrawRoundedButton(wire,L"F8    CÂBLAGE LIBRE",true,true);
         DrawText(L"FAIRLADY     /     STUDIO",box(42,27,570,45),fontLarge_.Get(),brushText_.Get());
         DrawText(L"OASIS     ·     BANQUE DE MOTEURS",box(44,79,640,28),fontHeader_.Get(),brushBronze_.Get());
-        DrawText(L"Choisir une architecture     /     Déposer une recette .flpatch ou .flrig",box(1000,42,870,40),fontTitle_.Get(),brushMuted_.Get(),DWRITE_TEXT_ALIGNMENT_TRAILING);
+        DrawText(L"Déposer une fiche .flpatch, .flrig ou un montage .flwire",box(1000,42,870,40),fontTitle_.Get(),brushMuted_.Get(),DWRITE_TEXT_ALIGNMENT_TRAILING);
     }
     for(int i=0;i<count+2;i++){
         const float xx=40+370.f*(i%5),yy=132+170.f*(i/5);
@@ -259,6 +262,7 @@ void FairladyApp::RackScreen(bool draw,float x,float y){
     if(Devil(a.id)&&button(box(1180,896,303,39),reprise_>=0?L"Arrêter":a.id==VehiclePreset::Cobra?L"Passage 4   /   5,5 s":L"Reprise   /   25 s",reprise_>=0)){
         reprise_=reprise_>=0?-1:0;studioGas_=studioBrake_=0;
     }
+    if(button(box(1495,896,240,39),L"F8    Câblage")){OpenLoom(true);return;}
     if(button(box(1747,896,139,39),L"F11"))ToggleFullscreen();
     const float values[]={studioGas_,studioBrake_,(studioGrade_+10)/20,studioDyno_/6000,(p.masterTrimDb+40)/60};
     const wchar_t* labels[]={L"GAZ   RT / W",L"FREIN   LT / S",L"PENTE",L"FREIN DU BANC",L"MASTER"};

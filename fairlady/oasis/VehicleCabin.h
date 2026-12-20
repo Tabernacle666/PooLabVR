@@ -78,7 +78,7 @@ class VehicleCabin {
 public:
     explicit VehicleCabin(EngineModel m,bool devil=true):model(m),devilVoice(devil){}
     std::array<float,2> Tick(const EngineTelemetry& t,float mono,
-                             EngineStems engine={}){
+                             EngineStems engine={},fairlady::wiring::Ports* patch=nullptr){
         const auto cab=Cabin(model,t.cabin);
         const float interior=inside.Tick(t.exterior?0.f:1.f,.0007f);
         constexpr float ports[]{0.f,.68f,.52f,1.f};
@@ -100,6 +100,53 @@ public:
         const auto pass=[&](float level){return std::lerp(1.f,level,closed);};
         Stereo out{};
         const float turbulence=Noise();
+        float tyres[2]{},airflow[2]{};
+        const Tread set=Tyres(model,t.rally);
+        const float roll=std::clamp((v-2.f)/38.f,0.f,1.6f)*set.volume*t.contact;
+        const float dynamicPressure=wind.Tick(v*v/2500.f,.00025f);
+        const float gust=buffet.Tick(turbulence,.0008f);
+        const float windLevel=dynamicPressure*(pass(cab.wind)+.45f*open*interior)*
+                              std::clamp(1.f+6.f*gust,.6f,1.4f);
+        const float roadBody=body.Tick(turbulence,.035f);
+        for(int i=0;i<2;++i){
+            const float white=Noise();
+            const float speed=std::abs(v+(i?t.slipSpeed:0.f));
+            const float hz=speed*set.blocks/(6.2831853f*set.radius);
+            const float pattern=Wave(tread[i],hz*(i?.997f:1.003f)*(1.f+.08f*roadBody));
+            const float rubberBand=rubber[i].Tick(white,set.hiss);
+            const float hiss=rubberBand*(.135f+.24f*scrub)+pattern*set.pitch*(.015f+.13f*white);
+            const float tyre=roll*pass(cab.tyres)*std::lerp(.28f*roadBody+.05f*white,hiss,asphalt);
+            const float leak=air[i].Tick(white,.105f+.10f*open);
+            const float breeze=windLevel*(.174f*leak+.26f*roadBody);
+            tyres[i]=tyre;airflow[i]=breeze;
+        }
+        float trans=0.f;
+        if(model==EngineModel::PomonaV8){
+            constexpr float teeth[]{17,17,21,26,31,35,39};
+            const float tooth=Wave(mesh,turbine/60.f*teeth[std::clamp(t.gear,0,6)]);
+            const float slipRatio=fluid.Tick((1.f-t.lock)*std::min(1.f,std::abs(crank-turbine)/1700.f),.001f);
+            const float pump=Wave(converter,crank*31.f/60.f)+.64f*Wave(driven,turbine*29.f/60.f);
+            // The case transmits vibration under torque and fluid slip.
+            // Avoid a permanent free-running gear or pump tone.
+            trans=caseLow.Tick(.009f*load*tooth*std::min(v*.25f,1.f),.095f)+
+                  boxLow.Tick(slipRatio*(.004f*pump+.038f*roadBody),.14f);
+        }
+        if(lastGear>=0&&t.gear!=lastGear)gearHit=.09f;
+        lastGear=t.gear;
+        gearHit*=.99915f;
+        const float bump=thump.Tick(turbulence,.016f);
+        float box=trans+gearHit*bump*4.f;
+        float vibration=bump*roll*(.27f+.42f*(1.f-asphalt)+.21f*scrub);
+        if(patch){
+            namespace w=fairlady::wiring;
+            w::Frame x{};
+            x[w::Block]=engine.block;x[w::Intake]=engine.intake;x[w::Tail]=engine.exhaust;
+            x[w::Right]=engine.otherTail;x[w::Turbo]=engine.compressor;
+            x[w::Gear]=box;x[w::Tyre]=tyres[0];x[w::Shell]=airflow[0];x[w::Mount]=vibration;
+            patch->Stereo(x,tyres[1],airflow[1]);
+            engine={x[w::Block],x[w::Intake],x[w::Tail],x[w::Turbo],x[w::Right]};
+            box=x[w::Gear];tyres[0]=x[w::Tyre];airflow[0]=x[w::Shell];vibration=x[w::Mount];
+        }
         if(model==EngineModel::PomonaV8){
             // The duct has already radiated its pressure wave. There is
             // no separate shaft oscillator, artificial vent or intake hiss.
@@ -121,42 +168,9 @@ public:
         }else{
             out.Add(motor.Tick(gain[0]*mono,pan,front,wall,pass(cab.engine)));
         }
-        const Tread set=Tyres(model,t.rally);
-        const float roll=std::clamp((v-2.f)/38.f,0.f,1.6f)*set.volume*t.contact;
-        const float dynamicPressure=wind.Tick(v*v/2500.f,.00025f);
-        const float gust=buffet.Tick(turbulence,.0008f);
-        const float windLevel=dynamicPressure*(pass(cab.wind)+.45f*open*interior)*
-                              std::clamp(1.f+6.f*gust,.6f,1.4f);
-        const float roadBody=body.Tick(turbulence,.035f);
-        for(int i=0;i<2;++i){
-            const float white=Noise();
-            const float speed=std::abs(v+(i?t.slipSpeed:0.f));
-            const float hz=speed*set.blocks/(6.2831853f*set.radius);
-            const float pattern=Wave(tread[i],hz*(i?.997f:1.003f)*(1.f+.08f*roadBody));
-            const float rubberBand=rubber[i].Tick(white,set.hiss);
-            const float hiss=rubberBand*(.135f+.24f*scrub)+pattern*set.pitch*(.015f+.13f*white);
-            const float tyre=roll*pass(cab.tyres)*std::lerp(.28f*roadBody+.05f*white,hiss,asphalt);
-            const float leak=air[i].Tick(white,.105f+.10f*open);
-            const float breeze=windLevel*(.174f*leak+.26f*roadBody);
-            (i?out.r:out.l)+=gain[5]*tyre+gain[6]*breeze;
-        }
-        float trans=0.f;
-        if(model==EngineModel::PomonaV8){
-            constexpr float teeth[]{17,17,21,26,31,35,39};
-            const float tooth=Wave(mesh,turbine/60.f*teeth[std::clamp(t.gear,0,6)]);
-            const float slipRatio=fluid.Tick((1.f-t.lock)*std::min(1.f,std::abs(crank-turbine)/1700.f),.001f);
-            const float pump=Wave(converter,crank*31.f/60.f)+.64f*Wave(driven,turbine*29.f/60.f);
-            // The case transmits vibration under torque and fluid slip.
-            // Avoid a permanent free-running gear or pump tone.
-            trans=caseLow.Tick(.009f*load*tooth*std::min(v*.25f,1.f),.095f)+
-                  boxLow.Tick(slipRatio*(.004f*pump+.038f*roadBody),.14f);
-        }
-        if(lastGear>=0&&t.gear!=lastGear)gearHit=.09f;
-        lastGear=t.gear;
-        gearHit*=.99915f;
-        const float bump=thump.Tick(turbulence,.016f);
-        const float chassis=interior*cab.body*(gain[4]*(trans+gearHit*bump*4.f)+
-            gain[7]*bump*roll*(.27f+.42f*(1.f-asphalt)+.21f*scrub));
+        out.l+=gain[5]*tyres[0]+gain[6]*airflow[0];
+        out.r+=gain[5]*tyres[1]+gain[6]*airflow[1];
+        const float chassis=interior*cab.body*(gain[4]*box+gain[7]*vibration);
         const float volume=model==EngineModel::PomonaV8?t.gain*std::clamp(t.rpm/350.f,0.f,1.f):1.f;
         const auto limit=[&](float x){
             // Other engines have already gone through their calibrated limiter.

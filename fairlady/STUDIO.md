@@ -2,6 +2,28 @@
 
 Choisir **Fairlady** dans le lanceur. Une carte ouvre directement la recette et ses réglages. Le retour par **F6** coupe la synthèse et rouvre la banque. Sauvegarder avant de changer de carte. Tous les essais et toutes les sauvegardes restent dans Fairlady.
 
+## Câblage libre · F8
+
+Depuis la banque, **F8** ouvre l’établi vide à la première visite et reprend ensuite le montage courant. Depuis une carte, **F8** démonte la fiche active en pièces, avec les réglages courants. Sauver le montage avant de le remplacer. **Annuler** échange le dernier état mémorisé et l’état présent.
+
+1. Dans **F4 · Pièces**, sélectionner une place à gauche et une provenance à droite. Le mode **Pièce** remplace cet élément seul. **Groupe moteur** remplace ensemble le bloc, l’alimentation, l’admission, le turbo éventuel et le collecteur. Les lignes, la transmission, les pneus, le châssis et la console restent en place. **Montage complet** installe toute la fiche d’usine.
+2. **Bloc + alimentation + console** suffisent au banc libre. Le frein du banc agit alors avec un bras de 10 cm. Ajouter la boîte, le pont, les pneus et le châssis pour rouler sur le banc. W/S et RT/LT commandent les pédales. Les curseurs peuvent les maintenir. Espace les relâche. Une modification de pièce redémarre la simulation.
+3. Pour entendre une sortie, monter un collecteur puis une ligne. Les prises **A** et **B** peuvent recevoir la même pression en parallèle, les bancs distincts ou la sortie de l’autre ligne en série. Si le bloc fournit une seule pression, les deux bancs la partagent. En série, débrancher l’envoi audio de la première ligne dans F5 pour écouter seulement l’extrémité. Une boucle est interdite.
+4. **F2 · Réglages** présente les paramètres de la pièce sélectionnée, leurs plages et leurs unités. Maj + glisser affine le réglage. Changer une position d’allumage échange deux cylindres. Le bloc Devil permet de changer le nombre de cylindres. Dans la console Cobra, désactiver « Bloc seul » pour entendre les autres voies.
+5. **F5 · Matrice** affiche les sources disponibles en lignes et les entrées de la console en colonnes. Chaque case peut relier ou retirer un câble. Plusieurs départs peuvent alimenter une même entrée et inversement. Les flèches sélectionnent un câble pour son gain de −60 à +12 dB et son inversion de polarité Ø. Une piste peut être muette dans la console elle-même. Les réglages de la console restent dans F2.
+6. Une modification de la matrice passe en câblage manuel. Un câble sans prise correspondante reste mémorisé et silencieux. **Connexions directes** reconstruit la matrice et efface les envois personnalisés. Le mode automatique refait ces connexions à chaque changement de pièce.
+7. **Sauver** écrit le montage dans une des 99 mémoires locales, sous `Studio/Atelier-N.flwire`. Une relecture contrôle la fiche avant remplacement. L’ancienne version devient un fichier `.bak`. **Charger** ou déposer le fichier reprend l’ensemble. **Prélever** importe uniquement la place sélectionnée depuis la mémoire indiquée, avec ses paramètres. **Débrancher** garde la pièce, **Retirer** libère la place. **F6** coupe le son et retourne à la banque.
+
+### Portée du modèle
+
+Les connexions mécaniques sont typées. Le vilebrequin fournit régime et charge, le collecteur fournit une onde de pression, la matrice reçoit des pistes audio avant mixage. Le câblage offre une place par fonction et deux lignes d’échappement. Le fichier dépend des algorithmes et des pièces de la banque. Il contient les réglages locaux, les connexions et les gains. Il ne contient aucun enregistrement.
+
+Les familles emploient des échelles internes différentes. Un raccord entre familles adapte le niveau de pression selon des mesures de la simulation à 80 % de pédale. Le rapport reste fixe pendant la conduite. Les géométries passent dans les unités du moteur récepteur. Les primaires sont répétés dans l’ordre si le collecteur a moins de tubes que le bloc. Le couple des moteurs historiques est échantillonné en dix points pour les boîtes Studio. Une transformation acoustique ne recalcule pas la courbe de couple. Les montages croisés servent à l’écoute dans Fairlady et ne modifient aucun véhicule du jeu.
+
+### Test de reconstruction
+
+Avec CTest, `loom_check` monte les 25 fiches pièce par pièce, en ordre inverse, les écrit et les relit. Le test compare la vitesse, le régime et les échantillons stéréo avec le lecteur d’origine sur 50 blocs de 1 024 trames par fiche. Il recommence avec des réglages modifiés, sur dix blocs par fiche. `loom_swap` croise chaque groupe moteur avec chaque véhicule puis isole les sorties des lignes. Il vérifie aussi le banc libre, les coupures, les branchements en série et en parallèle, les envois multiples et les fichiers invalides.
+
 ## Choisir le bon moteur
 
 | Famille | Ce qui est modifiable |
@@ -14,7 +36,7 @@ Choisir **Fairlady** dans le lanceur. Une carte ouvre directement la recette et 
 
 La page **Banc** des cartes historiques trace la courbe utilisée par la simulation. Le point vert suit le régime. Les réglages de la pédale, du frein du banc, de la pente et du master restent accessibles. Les boutons de **solo** à droite isolent une source sans modifier la sauvegarde. Recliquer la réintègre au mix. Un mécanisme peut rester silencieux tant qu’il est déchargé ou que son rayonnement est nul. Les soupapes du simulateur mono se jugent en décélération. La piste de boîte demande un rapport engagé. Dans le DSP à écoulement, le souffle du turbo passe par l’admission. Les EQ de pistes apparaissent quand on les active dans **Console**. Dans la console Fairlady classique, activer un carter initialement muet amorce son rayonnement à 0,002.
 
-Les mémoires **A, B et C** des cartes historiques partent de la référence. Les flèches copient vers la mémoire suivante. **Sauver** écrit une fiche texte dans le dossier Studio local et vérifie sa relecture. **Charger** reprend la mémoire sélectionnée, **Origine** la remet au réglage initial. Déposer une fiche **.flpatch** ouvre la recette en A et garde la référence en B et C. Le fichier conserve la famille de synthèse, les paramètres accessibles et l’ordre des cylindres. Il nécessite toujours le DSP de cette famille. Les connexions se font selon la famille. Le studio ne permet pas de câbler librement des modules entre DSP différents.
+Les mémoires **A, B et C** des cartes historiques partent de la référence. Les flèches copient vers la mémoire suivante. **Sauver** écrit une fiche texte dans le dossier Studio local et vérifie sa relecture. **Charger** reprend la mémoire sélectionnée, **Origine** la remet au réglage initial. Déposer une fiche **.flpatch** ouvre la recette en A et garde la référence en B et C. Le fichier conserve la famille de synthèse, les paramètres accessibles et l’ordre des cylindres. Il nécessite toujours le DSP de cette famille. Ouvrir la fiche puis utiliser F8 pour récupérer ses pièces dans un montage.
 
 ## Ford 6,6 TD et WRX 2,0 T
 

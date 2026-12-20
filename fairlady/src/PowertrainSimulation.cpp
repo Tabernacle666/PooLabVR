@@ -157,6 +157,12 @@ void PowertrainSimulation::SetControls(float throttle, float brake) {
 }
 
 float PowertrainSimulation::TorqueAtRpm(float rpm) const {
+    if(curveRpm_.back()>0){
+        const auto& r=curveRpm_;const auto& t=curveNm_;
+        if(rpm<=r.front())return t.front();
+        for(int i=1;i<10;i++)if(rpm<=r[i])return std::lerp(t[i-1],t[i],(rpm-r[i-1])/(r[i]-r[i-1]));
+        return t.back();
+    }
     const float x = std::clamp(rpm, 0.0f, config_.redlineRpm) / config_.redlineRpm;
     const float peakFraction = std::clamp(config_.torquePeakRpmFraction, 0.25f, 0.82f);
     const float width = config_.combustionType == EngineCombustionType::SparkIgnition ? 0.33f : 0.29f;
@@ -1183,10 +1189,17 @@ void PowertrainSimulation::UpdateConverterAndVehicle(float dtSeconds, float gros
     state_.engineLoad = std::clamp((std::abs(state_.converterPumpTorqueNm) + frictionTorqueNm) / available, 0.0f, 1.18f);
 }
 
+// The gearbox owns the shaft. Advance only the intake, fuel and turbo state here.
+void PowertrainSimulation::OnShaft(float dt,float rpm,float speed,float pedal){
+    state_.rpm=rpm;state_.speedMps=speed;state_.engineRunning=true;SetControls(pedal,0);
+    if(externalCircuits_?fuel06_:config_.julyPowertrain){UpdateGasPath06(dt);state_.compressorOutletPressureBar=state_.compressorPressureRatio-1;}
+    else UpdateGasPath(dt);
+}
+
 void PowertrainSimulation::Update(float dtSeconds) {
     dtSeconds = std::clamp(dtSeconds, 0.0f, 0.05f);
     UpdateShaftKinematics();
-    if (config_.julyPowertrain) {
+    if (externalCircuits_?fuel06_:config_.julyPowertrain) {
         UpdateGasPath06(dtSeconds);
         // Expose the older model's values to the modern instruments.
         state_.actualAfr = state_.fuelFlowGps > 0.f ? state_.airFlowGps / state_.fuelFlowGps : 0.f;
@@ -1216,7 +1229,7 @@ void PowertrainSimulation::Update(float dtSeconds) {
         if (state_.rpm >= config_.idleRpm * 0.92f) state_.starterActive = false;
     }
 
-    if (config_.julyPowertrain) UpdateTransmissionLogic06(dtSeconds);
+    if (externalCircuits_?gearbox06_:config_.julyPowertrain) UpdateTransmissionLogic06(dtSeconds);
     else UpdateTransmissionLogic(dtSeconds);
     UpdateShift(dtSeconds);
     UpdateShaftKinematics();

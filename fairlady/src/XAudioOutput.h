@@ -14,6 +14,7 @@
 
 #include "Rack.h"
 #include "Studio.h"
+#include "Loom.h"
 
 namespace fairlady {
 
@@ -29,6 +30,7 @@ public:
     void Shutdown();
     [[nodiscard]] bool IsAvailable() const { return available_.load(); }
 
+    void PublishLoom(std::shared_ptr<const wiring::Program> program,const wiring::Clock& clock,bool reset=false);
     void PublishStudio(const studio::Frame& frame,bool reset=false);
     studio::Levels StudioLevels()const;
     void LeaveStudio();
@@ -84,6 +86,9 @@ private:
     HANDLE wakeEvent_ = nullptr;
     std::array<BufferSlot, 4> slots_{};
     std::shared_ptr<BankVoice> voice_;
+    std::shared_ptr<const wiring::Program> program_;
+    std::shared_ptr<wiring::Player> player_;
+    wiring::Clock clock_{};
     std::thread worker_;
     std::atomic<bool> running_{false};
     std::atomic<bool> available_{false};

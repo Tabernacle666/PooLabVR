@@ -25,7 +25,7 @@
 
 namespace fairlady {
 
-enum class AppView {Bank,Studio,Rack};
+enum class AppView {Bank,Studio,Rack,Loom};
 class FairladyApp {
 public:
     FairladyApp() = default;
@@ -49,6 +49,16 @@ private:
     void DrawParameterSlider(const D2D1_RECT_F& rect, const std::wstring& label, float normalized,
                              const std::wstring& value, bool active = true);
     void OpenStudio(bool diesel);
+    void OpenLoom(bool importCard);
+    void LoomScreen(bool draw,float x=0,float y=0);
+    void LoomDrag(float x);
+    void Rewire(bool restart=true);
+    wiring::Board loom_,undoLoom_;
+    wiring::Bench workbench_;
+    std::shared_ptr<const wiring::Program> compiled_;
+    int part_=0,loomTab_=0,loomPage_=0,loomDrag_=-1,send_=-1,memory_=1,fitMode_=0;
+    bool canUndo_=false,autoWire_=true;
+    float loomDragX_=0,loomDragWidth_=0,loomDragValue_=0,loomClick_=0;
     void LeaveStudio();
     void StudioScreen(bool draw,float x=0,float y=0);
     void StudioDrag(float x,float y);

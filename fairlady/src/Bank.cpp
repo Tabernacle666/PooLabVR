@@ -1,4 +1,5 @@
 #include "Bank.h"
+#include <stdexcept>
 #include "../oasis/BigRedTuning.h"
 #include "../oasis/V8.h"
 #include "../oasis/VehicleCabin.h"
@@ -479,8 +480,22 @@ void BuildFactoryPreset(VehiclePreset preset, PowertrainConfig& config,
     audioParams.turbo.housingRadiationEfficiency = 0.0f;
 }
 
+VoiceDesign VoiceDesign::From(VehiclePreset id){
+    Kernel k=GranTurismo(id)?(id==VehiclePreset::GT94?Kernel::Twin:Kernel::Sport):
+        Oasis(id)?Kernel::Mono:July(id)?Kernel::July:Kernel::Classic;
+    switch(id){
+        case VehiclePreset::Berco:return {k,Response::Fan};
+        case VehiclePreset::BigRed:return {k,Response::ThreeWheel};
+        case VehiclePreset::FourTrax:return {k,Response::FourWheel};
+        case VehiclePreset::XL500R:return {k,Response::Motorcycle};
+        case VehiclePreset::Ford300:return {k,Response::Truck};
+        case VehiclePreset::Backhoe:return {k,Response::Hydraulic};
+        default:return {k,Response::Flat};
+    }
+}
 struct BankVoice::State {
-    VehiclePreset id;
+    VoiceDesign design;
+    EngineSoundProfile factory{};
     std::unique_ptr<ProceduralAudioDSP> original;
     std::unique_ptr<VehicleEngineDsp> engine;
     std::unique_ptr<OASIS::GT94::V8> v8;
@@ -489,24 +504,34 @@ struct BankVoice::State {
     static constexpr int block = 1024;
     std::array<EngineStems,block> stems{};
     std::array<float,block> mono{};
-    explicit State(VehiclePreset preset) : id(preset) {
-        if (!Oasis(id)) original=std::make_unique<ProceduralAudioDSP>(
-            48000.f, July(id) ? TurboModel::Housing06 : TurboModel::Flow10);
-        else if (GranTurismo(id)) {
-            if(id==VehiclePreset::GT94)archive=std::make_unique<OASIS::GT94::Fairlady<8>>();
-            else v8=std::make_unique<OASIS::GT94::V8>();
-            cabin=std::make_unique<VehicleCabin>(EngineModel::PomonaV8, bool(v8));
-        } else engine=std::make_unique<VehicleEngineDsp>(EngineProfile(Entry(id).model));
+    State(VoiceDesign spec,const EngineSoundProfile* profile):design(spec){
+        switch(spec.kernel){
+            case Kernel::Classic:case Kernel::July:
+                original=std::make_unique<ProceduralAudioDSP>(48000.f,spec.kernel==Kernel::July?TurboModel::Housing06:TurboModel::Flow10);
+                break;
+            case Kernel::Twin:case Kernel::Sport:
+                if(spec.kernel==Kernel::Twin)archive=std::make_unique<OASIS::GT94::Fairlady<8>>();
+                else v8=std::make_unique<OASIS::GT94::V8>();
+                cabin=std::make_unique<VehicleCabin>(EngineModel::PomonaV8,bool(v8));
+                break;
+            case Kernel::Mono:
+                factory=*profile;
+                engine=std::make_unique<VehicleEngineDsp>(factory);
+                break;
+            default:throw std::invalid_argument("Unknown bank DSP");
+        }
     }
 };
-BankVoice::BankVoice(VehiclePreset id) : state(std::make_unique<State>(id)) {}
+BankVoice::BankVoice(VehiclePreset id):state(std::make_unique<State>(VoiceDesign::From(id),
+    Oasis(id)&&!GranTurismo(id)?&EngineProfile(Entry(id).model):nullptr)){}
+BankVoice::BankVoice(VoiceDesign spec,const Native& native):state(std::make_unique<State>(spec,&native.engine)){}
 BankVoice::~BankVoice()=default;
 
 void BankVoice::Render(float* stereo, std::size_t frames, const AudioControlFrame& f,
-                       const AudioParameters& p, AudioMeters& meters, float* monitor,const Native* native) {
+                       const AudioParameters& p, AudioMeters& meters, float* monitor,const Native* native,wiring::Ports* ports) {
     auto& s=*state;
     if (s.original) {
-        s.original->Generate(stereo,frames,f,p,&meters,monitor);
+        s.original->Generate(stereo,frames,f,p,&meters,monitor,ports);
         return;
     }
     meters={};
@@ -522,21 +547,21 @@ void BankVoice::Render(float* stereo, std::size_t frames, const AudioControlFram
     t.toolLoad=f.engineLoad;
     t.jetWet=f.combustionLoad;
     // Preserve the session gain curves before the OASIS soft limiter.
-    switch(s.id) {
-        case VehiclePreset::Berco: t.fanRpm=t.rpm/5.f; break;
-        case VehiclePreset::BigRed: t.gain=FactoryBigRed.Volume(t.rpm);t.gear=-1;break;
-        case VehiclePreset::FourTrax: {
+    switch(s.design.response) {
+        case Response::Fan: t.fanRpm=t.rpm/5.f; break;
+        case Response::ThreeWheel: t.gain=FactoryBigRed.Volume(t.rpm);t.gear=-1;break;
+        case Response::FourWheel: {
             BigRedTuning tuning;
             tuning.volumeX1=1150.f;tuning.volumeX3=7200.f;
             t.gain=tuning.Volume(t.rpm);
             break;
         }
-        case VehiclePreset::XL500R: t.gain=FactoryBike.Volume(t.rpm);t.gear=-1;break;
-        case VehiclePreset::Ford300:
+        case Response::Motorcycle: t.gain=FactoryBike.Volume(t.rpm);t.gear=-1;break;
+        case Response::Truck:
             t.gain=1.f+.5f*std::clamp((1500.f-t.rpm)/750.f,0.f,1.f)*(1.f-t.throttle);
             t.gear=-1;
             break;
-        case VehiclePreset::Backhoe:
+        case Response::Hydraulic:
             t.gain=.77f;
             t.throttle=t.combustionLoad=std::clamp(std::max(t.toolLoad,(t.rpm-800.f)/1400.f),0.f,1.f);
             t.gear=-1;
@@ -549,7 +574,7 @@ void BankVoice::Render(float* stereo, std::size_t frames, const AudioControlFram
         if(s.engine){
             s.engine->Reconfigure(native->engine,native->mechanical,native->accessory);
             t.jetWet*=native->jet;t.toolLoad*=native->tool;
-            if(s.id==VehiclePreset::Berco){
+            if(s.design.response==Response::Fan){
                 t.fanRpm=t.rpm/native->fan;t.swivel=native->swivel;t.deflector=native->deflector;t.hoist=native->hoist;
             }
         }else{
@@ -575,16 +600,16 @@ void BankVoice::Render(float* stereo, std::size_t frames, const AudioControlFram
         t.surgeMargin=f.compressorSurgeMargin;
         t.chokeMargin=f.compressorChokeMargin;
         t.mix={factor[0],factor[1],factor[3],factor[2],factor[4],factor[5],factor[6],native?native->body:1.f};
-    } else if(!native)s.engine->Tune(EngineProfile(Entry(s.id).model),factor);
+    } else if(!native)s.engine->Tune(s.factory,factor);
     const float gain=p.muted||!f.engineRunning?0.f:std::pow(10.f,p.masterTrimDb/20.f);
     double sum=0;
     for(std::size_t base=0;base<frames;base+=State::block) {
         const auto count=std::min<std::size_t>(State::block,frames-base);
-        if(s.v8) s.v8->Render(std::span(s.stems).first(count),t);
-        else if(s.archive) s.archive->Render(std::span(s.stems).first(count),t);
-        else s.engine->Render(std::span(s.mono).first(count),t);
+        if(s.v8) s.v8->Render(std::span(s.stems).first(count),t,ports);
+        else if(s.archive) s.archive->Render(std::span(s.stems).first(count),t,ports);
+        else s.engine->Render(std::span(s.mono).first(count),t,ports);
         for(std::size_t i=0;i<count;++i) {
-            auto pair=s.cabin?s.cabin->Tick(t,0,s.stems[i]):std::array<float,2>{s.mono[i],s.mono[i]};
+            auto pair=s.cabin?s.cabin->Tick(t,0,s.stems[i],ports):std::array<float,2>{s.mono[i],s.mono[i]};
             for(int ch=0;ch<2;++ch) {
                 const float y=std::clamp(gain*pair[ch],-1.f,1.f);
                 stereo[2*(base+i)+ch]=y;

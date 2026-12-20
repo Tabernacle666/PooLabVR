@@ -112,17 +112,20 @@ template<unsigned Cylinders,bool sport=false> class Fairlady {
     struct Exhaust {
         Mode collector;
         Pipe<> runner,downpipe,neck,first,interconnect,second,tail;
-        float Tick(float pulse,float e,float load,float trim,const Fairlady& spec){
+        float Tick(float pulse,float e,float load,float trim,const Fairlady& spec,fairlady::wiring::Ports* ports,int bank){
             const float length=spec.runner+trim;
             float x=runner.Tick(pulse,length*e)*std::exp(-spec.loss*length)*transfer(.036f,.052f);
             x=(.58f*x+.82f*collector.Tick(x))*(1-.42f*unit(load));
+            if(ports)x=ports->Gas(x,bank);
             x=neck.Tick(downpipe.Tick(x,spec.down*e)*std::exp(-spec.loss*spec.down),.10f*e);
             constexpr float t1=transfer(.066f,.24f),t2=transfer(.050f,.22f);
             x*=t1;
             x=.62f*x+.52f*first.Tick(x,.80f*e,(t1-1)*.62f,.38f);
             x=interconnect.Tick(x*transfer(.24f,.05f),.24f*e)*t2;
             x=.62f*x+.52f*second.Tick(x,.68f*e,(t2-1)*.54f,.46f);
-            return tail.Tick(x*transfer(.22f,.06f),spec.tip*e)*std::exp(-spec.loss*spec.tip);
+            float outlet=tail.Tick(x*transfer(.22f,.06f),spec.tip*e)*std::exp(-spec.loss*spec.tip);
+            if(ports)ports->Outlet(outlet,bank);
+            return outlet;
         }
     } pipes[gt?2:1];
     Pipe<> compressorIn,diffuserPipe,scroll,charge,post;
@@ -215,7 +218,7 @@ public:
             eddy[i].weight=1/std::sqrt(float(i+1));
         }
     }
-    void Render(std::span<VehicleLab::EngineStems> samples,const VehicleLab::EngineTelemetry& t){
+    void Render(std::span<VehicleLab::EngineStems> samples,const VehicleLab::EngineTelemetry& t,fairlady::wiring::Ports* ports=nullptr){
         Modes(t);
         const float events=t.rpm*Cylinders/120.f;
         const float burnt=.001f*std::min(t.fuelGps,t.airGps/14.7f);
@@ -248,22 +251,23 @@ public:
                 // Feed the cabin separate radiators. Crossfeed, head delay, roof
                 // and final saturation belong to the moving listener there.
                 const float scale=tune.drive*tune.level;
-                const float common=pipes[0].Tick(valve.gas*amplitude,e,load,0,*this)*.070f*tune.common;
+                const float common=pipes[0].Tick(valve.gas*amplitude,e,load,0,*this,ports,0)*.070f*tune.common;
                 const float travel=rate/std::sqrt(1.4f*287.f*std::max(295.f,exhaustK));
                 sample={body.Tick(force*.035f)*scale,
                         inletHP.Tick(intake*.055f*tune.intake)*scale,
-                        (split.Exit(0,sum[0],travel,tune)+.5f*common)*scale,
+                        (split.Exit(0,ports?ports->Side(sum[0],0):sum[0],travel,tune)+.5f*common)*scale,
                         Compressor(c)*calibration,
-                        (split.Exit(1,sum[1],travel,tune)+.5f*common)*scale};
+                        (split.Exit(1,ports?ports->Side(sum[1],1):sum[1],travel,tune)+.5f*common)*scale};
             }else{
                 // The V6 has a common collector. On the GT the alternating
                 // banks pressurize separate exhausts on the same crank.
-                const float left=pipes[0].Tick((valve.gas-(gt?valve.difference:0.f))*amplitude,e,load,gt?-.036f:0.f,*this);
+                const float left=pipes[0].Tick((valve.gas-(gt?valve.difference:0.f))*amplitude,e,load,gt?-.036f:0.f,*this,ports,0);
                 float right=left;
-                if constexpr(gt)right=pipes[1].Tick((valve.gas+valve.difference)*amplitude,e,load,.042f,*this);
+                if constexpr(gt)right=pipes[1].Tick((valve.gas+valve.difference)*amplitude,e,load,.042f,*this,ports,1);
                 sample={force*.035f*calibration,intake*.055f*calibration,left*.070f*calibration,
                         Compressor(c)*calibration,right*.070f*calibration};
             }
+            if(ports)ports->NextPressure();
         }
     }
 };

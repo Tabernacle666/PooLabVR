@@ -295,7 +295,14 @@ void FairladyApp::Update(float dt) {
     studioClock_=std::min(.1f,studioClock_+dt);
     constexpr float step=1.f/240;
     throttle=std::max(throttle,studioGas_);brake=std::max(brake,studioBrake_);
-    if(activeView_==AppView::Studio){
+    if(activeView_==AppView::Loom){
+        if(!compiled_||!compiled_->ready){studioClock_=0;return;}
+        while(studioClock_>=step){
+            workbench_.Step(*compiled_,step,throttle,brake,studioGrade_,studioDyno_);
+            studioClock_-=step;
+        }
+        audio_.PublishLoom(compiled_,workbench_.clock);
+    }else if(activeView_==AppView::Studio){
         while(studioClock_>=step){
             rig_.state.Step(rig_.rig,step,throttle,brake,studioGrade_,studioDyno_);
             studioClock_-=step;
@@ -334,6 +341,7 @@ void FairladyApp::Render() {
 
     if(activeView_==AppView::Bank)BankScreen(true);
     else if(activeView_==AppView::Rack)RackScreen(true);
+    else if(activeView_==AppView::Loom)LoomScreen(true);
     else StudioScreen(true);
     const HRESULT hr = renderTarget_->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
@@ -397,6 +405,7 @@ void FairladyApp::UpdateMouseLogical() {
     mouseLogicalX_ = (static_cast<float>(mouseClient_.x) - uiOffsetX_) / std::max(uiScale_, 0.0001f);
     mouseLogicalY_ = (static_cast<float>(mouseClient_.y) - uiOffsetY_) / std::max(uiScale_, 0.0001f);
 
+    if(activeView_==AppView::Loom&&loomDrag_>=0)LoomDrag(mouseLogicalX_);
     if(activeView_==AppView::Rack&&labDrag_>=0)RackDrag(mouseLogicalX_);
     if(activeView_==AppView::Studio&&studioDrag_>=0)StudioDrag(mouseLogicalX_,mouseLogicalY_);
 }
@@ -409,7 +418,12 @@ void FairladyApp::HandleDroppedFiles(HDROP drop){
     const std::filesystem::path path(filename.c_str());
     studioNote_=L"Déposer une fiche .flpatch ou .flrig";
     if(count!=1)return;
-    if(path.extension()==L".flpatch"){
+    if(path.extension()==L".flwire"){
+        wiring::Board next;
+        if(!wiring::Board::Load(path,next)){studioNote_=L"Montage invalide · établi conservé";return;}
+        undoLoom_=loom_;canUndo_=true;loom_=std::move(next);autoWire_=false;
+        OpenLoom(false);
+    }else if(path.extension()==L".flpatch"){
         Patch a;
         if(!Patch::Load(path,a)){studioNote_=L"Recette invalide · aucune modification";return;}
         OpenRack(a);studioNote_=L"Fiche chargée en A · B et C gardent la référence";
@@ -435,16 +449,18 @@ LRESULT FairladyApp::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
             SetFocus(hwnd);UpdateMouseLogical();
             if(activeView_==AppView::Bank)BankScreen(false,mouseLogicalX_,mouseLogicalY_);
             else if(activeView_==AppView::Rack)RackScreen(false,mouseLogicalX_,mouseLogicalY_);
+            else if(activeView_==AppView::Loom)LoomScreen(false,mouseLogicalX_,mouseLogicalY_);
             else StudioScreen(false,mouseLogicalX_,mouseLogicalY_);
             return 0;
         case WM_LBUTTONUP:
-            UpdateMouseLogical();studioDrag_=labDrag_=-1;ReleaseCapture();return 0;
+            UpdateMouseLogical();loomDrag_=studioDrag_=labDrag_=-1;ReleaseCapture();return 0;
         case WM_MOUSEMOVE: UpdateMouseLogical();return 0;
         case WM_DROPFILES: HandleDroppedFiles(reinterpret_cast<HDROP>(wParam));return 0;
         case WM_KEYDOWN:
             if(wParam==VK_F11){ToggleFullscreen();return 0;}
             if(wParam==VK_ESCAPE&&fullscreen_){LeaveFullscreen();return 0;}
             if(wParam=='M'&&!(lParam&(1<<30))){audio_.ToggleMute();return 0;}
+            if(wParam==VK_F8&&activeView_!=AppView::Loom){OpenLoom(activeView_!=AppView::Bank);return 0;}
             if(wParam==VK_F10&&activeView_!=AppView::Studio){OpenStudio(true);return 0;}
             if(activeView_==AppView::Bank){
                 if(wParam==VK_RETURN)SelectCard();
@@ -456,6 +472,12 @@ LRESULT FairladyApp::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
             }
             if(wParam==VK_F6||wParam==VK_ESCAPE){LeaveStudio();return 0;}
             if(wParam==VK_SPACE){studioGas_=studioBrake_=0;reprise_=-1;return 0;}
+            if(activeView_==AppView::Loom){
+                if(wParam==VK_F2)loomTab_=1;
+                if(wParam==VK_F4)loomTab_=0;
+                if(wParam==VK_F5)loomTab_=2;
+                loomDrag_=-1;return 0;
+            }
             if(wParam>=VK_F1&&wParam<=VK_F9){
                 studioDrag_=labDrag_=-1;
                 if(activeView_==AppView::Rack){

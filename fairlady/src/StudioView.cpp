@@ -249,7 +249,7 @@ void FairladyApp::StudioScreen(bool draw,float x,float y){
     if(button(box(1203,896,147,39),L"Arrêt 0")){rig_.state={};studioGas_=studioBrake_=0;audio_.PublishStudio(rig_,true);}
     if(button(box(1359,896,150,39),L"M   Muet",audio_.Parameters().muted))audio_.ToggleMute();
     if(button(box(1518,896,220,39),L"Effacer M / S"))for(auto& t:s.strips)t.mute=t.solo=false;
-    if(button(box(1747,896,139,39),L"F11"))ToggleFullscreen();
+    if(button(box(1747,896,139,39),L"F8   Câbler")){OpenLoom(true);return;}
     if(draw){
         DrawParameterSlider(foot(0),L"GAZ   RT / W",m.pedal,fmt(100*m.pedal)+L" %");
         DrawParameterSlider(foot(1),L"FREIN   LT / S",m.brake,fmt(100*m.brake)+L" %");
