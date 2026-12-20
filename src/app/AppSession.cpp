@@ -3585,6 +3585,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
             // R3 shares the pedestrian noclip binding. Only a seated rider gets this view.
             if((viewPresses&1u)||frame.input.Pressed(actions.noclip,1u))bigRedThirdPerson=!bigRedThirdPerson;
+            else vehicles->WheelView(bigRedThirdPerson);
             if(auto* gt=vehicles->RiderGT())gt->Exterior(bigRedThirdPerson);
             if(auto* truck=vehicles->RiderTruck())truck->Exterior(bigRedThirdPerson);
             if(bigRedThirdPerson){

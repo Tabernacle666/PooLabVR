@@ -92,11 +92,19 @@ struct Gt94Driver {
         road.support.pitch=float(-std::atan2(rise,ahead-behind));road.support.roll=0.f;
         remaining=path.back().station-station;onRoute=true;
     }
-    bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d){
+    bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d,const G27::Controls& rig){
         const auto& a=StandardVrActions();
         auto v=f.Vector(a.move);
         const int previous=console.state[GT94::Drive];
-        const bool rescue=console.Input(v.x,v.y,f.Down(a.vehicleRearBrake,1));
+        const bool hat=rig.input.x||rig.input.y;
+        const bool click=rig.Edge(G27::OK)&&!hat&&console.selected!=GT94::Rescue;
+        const bool blockStick=hat||click||rig.rescue;
+        const bool rescue=console.Input(blockStick?float(rig.dx):v.x,blockStick?float(rig.dy):v.y,
+            f.Down(a.vehicleRearBrake,1)||click||rig.rescue);
+        if(rig.Edge(G27::Lights))console.state[GT94::Lights]=console.state[GT94::Lights]>=2?1:2;
+        if(rig.Edge(G27::Beam))console.state[GT94::Lights]=console.state[GT94::Lights]==3?2:3;
+        if(rig.manual||rig.hold>0.||rig.input.clutch>.1||rig.input.brake>.05||
+           (rig.driving&&std::abs(rig.Steering())>.13))console.state[GT94::Drive]=0;
         if(f.Pressed(a.gravity,0))console.state[GT94::Lights]=(console.state[GT94::Lights]+1)%4;
         if(std::abs(d.speed)<.2)d.rally=console.state[GT94::Wheels]!=0;
         else console.state[GT94::Wheels]=int(d.rally);

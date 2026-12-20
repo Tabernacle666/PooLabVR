@@ -1,5 +1,6 @@
 #pragma once
 #include "CanadaDrive.h"
+#include "G27Cab.h"
 #include "Gt94Driver.h"
 #include "PlanetRoad.h"
 #include "VehicleEngineDsp.h"
@@ -15,6 +16,19 @@ enum class TourRig { Civic, Frost, Coach, Water, Pomona, F190 };
 template<TourRig Kind> class CanadaSession {
     static constexpr bool gt=Kind==TourRig::Pomona;
     Gt94Driver driver;
+    G27::Controls rig;
+    G27::Blades blades;
+    G27::GearDisplay display;
+    bool parking{},high{},physical{};
+    unsigned highlight=Invalid,knobs[4]{Invalid,Invalid,Invalid,Invalid};
+    void TruckControls(){
+        const int click=rig.Select(4);
+        if(rig.Edge(G27::Lights)||click==0){lit=!lit;high=false;}
+        if(rig.Edge(G27::Beam)){high=!high;lit=true;}
+        if(click==1)wipers=!wipers;
+        if(click==2&&std::abs(d.speed)<.12)parking=!parking;
+        if(click==3)glass=!glass;
+    }
     static constexpr bool truck=Kind==TourRig::F190;
     static constexpr bool bus=Kind==TourRig::Coach||truck;
     static constexpr bool boat=Kind==TourRig::Water;
@@ -62,9 +76,18 @@ template<TourRig Kind> class CanadaSession {
             Rotate("SPX_IMPELLER",0,0,spx.phase);
             return;
         }
+        if constexpr(gt||truck){
+            if(wipers||wipe>0.){
+                wipe+=dt*5.6;
+                if(wipe>=2.*std::numbers::pi)wipe=wipers?std::fmod(wipe,2.*std::numbers::pi):0.;
+            }
+        }
         if constexpr(gt){
             driver.Animate(nodes,road,d,dt);
-            Rotate("STEERING",0,0,-1.18*driver.wheel);
+            Rotate("STEERING",0,0,physical?-7.854*rig.input.steer:-1.18*driver.wheel);
+            display.Show(driver.visible,rig,d.gear,Running()&&physical);
+            blades.Sweep(nodes,wipe);
+            for(const auto& side:blades.parts)for(auto id:side)driver.visible[id]=wipers||wipe>0.||rig.input.device;
             return;
         }
         auto approach=[dt](double& x,bool on){x+=std::clamp(double(on)-x,-dt*1.4,dt*1.4);};
@@ -79,6 +102,10 @@ template<TourRig Kind> class CanadaSession {
             Rotate(bus?(i?"KNUCKLE_FR":"KNUCKLE_FL"):(i?"CIVIC_FRONT_STEER_FR":"CIVIC_FRONT_STEER_FL"),0,-a);
         }
         if constexpr(truck){
+            const double sweep=.67*(1.-std::cos(wipe));
+            Rotate("WIPER_L",0,0,sweep);Rotate("WIPER_R",0,0,-sweep);
+            Slide("LIGHTS",0,lit?.019f:0.f);Slide("WIPER",0,wipers?.019f:0.f);
+            Slide("PARK",0,parking?.023f:0.f);Slide("AUX",0,glass?.019f:0.f);
             Rotate("DOOR_L",0,-door*67.*FSeries94::pi/180.);
             Rotate("CRANK_L",-window*6.*FSeries94::pi);
             Rotate("GLASS_L",0,0,.138*window);
@@ -100,9 +127,9 @@ template<TourRig Kind> class CanadaSession {
                 }
             }
             XMStoreFloat4(&nodes[ids.at("STEERING")].pose.q,
-                XMQuaternionRotationAxis(XMVectorSet(0,.49f,.8717f,0),float(-21.*d.steer)));
+                XMQuaternionRotationAxis(XMVectorSet(0,.49f,.8717f,0),float(physical?-7.854*rig.input.steer:-21.*d.steer)));
             Rotate("BRAKE",.24*d.brake);Rotate("THROTTLE",.24*d.throttle);
-            const int range=!Running()?0:d.gear==0?-1:1;
+            const int range=!Running()||rig.Neutral()?0:d.gear==0?-1:1;
             Rotate("RANGE",.22*range);
             const auto index=ids.at("RANGE_INDEX");
             nodes[index].pose.p.x=original[index].pose.p.x+.024f*float(range);
@@ -166,7 +193,8 @@ template<TourRig Kind> class CanadaSession {
     }
     void LandStep(double dt,double steering,double gas,double reverse){
         if constexpr(gt)if(driver.AutoStep(road,d,dt,reverse))return;
-        d.Step(dt,steering,gas,reverse,opened||raised||warning,road.support.pitch);
+        d.Step(dt,steering,gas,reverse,opened||raised||warning||parking,road.support.pitch,
+               physical?&rig:nullptr);
         const double sn=std::sin(d.yaw),cs=std::cos(d.yaw);
         const double turn=d.speed*std::tan(d.steer)/(d.Front()-d.Rear());
         road.Move((sn*d.speed-cs*turn*d.Rear())*dt,(cs*d.speed+sn*turn*d.Rear())*dt);
@@ -195,6 +223,7 @@ public:
     static constexpr bool SupportsHandLamp=false;
     WorldPoint Heading()const{return road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);}
     const GT94::Console& Dashboard()const{return driver.console;}
+    void WheelView(bool& exterior)const{rig.View(exterior,d.speed,true);}
     void Exterior(bool external){
         if(driver.exterior!=external)driver.lookYaw=driver.lookPitch=0.;
         driver.exterior=external;
@@ -204,11 +233,33 @@ public:
     }
     static constexpr EngineModel SoundModel=gt?EngineModel::PomonaV8:boat?EngineModel::Rotax657:bus?EngineModel::FordDiesel66:EngineModel::Civic1500;
     CanadaSession(SceneData& scene,XMFLOAT4,bool,const void*,std::optional<float>(*)(const void*,XMFLOAT3))
-        :original(scene.nodes),nodes(original){
+    {
+        const auto rootName=gt?"GT94_ROOT":boat?"SPX_ROOT":truck?"FORD_F190":bus?"FORD_F256":"CIVIC_CX_1994";
+        if constexpr(gt){
+            const auto it=std::find(scene.nodeNames.begin(),scene.nodeNames.end(),rootName);
+            if(it==scene.nodeNames.end())Fail("Missing GT94 root");
+            root=unsigned(it-scene.nodeNames.begin());
+            blades.Add(scene,root);
+            display.Add(scene,root);
+        }
+        original=nodes=scene.nodes;
         for(unsigned i=0;i<scene.nodeNames.size();++i)ids.emplace(scene.nodeNames[i],i);
         if constexpr(gt)driver.Bind(ids,nodes.size());
-        root=ids.at(gt?"GT94_ROOT":boat?"SPX_ROOT":truck?"FORD_F190":bus?"FORD_F256":"CIVIC_CX_1994");
+        root=ids.at(rootName);
+        if constexpr(truck){
+            highlight=G27::Material(scene,true);
+            unsigned i=0;
+            for(auto name:{"LIGHTS","WIPER","PARK","AUX"}){
+                if(auto it=ids.find(name);it!=ids.end())knobs[i]=it->second;
+                ++i;
+            }
+        }
         scene.liveNodePoses=&nodes;
+    }
+    uint32_t LoadMaterial(uint32_t node,uint32_t fallback)const requires(truck){
+        const auto knob=knobs[rig.selection];
+        return rig.highlight>0.&&knob!=Invalid&&node<nodes.size()&&
+            (node==knob||nodes[node].parent==knob)?highlight:fallback;
     }
     void BindSurface(Planet body,double half){road.surface={body,half};}
     void Moor(WorldPoint p,WorldPoint heading){
@@ -217,6 +268,7 @@ public:
     void Relocate(float x,float z,float){
         if constexpr(boat){if(berth.Length()>0.)FloatAtBerth();return;}
         d={};d.gt=gt;d.bus=bus;d.shortFrame=truck;d.frost=Kind==TourRig::Frost;d.rpm=gt?550.:bus?700.:820.;last=0;timeLeft=0;
+        rig.Reset();physical=parking=high=false;
         opened=glass=warning=raised=wipers=lit=false;door=window=hood=arm=wipe=0.;
         for(auto& w:wheels)w={};
         Locate({x,road.surface.body.TangentHeight(x,z),z});
@@ -235,7 +287,7 @@ public:
     bool Mounted()const{return rider.Occupied();}
     bool Seated()const{return rider.Seated();}
     bool Running()const{return rider.Running();}
-    void LeaveSeat(){if constexpr(gt||truck)driver.ClearControls();rider.ResetSeat();d.speed=0.;last=0;}
+    void LeaveSeat(){rig.Reset();physical=false;if constexpr(gt||truck)driver.ClearControls();rider.ResetSeat();d.speed=0.;last=0;}
     void Start(){}
     bool HandLampActive()const{return false;}
     void ToggleHandLamp(){}
@@ -264,12 +316,18 @@ public:
                 }
                 if constexpr(gt){
                     lamp.position=at({.58f*side,.635f,2.09f});
-                    if(driver.console.state[GT94::Lights]==3){
-                        lamp.power=1200.f;lamp.radius=88.f;
-                        lamp.direction=TransformDirection({0,-.015f,.99989f},rot);
-                    }
+                }
+                if(high||(gt&&driver.console.state[GT94::Lights]==3)){
+                    lamp.power=1200.f;lamp.radius=88.f;
+                    lamp.direction=TransformDirection({0,-.015f,.99989f},rot);
                 }
                 scene.lights.push_back(lamp);
+            }
+            if(rig.Flash(i?1:-1)){
+                G27::Signal(scene,at(truck?XMFLOAT3{side*1.01f,1.02f,1.26f}:XMFLOAT3{side*.8f,.49f,2.10f}),
+                            TransformDirection({0,0,1},rot));
+                G27::Signal(scene,at(truck?XMFLOAT3{side*.53f,.75f,-6.75f}:XMFLOAT3{side*.78f,.65f,-2.08f}),
+                            TransformDirection({0,0,-1},rot));
             }
             if(lit||d.brake>.05||warning){
                 const auto tail=at(truck?XMFLOAT3{.475f*side,.754f,-6.75f}:bus?XMFLOAT3{.99f*side,1.22f,-10.f}:XMFLOAT3{.64f*side,.75f,-2.08f});
@@ -298,12 +356,36 @@ public:
         const double dt=active&&last?std::clamp(double(f.targetDisplayTime-last)*1.e-9,0.,.08):0.;
         last=active?f.targetDisplayTime:0;
         if(event==VehicleInteraction::Event::Leave){if constexpr(gt||truck)driver.ClearControls();d.speed=0.;spx.vx=spx.vz=0.;}
+        if constexpr(gt||truck){
+            if(!active||!Seated()){
+                if(rig.driving)driver.ClearControls();
+                rig.Reset();physical=false;
+            }
+            else{
+                const auto previousDevice=rig.input.device;
+                rig.Update(G27::Read(),dt,d.speed,d.gear,gt?6:4,gt&&driver.console.selected==GT94::Rescue);
+                if(previousDevice&&previousDevice!=rig.input.device){driver.ClearControls();parking=false;}
+                if(!rig.input.device)parking=false;
+                if(rig.startStop&&event!=VehicleInteraction::Event::Start){
+                    rider.ToggleIgnition();
+                    d.speed=d.throttle=d.load=0.;d.rpm=Running()?(gt?550.:700.):0.;
+                    d.diesel.reset();driver.ClearControls();timeLeft=0.;
+                }
+                if(rig.Edge(G27::Wiper))wipers=!wipers;
+                if constexpr(truck)TruckControls();
+            }
+        }
         if(active&&Seated()){
             const auto input=f.Vector(a.move);
-            const float gas=f.Analog(a.secondary,1),reverse=f.Analog(a.primary,0);
+            double gas=f.Analog(a.secondary,1),reverse=f.Analog(a.primary,0);
+            physical=rig.driving&&!rig.input.pad;
+            const bool pad=rig.driving&&rig.input.pad&&gas<.05&&reverse<.05&&
+                std::max(f.Analog(a.grab,0),f.Analog(a.grab,1))<.1f;
+            if(physical||pad){gas=rig.input.gas;reverse=rig.input.brake;}
             if constexpr(gt){
                 driver.Hands(f,camera,dt);
-                if(driver.Input(f,road,d)){
+                if(physical||pad)driver.wheel=rig.Steering();
+                if(driver.Input(f,road,d,rig)){
                     for(auto& tyre:wheels)tyre={};
                     timeLeft=0.;
                 }
@@ -337,7 +419,8 @@ public:
                 while(timeLeft>=SpxDynamics::tick){
                     timeLeft-=SpxDynamics::tick;
                     if(boat)WaterStep(input.x,input.y,reverse>.12f?0.:slow?.32*gas:gas);
-                    else LandStep(SpxDynamics::tick,gt||(truck&&driver.held)?driver.wheel:input.x,gas,reverse);
+                    else LandStep(SpxDynamics::tick,physical||pad?rig.Steering():
+                        gt||(truck&&driver.held)?driver.wheel:input.x,gas,reverse);
                 }
             }
             Animate(dt);

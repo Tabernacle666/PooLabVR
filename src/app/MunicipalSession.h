@@ -1,5 +1,6 @@
 #pragma once
 #include "MunicipalDynamics.h"
+#include "G27Cab.h"
 #include "VehicleFourTraxSession.h"
 
 namespace OASIS::VehicleLab {
@@ -9,6 +10,20 @@ class MunicipalSession {
     using D=MunicipalDynamics;
     using P=D::Point;
     D d;
+    G27::Controls rig;
+    unsigned pilot[6]{};
+    bool lit{},high{};
+    bool Indicator(int i)const{
+        return i<3?d.lock[i]:i==3?d.wiper:i==4?lit:d.vent;
+    }
+    void CabControls(){
+        const int click=rig.Select(6);
+        rig.Differentials(d.lock,click);
+        if(rig.Edge(G27::Wiper)||click==3)d.wiper=!d.wiper;
+        if(rig.Edge(G27::Lights)||click==4){lit=!lit;high=false;}
+        if(rig.Edge(G27::Beam)){high=!high;lit=true;}
+        if(click==5)d.vent=!d.vent;
+    }
     std::vector<SceneNode> nodes;
     std::unordered_map<std::string_view,uint32_t> names;
     std::vector<bool> parked;
@@ -175,9 +190,18 @@ class MunicipalSession {
     XMMATRIX Seat()const{return XMMatrixRotationY(float(d.seat*XM_PI))*XMMatrixTranslation(0,0,-.592f);}
 public:
     MunicipalSession(SceneData& scene,XMFLOAT4,bool,const void*,std::optional<float>(*)(const void*,XMFLOAT3))
-        :nodes(scene.nodes),parked(nodes.size()){
+    {
+        const auto it=std::find(scene.nodeNames.begin(),scene.nodeNames.end(),"MH_ROOT");
+        if(it==scene.nodeNames.end())Fail("Missing municipal GLB root");
+        root=uint32_t(it-scene.nodeNames.begin());
+        const auto amber=G27::Material(scene,true);
+        for(int i=0;i<6;++i){
+            pilot[i]=G27::Part(scene,root,amber,{.024f,.004f,.025f});
+            scene.nodes[pilot[i]].pose.p={.641f,1.635f,.14f+.13f*i};
+        }
+        nodes=scene.nodes;parked.resize(nodes.size());
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names.emplace(scene.nodeNames[i],i);
-        root=Id("MH_ROOT");
+
         frontFill=Id("FrontFill_mesh");rearFill=Id("RearFill_mesh");
         firstMaterial=uint32_t(scene.materials.size());
         for(const auto& mix:palette){
@@ -210,6 +234,36 @@ public:
         }
         return fallback;
     }
+    void WheelView(bool& exterior)const{rig.View(exterior,d.speed,false);}
+    bool VisiblePart(uint32_t id)const{
+        if(id<pilot[0]||id>pilot[5])return true;
+        const int i=int(id-pilot[0]);
+        return Seated()&&(Indicator(i)||(rig.highlight>0.&&i==rig.selection&&rig.blink<.46));
+    }
+    void AppendWorldLights(RenderScene& scene,const std::vector<XMFLOAT4X4>&)const{
+        if(!Running())return;
+        const auto rot=Orientation();
+        auto at=[&](XMFLOAT3 local){
+            const auto q=TransformDirection(local,rot);
+            return XMFLOAT3{float(origin.x+q.x),float(origin.y+q.y),float(origin.z+q.z)};
+        };
+        for(unsigned i=0;i<2;++i){
+            const float x=i?.57f:-.57f;
+            if(lit){
+                SceneLight lamp{};ConfigureRoadHeadlamp(lamp);
+                lamp.id=0x640070f0u+i;lamp.flags=1u;
+                lamp.position=at({x,2.861f,.48f});
+                lamp.direction=TransformDirection(high?XMFLOAT3{0,-.08f,.9968f}:XMFLOAT3{0,-.28f,.96f},rot);
+                if(high){lamp.power=1100.f;lamp.radius=68.f;}
+                scene.lights.push_back(lamp);
+            }
+            if(rig.Flash(i?1:-1)){
+                G27::Signal(scene,at({x,2.86f,.50f}),TransformDirection({0,0,1},rot));
+                G27::Signal(scene,at({x,2.86f,-1.58f}),TransformDirection({0,0,-1},rot));
+            }
+        }
+        scene.lightCount=uint32_t(scene.lights.size());
+    }
     void BindSurface(Planet body,double half){surface={body,half};}
     void PlaceAt(const Canada::Layby& site){
         const auto where=surface.body.center+site.Stand();
@@ -226,6 +280,7 @@ public:
         if(region&&ActivePlanetSoil&&(d.pads[0].volume>0.||d.pads[1].volume>0.))
             d.Shoes(*ActivePlanetSoil,*region,false);
         const auto front=d.front,rear=d.rear;
+        rig.Reset();lit=high=false;
         d=D{};d.front=front;d.rear=rear;
         origin=home;region.reset();last=0;Animate();
     }
@@ -263,7 +318,7 @@ public:
         if(!Running()||!region||d.speed==0.)return {};
         return {d.speed,d.tyreBrake,d.tyreSlip};
     }
-    void LeaveSeat(){rider.ResetSeat();last=0;d.speed=0;}
+    void LeaveSeat(){rig.Reset();rider.ResetSeat();last=0;d.speed=0;}
     static constexpr bool SupportsHandLamp=false;
     bool HandLampActive()const{return false;}
     void ToggleHandLamp(){}
@@ -289,10 +344,31 @@ public:
         const double dt=active&&last?std::clamp(double(f.targetDisplayTime-last)*1.e-9,0.,.08):0.;
         last=active?f.targetDisplayTime:0;
         if(event==VehicleInteraction::Event::Leave)d.speed=0;
+        if(!active||!Seated())rig.Reset();
+        else{
+            rig.Update(G27::Read(),dt,d.speed,1,6);
+            if(rig.startStop&&event!=VehicleInteraction::Event::Start){rider.ToggleIgnition();d.speed=0.;}
+            CabControls();
+            for(int i=0;i<6;++i)
+                nodes[pilot[i]].scale.x=rig.highlight>0.&&i==rig.selection?.044f:.024f;
+        }
         if(active&&Running()){
             const auto l=f.Vector(a.move),r=f.Vector(a.turn);
-            Simulate({l.x,l.y,r.x,r.y,f.Analog(a.secondary,1),f.Analog(a.primary,0),
-                event==VehicleInteraction::Event::Feature,f.Pressed(a.gravity,0),f.Pressed(a.vehicleRearBrake,1)},dt);
+            MunicipalCommand command{l.x,l.y,r.x,r.y,f.Analog(a.secondary,1),f.Analog(a.primary,0),
+                event==VehicleInteraction::Event::Feature,f.Pressed(a.gravity,0),f.Pressed(a.vehicleRearBrake,1)};
+            // Keep both sticks for digging, cab shortcuts and tool coupling.
+            if(rig.driving&&!d.flipped&&d.seat==0.&&!command.cab&&!command.coupler){
+                if(!rig.input.pad){
+                    command.lx=rig.Steering();
+                    command.serviceBrake=rig.input.brake;
+                    const double gas=command.serviceBrake>.05?0.:rig.input.gas*rig.Engage(dt);
+                    command.forward=rig.manual&&rig.gear<=0?0.:gas;
+                    command.reverse=rig.manual&&rig.gear<0?gas:0.;
+                }else if(command.forward<.05&&command.reverse<.05&&std::abs(l.x)<.2){
+                    command.lx=rig.input.steer;command.forward=rig.input.gas;command.reverse=rig.input.brake;
+                }
+            }
+            Simulate(command,dt);
         }
         const auto local=Mounted()?camera.Local(2.27f,0)*Seat():camera.Local(1.58f,0)*XMMatrixTranslation(-1.58f,0,-.54f);
         View(f,local,out);

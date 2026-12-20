@@ -70,7 +70,7 @@ struct BusPowertrain {
     void reset(){*this=BusPowertrain{};}
     // Integrate crank and turbo rotor independently; wheels impose turbine speed,
     // the converter transmits torque rather than imposing engine RPM.
-    double step(double dt,double speed,double radius,int range,double pedal,bool running){
+    double step(double dt,double speed,double radius,int range,double pedal,bool running,int requested=0,double engagement=1.){
         if(running&&!runningLast){rpm=idle;crankIntegral=0.;}
         runningLast=running;
         if(!running){reset();return 0.;}
@@ -83,7 +83,11 @@ struct BusPowertrain {
         // Centrifugal governor senses OUTPUT shaft, not engine or turbine.
         // The modulator shifts each valve's calibrated balance; converter
         // load determines whether and when the output shaft reaches it.
-        if(range>0&&gearHold<=0.&&shiftRemaining<=0.){
+        if(range>0&&requested>=1&&requested<=4){
+            if(requested!=gear){
+                previousGear=gear;gear=requested;gearHold=.50;shiftRemaining=shiftTime;
+            }
+        }else if(range>0&&gearHold<=0.&&shiftRemaining<=0.){
             int next=gear;
             if(gear<4&&outputRpm>=upshiftOutputRpm(gear,pedal))++next;
             else if(gear>1&&outputRpm<=downshiftOutputRpm(gear,pedal)&&
@@ -101,8 +105,8 @@ struct BusPowertrain {
             turbineRpm=coupled?outputRpm*effectiveRatio:rpm;
             slip=coupled?1.-turbineRpm/std::max(100.,rpm):0.;
             const auto torque=coupled?converter(rpm,turbineRpm):ConverterTorque{};
-            pumpTorqueNm=torque.pump;
-            turbineTorqueNm=torque.turbine;
+            pumpTorqueNm=torque.pump*engagement;
+            turbineTorqueNm=torque.turbine*engagement;
             converterLossW=std::max(0.,(pumpTorqueNm*rpm-turbineTorqueNm*turbineRpm)*rad);
             const double omega=rpm*rad,friction=45.+.014*rpm;
             // Ford 6.6L service manual: all-speed mechanical governor.

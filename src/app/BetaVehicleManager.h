@@ -472,6 +472,11 @@ public:
     bool RiderMunicipal()const{return municipal_&&rider_==municipal_;}
     Pomona* RiderGT()const{return pomona_&&rider_==pomona_?&pomona_->Vehicle():nullptr;}
     ShortFrame* RiderTruck()const{return shortFrame_&&rider_==shortFrame_?&shortFrame_->Vehicle():nullptr;}
+    void WheelView(bool& exterior)const{
+        if(auto* car=RiderGT())car->WheelView(exterior);
+        else if(auto* truck=RiderTruck())truck->WheelView(exterior);
+        else if(RiderMunicipal())municipal_->Vehicle().WheelView(exterior);
+    }
     bool RiderTour()const{return RiderTruck()||(watercraft_&&rider_==watercraft_)||RiderGT()!=nullptr;}
     bool RiderBike()const{return !RiderMunicipal()&&slots_.size()>1&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}

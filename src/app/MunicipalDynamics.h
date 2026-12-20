@@ -7,6 +7,7 @@ namespace OASIS::VehicleLab {
 struct MunicipalCommand {
     double lx{},ly{},rx{},ry{},forward{},reverse{};
     bool seat{},coupler{},cab{};
+    double serviceBrake{};
 };
 
 // Common running gear. Implements and their loads are outside this definition.
@@ -196,14 +197,15 @@ struct MunicipalDynamics : TractorChassis {
         pitch=Approach(pitch,atan((ground[0]+ground[1]-ground[2]-ground[3])/4.34),dt*1.25);
         roll=Approach(roll,atan((ground[1]+ground[3]-ground[0]-ground[2])/3.35),dt*1.25);
         tyreSlip=mobile&&normalLoad>0.?loadedSlip/normalLoad:0.;
-        tyreBrake=mobile&&speed*(c.forward-c.reverse)<0.?std::abs(c.forward-c.reverse):0.;
+        const double opposing=speed*(c.forward-c.reverse)<0.?std::abs(c.forward-c.reverse):0.;
+        tyreBrake=mobile?std::max(c.serviceBrake,opposing):0.;
         if(!mobile){speed=0;return;}
         steering=Approach(steering,.54*c.lx,1.65*dt);
         const double pedal=c.forward-c.reverse;
         const double thrust=std::min({available,38500.,53550./std::max(.5,std::abs(speed))});
         const double accel=(pedal*thrust-mass*9.81*sin(pitch))/mass;
         speed=std::clamp(speed+accel*dt,-4.,9.5);
-        speed=Approach(speed,0.,dt*(.19+resistance/mass+(std::abs(pedal)<.04?1.5:0.)));
+        speed=Approach(speed,0.,dt*(.19+resistance/mass+(std::abs(pedal)<.04?1.5:0.)+6.5*c.serviceBrake));
         const double turn=speed*tan(steering)/2.17;
         yaw+=turn*dt;
         x+=sin(yaw)*speed*dt;z+=cos(yaw)*speed*dt;
