@@ -20,7 +20,7 @@ struct MudParcel {
     // External bulk supply splats at a wider footprint than a coherent clod.
     // Zero preserves the original wheel/tread transport path exactly.
     double supplyFootprintM{};
-    bool fromBlower{};
+    bool fromBlower{},submerged{};
     double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
 };
 
@@ -107,7 +107,7 @@ private:
     }
     void DepositParcel(const MudParcel& p){
         if(!InDomain(p.p))return;
-        if(p.fromBlower)deliveries_.push_back({Delivery::Type::Impact,p,p.p});
+        if(p.fromBlower&&!p.submerged)deliveries_.push_back({Delivery::Type::Impact,p,p.p});
         const double r=std::max(p.Radius(),p.supplyFootprintM),cell=patch_.CellSize(),area=cell*cell;
         const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
         std::vector<std::pair<SoilCellKey,double>> cells;
@@ -323,6 +323,26 @@ public:
                 // triangle. Bound the horizontal chord to half a soil cell;
                 // resolve the first crossing of the current height field.
                 const double radius=p.Radius();
+                // A mineral packet enters the free surface, loses its
+                // horizontal momentum, then settles on the actual bottom.
+                // Keep its volume mobile until that second intersection.
+                const auto contact=[&](){
+                    const auto k=patch_.Key(p.p);
+                    if(!p.submerged&&patch_.InTrench(k)&&patch_.WaterDepth(k)>.015&&
+                       p.history.waterFraction<.999&&p.height-radius>surface_.Height(p.p)+.005){
+                        if(p.fromBlower)deliveries_.push_back({Delivery::Type::Impact,p,p.p});
+                        p.submerged=true;
+                        p.velocity.x*=.24;p.velocity.y*=.24;
+                        p.vertical=std::clamp(.22*p.vertical,-2.5,0.);
+                        return false;
+                    }
+                    DepositParcel(p);return true;
+                };
+                if(p.submerged){
+                    const double drag=std::exp(-6.*(dt-elapsed));
+                    p.velocity.x*=drag;p.velocity.y*=drag;
+                    p.vertical=std::lerp(-1.75,p.vertical,drag);
+                }
                 const double speed=std::hypot(p.velocity.x,p.velocity.y);
                 const double maxStep=std::min(1./30.,.5*cell/std::max(.01,speed));
                 double remaining=dt-elapsed;
@@ -331,9 +351,16 @@ public:
                     const auto position=[&](double t){return Tangent2{p.p.x+p.velocity.x*t,p.p.y+p.velocity.y*t};};
                     const auto height=[&](double t){return p.height+p.vertical*t-.5*gravity_*t*t;};
                     const auto clearance=[&](double t){const auto q=position(t);
-                        return height(t)-radius-surface_.Height(q)-patch_.WaterDepth(patch_.Key(q));};
+                        const auto k=patch_.Key(q);
+                        double floor=surface_.Height(q);
+                        if(!p.submerged){
+                            if(patch_.InTrench(k)&&patch_.WaterDepth(k)>0.)
+                                floor=std::max(floor,surface_.BackgroundHeight(q)+patch_.Trench().level);
+                            else floor+=patch_.WaterDepth(k);
+                        }
+                        return height(t)-radius-floor;};
                     if(!InDomain(p.p))return true;
-                    if(clearance(0.)<=0.){DepositParcel(p);return true;}
+                    if(clearance(0.)<=0.)return contact();
                     if(!InDomain(position(h))){
                         // A transferred stock keeps its history, momentum and remaining flight.
                         if(p.fromBlower){
@@ -348,7 +375,7 @@ public:
                         double lo=0.,hi=h;
                         for(int i=0;i<10;++i){const double mid=(lo+hi)*.5;if(clearance(mid)>0.)lo=mid;else hi=mid;}
                         p.height=height(hi);p.vertical-=gravity_*hi;
-                        p.p=position(hi);DepositParcel(p);return true;
+                        p.p=position(hi);return contact();
                     }
                     const auto next=position(h);const double nextHeight=height(h);
                     p.p=next;p.height=nextHeight;p.vertical-=gravity_*h;remaining-=h;

@@ -55,3 +55,25 @@ g++ -std=c++20 -O2 tools/test_municipal.cpp src/app/VehicleEngineDsp.cpp -o muni
 g++ -std=c++20 -O2 tools/test_handling_yard.cpp -o yard
 ./yard "$ATLAS"
 ```
+
+## Tranchée d’essai de Montréal
+
+Depuis le départ à pied, viser 20 m à gauche et 28 m devant. Le panneau **EAU 2 M** se trouve à droite de la première rampe. Le bassin de lavage de 10 m de côté reste au centre de la cour. Un tas supplémentaire d’environ 72 m³ de sable se trouve à gauche du tronçon profond.
+
+La tranchée mesure 30 m sur 5 m. Chaque rampe parcourt 10 m, avec des raccords arrondis et une pente moyenne de 20 %. Les 10 m centraux sont à 2 m sous le niveau initial. Le lit se compose de 18 cm de gravelle meuble sur 1,02 m de terre excavable. Chaque colonne de 10 cm de côté sert au contact, à l’excavation et au calcul de la capacité.
+
+### Essais en casque
+
+1. Descendre à pied, suivre le fond et regarder vers la surface. La hauteur de marche de 1,72 m place les yeux à 28 cm sous l’eau sur le plat. Observer la ligne d’eau en inclinant la tête à mi-immersion.
+2. À pied, appuyer brièvement sur B pour prendre la pelle. Brasser avec la pointe, sans gâchette. Une pression de gâchette prélève jusqu’à 12 L. Viser le fond à portée pour extraire le lit, puis viser vers le bas pour déposer ou devant pour lancer.
+3. Faire défiler les projecteurs dans l’ordre boue, neige, eau, mousse, sable. Le sable a une couleur ocre. Le projeter en travers de la tranchée, ou pousser le tas latéral avec la gratte du FourTrax ou la lame de la pépine. Construire un remblai assez large pour supporter le passage des roues.
+4. Avec la pépine, avancer godet ouvert sous la surface en gardant les dents au-dessus du lit. Caver, lever, transporter, puis basculer pour vider. Le godet avant contient 890 L et la rétro 200 L. Sous l’eau, les dents peuvent aussi prélever les solides. Une charge d’eau compte pour 1 kg par litre.
+5. Traverser dans l’axe avec le bras relevé. L’admission de la pépine est réglée à 2,58 m au-dessus du plan d’appui. Le VTT perd sa combustion si l’admission reste noyée plus de 0,42 s. L’effet est réversible une fois à l’air libre. Les volumes étanches et le temps de fuite de l’air sont des paramètres expérimentaux.
+
+### Portée de la simulation
+
+Les 200 m³ initiaux ont un niveau commun. Les prélèvements, apports, déblais et remblais modifient le bilan. Le surplus rejoint la couche d’eau superficielle sur les bords. Le remblai reste un ouvrage plein, sans vide sous le tablier. Il ne sépare pas encore le bassin en deux plans d’eau indépendants. Les véhicules sollicitent la portance, la traînée et les sillages, sans déplacement statique de leur volume dans le bilan du bassin.
+
+Le rendu utilise la profondeur de scène de chaque œil. Les vaguelettes, les huit perturbations locales au maximum, l’absorption et les reflets sont analytiques. La caméra traverse la surface sans changement de scène. Les valeurs optiques et la tenue à 72 Hz restent à évaluer sur le casque.
+
+Le test autonome `tools/test_yard_trench.cpp` prend en argument le répertoire des atlas décompressés. Il vérifie le profil, la marche, les deux godets, la pelle, les projecteurs, les lames, le débit volumique, la flottaison et la traversée de la pépine. Le test du passage émergé dépose un profil de sable connu puis vérifie sa hauteur après tassement.

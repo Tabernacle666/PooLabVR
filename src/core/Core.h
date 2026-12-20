@@ -118,6 +118,9 @@ struct FrameInput {
     XMFLOAT3 earthGustDirection{};
     bool earthSurface{},earthBareTerrain{}; // planetary local sky and clear barren-biome validation
     float forestGroundY{};
+    WorldPoint trenchOrigin{};
+    std::array<XMFLOAT4,3> trenchAxes{};
+    std::array<XMFLOAT4,8> trenchRipples{};
     XMFLOAT4 radialAir{}; // local vertical, altitude relative to exterior soil
     double weatherTime{}; // common BETA weather clock, independent of frame cadence
     float shuttleRainPhase{}; // four impacts, outward wipe, return and bubble decay

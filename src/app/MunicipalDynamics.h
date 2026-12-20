@@ -45,7 +45,8 @@ struct MunicipalDynamics : TractorChassis {
             if(v<=0.)return;
             mix=Matter::MixSoilHistory(mix,volume,h,v);
             volume+=v;
-            mass+=v*Matter::MaterialForHistory(Matter::ReceptionMud,h).bulkDensityKgM3;
+            const double density=Matter::MaterialForHistory(Matter::ReceptionMud,h.Solids()).bulkDensityKgM3;
+            mass+=v*std::lerp(density,1000.,h.waterFraction);
         }
     };
     Payload front{},rear{},pads[2]{};
@@ -115,6 +116,14 @@ struct MunicipalDynamics : TractorChassis {
         pressure=std::max(pressure,stop?1.:.55*std::abs(v));
     }
     Matter::SoilWheelState wheels[4];
+    static constexpr Point RaisedIntake{.39,.62,2.58};
+    double intakeWet{},buoyancyN{},wakeDelay{},splashDelay[2]{};
+    bool Starved()const{return intakeWet>.42;}
+    double Immersion(const EarthSoilAdmission::Region& r,Point local)const{
+        const auto k=r.patch.Key(Chart(local));
+        if(!r.patch.InTrench(k)||r.patch.WaterDepth(k)<=0.)return 0.;
+        return std::max(0.,r.trenchDatum+r.patch.Trench().level-Y(local));
+    }
     // Equivalent tyre springs. The chassis has no suspension travel.
     void Drive(EarthSoilAdmission::Region& region,MunicipalCommand c,double dt,bool mobile){
         const double mass=7320.+front.mass+rear.mass-(box?900.:0.);
@@ -122,6 +131,9 @@ struct MunicipalDynamics : TractorChassis {
             +(box?1760.:0.))/(mass*2.17),.04,.98);
         const double lateral=(speed*speed*tan(steering)/2.17*.94/9.81+rear.mass*Teeth().x/mass)/1.68;
         double ground[4],limit[4];
+        intakeWet=std::clamp(intakeWet+(Immersion(region,RaisedIntake)>0.?dt:-3.*dt),0.,.65);
+        double drag=0.;
+        buoyancyN=0.;
         for(int i=0;i<4;++i){
             const bool fore=i<2;
             const double s=i%2?1.:-1.;
@@ -130,7 +142,14 @@ struct MunicipalDynamics : TractorChassis {
             const auto key=region.patch.Key(p);
             const auto h=region.patch.Read(key);
             const double legLoad=!fore&&supported[i%2]?.76*legs:0.;
-            const double n=mass*9.81*(fore?fraction:1.-fraction)*std::clamp(.5-s*lateral,0.,1.)*(1.-legLoad);
+            const double dryLoad=mass*9.81*(fore?fraction:1.-fraction)*std::clamp(.5-s*lateral,0.,1.)*(1.-legLoad);
+            const double water=Immersion(region,{s*tyre.side,tyre.axle,0.});
+            const double wet=std::clamp(water/(2.*tyre.radius),0.,1.);
+            const double chassis=std::clamp((water-.45)/1.1,0.,1.);
+            const double lift=9810.*(.74*std::numbers::pi*tyre.radius*tyre.radius*tyre.width*wet+.32*chassis);
+            const double n=std::max(0.,dryLoad-lift);
+            buoyancyN+=dryLoad-n;
+            drag+=500.*speed*speed*(.6*tyre.width*tyre.radius*wet+.35*chassis);
             deflection[i]=std::clamp(n/tyre.stiffness,.001,.082);
             ground[i]=region.soil.Height(p)+tyre.staticDeflection-deflection[i];
             const double chord=2.*sqrt(deflection[i]*(2.*tyre.radius-deflection[i]));
@@ -168,7 +187,7 @@ struct MunicipalDynamics : TractorChassis {
             region.municipalPrint.Observe(wheelOrder[i],p,{dx,dz},-spin[i]-.5*std::numbers::pi,
                 tyre.radius,length,contact.sinkageM,slip,std::abs(rolling),contact.mudLoadN>0.);
             if(mobile)spin[i]-=peripheral*dt/(tyre.radius-deflection[i]);
-            if(region.patch.WaterDepth(key)>.03)grip*=.45;
+            if(region.patch.WaterDepth(key)>.03)grip*=region.patch.InTrench(key)?.74:.45;
             limit[i]=n*grip;
         }
         if(legs>0.){
@@ -190,11 +209,11 @@ struct MunicipalDynamics : TractorChassis {
         roll=Approach(roll,atan((ground[1]+ground[3]-ground[0]-ground[2])/3.35),dt*1.25);
         if(!mobile){speed=0;return;}
         steering=Approach(steering,.54*c.lx,1.65*dt);
-        const double pedal=c.forward-c.reverse;
+        const double pedal=Starved()?0.:c.forward-c.reverse;
         const double thrust=std::min({available,38500.,53550./std::max(.5,std::abs(speed))});
-        const double accel=(pedal*thrust-mass*9.81*sin(pitch))/mass;
+        const double accel=(pedal*thrust-(mass*9.81-buoyancyN)*sin(pitch))/mass;
         speed=std::clamp(speed+accel*dt,-4.,9.5);
-        speed=Approach(speed,0.,dt*(.19+resistance/mass+(std::abs(pedal)<.04?1.5:0.)));
+        speed=Approach(speed,0.,dt*(.19+(resistance+drag)/mass+(std::abs(pedal)<.04?1.5:0.)));
         const double turn=speed*tan(steering)/2.17;
         yaw+=turn*dt;
         x+=sin(yaw)*speed*dt;z+=cos(yaw)*speed*dt;
@@ -309,6 +328,25 @@ struct MunicipalDynamics : TractorChassis {
             // Use the donor column, not a smoothed vertex shared with
             // neighbours. Otherwise a narrow cut can mine below the teeth.
             const double buried=r.Ground(p)+r.patch.SurfaceDelta(k)-heightAtTip;
+            const double submerged=Immersion(r,edge);
+            if(submerged>0.){
+                if(world&&splashDelay[back]<=0.){
+                    world->Ring(r,p,std::clamp(.28+stroke/dt*.26,.28,1.25));
+                    splashDelay[back]=.11;
+                }
+                // Water can enter an open lip while the bucket moves.
+                // Teeth contacting the bed displace liquid to make room for solids.
+                if(payload&&buried<=0.){
+                    const double flow=width/n*std::min(.50,submerged)*
+                        std::min(stroke+.32*dt,dt*2.4);
+                    const double request=std::min({flow,capacity-payload->volume,(kg-payload->mass)/1000.});
+                    if(request>0.){
+                        const double water=r.patch.TakeWater(k,request/area);
+                        Matter::SoilHistory liquid{};liquid.waterFraction=1.;
+                        payload->Load({water,liquid},area);
+                    }
+                }
+            }
             if(buried<=0.)continue;
             const auto material=r.patch.Read(k);
             if(material.thicknessM<=0.)continue;
@@ -320,6 +358,15 @@ struct MunicipalDynamics : TractorChassis {
                 Matter::SoilPatch::ActiveDepth(material)});
             double taken=0.;
             if(payload){
+                const double liquid=payload->volume*payload->mix.waterFraction;
+                const double replace=std::min(liquid,std::max(0.,payload->volume+cut*area-capacity));
+                if(replace>0.){
+                    Matter::SoilHistory water{};water.waterFraction=1.;
+                    r.patch.Deposit(k,{replace/area,water});
+                    const double solids=payload->volume-liquid;
+                    payload->mix=Matter::MixSoilHistory(payload->mix.Solids(),solids,water,liquid-replace);
+                    payload->volume-=replace;payload->mass-=replace*1000.;
+                }
                 const double room=std::min({cut,(capacity-payload->volume)/area,(kg-payload->mass)/(area*2150.)});
                 if(room>0.){
                     const auto parcel=r.patch.Extract(k,room);
@@ -367,6 +414,18 @@ struct MunicipalDynamics : TractorChassis {
         const bool mobile=!flipped&&seat==0&&legs==0;
         const bool digging=flipped&&seat==1&&legs==1&&supported[0]&&supported[1];
         Drive(r,c,dt,mobile);
+        for(auto& t:splashDelay)t-=dt;
+        wakeDelay-=dt;
+        if(world&&wakeDelay<=0.&&std::abs(speed)>.12){
+            const auto axle=speed>=0.?frontTyre:rearTyre;
+            for(double side:{-1.,1.}){
+                const Point contact{side*axle.side,axle.axle,0.};
+                if(Immersion(r,contact)>.015){
+                    world->Ring(r,Chart(contact),std::min(1.3,.35+.19*std::abs(speed)));
+                    wakeDelay=.13;
+                }
+            }
+        }
         if(world&&legs!=oldLegs&&(legs==1.||legs==0.))Shoes(*world,r,legs==1.);
         resistance=0;
         for(int i=0;i<2;++i)door[i]=Approach(door[i],open[i]?1.:0.,dt*1.1);
@@ -424,7 +483,7 @@ struct MunicipalDynamics : TractorChassis {
         }
         if(digging)Cut(r,Teeth(),.61,swing,travel(teeth-Teeth()),dt,&rear,true,curl<-68.,world);
         const double pedal=mobile?std::abs(c.forward-c.reverse):0.;
-        const double goal=800.+1400.*std::max(pedal,.84*pressure)-130.*std::min(1.,resistance/38000.);
+        const double goal=Starved()?0.:800.+1400.*std::max(pedal,.84*pressure)-130.*std::min(1.,resistance/38000.);
         rpm+=(goal-rpm)*(1.-exp(-dt/.27));
     }
 };

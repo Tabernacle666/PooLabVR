@@ -480,6 +480,7 @@ public:
         input.forestExterior=false;
         input.forestFogExtension={};
         input.radialAir={};
+        input.trenchAxes={};
         input.earthSurface=input.earthBareTerrain=false;
         input.earthBarrenKind=0;
         if(squareFog&&Territory().Ready()){
@@ -491,6 +492,22 @@ public:
                 double height=body.Altitude(head);
                 if(EarthFreeRoam()){
                     input.earthSurface=true;
+                    if(ActivePlanetSoil)if(const auto* r=ActivePlanetSoil->YardRegion()){
+                        using T=Matter::YardTrench;
+                        const auto& pool=r->patch.Trench();
+                        const auto centre=r->Position({T::X,T::Z},r->trenchDatum+pool.level);
+                        if(pool.volume>1.e-7&&(head-centre).Length()<140.){
+                            const auto axis=[](WorldPoint v,double w){
+                                return XMFLOAT4{float(v.x),float(v.y),float(v.z),float(w)};
+                            };
+                            input.trenchOrigin=centre;
+                            input.trenchAxes={axis(r->east,T::HalfWidth),axis(r->up,1.),axis(r->north,T::HalfLength)};
+                            for(size_t i=0;i<input.trenchRipples.size();++i){
+                                const auto& w=ActivePlanetSoil->ripples[i];
+                                input.trenchRipples[i]={float(w.x),float(w.z),float(w.age),float(w.amplitude)};
+                            }
+                        }
+                    }
                     const auto geo=ActiveEarthAtlas->At(head-body.center);
                     input.earthBareTerrain=geo.Desert()||geo.Ice();
                     input.earthBarrenKind=geo.Ice()?2u:geo.Desert()?1u:0u;

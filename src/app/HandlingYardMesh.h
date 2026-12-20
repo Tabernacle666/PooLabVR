@@ -33,6 +33,7 @@ template<class Emit> void Paint(WorldPoint centre,WorldPoint a,WorldPoint b,Worl
 // 5 x 7 stencilled lettering. Merge horizontal runs into one face.
 inline const char* Glyph(char c){
     switch(c){
+    case '2':return "01110100010000100010001000100011111";
     case 'A':return "01110100011000111111100011000110001";
     case 'B':return "11110100011000111110100011000111110";
     case 'C':return "01111100001000010000100001000001111";
@@ -57,10 +58,13 @@ inline const char* Glyph(char c){
     }
 }
 template<class Emit> void Signs(const PlanetSurface& surface,Emit emit){
-    for(const auto& pile:Stocks){
-        const bool row=std::abs(pile.z)==36.;
+    constexpr Stock marker{YardTrench::X-Mid+5.8,-YardTrench::HalfLength,0.,0.,"EAU 2 M",Bed::Asphalt};
+    for(size_t i=0;i<=std::size(Stocks);++i){
+        const bool trench=i==std::size(Stocks);
+        const auto& pile=trench?marker:Stocks[i];
+        const bool row=trench||std::abs(pile.z)==36.;
         const auto p=surface.body.center+Point(row?pile.x:std::copysign(44.,pile.x),
-                                                row?std::copysign(44.,pile.z):pile.z);
+                                               row&&!trench?std::copysign(44.,pile.z):pile.z);
         const auto g=surface.RadialContact(p);if(!g)continue;
         const auto normal=row?North()*(pile.z>0.?-1.:1.):East()*(pile.x>0.?-1.:1.);
         const auto right=row?East()*(pile.z>0.?1.:-1.):North()*(pile.x>0.?-1.:1.);

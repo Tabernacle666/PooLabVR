@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilContact.h"
+#include "YardTrench.h"
 #include <compare>
 #include <bit>
 #include <array>
@@ -192,6 +193,7 @@ class SoilPatch {
     std::set<SoilCellKey> surfaceChanges_;
     uint64_t surfaceRevision_{};
     bool handlingYard_{};
+    YardTrench trench_;
     // The same 20 x 20 footprint as a technical leaf. No update list for
     // resting water. A depth change touches one bit, regardless of litres.
     static constexpr int W=20;
@@ -226,7 +228,7 @@ class SoilPatch {
         if(!(t.known[y]&bit)){
             t.known[y]|=bit;
             t.valid[y]&=~bit;
-            if(!InMatterDomain(k))return false;
+            if(InTrench(k)||!InMatterDomain(k))return false;
             t.valid[y]|=bit;
             const double u=(x+.5)/W,v=(y+.5)/W;
             const double ground=std::lerp(std::lerp(t.corners[0],t.corners[1],u),
@@ -281,6 +283,11 @@ class SoilPatch {
     }
     void ChangeWater(SoilCellKey k,double amount){
         if(amount==0.)return;
+        if(InTrench(k)){
+            trench_.volume=std::max(0.,trench_.volume+amount*YardTrench::Area);
+            trench_.dirty=true;
+            return;
+        }
         const auto page=WaterKey(k);
         auto& t=WaterPage(page);
         const int x=int(k.x-page.x*W),y=int(k.y-page.y*W);
@@ -289,6 +296,11 @@ class SoilPatch {
         PublishDepth(t,page,x,y);
     }
     void BedChanged(SoilCellKey k){
+        if(InTrench(k)){
+            trench_.bed[YardTrench::Index(k.x,k.y)]=SurfaceDelta(k);
+            trench_.dirty=true;
+            return;
+        }
         // No water lookup on a dry planetary wheel stamp. Include one
         // cell of dry bank around the pre-filled Montreal basin.
         const bool basin=handlingYard_&&k.x>=589&&k.x<=690&&k.y>=589&&k.y<=690;
@@ -318,6 +330,16 @@ class SoilPatch {
     }
     SoilColumn FieldInitial(SoilCellKey k)const{
         SoilColumn c{};if(!InCore(k))return c;
+        // A wet mineral bed can be cut, rutted and buried. Keep the base
+        // cohesive so a virgin bank never avalanches into the trench.
+        if(InTrench(k)){
+            c.thicknessM=1.20;
+            c.history=BedHistory(Bed::Dry);
+            c.layered=true;
+            c.looseM=c.overburdenM=.18;
+            c.looseHistory=BedHistory(Bed::Gravel);
+            return c;
+        }
         // Removable subgrade under the municipal digging lane (10 cm cells).
         if(handlingYard_&&k.x>=675&&k.x<725&&k.y>=310&&k.y<358){
             c.thicknessM=4.60;c.history=BedHistory(Bed::Dry);return c;
@@ -523,6 +545,8 @@ public:
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
     }
+    bool InTrench(SoilCellKey k)const{return handlingYard_&&YardTrench::Contains(k.x,k.y);}
+    const YardTrench& Trench()const{return trench_;}
     bool HandlingYard()const{return handlingYard_;}
     // Shallow drive-through wash bay. Resting water starts 25 mm below the rim.
     // The solid ramp, tire drag and fill by deposited matter use the same bed.
@@ -531,6 +555,9 @@ public:
     }
     void EnableHandlingYard(){
         handlingYard_=true;
+        trench_.Install();
+        for(int y=YardTrench::Start-15;y<YardTrench::End+15;++y)
+            for(int x=YardTrench::Left-15;x<YardTrench::Right+15;++x)surfaceChanges_.insert({x,y});
         for(int y=590;y<690;++y)for(int x=590;x<690;++x)surfaceChanges_.insert({x,y});
         ++surfaceRevision_;
     }
@@ -567,7 +594,7 @@ public:
             unsigned(FieldCorner(x+1,z+1)<0.)*4u|unsigned(FieldCorner(x+1,z)<0.)*8u;
     }
     double FieldHeight(double x,double z)const noexcept{
-        if(handlingYard_)return Basin(x,z);
+        if(handlingYard_)return Basin(x,z)+YardTrench::Bed(x,z);
         if(dryPlanetField_||!HasField())return 0.;
         x/=FieldTileM;z/=FieldTileM;
         const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
@@ -593,6 +620,7 @@ public:
         return IceBaseFriction+.48*cover*cover;
     }
     double NaturalWater(SoilCellKey k)const{
+        if(InTrench(k))return -InitialElevation(k);
         if(handlingYard_&&k.x>=590&&k.x<690&&k.y>=590&&k.y<690)
             return std::max(0.,-.025-InitialElevation(k));
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-InitialElevation(k)):0.;
@@ -600,6 +628,7 @@ public:
     }
     void SetWaterGround(std::function<double(Tangent2)> ground){ground_=std::move(ground);}
     double WaterDepth(SoilCellKey k)const{
+        if(InTrench(k))return trench_.volume>0.?std::max(0.,trench_.level-trench_.bed[YardTrench::Index(k.x,k.y)]):0.;
         const auto depth=NaturalWater(k);
         if(!waterEdits_)return depth;
         const auto page=WaterKey(k);
@@ -608,22 +637,37 @@ public:
         return std::max(0.,depth+it->second.delta[(k.y-page.y*W)*W+k.x-page.x*W]);
     }
     bool HasWaterEdits()const{return waterEdits_!=0;}
-    bool WaterMoving()const{return !waterWake_.empty();}
+    bool WaterMoving()const{return trench_.dirty||trench_.spill>1.e-9||!waterWake_.empty();}
     size_t LastWaterWork()const{return waterCells_;}
     double WaterDeltaM3()const{
         double v=0.;for(const auto& [key,t]:water_)for(double d:t.delta)v+=d;
-        return v*cellM_*cellM_;
+        return v*cellM_*cellM_+(trench_.volume-YardTrench::InitialVolume)+trench_.spill;
     }
     double TakeWater(SoilCellKey k,double depth){
         if(depth<=0.||!InMatterDomain(k))return 0.;
-        const double take=std::min(depth,WaterDepth(k));
+        double take=std::min(depth,WaterDepth(k));
+        if(InTrench(k))take=std::min(take,trench_.volume/YardTrench::Area);
         ChangeWater(k,-take);return take;
     }
     // One exchange per active edge at 24 Hz. Use the actual terrain slope
     // sampled at leaf corners plus the full-resolution rut/embankment.
     void SettleWater(double dt){
         waterCells_=0;
-        if(waterWake_.empty()||dt<=0.)return;
+        if(dt<=0.)return;
+        trench_.Balance();
+        if(trench_.spill>1.e-9){
+            // Meter excess into the existing shallow-water solver outside
+            // both lips. Do not turn one bucket into a metre-high spike.
+            const double out=std::min(trench_.spill,dt*2.);
+            constexpr int outlets=24;
+            for(int i=0;i<outlets;++i){
+                const SoilCellKey k{i%2?YardTrench::Left-2:YardTrench::Right+1,
+                    YardTrench::Start+12+25*(i/2)};
+                ChangeWater(k,out/(outlets*YardTrench::Area));
+            }
+            trench_.spill-=out;
+        }
+        if(waterWake_.empty())return;
         waterClock_+=dt;
         if(waterClock_+1.e-10<1./24.)return;
         waterClock_=std::fmod(waterClock_+1.e-10,1./24.);
@@ -646,7 +690,18 @@ public:
                     if(v<0){--other.y;v+=W;}else if(v>=W){++other.y;v-=W;}
                     auto& b=other==page?t:WaterPage(other);
                     if((dx<0||dy<0)&&(b.current[v]&(1u<<u)))return;
-                    if(!Prepare(b,{k.x+dx,k.y+dy},u,v))return;
+                    const SoilCellKey neighbour{k.x+dx,k.y+dy};
+                    if(InTrench(neighbour)){
+                        const double film=t.initial[i]+t.delta[i];
+                        const double head=SurfaceDelta(k)+film-std::max(trench_.level,SurfaceDelta(neighbour));
+                        const auto transfer=std::min({film,.32*head,-trench_.level});
+                        if(transfer>.00005){
+                            WaterChanged(t,page,x,y,-transfer);
+                            ChangeWater(neighbour,transfer);
+                        }
+                        return;
+                    }
+                    if(!Prepare(b,neighbour,u,v))return;
                     const int j=v*W+u;
                     const double aDepth=t.initial[i]+t.delta[i],bDepth=b.initial[j]+b.delta[j];
                     const double drop=(t.level[i]-b.level[j])+aDepth-bDepth;

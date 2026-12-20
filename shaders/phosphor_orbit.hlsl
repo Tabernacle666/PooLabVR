@@ -816,7 +816,7 @@ float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
     // Only the equipped SCORIA model gets this per-draw material selector.
     // Leave glove fabric, glass, and the wrist instrument unchanged.
     const bool soilProjector=gpuTiming.y>.5f&&i.surface!=4u;
-    const float3 soilColor=gpuTiming.y>3.5f?float3(.13f,.65f,.045f):
+    const float3 soilColor=gpuTiming.y>4.5f?float3(.91f,.62f,.26f):gpuTiming.y>3.5f?float3(.13f,.65f,.045f):
         gpuTiming.y>2.5f?float3(.045f,.51f,.97f):gpuTiming.y>1.5f?float3(.83f,.92f,1.f):float3(.34f,.17f,.065f);
     if(gpuTiming.y<0.f&&i.surface==6u)base=float3(-gpuTiming.y-1.f,gpuTiming.zw);
     if(soilProjector)base=lerp(base,soilColor,.86f);

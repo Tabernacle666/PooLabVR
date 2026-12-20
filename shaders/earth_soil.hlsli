@@ -2,7 +2,7 @@
 #define OASIS_EARTH_SOIL_HLSLI
 bool EarthBarren(float biome){
     const uint b=(uint)round(biome);
-    return b==14u||b==16u||b==20u||b==22u||b==26u;
+    return b==14u||b==16u||b==19u||b==20u||b==21u||b==22u||b==23u||b==26u;
 }
 // Broad, continuous pigment. Use low-frequency world UVs rather than
 // magnifying the photograph of grass or hashing individual far-world pixels.
@@ -32,6 +32,15 @@ float3 EarthBarrenColor(float biome,float2 uv,out float rough){
         rough=lerp(.76f,.25f,wet);
         return lerp(float3(.184f,.092f,.043f),float3(.048f,.039f,.022f),wet)
             *lerp(.80f,1.20f,detail);
+    }
+    // Gravel, earth and apron use their material ID and filtered grain.
+    // Keep the historical yard encoding independent of the road atlas.
+    const uint id=(uint)round(biome);
+    if(id==19u||id==21u||id==23u){
+        rough=id==23u?.83f:id==19u?.79f:.9f;
+        const float3 tint=id==19u?float3(.32f,.302f,.267f):
+            id==21u?float3(.235f,.131f,.067f):float3(.082f,.086f,.09f);
+        return tint*lerp(.79f,1.17f,EarthPigment(uv*.61f));
     }
     const bool snow=round(biome)==16.f||round(biome)==22.f;
     const float pigment=.7f*EarthPigment(uv*.028f)+.3f*EarthPigment(uv*.17f);

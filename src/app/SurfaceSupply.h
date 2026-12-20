@@ -167,9 +167,9 @@ class SurfaceSupply {
             // Evict visual copies only. Fresh contacts outrank old work.
             const bool inYard=EarthSoilAdmission::Locate(eye-surface_.body.center)==EarthSoilAdmission::YardKey();
             const auto older=[this,inYard](const auto& a,const auto& b){
+                if(inYard&&a.second.stock!=b.second.stock)return !a.second.stock;
                 if(inYard&&(a.second.lastChange==revision_)!=(b.second.lastChange==revision_))
                     return a.second.lastChange!=revision_;
-                if(inYard&&a.second.stock!=b.second.stock)return !a.second.stock;
                 if(a.second.lastChange!=b.second.lastChange)return a.second.lastChange<b.second.lastChange;
                 return a.second.distance>b.second.distance;
             };
@@ -728,9 +728,10 @@ public:
         material_=uint32_t(it-scene.materialNames.begin());
         capacity_=scene.runtimeMeshPages.front().triangleCapacity;
         triangleBudget_=capacity_;
-        // Use at most a quarter of the shared pool for live detail. Leave
-        // room for a complete successor, native stock and both horizon shells.
-        detailSlots_=scene.runtimeMeshPages.size()/4u;
+        // Preserve the original native/horizon reserve. The trench's
+        // dedicated pairs are a visible group and its in-flight successor.
+        const size_t extra=EarthFreeRoam()?std::min<size_t>(Yard::ExtraGroups,scene.runtimeMeshPages.size()/2u):0u;
+        detailSlots_=(scene.runtimeMeshPages.size()-2u*extra)/4u+extra;
         if(EarthFreeRoam()){
             wchar_t mode[2]{};
             const bool legacy=GetEnvironmentVariableW(L"OASIS_MT2_SOIL",mode,2)==1&&mode[0]==L'0';

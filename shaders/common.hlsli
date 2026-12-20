@@ -250,6 +250,7 @@ cbuffer Frame:register(b0){
     row_major float4x4 eyeInverse[MaxViews];
     uint4 mobileLamps;float4 roadLamp;
     uint4 earthMap;float4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
+    float4 trenchEye[MaxViews],trenchAxes[3],trenchRipples[8];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

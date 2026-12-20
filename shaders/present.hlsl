@@ -832,6 +832,73 @@ float3 ShuttleBeamVolume(uint view,float3 ray,float surfaceDistance){
     return float3(.72f,.85f,1.f)*scatter*visibility*max(0.f,shuttleBeamTuning.y);
 }
 
+// One finite free surface in the existing stereo resolve, including sky.
+// Scene depth clips the liquid against the published bed, tyres, hands and fill.
+float3 TrenchWave(float2 p){
+    const float t=timing.z;
+    const float2 phase=float2(dot(p,float2(4.1f,2.4f))+t*2.6f,dot(p,float2(-1.8f,6.8f))-t*3.5f);
+    float2 sn,cs;sincos(phase,sn,cs);
+    float h=dot(sn,float2(.004f,.002f));
+    float2 slope=float2(4.1f,2.4f)*(.004f*cs.x)+float2(-1.8f,6.8f)*(.002f*cs.y);
+    [loop]for(uint j=0;j<8;++j){
+        const float4 w=trenchRipples[j];
+        if(w.w<=0.f)continue;
+        const float2 d=p-w.xy;
+        const float r=length(d),x=r-1.75f*w.z;
+        if(abs(x)>.94f)continue;
+        const float amp=w.w*exp(-5.f*x*x-1.65f*w.z)*(1.f-smoothstep(1.2f,1.6f,w.z));
+        float s,c;sincos(17.f*x,s,c);
+        h+=amp*s;
+        slope+=amp*(17.f*c-10.f*x*s)*d/max(.025f,r);
+    }
+    return float3(h,slope);
+}
+float3 TrenchComposite(float3 color,float3 ray,float reach,uint view){
+    const float3 origin=trenchEye[view].xyz;
+    const float3 d=float3(dot(ray,trenchAxes[0].xyz),dot(ray,trenchAxes[1].xyz),dot(ray,trenchAxes[2].xyz));
+    const float2 bounds=float2(trenchAxes[0].w,trenchAxes[2].w);
+    const float2 inv=1.f/float2(abs(d.x)<1.e-7f?1.e-7f:d.x,abs(d.z)<1.e-7f?1.e-7f:d.z);
+    const float2 a=(-bounds-origin.xz)*inv,b=(bounds-origin.xz)*inv;
+    const float2 lo=min(a,b),hi=max(a,b);
+    float enter=max(0.f,max(lo.x,lo.y)),leave=min(reach,min(hi.x,hi.y));
+    if(leave<=enter)return color;
+    float y0=origin.y+enter*d.y,y1=origin.y+leave*d.y;
+    if(min(y0,y1)>.13f||max(y0,y1)<-4.f)return color;
+    // Correct the plane hit for the small local waves. Anchor nearly
+    // horizontal rays at their nearest endpoint instead of dividing by zero.
+    const float dy=abs(d.y)<1.e-6f?1.e-6f:d.y;
+    float hit=clamp(-origin.y/dy,enter,leave);
+    float3 wave=TrenchWave(origin.xz+d.xz*hit);
+    hit=(wave.x-origin.y)/dy;
+    const bool interfaceHit=hit>=enter&&hit<=leave;
+    if(dy>0.f)leave=min(leave,hit);else enter=max(enter,hit);
+    if(leave<=enter)return color;
+    const float path=leave-enter;
+    float3 tr=exp(-path*float3(.62f,.255f,.166f));
+    const float light=.06f+.94f*saturate(nativeSky.w);
+    const float3 scatter=float3(.021f,.151f,.184f)*light;
+    if(dy<0.f&&reach<=leave+.005f){
+        const float2 p=origin.xz+reach*d.xz;
+        const float f=sin(p.x*11.f+sin(p.y*8.f+timing.z))+sin(p.y*13.f+timing.z*1.4f+p.x);
+        color*=1.f+.32f*light*saturate(path*3.f)*pow(saturate(1.f-abs(f)),6.f);
+    }
+    if(interfaceHit){
+        const float3 n=normalize(float3(-wave.y,1.f,-wave.z));
+        const float cosine=saturate(abs(dot(d,n)));
+        const float fresnel=.021f+.979f*pow(1.f-cosine,5.f);
+        if(dy>0.f){
+            // Internal reflection outside the critical cone.
+            color=lerp(color,scatter*1.4f,max(fresnel,1.f-smoothstep(.63f,.69f,cosine)));
+        }else{
+            const float3 skyTint=light*lerp(float3(.50f,.65f,.76f),float3(.10f,.28f,.52f),saturate(reflect(d,n).y));
+            const float highlight=pow(saturate(dot(reflect(d,n),normalize(float3(.36f,.78f,.49f)))),180.f);
+            return lerp(color*tr+scatter*(1.f-tr),skyTint,saturate(fresnel+.042f))+
+                light*(.7f*highlight+.065f*length(wave.yz));
+        }
+    }
+    return color*tr+scatter*(1.f-tr);
+}
+
 Present Tonemap(Out i){
     // SV_Position is in the full swapchain; UV is local to the cropped scene.
     float2 pixel=i.uv*float2(outputDimensions.xy);
@@ -995,6 +1062,7 @@ Present Tonemap(Out i){
         const float3 air=(snow?float3(.43f,.57f,.73f):float3(.62f,.49f,.34f))*SkyAmbient();
         color=lerp(color,air,haze);
     }
+    [branch]if(trenchAxes[1].w>0.f)color=TrenchComposite(color,ViewRay(uv,i.view),distance,i.view);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

@@ -91,37 +91,42 @@ public:
         }
         cx_=fixedCenter?fixedCenter->x:(lx+rx)*.5f;cz_=fixedCenter?fixedCenter->z:(lz+rz)*.5f;
         if(lx<=cx_-Half||rx>=cx_+Half||lz<=cz_-Half||rz>=cz_+Half)Fail("TERR-01 footprint exceeds continent");
-        uint32_t material=Invalid;
-        y_=-std::numeric_limits<float>::max();
-        for(const auto& o:scene.objects){
-            if(o.material>=scene.materialNames.size()||scene.materialNames[o.material]!="Island soil")continue;
-            if(material==Invalid)material=o.material;
-            const auto& r=scene.meshes.ranges.at(o.mesh);
-            for(uint32_t i=r.firstIndex;i<r.firstIndex+r.indexCount;++i){
-                const auto p=scene.meshes.vertices.at(scene.meshes.indices.at(i)).position;
-                const auto world=TransformPoint({p.x*o.scale.x,p.y*o.scale.y,p.z*o.scale.z},Matrix(o.current));
-                y_=std::max(y_,world.y);
-            }
-        }
-        if(material==Invalid||y_==-std::numeric_limits<float>::max()||!std::isfinite(y_))Fail("TERR-01 missing soil datum");
-        // Keep only the soil material and its referenced textures; no legacy
-        // river, vegetation, ship or original logo geometry reaches Configure.
         SceneData clean;
         clean.assetDegraded=scene.assetDegraded;
         clean.samplers=scene.samplers;
-        auto soil=scene.materials.at(material);
-        std::map<uint32_t,uint32_t> textures;
-        auto retain=[&](uint32_t& id){
-            if(id==Invalid)return;
-            const auto original=id;
-            const auto found=textures.find(original);
-            if(found!=textures.end()){id=found->second;return;}
-            id=uint32_t(clean.textures.size());
-            clean.textures.push_back(std::move(scene.textures.at(original)));
-            textures.emplace(original,id);
-        };
-        retain(soil.albedo);retain(soil.normal);retain(soil.metalRough);
-        retain(soil.emissive);retain(soil.occlusion);retain(soil.roughnessOverride);
+        AssetMaterial soil{};
+        if(FirstPlanetReception&&EarthFreeRoam()){
+            // Same survey origin as Urbanisme. The free-roam laboratory
+            // has no dependency on a triangle in the old island mesh.
+            y_=.582524271f;
+        }else{
+            uint32_t material=Invalid;
+            y_=-std::numeric_limits<float>::max();
+            for(const auto& o:scene.objects){
+                if(o.material>=scene.materialNames.size()||scene.materialNames[o.material]!="Island soil")continue;
+                if(material==Invalid)material=o.material;
+                const auto& r=scene.meshes.ranges.at(o.mesh);
+                for(uint32_t i=r.firstIndex;i<r.firstIndex+r.indexCount;++i){
+                    const auto p=scene.meshes.vertices.at(scene.meshes.indices.at(i)).position;
+                    const auto world=TransformPoint({p.x*o.scale.x,p.y*o.scale.y,p.z*o.scale.z},Matrix(o.current));
+                    y_=std::max(y_,world.y);
+                }
+            }
+            if(material==Invalid||y_==-std::numeric_limits<float>::max()||!std::isfinite(y_))Fail("TERR-01 missing soil datum");
+            soil=scene.materials.at(material);
+            std::map<uint32_t,uint32_t> textures;
+            auto retain=[&](uint32_t& id){
+                if(id==Invalid)return;
+                const auto original=id;
+                const auto found=textures.find(original);
+                if(found!=textures.end()){id=found->second;return;}
+                id=uint32_t(clean.textures.size());
+                clean.textures.push_back(std::move(scene.textures.at(original)));
+                textures.emplace(original,id);
+            };
+            retain(soil.albedo);retain(soil.normal);retain(soil.metalRough);
+            retain(soil.emissive);retain(soil.occlusion);retain(soil.roughnessOverride);
+        }
         clean.materials.push_back(soil);clean.materialNames.emplace_back("Island soil");
         scene=std::move(clean);
         catalogue_.Set(cx_,cz_,y_,[&](double x,double z){

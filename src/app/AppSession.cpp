@@ -7,6 +7,7 @@
 #include "DiskBake.h"
 #include "CampusBake.h"
 #include "ForestFloor.h"
+#include "PhysicalMaterials.h"
 #include "XR.h"
 #include "Graphics.h"
 #include "Jobs.h"
@@ -2498,7 +2499,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
                 contributions=receptionContent->Bind(contributions);
             }
-            if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,EarthFreeRoam()?64u:0u);
+            if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,EarthFreeRoam()?64u+2u*Yard::ExtraGroups:0u);
             scene.residentLampCuts=!EarthFreeRoam()&&ReceptionHasLamps();
         }else{
         streetLamp.emplace(scene,world,*building,
@@ -3267,12 +3268,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto& aim=frame.input.PoseState(actions.aimPose,1);
             if(grip.tracked&&aim.tracked){
                 frame.shovelPose=Pose{grip.pose.p,aim.pose.q};
-                if(ActivePlanetSoil&&shovel.Pull(frame.input.Analog(actions.secondary,1u))){
+                if(ActivePlanetSoil){
                     const auto p=grip.pose.p;
                     const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(aim.pose)));
                     const auto low=grip.positionLow;
-                    if(shovel.Use(*ActivePlanetSoil,WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z},
-                                  {dir.x,dir.y,dir.z}))hap(HA::Projectile,1u,.4f);
+                    const auto hand=WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z};
+                    const WorldPoint forward{dir.x,dir.y,dir.z};
+                    shovel.Stir(*ActivePlanetSoil,hand,forward,frame.input.targetDisplayTime);
+                    if(shovel.Pull(frame.input.Analog(actions.secondary,1u))&&shovel.Use(*ActivePlanetSoil,hand,forward))hap(HA::Projectile,1u,.4f);
                 }
                 frame.shovelLoaded=shovel.Volume()>0.;
                 if(frame.shovelLoaded){
@@ -3303,6 +3306,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     switch(frame.soilProjectorMode){
                     case SoilProjectorMode::Snow:material.snowFraction=1.;break;
                     case SoilProjectorMode::Moss:material.mossFraction=1.;break;
+                    case SoilProjectorMode::Sand:material.sandFraction=1.;break;
                     case SoilProjectorMode::Water:material.waterFraction=1.;break;
                     default:material.forgivingMudFraction=1.;break;
                     }
@@ -4103,7 +4107,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const auto& local=shuttleCalibration?diagnosticFolder.LocalFile():orbitProfile.LocalFile();
     materialProfiles.Load(local.parent_path());
     SceneData scene;
-    try{scene=LoadSceneGLTF(logo?AssetPath(L"oasis_logo.glb"):worldPath);if(scene.objects.empty())throw AssetImportError("empty world");}
+    if(!(FirstPlanetReception&&EarthFreeRoam()&&logo))try{scene=LoadSceneGLTF(logo?AssetPath(L"oasis_logo.glb"):worldPath);if(scene.objects.empty())throw AssetImportError("empty world");}
     catch(const AssetImportError& error){
         const auto line=std::string("asset_unavailable source=world reason=")+error.what()+" action=emergency_site\r\n";DiagnosticLine(line.c_str());
         scene=BuildEmergencySite();
@@ -4263,13 +4267,15 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else campusScene.emplace(source);
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
-            // BETA only: install the external lawn material after the campus cache,
-            // before the native surface producer is bound.
             if(betaMode&&ReceptionHasSurface()){
-                InstallForestGroundMaterial(*campusScene);
+                if(!EarthFreeRoam())InstallForestGroundMaterial(*campusScene);
                 if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
                     if(campusScene->materialNames[i]=="Island soil"){
                         auto& material=campusScene->materials[i];
+                        if(EarthFreeRoam()){
+                            material=AssetMaterial{};
+                            ApplyPhysicalMaterial(material,"ground.soil_dry");
+                        }
                         material.unlit=EarthFreeRoam()?19u:18u;
                     }
             }

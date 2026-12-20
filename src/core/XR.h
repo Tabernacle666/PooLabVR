@@ -34,7 +34,7 @@ struct XRCaptureView {
     XrFovf fov;
 };
 enum class XRFrameFailure : uint8_t { None, Prepare, Tracking, SceneResidency, GraphResidency, Render };
-enum class SoilProjectorMode : uint8_t { None, Mud, Snow, Water, Moss };
+enum class SoilProjectorMode : uint8_t { None, Mud, Snow, Water, Moss, Sand };
 struct XRFrame {
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};

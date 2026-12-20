@@ -176,7 +176,7 @@ public:
                     const double h=VisibleRelief(v);
                     if(!old){
                         // On these planetary recipes the virgin surface is exactly Ground.
-                        changed|=std::abs(h)>=.001;
+                        changed|=std::abs(h)>=.001||(patch.HandlingYard()&&Matter::YardTrench::Apron(v.x*Cell,v.y*Cell)<1.5);
                     }else{
                         const float value=float(Ground({v.x*Cell,v.y*Cell})+h);
                         changed|=std::abs(value-old->height[i])>=.001f;
@@ -258,6 +258,7 @@ public:
                 if(n.Length()<1.e-8)return;
                 ground_->push_back({x,y,z,n,Dot(n,a-surface_.body.center)});
             });
+            if(k==YardKey())trenchDatum=NativeGround({Matter::YardTrench::X,Matter::YardTrench::Z});
             patch.SetWaterGround([this](Matter::Tangent2 p){return Ground(p);});
             soil.SetBackground(this,&Background);
             drive.BindMobility(mobility);
@@ -283,7 +284,16 @@ public:
             const auto r=Radial(p);
             return Locate(r)==key&&EarthMatter::Technical(r,atlas_);
         }
+        double trenchDatum{};
         double Ground(Matter::Tangent2 p)const{
+            if(key==YardKey()){
+                const double d=Matter::YardTrench::Apron(p.x,p.y);
+                if(d<=0.)return trenchDatum;
+                if(d<1.5)return std::lerp(trenchDatum,NativeGround(p),d/1.5);
+            }
+            return NativeGround(p);
+        }
+        double NativeGround(Matter::Tangent2 p)const{
             const auto d=Radial(p)*(1./Planet::Radius);
             for(const auto& tri:*ground_)if(tri.Contains(p)){
                 const double denom=Dot(tri.normal,d);
@@ -333,11 +343,13 @@ public:
             stats.publishedLeaves+=changes.size()-before;
         }
         uint8_t Cover(CellKey c)const{
+            if(patch.InTrench(c))return uint8_t(patch.SurfaceKind(c));
             const auto depth=patch.HasWaterEdits()||patch.HandlingYard()?patch.WaterDepth(c):0.;
             return Leaf::EncodeCover(patch.SurfaceKind(c),depth);
         }
         double VisibleRelief(CellKey v)const{
             const double h=soil.GridHeight(v);
+            if(patch.HandlingYard()&&Matter::YardTrench::Apron(v.x*Cell,v.y*Cell)<.001)return h;
             if(patch.HasWaterEdits()){
                 double depth=0.;
                 for(int y=-1;y<=0;++y)for(int x=-1;x<=0;++x)
@@ -518,8 +530,25 @@ private:
         src.patch.Deposit(src.patch.Key(d.fallback),{p.volumeM3/(Cell*Cell),p.history});
     }
 public:
+    struct Ripple {double x{},z{},age{},amplitude{};};
+    std::array<Ripple,8> ripples{};
+    unsigned nextRipple{};
+    const Region* YardRegion()const{
+        const auto it=regions_.find(YardKey());
+        return it==regions_.end()?nullptr:it->second.get();
+    }
     void Ring(const Region& region,Matter::Tangent2 point,double radius){
         const auto k=region.patch.Key(point);
+        if(region.patch.InTrench(k)){
+            if(region.patch.WaterDepth(k)<.001)return;
+            const double x=point.x-Matter::YardTrench::X,z=point.y-Matter::YardTrench::Z;
+            const double amp=std::clamp(radius*.032,.005,.046);
+            for(auto& w:ripples)if(w.amplitude>0.&&w.age<.10&&std::hypot(w.x-x,w.z-z)<.62){
+                w.amplitude=std::max(w.amplitude,amp);return;
+            }
+            ripples[nextRipple++%ripples.size()]={x,z,0.,amp};
+            return;
+        }
         const double level=region.Ground(point)+region.patch.SurfaceDelta(k)+region.patch.WaterDepth(k);
         const auto at=region.Position(point,level+.013);
         Matter::SoilHistory h{};h.waterFraction=1.;
@@ -551,6 +580,7 @@ public:
         }
     }
     void Tick(double dt){
+        for(auto& wave:ripples)if(wave.amplitude>0.&&(wave.age+=dt)>=1.6)wave={};
         std::erase_if(clouds_,[&](Cloud& c){c.age+=dt;return c.age>=c.life;});
         for(const auto& key:working_){
             const auto& region=regions_.at(key);

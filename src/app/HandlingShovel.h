@@ -4,7 +4,8 @@
 
 namespace OASIS {
 class HandlingShovel {
-    int64_t downAt_{};
+    int64_t downAt_{},lastStroke_{},lastSample_{};
+    WorldPoint previousTip_{};
     bool equipped_{},triggerReady_{};
 
     // Carry the actual nine samples. Retain their composition and shear
@@ -39,7 +40,26 @@ public:
             if(dt>=0&&dt<VehicleInteraction::ExitHoldNs()){equipped_=!equipped_;triggerReady_=false;}
         }
     }
-    bool Stroke(Matter::SoilPatch& patch,Matter::SoilCellKey at){
+    // No trigger required for stirring. Use the tracked cutting edge, not
+    // the grip, and do not turn a tracking jump into a splash.
+    bool Stir(EarthSoilAdmission& earth,WorldPoint grip,WorldPoint forward,int64_t now){
+        const auto tip=grip+forward*1.38;
+        const double dt=double(now-lastSample_)*1.e-9;
+        const double travel=(tip-previousTip_).Length();
+        previousTip_=tip;lastSample_=now;
+        if(!equipped_||dt<=0.||dt>.12||travel>.65||travel<dt*.08||now-lastStroke_<85000000)return false;
+        const auto* r=earth.YardRegion();
+        if(!r||(tip-r->anchor).Length()>100.)return false;
+        const auto p=r->Local(tip);
+        const auto k=r->patch.Key(p);
+        if(!r->patch.InTrench(k)||r->patch.WaterDepth(k)<.002)return false;
+        const double h=EarthGeo::Dot(tip-r->Position(p,r->trenchDatum+r->patch.Trench().level),r->up);
+        if(h>.035||h< -r->patch.WaterDepth(k)-.04)return false;
+        earth.Ring(*r,p,std::clamp(.30+.42*travel/dt,.30,1.2)/(1.+std::abs(h)));
+        lastStroke_=now;
+        return true;
+    }
+    bool Stroke(Matter::SoilPatch& patch,Matter::SoilCellKey at,bool bed=false){
         if(!equipped_)return false;
         std::array<Matter::SoilCellKey,9> keys{};
         for(int i=0;i<9;++i){
@@ -52,7 +72,7 @@ public:
             else{
                 const auto key=keys[i];
                 const double depth=.012/(9.*patch.CellSize()*patch.CellSize());
-                const double water=patch.TakeWater(key,depth);
+                const double water=bed?0.:patch.TakeWater(key,depth);
                 const auto c=patch.Read(key);
                 if(water<depth&&patch.RootSupports(c))patch.WorkRootFace(key,patch.ContactRoot(c.cover).fractureJm2);
                 auto cut=patch.PackedGravel(c)?Matter::SoilColumn{}:patch.Extract(key,depth-water);
@@ -81,6 +101,17 @@ public:
             if(EarthGeo::Dot(at-floor,region->up)<0.)at=floor;
             if(!earth.Launch(at,v,Volume(),Contents()))return false;
             load_={};return true;
+        }
+        // Underwater a ray from the grip already starts in water. Work at
+        // the blade instead, including the exposed bed below the free surface.
+        const auto tip=grip+forward*1.38;
+        const auto q=region->Local(tip);
+        const auto key=region->patch.Key(q);
+        if(region->patch.InTrench(key)&&region->patch.WaterDepth(key)>.001){
+            const double gap=EarthGeo::Dot(tip-region->Position(q,region->soil.Height(q)),region->up);
+            if(gap<=region->patch.WaterDepth(key)+.14&&gap>-.50&&Stroke(region->patch,key,gap<=.09)){
+                earth.Ring(*region,q,.52);return true;
+            }
         }
         // Blade lip at 1.38 m. Allow a small reach margin in seated VR,
         // and stop at the first bank even if the controller is inside it.

@@ -709,8 +709,8 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
        !(click&&display_.locked!=OrbitControl::None)){
         HapticEvent(HapticAction::ToolCycle);
-        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&projectorIndex_<3u){
-            ++projectorIndex_; // Mud, snow, water, green moss.
+        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&projectorIndex_<4u){
+            ++projectorIndex_; // Mud, snow, water, green moss, sand.
         }else{
             rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
                 rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;

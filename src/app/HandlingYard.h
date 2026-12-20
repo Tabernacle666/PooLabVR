@@ -7,6 +7,9 @@ namespace OASIS::Yard {
 using namespace Matter;
 // Merge exactly four by four ownership tiles on the +Y face. The surrounding
 // 14 m of island soil keep the working area clear of all transport boundaries.
+// The prepared yard now occupies 111 groups. Keep 17 more for edits
+// and reserve a successor page for each additional visible group.
+inline constexpr unsigned ExtraGroups=48;
 constexpr double Span=128.,Mid=Span/2.,HalfPad=50.;
 inline WorldPoint Centre(){
     static const WorldPoint centre=[]{
@@ -55,6 +58,8 @@ inline constexpr Stock Stocks[]{
     { 36,-36,3.0,1.10,"HERBE + SABLE",Bed::Sand,SoilCover::Grass}
 };
 inline constexpr Stock Quarry{6.,-16.,5.3,3.65,"CHANTIER",Bed::Gravel};
+// Approach from the west with either blade. Leave both ramps clear.
+inline constexpr Stock Backfill{-28.5,0.,4.8,3.,"SABLE",Bed::Sand};
 // Centre of a four-metre detail group. Include groups along the sloped
 // skirt and the excavation zone, even when the camera is with player two.
 inline bool StockGroup(double x,double z){
@@ -63,7 +68,8 @@ inline bool StockGroup(double x,double z){
         const double dz=std::max(0.,std::abs(z-pile.z)-2.);
         return dx*dx+dz*dz<pile.radius*pile.radius;
     };
-    if(covers(Quarry)||(std::abs(x-6.)<=4.5&&std::abs(z+30.6)<=4.4))return true;
+    if(YardTrench::Apron(x+Mid,z+Mid)<3.5)return true;
+    if(covers(Backfill)||covers(Quarry)||(std::abs(x-6.)<=4.5&&std::abs(z+30.6)<=4.4))return true;
     for(const auto& pile:Stocks)if(covers(pile))return true;
     return std::max(std::abs(x),std::abs(z))<=6.;
 }
@@ -77,8 +83,8 @@ inline void Install(SoilPatch& patch){
         earth.thicknessM-=std::min(1.65,rim*.93);
         patch.PlaceStock({x,y},earth);
     }
-    for(size_t index=0;index<=std::size(Stocks);++index){
-        const auto& pile=index==std::size(Stocks)?Quarry:Stocks[index];
+    for(size_t index=0;index<std::size(Stocks)+2;++index){
+        const auto& pile=index<std::size(Stocks)?Stocks[index]:index==std::size(Stocks)?Quarry:Backfill;
         const auto a=patch.Key({Mid+pile.x-pile.radius,Mid+pile.z-pile.radius});
         const auto b=patch.Key({Mid+pile.x+pile.radius,Mid+pile.z+pile.radius});
         for(auto y=a.y;y<=b.y;++y)for(auto x=a.x;x<=b.x;++x){

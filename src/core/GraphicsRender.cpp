@@ -723,7 +723,15 @@ float Halton(uint32_t index,uint32_t base){
             const auto sample=uint32_t(frameNumber%phases)+1u;
             c.dlssJitter={Halton(sample,2)-.5f,Halton(sample,3)-.5f,0.f,0.f};
         }
+        std::copy(xr.input.trenchAxes.begin(),xr.input.trenchAxes.end(),c.trenchAxes);
+        std::copy(xr.input.trenchRipples.begin(),xr.input.trenchRipples.end(),c.trenchRipples);
         for(uint32_t view=0;view<xr.viewCount;view++){
+            if(c.trenchAxes[1].w>0.f){
+                const auto& ep=xr.eyes[view];
+                const auto d=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-xr.input.trenchOrigin;
+                const auto axis=[&](XMFLOAT4 v){return float(d.x*v.x+d.y*v.y+d.z*v.z);};
+                c.trenchEye[view]={axis(c.trenchAxes[0]),axis(c.trenchAxes[1]),axis(c.trenchAxes[2]),0.f};
+            }
             if(earthBackdropTexture!=Invalid){
                 const auto& ep=xr.eyes[view];
                 const auto rel=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-earthBackdropCenter;
