@@ -29,7 +29,9 @@ public:
     static constexpr Point Center(int i){
         return {Dx*(i%Length+.5)-Half,Dx*(i/Length+.5)-Bank};
     }
-    static constexpr bool Inside(Point p){return std::abs(p.s)<Half&&std::abs(p.n)<Bank;}
+    static constexpr bool Inside(Point p){
+        return -Half<p.s&&p.s<Half&&-Bank<p.n&&p.n<Bank;
+    }
     static int Index(Point p){
         return std::clamp(int((p.s+Half)/Dx),0,Length-1)+Length*std::clamp(int((p.n+Bank)/Dx),0,Width-1);
     }

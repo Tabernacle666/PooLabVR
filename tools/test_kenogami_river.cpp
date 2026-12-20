@@ -10,6 +10,14 @@
 #include <stdexcept>
 
 using namespace OASIS;
+// Keep the open bounds usable in constant expressions under C++20.
+static_assert(RiverReach::Inside({0.,0.}));
+static_assert(RiverReach::Inside(RiverReach::Center(0)));
+static_assert(RiverReach::Inside(RiverReach::Center(RiverReach::Count-1)));
+static_assert(!RiverReach::Inside({-RiverReach::Half,0.}));
+static_assert(!RiverReach::Inside({RiverReach::Half,0.}));
+static_assert(!RiverReach::Inside({0.,-RiverReach::Bank}));
+static_assert(!RiverReach::Inside({0.,RiverReach::Bank}));
 static void Check(bool b,const char* msg){if(!b)throw std::runtime_error(msg);}
 
 static void Clocks(){
