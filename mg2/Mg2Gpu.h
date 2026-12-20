@@ -46,6 +46,7 @@ struct FrameWork {
     Publication publication;
     ComPtr<ID3D12Resource> feedback;
     uint64_t serial{};
+    uint32_t selected{};
     bool readbackPending{},publishDue{};
     UINT64 rayConstants{},hitConstants{};
 };

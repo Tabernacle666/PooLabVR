@@ -15,3 +15,5 @@ mg2_ray.hlsl Mg2RayVS vs_6_6
 mg2_ray.hlsl Mg2RayPS ps_6_6
 surface.hlsl SurfaceVS vs_6_6
 surface.hlsl SurfacePS ps_6_6
+torque.hlsl TorquePS ps_6_6
+ledger.hlsl ClearLedger cs_6_6

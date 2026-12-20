@@ -157,7 +157,7 @@ void RequestMerged(Instance i,uint model,uint bands){
             Node n=nodes[node];
             if(!Refine(i,n.sphere,n.error,bands)){node=n.escape;continue;}
             if(n.group==Invalid){node=n.firstChild;continue;}
-                InterlockedOr(mergedDemand[DemandIndex(part,n.group/32u)],1u<<(n.group%32u));
+            InterlockedOr(mergedDemand[DemandIndex(part,n.group/32u)],1u<<(n.group%32u));
             node=n.escape;
         }
     }

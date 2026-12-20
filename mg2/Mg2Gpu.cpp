@@ -190,6 +190,11 @@ Publication Engine::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4
         }
     }
     auto meta=cuts_.Metadata();
+    if(source_->populate)for(size_t i=0;i<cuts_.variants.size();++i){
+        uint32_t triangles=0;
+        for(auto id:cuts_.variants[i].clusters)triangles+=catalog_.clusters[id].indexCount/3;
+        meta[2*cuts_.models.size()+i][3]=triangles;
+    }
     for(uint32_t i=0;i<sharedBlas_.size();++i){
         const auto& v=cuts_.variants[i];const auto& m=cuts_.models[v.species];
 
@@ -345,7 +350,7 @@ void Engine::CollectFrame(FrameWork& f){
 void Engine::CollectFeedback(FrameWork& f){
     if(!f.readbackPending)return;
     f.readbackPending=false;
-    if(f.serial<=lastFeedbackSerial_||f.serial<lastPublicationSerial_)return;
+    const bool stale=f.serial<=lastFeedbackSerial_||f.serial<lastPublicationSerial_;
     const uint32_t ng=uint32_t(catalog_.groups.size());
     const uint64_t bytes=uint64_t(8+ModelSlots+2*ng)*4;
     void* mapped{};D3D12_RANGE range{0,SIZE_T(bytes)};
@@ -353,6 +358,8 @@ void Engine::CollectFeedback(FrameWork& f){
     const auto* data=static_cast<const uint32_t*>(mapped);
 
     const uint32_t failure=data[1]|data[5];
+    f.selected=data[4];
+    if(stale&&!failure){f.feedback->Unmap(0,nullptr);return;}
     highWater_=data[2];
     if(failure){f.feedback->Unmap(0,nullptr);throw std::runtime_error("MG2 GPU allocator or selection overflow");}
     const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+8+ModelSlots,ng},{data+8+ModelSlots+ng,ng},hitCut_);
@@ -388,6 +395,7 @@ void Engine::AdvancePages(Publication& pub,WorldPoint player,const Mg2RayFrame& 
 
     const auto demandView=source_->residentRadius>0.?std::optional<ObjectView>{}:std::optional<ObjectView>{view};
     pub.requested=source_->Advance(player,remove,add,demandView,population_.Available(),&population_);
+    if(source_->populate)source_->populate(*source_,population_,cuts_,pub.retiredBlocks);
     if(population_.changed.empty())return;
     auto& changed=population_.changed;
     std::sort(changed.begin(),changed.end());

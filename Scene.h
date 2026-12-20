@@ -4,7 +4,9 @@
 #include "core/PlanetSurface.h"
 
 namespace OASIS {
+namespace Torque {struct Meter;}
 struct Scene {
+    std::shared_ptr<Torque::Meter> meter;
     MG2::SceneData models;
     std::shared_ptr<MG2::Population> world=std::make_shared<MG2::Population>();
     WorldPoint origin{};

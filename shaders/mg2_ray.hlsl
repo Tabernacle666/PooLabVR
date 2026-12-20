@@ -57,6 +57,13 @@ Primary Mg2RayPS(VOut i){
     float rayLength=length(i.ray);
     float viewZ=rcp(rayLength);
     float3 direction=i.ray*viewZ;
+#ifdef TORQUE
+    float3 cell=floor(direction*490.);
+    float seed=frac(sin(dot(cell,float3(14.75,28.171,9.89)))*29431.75);
+    float slit=abs(dot(direction,normalize(float3(-.38,1,.15))));
+    float3 mist=lerp(float3(.033,.008,.095),float3(.003,.075,.135),.5+.5*sin(direction.x*9+direction.y*7));
+    result.color.rgb=float3(.002,.004,.015)+mist*exp(-slit*6.)+float3(.63,.8,1)*smoothstep(.9988,1.,seed);
+#endif
     RayDesc ray;
     ray.Origin=traceOrigin.xyz+origin;
     ray.Direction=direction;
@@ -68,6 +75,9 @@ Primary Mg2RayPS(VOut i){
     while(q.Proceed()){}
     if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return result;
     float t=q.CommittedRayT();uint id=NvRtGetCommittedClusterID(q),instanceId=q.CommittedInstanceID();
+#ifdef TORQUE
+    if(sampling!=0)Observe(instanceId,id,q.CommittedPrimitiveIndex());
+#endif
     Cluster cluster=clusters[id];uint g=cluster.pad.x!=0?cluster.pad.x-1:cluster.group;
     Instance inst=instances[instanceId];Group group=groups[cluster.group];
     float3 center=WorldPoint(inst,group.sphere.xyz);
@@ -99,6 +109,15 @@ Primary Mg2RayPS(VOut i){
         if(test.CommittedStatus()==COMMITTED_TRIANGLE_HIT)diffuse=0;
     }
     float3 color=geos[groupGeometry[cluster.group]].color.rgb*(illumination.w+sunPosition.w*diffuse);
+#ifdef TORQUE
+    float3 albedo=geos[groupGeometry[cluster.group]].color.rgb;
+    float rim=pow(saturate(1+dot(n,direction)),3.);
+    float spec=pow(saturate(dot(n,normalize(L-direction))),68.);
+    float3 reflected=reflect(direction,n);
+    float band=smoothstep(.86,.97,cos(reflected.y*12+reflected.z*3));
+    color=albedo*(.105+diffuse*.65+rim*.8+band*.32)+spec*1.4+rim*float3(.06,.15,.23);
+    if(inst.data.x<3u)color+=albedo*(inst.transform.z>.4?1.35:.56);
+#endif
     result.color.rgb=lerp(result.color.rgb,color,transmission);
     float z=t*viewZ;
     result.depth=saturate(params.w*(params.z-z)/(z*(params.z-params.w)));

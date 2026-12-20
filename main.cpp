@@ -45,13 +45,55 @@ struct Headset {
     XrSession session{};
     XrSpace local{};
     XrSwapchain chain{};
-    bool running{},exiting{};
+    bool running{},exiting{},focused{};
+    XrActionSet controls{};
+    XrAction slider{};
+    XrPath Path(const char* name){
+        XrPath path{};
+        Xr(xrStringToPath(instance,name,&path),"Input path");
+        return path;
+    }
+    void Input(){
+        XrActionSetCreateInfo set{XR_TYPE_ACTION_SET_CREATE_INFO};
+        std::strcpy(set.actionSetName,"torque");std::strcpy(set.localizedActionSetName,"Torque");
+        Xr(xrCreateActionSet(instance,&set,&controls),"Controls");
+        XrActionCreateInfo action{XR_TYPE_ACTION_CREATE_INFO};
+        action.actionType=XR_ACTION_TYPE_VECTOR2F_INPUT;
+        std::strcpy(action.actionName,"charge");std::strcpy(action.localizedActionName,"Charge");
+        Xr(xrCreateAction(controls,&action,&slider),"Slider");
+        XrActionSuggestedBinding bindings[]{{slider,Path("/user/hand/right/input/thumbstick")},{slider,Path("/user/hand/left/input/thumbstick")}};
+        XrInteractionProfileSuggestedBinding suggestion{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        suggestion.interactionProfile=Path("/interaction_profiles/oculus/touch_controller");
+        suggestion.countSuggestedBindings=2;suggestion.suggestedBindings=bindings;
+        const auto result=xrSuggestInteractionProfileBindings(instance,&suggestion);
+        if(result!=XR_ERROR_PATH_UNSUPPORTED)Xr(result,"Touch");
+        XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        attach.countActionSets=1;attach.actionSets=&controls;
+        Xr(xrAttachSessionActionSets(session,&attach),"Attach");
+    }
+    void Adjust(Torque::Meter& meter,float dt){
+        float axis=0;
+        if(focused){
+            XrActiveActionSet active{controls,XR_NULL_PATH};
+            XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};sync.countActiveActionSets=1;sync.activeActionSets=&active;
+            if(xrSyncActions(session,&sync)==XR_SUCCESS){
+                XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};get.action=slider;
+                XrActionStateVector2f state{XR_TYPE_ACTION_STATE_VECTOR2F};
+                Xr(xrGetActionStateVector2f(session,&get,&state),"Slider");
+                if(state.isActive)axis=state.currentState.x;
+            }
+        }
+        if(GetAsyncKeyState(VK_LEFT)&0x8000)axis=-1;
+        if(GetAsyncKeyState(VK_RIGHT)&0x8000)axis=1;
+        meter.Move(axis,std::min(.05f,dt));
+    }
     static constexpr auto stereo=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
     ~Headset(){
         if(gpu.fence&&gpu.serial&&gpu.fence->GetCompletedValue()<gpu.serial)gpu.fence->SetEventOnCompletion(gpu.serial,nullptr);
         if(chain)xrDestroySwapchain(chain);
         if(local)xrDestroySpace(local);
         if(session)xrDestroySession(session);
+        if(controls)xrDestroyActionSet(controls);
         if(instance)xrDestroyInstance(instance);
     }
     void Open(Scene& scene){
@@ -98,6 +140,7 @@ struct Headset {
         Xr(xrEnumerateSwapchainImages(chain,count,&count,reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())),"D3D12 images");
         std::vector<ID3D12Resource*> textures;
         for(auto& image:images)textures.push_back(image.texture);
+        if(scene.meter)Input();
         gpu.Init(scene,textures);
     }
     bool Poll(){
@@ -109,6 +152,7 @@ struct Headset {
             if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)return false;
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             auto state=reinterpret_cast<const XrEventDataSessionStateChanged&>(event).state;
+            focused=state==XR_SESSION_STATE_FOCUSED;
             if(state==XR_SESSION_STATE_EXITING||state==XR_SESSION_STATE_LOSS_PENDING)return false;
             if(state==XR_SESSION_STATE_READY&&!running){
                 XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=stereo;
@@ -146,6 +190,7 @@ struct Headset {
             Xr(xrLocateViews(session,&locate,&tracking,2,&count,views),"Locate eyes");
             constexpr auto valid=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;
             if(count==2&&(tracking.viewStateFlags&valid)==valid){
+                if(scene.meter)Adjust(*scene.meter,float(state.predictedDisplayPeriod*1.e-9));
                 MG2::Mg2RayFrame frame{};
                 frame.dimensions[0]=gpu.width;frame.dimensions[1]=gpu.height;
                 frame.dimensions[2]=2;frame.dimensions[3]=uint32_t(gpu.serial+1);
@@ -162,6 +207,12 @@ struct Headset {
                 }
                 for(uint32_t i=0;i<2;++i){
                     Camera(frame,i,views[i]);
+                    if(scene.meter){
+                        auto& f=views[i].fov;
+                        auto* v=gpu.display.tangent[i];
+                        v[0]=std::tan(f.angleLeft);v[1]=std::tan(f.angleRight);
+                        v[2]=std::tan(f.angleDown);v[3]=std::tan(f.angleUp);
+                    }
                     submitted[i].pose=views[i].pose;submitted[i].fov=views[i].fov;
                     submitted[i].subImage={chain,{{0,0},{int32_t(gpu.width),int32_t(gpu.height)}},i};
                 }
@@ -181,9 +232,10 @@ struct Headset {
 };
 }
 
-int main(){
+int main(int argc,char** argv){
     try{
-        auto scene=OASIS::CreateScene();
+        auto scene=argc>1&&std::string(argv[1])=="torque"
+            ?OASIS::Torque::Exhibit(std::make_shared<OASIS::Torque::Meter>()):OASIS::CreateScene();
         OASIS::Headset headset;
         headset.Open(scene);
         while(headset.Poll()){

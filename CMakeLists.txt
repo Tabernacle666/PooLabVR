@@ -41,7 +41,7 @@ foreach(line IN LISTS entries)
     set(binary "${output}/shaders/${entry}.cso")
     add_custom_command(OUTPUT "${binary}"
         COMMAND "${compiler}" -I "${nvapi_SOURCE_DIR}" -E ${entry} -T ${profile} -HV 2021 -O3 -Zpr -Qstrip_debug -Qstrip_reflect -Fo "${binary}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${source}"
-        DEPENDS shaders/${source} shaders/mg2_pose.hlsli shaders/mg2_fog.hlsli shaders/entries "${compiler}"
+        DEPENDS shaders/${source} shaders/mg2_ray.hlsl shaders/mg2_pose.hlsli shaders/mg2_fog.hlsli shaders/entries "${compiler}"
         VERBATIM)
     list(APPEND programs "${binary}")
 endforeach()
@@ -52,4 +52,4 @@ set_target_properties(Coeur PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${outpu
 target_compile_definitions(Coeur PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D12)
 target_compile_options(Coeur PRIVATE /EHsc /utf-8 /bigobj /MP)
 target_include_directories(Coeur BEFORE PRIVATE "${agility_dir}/include" "${nvapi_SOURCE_DIR}")
-target_link_libraries(Coeur PRIVATE meshoptimizer openxr_loader "${nvapi_SOURCE_DIR}/amd64/nvapi64.lib" d3d12 dxgi dxguid user32)
+target_link_libraries(Coeur PRIVATE meshoptimizer openxr_loader "${nvapi_SOURCE_DIR}/amd64/nvapi64.lib" d3d12 dxgi dxguid user32 gdi32)

@@ -39,6 +39,7 @@ struct HitFeedback {uint32_t hitGroups{},eligibleGroups{};bool cutChanged{};};
 HitFeedback ApplyFeedback(const Cuts&,Residency&,std::span<const uint32_t> speciesDemand,
     std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut);
 struct Population : ObjectStream {
+    std::function<void(const Population&,PartitionedPopulation&,const Cuts&,std::vector<uint32_t>&)> populate;
     mutable std::map<ObjectAddress,Orientation> orientations;
     double maxScale=1.;
     std::span<const Instance> Range(uint32_t first,uint32_t count)const{

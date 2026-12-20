@@ -1,5 +1,5 @@
 #pragma once
-#include "Scene.h"
+#include "Panel.h"
 #include "mg2/Mg2Gpu.h"
 #include <dxgi1_6.h>
 #include <filesystem>
@@ -32,6 +32,8 @@ struct Pipeline {
     Field<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY,D3D12_PRIMITIVE_TOPOLOGY_TYPE> topology;
     Field<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS,D3D12_RT_FORMAT_ARRAY> formats;
     Field<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT,DXGI_FORMAT> depthFormat;
+    Field<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK,UINT> mask;
+    Field<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC,DXGI_SAMPLE_DESC> samples;
     Field<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VIEW_INSTANCING,D3D12_VIEW_INSTANCING_DESC> views;
 };
 
@@ -41,6 +43,7 @@ struct Renderer {
         ComPtr<ID3D12GraphicsCommandList4> list;
         MG2::FrameWork work;
         ComPtr<ID3D12Resource> ground;
+        Torque::Reading reading;
         uint64_t done{};
     };
     ComPtr<ID3D12Device5> device;
@@ -53,6 +56,8 @@ struct Renderer {
     ComPtr<ID3D12DescriptorHeap> dsv;
     MG2::Engine engine;
     Slot slots[3];
+    std::unique_ptr<Torque::Panel> panel;
+    Torque::Display display;
     uint64_t serial{};
     UINT width{},height{};
     DXGI_FORMAT format{};
@@ -129,14 +134,21 @@ struct Renderer {
             Hr(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_DEPTH_WRITE,&clear,IID_PPV_ARGS(&depth)),"Depth");
             device->CreateDepthStencilView(depth.Get(),nullptr,dsv->GetCPUDescriptorHandleForHeapStart());
         }
-        std::array<D3D12_ROOT_PARAMETER,13> params{};
+        std::array<D3D12_ROOT_PARAMETER,16> params{};
         for(UINT i=0;i<10;++i){params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[i].Descriptor.ShaderRegister=i;}
         params[10].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
         params[11].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;
         D3D12_DESCRIPTOR_RANGE range{D3D12_DESCRIPTOR_RANGE_TYPE_UAV,1,7,15,0};
         params[12].ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[12].DescriptorTable={1,&range};
-        D3D12_ROOT_SIGNATURE_DESC desc{UINT(params.size()),params.data(),0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        if(scene.meter){
+            panel=std::make_unique<Torque::Panel>();
+            panel->Open(device.Get(),queue.Get(),Shader);
+            params[13].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;params[13].Descriptor.ShaderRegister=1;
+            params[14].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[14].Descriptor.ShaderRegister=10;
+            params[15].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[15].Constants={1,0,9};
+        }
+        D3D12_ROOT_SIGNATURE_DESC desc{panel?16u:13u,params.data(),0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
         ComPtr<ID3DBlob> blob,error;
         Hr(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&error),"Stereo root");
         Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)),"Stereo signature");
@@ -145,7 +157,7 @@ struct Renderer {
         uav.Buffer.NumElements=1;uav.Buffer.StructureByteStride=256;
         device->CreateUnorderedAccessView(nullptr,nullptr,&uav,extension->GetCPUDescriptorHandleForHeapStart());
         Pipeline p;
-        p.root.data=root.Get();
+        p.root.data=root.Get();p.samples.data={1,0};p.mask.data=UINT_MAX;
         p.raster.data.FillMode=D3D12_FILL_MODE_SOLID;p.raster.data.CullMode=D3D12_CULL_MODE_NONE;
         p.raster.data.DepthClipEnable=TRUE;
         p.depth.data.DepthEnable=bool(depth);p.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
@@ -170,7 +182,7 @@ struct Renderer {
         if(depth)create(L"SurfaceVS",L"SurfacePS",surface);
         if(!scene.models.empty()){
             if(NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(device.Get(),7,15)!=NVAPI_OK)throw std::runtime_error("NV shader slot");
-            create(L"Mg2RayVS",L"Mg2RayPS",rays);
+            create(L"Mg2RayVS",panel?L"TorquePS":L"Mg2RayPS",rays);
             if(NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(device.Get(),UINT_MAX,0)!=NVAPI_OK)throw std::runtime_error("NV reset");
             auto& slot=Begin();
             auto publication=engine.Initialize(device.Get(),queue.Get(),slot.list.Get(),scene.models,scene.world,Shader);
@@ -226,13 +238,17 @@ struct Renderer {
             visible=engine.PrepareFrame(work,frame,scene.origin);
         }
         if(visible){
+            if(panel)panel->Begin(device.Get(),l,slot.reading,work,UINT(serial%3),*scene.meter,
+                std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),display);
             engine.BeginFrame(queue.Get(),l,work,frame);
             ID3D12DescriptorHeap* heaps[]{extension.Get()};
             l->SetDescriptorHeaps(1,heaps);
             engine.BindRay(l,work,root.Get(),extension->GetGPUDescriptorHandleForHeapStart());
+            if(panel)panel->Bind(l,slot.reading,display);
             l->SetPipelineState(rays.Get());
             l->DrawInstanced(3,1,0,0);
             engine.FinishFrame(l,work);
+            if(panel)panel->End(l,slot.reading,UINT(serial%3));
         }else{
             const float clear[]{.008f,.013f,.024f,1};
             l->ClearRenderTargetView(target,clear,0,nullptr);
