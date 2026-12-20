@@ -25,6 +25,8 @@ Dans **VR Solo**, le premier bouton **Quest 3S** reste visible sur chaque page. 
 
 Le lanceur réutilise ADB du déployeur précédent ou du SDK Android. Au besoin, il récupère les outils Android depuis Google. Le mode développeur du Quest et le pilote Oculus ADB sur Windows restent nécessaires. En cas de panne réseau, le lanceur propose la révision locale disponible et affiche sa version avant tout envoi. Une signature incompatible interrompt la mise à jour. Le lanceur ne désinstalle jamais le jeu.
 
+**Rapport musée** récupère la dernière visite effectuée avec **Y → Musée Vulkan / Bench** depuis la version 0.3.0. La visite fonctionne casque débranché. Une fois la conclusion affichée, rebrancher le Quest éveillé et cliquer sur le bouton. Le lanceur affiche la date et le verdict, copie le CSV dans `.oasis-local/quest3s-musee.csv`, puis ouvre le dossier. Le détail est aussi ajouté au journal USB. Cette lecture laisse la partie en cours et l’APK en place. Une visite interrompue produit un rapport incomplet. En cas de déconnexion, rebrancher et choisir **OK**.
+
 **Journal USB** ouvre `.oasis-local/quest3s.log` dans le dossier du lanceur. Il conserve les étapes horodatées, la révision, l’empreinte SHA-256 de l’APK, le modèle du casque, le résultat ADB et les messages de démarrage du jeu. Le fichier précédent est conservé lors de la rotation à 1 Mio.
 
 ## Fairlady · Atelier audio

@@ -175,6 +175,42 @@ class Deployment:
             self.serial = None
             raise Retry(f'Appareil détecté · {model}. Branche ton Quest 3S puis clique sur OK.')
 
+    def report(self):
+        """Only read the last atomically published CSV. Do not touch the running game."""
+        if not self.adb:
+            self.adb = find_adb()
+        self.connect()
+        self.stage('Lecture du musée…')
+        try:
+            text = self.call('shell', 'run-as', PACKAGE, 'cat', 'files/museum.csv')
+        except Retry as error:
+            if 'no such file' in str(error).lower():
+                raise Retry('Aucun rapport disponible. Termine la visite dans Musée Vulkan '
+                            'sur la version 0.3 ou plus récente puis clique sur OK.') from error
+            raise
+        rows = text.splitlines()
+        if (len(text) > 48000 or not 3 <= len(rows) <= 67
+                or rows[0] != 'OASIS_MUSEUM_03,unix,verdict,saturated,rooms,width,height,target_hz'
+                or not re.fullmatch(r'tour,[0-9]+,(SATURATION|FAILED_NO_SATURATION|INCOMPLETE),[0-5],5,[0-9]+,[0-9]+,72', rows[1])
+                or rows[2] != 'room,level,units,amount,frames,seconds,fps,late,worst_interval_ms,cpu_prepare_record_submit_ms,gpu_ms,exit'
+                or any(not re.fullmatch(r'[1-5],[0-9]+,(cups|butterflies|glass|draws|harmonics),'
+                                        r'[0-9]+,[0-9]+,[0-9.]+,[0-9.]+,[0-9]+,[0-9.]+,[0-9.]+,[0-9.]*,'
+                                        r'(step|guard|saturated|ceiling|interrupted)', line) for line in rows[3:])):
+            raise RuntimeError('Rapport du musée non reconnu. Copie locale conservée.')
+        path = journal().with_name('quest3s-musee.csv')
+        tmp = path.with_suffix('.tmp')
+        try:
+            tmp.write_text(text + '\n', encoding='ascii')
+            tmp.replace(path)
+        except PermissionError as error:
+            raise Retry('Ferme le rapport ouvert dans Windows puis clique sur OK.') from error
+        fields = rows[1].split(',')
+        stamp = datetime.fromtimestamp(int(fields[1])).strftime('%d/%m %H:%M')
+        result = {'INCOMPLETE': 'Visite interrompue', 'FAILED_NO_SATURATION': 'Échec · aucune saturation',
+                  'SATURATION': f'{fields[3]} salle(s) saturée(s) sur 5'}[fields[2]]
+        log(f'Musée · {stamp} · {result} · {path.name}\n{text}')
+        return f'{stamp} · {result}'
+
     def process(self):
         pid = self.call('shell', 'pidof', PACKAGE, optional=True)
         return pid if pid.isdigit() else ''

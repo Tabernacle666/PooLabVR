@@ -44,6 +44,27 @@ class QuestUSB(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
+    def test_museum_usb_retry_and_read_without_redeploy(self):
+        self.csv = ''
+        self.usb = 'offline'
+        with self.assertRaises(quest.Retry):
+            self.job.report()
+        self.usb = 'device'
+        with self.assertRaisesRegex(quest.Retry, 'Aucun rapport'):
+            self.job.report()
+        self.csv = ('OASIS_MUSEUM_03,unix,verdict,saturated,rooms,width,height,target_hz\n'
+                    'tour,1797780000,SATURATION,1,5,1680,1760,72\n'
+                    'room,level,units,amount,frames,seconds,fps,late,worst_interval_ms,cpu_prepare_record_submit_ms,gpu_ms,exit\n'
+                    '1,3,cups,1000,18,0.500,36.000,18,27.800,1.215,,saturated')
+        self.assertIn('1 salle', self.job.report())
+        path = quest.journal().with_name('quest3s-musee.csv')
+        self.assertEqual(path.read_text().strip(), self.csv)
+        self.csv = 'invalid'
+        with self.assertRaises(RuntimeError):
+            self.job.report()
+        self.assertIn('1000', path.read_text())
+        self.assertFalse(any('install' in args or 'am' in args for args in self.calls))
+
     def commit(self):
         ws.git(self.root, 'add', '.')
         ws.git(self.root, 'commit', '-m', 'test')
@@ -62,6 +83,8 @@ class QuestUSB(unittest.TestCase):
         op = args[3:]
         if op[:2] == ['shell', 'getprop']:
             return reply(self.model if op[2].endswith('model') else self.code)
+        if op == ['shell', 'run-as', quest.PACKAGE, 'cat', 'files/museum.csv']:
+            return reply(self.csv) if self.csv else reply(err='No such file or directory', code=1)
         if op[0] == 'install':
             self.assertEqual(op[1], '-r')
             self.assertEqual(Path(op[2]).read_bytes(), self.binary)

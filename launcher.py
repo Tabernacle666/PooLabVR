@@ -83,6 +83,7 @@ class Launcher:
         tk.Label(vr_header, text='VR SOLO', bg=INK, fg=MINT,
                  font=('Segoe UI', 12, 'bold')).pack(side='left')
         self.button(vr_header, 'usb-log', 'Journal USB', 9).pack(side='right', padx=4)
+        self.button(vr_header, 'museum', 'Rapport musée', 9).pack(side='right', padx=4)
         self.grid = tk.Frame(self.body, bg=INK)
         self.grid.pack(fill='both', expand=True)
         for i in range(3):
@@ -168,7 +169,7 @@ class Launcher:
         self.buttons['next'].config(text=f'{self.page+1} / {self.last+1}   ›')
         if self.last:
             self.visible.extend(['prev', 'next'])
-        self.visible.extend(['update', 'refresh', 'quit', 'usb-log'])
+        self.visible.extend(['update', 'refresh', 'quit', 'usb-log', 'museum'])
         if self.cursor not in self.visible:
             self.cursor = 'solo'
         for key in self.visible + ['prev', 'next']:
@@ -179,7 +180,7 @@ class Launcher:
                 state = self.states.get(branch)
                 disabled = (not state or self.scanning or branch in self.busy
                             or (self.active is not None and state.action == 'Jouer'))
-            elif key == 'quest':
+            elif key in ('quest', 'museum'):
                 disabled = self.active is not None or self.scanning
             elif key == 'fairlady':
                 disabled = self.active is not None
@@ -267,7 +268,7 @@ class Launcher:
         stage('Pull')
         self.submit(lambda: ws.update_launcher(lambda name: self.events.put((stage, name))), done)
 
-    def deploy_quest(self):
+    def deploy_quest(self, report=False):
         self.active = 'quest'
 
         def stage(label):
@@ -275,6 +276,7 @@ class Launcher:
             self.status.config(text='Quest 3S · ' + label)
 
         job = quest.Deployment(lambda label: self.events.put((stage, label)))
+        operation = job.report if report else job.run
 
         def finish(f):
             error = f.exception()
@@ -284,14 +286,15 @@ class Launcher:
                 stage('En attente · OK pour reprendre')
                 if messagebox.askokcancel('OASIS · Quest 3S', str(error), parent=self.root):
                     stage('Reprise…')
-                    self.submit(job.run, finish)
+                    self.submit(operation, finish)
                     return
             self.busy.pop('quest', None)
             self.active = None
             if error:
-                self.quest_label = 'Réessayer par USB'
+                if not report:
+                    self.quest_label = 'Réessayer par USB'
                 if isinstance(error, quest.Retry):
-                    self.status.config(text='Déploiement arrêté · Journal USB disponible')
+                    self.status.config(text='Opération USB arrêtée · Journal USB disponible')
                     try:
                         quest.log('Annulation depuis le lanceur')
                     except OSError:
@@ -299,6 +302,12 @@ class Launcher:
                 else:
                     self.status.config(text='Quest 3S · ' + str(error)[-140:])
                     messagebox.showerror('OASIS · Quest 3S', str(error), parent=self.root)
+            elif report:
+                self.status.config(text=f'Musée · {f.result()} · .oasis-local/quest3s-musee.csv')
+                try:
+                    os.startfile(str(quest.journal().parent))
+                except OSError:
+                    pass
             else:
                 self.quest_sent = job.target
                 self.quest_label = 'Stéréo OK · Redéployer'
@@ -306,7 +315,7 @@ class Launcher:
             self.draw()
 
         stage('Préparation…')
-        self.submit(job.run, finish)
+        self.submit(operation, finish)
 
     def invoke(self, key, port=None):
         if self.buttons[key]['state'] == 'disabled':
@@ -314,6 +323,8 @@ class Launcher:
         self.cursor = key
         if key == 'quest':
             return self.deploy_quest()
+        if key == 'museum':
+            return self.deploy_quest(report=True)
         if key == 'usb-log':
             try:
                 if quest.journal().is_file():
