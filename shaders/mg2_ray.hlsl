@@ -45,7 +45,7 @@ VOut Mg2RayVS(uint id:SV_VertexID,uint eye:SV_ViewID){
     o.ray=(ndc.x*a+ndc.y*b+c)/dot(x,a);
     return o;
 }
-float MaxInstanceScale(Instance i){float3 s=Mg2Scale(i);return max(s.x,s.y);}
+float MaxInstanceScale(Instance i){float3 s=Mg2Scale(i);return max(s.z,max(s.x,s.y));}
 float3 WorldPoint(Instance i,float3 p){return Mg2Rotate(i,p*Mg2Scale(i))+Mg2Anchor(i)+renderCenters[Mg2PartitionId(i)];}
 struct Primary { float4 color:SV_Target; float depth:SV_Depth; };
 Primary Mg2RayPS(VOut i){

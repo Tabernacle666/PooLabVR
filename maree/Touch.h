@@ -1,0 +1,126 @@
+#pragma once
+#include "Save.h"
+#include <openxr/openxr.h>
+#include <cstring>
+
+namespace OASIS::Maree {
+struct Touch {
+    XrActionSet set{};
+    XrAction sticks[2]{}, buttons[4]{}, values[3]{}, aim{};
+    XrSpace pointer{};
+    std::optional<V> anchor;
+    static void ok(XrResult r) {
+        if (XR_FAILED(r)) throw std::runtime_error("Touch XR " + std::to_string(r));
+    }
+    void open(XrInstance instance, XrSession session) {
+        XrActionSetCreateInfo ci{XR_TYPE_ACTION_SET_CREATE_INFO};
+        std::strcpy(ci.actionSetName, "maree");
+        std::strcpy(ci.localizedActionSetName, "Maree inverse");
+        ok(xrCreateActionSet(instance, &ci, &set));
+        auto path = [&](const std::string& name) {
+            XrPath p;
+            ok(xrStringToPath(instance, name.c_str(), &p));
+            return p;
+        };
+        std::vector<XrActionSuggestedBinding> bindings;
+        auto make = [&](XrAction& handle, const char* name, XrActionType type, bool left, const char* input) {
+            XrActionCreateInfo ac{XR_TYPE_ACTION_CREATE_INFO};
+            ac.actionType = type;
+            std::strcpy(ac.actionName, name);
+            std::strcpy(ac.localizedActionName, name);
+            ok(xrCreateAction(set, &ac, &handle));
+            auto prefix = left ? "/user/hand/left/input/" : "/user/hand/right/input/";
+            bindings.push_back({handle, path(std::string(prefix) + input)});
+        };
+        make(sticks[0], "deplacement", XR_ACTION_TYPE_VECTOR2F_INPUT, true, "thumbstick");
+        make(sticks[1], "orientation", XR_ACTION_TYPE_VECTOR2F_INPUT, false, "thumbstick");
+        make(buttons[0], "armee", XR_ACTION_TYPE_BOOLEAN_INPUT, false, "a/click");
+        make(buttons[1], "annuler", XR_ACTION_TYPE_BOOLEAN_INPUT, false, "b/click");
+        make(buttons[2], "temps", XR_ACTION_TYPE_BOOLEAN_INPUT, true, "x/click");
+        make(buttons[3], "echelles", XR_ACTION_TYPE_BOOLEAN_INPUT, true, "y/click");
+        make(values[0], "ordre", XR_ACTION_TYPE_FLOAT_INPUT, false, "trigger/value");
+        make(values[1], "saisir", XR_ACTION_TYPE_FLOAT_INPUT, false, "squeeze/value");
+        make(values[2], "monter", XR_ACTION_TYPE_FLOAT_INPUT, true, "trigger/value");
+        make(aim, "viseur", XR_ACTION_TYPE_POSE_INPUT, false, "aim/pose");
+        XrInteractionProfileSuggestedBinding profile{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
+        profile.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
+        profile.suggestedBindings = bindings.data();
+        profile.countSuggestedBindings = uint32_t(bindings.size());
+        ok(xrSuggestInteractionProfileBindings(instance, &profile));
+        XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
+        attach.countActionSets = 1;
+        attach.actionSets = &set;
+        ok(xrAttachSessionActionSets(session, &attach));
+        XrActionSpaceCreateInfo space{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+        space.action = aim;
+        space.poseInActionSpace.orientation.w = 1;
+        ok(xrCreateActionSpace(session, &space, &pointer));
+    }
+    static V vec(XrVector3f v) { return {v.x, v.y, v.z}; }
+    static Q quat(XrQuaternionf q) { return {q.x, q.y, q.z, q.w}; }
+    void update(Scene& scene, XrSession session, XrSpace local, XrTime time, bool focused, XrView* views) {
+        auto& g = *scene.game;
+        Input in;
+        in.head = (vec(views[0].pose.position) + vec(views[1].pose.position)) * .5f;
+        in.look = quat(views[0].pose.orientation).turn({0, 0, -1});
+        in.aim = in.head;
+        in.dir = in.look;
+        XrActiveActionSet active{set, XR_NULL_PATH};
+        XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
+        sync.countActiveActionSets = 1;
+        sync.activeActionSets = &active;
+        if (focused && xrSyncActions(session, &sync) == XR_SUCCESS) {
+            in.focus = true;
+            XrActionStateGetInfo get{XR_TYPE_ACTION_STATE_GET_INFO};
+            for (int i = 0; i < 2; i++) {
+                get.action = sticks[i];
+                XrActionStateVector2f stick{XR_TYPE_ACTION_STATE_VECTOR2F};
+                ok(xrGetActionStateVector2f(session, &get, &stick));
+                auto dead = [](float v) { return std::copysign(sat((std::abs(v) - .24f) / .76f), v); };
+                if (stick.isActive) {
+                    (i ? in.rx : in.lx) = dead(stick.currentState.x);
+                    (i ? in.ry : in.ly) = dead(stick.currentState.y);
+                }
+            }
+            bool* buttonsOut[] = {&in.a, &in.b, &in.x, &in.y};
+            for (int i = 0; i < 4; i++) {
+                get.action = buttons[i];
+                XrActionStateBoolean value{XR_TYPE_ACTION_STATE_BOOLEAN};
+                ok(xrGetActionStateBoolean(session, &get, &value));
+                *buttonsOut[i] = value.isActive && value.currentState;
+            }
+            auto read = [&](XrAction a) {
+                get.action = a;
+                XrActionStateFloat value{XR_TYPE_ACTION_STATE_FLOAT};
+                ok(xrGetActionStateFloat(session, &get, &value));
+                return value.isActive ? value.currentState : 0.f;
+            };
+            in.trigger = read(values[0]) > (g.prev.trigger ? .31f : .64f);
+            in.grip = read(values[1]);
+            in.lift = read(values[2]);
+            XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+            ok(xrLocateSpace(pointer, local, time, &loc));
+            if (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)
+                in.dir = quat(loc.pose.orientation).turn({0, 0, -1});
+            if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) in.aim = vec(loc.pose.position);
+        }
+        if (!anchor || (g.menu && in.trigger && !g.prev.trigger && g.key() == 105)) anchor = in.head;
+        in.head = *anchor;
+        g.stepFrame(double(time) * 1.e-9, in);
+        if (g.destination != g.sector) {
+            Archive::travel(g);
+            g.cameraPose(in);
+        }
+        display(g);
+        scene.origin = {g.camera.x, g.camera.y, g.camera.z};
+        scene.light = scene.origin + WorldPoint{-1000, 360, -310};
+        for (int i = 0; i < 2; i++) {
+            auto& pose = views[i].pose;
+            auto p = g.rig.turn(vec(pose.position) - in.head) * g.scale;
+            auto q = g.rig * quat(pose.orientation);
+            pose.position = {p.x, p.y, p.z};
+            pose.orientation = {q.x, q.y, q.z, q.w};
+        }
+    }
+};
+}

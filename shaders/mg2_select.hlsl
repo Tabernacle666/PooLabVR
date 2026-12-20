@@ -34,7 +34,7 @@ uint DemandWords(){return (counts.z+31u)/32u;}
 uint DemandIndex(uint partition,uint word){return word*ptlas.z+partition;}
 
 StructuredBuffer<float3> renderCenters:register(t5);
-float maxScale(Instance i){float3 s=Mg2Scale(i);return max(s.x,s.y);}
+float maxScale(Instance i){float3 s=Mg2Scale(i);return max(s.z,max(s.x,s.y));}
 float3 worldPosition(Instance i,float3 p){
     return Mg2Rotate(i,p*Mg2Scale(i))+Mg2Anchor(i)+renderCenters[Mg2PartitionId(i)];
 }

@@ -5,7 +5,9 @@ struct Instance {float4 transform;uint4 data;float y,pitch,roll;};
 uint Mg2PartitionId(Instance i){return i.data.z;}
 float3 Mg2Anchor(Instance i){return float3(i.transform.x,i.y,i.transform.y);}
 float3 Mg2Scale(Instance i){
-    return float3(i.transform.z,i.transform.z,i.transform.z);
+    uint v=i.data.w;
+    if((v&0x80000000u)!=0)return i.transform.z*float3((v>>8)&2047u,(v>>19)&2047u,2047u)/2047.;
+    return i.transform.zzz;
 }
 float3 Mg2RotateY(float3 p,float a){
     float c=cos(a),s=sin(a);return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);

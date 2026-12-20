@@ -3,6 +3,10 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <cstdio>
+#include "maree/Touch.h"
+#include "maree/Save.h"
+#include "maree/Audio.h"
+#include "maree/FrameCost.h"
 
 extern "C" {
 __declspec(dllexport) extern const UINT D3D12SDKVersion=620;
@@ -40,6 +44,8 @@ void Camera(MG2::Mg2RayFrame& frame,int eye,const XrView& view){
 
 struct Headset {
     Renderer gpu;
+    Maree::Touch touch;
+    Maree::FrameCost cost;
     XrInstance instance{};
     XrSystemId system{};
     XrSession session{};
@@ -91,8 +97,10 @@ struct Headset {
     ~Headset(){
         if(gpu.fence&&gpu.serial&&gpu.fence->GetCompletedValue()<gpu.serial)gpu.fence->SetEventOnCompletion(gpu.serial,nullptr);
         if(chain)xrDestroySwapchain(chain);
+        if(touch.pointer)xrDestroySpace(touch.pointer);
         if(local)xrDestroySpace(local);
         if(session)xrDestroySession(session);
+        if(touch.set)xrDestroyActionSet(touch.set);
         if(controls)xrDestroyActionSet(controls);
         if(instance)xrDestroyInstance(instance);
     }
@@ -141,6 +149,7 @@ struct Headset {
         std::vector<ID3D12Resource*> textures;
         for(auto& image:images)textures.push_back(image.texture);
         if(scene.meter)Input();
+        if(scene.game){touch.open(instance,session);cost.open();}
         gpu.Init(scene,textures);
     }
     bool Poll(){
@@ -195,6 +204,12 @@ struct Headset {
                 frame.dimensions[0]=gpu.width;frame.dimensions[1]=gpu.height;
                 frame.dimensions[2]=2;frame.dimensions[3]=uint32_t(gpu.serial+1);
                 frame.params[0]=scene.error;frame.params[2]=100000000.f;frame.params[3]=.035f;
+                XrView renderEyes[2]{views[0],views[1]};
+                if(scene.game){
+                    cost.begin();
+                    touch.update(scene,session,local,end.displayTime,focused,renderEyes);
+                    frame.params[3]*=scene.game->scale;
+                }
                 auto sun=RelativeTo(scene.light,scene.origin);
                 frame.sunPosition[0]=sun.x;frame.sunPosition[1]=sun.y;frame.sunPosition[2]=sun.z;frame.sunPosition[3]=.84f;
                 frame.illumination[3]=.16f;
@@ -206,7 +221,7 @@ struct Headset {
                     frame.fogOptics[0]=scene.fog;frame.fogOptics[1]=scene.fogAltitude;
                 }
                 for(uint32_t i=0;i<2;++i){
-                    Camera(frame,i,views[i]);
+                    Camera(frame,i,renderEyes[i]);
                     if(scene.meter){
                         auto& f=views[i].fov;
                         auto* v=gpu.display.tangent[i];
@@ -217,11 +232,14 @@ struct Headset {
                     submitted[i].subImage={chain,{{0,0},{int32_t(gpu.width),int32_t(gpu.height)}},i};
                 }
                 uint32_t index{};
+                if(scene.game)cost.prepared();
                 XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
                 Xr(xrAcquireSwapchainImage(chain,&acquire,&index),"Acquire");
                 XrSwapchainImageWaitInfo ready{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};ready.timeout=XR_INFINITE_DURATION;
                 Xr(xrWaitSwapchainImage(chain,&ready),"Wait image");
+                if(scene.game)cost.acquired();
                 gpu.Draw(scene,index,frame,end.displayTime);
+                if(scene.game)cost.submitted(scene.game->mode);
                 XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 Xr(xrReleaseSwapchainImage(chain,&release),"Release");
                 end.layers=&base;end.layerCount=1;
@@ -234,14 +252,37 @@ struct Headset {
 
 int main(int argc,char** argv){
     try{
-        auto scene=argc>1&&std::string(argv[1])=="torque"
-            ?OASIS::Torque::Exhibit(std::make_shared<OASIS::Torque::Meter>()):OASIS::CreateScene();
+        using namespace OASIS::Maree;
+        std::string name=argc>1?argv[1]:"cube";
+        OASIS::Scene scene;
+        if(name=="cube")scene=OASIS::CreateScene();
+        else if(name=="torque")scene=OASIS::Torque::Exhibit(std::make_shared<OASIS::Torque::Meter>());
+        else{
+            const std::map<std::string,Mode> modes{{"strategie",Strategy},{"marche",Walk},{"vol",Flight},{"tactique",Tactics}};
+            if(!modes.contains(name))throw std::invalid_argument("cube | torque | strategie | marche | vol | tactique");
+            uint32_t seed=argc>2?uint32_t(std::stoul(argv[2])):1993u;
+            stage(scene,std::make_shared<Game>(modes.at(name),seed));
+        }
+        std::filesystem::path save;
+        Sound sound;
+        if(scene.game){
+            save="maree-"+std::to_string(scene.game->w.seed)+".sav";
+            Archive::restore(*scene.game,save);
+            sound.open();
+        }
         OASIS::Headset headset;
         headset.Open(scene);
         while(headset.Poll()){
-            if(headset.running)headset.Frame(scene);
+            if(headset.running){
+                headset.Frame(scene);
+                if(scene.game&&headset.focused)sound.play(*scene.game);
+                if(scene.game&&scene.game->quit&&!headset.exiting){
+                    OASIS::Xr(xrRequestExitSession(headset.session),"Exit session");headset.exiting=true;
+                }
+            }
             else Sleep(10);
         }
+        if(scene.game)Archive::save(*scene.game,save);
     }catch(const std::exception& e){
         std::fprintf(stderr,"%s\n",e.what());
         return 1;

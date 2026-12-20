@@ -17,3 +17,4 @@ surface.hlsl SurfaceVS vs_6_6
 surface.hlsl SurfacePS ps_6_6
 torque.hlsl TorquePS ps_6_6
 ledger.hlsl ClearLedger cs_6_6
+maree.hlsl MareePS ps_6_6

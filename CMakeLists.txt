@@ -52,4 +52,11 @@ set_target_properties(Coeur PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${outpu
 target_compile_definitions(Coeur PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D12)
 target_compile_options(Coeur PRIVATE /EHsc /utf-8 /bigobj /MP)
 target_include_directories(Coeur BEFORE PRIVATE "${agility_dir}/include" "${nvapi_SOURCE_DIR}")
-target_link_libraries(Coeur PRIVATE meshoptimizer openxr_loader "${nvapi_SOURCE_DIR}/amd64/nvapi64.lib" d3d12 dxgi dxguid user32 gdi32)
+target_link_libraries(Coeur PRIVATE meshoptimizer openxr_loader "${nvapi_SOURCE_DIR}/amd64/nvapi64.lib" d3d12 dxgi dxguid user32 gdi32 winmm)
+
+add_executable(MareeLogic EXCLUDE_FROM_ALL tests/logic.cpp)
+add_executable(MareeMeasure EXCLUDE_FROM_ALL tests/measure.cpp mg2/Mg2Catalog.cpp mg2/Mg2Cuts.cpp)
+target_link_libraries(MareeMeasure PRIVATE meshoptimizer)
+foreach(program MareeLogic MareeMeasure)
+    target_compile_options(${program} PRIVATE /EHsc /utf-8 /bigobj)
+endforeach()

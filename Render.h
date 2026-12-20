@@ -1,4 +1,5 @@
 #pragma once
+#include "maree/Stage.h"
 #include "Panel.h"
 #include "mg2/Mg2Gpu.h"
 #include <dxgi1_6.h>
@@ -42,7 +43,7 @@ struct Renderer {
         ComPtr<ID3D12CommandAllocator> allocator;
         ComPtr<ID3D12GraphicsCommandList4> list;
         MG2::FrameWork work;
-        ComPtr<ID3D12Resource> ground;
+        ComPtr<ID3D12Resource> ground,board;
         Torque::Reading reading;
         uint64_t done{};
     };
@@ -148,7 +149,13 @@ struct Renderer {
             params[14].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[14].Descriptor.ShaderRegister=10;
             params[15].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[15].Constants={1,0,9};
         }
-        D3D12_ROOT_SIGNATURE_DESC desc{panel?16u:13u,params.data(),0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        if(scene.game){
+            params[13].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+            params[13].Descriptor.ShaderRegister=10;
+            for(auto& slot:slots)slot.board=Torque::Panel::Buffer(device.Get(),sizeof(Maree::Console),
+                D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+        }
+        D3D12_ROOT_SIGNATURE_DESC desc{panel?16u:scene.game?14u:13u,params.data(),0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
         ComPtr<ID3DBlob> blob,error;
         Hr(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,&error),"Stereo root");
         Hr(device->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&root)),"Stereo signature");
@@ -182,7 +189,7 @@ struct Renderer {
         if(depth)create(L"SurfaceVS",L"SurfacePS",surface);
         if(!scene.models.empty()){
             if(NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(device.Get(),7,15)!=NVAPI_OK)throw std::runtime_error("NV shader slot");
-            create(L"Mg2RayVS",panel?L"TorquePS":L"Mg2RayPS",rays);
+            create(L"Mg2RayVS",panel?L"TorquePS":scene.game?L"MareePS":L"Mg2RayPS",rays);
             if(NvAPI_D3D12_SetNvShaderExtnSlotSpaceLocalThread(device.Get(),UINT_MAX,0)!=NVAPI_OK)throw std::runtime_error("NV reset");
             auto& slot=Begin();
             auto publication=engine.Initialize(device.Get(),queue.Get(),slot.list.Get(),scene.models,scene.world,Shader);
@@ -245,6 +252,13 @@ struct Renderer {
             l->SetDescriptorHeaps(1,heaps);
             engine.BindRay(l,work,root.Get(),extension->GetGPUDescriptorHandleForHeapStart());
             if(panel)panel->Bind(l,slot.reading,display);
+            if(scene.game){
+                void* dst{};D3D12_RANGE none{};
+                Hr(slot.board->Map(0,&none,&dst),"Maree display");
+                std::memcpy(dst,&scene.game->console,sizeof(Maree::Console));
+                slot.board->Unmap(0,nullptr);
+                l->SetGraphicsRootShaderResourceView(13,slot.board->GetGPUVirtualAddress());
+            }
             l->SetPipelineState(rays.Get());
             l->DrawInstanced(3,1,0,0);
             engine.FinishFrame(l,work);

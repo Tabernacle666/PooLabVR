@@ -5,7 +5,9 @@
 
 namespace OASIS {
 namespace Torque {struct Meter;}
+namespace Maree {struct Game;}
 struct Scene {
+    std::shared_ptr<Maree::Game> game;
     std::shared_ptr<Torque::Meter> meter;
     MG2::SceneData models;
     std::shared_ptr<MG2::Population> world=std::make_shared<MG2::Population>();
