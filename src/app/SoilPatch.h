@@ -181,6 +181,17 @@ class SoilPatch {
     std::shared_ptr<const std::vector<FieldMaterial>> fieldMap_;
     std::function<FieldMaterial(int64_t,int64_t)> fieldProvider_;
     std::function<FieldMaterial(SoilCellKey)> cellProvider_;
+    // Negative values leave the original field recipe untouched.
+    std::function<double(SoilCellKey,bool)> river_;
+    void ConditionBed(SoilCellKey k,SoilColumn& c)const{
+        if(!river_||!c.layered||c.thicknessM<=c.looseM)return;
+        const double wet=river_(k,true);
+        if(wet<0.)return;
+        // Exposure hardens the alluvium. Keep the separate deposited layer,
+        // pore pressure, compaction, mass and tyre history intact.
+        c.history.dryEarthFraction=1.-wet;
+        c.history.forgivingMudFraction=wet;
+    }
     bool HasField()const noexcept{return bool(fieldMap_)||bool(fieldProvider_);}
     int64_t fieldWidth_{},fieldHeight_{};
     static constexpr double FieldTileM=2.;
@@ -208,6 +219,9 @@ class SoilPatch {
         SoilColumn c{};if(!InCore(k))return c;
         const auto m=FieldAt(k);
         c.layered=true;
+        if(river_&&river_(k,true)>=0.){
+            c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);return c;
+        }
         switch(m){
         case FieldMaterial::Mud:c.thicknessM=.01;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
         case FieldMaterial::Outcrop:break; // rigid mineral support, no mobile mass
@@ -318,6 +332,7 @@ class SoilPatch {
         auto it=edited_.lower_bound(k);
         if(it==edited_.end()||it->first!=k)it=edited_.emplace_hint(it,k,Initial(k));
         auto& c=it->second;
+        ConditionBed(k,c);
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     unsigned SurfaceKindOf(SoilCellKey key,const SoilColumn& c)const{
@@ -435,7 +450,9 @@ public:
         if(fieldProvider_)return fieldProvider_(x,z);
         return (*fieldMap_)[size_t(z*fieldWidth_+x)];
     }
+    void BindRiver(std::function<double(SoilCellKey,bool)> sample){river_=std::move(sample);}
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{
+        if(river_&&river_(k,true)>=0.)return FieldMaterial::PlanetMud;
         if(cellProvider_&&InCore(k))return cellProvider_(k);
         return FieldTile(int64_t(std::floor((k.x+.5)*cellM_/FieldTileM)),
                          int64_t(std::floor((k.y+.5)*cellM_/FieldTileM)));
@@ -476,6 +493,7 @@ public:
         return IceBaseFriction+.48*cover*cover;
     }
     double WaterDepth(SoilCellKey k)const{
+        if(river_)if(const double depth=river_(k,false);depth>=0.)return depth;
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
@@ -567,6 +585,7 @@ public:
     SoilColumn Read(SoilCellKey k) const {
         const auto it = edited_.find(k);
         auto c=it==edited_.end()?Initial(k):it->second;
+        ConditionBed(k,c);
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     double SurfaceDelta(SoilCellKey k) const {

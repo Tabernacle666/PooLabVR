@@ -1,4 +1,5 @@
 #include "ForestPopulation.h"
+#include "KenogamiSurvey.h"
 #include "../forest/PlantStock.h"
 #include "BotanicalVariation.h"
 #include "OrganicForest.h"
@@ -72,6 +73,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             if(EarthFreeRoam()){
                 const auto relative=PlantStock::Global(root-stock.body.center,face);
                 geo=ActiveEarthAtlas->At(relative);
+                if(ReceptionHasCrops()&&(!KenogamiSurvey::Wooded(geo)||
+                   !KenogamiSurvey::InArea(relative)||
+                   (relative-KenogamiSurvey::Centre()).Length()<12.))continue;
                 if(geo.TreeWeight()<=0.f)continue;
                 if(geo.Tropical())d=std::max(d,.75f); // existing HIGH recipe
                 d*=geo.TreeWeight();                   // MED remains the normal dense forest
@@ -211,9 +215,16 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const double py=!face&&TerritorialCatalog::Valid(cell)?territory.Support(px,pz):stock.body.TangentHeight(px,pz);
                 const XMFLOAT3 pos{float(px),float(py),float(pz)};
                 if(!std::isfinite(pos.y)||(!FirstPlanetReception&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
+                EarthCover crop=EarthCover::None;
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
-                    if(!ActiveEarthAtlas->At(relative).Grass())continue;
+                    const auto geo=ActiveEarthAtlas->At(relative);
+                    if(!geo.Grass())continue;
+                    if(ReceptionHasCrops()){
+                        if(!KenogamiSurvey::InArea(relative)||
+                           !KenogamiSurvey::CropHeight(geo.land)||geo.bank> -5.f)continue;
+                        crop=geo.land;
+                    }
                 }else if(FirstPlanetReception){
                     const auto world=stock.body.center+PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+5.)continue;
@@ -223,13 +234,13 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                const float height=crop!=EarthCover::None?KenogamiSurvey::CropHeight(crop):FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 const auto offset=RelativeTo({px,py,pz},anchor);
                 plants.push_back({offset.x,offset.z,1.f,yaw,
-                    grassModel,id,0u,GrassAttribute(height,low),offset.y});
+                    grassModel,id,0u,GrassAttribute(height,low,uint32_t(crop)),offset.y});
             }
         }
         const auto& body=territory.Body();

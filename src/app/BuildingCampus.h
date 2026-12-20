@@ -322,9 +322,16 @@ public:
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
         if(EarthFreeRoam()){
             const auto& body=Territory().Body();
-            const auto p=body.center+(offset==0.f?KenogamiLaunch::Beach():KenogamiLaunch::Quad());
+            const auto p=body.center+(KenoMode==KenoPass::Beach?
+                (offset==0.f?KenogamiLaunch::Beach():KenogamiLaunch::Quad()):
+                (offset==0.f?KenogamiSurvey::Player():KenogamiSurvey::Quad()));
             const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
             if(!contact||ActiveEarthAtlas->At(p-body.center).Water())Fail("TERRE Kenogami spawn not on land");
+            if(KenoMode!=KenoPass::Beach&&ActivePlanetSoil){
+                ActivePlanetSoil->Admit(*contact);
+                if(const auto floor=ActivePlanetSoil->Floor(*contact))
+                    return {float(floor->x),float(floor->y),float(floor->z)};
+            }
             return {float(contact->x),float(contact->y),float(contact->z)};
         }
         const auto b=terrain_.Bounds();
@@ -476,6 +483,7 @@ public:
         if(changed)++revision_;
     }
     void AtmosphereContext(FrameInput& input,bool squareFog=false){
+        input.river.reset();
         input.forestExterior=false;
         input.forestFogExtension={};
         input.radialAir={};
@@ -489,6 +497,28 @@ public:
                 const auto up=body.Up(head);
                 double height=body.Altitude(head);
                 if(EarthFreeRoam()){
+                    if(ActivePlanetSoil)if(const auto* region=ActivePlanetSoil->Flowing()){
+                        const auto& chart=*region->river;
+                        const auto& flow=chart.flow;
+                        auto image=std::make_shared<RiverImage>();
+                        image->origin=region->Position(chart.center,chart.datum);
+                        const auto axis=[](WorldPoint d,double w){return XMFLOAT4{float(d.x),float(d.y),float(d.z),float(w)};};
+                        const auto a=chart.along;
+                        image->axes={axis(region->east*a.x+region->north*a.y,RiverReach::Half),
+                                     axis(region->up,flow.grade),
+                                     axis(region->north*a.x-region->east*a.y,RiverReach::Bank)};
+                        double low=0.,high=0.;
+                        static_assert(RiverReach::Count==64*40);
+                        for(int i=0;i<RiverReach::Count;++i){
+                            const auto& c=flow.Cells()[i];
+                            image->cells[i]=flow.Pack(i);
+                            if(c.water<.001)continue;
+                            const double h=c.Level()+flow.grade*RiverReach::Center(i).s;
+                            low=std::min(low,h-c.water);high=std::max(high,h);
+                        }
+                        image->bounds={float(low-.05),float(high+.05),float(flow.radius),float(RiverReach::Dx)};
+                        input.river=std::move(image);
+                    }
                     input.earthSurface=true;
                     input.earthAltitude=float(height);
                     const auto geo=ActiveEarthAtlas->At(head-body.center);

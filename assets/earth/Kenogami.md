@@ -102,3 +102,54 @@ cmake -DSOURCE_ROOT=assets/earth -DTARGET_ROOT=earth-test -P tools/stage_earth.c
 c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_cover.cpp -o cover-test
 ./cover-test earth-test ids.bin
 ```
+
+## Essai de barrage en amont du lac Moïse
+
+Ouvrir `Kenogami.bat` sous Windows ou lancer directement l’une des commandes suivantes. Les boutons démarrent des sessions distinctes. Les ressources végétales sont choisies avant le chargement de la scène.
+
+| Commande | Contenu de la session |
+| --- | --- |
+| `run.bat` | Plage habituelle du Kéno, SPX et FourTrax, sans végétation |
+| `run.bat riviere` | Départ à pied sur la berge du tronçon pilote, FourTrax à proximité |
+| `run.bat bassin` | Même essai et détection locale des autres tronçons admissibles du triangle |
+| `run.bat champs` | Bassin et hautes herbes colorées selon les cultures et pâturages cartographiés |
+| `run.bat boise` | Champs et arbres dans les boisés et lisières identifiés, avec dégagement autour du départ |
+
+À pied, appuyer sur **A à droite** pour passer de Basalt au MatterGun Scoria. Près du tronçon actif, la version **orange** dépose 85 L de gravier et de terre par tir. Viser en contrebas et balayer plusieurs fois la même ligne d’une berge à l’autre en tenant la gâchette droite environ sept secondes. L’axe de visée intersecte la pente du lit initial pour éviter que les tirs successifs se rapprochent de la main avec la croissance du tas. Relâcher la gâchette. Observer à trois mètres en aval et sur la rive basse. Une nouvelle pression sur A donne la version **cyan** qui creuse une brèche. À distance de la rivière, Scoria reprend ses modes boue et neige.
+
+### Temps de jeu
+
+Dans **ORBIT → COMMANDES → HORLOGES**, utiliser ADJUST et SET. Le profil local `.oasis-local/orbit.ini` conserve les facteurs, 1 correspondant à 100 %. Les changements s’appliquent au temps restant, sans remettre l’humidité ou les phases à zéro. Chaque commande va de 0 à 400 % par pas de 5 points. À 0 %, seule la progression visée s'arrête.
+
+| Réglage | Clé | Effet |
+| --- | --- | --- |
+| JOUR / NUIT | `sky_cycle` | Déplacement du soleil en mode CYCLE |
+| MÉTÉO | `weather_cycle` | Enveloppe d’intensité du cycle météo, indépendamment des mouvements des gouttes |
+| SÉCHAGE | `dry_cycle` | Passage du lit humide à la terre sèche après exposition, 12 s à 100 %, 6 s à 200 % |
+| FAUNE | `fauna_cycle` | Animation des insectes là où ils sont présents |
+| FLORE | `flora_cycle` | Onde de couleur dans les cultures |
+| SAISONS | `season_cycle` | Teinte saisonnière des champs, départ en été, un an en une heure à 100 % |
+
+En dessous de 5 % (4 min), le cadran de séchage propose aussi 10 min, 1 h, 24 h et 48 h, puis la pause. Ces durées supposent un lit initialement saturé, exposé sans interruption et un tronçon actif. Au-dessus de 4 mm d’eau, le lit se resature même si le séchage est en pause. Le débit, le véhicule et le temps VR ne changent pas. La commande FAUNE ne peuple pas la scène et la commande SAISONS ne simule ni la croissance ni le gel du lac.
+
+### Origine et portée
+
+Le segment permanent GRHQ `10f899aef2ed5894e05358f2298e1981` relie un plan d’eau de 1 204 m² (`10f899b00a655894e05358f2298e1981`) au lac Moïse de 34,05 ha (`10f899b011b95894e05358f2298e1981`). Le tronçon d’essai est centré à 48,339961° N, 71,591549° O, vers le mètre 182 de ce parcours de 573,5 m. Les altitudes GLO-30 de 340,6 et 298 m donnent une pente moyenne estimée de 7,43 %. La section en travers, les berges asymétriques, le débit et les 42 cm de réserve au-dessus du seuil sont des hypothèses de jeu.
+
+- Le calcul local couvre 16 × 10 m au pas de 25 cm. Il échange de l’eau entre cellules à 24 Hz avec quatre sous-pas. Le relief des colonnes de sol technique de 10 cm est réparti par volume sur cette grille. La couche mobile de 12 cm passe de la boue amusante à la terre sèche. Les matériaux déposés restent dans le sol. La composition optique par œil utilise la profondeur de scène et l’épaisseur traversée. La SPX interroge les mêmes colonnes d’eau.
+- Sur le pilote, deux réserves et une succession de sections de transport suivent les volumes en amont et en aval. Le débit sortant atteint le lac après propagation. Les berges distantes restent fixes. Le modèle ne recharge pas le lac par les pluies.
+- En mode bassin, chaque secteur candidat est filtré selon l’axe permanent, la continuité du lit et la place disponible pour le raccord au terrain. Un seul tronçon voisin est actif à la fois. Les autres tronçons utilisent un débit nominal local et ne forment pas encore un réseau connecté. Les régions modifiées restent en mémoire pendant la session.
+- Les champs reprennent les IDs du couvert, avec des hauteurs de jeu allant de 38 cm à 1,68 m. Le profil boisé exige un ID de boisé ou de lisière et le respect de la marge de rive.
+
+### Reproduction sans casque
+
+Depuis la racine du dépôt, avec le dossier `earth-test` préparé plus haut, exécuter les deux tests suivants.
+
+```sh
+c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_river.cpp -o river-test
+./river-test earth-test
+c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_survey.cpp -o survey-test
+./survey-test earth-test
+```
+
+Le premier applique 35 dépôts à partir de la cinquième seconde puis une série d’aspirations à partir de la soixantième. Il vérifie la conservation, la mise à sec, la remise en eau par le côté avec une crête émergée, la brèche, les horloges et le retour sur les lieux. Le second échantillonne le triangle sur une grille d’environ 10 m puis teste une admission par secteur candidat. Les nombres de secteurs ne mesurent ni le nombre de rivières ni le coût graphique.

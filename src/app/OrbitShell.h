@@ -54,7 +54,7 @@ inline constexpr Entry atmosphere[]={
 inline constexpr Entry wind[]={
     {"METEO RAYON",F::WeatherRadius,3,112,1,42,Spatial,"RAYON PHYSIQUE","FONDU AUDIO","M"},
     {"METEO INTENSITE",F::WeatherIntensity,0,100,5,18,Weather,"CONSIGNE MAX","INTENSITE REELLE","%"},
-    {"CYCLE",F::WeatherCycle,25,400,5,100,Wave,"VITESSE CYCLE","100% HISTORIQUE","%"}};
+    {"CYCLE",F::WeatherCycle,0,400,5,100,Wave,"VITESSE CYCLE","100% HISTORIQUE","%"}};
 inline constexpr Entry precipitation[]={
     {"PLUIE",F::WeatherRain,0,100,5,0,Weather,"DENSITE PLUIE","PRECIPITATION","%"},
     {"NEIGE",F::WeatherSnow,0,100,5,0,Weather,"DENSITE NEIGE","PRECIPITATION","%"}};
@@ -77,7 +77,7 @@ inline constexpr Entry vegetation[]={
 inline constexpr Entry sky[]={
     {"MODE CIEL",F::SkyMode,0.f,4.f,1.f,0.f,Overview,"JOUR / NUIT / NOIRE","ADJUST POUR CHANGER",""},
     {"LUNE TEINTE",F::MoonTint,0,100,5,50,Optical,"CENDRE / BLEU","TEINTE LUNAIRE","%"},
-    {"CYCLE JOUR NUIT",F::SkyCycle,25,400,5,100,Spatial,"VITESSE DU CIEL","100% HISTORIQUE","%"},
+    {"CYCLE JOUR NUIT",F::SkyCycle,0,400,5,100,Spatial,"VITESSE DU CIEL","100% HISTORIQUE","%"},
     {"HEURE",F::SkyHour,0,24,.25f,12,Spatial,"PHASE SOLAIRE","0 / 24 MINUIT","H"}};
 inline constexpr Entry membrane[]={
     {"MOTIF SPEED",F::PatternSpeed,0,3,.1f,.8f,Wave,"VITESSE MOTIF","DEPLACEMENT","X"},
@@ -203,7 +203,14 @@ inline constexpr Entry timing[]={{"EXITVEHICULE",F::ExitVehicle,float(VehicleInt
 inline constexpr Entry altitudeLod[]={
     {"FORETALTITUDERATIO",F::ForestAltitudeRatio,10.f,10000.f,1.f,112.f,Graph,"AUX A-F / POINT","ADJUST X OU Y","M"},
     };
-inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview},{"LOD",altitudeLod,Graph}};
+inline constexpr Entry clocks[]={
+    {"JOUR / NUIT",F::SkyCycle,0,400,5,100,Spatial,"VITESSE DU CIEL","MODE CYCLE","%"},
+    {"METEO",F::WeatherCycle,0,400,5,100,Wave,"CYCLE DES PLUIES","0% PAUSE","%"},
+    {"SECHAGE",F::DryCycle,0,400,5,100,Wave,"LIT EXPOSE","100% EN 12 S","%"},
+    {"FAUNE",F::FaunaCycle,0,400,5,100,Wave,"INSECTES EN VOL","0% PAUSE","%"},
+    {"FLORE",F::FloraCycle,0,400,5,100,Wave,"ONDES DES CHAMPS","0% PAUSE","%"},
+    {"SAISONS",F::SeasonCycle,0,400,5,100,Wave,"TEINTE DES CHAMPS","100% AN EN 1 H","%"}};
+inline constexpr Group gameplayGroups[]={{"TIMING",timing,Overview},{"LOD",altitudeLod,Graph},{"HORLOGES",clocks,Wave}};
 inline constexpr Entry ferns[]={
     {"DENSITE",F::FernDensity,0.f,400.f,25.f,100.f,Spatial,"ROSETTES / PATCH","0 A 400%","%"}};
 inline constexpr Group floraGroups[]={{"FORET",forest,Spatial},{"VEGETATION",vegetation,Spatial},{"PORTAIL",portal,Optical},{"FOUGERE",ferns,Spatial}};
@@ -300,6 +307,7 @@ inline constexpr bool LiveEntry(unsigned root,unsigned group,F f){
             f==F::BikeHeadlamp||f==F::BikeLensGain||f==F::BikeTail||f==F::BikeBrake||
             (group==7&&f!=F::ShipBeamSamples);
         case 6:return f!=F::FirShare&&f!=F::SpruceShare;
+        case 7:return group==2;
         default:return false;
     }
 }

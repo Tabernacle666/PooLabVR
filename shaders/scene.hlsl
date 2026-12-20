@@ -46,7 +46,7 @@ float3 ShuttleDustVertex(Vertex vertex,GpuInstance instance,uint view){
 float3 ForestInsectVertex(Vertex vertex,GpuInstance instance,uint view){
     const float units=1.f;
     const float phase=6.2831853f*frac(vertex.uv1.y+float(instance.id&65535u)*.61803399f);
-    const float t=timing.z;
+    const float t=faunaFlight.z;
     const float pulse=.5f+.5f*sin(t*(1.3f+vertex.uv1.y)+phase);
     float3 local=vertex.position;
     local.x+=.25f*sin(t*2.8f+phase)+.12f*sin(t*6.1f+phase*2.f)+.07f*sin(t*.45f);
@@ -1098,6 +1098,19 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     const float2 printUV=i.uv1;
     const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -384.5f;
     if(printed)i.uv1=float2(-100.f,round(printUV.y));
+    // Only suppress the static hydrographic interface inside the live
+    // control volume. There is always a real, depth-writing bed below it.
+    float riverMud=-1.f;
+    [branch]if(earthSoil&&riverBounds.w>0.f){
+        const float3 p=riverEye[i.view].xyz+RiverVector(fromEye);
+        if(abs(p.x)<riverAxes[0].w&&abs(p.z)<riverAxes[2].w&&abs(p.y)<16.f){
+            i.uv1.x=-100.f;
+            if(abs(p.z)<riverBounds.z+.45f&&round(i.uv1.y)!=19.f&&round(i.uv1.y)!=20.f&&round(i.uv1.y)!=22.f){
+                i.uv1.y=21.f;
+                riverMud=float(RiverCode(int2(RiverGrid(p.xz)))>>28)/15.f;
+            }
+        }
+    }
     const bool barren=earthSoil&&EarthBarren(i.uv1.y);
     const bool receptionSoil=s.extra.w==18u;
     if(receptionSoil)s.extra.w=14u;
@@ -1349,6 +1362,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // roughness map contains local dark texels.
     if(s.extra.w==9u)roughness=max(roughness,.82f);
     if(s.extra.w==14u)roughness=max(roughness,.80f);
+    if(riverMud>=0.f){
+        base*=lerp(float3(1.24f,1.14f,.99f),float3(.35f,.33f,.29f),riverMud);
+        roughness=lerp(.91f,.28f,riverMud);
+    }
     [branch]if(hydro&&hydroSample.x>.001f){
         const float wet=saturate(hydroSample.x);
         const float opticalDepth=i.uv1.x>=0.f&&i.uv1.x<=40.f?i.uv1.x*.28f:EarthFilmDepth();

@@ -1,6 +1,7 @@
 #include "GraphicsInternal.h"
 #include "Fireflies.h"
 #include "EarthAtlas.h"
+#include "PlanetReception.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
 #include <cstring>
@@ -727,6 +728,19 @@ float Halton(uint32_t index,uint32_t base){
             const auto sample=uint32_t(frameNumber%phases)+1u;
             c.dlssJitter={Halton(sample,2)-.5f,Halton(sample,3)-.5f,0.f,0.f};
         }
+        c.riverBounds={};
+        if(const auto& image=xr.input.river){
+            c.riverBounds=image->bounds;
+            std::copy(image->axes.begin(),image->axes.end(),c.riverAxes);
+            static_assert(sizeof(c.riverCells)==sizeof(image->cells));
+            std::memcpy(c.riverCells,image->cells.data(),sizeof(c.riverCells));
+            for(uint32_t view=0;view<xr.viewCount;++view){
+                const auto& ep=xr.eyes[view];
+                const auto d=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-image->origin;
+                const auto axis=[&](XMFLOAT4 v){return float(d.x*v.x+d.y*v.y+d.z*v.z);};
+                c.riverEye[view]={axis(c.riverAxes[0]),axis(c.riverAxes[1]),axis(c.riverAxes[2]),0.f};
+            }
+        }
         for(uint32_t view=0;view<xr.viewCount;view++){
             c.vp[view]=xr.vp[view];
             c.inverseVP[view]=xr.inverseVP[view];
@@ -884,7 +898,8 @@ float Halton(uint32_t index,uint32_t base){
             for(size_t i=0;i<4;++i)c.shuttleWash[i]=xr.input.shuttleWash[i];
         }
         c.faunaOptics={atmosphere.fireflySurfaceRadius,atmosphere.fireflyFogRadius,atmosphere.fireflySurfaceGain,atmosphere.fireflyFogGain};
-        c.faunaFlight={atmosphere.flySize,std::clamp(atmosphere.fireflyBodyGain,0.f,1.f),0.f,0.f};
+        c.faunaFlight={atmosphere.flySize,std::clamp(atmosphere.fireflyBodyGain,0.f,1.f),
+            xr.input.faunaTime>=0.?float(xr.input.faunaTime):c.timing.z,ReceptionHasCrops()?xr.input.cropDormancy:0.f};
         c.forestGreen={betaSky?std::clamp(atmosphere.randomGreen,0.f,1.f):0.f,0.f,0.f,0.f};
         // Publish only the glowing subset of the two local cohorts.
         // No additional scene lights or per-insect geometry.
@@ -1198,6 +1213,10 @@ float Halton(uint32_t index,uint32_t base){
             std::memcpy(continentalRay.fogAir,&c.radialAir,sizeof(continentalRay.fogAir));
             continentalRay.fogOptics[0]=c.shuttleWashAxis.w<=0.f?c.forestAtmosphere.x:0.f;
             continentalRay.fogOptics[1]=float(c.forestFogBinding.z)*.01f;
+            // Unused lanes of the fog vector. Negative w disables the
+            // survey palette for ordinary grass and all benchmark modes.
+            continentalRay.fogOptics[2]=float(std::fmod(xr.input.floraTime,6.283185307179586));
+            continentalRay.fogOptics[3]=ReceptionHasCrops()?xr.input.cropDormancy:-1.f;
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
             const auto lightPosition=daylight>0.f?sceneSun:lunarPosition;

@@ -805,6 +805,64 @@ float3 ShuttleBeamVolume(uint view,float3 ray,float surfaceDistance){
     return float3(.72f,.85f,1.f)*scatter*visibility*max(0.f,shuttleBeamTuning.y);
 }
 
+// CAPACITES absorption with a separate surface elevation in every live
+// column. Clip against scene depth, including wheels, hands and the new dam.
+float3 RiverTap(int2 p){
+    uint k=RiverCode(p);
+    float h=float(int(k<<16)>>16)*.001f;
+    float depth=float((k>>16)&4095u)*.001f;
+    float wet=saturate(depth*300.f);
+    return float3(h*wet,wet,depth);
+}
+float2 RiverSurface(float2 xz){
+    float2 v=RiverGrid(xz)-.5f;
+    int2 p=int2(floor(v));
+    float2 t=frac(v);
+    float3 c=lerp(lerp(RiverTap(p),RiverTap(p+int2(1,0)),t.x),
+                  lerp(RiverTap(p+int2(0,1)),RiverTap(p+1),t.x),t.y);
+    return float2(c.x/max(c.y,.001f),c.z);
+}
+float3 RiverComposite(float3 color,float3 ray,float reach,uint view){
+    const float3 o=riverEye[view].xyz,d=RiverVector(ray);
+    // Intersect a tight, sloping prism before making any grid reads.
+    const float3 r=float3(o.x,o.y+o.x*riverAxes[1].w,o.z);
+    const float3 v=float3(d.x,d.y+d.x*riverAxes[1].w,d.z);
+    const float3 inv=sign(v+1.e-10f)/max(abs(v),1.e-7f);
+    const float3 a=(float3(-riverAxes[0].w,riverBounds.x,-riverAxes[2].w)-r)*inv;
+    const float3 b=(float3( riverAxes[0].w,riverBounds.y, riverAxes[2].w)-r)*inv;
+    const float3 lo=min(a,b),hi=max(a,b);
+    const float start=max(0.f,max(lo.x,max(lo.y,lo.z)));
+    const float stop=min(reach,min(hi.x,min(hi.y,hi.z)));
+    if(stop<=start)return color;
+    // March in the horizontal plane. Steep rays typically visit 1-3 taps.
+    const float stepM=.19f/max(.001f,length(d.xz));
+    float enter=stop,leave=start;
+    [loop]for(float t=start;t<stop;t+=stepM){
+        const float endT=min(t+stepM,stop);
+        const float2 w=RiverSurface(o.xz+d.xz*((t+endT)*.5f));
+        if(w.y>.001f){
+            float dy=abs(d.y)<1.e-6f?1.e-6f:d.y;
+            float t0=(w.x-o.y)/dy,t1=(w.x-w.y-o.y)/dy;
+            float u=max(t,min(t0,t1)),l=min(endT,max(t0,t1));
+            if(l>u){enter=min(enter,u);leave=l;}
+        }
+        if(leave>enter&&leave<endT-.001f)break;
+    }
+    if(leave<=enter)return color;
+    float meters=leave-enter;
+    float2 xz=o.xz+d.xz*(d.y<0.f?enter:leave);
+    float light=.06f+.94f*saturate(nativeSky.w);
+    float2 ripple=sin(float2(dot(xz,float2(8.1f,3.7f))-timing.z*4.f,
+                             dot(xz,float2(13.7f,-6.2f))-timing.z*6.5f));
+    float3 n=normalize(float3(riverAxes[1].w+.049f*ripple.x,1.f,.035f*ripple.y));
+    float fresnel=.03f+.97f*pow(1.f-saturate(abs(dot(d,n))),5.f);
+    float3 transmit=exp(-meters*float3(6.8f,4.5f,3.8f));
+    float3 medium=light*float3(.016f,.115f,.139f);
+    float3 reflected=light*lerp(float3(.47f,.65f,.77f),float3(.09f,.23f,.38f),saturate(abs(reflect(d,n).y)));
+    float3 submerged=lerp(medium,color,transmit);
+    return lerp(submerged,reflected,saturate(meters*55.f)*fresnel);
+}
+
 Present Tonemap(Out i){
     // SV_Position is in the full swapchain; UV is local to the cropped scene.
     float2 pixel=i.uv*float2(outputDimensions.xy);
@@ -968,6 +1026,7 @@ Present Tonemap(Out i){
             (1.f-smoothstep(10000.f,100000.f,orbitalSky.x));
         color=lerp(color,air,haze*localAir);
     }
+    [branch]if(riverBounds.w>0.f)color=RiverComposite(color,ViewRay(uv,i.view),distance,i.view);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

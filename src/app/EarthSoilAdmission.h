@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthMatter.h"
+#include "RiverChart.h"
 #include "EarthApproach.h"
 #include "../core/Mg2Error.h"
 #include "TraceCadence.h"
@@ -75,7 +76,7 @@ public:
         uint8_t biome{};
         EarthFacies facies{};
         EarthCover land{};
-        bool mixedBank{};
+        bool mixedBank{},riverBed{};
         FourTraxPrint::Image print;
         Matter::Tangent2 Local(WorldPoint p)const{
             const auto q=p-center;const double scale=Planet::Radius/Dot(q,up);
@@ -119,7 +120,7 @@ public:
                 }
             }
         }
-        bool timed_{},changing_{},held_{};
+        bool timed_{},changing_{},held_{},probedRiver_{};
         uint64_t seenRevision_{};
         TraceCadence cadence_;
         bool passiveStep_{};
@@ -199,6 +200,8 @@ public:
             return static_cast<const Region*>(context)->Ground(p);
         }
     public:
+        std::unique_ptr<RiverChart> river;
+        bool publishRiver{};
         const Key key;
         const WorldPoint up,east,north,anchor;
         Matter::SoilPatch patch{Cell,Cells,.01,Cells};
@@ -277,6 +280,10 @@ public:
             return Locate(r)==key&&EarthMatter::Technical(r,atlas_);
         }
         double Ground(Matter::Tangent2 p)const{
+            const double h=NativeGround(p);
+            return river?river->Ground(p,h):h;
+        }
+        double NativeGround(Matter::Tangent2 p)const{
             const auto d=Radial(p)*(1./Planet::Radius);
             for(const auto& tri:*ground_)if(tri.Contains(p)){
                 const double denom=Dot(tri.normal,d);
@@ -291,12 +298,54 @@ public:
         WorldPoint Position(Matter::Tangent2 p,double altitude)const{
             return surface_.body.center+Unit(Radial(p))*(Planet::Radius+altitude);
         }
+        // Resolve the axis in the existing survey exactly once at contact.
+        // The Region owns every sample, including an apron for the MG2 cut.
+        void PrepareRiver(){
+            if(river||probedRiver_||KenoMode==KenoPass::Beach)return;
+            probedRiver_=true;
+            const bool pilot=key==Locate(KenogamiSurvey::Centre());
+            if(!pilot&&KenoMode<KenoPass::Basin)return;
+            const auto c=pilot?KenogamiSurvey::Pilot:EarthGeo::Geographic(up);
+            if(!Kenogami::Inside(c.lat,c.lon))return;
+            const auto& map=atlas_.Hydrography();
+            const auto axis=map.Reach(c.lat,c.lon);
+            if(axis.radius<=0.||!KenogamiSurvey::InTriangle({axis.lat,axis.lon}))return;
+            const auto d=EarthGeo::Direction(axis.lat,axis.lon);
+            const auto location=Local(surface_.body.center+d*Planet::Radius);
+            const auto e=EarthGeo::LongitudeEast(axis.lon);
+            const auto v=e*axis.east+Cross(e,d)*axis.north;
+            const double a=Dot(v,east),b=Dot(v,north),len=std::hypot(a,b);
+            const Matter::Tangent2 along{a/len,b/len};
+            const auto station=[&](double s,double n){
+                return Matter::Tangent2{location.x+s*along.x-n*along.y,location.y+s*along.y+n*along.x};
+            };
+            for(double s:{-9.3,9.3})for(double n:{-6.3,6.3})if(!Owns(station(s,n)))return;
+            // Ignore corners that cut across lake mouths, loops and other
+            // bends that cannot be represented by this straight reach.
+            for(double s:{-8.,-4.,0.,4.,8.}){
+                const auto q=EarthGeo::Geographic(Radial(station(s,0.)));
+                const auto col=map.Query(q.lat,q.lon);
+                if(col.bank> -5.||col.stream<axis.radius-.6)return;
+            }
+            // The 50 m support can tilt upstream under canopy. For the
+            // pilot use both endpoint lake elevations over the mapped line.
+            const double grade=pilot?KenogamiSurvey::Grade:
+                (NativeGround(station(-8.,0.))-NativeGround(station(8.,0.)))/16.;
+            river=std::make_unique<RiverChart>(location,along,NativeGround(location),axis.radius,grade);
+            if(pilot)river->flow.Connect(KenogamiSurvey::SourceArea,KenogamiSurvey::MoiseArea,
+                .42,KenogamiSurvey::Length,KenogamiSurvey::Station);
+            patch.BindRiver([this](CellKey k,bool moisture){
+                return river->Sample({(k.x+.5)*Cell,(k.y+.5)*Cell},moisture);
+            });
+            timed_=false;
+            publishRiver=true;
+        }
         void Tick(double dt){
             // Only marsh levelling uses the publication clock. Contact,
             // ejection and parcel flight still use their real physical step.
             if(dt<=0.)return;
             const bool wasSettling=passiveStep_;
-            passiveStep_=patch.IslandTrace()&&patch.WheelSettlement()&&
+            passiveStep_=(river||(patch.IslandTrace()&&patch.WheelSettlement()))&&
                 (mobility.ActiveCells()||patch.PendingMobility()||!mobility.Parcels().empty());
             if(passiveStep_){
                 settleElapsed_+=dt;
@@ -308,6 +357,16 @@ public:
             }
         }
         void Publish(LeafList& changes,TraceStats& stats,bool held){
+            if(std::exchange(publishRiver,false)){
+                for(int y=0;y<Cells/N;++y)for(int x=0;x<Cells/N;++x){
+                    if(!river->Touches({2.*x+1.,2.*y+1.},RiverChart::Apron+1.42))continue;
+                    const CellKey k{x,y};
+                    auto l=std::make_shared<Leaf>();
+                    FillLeaf(k,*l);
+                    leaves_[k]=l;
+                    changes.push_back(std::move(l));
+                }
+            }
             const bool leaving=held_&&!held;
             held_=held;
             const bool fresh=seenRevision_!=patch.SurfaceRevision();
@@ -316,7 +375,7 @@ public:
             if(!patch.PendingSurface()){changing_=false;drive.tirePrint.Finish();return;}
             // Finalize any unsampled tail on the first quiet frame or departure.
             // Until then the patch retains a union of keys, never old meshes.
-            const bool take=!timed_||leaving||!fresh||
+            const bool take=(!timed_&&!river)||leaving||!fresh||
                 (passiveStep_?(!changing_||settleElapsed_==0.):cadence_.Due(std::llround(patch.TimeS()*1.e9),!changing_));
             changing_=fresh&&!leaving;
             if(!take)return;
@@ -340,6 +399,7 @@ public:
         }
         void FillLeaf(CellKey k,Leaf& l)const{
             l.substrate=patch.FieldTile(k.x,k.y);
+            l.riverBed=river&&river->Touches({2.*k.x+1.,2.*k.y+1.},1.42);
             l.key=k;l.region=key;l.center=surface_.body.center;l.up=up;l.east=east;l.north=north;
             // One geographic lookup per 2 m recipe instead of per triangle.
             const auto sample=atlas_.At(l.Mid()-l.center);
@@ -379,6 +439,7 @@ public:
 private:
     std::map<Key,std::shared_ptr<Region>> regions_;
     Region* active_{};
+    std::shared_ptr<Region> flowing_;
     std::set<Key> working_;
     bool enableTiming_{};
     TraceStats stats_{};
@@ -457,6 +518,7 @@ private:
             const auto key=Locate(rel);
             if(Prepared(key)&&!working_.contains(key))++reused_;
             active_=Ensure(key);
+            if(KenoMode!=KenoPass::Beach&&height<Side)active_->PrepareRiver();
             working_.insert(key);
         }
         Prune();return active_;
@@ -475,6 +537,10 @@ public:
             lastProbe_=viewer;
             clearance_=Clearance(viewer);
             Activate(viewer,clearance_);
+        }
+        if(KenoMode!=KenoPass::Beach){
+            if(active_&&active_->river&&clearance_<Side)flowing_=regions_.at(active_->key);
+            else if(flowing_&&(viewer-flowing_->Position(flowing_->river->center,flowing_->river->datum)).Length()>Side*2)flowing_.reset();
         }
         if(!(clearance_>0.)||!std::isfinite(clearance_)||!view.Valid()){
             ClearTargets();return;
@@ -558,8 +624,10 @@ public:
             wakes_.push_back({stern+across*side,up,0.,.72, .35+force*.96,++seed_,3});
         wakes_.push_back({stern,up,0.,.26+.18*force,.12+force*(.4+.6*throttle),++seed_,2});
     }
+    double dryingRate{1.};
     const auto& Wakes()const{return wakes_;}
     void Tick(double dt){
+        if(flowing_)flowing_->river->Tick(dt,flowing_->patch,dryingRate);
         std::erase_if(wakes_,[&](Wake& w){w.age+=dt;return w.age>=w.life;});
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
@@ -607,7 +675,48 @@ public:
         }
         return out;
     }
+    bool RiverTool(WorldPoint p)const{
+        return flowing_&&Locate(p-surface_.body.center)==flowing_->key&&
+            flowing_->river->Touches(flowing_->Local(p),2.)&&
+            std::abs(surface_.body.Altitude(p)-flowing_->river->datum)<12.;
+    }
+    // In the river exercise the projector works like a vertical fill/
+    // suction hose. Intersect the pointing ray with the unmoving reference
+    // slope, so a growing pile cannot progressively walk back to the hand.
+    bool ProjectRiver(WorldPoint p,WorldPoint dir,bool suction){
+        auto& r=*flowing_;
+        const auto& river=*r.river;
+        const auto v=r.Local(p);
+        const auto along=r.east*river.along.x+r.north*river.along.y;
+        const double slope=river.flow.grade;
+        const double rate=Dot(dir,r.up)+slope*Dot(dir,along);
+        if(rate>=-.001)return false;
+        const double t=(river.datum-surface_.body.Altitude(p)-slope*river.Coordinates(v).s)/rate;
+        if(!(t>=0.&&t<=14.))return false;
+        const auto hit=r.Local(p+dir*t);
+        if(!RiverReach::Inside(river.Coordinates(hit)))return false;
+        const double radius=suction?.42:.65;
+        const auto lo=r.patch.Key({hit.x-radius,hit.y-radius}),hi=r.patch.Key({hit.x+radius,hit.y+radius});
+        const auto weight=[&](int64_t x,int64_t y){
+            const double a=((x+.5)*Cell-hit.x)/radius,b=((y+.5)*Cell-hit.y)/radius;
+            return std::max(0.,1.-a*a-b*b);
+        };
+        double sum=0.;
+        for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x)sum+=weight(x,y);
+        if(sum<=0.)return false;
+        Matter::SoilHistory fill{};
+        fill.gravelFraction=.62;fill.dryEarthFraction=.38;
+        double moved=0.;
+        for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x){
+            const double h=.085*weight(x,y)/(sum*Cell*Cell);
+            if(h<=0.)continue;
+            if(suction)moved+=r.patch.Extract({x,y},h).thicknessM;
+            else{r.patch.Deposit({x,y},{h,fill});moved+=h;}
+        }
+        return moved>0.;
+    }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
+        if(RiverTool(point))return ProjectRiver(point,direction,snow);
         auto* region=Admit(point);
         if(!region)return false;
         const auto p=region->Local(point);
@@ -628,6 +737,7 @@ public:
         if(!r.Owns(p))return {};
         return r.Position(p,r.soil.Height(p));
     }
+    const Region* Flowing()const{return flowing_.get();}
     Region* Active()const{return active_;}
     size_t ResidentRegions()const{return regions_.size();}
 };

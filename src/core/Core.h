@@ -1,5 +1,6 @@
 #pragma once
 #include "WorldCoordinates.h"
+#include <memory>
 
 
 #ifndef NOMINMAX
@@ -93,6 +94,12 @@ struct OfficePcInput {
     XMFLOAT3 mouseOffset{},mouseGrip{};
     bool awake{},leftButton{},rightButton{},returning{};
 };
+struct RiverImage {
+    WorldPoint origin{};
+    std::array<XMFLOAT4,3> axes{};
+    XMFLOAT4 bounds{};
+    std::array<uint32_t,64*40> cells{};
+};
 struct FrameInput {
     ControlContext controlContext{ControlContext::Pedestrian};
     OfficePcInput officePc{};
@@ -104,6 +111,8 @@ struct FrameInput {
     double skyTime{-1.}; // independent BETA light clock; negative uses solarTime
     bool skyMoonless{};
     bool pauseFrame{}; // menu owns this input frame, even on the closing gesture
+    double faunaTime{-1.},floraTime{};
+    float cropDormancy{};
     double worldTime{-1.}; // virtual simulation clock; XR timestamps remain real
     uint32_t organicTubeMode{}; // 0 off, 1 aperture, 2 interior
     XMFLOAT3 organicPortalCenter{};
@@ -118,6 +127,7 @@ struct FrameInput {
     XMFLOAT3 earthGustDirection{};
     bool earthSurface{},earthBareTerrain{}; // planetary local sky and clear barren-biome validation
     float earthAltitude{}; // sea-level altitude for the transition to space
+    std::shared_ptr<const RiverImage> river;
     float forestGroundY{};
     XMFLOAT4 radialAir{}; // local vertical, altitude relative to exterior soil
     double weatherTime{}; // common BETA weather clock, independent of frame cadence

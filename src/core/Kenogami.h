@@ -74,6 +74,28 @@ public:
         if(x<0.||x>=LandW||y<0.||y>=LandH)return 0;
         return land_[int(y)*LandW+int(x)];
     }
+    // The same GRHQ permanent vectors as Query(). Never promote a marsh,
+    // a lake polygon or an intermittent ditch to a flowing channel.
+    struct Axis {double lat{},lon{},east{},north{},radius{};};
+    Axis Reach(double lat,double lon)const{
+        if(!Inside(lat,lon))return {};
+        const double x=(lon-West)*74000.,y=(lat-South)*111200.;
+        const int bin=int(y/Step)*W+int(x/Step);
+        Axis result{};
+        double best=7.;
+        for(auto k=first_[bin];k<first_[bin+1];++k){
+            const auto& e=edges_[refs_[k]];
+            if(e.kind!=3)continue;
+            const double dx=e.u-e.x,dy=e.v-e.y,len=std::hypot(dx,dy);
+            if(len<1.)continue;
+            const double t=std::clamp(((x-e.x)*dx+(y-e.y)*dy)/(len*len),0.,1.);
+            const double a=e.x+t*dx,b=e.y+t*dy,d=std::hypot(x-a,y-b);
+            if(d>=best)continue;
+            result={South+b/111200.,West+a/74000.,dx/len,dy/len,e.width};
+            best=d;
+        }
+        return result;
+    }
     struct Column {
         double elevation,blend,bank,stream,wetland,trail,clearing,launch;
         // Positive into water. The cross section is inferred, not bathymetry.

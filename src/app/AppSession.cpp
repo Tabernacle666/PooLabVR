@@ -1,4 +1,6 @@
 #include "EarthGust.h"
+#include "EnvironmentClocks.h"
+#include "KenogamiSurvey.h"
 #include "AppSession.h"
 #include <cwchar>
 #include "OasisMetric.h"
@@ -2274,7 +2276,8 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82;
+        const auto look=KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
+            KenogamiSurvey::Across()*3.5-up*1.05;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
         return SolarLookAt(eye,Add(eye,{float(look.x),float(look.y),float(look.z)}));
     }
@@ -2668,6 +2671,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaMode&&!mg2Review&&!planetBenchmark)weatherAudio.emplace();
     std::optional<double> weatherEpoch;
     double weatherIntensityClock=0.;
+    EnvironmentClocks biology;
     double skyClock=0.,previousSkySource=-1.;
     if(betaNight)atmosphere.skyMode=3.f;
     else if(betaSun)atmosphere.skyMode=1.f;
@@ -3250,7 +3254,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         TrackRightTool(frame,actions,!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
-            if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;
+            if(equipped){
+                bool river=false;
+                if(planetaryProjector&&ActivePlanetSoil&&frame.toolExit){
+                    const auto p=frame.toolExit->p;
+                    river=ActivePlanetSoil->RiverTool(WorldPoint{p.x,p.y,p.z}+frame.input.headResidual);
+                }
+                frame.soilProjectorMode=river?(orbit.SoilProjectorSnow()?SoilProjectorMode::Suction:SoilProjectorMode::Fill):
+                    (orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud);
+            }
             auto& shot=frame.shotHands[1u];
             const bool held=frame.input.Down(actions.secondary,1u);
             const bool switching=frame.input.Pressed(actions.equipRightTool,1u);
@@ -3265,7 +3277,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
                 if(now>=nextMatterShot){
                     bool supplied=false;
-                    const bool snow=frame.soilProjectorMode==SoilProjectorMode::Snow;
+                    const bool snow=orbit.SoilProjectorSnow();
                     if(planetaryProjector&&ActivePlanetSoil){
                         const auto p=frame.toolExit->p;
                         const auto origin=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
@@ -3295,7 +3307,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             approach.forward=axis({0,0,1});
             approach.right=axis({1,0,0});
             approach.up=axis({0,1,0});
-            surfaceSupply->Advance(graphics,world,viewer,frame.input.time,
+            if(ActivePlanetSoil)ActivePlanetSoil->dryingRate=atmosphere.dryCycle;
+            const double surfaceTime=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
+            surfaceSupply->Advance(graphics,world,viewer,surfaceTime,
                 terrainFocalPixels/atmosphere.mg2PixelError,double(frame.displayPeriod)*1.e-9,approach);
         }
         if(receptionContent&&!exitInitiated){
@@ -3433,6 +3447,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const double weatherDt=std::max(0.,frame.input.weatherTime-previousRainClock);
             const double rainDt=std::min(weatherDt,.1);
             previousRainClock=frame.input.weatherTime;
+            biology.Advance(weatherDt,atmosphere.faunaCycle,atmosphere.floraCycle,atmosphere.seasonCycle);
+            frame.input.faunaTime=biology.fauna;
+            frame.input.floraTime=biology.flora;
+            frame.input.cropDormancy=float(biology.Dormancy());
             // Integrate only the storm envelope clock: changing speed does not jump
             // its phase or change the movement/wiper/audio sampling clocks.
             weatherIntensityClock+=weatherDt*double(atmosphere.weatherCycle);
@@ -4025,6 +4043,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    KenoMode=KenoPass::Beach;
     FirstPlanetReception=betaMode;
     PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
     wchar_t bakeOnly[4]{};
@@ -4063,10 +4082,21 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
-        // Skip the entire botanical catalogue and population in Earth free roam.
-        PlanetComposition=ReceptionComposition::Ground;
-        ReceptionTreeProfile=ReceptionTrees::None;
-        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=0 spawn=Kenogami spx=hydro boost=agl_200m orbit=stereo_90pct\r\n");
+        wchar_t keno[16]{};
+        const auto len=GetEnvironmentVariableW(L"OASIS_KENO",keno,16u);
+        if(len>0&&len<16){
+            if(!_wcsicmp(keno,L"riviere"))KenoMode=KenoPass::River;
+            else if(!_wcsicmp(keno,L"bassin"))KenoMode=KenoPass::Basin;
+            else if(!_wcsicmp(keno,L"champs"))KenoMode=KenoPass::Crops;
+            else if(!_wcsicmp(keno,L"boise"))KenoMode=KenoPass::Woods;
+        }
+        PlanetComposition=KenoMode==KenoPass::Woods?ReceptionComposition::Woods:
+            KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
+        ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
+        char report[256];
+        std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=%u spawn=Kenogami keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
+            unsigned(ReceptionHasPlants()),unsigned(KenoMode));
+        DiagnosticLine(report);
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;

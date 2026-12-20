@@ -36,8 +36,11 @@ struct Vertex {float position[3]{},normal[3]{},uv[2]{};};
 // Stand height is positive. Its sign bit carries the low-grass habitat
 // independently of the botanical handle and the PTLAS instance index.
 inline constexpr uint32_t LowGrassBit=0x80000000u;
-inline constexpr uint32_t GrassAttribute(float height,bool low){
-    return std::bit_cast<uint32_t>(height)|(low?LowGrassBit:0u);
+inline constexpr uint32_t GrassAttribute(float height,bool low,uint32_t crop=0u){
+    // In crop-only populations the lowest five mantissa bits carry the
+    // survey ID. The maximum height error below 2 m is 3.7 micrometres.
+    const uint32_t bits=std::bit_cast<uint32_t>(height);
+    return (crop?((bits&~31u)|(crop&31u)):bits)|(low?LowGrassBit:0u);
 }
 inline constexpr float GrassHeight(uint32_t attribute){
     return std::bit_cast<float>(attribute&~LowGrassBit);

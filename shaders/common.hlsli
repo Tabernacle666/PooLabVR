@@ -250,12 +250,23 @@ cbuffer Frame:register(b0){
     row_major float4x4 eyeInverse[MaxViews];
     uint4 mobileLamps;float4 roadLamp;
     float4 orbitalSky; // x = altitude above reference sphere, y = Earth sky enabled
+    float4 riverEye[MaxViews],riverAxes[3],riverBounds;
+    uint4 riverCells[640];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;
     uint4 dlssOutput;
 #endif
 };
+// Local river positions in downstream / up / cross-stream order.
+float3 RiverVector(float3 d){
+    return float3(dot(d,riverAxes[0].xyz),dot(d,riverAxes[1].xyz),dot(d,riverAxes[2].xyz));
+}
+uint RiverCode(int2 p){
+    int2 k=clamp(p,0,int2(63,39));
+    return riverCells[k.y*16+k.x/4][k.x%4];
+}
+float2 RiverGrid(float2 p){return (p+float2(riverAxes[0].w,riverAxes[2].w))/riverBounds.w;}
 cbuffer Draw:register(b1){uint objectIndex;uint passIndex;uint param0;uint param1;uint param2;};
 // Same finite emitter and inverse-square attenuation for surfaces and fog.
 float3 MicroIrradiance(Light source,float3 p,out float3 l,out float d){

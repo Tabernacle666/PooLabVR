@@ -1,0 +1,166 @@
+#pragma once
+#include "../core/EnvironmentClocks.h"
+#include "RiverLink.h"
+#include <optional>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+namespace OASIS {
+// One local control volume on a surveyed reach. Coordinates in metres along
+// and across the current. Elevations relative to the native centre contact.
+// Neither the wet mask nor the path around an obstruction is authored.
+class RiverReach {
+public:
+    static constexpr int Length=64, Width=40, Count=Length*Width;
+    static constexpr double Dx=.25, Area=Dx*Dx, Half=Length*Dx/2, Bank=Width*Dx/2, Dt=1./24;
+    struct Column {
+        double floor{},water{},moisture{};
+        double Level()const{return floor+water;}
+    };
+    struct Point { double s,n; };
+    struct Budget {
+        double initial{},inlet{},outlet{},storage{},seconds{};
+        double Error()const{return initial+inlet-outlet-storage;}
+    };
+    static constexpr Point Center(int i){
+        return {Dx*(i%Length+.5)-Half,Dx*(i/Length+.5)-Bank};
+    }
+    static constexpr bool Inside(Point p){return std::abs(p.s)<Half&&std::abs(p.n)<Bank;}
+    static int Index(Point p){
+        return std::clamp(int((p.s+Half)/Dx),0,Length-1)+Length*std::clamp(int((p.n+Bank)/Dx),0,Width-1);
+    }
+    const double radius,grade;
+    RiverReach(double halfWidth,double slope)
+        :radius(std::clamp(halfWidth,.7,3.25)),grade(std::clamp(slope,.012,.13)){
+        for(int i=0;i<Count;++i){
+            auto& c=cells_[i];
+            const auto p=Center(i);
+            c.floor=Bed(p);
+            c.water=std::max(0.,-p.s*grade-c.floor);
+            c.moisture=c.water>0.?1.:0.;
+            if(i%Length==0)feed_+=c.water;
+
+            storage_+=c.water*Area;
+        }
+        initial_=storage_;
+    }
+    // A V-shaped thalweg with a low alluvial bench. Width and grade come
+    // from the map. Cross sections, discharge and drying time are estimates.
+    double Bed(Point p)const{
+        const double r=std::abs(p.n)/radius;
+        const double shape=.016*std::sin(p.s*.82+.6*p.n)*std::min(1.,r);
+        const double shelf=p.n>0?.41:.64;
+        const double crest=shelf*std::min(1.,std::max(0.,(r-1.)*2.));
+        return -grade*p.s+shape+(r<1.?-.17*(1.-r*r):crest+.18*std::max(0.,std::abs(p.n)-radius-.82));
+    }
+    const Column& At(Point p)const{return cells_[Index(p)];}
+    const auto& Cells()const{return cells_;}
+    Budget Balance()const{return {initial_,in_,out_,storage_,double(steps_)*Dt};}
+    void Connect(double upstreamArea,double downstreamArea,double head,double length,double station){
+        if(station>Half&&length-station>Half&&upstreamArea>0.&&downstreamArea>0.&&head>0.)
+            link_.emplace(upstreamArea,downstreamArea,head,station-Half,length-station-Half,Velocity(),Discharge());
+    }
+    const auto& Link()const{return link_;}
+    // A uniform inflow through the wetted section at the nominal grade.
+    double Discharge()const{return feed_*Dx*Velocity();}
+    // Reduce every changed soil column by volume, including narrow deposits
+    // between hydraulic cell centres. No dense sampling of virgin hectares.
+    template<class Scan> void ReadBed(uint64_t revision,Scan scan){
+        if(revision==revision_)return;
+        revision_=revision;
+        for(int i=0;i<Count;++i)cells_[i].floor=Bed(Center(i));
+        scan([&](Point p,double volume){
+            if(!Inside(p))return;
+            // Area overlap of a 10 cm soil square with the hydraulic grid
+            // is orientation dependent. A linear splat preserves its volume
+            // and first moment without biasing alternating rows of cells.
+            const double x=(p.s+Half)/Dx-.5,y=(p.n+Bank)/Dx-.5;
+            const int ix=int(std::floor(x)),iy=int(std::floor(y));
+            for(int j=0;j<2;++j)for(int k=0;k<2;++k){
+                const int i=std::clamp(ix+k,0,Length-1)+Length*std::clamp(iy+j,0,Width-1);
+                cells_[i].floor+=volume/Area*(k?x-ix:1.-(x-ix))*(j?y-iy:1.-(y-iy));
+            }
+        });
+    }
+    bool Due(double dt)const{return pending_+dt+1.e-12>=Dt;}
+    static constexpr double DrySeconds=12.;
+    // Physical-duration detents below the usual 5% step. The persisted value
+    // is always a multiplier, including custom slow rates from orbit.ini.
+    static float DryDial(float rate,int clicks){
+        constexpr float slow[]={0.f,float(DrySeconds/172800.),float(DrySeconds/86400.),
+                                float(DrySeconds/3600.),float(DrySeconds/600.)};
+        int i=0;
+        if(rate>=.05f)i=4+int(std::round(rate*20.f));
+        else for(int j=1;j<=4;++j)if(std::abs(rate-slow[j])<std::abs(rate-slow[i]))i=j;
+        i=std::clamp(i+clicks,0,84);
+        return i<=4?slow[i]:float(i-4)/20.f;
+    }
+    void Advance(double dt,double dryingRate=1.){
+        if(!(dt>0.)||!std::isfinite(dt))return;
+        pending_+=dt;
+        while(pending_+1.e-12>=Dt){Step(EnvironmentClocks::Rate(dryingRate));pending_-=Dt;}
+    }
+    // Millimetres from the local datum, water depth and soil saturation.
+    // Transfer by value so neither eye ever reads a changing physical grid.
+    uint32_t Pack(int i)const{
+        const auto& c=cells_[i];
+        const int h=int(std::round(std::clamp(c.Level(),-32.,32.)*1000.));
+        const unsigned depth=unsigned(std::round(std::min(4.095,c.water)*1000.));
+        return (unsigned(h)&65535u)|(depth<<16)|(unsigned(std::round(c.moisture*15.))<<28);
+    }
+private:
+    std::array<Column,Count> cells_{};
+    std::optional<RiverLink> link_;
+    double pending_{},feed_{},storage_{},initial_{},in_{},out_{};
+    uint64_t steps_{},revision_=std::numeric_limits<uint64_t>::max();
+    double Velocity()const{return std::sqrt(2.*9.81*grade*Dx);}
+    void Step(double dryingRate){
+        // Explicit diffusive wave. Each face is visited once. Transfer is
+        // antisymmetric, limited by the higher bed and the donor's inventory.
+        // Alternating the order avoids a preferred lateral spill direction.
+        static constexpr double sub=Dt/4.;
+        const auto exchange=[](Column& a,Column& b){
+            if(a.water==0.&&b.water==0.)return;
+            const double dh=a.Level()-b.Level();
+            auto& src=dh>0.?a:b;
+            auto& dst=dh>0.?b:a;
+            const double head=std::abs(dh);
+            const double depth=std::min(src.water,src.Level()-std::max(src.floor,dst.floor));
+            if(depth<=0.)return;
+            const double move=std::min({depth,.47*head,depth*(sub/Dx)*std::sqrt(19.62*head)});
+            src.water-=move;dst.water+=move;
+        };
+        const double supply=link_?link_->Supply(Dt):Discharge()*Dt;
+        for(int z=0;z<Width;++z){
+            auto& inlet=cells_[z*Length];
+            const auto p=Center(z*Length);
+            const double dh=std::max(0.,-grade*p.s-Bed(p))*supply/(feed_*Area);
+            inlet.water+=dh;in_+=dh*Area;
+        }
+        for(int pass=0;pass<4;++pass)for(int k=0;k<Count;++k){
+            const int i=(pass&1)?Count-1-k:k;
+            if(i%Length+1<Length)exchange(cells_[i],cells_[i+1]);
+            if(i+Length<Count)exchange(cells_[i],cells_[i+Length]);
+        }
+        // Free outfall to the receiving water body. Never remove water to
+        // enforce a target height in the interior, including after an edit.
+        const double prior=out_;
+        for(int i=Length-1;i<Count;i+=Length){
+            auto& c=cells_[i];
+            const double dh=std::min(c.water,c.water*Velocity()*(Dt/Dx));
+            c.water-=dh;out_+=dh*Area;
+        }
+        if(link_)link_->Receive(out_-prior,Dt);
+        storage_=0.;
+        for(auto& c:cells_){
+            storage_+=c.water*Area;
+            if(c.water>.004)c.moisture=1.;
+            else c.moisture=std::max(0.,c.moisture-Dt*dryingRate/DrySeconds);
+        }
+        ++steps_;
+    }
+};
+}

@@ -297,7 +297,20 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     // The formerly empty cells carry a separate stable botanical ID range.
     // Darker, waxy short grass: appearance only, no additional ray or terrain pass.
     const bool lowGrass=i.data.x==14u&&(i.data.w&0x80000000u)!=0u;
-    if(lowGrass&&shade){texel.rgb*=float3(.64,.78,.59);roughness=min(roughness,.34);}
+    if(shade&&i.data.x==14u&&fogOptics.w>=0.f){
+        uint rgb=0;
+        switch(i.data.w&31u){
+#define COVER(id,name,color,bed) case id: rgb=color; break;
+#include "../src/core/EarthCover.inc"
+#undef COVER
+        }
+        const float3 tint=float3(rgb>>16,(rgb>>8)&255u,rgb&255u)/255.f;
+        const float3 local=a.position*weights.x+b.position*weights.y+c.position*weights.z;
+        const float3 stem=ForestAnchor(i)+ForestRotate(i,local*ForestScale(i));
+        const float gust=sin(dot(stem,float3(.57f,.21f,.31f))-2.f*fogOptics.z);
+        const float grain=clamp(3.f*dot(texel.rgb,float3(.25,.65,.10)),.42,1.34);
+        texel.rgb=lerp(tint*tint,float3(.41,.29,.14),fogOptics.w)*grain*(1.f+.085f*gust);
+    }else if(lowGrass&&shade){texel.rgb*=float3(.64,.78,.59);roughness=min(roughness,.34);}
     HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;
     result.roughness=roughness;result.transmission=living?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;
     result.f0=lowGrass?.065:clamp(m.opticalPolicy.y,.02,.08);return result;

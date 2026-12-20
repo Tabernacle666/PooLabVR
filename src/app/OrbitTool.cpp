@@ -1,4 +1,5 @@
 #include "OrbitTool.h"
+#include "RiverReach.h"
 #include "BuildingSession.h"
 #include "Graphics.h"
 #include "LocalProfile.h"
@@ -59,11 +60,11 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"weather_snow",0.f,1.f,.05f,nullptr,&AtmosphereSettings::weatherSnow,true},
     {"forest_fog_altitude",0.f,4.f,.1f,nullptr,&AtmosphereSettings::forestFogAltitude,true},
     {"moon_tint",0.f,1.f,.05f,nullptr,&AtmosphereSettings::moonTint,true},
-    {"weather_cycle",.25f,4.f,.05f,nullptr,&AtmosphereSettings::weatherCycle,true},
+    {"weather_cycle",0.f,4.f,.05f,nullptr,&AtmosphereSettings::weatherCycle,true},
     {"wind_volume",0.f,1.f,.05f,nullptr,&AtmosphereSettings::windVolume,true},
     {"rain_volume",0.f,1.f,.05f,nullptr,&AtmosphereSettings::rainVolume,true},
     {"weather_audio_tail",0.f,30.f,1.f,nullptr,&AtmosphereSettings::audioTail,true},
-    {"sky_cycle",.25f,4.f,.05f,nullptr,&AtmosphereSettings::skyCycle,true},
+    {"sky_cycle",0.f,4.f,.05f,nullptr,&AtmosphereSettings::skyCycle,true},
     {"sky_hour",0.f,24.f,.25f,nullptr,&AtmosphereSettings::skyHour,true},
     {"fly_size",0.25f,2.f,0.05f,nullptr,&AtmosphereSettings::flySize,true},
     {"fly_height",0.4f,1.8f,0.05f,nullptr,&AtmosphereSettings::flyHeight,true},
@@ -232,6 +233,10 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"sky_mode",0.f,4.f,1.f,nullptr,&AtmosphereSettings::skyMode,true},
     {"forest_moss_relief_mm",0.f,8.f,.5f,nullptr,&AtmosphereSettings::mossReliefMm,true},
     {"soil_cohesion",.5f,2.f,.01f,nullptr,&AtmosphereSettings::soilCohesion,true},
+    {"dry_cycle",0.f,4.f,.05f,nullptr,&AtmosphereSettings::dryCycle,true},
+    {"fauna_cycle",0.f,4.f,.05f,nullptr,&AtmosphereSettings::faunaCycle,true},
+    {"flora_cycle",0.f,4.f,.05f,nullptr,&AtmosphereSettings::floraCycle,true},
+    {"season_cycle",0.f,4.f,.05f,nullptr,&AtmosphereSettings::seasonCycle,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -327,6 +332,15 @@ const Setting& Definition(OrbitFeature feature){
     return Settings[uint32_t(feature)-1u];
 }
 
+std::string DryDuration(float rate){
+    if(rate<=0.f)return "EN PAUSE";
+    const double seconds=RiverReach::DrySeconds/rate;
+    const double unit=seconds>=3599.5?3600.:seconds>=239.5?60.:1.;
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out<<std::fixed<<std::setprecision(1)<<seconds/unit<<(unit==3600.?" H":unit==60.?" MIN":" SEC");
+    return out.str();
+}
 bool Crossed(float before,float after,float mark){
     return (before<mark-SameStep&&after>=mark-SameStep)||
            (before>mark+SameStep&&after<=mark+SameStep);
@@ -1357,6 +1371,15 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             line(2,i==30u?"SET / CONFIRM":"FACTORY");
             line(3,i==30u?(GetTickCount64()<shuttleFactoryUntil_?"ARMED 4 SEC":"NOT ARMED"):fmt(float(shuttle_->ToolFactory(i)),0));
         }else line(0,"SHIP PROFILES");
+    }else if(root==7&&category=="HORLOGES"&&connected){
+        const float rate=atmosphere.*Definition(feature).exterior;
+        line(0,entry->detail);
+        line(1,rate>0.f&&rate<.05f?"TEMPS LONG":fmt(rate*100.f,0)+" %");
+        if(rate<=0.f)line(2,"EN PAUSE");
+        else if(feature==OrbitFeature::DryCycle)line(2,DryDuration(rate));
+        else if(feature==OrbitFeature::SeasonCycle)line(2,fmt(float(EnvironmentClocks::Year/60.)/rate,1)+" MIN / AN");
+        else line(2,entry->hint);
+        line(3,"SET POUR GARDER");
     }else if(root==7&&category=="LOD"){
         const auto& curve=atmosphere.forestAltitude;
         const float altitude=playerValid_?std::max(0.f,playerPosition_.y-atmosphere.center.y):0.f;
@@ -1421,6 +1444,8 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     }else if(feature==OrbitFeature::ForestAltitudeRatio){
         constexpr const char* names[]={"P1 R","P2 ALT","P2 R","P3 ALT","P3 R","P4 R"};
         display_.shellInfo[3]=PackOrbitText(std::string(names[std::min(shell_.View(),5u)])+" "+fmt(display_.value,0)+" M");
+    }else if(feature==OrbitFeature::DryCycle){
+        display_.shellInfo[3]=PackOrbitText(DryDuration(atmosphere.dryCycle));
     }else if(feature==OrbitFeature::Mg2PixelError){
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,1)+" PX");
     }else if(IsShuttleTool(feature)&&shuttle_){
@@ -1478,6 +1503,7 @@ void OrbitTool::RefreshPause(const DlssScaleControl& dlss,const RenderingOptions
         else if(f==OrbitFeature::DlssScale)value=dlss.value;
         else if(f==OrbitFeature::FogDensity)value=atmosphere.density;
         if(!value)continue;
+        if(f==OrbitFeature::DryCycle){display_.pauseValues[i]=PackOrbitText(DryDuration(*value));continue;}
         const bool percent=std::string_view(e->unit)=="%";
         const bool scaled=percent&&(def.exterior||def.member||f==OrbitFeature::DlssScale);
         const float step=def.step*(scaled?100.f:1.f);
@@ -1579,12 +1605,14 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 auto& live=atmosphere.*member;
                 const float magnitude=std::abs(live);
                 const float maximum=setting.maximum;
-                const float next=std::clamp(setting.minimum+(std::round((magnitude-setting.minimum)/setting.step)+float(direction*count))*setting.step,setting.minimum,maximum);
+                const float next=feature==OrbitFeature::DryCycle?RiverReach::DryDial(magnitude,direction*count):
+                    std::clamp(setting.minimum+(std::round((magnitude-setting.minimum)/setting.step)+float(direction*count))*setting.step,setting.minimum,maximum);
                 if(((feature>=OrbitFeature::WeatherRadius&&feature<=OrbitFeature::FireflyFogGain)||feature>=OrbitFeature::TreeReach)){
                     float target=next;
                     const float factory=FactoryAtmosphere.*member;
                     if(Crossed(live,next,factory))target=factory;
-                    if(const auto user=UserValue(feature);user&&Crossed(live,next,*user)&&
+                    if(const auto user=UserValue(feature);user&&
+                       (feature==OrbitFeature::DryCycle?(live<*user&&next>=*user)||(live>*user&&next<=*user):Crossed(live,next,*user))&&
                        std::abs(*user-live)<=std::abs(target-live))target=*user;
                     if(feature==OrbitFeature::FirShare)target=std::min(target,1.f-atmosphere.spruceShare);
                     if(feature==OrbitFeature::SpruceShare)target=std::min(target,1.f-atmosphere.firShare);

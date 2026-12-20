@@ -207,11 +207,13 @@ void Graphics::SetAtmosphere(const AtmosphereSettings& settings){
     if(!std::isfinite(settings.mossReliefMm)||settings.mossReliefMm<0.f||settings.mossReliefMm>8.f)Fail("Invalid moss relief");
     for(float value:{settings.forestFogTone,settings.forestFogContrast,settings.forestBarkSpecular,settings.barkSpom})
         if(!std::isfinite(value)||value<0.f||value>1.f)Fail("Invalid forest appearance");
-    if(!std::isfinite(settings.weatherCycle)||settings.weatherCycle<.25f||settings.weatherCycle>4.f||
+    for(float rate:{settings.dryCycle,settings.faunaCycle,settings.floraCycle,settings.seasonCycle})
+        if(!std::isfinite(rate)||rate<0.f||rate>4.f)Fail("Invalid environmental clock rate");
+    if(!std::isfinite(settings.weatherCycle)||settings.weatherCycle<0.f||settings.weatherCycle>4.f||
        !std::isfinite(settings.windVolume)||settings.windVolume<0.f||settings.windVolume>1.f||
        !std::isfinite(settings.rainVolume)||settings.rainVolume<0.f||settings.rainVolume>1.f||
        !std::isfinite(settings.audioTail)||settings.audioTail<0.f||settings.audioTail>30.f)Fail("Invalid weather audio/cycle setting");
-    if(!std::isfinite(settings.skyCycle)||settings.skyCycle<.25f||settings.skyCycle>4.f||
+    if(!std::isfinite(settings.skyCycle)||settings.skyCycle<0.f||settings.skyCycle>4.f||
        !std::isfinite(settings.skyHour)||settings.skyHour<0.f||settings.skyHour>24.f||
        !std::isfinite(settings.skyMode)||settings.skyMode<0.f||settings.skyMode>4.f)Fail("Invalid sky setting");
     if(!std::isfinite(settings.organicCrystals)||settings.organicCrystals<0.f||settings.organicCrystals>1.f||

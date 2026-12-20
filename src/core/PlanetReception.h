@@ -10,17 +10,20 @@ inline bool FirstPlanetReception=false;
 inline double PlanetBenchmarkKm=0.;
 inline bool PlanetBakeOnly=false;
 inline bool PlanetBenchmarkEmpty=false;
-enum class ReceptionComposition {Full,Empty,Ground,Grass,Trees,Lightpole,Offices};
+enum class ReceptionComposition {Full,Empty,Ground,Grass,Trees,Lightpole,Offices,Fields,Woods};
 inline ReceptionComposition PlanetComposition=ReceptionComposition::Full;
 inline bool PlanetShortBenchmark=false;
-inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground;}
-inline bool ReceptionHasGrass(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass;}
-inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees;}
+inline bool ReceptionHasCrops(){return PlanetComposition==ReceptionComposition::Fields||PlanetComposition==ReceptionComposition::Woods;}
+inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground||ReceptionHasCrops();}
+inline bool ReceptionHasGrass(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass||ReceptionHasCrops();}
+inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees||PlanetComposition==ReceptionComposition::Woods;}
 inline bool ReceptionHasPlants(){return ReceptionHasGrass()||ReceptionHasTrees();}
 inline bool ReceptionHasLamps(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Lightpole;}
 inline bool ReceptionHasOffices(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Offices;}
 inline const char* ReceptionCompositionName(){
     switch(PlanetComposition){
+    case ReceptionComposition::Fields:return "keno_fields";
+    case ReceptionComposition::Woods:return "keno_woods";
     case ReceptionComposition::Empty:return "empty";
     case ReceptionComposition::Ground:return "ground";
     case ReceptionComposition::Grass:return "grass";

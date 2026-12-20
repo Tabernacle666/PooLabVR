@@ -83,6 +83,9 @@ float3 EarthSoilColor(float3 base,float biome,float footprint){
     const float cellWeight=1.f-smoothstep(.05f,.10f,footprint);
     const float luma=dot(base,float3(.299f,.587f,.114f));
     const float detail=clamp(2.f*luma,.65f,1.35f);
-    return EarthTint(EarthPaint(biome))*lerp(detail,.45f+min(2.f*luma,.90f),cellWeight);
+    float3 tint=EarthTint(EarthPaint(biome));
+    const int cover=int(round(biome))-26;
+    if((cover>=1&&cover<=13)||cover==21||cover==22)tint=lerp(tint,float3(.41,.29,.14),faunaFlight.w);
+    return tint*lerp(detail,.45f+min(2.f*luma,.90f),cellWeight);
 }
 #endif

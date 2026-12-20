@@ -603,7 +603,7 @@ public:
         input.fireflyFlightsPrepared=false;input.fireflyFlights={};
         const auto head=input.head.p;
         const float height=head.y-input.forestGroundY;
-        const double now=input.weatherTime;
+        const double now=input.faunaTime>=0.?input.faunaTime:input.weatherTime;
         const auto sun=SkySunPosition(atmosphere_?atmosphere_->center:SpectacleCenter,input.skyTime,input.solarTime);
         const auto cell=building.Territory().LocatePlant(head,continentalReception_);
         if(!atmosphere_||!input.forestExterior||height<0.f||height>Fireflies::MaxViewerHeight||sun.y>atmosphere_->center.y||
