@@ -1,6 +1,6 @@
 """Offline compiler. Inputs and licences in assets/earth/Kenogami.md."""
 from pathlib import Path
-import argparse, io, tarfile, struct
+import argparse, json, io, tarfile, struct
 import numpy as np
 import shapely as sh
 import geopandas as gp
@@ -97,9 +97,20 @@ for r in streams.itertuples():
 axes=layer('axes_osm')
 for r in axes.itertuples():
     add(r.geometry,5 if r.kV==735 else 6,32 if r.kV==735 else 12)
-# Playable connector from launch toward the SW, then west along the corridor.
-add(metric(sh.LineString([(-71.5562,48.36047),(-71.55687,48.36114),(-71.55746,48.36157),
-    (-71.55835,48.36154),(-71.55920,48.36089)])),7,2.8)
+# Continuous trail geometry independent of the 10 m cover raster.
+site = json.loads((Path(__file__).resolve().parents[1]/'assets/earth/kenogami-sites.json').read_text())['D']
+loop = site['loop']
+if not (loop[0] == loop[-1] == site['entry'][-1] == site['connector'][0]
+        and site['entry'][0] in site['launch'] and site['connector'][-1] in site['launch']):
+    raise ValueError('Disconnected MX loop or trail junction')
+# The connector follows part of the loop. Store a shared edge only once.
+trail_edges = set()
+for route in ('launch', 'entry', 'connector', 'loop'):
+    for a,b in zip(site[route], site[route][1:]):
+        edge = frozenset((tuple(a), tuple(b)))
+        if edge not in trail_edges:
+            add(metric(sh.LineString([a,b])), 7, site['width_m']/2, tolerance=0)
+            trail_edges.add(edge)
 segments=np.array(segs,dtype='f4')
 print('hydrography',len(water),'edges',len(segs),'elevation',dem.min(),dem.max())
 data=b'KENO0001'+struct.pack('<I',len(segs))+np.round(dem*10).astype('<i2').tobytes()+flags.tobytes()+segments.astype('<f4').tobytes()

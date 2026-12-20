@@ -91,7 +91,7 @@ struct EarthSample {
         }
     }
     bool Water()const{return Bed()==EarthBed::Eau;}
-    bool Desert()const{return Bed()==EarthBed::Sable;}
+    bool Desert()const{return land==EarthCover::None&&Bed()==EarthBed::Sable;}
     bool Ice()const{return Bed()==EarthBed::Neige;}
     bool Tropical()const{return biome==1;}
     float TreeWeight()const{

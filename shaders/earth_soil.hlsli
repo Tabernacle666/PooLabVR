@@ -1,7 +1,7 @@
 #ifndef OASIS_EARTH_SOIL_HLSLI
 #define OASIS_EARTH_SOIL_HLSLI
 // Upper byte is the surface recipe, lower 24 bits are sRGB.
-static const uint Earth_Herbe=0u,Earth_Mousse=0u,Earth_Terre=1u,Earth_Sable=2u,
+static const uint Earth_Herbe=0u,Earth_Mousse=0u,Earth_Terre=1u,Earth_Outcrop=1u,Earth_Sable=2u,
     Earth_Neige=3u,Earth_Eau=4u,Earth_BoueAmusante=5u,Earth_BoueFatale=6u;
 uint EarthPaint(float biome){
     switch((uint)round(biome)){

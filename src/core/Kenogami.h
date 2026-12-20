@@ -50,7 +50,12 @@ public:
         if(!f.read(tag,8)||std::string_view(tag,8)!="LAND0001")
             throw std::runtime_error("TERRE: missing/invalid kenogami-cover.bin");
         read(land_,LandW*LandH);
-        for(auto v:land_)if(!(v&31)||(v&31)>22)throw std::runtime_error("TERRE: invalid land cover");
+        constexpr uint32_t valid=0u
+#define COVER(id,name,rgb,bed) | (1u<<id)
+#include "EarthCover.inc"
+#undef COVER
+            ;
+        for(auto v:land_)if(!(valid&(1u<<(v&31))))throw std::runtime_error("TERRE: invalid land cover");
         first_.resize(W*H+1);
         for(const auto& e:edges_){
             if(!(std::abs(e.x)<70000&&std::abs(e.u)<70000&&std::abs(e.y)<24000&&std::abs(e.v)<24000&&

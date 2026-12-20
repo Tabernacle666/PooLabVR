@@ -22,3 +22,8 @@ COVER(19,RoadReserve, 0x928164,Terre)
 COVER(20,Uncertain,   0x707E56,Herbe)
 COVER(21,FieldDry,    0xBCA575,Herbe)
 COVER(22,FieldGreen,  0x709655,Herbe)
+// 23..27 reserved by the survey for water, banks, wetlands, trails and corridors.
+COVER(28,QuarryRock,  0x807D78,Outcrop)
+COVER(29,QuarrySand,  0xD4B683,Sable)
+COVER(30,PeatCap,     0x605136,Mousse)
+COVER(31,TimberYard,  0xAA8969,Terre)

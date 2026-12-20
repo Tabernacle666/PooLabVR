@@ -2,6 +2,8 @@
 import argparse
 from pathlib import Path
 import io
+import json
+from shapely.geometry import Polygon
 import tarfile
 
 import geopandas as gp
@@ -39,7 +41,10 @@ def parcels(root):
     return fields, grid(((g, i) for i, g in enumerate(fields.geometry, 1)), 'uint16')
 
 
-def classify(root):
+sites = json.loads((Path(__file__).resolve().parents[1]/'assets/earth/kenogami-sites.json').read_text())
+
+
+def classify(root, crop_c=None):
     wc = np.maximum(read(root, 'wc072'), read(root, 'wc075'))
     if not wc.all():
         raise ValueError("WorldCover gap")
@@ -74,9 +79,19 @@ def classify(root):
             style = 21 if mean < .30 else 22 if mean > .60 else 13
         else:
             style = crop[r.CODPRO1]
+        # Optional whole-field scenario only. Never edit the source declaration.
+        if crop_c and r.IDPAR == sites['C']['parcel']:
+            style = sites['C']['usual'][crop_c]
         styles.append(style)
     field = ids > 0
     cover[field] = np.asarray(styles, 'uint8')[ids[field]]
+
+    # Ordered masks. Preserve agricultural, road and (at runtime) hydro priority.
+    a = sites['A']
+    local = grid([(Polygon(a['bare_sand']), 29), (Polygon(a['blasted_rock']), 28),
+                  (Polygon(a['peat_cap']), 30), (Polygon(sites['B']['yard']), 31)])
+    use = (local != 0) & ~field
+    cover[use] = local[use]
 
     roads = gp.read_file(root/'roads.geojson').to_crs(3798)
     roads.geometry = roads.buffer(np.where(roads.ClsRte == 'Nationale', 10., 6.))
@@ -103,7 +118,8 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('sources', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--crop-c', choices=sites['C']['usual'], help='Preview one usual crop on parcel C')
     args = parser.parse_args()
-    land = classify(args.sources)
+    land = classify(args.sources, args.crop_c)
     print('Cells by ID including surroundings', np.bincount(land.ravel()))
     pack(land, args.output)

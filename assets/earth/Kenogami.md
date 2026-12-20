@@ -55,22 +55,31 @@ La palette partagée est dans `src/core/EarthCover.inc`. Les entrées sont indé
 
 L'eau, la grève, les milieux humides potentiels, la piste et les couloirs techniques conservent la priorité. L'export de contrôle les numérote de 23 à 27 dans cet ordre. AQréseau réserve 10 m de chaque côté des nationales et 6 m ailleurs. Ces largeurs de travail sur 64,81 km d'axes dans le triangle seront à remplacer par les emprises réelles d'urbanisme. Les cultures passent ensuite, avant la classification des autres surfaces.
 
-Les seuls candidats aux arbres dans le secteur combinent couvert arboré WorldCover, NDVI supérieur à 0,48, moyenne RVB inférieure à 86 et au moins trois cellules candidates sur neuf, cellule centrale comprise. La lisière correspond au premier rang de cellules après exclusion des routes et champs. Le masque est une hypothèse à contrôler, particulièrement près des coupes, des courtes haies et des chalets. Aucun peuplement activé. En comptant les centres des cellules après arbitrage moteur et en normalisant à la surface du triangle, on trouve 61,30 km² de boisés et 2,97 km² de lisières. Ensemble, en connexité par côtés, 91 fragments atteignent 0,5 ha. Le plus grand couvre 11,30 km². La résolution de la grille peut scinder ou relier des îlots réels.
+Les seuls candidats aux arbres dans le secteur combinent couvert arboré WorldCover, NDVI supérieur à 0,48, moyenne RVB inférieure à 86 et au moins trois cellules candidates sur neuf, cellule centrale comprise. La lisière correspond au premier rang de cellules après exclusion des routes et champs. Le masque est une hypothèse à contrôler, particulièrement près des coupes, des courtes haies et des chalets. Aucun peuplement activé. En comptant les centres des cellules après arbitrage moteur et en normalisant à la surface du triangle, on trouve 61,30 km² de boisés et 2,96 km² de lisières. Ensemble, en connexité par côtés, 91 fragments atteignent 0,5 ha. Le plus grand couvre 11,30 km². La résolution de la grille peut scinder ou relier des îlots réels.
 
-### Contrôles terrain à lever
+### Repères confirmés sur le terrain
 
-| Repère | Latitude N | Longitude O | Indice et doute |
+Les usages ci-dessous viennent du témoignage local. Les polygones, axes et implantations de jeu restent approximatifs. Les deux compilateurs lisent `assets/earth/kenogami-sites.json` en longitude et latitude WGS84. Seules les données compilées sont nécessaires à l'exécution.
+
+| Repère | Latitude N | Longitude O | Affectation |
 |---|---:|---:|---|
-| A | 48,369685 | 71,701959 | Excavation claire au sud du 3e Rang, roche ou sable |
-| B | 48,378768 | 71,884932 | Cour à l'est de la route Saint-André, matériaux ou bois |
-| C | 48,375171 | 71,788176 | Parcelle 6279672 au nord du 4e Rang, deux productions non précisées |
-| D | 48,362038 | 71,556584 | Boucles près du départ, circuit à confirmer hors triangle |
+| A | 48,369685 | 71,701959 | Carrière de roche dynamitée au sud du 3e Rang. ID 28 pour le roc exposé, 29 pour le sable du déboisement et 30 pour la tourbe en haut des flancs. La forêt candidate reprend au-delà. |
+| B | 48,378768 | 71,884932 | Cour à bois, ID 31. Terre sèche de travail. Billots de 16 pieds (4,8768 m), piles longues de centaines de pieds, jusqu'à 10 m de haut. |
+| C | 48,375171 | 71,788176 | Soya et canola habituels sur la parcelle 6279672. La BDPPAD indique deux productions sans les identifier. La version standard garde l'ID 21. |
+| D | 48,362038 | 71,556584 | Circuit de motocross hors triangle, relié directement au chemin des lignes. Terre technique et exclusion forestière sur les axes. |
+
+- **A** utilise le support rigide Outcrop, le sable mobile PlanetSand sans relief de dunes et la recette enracinée Moss comme approximation de la tourbe. La bande de tourbe suit la crête estimée au sud de l'exploitation. Le relief topographique reste inchangé. Les gradins, les tirs de mine et la retenue mécanique du sol par les racines restent à modéliser.
+- **B** réserve la cour au sol. Pour urbanisme, chaque paire de points de `illustrative_rows` définit l'axe longitudinal d'une pile proposée d'environ 72 m. Les billots sont perpendiculaires à cet axe. La longueur du billot donne la largeur de la pile. Les six rangées sont un exemple d'implantation, sans mesure d'inventaire. La carte les montre à l'échelle. Ni objets 3D ni collisions de bois dans cette passe.
+- **C** accepte `--crop-c soy` (ID 8) ou `--crop-c canola` (ID 3) en fin de commande de compilation du couvert. Ces scénarios portent sur une seule parcelle entière et préservent les emprises. Aucune rotation annuelle imposée.
+- **D** relie le départ à la boucle par une entrée de 110 m et la boucle au chemin des lignes par un raccord de 180 m. La boucle de jeu mesure environ 750 m. Sur les 180 m, 57 m sont communs avec la boucle. Après dédoublonnage, le réseau local, chemin initial inclus, mesure 1 299 m. Largeur de jeu 5,6 m. Les sauts et les virages relevés restent à relever. Le test parcourt les axes par pas de 1 m au plus. Seule l'origine de la mise à l'eau est dans le lac. Le contact du FourTrax est vérifié séparément sur la grève.
 
 ### Coût et essais
 
 La subdivision supplémentaire teste les variations entre centre et sommets des faces sèches de rayon supérieur à 10 m. Pour la sélection distante, elle intervient quand 10 m dépassent 16 unités de projection MG2, soit moins de 0,625 m par unité. Les IDs restent lus au centre des faces plus grossières. Les limites peuvent donc être anguleuses et les rubans étroits se perdre. Ce réglage concerne uniquement le raffinement des nouveaux contours. Au départ, projection 1 472, la première coupe à 8 m de rayon et quatre unités de projection donnait 2 370 493 triangles distants. La coupe retenue en donne 553 909 comme avant. En projection 3 072, elle passe de 1 665 362 à 1 667 261.
 
 Avec la même requête de pages natives de 1 km que le test de charge, le comptage de Regional en mode natif donne au départ 211 185 puis 239 376 triangles. Dans le champ de canola à 48,384164° N et 71,796959° O, il passe de 195 147 à 228 732. Ces nombres décrivent la géométrie source demandée, avant visibilité et sans mesure du temps GPU.
+
+Après intégration des quatre repères, la même sélection native au départ donne 246 204 triangles (+2,85 % par rapport à 239 376). Les deux sélections distantes au départ restent à 553 909 et 1 667 261 triangles. La grille conserve sa taille initiale. Les 42 nouveaux segments coûtent 1 008 octets avant compression et indexation. Le contrôle du couvert parcourt les 5 922 960 cellules du rectangle et vérifie les 31 catégories ainsi que huit contacts techniques.
 
 ### Sources du couvert et reconstruction
 
