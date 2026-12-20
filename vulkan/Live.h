@@ -1,0 +1,95 @@
+#pragma once
+#include "Stereo.h"
+#include "live_vert.inc"
+#include "live_frag.inc"
+#include "panel_vert.inc"
+#include "panel_frag.inc"
+
+namespace OASIS::Raster {
+struct Live : Stereo {
+    VkPipeline world{},overlay{};
+    VkDescriptorSet board{};
+    VkFence complete{};
+    Buffer console,ground;
+    void prepare(const Pack& pack,const std::vector<VkImage>& images,VkFormat format){
+        targets(images,format);
+        upload(pack,true);
+        console=buffer(sizeof(Console),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);
+        ground=buffer(indices.size-tail,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true);
+        VkDescriptorSetLayoutBinding binding{};
+        binding.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        binding.descriptorCount=1;
+        binding.stageFlags=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
+        VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        info.bindingCount=1; info.pBindings=&binding;
+        VkDescriptorSetLayout set{};
+        ok(vkCreateDescriptorSetLayout(device,&info,nullptr,&set),"console layout");
+        cleanup.push_back([this,set]{vkDestroyDescriptorSetLayout(device,set,nullptr);});
+        VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1};
+        VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pc.maxSets=pc.poolSizeCount=1; pc.pPoolSizes=&size;
+        VkDescriptorPool pool{};
+        ok(vkCreateDescriptorPool(device,&pc,nullptr,&pool),"console pool");
+        cleanup.push_back([this,pool]{vkDestroyDescriptorPool(device,pool,nullptr);});
+        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        ai.descriptorPool=pool; ai.descriptorSetCount=1; ai.pSetLayouts=&set;
+        ok(vkAllocateDescriptorSets(device,&ai,&board),"console set");
+        VkDescriptorBufferInfo data{console.handle,0,console.size};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet=board; write.descriptorCount=1; write.descriptorType=binding.descriptorType;
+        write.pBufferInfo=&data;
+        vkUpdateDescriptorSets(device,1,&write,0,nullptr);
+        shaders(set,live_vert,sizeof(live_vert),live_frag,sizeof(live_frag));
+        world=pipeline;
+        shaders(set,panel_vert,sizeof(panel_vert),panel_frag,sizeof(panel_frag),true);
+        overlay=pipeline;
+        VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        fc.flags=VK_FENCE_CREATE_SIGNALED_BIT;
+        ok(vkCreateFence(device,&fc,nullptr,&complete),"frame fence");
+        cleanup.push_back([this]{vkDestroyFence(device,complete,nullptr);});
+    }
+    void render(uint32_t image,const Eyes& eyes,const Game& game,const Frame& frame){
+        ok(vkWaitForFences(device,1,&complete,VK_TRUE,UINT64_MAX),"previous draw");
+        const auto bytes=frame.instances.size()*sizeof(MG2::Instance);
+        const auto count=frame.ground.size()*sizeof(uint32_t);
+        if(bytes>poses.size||count>ground.size) throw std::runtime_error("MG2 frame buffer overflow");
+        if(bytes) std::memcpy(poses.map,frame.instances.data(),bytes);
+        std::memcpy(console.map,&game.console,sizeof(Console));
+        begin();
+        if(count){
+            std::memcpy(ground.map,frame.ground.data(),count);
+            VkBufferCopy region{0,tail,count};
+            vkCmdCopyBuffer(cmd,ground.handle,indices.handle,1,&region);
+            VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask=VK_ACCESS_INDEX_READ_BIT;
+            vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,1,&b,0,nullptr,0,nullptr);
+        }
+        VkClearValue clear[2]{};
+        clear[0].color={{.105f,.19f,.29f,1.f}};
+        if(!game.outside()) clear[0].color={{.012f,.032f,.058f,1.f}};
+        VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rp.renderPass=pass; rp.framebuffer=frames.at(image); rp.renderArea.extent={width,height};
+        rp.clearValueCount=2; rp.pClearValues=clear;
+        vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,world);
+        VkBuffer streams[]={geometry.handle,poses.handle};
+        VkDeviceSize offsets[]={0,0};
+        vkCmdBindVertexBuffers(cmd,0,2,streams,offsets);
+        vkCmdBindIndexBuffer(cmd,indices.handle,0,VK_INDEX_TYPE_UINT32);
+        vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&board,0,nullptr);
+        for(unsigned i=0;i<2;++i)
+            vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,64*i,64,&eyes.eye[i]);
+        frame.record(cmd,vkCmdDrawIndexed);
+        if(game.seat.cue||game.menu||game.mode!=Walk||game.console.data[10].f>0){
+            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,overlay);
+            vkCmdDraw(cmd,4,1,0,0);
+        }
+        vkCmdEndRenderPass(cmd);
+        ok(vkEndCommandBuffer(cmd),"finish frame");
+        ok(vkResetFences(device,1,&complete),"reset frame");
+        VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submitInfo.commandBufferCount=1; submitInfo.pCommandBuffers=&cmd;
+        ok(vkQueueSubmit(queue,1,&submitInfo,complete),"submit frame");
+    }
+};
+}

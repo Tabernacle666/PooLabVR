@@ -1,12 +1,18 @@
-# OASIS · Vulkan
+# OASIS · Vulkan et OpenXR sur PC
 
-Sur `team/vulkan`, **Compiler** lance `build.bat` et produit `build/bin/Release/OASIS.exe`. **Jouer** lance le banc stéréo Vulkan hors écran, puis ouvre `build/vulkan-mg2.txt` dans le Bloc-notes. Le premier rendu de stratégie produit `build/vulkan-stereo.bmp` avec les vues gauche et droite. L'application mesure le dessin sur le GPU si les horodatages sont disponibles. Ce banc fonctionne sans casque. En cas d'échec Vulkan, le rapport indique la cause et poursuit les mesures CPU. Le lanceur conserve aussi la sortie dans `.oasis-local/vulkan-run.bat.log` du dossier d’intégration.
+Sur `team/vulkan`, **Compiler** construit `build/bin/Release/OASIS.exe`. **Jouer** démarre Marée inverse en stratégie dans le casque. Activer le runtime OpenXR PC avec prise en charge Vulkan et connecter le casque avant le lancement. Prérequis de compilation Windows x64, Visual Studio C++, Git et CMake 3.24 ou plus récent. Le premier lancement télécharge les dépendances. Le SDK Vulkan est facultatif.
 
-En ligne de commande, utiliser `build.bat` puis `run.bat`. Prérequis Windows x64, Visual Studio C++, Git et CMake 3.24 ou plus. Le premier build télécharge meshoptimizer, volk et les en-têtes Vulkan si nécessaire. [Méthode et mesures](vulkan/README.md).
+- Regarder droit devant pendant le décompte. Le clic gauche du stick relance le recentrage.
+- **X** lance la simulation. **Y** ouvre le menu. Pointer avec la main droite et relâcher la gâchette. Pour piloter, choisir **Navette à pied** puis **B** près de la navette.
+- **Y → Quitter** enregistre dans `build/bin/maree-vulkan-1993.sav` pour la graine par défaut. Les sessions DX12 utilisent des fichiers distincts.
+- Lancement direct avec `build.bat` puis `run.bat`. Modes Vulkan disponibles avec `run.bat strategie`, `run.bat marche`, `run.bat vol` et `run.bat tactique`, suivis d’une graine facultative.
+- Le lanceur conserve les erreurs dans `.oasis-local/vulkan-run.bat.log` du dossier d’intégration. `build/bin/vulkan-xr.csv` conserve les durées CPU en jeu. Le [banc hors écran](vulkan/README.md) reste disponible avec `run.bat banc`.
+
+Le rendu Vulkan utilise les poses et les champs de vision des deux yeux, un seuil MG2 de 1,1 px et une passe multivue avec panneau stéréo. Les matériaux, le ciel, les transparences et l’eau sont simplifiés. Les ombres et reflets par rayons de la version DX12 restent à remplacer. Le port Android autonome est une étape ultérieure.
 
 ## Référence Torque sous DirectX 12
 
-Les modes explicites de `run.bat` ci-dessous utilisent le rendu DX12 historique.
+Les instructions suivantes décrivent la référence DX12, accessible avec `run-dx12.bat`. Les commandes cube et torque restent des raccourcis vers cette référence.
 
 **Invariant de Torque — augmenter la richesse visuelle que les deux yeux peuvent recevoir à cadence constante.** À 72 Hz, le budget par image stéréo est de 13,89 ms. On compare à résolution, point de vue et erreur projetée identiques.
 
@@ -18,8 +24,8 @@ Utiliser un dossier dédié, Windows x64, Visual Studio avec C++ et SDK Windows,
 
 | Commande | Résultat |
 | --- | --- |
-| `run.bat cube` | Un cube de 36 cm, un tour en 24 s. Aucun HUD. |
-| `run.bat torque` | Un astrolabe animé et des orbites de sphères et d’anneaux, avec un HUD fixe. |
+| `run-dx12.bat cube` | Un cube de 36 cm, un tour en 24 s. Aucun HUD. |
+| `run-dx12.bat torque` | Un astrolabe animé et des orbites de sphères et d’anneaux, avec un HUD fixe. |
 | Stick horizontal Touch ou flèches gauche et droite | Diminue ou augmente la charge. Revenir au centre conserve le réglage. |
 | Échap | Quitte la session. |
 
@@ -29,12 +35,12 @@ La stratégie est le point d’entrée de la campagne. Les quatre commandes ouvr
 
 | Commande | Objectif |
 |---|---|
-| `run.bat strategie` | Gérer la concession et détruire le QG rouge |
-| `run.bat marche` | Parcourir la colonie à pied, réveiller les temples et les relais |
-| `run.bat vol` | Rejoindre la navette à pied, puis embarquer avec B |
-| `run.bat tactique` | Ouvrir le plateau intérieur de la mission |
+| `run-dx12.bat strategie` | Gérer la concession et détruire le QG rouge |
+| `run-dx12.bat marche` | Parcourir la colonie à pied, réveiller les temples et les relais |
+| `run-dx12.bat vol` | Rejoindre la navette à pied, puis embarquer avec B |
+| `run-dx12.bat tactique` | Ouvrir le plateau intérieur de la mission |
 
-La graine par défaut est 1993. Avec `run.bat strategie 42` puis `run.bat vol 42`, on joue sur la même autre campagne. À la fermeture normale, la sauvegarde est écrite dans `build/bin/maree-42.sav`. Conserver ce fichier avant de supprimer le dossier build. Les modèles, les matériaux, les signaux sonores et les caractères du panneau sont générés par le programme.
+La graine par défaut est 1993. Avec `run-dx12.bat strategie 42` puis `run-dx12.bat vol 42`, on joue sur la même autre campagne. À la fermeture normale, la sauvegarde est écrite dans `build/bin/maree-42.sav`. Conserver ce fichier avant de supprimer le dossier build. Les modèles, les matériaux, les signaux sonores et les caractères du panneau sont générés par le programme.
 
 **Recentrage.** Au lancement, au clic du stick gauche ou via **Y → Recentrer**, prendre la position habituelle de jeu et regarder droit devant soi. Le décompte « 3, 2, 1, SNAP » reste dans le champ de vision. La voix Windows le lit sur la sortie par défaut. Si la synthèse vocale est indisponible, une tonalité accompagne chaque étape. Au SNAP, le milieu des deux yeux et l’orientation du casque deviennent la référence commune aux yeux et à la visée. Le roulis et l’inclinaison de la tête au repos sont compensés. Le suivi normal reprend depuis cette pose. Une perte de suivi pendant le décompte le fait recommencer. Le recentrage système du repère local OpenXR relance aussi cette séquence.
 

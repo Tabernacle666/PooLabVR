@@ -1,6 +1,6 @@
 # Torque sur Quest 3S autonome
 
-Banc hors écran sur la graine 1993. Les modes DX12 restent disponibles avec un argument explicite.
+Le lanceur démarre désormais la partie en VR. Utiliser `run.bat banc` pour exécuter séparément ce banc hors écran sur la graine 1993. Les mesures ci-dessous concernent son rendu simplifié. Les shaders du jeu et du panneau sont régénérables avec `cmake -P vulkan/compile-shaders.cmake` et glslang 15.1.0.
 
 ## Lecture du rapport
 

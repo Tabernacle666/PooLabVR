@@ -31,8 +31,8 @@ class FrameCost {
         publish();
         if (log) std::fclose(log);
     }
-    void open() {
-        log = std::fopen("maree-cpu.csv", "w");
+    void open(const char* path = "maree-cpu.csv") {
+        log = std::fopen(path, "w");
         if (log)
             std::fputs("frame,mode,count,play_p50,play_p95,play_max,acquire_p50,acquire_p95,acquire_max,draw_p50,draw_"
                        "p95,draw_max,interval_p50,interval_p95,interval_max\n",

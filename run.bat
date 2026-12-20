@@ -1,11 +1,19 @@
 @echo off
 setlocal
 cd /d "%~dp0" || exit /b 1
-if not "%~1"=="" goto reference
+if /i "%~1"=="banc" goto measure
+if /i "%~1"=="cube" goto reference
+if /i "%~1"=="torque" goto reference
 set "exe=build\bin\Release\OASIS.exe"
-if exist "%exe%" goto measure
+if exist "build\vk-xr\CMakeCache.txt" if exist "%exe%" goto play
 call build.bat || exit /b 1
+:play
+"%exe%" %*
+exit /b %errorlevel%
+
 :measure
+call build.bat banc || exit /b 1
+set "exe=build\vk-probe\Release\TorqueVkProbe.exe"
 if not exist "%exe%" exit /b 1
 set "report=build\vulkan-mg2.txt"
 > "%report%" echo OASIS Vulkan - MG2 stereo hors ecran - sans OpenXR

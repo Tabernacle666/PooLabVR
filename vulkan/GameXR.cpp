@@ -1,0 +1,314 @@
+#include "Live.h"
+#include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+#include "../maree/Touch.h"
+#include "../maree/FrameCost.h"
+#include <thread>
+#ifdef _WIN32
+#include "../maree/Audio.h"
+#endif
+
+namespace OASIS::Raster {
+void Xr(XrResult r,const char* op){
+    if(XR_FAILED(r)) throw std::runtime_error(std::string(op)+" OpenXR "+std::to_string(r));
+}
+struct Headset final : Stereo::Runtime {
+    Live gpu;
+    Touch touch;
+    FrameCost cost;
+    XrInstance instance{};
+    XrSystemId system{};
+    XrSession session{};
+    XrSpace local{};
+    XrSwapchain chain{};
+    XrTime changeTime{};
+    uint32_t api=VK_API_VERSION_1_1;
+    bool running{},focused{},exiting{},modern{};
+    static constexpr auto stereo=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    ~Headset(){
+        // Release image views before OpenXR frees its images. The Vulkan
+        // device stays alive until after destruction of the bound session.
+        gpu.releaseResources();
+        if(chain) xrDestroySwapchain(chain);
+        if(touch.pointer) xrDestroySpace(touch.pointer);
+        if(local) xrDestroySpace(local);
+        if(session) xrDestroySession(session);
+        if(touch.set) xrDestroyActionSet(touch.set);
+        if(instance) xrDestroyInstance(instance);
+    }
+    template<class F> F proc(const char* name){
+        PFN_xrVoidFunction fn{};
+        Xr(xrGetInstanceProcAddr(instance,name,&fn),name);
+        if(!fn) throw std::runtime_error(name);
+        return reinterpret_cast<F>(fn);
+    }
+    // Keep the names alive for the duration of each legacy Vulkan create call.
+    template<class F,class Info,class Call> void extensions(F fn,Info& ci,Call call){
+        uint32_t n=0;
+        Xr(fn(instance,system,0,&n,nullptr),"extension count");
+        std::vector<char> buf(n+1);
+        if(n) Xr(fn(instance,system,n,&n,buf.data()),"extensions");
+        std::istringstream tokens(buf.data());
+        std::vector<std::string> names;
+        for(std::string s;tokens>>s;) names.push_back(s);
+        std::vector<const char*> pointers;
+        for(auto& name:names) pointers.push_back(name.c_str());
+        ci.enabledExtensionCount=uint32_t(pointers.size());
+        ci.ppEnabledExtensionNames=pointers.data();
+        call();
+    }
+    void create(VkInstanceCreateInfo& source,VkInstance& vk,VkPhysicalDevice& chosen) override {
+        auto ci=source;
+        VkApplicationInfo app=*ci.pApplicationInfo;
+        app.apiVersion=api;
+        ci.pApplicationInfo=&app;
+        if(modern){
+            XrVulkanInstanceCreateInfoKHR xr{XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR};
+            xr.systemId=system; xr.pfnGetInstanceProcAddr=vkGetInstanceProcAddr; xr.vulkanCreateInfo=&ci;
+            VkResult result{};
+            Xr(proc<PFN_xrCreateVulkanInstanceKHR>("xrCreateVulkanInstanceKHR")(instance,&xr,&vk,&result),"XR instance binding");
+            Stereo::ok(result,"Vulkan instance");
+            volkLoadInstance(vk);
+            XrVulkanGraphicsDeviceGetInfoKHR info{XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR};
+            info.systemId=system; info.vulkanInstance=vk;
+            Xr(proc<PFN_xrGetVulkanGraphicsDevice2KHR>("xrGetVulkanGraphicsDevice2KHR")(instance,&info,&chosen),"XR adapter");
+        }else{
+            extensions(proc<PFN_xrGetVulkanInstanceExtensionsKHR>("xrGetVulkanInstanceExtensionsKHR"),ci,[&]{
+                Stereo::ok(vkCreateInstance(&ci,nullptr,&vk),"Vulkan instance");
+            });
+            volkLoadInstance(vk);
+            Xr(proc<PFN_xrGetVulkanGraphicsDeviceKHR>("xrGetVulkanGraphicsDeviceKHR")(instance,system,vk,&chosen),"XR adapter");
+        }
+    }
+    void createDevice(VkPhysicalDevice adapter,VkDeviceCreateInfo& ci,VkDevice& device) override {
+        if(modern){
+            XrVulkanDeviceCreateInfoKHR xr{XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR};
+            xr.systemId=system; xr.pfnGetInstanceProcAddr=vkGetInstanceProcAddr;
+            xr.vulkanPhysicalDevice=adapter; xr.vulkanCreateInfo=&ci;
+            VkResult result{};
+            Xr(proc<PFN_xrCreateVulkanDeviceKHR>("xrCreateVulkanDeviceKHR")(instance,&xr,&device,&result),"XR device binding");
+            Stereo::ok(result,"Vulkan device");
+        }else{
+            extensions(proc<PFN_xrGetVulkanDeviceExtensionsKHR>("xrGetVulkanDeviceExtensionsKHR"),ci,[&]{
+                Stereo::ok(vkCreateDevice(adapter,&ci,nullptr,&device),"Vulkan device");
+            });
+        }
+    }
+    void open(const Pack& pack){
+        uint32_t n=0;
+        Xr(xrEnumerateInstanceExtensionProperties(nullptr,0,&n,nullptr),"OpenXR runtime");
+        std::vector<XrExtensionProperties> available(n,{XR_TYPE_EXTENSION_PROPERTIES});
+        Xr(xrEnumerateInstanceExtensionProperties(nullptr,n,&n,available.data()),"OpenXR extensions");
+        auto has=[&](const char* name){
+            return std::any_of(available.begin(),available.end(),[&](const auto& a){return !std::strcmp(name,a.extensionName);});
+        };
+        modern=has(XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME);
+        const char* ext=modern?XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME:XR_KHR_VULKAN_ENABLE_EXTENSION_NAME;
+        if(!has(ext)) throw std::runtime_error("Active OpenXR runtime does not expose Vulkan");
+        XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
+        std::strcpy(ci.applicationInfo.applicationName,"OASIS Vulkan");
+        ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
+        ci.enabledExtensionCount=1; ci.enabledExtensionNames=&ext;
+        Xr(xrCreateInstance(&ci,&instance),"xrCreateInstance");
+        XrInstanceProperties props{XR_TYPE_INSTANCE_PROPERTIES};
+        Xr(xrGetInstanceProperties(instance,&props),"runtime");
+        std::cout<<props.runtimeName<<" "<<ext<<std::endl;
+        XrSystemGetInfo info{XR_TYPE_SYSTEM_GET_INFO};
+        info.formFactor=XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+        Xr(xrGetSystem(instance,&info,&system),"Headset");
+        auto req=proc<PFN_xrGetVulkanGraphicsRequirementsKHR>(modern?
+            "xrGetVulkanGraphicsRequirements2KHR":"xrGetVulkanGraphicsRequirementsKHR");
+        XrGraphicsRequirementsVulkanKHR requirements{XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR};
+        Xr(req(instance,system,&requirements),"Vulkan requirements");
+        if(requirements.maxApiVersionSupported<XR_MAKE_VERSION(1,1,0))
+            throw std::runtime_error("Runtime requires an older Vulkan version than 1.1");
+        auto minimum=requirements.minApiVersionSupported;
+        if(minimum>XR_MAKE_VERSION(1,1,0))
+            api=VK_MAKE_VERSION(uint32_t(XR_VERSION_MAJOR(minimum)),uint32_t(XR_VERSION_MINOR(minimum)),
+                                uint32_t(XR_VERSION_PATCH(minimum)));
+        XrViewConfigurationView views[2]{{XR_TYPE_VIEW_CONFIGURATION_VIEW},{XR_TYPE_VIEW_CONFIGURATION_VIEW}};
+        Xr(xrEnumerateViewConfigurationViews(instance,system,stereo,2,&n,views),"views");
+        if(n!=2) throw std::runtime_error("Stereo required");
+        gpu.width=std::max(views[0].recommendedImageRectWidth,views[1].recommendedImageRectWidth);
+        gpu.height=std::max(views[0].recommendedImageRectHeight,views[1].recommendedImageRectHeight);
+        gpu.open(this);
+        XrGraphicsBindingVulkanKHR link{XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR};
+        link.instance=gpu.instance; link.physicalDevice=gpu.physical;
+        link.device=gpu.device; link.queueFamilyIndex=gpu.family;
+        XrSessionCreateInfo sessionInfo{XR_TYPE_SESSION_CREATE_INFO,&link};
+        sessionInfo.systemId=system;
+        Xr(xrCreateSession(instance,&sessionInfo,&session),"xrCreateSession");
+        XrReferenceSpaceCreateInfo space{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
+        space.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL; space.poseInReferenceSpace.orientation.w=1;
+        Xr(xrCreateReferenceSpace(session,&space,&local),"Local space");
+        touch.open(instance,session);
+        Xr(xrEnumerateSwapchainFormats(session,0,&n,nullptr),"formats");
+        std::vector<int64_t> formats(n);
+        Xr(xrEnumerateSwapchainFormats(session,n,&n,formats.data()),"formats");
+        VkFormat format=VK_FORMAT_UNDEFINED;
+        for(auto f:formats) if(f==VK_FORMAT_R8G8B8A8_SRGB||f==VK_FORMAT_B8G8R8A8_SRGB){
+            format=VkFormat(f);break;
+        }
+        if(!format) throw std::runtime_error("No sRGB swapchain");
+        XrSwapchainCreateInfo sc{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        sc.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+        sc.format=format; sc.width=gpu.width; sc.height=gpu.height;
+        sc.arraySize=2; sc.sampleCount=sc.faceCount=sc.mipCount=1;
+        Xr(xrCreateSwapchain(session,&sc,&chain),"stereo swapchain");
+        Xr(xrEnumerateSwapchainImages(chain,0,&n,nullptr),"images");
+        std::vector<XrSwapchainImageVulkanKHR> images(n,{XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
+        Xr(xrEnumerateSwapchainImages(chain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())),"images");
+        std::vector<VkImage> targets;
+        for(auto& im:images) targets.push_back(im.image);
+        gpu.prepare(pack,targets,format);
+        cost.open("build/bin/vulkan-xr.csv");
+        std::cout<<"OpenXR ready, "<<n<<" stereo images"<<std::endl;
+    }
+    bool Poll(){
+        for(;;){
+            XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
+            auto r=xrPollEvent(instance,&event);
+            if(r==XR_EVENT_UNAVAILABLE)break;
+            Xr(r,"Poll");
+            if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)return false;
+            if(event.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
+                auto& change=reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
+                if(change.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL)changeTime=change.changeTime;
+            }
+            if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
+            auto state=reinterpret_cast<const XrEventDataSessionStateChanged&>(event).state;
+            focused=state==XR_SESSION_STATE_FOCUSED;
+            if(state==XR_SESSION_STATE_EXITING||state==XR_SESSION_STATE_LOSS_PENDING)return false;
+            if(state==XR_SESSION_STATE_READY&&!running){
+                XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=stereo;
+                Xr(xrBeginSession(session,&begin),"Begin session");running=true;
+            }
+            if(state==XR_SESSION_STATE_STOPPING){
+                Xr(xrEndSession(session),"End session");running=false;
+                if(exiting)return false;
+            }
+        }
+#ifdef _WIN32
+        if(!exiting&&(GetAsyncKeyState(VK_ESCAPE)&0x8000)){
+            if(!running)return false;
+            Xr(xrRequestExitSession(session),"Exit session");exiting=true;
+        }
+#endif
+        return true;
+    }
+    std::vector<uint32_t> retired;
+    void tick(Scene& scene,MG2::PartitionedPopulation& pool,const MG2::Cuts& cuts,const Pack& pack){
+        XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
+        XrFrameState state{XR_TYPE_FRAME_STATE};
+        Xr(xrWaitFrame(session,&wait,&state),"Wait frame");
+        XrFrameBeginInfo begin{XR_TYPE_FRAME_BEGIN_INFO};
+        Xr(xrBeginFrame(session,&begin),"Begin frame");
+        XrCompositionLayerProjectionView submitted[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+        XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        layer.space=local;layer.views=submitted;layer.viewCount=2;
+        auto* base=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+        XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
+        end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        bool tracked=false;
+        if(state.shouldRender){
+            XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
+            locate.viewConfigurationType=stereo;locate.displayTime=end.displayTime;locate.space=local;
+            XrViewState tracking{XR_TYPE_VIEW_STATE};
+            XrView views[2]{{XR_TYPE_VIEW},{XR_TYPE_VIEW}};
+            uint32_t count{};
+            Xr(xrLocateViews(session,&locate,&tracking,2,&count,views),"Locate eyes");
+            constexpr auto valid=XR_VIEW_STATE_POSITION_VALID_BIT|XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+            if(count==2&&(tracking.viewStateFlags&valid)==valid){
+
+                tracked=true;
+                if(changeTime&&end.displayTime>=changeTime){
+                    scene.game->seat.pending=true;
+                    changeTime=0;
+                }
+                cost.begin();
+                XrView renderEyes[2]{views[0],views[1]};
+                touch.update(scene,session,local,end.displayTime,focused,renderEyes);
+                Eyes eyes{};
+                auto& game=*scene.game;
+                for(uint32_t i=0;i<2;++i){
+                    const auto& pose=renderEyes[i].pose;
+                    const auto& f=views[i].fov;
+                    eyes.eye[i].set(game.camera+Touch::vec(pose.position),Touch::quat(pose.orientation),
+                        std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp),
+                        float(gpu.width),float(gpu.height),.015f*game.scale);
+                    submitted[i].pose=views[i].pose; submitted[i].fov=f;
+                    submitted[i].subImage={chain,{{0,0},{int32_t(gpu.width),int32_t(gpu.height)}},i};
+                }
+                pool.Recycle(retired);
+                retired.clear();
+                pool.changed.clear();
+                scene.world->populate(*scene.world,pool,cuts,retired);
+                auto batch=sample(game,*scene.world,cuts,pack,scene.error,false,&eyes);
+                cost.prepared();
+                uint32_t index{};
+                XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+                Xr(xrAcquireSwapchainImage(chain,&acquire,&index),"Acquire");
+                XrSwapchainImageWaitInfo ready{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};ready.timeout=XR_INFINITE_DURATION;
+                Xr(xrWaitSwapchainImage(chain,&ready),"Wait image");
+                cost.acquired();
+                gpu.render(index,eyes,game,batch);
+                cost.submitted(scene.game->mode);
+                XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                Xr(xrReleaseSwapchainImage(chain,&release),"Release");
+                end.layers=&base;end.layerCount=1;
+            }
+        }
+        if(scene.game&&!tracked)scene.game->seat.suspend();
+        Xr(xrEndFrame(session,&end),"End frame");
+    }
+};
+}
+
+int main(int argc,char** argv){
+    using namespace OASIS;
+    using namespace OASIS::Maree;
+    try{
+        std::string name=argc>1?argv[1]:"strategie";
+        const std::map<std::string,Mode> modes{{"strategie",Strategy},{"marche",Walk},{"vol",Flight},{"tactique",Tactics}};
+        if(!modes.contains(name))throw std::invalid_argument("strategie | marche | vol | tactique");
+        uint32_t seed=argc>2?uint32_t(std::stoul(argv[2])):1993u;
+        std::filesystem::create_directories("build/bin");
+        const std::filesystem::path save="build/bin/maree-vulkan-"+std::to_string(seed)+".sav";
+        Scene scene;
+        auto game=std::make_shared<Game>(modes.at(name),seed);
+        stage(scene,game);
+        Archive::restore(*game,save);
+        if(name=="vol") game->joinShip();
+        std::cout<<"OASIS Vulkan / "<<name<<" / "<<seed<<" / MG2 "<<scene.error<<" px"<<std::endl;
+        auto catalog=MG2::BuildCatalog(scene.models);
+        MG2::Residency residency;
+        residency.Init(catalog.groups,catalog.clusters,catalog.vertices.size(),catalog.indices.size());
+        auto cuts=MG2::BuildCuts(catalog,residency);
+        auto pool=MG2::BuildPartitions(*scene.world,cuts,65536);
+        Raster::Pack pack(catalog,cuts);
+        Raster::Headset headset;
+        headset.open(pack);
+#ifdef _WIN32
+        Sound sound;
+        sound.open();
+#endif
+        while(headset.Poll()){
+            if(!headset.running){
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                continue;
+            }
+            headset.tick(scene,pool,cuts,pack);
+#ifdef _WIN32
+            if(headset.focused) sound.play(*game);
+#endif
+            if(game->quit&&!headset.exiting){
+                Raster::Xr(xrRequestExitSession(headset.session),"Exit session");
+                headset.exiting=true;
+            }
+        }
+        Archive::save(*game,save);
+    }catch(const std::exception& e){
+        std::cerr<<"OASIS Vulkan: "<<e.what()<<std::endl;
+        return 1;
+    }
+}

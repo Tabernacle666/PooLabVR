@@ -32,23 +32,33 @@ struct Stereo {
     std::vector<std::function<void()>> cleanup;
     Stereo() = default;
     Stereo(const Stereo&) = delete;
-    ~Stereo(){
+    void releaseResources(){
         if(device) vkDeviceWaitIdle(device);
         for(auto it=cleanup.rbegin(); it!=cleanup.rend(); ++it) (*it)();
+        cleanup.clear();
+    }
+    ~Stereo(){
+        releaseResources();
         if(device) vkDestroyDevice(device,nullptr);
         if(instance) vkDestroyInstance(instance,nullptr);
     }
     static void ok(VkResult result, const char* op){
         if(result!=VK_SUCCESS) throw std::runtime_error(std::string(op)+" VkResult="+std::to_string(result));
     }
-    void open(){
+    struct Runtime {
+        virtual void create(VkInstanceCreateInfo&,VkInstance&,VkPhysicalDevice&)=0;
+        virtual void createDevice(VkPhysicalDevice,VkDeviceCreateInfo&,VkDevice&)=0;
+    };
+    void open(Runtime* xr=nullptr){
         ok(volkInitialize(),"loader");
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.pApplicationName="OASIS MG2";
         app.apiVersion=VK_API_VERSION_1_1;
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
         ci.pApplicationInfo=&app;
-        ok(vkCreateInstance(&ci,nullptr,&instance),"instance");
+        VkPhysicalDevice required{};
+        if(xr) xr->create(ci,instance,required);
+        else ok(vkCreateInstance(&ci,nullptr,&instance),"instance");
         volkLoadInstance(instance);
         uint32_t count=0;
         ok(vkEnumeratePhysicalDevices(instance,&count,nullptr),"enumeration");
@@ -56,6 +66,7 @@ struct Stereo {
         if(count) ok(vkEnumeratePhysicalDevices(instance,&count,list.data()),"devices");
         int best=-1;
         for(auto d:list){
+            if(xr && d!=required) continue;
             VkPhysicalDeviceProperties prop{};
             vkGetPhysicalDeviceProperties(d,&prop);
             if(prop.apiVersion<VK_API_VERSION_1_1) continue;
@@ -81,7 +92,8 @@ struct Stereo {
         VkPhysicalDeviceProperties prop{};
         vkGetPhysicalDeviceProperties(physical,&prop);
         software=prop.deviceType==VK_PHYSICAL_DEVICE_TYPE_CPU;
-        if(software){width=420; height=440; bits=0;}
+        if(xr) bits=0;
+        if(software && !xr){width=420; height=440; bits=0;}
         std::cout<<"Vulkan "<<prop.deviceName<<" multiview "<<width<<"x"<<height
                  <<" x2, timestamp bits="<<bits<<(software?" (software validation)":"")<<std::endl;
         VkDeviceQueueCreateInfo q{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -91,7 +103,8 @@ struct Stereo {
         mv.multiview=VK_TRUE;
         VkDeviceCreateInfo dc{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,&mv};
         dc.queueCreateInfoCount=1; dc.pQueueCreateInfos=&q;
-        ok(vkCreateDevice(physical,&dc,nullptr,&device),"device");
+        if(xr) xr->createDevice(physical,dc,device);
+        else ok(vkCreateDevice(physical,&dc,nullptr,&device),"device");
         volkLoadDevice(device);
         vkGetDeviceQueue(device,family,0,&queue);
         VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -153,7 +166,7 @@ struct Stereo {
         ok(vkQueueSubmit(queue,1,&info,VK_NULL_HANDLE),"submit");
         ok(vkQueueWaitIdle(queue),"wait");
     }
-    void upload(const Pack& pack){
+    void upload(const Pack& pack,bool live=false){
         const auto& c=pack.catalog;
         struct Vertex {float p[3],n[3],rgba[4];};
         static_assert(sizeof(Vertex)==40);
@@ -185,34 +198,42 @@ struct Stereo {
         copy(indices,tail);
         while(cleanup.size()>saved){cleanup.back()();cleanup.pop_back();}
         poses=buffer(sizeof(MG2::Instance)*65536,VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,true);
-        readback=buffer(width*height*8,VK_BUFFER_USAGE_TRANSFER_DST_BIT,true);
+        if(!live) readback=buffer(width*height*8,VK_BUFFER_USAGE_TRANSFER_DST_BIT,true);
     }
-    void targets(){
+    VkImageView makeView(VkImage image,VkFormat format,bool depth){
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image=image; vi.format=format; vi.viewType=VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+        const auto aspect=static_cast<VkImageAspectFlags>(depth?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT);
+        vi.subresourceRange={aspect,0,1,0,2};
+        VkImageView view{};
+        ok(vkCreateImageView(device,&vi,nullptr,&view),"view");
+        cleanup.push_back([this,view]{vkDestroyImageView(device,view,nullptr);});
+        return view;
+    }
+    std::vector<VkFramebuffer> frames;
+    void targets(const std::vector<VkImage>& external={},VkFormat format=VK_FORMAT_R8G8B8A8_UNORM){
         VkImageView views[2]{};
         VkAttachmentDescription at[2]{};
         for(int k=0;k<2;++k){
             VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
             ci.imageType=VK_IMAGE_TYPE_2D; ci.extent={width,height,1};
             ci.arrayLayers=2; ci.mipLevels=1; ci.samples=VK_SAMPLE_COUNT_1_BIT;
-            ci.format=k?VK_FORMAT_D32_SFLOAT:VK_FORMAT_R8G8B8A8_UNORM;
+            ci.format=k?VK_FORMAT_D32_SFLOAT:format;
             ci.usage=k?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:
                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT|VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            VkImage image{};
-            ok(vkCreateImage(device,&ci,nullptr,&image),"image");
-            if(!k) color=image;
-            VkMemoryRequirements req{};
-            vkGetImageMemoryRequirements(device,image,&req);
-            VkDeviceMemory m{};
-            try {m=allocate(req,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);}
-            catch(...){vkDestroyImage(device,image,nullptr);throw;}
-            cleanup.push_back([this,image,m]{vkDestroyImage(device,image,nullptr);vkFreeMemory(device,m,nullptr);});
-            ok(vkBindImageMemory(device,image,m,0),"bind image");
-            VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            vi.image=image; vi.format=ci.format; vi.viewType=VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-            const auto aspect = static_cast<VkImageAspectFlags>(k ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT);
-            vi.subresourceRange={aspect,0,1,0,2};
-            ok(vkCreateImageView(device,&vi,nullptr,&views[k]),"view");
-            cleanup.push_back([this,view=views[k]]{vkDestroyImageView(device,view,nullptr);});
+            if(k || external.empty()){
+                VkImage image{};
+                ok(vkCreateImage(device,&ci,nullptr,&image),"image");
+                if(!k) color=image;
+                VkMemoryRequirements req{};
+                vkGetImageMemoryRequirements(device,image,&req);
+                VkDeviceMemory m{};
+                try {m=allocate(req,VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);}
+                catch(...){vkDestroyImage(device,image,nullptr);throw;}
+                cleanup.push_back([this,image,m]{vkDestroyImage(device,image,nullptr);vkFreeMemory(device,m,nullptr);});
+                ok(vkBindImageMemory(device,image,m,0),"bind image");
+                views[k]=makeView(image,ci.format,k!=0);
+            }
             at[k].format=ci.format; at[k].samples=ci.samples; at[k].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
             at[k].storeOp=k?VK_ATTACHMENT_STORE_OP_DONT_CARE:VK_ATTACHMENT_STORE_OP_STORE;
             at[k].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE; at[k].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -231,25 +252,34 @@ struct Stereo {
         VkFramebufferCreateInfo fc{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
         fc.renderPass=pass; fc.attachmentCount=2; fc.pAttachments=views;
         fc.width=width; fc.height=height; fc.layers=1;
-        ok(vkCreateFramebuffer(device,&fc,nullptr,&fb),"framebuffer");
-        cleanup.push_back([this]{vkDestroyFramebuffer(device,fb,nullptr);});
+        for(size_t j=0;j<std::max<size_t>(1,external.size());++j){
+            if(!external.empty()) views[0]=makeView(external[j],format,false);
+            ok(vkCreateFramebuffer(device,&fc,nullptr,&fb),"framebuffer");
+            frames.push_back(fb);
+            cleanup.push_back([this,target=fb]{vkDestroyFramebuffer(device,target,nullptr);});
+        }
     }
-    void shaders(){
+    void shaders(VkDescriptorSetLayout panelLayout={},const uint32_t* vert=nullptr,size_t vs=0,
+                 const uint32_t* frag=nullptr,size_t fs=0,bool panel=false){
         VkPipelineShaderStageCreateInfo stages[2]{};
         for(int k=0;k<2;++k){
             VkShaderModuleCreateInfo sc{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
             sc.pCode=k?fragCode:vertCode; sc.codeSize=k?sizeof(fragCode):sizeof(vertCode);
+            if(vert){ sc.pCode=k?frag:vert; sc.codeSize=k?fs:vs; }
             stages[k].sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
             stages[k].stage=k?VK_SHADER_STAGE_FRAGMENT_BIT:VK_SHADER_STAGE_VERTEX_BIT;
             stages[k].pName="main";
             ok(vkCreateShaderModule(device,&sc,nullptr,&stages[k].module),"shader");
             cleanup.push_back([this,m=stages[k].module]{vkDestroyShaderModule(device,m,nullptr);});
         }
-        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT,0,64};
+        VkPushConstantRange range{VK_SHADER_STAGE_VERTEX_BIT,0,vert?128u:64u};
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         lc.pushConstantRangeCount=1; lc.pPushConstantRanges=&range;
-        ok(vkCreatePipelineLayout(device,&lc,nullptr,&layout),"layout");
-        cleanup.push_back([this]{vkDestroyPipelineLayout(device,layout,nullptr);});
+        if(panelLayout){ lc.setLayoutCount=1; lc.pSetLayouts=&panelLayout; }
+        if(!panel){
+            ok(vkCreatePipelineLayout(device,&lc,nullptr,&layout),"layout");
+            cleanup.push_back([this]{vkDestroyPipelineLayout(device,layout,nullptr);});
+        }
         VkVertexInputBindingDescription bind[]={{0,40,VK_VERTEX_INPUT_RATE_VERTEX},{1,sizeof(MG2::Instance),VK_VERTEX_INPUT_RATE_INSTANCE}};
         VkVertexInputAttributeDescription attr[]={
             {0,0,VK_FORMAT_R32G32B32_SFLOAT,0},{1,0,VK_FORMAT_R32G32B32_SFLOAT,12},
@@ -279,8 +309,20 @@ struct Stereo {
         pc.stageCount=2; pc.pStages=stages; pc.pVertexInputState=&vi; pc.pInputAssemblyState=&ia;
         pc.pViewportState=&vp; pc.pRasterizationState=&rs; pc.pMultisampleState=&ms;
         pc.pDepthStencilState=&ds; pc.pColorBlendState=&cb; pc.layout=layout; pc.renderPass=pass;
+        if(vert){
+            blend.blendEnable=VK_TRUE;
+            blend.srcColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
+            blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
+            blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        }
+        if(panel){
+            vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
+            ds.depthTestEnable=ds.depthWriteEnable=VK_FALSE;
+            ia.topology=VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP;
+        }
         ok(vkCreateGraphicsPipelines(device,VK_NULL_HANDLE,1,&pc,nullptr,&pipeline),"pipeline");
-        cleanup.push_back([this]{vkDestroyPipeline(device,pipeline,nullptr);});
+        cleanup.push_back([this,p=pipeline]{vkDestroyPipeline(device,p,nullptr);});
     }
     void capture(unsigned series){
         begin();

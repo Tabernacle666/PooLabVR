@@ -49,12 +49,49 @@ struct Frame {
             draw(cmd, d.indexCount, d.instanceCount, d.firstIndex, 0, d.firstInstance);
     }
 };
+// Plane tests and projection share one camera per eye. The fourth component
+// of each axis carries the asymmetric projection offset or near distance.
+struct Eye {
+    V origin; float focal;
+    V x; float cx;
+    V y; float cy;
+    V forward; float nearZ;
+    V planes[4];
+    void set(V p,Q q,float l,float r,float b,float t,float w,float h,float nearPlane){
+        origin=p;
+        focal=std::max(w/(r-l),h/(t-b));
+        auto right=q.turn({1,0,0}), top=q.turn(up);
+        forward=q.turn({0,0,-1});
+        x=right*(2/(r-l)); cx=-(r+l)/(r-l);
+        y=top*(-2/(t-b)); cy=(t+b)/(t-b);
+        nearZ=nearPlane;
+        planes[0]=(right-forward*l).unit();
+        planes[1]=(forward*r-right).unit();
+        planes[2]=(top-forward*b).unit();
+        planes[3]=(forward*t-top).unit();
+    }
+    bool sees(V center,float radius) const {
+        auto d=center-origin;
+        if(dot(d,forward)+radius<nearZ) return false;
+        for(auto n:planes) if(dot(d,n)<-radius) return false;
+        return true;
+    }
+};
+static_assert(offsetof(Eye,planes)==64);
+struct Eyes {
+    Eye eye[2];
+    bool sees(V center,float radius) const {
+        return eye[0].sees(center,radius)||eye[1].sees(center,radius);
+    }
+};
 // Synthetic 90 degree symmetric frusta, IPD 64 mm, 1680x1760.
 // Conservative sphere about anchor includes off-centre meshes and tagged scales.
 inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& cuts,
-                    const Pack& pack, float pixels, bool report = true) {
+                    const Pack& pack, float pixels, bool report = true, const Eyes* xr = nullptr) {
     V right = g.rig.turn({1,0,0}), top = g.rig.turn(up), forward = g.rig.turn({0,0,-1});
-    std::vector<std::vector<MG2::Instance>> bins(pack.ranges.size());
+    std::vector<std::vector<MG2::Instance>> bins(pack.ranges.size()*(xr?2:1));
+    const float focal=xr?std::max(xr->eye[0].focal,xr->eye[1].focal):880.f;
+    const float eyeRadius=xr?std::max((xr->eye[0].origin-g.camera).len(),(xr->eye[1].origin-g.camera).len()):.032f*g.scale;
     Frame out;
     std::vector<uint64_t> byKind(cuts.models.size());
     uint64_t full = 0, tris = 0, terrain = 0;
@@ -62,18 +99,24 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
         auto& m = cuts.models.at(i.species);
         auto s = m.sphere;
         float radius = (V{s[0],s[1],s[2]}.len()+s[3])*i.scale;
-        V delta = V{i.x,i.y,i.z} - g.camera;
-        float z = dot(delta,forward), margin = radius * std::sqrt(2.f);
-        if (z + radius <= 0 || std::abs(dot(delta,top)) > z + margin) continue;
+        V anchor{i.x,i.y,i.z}, delta=anchor-g.camera;
         float nearest = INFINITY;
-        for (float offset : {-.032f,.032f}) {
-            V eye = delta - right*(offset*g.scale);
-            if (std::abs(dot(eye,right)) <= z + margin)
-                nearest = std::min(nearest, std::max(0.f, eye.len()-radius));
+        if(xr){
+            for(const auto& eye:xr->eye)
+                if(eye.sees(anchor,radius))
+                    nearest=std::min(nearest,std::max(0.f,(anchor-eye.origin).len()-radius));
+        } else {
+            float z = dot(delta,forward), margin = radius * std::sqrt(2.f);
+            if (z + radius <= 0 || std::abs(dot(delta,top)) > z + margin) continue;
+            for (float offset : {-.032f,.032f}) {
+                V eye = delta - right*(offset*g.scale);
+                if (std::abs(dot(eye,right)) <= z + margin)
+                    nearest = std::min(nearest, std::max(0.f, eye.len()-radius));
+            }
         }
         if (!std::isfinite(nearest)) continue;
         auto last = m.first + m.count - 1, k = m.first;
-        while (k < last && cuts.variants[k].error*i.scale*880 > pixels*nearest) ++k;
+        while (k < last && cuts.variants[k].error*i.scale*focal > pixels*nearest) ++k;
         full += pack.ranges[last].indexCount/3;
         auto n = pack.ranges[k].indexCount/3;
         tris += n;
@@ -91,8 +134,8 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
             std::vector<bool> open(c.groups.size());
             for (auto id : m.groups) {
                 auto& b = c.groups[id];
-                float d = std::max(0.f, center(b).len()-b.radius-.032f*g.scale);
-                bool refine = b.error*880 > pixels*d;
+                float d = std::max(0.f, center(b).len()-b.radius-eyeRadius);
+                bool refine = b.error*focal > pixels*d;
                 for (uint32_t j=0; j<b.clusterCount; ++j) {
                     auto child = c.clusters[b.firstCluster+j].refinedGroup;
                     if (child == MG2::Invalid) continue;
@@ -108,7 +151,9 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
                     if (cl.refinedGroup != MG2::Invalid && open[cl.refinedGroup]) continue;
                     V p = center(cl);
                     float depth = dot(p,forward), edge = depth + cl.radius*std::sqrt(2.f);
-                    if (depth+cl.radius <= 0 || std::abs(dot(p,top)) > edge ||
+                    if(xr){
+                        if(!xr->sees(p+g.camera,cl.radius)) continue;
+                    } else if (depth+cl.radius <= 0 || std::abs(dot(p,top)) > edge ||
                         std::abs(dot(p,right)) > edge+.032f*g.scale) continue;
                     for (uint32_t t=0; t<cl.indexCount; ++t)
                         out.ground.push_back(cl.firstVertex + c.indices[cl.firstIndex+t]);
@@ -127,11 +172,13 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
         i.yaw = pose.yaw;
         i.pitch = pose.pitch;
         i.roll = pose.roll;
+        auto tag=i.attribute&255u;
+        if(xr && tag>=Ghost && tag<=BluePrint) k+=uint32_t(pack.ranges.size());
         bins[k].push_back(i);
     }
     for (size_t k=0; k<bins.size(); ++k) {
         if (bins[k].empty()) continue;
-        auto d = pack.ranges[k];
+        auto d = pack.ranges[k%pack.ranges.size()];
         d.firstInstance = uint32_t(out.instances.size());
         d.instanceCount = uint32_t(bins[k].size());
         out.instances.insert(out.instances.end(), bins[k].begin(), bins[k].end());
