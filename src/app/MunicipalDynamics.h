@@ -4,6 +4,16 @@
 #include <numbers>
 
 namespace OASIS::VehicleLab {
+// Assign a whole stroke to one consumer. Squeezing or releasing a grip
+// halfway through a stroke must never transfer it to the other consumer.
+struct MunicipalStick {
+    bool engaged{},orbit{};
+    bool Route(double x,double y,double left,double right,bool external){
+        if(std::hypot(x,y)<.08){engaged=orbit=false;return false;}
+        if(!engaged){engaged=true;orbit=external&&left>.65&&right<.25;}
+        return orbit;
+    }
+};
 struct MunicipalCommand {
     double lx{},ly{},rx{},ry{},forward{},reverse{};
     bool seat{},coupler{},cab{};
@@ -365,6 +375,8 @@ struct MunicipalDynamics : TractorChassis {
         for(auto& t:biteDelay)t-=dt;
         const double oldLegs=legs;
         const auto before=Edge(),teeth=Teeth();
+        const auto oldEdge=Chart(before),oldTip=Chart(teeth);
+        const double edgeHeight=Y(before),tipHeight=Y(teeth);
         shockAge+=dt;shock*=exp(-dt*14.);
         pressure=0.;
         if(c.cab||c.coupler)c.lx=c.ly=c.rx=c.ry=0;
@@ -430,6 +442,12 @@ struct MunicipalDynamics : TractorChassis {
         if(legs>0&&legs<1)pressure=.6;
         if(world&&(endStops&3u)&&!blade)Jolt(*world,r,Edge(),front,false);
         if(world&&(endStops&0x78u)&&!box)Jolt(*world,r,Teeth(),rear,true);
+        if(world&&world->PoolSite()){
+            if((digging&&world->StrikePool(r,oldTip,tipHeight,Chart(Teeth()),Y(Teeth())))||
+               (mobile&&world->StrikePool(r,oldEdge,edgeHeight,Chart(Edge()),Y(Edge())))){
+                ++strike;shockAge=0.;shock=.86;
+            }
+        }
         const auto travel=[](Point p){return std::hypot(p.x,p.f,p.h);};
         if(mobile){
             Cut(r,Edge(),blade?2.5:2.08,blade?plowYaw:0.,travel(before-Edge())+std::max(0.,speed)*dt,

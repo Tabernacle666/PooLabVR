@@ -61,7 +61,7 @@ public:
            !add(ReceptionTreeProfile)||!add(understory)||!add(atmosphere.treeMin)||
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
-        if(UrbanReception()){constexpr char utilities[]="urban-technical-v2";if(!hash.Add(utilities,sizeof(utilities)))return {};}
+        if(UrbanReception()){constexpr char utilities[]="urban-technical-v3-pool";if(!hash.Add(utilities,sizeof(utilities)))return {};}
         if(EarthFreeRoam()){
             constexpr char earthRecipe[]="TERRE5-slope-grass-v2";
             if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(ActiveEarthAtlas->Fingerprint()))return {};

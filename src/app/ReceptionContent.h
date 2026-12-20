@@ -3,6 +3,7 @@
 #include "PlanetReception.h"
 #include "UrbanServices.h"
 #include "UrbanBuildingTool.h"
+#include "UrbanPoolVisual.h"
 #include <map>
 #include <set>
 #include <cfloat>
@@ -30,6 +31,7 @@ class ReceptionContent {
     std::vector<GpuTileKey> missingPages_;
     Key arrival_{};
     bool urbanFreeplay_{};
+    UrbanPoolVisual pool_;
     bool IsArrival(Key k)const{return !(k<arrival_)&&!(arrival_<k);}
     static constexpr double LampInset=6./Grid::Spacing;
     std::optional<WorldPoint> LampPoint(Key k)const{return Point(k,LampInset,LampInset);}
@@ -253,6 +255,7 @@ class ReceptionContent {
 public:
     ReceptionContent(SceneData& scene,const BuildingCampus& campus):body_(campus.Territory().Body()){
         urbanFreeplay_=UrbanReception();
+        if(urbanFreeplay_)pool_.Install(scene);
         if(urbanFreeplay_){
             const auto p=campus.ReceptionSpawn();const WorldPoint spawn{p.x,p.y,p.z};
             const auto up=body_.Up(spawn);const int axis=Grid::Axis(up);
@@ -313,6 +316,7 @@ public:
             const auto p=input.head.p;
             const auto eye=WorldPoint{p.x,p.y,p.z}+input.headResidual;
             if(self.urbanFreeplay_){
+                self.pool_.Append(render,eye);
                 const float on=StreetSodiumIntensity(input.skyTime);
                 if(on<=0.f||!self.live_.contains(self.arrival_))return;
                 for(auto light:self.sodium_){

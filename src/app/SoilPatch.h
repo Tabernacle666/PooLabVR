@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilContact.h"
+#include "PoolBasin.h"
 #include "../core/OceanDepth.h"
 #include <compare>
 #include <array>
@@ -196,6 +197,7 @@ class SoilPatch {
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     uint64_t surfaceRevision_{};
+    std::shared_ptr<PoolBasin> basin_;
     bool nativeRelief_{},settledSnow_{},islandMud_{},wheelSettlement_{};
     // A physical wake event is distinct from a rendered surface revision.
     std::set<SoilCellKey> mobilityChanges_;
@@ -222,7 +224,7 @@ class SoilPatch {
         case FieldMaterial::Scree:
             c.thicknessM=.09;c.history.gravelFraction=.85;c.history.sandFraction=.15;break;
         case FieldMaterial::Concrete:case FieldMaterial::Asphalt:break;
-        case FieldMaterial::Sand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
+        case FieldMaterial::Sand:c.thicknessM=InsideBasin(k)?.60:.30;c.history=BedHistory(Bed::Sand);break;
         // Three 10 cm cells over rigid support. Once exposed, the base
         // uses ordinary firm tyre friction without a second mobile layer.
         case FieldMaterial::PlanetMud:c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
@@ -341,6 +343,8 @@ class SoilPatch {
     }
     void NotifyChange(SoilCellKey key,const SoilColumn& before,const SoilColumn& after){
         const bool relief=before.pavementCutM!=after.pavementCutM||before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
+        if(relief&&basin_&&InsideBasin(key))
+            basin_->BedChange((key.x+.5)*cellM_,(key.y+.5)*cellM_,SurfaceRelief(key));
         if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after)){
             surfaceChanges_.insert(key);
             ++surfaceRevision_;
@@ -448,7 +452,16 @@ public:
     void SetCellField(std::function<FieldMaterial(SoilCellKey,FieldMaterial)> resolve){
         cellField_=std::move(resolve);
     }
+    void SetBasin(double x,double z,double height){basin_=std::make_shared<PoolBasin>(x,z,height);}
+    PoolBasin* Basin()const{return basin_.get();}
+    bool InsideBasin(SoilCellKey k)const{
+        return basin_&&basin_->Contains((k.x+.5)*cellM_,(k.y+.5)*cellM_);
+    }
+    double FlowCrest(SoilCellKey a,SoilCellKey b)const{
+        return basin_?basin_->Crest((a.x+.5)*cellM_,(a.y+.5)*cellM_,(b.x+.5)*cellM_,(b.y+.5)*cellM_):-1.e9;
+    }
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{
+        if(InsideBasin(k))return FieldMaterial::Sand;
         const auto base=FieldTile(int64_t(std::floor((k.x+.5)*cellM_/FieldTileM)),
                          int64_t(std::floor((k.y+.5)*cellM_/FieldTileM)));
         return cellField_&&InCore(k)?cellField_(k,base):base;
@@ -503,6 +516,11 @@ public:
         return IceBaseFriction+.48*cover*cover;
     }
     double WaterDepth(SoilCellKey k)const{
+        if(basin_){
+            const double a=(k.x+.5)*cellM_,b=(k.y+.5)*cellM_;
+            if(std::abs(a-basin_->x)<9.&&std::abs(b-basin_->z)<9.)
+                return basin_->Depth(a,b,SurfaceRelief(k));
+        }
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
@@ -746,6 +764,7 @@ public:
             const auto& s=sources.at(m.from);
             const double depth = m.depthM * std::min(1., s.movable / s.requested);
             if (depth <= 0.) continue;
+            if(basin_&&SurfaceDelta(m.from)<=FlowCrest(m.from,m.to))continue;
             auto& from=changes[m.from];from.outgoing+=depth;
             if(m.bearing)from.bearingOutgoing+=depth;
             if(!InMatterDomain(m.to)){

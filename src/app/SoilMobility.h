@@ -119,6 +119,7 @@ private:
         double sum=0.;
         for(auto y=first.y;y<=last.y;++y)for(auto x=first.x;x<=last.x;++x){
             const double a=CircleCellArea(r,x*cell-p.p.x,(x+1)*cell-p.p.x,y*cell-p.p.y,(y+1)*cell-p.p.y);
+            if(patch_.Basin()&&p.height-patch_.Basin()->base<patch_.FlowCrest(patch_.Key(p.p),{x,y}))continue;
             if(a>0.){cells.push_back({{x,y},a});sum+=a;}
         }
         if(sum<=0.){const auto k=patch_.Key(p.p);patch_.Deposit(k,{p.volumeM3/area,p.history});return;}
@@ -348,6 +349,10 @@ public:
                         return height(t)-radius-surface_.Height(q)-patch_.WaterDepth(patch_.Key(q));};
                     if(!InDomain(p.p))return true;
                     if(clearance(0.)<=0.){DepositParcel(p);return true;}
+                    if(auto* b=patch_.Basin();b&&b->Wall(p.p.x,p.p.y,p.height-b->base,
+                            p.velocity.x,p.velocity.y,p.vertical,h,true)>=0){
+                        DepositParcel(p);return true;
+                    }
                     if(!InDomain(position(h))){
                         // A transferred stock keeps its history, momentum and remaining flight.
                         if(p.crossChart){
@@ -556,7 +561,9 @@ public:
                 const bool outside=stock&&!patch_.InMatterDomain(n);
                 if(outside&&!adjacentHeight_)continue;
                 const double neighbour=outside?adjacentHeight_(next):surface_.BackgroundHeight(next)+patch_.SurfaceDelta(n);
-                const double excess=sourceHeight-neighbour-yieldHead;
+                // A retaining wall can take lateral thrust up to its rim.
+                const double crest=patch_.FlowCrest(k,n);
+                const double excess=sourceHeight-std::max(neighbour,baseSource+crest)-yieldHead;
                 // Passive relaxation only. New wheel contacts wake the cells again.
                 if(excess<=sleepRelief)continue;
                 // For placed material, project the excess above yield directly onto the

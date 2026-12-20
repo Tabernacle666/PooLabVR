@@ -277,6 +277,9 @@ class BetaVehicleManager {
     std::vector<float> weights_;
     Slot* rider_{};
     Slot* municipal_{};
+    VehicleLab::MunicipalStick hydraulicStick_{};
+    bool externalView_{true};
+    XMFLOAT2 orbitStick_{};
     unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
@@ -402,6 +405,11 @@ public:
         return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
+    void ExternalView(bool enabled){externalView_=enabled;}
+    XMFLOAT2 ObservationStick(const FrameInput& input)const{
+        if(rider_&&rider_==municipal_)return orbitStick_;
+        return input.Vector(StandardVrActions().move);
+    }
     bool RiderBike()const{return rider_!=municipal_&&slots_.size()>1&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
@@ -427,10 +435,19 @@ public:
         }
         Slot* target=rider_?rider_:(!releaseBeforeBoard_?closest:nullptr);
         bool owns=false;
+        orbitStick_={};
+        if(!rider_||rider_!=municipal_)hydraulicStick_={};
         if(target){
             if(target==rider_&&target->Seated()&&frame.Pressed(a.recenter,0))EarthResetCycle();
             const bool was=target->Mounted(),seated=target->Seated();
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
+            if(target==municipal_&&seated){
+                const auto stick=frame.Vector(a.move);
+                if(hydraulicStick_.Route(stick.x,stick.y,frame.Analog(a.grab,0),frame.Analog(a.grab,1),externalView_)){
+                    vehicleFrame.State(a.move).vector={};
+                    if(externalView_)orbitStick_=stick;
+                }
+            }
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
             if(target->Seated()||(was&&seated&&!target->Mounted()))
                 frame.trackingResidual=vehicleFrame.trackingResidual;

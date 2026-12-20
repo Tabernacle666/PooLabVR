@@ -9,6 +9,7 @@ constexpr double Block=ReceptionGrid::Spacing;
 constexpr double Low=Block*.5-500.,High=Low+1000.;
 constexpr double Pitch=Block/10.,LightPitch=Block/11.,WaterPitch=Block/3.;
 constexpr double LineOffset=6.45;
+constexpr double PoolX=-14.,PoolZ=20.,PoolClearance=4.65;
 constexpr double LampOffset=ReceptionGrid::RoadHalf+ReceptionGrid::WalkWidth+.60,WaterOffset=-LampOffset;
 constexpr double FirstPole=-6.5*Pitch,LastPole=16.5*Pitch;
 constexpr double LensReach=2.947,LensHeight=8.247;
@@ -52,6 +53,8 @@ inline const std::vector<Site>& Layout(){
 // including the overhang of the crossarm and the access area at hydrants.
 inline bool Reserved(double left,double front,double right,double back,double radius){
     if(right+radius<Low||left-radius>High||back+radius<Low||front-radius>High)return false;
+    if(std::hypot(PoolX-std::clamp(PoolX,left,right),PoolZ-std::clamp(PoolZ,front,back))
+        <=PoolClearance+radius)return true;
     for(double a:{0.,Block}){
         if(left-radius<=a-LineOffset+1.4&&right+radius>=a-LineOffset-1.4&&
            front-radius<=LastPole+.5&&back+radius>=FirstPole-.5)return true;

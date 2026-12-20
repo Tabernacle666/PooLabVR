@@ -3250,7 +3250,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         TrackRightTool(frame,actions,!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
-            if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;
+            if(equipped)frame.soilProjectorMode=orbit.ProjectorMode();
             auto& shot=frame.shotHands[1u];
             const bool held=frame.input.Down(actions.secondary,1u);
             const bool switching=frame.input.Pressed(actions.equipRightTool,1u);
@@ -3270,7 +3270,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                         const auto p=frame.toolExit->p;
                         const auto origin=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
                         const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(*frame.toolExit)));
-                        supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},snow);
+                        const auto mode=frame.soilProjectorMode;
+                        if(mode>=SoilProjectorMode::Water){
+                            const auto tool=mode==SoilProjectorMode::Wall?EarthSoilAdmission::PoolTool::Wall:
+                                mode==SoilProjectorMode::Sand?EarthSoilAdmission::PoolTool::Sand:EarthSoilAdmission::PoolTool::Water;
+                            supplied=ActivePlanetSoil->UsePoolTool(origin,{dir.x,dir.y,dir.z},tool);
+                            if(mode==SoilProjectorMode::Wall&&supplied)matterTriggerArmed=false;
+                        }else supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},snow);
                     }else if(auto* target=building->MudAt(frame.toolExit->p))supplied=target->ProjectMatter(*frame.toolExit,snow);
                     if(supplied)hap(HA::Projectile,1u,.4f);
                     nextMatterShot=now+.20;
@@ -3545,10 +3551,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             ?vehicles->BigRedObservationFocus():std::optional<WorldPoint>{};
         if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
             if(viewPresses&1u)bigRedThirdPerson=!bigRedThirdPerson;
+            vehicles->ExternalView(bigRedThirdPerson);
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
-                const auto stick=EarthFreeRoam()?frame.input.Vector(actions.move):XMFLOAT2{};
+                const auto stick=EarthFreeRoam()?vehicles->ObservationStick(frame.input):XMFLOAT2{};
                 const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
                 bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
                     step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);

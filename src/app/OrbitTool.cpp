@@ -729,14 +729,15 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
        !(click&&display_.locked!=OrbitControl::None)){
         HapticEvent(HapticAction::ToolCycle);
-        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&!soilProjectorSnow_){
-            soilProjectorSnow_=true; // Same geometry, second material.
+        const auto last=urbanEnabled_?SoilProjectorMode::Wall:SoilProjectorMode::Snow;
+        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&projector_<last){
+            projector_=SoilProjectorMode(unsigned(projector_)+1u);
         }else{
             rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
                 rightTool_==RightHandTool::Scoria?(urbanEnabled_?RightHandTool::Urban:RightHandTool::Empty):
                 rightTool_==RightHandTool::Urban?RightHandTool::Empty:RightHandTool::Basalt;
             urbanNeutral_=false;urbanDirection_=0;
-            soilProjectorSnow_=false;
+            projector_=SoilProjectorMode::Mud;
         }
         Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
     }

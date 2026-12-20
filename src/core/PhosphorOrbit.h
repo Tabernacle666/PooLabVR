@@ -4,6 +4,7 @@
 #include <bitset>
 
 namespace OASIS {
+enum class SoilProjectorMode : uint8_t { None, Mud, Snow, Water, Sand, Wall };
 enum class OrbitControl : uint32_t { None, Select, Adjust, Color, Set, Aux=10 };
 enum class OrbitFeature : uint32_t {
     None, FogDensity, DlssScale, PatternSpeed, Opacity, Deformation,

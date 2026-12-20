@@ -105,7 +105,8 @@ class OrbitTool {
     double urbanRepeat_{},urbanHeldSince_{};
     void RefreshUrban();
 
-    bool soilProjectorEnabled_{},soilProjectorSnow_{};
+    bool soilProjectorEnabled_{};
+    SoilProjectorMode projector_{SoilProjectorMode::Mud};
     enum class Direction : uint8_t { None, Up, Down, Left, Right };
     bool awaitNeutral_{},gestureArmed_{};
     Direction heldDirection_{Direction::None};
@@ -163,8 +164,8 @@ public:
     void RecordFrame(Graphics&,const XRFrame&,float renderCpuMs,uint64_t residentCount);
     void EnableUrbanTool(bool enable);
     uint32_t UrbanRecipe()const{return urbanRecipe_;}
-    void EnableSoilProjector(){soilProjectorEnabled_=true;soilProjectorSnow_=false;if(!urbanEnabled_)rightTool_=RightHandTool::Scoria;}
-    bool SoilProjectorSnow()const{return soilProjectorSnow_;}
+    void EnableSoilProjector(){soilProjectorEnabled_=true;projector_=SoilProjectorMode::Mud;if(!urbanEnabled_)rightTool_=RightHandTool::Scoria;}
+    SoilProjectorMode ProjectorMode()const{return projector_;}
     RightHandTool EquippedTool()const{return rightTool_;}
     const OrbitDisplay& Display()const{return display_;}
 };

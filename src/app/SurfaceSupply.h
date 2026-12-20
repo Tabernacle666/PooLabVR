@@ -879,6 +879,7 @@ public:
             wchar_t mode[2]{};
             const bool legacy=GetEnvironmentVariableW(L"OASIS_MT2_SOIL",mode,2)==1&&mode[0]==L'0';
             technical_.emplace(*ActiveEarthAtlas,surface_,!legacy);
+            if(UrbanReception()&&!technical_->InstallPool())Fail("Urban pool requires a level soil chart");
             ActivePlanetSoil=&*technical_;
         }
     }
