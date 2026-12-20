@@ -1,6 +1,11 @@
 {
   "schema_version": 1,
   "sources": {
+    "hq-bois.glb": {"slots": {"Fut fendille": "wood.solid_raw", "Traverse": "wood.solid_raw", "Zinc patine": "metal.steel_galvanized", "Porcelaine brune": "ceramic.porcelain_glazed", "Conducteur": "metal.aluminum_raw", "Gaine": "polymer.insulated_cable", "Terre": "metal.copper_oxidized", "Fonte": "metal.steel_raw"}},
+    "hq-cuve.glb": {"slots": {"Zinc patine": "metal.steel_galvanized", "Cuve grise": "metal.steel_painted", "Porcelaine brune": "ceramic.porcelain_glazed", "Conducteur": "metal.aluminum_raw", "Gaine": "polymer.insulated_cable", "Fonte": "metal.steel_raw"}},
+    "hq-portee.glb": {"slots": {"Conducteur": "metal.aluminum_raw", "Gaine": "polymer.insulated_cable"}},
+    "cobra-shp.glb": {"slots": {"Zinc patine": "metal.steel_galvanized", "Aluminium coule": "metal.aluminum_raw", "Fonte": "metal.steel_raw", "Gaine": "polymer.insulated_cable", "SHP refracteur": "electronic.emissive_diffuser"}},
+    "puisard.glb": {"slots": {"Fonte": "metal.steel_raw"}},
     "urban-guitar.gltf": {"slots":{"Laque rouge":"wood.lacquered","Plaque ivoire":"polymer.abs_matte","Erable":"wood.varnished","Palissandre":"wood.oiled","Nickel":"metal.chrome","Acier noir":"metal.steel_painted","Cordes acier":"metal.steel_polished","Bord sombre":"wood.lacquered"}},
     "acoustic_panel01.glb": {
       "slots": {

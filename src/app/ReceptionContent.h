@@ -1,6 +1,7 @@
 #pragma once
 #include "BuildingCampus.h"
 #include "PlanetReception.h"
+#include "UrbanServices.h"
 #include <map>
 #include <set>
 #include <cfloat>
@@ -20,19 +21,13 @@ class ReceptionContent {
     std::vector<RenderObject> lamp_;
     struct StreetAsset { std::vector<RenderObject> parts; std::vector<float> radii; XMFLOAT3 center{}; float bottom{},top{}; };
     StreetAsset sidewalk_,corner_,shelter_,hydrant_,shed_,regard_,regardFrame_,bench_,mailbox_,bin_;
+    StreetAsset pole_,transformer_,span_,cobra_,grate_;
+    std::vector<SceneLight> sodium_;
     Key arrival_{};
     bool urbanFreeplay_{};
     bool IsArrival(Key k)const{return !(k<arrival_)&&!(arrival_<k);}
-    bool IsCorner(Key k)const{
-        return k.axis==arrival_.axis&&k.sign==arrival_.sign&&
-            (k.u==arrival_.u||k.u==arrival_.u+1)&&(k.v==arrival_.v||k.v==arrival_.v+1);
-    }
     static constexpr double LampInset=6./Grid::Spacing;
-    std::optional<WorldPoint> LampPoint(Key k)const{
-        const double u=urbanFreeplay_&&k.u>arrival_.u?-LampInset:LampInset;
-        const double v=urbanFreeplay_&&k.v>arrival_.v?-LampInset:LampInset;
-        return Point(k,u,v);
-    }
+    std::optional<WorldPoint> LampPoint(Key k)const{return Point(k,LampInset,LampInset);}
     std::map<Key,std::vector<uint64_t>> live_;
     WorldPoint last_{};
     double lastReach_{-1.};
@@ -57,17 +52,29 @@ class ReceptionContent {
         const auto forward=XMVector3Cross(right,n);
         return XMMATRIX(right,n,forward,XMVectorSet(0,0,0,1));
     }
-    static StreetAsset LoadStreetAsset(SceneData& scene,const wchar_t* env){
+    static StreetAsset LoadStreetAsset(SceneData& scene,const wchar_t* env,bool installed=false){
         const auto label=std::filesystem::path(env).string();
         try{
-        const DWORD count=GetEnvironmentVariableW(env,nullptr,0);
-        if(!count)throw std::runtime_error("missing staged asset path");
-        std::wstring path(count,L'\0');
-        const DWORD length=GetEnvironmentVariableW(env,path.data(),count);
-        if(!length||length>=count)throw std::runtime_error("invalid staged asset path");
-        path.resize(length);
+        std::wstring path;
+        if(installed)path=AssetPath(env);
+        else{
+            const DWORD count=GetEnvironmentVariableW(env,nullptr,0);
+            if(!count)throw std::runtime_error("missing staged asset path");
+            path.resize(count);
+            const DWORD length=GetEnvironmentVariableW(env,path.data(),count);
+            if(!length||length>=count)throw std::runtime_error("invalid staged asset path");
+            path.resize(length);
+        }
         auto source=LoadSceneGLTF(path,false,false);
         if(source.objects.empty())throw std::runtime_error("no street geometry");
+        if(installed)for(size_t i=0;i<source.materialNames.size();++i){
+            auto& m=source.materials[i];
+            if(source.materialNames[i]=="Fut fendille"){
+                m.unlit=19u;m.heightUvScale={.008f,0.f};
+            }else if(source.materialNames[i]=="SHP refracteur"){
+                m.unlit=20u;m.emissionMetallic={5.f,2.05f,.40f,0.f};
+            }
+        }
         const bool warnings=source.assetDegraded;
         XMFLOAT3 lo{FLT_MAX,FLT_MAX,FLT_MAX},hi{-FLT_MAX,-FLT_MAX,-FLT_MAX};
         for(const auto& part:source.objects){
@@ -123,7 +130,75 @@ class ReceptionContent {
             o.boundRadius=asset.radii.at(index++);objects.push_back(o);
         }
     }
-    void BuildBlock(Key k,std::vector<WorldObject>& objects)const{
+    // Assets share a survey datum, not their bounding-box center. In
+    // particular the crossarm, tank, wire and mast must never be recentered.
+    void BuildServices(Key k,std::vector<WorldObject>& objects){
+        using namespace UrbanServices;
+        sodium_.clear();
+        const PlanetSurface surface{body_,TerritorialCatalog::Side*.5};
+        const auto contact=[&](double x,double z){
+            WorldPoint p{double(k.u)*Block+x,body_.center.y+Planet::Radius,double(k.v)*Block+z};
+            p.y=surface.ContactHeight(p).value_or(body_.TangentHeight(p.x,p.z));
+            return p;
+        };
+        const auto place=[&](const StreetAsset& asset,WorldPoint origin,FXMMATRIX basis){
+            for(size_t i=0;i<asset.parts.size();++i){
+                const auto& part=asset.parts[i];
+                WorldObject o{};o.origin=origin;
+                o.current=FromMatrix(Matrix(part.current)*basis);o.previous=o.current;
+                o.scale=part.scale;o.mesh=part.mesh;o.material=part.material;o.flags=part.flags;
+                o.boundRadius=asset.radii[i];objects.push_back(o);
+            }
+        };
+        const size_t start=objects.size();
+        for(const auto& site:Layout()){
+            const auto x=site.x,z=site.z;
+            const auto p=contact(x,z);
+            const auto up=body_.Up(p);
+            const auto basis=Basis(up);
+            const auto yaw=site.alongX?XM_PIDIV2:XM_PI;
+            switch(site.kind){
+            case Kind::Pole:
+                place(pole_,p,basis);
+                if(site.transformer&&!pole_.parts.empty())place(transformer_,p,basis);
+                break;
+            case Kind::Span:{
+                if(pole_.parts.empty())break;
+                const auto a=contact(x,z-Pitch*.5),b=contact(x,z+Pitch*.5);
+                // Chord pitch follows the two supports. The local sag is in the mesh.
+                place(span_,(a+b)*.5,XMMatrixRotationX(float(-std::atan2(b.y-a.y,Pitch))));
+                break;
+            }
+            case Kind::Lamp:{
+                if(cobra_.parts.empty())break;
+                const auto foot=p+up*Grid::UrbanWalkLift(p,body_);
+                const auto pose=XMMatrixRotationY(yaw)*basis;
+                place(cobra_,foot,pose);
+                const auto d=TransformDirection({float(LensReach),float(LensHeight-.035),0.f},pose);
+                SceneLight light{};
+                light.position={float(foot.x+d.x),float(foot.y+d.y),float(foot.z+d.z)};
+                light.direction={float(-up.x),float(-up.y),float(-up.z)};
+                light.color={1.f,.41f,.08f};light.power=1450.f;light.radius=30.f;
+                light.outerCos=.26f;light.innerCos=.50f;
+                light.id=0x48000000u+uint32_t(sodium_.size());sodium_.push_back(light);
+                break;
+            }
+            case Kind::Hydrant:
+                // PATCH-002 includes a buried inlet. Origin at grade, +Z GLTF
+                // becomes -Z locally. Turn the main outlet toward the lane.
+                place(hydrant_,p,XMMatrixRotationY(site.alongX?XM_PI:-XM_PIDIV2)*basis);
+                break;
+            case Kind::Grate:
+                place(grate_,p+up*.004,XMMatrixRotationY(yaw)*basis);
+                break;
+            }
+        }
+        char line[192];
+        std::snprintf(line,sizeof(line),"urban_services area_m2=1000000 span_m=%.4f sodium=%zu parts=%zu\r\n",
+            Pitch,sodium_.size(),objects.size()-start);
+        DiagnosticLine(line);
+    }
+    void BuildBlock(Key k,std::vector<WorldObject>& objects){
         constexpr float half=float(Grid::Spacing*.5),curb=half-float(Grid::RoadHalf),r=2.15f;
         struct Side {float x,z,yaw,length;};
         const std::array<Side,4> sides{{{curb-r,curb,XM_PI,2*(curb-r)},
@@ -139,7 +214,7 @@ class ReceptionContent {
                         side.yaw,false,objects);
         }
         PlaceStreet(shelter_,k,8.5,34.,XM_PIDIV2,true,objects);
-        PlaceStreet(hydrant_,k,7.5,64.,0.f,true,objects);
+        BuildServices(k,objects);
         PlaceStreet(shed_,k,half,half,0.f,true,objects);
         PlaceStreet(bench_,k,7.4,45.,XM_PIDIV2,true,objects);
         PlaceStreet(bin_,k,7.4,49.,0.f,true,objects);
@@ -150,8 +225,8 @@ class ReceptionContent {
             PlaceStreet(regard_,k,1.8,z,0.f,true,objects,1.f,true);
         }
     }
-    void Build(Key k,std::vector<WorldObject>& objects)const{
-        if(ReceptionHasLamps()&&(!urbanFreeplay_||IsCorner(k)))if(auto point=LampPoint(k)){
+    void Build(Key k,std::vector<WorldObject>& objects){
+        if(ReceptionHasLamps()&&!urbanFreeplay_)if(auto point=LampPoint(k)){
             const auto basis=Basis(body_.Up(*point));
             for(const auto& part:lamp_){
                 WorldObject o{};
@@ -196,6 +271,11 @@ public:
             bench_=LoadStreetAsset(scene,L"OASIS_BENCH_MODEL");
             mailbox_=LoadStreetAsset(scene,L"OASIS_MAILBOX_MODEL");
             bin_=LoadStreetAsset(scene,L"OASIS_BIN_MODEL");
+            pole_=LoadStreetAsset(scene,L"urban1994/hq-bois.glb",true);
+            transformer_=LoadStreetAsset(scene,L"urban1994/hq-cuve.glb",true);
+            span_=LoadStreetAsset(scene,L"urban1994/hq-portee.glb",true);
+            cobra_=LoadStreetAsset(scene,L"urban1994/cobra-shp.glb",true);
+            grate_=LoadStreetAsset(scene,L"urban1994/puisard.glb",true);
             DiagnosticLine("urban_reception block_count=1 street_spacing_m=402.336 sidewalk=PATCH008 shelter=PATCH010 hydrant=PATCH002 shed=PATCH016\r\n");
         }
         if(!urbanFreeplay_&&ReceptionHasOffices()){
@@ -207,7 +287,7 @@ public:
             scene.materialNames.emplace_back("Reception building");
         }
         }
-        if(!ReceptionHasLamps())return;
+        if(urbanFreeplay_||!ReceptionHasLamps())return;
         const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
         if(!count)Fail("Reception lamp asset absent");
         std::wstring path(count,L'\0');
@@ -231,6 +311,20 @@ public:
             if(!ReceptionHasLamps())return;
             const auto p=input.head.p;
             const auto eye=WorldPoint{p.x,p.y,p.z}+input.headResidual;
+            if(self.urbanFreeplay_){
+                const float on=StreetSodiumIntensity(input.skyTime);
+                if(on<=0.f||!self.live_.contains(self.arrival_))return;
+                for(auto light:self.sodium_){
+                    const auto& p=light.position;
+                    const auto delta=WorldPoint{p.x,p.y,p.z}-eye;
+                    const double d2=delta.x*delta.x+delta.y*delta.y+delta.z*delta.z;
+                    if(d2>=110.*110.)continue;
+                    light.power*=on*float(std::min(1.,(110.-std::sqrt(d2))/30.));
+                    render.lights.push_back(light);
+                }
+                render.lightCount=uint32_t(render.lights.size());
+                return;
+            }
             const auto up=self.body_.Up(eye);
             const int axis=Grid::Axis(up),sign=Grid::Coordinate(up,axis)>0.?1:-1;
             const auto u=SectorIndex(Grid::Coordinate(eye,Grid::First(axis)),Grid::Spacing);
@@ -273,13 +367,17 @@ public:
         last_=surface;lastReach_=reach;
         const double span=reach+Grid::Spacing*std::sqrt(1.5);
         std::set<Key> desired;
-        for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
+        if(urbanFreeplay_){
+            // One authored square owns the entire layout, including negative stations.
+            const auto center=Point(arrival_,.5,.5);
+            if(center&&(*center-surface).Length()<=reach+std::sqrt(2.)*500.+Grid::Spacing*.1)
+                desired.insert(arrival_);
+        }else for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
             const int a=Grid::First(axis),b=Grid::Second(axis);
             const auto lo=[&](int i){return SectorIndex(std::max(Grid::Coordinate(body_.center,i)-Planet::Radius,Grid::Coordinate(surface,i)-span),Grid::Spacing);};
             const auto hi=[&](int i){return SectorIndex(std::min(Grid::Coordinate(body_.center,i)+Planet::Radius,Grid::Coordinate(surface,i)+span),Grid::Spacing);};
             for(auto u=lo(a);u<=hi(a);++u)for(auto v=lo(b);v<=hi(b);++v){
                 const Key k{axis,sign,u,v};
-                if(urbanFreeplay_&&!IsCorner(k))continue;
                 auto point=Point(k,.5,.5);
                 if(point&&(*point-surface).Length()<=span)desired.insert(k);
             }

@@ -151,6 +151,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             std::erase_if(plants,[&](const Instance& i){
                 const double px=anchor.x+i.x,pz=anchor.z+i.z;
                 const float extent=radius.at(i.species)*i.scale;
+                if(UrbanServices::Reserved(px-x,pz-z,px-x,pz-z,extent))return true;
                 return std::hypot(px-std::clamp(px,x+225.,x+385.),pz-std::clamp(pz,z+20.,z+385.))<extent;
             });
         }

@@ -3,6 +3,7 @@
 #include "UrbanPlacement.h"
 #include "PermanentTerrain.h"
 #include "PlanetReception.h"
+#include "UrbanServices.h"
 #include "OceanGeography.h"
 #include "OasisMetric.h"
 #include "LaserSweep.h"
@@ -465,6 +466,9 @@ public:
             return std::ceil((a-margin)/spacing)<=std::floor((b+margin)/spacing);
         };
         if(crosses(xmin,xmax)||crosses(zmin,zmax))return false;
+        const auto& center=territory.Body().center;
+        const double ax=ReceptionGrid::Anchor(center.x),az=ReceptionGrid::Anchor(center.z);
+        if(UrbanServices::Reserved(xmin-ax,zmin-az,xmax-ax,zmax-az,0.))return false;
         // Never create a wall through the player; keep one metre of reach.
         const float c=std::cos(p.yaw),s=std::sin(p.yaw);
         const float dx=head.x-p.origin.x,dz=head.z-p.origin.z;

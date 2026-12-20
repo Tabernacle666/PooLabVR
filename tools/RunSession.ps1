@@ -151,7 +151,7 @@ try {
                 $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
                 $env:OASIS_BIGRED_GLB = $bigred.Model
             }
-            if ($PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
+            if ($PlanetBenchmarkKm -gt 0 -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
                 $env:OASIS_LAMP_GLB = $lamp.Model
             } else {Remove-Item Env:OASIS_LAMP_GLB -ErrorAction SilentlyContinue}

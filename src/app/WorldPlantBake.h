@@ -60,6 +60,7 @@ public:
            !add(ReceptionTreeProfile)||!add(understory)||!add(atmosphere.treeMin)||
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
+        if(UrbanReception()){constexpr char utilities[]="urban-utilities-v1";if(!hash.Add(utilities,sizeof(utilities)))return {};}
         if(!ReceptionHasGrass()){constexpr char noGrass[]="no-grass";if(!hash.Add(noGrass,sizeof(noGrass)))return {};}
         for(const auto& c:clearances)if(!add(c.x)||!add(c.y)||!add(c.z)||!add(c.w))return {};
         for(const auto& r:crown)if(!add(r))return {};
