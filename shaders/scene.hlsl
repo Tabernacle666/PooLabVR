@@ -1462,8 +1462,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     const bool vehicle=finish>=32u&&finish<=45u;
     float2 coat=float2(0.f,1.f);
     [branch]if(vehicle){
-        if(finish==32u||finish==33u){
+        if(finish==32u||finish==33u||finish==36u){
             coat=float2(vehicleFinish.x*s.opticalLayers.x,s.opticalLayers.y);
+            // Painted steel rims retain their enamel under the wheel gloss.
+            if(finish==36u)roughness=lerp(roughness,min(roughness,.23f),vehicleFinish.z);
             if(finish==32u){
                 // Candy flake base shifts to forest green below the shoulder.
                 const float skyFacing=smoothstep(-.45f,.85f,SkyVertical(n));
@@ -1475,7 +1477,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             roughness=lerp(roughness,min(roughness,finish==34u?.145f:.26f),vehicleFinish.z);
         }else if(finish>=40u){
             const float warmth=finish==40u?vehicleTyres.x:finish==41u?vehicleTyres.y:
-                finish==43u?vehicleTyres.z:finish==44u?vehicleTyres.w:vehicleWeather.x;
+                finish==42u?vehicleWeather.z:finish==43u?vehicleTyres.z:finish==44u?vehicleTyres.w:vehicleWeather.x;
             const float sheen=vehicleFinish.w*warmth;
             roughness=lerp(roughness,.37f,sheen);
             base*=1.f-.19f*sheen;

@@ -252,7 +252,7 @@ cbuffer Frame:register(b0){
     uint4 earthMap;float4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
     float4 vehicleFinish;  // coat, reflected sky, bright metal, warm tyre sheen
     float4 vehicleTyres;   // TRX, XL, Big Red, GT94
-    float4 vehicleWeather; // F190 heat, test cloud coverage (zero bypasses cloud code)
+    float4 vehicleWeather; // F190 heat, optional cloud coverage, municipal heat, reserved
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

@@ -20,15 +20,64 @@ struct TyreWarmth {
     }
 };
 
+inline bool CanFinish(const AssetMaterial& m){
+    return !m.unlit&&!m.alphaMode&&!m.viewRole&&m.emissive==Invalid&&
+           m.emissionMetallic.x+m.emissionMetallic.y+m.emissionMetallic.z<=0.f;
+}
+
+// The GLB shares rubber with hoses, pedals and the steering wheel, and
+// shares amber enamel between body and rims. Split only those wheel uses
+// before AppendLiveRig. Existing material indices include the load palette.
+inline void ApplyMunicipalFinish(SceneData& source,uint32_t identity){
+    const auto count=source.materials.size();
+    std::vector<uint32_t> wheelVariant(count,Invalid);
+    for(auto& part:source.objects){
+        const auto slot=part.material;
+        if(slot>=count||slot>=source.materialNames.size()||!CanFinish(source.materials[slot]))continue;
+        const auto& name=source.materialNames[slot];
+        if(name!="Rubber"&&name!="Municipal amber")continue;
+        const auto node=source.meshes.motions.at(part.mesh).node;
+        if(node>=source.nodeNames.size())continue;
+        const auto& n=source.nodeNames[node];
+        if(n!="FrontL_mesh"&&n!="FrontR_mesh"&&n!="RearL_mesh"&&n!="RearR_mesh")continue;
+        auto& variant=wheelVariant[slot];
+        if(variant==Invalid){
+            auto m=source.materials[slot];
+            const bool tyre=name=="Rubber";
+            m.viewRole=tyre?40u+identity:36u;
+            if(!tyre){m.opticalLayers.x=.58f;m.opticalLayers.y=.19f;}
+            m.opticalPolicy.x=.25f;
+            variant=uint32_t(source.materials.size());
+            source.materials.push_back(m);
+            source.materialNames.emplace_back(tyre?"Municipal sidewall":"Municipal rim");
+        }
+        part.material=variant;
+    }
+    for(size_t i=0;i<count&&i<source.materialNames.size();++i){
+        auto& m=source.materials[i];
+        if(!CanFinish(m))continue;
+        const auto& name=source.materialNames[i];
+        if(name=="Municipal amber"||name=="Charcoal enamel"){
+            m.viewRole=33u;
+            m.opticalLayers.x=name=="Municipal amber"?.52f:.19f;
+            m.opticalLayers.y=.23f;
+        }else if(name=="Chromed rod")m.viewRole=34u;
+        else if(name=="Gunmetal"||name=="Brass unions")m.viewRole=35u;
+        else if(name=="Industrial R4")m.viewRole=40u+identity;
+        else continue;
+        m.opticalPolicy.x=.25f;
+    }
+}
+
 // These roles belong to the live rig only. Keep the imported albedo, texture
 // channels, alpha, emission and underlying metallic/roughness values intact.
 inline void ApplyVehicleFinish(SceneData& source,std::wstring_view env,uint32_t identity){
+    if(env==L"OASIS_MUNICIPAL_GLB")return ApplyMunicipalFinish(source,identity);
     const bool car=env==L"OASIS_GT94_GLB",truck=env==L"OASIS_F190_GLB";
     if(!car&&!truck&&env!=L"OASIS_FOURTRAX_GLB"&&env!=L"OASIS_BIGRED_GLB"&&env!=L"OASIS_BIKE_GLB")return;
     for(size_t i=0;i<source.materials.size()&&i<source.materialNames.size();++i){
         auto& m=source.materials[i];
-        if(m.unlit||m.alphaMode||m.viewRole||m.emissive!=Invalid||
-            m.emissionMetallic.x+m.emissionMetallic.y+m.emissionMetallic.z>0.f)continue;
+        if(!CanFinish(m))continue;
         auto name=source.materialNames[i];
         for(char& c:name)if(c>='A'&&c<='Z')c=char(c-'A'+'a');
         const auto has=[&](std::string_view term){return name.find(term)!=std::string::npos;};

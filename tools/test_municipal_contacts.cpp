@@ -125,4 +125,20 @@ int main(int argc,char** argv){
     run(d,200);
     std::cout<<"After dump, volume error "<<volume()-snowStart<<std::endl;
     assert(d.front.volume==0.&&std::abs(volume()-snowStart)<1.e-6);
+
+    // Opposing pedal pressure heats the tyres. Backing up under power
+    // and working the hydraulics at rest must not register as braking.
+    MunicipalDynamics drive;
+    drive.height=r->soil.Height({drive.x,drive.z});
+    drive.speed=3.;
+    drive.Drive(*r,{.reverse=.6},1./144,true);
+    assert(drive.tyreBrake==.6&&drive.tyreSlip==0.);
+    drive.speed=-3.;
+    drive.Drive(*r,{.reverse=.6},1./144,true);
+    assert(drive.tyreBrake==0.);
+    drive.steering=.4;drive.lock[0]=true;
+    drive.Drive(*r,{.forward=.3},1./144,true);
+    assert(drive.tyreBrake==.3&&drive.tyreSlip>0.);
+    drive.Drive(*r,{.forward=1.},1./144,false);
+    assert(drive.tyreBrake==0.&&drive.tyreSlip==0.);
 }

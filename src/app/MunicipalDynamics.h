@@ -117,6 +117,8 @@ struct MunicipalDynamics : TractorChassis {
         pressure=std::max(pressure,stop?1.:.55*std::abs(v));
     }
     Matter::SoilWheelState wheels[4];
+    // Read-only inputs to the tyre finish. Reverse under power is not braking.
+    double tyreBrake{},tyreSlip{};
     // Equivalent tyre springs. The chassis has no suspension travel.
     void Drive(EarthSoilAdmission::Region& region,MunicipalCommand c,double dt,bool mobile){
         const double mass=7320.+front.mass+rear.mass-(box?900.:0.);
@@ -124,6 +126,7 @@ struct MunicipalDynamics : TractorChassis {
             +(box?1760.:0.))/(mass*2.17),.04,.98);
         const double lateral=(speed*speed*tan(steering)/2.17*.94/9.81+rear.mass*Teeth().x/mass)/1.68;
         double ground[4],limit[4];
+        double loadedSlip=0.,normalLoad=0.;
         for(int i=0;i<4;++i){
             const bool fore=i<2;
             const double s=i%2?1.:-1.;
@@ -166,6 +169,8 @@ struct MunicipalDynamics : TractorChassis {
                 ground[i]-=std::min(contact.sinkageM,tyre.radius*.58);
             }else wheels[i].contacts.clear();
             const double slip=std::hypot(velocity.x-dx*peripheral,velocity.y-dz*peripheral);
+            loadedSlip+=n*slip;
+            normalLoad+=n;
             constexpr unsigned wheelOrder[]{0,3,1,2};
             region.municipalPrint.Observe(wheelOrder[i],p,{dx,dz},-spin[i]-.5*std::numbers::pi,
                 tyre.radius,length,contact.sinkageM,slip,std::abs(rolling),n>0.);
@@ -190,6 +195,8 @@ struct MunicipalDynamics : TractorChassis {
         height=Approach(height,target,dt*2.6);
         pitch=Approach(pitch,atan((ground[0]+ground[1]-ground[2]-ground[3])/4.34),dt*1.25);
         roll=Approach(roll,atan((ground[1]+ground[3]-ground[0]-ground[2])/3.35),dt*1.25);
+        tyreSlip=mobile&&normalLoad>0.?loadedSlip/normalLoad:0.;
+        tyreBrake=mobile&&speed*(c.forward-c.reverse)<0.?std::abs(c.forward-c.reverse):0.;
         if(!mobile){speed=0;return;}
         steering=Approach(steering,.54*c.lx,1.65*dt);
         const double pedal=c.forward-c.reverse;

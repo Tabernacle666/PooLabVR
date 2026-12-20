@@ -259,6 +259,10 @@ public:
     bool Running()const{return rider.Running();}
     bool Mounted()const{return rider.Occupied();}
     bool Seated()const{return rider.Seated();}
+    std::array<double,3> TyreWork()const{
+        if(!Running()||!region||d.speed==0.)return {};
+        return {d.speed,d.tyreBrake,d.tyreSlip};
+    }
     void LeaveSeat(){rider.ResetSeat();last=0;d.speed=0;}
     static constexpr bool SupportsHandLamp=false;
     bool HandLampActive()const{return false;}
