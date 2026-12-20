@@ -63,22 +63,18 @@ class TreeClimbing {
     }
     uint64_t TreeId(TerritorialCatalog::Cell c,unsigned ordinal)const{
         if(scene_&&scene_->forestPopulation)
-            return Forest::ContinentalTreeId(c,ordinal);
+            return scene_->forestPopulation->handles.GripToken(Forest::ContinentalTreeId(*scene_->forestPopulation,c,ordinal));
         return TerritorialCatalog::Identity(TerritorialProducer::Tree,c,2u*ordinal);
     }
     std::optional<Tree> Lookup(uint64_t id)const{
         if(!scene_||!id)return {};
         if(const auto& population=scene_->forestPopulation){
-            if(id>Forest::TreeIdLimit)return {};
-            const auto& instances=population->instances;
-            const auto it=std::lower_bound(instances.begin(),instances.end(),id,
-                [](const Forest::Instance& plant,uint64_t key){return plant.id<key;});
-            if(it==instances.end()||it->id!=id||it->species>=scene_->canopy.assemblies.size()||it->scale<=0.f)return {};
+            if(population->handles.GripToken(uint32_t(id))!=id)return {};
+            const auto* it=population->Find(uint32_t(id));
+            if(!it||it->species>=scene_->canopy.assemblies.size()||it->scale<=0.f)return {};
             const auto a=it->species;
-            const float yaw=.5f*it->yaw;
             return Tree{&scene_->canopy.assemblies[a],a,it->id,
-                {{it->x,population->groundY,it->z},{0.f,std::sin(yaw),0.f,std::cos(yaw)}},
-                it->scale,bounds_[a]*it->scale};
+                Forest::ContinentalPose(*population,*it),it->scale,bounds_[a]*it->scale};
         }
         const auto* plant=world_->FindCanopyPlant(id);
         if(!plant||plant->assembly>=scene_->canopy.assemblies.size())return {};
@@ -154,7 +150,7 @@ class TreeClimbing {
     }
     std::optional<Grip> Acquire(const BuildingCampus& building,XMFLOAT3 target,XMFLOAT3 shoulder,
                                 uint64_t preferred,const Grip* support,bool assist)const{
-        const auto cell=building.Territory().Locate(target.x,target.z);
+        const auto cell=building.Territory().LocatePlant(target,scene_&&scene_->forestPopulation);
         float best=1.e8f;
         std::optional<Grip> found;
         auto inspect=[&](uint64_t id){
@@ -204,8 +200,8 @@ class TreeClimbing {
         if(found||assist||!cell)return found;
         // A fixed neighbourhood, and only while attempting a new grip.
         for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
-            const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz};
-            if(!TerritorialCatalog::Valid(c))continue;
+            const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz,cell->face};
+            if(!scene_->forestPopulation&&!TerritorialCatalog::Valid(c))continue;
             for(unsigned ordinal=0;ordinal<(scene_->forestPopulation?Forest::TreeSlotsPerCell:2u);++ordinal){
                 const auto id=TreeId(c,ordinal);
                 if(id!=preferred)inspect(id);
@@ -371,10 +367,10 @@ class TreeClimbing {
         };
         inspect(lastTree_);for(const auto& g:grips_)if(g)inspect(g->id);
         const auto visit=[&](XMFLOAT3 p){
-            const auto cell=building.Territory().Locate(p.x,p.z);if(!cell)return;
+            const auto cell=building.Territory().LocatePlant(p,scene_&&scene_->forestPopulation);if(!cell)return;
             for(int dz=-2;dz<=2;++dz)for(int dx=-2;dx<=2;++dx){
-                const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz};
-                if(!TerritorialCatalog::Valid(c))continue;
+                const TerritorialCatalog::Cell c{cell->x+dx,cell->z+dz,cell->face};
+                if(!scene_->forestPopulation&&!TerritorialCatalog::Valid(c))continue;
                 for(unsigned o=0;o<(scene_->forestPopulation?Forest::TreeSlotsPerCell:2u);++o)inspect(TreeId(c,o));
             }
         };
@@ -472,7 +468,7 @@ public:
         std::array<uint32_t,2> ids{};
         if(!active_||!scene_||!scene_->forestPopulation)return ids;
         for(unsigned h=0;h<2u;++h)if(grips_[h])ids[h]=grips_[h]->renderId;
-        if(!ids[0]&&!ids[1]&&falling_)ids[0]=uint32_t(lastTree_);
+        if(!ids[0]&&!ids[1]&&falling_&&Lookup(lastTree_))ids[0]=uint32_t(lastTree_);
         return ids;
     }
     XMFLOAT3 NominalLandedBody()const{return Add(body_,{0.f,1.20f,0.f});}

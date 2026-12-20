@@ -176,6 +176,7 @@ struct Command {
 
 Definition ReadDefinition(const std::filesystem::path&);
 Plan Generate(const Definition&);
+std::filesystem::path CurrentSave(const std::filesystem::path& legacy);
 Plan Load(const std::filesystem::path&,const Definition&);
 bool Save(const std::filesystem::path&,const Definition&,const Plan&);
 bool Apply(const Definition&,Plan&,const Command&,std::string&);

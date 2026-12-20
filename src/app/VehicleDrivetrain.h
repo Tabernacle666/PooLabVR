@@ -8,13 +8,6 @@ namespace OASIS::VehicleLab {
 
 inline constexpr double RpmPerRadSecond = 30. / 3.14159265358979323846;
 
-// Preserve full parking-lock steering. At road speed reduce curvature
-// continuously rather than filtering hand motion or delaying the response.
-inline double RoadSteering(double angle,double speed) {
-    const double excess=std::max(0.,std::abs(speed)*3.6-10.)/25.;
-    return std::atan(std::tan(angle)/(1.+excess*excess));
-}
-
 struct TorquePoint {
     double rpm, torque;
 };

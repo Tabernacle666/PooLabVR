@@ -10,6 +10,7 @@ StructuredBuffer<Group> hitGroups:register(t0);
 StructuredBuffer<Cluster> clusters:register(t1);
 StructuredBuffer<uint4> residentGroups:register(t2);
 StructuredBuffer<uint> links:register(t3);
+StructuredBuffer<uint> groupDemand:register(t4);
 RWStructuredBuffer<uint> hitSamples:register(u0);
 RWStructuredBuffer<uint4> history:register(u1);
 RWStructuredBuffer<uint> eligible:register(u2);
@@ -60,6 +61,9 @@ void ForestHitResolve(uint3 id:SV_DispatchThreadID){
         uint parent=links[start+j];uint4 h=history[n+parent];
         if(residentGroups[parent].x!=Invalid&&Recent(h))width=min(width,asfloat(h.z));
     }
-    bool keep=count==0||width<hitGroups[g].error;
+    float error=hitGroups[g].error;
+    const uint demand=groupDemand[g];
+    if(demand>1u&&error<3.0e38)error+=asfloat(demand);
+    bool keep=count==0||width<error;
     history[g]=newest;eligible[g]=(keep?1u:0u)|(hitSamples[g]!=Invalid?2u:0u);
 }

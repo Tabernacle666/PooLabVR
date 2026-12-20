@@ -1,7 +1,10 @@
 #pragma once
+#include "HandlingYard.h"
+#include "EarthSoilAdmission.h"
 #include "BuildingSession.h"
-#include "VehicleTireDsp.h"
 #include "PermanentTerrain.h"
+#include "PlanetReception.h"
+#include "OceanGeography.h"
 #include "OasisMetric.h"
 #include "LaserSweep.h"
 #include "Graphics.h"
@@ -16,12 +19,14 @@ class BuildingCampus {
     WorldRegistry* world_{};
     bool benchCampusEnabled_{true};
     bool forestReception_{};
-    bool vehicleLab_{};
+    bool receptionGround_{};
     GhostAssets ghostAssets_;
     GhostClock ghostClock_;
     BuildingSession* walking_{};
     // V03: nominal eye-height point of the simulated collision body, not the HMD.
     std::optional<XMFLOAT3> vrBodyReference_;
+    std::optional<WorldPoint> outerReference_;
+    SurfaceWalk surfaceWalk_{};
     std::array<uint64_t,5> revisions_{};
     uint64_t revision_{1};
     std::vector<SceneLight> lights_;
@@ -57,7 +62,6 @@ public:
             revisions_[i]=letters_[i]->PublicationRevision();
         }
         if(disperse)Disperse(mg2Review);
-        vehicleLab_=disperse&&GetEnvironmentVariableW(L"OASIS_VEHICLE_LAB",nullptr,0)!=0;
     }
     // The fixed seed controls layout only. Architectural seeds/IDs stay canonical.
     void Disperse(bool mg2Review=false){
@@ -140,183 +144,49 @@ public:
         masterClearances_[4]={lamp.x,lamp.y,lamp.z,1.5f};
         const auto bike=Add(MasterFacadePoint(20.f,true),MasterSpawn().PlaceDirection({6.f,0.f,0.f}));
         masterClearances_[5]={bike.x,bike.y,bike.z,1.5f};
-        // Reserve the Ford before the continental population is generated.
-        // The root is at the front axle; this disk encloses the full chassis.
-        const auto truck=MasterTruckSite();
-        masterClearances_[6]={truck.x,truck.y,truck.z,5.f};
     }
     void SetPermanentTerrain(SceneData& scene,std::span<const BuildingFootprint> sites){
-        terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
+        if(FirstPlanetReception)terrain_.PrepareSource(scene,{},fixedTerrainCenter_.value_or(XMFLOAT3{}));
+        else terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
         SetGround(std::span<const TerrainTriangle>{});
     }
     const TerritorialCatalog& Territory()const noexcept{return terrain_.Catalogue();}
-    bool VehicleLabMode()const noexcept{return vehicleLab_;}
-    XMFLOAT3 LabPoint(float x,float z)const noexcept{const auto b=terrain_.Bounds();return {b.x+x,b.z,b.y+z};}
-    float LabRoadDistance(XMFLOAT3 p)const noexcept{
-        const auto b=terrain_.Bounds();const float x=p.x-b.x,z=p.z-b.y;
-        // Nearest bounded road centreline in each orientation, O(1).
-        const float dx=x-2000.f*std::clamp(std::round(x/2000.f),-2.f,2.f);
-        const float dz=z-2000.f*std::clamp(std::round(z/2000.f),-2.f,2.f);
-        const float ex=std::max(0.f,std::abs(x)-4006.f),ez=std::max(0.f,std::abs(z)-4006.f);
-        return std::sqrt(std::min(dx*dx+ez*ez,dz*dz+ex*ex));
+    void PrepareMudExperiment(){
+        // Orient the long axis of the 10 x 160 m test strip along the
+        // nearest cardinal direction outward from the master facade.
+        // Four metres of firm transition remain on every edge.
+        const auto outward=MasterSpawn().PlaceDirection({0.f,0.f,-1.f});
+        const bool longX=std::abs(outward.x)>std::abs(outward.z);
+        const float halfX=longX?84.f:9.f,halfZ=longX?9.f:84.f;
+        const float distance=30.f+halfX*std::abs(outward.x)+halfZ*std::abs(outward.z);
+        // Section zero is at the near end, regardless of the facade's
+        // cardinal orientation. The creator reads the strip in travel order.
+        const bool reverse=longX?outward.x<0.f:outward.z<0.f;
+        terrain_.PrepareMud(MasterFacadePoint(distance,false),longX,reverse);
     }
-    bool LabWoodPatch(XMFLOAT3 p,float margin=0.f)const noexcept{
-        const auto b=terrain_.Bounds();const float x=p.x-b.x,z=p.z-b.y;
-        for(const auto c:std::array<XMFLOAT2,3>{{{120,110},{-170,110},{2100,90}}})
-            if(std::abs(x-c.x)<=45.f+margin&&std::abs(z-c.y)<=45.f+margin)return true;
-        return false;
-    }
-    bool LabWoodNear(XMFLOAT3 p,float margin=0.f)const noexcept{
-        return !vehicleLab_||LabWoodPatch(p,margin)||LabRoadDistance(p)<=36.f+margin;
-    }
-    bool LabVegetationClear(XMFLOAT3 p,float radius)const noexcept{
-        const auto b=terrain_.Bounds();const float x=p.x-b.x,z=p.z-b.y;
-        if(LabRoadDistance(p)<6.f+radius)return false;
-        if(std::abs(x)<60.f+radius&&std::abs(z)<50.f+radius)return false;
-        for(float bx:{-100.f,110.f,2070.f}){
-            const float bz=bx==2070.f?70.f:-85.f;
-            if(std::abs(x-bx)<15.f+radius&&std::abs(z-bz)<11.f+radius)return false;
-        }
-        return true;
-    }
-    // A grass stand is a 10 m square, not a circular tree crown. Align the
-    // first three stands with the 6 m pavement edge: 11,21,31 m centres.
-    bool LabGrassSite(XMFLOAT3& p)const noexcept{
-        if(!vehicleLab_)return true;
-        const auto b=terrain_.Bounds();
-        float x=p.x-b.x,z=p.z-b.y;
-        if(std::abs(z)<=4006.f&&std::abs(x)<=4036.f){
-            const float q=2000.f*std::clamp(std::round(x/2000.f),-2.f,2.f),d=x-q;
-            if(std::abs(d)<10.f)return false;
-            if(std::abs(d)<=36.f)x-=std::copysign(4.f,d);
-        }
-        if(std::abs(x)<=4006.f&&std::abs(z)<=4036.f){
-            const float q=2000.f*std::clamp(std::round(z/2000.f),-2.f,2.f),d=z-q;
-            if(std::abs(d)<10.f)return false;
-            if(std::abs(d)<=36.f)z-=std::copysign(4.f,d);
-        }
-        p.x=b.x+x;p.z=b.y+z;
-        return LabWoodNear(p)&&LabVegetationClear(p,4.95f);
-    }
-    VehicleLab::TireSurface AudioSurface(XMFLOAT3 p)const noexcept{
-        if(!vehicleLab_)return VehicleLab::TireSurface::Neutral;
-        const auto b=terrain_.Bounds();const float x=p.x-b.x,z=p.z-b.y;
-        if(std::abs(x)<=60.f&&std::abs(z)<=50.f)return VehicleLab::TireSurface::Asphalt;
-        if(std::abs(x)<=4006.f&&std::abs(z)<=4006.f)
-            for(int i=-2;i<=2;++i)
-                if(std::abs(x-2000.f*i)<=6.f||std::abs(z-2000.f*i)<=6.f)return VehicleLab::TireSurface::Asphalt;
-        return VehicleLab::TireSurface::Dirt;
-    }
-    void InstallVehicleLab(SceneData& scene,WorldRegistry& world){
-        const uint32_t mesh=AppendBuildingBox(scene);
-        auto material=[&](XMFLOAT4 color,float roughness){
-            AssetMaterial m{};m.colorRoughness={color.x,color.y,color.z,roughness};
-            const uint32_t id=uint32_t(scene.materials.size());scene.materials.push_back(m);scene.materialNames.emplace_back("Vehicle lab surface");return id;
-        };
-        const DWORD roadCount=GetEnvironmentVariableW(L"OASIS_LAB_ROAD_TEXTURES",nullptr,0);
-        if(!roadCount)Fail("Vehicle lab: road texture directory missing");
-        std::wstring roadPath(roadCount,L'\0');
-        const DWORD roadLen=GetEnvironmentVariableW(L"OASIS_LAB_ROAD_TEXTURES",roadPath.data(),roadCount);
-        if(!roadLen||roadLen>=roadCount)Fail("Vehicle lab: road texture directory");
-        roadPath.resize(roadLen);
-        const std::filesystem::path roadDir(roadPath);
-        struct RoadMaps{uint32_t color,normal,arm;};
-        std::array<RoadMaps,2> roadMaps{};
-        auto texture=[&](const std::filesystem::path& file,TextureUse use){
-            const auto id=uint32_t(scene.textures.size());
-            scene.textures.push_back(LoadTexture(file.wstring(),use));return id;
-        };
-        for(size_t i=0;i<roadMaps.size();++i){
-            const auto folder=roadDir/(i==0?L"asphalt_01":L"worn_asphalt");
-            roadMaps[i]={texture(folder/L"diff.jpg",TextureUse::Color),
-                         texture(folder/L"nor_gl.jpg",TextureUse::Normal),
-                         texture(folder/L"arm.jpg",TextureUse::Linear)};
-        }
-        const auto roadSampler=uint32_t(scene.samplers.size());
-        scene.samplers.push_back({SamplerData::Anisotropic8,9729u,10497u,10497u});
-        auto asphalt=[&](float width,float length,unsigned variant){
-            const auto& maps=roadMaps[variant%2u];
-            const float tone=variant<2u?1.f:.87f;
-            const auto id=material({tone,tone,tone,1},1.f);
-            auto& m=scene.materials[id];
-            m.albedo=maps.color;m.normal=maps.normal;m.metalRough=maps.arm;m.occlusion=maps.arm;
-            m.normalScale=.85f;
-            // Top of AppendBuildingBox has U along X and V along Z.
-            // Published scan dimensions: asphalt_01 2.1 m, worn_asphalt 2.0 m.
-            const float metres=variant%2u?2.f:2.1f;
-            for(auto& mapping:m.mapping)mapping.offsetScale={float(variant)*.137f,float(variant)*.293f,width/metres,length/metres};
-            m.samplers.fill(roadSampler);
-            return id;
-        };
-        std::array<uint32_t,4> horizontal{},vertical{};
-        constexpr float hSpan=8012.f/80.f,vSpan=1988.f/20.f;
-        for(unsigned i=0;i<4u;++i){horizontal[i]=asphalt(hSpan,12.f,i);vertical[i]=asphalt(12.f,vSpan,i);}
-        const auto parking=asphalt(120.f,100.f,1u);
-        const auto concrete=material({.38f,.39f,.37f,1},.88f);
-        const auto roof=material({.14f,.16f,.17f,1},.85f);
-        const auto paint=material({.83f,.79f,.6f,1},.8f);
-        std::vector<WorldObject> objects;
-        auto box=[&](float x,float y,float z,XMFLOAT3 scale,uint32_t mat){
-            WorldObject o{};o.current.p=Add(LabPoint(x,z),{0,y,0});o.previous=o.current;
-            o.scale=scale;o.mesh=mesh;o.material=mat;o.boundRadius=.87f;objects.push_back(o);
-        };
-        // Bounded ~100 m sections preserve culling and spatial texture variation.
-        // No duplicate slabs at intersections.
-        for(int i=-2;i<=2;++i){
-            for(unsigned k=0;k<80u;++k){
-                const unsigned v=((k*17u+unsigned(i+2)*11u)^(k/3u))%4u;
-                box(-4006.f+(float(k)+.5f)*hSpan,.006f,2000.f*i,{hSpan,.012f,12},horizontal[v]);
+    NativeMudTerrain* MudExperiment()const noexcept{return terrain_.Mud();}
+    NativeMudTerrain* MudAt(XMFLOAT3 p,float radius=0.f)const noexcept{return terrain_.MudAt(p,radius);}
+    std::vector<NativeMudTerrain*> MudSites()const{return terrain_.MudSites();}
+
+    struct PlantSites {
+        PermanentTerrain terrain;
+        std::array<XMFLOAT4,7> clearances;
+        static bool Allows(const PermanentTerrain& ground,std::span<const XMFLOAT4> sites,XMFLOAT3 root,float radius){
+            if(!ground.AllowsTree(root,radius))return false;
+            for(const auto& site:sites){
+                if(site.w<=0.f)continue;
+                const float dx=root.x-site.x,dz=root.z-site.z,r=radius+site.w;
+                if(dx*dx+dz*dz<r*r)return false;
             }
-            for(int j=-2;j<2;++j)for(unsigned k=0;k<20u;++k){
-                const unsigned v=((k*13u+unsigned(j+2)*7u+unsigned(i+2)*3u)^(k/3u))%4u;
-                box(2000.f*i,.006f,2000.f*j+6.f+(float(k)+.5f)*vSpan,{12,.012f,vSpan},vertical[v]);
-            }
+            return true;
         }
-        box(0,.018f,0,{120,.024f,100},parking);
-        for(float x:{-50.f,-40.f,-30.f,-12.f,5.f,20.f,35.f,50.f})
-            box(x,.032f,-16,{.12f,.004f,16},paint);
-        for(float x:{-100.f,110.f,2070.f}){
-            const float z=x==2070.f?70.f:-85.f;
-            box(x,4,z,{28,8,20},concrete);
-            box(x,8.25f,z,{29,.5f,21},roof);
-        }
-        // Shared authored lamp model, reused at each parking edge.
-        const DWORD count=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",nullptr,0);
-        if(count){
-            std::wstring path(count,L'\0');
-            const DWORD len=GetEnvironmentVariableW(L"OASIS_LAMP_GLB",path.data(),count);path.resize(len);
-            auto lamp=LoadSceneGLTF(path,false,false);
-            const auto parts=scene.mg2ForestParts.size();
-            for(size_t i=0;i<lamp.materialNames.size();++i)if(lamp.materialNames[i]=="ampoule_ambre")lamp.materials[i].emissionMetallic={7.f,2.6f,.38f,0.f};
-            const auto imported=AppendRigidAsset(scene,static_cast<const SceneData&>(lamp));
-            scene.mg2ForestParts.resize(parts);
-            for(const auto p:std::array<XMFLOAT2,6>{{{-55,-40},{0,-40},{55,-40},{-55,40},{0,40},{55,40}}}){
-                const auto site=LabPoint(p.x,p.y);
-                for(const auto& source:lamp.objects){
-                    WorldObject o{};o.current=source.current;o.current.p=Add(o.current.p,site);o.previous=o.current;
-                    o.scale=source.scale;o.mesh=imported.firstMesh+source.mesh;o.material=imported.firstMaterial+source.material;
-                    const auto& bounds=scene.meshes.ranges.at(o.mesh).bounds;
-                    o.boundRadius=std::max(.001f,bounds.w+Length({bounds.x,bounds.y,bounds.z}));objects.push_back(o);
-                }
-                SceneLight light{};light.position=Add(site,{.886f,3.565f,0});
-                light.direction={0,-1,0};light.color={1,.8f,.55f};light.power=620.f;light.radius=30.f;light.outerCos=.25f;light.innerCos=.75f;
-                scene.lights.push_back(light);
-            }
-        }
-        world.CreateBatch(objects);
-        scene.meshes.skin.resize(scene.meshes.vertices.size());
-        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
-        DiagnosticLine("vehicle_lab parking=120x100 road_grid=8000x8000 junction_spacing=2000 roadside_grass=30m roadside_wood=20m woods=3 buildings=3\r\n");
+    };
+    PlantSites SnapshotPlantSites()const{
+        return {terrain_,fixedTerrainCenter_?masterClearances_:std::array<XMFLOAT4,7>{}};
     }
     bool AllowsTree(XMFLOAT3 root,float radius)const noexcept{
-        if(!terrain_.AllowsTree(root,radius))return false;
-        if(vehicleLab_)return LabVegetationClear(root,radius);
-        if(fixedTerrainCenter_)for(const auto& site:masterClearances_){
-            if(site.w<=0.f)continue;
-            const float dx=root.x-site.x,dz=root.z-site.z,r=radius+site.w;
-            if(dx*dx+dz*dz<r*r)return false;
-        }
-        return true;
+        return PlantSites::Allows(terrain_,std::span<const XMFLOAT4>(masterClearances_).first(
+            fixedTerrainCenter_?masterClearances_.size():0),root,radius);
     }
     void SetBenchmarkCampus(WorldRegistry& world,bool enabled){
         if(!enabled){for(auto& letter:letters_)letter->TickGhosts(world,ghostAssets_,{},0.,0.,false,false);ghostClock_.Stop();}
@@ -326,7 +196,7 @@ public:
     XMFLOAT4 LodExtent()const noexcept{return terrain_.Bounds();}
     float OpticalFarMeters(XMFLOAT3 viewer,float minimum)const noexcept{
         double reach=terrain_.OpticalReach(viewer);
-        for(const auto& letter:letters_){
+        if(!receptionGround_)for(const auto& letter:letters_){
             const auto& d=letter->Definition();
             for(float x:{0.f,d.width})for(float y:{d.Elevation(-1),d.height})for(float z:{0.f,d.depth})
                 reach=std::max(reach,double(Length(Sub(letter->Scene({x,y,z}),viewer)))+10.);
@@ -345,7 +215,7 @@ public:
     void InstallForestReception(SceneData& scene,WorldRegistry& world){
         forestReception_=true;world_=&world;benchCampusEnabled_=true;
         terrain_.Install(scene,world);
-        ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
+        ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
         });
         ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
@@ -441,15 +311,37 @@ public:
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
         char line[160];std::snprintf(line,sizeof(line),"forest_reception campus=5 exterior_triangles=%llu rooms=0 vehicles=0\r\n",static_cast<unsigned long long>(triangleCount));DiagnosticLine(line);
     }
+    void InstallReceptionGround(SceneData& scene,WorldRegistry& world){
+        receptionGround_=true;forestReception_=true;world_=&world;
+        // SurfaceSupply owns every BETA terrain mesh, including the spawn.
+        ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
+            return static_cast<const PermanentTerrain*>(context)->Height(p);
+        });
+        terrain_.InstallMudContribution(scene,world);
+        ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
+    }
+    XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
+        if(EarthFreeRoam()){
+            const auto& body=Territory().Body();
+            const auto p=body.center+Yard::Point(0.,-43.+offset);
+            const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
+            if(!contact||ActiveEarthAtlas->At(p-body.center).Water())Fail("TERRE Montreal spawn not on land");
+            return {float(contact->x),float(contact->y),float(contact->z)};
+        }
+        const auto b=terrain_.Bounds();
+        XMFLOAT3 p{float(std::round(double(b.x)/1000.)*1000.),b.z,
+                   float(std::round(double(b.y)/1000.)*1000.+20.+offset)};
+        if(auto ground=GroundHeight(p))p.y=*ground;
+        return p;
+    }
     void Install(SceneData& scene,WorldRegistry& world,const Mg2Worktop* worktop=nullptr,const Mg2ArchitecturalPalette* pbr=nullptr,bool mg2Review=false){
         forestReception_=false;world_=&world;benchCampusEnabled_=true;
         terrain_.Install(scene,world);
-        ground_.SetExtension(&terrain_,[](const void* context,XMFLOAT3 p){
+        ground_.SetExtension(terrain_.Catalogue().Body(),&terrain_,[](const void* context,XMFLOAT3 p){
             return static_cast<const PermanentTerrain*>(context)->Height(p);
         });
         ground_.ResetCraters();
         EndLaser();
-        if(vehicleLab_){forestReception_=true;benchCampusEnabled_=false;InstallVehicleLab(scene,world);return;}
         TextureData carpet{};
         carpet.width=carpet.height=32;
         carpet.mips=6;
@@ -587,7 +479,30 @@ public:
     void AtmosphereContext(FrameInput& input,bool squareFog=false){
         input.forestExterior=false;
         input.forestFogExtension={};
-        if(vehicleLab_)return;
+        input.radialAir={};
+        input.earthSurface=input.earthBareTerrain=false;
+        input.earthBarrenKind=0;
+        if(squareFog&&Territory().Ready()){
+            const auto p=input.head.p;
+            const auto head=WorldPoint{p.x,p.y,p.z}+input.headResidual;
+            if(OnOuterSurface(head)){
+                const auto& body=Territory().Body();
+                const auto up=body.Up(head);
+                double height=body.Altitude(head);
+                if(EarthFreeRoam()){
+                    input.earthSurface=true;
+                    const auto geo=ActiveEarthAtlas->At(head-body.center);
+                    input.earthBareTerrain=geo.Desert()||geo.Ice();
+                    input.earthBarrenKind=geo.Ice()?2u:geo.Desert()?1u:0u;
+                    const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
+                    if(const auto ground=surface.RadialContact(head))height-=(body.Altitude(*ground));
+                    else height-=geo.height;
+                }
+                input.radialAir={float(up.x),float(up.y),float(up.z),float(height)};
+                input.forestExterior=true;
+                return;
+            }
+        }
         if(squareFog&&benchCampusEnabled_&&!forestReception_){
             // O, A, S-west, I, S-east: distinct fixed signatures. Use a
             // double clock independent of sky speed, frame rate and residency.
@@ -603,7 +518,7 @@ public:
                 input.aviationBeacons[i]={p.x,p.y,p.z,intensity};
             }
         }
-        if(benchCampusEnabled_)for(const auto& letter:letters_)
+        if(benchCampusEnabled_&&!receptionGround_)for(const auto& letter:letters_)
             if(letter->Locate(input.head.p).inside)return;
         // Fog is a world field, not a volume attached to the headset.
         // Positive extension W is the historical circle; negative W is the
@@ -615,6 +530,15 @@ public:
         }
     }
     std::optional<float> GroundHeight(XMFLOAT3 position)const{return ground_.Height(position);}
+    // The mutable soil solver adds its own current displacement to this
+    // base. Inside the reserved strip/halo, never sample the published
+    // mud displacement a second time.
+    double MudBaseHeight(double x,double z,double datum)const{
+        const XMFLOAT3 p{float(x),float(datum),float(z)};
+        if(const auto* mud=terrain_.MudAt(p))
+            return double(mud->Bounds().origin.y);
+        return double(GroundHeight(p).value_or(float(datum)));
+    }
     uint64_t Revision()const{return revision_;}
     size_t GroundCraterCount()const{return ground_.CraterCount();}
     size_t ResidentRooms()const{
@@ -645,9 +569,6 @@ public:
         }
         return master.Scene({x,0.f,rear?d.depth+distance:-distance});
     }
-    XMFLOAT3 MasterTruckSite()const{
-        return Add(MasterFacadePoint(20.f,false),MasterSpawn().PlaceDirection({14.f,0.f,0.f}));
-    }
     XMFLOAT3 MasterLampSite()const{
         return Add(MasterFacadePoint(MasterPlayerDistance,false),MasterSpawn().PlaceDirection({-4.f,0.f,0.f}));
     }
@@ -655,7 +576,6 @@ public:
     const auto& Letters()const{return letters_;}
     BuildingSession& Select(XMFLOAT3 position){return Nearest(position);}
     std::optional<OfficePcStation> NearbyPc(XMFLOAT3 head)const{
-        if(vehicleLab_)return {};
         return Nearest(head).NearbyPc(head);
     }
     void SetPcScreen(uint64_t building,uint64_t host,bool awake){
@@ -671,7 +591,8 @@ public:
         }
     }
     void RequestLift(XMFLOAT3 p,int direction){if(benchCampusEnabled_)Nearest(p).RequestLift(p,direction);}
-    void ResetVrBody()noexcept{vrBodyReference_.reset();}
+    void ResetVrBody()noexcept{vrBodyReference_.reset();outerReference_.reset();surfaceWalk_={};}
+    WorldPoint PreciseBody(XMFLOAT3 p)const noexcept{return outerReference_.value_or(WorldPoint{p.x,p.y,p.z});}
     const std::optional<XMFLOAT3>& VrBodyReference()const noexcept{return vrBodyReference_;}
     void RequestVrLift(XMFLOAT3 head,int direction){RequestLift(vrBodyReference_.value_or(head),direction);}
     // head contains the full physical pose and commanded motion. Only the
@@ -683,11 +604,86 @@ public:
         const auto before=vrBodyReference_.value_or(pivot);
         const auto proposed=Add(Add(pivot,TransformDirection(Sub(before,pivot),turn)),artificial);
         const auto corrected=Move(before,proposed,elapsed,gravity,reset,clearance);
+        outerReference_.reset();surfaceWalk_={};
         vrBodyReference_=corrected;
         return Add(head,Sub(corrected,proposed));
     }
-    std::optional<XMFLOAT3> ReenterVrBody(XMFLOAT3 head){
-        if(vehicleLab_){const auto y=GroundHeight(head);if(!y)return {};head.y=*y+1.65f;vrBodyReference_=head;return head;}
+    bool OnOuterSurface(WorldPoint p)const noexcept{
+        const auto& territory=Territory();
+        return territory.Ready()&&(receptionGround_||p.y<territory.Body().center.y||!territory.Contains(p.x,p.z));
+    }
+    // Intersect the same published local matter height field as vehicle
+    // contacts, along the planet's radial gravity ray. The rest of the
+    // planet still uses the native analytic/triangulated surface.
+    std::optional<WorldPoint> LocalMatterFloor(WorldPoint p)const{
+        if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(p))return floor;
+        if(!MudExperiment())return {};
+        const auto& body=Territory().Body();
+        const auto u=body.Up(p);
+        if(u.y<=0.)return {};
+        const auto local=[](WorldPoint v){return XMFLOAT3{float(v.x),float(v.y),float(v.z)};};
+        const auto base=body.center+u*Planet::Radius;
+        const auto* mud=MudAt(local(base),2.f);
+        if(!mud)return {};
+        const auto datum=mud->Bounds().origin.y;
+        auto q=body.center+u*((double(datum)-body.center.y)/u.y);
+        if(!mud->Intersects(local(q),0.f))return {};
+        // The first query is the tangent datum, the second the actual
+        // published surface. Repeat once for the radial XZ displacement.
+        for(int i=0;i<2;++i){
+            const double y=mud->Height(local(q));
+            q=body.center+u*((y-body.center.y)/u.y);
+        }
+        if(!mud->Intersects(local(q),0.f))return {};
+        return q;
+    }
+    XMFLOAT3 WalkUp(WorldPoint head)const{
+        if(!OnOuterSurface(head))return {0,1,0};
+        const auto up=Territory().Body().Up(head);
+        return {float(up.x),float(up.y),float(up.z)};
+    }
+    WorldPoint MoveTrackedBody(WorldPoint head,XMFLOAT3 artificial,double elapsed,bool gravity,
+                               FXMMATRIX turn,float clearance=1.65f){
+        const auto toFloat=[](WorldPoint p){return XMFLOAT3{float(p.x),float(p.y),float(p.z)};};
+        const auto toWorld=[](XMFLOAT3 p){return WorldPoint{p.x,p.y,p.z};};
+        if(!OnOuterSurface(head)){
+            outerReference_.reset();surfaceWalk_={};
+            const auto local=toFloat(head);
+            const auto corrected=MoveVrBody(local,artificial,elapsed,gravity,turn,clearance);
+            if(local.x!=corrected.x)head.x=corrected.x;
+            if(local.y!=corrected.y)head.y=corrected.y;
+            if(local.z!=corrected.z)head.z=corrected.z;
+            return head;
+        }
+        const auto motion=toWorld(artificial);
+        const auto pivot=head-motion;
+        const auto before=outerReference_.value_or(vrBodyReference_?toWorld(*vrBodyReference_):pivot);
+        const auto lever=toFloat(before-pivot);
+        const auto proposed=head+toWorld(TransformDirection(lever,turn));
+        const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
+        if(!gravity)surfaceWalk_={};
+        const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
+            OceanGeography::Coast,OceanGeography::Depth,LocalMatterFloor(proposed)):proposed;
+        outerReference_=corrected;
+        vrBodyReference_=toFloat(corrected);
+        walking_=nullptr;
+        return head+(corrected-proposed);
+    }
+    std::optional<XMFLOAT3> ReenterVrBody(WorldPoint p){
+        const XMFLOAT3 head{float(p.x),float(p.y),float(p.z)};
+        if(OnOuterSurface(p)){
+            const auto& body=Territory().Body();
+            float shore{};
+            const auto localFloor=LocalMatterFloor(p);
+            const auto floor=localFloor?localFloor:PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p,OceanGeography::Coast,&shore);
+            if(!floor)return {};
+            const auto immersion=localFloor?0.:SurfaceWalk::Immersion(OceanGeography::Depth(shore),PedestrianEyeHeight);
+            const auto eye=*floor+body.Up(p)*(PedestrianEyeHeight-immersion);
+            outerReference_=eye;surfaceWalk_={0.,true};walking_=nullptr;
+            vrBodyReference_=XMFLOAT3{float(eye.x),float(eye.y),float(eye.z)};
+            return vrBodyReference_;
+        }
+        outerReference_.reset();surfaceWalk_={};
         auto& next=Nearest(head);
         // C2 installs only exterior meshes; legacy room mesh/material IDs
         // have never been initialized in this reception scene.
@@ -702,11 +698,14 @@ public:
     }
     bool CanVrHeight(XMFLOAT3 nominal,float clearance)const{
         const auto reference=vrBodyReference_.value_or(nominal);
-        if(vehicleLab_)return GroundHeight(reference).has_value();
+        if(receptionGround_||OnOuterSurface({reference.x,reference.y,reference.z}))return true;
         return Nearest(reference).ClearVrHeight(reference,clearance);
     }
     XMFLOAT3 Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapsed,bool gravity,bool reset,float clearance=1.65f){
-        if(vehicleLab_){if(gravity){const auto y=GroundHeight(proposed);if(!y)return previous;proposed.y=*y+clearance;}return proposed;}
+        if(receptionGround_){
+            if(gravity)if(auto ground=GroundHeight(proposed))proposed.y=*ground+clearance;
+            return proposed;
+        }
         // TERR exterior route stays outside the campus footprint.
         if(!benchCampusEnabled_){
             if(gravity&&terrain_.Catalogue().Contains(proposed.x,proposed.z))proposed.y=previous.y;

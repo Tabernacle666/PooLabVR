@@ -7,6 +7,7 @@ struct ResolvedImpact {
 struct CutInstance {
     float4 positionRadius,rotation,scale;
     uint mesh,material,id,flags;
+    float4 positionLow;
 };
 struct CutInstanceRange {uint first,count,descriptor,kind;};
 struct CutResidentInstance {
@@ -16,11 +17,10 @@ struct CutResidentInstance {
 };
 
 // Use the same instance routing as rasterization and the TLAS builder.
-// Resident tiles have their own 96-byte records rather than entries in the
-// 64-byte world-instance buffer.
+// Resident tiles append their sector and identity to the shared instance layout.
 bool LoadCutInstance(uint rangesDescriptor,uint index,out CutInstance instance){
     instance.positionRadius=0;instance.rotation=0;instance.scale=0;
-    instance.mesh=0;instance.material=0;instance.id=0;instance.flags=0;
+    instance.mesh=0;instance.material=0;instance.id=0;instance.flags=0;instance.positionLow=0;
     StructuredBuffer<CutInstanceRange> routes=ResourceDescriptorHeap[rangesDescriptor];
     uint count=routes[0].kind;
     if(count==0)return false;

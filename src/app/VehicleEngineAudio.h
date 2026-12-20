@@ -1,6 +1,5 @@
 #pragma once
 #include "VehicleEngineDsp.h"
-#include "VehicleTireDsp.h"
 
 #include <memory>
 
@@ -12,7 +11,8 @@ public:
 
     explicit VehicleEngineAudio(EngineModel model);
     ~VehicleEngineAudio();
-    void Update(EngineTelemetry telemetry, TireTelemetry tires = {}) noexcept;
+    void Update(EngineTelemetry telemetry) noexcept;
+    void UpdateBlower(EngineTelemetry telemetry) noexcept;
     Status CurrentStatus() const noexcept;
 
 private:

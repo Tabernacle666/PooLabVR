@@ -44,7 +44,7 @@ public:
 
 private:
     struct Key {
-        uint32_t bits[16]{};
+        uint32_t bits[20]{};
         bool operator==(const Key&) const = default;
     };
     struct FrameState {

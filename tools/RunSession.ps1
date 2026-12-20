@@ -1,4 +1,4 @@
-param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review)
+param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review,[int]$PlanetBenchmarkKm=0,[ValidateSet('empty','ground','grass','trees','lightpole','offices','none','low','med','high','max')][string]$PlanetBenchmarkTree='low',[switch]$PlanetBakeOnly)
 $ErrorActionPreference = 'Stop'
 if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
 $Mode = $Mode.ToLowerInvariant()
@@ -19,14 +19,35 @@ $managedCache = $false
 try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -notmatch '^(main|integration|team/[a-z0-9-]+)$') { throw 'Branche OASIS active requise.' }
-    Remove-Item Env:OASIS_VEHICLE_LAB -ErrorAction SilentlyContinue
-    $vehicleLab = $branch -eq 'team/vehicules' -and $Mode -eq 'beta' -and !$Mg2Review -and [string]::IsNullOrWhiteSpace($env:OASIS_LAUNCH_FIRST)
-    Remove-Item Env:OASIS_LAB_ROAD_TEXTURES -ErrorAction SilentlyContinue
-    if ($vehicleLab) { $env:OASIS_VEHICLE_LAB = '1' }
     if ($Build) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'
-        Invoke-Checked git @('pull','--ff-only','origin',$branch)
+        if ($branch -eq 'team/moteur') {
+            # Published MOTEUR branch is authoritative for the reception copy.
+            Invoke-Checked git @('fetch','--no-tags','origin',"refs/heads/$branch")
+            $target = (& git rev-parse --verify FETCH_HEAD).Trim()
+            if ($LASTEXITCODE -ne 0 -or $target.Length -ne 40) {throw 'Revision distante MOTEUR introuvable.'}
+            $local = (& git rev-parse --verify HEAD).Trim()
+            if ($LASTEXITCODE -ne 0 -or $local.Length -ne 40) {throw 'Revision locale MOTEUR introuvable.'}
+            if ($local -ne $target) {
+                & git merge-base --is-ancestor $local $target
+                $ancestry = $LASTEXITCODE
+                if ($ancestry -eq 0) {
+                    Invoke-Checked git @('merge','--ff-only',$target)
+                } elseif ($ancestry -eq 1) {
+                    $dirty = & git status --porcelain --untracked-files=no
+                    if ($LASTEXITCODE -ne 0) {throw 'Etat local MOTEUR illisible.'}
+                    if ($dirty) {throw 'Divergence MOTEUR avec modifications suivies locales : aucune modification ecrasee.'}
+                    $stamp = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff')
+                    $backup = "backup/moteur-$stamp-$($local.Substring(0,8))"
+                    Invoke-Checked git @('branch',$backup,$local)
+                    Write-Host "[OASIS] Divergence MOTEUR : sauvegarde $backup, synchronisation sur $target"
+                    Invoke-Checked git @('reset','--keep',$target)
+                } else {throw "git merge-base a echoue ($ancestry)"}
+            }
+        } else {
+            Invoke-Checked git @('pull','--ff-only','origin',$branch)
+        }
         Invoke-Checked powershell.exe @('-NoProfile','-ExecutionPolicy','Bypass','-File', (Join-Path $PSScriptRoot 'Build.ps1'),'-Target','all')
     }
     if ($Nsight) {$VerboseRtx=$true}
@@ -48,11 +69,11 @@ try {
     $exe = Join-Path $bin 'OASIS.exe'
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'OASIS.exe absent. Utiliser pull_compile_run.bat.' }
     $sourcePack = Join-Path $repo 'assets\packs\oasis_mg2_v1'
-    if (!$vehicleLab -and !$Build -and (Test-Path (Join-Path $sourcePack 'pack.json'))) {
+    if (!$Build -and (Test-Path (Join-Path $sourcePack 'pack.json'))) {
         Invoke-Checked cmake @("-DSOURCE_ROOT=$sourcePack", "-DTARGET_ROOT=$bin\packs\oasis_mg2_v1", '-P', (Join-Path $PSScriptRoot 'stage_oasis_mg2.cmake'))
     }
     $dress = Join-Path $repo 'assets\packs\oasis_dressing_v1'
-    if (!$vehicleLab -and !$Build -and (Test-Path (Join-Path $dress 'wear_rules.json'))) {
+    if (!$Build -and (Test-Path (Join-Path $dress 'wear_rules.json'))) {
         Invoke-Checked cmake @('-E','copy_directory_if_different',$dress,"$bin\packs\oasis_dressing_v1")
     }
     $checkoutRevision = (& git rev-parse HEAD).Trim()
@@ -106,6 +127,11 @@ try {
     $env:OASIS_BETA_SUN = if ($Sun -and !$Night -and $Mode -eq 'beta') {'1'} else {'0'}
     $env:OASIS_BETA_MG2_REVIEW = if ($Mg2Review) {'1'} else {'0'}
     $env:OASIS_SESSION_MODE = $Mode
+    $env:OASIS_PLANET_BENCHMARK_KM = [string]$PlanetBenchmarkKm
+    $env:OASIS_PLANET_BENCHMARK_TREE = $PlanetBenchmarkTree
+    $env:OASIS_PLANET_BAKE_ONLY = if ($PlanetBakeOnly) {'1'} else {'0'}
+    # World pages are durable derived world data, not the 32 GiB temporary asset cache.
+    $env:OASIS_WORLD_BAKE = Join-Path $repo '.oasis-local\world-bake'
     $env:OASIS_RTX_VERBOSE = if ($VerboseRtx) {'1'} else {'0'}
     $env:OASIS_RTX_TIMELINE = if ($rtxProfile -eq 'timeline') {'1'} else {'0'}
     . (Join-Path $PSScriptRoot 'CacheSession.ps1')
@@ -117,45 +143,57 @@ try {
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
         if ($Mode -eq 'beta' -and !$Mg2Review) {
-            # Stage the runtime assets used by the normal session.
-            if ($vehicleLab) { $env:OASIS_LAB_ROAD_TEXTURES = & (Join-Path $PSScriptRoot 'StageLabRoad.ps1') }
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
-            if (!$vehicleLab) {
-                $book = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle book
-                $env:OASIS_FABLES_ASSET = $book.Model
-            }
-            $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
-            $env:OASIS_BIGRED_GLB = $bigred.Model
-            $bike = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bike
-            $env:OASIS_BIKE_GLB = $bike.Model
-            Remove-Item Env:OASIS_FSERIES_GLB, Env:OASIS_TRUCK_GLB -ErrorAction SilentlyContinue
-            if ($env:OASIS_FSERIES -and !$vehicleLab) {
-                if ($env:OASIS_FSERIES -notin @('F190','F256','FT154')) { throw 'OASIS_FSERIES = F190 | F256 | FT154' }
-                $heavy = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $env:OASIS_FSERIES
-                $env:OASIS_FSERIES_GLB = $heavy.Model
-            } elseif ($branch -eq 'team/vehicules') {
-                $env:OASIS_FSERIES_GLB = & (Join-Path $PSScriptRoot 'StageSchoolBus.ps1')
-                if (!$vehicleLab) {
-                    $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
-                    $env:OASIS_TRUCK_GLB = $truck.Model
-                }
+            # Only integrated runtime assets are staged; laboratory vehicles stay out.
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
+            if ($PlanetBenchmarkKm -gt 0) {
+                Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_BERCO48_GLB -ErrorAction SilentlyContinue
             } else {
-                $truck = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle truck
-                $env:OASIS_TRUCK_GLB = $truck.Model
+                $fourtrax = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax
+                $env:OASIS_FOURTRAX_GLB = $fourtrax.Model
+                $berco48 = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle berco48
+                $env:OASIS_BERCO48_GLB = $berco48.Model
+                $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
+                if ($env:OASIS_EARTH_LEGACY -ne '1') {
+                    foreach ($kind in @('bike','bigred','civic','frost','spx')) {
+                        $asset = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $kind
+                        [Environment]::SetEnvironmentVariable(('OASIS_'+$kind.ToUpperInvariant()+'_GLB'), $asset.Model, 'Process')
+                    }
+                    $env:OASIS_COACH_GLB = & (Join-Path $PSScriptRoot 'StageSchoolBus.ps1')
+                }
             }
-            if (!$vehicleLab) {
-                $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
-                $env:OASIS_ROCKSTAR_GLB = $drums.Model
-            }
-            $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
-            $env:OASIS_LAMP_GLB = $lamp.Model
+            if (($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -eq '1') -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
+                $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
+                $env:OASIS_LAMP_GLB = $lamp.Model
+            } else {Remove-Item Env:OASIS_LAMP_GLB -ErrorAction SilentlyContinue}
             # Local BASALT journal only; no automatic Git upload or full profiling.
             $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
             Set-Content -LiteralPath $env:OASIS_BASALT_LOG -Encoding UTF8 -Value "basalt_session revision=$($env:OASIS_SOURCE_REVISION) checkout=$checkoutRevision"
             Remove-Item Env:OASIS_ARCHITECTURAL_BENCH, Env:OASIS_EXPORT_ARCHITECTURE -ErrorAction SilentlyContinue
         }
+        if ($PlanetBenchmarkKm -gt 0) {
+            $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+            $category = if ($PlanetBakeOnly) {'world-bake'} else {'planet-benchmark'}
+            $folder = Join-Path $repo "diagnostics/$category/$stamp-r${PlanetBenchmarkKm}km-tree-$PlanetBenchmarkTree-$PID"
+            if ($env:OASIS_ISOLATION_ROOT) {$folder=Join-Path $env:OASIS_ISOLATION_ROOT $PlanetBenchmarkTree}
+            $isolated=$PlanetBenchmarkTree -in @('empty','ground','grass','trees','lightpole','offices')
+            $short=$env:OASIS_PLANET_SHORT -eq '1'
+            $speeds=if ($short) {@(200,800)} else {@(50,200,800)}
+            $composition=if ($isolated) {$PlanetBenchmarkTree} else {'reception'}
+            $treeProfile=if ($PlanetBenchmarkTree -eq 'trees') {'med'} elseif ($isolated) {'none'} else {$PlanetBenchmarkTree}
+            New-Item -ItemType Directory -Force -Path $folder | Out-Null
+            $meta = [ordered]@{mode=$category;protocol=5;radius_km=$PlanetBenchmarkKm;tree=$treeProfile;composition=$composition;speed_kmh=$speeds;leg_m=2000;warmup_s=12;warmup_policy='fixed_after_bootstrap_first_submitted_frame';revision=$env:OASIS_SOURCE_REVISION;exe_sha256=$exeHash;start=(Get-Date).ToString('o');status='running'}
+            $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
+            Write-Host "$category : $folder"
+            $process = Start-Process -FilePath $exe -WorkingDirectory $bin -ArgumentList @('--interactive','--diagnostic',('"' + $folder + '"')) -Wait -PassThru
+            $meta['exit_code']=$process.ExitCode
+            $meta['status']='exited'
+            $meta['end']=(Get-Date).ToString('o')
+            $meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'session.json') -Encoding UTF8
+            Write-Host "Fin benchmark ($($process.ExitCode)) : $folder"
+            exit $process.ExitCode
+        }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_TRUCK_GLB, Env:OASIS_FSERIES_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_COACH_GLB, Env:OASIS_CIVIC_GLB, Env:OASIS_FROST_GLB, Env:OASIS_SPX_GLB, Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_BERCO48_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null

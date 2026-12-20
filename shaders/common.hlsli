@@ -110,7 +110,7 @@ static const uint RayInstanceMapSlot=3;
 
 static const uint ShuttleCrtFlag=OASIS_INSTANCE_COCKPIT_DISPLAY;
 static const uint ShuttleSpeedDustFlag=OASIS_INSTANCE_SPEED_DUST;
-struct GpuInstance {float4 positionRadius;float4 rotation;float3 scale;uint visualData;uint mesh;uint material;uint id;uint flags;};
+struct GpuInstance {float4 positionRadius;float4 rotation;float3 scale;uint visualData;uint mesh;uint material;uint id;uint flags;float4 positionLow;};
 struct Vertex {float3 position;float3 normal;float2 uv;float2 uv1;};
 struct Meshlet {uint vertexOffset;uint triangleOffset;uint vertexCount;uint triangleCount;};
 struct MeshRange {uint firstMeshlet;uint meshletCount;uint firstVertex;uint vertexCount;uint firstIndex;uint indexCount;float4 bounds;};
@@ -246,6 +246,10 @@ cbuffer Frame:register(b0){
     uint4 pauseMeta,pauseTitle,pauseDetail;
     uint4 pauseRows[8],pauseValues[8];
     float4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
+    float4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin,radialAir;
+    row_major float4x4 eyeInverse[MaxViews];
+    uint4 mobileLamps;float4 roadLamp;
+    uint4 earthMap;float4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;
@@ -442,6 +446,7 @@ uint RenderInstanceForRay(uint compactIndex){
 #define LightCount counts.z
 #define HasGlobalSun (lightBvhLayout.w!=0u)
 float SkyAmbient(){return nativeSky.z>0.f?nativeSky.w:1.f;}
+float SkyVertical(float3 v){return dot(radialAir.xyz,radialAir.xyz)>.5f?dot(v,radialAir.xyz):v.y;}
 // Analytic local rotor column, shared by precipitation and the fog composite.
 float3 ShuttleWashAt(float3 p){
     float3 flow=0.f;
@@ -531,7 +536,10 @@ uint LightBvhNextLight(inout uint cursor,uint leaves,float3 center,float radius)
 #define ViewCount topology.x
 static const float Pi=3.14159265358979323846;
 float3 Rotate(float3 v,float4 q){return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
-float3 World(float3 p,GpuInstance i){return i.positionRadius.xyz+Rotate(p*i.scale.xyz,i.rotation);}
+float3 World(float3 p,GpuInstance i){
+    precise float3 pos=i.positionRadius.xyz+(i.positionLow.xyz+Rotate(p*i.scale.xyz,i.rotation));
+    return pos;
+}
 // Tree bark instances are uniformly scaled. UV0 is local metres; preserve
 // physical texel density without changing any material sampling path.
 float InstanceSurfaceUVScale(GpuInstance i){
@@ -551,10 +559,19 @@ GpuInstance NativeSolarInstance(GpuInstance instance){
         owner+=uint(objectId>=solarObjectOffsets[i/4u][i%4u]);
     const float4 q=solarBodyRotation[owner];
     instance.positionRadius.xyz=Rotate(instance.positionRadius.xyz,q)+solarBodyShift[owner].xyz;
+    instance.positionLow.xyz=Rotate(instance.positionLow.xyz,q);
     instance.rotation=SolarQuat(q,instance.rotation);
     return instance;
 }
 
+float3 TracePoint(float3 fromEye,uint view){
+    precise float3 local=(eye[view].xyz-traceBase.xyz)+(eyeLow[view].xyz+fromEye);
+    return local;
+}
+float3 EyeVector(float2 uv,float depth,uint view){
+    float4 p=mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1),eyeInverse[view]);
+    return p.xyz/p.w-(eyeLow[view].w==0.f?eye[view].xyz:float3(0,0,0));
+}
 float3 Unproject(float2 uv,float depth,uint view){float4 p=mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1),inverseVP[view]);return p.xyz/p.w;}
 float DepthAt(float z){return (timing.x*timing.y/z-timing.x)/(timing.y-timing.x);}
 float LinearDepth(float d){return timing.x*timing.y/(timing.x+d*(timing.y-timing.x));}
@@ -763,7 +780,7 @@ float2 RayOpacity(uint instanceIndex,uint primitive,uint geometry,float2 barycen
 }
 
 
-uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c){
+uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c,bool relative=false){
     GpuInstance instance=LoadInstanceStable(RenderInstanceForRay(instanceIndex));
     StructuredBuffer<uint> indices=ResourceDescriptorHeap[
         NonUniformResourceIndex(MeshResource(instance.mesh,MeshIndices,Mg2Indices))];
@@ -781,7 +798,15 @@ uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex 
     const float uvScale=InstanceSurfaceUVScale(instance);
     a.uv*=uvScale;b.uv*=uvScale;c.uv*=uvScale;
     float3 scaleSign=sign(instance.scale.xyz)*max(abs(instance.scale.xyz),.000001);
-    a.position=World(a.position,instance);b.position=World(b.position,instance);c.position=World(c.position,instance);
+    // Footprints and tangent frames use edge differences. Keep their
+    // vertices relative to the instance so small triangles survive rounding.
+    if(relative){
+        a.position=Rotate(a.position*instance.scale.xyz,instance.rotation);
+        b.position=Rotate(b.position*instance.scale.xyz,instance.rotation);
+        c.position=Rotate(c.position*instance.scale.xyz,instance.rotation);
+    }else{
+        a.position=World(a.position,instance);b.position=World(b.position,instance);c.position=World(c.position,instance);
+    }
     a.normal=Rotate(a.normal/scaleSign,instance.rotation);
     b.normal=Rotate(b.normal/scaleSign,instance.rotation);
     c.normal=Rotate(c.normal/scaleSign,instance.rotation);

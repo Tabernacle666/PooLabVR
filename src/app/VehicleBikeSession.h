@@ -1,10 +1,13 @@
 #pragma once
 #include "VehicleEngineDsp.h"
+#include "CanadaDrive.h"
+#include "PlanetRoad.h"
 #include "Assets.h"
 #include "VehicleInteraction.h"
 #include <optional>
 #include <cctype>
 #include "VehicleStreetContact.h"
+#include "VehicleGrassWheel.h"
 #include "VehicleBikeDynamics.h"
 #include "VehicleRiderCamera.h"
 #include "VehiclePilotLamp.h"
@@ -17,6 +20,7 @@ namespace OASIS::VehicleLab {
 namespace XL = Oasis::XL500R82;
 
 class BikeSession final : private XL::RigSink {
+    uint32_t grassRelocation_{};
     const std::vector<SceneNode>& restNodes_;
     std::vector<SceneNode> poses_;
     std::unordered_map<std::string_view,uint32_t> index_;
@@ -35,16 +39,38 @@ class BikeSession final : private XL::RigSink {
     XMFLOAT4 ground_;
     const void* groundContext_{};
     std::optional<float>(*groundHeight_)(const void*,XMFLOAT3){};
+    std::optional<PlanetRoad> road_;
+    TouringTyre tyres_[2];
+    double phase_{};
+    void Follow(double dt){
+        if(!road_)return;
+        road_->Sample(bike_.yaw,{.7025f,-.7025f,0,0},nullptr,nullptr);
+        if(dt<=0.)return;
+        const auto h=road_->right*std::sin(bike_.yaw)+road_->forward*std::cos(bike_.yaw);
+        const auto front=tyres_[0].Step(ActivePlanetSoil,road_->origin+h*.7025,h,bike_.pitch>.035?0.:1000.,
+            .11,.34,bike_.speed,bike_.speed*(1.-demand_.frontBrake),phase_,0,dt);
+        const auto rear=tyres_[1].Step(ActivePlanetSoil,road_->origin-h*.7025,h,bike_.pitch>.035?2150.:1150.,
+            .13,.323,bike_.speed,bike_.wheel*.323,phase_,1,dt);
+        road_->support.height+=float((front+rear)*.5);
+        road_->support.pitch+=float(std::atan2(rear-front,1.405));
+        bike_.speed=std::max(0.,bike_.speed+dt*(9.81*std::sin(road_->support.pitch)-
+            (tyres_[0].drag+tyres_[1].drag)/220.));
+    }
     VehicleStreetContact Contact() const {
+        if(road_)return road_->support;
         return VehicleStreetContact::Sample(ground_.z,bike_.x,bike_.z,bike_.yaw,
             {.7025f,-.7025f,0.f,0.f},groundContext_,groundHeight_);
     }
-    XMMATRIX Root()const{
+    XMMATRIX BikeLocal()const{
         const auto support=Contact();
         // Raise the front about the rear tire contact, not the chassis centre.
-        return XMMatrixTranslation(0.f,0.f,.7025f)*XMMatrixRotationX(-float(bike_.pitch))*
-            XMMatrixTranslation(0.f,0.f,-.7025f)*support.Rotation(float(bike_.yaw))*
-            XMMatrixTranslation(float(bike_.x),support.height,float(bike_.z));
+        auto rot=XMMatrixTranslation(0.f,0.f,.7025f)*XMMatrixRotationX(-float(bike_.pitch))*
+            XMMatrixTranslation(0.f,0.f,-.7025f)*support.Rotation(float(bike_.yaw));
+        return road_?rot*road_->Basis():rot;
+    }
+    XMMATRIX Root()const{
+        const auto p=RoadOrigin();
+        return BikeLocal()*XMMatrixTranslation(float(p.x),float(p.y),float(p.z));
     }
     bool demo_, running_{}, headlampOn_{}, clutchReady_{true}, stalled_{};
     std::array<float,2> stalledGrips_{};
@@ -141,7 +167,7 @@ class BikeSession final : private XL::RigSink {
         auto& base=poses_[root_].pose;
         base={Vector(pose.position),Quaternion(pose.orientation)};
         XL::RideCommand command;
-        command.steeringRad = -RoadSteering(demand_.steering,bike_.speed);
+        command.steeringRad = -demand_.steering;
         command.throttle = demand_.throttle;
         command.clutch = demand_.clutch;
         command.frontBrake = demand_.frontBrake;
@@ -246,7 +272,12 @@ class BikeSession final : private XL::RigSink {
         while (remainder_ >= BikeDynamics::Tick && !Complete()) {
             remainder_ -= BikeDynamics::Tick;
             if (demo_) demand_ = BikeDemo(Elapsed());
-            radians += bike_.Step(demand_,ground_.x-ground_.w+1.5,ground_.x+ground_.w-1.5,
+            if(road_){
+                bike_.x=bike_.z=0.;
+                const auto advance=bike_.Step(demand_,-1.e8,1.e8,-1.e8,1.e8);
+                radians+=advance;phase_+=advance;
+                road_->Move(bike_.x,bike_.z);Follow(BikeDynamics::Tick);
+            }else radians += bike_.Step(demand_,ground_.x-ground_.w+1.5,ground_.x+ground_.w-1.5,
                                   ground_.y-ground_.w+1.5,ground_.y+ground_.w-1.5);
             if(rider_.Running()&&!bike_.engineRunning&&!stalled_){
                 stalled_=true;stalledGrips_=gripTravel;
@@ -258,7 +289,15 @@ class BikeSession final : private XL::RigSink {
         const bool mounted = demo_ || rider_.Occupied();
         const auto posture = camera_.Body(!demo_ && mounted && active ? frame.Vector(actions.move) : XMFLOAT2{},
                                           .90f,dt,recenter || !mounted);
-        const auto transform=mounted?trackingToBike*posture*Root():camera_.Beside(Contact().height);
+        auto transform=mounted?trackingToBike*posture*Root():camera_.Beside(Contact().height);
+        if(road_){
+            const auto local=mounted?trackingToBike*posture:camera_.Local(1.55f,0.f)*XMMatrixTranslation(-1.f,0.f,0.f);
+            transform=local*BikeLocal();
+            const auto v=TransformPoint({0,0,0},transform);
+            const auto p=RoadOrigin()+WorldPoint{v.x,v.y,v.z};
+            transform.r[3]=XMVectorSet(float(p.x),float(p.y),float(p.z),1.f);
+            frame.trackingResidual=p-WorldPoint{float(p.x),float(p.y),float(p.z)};
+        }
         XMStoreFloat4x4(&trackingToWorld,transform);
         if (raw) frame.head = FromMatrix(Matrix(*raw)*transform);
         frame.trackingRevision = camera_.Revision();
@@ -322,12 +361,38 @@ public:
     void ToggleHandLamp(){}
     void UpdateHandLamp(const PoseActionState&,FXMMATRIX){}
     XMFLOAT3 SeatPosition()const{return TransformPoint({0.f,1.51f,-.24f},Root());}
+    std::array<GrassWheel,3> GrassWheels()const{
+        const auto root=Root();
+        // Same support coordinates as Contact(); front wheel stops contacting
+        // during a wheelie. Widths are approximate physical tyre half-widths.
+        const auto heading=TransformDirection({0.f,0.f,bike_.speed<0.?-1.f:1.f},root);
+        return {{ {TransformPoint({0.f,0.f,.7025f},root),.055f,bike_.pitch<.035,heading,grassRelocation_},
+                   {TransformPoint({0.f,0.f,-.7025f},root),.065f,true,heading,grassRelocation_},{} }};
+    }
     void IdleInteraction(const FrameInput& frame){const auto& a=StandardVrActions();rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);previousTime_=0;}
     void BindTuning(const BigRedTuning& t){bike_.settings=&t;}
     BigRedTelemetry Telemetry()const{return {float(bike_.Rpm()),int(bike_.gear),bike_.engineRunning,float(bike_.speed),float(bike_.pitch),float(demand_.clutch),float(std::max(demand_.frontBrake,demand_.rearBrake)),headlampOn_,rider_.Seated(),bike_.missed>0.};}
-    void Relocate(float x,float z) {
-        bike_.x=x; bike_.z=z;
-        camera_.Park(x,z,0.f);
+    void BindSurface(Planet body,double half){road_.emplace();road_->surface={body,half};}
+    uint32_t RoadRoot()const{return root_;}
+    uint32_t RoadLamp()const{return headlampNode_;}
+    WorldPoint RoadOrigin()const{
+        if(road_)return road_->Position();
+        return {bike_.x,Contact().height,bike_.z};
+    }
+    WorldPoint WorldSeat()const{
+        const auto v=TransformPoint({0,1.51f,-.24f},BikeLocal());
+        return RoadOrigin()+WorldPoint{v.x,v.y,v.z};
+    }
+    void Relocate(float x,float z,float yaw=0.f) {
+        ++grassRelocation_;
+        bike_.Park();bike_.x=x; bike_.z=z;bike_.yaw=yaw;
+        if(road_){
+            const auto s=road_->surface;BindSurface(s.body,s.gridHalfOffset);
+            road_->Locate({x,s.body.TangentHeight(x,z),z});Follow(0.);
+        }
+        bike_.gear=Gear::Neutral;demand_={};demand_.gear=bike_.gear;
+        previousTime_=0;stalled_=false;
+        camera_.Park(x,z,yaw);
         Apply({},0.,0.,bike_.gear);
     }
     void Tick(FrameInput& frame,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking) {

@@ -1,0 +1,302 @@
+#pragma once
+#include "CanadaDrive.h"
+#include "PlanetRoad.h"
+#include "VehicleEngineDsp.h"
+#include "VehicleRiderCamera.h"
+#include "VehicleInteraction.h"
+#include "VehicleLampOptics.h"
+#include "VehicleGrassWheel.h"
+#include "Assets.h"
+#include <unordered_map>
+
+namespace OASIS::VehicleLab {
+enum class TourRig { Civic, Frost, Coach, River, Pacific };
+template<TourRig Kind> class CanadaSession {
+    static constexpr bool bus=Kind==TourRig::Coach;
+    static constexpr bool boat=Kind==TourRig::River||Kind==TourRig::Pacific;
+    std::vector<SceneNode> original,nodes;
+    std::unordered_map<std::string_view,unsigned> ids;
+    unsigned root{};
+    PlanetRoad road{};
+    CanadaDrive d{};
+    TouringTyre wheels[4]{};
+    VehicleInteraction rider;
+    RiderCamera camera;
+    SpxDynamics spx{};
+    double timeLeft{},door{},window{},hood{},arm{},wipe{},wake{};
+    bool opened{},glass{},raised{},warning{},wipers{},display{},slow{},lit{};
+    int64_t last{};
+    void Rotate(std::string_view name,double pitch,double yaw=0,double roll=0){
+        const auto it=ids.find(name);if(it==ids.end())return;
+        const auto i=it->second;
+        XMStoreFloat4(&nodes[i].pose.q,XMQuaternionMultiply(
+            XMQuaternionRotationRollPitchYaw(float(pitch),float(yaw),float(roll)),XMLoadFloat4(&original[i].pose.q)));
+    }
+    void Slide(std::string_view name,float y,float z){
+        const auto it=ids.find(name);if(it==ids.end())return;
+        const auto i=it->second;
+        auto p=original[i].pose.p;p.y+=y;p.z+=z;nodes[i].pose.p=p;
+    }
+    XMMATRIX Rotation()const{
+        return (boat?XMMatrixRotationRollPitchYaw(float(-spx.pitch),float(spx.yaw),float(spx.roll)):
+                     road.support.Rotation(float(d.yaw)))*road.Basis();
+    }
+    XMFLOAT3 Driver()const{
+        if(boat)return {0,1.284f,-.128f};
+        if(bus)return {-.50f,1.955f,-1.413f};
+        return {-.367f,1.105f,-.25f};
+    }
+    void Animate(double dt){
+        const auto q=FromMatrix(Rotation()).q;
+        nodes[root].pose.q={-q.x,-q.y,q.z,q.w};
+        if(boat){
+            Rotate("SPX_HANDLEBAR",0,-.42*spx.steer);
+            Rotate("SPX_STEER_NOZZLE",0,-.34*spx.steer);
+            Rotate("SPX_THROTTLE",0,-.45*spx.throttle);
+            Rotate("SPX_IMPELLER",0,0,spx.phase);
+            return;
+        }
+        auto approach=[dt](double& x,bool on){x+=std::clamp(double(on)-x,-dt*1.4,dt*1.4);};
+        approach(door,opened);approach(window,glass);approach(hood,raised);approach(arm,warning);
+        constexpr const char* rollers[]{"ROLL_FL","ROLL_FR","ROLL_AL","ROLL_AR"};
+        constexpr const char* civic[]{"CIVIC_WHEEL_SPIN_FL","CIVIC_WHEEL_SPIN_FR","CIVIC_WHEEL_SPIN_RL","CIVIC_WHEEL_SPIN_RR"};
+        for(int i=0;i<4;++i)Rotate(bus?rollers[i]:civic[i],d.spin[i]);
+        for(int i=0;i<2;++i){
+            const double a=std::atan2(std::tan(d.steer),1.-(i?.5:-.5)*d.Track(true)*std::tan(d.steer)/(d.Front()-d.Rear()));
+            Rotate(bus?(i?"KNUCKLE_FR":"KNUCKLE_FL"):(i?"CIVIC_FRONT_STEER_FR":"CIVIC_FRONT_STEER_FL"),0,-a);
+        }
+        if(bus){
+            Rotate("STEERING",0,-10.*d.steer,-18.*d.steer);
+            Rotate("BUS_ENTRY_LEAF_1",0,1.43*door);Rotate("BUS_ENTRY_LEAF_2",0,-1.43*door);
+            Rotate("BUS_STOP_ARM",0,-1.57*arm);Rotate("TILT_FRONT",1.08*hood);
+            Slide("BUS_DRIVER_WINDOW",0,float(-.385*window));
+            Rotate("BRAKE",.24*d.brake);Rotate("THROTTLE",.24*d.throttle);
+            Rotate("NEEDLE_SPEED",0,0,-4.398*std::min(1.,std::abs(d.speed)*3.6/140.));
+            Rotate("NEEDLE_RPM",0,0,-4.398*std::min(1.,d.rpm/3500.));
+            if(auto it=ids.find("RANGE_INDEX");it!=ids.end())
+                nodes[it->second].pose.p.x=original[it->second].pose.p.x+.024f*(d.gear?3.f:1.f);
+        }else{
+            Rotate("CIVIC_STEERING_WHEEL",0,0,-15.*d.steer);
+            Rotate("CIVIC_PEDAL_BRAKE",.212*d.brake);
+            Rotate("CIVIC_PEDAL_THROTTLE",.240*d.throttle);
+            Rotate("CIVIC_PEDAL_CLUTCH",.31*std::min(1.,d.shift/.09));
+            Rotate("CIVIC_SHIFTER",d.gear%2?.19:-.19,0,d.gear==0||d.gear==5?.205:d.gear<3?-.205:0.);
+            Rotate("CIVIC_WINDOW_CRANK_L",-5.55*window);
+            Rotate("CIVIC_WINDOW_CRANK_R",5.55*window);
+            Rotate("CIVIC_DOOR_L",0,-1.16*door);Rotate("CIVIC_DOOR_R",0,1.16*door);
+            for(auto name:{"CIVIC_WINDOW_L","CIVIC_WINDOW_R"})Slide(name,float(-.38*window),0);
+            Rotate("CIVIC_UPPER_HATCH",-.98*hood);Rotate("CIVIC_LOWER_TAILGATE",1.43*hood);
+            Rotate("CIVIC_NEEDLE_SPEED",0,0,-.020*std::abs(d.speed)*3.6);
+            wipe=wipers?std::fmod(wipe+dt*5.6,6.283185):0.;
+            for(auto name:{"CIVIC_WIPER_FRONT_L","CIVIC_WIPER_FRONT_R"})Rotate(name,0,.52*(1.-std::cos(wipe)),-.32*(1.-std::cos(wipe)));
+        }
+    }
+    void Locate(WorldPoint p){
+        const auto& body=road.surface.body;
+        road.origin=body.Surface(p);
+        road.up=body.Up(p);road.right=EarthGeo::LongitudeEast(EarthGeo::Geographic(p-body.center).lon);
+        road.Locate(road.origin);
+        road.support.height=float(body.Altitude(road.surface.RadialContact(p).value_or(road.origin)));
+    }
+    void FloatAt(WorldPoint p){
+        Locate(p);display=slow=false;spx={};
+        const auto water=SeaBed(p-road.surface.body.center);
+        spx.y=water.bed+water.depth-.21;spx.yaw=-.5*std::numbers::pi;
+    }
+    void LaunchRiver(){
+        // Find a clear berth on the actual water raster south of the lot.
+        for(double z=-300.;z>=-8000.;z-=100.)for(double x:{0.,600.,-600.,1300.,-1300.}){
+            const auto p=Yard::Point(x,z);
+            bool clear=true;
+            for(double i:{-80.,0.,80.})for(double j:{-80.,0.,80.})
+                clear&=ActiveEarthAtlas->At(p+Yard::East()*i+Yard::North()*j).Water();
+            if(clear){FloatAt(road.surface.body.center+p);return;}
+        }
+    }
+    void WaterStep(double helm,double lean,double gas){
+        if(display)return;
+        const auto read=[&](double x,double z){
+            return SeaBed(road.origin-road.surface.body.center+road.right*x+road.forward*z);
+        };
+        spx.Step(read,true,{helm,lean,gas});
+        road.Move(spx.x,spx.z);spx.x=spx.z=0.;
+        wake-=SpxDynamics::tick;
+        if(ActivePlanetSoil&&wake<=0.&&spx.pump>.1&&spx.Speed()>1.){
+            const auto back=(road.right*std::sin(spx.yaw)+road.forward*std::cos(spx.yaw))*(-1.);
+            Matter::SoilHistory water{};water.waterFraction=1.;
+            ActivePlanetSoil->Mist(road.origin+road.up*(spx.y+.21)+back*1.2,back*(2.+3.*spx.throttle)+road.up*1.4,water,.57,.41);
+            wake=.055;
+        }
+    }
+    void LandStep(double dt,double steering,double gas,double reverse){
+        d.Step(dt,steering,gas,reverse,opened||raised||warning,road.support.pitch);
+        const double sn=std::sin(d.yaw),cs=std::cos(d.yaw);
+        const double turn=d.speed*std::tan(d.steer)/(d.Front()-d.Rear());
+        road.Move((sn*d.speed-cs*turn*d.Rear())*dt,(cs*d.speed+sn*turn*d.Rear())*dt);
+        road.Sample(d.yaw,{float(d.Front()),float(d.Rear()),float(d.Track(true)),float(d.Track(false))},nullptr,nullptr);
+        d.drag=0.;d.adhesion=0.;
+        double relief[4]{};
+        for(int i=0;i<4;++i){
+            const double x=(i%2?1.:-1.)*.5*d.Track(i<2),z=i<2?d.Front():d.Rear();
+            const auto hub=road.origin+road.right*(x*cs+z*sn)+road.forward*(z*cs-x*sn);
+            const double a=d.yaw+(i<2?d.steer:0.);
+            const auto forward=road.right*std::sin(a)+road.forward*std::cos(a);
+            const double v=d.speed-turn*x;
+            const double load=d.Mass()*9.81*(i<2?(bus?.19:.30):(bus?.31:.20));
+            constexpr unsigned order[]{0,3,1,2};
+            relief[i]=wheels[i].Step(ActivePlanetSoil,hub,forward,load,bus?(i<2?.27:.52):.175,
+                d.Radius(),v,v*(1.-d.brake*.35),-d.spin[i],order[i],dt);
+            d.drag+=wheels[i].drag;d.adhesion+=wheels[i].grip*.25;
+        }
+        const double front=(relief[0]+relief[1])*.5,rear=(relief[2]+relief[3])*.5;
+        road.support.height+=float(std::lerp(rear,front,-d.Rear()/(d.Front()-d.Rear())));
+        road.support.pitch+=float(std::atan2(rear-front,d.Front()-d.Rear()));
+        road.support.roll+=float(std::atan2(relief[1]+relief[3]-relief[0]-relief[2],d.Track(true)+d.Track(false)));
+    }
+public:
+    static constexpr bool SupportsHandLamp=false;
+    static constexpr EngineModel SoundModel=boat?EngineModel::Rotax657:bus?EngineModel::FordDiesel66:EngineModel::Civic1500;
+    CanadaSession(SceneData& scene,XMFLOAT4,bool,const void*,std::optional<float>(*)(const void*,XMFLOAT3))
+        :original(scene.nodes),nodes(original){
+        for(unsigned i=0;i<scene.nodeNames.size();++i)ids.emplace(scene.nodeNames[i],i);
+        root=ids.at(boat?"SPX_ROOT":bus?"FORD_F256":"CIVIC_CX_1994");
+        scene.liveNodePoses=&nodes;
+    }
+    void BindSurface(Planet body,double half){road.surface={body,half};}
+    void Relocate(float x,float z,float){
+        d={};d.bus=bus;d.frost=Kind==TourRig::Frost;d.rpm=bus?700.:820.;last=0;timeLeft=0;
+        opened=glass=warning=raised=wipers=lit=false;door=window=hood=arm=wipe=0.;
+        for(auto& w:wheels)w={};
+        Locate({x,road.surface.body.TangentHeight(x,z),z});
+        if constexpr(Kind==TourRig::Pacific)
+            FloatAt(road.surface.body.center+Canada::Dock()-EarthGeo::LongitudeEast(-123.202)*1.5);
+        if constexpr(Kind==TourRig::River){display=true;spx={};}
+        Animate(0.);
+    }
+    WorldPoint RoadOrigin()const{return boat&&!display?road.origin+road.up*spx.y:road.Position();}
+    uint32_t RoadRoot()const{return root;}
+    uint32_t RoadLamp()const{return Invalid;}
+    WorldPoint WorldSeat()const{
+        const auto p=TransformDirection(Driver(),Rotation());
+        return RoadOrigin()+WorldPoint{p.x,p.y,p.z};
+    }
+    XMFLOAT3 SeatPosition()const{auto p=WorldSeat();return {float(p.x),float(p.y),float(p.z)};}
+    bool Mounted()const{return rider.Occupied();}
+    bool Seated()const{return rider.Seated();}
+    bool Running()const{return rider.Running();}
+    void LeaveSeat(){rider.ResetSeat();d.speed=0.;last=0;}
+    void Start(){}
+    bool HandLampActive()const{return false;}
+    void ToggleHandLamp(){}
+    void UpdateHandLamp(const PoseActionState&,FXMMATRIX){}
+    void AdjustLight(SceneLight&)const{}
+    void AppendPilotLamps(RenderScene&)const{}
+    void AppendWorldLights(RenderScene& scene,const std::vector<XMFLOAT4X4>& world)const{
+        if(boat||!Running())return;
+        const auto rot=Rotation();
+        const auto at=[&](XMFLOAT3 v){
+            const auto q=TransformDirection(v,rot);
+            const auto p=RoadOrigin()+WorldPoint{q.x,q.y,q.z};
+            return XMFLOAT3{float(p.x),float(p.y),float(p.z)};
+        };
+        for(unsigned i=0;i<2;++i){
+            const float side=i?1.f:-1.f;
+            if(lit){
+                SceneLight lamp{};ConfigureRoadHeadlamp(lamp);
+                lamp.id=0x640040f0u+uint32_t(Kind)*4096u+i;lamp.flags=1u;
+                lamp.direction=TransformDirection({0,-.06f,.9982f},rot);
+                lamp.position=at(bus?XMFLOAT3{.94f*side,.94f,1.25f}:XMFLOAT3{.50f*side,.61f,2.17f});
+                const auto it=ids.find(bus?(i?"HEADLIGHT_R":"HEADLIGHT_L"):(i?"CIVIC_LAMP_HEAD_R":"CIVIC_LAMP_HEAD_L"));
+                if(it!=ids.end()&&it->second<world.size()){
+                    const auto& m=world[it->second];
+                    lamp.position={m._41+.15f*lamp.direction.x,m._42+.15f*lamp.direction.y,-m._43+.15f*lamp.direction.z};
+                }
+                scene.lights.push_back(lamp);
+            }
+            if(lit||d.brake>.05||warning){
+                const auto tail=at(bus?XMFLOAT3{.99f*side,1.22f,-10.f}:XMFLOAT3{.64f*side,.75f,-2.08f});
+                scene.microLights.push_back(RoadTailEmitter(tail,TransformDirection({0,0,-1},rot),
+                    d.brake>.05||warning?1.f:.26f));
+            }
+        }
+        scene.lightCount=uint32_t(scene.lights.size());
+    }
+    void IdleInteraction(const FrameInput& f){
+        const auto& a=StandardVrActions();
+        rider.Update(f.focused,false,f.Analog(a.grab,0),f.Analog(a.grab,1),false,f.targetDisplayTime);last=0;
+    }
+    TrackingMapping Mapping(){
+        return {this,nullptr,[](void* ptr,TrackingEvent e){
+            auto& self=*static_cast<CanadaSession*>(ptr);self.last=0;self.camera.ResetTracking(e);
+        }};
+    }
+    void Tick(FrameInput& f,const Pose* raw,XMFLOAT4X4& out,const XMFLOAT4X4* walking){
+        const auto& a=StandardVrActions();
+        const bool active=f.focused&&raw;
+        const auto event=rider.Update(active,walking!=nullptr,f.Analog(a.grab,0),f.Analog(a.grab,1),f.Down(a.shuttle,1),f.targetDisplayTime);
+        if(event==VehicleInteraction::Event::Board&&raw)camera.Anchor(*raw);
+        camera.UpdateAnchor(raw,false);
+        const double dt=active&&last?std::clamp(double(f.targetDisplayTime-last)*1.e-9,0.,.08):0.;
+        last=active?f.targetDisplayTime:0;
+        if(event==VehicleInteraction::Event::Leave){d.speed=0.;spx.vx=spx.vz=0.;}
+        if(active&&Seated()){
+            const auto input=f.Vector(a.move);
+            const float gas=f.Analog(a.secondary,1),reverse=f.Analog(a.primary,0);
+            if(boat){
+                if(display&&(f.Pressed(a.gravity,0)||gas>.35f))LaunchRiver();
+                if(event==VehicleInteraction::Event::Feature)slow=!slow;
+            }else{
+                if(std::abs(d.speed)<.15){
+                    if(event==VehicleInteraction::Event::Feature)opened=!opened;
+                    if(f.Pressed(a.gravity,0))raised=!raised;
+                }
+                if(f.Pressed(a.vehicleRearBrake,1)){
+                    if(input.y<-.55f)lit=!lit;
+                    else if(input.y>.55f)glass=!glass;
+                    else if(bus){if(std::abs(d.speed)<.15)warning=!warning;}
+                    else wipers=!wipers;
+                }
+            }
+            if(Running()){
+                timeLeft+=dt;
+                while(timeLeft>=SpxDynamics::tick){
+                    timeLeft-=SpxDynamics::tick;
+                    if(boat)WaterStep(input.x,input.y,reverse>.12f?0.:slow?.32*gas:gas);
+                    else LandStep(SpxDynamics::tick,input.x,gas,reverse);
+                }
+            }
+            Animate(dt);
+        }
+        auto head=Driver();
+        if(!Mounted())head=boat?XMFLOAT3{0,1.60f,-1.95f}:XMFLOAT3{bus?-1.63f:-1.18f,1.60f,head.z};
+        auto m=camera.Local(head.y,head.z)*XMMatrixTranslation(head.x,0,0)*Rotation();
+        const auto p=TransformPoint({0,0,0},m);
+        const auto eye=RoadOrigin()+WorldPoint{p.x,p.y,p.z};
+        m.r[3]=XMVectorSet(float(eye.x),float(eye.y),float(eye.z),1.f);
+        XMStoreFloat4x4(&out,m);
+        f.trackingResidual=eye-WorldPoint{out._41,out._42,out._43};
+        if(raw)f.head=FromMatrix(Matrix(*raw)*m);
+        f.trackingRevision=camera.Revision();
+    }
+    std::array<GrassWheel,4> GrassWheels()const{
+        std::array<GrassWheel,4> out{};
+        if(boat)return out;
+        const auto rot=Rotation();const auto dir=TransformDirection({0,0,d.speed<0.?-1.f:1.f},rot);
+        for(int i=0;i<4;++i){
+            const auto v=TransformDirection({float((i%2?.5:-.5)*d.Track(i<2)),0,float(i<2?d.Front():d.Rear())},rot);
+            const auto p=RoadOrigin()+WorldPoint{v.x,v.y,v.z};
+            const XMFLOAT3 center{float(p.x),float(p.y),float(p.z)};
+            out[i]={center,bus?.18f:.088f,true,dir,0,p-WorldPoint{center.x,center.y,center.z}};
+        }
+        return out;
+    }
+    EngineTelemetry EngineSound()const{
+        EngineTelemetry t{};
+        if(boat){t.rpm=float(spx.rpm);t.throttle=float(spx.throttle);t.jetWet=float(spx.pump);
+            t.combustionLoad=float(spx.throttle*(.24+.76*spx.pump));}
+        else{t.rpm=float(d.rpm);t.throttle=float(d.throttle);t.combustionLoad=float(d.load);
+            t.gear=d.gear;t.fanRpm=float(d.diesel.turboRpm);t.toolLoad=float(std::abs(d.diesel.slip));}
+        return t;
+    }
+};
+}

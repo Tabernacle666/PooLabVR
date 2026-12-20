@@ -20,7 +20,7 @@ namespace OASIS {
 namespace {
 using namespace Buildings;
 // Nominal collision-body reference above the feet; not a tracked eye constraint.
-constexpr float EyeHeight=1.52f,Radius=.25f;
+constexpr float EyeHeight=PedestrianEyeHeight,Radius=.25f;
 constexpr float Pi=3.14159265358979323846f;
 uint64_t HallDecorKey(uint64_t definitionId,int level){
     return 0x8000000000000000ull|
@@ -122,7 +122,10 @@ void BuildingGround::Set(std::span<const TerrainTriangle> triangles){
 
 void BuildingGround::ResetCraters(){
     if(!craters_)return;
-    for(auto& [_,tile]:tiles_)tile.craters.clear();
+    for(auto it=tiles_.begin();it!=tiles_.end();){
+        if(it->second.triangles.empty())it=tiles_.erase(it);
+        else {it->second.craters.clear();++it;}
+    }
     craters_=0;
 }
 
@@ -132,22 +135,14 @@ void BuildingGround::AddCrater(XMFLOAT3 center,float radius){
     const int left=GroundCell(center.x-radius),right=GroundCell(center.x+radius);
     const int front=GroundCell(center.z-radius),back=GroundCell(center.z+radius);
     for(int z=front;z<=back;++z)for(int x=left;x<=right;++x)
-        if(auto tile=tiles_.find(GroundKey(x,z));tile!=tiles_.end())
-            tile->second.craters.push_back({center,radius});
+        tiles_[GroundKey(x,z)].craters.push_back({center,radius});
     ++craters_;
 }
 
 std::optional<float> BuildingGround::Height(XMFLOAT3 position)const{
     const auto tile=tiles_.find(GroundKey(GroundCell(position.x),GroundCell(position.z)));
     if(tile==tiles_.end())return extensionHeight_?extensionHeight_(extensionContext_,position):std::optional<float>{};
-    std::optional<float> highest;
-    for(const auto& [a,b,c]:tile->second.triangles){
-        const auto ab=Sub(b,a),ac=Sub(c,a),ap=Sub(position,a);
-        const float area=ab.x*ac.z-ab.z*ac.x;
-        if(std::abs(area)<8.48336316e-8f)continue;
-        const float u=(ap.x*ac.z-ap.z*ac.x)/area,v=(ab.x*ap.z-ab.z*ap.x)/area;
-        if(u<-1.e-5f||v<-1.e-5f||u+v>1.00001f)continue;
-        float y=a.y+u*ab.y+v*ac.y;
+    const auto excavated=[&](float y){
         // Same axial, diagonal and corner clip planes as Cut.LocalBlocks.
         for(const auto& crater:tile->second.craters){
             const auto d=Sub({position.x,y,position.z},crater.center);
@@ -160,9 +155,21 @@ std::optional<float> BuildingGround::Height(XMFLOAT3 position)const{
             // CraterBottom shrinks the flat floor to 60% of its aperture.
             y-=r*.75f*std::clamp((1.f-edge)/.40f,0.f,1.f);
         }
+        return y;
+    };
+    std::optional<float> highest;
+    for(const auto& [a,b,c]:tile->second.triangles){
+        const auto ab=Sub(b,a),ac=Sub(c,a),ap=Sub(position,a);
+        const float area=ab.x*ac.z-ab.z*ac.x;
+        if(std::abs(area)<8.48336316e-8f)continue;
+        const float u=(ap.x*ac.z-ap.z*ac.x)/area,v=(ab.x*ap.z-ab.z*ap.x)/area;
+        if(u<-1.e-5f||v<-1.e-5f||u+v>1.00001f)continue;
+        const float y=excavated(a.y+u*ab.y+v*ac.y);
         if(!highest||y>*highest)highest=y;
     }
-    if(!highest&&extensionHeight_)return extensionHeight_(extensionContext_,position);
+    if(!highest&&extensionHeight_){
+        if(auto y=extensionHeight_(extensionContext_,position))return excavated(*y);
+    }
     return highest;
 }
 
@@ -173,7 +180,7 @@ BuildingSession::BuildingSession(const std::filesystem::path& profile,std::files
     std::filesystem::path baked;
     bool restored=false;
     try{
-        baked=DiskBake::Key(L"building",OASIS_SECTOR_BAKE_KEY,{profile,savePath_});
+        baked=DiskBake::Key(L"building",OASIS_SECTOR_BAKE_KEY,{profile,savePath_,Buildings::CurrentSave(savePath_)});
         if(!baked.empty()){
             restored=SectorBake::Read(baked,initial,sources_,definition_.floors);
             if(restored)++DiskBake::building.hits;else ++DiskBake::building.misses;
@@ -2095,7 +2102,10 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
     Point p{a.x,a.y-EyeHeight,a.z};
     if(riding_>=0)p.y=lifts_[size_t(riding_)].height;
     const float dt=float(std::clamp(elapsed,0.,.08));
-    const float dx=b.x-a.x,dz=b.z-a.z;
+    const auto down=ground_?UnplaceDirection(ground_->Down(previous)):XMFLOAT3{0,-1,0};
+    const float fall=std::min(12.f,fallSpeed_+9.81f*dt)*dt;
+    const float drift=grounded_?0.f:fall;
+    const float dx=b.x-a.x+down.x*drift/definition_.xScale,dz=b.z-a.z+down.z*drift;
     const int steps=std::clamp(int(std::ceil(std::hypot(dx,dz)/.10f)),1,64);
     for(int n=0;n<steps;++n){
         auto move=[&](float x,float z){
@@ -2112,15 +2122,15 @@ XMFLOAT3 BuildingSession::Move(XMFLOAT3 previous,XMFLOAT3 proposed,double elapse
         move(dx/steps,0);move(0,dz/steps);
     }
     fallSpeed_=std::min(12.f,fallSpeed_+9.81f*dt);
-    const float reach=std::max(fallSpeed_*dt,grounded_?.19f:.012f);
+    const float reach=std::max(-down.y*fall,grounded_?.19f:.012f);
     const float floor=Support(p,p.y-reach,p.y+.011f);
     grounded_=std::isfinite(floor);
     if(grounded_){p.y=floor;fallSpeed_=0;}
-    else p.y-=fallSpeed_*dt;
+    else p.y+=down.y*fall;
     riding_=-1;
     for(unsigned i=0;i<lifts_.size();++i)
         if(In(p.x,p.z,Shafts[i])&&std::abs(p.y-lifts_[i].height)<.025f)riding_=int(i);
-    if(p.y<-19.f){
+    if(p.y<-19.f&&(!ground_||!ground_->Height(Scene(p)))){
         const auto fallen=Scene(p);
         char line[256];std::snprintf(line,sizeof(line),"pedestrian_respawn reason=fall pos=%.3f,%.3f,%.3f\r\n",fallen.x,fallen.y,fallen.z);DiagnosticLine(line);
         fallSpeed_=0;return Spawn().p;

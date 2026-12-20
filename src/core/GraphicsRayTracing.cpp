@@ -2,9 +2,18 @@
 #include <set>
 #include <nvapi.h>
 #include <cstddef>
+#include <cstring>
 
 namespace OASIS {
     namespace {
+        using PtlasShift=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_ARG_WRITE_PARTITION;
+        static_assert(sizeof(PtlasShift)==16&&offsetof(PtlasShift,partitionTranslation)==4);
+        int64_t RayWidth(const std::array<uint64_t,5>& owner){
+            return owner[3]==uint64_t(ExpansionCanopyTileLayer)?2*ExpansionCanopyPageCells:16;
+        }
+        GpuTileKey RayCohort(const std::array<uint64_t,5>& owner){
+            return GpuTileKey{int64_t(owner[1]),int64_t(owner[2]),int32_t(owner[3]),int64_t(owner[4])}.Cohort(RayWidth(owner));
+        }
         using PtlasWrite=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_ARG_WRITE_INSTANCE;
         static_assert(sizeof(PtlasWrite)==104);
         static_assert(offsetof(PtlasWrite,accelerationStructure)==96);
@@ -13,7 +22,8 @@ namespace OASIS {
         static_assert(offsetof(PtlasUpdate,accelerationStructure)==8);
         NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_INDIRECT_INPUTS PtlasInputs(uint32_t capacity){
             NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_INDIRECT_INPUTS input{};
-            input.flags=NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_FLAG_FAST_TRACE;
+            input.flags=static_cast<decltype(input.flags)>(NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_FLAG_FAST_TRACE|
+                NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_FLAG_ENABLE_PARTITION_TRANSLATION);
             input.instanceCount=capacity;
             input.partitionCount=(capacity+255u)/256u;
             input.maxInstancePerPartitionCount=std::min(256u,capacity);
@@ -33,9 +43,11 @@ namespace OASIS {
         return {result.resultDataMaxSizeInBytes,result.scratchDataSizeInBytes,result.scratchDataSizeInBytes};
     }
     Graphics::Impl::PtlasDispatch Graphics::Impl::PreparePtlasDispatch(Frame& f,uint32_t writes,uint32_t updates){
-        if(!writes&&!updates)return {};
+        const auto& origin=f.constants->traceBase;
+        const bool rebase=std::memcmp(&origin,&f.ptlasBase,sizeof(origin))!=0;
+        if(!writes&&!updates&&!rebase)return {};
         if(uint64_t(writes)+updates>f.ptlasCapacity)Fail("PTLAS operation capacity");
-        struct Upload {uint32_t count{},pad{};NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP ops[2]{};};
+        struct Upload {uint32_t count{},pad{};NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP ops[3]{};};
         Upload upload{};
         const auto args=f.ptlasWriteArgs->GetGPUVirtualAddress();
         if(writes){
@@ -48,6 +60,44 @@ namespace OASIS {
             op.type=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_UPDATE_INSTANCE;
             const uint64_t offset=(uint64_t(writes)*sizeof(PtlasWrite)+15u)&~uint64_t(15u);
             op.count=updates;op.data={args+offset,sizeof(PtlasUpdate)};
+        }
+        // The same cohort that grants the slot lease owns B. Map changes
+        // already dirty every slot whose owner changed. No new writes are
+        // needed for other slots sharing that same spatial cohort.
+        if(rebase||(writes&&(!f.tlasBuilt||f.rayMapCommitPending||f.movingCentersChanged||f.ptlasOrigins.empty()))){
+            std::vector<XMFLOAT4> centers((f.ptlasCapacity+255u)/256u);
+            for(const auto& segment:f.rayMapSegments){
+                if(!segment.count)continue;
+                if(segment.owner[0]==3u){
+                    std::copy(f.movingCenters.begin(),f.movingCenters.end(),centers.begin()+segment.compactFirst/256u);
+                    continue;
+                }
+                if(segment.owner[0]!=1)continue;
+                const auto b=RayCohort(segment.owner).Center(double(RayWidth(segment.owner))*TerritorialTileMeters);
+                for(uint32_t j=segment.compactFirst/256u;j<=(segment.compactFirst+segment.count-1u)/256u;++j)
+                    centers.at(j)={float(b.x),float(b.y),float(b.z),0.f};
+            }
+            std::vector<PtlasShift> changes;
+            for(uint32_t j=0;j<centers.size();++j){
+                const auto& b=centers[j];
+                if(!rebase&&f.tlasBuilt&&j<f.ptlasOrigins.size()&&std::memcmp(&b,&f.ptlasOrigins[j],sizeof(b))==0)continue;
+                changes.push_back({j,{b.x-origin.x,b.y-origin.y,b.z-origin.z}});
+            }
+            if(!changes.empty()){
+                void* mapped{};D3D12_RANGE empty{};
+                Hr(f.ptlasCenters->Map(0,&empty,&mapped),"PTLAS partition centers");
+                // First half is indexed by the pack shader, second half is
+                // the compact NVAPI input. Both belong to this frame slot.
+                const auto start=centers.size()*sizeof(XMFLOAT4);
+                std::memcpy(mapped,centers.data(),start);
+                std::memcpy(static_cast<std::byte*>(mapped)+start,changes.data(),changes.size()*sizeof(PtlasShift));
+                f.ptlasCenters->Unmap(0,nullptr);
+                auto& op=upload.ops[upload.count++];
+                op.type=NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_WRITE_PARTITION;
+                op.count=uint32_t(changes.size());
+                op.data={f.ptlasCenters->GetGPUVirtualAddress()+start,sizeof(PtlasShift)};
+            }
+            f.ptlasOrigins=std::move(centers);
         }
         const auto offset=Reserve(f,sizeof(Upload),alignof(Upload));
         std::memcpy(f.uploadGeneration->mapped+offset,&upload,sizeof(upload));
@@ -83,21 +133,12 @@ namespace OASIS {
         const bool spatial=partitionedTlas&&owner[0]==1u;
         const uint32_t granularity=partitionedTlas&&!spatial?partitionSize:1u;
         const auto round=[&](uint32_t n){return std::min(limit,(n+granularity-1u)&~(granularity-1u));};
-        const auto cohort=[](const RaySlotOwner& key){
-            const int64_t width=key[3]==uint64_t(ExpansionCanopyTileLayer)?2*ExpansionCanopyPageCells:16;
-            const auto origin=[&](uint64_t value){
-                const auto cell=static_cast<int64_t>(value);
-                const auto remainder=cell%width;
-                return cell-(remainder<0?remainder+width:remainder);
-            };
-            return std::array<int64_t,3>{origin(key[1]),origin(key[2]),static_cast<int64_t>(key[3])};
-        };
-        const auto target=spatial?cohort(owner):std::array<int64_t,3>{};
+        const auto target=spatial?RayCohort(owner):GpuTileKey{};
         const uint32_t wanted=round(std::min(limit,count+count/4u));
         std::vector<RaySlotLease> live;
         for(const auto& [key,span]:raySlotLeases){
             if(key==owner||!span.capacity)continue;
-            if(spatial&&(key[0]!=owner[0]||cohort(key)!=target)){
+            if(spatial&&(key[0]!=owner[0]||RayCohort(key)!=target)){
                 // Reserve the entire hardware partition against a foreign
                 // cohort, even if its actual lease only occupies a few slots.
                 const auto first=span.first&~(partitionSize-1u);
@@ -184,7 +225,7 @@ namespace OASIS {
             if(f.snapshotCount)owners.insert({3,0,0,0});
         }else if(worldCount)owners.insert({0,0,0,0});
         if(tiles)for(const auto& [key,tile]:*tiles)
-            owners.insert({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer))});
+            owners.insert({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer)),uint64_t(key.y)});
         for(const auto& bound:meshDomain->Bindings())
             if(PhysicalRayMetadata(bound.publication))owners.insert(ownerOf(bound));
         for(auto it=raySlotLeases.begin();it!=raySlotLeases.end();){ 
@@ -215,6 +256,7 @@ namespace OASIS {
             else ranges.push_back({slot,1u});
         };
         uint32_t firstStatic=0,firstMoving=0;
+        f.movingCentersChanged=false;
         if(worldCount){
             if(partitionedTlas){
                 if(staticCount){
@@ -224,6 +266,28 @@ namespace OASIS {
                 if(f.snapshotCount){
                     firstMoving=ReserveRaySlots({3,0,0,0},f.snapshotCount);
                     addSegment(firstMoving,f.snapshotCount,staticCount,{3,0,0,0});
+                    // Moving leases are aligned to whole hardware partitions.
+                    // Keep a stable spatial basis for explicitly anchored poses.
+                    // Rebase all occupants of a changed hardware partition.
+                    const auto axis=[](float v){
+                        constexpr double side=16.*TerritorialTileMeters;
+                        return float(std::floor(double(v)/side)*side);
+                    };
+                    f.movingCenters.assign((f.snapshotCount+255u)/256u,XMFLOAT4{});
+                    for(uint32_t j=0;j<f.snapshotCount;++j){
+                        const auto& object=f.objects[j];
+                        if(object.positionLow.w==0.f||(object.flags&NoRayTracing))continue;
+                        auto& anchor=f.movingCenters[j/256u];
+                        if(anchor.w!=0.f)continue;
+                        const auto& p=object.positionRadius;
+                        anchor={axis(p.x),axis(p.y),axis(p.z),1.f};
+                    }
+                    for(uint32_t j=0;j<f.movingCenters.size();++j){
+                        const uint32_t id=firstMoving/256u+j;
+                        if(id<f.ptlasOrigins.size()&&std::memcmp(&f.ptlasOrigins[id],&f.movingCenters[j],sizeof(XMFLOAT4))==0)continue;
+                        f.movingCentersChanged=true;
+                        result.cpuDirty.push_back({firstMoving+j*256u,std::min(256u,f.snapshotCount-j*256u)});
+                    }
                 }
             }else{
                 firstStatic=ReserveRaySlots({0,0,0,0},worldCount);
@@ -251,7 +315,7 @@ namespace OASIS {
             const uint32_t count=uint32_t(tile.objects.size());
             if(campusVisible||key.layer<64)collectRayAck(key,tile);
             if(count&&(campusVisible||key.layer<64)){
-                const RaySlotOwner owner{1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer))};
+                const RaySlotOwner owner{1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer)),uint64_t(key.y)};
                 const uint32_t first=ReserveRaySlots(owner,count);
                 addSegment(first,count,tileFirst,owner,0u,tile.topologyGeneration);
                 if(f.forestRayReset)addForestDirty(first);
@@ -287,7 +351,7 @@ namespace OASIS {
             if(!object.enabled||object.mesh!=(route[2]&Mg2MeshKeyMask)||
                (object.flags&(NoRayTracing|DeformedObject|AlphaBlendObject)))return Invalid;
             const auto& key=tile->key;
-            const auto lease=raySlotLeases.find({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer))});
+            const auto lease=raySlotLeases.find({1,uint64_t(key.x),uint64_t(key.z),uint64_t(uint32_t(key.layer)),uint64_t(key.y)});
             if(lease==raySlotLeases.end()||index>=lease->second.capacity)return Invalid;
             return lease->second.first+index;
         };

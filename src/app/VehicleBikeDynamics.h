@@ -100,7 +100,7 @@ struct BikeDynamics {
         const double balanceLimit=std::max(.08,std::atan2(cgX,h)-.035);
         if(pitch>balanceLimit){pitch=balanceLimit;pitchRate=std::min(0.,pitchRate);}
         const double distance=(before+speed)*.5*Tick;
-        const double rotation=distance*std::tan(RoadSteering(input.steering,(before+speed)*.5))*frontContact/Wheelbase;
+        const double rotation=distance*std::tan(input.steering)*frontContact/Wheelbase;
         const double nx=x+std::sin(yaw+rotation*.5)*distance,nz=z+std::cos(yaw+rotation*.5)*distance;
         if(nx<minX||nx>maxX||nz<minZ||nz>maxZ){Park();return 0.;}
         x=nx;z=nz;yaw=std::remainder(yaw+rotation,2.*Pi);

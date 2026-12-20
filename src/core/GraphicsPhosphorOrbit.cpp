@@ -48,7 +48,7 @@ struct alignas(256) OrbitConstants {
     XMFLOAT4 shellVehicleState;
     XMFLOAT4X4 organicModel;
     XMFLOAT4 organicParams,organicOptics;
-    XMFLOAT4 gpuTiming; // x: calibrated GPU frame span in ms, negative if unavailable.
+    XMFLOAT4 gpuTiming; // x: calibrated GPU frame ms; y: right-hand soil projector mode.
 };
 static_assert(MaxViews==4&&sizeof(OrbitConstants)==4608);
 
@@ -117,6 +117,40 @@ void Graphics::Impl::ConfigurePhosphorOrbit(){
     append(L"glove_right.glb",phosphorOrbit.rightGlove);
     append(L"basalt_equipped.glb",phosphorOrbit.basalt);
     append(L"scoria_equipped.glb",phosphorOrbit.scoria);
+
+    // D grip, socket, ash handle and stamped scoop in controller aim space.
+    auto& spade=phosphorOrbit.shovel;
+    spade.firstIndex=uint32_t(indices.size());
+    const auto box=[&](float x,float y,float z,float w,float h,float length,XMFLOAT4 color){
+        const XMFLOAT3 axes[]={{1,0,0},{0,1,0},{0,0,1}};
+        for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
+            const uint32_t base=uint32_t(vertices.size());
+            const auto n=axes[axis];
+            for(int i=0;i<4;++i){
+                float d[3]{};
+                d[axis]=float(sign);d[(axis+1)%3]=(i==1||i==2)?1.f:-1.f;d[(axis+2)%3]=i>=2?1.f:-1.f;
+                vertices.push_back({{x+w*d[0]*.5f,y+h*d[1]*.5f,z+length*d[2]*.5f},
+                    {n.x*sign,n.y*sign,n.z*sign},{0,0},color,{0,0,0,.24f},0,0,{}});
+            }
+            for(unsigned i:{0u,1u,2u,0u,2u,3u})indices.push_back(base+i);
+        }
+    };
+    const XMFLOAT4 steel{.18f,.22f,.25f,.34f},grip{.64f,.055f,.012f,.56f};
+    box(0,0,0,.168f,.035f,.035f,grip);
+    for(float x:{-.073f,.073f})box(x,0,.071f,.022f,.027f,.148f,grip);
+    box(0,0,.14f,.16f,.032f,.026f,grip);
+    box(0,0,.608f,.035f,.035f,.944f,{.44f,.22f,.075f,.52f});
+    box(0,0,1.02f,.052f,.054f,.18f,steel);
+    box(0,-.021f,1.215f,.304f,.009f,.33f,steel);
+    box(0,.022f,1.056f,.30f,.08f,.012f,steel);
+    for(float x:{-.148f,.148f})box(x,.008f,1.195f,.008f,.06f,.286f,steel);
+    box(0,-.016f,1.367f,.305f,.012f,.026f,{.54f,.57f,.60f,.22f});
+    spade.indexCount=uint32_t(indices.size())-spade.firstIndex;
+    const auto scoopStart=vertices.size();
+    box(0,.024f,1.211f,.28f,.077f,.28f,{.19f,.115f,.053f,.96f});
+    box(0,.083f,1.19f,.21f,.042f,.18f,{.24f,.148f,.074f,.95f});
+    for(size_t i=scoopStart;i<vertices.size();++i)vertices[i].surface=6u;
+    phosphorOrbit.loadedShovel={spade.firstIndex,uint32_t(indices.size())-spade.firstIndex};
 
     if(vertices.empty()||indices.empty())return;
     phosphorOrbit.vertices=UploadVector(vertices);
@@ -212,8 +246,10 @@ void Graphics::Impl::ResetPhosphorOrbit(){
 Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& frame,const XRFrame& xr){
     VrViewModelDraws result{};
     if(!phosphorOrbit.opaquePSO||!xr.tracked)return result;
-    auto write=[&](const XMMATRIX& model,OrbitConstants& constants){
-        const auto local=XMMatrixInverse(nullptr,model);
+    auto write=[&](const XMMATRIX& model,OrbitConstants& constants,WorldPoint origin){
+        auto centered=model;
+        if(xr.worldEyesValid)centered.r[3]=XMVectorSet(0,0,0,1);
+        const auto local=XMMatrixInverse(nullptr,centered);
         XMStoreFloat4x4(&constants.organicModel,model);
         if(xr.input.organicTubeMode==2u){
             constants.organicParams=frame.constants->organicParams;
@@ -221,9 +257,17 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
             constants.organicOptics.z=1.f;
         }
         for(uint32_t view=0;view<xr.viewCount;++view){
-            XMStoreFloat4x4(&constants.viewProjection[view],model*XMLoadFloat4x4(&xr.vp[view]));
-            XMStoreFloat4(&constants.eye[view],
-                XMVector3TransformCoord(XMLoadFloat3(&xr.eyes[view]),local));
+            auto vp=XMLoadFloat4x4(&xr.vp[view]);
+            auto eye=XMLoadFloat3(&xr.eyes[view]);
+            if(xr.worldEyesValid){
+                const auto delta=RelativeTo(xr.worldEyes[view],origin);
+                eye=XMVectorSet(delta.x,delta.y,delta.z,0);
+                const float zn=xr.input.SceneNearZ(),zf=xr.input.SceneFarZ();
+                vp.r[3]=XMVectorSet(0,0,zn*zf/(zf-zn),0);
+                vp=XMMatrixTranslation(-delta.x,-delta.y,-delta.z)*vp;
+            }
+            XMStoreFloat4x4(&constants.viewProjection[view],centered*vp);
+            XMStoreFloat4(&constants.eye[view],XMVector3TransformCoord(eye,local));
         }
         const auto offset=Reserve(frame,sizeof(constants),256);
         std::memcpy(frame.uploadGeneration->mapped+offset,&constants,sizeof(constants));
@@ -234,10 +278,26 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     const auto& right=xr.glovePoses[1];
     const float units=xr.input.sceneUnitsPerMeter;
     const auto modelScale=XMMatrixScaling(units,units,units);
-    if(left)result.left=write(modelScale*Matrix(*left),constants);
-    if(right){
+    const auto gloveOrigin=[&](uint32_t hand){
+        const auto p=xr.glovePoses[hand]->p;
+        const auto low=xr.gloveLow[hand];
+        return WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z};
+    };
+    if(left)result.left=write(modelScale*Matrix(*left),constants,gloveOrigin(0));
+    if(xr.shovelPose){
+        result.shovel=true;result.loaded=xr.shovelLoaded;
+        const auto p=xr.shovelPose->p;
+        constants.gpuTiming={0.f,-1.f-xr.shovelColor.x,xr.shovelColor.y,xr.shovelColor.z};
+        const auto low=xr.gloveLow[1];
+        result.right=write(modelScale*Matrix(*xr.shovelPose),constants,WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z});
+        constants.gpuTiming={};
+    }else if(right){
         result.rightTool=xr.toolExit?xr.rightTool:RightHandTool::Empty;
-        result.right=write(modelScale*Matrix(xr.toolExit?*xr.toolExit:*right),constants);
+        const auto& modelPose=xr.toolExit?*xr.toolExit:*right;
+        const auto p=modelPose.p;
+        if(result.rightTool==RightHandTool::Scoria)constants.gpuTiming.y=float(xr.soilProjectorMode);
+        result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?WorldPoint{p.x,p.y,p.z}:gloveOrigin(1));
+        constants.gpuTiming.y=0.f;
     }
     if(!left&&spectator.mode!=2u)return result;
 
@@ -282,8 +342,13 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.shellGpuHistory=display.shellGpuHistory;constants.shellSky=display.shellSky;
     constants.shellVehiclePoints=display.shellVehiclePoints;constants.shellVehicleGraph=display.shellVehicleGraph;
     constants.shellVehicleState=display.shellVehicleState;
-    if(left)result.orbit=write(PhosphorOrbitModel(*left,units),constants);
-    if(spectator.mode==2u)result.spectatorOrbit=result.orbit?result.orbit:write(XMMatrixIdentity(),constants);
+    if(left){
+        Pose wrist=*left;wrist.p={};
+        const auto offset=TransformPoint({0,0,0},PhosphorOrbitModel(wrist,units));
+        result.orbit=write(PhosphorOrbitModel(*left,units),constants,
+            gloveOrigin(0)+WorldPoint{offset.x,offset.y,offset.z});
+    }
+    if(spectator.mode==2u)result.spectatorOrbit=result.orbit?result.orbit:write(XMMatrixIdentity(),constants,{});
     return result;
 }
 
@@ -302,7 +367,8 @@ void Graphics::Impl::DrawVrViewModels(ID3D12GraphicsCommandList7* list,const VrV
         list->DrawInstanced(model.indexCount,1,0,0);
     };
     draw(models.left,phosphorOrbit.leftGlove);
-    const auto& right=models.rightTool==RightHandTool::Basalt?phosphorOrbit.basalt:
+    const auto& right=models.shovel?(models.loaded?phosphorOrbit.loadedShovel:phosphorOrbit.shovel):
+        models.rightTool==RightHandTool::Basalt?phosphorOrbit.basalt:
         models.rightTool==RightHandTool::Scoria?phosphorOrbit.scoria:phosphorOrbit.rightGlove;
     draw(models.right,right);
     if(!models.orbit)return;

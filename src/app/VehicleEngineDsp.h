@@ -6,17 +6,19 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FordDiesel66 };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390, Rotax657, Turbo3900, Civic1500, FordDiesel66 };
 
 struct EngineTelemetry {
     float rpm{};
     float throttle{};
-    float combustionLoad{}; // Signed crank load: positive combustion, negative road-driven compression.
+    float combustionLoad{}; // Positive simulated combustion torque / peak torque.
     float gain{1.f}; // Model-specific gain before existing soft limiter.
-    float fuelFlowGps{-1.f},airFlowGps{},turboRpm{},boostPa{},exhaustTemperatureK{650.f};
-    float turbineRpm{},converterTorqueNm{},transmissionTorqueNm{};
-    int gear{};
-    bool shifting{};
+    bool misfire{}; // Physical missed combustion cycle (edge-triggered).
+    float fanRpm{},toolLoad{};
+    int gear{-1};
+    float swivel{},deflector{},hoist{};
+    unsigned stoneSerial{};
+    float jetWet{}; // Fraction of pump charge, independent of engine load.
 };
 
 struct CylinderSound {
@@ -74,13 +76,10 @@ struct EngineSoundProfile {
     float intakeGain;
     float exhaustGain;
     float redlineRpm;
+    bool auxiliary{};
+    bool waterJet{};
+    float cycleDegrees{720.f};
     bool diesel{};
-    // Authored physical dimensions; no event samples or throttle-triggered whistles.
-    float compressorInducerM{.052f},compressorExducerM{.076f},diffuserM{.102f};
-    float inletDuctM{.42f},chargeDuctM{.48f},chargeDiameterM{.067f};
-    float tipClearanceM{.00035f},tongueClearanceM{.004f};
-    unsigned compressorBlades{12},turbineBlades{11},pumpBlades{29},converterTurbineBlades{31};
-    std::array<unsigned,4> gearTeeth{36,36,36,36};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -98,7 +97,7 @@ private:
     struct Delay {
         float Process(float input, float samples, float feedback = 0.f, float absorption = 0.f);
 
-        std::array<float, 2048> history{};
+        std::array<float, 1024> history{};
         unsigned write{};
         float lowpass{};
     };
@@ -118,18 +117,22 @@ private:
     std::array<Delay, CylinderSound::MaxCylinders> intakeRunners_, exhaustRunners_;
     Delay downpipe_, chamber1_, interconnect_, chamber2_, tailpipe_;
     Resonator block_, plenum_, manifold_;
-    Resonator turboDuct_, turboHousing_, turboDiffuser_, turboVolute_, converterHousing_, gearCase_;
-    Delay turboInlet_,turboDiffuserDelay_,turboCharge_;
-    std::array<float,8> turboLow_{},turboHigh_{};
-    float shaftPhase_{},compressorPhase_{},turbinePhase_{},pumpPhase_{},converterTurbinePhase_{},gearPhase_{};
-    float turboRpm_{},boostPa_{},airGps_{},turbineRpm_{},converterTorque_{},transmissionTorque_{},turbineFiltered_{};
-    float physicalPressure_{};
-    std::uint32_t flowSeed_{0x36adf159u};
-    float phase_{}, rpm_{}, throttle_{}, charge_{}, braking_{}, gain_{1.f};
+    float phase_{}, rpm_{}, throttle_{}, charge_{}, gain_{1.f};
     float chamber1Filtered_{}, chamber2Filtered_{};
     float previous_{}, dc_{};
     float afterfireWindow_{}, afterfire_{}, valveRattle_{};
-    float previousThrottle_{};
+    float previousThrottle_{},boost_{},turboPhase_{},pumpPhase_{};
+    struct Servo {float phase{},level{},hz{};};
+    std::array<Servo,3> servos_{};
+    int lastGear_{-1};
+    float gearHit_{},gearPhase_{},stoneHit_{},stonePhase_{};
+    unsigned lastStone_{};
+    bool toolRunning_{};
+    float jetWet_{},jetLow_{},jetHigh_{};
+    float gxGain_{1.f},gxBody_{};
+    float fanRpm_{},fanPhase_{},bladeLoad_{},airSlow_{},airFast_{},knock_{};
+    std::uint32_t airSeed_{0x290210u};
+    bool missedPending_{},missedPrevious_{},skipCycle_{};
     std::uint32_t pulseSeed_{0x19a7235du};
 };
 

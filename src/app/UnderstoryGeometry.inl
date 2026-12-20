@@ -688,7 +688,19 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
                     a.normal=Unit({a.normal.x*.5f,a.normal.y/1.2f,a.normal.z*.5f});
                 }
             }
-        }else ContinentalShrub(plant,berries,kind-3u,0x46525549u^(kind+1u)*0x9e3779b9u);
+        }else{
+            ContinentalShrub(plant,berries,kind-3u,0x46525549u^(kind+1u)*0x9e3779b9u);
+            if(EarthFreeRoam()&&kind==5u){
+                // Raise the entire fruiting crown with its original berry attachments.
+                for(auto* g:{&plant,&berries})for(auto& v:g->vertices)v.position.y+=.63f;
+                UStem(plant,{0,-.055f,0},{.026f,.31f,-.016f},.074f,.054f);
+                UStem(plant,{.026f,.31f,-.016f},{0,.66f,0},.054f,.045f);
+                for(unsigned i=0;i<6u;++i){
+                    const float a=Tau*i/6.f;
+                    UStem(plant,{0,.12f,0},{.18f*std::sin(a),-.012f,.18f*std::cos(a)},.035f,.01f);
+                }
+            }
+        }
         const auto append=[&](Triangles&& g,uint32_t m){
             auto part=AppendGeometry(scene,CookMesh(std::move(g)),m);
             // Source only: no second route via the historical world publisher.
@@ -713,12 +725,12 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
     // lean across the cell edge without overlapping entire stands.
     {
         Triangles grass;
-        constexpr unsigned tufts=9600u,blades=5u;
+        constexpr unsigned tufts=Forest::Grass::TuftCount,blades=Forest::Grass::BladesPerTuft;
         for(unsigned i=0;i<tufts;++i){
-            const uint32_t seed=0x47524153u^(i+1u)*0x9e3779b9u;
-            // Independent uniform root coordinates over the full cell.
-            // Retain the count, blade seeds and actual geometry per root.
-            const XMFLOAT3 root{10.f*(Variation(seed,1)-.5f),0.f,10.f*(Variation(seed,2)-.5f)};
+            const uint32_t seed=Forest::Grass::Seed(i);
+            // Same deterministic roots as the per-tuft contact catalogue.
+            const auto p=Forest::Grass::Root(i);
+            const XMFLOAT3 root{p.x,0.f,p.z};
             for(unsigned k=0;k<blades;++k){
                 const float a=Tau*Variation(seed,k,3);
                 const auto radial=Radial(a),side=Radial(a+Pi*.5f);

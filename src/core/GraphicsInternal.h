@@ -236,6 +236,10 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMUINT4 pauseMeta,pauseTitle,pauseDetail;
     XMUINT4 pauseRows[8],pauseValues[8];
     XMFLOAT4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
+    XMFLOAT4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin,radialAir;
+    XMFLOAT4X4 eyeInverse[MaxViews];
+    XMUINT4 mobileLamps;XMFLOAT4 roadLamp;
+    XMUINT4 earthMap;XMFLOAT4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);
@@ -326,14 +330,15 @@ struct Graphics::Impl : GpuDomainServices {
     };
     std::array<DebrisResources,SpectacleSphereCount> sphereDebris;
     DebrisResources& RenderDebris(){return sphereDebris[renderSphere];}
-    ComPtr<ID3D12PipelineState> debrisResetPSO,debrisBuildPSO,debrisDrawPSO;
+    ComPtr<ID3D12PipelineState> debrisResetPSO,debrisBuildPSO,debrisDrawPSO,soilSprayPSO;
+    std::vector<SoilSprayBlock> soilSpray;
     ComPtr<ID3D12CommandSignature> debrisDrawSignature;
     void EnsureDebrisResources();
     struct Capture {
         std::wstring path;
         ComPtr<ID3D12Resource> buffer;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
-        UINT64 bytes{};
+        UINT64 bytes{},rightOffset{};
         UINT width{},height{};
         DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
         bool requested{},recorded{},failed{};
@@ -470,6 +475,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     std::array<uint32_t,4> forestSpomHero{};
     std::array<float,4> forestSpomBlend{};
     uint64_t forestSpomTick{};
+    uint32_t earthBackdropTexture{Invalid};
+    WorldPoint earthBackdropCenter{};
     uint32_t forestFogTexture{Invalid};
     XMFLOAT4 forestFogBounds{};XMFLOAT2 forestFogHeight{};
     std::vector<SurfaceSettings> surfaceEdits;
@@ -568,7 +575,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::map<uint32_t,std::shared_ptr<ForestSourceBlock>> blocks;
         void Reset(){resource.Reset();blocks.clear();}
     } forestSourcePool;
-    using RaySlotOwner=std::array<uint64_t,4>;
+    using RaySlotOwner=std::array<uint64_t,5>;
     struct RayMapSegment {
         uint32_t compactFirst{},count{},renderFirst{};
         RaySlotOwner owner{};
@@ -762,6 +769,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     struct VrViewModelDraws {
         D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{},spectatorOrbit{};
         RightHandTool rightTool{RightHandTool::Empty};
+        bool shovel{},loaded{};
         explicit operator bool()const{return left||right||orbit;}
     };
     struct PhosphorOrbitGpu {
@@ -770,7 +778,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         DescriptorHandle vertexSrv,indexSrv,plateSrv,plateUav;
         ComPtr<ID3D12PipelineState> opaquePSO,glassPSO,platePSO;
         uint32_t opaqueIndexCount{},glassIndexCount{};
-        ViewModelRange leftGlove,rightGlove,basalt,scoria;
+        ViewModelRange leftGlove,rightGlove,basalt,scoria,shovel,loadedShovel;
     } phosphorOrbit;
     struct SpectatorGpu {
         ComPtr<IDXGISwapChain3> swapchain;
@@ -1020,6 +1028,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool cutDiagnosticEnabled{},opticalDiagnosticEnabled{};
     static constexpr uint32_t CutDiagnosticStride=80u;
     struct Frame {
+        ComPtr<ID3D12Resource> soilSprayUpload;
+        DescriptorHandle soilSpraySRV;
+        uint32_t soilSprayCapacity{};
         Forest::FrameWork continentalWork;
         std::shared_ptr<ForestGeneration> forestRaster,forestTlas,forestPreviousTlas;
         uint32_t rayMapSlots{};
@@ -1100,8 +1111,11 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         bool rayMapBuild{},rayMapCommitPending{};
         DescriptorHandle rayUAV,rayMapSRV,rayMapUAV,blasAddressesSRV,opaqueOrderSRV,residentWorkSRV;
         ComPtr<ID3D12Resource> blasAddresses,rayDescriptors,rayInstanceMap;
-        ComPtr<ID3D12Resource> ptlasWriteArgs;
-        DescriptorHandle ptlasWriteUAV;
+        ComPtr<ID3D12Resource> ptlasWriteArgs,ptlasCenters;
+        std::vector<XMFLOAT4> ptlasOrigins,movingCenters;
+        bool movingCentersChanged{};
+        XMFLOAT4 ptlasBase{};
+        DescriptorHandle ptlasWriteUAV,ptlasCentersSRV;
         uint32_t ptlasCapacity{},rayInstanceCapacity{};
         bool tlasPartitioned{};
         ComPtr<ID3D12Resource> worldInstances,publishedInstances,instanceRanges,streamControl,clusters,clusterIndices,clusterGroupCounts,clusterGroupOffsets,clusterDirectionalIndices,clusterDirectionalCount,clusterBounds,tlas,scratch,dynamicVertices,dynamicScratch,hotBounds,hotMeshes;
@@ -1233,7 +1247,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void EnableClusterPreview();
     bool clusterPreview{};
     uint64_t HashMemory(const void* data,size_t size,uint64_t hash=1469598103934665603ull);
-    GpuInstance ConvertObject(const RenderObject& o,float alpha)const;
+    GpuInstance ConvertObject(const RenderObject& o,float alpha,const WorldPoint* origin=nullptr)const;
     const GpuInstance& CpuInstance(const Frame& f,uint32_t index)const;
     GpuCacheKey StaticBlasKey(uint32_t mesh) ;
     // Scene-local arrays outlive all dependent native BLAS and resident CLAS.
@@ -1248,14 +1262,24 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     const FoliageOmm* FindFoliageOmm(uint32_t mesh) const;
     void PrepareFoliageOmm(const SceneData&);
     struct RuntimeMeshUpload {
-        uint64_t fence{},retireFrame{};
+        uint64_t fence{},retireFrame{},scratchBytes{};
         bool retiring{},retireFencesCaptured{};
         GpuFenceValues retireFences{};
         Commands commands;
         ComPtr<ID3D12Resource> staging,scratch;
     };
+    // Sole writer of unpublished runtime geometry slots in read-only scenes.
+    // NORMAL priority, deliberately outside the foreground frame graph.
+    QueueState runtimeMeshQueue;
+    bool AsyncRuntimeMeshes()const noexcept{return !writableSceneMeshes&&bool(runtimeMeshQueue.queue);}
+    QueueState& RuntimeMeshProducer()noexcept{return AsyncRuntimeMeshes()?runtimeMeshQueue:direct;}
+    uint64_t SubmitRuntimeMesh(Commands&);
     std::vector<RuntimeMeshPage> runtimeMeshPages;
     std::vector<RuntimeMeshUpload> runtimeMeshUploads;
+    std::vector<size_t> runtimeMeshBatch;
+    bool runtimeMeshBatchOpen{};
+    void BeginRuntimeMeshBatch();
+    void EndRuntimeMeshBatch();
     const RuntimeMeshPage* RuntimePage(uint32_t mesh)const;
     void AllocateRuntimeBlas();
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex>);

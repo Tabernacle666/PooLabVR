@@ -22,7 +22,8 @@ GpuRayScene::Key GpuRayScene::MakeKey(const GpuInstance& i) {
 
     key.bits[12]=i.flags & (1u|2u|4u|GpuRayNoTracingFlag);
     key.bits[13]=i.id;
-    key.bits[15]=0x52545931u;
+    key.bits[14]=Bits(i.positionLow.w);key.bits[15]=0x52545932u;
+    key.bits[16]=Bits(i.positionLow.x);key.bits[17]=Bits(i.positionLow.y);key.bits[18]=Bits(i.positionLow.z);
     return key;
 }
 

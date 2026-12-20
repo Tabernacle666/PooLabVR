@@ -265,40 +265,9 @@ inline constexpr Entry shipBeams[]={
 inline constexpr Entry shipCruiseGlass[]={
     {"X4 VOLUME",F::ShipCruiseVolume,0,100,5,50,Overview,"RONRONNEMENT ARRIERE","REGLAGE LIVE","%"},
     {"CONDENSATION",F::ShipCondensationRate,1,12,1,3,Optical,"GOUTTES TOUTE VERRIERE","AU DESSUS DE 110 M","/S"}};
-inline constexpr Entry tires[]={
-    {"TIRES ON",F::TireEnable,0.f,1.f,1.f,1.f,Wave,"TIRES ON","0 OFF / 1 ON",""},
-    {"SOLO TIRES",F::TireSolo,0.f,1.f,1.f,0.f,Wave,"SOLO TIRES","MOTEUR MUET",""},
-    {"GAIN GLOBAL",F::TireMaster,-24.f,24.f,1.f,0.f,Wave,"GAIN GLOBAL","GAIN AVANT MIX","DB"},
-    {"VOL 0 KMH",F::TireDb0,-24.f,24.f,1.f,0.f,Graph,"VOL 0 KMH","COURBE VITESSE","DB"},
-    {"VOL 10 KMH",F::TireDb10,-24.f,24.f,1.f,0.f,Graph,"VOL 10 KMH","COURBE VITESSE","DB"},
-    {"VOL 25 KMH",F::TireDb25,-24.f,24.f,1.f,0.f,Graph,"VOL 25 KMH","COURBE VITESSE","DB"},
-    {"VOL 50 KMH",F::TireDb50,-24.f,24.f,1.f,0.f,Graph,"VOL 50 KMH","COURBE VITESSE","DB"},
-    {"VOL 75 KMH",F::TireDb75,-24.f,24.f,1.f,0.f,Graph,"VOL 75 KMH","COURBE VITESSE","DB"},
-    {"VOL 100 KMH",F::TireDb100,-24.f,24.f,1.f,0.f,Graph,"VOL 100 KMH","COURBE VITESSE","DB"},
-    {"VOL 150 KMH",F::TireDb150,-24.f,24.f,1.f,0.f,Graph,"VOL 150 KMH","COURBE VITESSE","DB"},
-    {"VOL 250 KMH",F::TireDb250,-24.f,24.f,1.f,0.f,Graph,"VOL 250 KMH","COURBE VITESSE","DB"},
-    {"FACTORY RESET",F::TireReset,0.f,1.f,1.f,0.f,Wave,"FACTORY RESET","SET - RESET TOUT",""}};
-inline constexpr Entry tireCoefficients[]={
-    {"CHANT",F::TireSing,0.f,100.f,5.f,100.f,Wave,"CHANT","TONAL / BRUIT","%"},
-    {"HARMONIQUE 2",F::TireH2,0.f,300.f,5.f,100.f,Wave,"HARMONIQUE 2","OCTAVE","%"},
-    {"HARMONIQUE 3",F::TireH3,0.f,300.f,5.f,100.f,Wave,"HARMONIQUE 3","QUINTE / OCTAVE","%"},
-    {"HARMONIQUES 4/5",F::TireUpper,0.f,300.f,5.f,100.f,Wave,"HARMONIQUES 4/5","GRAIN TONAL","%"},
-    {"CHANT TERRE",F::TireSingDirt,0.f,100.f,5.f,55.f,Wave,"CHANT TERRE","TONALITE TERRE","%"},
-    {"CHANT PLEIN",F::TireSingSpeed,10.f,80.f,5.f,35.f,Wave,"CHANT PLEIN","FIN TRANSITION","KMH"},
-    {"GAIN AVANT",F::TireFront,0.f,400.f,5.f,100.f,Wave,"GAIN AVANT","PNEU AVANT","%"},
-    {"GAIN ARRIERE",F::TireRear,0.f,400.f,5.f,100.f,Wave,"GAIN ARRIERE","ESSIEU RIGIDE","%"},
-    {"ROULEMENT",F::TireRolling,0.f,400.f,5.f,100.f,Wave,"ROULEMENT","BRUIT CONTINU","%"},
-    {"CRAMPONS",F::TireImpact,0.f,400.f,5.f,100.f,Wave,"CRAMPONS","IMPACTS PERIODIQUES","%"},
-    {"BRILLANCE",F::TireBrightness,0.f,300.f,5.f,100.f,Wave,"BRILLANCE","HAUTES FREQUENCES","%"},
-    {"RESONANCE",F::TireDecay,25.f,400.f,5.f,100.f,Wave,"RESONANCE","DUREE DES IMPACTS","%"},
-    {"ASPHALTE GAIN",F::TireAsphalt,0.f,400.f,5.f,100.f,Wave,"ASPHALTE GAIN","GAIN DU SOL","%"},
-    {"TERRE GAIN",F::TireDirt,0.f,400.f,5.f,100.f,Wave,"TERRE GAIN","GAIN DU SOL","%"},
-    {"ASPHALTE CRAMP",F::TireAsphaltLugs,0.f,400.f,5.f,100.f,Wave,"ASPHALTE CRAMP","IMPACTS ASPHALTE","%"},
-    {"TERRE CRAMP",F::TireDirtLugs,0.f,400.f,5.f,100.f,Wave,"TERRE CRAMP","IMPACTS TERRE","%"},
-    {"ASPHALTE TON",F::TireAsphaltTone,25.f,400.f,5.f,100.f,Wave,"ASPHALTE TON","FILTRE DE SOL","%"},
-    {"TERRE TON",F::TireDirtTone,25.f,400.f,5.f,100.f,Wave,"TERRE TON","FILTRE DE SOL","%"},
-    {"SPATIALISATION",F::TireStereo,0.f,200.f,5.f,100.f,Wave,"SPATIALISATION","LARGEUR STEREO","%"}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview},{"TIRES",tires,Graph},{"TIRES COEFF",tireCoefficients,Wave}};
+inline constexpr Entry technicalSoil[]={
+    {"COHESION",F::SoilCohesion,50.f,200.f,1.f,100.f,Geometry,"COHESION DES MATIERES","REGLAGE LIVE / SET","%"}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SOL TECHNIQUE",technicalSoil,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview}};
 inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview},{"OUTPUT",std::span<const Entry>{},Overview}};
 inline constexpr Entry immersionSteamVR[]={
     {"WORLD SCALE",F::ImmersionSteamVR,50.f,200.f,1.f,100.f,Optical,"TRACKING / STYLE","50-200% / SET","%"}};
@@ -327,7 +296,7 @@ inline constexpr bool LiveEntry(unsigned root,unsigned group,F f){
         case 3:return group==0||group==3||group==4;
         case 4:return f==F::ForestInsects||f==F::HumanGhosts||f==F::FireflyPower||
             f==F::MicroFireflyGain||f==F::MicroFireflyRange||f==F::FireflyGuide||f==F::FireflyBodyGain;
-        case 5:return (f>=F::TireEnable&&f<=F::TireSingSpeed)||f==F::BigRedHeadlamp||f==F::BigRedLensGain||f==F::BigRedTail||f==F::BigRedBrake||
+        case 5:return f==F::BigRedHeadlamp||f==F::BigRedLensGain||f==F::BigRedTail||f==F::BigRedBrake||
             f==F::BikeHeadlamp||f==F::BikeLensGain||f==F::BikeTail||f==F::BikeBrake||
             (group==7&&f!=F::ShipBeamSamples);
         case 6:return f!=F::FirShare&&f!=F::SpruceShare;

@@ -1,4 +1,5 @@
 #pragma once
+#include "WorldCoordinates.h"
 #include "Core.h"
 #include "SphereGeometry.h"
 #include "InputSystem.h"
@@ -33,12 +34,20 @@ struct XRCaptureView {
     XrFovf fov;
 };
 enum class XRFrameFailure : uint8_t { None, Prepare, Tracking, SceneResidency, GraphResidency, Render };
+enum class SoilProjectorMode : uint8_t { None, Mud, Snow, Water, Moss };
 struct XRFrame {
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};
+    std::array<RelativePoint,HandCount> gloveLow{};
     RightHandTool rightTool{RightHandTool::Empty};
+    SoilProjectorMode soilProjectorMode{SoilProjectorMode::None};
     std::optional<Pose> toolExit;
+    std::optional<Pose> shovelPose;
+    bool shovelLoaded{};
+    XMFLOAT3 shovelColor{};
     bool headLockedDiagnostic{};
+    Pose stableHead{}; // physical head, in the same immersion-mapped space as gameplay
+    std::optional<XMFLOAT4X4> observationTracking;
     ImmersionConfig immersion{};
     ImmersionObservation immersionObservation{};
     uint64_t immersionRevision{};
@@ -75,6 +84,7 @@ struct XRFrame {
     std::array<XMFLOAT4,HandCount*2u> organicHandPulses{};
     std::array<XMFLOAT4,HandCount> organicStrokeStart{},organicStrokeEnd{};
     bool begun{},render{},ready{},tracked{},submitted{},captureOnly{},headValid{};
+    bool toggleCompositionDepth{}; // live ground-vehicle diagnostic request
     XRFrameFailure presentationFailure{XRFrameFailure::None};
     uint64_t presentationFence{}; // Direct queue completion of this stereo pair (D3D12).
     uint32_t color{},depth{},viewCount{};
@@ -83,6 +93,8 @@ struct XRFrame {
     float headsetTargetHz{RequestedHeadsetHz};
     std::array<XMFLOAT4X4,MaxViews> vp{},inverseVP{};
     std::array<XMFLOAT3,MaxViews> eyes{};
+    std::array<WorldPoint,MaxViews> worldEyes{};
+    bool worldEyesValid{};
     std::array<XrFovf,MaxViews> fov{};
     std::array<XrRect2Di,MaxViews> presentRects{}; // Native per-eye compositor placement.
     XMFLOAT4 targetOrigin{}; // World ruler origin; w = scene units per metre, zero outside target.
@@ -110,6 +122,7 @@ class XR {
     uint64_t missedStreak_{},reusedTotal_{},emptyTotal_{},freshTotal_{};
     XRFrameFailure lastFailure_{XRFrameFailure::None};
     bool lastReused_{};
+    bool submitCompositionDepth_{true},depthReprojectionKeyHeld_{};
     void ReleaseHeldSwapchains();
     XrGraphicsRequirementsD3D12KHR requirements_{XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR};
     XrViewConfigurationType viewConfigurationType_{};uint32_t viewCount_{};std::array<XrView,MaxViews> views_{};XrSessionState state_{XR_SESSION_STATE_UNKNOWN};

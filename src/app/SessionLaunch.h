@@ -29,6 +29,15 @@ inline SessionMode LaunchSessionMode() noexcept {
     if(!std::wcscmp(value,L"beta"))return SessionMode::Beta;
     return SessionMode::Default;
 }
+inline double LaunchPlanetBenchmarkKm() noexcept {
+    if(LaunchSessionMode()!=SessionMode::Beta)return 0.;
+    wchar_t value[32]{};
+    const DWORD n=GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_KM",value,DWORD(std::size(value)));
+    if(!n||n>=std::size(value))return 0.;
+    wchar_t* end=nullptr;
+    const double km=std::wcstod(value,&end);
+    return end!=value&&!*end&&std::isfinite(km)&&km>0.?km:0.;
+}
 inline constexpr bool IsBench(SessionMode mode)noexcept{
     return mode==SessionMode::Bench||mode==SessionMode::BenchRoof||mode==SessionMode::Terr||mode==SessionMode::Coolprit||mode==SessionMode::Chokepoint;
 }

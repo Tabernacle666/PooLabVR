@@ -755,17 +755,18 @@ void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
     continentalForest=std::make_unique<Forest::GpuForest>();
     startup.Reset();
     auto publication=continentalForest->Initialize(device.Get(),direct.queue.Get(),startup.list.Get(),assets,
-        *assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
+        assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
     startup.Submit(direct);WaitStartup(direct); // startup only, no render-frame wait
     Hr(device->GetDeviceRemovedReason(),"continental forest initial residency");
     const auto& pop=continentalForest->PopulationData();const auto& cat=continentalForest->Source();
-    char line[320];std::snprintf(line,sizeof(line),"continental_forest cells=1000000 density=organic instances=%zu partitions=%zu models=%u groups=%zu clusters=%zu\r\n",pop.instances.size(),pop.partitions.size(),cat.modelCount,cat.groups.size(),cat.clusters.size());DiagnosticLine(line);
+    char line[320];std::snprintf(line,sizeof(line),"continental_forest density=organic instances=%zu slots=%zu partitions=%zu models=%u groups=%zu clusters=%zu\r\n",pop.live,pop.instances.size(),pop.partitions.size(),cat.modelCount,cat.groups.size(),cat.clusters.size());DiagnosticLine(line);
 }
 
 void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& views){
     if(!continentalForest)return;
     if(!continentalRayRoot){
-        std::array<D3D12_ROOT_PARAMETER1,13> params{};
+        std::array<D3D12_ROOT_PARAMETER1,14> params{};
+        params[13].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[13].Descriptor.ShaderRegister=10;
         for(uint32_t i=0;i<10;++i){params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[i].Descriptor.ShaderRegister=i;}
         params[10].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;params[10].Descriptor.ShaderRegister=0;
         params[11].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;params[11].Descriptor.ShaderRegister=0;
@@ -1581,7 +1582,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
             for(uint32_t col=0;col<4;++col)
                 cameraChanged|=selection.vp[eye].m[row][col]!=xr.vp[eye].m[row][col];
     }
-    const float errorPixels=atmosphere.mg2PixelError>=1.55f?2.f:1.1f;
+    const float errorPixels=atmosphere.mg2PixelError;
     const bool demandChanged=!selection.requestedAt||forestRefreshSelection||sceneChanged||
         cameraChanged||selection.backend!=forestBuildBackend||selection.errorPixels!=errorPixels;
     // DXGI availability is a retry/eviction hint, not an admission test.

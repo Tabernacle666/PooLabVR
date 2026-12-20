@@ -231,37 +231,7 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"forest_bark_spom",0.f,1.f,1.f,nullptr,&AtmosphereSettings::barkSpom,true},
     {"sky_mode",0.f,4.f,1.f,nullptr,&AtmosphereSettings::skyMode,true},
     {"forest_moss_relief_mm",0.f,8.f,.5f,nullptr,&AtmosphereSettings::mossReliefMm,true},
-    {"tireEnable",0.f,1.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireEnable},
-    {"tireSolo",0.f,1.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireSolo},
-    {"tireMaster",-24.f,24.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireMaster},
-    {"tireDb0",-24.f,24.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDb0},
-    {"tireDb10",-24.f,24.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDb10},
-    {"tireDb25",-24.f,24.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDb25},
-    {"tireDb50",-24.f,24.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDb50},
-    {"tireDb75",-24.f,24.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDb75},
-    {"tireDb100",-24.f,24.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDb100},
-    {"tireDb150",-24.f,24.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDb150},
-    {"tireDb250",-24.f,24.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDb250},
-    {"tireFront",0.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireFront},
-    {"tireRear",0.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireRear},
-    {"tireRolling",0.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireRolling},
-    {"tireImpact",0.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireImpact},
-    {"tireBrightness",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireBrightness},
-    {"tireDecay",25.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDecay},
-    {"tireAsphalt",0.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireAsphalt},
-    {"tireDirt",0.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDirt},
-    {"tireAsphaltLugs",0.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireAsphaltLugs},
-    {"tireDirtLugs",0.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDirtLugs},
-    {"tireAsphaltTone",25.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireAsphaltTone},
-    {"tireDirtTone",25.f,400.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireDirtTone},
-    {"tireStereo",0.f,200.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireStereo},
-    {"tireReset",0.f,1.f,1.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireReset},
-    {"tireSing",0.f,100.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireSing},
-    {"tireH2",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireH2},
-    {"tireH3",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireH3},
-    {"tireUpper",0.f,300.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireUpper},
-    {"tireSingDirt",0.f,100.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireSingDirt},
-    {"tireSingSpeed",10.f,80.f,5.f,nullptr,nullptr,true,&VehicleLab::BigRedTuning::tireSingSpeed},
+    {"soil_cohesion",.5f,2.f,.01f,nullptr,&AtmosphereSettings::soilCohesion,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -487,7 +457,6 @@ void OrbitProfile::RestoreAtmosphere(AtmosphereSettings& atmosphere)const{
         if(const auto value=Effective(OrbitFeature(i)))atmosphere.*Definition(OrbitFeature(i)).exterior=*value;
     atmosphere.treeDensity=std::clamp(std::round(atmosphere.treeDensity),1.f,5.f);
     if(atmosphere.weatherRain>0.f&&atmosphere.weatherSnow>0.f)atmosphere.weatherSnow=0.f;
-    atmosphere.mg2PixelError=atmosphere.mg2PixelError>=1.55f?2.f:1.1f;
     atmosphere.spruceShare=std::min(atmosphere.spruceShare,1.f-atmosphere.firShare);
     if(atmosphere.radius<=0.f)return;
     if(const auto density=Effective(OrbitFeature::FogDensity))atmosphere.density=*density;
@@ -740,8 +709,13 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
        !(click&&display_.locked!=OrbitControl::None)){
         HapticEvent(HapticAction::ToolCycle);
-        rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
-            rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
+        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&projectorIndex_<3u){
+            ++projectorIndex_; // Mud, snow, water, green moss.
+        }else{
+            rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
+                rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
+            projectorIndex_=0;
+        }
         Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
     }
     if(display_.locked!=OrbitControl::None){
@@ -1316,23 +1290,6 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
             line(0,"VALEUR LIVE");line(1,fmt(display_.value,2));
             if(display_.graphicsText[0].x){line(2,"ETAT");display_.shellRight[3]=display_.graphicsText[0];}
         }
-    }else if(root==5&&(category=="TIRES"||category=="TIRES COEFF")&&bigRed_){
-        const auto& t=*bigRed_;
-        const float speed=std::abs(bigRedTelemetry_.speed)*3.6f;
-        display_.shellContext.w|=32u;
-        const auto points=t.TireCurve();
-        for(unsigned i=0;i<40;++i)display_.shellVehicleGraph[i]={0.f,t.TireDb(250.f*float(i)/39.f),0.f,0.f};
-        for(unsigned i=0;i<points.size();++i){
-            display_.shellVehicleGraph[i].z=t.TireSpeeds[i];
-            display_.shellVehicleGraph[i].w=points[i];
-        }
-        const float selected=feature>=OrbitFeature::TireDb0&&feature<=OrbitFeature::TireDb250?
-            float(uint32_t(feature)-uint32_t(OrbitFeature::TireDb0)):-1.f;
-        display_.shellVehicleState={speed,selected,t.TireDb(speed)+t.tireMaster,t.tireEnable>.5f?1.f:0.f};
-        line(0,"KMH "+fmt(speed,1));
-        line(1,"GAIN "+fmt(display_.shellVehicleState.z,1)+" DB");
-        line(2,t.tireSolo>.5f?"SOLO TIRES":"MOTEUR + PNEUS");
-        line(3,t.tireEnable>.5f?"TIRES ON":"TIRES OFF");
     }else if(root==5&&category=="BIG RED"&&bigRed_){
         const auto& b=*bigRed_;
         const bool volume=feature>=OrbitFeature::BigRedVolumeX1&&feature<=OrbitFeature::BigRedVolumeY3;
@@ -1459,11 +1416,7 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         return;
     }
     const auto& setting=Definition(feature);
-    if(feature==OrbitFeature::TireReset){
-        display_.shellInfo[3]=PackOrbitText("SET - RESET");
-    }else if(feature==OrbitFeature::TireEnable||feature==OrbitFeature::TireSolo){
-        display_.shellInfo[3]=PackOrbitText(display_.value>.5f?"ON":"OFF");
-    }else if(feature==OrbitFeature::HumanGhosts||feature==OrbitFeature::BarkSpom||feature==OrbitFeature::SkyMode){
+    if(feature==OrbitFeature::HumanGhosts||feature==OrbitFeature::BarkSpom||feature==OrbitFeature::SkyMode){
         display_.shellInfo[3]=display_.graphicsText[0];
     }else if(feature==OrbitFeature::ForestAltitudeRatio){
         constexpr const char* names[]={"P1 R","P2 ALT","P2 R","P3 ALT","P3 R","P4 R"};
@@ -1610,7 +1563,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 VehicleInteraction::SetExitMilliseconds(int(std::lround(next)));
                 if(live!=VehicleInteraction::ExitMilliseconds())profile_.Remember(feature,float(VehicleInteraction::ExitMilliseconds()),true);
             }else if(const auto member=Definition(feature).vehicle){
-                if(feature==OrbitFeature::TireReset||!VehicleSettings(feature))break;
+                if(!VehicleSettings(feature))break;
                 const auto& setting=Definition(feature);
                 auto& live=VehicleSettings(feature)->*member;
                 const float target=std::clamp(live+float(direction*count)*setting.step,setting.minimum,setting.maximum);
@@ -1645,7 +1598,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                             auto& other=rain?atmosphere.weatherSnow:atmosphere.weatherRain;
                             other=0.f;profile_.Remember(rain?OrbitFeature::WeatherSnow:OrbitFeature::WeatherRain,other,true);
                         }
-                        graphics.SetAtmosphere(atmosphere);
+                        if(feature!=OrbitFeature::SoilCohesion)graphics.SetAtmosphere(atmosphere);
                     }
                 }else{
                     const float signedNext=!setting.appearance&&std::signbit(live)?-next:next;
@@ -1751,18 +1704,6 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                 saved=profile_.Set(feature,steps_>0?std::optional{live}:std::nullopt);
                 break;
             }
-            if(feature==OrbitFeature::TireReset){
-                if(!bigRed_||steps_>=0)break;
-                saved=true;
-                for(uint32_t i=uint32_t(OrbitFeature::TireEnable);i<=uint32_t(OrbitFeature::TireSingSpeed);++i){
-                    const auto f=OrbitFeature(i);const auto member=Definition(f).vehicle;
-                    if(!member||f==OrbitFeature::TireReset)continue;
-                    bigRed_->*member=VehicleLab::FactoryBigRed.*member;
-                    profile_.Remember(f,bigRed_->*member);
-                    saved=profile_.Set(f,std::nullopt)&&saved;
-                }
-                break;
-            }
             if(const auto member=Definition(feature).vehicle){
                 if(!VehicleSettings(feature))break;
                 auto& live=VehicleSettings(feature)->*member;
@@ -1778,7 +1719,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                         live=FactoryAtmosphere.*exterior;
                         profile_.Remember(feature,live);
                         saved=profile_.Set(feature,std::nullopt);
-                        graphics.SetAtmosphere(atmosphere);
+                        if(feature!=OrbitFeature::SoilCohesion)graphics.SetAtmosphere(atmosphere);
                     }else{
                         profile_.Remember(feature,live);saved=profile_.Set(feature,live);
                         if(live>0.f&&(feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)){

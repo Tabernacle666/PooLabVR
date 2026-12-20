@@ -164,8 +164,14 @@ function(shader source entry profile)
     if(source STREQUAL "scene.hlsl" OR source STREQUAL "compute.hlsl" OR source STREQUAL "camera_occlusion.hlsl")
         list(APPEND shader_deps shaders/camera_visibility.hlsli)
     endif()
+    if(source MATCHES "^(forest_select|forest_ray|forest_ray_spom|present|dlss_present)[.]hlsl$")
+        list(APPEND shader_deps shaders/forest_fog.hlsli)
+    endif()
     if(source STREQUAL "forest_ray_spom.hlsl")
         list(APPEND shader_deps shaders/forest_ray.hlsl)
+    endif()
+    if(source MATCHES "^forest_(ptlas|select|ray|ray_spom)[.]hlsl$")
+        list(APPEND shader_deps shaders/forest_pose.hlsli)
     endif()
     if(source STREQUAL "organic_tube.hlsl")
         list(APPEND shader_deps shaders/organic_tube_v18_2.hlsli)
@@ -191,7 +197,7 @@ function(shader source entry profile)
         list(APPEND shader_deps shaders/solar_visibility.hlsli)
     endif()
     if(source STREQUAL "scene.hlsl")
-        list(APPEND shader_deps shaders/reflection_hit.hlsli shaders/solar_visibility.hlsli shaders/matrix_core.hlsli shaders/phosphor_glyphs.hlsli shaders/weather.hlsli)
+        list(APPEND shader_deps src/core/OceanDepth.h shaders/earth_soil.hlsli shaders/reflection_hit.hlsli shaders/solar_visibility.hlsli shaders/matrix_core.hlsli shaders/phosphor_glyphs.hlsli shaders/weather.hlsli)
         if(ARGC GREATER 3 AND ARGV3 STREQUAL "32")
             list(APPEND shader_deps shaders/shuttle_crt.hlsli shaders/phosphor_glyphs.hlsli)
         endif()
@@ -216,7 +222,9 @@ shader(forest_select.hlsl ForestPartitionSetup cs_6_6)
 shader(forest_select.hlsl ForestDispatchShape cs_6_6)
 shader(forest_select.hlsl ForestSelect cs_6_6)
 shader(forest_select.hlsl ForestPartitionAggregate cs_6_6)
+shader(forest_select.hlsl ForestResolveMergedDemand cs_6_6)
 shader(forest_clas_allocate.hlsl ForestClasAllocate cs_6_6)
+shader(forest_blas_gather.hlsl ForestBlasGather cs_6_6)
 shader(forest_ptlas.hlsl ForestPtlasReset cs_6_6)
 shader(forest_ptlas.hlsl ForestAssignBlas cs_6_6)
 shader(forest_ptlas.hlsl ForestPtlasFinalize cs_6_6)
@@ -297,6 +305,8 @@ shader(debris.hlsl ResetDebris cs_6_6)
 shader(debris.hlsl BuildDebris cs_6_6)
 shader(debris.hlsl DebrisVS vs_6_6)
 shader(debris.hlsl DebrisPS ps_6_6)
+shader(debris.hlsl SoilSprayVS vs_6_6)
+shader(debris.hlsl SoilSprayPS ps_6_6)
 shader(projectiles.hlsl StepProjectiles cs_6_6)
 shader(projectiles.hlsl BuildProjectileBounds cs_6_6)
 shader(projectiles.hlsl RefitProjectileBounds cs_6_6)
@@ -330,6 +340,7 @@ add_custom_target(OASISShaders DEPENDS ${SHADER_OUTPUTS})
 set(OASIS_PIPELINE_INPUT "DX12-SM66-OMM4-RS11-Agility${_agility_cache}-DXC1.9-Zpr-O3-MSAA${OASIS_MSAA_SAMPLES}-${CMAKE_CXX_COMPILER_ID}${CMAKE_CXX_COMPILER_VERSION}")
 set(OASIS_PIPELINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuInstanceVisual.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/OceanDepth.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuMeshTypes.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/Graphics.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsCut.cpp"
@@ -492,6 +503,10 @@ set(OASIS_RUNTIME_STAGE_COMMANDS
         "-DCACHE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/forest-photos-v2"
         "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/forest-materials"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_forest_materials.cmake"
+    COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets/earth"
+        "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/earth"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_earth.cmake"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/buildings" "$<TARGET_FILE_DIR:OASIS>/buildings"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994" "$<TARGET_FILE_DIR:OASIS>/office1994"
     COMMAND ${CMAKE_COMMAND}
