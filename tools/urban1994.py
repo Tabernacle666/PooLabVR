@@ -91,31 +91,32 @@ def grain():
     normal=127.5*(1+normal/np.linalg.norm(normal,axis=2)[:,:,None])
     linear=np.stack([height*255,np.full_like(x,245),np.zeros_like(x)],-1)
     return [png(np.clip(d,0,255).astype('uint8')) for d in (color,normal,linear)]
-maps=grain()
-with tempfile.TemporaryDirectory() as temp:
-    tree=wood.node_tree
-    bsdf=tree.nodes.get('Principled BSDF')
-    for n,(name,data) in enumerate(zip(['Cernes','Normales','Hauteur'],maps)):
-        path=Path(temp)/(name+'.png')
-        path.write_bytes(data)
-        tex=tree.nodes.new('ShaderNodeTexImage')
-        tex.location=(-820,300-n*320)
-        tex.image=bpy.data.images.load(str(path))
-        tex.image.pack()
-        tex.image.filepath='//'+path.name
-        if n: tex.image.colorspace_settings.name='Non-Color'
-        if n==0: tree.links.new(tex.outputs[0],bsdf.inputs['Base Color'])
-        if n==1:
-            node=tree.nodes.new('ShaderNodeNormalMap')
-            node.location=(-340,-80)
-            tree.links.new(tex.outputs[0],node.inputs['Color'])
-            tree.links.new(node.outputs[0],bsdf.inputs['Normal'])
-        if n==2:
-            tex.label='OASIS SPOM 8 mm (R)'
-            split=tree.nodes.new('ShaderNodeSeparateColor')
-            split.location=(-410,-390)
-            tree.links.new(tex.outputs[0],split.inputs[0])
-            tree.links.new(split.outputs[1],bsdf.inputs['Roughness'])
+if __name__ == "__main__":
+    maps=grain()
+    with tempfile.TemporaryDirectory() as temp:
+        tree=wood.node_tree
+        bsdf=tree.nodes.get('Principled BSDF')
+        for n,(name,data) in enumerate(zip(['Cernes','Normales','Hauteur'],maps)):
+            path=Path(temp)/(name+'.png')
+            path.write_bytes(data)
+            tex=tree.nodes.new('ShaderNodeTexImage')
+            tex.location=(-820,300-n*320)
+            tex.image=bpy.data.images.load(str(path))
+            tex.image.pack()
+            tex.image.filepath='//'+path.name
+            if n: tex.image.colorspace_settings.name='Non-Color'
+            if n==0: tree.links.new(tex.outputs[0],bsdf.inputs['Base Color'])
+            if n==1:
+                node=tree.nodes.new('ShaderNodeNormalMap')
+                node.location=(-340,-80)
+                tree.links.new(tex.outputs[0],node.inputs['Color'])
+                tree.links.new(node.outputs[0],bsdf.inputs['Normal'])
+            if n==2:
+                tex.label='OASIS SPOM 8 mm (R)'
+                split=tree.nodes.new('ShaderNodeSeparateColor')
+                split.location=(-410,-390)
+                tree.links.new(tex.outputs[0],split.inputs[0])
+                tree.links.new(split.outputs[1],bsdf.inputs['Roughness'])
 
 def begin(name):
     global coll
@@ -217,133 +218,134 @@ def export(name,offset=(0,0,0)):
     sources[path.name]={'slots':{m['name']:palette[m['name']] for m in doc['materials']}}
     for ob in coll.objects:ob.location+=Vector(offset)
 
-begin('01 | Distribution sur bois')
-n=40
-fut=lathe('Bois traité',wood,0,0,[(-.09,.188),(.10,.18),(.9,.168),(2.7,.154),(6,.138),(9.91,.117),(9.96,.11)],n)
-uv=fut.data.uv_layers.new()
-for poly in fut.data.polygons:
-    for k,j in enumerate(poly.loop_indices):
-        v=fut.data.vertices[fut.data.loops[j].vertex_index].co
-        uv.data[j].uv=((poly.index%n+(k in [1,2]))/n,v.z/4.08) if len(poly.vertices)==4 else (.5+v.x,.5+v.y)
-box('Traverse bois',timber,(0,-.175,9.63),(2.58,.113,.153))
-for h in [9.03,9.63]:
-    rod('Boulon traversant',zinc,(0,-.278 if h>9.5 else -.18,h),(0,.165,h),.014)
-    rod('Écrou hexagonal',iron,(0,.117,h),(0,.15,h),.026,6)
-    box('Rondelle carrée',zinc,(0,.121,h),(.081,.008,.081))
-for sign in (-1,1):
-    rod('Jambe de force',zinc,(0,-.115,9.03),(sign*.85,-.185,9.62),.021)
-    rod('Boulon',zinc,(sign*.85,-.26,9.62),(sign*.85,-.095,9.62),.018,6)
-for x,h in [(-1.12,9.96),(0,10.28),(1.12,9.96)]:
-    rod('Broche',zinc,(x,-.175,9.65),(x,-.175,h-.1),.025)
-    insulator(x,-.175,h-.16)
-    for s in (-1,1):
-        rod('Ligature',wire,(x,-.175,h-.032),(x,s*.15-.175,h),.006,6)
-for x,z,r in [(.237,7.73,.023),(-.216,6.18,.019),(.204,5.72,.012)]:
-    rod('Ferrure',zinc,(0,0,z),(x,0,z),.026)
-    rod('Manchon',rubber,(x,-.084,z),(x,.084,z),r+.017)
-rod('Descente de terre',copper,(.05,.165,.01),(.05,.103,9.64),.004,8)
-for h in [.39,1.18,1.95,3.8,5.3,7.2,8.85]:
-    y=.165-h*.0064
-    pipe('Agrafe',zinc,[(.04,y-.03,h),(.04,y+.006,h),(.06,y+.006,h),(.06,y-.03,h)],.003,6)
-box('Plaquette inventaire',zinc,(.161,0,1.62),(.012,.086,.14))
-for z in [1.565,1.675]:rod('Clou',iron,(.157,0,z),(.174,0,z),.006)
-# Year stamp 78 in black enamel on the inspection tag.
-for offset,segments in [(-.016,'abc'),(.016,'abcdefg')]:
-    for letter,y,z,w,h in [('a',0,.024,.024,.004),('b',.012,.012,.004,.024),
-                           ('c',.012,-.012,.004,.024),('d',0,-.024,.024,.004),
-                           ('e',-.012,-.012,.004,.024),('f',-.012,.012,.004,.024),('g',0,0,.024,.004)]:
-        if letter in segments:box('Millésime',iron,(.1675,offset+y,1.62+z),(.002,w,h))
-for k in range(7):box('Repère',iron,(.1675,(k-3)*.008,1.58),(.002,.003,.008))
-export('hq-bois')
-begin('02 | Transformateur monophasé')
-for z in [8.18,8.81]:
-    box('Console',zinc,(-.2,0,z),(.26,.105,.08))
-    lathe('Collier',zinc,0,0,[(z-.034,.138),(z+.034,.138)])
-lathe('Cuve',paint,-.49,0,[(8.06,.25),(8.1,.287),(8.9,.287),(8.92,.3)],32)
-for z in (8.12,8.87,8.925):
-    lathe('Sertissage',zinc,-.49,0,[(z-.014,.303),(z+.014,.303)],32)
-insulator(-.58,0,8.94)
-pipe('Pont primaire',wire,[(-.58,0,9.1),(-.58,0,9.26),(-.8,.17,9.4),(-1.12,.17,9.96)],.009)
-for z in [8.34,8.52]:
-    rod('Traversée',porc,(-.49,.26,z),(-.49,.375,z),.05)
-    pipe('Pont secondaire',rubber,[(-.49,.375,z),(-.49,.47,z-.14),(-.22,.46,7.7),(.237,.37,7.73)],.012)
-box('Plaque constructeur',iron,(-.49,-.287,8.41),(.128,.009,.15))
-export('hq-cuve')
-begin('03 | Portée 40,2336 m')
-span=40.2336
-for x,h,r,sag,m in [(-1.12,9.96,.008,.39,wire),(0,10.28,.008,.39,wire),(1.12,9.96,.008,.39,wire),
-                    (.237,7.73,.023,.57,rubber),(-.216,6.18,.019,.49,rubber),(.204,5.72,.012,.38,rubber)]:
-    pts=[(x,span*(u-.5)-(.175 if h>9 else 0),h-4*sag*u*(1-u)) for u in [i/20 for i in range(21)]]
-    pipe('Conducteur %.0f mm'%(2000*r),m,pts,r,8)
-export('hq-portee',(0,span/2,0))
-begin('04 | Cobra SHP')
-lathe('Fût conique',zinc,0,0,[(0,.166),(.11,.162),(.17,.11),(7.37,.063),(7.48,.066)],24)
-lathe('Embase',alu,0,0,[(0,.225),(.05,.225),(.09,.18),(.23,.126)],12,False)
-for i in range(4):
-    a=pi/4+i*pi/2
-    lathe('Écrou',iron,.18*cos(a),.18*sin(a),[(.05,.023),(.092,.023)],6,False)
-box('Trappe',alu,(-.106,0,.63),(.014,.094,.27))
-for z in [.53,.73]:rod('Vis',iron,(-.118,0,z),(-.108,0,z),.007,6)
-arm=[(0,0,7.43)]+[(1.07*(1-cos(t)),0,7.43+1.07*sin(t)) for t in [i*pi/24 for i in range(1,13)]]+[(2.51,0,8.5)]
-pipe('Crosse cintrée',zinc,arm,.059,16)
-rod('Manchon',alu,(2.25,0,8.5),(2.55,0,8.5),.077,16)
-# Curved die-cast ballast housing and dropped, fluted optical bowl.
-def oval(name,m,profile,flute=False):
-    n=64 if flute else 32
-    return rings(name,m,[[(x+rx*cos(tau*i/n)*f,ry*sin(tau*i/n)*f,z)
-        for i in range(n) for f in [1.015 if flute and i%2 else 1]] for z,x,rx,ry in profile])
-oval('Carter asymétrique',alu,[(8.404,2.83,.426,.175),(8.445,2.79,.469,.201),(8.525,2.79,.468,.205),
-      (8.60,2.81,.422,.19),(8.66,2.82,.31,.143),(8.68,2.82,.165,.088)])
-oval('Joint',rubber,[(8.429,2.80,.465,.201),(8.443,2.80,.465,.201)])
-oval('Vasque prismatique',sodium,[(8.247,2.947,.052,.038),(8.26,2.947,.131,.082),(8.30,2.947,.202,.123),
-      (8.38,2.947,.245,.153),(8.414,2.947,.249,.159)],True)
-oval('Cerclage',zinc,[(8.39,2.947,.261,.169),(8.424,2.947,.266,.174)])
-box('Loquet',zinc,(3.25,0,8.45),(.036,.063,.085))
-lathe('Photocellule',rubber,2.72,0,[(8.67,.051),(8.743,.049),(8.75,.044)],16)
-export('cobra-shp')
-for ob in coll.objects:
-    ob.rotation_euler.z=pi
-    ob.location=(12.70,-1.8288,0)
-begin('05 | Puisard de rive')
-box('Ombre sous grille',iron,(0,0,-.036),(.47,.69,.02))
-for s in [-1,1]:
-    box('Cadre',iron,(s*.234,0,-.022),(.034,.72,.044))
-    box('Cadre',iron,(0,s*.34,-.022),(.44,.04,.044))
-for i in range(11):
-    box('Barreau',iron,(0,(i-5)*.06,-.014),(.44,.029,.028))
-box('Raidisseur',iron,(0,0,-.016),(.025,.64,.027))
-export('puisard',(10.14,-9.1168,0))
-# Second pole is a linked instance. The file opens as a real street section.
-inst=bpy.data.objects.new('Poteau suivant',None)
-inst.instance_type='COLLECTION'
-inst.instance_collection=scene.collection.children[0]
-inst.location=(0,span,0)
-scene.collection.objects.link(inst)
-scene.world=bpy.data.worlds.new('Ciel')
-scene.world.color=(.35,.41,.49)
-scene.render.engine='CYCLES'
-scene.cycles.samples=8
-sun=bpy.data.lights.new('Soleil','SUN')
-sun.energy=3.2
-light=bpy.data.objects.new('Soleil',sun)
-scene.collection.objects.link(light)
-light.rotation_euler=(.55,.64,.28)
-for area in bpy.context.screen.areas:
-    if area.type=='VIEW_3D':
-        view=area.spaces.active
-        view.region_3d.view_location=(6,1,5)
-        view.region_3d.view_distance=18
-        view.shading.color_type='TEXTURE'
-        view.overlay.show_overlays=False
-scene.render.resolution_x=1280
-scene.render.resolution_y=960
-scene.render.resolution_percentage=100
-cam=bpy.data.objects.new('Rue',bpy.data.cameras.new('Rue'))
-scene.collection.objects.link(cam)
-scene.camera=cam
-cam.location=(13,-22,6)
-cam.rotation_euler=(Vector((6,0,5))-cam.location).to_track_quat('-Z','Y').to_euler()
-scene.render.filepath='//rue.png'
-bpy.context.preferences.filepaths.save_version=0
-bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'patches/Reseaux-Quebec-1994.blend'),compress=True)
-print('BINDINGS',json.dumps(sources,ensure_ascii=False))
+if __name__ == "__main__":
+    begin('01 | Distribution sur bois')
+    n=40
+    fut=lathe('Bois traité',wood,0,0,[(-.09,.188),(.10,.18),(.9,.168),(2.7,.154),(6,.138),(9.91,.117),(9.96,.11)],n)
+    uv=fut.data.uv_layers.new()
+    for poly in fut.data.polygons:
+        for k,j in enumerate(poly.loop_indices):
+            v=fut.data.vertices[fut.data.loops[j].vertex_index].co
+            uv.data[j].uv=((poly.index%n+(k in [1,2]))/n,v.z/4.08) if len(poly.vertices)==4 else (.5+v.x,.5+v.y)
+    box('Traverse bois',timber,(0,-.175,9.63),(2.58,.113,.153))
+    for h in [9.03,9.63]:
+        rod('Boulon traversant',zinc,(0,-.278 if h>9.5 else -.18,h),(0,.165,h),.014)
+        rod('Écrou hexagonal',iron,(0,.117,h),(0,.15,h),.026,6)
+        box('Rondelle carrée',zinc,(0,.121,h),(.081,.008,.081))
+    for sign in (-1,1):
+        rod('Jambe de force',zinc,(0,-.115,9.03),(sign*.85,-.185,9.62),.021)
+        rod('Boulon',zinc,(sign*.85,-.26,9.62),(sign*.85,-.095,9.62),.018,6)
+    for x,h in [(-1.12,9.96),(0,10.28),(1.12,9.96)]:
+        rod('Broche',zinc,(x,-.175,9.65),(x,-.175,h-.1),.025)
+        insulator(x,-.175,h-.16)
+        for s in (-1,1):
+            rod('Ligature',wire,(x,-.175,h-.032),(x,s*.15-.175,h),.006,6)
+    for x,z,r in [(.237,7.73,.023),(-.216,6.18,.019),(.204,5.72,.012)]:
+        rod('Ferrure',zinc,(0,0,z),(x,0,z),.026)
+        rod('Manchon',rubber,(x,-.084,z),(x,.084,z),r+.017)
+    rod('Descente de terre',copper,(.05,.165,.01),(.05,.103,9.64),.004,8)
+    for h in [.39,1.18,1.95,3.8,5.3,7.2,8.85]:
+        y=.165-h*.0064
+        pipe('Agrafe',zinc,[(.04,y-.03,h),(.04,y+.006,h),(.06,y+.006,h),(.06,y-.03,h)],.003,6)
+    box('Plaquette inventaire',zinc,(.161,0,1.62),(.012,.086,.14))
+    for z in [1.565,1.675]:rod('Clou',iron,(.157,0,z),(.174,0,z),.006)
+    # Year stamp 78 in black enamel on the inspection tag.
+    for offset,segments in [(-.016,'abc'),(.016,'abcdefg')]:
+        for letter,y,z,w,h in [('a',0,.024,.024,.004),('b',.012,.012,.004,.024),
+                               ('c',.012,-.012,.004,.024),('d',0,-.024,.024,.004),
+                               ('e',-.012,-.012,.004,.024),('f',-.012,.012,.004,.024),('g',0,0,.024,.004)]:
+            if letter in segments:box('Millésime',iron,(.1675,offset+y,1.62+z),(.002,w,h))
+    for k in range(7):box('Repère',iron,(.1675,(k-3)*.008,1.58),(.002,.003,.008))
+    export('hq-bois')
+    begin('02 | Transformateur monophasé')
+    for z in [8.18,8.81]:
+        box('Console',zinc,(-.2,0,z),(.26,.105,.08))
+        lathe('Collier',zinc,0,0,[(z-.034,.138),(z+.034,.138)])
+    lathe('Cuve',paint,-.49,0,[(8.06,.25),(8.1,.287),(8.9,.287),(8.92,.3)],32)
+    for z in (8.12,8.87,8.925):
+        lathe('Sertissage',zinc,-.49,0,[(z-.014,.303),(z+.014,.303)],32)
+    insulator(-.58,0,8.94)
+    pipe('Pont primaire',wire,[(-.58,0,9.1),(-.58,0,9.26),(-.8,.17,9.4),(-1.12,.17,9.96)],.009)
+    for z in [8.34,8.52]:
+        rod('Traversée',porc,(-.49,.26,z),(-.49,.375,z),.05)
+        pipe('Pont secondaire',rubber,[(-.49,.375,z),(-.49,.47,z-.14),(-.22,.46,7.7),(.237,.37,7.73)],.012)
+    box('Plaque constructeur',iron,(-.49,-.287,8.41),(.128,.009,.15))
+    export('hq-cuve')
+    begin('03 | Portée 40,2336 m')
+    span=40.2336
+    for x,h,r,sag,m in [(-1.12,9.96,.008,.39,wire),(0,10.28,.008,.39,wire),(1.12,9.96,.008,.39,wire),
+                        (.237,7.73,.023,.57,rubber),(-.216,6.18,.019,.49,rubber),(.204,5.72,.012,.38,rubber)]:
+        pts=[(x,span*(u-.5)-(.175 if h>9 else 0),h-4*sag*u*(1-u)) for u in [i/20 for i in range(21)]]
+        pipe('Conducteur %.0f mm'%(2000*r),m,pts,r,8)
+    export('hq-portee',(0,span/2,0))
+    begin('04 | Cobra SHP')
+    lathe('Fût conique',zinc,0,0,[(0,.166),(.11,.162),(.17,.11),(7.37,.063),(7.48,.066)],24)
+    lathe('Embase',alu,0,0,[(0,.225),(.05,.225),(.09,.18),(.23,.126)],12,False)
+    for i in range(4):
+        a=pi/4+i*pi/2
+        lathe('Écrou',iron,.18*cos(a),.18*sin(a),[(.05,.023),(.092,.023)],6,False)
+    box('Trappe',alu,(-.106,0,.63),(.014,.094,.27))
+    for z in [.53,.73]:rod('Vis',iron,(-.118,0,z),(-.108,0,z),.007,6)
+    arm=[(0,0,7.43)]+[(1.07*(1-cos(t)),0,7.43+1.07*sin(t)) for t in [i*pi/24 for i in range(1,13)]]+[(2.51,0,8.5)]
+    pipe('Crosse cintrée',zinc,arm,.059,16)
+    rod('Manchon',alu,(2.25,0,8.5),(2.55,0,8.5),.077,16)
+    # Curved die-cast ballast housing and dropped, fluted optical bowl.
+    def oval(name,m,profile,flute=False):
+        n=64 if flute else 32
+        return rings(name,m,[[(x+rx*cos(tau*i/n)*f,ry*sin(tau*i/n)*f,z)
+            for i in range(n) for f in [1.015 if flute and i%2 else 1]] for z,x,rx,ry in profile])
+    oval('Carter asymétrique',alu,[(8.404,2.83,.426,.175),(8.445,2.79,.469,.201),(8.525,2.79,.468,.205),
+          (8.60,2.81,.422,.19),(8.66,2.82,.31,.143),(8.68,2.82,.165,.088)])
+    oval('Joint',rubber,[(8.429,2.80,.465,.201),(8.443,2.80,.465,.201)])
+    oval('Vasque prismatique',sodium,[(8.247,2.947,.052,.038),(8.26,2.947,.131,.082),(8.30,2.947,.202,.123),
+          (8.38,2.947,.245,.153),(8.414,2.947,.249,.159)],True)
+    oval('Cerclage',zinc,[(8.39,2.947,.261,.169),(8.424,2.947,.266,.174)])
+    box('Loquet',zinc,(3.25,0,8.45),(.036,.063,.085))
+    lathe('Photocellule',rubber,2.72,0,[(8.67,.051),(8.743,.049),(8.75,.044)],16)
+    export('cobra-shp')
+    for ob in coll.objects:
+        ob.rotation_euler.z=pi
+        ob.location=(12.70,-1.8288,0)
+    begin('05 | Puisard de rive')
+    box('Ombre sous grille',iron,(0,0,-.036),(.47,.69,.02))
+    for s in [-1,1]:
+        box('Cadre',iron,(s*.234,0,-.022),(.034,.72,.044))
+        box('Cadre',iron,(0,s*.34,-.022),(.44,.04,.044))
+    for i in range(11):
+        box('Barreau',iron,(0,(i-5)*.06,-.014),(.44,.029,.028))
+    box('Raidisseur',iron,(0,0,-.016),(.025,.64,.027))
+    export('puisard',(10.14,-9.1168,0))
+    # Second pole is a linked instance. The file opens as a real street section.
+    inst=bpy.data.objects.new('Poteau suivant',None)
+    inst.instance_type='COLLECTION'
+    inst.instance_collection=scene.collection.children[0]
+    inst.location=(0,span,0)
+    scene.collection.objects.link(inst)
+    scene.world=bpy.data.worlds.new('Ciel')
+    scene.world.color=(.35,.41,.49)
+    scene.render.engine='CYCLES'
+    scene.cycles.samples=8
+    sun=bpy.data.lights.new('Soleil','SUN')
+    sun.energy=3.2
+    light=bpy.data.objects.new('Soleil',sun)
+    scene.collection.objects.link(light)
+    light.rotation_euler=(.55,.64,.28)
+    for area in bpy.context.screen.areas:
+        if area.type=='VIEW_3D':
+            view=area.spaces.active
+            view.region_3d.view_location=(6,1,5)
+            view.region_3d.view_distance=18
+            view.shading.color_type='TEXTURE'
+            view.overlay.show_overlays=False
+    scene.render.resolution_x=1280
+    scene.render.resolution_y=960
+    scene.render.resolution_percentage=100
+    cam=bpy.data.objects.new('Rue',bpy.data.cameras.new('Rue'))
+    scene.collection.objects.link(cam)
+    scene.camera=cam
+    cam.location=(13,-22,6)
+    cam.rotation_euler=(Vector((6,0,5))-cam.location).to_track_quat('-Z','Y').to_euler()
+    scene.render.filepath='//rue.png'
+    bpy.context.preferences.filepaths.save_version=0
+    bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/'patches/Reseaux-Quebec-1994.blend'),compress=True)
+    print('BINDINGS',json.dumps(sources,ensure_ascii=False))

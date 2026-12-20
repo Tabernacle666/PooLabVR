@@ -1,5 +1,6 @@
 #pragma once
 #include "BuildingCampus.h"
+#include "ServiceDrops.h"
 #include "XR.h"
 #include "ForestPopulation.h"
 #include "OrganicForest.h"
@@ -14,6 +15,26 @@ public:
         for(size_t i=0;i<std::min(radius_.size(),scene.canopy.assemblies.size());++i)
             for(const auto& p:scene.canopy.assemblies[i].placements)for(const auto& e:{p.root,p.tip})
                 radius_[i]=std::max(radius_[i],std::hypot(e.x,e.z)+std::max(p.radius0,p.radius1));
+    }
+    // Fail closed until all pages that could reach the span are known.
+    bool SurveyDrops(const SceneData& scene,const Drops::Building& b,std::vector<Drops::Crown>& trees,
+                     std::vector<GpuTileKey>& missing)const{
+        if(!scene.forestPopulation)return true;
+        const auto& forest=*scene.forestPopulation;
+        const auto center=b.Center();
+        const double reach=Drops::Reach+std::hypot(b.width,b.depth)*.5+1.;
+        const double margin=*std::max_element(radius_.begin(),radius_.end())*3.;
+        for(const auto key:forest.stock.Request(center,reach+margin)){
+            const auto page=forest.pages.find(key);
+            if(page==forest.pages.end()){missing.push_back(key);return false;}
+            for(const auto& plant:page->second.plants){
+                if(plant.species>=radius_.size())continue;
+                const auto root=page->second.origin+WorldPoint{plant.x,plant.y,plant.z};
+                const double radius=radius_[plant.species]*plant.scale;
+                if(Drops::Flat(root-center)<=reach+radius)trees.push_back({root,radius});
+            }
+        }
+        return true;
     }
     bool Clear(const SceneData& scene,const UrbanPlacement& p)const{
         if(!scene.forestPopulation)return true;

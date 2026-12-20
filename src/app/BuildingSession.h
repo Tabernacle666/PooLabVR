@@ -232,6 +232,7 @@ public:
     uint64_t PublicationRevision()const{return publicationRevision_;}
     size_t ResidentRooms()const{return residentRooms_.size();}
     const Buildings::Definition& Definition()const{return definition_;}
+    const Buildings::Sector& GroundSector()const{return *sectors_.at(1);}
     const Buildings::Plan& Plan()const{return plan_;}
     const char* RoomLabel(Target)const;
     const std::string& Status()const{return status_;}

@@ -1,6 +1,11 @@
 {
   "schema_version": 1,
   "sources": {
+    "abonne-1978.glb": {"slots": {"Fonte": "metal.steel_raw", "Coffret ardoise": "metal.steel_painted", "Bague polie": "metal.chrome", "Zinc patine": "metal.steel_galvanized", "Aluminium coule": "metal.aluminum_raw", "Gaine": "polymer.insulated_cable", "Cadran email": "metal.steel_painted", "Liseret verre": "ceramic.porcelain_glazed", "Scelle rouge": "polymer.abs_matte", "Terre": "metal.copper_oxidized", "Capot ivoire": "polymer.abs_matte"}},
+    "abonne-1991.glb": {"slots": {"Fonte": "metal.steel_raw", "Cuve grise": "metal.steel_painted", "Bague polie": "metal.chrome", "Zinc patine": "metal.steel_galvanized", "Aluminium coule": "metal.aluminum_raw", "Gaine": "polymer.insulated_cable", "Coffret ardoise": "metal.steel_painted", "Cadran email": "metal.steel_painted", "Liseret verre": "ceramic.porcelain_glazed", "Scelle rouge": "polymer.abs_matte", "Terre": "metal.copper_oxidized", "Capot ivoire": "polymer.abs_matte", "DIR gris": "polymer.abs_matte"}},
+    "tete-mat.glb": {"slots": {"Zinc patine": "metal.steel_galvanized", "Aluminium coule": "metal.aluminum_raw", "Gaine": "polymer.insulated_cable"}},
+    "fil.glb": {"slots": {"Gaine": "polymer.insulated_cable"}},
+    "conduit.glb": {"slots": {"Zinc patine": "metal.steel_galvanized"}},
     "hq-bois.glb": {"slots": {"Fut fendille": "wood.solid_raw", "Traverse": "wood.solid_raw", "Zinc patine": "metal.steel_galvanized", "Porcelaine brune": "ceramic.porcelain_glazed", "Conducteur": "metal.aluminum_raw", "Gaine": "polymer.insulated_cable", "Terre": "metal.copper_oxidized", "Fonte": "metal.steel_raw"}},
     "hq-cuve.glb": {"slots": {"Zinc patine": "metal.steel_galvanized", "Cuve grise": "metal.steel_painted", "Porcelaine brune": "ceramic.porcelain_glazed", "Conducteur": "metal.aluminum_raw", "Gaine": "polymer.insulated_cable", "Fonte": "metal.steel_raw"}},
     "hq-portee.glb": {"slots": {"Conducteur": "metal.aluminum_raw", "Gaine": "polymer.insulated_cable"}},

@@ -2472,6 +2472,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 receptionContent.emplace(scene,*building);
                 const auto spawn=BetaSpawn(*building).p;
                 receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
+                receptionContent->Connections(world,*building,scene,urbanTrees);
                 contributions=receptionContent->Bind(contributions);
             }
             if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u);
@@ -3238,6 +3239,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(receptionContent&&!exitInitiated){
             const auto p=frame.input.head.p;
             receptionContent->Advance(world,WorldPoint{p.x,p.y,p.z}+frame.input.headResidual);
+            receptionContent->Connections(world,*building,scene,urbanTrees);
         }
         if(mugGun){
             mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);

@@ -40,7 +40,7 @@ Le carré est centré sur l’îlot, de −298,832 à 701,168 m sur les deux axe
 
 ### Production et vérification
 
-- Les cinq GLB autonomes de `assets/urban1994` sont partagés par les instances du registre. CMake les copie à côté du programme. Blender sert à la création uniquement. Pour reconstruire les modèles et la scène depuis le générateur, lancer `blender -b -t 4 --python-exit-code 1 -P tools/urban1994.py` depuis la racine. Cette commande remplace les modèles et le fichier Blender.
+- Les GLB autonomes de `assets/urban1994` sont partagés par les instances du registre. CMake les copie à côté du programme. Blender sert à la création uniquement. Pour reconstruire les modèles et la scène depuis le générateur, lancer `blender -b -t 4 --python-exit-code 1 -P tools/urban1994.py` depuis la racine. Cette commande remplace les modèles et le fichier Blender.
 - La carte linéaire du bois stocke la hauteur dans le rouge et la rugosité dans le vert. Le shader des objets rigides parcourt le relief sur 8 mm, avec un fondu commun aux deux yeux de 2 à 6 m. Le réglage SPOM d’ORBIT coupe ce parcours et conserve les normales. Le relief optique ne modifie pas la collision.
 - `tools/test_urban_services.cpp` vérifie les effectifs, les appuis, les raccords, les dégagements et la parcelle de construction. Le journal `urban_services` donne le nombre de sources et de pièces installées. Rechercher aussi `asset_unavailable` en cas de modèle absent.
 - À contrôler sur Quest en roulant et à pied, de jour puis de nuit, notamment le scintillement des câbles, le relief stéréo, les ombres et le temps de trame. Le rendu Blender ne mesure pas les performances du jeu.
@@ -51,3 +51,24 @@ Le carré est centré sur l’îlot, de −298,832 à 701,168 m sur les deux axe
 - [Régie de l’énergie, scénarios de portée de 40 et 50 m](https://www.regie-energie.qc.ca/fr/participants/dossiers/R-3964-2016/doc/R-3964-2016-B-0053-SeanceTrav-Doc-2016_06_29.pdf).
 - [Ville de Montréal, guide d’éclairage, historique du sodium et fiches de luminaires](https://ville.montreal.qc.ca/executiontravaux/file/1119/download?token=8JEf133N).
 - [Ville de Trois-Rivières, normes municipales de 2024, sections 5.1.3 et 5.6](https://conseil-v3r.maruche.ca/api/public/topics/download-file/58b1ee41-b25e-4aa0-cfe1-08dcfffa9c3e/N%26M%20V3R%20version%20F%C3%89VRIER%202024%20compress%C3%A9.pdf?isPublic=true). Ces références contemporaines servent de repères géométriques pour la reconstitution.
+
+### Branchement d’abonné
+
+Les 28 bornes supposent que l’aqueduc parcourt les quatre rues sur toute leur longueur. Sur le seul pourtour de l’îlot de 402,336 m de côté, le même pas donne 12 bornes. La densité dépend des rues desservies et de leur vocation. Voir les [normes de Lévis, édition 2011, page 44](https://www.ville.levis.qc.ca/fileadmin/Documents_PDF/normes-procedures-2011.pdf#page=44).
+
+Le bureau, les constructions restaurées et celles du lanceur passent par `Drops::Survey` et `Drops::Connect`. Le compteur reste à 1,54 m. Les styles 1978 et 1991 sont des interprétations et restent stables pour un même identifiant. Le coffret téléphonique contient une embase à huit contacts sous le volet. La paire extérieure est distincte de la prise d’abonné. Repères visuels et techniques disponibles chez [Bell](https://soutien.bell.ca/Telephonie/Ligne_telephonique/Comment_installer_le_cablage_telephonique_moi_meme), dans le [manuel Bell System de 1979](https://www.telephonecollectors.info/index.php/browse/document-repository/catalogs-manuals/bell-system-we/manuals-by-date/3457-bstr-pub-47101-9-79/file#page=30) et sur les photos de [Québec](https://www.tomsideelectrique.com/post/coffret-electrique) et de [Grenville-sur-la-Rouge](https://propriodirect.com/laurentides/grenville-sur-la-rouge/maison-a-etages-a-vendre/481-rue-principale-24361589).
+
+Le calcul privilégie la portée libre la plus courte parmi les pans opaques admissibles et les supports à moins de 45 m. Les enveloppes horizontales des arbres, bâtiments, lampadaires et autres poteaux sont exclues sur toute la portée. Les trois paraboles partent des niveaux réels du modèle de poteau. La hauteur monte par pas de 10 cm si la flèche réduit trop la garde au-dessus du terrain tangent. Les coefficients de flèche, les diamètres et les limites de hauteur sont des choix de décor. Un essai synthétique de 100 étages valide la hauteur d’accroche du solveur. Le catalogue et les limites de chargement des bâtiments restent inchangés.
+
+Dans le journal, chercher `urban_drop id=2001` après le chargement. Le champ `status=aerial` indique les trois liaisons. `pending` attend la végétation, `capped` indique des coffrets sans portée libre et `no_wall` signale l’absence de mur admissible. Les valeurs sont en mètres. Une construction qui masque une portée déclenche une nouvelle recherche. Les réseaux intérieurs, la simulation électrique et le raccord souterrain restent hors du test.
+
+Pour reproduire les images depuis la racine avec Blender 4.3 et les en-têtes nlohmann/json installés, les commandes suivantes remplacent les fichiers générés du lot.
+
+```sh
+c++ -std=c++20 -O2 tools/test_service_drops.cpp src/core/building/BuildingGeometry.cpp src/core/building/BuildingPlan.cpp -o /tmp/drops
+/tmp/drops /tmp/pilot.txt
+blender -b -t 4 --python-exit-code 1 -P tools/branchements1994.py
+blender -b -t 4 --python-exit-code 1 -P tools/inspect_service_drop.py -- /tmp/pilot.txt
+```
+
+La vue du bureau utilise les façades et les coordonnées exportées par le test sans arbres. La rue est simplifiée pour isoler le branchement. Le test vérifie aussi un arbre sur le tracé, un changement de poteau, un immeuble interposé, le blocage complet et les quatre orientations du catalogue.

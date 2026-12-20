@@ -12,7 +12,7 @@ int main(){
     using std::abs;
     const auto& sites=Layout();
     std::array<int,5> counts{};
-    int tanks=0;
+    int tanks=0,perimeter=0;
     double closest=std::numeric_limits<double>::max();
     auto pole=[&](double x,double z){
         return std::count_if(sites.begin(),sites.end(),[=](Site s){
@@ -40,6 +40,8 @@ int main(){
         assert(Reserved(a.x,a.z,a.x,a.z,0.));
         if(a.kind==Kind::Hydrant){
             assert(std::abs(std::remainder(a.alongX?a.z:a.x,Block)-WaterOffset)<1.e-6);
+            const double station=a.alongX?a.x:a.z;
+            if(station>=0.&&station<=Block)++perimeter;
             assert(WaterOffset*LampOffset<0);
         }
         if(a.kind==Kind::Lamp){
@@ -62,6 +64,7 @@ int main(){
         assert(a.x<17.||a.x>34.||a.z<70.||a.z>106.);
     }
     assert((counts==std::array<int,5>{48,46,108,28,24}));
+    assert(perimeter==12);
     assert(tanks==12);
     assert(!Reserved(225,20,385,385,0.));
     assert(!Reserved(2000,2000,2010,2010,10.));

@@ -2,6 +2,7 @@
 #include "BuildingCampus.h"
 #include "PlanetReception.h"
 #include "UrbanServices.h"
+#include "UrbanBuildingTool.h"
 #include <map>
 #include <set>
 #include <cfloat>
@@ -23,6 +24,10 @@ class ReceptionContent {
     StreetAsset sidewalk_,corner_,shelter_,hydrant_,shed_,regard_,regardFrame_,bench_,mailbox_,bin_;
     StreetAsset pole_,transformer_,span_,cobra_,grate_;
     std::vector<SceneLight> sodium_;
+    StreetAsset subscribers_[2],head_,wire_,conduit_;
+    Drops::Network network_;
+    std::vector<uint64_t> subscribersLive_,geometry_;
+    std::vector<GpuTileKey> missingPages_;
     Key arrival_{};
     bool urbanFreeplay_{};
     bool IsArrival(Key k)const{return !(k<arrival_)&&!(arrival_<k);}
@@ -132,6 +137,17 @@ class ReceptionContent {
     }
     // Assets share a survey datum, not their bounding-box center. In
     // particular the crossarm, tank, wire and mast must never be recentered.
+    static void Instance(std::vector<WorldObject>& objects,const StreetAsset& asset,WorldPoint origin,
+                         FXMMATRIX basis,XMFLOAT3 scale={1.f,1.f,1.f}){
+        for(size_t i=0;i<asset.parts.size();++i){
+            const auto& part=asset.parts[i];
+            WorldObject o{};o.origin=origin;
+            o.current=FromMatrix(Matrix(part.current)*basis);o.previous=o.current;
+            o.scale={part.scale.x*scale.x,part.scale.y*scale.y,part.scale.z*scale.z};
+            o.mesh=part.mesh;o.material=part.material;o.flags=part.flags;
+            o.boundRadius=asset.radii[i];objects.push_back(o);
+        }
+    }
     void BuildServices(Key k,std::vector<WorldObject>& objects){
         using namespace UrbanServices;
         sodium_.clear();
@@ -141,14 +157,9 @@ class ReceptionContent {
             p.y=surface.ContactHeight(p).value_or(body_.TangentHeight(p.x,p.z));
             return p;
         };
+        network_=Drops::Streets(contact);
         const auto place=[&](const StreetAsset& asset,WorldPoint origin,FXMMATRIX basis){
-            for(size_t i=0;i<asset.parts.size();++i){
-                const auto& part=asset.parts[i];
-                WorldObject o{};o.origin=origin;
-                o.current=FromMatrix(Matrix(part.current)*basis);o.previous=o.current;
-                o.scale=part.scale;o.mesh=part.mesh;o.material=part.material;o.flags=part.flags;
-                o.boundRadius=asset.radii[i];objects.push_back(o);
-            }
+            Instance(objects,asset,origin,basis);
         };
         const size_t start=objects.size();
         for(const auto& site:Layout()){
@@ -275,6 +286,11 @@ public:
             transformer_=LoadStreetAsset(scene,L"urban1994/hq-cuve.glb",true);
             span_=LoadStreetAsset(scene,L"urban1994/hq-portee.glb",true);
             cobra_=LoadStreetAsset(scene,L"urban1994/cobra-shp.glb",true);
+            subscribers_[0]=LoadStreetAsset(scene,L"urban1994/abonne-1978.glb",true);
+            subscribers_[1]=LoadStreetAsset(scene,L"urban1994/abonne-1991.glb",true);
+            head_=LoadStreetAsset(scene,L"urban1994/tete-mat.glb",true);
+            wire_=LoadStreetAsset(scene,L"urban1994/fil.glb",true);
+            conduit_=LoadStreetAsset(scene,L"urban1994/conduit.glb",true);
             grate_=LoadStreetAsset(scene,L"urban1994/puisard.glb",true);
             DiagnosticLine("urban_reception block_count=1 street_spacing_m=402.336 sidewalk=PATCH008 shelter=PATCH010 hydrant=PATCH002 shed=PATCH016\r\n");
         }
@@ -357,6 +373,60 @@ public:
             return self.base_.residentTiles(self.base_.context);
         };
         return base;
+    }
+    void Connections(WorldRegistry& world,const BuildingCampus& campus,const SceneData& scene,const UrbanTreeContact& contact){
+        if(!urbanFreeplay_)return;
+        if(!live_.contains(arrival_)){
+            if(!subscribersLive_.empty())world.ApplyBatch({},subscribersLive_,{},{},{},true);
+            subscribersLive_.clear();geometry_.clear();missingPages_.clear();return;
+        }
+        const auto& letters=campus.Letters();
+        bool changed=letters.size()!=geometry_.size();
+        for(size_t i=0;!changed&&i<letters.size();++i)changed=geometry_[i]!=letters[i]->GeometryRevision();
+        if(!changed){
+            if(missingPages_.empty())return;
+            if(scene.forestPopulation&&std::none_of(missingPages_.begin(),missingPages_.end(),
+                [&](const auto& key){return scene.forestPopulation->pages.contains(key);}))return;
+        }
+        missingPages_.clear();
+        std::vector<Drops::Building> lots;
+        geometry_.clear();
+        for(const auto& letter:letters){
+            const auto o=letter->PlacementOrigin();
+            lots.push_back(Drops::Survey(letter->Definition(),letter->GroundSector(),{o.x,o.y,o.z},letter->PlacementYaw()));
+            geometry_.push_back(letter->GeometryRevision());
+        }
+        std::vector<WorldObject> added;
+        for(const auto& b:lots){
+            std::vector<Drops::Crown> trees;
+            const bool ready=contact.SurveyDrops(scene,b,trees,missingPages_);
+            const bool complete=ready&&!pole_.parts.empty()&&!span_.parts.empty()&&!head_.parts.empty()&&
+                                !wire_.parts.empty()&&!conduit_.parts.empty();
+            const auto s=Drops::Connect(b,network_,lots,trees,complete);
+            const auto variant=Drops::Variant(b.id);
+            const auto& asset=subscribers_[variant];
+            char line[360];
+            std::snprintf(line,sizeof(line),
+                "urban_drop id=%llu style=%u status=%s wall=%.3f,%.3f pole=%.3f,%.3f mast=%.3f span=%.3f sag=%.3f,%.3f,%.3f trees=%zu\r\n",
+                static_cast<unsigned long long>(b.id),variant?1991u:1978u,
+                asset.parts.empty()?"no_asset":!ready?"pending":!s.mounted?"no_wall":s.connected?"aerial":"capped",
+                s.wall.foot.x,s.wall.foot.z,s.pole.x,s.pole.z,s.height,Drops::Flat(s.lines[0].a-s.lines[0].b),
+                s.lines[0].sag,s.lines[1].sag,s.lines[2].sag,trees.size());
+            DiagnosticLine(line);
+            if(!s.mounted||asset.parts.empty())continue;
+            const auto basis=XMMatrixRotationY(float(std::atan2(-s.wall.out.x,-s.wall.out.z)));
+            Instance(added,asset,s.wall.foot,basis);
+            if(s.connected)Instance(added,head_,s.wall.Point(Drops::InletX[0],s.height,Drops::InletZ[0]),basis);
+            Drops::Geometry(s,[&](WorldPoint a,WorldPoint z,double radius,bool metal){
+                const auto d=z-a;
+                const double length=d.Length();
+                if(length<.0001)return;
+                Instance(added,metal?conduit_:wire_,(a+z)*.5,Basis(d*(1./length)),
+                         {float(radius),float(length+.002),float(radius)});
+            });
+        }
+        // One atomic replacement also reroutes older spans if a new lot blocks them.
+        subscribersLive_=world.ApplyBatch({},subscribersLive_,added,{},{},true);
     }
     void Advance(WorldRegistry& world,WorldPoint viewer){
         const auto surface=body_.Surface(viewer);
