@@ -17,6 +17,16 @@ constexpr float PressureEfficiency = .38f;
 constexpr float PressureReference = 5.e6f;
 constexpr float ForceReference = 22000.f;
 
+// 3.9 L four-stroke diesel. Short combustion, unequal runners, upright stack.
+constexpr EngineSoundProfile Turbo3900{
+    {4,{1,3,4,2},{.12f,-.22f,.05f,.18f},{.18f,.02f,.03f,.19f},
+     3.9f,.102f,22.f,129.f,352.f,119.f,.25f,318.f},
+    {.34f,.048f,.009f,.21f,.066f,.5f},
+    {.24f,.044f,.003f,.16f,.06f,.36f},
+    .42f,.061f,{.41f,.158f,.54f},.19f,.057f,{.26f,.139f,.48f},
+    .86f,.061f,670.f,.11f,2.3f,1.05f,46.f,2350.f
+};
+
 // PATCH-015 twin, one combustion cycle per revolution.
 constexpr EngineSoundProfile Rotax657{
     {2,{1,2},{},{0.f,.025f},.650f,.078f,37.f,89.f,116.f,390.f,.21f,42.f,48},
@@ -119,6 +129,7 @@ float Unit(float value) {
 
 const EngineSoundProfile& EngineProfile(EngineModel model) {
     switch (model) {
+        case EngineModel::Turbo3900: return Turbo3900;
         case EngineModel::Rotax657: return Rotax657;
         case EngineModel::XL500R: return XL500R;
         case EngineModel::BigRed250: return BigRed250;

@@ -704,6 +704,15 @@ public:
         if(depth<=0.)return {};
         auto& c=Edit(k);auto parcel=RemoveFrom(c,depth);NotifyChange(k,before,c);return parcel;
     }
+    // Initial fill already below repose. The first cut or contact wakes the
+    // affected neighbourhood. Never clear pending work from previous edits.
+    void SeedStock(SoilCellKey k,SoilColumn parcel){
+        if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
+        if(HasEditedColumn(k)){Deposit(k,parcel);return;}
+        AddTo(Edit(k),parcel);
+        surfaceChanges_.insert(k);
+        ++surfaceRevision_;
+    }
     void Deposit(SoilCellKey k,SoilColumn parcel) {
         if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
         auto& c=Edit(k);const auto before=c;

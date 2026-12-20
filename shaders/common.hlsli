@@ -266,7 +266,7 @@ uint RiverCode(int2 p){
     int2 k=clamp(p,0,int2(63,39));
     return riverCells[k.y*16+k.x/4][k.x%4];
 }
-float2 RiverGrid(float2 p){return (p+float2(riverAxes[0].w,riverAxes[2].w))/riverBounds.w;}
+float2 RiverGrid(float2 p){return (p+float2(riverAxes[0].w,riverAxes[2].w))/float2(riverAxes[0].w/32.f,riverBounds.w);}
 cbuffer Draw:register(b1){uint objectIndex;uint passIndex;uint param0;uint param1;uint param2;};
 // Same finite emitter and inverse-square attenuation for surfaces and fog.
 float3 MicroIrradiance(Light source,float3 p,out float3 l,out float d){

@@ -148,7 +148,7 @@ public:
             std::array<double,RiverReach::Width> depths{};
             for(int z=0;z<r.Width;++z){
                 const int i=x+z*r.Length;
-                const auto p=r.Center(i);
+                const auto p=r.MetricCenter(i);
                 natural+=power(-r.grade*p.s-r.Bed(p));
                 depths[z]=-r.grade*p.s-r.Cells()[i].floor;
                 open+=power(depths[z]);
@@ -165,7 +165,7 @@ public:
         }
         if(curve.empty()&&!c.controls.contains(bin))return;
         auto& control=c.controls[bin];
-        control.area=2.*r.radius*r.Half;
+        control.area=2.*r.radius*r.extent;
         control.rating=std::move(curve);
         changed_=true;
     }

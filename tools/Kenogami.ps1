@@ -11,7 +11,7 @@ $form.FormBorderStyle = 'FixedDialog'
 $form.MaximizeBox = $false
 $form.BackColor = [Drawing.Color]::FromArgb(17,31,37)
 $form.ForeColor = [Drawing.Color]::White
-$form.ClientSize = New-Object Drawing.Size(550,400)
+$form.ClientSize = New-Object Drawing.Size(550,470)
 $form.Font = New-Object Drawing.Font('Segoe UI',11)
 function Add-KenoLabel($text,$y,$size) {
     $label = New-Object Windows.Forms.Label
@@ -22,8 +22,9 @@ function Add-KenoLabel($text,$y,$size) {
     $form.Controls.Add($label)
 }
 Add-KenoLabel 'K E N O G A M I     /     Terrain VR' 20 16
-Add-KenoLabel 'Le lancement normal ouvre directement la rivière.' 64 10
+Add-KenoLabel 'Le lancement normal ouvre le chantier entre deux lacs.' 64 10
 $rows = @(
+    @{Id='chantier';Text='Chantier   /   Pépine automatique et sable'},
     @{Id='bassin';  Text='01     Rivière   /   Barrage et vol à 2 km en aval'},
     @{Id='champs';  Text='02     Champs   /   Cultures et pâturages'},
     @{Id='boise';   Text='03     Boisés   /   Forêt et lisières cartographiées'},

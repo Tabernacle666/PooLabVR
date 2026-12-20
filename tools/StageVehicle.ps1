@@ -1,9 +1,10 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('spx','bike','bigred','fourtrax','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('spx','municipal','bike','bigred','fourtrax','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $package = switch ($Vehicle) {
+    'municipal' { @{Archive='Municipal-1992.zip';Model='municipal.glb'} }
     'spx' { @{Archive='PATCH-015-spx-1994.zip';Model='spx.glb'} }
     'street' { @{Archive='PATCH-020-rue-1994.zip';Model='voirie-surfaces.glb'} }
     'lamp' { @{Archive='PATCH-003-lampadaire.zip';Model='lampadaire_ambre01.glb'} }

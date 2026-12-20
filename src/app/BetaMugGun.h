@@ -11,7 +11,7 @@
 namespace OASIS {
 // Reserve disjoint native pages; empty ranges have no world routes and no
 // camera/meshlet bounds. Used only by BETA, after all static assets are loaded.
-inline void ReserveRuntimeMeshPages(SceneData& scene,uint32_t terrainPages=0,uint32_t wideExtra=0){
+inline void ReserveRuntimeMeshPages(SceneData& scene,uint32_t terrainPages=0,uint32_t wideExtra=0,uint32_t openingGroups=0){
     if(!scene.runtimeMeshPages.empty())return;
     // Shared by mugs and successive lamp fragments. Old pages are recycled
     // after route retirement and GPU fences; live geometry is never evicted.
@@ -22,7 +22,10 @@ inline void ReserveRuntimeMeshPages(SceneData& scene,uint32_t terrainPages=0,uin
     const uint32_t span=uint32_t(std::ceil(2.*reach/PlanetSurface::Page))+1u;
     // A diagonal shell cuts all three families of slabs. The 7 km stock
     // at (1,1,1) alone uses 129 native ranges at 4096 triangles per range.
-    const uint32_t pageCount=64u+3*span*span+wideExtra;
+    const uint32_t basePages=64u+3*span*span+wideExtra;
+    // The ordinary detail budget is a quarter of the pool. Reserve just the
+    // additional groups required for the opening and their replacements.
+    const uint32_t pageCount=basePages+2u*(std::max(basePages/4u,openingGroups)-basePages/4u);
     auto& m=scene.meshes;
     for(uint32_t i=0;i<pageCount+terrainPages;++i){
         const uint32_t capacity=i<pageCount?4096u:800u;

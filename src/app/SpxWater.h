@@ -14,7 +14,7 @@ inline SpxDynamics::Sample SpxColumn(const PlanetSurface& surface,WorldPoint p){
             const auto uv=region->Local(p);
             const auto loc=river.Coordinates(uv);
             if(RiverChart::Approach(loc))return {region->Ground(uv),0.};
-            if(RiverReach::Inside(loc)){
+            if(river.flow.Contains(loc)){
                 const auto& c=river.flow.At(loc);
                 return {river.datum+c.floor,c.water};
             }

@@ -3,7 +3,7 @@
 
 namespace OASIS {
 // The mode is chosen before creating the session or any terrain/forest jobs.
-enum class KenoPass { Beach, River, Basin, Crops, Woods };
+enum class KenoPass { Beach, River, Basin, Works, Crops, Woods };
 inline KenoPass KenoMode=KenoPass::Beach;
 struct KenogamiSurvey {
     // GRHQ 10f899aef2ed5894e05358f2298e1981, digitized downstream
@@ -23,19 +23,52 @@ struct KenogamiSurvey {
         const auto d=EarthGeo::Direction(48.3399592,-71.5914415)-EarthGeo::Direction(48.3399650,-71.5917653);
         return d*(1./d.Length());
     }
+    // GRHQ reach 122. Use the chord between the surveyed lake contacts
+    // for a graded demonstration channel. The excavation is intentional.
+    struct WorkSite {
+        WorldPoint center,along,across;
+        double half,datum,grade;
+        Kenogami::Axis axis;
+        WorldPoint At(double s,double n)const{return center+along*s+across*n;}
+        WorldPoint Forward()const{return across*.8+along*.6;}
+        WorldPoint Right()const{return along*.8-across*.6;}
+    };
+    static const WorkSite& Works(){
+        static const auto site=[]{
+            const auto& map=ActiveEarthAtlas->Hydrography();
+            const auto length=HydroArcs[122].metres;
+            const auto radial=[&](double m){
+                const auto a=map.AtStation(122,m);
+                return EarthGeo::Direction(a.lat,a.lon)*Planet::Radius;
+            };
+            const auto a=radial(0.),b=radial(length);
+            const auto c=(a+b)*(Planet::Radius/(a+b).Length()),t=(b-a)*(1./(b-a).Length());
+            const double top=ActiveEarthAtlas->At(a).height,bottom=ActiveEarthAtlas->At(b).height;
+            return WorkSite{c,t,BankRight(t,c),(b-a).Length()*.5,(top+bottom)*.5,
+                            (top-bottom)/(b-a).Length(),map.AtStation(122,length*.5)};
+        }();
+        return site;
+    }
     static WorldPoint LaunchAlong(){
+        if(KenoMode==KenoPass::Works)return Works().along;
         if(KenoMode!=KenoPass::Basin)return Downstream();
         const auto a=BasinAxis();
         const auto east=EarthGeo::LongitudeEast(a.lon);
         return east*a.east+BankRight(east,BasinCentre())*a.north;
     }
     static WorldPoint Across(){
+        if(KenoMode==KenoPass::Works)return Works().across;
         const auto e=LaunchAlong(),u=(KenoMode==KenoPass::Basin?BasinCentre():Centre())*(1./Planet::Radius);
         return {e.y*u.z-e.z*u.y,e.z*u.x-e.x*u.z,e.x*u.y-e.y*u.x};
     }
     static constexpr double Parking=-5.8,Offset=1.35;
-    static WorldPoint Quad(){return (KenoMode==KenoPass::Basin?BasinCentre():Centre())+Across()*Parking;}
-    static WorldPoint Player(){return Quad()-LaunchAlong()*Offset;}
+    static WorldPoint Quad(){
+        if(KenoMode==KenoPass::Works)return Works().At(-3.,-26.);
+        return (KenoMode==KenoPass::Basin?BasinCentre():Centre())+Across()*Parking;}
+    static WorldPoint Player(){
+        if(KenoMode==KenoPass::Works)return Quad()-Works().Right()*1.51-Works().Forward()*.59;
+        return Quad()-LaunchAlong()*Offset;
+    }
     static WorldPoint BankRight(WorldPoint radial,WorldPoint forward){
         WorldPoint r{radial.y*forward.z-radial.z*forward.y,radial.z*forward.x-radial.x*forward.z,radial.x*forward.y-radial.y*forward.x};
         return r*(1./r.Length());

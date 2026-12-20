@@ -219,17 +219,36 @@ public:
             patch.SetMatterDomain([this](Matter::SoilCellKey cell)noexcept{
                 return OwnsCell(cell);
             });
+            // The gravel belongs to this location, even while another reach
+            // is simulated. Only boundary recipes need 10 cm classification.
+            const auto* works=KenoMode==KenoPass::Works?&KenogamiSurvey::Works():nullptr;
+            if(works&&(anchor-surface.body.center-works->center).Length()>100.)works=nullptr;
+            const auto margin=[&](WorldPoint r){
+                const auto v=r-works->center;
+                return RiverChart::Lot({Dot(v,works->along),Dot(v,works->across)});
+            };
             for(size_t z=0;z<RecipeSide;++z)for(size_t x=0;x<RecipeSide;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto sample=atlas_.At(p);
                 const auto index=z*RecipeSide+x;
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
+                const double d=works?margin(p):INFINITY;
+                if(d< -1.42){recipes_[index]=Matter::FieldMaterial::Gravel;continue;}
                 if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
+                if(d<=1.42){
+                    if(banks_.empty())banks_.resize(recipes_.size());
+                    auto& bank=banks_[index];
+                    if(!bank){bank=std::make_unique<Bank>();bank->fill(recipes_[index]);}
+                    for(int y=0;y<N;++y)for(int i=0;i<N;++i)
+                        if(margin(Radial({x*2.+(i+.5)*Cell,z*2.+(y+.5)*Cell}))<=0.)
+                            (*bank)[y*N+i]=Matter::FieldMaterial::Gravel;
+                    if(d<=0.)recipes_[index]=Matter::FieldMaterial::Gravel;
+                }
             }
             std::function<Matter::FieldMaterial(CellKey)> detail;
             if(!banks_.empty())detail=[this](CellKey k)noexcept{
                 const auto i=size_t(k.y/N)*RecipeSide+size_t(k.x/N);
-                return banks_[i]?(*banks_[i])[size_t(k.y%N)*N+size_t(k.x%N)]:recipes_[i];
+                return !banks_.empty()&&banks_[i]?(*banks_[i])[size_t(k.y%N)*N+size_t(k.x%N)]:recipes_[i];
             };
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
@@ -283,6 +302,8 @@ public:
             return Locate(r)==key&&EarthMatter::Technical(r,atlas_);
         }
         double Ground(Matter::Tangent2 p)const{
+            if(river&&river->flow.Works()&&river->Margin(river->Coordinates(p))<=-6.)
+                return river->Ground(p,0.);
             const double h=NativeGround(p);
             return river?river->Ground(p,h):h;
         }
@@ -305,7 +326,7 @@ public:
         // same page. Native terrain and any moved earth are then restored.
         void QueueBanks(){
             for(int y=0;y<Cells/N;++y)for(int x=0;x<Cells/N;++x){
-                if(RiverChart::Footprint(river->Coordinates({2.*x+1.,2.*y+1.}))>RiverChart::Apron+1.42)continue;
+                if(river->Margin(river->Coordinates({2.*x+1.,2.*y+1.}))>1.42)continue;
                 // Cull only when all four corners are beyond one ownership
                 // plane. The final triangles are clipped by EarthSoilCut.
                 const int axis=key.face/2;
@@ -364,6 +385,19 @@ public:
             });
         }
         void StockBank(){
+            if(river->flow.Works()){
+                // A rounded windrow on the upstream side. Dry sand at 1:1.67.
+                const auto base=patch.Key(river->Local({-12.,-18.}));
+                Matter::SoilHistory sand{};sand.sandFraction=1.;
+                for(int j=-102;j<=102;++j)for(int i=-102;i<=102;++i){
+                    const CellKey k{base.x+i,base.y+j};
+                    if(!patch.InMatterDomain(k))continue;
+                    const auto p=river->Coordinates({(k.x+.5)*Cell,(k.y+.5)*Cell});
+                    const double d=std::hypot(p.s+12.,std::max(0.,std::abs(p.n+18.)-4.));
+                    if(d<5.)patch.SeedStock(k,{.6*(5.-d),sand});
+                }
+                return;
+            }
             // Loose actual columns. Leave a blade's width of approach, and
             // keep the inner toe above the water line even on wider reaches.
             const double offset=std::max(2.62,river->flow.radius+.96);
@@ -569,6 +603,12 @@ private:
         }
         for(int y=14;y<=17;++y)for(int x=-9;x<=9;++x)
             owners.insert(Locate(site.center+site.along*(x*.5)-across*(y*.5)));
+        if(site.state->Works()){
+            // Include every owner of the channel, shoulders and parking apron.
+            for(int n=-49;n<=17;++n)for(int s=-52;s<=52;++s)
+                if((std::abs(s)<=site.state->extent+7.&&std::abs(n)<=17.)||RiverChart::Lot({double(s),double(n)})<=7.)
+                    owners.insert(Locate(site.center+site.along*s+across*n));
+        }
         for(const auto k:owners){
             auto* r=Ensure(k);
             r->BindRiver(site);
@@ -587,6 +627,22 @@ private:
             return;
         }
         const auto p=Unit(point-surface_.body.center)*Planet::Radius;
+        if(KenoMode==KenoPass::Works){
+            const auto& w=KenogamiSurvey::Works();
+            const auto v=p-w.center;
+            const RiverReach::Point here{Dot(v,w.along),Dot(v,w.across)};
+            if((std::abs(here.s)<=w.half+7.&&std::abs(here.n)<=17.)||RiverChart::Lot(here)<=7.){
+                auto& sites=sites_[Locate(w.center)];
+                auto it=std::find_if(sites.begin(),sites.end(),[](const auto& s){return s.state->Works();});
+                if(it==sites.end()){
+                    auto flow=std::make_shared<RiverReach>(4.,w.grade,basin_.Scale(w.axis,true),w.half);
+                    sites.push_back({w.center,w.along,w.datum,std::move(flow),false,w.axis});
+                    it=std::prev(sites.end());
+                }
+                if(!flowing_||lastSite_!=&*it)BindRiver(*it);
+                return;
+            }
+        }
         if(lastSite_){
             const auto delta=p-lastSite_->center;
             const double distance=delta.Length();
@@ -654,7 +710,7 @@ private:
             for(const auto& r:banks_)for(const auto& entry:r->patch.Edits()){
                 const auto k=entry.first;
                 const auto p=r->river->Coordinates({(k.x+.5)*Cell,(k.y+.5)*Cell});
-                if(RiverReach::Inside(p))add(p,r->patch.SurfaceRelief(k)*Cell*Cell);
+                if(flow.Contains(p))add(p,r->patch.SurfaceRelief(k)*Cell*Cell);
             }
         });
         if(changed)basin_.ReadBed(lastSite_->axis,flow);
@@ -774,6 +830,11 @@ private:
         }
     }
 public:
+    void Ring(Region& r,Matter::Tangent2 p,double radius){
+        const auto k=r.patch.Key(p);
+        const auto at=r.Position(p,r.Ground(p)+r.patch.SurfaceDelta(k)+r.patch.WaterDepth(k)+.013);
+        wakes_.push_back({at,surface_.body.Up(at),0.,.84,radius,++seed_,3});
+    }
     void JetWake(WorldPoint stern,WorldPoint across,double speed,double throttle){
         const auto up=surface_.body.Up(stern);
         const double force=std::clamp(speed/15.,0.,1.);
@@ -861,6 +922,11 @@ public:
         const auto& c=*flowing_->river;
         if((surface_.body.Surface(target)-flowing_->Position(c.center,0.)).Length()>Side||
            !c.Touches(flowing_->Local(target),2.))return {};
+        if(c.flow.Works()){
+            const auto site=Floor(body.center+KenogamiSurvey::Player()),machine=Floor(body.center+KenogamiSurvey::Quad());
+            if(!site||!machine)return {};
+            return EarthArrival{*site,*machine,KenogamiSurvey::Works().Right(),ArrivalVehicle::FourTrax};
+        }
         const auto at=[&](double along){
             return Floor(flowing_->Position(c.Local({along,KenogamiSurvey::Parking}),0.));
         };

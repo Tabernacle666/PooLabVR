@@ -70,7 +70,7 @@ class SurfaceSupply {
         bool published{};
     };
     PlanetSurface surface_;
-    std::optional<EarthSoilAdmission> technical_;
+    std::unique_ptr<EarthSoilAdmission> technical_;
     std::map<GpuTileKey,Terrain> terrain_;
     std::map<GpuTileKey,Leaves> targets_;
     std::future<std::vector<Product>> preparing_;
@@ -393,12 +393,23 @@ class SurfaceSupply {
         const auto triangle=[&](GpuTileKey cell,WorldPoint a,WorldPoint b,WorldPoint c){
             const auto found=localCuts.find(cell);
             a=surface.Warp(a);b=surface.Warp(b);c=surface.Warp(c);
-            const auto outside=[&](auto&& self,size_t i,WorldPoint x,WorldPoint y,WorldPoint z)->void{
-                if(found==localCuts.end()||i==found->second.size()){emit(x,y,z);return;}
-                cuts[found->second[i]].Outside(x,y,z,[&](WorldPoint u,WorldPoint v,WorldPoint w){self(self,i+1,u,v,w);});
-            };
-            EmitOutsideSites(surface,matter,0,a,b,c,
-                [&](WorldPoint x,WorldPoint y,WorldPoint z){outside(outside,0,x,y,z);});
+            // A complete shoreline can intersect thousands of leaves in one
+            // native cell. Walk the same depth-first cut on an explicit stack.
+            struct Piece {WorldPoint a,b,c;size_t next;};
+            std::vector<Piece> work;
+            EmitOutsideSites(surface,matter,0,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){
+                if(found==localCuts.end()){emit(x,y,z);return;}
+                work.push_back({x,y,z,0});
+                while(!work.empty()){
+                    const auto t=work.back();work.pop_back();
+                    if(t.next==found->second.size()){emit(t.a,t.b,t.c);continue;}
+                    const auto start=work.size();
+                    cuts[found->second[t.next]].Outside(t.a,t.b,t.c,[&](WorldPoint u,WorldPoint v,WorldPoint w){
+                        work.push_back({u,v,w,t.next+1});
+                    });
+                    std::reverse(work.begin()+start,work.end());
+                }
+            });
         };
         if(!EarthFreeRoam()){
             // Other planets have no editable charts. Stream their geometry
@@ -821,21 +832,39 @@ class SurfaceSupply {
         }else horizon_=std::async(std::launch::async,BuildCut,surface_,eye,std::move(request),capacity_,localMatter_);
     }
 public:
-    SurfaceSupply(SceneData& scene,const Planet& body,double half,std::vector<BuildingFootprint> matter={}):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},localMatter_(matter){
+    struct Opening {
+        std::unique_ptr<EarthSoilAdmission> ground;
+        uint32_t groups{};
+    };
+    static bool TimingEnabled(){
+        wchar_t mode[2]{};
+        return !(GetEnvironmentVariableW(L"OASIS_MT2_SOIL",mode,2)==1&&mode[0]==L'0');
+    }
+    static Opening PrepareWorks(PlanetSurface surface){
+        auto ground=std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface,TimingEnabled());
+        const auto spawn=surface.body.center+KenogamiSurvey::Quad();
+        ground->Admit(surface.RadialContact(spawn).value_or(spawn));
+        std::set<std::pair<GpuTileKey,LeafId>> groups;
+        for(const auto& leaf:ground->SnapshotChanges())
+            groups.emplace(GpuTileKey::At(leaf->Mid()-surface.Origin(),PlanetSurface::Page),Group(*leaf));
+        if(!ground->Flowing()||groups.empty())Fail("Missing opening river");
+        // One additional group per owner for a new contact on the perimeter.
+        const auto count=uint32_t(groups.size()+ground->ResidentRegions());
+        return {std::move(ground),count};
+    }
+    SurfaceSupply(SceneData& scene,const Planet& body,double half,std::vector<BuildingFootprint> matter,Opening opening):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},localMatter_(matter){
         const auto it=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(it==scene.materialNames.end()||scene.runtimeMeshPages.empty())Fail("Missing native surface resources");
         material_=uint32_t(it-scene.materialNames.begin());
         capacity_=scene.runtimeMeshPages.front().triangleCapacity;
         triangleBudget_=capacity_;
-        // Use at most a quarter of the shared pool for live detail. Leave
-        // room for replacements, native stock and both procedural cuts.
+        // The opening has matching page reservations in ReserveRuntimeMeshPages.
         poolSlots_=scene.runtimeMeshPages.size();
-        detailSlots_=poolSlots_/4u;
+        detailSlots_=std::max(poolSlots_/4u,size_t(opening.groups));
         if(EarthFreeRoam()){
             RegisterTerrain(scene);
-            wchar_t mode[2]{};
-            const bool legacy=GetEnvironmentVariableW(L"OASIS_MT2_SOIL",mode,2)==1&&mode[0]==L'0';
-            technical_.emplace(*ActiveEarthAtlas,surface_,!legacy);
+            technical_=opening.ground?std::move(opening.ground):
+                std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface_,TimingEnabled());
             ActivePlanetSoil=&*technical_;
         }
     }
@@ -845,9 +874,15 @@ public:
     void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double projection){
         started_=Clock::now();
         PublishReady(graphics,world);
-        for(const auto key:surface_.Request(viewer,0.)){
+        const bool works=technical_&&KenoMode==KenoPass::Works&&technical_->Flowing();
+        const auto starting=surface_.Request(viewer,works?2.*EarthSoilAdmission::Side:0.);
+        if(works){
+            demand_.insert(starting.begin(),starting.end());
+            UpdateTechnical(viewer,0.,projection,true,{},{});
+        }
+        for(const auto key:starting){
             if(catalogue_.contains(key)){demand_.insert(key);continue;}
-            auto product=Build(surface_,key,localMatter_);
+            auto product=Build(surface_,key,localMatter_,works?targets_[key]:Leaves{});
             if(technical_)terrain_[key]=std::move(product.terrain);
             auto& parts=pages_[key];
             for(auto& batch:product.batches)while(!batch.vertices.empty()){
@@ -923,7 +958,7 @@ public:
             }
         }
         // On landing, don't wait for an pending cut before showing local pages.
-        const bool localOnly=technical_.has_value()&&surface_.HorizonChord(viewer)<=surface_.fineReach;
+        const bool localOnly=bool(technical_)&&surface_.HorizonChord(viewer)<=surface_.fineReach;
         if(localOnly){
             if(staging_){
                 for(const auto& part:staging_->meshes)Retire(graphics,world,part);

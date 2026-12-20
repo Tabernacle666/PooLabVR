@@ -63,7 +63,7 @@ struct RiverChart {
     }
     bool Touches(XY v,double pad)const{
         const auto p=Coordinates(v);
-        return std::abs(p.s)<=RiverReach::Half+pad&&std::abs(p.n)<=RiverReach::Bank+pad;
+        return std::abs(p.s)<=flow.extent+pad&&std::abs(p.n)<=flow.bank+pad;
     }
     // Continue the existing working slope underneath both axles. Otherwise
     // the native bank can put a step between the parking point and the pile.
@@ -72,8 +72,24 @@ struct RiverChart {
         const double lane=std::max(std::abs(p.s)-3.,std::abs(p.n+5.)-2.25);
         return std::min(bed,lane);
     }
+    static double Lot(Point p){return std::max(std::abs(p.s)-21.,std::abs(p.n+26.)-16.);}
+    double Margin(Point p)const{
+        if(!flow.Works())return Footprint(p)-Apron;
+        const double bed=std::max(std::abs(p.s)-flow.extent,std::abs(p.n)-flow.bank);
+        return std::min(bed,Lot(p))-6.;
+    }
     double Ground(XY v,double native)const{
         const auto p=Coordinates(v);
+        if(flow.Works()){
+            const double d=Margin(p);
+            if(d>=0.)return native;
+            const double t=std::clamp(-d/6.,0.,1.);
+            // Continue the wet cross section into the two receiving shorelines.
+            const double edge=std::max(0.,std::abs(p.s)-flow.extent);
+            const auto bed=flow.Bed({std::clamp(p.s,-flow.extent,flow.extent),p.n});
+            const double w=edge>0.?std::max(0.,1.-edge):1.;
+            return std::lerp(native,datum+bed,std::min(w,t*t*(3.-2.*t)));
+        }
         const double d=Footprint(p);
         if(d>=Apron)return native;
         const double t=std::max(0.,d/Apron);
@@ -86,7 +102,8 @@ struct RiverChart {
     }
     double Sample(XY v,bool moisture)const{
         const auto p=Coordinates(v);
-        if(!RiverReach::Inside(p))return !moisture&&Approach(p)?0.:-1.;
+        if(flow.Works()&&!moisture&&Lot(p)<=0.)return 0.;
+        if(!flow.Contains(p))return !moisture&&Approach(p)?0.:-1.;
         const auto& c=flow.At(p);
         if(!moisture)return c.water;
         return std::abs(p.n)<=flow.radius+.45?c.moisture:-1.;

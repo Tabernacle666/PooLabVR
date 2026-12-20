@@ -2277,6 +2277,7 @@ Pose BetaSpawn(const BuildingCampus& building){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
         const auto look=KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
+            KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*1.5-up*.48:
             KenogamiSurvey::Across()*3.5-up*1.05;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
         return SolarLookAt(eye,Add(eye,{float(look.x),float(look.y),float(look.z)}));
@@ -2472,6 +2473,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<VehicleGrassContact> vehicleGrass;
     if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<SurfaceSupply> surfaceSupply;
+    SurfaceSupply::Opening opening;
     EarthApproach approach{};
     std::optional<BetaMugGun> mugGun;
     auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
@@ -2492,8 +2494,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 // 3072. Keep both the published and incoming cuts in flight.
                 // This allocation does not enter the MG2 refinement decision.
                 constexpr uint32_t cutPages=(EarthMaterialCut::PeakTriangles+4095u)/4096u;
+                if(vehicles&&!automated&&EarthFreeRoam()&&KenoMode==KenoPass::Works)
+                    opening=SurfaceSupply::PrepareWorks({building->Territory().Body(),TerritorialCatalog::Side*.5,ReceptionResidentRadius});
                 ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,
-                    EarthFreeRoam()?2u*cutPages:0u);
+                    EarthFreeRoam()?2u*cutPages:0u,opening.groups);
             }
             scene.residentLampCuts=!EarthFreeRoam()&&ReceptionHasLamps();
         }else{
@@ -2506,7 +2510,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!automated&&ReceptionHasSurface()){
             std::vector<BuildingFootprint> localMatter;
             for(const auto* mud:building->MudSites())localMatter.push_back(mud->Bounds());
-            surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter);
+            surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter,std::move(opening));
+            if(vehicles&&KenoMode==KenoPass::Works)vehicles->ReleaseForRespawn();
         }
     }
     const bool fixedDiagnosticFraming=automated&&logo;
@@ -4074,11 +4079,12 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
-        KenoMode=KenoPass::Basin; // Default beta scene, including direct launcher starts.
+        KenoMode=KenoPass::Works; // Default beta scene, including direct launcher starts.
         wchar_t keno[16]{};
         const auto len=GetEnvironmentVariableW(L"OASIS_KENO",keno,16u);
         if(len>0&&len<16){
-            if(!_wcsicmp(keno,L"plage"))KenoMode=KenoPass::Beach;
+            if(!_wcsicmp(keno,L"chantier"))KenoMode=KenoPass::Works;
+            else if(!_wcsicmp(keno,L"plage"))KenoMode=KenoPass::Beach;
             else if(!_wcsicmp(keno,L"riviere"))KenoMode=KenoPass::River;
             else if(!_wcsicmp(keno,L"bassin"))KenoMode=KenoPass::Basin;
             else if(!_wcsicmp(keno,L"champs"))KenoMode=KenoPass::Crops;

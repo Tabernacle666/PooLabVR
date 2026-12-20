@@ -505,19 +505,19 @@ public:
                         image->origin=region->Position(chart.center,chart.datum);
                         const auto axis=[](WorldPoint d,double w){return XMFLOAT4{float(d.x),float(d.y),float(d.z),float(w)};};
                         const auto a=chart.along;
-                        image->axes={axis(region->east*a.x+region->north*a.y,RiverReach::Half),
+                        image->axes={axis(region->east*a.x+region->north*a.y,flow.extent),
                                      axis(region->up,flow.grade),
-                                     axis(region->north*a.x-region->east*a.y,RiverReach::Bank)};
+                                     axis(region->north*a.x-region->east*a.y,flow.bank)};
                         double low=0.,high=0.;
                         static_assert(RiverReach::Count==64*40);
                         for(int i=0;i<RiverReach::Count;++i){
                             const auto& c=flow.Cells()[i];
                             image->cells[i]=flow.Pack(i);
                             if(c.water<.001)continue;
-                            const double h=c.Level()+flow.grade*RiverReach::Center(i).s;
+                            const double h=c.Level()+flow.grade*flow.MetricCenter(i).s;
                             low=std::min(low,h-c.water);high=std::max(high,h);
                         }
-                        image->bounds={float(low-.05),float(high+.05),float(flow.radius),float(RiverReach::Dx)};
+                        image->bounds={float(low-.05),float(high+.05),float(flow.radius),float(flow.dn)};
                         input.river=std::move(image);
                     }
                     input.earthSurface=true;

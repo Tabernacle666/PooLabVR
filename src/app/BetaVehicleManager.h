@@ -3,6 +3,7 @@
 #include "EarthArrival.h"
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
+#include "MunicipalSession.h"
 #include "VehicleBikeSession.h"
 #include "SpxSession.h"
 #include <type_traits>
@@ -224,8 +225,12 @@ class BetaVehicleManager {
                 auto& object=render.objects[i];
                 const auto& motion=motions_.at(object.mesh);
                 if(motion.node!=Invalid&&!motion.boneCount){
-                    if(roadNodes_[motion.node])render.AttachOrigin(i,{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z});
-                    const auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    WorldPoint origin{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z};
+                    bool anchored=roadNodes_[motion.node]!=0;
+                    if constexpr(requires{session_.ParkedPart(motion.node,origin,world);})
+                        anchored=session_.ParkedPart(motion.node,origin,world)||anchored;
+                    if(anchored)render.AttachOrigin(i,origin);
                     XMVECTOR scale,rotation,translation;
                     if(!XMMatrixDecompose(&scale,&rotation,&translation,world))Fail("vehicle part transform");
                     XMStoreFloat3(&object.current.p,translation);
@@ -234,6 +239,8 @@ class BetaVehicleManager {
                     object.previous=object.current;
                     if(!motion.morphCount)object.flags&=~uint32_t(DeformedObject);
                 }
+                if constexpr(requires{session_.LoadMaterial(motion.node,object.material);})
+                    object.material=session_.LoadMaterial(motion.node,object.material);
                 object.mesh+=offsets_.mesh;object.material+=offsets_.material;
                 object.id=0x60000000u|object.mesh;
                 // Ground vehicles already publish native OASIS world metres.
@@ -323,7 +330,9 @@ class BetaVehicleManager {
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
         :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
-        if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
+        if(EarthFreeRoam()&&KenoMode==KenoPass::Works){
+            slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",0u,bigRedTuning_,night));
+        }else if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
             bigRedTuning_=VehicleLab::FactoryFourTrax;
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
         }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
@@ -386,7 +395,7 @@ public:
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
     void EarthResetCycle(){
         if(!rider_)return;
-        if(!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
+        if(KenoMode==KenoPass::Works||!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
             ResetCurrentVehicle();
         }else{
             constexpr EarthGeo::Coord sites[]={{-85.,40.},{24.,15.},{45.505,-73.587}};

@@ -1,6 +1,36 @@
 # Kénogami sur la branche moteur
 
-Le bouton du lanceur qui exécute `run.bat` démarre directement [l’essai de barrage](#essai-de-barrage-en-amont-du-lac-moïse).
+Le bouton habituel du lanceur ouvre le chantier entre deux lacs avec `run.bat`.
+
+## Chantier entre deux lacs
+
+Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralenti, sur un stationnement de gravelle nivelé de 42 × 32 m. Le tas de sable est à gauche depuis le siège, en retrait de la berge. Il contient environ 195,5 m³ et atteint presque 3 m. Le godet avant porte jusqu’à 0,89 m³ selon la charge. Le sable est déjà au repos, et la première coupe réveille les colonnes touchées. Replacer la machine ne recharge pas le tas.
+
+| Commande VR | Action |
+| --- | --- |
+| Relâcher les deux grips puis en serrer un à fond | Monter dans la cabine |
+| Gâchette droite | Avancer |
+| Gâchette gauche | Freiner puis reculer en la gardant serrée |
+| Relâcher les deux gâchettes | Freiner et tenir à l’arrêt |
+| Stick gauche | Braquer |
+| Stick droit vers soi ou vers l’avant | Lever ou baisser le chargeur |
+| Stick droit vers la gauche ou la droite | Retenir le sable ou vider le godet |
+| B bref à l’arrêt | Pivoter vers le bras arrière et déployer les stabilisateurs, ou revenir à l’avant |
+| En position arrière, stick gauche | Pivoter et déployer le balancier |
+| En position arrière, stick droit | Lever la flèche et basculer le godet |
+| B maintenu | Descendre |
+| Clic du stick gauche en cabine | Replacer la machine au stationnement |
+
+Pour une première passe, reculer dans la partie libre du stationnement, s’aligner sur le bout du tas, entrer doucement godet bas, le refermer puis lever en reculant. Choisir la section à barrer et faire plusieurs voyages. Les roues et les godets interagissent avec les colonnes de sol de 10 cm. Les dépôts, les coupes et le débit sont conservés pendant la session selon les règles du bassin.
+
+Les deux embouchures proviennent du tronçon 122 du réseau GRHQ préparé pour Kénogami. Pour cet essai, le chenal est rectifié sur les 87,70 m entre ces extrémités. La différence de niveau estimée est de 4,80 m, la largeur initiale de jeu de 8 m et la profondeur centrale nominale de 44 cm. La grille d’eau de 64 × 40 cellules couvre toute la liaison avec ses berges. Le réseau régional règle l’apport. Les surfaces des deux lacs gardent leur cote cartographique.
+
+Le test CPU sépare la conduite, la prise et la vidange d’une charge, puis dépose un barrage complet directement sur les colonnes. Il vérifie aussi une ligne de vue vers le lac aval, le bilan d’eau et le retour au chantier après un vol.
+
+```sh
+c++ -std=c++20 -O2 -Isrc/core -Isrc/app -Isrc/forest tools/test_kenogami_works.cpp src/app/VehicleEngineDsp.cpp -o works-test
+./works-test earth-test
+```
 
 ## Départ optionnel à la plage avec `run.bat plage`
 
@@ -113,13 +143,14 @@ Le bouton habituel du lanceur suffit. Le choix de la végétation se fait avant 
 
 | Commande | Contenu de la session |
 | --- | --- |
-| `run.bat` ou `run.bat bassin` | Départ à 48,364646° N, 71,795138° O, FourTrax avec lame relevée, moteur au ralenti, terre devant le quad, sans végétation |
+| `run.bat` ou `run.bat chantier` | Municipale automatique, stationnement et sable entre deux lacs |
+| `run.bat bassin` | Départ à 48,364646° N, 71,795138° O, FourTrax avec lame relevée, moteur au ralenti, terre devant le quad, sans végétation |
 | `run.bat riviere` | Pilote historique au lac Moïse avec deux réserves finies |
 | `run.bat champs` | Même essai avec les hautes herbes selon les cultures et pâturages cartographiés |
 | `run.bat boise` | Champs et arbres dans les boisés et lisières identifiés |
 | `run.bat plage` | Ancien départ avec SPX et FourTrax sans lame, hors essai hydraulique |
 
-### Essayer la lame et le MatterGun
+### Essayer la lame et le MatterGun avec `run.bat bassin`
 
 1. Relâcher les grips, puis en serrer un à fond près du siège. Le FourTrax pointe à travers le tas vers la rivière.
 2. Une fois assis, appuyer sur **X à gauche** pour descendre la lame. Le treuil prend environ 1,13 s. X la remonte. Pour creuser, garder le frein avant (gâchette gauche) serré à plus de 75 % en abaissant la lame avec X, puis relâcher le frein et avancer. La lame coupe les racines, déplace la matière locale et flotte sur le roc, l’asphalte et la gravelle compactée. À pied, X garde sa fonction de posture.
