@@ -1,0 +1,17 @@
+mg2_select.hlsl Mg2Clear cs_6_6
+mg2_select.hlsl Mg2PartitionSetup cs_6_6
+mg2_select.hlsl Mg2DispatchShape cs_6_6
+mg2_select.hlsl Mg2Select cs_6_6
+mg2_select.hlsl Mg2PartitionAggregate cs_6_6
+mg2_select.hlsl Mg2ResolveMergedDemand cs_6_6
+mg2_clas_allocate.hlsl Mg2ClasAllocate cs_6_6
+mg2_ptlas.hlsl Mg2PtlasReset cs_6_6
+mg2_ptlas.hlsl Mg2AssignBlas cs_6_6
+mg2_ptlas.hlsl Mg2PtlasFinalize cs_6_6
+mg2_hits.hlsl Mg2HitClear cs_6_6
+mg2_hits.hlsl Mg2HitPropagate cs_6_6
+mg2_hits.hlsl Mg2HitResolve cs_6_6
+mg2_ray.hlsl Mg2RayVS vs_6_6
+mg2_ray.hlsl Mg2RayPS ps_6_6
+surface.hlsl SurfaceVS vs_6_6
+surface.hlsl SurfacePS ps_6_6

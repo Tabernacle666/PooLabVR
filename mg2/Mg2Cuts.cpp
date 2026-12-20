@@ -1,0 +1,188 @@
+#include "Mg2Cuts.h"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+namespace OASIS::MG2 {
+namespace {
+void Check(bool condition,const char* why){if(!condition)throw std::runtime_error(why);}
+}
+Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
+    Check(catalog.modelCount>0&&catalog.modelCount<=ModelSlots,"mg2 model demand ABI");
+    Cuts result;
+    result.models.resize(catalog.modelCount);
+    result.groupGeometry.assign(catalog.groups.size(),Invalid);
+    for(uint32_t species=0;species<catalog.modelCount;++species){
+        auto& sp=result.models[species];sp.first=uint32_t(result.variants.size());
+        uint32_t depth=0;bool found=false;
+        float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};
+        for(const auto& geo:catalog.geometry)if(geo.species==species){
+            found=true;
+            for(int d=0;d<3;++d){lo[d]=std::min(lo[d],geo.center[d]-geo.radius);hi[d]=std::max(hi[d],geo.center[d]+geo.radius);}
+            for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){depth=std::max(depth,catalog.groups[g].depth);sp.groups.push_back(g);}
+        }
+        if(!found)Check(false,"BLAS species geometry missing");
+        float radius2=0;
+        for(int d=0;d<3;++d){const float e=(hi[d]-lo[d])*.5f;radius2+=e*e;}
+        sp.sphere={(hi[0]+lo[0])*.5f,(hi[1]+lo[1])*.5f,(hi[2]+lo[2])*.5f,std::sqrt(radius2)};
+
+        for(int level=int(depth)+1;level>=0;--level){
+            Variant v;v.species=species;v.level=uint32_t(level);
+            for(const auto& geo:catalog.geometry)if(geo.species==species){
+                for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){
+                    const auto& group=catalog.groups[g];
+                    if(group.depth<uint32_t(level)&&group.error!=std::numeric_limits<float>::max())continue;
+                    bool used=false;
+                    for(uint32_t j=0;j<group.clusterCount;++j){
+                        const auto id=group.firstCluster+j;const auto& cluster=catalog.clusters[id];
+                        if(cluster.refinedGroup!=Invalid){
+                            const auto& generating=catalog.groups[cluster.refinedGroup];
+                            if(generating.depth>=uint32_t(level)||generating.error==std::numeric_limits<float>::max())continue;
+                            v.error=std::max(v.error,generating.error);
+                        }
+                        v.clusters.push_back(id);used=true;
+                    }
+                    if(used)v.groups.push_back(g);
+                }
+            }
+            if(v.clusters.empty())Check(false,"Empty discrete cluster DAG cut");
+            if(result.variants.size()>sp.first&&result.variants.back().clusters==v.clusters)continue;
+
+            result.variants.push_back(std::move(v));
+        }
+        sp.count=uint32_t(result.variants.size())-sp.first;
+        Check(sp.count&&result.variants.back().error==0.f,"mg2 reference cut missing");
+        for(auto g:result.variants[sp.first].groups)Check(residency.Table()[g].Loaded(),"mg2 terminal cut not resident");
+        constexpr float inf=std::numeric_limits<float>::infinity();
+        for(int d=0;d<3;++d){sp.bounds.lo[d]=inf;sp.bounds.hi[d]=-inf;}
+        for(uint32_t gi=0;gi<catalog.geometry.size();++gi){
+            const auto& geo=catalog.geometry[gi];if(geo.species!=species)continue;
+            for(uint32_t g=geo.firstGroup;g<geo.firstGroup+geo.groupCount;++g){
+                Check(result.groupGeometry.at(g)==Invalid,"mg2 group geometry duplicated");
+                result.groupGeometry[g]=gi;
+                const auto& group=catalog.groups[g];
+                for(uint32_t k=0;k<group.clusterCount;++k){
+                    const auto& cluster=catalog.clusters.at(group.firstCluster+k);
+                    for(uint32_t j=0;j<cluster.vertexCount;++j){
+                        const auto& p=catalog.vertices.at(cluster.firstVertex+j).position;
+                        for(int d=0;d<3;++d){
+                            sp.bounds.lo[d]=std::min(sp.bounds.lo[d],p[d]);
+                            sp.bounds.hi[d]=std::max(sp.bounds.hi[d],p[d]);
+                        }
+                    }
+                }
+            }
+        }
+        for(int d=0;d<3;++d)Check(sp.bounds.lo[d]<=sp.bounds.hi[d],"mg2 model bounds");
+    }
+    for(uint32_t species=0;species<result.models.size();++species){
+        auto& sp=result.models[species];if(sp.count<=1)continue;
+        Variant v;v.species=species;v.merged=true;
+        sp.mergedIndex=uint32_t(result.variants.size());result.variants.push_back(std::move(v));
+    }
+    Check(std::find(result.groupGeometry.begin(),result.groupGeometry.end(),Invalid)==result.groupGeometry.end(),"mg2 hit material mapping");
+    return result;
+}
+std::vector<std::array<uint32_t,4>> Cuts::Metadata()const{
+    std::vector<std::array<uint32_t,4>> words(models.size()*4+variants.size());
+    for(size_t i=0;i<models.size();++i){
+        const auto& m=models[i];
+        for(int d=0;d<4;++d)words[2*i][d]=std::bit_cast<uint32_t>(m.sphere[d]);
+        words[2*i+1]={m.first,m.count,m.mergedIndex,0};
+        const size_t bounds=models.size()*2+variants.size()+i*2;
+        for(int d=0;d<4;++d){words[bounds][d]=std::bit_cast<uint32_t>(m.bounds.lo[d]);words[bounds+1][d]=std::bit_cast<uint32_t>(m.bounds.hi[d]);}
+    }
+    for(size_t i=0;i<variants.size();++i){
+        const auto& v=variants[i];
+        words[models.size()*2+i]={std::bit_cast<uint32_t>(v.error),0,v.level,uint32_t(v.clusters.size())};
+    }
+    return words;
+}
+std::vector<uint32_t> RefreshMergedCuts(const Catalog& catalog,Cuts& cuts,const Residency& residency,std::span<const uint32_t> hitCut){
+    Check(hitCut.size()==catalog.groups.size(),"mg2 hit cut size");
+    std::vector<uint32_t> changed;
+    const auto& table=residency.Table();
+    auto open=[&](uint32_t g){return table[g].Loaded()&&hitCut[g]!=0u;};
+    for(const auto& sp:cuts.models){
+        if(sp.mergedIndex==Invalid)continue;
+        auto& v=cuts.variants[sp.mergedIndex];
+        std::vector<uint32_t> cut,used;float error=0.f;
+        for(auto g:sp.groups){
+            if(!open(g))continue;
+            const auto& group=catalog.groups[g];bool included=false;
+            for(uint32_t j=0;j<group.clusterCount;++j){
+                uint32_t id=group.firstCluster+j;const auto& c=catalog.clusters[id];
+                if(c.refinedGroup!=Invalid){
+                    if(open(c.refinedGroup))continue;
+                    error=std::max(error,catalog.groups[c.refinedGroup].error);
+                }
+                cut.push_back(id);included=true;
+            }
+            if(included)used.push_back(g);
+        }
+        Check(!cut.empty(),"Merged BLAS empty resident DAG cut");
+        if(v.clusters==cut)continue;
+        v.clusters=std::move(cut);v.groups=std::move(used);v.error=error;
+        changed.push_back(sp.mergedIndex);
+    }
+    return changed;
+}
+
+void MarkBlasRequests(const Cuts& cuts,std::span<uint32_t> requests,std::span<const uint32_t> demand){
+    Check(demand.size()>=cuts.models.size(),"mg2 BLAS demand size");
+    for(uint32_t model=0;model<cuts.models.size();++model){
+        const auto& sp=cuts.models[model];if(!demand[model])continue;
+        const uint32_t desired=demand[model]-1;
+        Check(desired>=sp.first&&desired<sp.first+sp.count,"mg2 BLAS GPU demand");
+        for(uint32_t i=sp.first;i<=desired;++i)for(auto g:cuts.variants[i].groups)requests[g]|=1u;
+    }
+}
+std::vector<uint32_t> BuildHitLinks(const Catalog& catalog){
+    std::vector<std::vector<uint32_t>> parents(catalog.groups.size());
+    for(uint32_t g=0;g<catalog.groups.size();++g){
+        const auto& group=catalog.groups[g];
+        for(uint32_t j=0;j<group.clusterCount;++j){
+            const auto finer=catalog.clusters.at(group.firstCluster+j).refinedGroup;
+            if(finer!=Invalid)parents.at(finer).push_back(g);
+        }
+    }
+    std::vector<uint32_t> links(catalog.groups.size()*2);
+    for(uint32_t g=0;g<parents.size();++g){
+        auto& p=parents[g];std::sort(p.begin(),p.end());p.erase(std::unique(p.begin(),p.end()),p.end());
+        Check(links.size()+p.size()<Invalid,"mg2 hit link range");
+        links[g*2]=uint32_t(links.size());links[g*2+1]=uint32_t(p.size());
+        links.insert(links.end(),p.begin(),p.end());
+    }
+    return links;
+}
+HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const uint32_t> speciesDemand,
+    std::span<const uint32_t> groupDemand,std::span<const uint32_t> hits,std::vector<uint32_t>& hitCut){
+    Check(groupDemand.size()==residency.Table().size()&&hits.size()==groupDemand.size(),"mg2 GPU feedback range");
+    std::vector<uint32_t> requests(groupDemand.begin(),groupDemand.end());
+    MarkBlasRequests(cuts,requests,speciesDemand);
+    HitFeedback feedback;
+    for(size_t g=0;g<requests.size();++g){
+        feedback.hitGroups+=(hits[g]&2u)!=0;feedback.eligibleGroups+=(hits[g]&1u)!=0;
+        requests[g]&=hits[g]&1u;
+    }
+    residency.CompleteDemand(requests);
+    feedback.cutChanged=hitCut!=requests;
+    hitCut=requests;
+    residency.Advance(requests);
+    return feedback;
+}
+PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,uint32_t maxPartitions){
+    PartitionedPopulation out;
+
+    size_t used=0;
+    for(const auto& [key,page]:source.pages)
+        used+=(page.objects.size()+out.BlockSize-1)/out.BlockSize;
+    Check(used<=maxPartitions,"NVAPI partition count");
+
+    out.Grow(std::max<size_t>(used,1));
+    for(const auto& [key,page]:source.pages)out.Add(page,cuts.models);
+    out.changed.clear();
+    return out;
+}
+}

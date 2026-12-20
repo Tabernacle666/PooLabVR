@@ -1,0 +1,55 @@
+cmake_minimum_required(VERSION 3.24)
+project(Coeur LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CONFIGURATION_TYPES Release CACHE STRING "" FORCE)
+set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
+include(FetchContent)
+set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
+set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(BUILD_API_LAYERS OFF CACHE BOOL "" FORCE)
+set(BUILD_LOADER ON CACHE BOOL "" FORCE)
+set(DYNAMIC_LOADER OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(meshoptimizer
+    URL https://codeload.github.com/zeux/meshoptimizer/zip/9e1f07b159d3cb777f1c67ed31fc11fd117986f4
+    URL_HASH SHA256=0a26e578edbe4c392fdc7c41033d50cde2abbf8f598888b1abef6a6333418f49)
+FetchContent_Declare(openxr
+    URL https://codeload.github.com/KhronosGroup/OpenXR-SDK/zip/release-1.1.63
+    URL_HASH SHA256=3c3c040cc13bfc47b476c00204bd8b17fa8faf140048ad2590d5f48a17cb09e4)
+FetchContent_Declare(nvapi
+    URL https://codeload.github.com/NVIDIA/nvapi/zip/51e5aae4bc40c3ccd3fb7d4dfd94256e7bfc496e
+    URL_HASH SHA256=7f3b786c35734df2572ef92f1346a5459c180446b32850026e0208a5eefa6cd5)
+FetchContent_Declare(agility
+    URL https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg
+    URL_HASH SHA256=70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc)
+FetchContent_Declare(dxc
+    URL https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.dxc/1.9.2607.13/microsoft.direct3d.dxc.1.9.2607.13.nupkg
+    URL_HASH SHA256=5d6acd23089b2979a3c1d39b7e31227da989a47b5d9f3db57111ad4717ea537e)
+FetchContent_MakeAvailable(meshoptimizer openxr nvapi agility dxc)
+set(agility_dir "${agility_SOURCE_DIR}/build/native")
+set(compiler "${dxc_SOURCE_DIR}/build/native/bin/x64/dxc.exe")
+set(output "${CMAKE_BINARY_DIR}/bin")
+file(MAKE_DIRECTORY "${output}/shaders" "${output}/D3D12")
+configure_file("${agility_dir}/bin/x64/D3D12Core.dll" "${output}/D3D12/D3D12Core.dll" COPYONLY)
+file(STRINGS shaders/entries entries)
+foreach(line IN LISTS entries)
+    string(REPLACE " " ";" fields "${line}")
+    list(GET fields 0 source)
+    list(GET fields 1 entry)
+    list(GET fields 2 profile)
+    set(binary "${output}/shaders/${entry}.cso")
+    add_custom_command(OUTPUT "${binary}"
+        COMMAND "${compiler}" -I "${nvapi_SOURCE_DIR}" -E ${entry} -T ${profile} -HV 2021 -O3 -Zpr -Qstrip_debug -Qstrip_reflect -Fo "${binary}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/${source}"
+        DEPENDS shaders/${source} shaders/mg2_pose.hlsli shaders/mg2_fog.hlsli shaders/entries "${compiler}"
+        VERBATIM)
+    list(APPEND programs "${binary}")
+endforeach()
+add_custom_target(shaders DEPENDS ${programs})
+add_executable(Coeur main.cpp mg2/Mg2Catalog.cpp mg2/Mg2Cuts.cpp mg2/Mg2Acceleration.cpp mg2/Mg2Ptlas.cpp mg2/Mg2Gpu.cpp)
+add_dependencies(Coeur shaders)
+set_target_properties(Coeur PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${output}")
+target_compile_definitions(Coeur PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN XR_USE_PLATFORM_WIN32 XR_USE_GRAPHICS_API_D3D12)
+target_compile_options(Coeur PRIVATE /EHsc /utf-8 /bigobj /MP)
+target_include_directories(Coeur BEFORE PRIVATE "${agility_dir}/include" "${nvapi_SOURCE_DIR}")
+target_link_libraries(Coeur PRIVATE meshoptimizer openxr_loader "${nvapi_SOURCE_DIR}/amd64/nvapi64.lib" d3d12 dxgi dxguid user32)
