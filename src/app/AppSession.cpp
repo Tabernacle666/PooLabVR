@@ -3056,9 +3056,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         const bool aboard=shuttle.Active();
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
-        // Right stick click has no ground-vehicle action. Outside the seat
-        // it retains its existing pedestrian noclip / shuttle bindings.
-        frame.toggleCompositionDepth=groundVehicle&&frame.input.focused&&!exitInitiated&&frame.input.Pressed(actions.noclip,1u);
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         if(vehicles){
@@ -3572,7 +3569,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto observationFocus=groundVehicle&&vehicles&&!automated&&!exitInitiated
             ?vehicles->BigRedObservationFocus():std::optional<WorldPoint>{};
         if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
-            if(viewPresses&1u)bigRedThirdPerson=!bigRedThirdPerson;
+            // R3 shares the pedestrian noclip binding. Only a seated rider gets this view.
+            if((viewPresses&1u)||frame.input.Pressed(actions.noclip,1u))bigRedThirdPerson=!bigRedThirdPerson;
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));

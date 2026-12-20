@@ -6,7 +6,7 @@ Sur `team/vehicules`, lancer `run.bat` en jeu libre. La base est `team/capacites
 
 On apparaît à pied face au FourTrax, avec le Big Red à gauche et la XL500R à droite. Le lanceur ne prépare plus l’autobus ni les deux Civic. Le sol brun autour du stationnement conserve sa boue sous les pneus.
 
-**Pour passer en première personne ou revenir à la vue extérieure, appuyer sur V au clavier une fois assis.** Le casque peut garder le focus.
+**Une fois assis, cliquer sur le stick droit (R3) pour basculer entre première et troisième personne.** La touche **V** reste disponible au clavier. À pied, **R3** conserve le vol libre. Le diagnostic de profondeur OpenXR reste sur **F8**.
 
 Approcher la tête à moins de 1,80 m du siège. Presser complètement une poignée pour monter, puis les deux pour démarrer. Maintenir **B** pour descendre, normalement 1,4 s. Relâcher les poignées entre deux véhicules. Un clic du stick gauche rappelle la machine à son point de départ. Le FourTrax conserve le cycle de destinations de Capacités.
 
