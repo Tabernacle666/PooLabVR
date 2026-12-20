@@ -148,13 +148,9 @@ struct Gt94Driver {
     bool AutoStep(PlanetRoad& road,CanadaDrive& d,double dt,double brake){
         const auto command=console.Command(remaining,brake>.08,std::abs(wheel)>.13);
         factor=command.travelFactor;
-        if(command.mechanicalKmh<=0.)return false;
-        const double target=command.mechanicalKmh/3.6;
-        const double delta=target-d.speed;
+        if(command.mechanicalKmh<=0.){d.cruiseTrim=0.;return false;}
         d.drag=0.;d.adhesion=1.;
-        d.Step(dt,0.,std::clamp(.18+delta*.42,0.,1.),std::clamp(-delta*.65,0.,1.),false,0.);
-        // Cruise governor only trims the small overshoot at equilibrium.
-        if(delta>=-.1)d.speed=std::min(d.speed,target);
+        d.Cruise(dt,command.mechanicalKmh/3.6,road.support.pitch);
         const double before=station;
         station+=std::max(0.,d.speed)*factor*dt;
         Place(road,d);

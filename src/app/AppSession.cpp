@@ -3060,7 +3060,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         if(vehicles){
-            vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated);
+            vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,bigRedThirdPerson,&atmosphere);
             if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),frame.input.targetDisplayTime,
                 [&](uint32_t id,auto contacts){return graphics.CrushContinentalGrass(id,contacts);});
         }

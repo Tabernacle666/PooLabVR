@@ -274,7 +274,17 @@ inline constexpr Entry vehicleFinish[]={
     {"GOMME CHAUDE",F::TyreSheen,0,100,5,75,Optical,"LUSTRE SELON USAGE","REGLAGE LIVE / SET","%"},
     {"NUAGES TEST",F::TestClouds,0,100,100,0,Optical,"0 OFF / 100 ON","REGLAGE LIVE / SET","%"},
     {"COUVERTURE",F::CloudCover,0,100,5,55,Optical,"DENSITE DES NUAGES","REGLAGE LIVE / SET","%"}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SOL TECHNIQUE",technicalSoil,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview},{"FINITION",vehicleFinish,Optical}};
+inline constexpr Entry roadMix[]={
+    {"MOTEUR",F::MixBlock,0,200,5,100,Overview,"GAIN MOTEUR","REGLAGE LIVE / SET","%"},
+    {"ADMISSION",F::MixIntake,0,200,5,100,Overview,"GAIN ADMISSION","REGLAGE LIVE / SET","%"},
+    {"TURBO",F::MixTurbo,0,200,5,100,Overview,"GAIN TURBO","REGLAGE LIVE / SET","%"},
+    {"ECHAPPEMENT",F::MixTail,0,200,5,100,Overview,"GAIN ECHAPPEMENT","REGLAGE LIVE / SET","%"},
+    {"BOITE",F::MixBox,0,200,5,100,Overview,"GAIN BOITE","REGLAGE LIVE / SET","%"},
+    {"PNEUS",F::MixTyres,0,200,5,100,Overview,"GAIN PNEUS","REGLAGE LIVE / SET","%"},
+    {"VENT",F::MixWind,0,200,5,100,Overview,"GAIN VENT","REGLAGE LIVE / SET","%"},
+    {"CAISSE",F::MixBody,0,200,5,100,Overview,"GAIN CAISSE","REGLAGE LIVE / SET","%"},
+    {"HABITACLE",F::MixCabin,0,3,1,0,Overview,"0 AUTO / 1 MACHINE","2 VOITURE / 3 LUXE",""}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SOL TECHNIQUE",technicalSoil,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview},{"FINITION",vehicleFinish,Optical},{"AUDIO ROUTE",roadMix,Overview}};
 inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview},{"OUTPUT",std::span<const Entry>{},Overview}};
 inline constexpr Entry immersionSteamVR[]={
     {"WORLD SCALE",F::ImmersionSteamVR,50.f,200.f,1.f,100.f,Optical,"TRACKING / STYLE","50-200% / SET","%"}};
@@ -303,7 +313,7 @@ inline constexpr bool LiveEntry(unsigned root,unsigned group,F f){
         case 3:return group==0||group==3||group==4;
         case 4:return f==F::ForestInsects||f==F::HumanGhosts||f==F::FireflyPower||
             f==F::MicroFireflyGain||f==F::MicroFireflyRange||f==F::FireflyGuide||f==F::FireflyBodyGain;
-        case 5:return group==10||f==F::BigRedHeadlamp||f==F::BigRedLensGain||f==F::BigRedTail||f==F::BigRedBrake||
+        case 5:return group==10||group==11||f==F::BigRedHeadlamp||f==F::BigRedLensGain||f==F::BigRedTail||f==F::BigRedBrake||
             f==F::BikeHeadlamp||f==F::BikeLensGain||f==F::BikeTail||f==F::BikeBrake||
             (group==7&&f!=F::ShipBeamSamples);
         case 6:return f!=F::FirShare&&f!=F::SpruceShare;

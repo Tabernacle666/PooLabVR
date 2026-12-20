@@ -1,4 +1,6 @@
 #include "VehicleEngineAudio.h"
+#include "VehicleCabin.h"
+#include <mutex>
 #include "../../tools/gt94/V8.h"
 
 #include <windows.h>
@@ -31,7 +33,7 @@ std::uint16_t EncodeUnit(float value) {
 }
 
 struct Buffer {
-    std::array<std::int16_t, BlockFrames> samples{};
+    std::array<std::int16_t, 2*BlockFrames> samples{};
     std::atomic<bool> inUse{};
 };
 
@@ -71,8 +73,8 @@ struct AudioDevice {
 
     bool Open(VoiceCallback& callback) {
         constexpr unsigned rate = VehicleEngineDsp::SampleRate;
-        constexpr unsigned frameBytes = sizeof(std::int16_t);
-        const WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, rate, rate * frameBytes, frameBytes, 16, 0};
+        constexpr unsigned frameBytes = 2*sizeof(std::int16_t);
+        const WAVEFORMATEX format{WAVE_FORMAT_PCM, 2, rate, rate * frameBytes, frameBytes, 16, 0};
         return SUCCEEDED(com) &&
                SUCCEEDED(XAudio2Create(&engine)) &&
                SUCCEEDED(engine->CreateMasteringVoice(&output)) &&
@@ -83,17 +85,12 @@ struct AudioDevice {
 } // namespace
 
 struct VehicleEngineAudio::Stream {
-    std::atomic<AudioTarget> target{};
+    std::mutex state;
+    EngineTelemetry target{};
     std::atomic<AudioTarget> blower{},rotor{};
     std::atomic<bool> blowerMiss{};
-    std::atomic<float> hydraulic{},turbo{},pump{};
-    std::atomic<unsigned> endStop{},cabin{};
-    std::atomic<float> roadSpeed{};
-    std::atomic<int> gear{-1};
     std::atomic<float> swivel{},deflector{},hoist{};
     std::atomic<unsigned> stones{};
-    std::atomic<float> gain{1.f};
-    std::atomic<bool> misfire{};
     std::atomic<Status> status{Status::Starting};
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::jthread worker;
@@ -133,8 +130,9 @@ struct VehicleEngineAudio::Stream {
         if(model==EngineModel::PomonaV8)v8=std::make_unique<GT94::V8>();
         else dsp=std::make_unique<VehicleEngineDsp>(EngineProfile(model));
         static_assert(GT94::V8::rate==VehicleEngineDsp::SampleRate);
-        double rpm=550.,noise=0.,roadGain=0.;
-        uint32_t seed=94;
+        VehicleCabin cabin(model);
+        EngineTelemetry motor{};
+        std::array<EngineStems,BlockFrames> left{},right{};
         // Both voices share the existing device, queue and worker. Allocate
         // the auxiliary voice off the VR thread once, before the first snap.
         std::unique_ptr<VehicleEngineDsp> auxiliary;
@@ -153,28 +151,14 @@ struct VehicleEngineAudio::Stream {
                 if (WaitForSingleObject(wake, 50) == WAIT_FAILED) break;
                 continue;
             }
-            const auto commands = target.load(std::memory_order_acquire);
-            EngineTelemetry motor{commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed),0.f,0.f,gear.load(std::memory_order_relaxed)};
-            motor.fanRpm=turbo.load(std::memory_order_relaxed);
-            motor.jetWet=pump.load(std::memory_order_relaxed);
-            motor.toolLoad=hydraulic.load(std::memory_order_relaxed);
-            motor.stoneSerial=endStop.load(std::memory_order_relaxed);
-            if(v8){
-                const unsigned mode=cabin.load(std::memory_order_relaxed);
-                const auto glass=static_cast<GT94::Opening>(mode&3u);
-                const bool outside=(mode&4u)!=0;
-                const double speed=roadSpeed.load(std::memory_order_relaxed);
-                const double tire=std::min(1.,speed/65.)*((mode&8u)?.33:.21)*(outside?1.:mode&3u?.67:.34);
-                const double step=(motor.rpm-rpm)/samples.size();
-                for(auto& sample:samples){
-                    rpm+=step;
-                    const auto pair=v8->Tick(rpm,motor.throttle,outside,glass);
-                    seed=seed*1664525u+1013904223u;
-                    noise+=.19*(seed/2147483648.-1.-noise);
-                    roadGain+=.0004*(tire-roadGain);
-                    sample=motor.rpm>0?float(std::tanh(motor.gain*(.47*(pair[0]+pair[1])+noise*roadGain))):0.f;
-                }
-            }else dsp->Render(samples,motor);
+            // One coherent physics/pose snapshot. Keep the last complete
+            // frame on contention, never stall the audio callback.
+            {
+                std::unique_lock lock(state,std::try_to_lock);
+                if(lock)motor=target;
+            }
+            if(v8)v8->Render(samples,motor,left,right);
+            else dsp->Render(samples,motor);
             if(auxiliary){
                 const auto b=blower.load(std::memory_order_acquire);
                 if(b.rpm>0.f)tailBlocks=14;
@@ -189,8 +173,11 @@ struct VehicleEngineAudio::Stream {
                     --tailBlocks;
                 }
             }
-            for (std::size_t i = 0; i < samples.size(); ++i)
-                slot.samples[i] = static_cast<std::int16_t>(samples[i] * 32767.f);
+            for(std::size_t i=0;i<samples.size();++i){
+                const auto pair=cabin.Tick(motor,samples[i],left[i],right[i]);
+                for(unsigned ch=0;ch<2;++ch)
+                    slot.samples[2*i+ch]=static_cast<std::int16_t>(pair[ch]*32767.f);
+            }
             XAUDIO2_BUFFER buffer{};
             buffer.AudioBytes = static_cast<UINT32>(sizeof(slot.samples));
             buffer.pAudioData = reinterpret_cast<const BYTE*>(slot.samples.data());
@@ -212,17 +199,9 @@ VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_un
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
 void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
-    stream_->cabin.store(telemetry.aperture|(telemetry.exterior?4u:0u)|(telemetry.rally?8u:0u),std::memory_order_relaxed);
-    stream_->roadSpeed.store(telemetry.rollingSpeed,std::memory_order_relaxed);
-    stream_->turbo.store(telemetry.fanRpm,std::memory_order_relaxed);
-    stream_->pump.store(telemetry.jetWet,std::memory_order_relaxed);
-    stream_->hydraulic.store(telemetry.toolLoad,std::memory_order_relaxed);
-    stream_->endStop.store(telemetry.stoneSerial,std::memory_order_relaxed);
-    stream_->gear.store(telemetry.gear,std::memory_order_relaxed);
-    stream_->misfire.store(telemetry.misfire,std::memory_order_relaxed);
-    stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f),std::memory_order_relaxed);
-    stream_->target.store({telemetry.rpm, EncodeUnit(telemetry.throttle),
-                          EncodeUnit(telemetry.combustionLoad)}, std::memory_order_release);
+    telemetry.gain=std::clamp(telemetry.gain,0.f,5.f);
+    std::lock_guard lock(stream_->state);
+    stream_->target=telemetry;
 }
 
 void VehicleEngineAudio::UpdateBlower(EngineTelemetry t) noexcept {

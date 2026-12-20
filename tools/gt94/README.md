@@ -51,26 +51,27 @@ Aperçu de contrôle calculé hors jeu avec des positions de véhicules de test.
 Trip.h est un prototype C++20 sans dépendance graphique. Le test utilise un tracé synthétique dans le repère de EarthGeo.
 
 - Passer à Console::Input les axes du stick gauche et l’état physique du bouton **A**. A valide sur le front montant. Une impulsion par sortie de zone neutre. Rangée haute météo, autopilote, horloge, vitres. Rangée basse secours, éclairage, roues, carte. Un retour vrai demande un secours ponctuel. Aucun clic de stick dans cette interface. Les clics restent disponibles pour les commandes de session, la vue ou le recentrage. Réserver le stick droit au regard en vues intérieure et extérieure. Une main pilote par variation angulaire autour du moyeu, deux par la ligne des poignées. Recaler sans saut à chaque changement de prise.
-- La tuile vitres suit NONE → SIDE → T-TOP → ALL → NONE. SidesOpen et RoofOpen décodent le choix. Passer Glass() au V8 pour conserver la transition sonore.
+- La tuile vitres suit NONE → SIDE → T-TOP → ALL → NONE. SidesOpen et RoofOpen décodent le choix. La transition sonore suit Glass().
 - Pour le secours, calculer NearestStation sur Canada::Spine() et la position relative au centre de la planète. RightLane donne le point de surface et la direction croissante. Ajouter la hauteur du véhicule, valider le dégagement, remettre les vitesses à zéro et réinitialiser Trip. La recherche complète est réservée au secours.
 - Pour la navigation, utiliser Canada::At en conduite sur route. Distance restante en mètres égale à Spine().back().station moins la station courante. Sample reçoit la progression signée sans téléportation et le temps de conduite réel en secondes, indépendant de l’horloge météo. Hours non fini signifie afficher des tirets. Pour la carte, projeter les prochains points dans le repère horizontal de la voiture, indépendamment du regard.
 - Utiliser Command pour obtenir la consigne mécanique et le facteur de déplacement. OFF, 100, 400 et 800 correspondent à arrêt de l’assistance, vitesse normale, ×4 et ×8. La consigne mécanique reste à 100 km/h en croisière. TargetKmh exprime uniquement la progression effective sur la carte. Ne jamais multiplier le régime, la fréquence audio ou la cadence de simulation. Le frein et la reprise du volant annulent la commande. En conduite assistée le véhicule suit directement le tracé sans détection des obstacles.
 - Le CRT reste utilisable en mode instruments éteints. Blackout vise les sources du monde, les phares ont leur commande indépendante. Le changement de roues attend l'arrêt. Prévoir essuie-glaces automatiques, désembuage et réglage d'intensité de nuit.
 
-## Cibles sonores et mécaniques à essayer dans le jeu
+## Transmission et écoute
 
-V8 atmosphérique 3,5 l à vilebrequin plat en position centrale avant, propulsion, boîte six rapports et pont arrière. Ralenti demandé 550 tr/min à chaud, inertie faible, couple disponible tôt puis seconde poussée en haut. Cible 365 N·m à 6000, 350 à 8250, zone rouge 8500, coupure progressive puis limite à 8800. Distinguer vitesse de montée à vide et régime en charge. Deux lignes séparées, ratés occasionnels au lever de pied. Reprendre le calibrage audio du parc après mesure.
+La GT94 garde le V8 3,5 L à vilebrequin plat, la propulsion et le ralenti chaud de 550 tr/min. Le modèle ajoute un turbo à inertie avec décharge régulée à 0,72 bar. Les paramètres de Fairlady 0.10.1 repris incluent les harmoniques, le calage des soupapes, les conduits, les deux chambres du silencieux, les pertes du turbo, les bornes de richesse et les caractéristiques du convertisseur. La courbe de couple, les débits, les deux bancs, les gains et les rapports sont adaptés à la GT.
 
-Dehors, pneus selon surface, gomme et vitesse, souffle aérodynamique, pluie et échappements. Dedans, amortir les aigus et les résonances soutenues, garder les transitoires utiles de perte d'adhérence. Impacts localisés sur le T-top et les vitres selon vent relatif, ruissellement selon gravité et écoulement d'air. Tester sur un trajet prolongé.
+Le convertisseur verrouillé donne un rapport pompe/turbine de 1. La quatrième est directe, la cinquième vaut 0,73 et la sixième 0,521. Le pont vaut 2,95. À 180 km/h stabilisés, les pneus route donnent 2 250 tr/min et les rallye 2 245. Le régulateur du CRT reste à 100 km/h avec progression du trajet ×1, ×4 ou ×8. La pente affecte le couple demandé dans les trois modes.
 
-## Écouter le V8
+Le produit de traînée CdA est calibré à 1,09 m² pour la cible de pointe sur le plat. Cette valeur de jeu est une hypothèse. La résistance varie avec le carré de la vitesse et la gravité agit dans le sens de la pente. La vitesse de pointe se mesure à pleine charge en quatrième.
 
-V8.h calcule les deux bancs à partir d’une phase commune. L’admission réagit immédiatement à la détente, la pression décroît avec une constante voisine de 95 ms. Le frein moteur maintient des impulsions plus irrégulières. La charge résiduelle et les retours dans chaque ligne alimentent les ratés transitoires. L’état des filtres est conservé dans les reprises.
+Le moteur alterne les bancs dans l’ordre 1-5-3-7-4-8-2-6. Les retards interauraux et les filtres suivent la tête. Le compresseur est à l’avant et les sorties d’échappement à l’arrière. ORBIT → Véhicules → Audio route règle les huit gains et l’isolation. Le mode automatique choisit luxe pour la GT, voiture pour une compacte et machine pour le camion ou la pépine. Les véhicules à selle restent à l’air libre.
+
+Depuis la racine du dépôt, lancer le banc sans argument pour les assertions seules, ou fournir un nom de fichier PCM pour une écoute stéréo de 36 secondes.
 
 ```sh
-g++ -std=c++20 -O2 listen.cpp -o listen
-./listen demo.pcm
+python tools/gt94/audition.py demo.pcm
 ffmpeg -f s16le -ar 48000 -ac 2 -i demo.pcm GT94-V8.wav
 ```
 
-Exécuter ces trois commandes dans tools/gt94. Essai synthétique de 17 s avec régime imposé. Extérieur jusqu’à 9,7 s, intérieur fermé jusqu’à 12 s, puis ouvert. Les pneus, la pluie et l’aérodynamique sont exclus de cet essai.
+L’essai commence à 100 km/h. À 4 s, la voiture grimpe à 6 % et le conducteur tourne la tête à gauche puis à droite. À 11 s vient la descente, suivie d’une reprise à 15 s. La caméra passe dehors entre 20 et 25 s. Le banc demande ensuite 180 km/h en sixième et ouvre les vitres et le toit à 32 s. Les pentes du banc sont synthétiques. Le moteur, la boîte et le mixage emploient le code du jeu.

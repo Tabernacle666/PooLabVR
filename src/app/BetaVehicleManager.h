@@ -68,7 +68,7 @@ class BetaVehicleManager {
         virtual void Lights(SceneLight&)const=0;
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
-        virtual void UpdateAudio(bool)=0;
+        virtual void UpdateAudio(bool,bool,WorldPoint,const AtmosphereSettings*)=0;
         virtual bool Blowing()const{return false;}
         virtual void ResetParking()=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
@@ -293,10 +293,32 @@ class BetaVehicleManager {
             if constexpr(requires{session_.Blowing();})return session_.Blowing();
             return false;
         }
-        void UpdateAudio(bool enabled)override{
+        void UpdateAudio(bool enabled,bool outside,WorldPoint centre,const AtmosphereSettings* settings)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
-                audio_->Update(session_.EngineSound());
+                auto t=session_.EngineSound();
+                t.exterior=outside||!Seated();
+                if(settings){
+                    const auto& s=*settings;
+                    t.mix={s.mixBlock,s.mixIntake,s.mixTurbo,s.mixTail,s.mixBox,s.mixTyres,s.mixWind,s.mixBody};
+                    t.cabin=unsigned(std::lround(s.mixCabin));
+                }
+                if constexpr(requires{session_.TyreWork();}){
+                    const auto work=session_.TyreWork();
+                    t.rollingSpeed=float(std::abs(work[0]));
+                    t.braking=float(work[1]);t.slipSpeed=float(work[2]);
+                }
+                if(t.rollingSpeed>.1f){
+                    if(EarthFreeRoam())t.pavement=Canada::At(SeatPosition()-centre).Paved()?1.f:0.f;
+                    const auto wheels=session_.GrassWheels();
+                    float footprint=0.f,supported=0.f;
+                    for(const auto& w:wheels){
+                        footprint+=w.halfWidth;
+                        if(w.touching)supported+=w.halfWidth;
+                    }
+                    t.contact=footprint>0.f?supported/footprint:0.f;
+                }
+                audio_->Update(t);
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
             if constexpr(requires{session_.BlowerSound();})
@@ -564,7 +586,9 @@ public:
         return owns;
     }
     void TrackingChanged(TrackingEvent e){for(const auto& slot:slots_)slot->TrackingChanged(e);}
-    void UpdateAudio(bool enabled){for(const auto& slot:slots_)if(slot->visible)slot->UpdateAudio(enabled);}
+    void UpdateAudio(bool enabled,bool outside=false,const AtmosphereSettings* settings=nullptr){
+        for(const auto& slot:slots_)if(slot->visible)slot->UpdateAudio(enabled,outside,centre_,settings);
+    }
     RenderContributions Bind(RenderContributions base){
         base_=base;base.context=this;
         if(pomona_)base.shuttleCrt=true;

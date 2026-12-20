@@ -1,32 +1,139 @@
-// Offline audition. Write stereo signed 16-bit PCM, little endian, 48 kHz.
+// See audition.py. Offline stereo render of the production physics and DSP.
 #include "V8.h"
-#include <fstream>
+#include "../../src/app/VehicleCabin.h"
+#include "../../src/app/G27Controls.h"
+#include "../../src/app/FSeries94Rig.h"
+#include <numbers>
+#include "drive.h"
 #include <cassert>
-using namespace OASIS::GT94;
+#include <cstdio>
+#include <fstream>
+using namespace OASIS::VehicleLab;
+using OASIS::GT94::V8;
+constexpr double dt=1./120.;
+static CanadaDrive steady(double target,double grade=0.,bool rally=false){
+    CanadaDrive d;d.gt=true;d.rally=rally;d.rpm=550;
+    for(int i=0;i<12000;++i){
+        int gear=d.gear;
+        if(target)d.Cruise(dt,target/3.6,-std::atan(grade));
+        else d.Step(dt,0.,1.,0.,false,-std::atan(grade));
+        if(i>9600)assert(d.gear==gear);
+        assert(std::isfinite(d.rpm)&&std::isfinite(d.speed));
+    }
+    std::printf("grade %+.0f%% %6.2f km/h g%d %4.0f rpm lock %.2f boost %.2f AFR %.2f %5.1f hp\n",
+                grade*100,d.speed*3.6,d.gear,d.rpm,d.lock,d.boost,d.afr,d.rpm*d.torqueNm/7121.);
+    if(target)assert(std::abs(d.speed*3.6-target)<.15);
+    return d;
+}
+static EngineTelemetry telemetry(const CanadaDrive& d){
+    EngineTelemetry t;
+    t.rpm=float(d.rpm);t.throttle=float(d.throttle);t.combustionLoad=float(d.load);
+    t.gear=d.gear;t.fanRpm=float(d.turboRpm);t.boostBar=float(d.boost);t.afr=float(d.afr);
+    t.turbineRpm=float(d.turbine);t.lock=float(d.lock);t.rollingSpeed=float(std::abs(d.speed));
+    t.slipSpeed=float(d.slipSpeed);t.braking=float(d.brake);t.rally=d.rally;
+    return t;
+}
+static void direction(EngineTelemetry t,int bus,float head){
+    VehicleCabin cabin(EngineModel::PomonaV8);
+    V8 v8;
+    std::array<EngineStems,480> a,b;
+    std::array<float,480> mono;
+    t.mix.fill(0);t.mix[bus]=1;t.headSide=head;t.headForward=0;
+    double l=0,r=0;
+    for(int n=0;n<100;++n){
+        v8.Render(mono,t,a,b);
+        for(unsigned i=0;i<480;++i){
+            auto y=cabin.Tick(t,0,a[i],b[i]);
+            if(n>50){l+=y[0]*y[0];r+=y[1]*y[1];}
+        }
+    }
+    assert(l+r>.001);
+    assert((bus==2)==(head>0)?r>2*l:l>2*r);
+}
+static double roadEnergy(EngineModel model,EngineTelemetry t,bool treble=false){
+    VehicleCabin cabin(model);
+    t.mix.fill(0);t.mix[5]=1;
+    double power=0.;
+    float previous=0;
+    for(unsigned n=0;n<24000;++n){
+        auto y=cabin.Tick(t,0);
+        // First-difference energy distinguishes rough ground from pitch
+        // noise on asphalt even when their overall levels are similar.
+        const float diff=y[0]-previous;
+        if(n>=12000)power+=treble?diff*diff:y[0]*y[0]+y[1]*y[1];
+        previous=y[0];
+    }
+    return power;
+}
+static void roadChecks(EngineTelemetry t){
+    constexpr auto gt=EngineModel::PomonaV8;
+    t.cabin=3;
+    const double luxury=roadEnergy(gt,t);
+    t.cabin=2;
+    const double car=roadEnergy(gt,t);
+    t.cabin=1;
+    const double machine=roadEnergy(gt,t);
+    t.aperture=3;
+    const double open=roadEnergy(gt,t);
+    assert(luxury>0.&&luxury<car&&car<machine&&machine<open);
+    t.aperture=0;t.exterior=true;
+    assert(std::abs(roadEnergy(gt,t)-open)<.005*open); // glazing fades over several blocks
+    t.rally=true;
+    const double rally=roadEnergy(gt,t);
+    assert(std::abs(rally-open)>.05*open);
+    const double paved=roadEnergy(gt,t,true);
+    t.pavement=0;
+    assert(std::abs(roadEnergy(gt,t,true)-paved)>.05*paved);
+    t.pavement=1;t.contact=0;
+    assert(roadEnergy(gt,t)==0.);
+    t.contact=1;
+    for(auto model:{EngineModel::FordDiesel66,EngineModel::XL500R,EngineModel::BigRed250,
+                    EngineModel::FourTrax300,EngineModel::Turbo3900,EngineModel::Civic1500})
+        assert(roadEnergy(model,t)>0.);
+}
 int main(int argc,char** argv){
-    if(argc!=2)return 1;
+    auto d=steady(100),climb=steady(100,.06),descent=steady(100,-.06);
+    assert(d.rpm<1900&&climb.boost>d.boost&&climb.afr<d.afr&&descent.boost<d.boost);
+    auto fast=steady(180),rough=steady(180,0,true);
+    for(auto car:{fast,rough})assert(car.gear==6&&car.lock>.985&&
+                    std::abs(car.rpm-2250.)<8.&&car.rpm==car.turbine);
+    auto hill=steady(180,.06);
+    assert(hill.gear<fast.gear&&hill.afr<fast.afr);
+    auto vmax=steady(0);
+    assert(vmax.speed*3.6>255&&vmax.speed*3.6<265&&vmax.rpm*vmax.torqueNm>400.*7121.);
+    assert(steady(0,-.06).speed>vmax.speed&&steady(0,.06).speed<vmax.speed);
+    for(int bus:{2,3})for(float head:{-1.f,1.f})direction(telemetry(hill),bus,head);
+    roadChecks(telemetry(d));
+    if(argc<2)return 0;
+    V8 v8;
+    VehicleCabin cabin(EngineModel::PomonaV8);
+    std::array<EngineStems,480> a,b;
+    std::array<float,480> mono;
     std::ofstream out(argv[1],std::ios::binary);
-    V8 engine;
-    struct Key {double t,rpm,gas;};
-    constexpr Key score[]={{0,550,0},{1.55,550,0},{1.61,610,.94},{2.08,3620,1},
-        {3.35,8430,1},{3.42,8420,.06},{3.64,5750,.04},{3.71,5670,1},
-        {5.67,8580,1},{5.72,8600,0},{7.05,5960,0},{8.07,4140,0},
-        {8.16,4380,.77},{8.33,6410,0},{9.97,3690,0},{10.08,3550,.85},
-        {11.87,8070,1},{11.91,8050,0},{13.77,4280,0},{14.5,3200,0},
-        {15.28,870,0},{15.5,501,0},{15.88,563,0},{17,550,0}};
-    int k=0;
-    for(int n=0;n<17*V8::rate;n++){
-        const double t=double(n)/V8::rate;
-        while(t>score[k+1].t)++k;
-        auto a=score[k],b=score[k+1];
-        const double u=(t-a.t)/(b.t-a.t);
-        double rpm=std::lerp(a.rpm,b.rpm,u);
-        rpm+=std::sin(35*t)*5+std::sin(9*t)*11+std::sin(21*t)*7;
-        auto frame=engine.Tick(rpm,std::lerp(a.gas,b.gas,u),t<9.7,t<12?Opening::None:Opening::All);
-        for(double y:frame){
-            assert(std::isfinite(y)&&std::abs(y)<1.);
-            auto sample=static_cast<int>(y*32767*std::min({1.,t*10,(17.-t)*5}));
-            out.put(char(sample&255)).put(char((sample>>8)&255));
+    // Level road, climb looking left/right, descent, kickdown, lift and open roof.
+    int frame=0;
+    for(int n=0;n<3600;++n){
+        double sec=n*.01;
+        while(frame*100<(n+1)*120){
+            const double grade=sec<4.?0.:sec<11.?.06:sec<15.?-.06:0.;
+            if(sec<15.)d.Cruise(dt,100./3.6,-std::atan(grade));
+            else if(sec<26.5)d.Step(dt,0.,sec<24.?1.:.02,0.,false,0.);
+            else d.Cruise(dt,180./3.6,0.);
+            ++frame;
+        }
+        auto t=telemetry(d);
+        const double yaw=sec>=5&&sec<11?1.5*std::sin((sec-5.)*std::numbers::pi/3.):0.;
+        t.headSide=float(std::sin(yaw));t.headForward=float(std::cos(yaw));
+        t.exterior=sec>=20.&&sec<25.;
+        t.aperture=sec>=32.?3:0;
+        v8.Render(mono,t,a,b);
+        for(unsigned i=0;i<480;++i){
+            auto pair=cabin.Tick(t,0,a[i],b[i]);
+            for(float y:pair){
+                assert(std::isfinite(y)&&std::abs(y)<=1.f);
+                auto sample=int(y*32767*std::min({1.,sec*10.,(36.-sec)*4.}));
+                out.put(char(sample&255)).put(char((sample>>8)&255));
+            }
         }
     }
     return out?0:2;

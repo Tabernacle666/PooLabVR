@@ -16,6 +16,7 @@ enum class TourRig { Civic, Frost, Coach, Water, Pomona, F190 };
 template<TourRig Kind> class CanadaSession {
     static constexpr bool gt=Kind==TourRig::Pomona;
     Gt94Driver driver;
+    float headSide{},headForward{1.f};
     G27::Controls rig;
     G27::Blades blades;
     G27::GearDisplay display;
@@ -211,7 +212,7 @@ template<TourRig Kind> class CanadaSession {
             const double load=d.Mass()*9.81*(gt?(i<2?.24:.26):truck?(i<2?.29:.21):i<2?(bus?.19:.30):(bus?.31:.20));
             constexpr unsigned order[]{0,3,1,2};
             relief[i]=wheels[i].Step(ActivePlanetSoil,hub,forward,load,gt?(i<2?(d.rally?.225:.245):(d.rally?.275:.315)):truck?(i<2?.257:.58416):bus?(i<2?.27:.52):.175,
-                d.Radius(),v,v*(1.-d.brake*.35),-d.spin[i],order[i],dt);
+                d.Radius(),v,v*(1.-d.brake*.35)+(i>=2?d.slipSpeed:0.),-d.spin[i],order[i],dt);
             d.drag+=wheels[i].drag;d.adhesion+=wheels[i].grip*.25;
         }
         const double front=(relief[0]+relief[1])*.5,rear=(relief[2]+relief[3])*.5;
@@ -371,6 +372,11 @@ public:
                 if(rig.startStop&&event!=VehicleInteraction::Event::Start){
                     rider.ToggleIgnition();
                     d.speed=d.throttle=d.load=0.;d.rpm=Running()?(gt?550.:700.):0.;
+                    if constexpr(gt){
+                        const bool rally=d.rally;
+                        const double yaw=d.yaw,rpm=d.rpm;
+                        d={};d.gt=true;d.rally=rally;d.yaw=yaw;d.rpm=rpm;
+                    }
                     d.diesel.reset();driver.ClearControls();timeLeft=0.;
                 }
                 if(rig.Edge(G27::Wiper))wipers=!wipers;
@@ -440,6 +446,13 @@ public:
         XMStoreFloat4x4(&out,m);
         f.trackingResidual=eye-WorldPoint{out._41,out._42,out._43};
         if(raw)f.head=FromMatrix(Matrix(*raw)*m);
+        const auto listener=raw?Matrix(f.head):m;
+        const auto nose=TransformDirection({0,0,1},Rotation());
+        const auto axis=[&](XMFLOAT3 v){
+            const auto w=TransformDirection(v,listener);
+            return nose.x*w.x+nose.y*w.y+nose.z*w.z;
+        };
+        headSide=axis({1,0,0});headForward=axis({0,0,1});
         f.trackingRevision=camera.Revision();
     }
     std::array<GrassWheel,4> GrassWheels()const{
@@ -456,7 +469,7 @@ public:
     }
     std::array<double,3> TyreWork()const requires(gt||truck){
         // Physical speed only, never the trip multiplier.
-        return {d.speed,d.brake,0.};
+        return {d.speed,d.brake,d.slipSpeed};
     }
     EngineTelemetry EngineSound()const{
         EngineTelemetry t{};
@@ -464,9 +477,17 @@ public:
             t.combustionLoad=float(spx.throttle*(.24+.76*spx.pump));}
         else{t.rpm=float(d.rpm);t.throttle=float(d.throttle);t.combustionLoad=float(d.load);
             t.gear=d.gear;t.fanRpm=float(d.diesel.turboRpm);t.toolLoad=float(std::abs(d.diesel.slip));}
+        t.headSide=headSide;t.headForward=headForward;
+        if constexpr(!boat){
+            t.rollingSpeed=float(std::abs(d.speed));t.steer=float(d.steer);
+            t.slipSpeed=float(d.slipSpeed);t.braking=float(d.brake);
+        }
+        if constexpr(gt||truck)t.exterior=driver.exterior;
+        if constexpr(!boat&&!gt)t.aperture=unsigned(glass||opened);
         if constexpr(gt){
-            t.exterior=driver.exterior;t.rally=d.rally;t.aperture=unsigned(driver.console.Glass());
-            t.rollingSpeed=float(std::abs(d.speed));
+            t.fanRpm=float(d.turboRpm);t.boostBar=float(d.boost);t.afr=float(d.afr);
+            t.turbineRpm=float(d.turbine);t.lock=float(d.lock);
+            t.rally=d.rally;t.aperture=unsigned(driver.console.Glass());
         }
         return t;
     }

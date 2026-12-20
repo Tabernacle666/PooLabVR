@@ -179,6 +179,8 @@ struct AtmosphereSettings {
     float tyreSheen{0.75f};
     float testClouds{0.0f};
     float cloudCover{0.55f};
+    // CPU vehicle mix, persisted by ORBIT.
+    float mixBlock{1.f},mixIntake{1.f},mixTurbo{1.f},mixTail{1.f},mixBox{1.f},mixTyres{1.f},mixWind{1.f},mixBody{1.f},mixCabin{};
     float randomGreen{.45f}; // tree crown pigment variation only
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density

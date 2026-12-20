@@ -1,5 +1,6 @@
 #include "VehicleEngineDsp.h"
 #include "BigRedTuning.h"
+#include "../../tools/gt94/V8.h"
 
 #include <algorithm>
 #include <cmath>
@@ -168,6 +169,10 @@ float Unit(float value) {
 
 const EngineSoundProfile& EngineProfile(EngineModel model) {
     switch (model) {
+        case EngineModel::PomonaV8:{
+            static constexpr auto bank=GT94::Bank(0);
+            return bank;
+        }
         case EngineModel::Rotax657: return Rotax657;
         case EngineModel::GX390: return GX390;
         case EngineModel::XL500R: return XL500R;
@@ -251,13 +256,15 @@ VehicleEngineDsp::VehicleEngineDsp(const EngineSoundProfile& profile)
     : profile_(profile),
       pressure_(BuildCycle(profile.engine, 720.f/profile.cycleDegrees)),
       intakePulse_(BuildCycle(profile.engine, 1.35f*(720.f/profile.cycleDegrees))) {
+    if(profile.bank==2){pulseSeed_^=0x843121u;airSeed_^=0x741139u;}
     block_.Configure(profile.engine.blockFrequencyHz, profile.engine.blockDamping);
     plenum_.Configure(Helmholtz(profile.intake, AirSpeed), .2f + .12f * profile.intake.wallLoss);
     const float exhaustSpeed = std::sqrt(1.4f * 287.05f * profile.exhaustTemperatureK);
     manifold_.Configure(Helmholtz(profile.exhaust, exhaustSpeed), .16f + .10f * profile.exhaust.wallLoss);
 }
 
-void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
+void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target, std::span<EngineStems> stems) {
+    auto* channels=stems.size()==out.size()?stems.data():nullptr;
     const auto& p = profile_;
     const auto& engine = p.engine;
     const float rpm = std::isfinite(target.rpm) ? std::clamp(target.rpm, 0.f, 12000.f) : 0.f;
@@ -268,9 +275,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const float running = std::clamp((rpm - 100.f) / 350.f, 0.f, 1.f);
     const float charge = running * (p.idleCharge * (1.f - throttle) + .98f * Unit(target.combustionLoad));
     const float cylinderVolume = engine.displacementL * .001f / float(engine.count);
-    const float fuelPerFullCharge = cylinderVolume * AirDensity / StoichiometricAfr;
-    const float peakPressure = fuelPerFullCharge * FuelEnergy * CombustionEfficiency *
-                               PressureEfficiency / cylinderVolume;
+    const float fuelPerFullCharge = cylinderVolume * AirDensity /
+        (p.bank ? std::clamp(target.afr,11.f,16.f) : StoichiometricAfr);
+    const float peakPressure = fuelPerFullCharge * (p.bank ? 44.e6f*.29f*.23f :
+                               FuelEnergy*CombustionEfficiency*PressureEfficiency) / cylinderVolume;
     const float pistonForce = peakPressure * Area(engine.boreM) / ForceReference;
     const float pressureScale = peakPressure / PressureReference;
     const float engineMassScale = 178.f / engine.blockMassKg;
@@ -314,7 +322,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         firePhase[sequence] = float(sequence) * inverseCount + engine.ignitionTrimDegrees[cylinder] / degrees;
     }
 
-    if(previousThrottle_>.45f&&throttle<.12f&&rpm_>.94f*p.redlineRpm)
+    if(previousThrottle_>.45f&&throttle<.12f&&rpm_>(p.bank?.57f:.94f)*p.redlineRpm)
         afterfireWindow_=.30f;
     previousThrottle_=throttle;
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
@@ -360,10 +368,22 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         float exhaust = 0.f;
         for (std::size_t i = 0; i < engine.count; ++i) {
             const float phase = phase_ - firePhase[i];
-            blockForce += Wave(pressure_, phase)*firing;
+            float pulse=firing;
+            if(p.bank){
+                // Each trapped charge is drawn once, at the intake event.
+                // Carry that variation through combustion and exhaust.
+                if(Wrap(phase-valveIntake)<Wrap(lastPhase-firePhase[i]-valveIntake)){
+                    airSeed_=airSeed_*1664525u+1013904223u;
+                    const float jitter=float(airSeed_>>8u)/8388608.f-1.f;
+                    const float trim=(float(engine.firingOrder[i])-2.5f)*.034f;
+                    cylinderFill_[i]=1.f+trim+jitter*(.15f-.085f*throttle_);
+                }
+                pulse*=cylinderFill_[i];
+            }
+            blockForce += Wave(pressure_, phase)*pulse;
             const float intakeSource = -Wave(intakePulse_, phase - valveIntake) * intakeAmplitude;
             intake += intakeRunners_[i].Process(intakeSource, intakeSamples) * intakeLoss;
-            const float exhaustSource = Wave(pressure_, phase - valveExhaust) * exhaustAmplitude*firing;
+            const float exhaustSource = Wave(pressure_, phase - valveExhaust) * exhaustAmplitude*pulse;
             exhaust += exhaustRunners_[i].Process(exhaustSource, exhaustSamples[i]) * exhaustLoss[i];
         }
 
@@ -371,6 +391,11 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
                                                engineMassScale) * p.blockGain;
         intake *= inverseCount;
         const float intakeAir = (.45f * intake * intakeDirect + .85f * plenum_.Process(intake)) * p.intakeGain;
+        if(p.bank){
+            airSeed_=airSeed_*1664525u+1013904223u;
+            pulseNoise_+=.065f*(float(airSeed_>>8u)/8388608.f-1.f-pulseNoise_);
+            exhaust*=1.f+1.6f*pulseNoise_;
+        }
         exhaust *= inverseCount * exhaustDirect;
         const float pop=afterfire_*pressureScale;
         const float collector = .58f * exhaust + .82f * manifold_.Process(exhaust+pop)+pop;
@@ -390,6 +415,13 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
         const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
+        if(channels){
+            // Before the mono limiter. Keep both banks and their acoustic
+            // radiators separate until the cabin and listener transforms.
+            *channels++={blockAir+mechanical,intakeAir,tail};
+            sample=0.f;
+            continue;
+        }
         float engineVoice=blockAir+intakeAir+tail+mechanical;
         float implement=0.f;
         if(p.diesel){
