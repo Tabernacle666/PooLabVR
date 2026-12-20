@@ -111,7 +111,32 @@ static void roadChecks(EngineTelemetry t){
                     EngineModel::FourTrax300,EngineModel::Turbo3900,EngineModel::Civic1500})
         assert(roadEnergy(model,t)>0.);
 }
+// The two independent outlets must still carry the low cross-plane orders.
+// At 2400 RPM, a four-stroke V8 has a 20 Hz cycle and fires at 160 Hz.
+static void devilCheck(){
+    V8 v;
+    EngineTelemetry t;
+    t.rpm=2400;t.throttle=.62f;t.combustionLoad=.62f;
+    t.airGps=44;t.fuelGps=3;t.exhaustBar=.29f;t.exhaustK=860;
+    std::array<EngineStems,480> frames{};
+    double low[2]{},even[2]{},side=0.,total=0.;
+    for(int n=0;n<200;n++){
+        v.Render(frames,t);
+        if(n<100)continue;
+        for(int i=0;i<480;i++){
+            const auto& x=frames[i];
+            const double a=2.*std::numbers::pi*(n*480+i)/48000.;
+            low[0]+=x.block*std::cos(60*a);low[1]+=x.block*std::sin(60*a);
+            even[0]+=x.block*std::cos(160*a);even[1]+=x.block*std::sin(160*a);
+            side+=std::abs(x.exhaust-x.otherTail);
+            total+=std::abs(x.exhaust)+std::abs(x.otherTail);
+        }
+    }
+    assert(std::hypot(low[0],low[1])>.2*std::hypot(even[0],even[1]));
+    assert(total>1.&&side>.15*total);
+}
 int main(int argc,char** argv){
+    devilCheck();
     auto d=steady(100),climb=steady(100,.06),descent=steady(100,-.06);
     assert(d.rpm<1900&&climb.boost>d.boost&&climb.afr<d.afr&&descent.boost<d.boost);
     auto fast=steady(180),rough=steady(180,0,true);

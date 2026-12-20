@@ -1,16 +1,20 @@
 #pragma once
 #include "../../src/app/VehicleEngineDsp.h"
 #include "Trip.h"
+#include "Devil.h"
 
 namespace OASIS::GT94 {
-// Fairlady 0.10.1, spark-ignition path. The 6-cylinder instantiation is
-// for comparison with the original program. The GT uses the same network
-// with its own displacement, bore, bank angle and firing sequence.
-template<unsigned Cylinders> class Fairlady {
+// Original Fairlady curve for comparisons, July cross-plane for the green GT.
+// The engine's air/fuel flow, RPM and exhaust state always come from the car.
+template<unsigned Cylinders,bool sport=false> class Fairlady {
     static_assert(Cylinders==6||Cylinders==8);
     static constexpr bool gt=Cylinders==8;
+    static_assert(!sport||gt);
+    static constexpr auto tune=fairlady::devil::v8;
+    fairlady::devil::Pipes split;
+    fairlady::devil::Filter body,inletHP;
     static constexpr float pi=3.14159265358979323846f,tau=2*pi;
-    static constexpr float displacement=gt?.0035f:.00296f;
+    static constexpr float displacement=gt&&!sport?.0035f:.00296f;
     static constexpr float area(float d){return pi*(d*.5f)*(d*.5f);}
     static float sound(float t){return std::sqrt(1.4f*287.05f*std::clamp(t,180.f,1600.f));}
     static float helmholtz(float c,float volume,float diameter,float neck){
@@ -53,6 +57,7 @@ template<unsigned Cylinders> class Fairlady {
         static constexpr unsigned size=8192;
         struct Point {float force{},gas{},difference{};};
         std::array<Point,size> curve{};
+        std::array<float,size> discharge{},loadPulse{};
         Cycle(){
             constexpr unsigned order[]{1,5,3,7,4,8,2,6};
             constexpr float amplitudes[]{1,.5f,.333333f,.25f,.2f,.166667f,.142857f,.125f,
@@ -63,8 +68,14 @@ template<unsigned Cylinders> class Fairlady {
                 norm+=amplitudes[i];
                 for(unsigned j=0;j<size;++j)pulse[j]+=amplitudes[i]*std::cos(tau*(i+1)*j/size);
             }
+            if constexpr(sport)
+                for(unsigned j=0;j<size;j++){
+                    float age=720.f*j/size;
+                    discharge[j]=fairlady::devil::Valve(age,pulse[j]/norm,0,1,tune);
+                    loadPulse[j]=fairlady::devil::Valve(age,0,1,1,tune)-fairlady::devil::Valve(age,0,0,1,tune);
+                }
             for(unsigned i=0;i<Cylinders;++i){
-                const bool right=gt?order[i]>4:(i&1)!=0;
+                const bool right=sport?(fairlady::devil::crossPlane[i]%2==0):gt?order[i]>4:(i&1)!=0;
                 const float projection=std::cos(((right?1.f:-1.f)*(gt?45.f:30.f)-30.f)*pi/180.f);
                 for(unsigned j=0;j<size;++j){
                     const float p=wrap(float(j)/size-float(i)/Cylinders)*size;
@@ -75,6 +86,12 @@ template<unsigned Cylinders> class Fairlady {
                     curve[j].difference+=right?x:-x;
                 }
             }
+        }
+        float Puff(float phase,float load)const{
+            const float p=wrap(phase)*size;
+            const unsigned i=unsigned(p);
+            return std::lerp(discharge[i&(size-1)],discharge[(i+1)&(size-1)],p-i)
+                 +load*std::lerp(loadPulse[i&(size-1)],loadPulse[(i+1)&(size-1)],p-i);
         }
         Point Read(float t)const{
             const float p=wrap(t)*size;
@@ -121,7 +138,7 @@ template<unsigned Cylinders> class Fairlady {
     }
     void Modes(const VehicleLab::EngineTelemetry& t){
         const float c=sound(t.intakeK),e=sound(t.exhaustK);
-        block.Set(235,.19f);plenum.Set(helmholtz(c,.0048f,.085f,.10f),.2f+.12f*.22f);
+        block.Set(sport?148.f:235.f,sport?.23f:.19f);plenum.Set(helmholtz(c,.0048f,.085f,.10f),.2f+.12f*.22f);
         for(auto& pipe:pipes)pipe.collector.Set(helmholtz(e,.0036f,.052f,.12f),.16f+.10f*.18f);
         duct.Set(2850,.46f);
         diffuser.Set(c/(pi*.092f),.24f);volute.Set(c/(pi*(.092f+.055f)),.20f);
@@ -168,6 +185,10 @@ template<unsigned Cylinders> class Fairlady {
 public:
     static constexpr int rate=48000;
     Fairlady(){
+        if constexpr(sport){
+            split.Prepare(tune,.48f,.18f);
+            body.Set(22,true,true);inletHP.Set(22,true,true);
+        }
         for(unsigned i=0;i<8;++i){
             eddy[i].seed=0x6d2b79f5u^(0x9e3779b9u*(i+1));
             eddy[i].weight=1/std::sqrt(float(i+1));
@@ -178,7 +199,7 @@ public:
         const float events=t.rpm*Cylinders/120.f;
         const float burnt=.001f*std::min(t.fuelGps,t.airGps/14.7f);
         const float pressure=events>.05f?std::clamp(burnt/events*44.e6f*.29f*.23f/(displacement/Cylinders),0.f,6.5e6f):0.f;
-        const float piston=pressure*area(gt?.085f:.087f)/22000.f;
+        const float piston=pressure*area(gt&&!sport?.085f:.087f)/22000.f;
         const float k=1-std::exp(-1.f/(rate*(t.rpm>0?.018f:.060f)));
         constexpr float calibration=199.05359f; // +12 dB / 0.020 full scale
         for(auto& sample:samples){
@@ -196,15 +217,34 @@ public:
             const float intake=.45f*mouth*transfer(.038f,.085f)+.85f*plenum.Tick(mouth);
             const auto valve=cycle.Read(crank-118.f/720.f);
             const float amplitude=(pressure/6.5e6f)*std::min(1.6f,.18f+back);
-            // The V6 has a common collector. On the GT the alternating
-            // banks pressurize separate exhausts on the same crank.
-            const float left=pipes[0].Tick((valve.gas-(gt?valve.difference:0.f))*amplitude,e,load,gt?-.036f:0.f);
-            float right=left;
-            if constexpr(gt)right=pipes[1].Tick((valve.gas+valve.difference)*amplitude,e,load,.042f);
-            sample={force*.035f*calibration,intake*.055f*calibration,left*.070f*calibration,
-                    Compressor(c)*calibration,right*.070f*calibration};
+            if constexpr(sport){
+                float banks[2]{};
+                for(unsigned slot=0;slot<8;slot++){
+                    int i=fairlady::devil::crossPlane[slot]-1;
+                    const float puff=cycle.Puff(crank-118.f/720.f-float(slot)/8.f,load);
+                    banks[i%2]+=split.Primary(i,puff*amplitude,e);
+                }
+                // Feed the cabin separate radiators. Crossfeed, head delay, roof
+                // and final saturation belong to the moving listener there.
+                const float scale=tune.drive*tune.level;
+                const float common=pipes[0].Tick(valve.gas*amplitude,e,load,0)*.070f*tune.common;
+                const float travel=rate/std::sqrt(1.4f*287.f*std::max(295.f,exhaustK));
+                sample={body.Tick(force*.035f)*scale,
+                        inletHP.Tick(intake*.055f*tune.intake)*scale,
+                        (split.Exit(0,banks[0],travel,tune)+.5f*common)*scale,
+                        Compressor(c)*calibration,
+                        (split.Exit(1,banks[1],travel,tune)+.5f*common)*scale};
+            }else{
+                // The V6 has a common collector. On the GT the alternating
+                // banks pressurize separate exhausts on the same crank.
+                const float left=pipes[0].Tick((valve.gas-(gt?valve.difference:0.f))*amplitude,e,load,gt?-.036f:0.f);
+                float right=left;
+                if constexpr(gt)right=pipes[1].Tick((valve.gas+valve.difference)*amplitude,e,load,.042f);
+                sample={force*.035f*calibration,intake*.055f*calibration,left*.070f*calibration,
+                        Compressor(c)*calibration,right*.070f*calibration};
+            }
         }
     }
 };
-using V8=Fairlady<8>;
+using V8=Fairlady<8,true>;
 }

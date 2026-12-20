@@ -102,7 +102,7 @@ public:
         if(model==EngineModel::PomonaV8){
             // The duct has already radiated its pressure wave. There is
             // no separate shaft oscillator, artificial vent or intake hiss.
-            const float nose=gain[0]*engine.block+gain[1]*(.21f*engine.intake);
+            const float nose=gain[0]*engine.block+gain[1]*engine.intake;
             out.Add(motor.Tick(nose,pan,front,wall,pass(cab.engine)));
             // Pressure in the charge system is not sound pressure at the
             // listener. Two acoustic high passes reject bulk surge flow.
@@ -112,9 +112,9 @@ public:
             for(int bank=0;bank<2;++bank){
                 const float x=bank?engine.otherTail:engine.exhaust;
                 const float bass=rumble[bank].Tick(x,.028f);
-                const float rear=gain[3]*(x+(1.f+fuel*2.f)*bass);
-                const float direction=-.94f*pan+(bank?.32f:-.32f)*front;
-                out.Add(tail[bank].Tick(rear*10.f,direction,-front,wall,pass(cab.tail)));
+                const float rear=gain[3]*(x+fuel*.35f*bass);
+                const float direction=-.75f*pan+(bank?.65f:-.65f)*front;
+                out.Add(tail[bank].Tick(rear*.82f,direction,-front,wall,pass(cab.tail)));
             }
         }else{
             out.Add(motor.Tick(gain[0]*mono,pan,front,wall,pass(cab.engine)));
