@@ -154,7 +154,7 @@ try {
                 $env:OASIS_BERCO48_GLB = $berco48.Model
                 $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
                 if ($env:OASIS_EARTH_LEGACY -ne '1') {
-                    foreach ($kind in @('bike','bigred','spx','gt94')) {
+                    foreach ($kind in @('bike','bigred','spx','gt94','f190')) {
                         $asset = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $kind
                         [Environment]::SetEnvironmentVariable(('OASIS_'+$kind.ToUpperInvariant()+'_GLB'), $asset.Model, 'Process')
                     }
@@ -192,7 +192,7 @@ try {
             exit $process.ExitCode
         }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_MUNICIPAL_GLB, Env:OASIS_SPX_GLB, Env:OASIS_GT94_GLB, Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_BERCO48_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_MUNICIPAL_GLB, Env:OASIS_SPX_GLB, Env:OASIS_GT94_GLB, Env:OASIS_F190_GLB, Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_BERCO48_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null

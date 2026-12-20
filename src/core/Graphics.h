@@ -173,6 +173,12 @@ struct AtmosphereSettings {
     float treeDensity{1.f};
     float firShare{},spruceShare{},fruitDensity{1.f};
     float mg2PixelError{1.1f}; // live reference threshold, internal render pixels
+    float vehicleCoat{0.85f};
+    float vehicleSky{0.85f};
+    float wheelShine{0.8f};
+    float tyreSheen{0.75f};
+    float testClouds{0.0f};
+    float cloudCover{0.55f};
     float randomGreen{.45f}; // tree crown pigment variation only
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density

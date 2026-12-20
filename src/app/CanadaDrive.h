@@ -42,16 +42,16 @@ struct TouringTyre {
     }
 };
 struct CanadaDrive {
-    bool bus{},frost{},gt{},rally{};
+    bool bus{},shortFrame{},frost{},gt{},rally{};
     FSeries94::BusPowertrain diesel{};
     double speed{},yaw{},steer{},rpm=820.,throttle{},brake{},load{},shift{},spin[4]{};
     int gear=1;
     double drag{},adhesion=1.;
     double Radius()const{return gt?(rally?.32695:.32615):bus?.5095:frost?.2826:.2876;}
     double Front()const{return gt?1.24:bus?0.:frost?1.232:1.28;}
-    double Rear()const{return gt?-1.24:bus?-6.5024:frost?-1.338:-1.29;}
-    double Track(bool front)const{return gt?(front?(rally?1.605:1.585):(rally?1.657:1.617)):bus?1.95:front?1.475:1.465;}
-    double Mass()const{return gt?1280.:bus?FSeries94::BusPowertrain::mass:1040.;}
+    double Rear()const{return shortFrame?-FSeries94::geometry(FSeries94::Variant::F190).wb:gt?-1.24:bus?-6.5024:frost?-1.338:-1.29;}
+    double Track(bool front)const{return shortFrame?(front?2.03454:1.814):gt?(front?(rally?1.605:1.585):(rally?1.657:1.617)):bus?1.95:front?1.475:1.465;}
+    double Mass()const{return shortFrame?4200.:gt?1280.:bus?FSeries94::BusPowertrain::mass:1040.;}
     void Step(double dt,double steerInput,double gas,double reverse,bool hold,double slope){
         const double pedal=gas-reverse;
         const int range=std::abs(speed)>.10?(speed<0.?-1:1):pedal<-.05?-1:1;
@@ -61,6 +61,9 @@ struct CanadaDrive {
         double acceleration=0.;
         if(bus){
             acceleration=diesel.step(dt,speed,Radius(),hold||brake>0.?0:range,throttle,true);
+            // The converter reports acceleration for the reference coach.
+            // Reuse its wheel force with an estimated bare chassis mass.
+            if(shortFrame)acceleration*=FSeries94::BusPowertrain::mass/Mass();
             rpm=diesel.rpm;gear=range<0?0:diesel.gear;
             load=std::clamp(diesel.engineTorqueNm/546.,0.,1.);
         }else if(gt){
@@ -102,7 +105,7 @@ struct CanadaDrive {
         }
         const double traction=9.81*adhesion*(bus?.58:.62);
         speed+=dt*(std::clamp(acceleration,-traction,traction)+9.81*std::sin(slope));
-        const double resist=.13+(bus?4.8:.395)*speed*speed/Mass()+drag/Mass()+brake*7.6+(throttle<.01?.48:0.);
+        const double resist=.13+(shortFrame?2.6:bus?4.8:.395)*speed*speed/Mass()+drag/Mass()+brake*7.6+(throttle<.01?.48:0.);
         speed=std::copysign(std::max(0.,std::abs(speed)-resist*dt),speed);
         if(hold)speed=0.;
         const double turn=speed*std::tan(steer)/(Front()-Rear());

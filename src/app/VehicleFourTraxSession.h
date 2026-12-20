@@ -446,6 +446,7 @@ public:
             soil.SetMudImpactQuery(mudCollision_.get(),&VehicleMudCollision::Query);
         }
     }
+    std::array<double,3> TyreWork()const{return {vehicle_.speed, std::max(command_.front,command_.rear), vehicle_.rearOmega*vehicle_.radius-vehicle_.speed};}
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),vehicle_.engineRunning,rider_.Seated(),vehicle_.misfiring};}
     bool Blowing()const{return blower_.attached;}
     bool KeepBlower(WorldPoint eye)const{

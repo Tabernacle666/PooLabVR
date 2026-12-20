@@ -232,6 +232,12 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"sky_mode",0.f,4.f,1.f,nullptr,&AtmosphereSettings::skyMode,true},
     {"forest_moss_relief_mm",0.f,8.f,.5f,nullptr,&AtmosphereSettings::mossReliefMm,true},
     {"soil_cohesion",.5f,2.f,.01f,nullptr,&AtmosphereSettings::soilCohesion,true},
+    {"vehicle_coat",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::vehicleCoat,true},
+    {"vehicle_sky",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::vehicleSky,true},
+    {"wheel_shine",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::wheelShine,true},
+    {"tyre_sheen",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::tyreSheen,true},
+    {"test_clouds",0.f,1.f,1.0f,nullptr,&AtmosphereSettings::testClouds,true},
+    {"cloud_cover",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::cloudCover,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -1421,6 +1427,8 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     }else if(feature==OrbitFeature::ForestAltitudeRatio){
         constexpr const char* names[]={"P1 R","P2 ALT","P2 R","P3 ALT","P3 R","P4 R"};
         display_.shellInfo[3]=PackOrbitText(std::string(names[std::min(shell_.View(),5u)])+" "+fmt(display_.value,0)+" M");
+    }else if(feature==OrbitFeature::TestClouds){
+        display_.shellInfo[3]=PackOrbitText(display_.value>50.f?"ON":"OFF");
     }else if(feature==OrbitFeature::Mg2PixelError){
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,1)+" PX");
     }else if(IsShuttleTool(feature)&&shuttle_){
@@ -1478,6 +1486,7 @@ void OrbitTool::RefreshPause(const DlssScaleControl& dlss,const RenderingOptions
         else if(f==OrbitFeature::DlssScale)value=dlss.value;
         else if(f==OrbitFeature::FogDensity)value=atmosphere.density;
         if(!value)continue;
+        if(f==OrbitFeature::TestClouds){display_.pauseValues[i]=PackOrbitText(*value>.5f?"ON":"OFF");continue;}
         const bool percent=std::string_view(e->unit)=="%";
         const bool scaled=percent&&(def.exterior||def.member||f==OrbitFeature::DlssScale);
         const float step=def.step*(scaled?100.f:1.f);

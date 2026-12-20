@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <climits>
 #include <iterator>
+#include <unordered_map>
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 #include <ktx.h>
@@ -327,7 +328,11 @@ static std::vector<std::byte> ImageBytes(const cgltf_image& image,const std::fil
     std::string decoded;for(size_t i=0;i<uri.size();i++){if(uri[i]=='%'&&i+2<uri.size()){int a=hex(uri[i+1]),b=hex(uri[i+2]);if(a<0||b<0)AssetFail("glTF URI escape");decoded.push_back(char(a*16+b));i+=2;}else decoded.push_back(uri[i]);}
     return ReadBytes((folder/Wide(decoded.c_str())).wstring());
 }
-SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames,bool liveRig) {
+SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames,bool liveRig,std::vector<uint32_t>* instanceNodes) {
+    if(instanceNodes){
+        if(!liveRig||keepMeshNodeNames)AssetFail("Instance nodes require a live rig");
+        instanceNodes->clear();
+    }
     AssetImportScope recover;
     std::filesystem::path baked;
     // Only GLB files proven to contain all dependencies are ever published.
@@ -445,7 +450,7 @@ SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames,bool liv
             result.assetDegraded=true;
             // Keep authored geometry, textures and PBR values while migration is incomplete.
             // Identity remains zero and structured reflection is not admitted by default.
-            if(unclassified.emplace(slot,std::string(nodeName)).second){
+            if(unclassified.emplace(slot,instanceNodes?std::string{}:std::string(nodeName)).second){
                 const auto& name=result.materialNames[slot];
                 const auto message=std::string("material_unclassified source=")+Utf8(std::filesystem::path(path).filename().wstring())+
                     " node="+std::string(nodeName)+" slot="+(name.empty()?"$default":name)+" action=preserve_authored\r\n";
@@ -463,10 +468,28 @@ SceneData LoadSceneGLTF(const std::wstring& path,bool keepMeshNodeNames,bool liv
         variants.emplace_back(id,index);
         return index;
     };
+    // The caller supplies the per-object pose separately. Only references to
+    // the very same rigid primitive can then share their immutable geometry.
+    std::unordered_map<const cgltf_primitive*,uint32_t> rigidRanges;
     auto visit=[&](auto&& self,const cgltf_node* node)->void {
         uint32_t nodeIndex=uint32_t(node-data->nodes);float matrix[16];cgltf_node_transform_world(node,matrix);XMFLOAT4X4 raw;memcpy(&raw,matrix,sizeof(raw));auto world=XMLoadFloat4x4(&raw)*XMMatrixScaling(1,1,-1);
         if(node->mesh)for(size_t j=0;j<node->mesh->primitives_count;j++){
             const auto& primitive=node->mesh->primitives[j];bool dynamic=animated[nodeIndex]||node->skin||primitive.targets_count;
+            if(instanceNodes){
+                instanceNodes->push_back(nodeIndex);
+                if(!node->skin&&!primitive.targets_count){
+                    const auto [entry,firstUse]=rigidRanges.emplace(&primitive,uint32_t(result.meshes.ranges.size()));
+                    if(!firstUse){
+                        RenderObject part{};
+                        part.mesh=entry->second;
+                        part.material=resolveMaterial(primitive.material?uint32_t(primitive.material-data->materials):defaultMaterial,node->name?node->name:"");
+                        part.id=uint32_t(result.objects.size());
+                        part.flags=DynamicObject|DeformedObject|NoCollision;
+                        result.objects.push_back(part);
+                        continue;
+                    }
+                }
+            }
             MeshRange range{};range.firstVertex=uint32_t(result.meshes.vertices.size());range.firstIndex=uint32_t(result.meshes.indices.size());range.firstMeshlet=uint32_t(result.meshes.meshlets.size());
             Primitive(result.meshes,primitive,dynamic?XMMatrixScaling(1,1,-1):world);FinishRange(result.meshes,range);MeshMotion motion;
             result.meshes.skin.resize(result.meshes.vertices.size());

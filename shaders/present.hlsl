@@ -427,16 +427,7 @@ float3 CosmicBackground(float3 ray){
     float starVisibility=1.f;
     if(nativeSky.z>0.f){
         const float3 sd=normalize(solarSun.xyz-eye[0].xyz);
-        const float h=max(0.f,SkyVertical(ray));
-        const float horizon=exp(-h*5.f);
-        const float light=smoothstep(-.309f,.06f,SkyVertical(sd));
-        const float day=smoothstep(-.10f,.18f,SkyVertical(sd));
-        const float dusk=light*(1.f-day);
-        const float3 blue=lerp(float3(.48f,.67f,.83f),float3(.10f,.34f,.70f),1.f-horizon);
-        const float forward=pow(saturate(dot(ray,sd)),8.f);
-        const float3 warm=lerp(float3(.055f,.09f,.19f),float3(.65f,.23f,.055f),horizon*(.35f+.65f*forward));
-        background=day*(blue+float3(.12f,.10f,.07f)*horizon*forward)+dusk*warm+
-            nativeSky.x*float3(.001f,.002f,.005f);
+        background=DaySkyRadiance(ray,sd);
         starVisibility=1.f-smoothstep(-.309f,-.07f,SkyVertical(sd));
     }
     if(earthMap.y!=0u){
@@ -889,6 +880,10 @@ Present Tonemap(Out i){
         if(!globe){
             CompositeSun(i,fieldRay,color,distance,depth);
             CompositeMoon(i,fieldRay,color,distance,depth);
+            [branch]if(vehicleWeather.y>0.f&&sky&&nativeSky.z>0.f){
+                const float3 sd=normalize(solarSun.xyz-eye[0].xyz);
+                color=GarageCloudLayer(color,fieldRay,sd,0.f);
+            }
         }
         // Full native geometry contributes true scene depth and shading;
         // translucent sky objects are blended on top of its actual raster.

@@ -267,7 +267,14 @@ inline constexpr Entry shipCruiseGlass[]={
     {"CONDENSATION",F::ShipCondensationRate,1,12,1,3,Optical,"GOUTTES TOUTE VERRIERE","AU DESSUS DE 110 M","/S"}};
 inline constexpr Entry technicalSoil[]={
     {"COHESION",F::SoilCohesion,50.f,200.f,1.f,100.f,Geometry,"COHESION DES MATIERES","REGLAGE LIVE / SET","%"}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SOL TECHNIQUE",technicalSoil,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview}};
+inline constexpr Entry vehicleFinish[]={
+    {"VERNIS",F::VehicleCoat,0,100,5,85,Optical,"PEINTURE ET PLASTIQUE","REGLAGE LIVE / SET","%"},
+    {"REFLET CIEL",F::VehicleSky,0,100,5,85,Optical,"HORIZON ET CIEL","REGLAGE LIVE / SET","%"},
+    {"ECLAT ROUES",F::WheelShine,0,100,5,80,Optical,"JANTES ET CHROMES","REGLAGE LIVE / SET","%"},
+    {"GOMME CHAUDE",F::TyreSheen,0,100,5,75,Optical,"LUSTRE SELON USAGE","REGLAGE LIVE / SET","%"},
+    {"NUAGES TEST",F::TestClouds,0,100,100,0,Optical,"0 OFF / 100 ON","REGLAGE LIVE / SET","%"},
+    {"COUVERTURE",F::CloudCover,0,100,5,55,Optical,"DENSITE DES NUAGES","REGLAGE LIVE / SET","%"}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SOL TECHNIQUE",technicalSoil,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview},{"FINITION",vehicleFinish,Optical}};
 inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview},{"OUTPUT",std::span<const Entry>{},Overview}};
 inline constexpr Entry immersionSteamVR[]={
     {"WORLD SCALE",F::ImmersionSteamVR,50.f,200.f,1.f,100.f,Optical,"TRACKING / STYLE","50-200% / SET","%"}};
@@ -296,7 +303,7 @@ inline constexpr bool LiveEntry(unsigned root,unsigned group,F f){
         case 3:return group==0||group==3||group==4;
         case 4:return f==F::ForestInsects||f==F::HumanGhosts||f==F::FireflyPower||
             f==F::MicroFireflyGain||f==F::MicroFireflyRange||f==F::FireflyGuide||f==F::FireflyBodyGain;
-        case 5:return f==F::BigRedHeadlamp||f==F::BigRedLensGain||f==F::BigRedTail||f==F::BigRedBrake||
+        case 5:return group==10||f==F::BigRedHeadlamp||f==F::BigRedLensGain||f==F::BigRedTail||f==F::BigRedBrake||
             f==F::BikeHeadlamp||f==F::BikeLensGain||f==F::BikeTail||f==F::BikeBrake||
             (group==7&&f!=F::ShipBeamSamples);
         case 6:return f!=F::FirShare&&f!=F::SpruceShare;

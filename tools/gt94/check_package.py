@@ -25,6 +25,13 @@ for node in g['nodes'][1:]:
     assert mesh['name'] == node['name']
     for part in mesh['primitives']:
         pos = g['accessors'][part['attributes']['POSITION']]
+        if g['materials'][part['material']]['name'] != 'Phosphore':
+            normal = g['accessors'][part['attributes']['NORMAL']]
+            assert normal['count'] == pos['count'] and normal['type'] == 'VEC3'
+            assert normal['componentType'] == 5126
+            offset = 28 + size + g['bufferViews'][normal['bufferView']]['byteOffset']
+            for x,y,z in struct.iter_unpack('<fff', data[offset:offset+12*normal['count']]):
+                assert .999 < x*x+y*y+z*z < 1.001
         idx = g['accessors'][part['indices']]
         assert idx['componentType'] == 5125 and idx['count'] % 3 == 0
         start = 28 + size + g['bufferViews'][idx['bufferView']]['byteOffset']

@@ -830,7 +830,7 @@ float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 
 }
 float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
                   uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
-                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f){
+                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f,float2 coat=float2(0,1)){
 
 
     if(light.colorPower.w<=0||all(light.colorPower.rgb==0))return 0;
@@ -872,7 +872,13 @@ float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughn
             falloff*=saturate((dot(-direction,light.directionOuter.xyz)-light.directionOuter.w)/max(.00001,light.parameters.x-light.directionOuter.w));
         if(falloff<=0)return bounce;
     }
-    const float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,light.colorPower.rgb*light.colorPower.w*falloff,dielectricF0,diffuseTransmission,specularScale);
+    const float3 incident=light.colorPower.rgb*light.colorPower.w*falloff;
+    float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,incident,dielectricF0,diffuseTransmission,specularScale);
+    // Share the sun visibility test with the underlying paint.
+    [branch]if(coat.x>0.f){
+        const float fc=.04f+.96f*pow(1.f-saturate(dot(v,normalize(v+direction))),5.f);
+        unshadowed=unshadowed*(1.f-coat.x*fc)+coat.x*BRDF(0.f.xxx,coat.y,0.f,n,v,direction,incident,.04f,1.f);
+    }
     if(all(unshadowed<=0.f))return bounce;
     const float3 lightSideNormal=diffuseTransmission>0.f&&dot(n,direction)<0.f?-n:n;
     float shadow=Visibility(p,TracePoint(fromEye,eyeIndex),delta,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
@@ -1452,6 +1458,29 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     [branch]if(IsHelperLane()){
         ColorOut helper;helper.direct=0.f;helper.reflection=0.f;return helper;
     }
+    const uint finish=s.extra.w;
+    const bool vehicle=finish>=32u&&finish<=45u;
+    float2 coat=float2(0.f,1.f);
+    [branch]if(vehicle){
+        if(finish==32u||finish==33u){
+            coat=float2(vehicleFinish.x*s.opticalLayers.x,s.opticalLayers.y);
+            if(finish==32u){
+                // Candy flake base shifts to forest green below the shoulder.
+                const float skyFacing=smoothstep(-.45f,.85f,SkyVertical(n));
+                base*=lerp(1.f.xxx,lerp(float3(.26f,.54f,.72f),float3(1.52f,1.43f,1.f),skyFacing),coat.x);
+                metal=lerp(metal,.32f,coat.x);
+                roughness=lerp(roughness,.32f,coat.x);
+            }
+        }else if(finish==34u||finish==35u){
+            roughness=lerp(roughness,min(roughness,finish==34u?.145f:.26f),vehicleFinish.z);
+        }else if(finish>=40u){
+            const float warmth=finish==40u?vehicleTyres.x:finish==41u?vehicleTyres.y:
+                finish==43u?vehicleTyres.z:finish==44u?vehicleTyres.w:vehicleWeather.x;
+            const float sheen=vehicleFinish.w*warmth;
+            roughness=lerp(roughness,.37f,sheen);
+            base*=1.f-.19f*sheen;
+        }
+    }
     float3 color=base*(.026+.018*saturate(SkyVertical(n)))*occlusion*SkyAmbient()+emission;
     if(barren){
         const bool snow=round(i.uv1.y)==16.f||round(i.uv1.y)==22.f;
@@ -1511,7 +1540,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(HasGlobalSun&&s.extra.w!=1u)
         color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,globalSun,LightCount,
                           s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,
-                          i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z);
+                          i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z,coat);
 
     // Admission and reflected detail are separate. Diffuse materials never
     // request a scene image. Broad finishes use the existing low-frequency
@@ -1553,7 +1582,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 opticalEnvironment=s.extra.w==17u?
             lerp(float3(.020f,.034f,.046f),float3(.16f,.23f,.34f),
                  smoothstep(-.1f,.8f,mirrorDirection.y))*SkyAmbient():environment;
-        color+=opticalEnvironment*weight*(1.f-detail);
+        [branch]if(vehicle&&!indoors&&nativeSky.z>0.f){
+            [branch]if(vehicleFinish.y>0.f){
+                const float fc=coat.x*(.04f+.96f*pow(1.f-saturate(dot(n,v)),5.f));
+                const float3 sky=GarageEnvironment(mirrorDirection,lerp(roughness,coat.y,coat.x));
+                color+=sky*(weight*(1.f-fc)+fc)*vehicleFinish.y*occlusion;
+            }
+        }else color+=opticalEnvironment*weight*(1.f-detail);
         [branch]if(detail>0.f){
             reflective=true;
             RayDesc ray;

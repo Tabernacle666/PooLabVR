@@ -3586,6 +3586,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // R3 shares the pedestrian noclip binding. Only a seated rider gets this view.
             if((viewPresses&1u)||frame.input.Pressed(actions.noclip,1u))bigRedThirdPerson=!bigRedThirdPerson;
             if(auto* gt=vehicles->RiderGT())gt->Exterior(bigRedThirdPerson);
+            if(auto* truck=vehicles->RiderTruck())truck->Exterior(bigRedThirdPerson);
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
@@ -3604,11 +3605,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 auto right=EarthFreeRoam()?EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon):WorldPoint{1,0,0};
                 right=right*(1./right.Length());
                 const auto forward=cross(right,up);
-                constexpr float distance=4.5f;
+                const float distance=vehicles->RiderTruck()?9.f:4.5f;
                 const float horizontal=distance*std::cos(bigRedOrbitPitch);
                 float orbitHeading=bigRedOrbitYaw;
-                if(const auto* gt=vehicles->RiderGT()){
-                    const auto heading=gt->Heading();
+                if(vehicles->RiderTruck()||vehicles->RiderGT()){
+                    const auto heading=vehicles->RiderTruck()?vehicles->RiderTruck()->Heading():vehicles->RiderGT()->Heading();
                     orbitHeading-=float(std::atan2(EarthGeo::Dot(heading,right),EarthGeo::Dot(heading,forward)));
                 }
                 const auto offset=right*(horizontal*std::sin(orbitHeading))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(orbitHeading));

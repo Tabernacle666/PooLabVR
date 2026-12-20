@@ -371,6 +371,7 @@ public:
     }
     void IdleInteraction(const FrameInput& frame){const auto& a=StandardVrActions();rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);previousTime_=0;}
     void BindTuning(const BigRedTuning& t){bike_.settings=&t;}
+    std::array<double,3> TyreWork()const{return {bike_.speed, std::max(demand_.frontBrake,demand_.rearBrake), bike_.wheel*.323-bike_.speed};}
     BigRedTelemetry Telemetry()const{return {float(bike_.Rpm()),int(bike_.gear),bike_.engineRunning,float(bike_.speed),float(bike_.pitch),float(demand_.clutch),float(std::max(demand_.frontBrake,demand_.rearBrake)),headlampOn_,rider_.Seated(),bike_.missed>0.};}
     void BindSurface(Planet body,double half){road_.emplace();road_->surface={body,half};}
     uint32_t RoadRoot()const{return root_;}

@@ -9,9 +9,10 @@ from collections import defaultdict
 groups=defaultdict(dict)
 pivots={}
 materials={}
-def put(group,material,pivot,vs,fs):
+def put(group,material,pivot,vs,fs,normals=()):
     pivots[group]=pivot
-    verts,indices=groups[group].setdefault(material,([],[]))
+    verts,indices,ns=groups[group].setdefault(material,([],[],[]))
+    ns.extend((y,z,x) for x,y,z in normals)
     base=len(verts)
     verts.extend((y-pivot[0],z-pivot[1],x-pivot[2]) for x,y,z in vs)
     indices.extend(base+i for f in fs for i in f)
@@ -61,13 +62,18 @@ def collect(rally):
             pivot=(0,.628,-1.768)
         elif name in ('SUNNY','AUTO','LIVE','WINDOWS','RESCUE','LIGHTS','WHEELS'):group='CRT'
         bymat=defaultdict(list)
+        # Split only along Blender corner normals, including the bevels.
+        # Keep the original triangles and pivots in both wheel sets.
+        corners=me.corner_normals
         for tri in me.loop_triangles:
-            if tri.area>1e-12:bymat[tri.material_index].append(tri.vertices[:])
+            if tri.area>1e-12:
+                bymat[tri.material_index].append([(v,corners[l].vector[:]) for v,l in zip(tri.vertices,tri.loops)])
         for k,faces in bymat.items():
             m=material(me.materials[k])
             ids=sorted({i for f in faces for i in f})
             lookup={idx:i for i,idx in enumerate(ids)}
-            put(group,m,pivot,[me.vertices[i].co[:] for i in ids],[[lookup[i] for i in f] for f in faces])
+            put(group,m,pivot,[me.vertices[i].co[:] for i,n in ids],
+                [[lookup[i] for i in f] for f in faces],[n for i,n in ids])
         ev.to_mesh_clear()
 def panel(g,x,y,z,w,h):
     put(g,'Phosphore',zero,[(x,y+u*w/2,z+v*h/2) for u,v in [(-1,-1),(1,-1),(1,1),(-1,1)]],[(0,1,2),(0,2,3)])
@@ -122,9 +128,13 @@ def export():
         return len(doc['accessors'])-1
     for g,parts in groups.items():
         prim=[]
-        for mat,(vs,fs) in parts.items():
+        for mat,(vs,fs,ns) in parts.items():
             assert len(fs)>0 and max(fs)<len(vs)
-            prim.append(dict(attributes=dict(POSITION=accessor(vs,True)),indices=accessor(fs,False),material=list(materials).index(mat)))
+            attributes=dict(POSITION=accessor(vs,True))
+            if ns and mat!="Phosphore":
+                assert len(ns)==len(vs)
+                attributes['NORMAL']=accessor(ns,True)
+            prim.append(dict(attributes=attributes,indices=accessor(fs,False),material=list(materials).index(mat)))
         doc['nodes'][0]['children'].append(len(doc['nodes']))
         doc['nodes'].append(dict(name=g,mesh=len(doc['meshes']),translation=pivots[g]))
         doc['meshes'].append(dict(name=g,primitives=prim))
