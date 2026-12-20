@@ -8,9 +8,15 @@
 
 Utiliser un dossier dédié, Windows x64, Visual Studio avec C++ et SDK Windows, CMake 3.24 ou plus récent, un pilote NVIDIA avec CLAS et PTLAS, et un casque connecté au runtime OpenXR actif. Le premier lancement télécharge et vérifie les versions fixées de meshoptimizer, OpenXR, NVAPI, Agility SDK et DXC. Le répertoire build conserve les dépendances.
 
+Dans le lanceur OASIS, choisir **Torque → Pull → Compiler → Jouer**. **Compiler** exécute `build.bat` sans ouvrir le casque. Le lanceur vérifie `build/bin/Release/OASIS.exe` et inscrit son identité. **Jouer** ouvre la stratégie avec cet exécutable. Les sauvegardes, réglages et mesures restent dans `build/bin`.
+
+En ligne de commande, indiquer le mode pour compiler puis jouer directement.
+
 | Commande | Résultat |
 | --- | --- |
-| `run.bat` | Un cube de 36 cm, un tour en 24 s. Aucun HUD. |
+| `build.bat` | Compile uniquement. |
+| `run.bat` | Stratégie si le lanceur a validé la révision courante, cube sinon. |
+| `run.bat cube` | Un cube de 36 cm, un tour en 24 s. Aucun HUD. |
 | `run.bat torque` | Un astrolabe animé et des orbites de sphères et d’anneaux, avec un HUD fixe. |
 | Stick horizontal Touch ou flèches gauche et droite | Diminue ou augmente la charge. Revenir au centre conserve le réglage. |
 | Échap | Quitte la session. |
