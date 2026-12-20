@@ -52,7 +52,7 @@ struct Frame {
 // Synthetic 90 degree symmetric frusta, IPD 64 mm, 1680x1760.
 // Conservative sphere about anchor includes off-centre meshes and tagged scales.
 inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& cuts,
-                    const Pack& pack, float pixels) {
+                    const Pack& pack, float pixels, bool report = true) {
     V right = g.rig.turn({1,0,0}), top = g.rig.turn(up), forward = g.rig.turn({0,0,-1});
     std::vector<std::vector<MG2::Instance>> bins(pack.ranges.size());
     Frame out;
@@ -145,6 +145,7 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
         submitted += uint64_t(d.indexCount)*d.instanceCount;
     }
     if (submitted != tris*3) throw std::logic_error("triangle count");
+    if (!report) return out;
     std::cout << "VK px=" << pixels << " instances=" << out.instances.size()
               << " draws=" << out.draws.size() << " full=" << full
               << " triangles=" << tris << " terrain=" << terrain << "\n";

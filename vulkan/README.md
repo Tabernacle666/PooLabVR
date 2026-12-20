@@ -1,10 +1,17 @@
 # Torque sur Quest 3S autonome
 
-Étude sur dbd10b3, graine 1993. Le banc prépare les lots Vulkan sur CPU. Il ne crée ni périphérique, ni pipeline, ni image. Le lanceur exécute ce banc. Les modes DX12 restent disponibles avec un argument explicite.
+Banc hors écran sur la graine 1993. Les modes DX12 restent disponibles avec un argument explicite.
+
+## Lecture du rapport
+
+- `Elapsed` conserve le chronomètre initial de simulation, panneau et pages. `MG2 selection 1.1px` mesure la préparation CPU des lots à chaque image simulée. `CPU including MG2` mesure les deux phases ensemble sur la même image, après les 61 premières images. Les durées incluent les allocations temporaires.
+- `GPU draw x2` mesure une seule passe Vulkan 1.1 multivue avec profondeur inversée, deux couches de 1680 × 1760, matériaux opaques et éclairage simplifié. Chaque seuil utilise la pose finale figée, trois passages de chauffe et vingt mesures par horodatages Vulkan. La médiane et le p95 couvrent les deux yeux ensemble. La soumission est synchrone et isolée. Les copies CPU vers GPU, le retour des pixels, le panneau, le son et OpenXR sont exclus. Les données ne prédisent pas la cadence du casque.
+- `Stereo pixels` donne le nombre de pixels écrits dans chaque couche à 1,1 px et le nombre de pixels différents entre elles. Un avertissement signale une couche vide ou deux vues identiques. La première paire est enregistrée dans `build/vulkan-stereo.bmp`. Un contrôle visuel reste nécessaire pour la géométrie et la parallaxe.
+- Sans périphérique Vulkan adapté, les séries CPU restent disponibles. Sans horodatage, le dessin est vérifié sans durée GPU. Sur un périphérique Vulkan de type CPU, seule la coupe 1,1 px est dessinée en 420 × 440 par œil pour validation logicielle. La sélection continue à utiliser la focale de référence.
 
 ## Reproduire
 
-CMake 3.24+, C++20, Git. Le SDK Vulkan est facultatif. CMake utilise les en-têtes installés ou télécharge Vulkan-Headers v1.4.372. VK_HEADERS peut pointer vers le dossier contenant vulkan/vulkan_core.h. Utiliser un dossier de compilation séparé.
+CMake 3.24+, C++20, Git. Le SDK Vulkan est facultatif. CMake télécharge le chargeur volk. CMake utilise les en-têtes installés ou télécharge Vulkan-Headers v1.4.372. VK_HEADERS peut pointer vers le dossier contenant vulkan/vulkan_core.h. Utiliser un dossier de compilation séparé.
 
 ```sh
 cmake -S . -B build/vk -DTORQUE_VK_PROBE=ON -DCMAKE_BUILD_TYPE=Release
@@ -12,7 +19,12 @@ cmake --build build/vk --config Release --parallel
 ./build/vk/TorqueVkProbe
 ```
 
-Avec Visual Studio, lancer build/vk/Release/TorqueVkProbe.exe. Le test utilise la révision meshoptimizer du jeu. Chaque relevé VK est la dernière pose de la série MareeMeasure. Les entrées simulent 72 Hz. Les mesures CPU de la boucle excluent la conversion Vulkan, le son, OpenXR et le GPU.
+Avec Visual Studio, lancer build/vk/Release/TorqueVkProbe.exe. Le test utilise la révision meshoptimizer du jeu. Chaque relevé VK est la dernière pose de la série MareeMeasure. Les entrées simulent 72 Hz. Les shaders SPIR-V sont inclus. Pour régénérer les tableaux avec glslang 15.1.0 depuis la racine du dépôt, utiliser les commandes suivantes.
+
+```sh
+glslang -V --target-env vulkan1.1 -g0 --vn vertCode vulkan/stereo.vert -o vulkan/vert.inc
+glslang -V --target-env vulkan1.1 -g0 --vn fragCode vulkan/stereo.frag -o vulkan/frag.inc
+```
 
 ## Triangles à soumettre pour les deux vues en multiview
 

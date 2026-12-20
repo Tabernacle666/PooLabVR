@@ -1,8 +1,8 @@
 # OASIS · Vulkan
 
-Sur `team/vulkan`, **Compiler** lance `build.bat` et produit `build/bin/Release/OASIS.exe`. **Jouer** lance le banc CPU MG2, puis ouvre `build/vulkan-mg2.txt` dans le Bloc-notes. Le banc mesure la préparation des lots Vulkan sans rendu dans le casque. Le lanceur conserve aussi la sortie dans `.oasis-local/vulkan-run.bat.log` du dossier d’intégration.
+Sur `team/vulkan`, **Compiler** lance `build.bat` et produit `build/bin/Release/OASIS.exe`. **Jouer** lance le banc stéréo Vulkan hors écran, puis ouvre `build/vulkan-mg2.txt` dans le Bloc-notes. Le premier rendu de stratégie produit `build/vulkan-stereo.bmp` avec les vues gauche et droite. L'application mesure le dessin sur le GPU si les horodatages sont disponibles. Ce banc fonctionne sans casque. En cas d'échec Vulkan, le rapport indique la cause et poursuit les mesures CPU. Le lanceur conserve aussi la sortie dans `.oasis-local/vulkan-run.bat.log` du dossier d’intégration.
 
-En ligne de commande, utiliser `build.bat` puis `run.bat`. Prérequis Windows x64, Visual Studio C++, Git et CMake 3.24 ou plus. Le premier build télécharge meshoptimizer et les en-têtes Vulkan si nécessaire. [Méthode et mesures](vulkan/README.md).
+En ligne de commande, utiliser `build.bat` puis `run.bat`. Prérequis Windows x64, Visual Studio C++, Git et CMake 3.24 ou plus. Le premier build télécharge meshoptimizer, volk et les en-têtes Vulkan si nécessaire. [Méthode et mesures](vulkan/README.md).
 
 ## Référence Torque sous DirectX 12
 

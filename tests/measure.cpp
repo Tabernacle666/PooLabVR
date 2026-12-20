@@ -9,7 +9,7 @@ using namespace OASIS;
 using namespace Maree;
 using Clock = std::chrono::steady_clock;
 #ifdef TORQUE_VK_PROBE
-#include "../vulkan/Probe.h"
+#include "../vulkan/Stereo.h"
 #endif
 static void check(bool ok) {
     if (!ok) throw std::logic_error("Invariant Maree");
@@ -48,6 +48,19 @@ int main() {
     for (auto& m : catalog.vertices)
         for (float f : m.normal) check(std::isfinite(f));
     std::array<std::vector<uint32_t>, 3> retired;
+#ifdef TORQUE_VK_PROBE
+    unsigned series=0;
+    auto gpu=std::make_unique<Raster::Stereo>();
+    try {
+        gpu->open();
+        gpu->targets();
+        gpu->shaders();
+        gpu->upload(pack);
+    } catch(const std::exception& e) {
+        std::cout << "Vulkan unavailable: " << e.what() << " (CPU only)" << std::endl;
+        gpu.reset();
+    }
+#endif
     int frame = 0;
     auto simulate = [&](Mode m, int count, bool tunnel = false) {
         if (m == Flight && game->mode != Flight) game->joinShip();
@@ -58,6 +71,10 @@ int main() {
         Input in;
         in.focus = true;
         std::vector<double> sim, hud, submit, total;
+#ifdef TORQUE_VK_PROBE
+        ++series;
+        std::vector<double> selection, combined;
+#endif
 #ifdef __linux__
         std::vector<double> active;
         double longest{}, busyAtLongest{};
@@ -79,13 +96,27 @@ int main() {
             pool.changed.clear();
             scene.world->populate(*scene.world, pool, cuts, old);
             double d = now();
+#ifdef __linux__
+            double busy = cpu() - beginCPU;
+#endif
+#ifdef TORQUE_VK_PROBE
+            // The same frame contributes to both distributions, including allocation
+            // and retirement of the temporary indexed batches.
+            double selectStart = now();
+            Raster::sample(*game, *scene.world, cuts, pack, 1.1f, false);
+            double end = now();
+#endif
             if (j > 60) {
                 sim.push_back(b - a);
                 hud.push_back(c - b);
                 submit.push_back(d - c);
                 total.push_back(d - a);
+#ifdef TORQUE_VK_PROBE
+                selection.push_back(end-selectStart);
+                combined.push_back(end-a);
+#endif
 #ifdef __linux__
-                active.push_back(cpu() - beginCPU);
+                active.push_back(busy);
                 if (d - a > longest) {
                     longest = d - a;
                     busyAtLongest = active.back();
@@ -107,8 +138,18 @@ int main() {
         check(items == pool.live && terrain == (game->outside() ? 1 : 0));
         std::cout << m << (tunnel ? " mine" : "") << " live " << pool.live << " actors " << w.units.size() << "\n";
 #ifdef TORQUE_VK_PROBE
-        for (float px : {1.1f, 1.5f, 2.f})
-            Raster::sample(*game, *scene.world, cuts, pack, px);
+        stats("MG2 selection 1.1px", selection);
+        stats("CPU including MG2", combined);
+        for (float px : {1.1f, 1.5f, 2.f}) {
+            auto batch=Raster::sample(*game, *scene.world, cuts, pack, px);
+            if (gpu) {
+                try { gpu->draw(batch,*game,series,px==1.1f); }
+                catch(const std::exception& e) {
+                    std::cout << "Vulkan draw failed: " << e.what() << " (CPU only)" << std::endl;
+                    gpu.reset();
+                }
+            }
+        }
 #endif
         stats("Simulation", sim);
         stats("HUD", hud);
