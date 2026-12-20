@@ -189,13 +189,23 @@ class Deployment:
                             'sur la version 0.3 ou plus récente puis clique sur OK.') from error
             raise
         rows = text.splitlines()
-        if (len(text) > 48000 or not 3 <= len(rows) <= 67
-                or rows[0] != 'OASIS_MUSEUM_03,unix,verdict,saturated,rooms,width,height,target_hz'
-                or not re.fullmatch(r'tour,[0-9]+,(SATURATION|FAILED_NO_SATURATION|INCOMPLETE),[0-5],5,[0-9]+,[0-9]+,72', rows[1])
-                or rows[2] != 'room,level,units,amount,frames,seconds,fps,late,worst_interval_ms,cpu_prepare_record_submit_ms,gpu_ms,exit'
-                or any(not re.fullmatch(r'[1-5],[0-9]+,(cups|butterflies|glass|draws|harmonics),'
-                                        r'[0-9]+,[0-9]+,[0-9.]+,[0-9.]+,[0-9]+,[0-9.]+,[0-9.]+,[0-9.]*,'
-                                        r'(step|guard|saturated|ceiling|interrupted)', line) for line in rows[3:])):
+        extended = text.startswith('OASIS_MUSEUM_04,')
+        version, rooms = ('04', 10) if extended else ('03', 5)
+        units = 'cups|butterflies|glass|draws|harmonics'
+        if extended:
+            units += '|fetches|mirrors|plants|ants|sources'
+        metrics = 'triangles_per_view,active,' if extended else ''
+        extra = r'[0-9.]+,[0-9.]+,' if extended else ''
+        summary = r'tour,[0-9]{1,10},(SATURATION|FAILED_NO_SATURATION|INCOMPLETE),([0-9]|10),'
+        sample = re.compile(r'([1-9]|10),([0-9]|10),(' + units + r'),'
+                            r'[0-9]+,[0-9]+,[0-9.]+,[0-9.]+,[0-9]+,[0-9.]+,[0-9.]+,[0-9.]*,'
+                            + extra + r'(step|guard|saturated|ceiling|interrupted|error|timeout|restart)')
+        if (len(text) > 48000 or not 3 <= len(rows) <= 3 + rooms * 11
+                or rows[0] != f'OASIS_MUSEUM_{version},unix,verdict,saturated,rooms,width,height,target_hz'
+                or not re.fullmatch(summary + str(rooms) + r',[0-9]+,[0-9]+,72', rows[1])
+                or int(rows[1].split(',')[3]) > rooms
+                or rows[2] != 'room,level,units,amount,frames,seconds,fps,late,worst_interval_ms,cpu_prepare_record_submit_ms,gpu_ms,' + metrics + 'exit'
+                or any(not sample.fullmatch(line) or int(line.partition(',')[0]) > rooms for line in rows[3:])):
             raise RuntimeError('Rapport du musée non reconnu. Copie locale conservée.')
         path = journal().with_name('quest3s-musee.csv')
         tmp = path.with_suffix('.tmp')
@@ -207,7 +217,10 @@ class Deployment:
         fields = rows[1].split(',')
         stamp = datetime.fromtimestamp(int(fields[1])).strftime('%d/%m %H:%M')
         result = {'INCOMPLETE': 'Visite interrompue', 'FAILED_NO_SATURATION': 'Échec · aucune saturation',
-                  'SATURATION': f'{fields[3]} salle(s) saturée(s) sur 5'}[fields[2]]
+                  'SATURATION': f'{fields[3]} salle(s) saturée(s) sur {rooms}'}[fields[2]]
+        skipped = sum(line.endswith((',restart', ',error', ',timeout')) for line in rows[3:])
+        if skipped:
+            result += f' · {skipped} hors mesure'
         log(f'Musée · {stamp} · {result} · {path.name}\n{text}')
         return f'{stamp} · {result}'
 

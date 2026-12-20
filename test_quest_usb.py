@@ -65,6 +65,21 @@ class QuestUSB(unittest.TestCase):
         self.assertIn('1000', path.read_text())
         self.assertFalse(any('install' in args or 'am' in args for args in self.calls))
 
+    def test_ten_rooms_full_and_recovery(self):
+        units = 'cups butterflies glass draws harmonics fetches mirrors plants ants sources'.split()
+        self.csv = ('OASIS_MUSEUM_04,unix,verdict,saturated,rooms,width,height,target_hz\n'
+                    'tour,1797780000,SATURATION,10,10,1680,1760,72\n'
+                    'room,level,units,amount,frames,seconds,fps,late,worst_interval_ms,cpu_prepare_record_submit_ms,gpu_ms,triangles_per_view,active,exit\n'
+                    + '\n'.join(f'{i},{j},{unit},1,18,0.500,36.000,18,27.800,1.2,,6.000,1.000,'
+                                + ('saturated' if j==10 else 'step')
+                                for i,unit in enumerate(units,1) for j in range(11)))
+        self.assertIn('10 salle(s) saturée(s) sur 10',self.job.report())
+        self.csv = self.csv.replace('SATURATION,10,10', 'SATURATION,9,10').replace(',saturated\n', ',restart\n', 1)
+        self.assertIn('1 hors mesure',self.job.report())
+        self.csv += '\n11,0,cups,0,0,0,0,0,0,0,,0,0,error'
+        with self.assertRaises(RuntimeError):
+            self.job.report()
+
     def commit(self):
         ws.git(self.root, 'add', '.')
         ws.git(self.root, 'commit', '-m', 'test')
