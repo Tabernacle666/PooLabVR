@@ -10,6 +10,7 @@
 #include <fstream>
 #include <filesystem>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 namespace OASIS {
 namespace { VrInputActions standardVrActions;constexpr std::array<float,4> stanceOffsets{-1.15f,-.72f,-.36f,0.f}; }
@@ -61,7 +62,82 @@ void StandardVrInput::Anchor(const Pose& p,bool stage,XMFLOAT4X4& trackingToWorl
     }
     anchored_=true;anchorPending_=false;++trackingRevision_;locomotionTime_=0;
 }
-VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXMMATRIX transform,XMFLOAT2 turn){
+static WorldPoint PoseForwardRay(const Pose& pose){
+    const auto v=TransformDirection({0,0,1},Matrix(pose));
+    return {v.x,v.y,v.z};
+}
+
+double StandardVrInput::EarthFloor(WorldPoint point)const{
+    const auto& body=building_->Territory().Body();
+    if(const auto floor=building_->LocalMatterFloor(point))return body.Altitude(*floor);
+    const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
+    if(const auto ground=surface.RadialContact(point))return body.Altitude(*ground);
+    return ActiveEarthAtlas->At(point-body.center).height;
+}
+
+void StandardVrInput::PrepareArrival(){
+    const auto& body=building_->Territory().Body();
+    const auto head=solarPassage_.WorldHead();
+    if(!earthFlight_.WantsLanding(body.Altitude(head)-EarthFloor(head)))return;
+    const auto up=body.Up(head);
+    solarPassage_.FollowUp({float(up.x),float(up.y),float(up.z)});
+    const auto f=TransformDirection({0,0,1},XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation());
+    const auto arrival=EarthArrival::Plan(body,*ActiveEarthAtlas,head,{f.x,f.y,f.z},
+        [this](WorldPoint p){return EarthFloor(p);},
+        [this](WorldPoint p,double r){return vehicles_&&vehicles_->ArrivalClear(*building_,p,r);});
+    if(!arrival||!vehicles_->AwaitArrival(body,*arrival)){
+        earthFlight_.CancelArrival();
+        DiagnosticLine("earth_arrival=unavailable\r\n");
+        return;
+    }
+    if(ActivePlanetSoil)ActivePlanetSoil->Admit(arrival->site);
+    building_->ResetVrBody();
+    earthFlight_.BeginLanding(body,head,arrival->site);
+    DiagnosticLine("earth_arrival=begin seconds=3 vehicle=fourtrax idle=1\r\n");
+}
+
+void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){
+    const auto& a=StandardVrActions();
+    const auto local=XMMatrixRotationY(-earthFlight_.Heading())*XMMatrixRotationX(-earthFlight_.NeutralPitch());
+    EarthFlight::Hands hands{};
+    for(unsigned i=0;i<2;++i){
+        const auto& grip=input.PoseState(a.handPose,i);
+        const auto p=TransformDirection(grip.pose.p,local);
+        hands[i]={{p.x,p.y,p.z},input.Analog(a.grab,i),grip.tracked};
+    }
+    const auto tangent=XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
+    const auto r=TransformDirection({1,0,0},tangent);
+    const auto n=TransformDirection({0,0,1},tangent);
+    const auto next=earthFlight_.Manipulate(building_->Territory().Body(),solarPassage_.WorldHead(),
+        {r.x,r.y,r.z},{n.x,n.y,n.z},hands,elapsed,[this](WorldPoint p){return EarthFloor(p);});
+    solarPassage_.SetWorldHead(next);
+    if(!EarthInHand()){
+        building_->ResetVrBody();
+        DiagnosticLine("earth_flight=return forward=down\r\n");
+    }
+}
+
+void StandardVrInput::PlaceEarthGloves(std::array<std::optional<Pose>,HandCount>& gloves,
+                                        std::array<RelativePoint,HandCount>& low)const{
+    // Virtual hands use the same centred frame as the orbital controls.
+    const auto view=XMMatrixRotationX(XM_PIDIV2)*XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
+    constexpr float depth=.38f;
+    for(unsigned i=0;i<2;++i){
+        const double weight=earthFlight_.Reach(i);
+        if(!gloves[i]||weight==0.)continue;
+        const float x=float(earthFlight_.GloveSide(depth))*(i?1.f:-1.f);
+        const auto d=TransformDirection({x,-.06f,depth},view);
+        const auto target=solarPassage_.WorldHead()+WorldPoint{d.x,d.y,d.z};
+        auto& pos=gloves[i]->p;
+        const auto real=WorldPoint{pos.x,pos.y,pos.z}+WorldPoint{low[i].x,low[i].y,low[i].z};
+        const auto split=SplitPosition(real+(target-real)*weight);
+        pos={split.high.x,split.high.y,split.high.z};
+        low[i]=split.low;
+    }
+}
+
+VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXMMATRIX transform,XMFLOAT2 turn,
+                                      std::optional<double> earthFloor){
     if(!locomotionEnabled_&&!heightAdjustEnabled_){locomotionTime_=0;locomotionFocused_=false;return {};}
     double dt=locomotionTime_?double(input.targetDisplayTime-locomotionTime_)*1e-9:0;locomotionTime_=input.targetDisplayTime;
     bool advance=input.focused&&locomotionFocused_&&dt>0&&dt<=.25;locomotionFocused_=input.focused;
@@ -94,8 +170,23 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
         }
         const auto move=solarEntryBrake_?XMFLOAT2{}:input.Vector(StandardVrActions().move);
         const float grip=std::clamp(input.Analog(StandardVrActions().grab,0u),0.f,1.f);
-        const float boost=solarSystem_?1.f+19.f*grip:1.f;
-        shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),locomotion_.speed*boost*float(dt));
+        const float fastGrip=std::clamp(input.Analog(StandardVrActions().grab,1u),0.f,1.f);
+        if(earthFloor){
+            const auto head=solarPassage_.WorldHead();
+            const auto& body=building_->Territory().Body();
+            const auto motion=earthFlight_.Travel(body.Altitude(head)-*earthFloor,
+                move.x,move.y,grip,fastGrip,dt);
+            if(motion.radial){
+                if(earthFlight_.Pitch()==0.)earthFlight_.CenterOn(PoseForwardRay(raw));
+                right=TransformDirection({1,0,0},XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation());
+            }
+            const auto d=motion.Displacement(body.Up(head),{forward.x,forward.y,forward.z},{right.x,right.y,right.z});
+            shift={float(d.x),float(d.y),float(d.z)};
+        }else{
+            const float speed=EarthFreeRoam()?(10.f+90.f*grip)/3.6f:
+                locomotion_.speed*(solarSystem_?1.f+19.f*grip:1.f);
+            shift=Scale(Add(Scale(right,move.x),Scale(forward,move.y)),speed*float(dt));
+        }
         // Independent benchmark input: use the ordinary focused locomotion
         // step, not the LOD/PRISM branch or an absolute camera trajectory.
         if(benchmarkForward_&&!freeFlight){
@@ -104,6 +195,7 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
             benchmarkCommanded_+=step;
         }
         yaw=turn.x*locomotion_.yawSpeed*float(dt);
+        if(earthFloor)yaw*=earthFlight_.TurnGain();
         if(spaceFlight)pitch=-turn.y*locomotion_.yawSpeed*float(dt);
     }
     float dy=0.f;
@@ -200,14 +292,37 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     }
     const auto move=input.Vector(StandardVrActions().move);
     if(move.x==0.f&&move.y==0.f)solarEntryBrake_=false;
+    const bool earth=EarthFreeRoam()&&building_&&!buildingGravity_&&!aboard&&!benchmarkForward_&&!lodTour_;
+    if(!earth)earthFlight_.Reset();
+    bool framed=false;
     if(raw){
         const double elapsed=input.solarTime-lastSolarTime_;
         const bool starting=!anchored_||initialPosePending_;
         const bool continuous=input.focused&&!starting&&!boardShuttle&&!anchorPending_&&!solarRecenterPending_&&trackingContinuous_&&
             elapsed>0.&&elapsed<=.25;
-        if(continuous){
+        if(continuous&&earthFlight_.Landing()){
+            // The route owns locomotion. OpenXR still applies the live head
+            // orientation and the stereo eye offsets on the descending rig.
+            const auto& body=building_->Territory().Body();
+            solarPassage_.SetWorldHead(earthFlight_.Descend(body,elapsed));
+            locomotionTime_=input.targetDisplayTime;
+            if(!earthFlight_.Landing()){
+                building_->ResetVrBody();
+                buildingGravity_=true;betaPosture_=0;betaPostureOffset_=0.f;
+                respawnGripLock_=landingRelease_=true;
+                ++trackingRevision_;
+                DiagnosticLine("earth_arrival=landed\r\n");
+            }
+        }else if(continuous&&EarthInHand()){
+            MoveEarthView(input,elapsed);
+            solarPassage_.Advance({},Sub(raw->p,lastSolarRaw_.p),lastSolarTime_,input,false,true,
+                                  earthFlight_.ViewPitch(),earthFlight_.Heading());
+            locomotionTime_=input.targetDisplayTime;
+        }else if(continuous){
+            std::optional<double> earthFloor;
+            if(earth)earthFloor=EarthFloor(solarPassage_.WorldHead());
             auto travel=aboard?shuttle_->Advance(elapsed,solarPassage_,lastSolarRaw_):
-                Locomotion(input,*raw,solarPassage_.TrackingToFrame(*raw),turn);
+                Locomotion(input,*raw,solarPassage_.TrackingToFrame(*raw),turn,earthFloor);
             if(lodTour_&&!aboard){
                 // Only the horizontal command is scripted. All tracking,
                 // rotation, gravity and collision use the normal V03 path.
@@ -218,7 +333,8 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             }
             if(aboard){locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;}
             const auto beforeTurn=solarPassage_.RigRotation();
-            solarPassage_.Advance(travel,Sub(raw->p,lastSolarRaw_.p),lastSolarTime_,input,aboard,!aboard&&building_);
+            solarPassage_.Advance(travel,Sub(raw->p,lastSolarRaw_.p),lastSolarTime_,input,aboard,!aboard&&building_,
+                                  earthFlight_.ViewPitch(),earthFlight_.Heading());
             if(building_&&!aboard&&solarPassage_.Sphere()==0u){
                 if(input.crossingCount)building_->ResetVrBody();
                 if(liftStep)building_->RequestVrLift(solarPassage_.LocalHead(),liftStep);
@@ -237,13 +353,27 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 const auto corrected=building_->MoveTrackedBody(solarPassage_.WorldHead(),travel.meters,elapsed,
                     buildingGravity_,turnDelta,betaPostureEnabled_?1.65f+betaPostureOffset_:1.65f);
                 solarPassage_.SetWorldHead(corrected);
+                if(earthFloor){
+                    const auto& body=building_->Territory().Body();
+                    const double previousPitch=earthFlight_.Pitch();
+                    solarPassage_.SetWorldHead(earthFlight_.AfterTravel(body,corrected,
+                        body.Altitude(corrected)-*earthFloor,elapsed));
+                    solarPassage_.RebaseHeading(earthFlight_.FrameAscent(PoseForwardRay(*raw),previousPitch));
+                    if(EarthInHand()){
+                        framed=true;
+                        building_->ResetVrBody();
+                        if(orbit_)orbit_->Suspend();
+                    }
+                }
             }
             if(aboard)shuttle_->Crossed({input.crossings.data(),input.crossingCount});
             trackingRevision_+=input.crossingCount;
         }else{
             const bool revision=starting||boardShuttle||anchorPending_||solarRecenterPending_||
                 trackingContinuous_!=input.focused||(input.focused&&(elapsed<=0.||elapsed>.25));
+            earthFlight_.Interrupt();
             if(boardShuttle||starting){
+                earthFlight_.Reset();
                 betaPosture_=0;betaPostureOffset_=0.f;
                 if(building_)building_->ResetVrBody();
                 const auto spawn=boardShuttle?shuttle_->ParkingPose(input.solarTime):
@@ -251,7 +381,17 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 solarPassage_.Start(spawn,*raw,input.solarTime);
             }else{
                 const auto before=solarPassage_.LocalHead();
-                solarPassage_.Resume(lastSolarRaw_,*raw,input,solarRecenterPending_,!aboard,anchorPending_);
+                // Recentring in orbit must preserve the transported tangent
+                // even at the poles. The ground recenter resets world yaw.
+                const bool orbitCenter=EarthInHand()&&(solarRecenterPending_||anchorPending_);
+                if(!orbitCenter||!anchorPending_)
+                    solarPassage_.Resume(lastSolarRaw_,*raw,input,solarRecenterPending_&&!orbitCenter,
+                                         !aboard,anchorPending_,earthFlight_.ViewPitch(),earthFlight_.Heading());
+                if(orbitCenter){
+                    solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(*raw)));
+                    framed=true;
+                }else if(earth&&(solarRecenterPending_||anchorPending_))
+                    earthFlight_.CenterOn(PoseForwardRay(*raw));
                 if(solarRecenterPending_){
                     const auto after=solarPassage_.LocalHead();
                     char line[320];std::snprintf(line,sizeof(line),"pedestrian_recenter xr=%llu before=%.3f,%.3f,%.3f after=%.3f,%.3f,%.3f\r\n",
@@ -262,12 +402,17 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                     shuttle_->Crossed({input.crossings.data(),input.crossingCount});
                 }
             }
-            if(building_&&!aboard&&solarPassage_.Sphere()==0u&&!building_->VrBodyReference())
+            if(building_&&!aboard&&!EarthInHand()&&solarPassage_.Sphere()==0u&&!building_->VrBodyReference())
                 solarPassage_.SetWorldHead(building_->MoveTrackedBody(solarPassage_.WorldHead(),{},0.,
                     buildingGravity_,XMMatrixIdentity()));
             anchored_=true;initialPosePending_=anchorPending_=solarRecenterPending_=false;
             locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
             if(revision)++trackingRevision_;
+        }
+        if(continuous&&earth&&earthFlight_.Returning()&&vehicles_){
+            PrepareArrival();
+            if(earthFlight_.Landing())
+                solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(*raw)));
         }
         lastSolarRaw_=*raw;
     }
@@ -277,7 +422,16 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         input.shuttleCondensationCount=0u;
         if(!aboard&&building_)solarPassage_.FollowUp(building_->WalkUp(solarPassage_.WorldHead()));
         solarPassage_.Publish(lastSolarRaw_,input,trackingToWorld,
-            !aboard&&betaPostureEnabled_?betaPostureOffset_:0.f);
+            !aboard&&betaPostureEnabled_?betaPostureOffset_:0.f,earthFlight_.ViewPitch(),earthFlight_.Heading());
+        if(framed){
+            const auto up=building_->Territory().Body().Up(solarPassage_.WorldHead());
+            const double chord=(PoseForwardRay(input.head)+up).Length();
+            const double error=2.*std::asin(std::min(1.,chord*.5))/EarthGeo::Rad;
+            char message[160];
+            std::snprintf(message,sizeof(message),"earth_flight=orbit fit_m=%.1f release_m=%.1f center_error_deg=%.5f\r\n",
+                          earthFlight_.Fit(),earthFlight_.Exit(),error);
+            DiagnosticLine(message);
+        }
         if(aboard){shuttle_->Publish(XMLoadFloat4x4(&trackingToWorld),input);shuttle_->WriteCondensation(input);}
     }
     trackingContinuous_=raw&&input.focused;
@@ -436,8 +590,8 @@ void StandardVrInput::PauseFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         input.head=FromMatrix(Matrix(*raw)*tracking);
         if(solarSystem_){
             // Store the physical movement while the body simulation is suspended.
-            solarPassage_.Resume(lastSolarRaw_,*raw,input,false);
-            solarPassage_.Publish(*raw,input,trackingToWorld,betaPostureOffset_);
+            solarPassage_.Resume(lastSolarRaw_,*raw,input,false,true,false,earthFlight_.ViewPitch(),earthFlight_.Heading());
+            solarPassage_.Publish(*raw,input,trackingToWorld,betaPostureOffset_,earthFlight_.ViewPitch(),earthFlight_.Heading());
             lastSolarRaw_=*raw;
         }
     }else if(anchored_)input.head=FromMatrix(Matrix(lastSolarRaw_)*tracking);
@@ -518,6 +672,17 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     // locomotion can use this frame's thumbstick for turning or stance.
     const auto& controls=StandardVrActions();
     bool aboard=false,boardShuttle=false;
+    if(landingRelease_){
+        const auto move=input.Vector(controls.move);
+        if(move.x==0.f&&move.y==0.f)landingRelease_=false;
+        else input.State(controls.move).vector={};
+    }
+    if(EarthInHand()){
+        input.controlContext=ControlContext::Pedestrian;
+        input.crossingCount=0;
+        SolarFrame(input,raw,trackingToWorld,{},!earthFlight_.Landing()&&input.Pressed(controls.recenter),false,0);
+        return false;
+    }
     if(respawnGripLock_&&input.Analog(controls.grab,0)<.05f&&input.Analog(controls.grab,1)<.05f)respawnGripLock_=false;
     if(betaPostureEnabled_&&solarSystem_&&building_&&
        (pc_.station||((!vehicles_||!vehicles_->Mounted())&&(!shuttle_||!shuttle_->Active())&&!climbing_.Active()))){
@@ -685,7 +850,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     }
     const bool recenter=!aboard&&input.Pressed(controls.recenter);
     auto turn=aboard||toolOwnsStick?XMFLOAT2{}:input.Vector(controls.turn);
-    const bool liftControl=building_&&!aboard&&!toolOwnsStick&&!climbingOwnsFrame_&&input.focused&&input.Down(controls.grab,0)&&
+    const bool liftControl=!EarthFreeRoam()&&building_&&!aboard&&!toolOwnsStick&&!climbingOwnsFrame_&&input.focused&&input.Down(controls.grab,0)&&
         (solarSystem_?solarPassage_.Sphere()==0u:spectacle_.Inside());
     const int liftDirection=liftControl?(turn.y>.65f?1:turn.y<-.65f?-1:0):0;
     int liftStep=liftDirection!=liftStick_?liftDirection:0;

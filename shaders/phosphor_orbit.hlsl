@@ -844,11 +844,17 @@ float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
         const float worn=smoothstep(.956f,.997f,grain)*saturate(abs(n.x)+abs(n.y)-.82f);
         base=lerp(base,float3(.33f,.28f,.20f),worn*.68f);
     }
+    // Only the equipped SCORIA model gets this per-draw material selector.
+    // Leave glove fabric, glass, and the wrist instrument unchanged.
+    const bool soilProjector=gpuTiming.y>.5f&&i.surface!=4u;
+    const float3 soilColor=gpuTiming.y>1.5f?float3(.83f,.92f,1.f):float3(.34f,.17f,.065f);
+    if(soilProjector)base=lerp(base,soilColor,.86f);
     const float light=.39f+.60f*saturate(dot(n,key));
     const float metal=min(i.emissionMetallic.w,i.opticalPolicy.w);
     const float specular=lerp(i.opticalPolicy.y,.32f,metal);
-    const float3 emission=i.part>SetPart&&i.part<AuxPart&&i.part!=SetPart+1u+controls.z?
+    float3 emission=i.part>SetPart&&i.part<AuxPart&&i.part!=SetPart+1u+controls.z?
         i.emissionMetallic.rgb*.13f:i.emissionMetallic.rgb;
+    if(soilProjector)emission=soilColor*max(emission.r,max(emission.g,emission.b));
     float3 color=base*light*(.91f+.18f*grain)+
         float3(.70f,.60f,.39f)*glint*specular*(i.surface==4u?.32f:1.f)+emission;
     // Only covered view-model pixels in the tube evaluate one transmitted source.

@@ -21,7 +21,7 @@ class ReceptionContent {
     uint32_t box_{},materials_[3]{};
     std::vector<RenderObject> lamp_;
     struct StreetAsset { std::vector<RenderObject> parts; std::vector<float> radii; XMFLOAT3 center{}; float bottom{},top{}; };
-    StreetAsset sidewalk_,corner_,shelter_,hydrant_,shed_,regard_,regardFrame_,bench_,mailbox_,bin_;
+    StreetAsset shelter_,hydrant_,shed_,regard_,regardFrame_,bench_,mailbox_,bin_;
     StreetAsset pole_,transformer_,span_,cobra_,grate_;
     std::vector<SceneLight> sodium_;
     StreetAsset subscribers_[2],head_,wire_,conduit_;
@@ -75,7 +75,7 @@ class ReceptionContent {
         if(installed)for(size_t i=0;i<source.materialNames.size();++i){
             auto& m=source.materials[i];
             if(source.materialNames[i]=="Fut fendille"){
-                m.unlit=19u;m.heightUvScale={.008f,0.f};
+                m.unlit=21u;m.heightUvScale={.008f,0.f};
             }else if(source.materialNames[i]=="SHP refracteur"){
                 m.unlit=20u;m.emissionMetallic={5.f,2.05f,.40f,0.f};
             }
@@ -210,20 +210,7 @@ class ReceptionContent {
         DiagnosticLine(line);
     }
     void BuildBlock(Key k,std::vector<WorldObject>& objects){
-        constexpr float half=float(Grid::Spacing*.5),curb=half-float(Grid::RoadHalf),r=2.15f;
-        struct Side {float x,z,yaw,length;};
-        const std::array<Side,4> sides{{{curb-r,curb,XM_PI,2*(curb-r)},
-            {-curb,curb-r,XM_PIDIV2,2*(curb-r)},{-curb+r,-curb,0.f,2*(curb-r)},
-            {curb,-curb+r,-XM_PIDIV2,2*(curb-r)}}};
-        for(const auto& side:sides){
-            const auto count=std::max(1u,unsigned(std::lround(side.length/1.2f)));
-            const float step=side.length/count,dx=std::cos(side.yaw),dz=-std::sin(side.yaw);
-            for(unsigned i=0;i<count;++i)
-                PlaceStreet(sidewalk_,k,half+side.x+dx*step*i,half+side.z+dz*step*i,
-                            side.yaw,false,objects,step/1.2f);
-            PlaceStreet(corner_,k,half+side.x+dx*side.length,half+side.z+dz*side.length,
-                        side.yaw,false,objects);
-        }
+        constexpr float half=float(Grid::Spacing*.5);
         PlaceStreet(shelter_,k,8.5,34.,XM_PIDIV2,true,objects);
         BuildServices(k,objects);
         PlaceStreet(shed_,k,half,half,0.f,true,objects);
@@ -272,8 +259,6 @@ public:
             arrival_={axis,Grid::Coordinate(up,axis)>0.?1:-1,
                 SectorIndex(Grid::Coordinate(spawn,Grid::First(axis))+.1,Grid::Spacing),
                 SectorIndex(Grid::Coordinate(spawn,Grid::Second(axis)),Grid::Spacing)};
-            sidewalk_=LoadStreetAsset(scene,L"OASIS_SIDEWALK_MODEL");
-            corner_=LoadStreetAsset(scene,L"OASIS_SIDEWALK_CORNER");
             shelter_=LoadStreetAsset(scene,L"OASIS_SHELTER_MODEL");
             hydrant_=LoadStreetAsset(scene,L"OASIS_HYDRANT_MODEL");
             shed_=LoadStreetAsset(scene,L"OASIS_SHED_MODEL");
@@ -292,7 +277,7 @@ public:
             wire_=LoadStreetAsset(scene,L"urban1994/fil.glb",true);
             conduit_=LoadStreetAsset(scene,L"urban1994/conduit.glb",true);
             grate_=LoadStreetAsset(scene,L"urban1994/puisard.glb",true);
-            DiagnosticLine("urban_reception block_count=1 street_spacing_m=402.336 sidewalk=PATCH008 shelter=PATCH010 hydrant=PATCH002 shed=PATCH016\r\n");
+            DiagnosticLine("urban_reception block_count=1 street_spacing_m=402.336 sidewalk=technical shelter=PATCH010 hydrant=PATCH002 shed=PATCH016\r\n");
         }
         if(!urbanFreeplay_&&ReceptionHasOffices()){
         box_=AppendBuildingBox(scene);

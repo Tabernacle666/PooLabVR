@@ -401,17 +401,22 @@ float3 CosmicBackground(float3 ray){
     float starVisibility=1.f;
     if(nativeSky.z>0.f){
         const float3 sd=normalize(solarSun.xyz-eye[0].xyz);
-        const float h=max(0.f,ray.y);
+        const float h=max(0.f,SkyVertical(ray));
         const float horizon=exp(-h*5.f);
-        const float light=smoothstep(-.309f,.06f,sd.y);
-        const float day=smoothstep(-.10f,.18f,sd.y);
+        const float light=smoothstep(-.309f,.06f,SkyVertical(sd));
+        const float day=smoothstep(-.10f,.18f,SkyVertical(sd));
         const float dusk=light*(1.f-day);
         const float3 blue=lerp(float3(.48f,.67f,.83f),float3(.10f,.34f,.70f),1.f-horizon);
         const float forward=pow(saturate(dot(ray,sd)),8.f);
         const float3 warm=lerp(float3(.055f,.09f,.19f),float3(.65f,.23f,.055f),horizon*(.35f+.65f*forward));
         background=day*(blue+float3(.12f,.10f,.07f)*horizon*forward)+dusk*warm+
             nativeSky.x*float3(.001f,.002f,.005f);
-        starVisibility=1.f-smoothstep(-.309f,-.07f,sd.y);
+        starVisibility=1.f-smoothstep(-.309f,-.07f,SkyVertical(sd));
+    }
+    if(orbitalSky.x>10000.f){
+        const float space=smoothstep(10000.f,100000.f,orbitalSky.x);
+        background*=1.f-space;
+        starVisibility=lerp(starVisibility,1.f,space);
     }
     if((seed&63u)>1u)return background;
     const float2 center=.25f+.5f*float2((seed>>8u)&255u,(seed>>16u)&255u)/255.f;
@@ -434,7 +439,7 @@ void CompositeSun(Out i,float3 ray,inout float3 color,inout float distance,inout
     const float hit=near>0.f?near:far;
     if(hit<=0.f||hit>=distance)return;
     const float limb=saturate(halfChord/solarSun.w);
-    const float high=smoothstep(0.f,.25f,normalize(delta).y);
+    const float high=smoothstep(0.f,.25f,SkyVertical(normalize(delta)));
     const float3 warmSun=lerp(float3(3.8f,1.56f,.40f),float3(7.2f,4.5f,2.2f),limb);
     color=lerp(warmSun,float3(7.2f,6.9f,6.3f),nativeSky.z>0.f?high:0.f)*SkyAmbient();
     distance=hit;
@@ -848,8 +853,12 @@ Present Tonemap(Out i){
     float depth=z;
     float distance=(spherePair.x!=0u||fixedWorld)&&z>0.f?length(EyeVector(uv,z,i.view)):1.e20f;
     if(stellarSky){
-        CompositeSun(i,fieldRay,color,distance,depth);
-        CompositeMoon(i,fieldRay,color,distance,depth);
+        // The local sun and moon discs belong behind opaque Earth terrain,
+        // even where the native surface is farther than their proxy depth.
+        if(sky||orbitalSky.y==0.f){
+            CompositeSun(i,fieldRay,color,distance,depth);
+            CompositeMoon(i,fieldRay,color,distance,depth);
+        }
         // Full native geometry contributes true scene depth and shading;
         // translucent sky objects are blended on top of its actual raster.
         [branch]if(sky&&nativeSky.y>0.f){
@@ -907,7 +916,7 @@ Present Tonemap(Out i){
             }else if(origin.y<lower||origin.y>upper)endMeters=0.f;
         }
         const float rayMeters=max(0.f,endMeters-startMeters);
-        const float daylight=saturate(normalize(solarSun.xyz-origin).y*2.f);
+        const float daylight=saturate(SkyVertical(normalize(solarSun.xyz-origin))*2.f);
         const float contrast=forestFogStyle.y;
         float density=0.f;
         [branch]if(rayMeters>0.f){
@@ -946,6 +955,18 @@ Present Tonemap(Out i){
         const float extinction=1.f-exp(-min(max(distance,0.f),240.f)*(.002f*storm+.020f*storm*storm));
         const float3 haze=lerp(float3(.018f,.023f,.032f),float3(.34f,.39f,.45f),saturate(nativeSky.w));
         color=lerp(color,haze,extinction);
+    }
+    // Aerial perspective, not low clouds: clear foreground, progressive
+    // separation of distant terrain. No volumetric sampling or terrain edits.
+    [branch]if(fixedWorld&&weatherDrift.w<0.f&&z>0.f&&!sky&&nativeSky.z>0.f){
+        const bool snow=weatherDrift.w<-1.5f;
+        const float haze=min(.76f,1.f-exp(-max(0.f,distance-65.f)/(snow?6800.f:4800.f)));
+        const float3 air=(snow?float3(.43f,.57f,.73f):float3(.62f,.49f,.34f))*SkyAmbient();
+        // A long ray through vacuum does not accumulate local dust.
+        // Share the orbital sky transition and attenuate with height above ground.
+        const float localAir=exp(-max(0.f,radialAir.w)/2400.f)*
+            (1.f-smoothstep(10000.f,100000.f,orbitalSky.x));
+        color=lerp(color,air,haze*localAir);
     }
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);

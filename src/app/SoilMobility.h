@@ -2,6 +2,7 @@
 #include "SoilSurface.h"
 #include "MudCollision.h"
 #include <numbers>
+#include <cstdlib>
 
 namespace OASIS::Matter {
 inline bool GranularParcel(const SoilHistory& h){
@@ -16,6 +17,9 @@ struct MudParcel {
     int pocket{};
     bool leftGround{};
     double flightAge{};
+    // External bulk supply splats at a wider footprint than a coherent clod.
+    // Zero preserves the original wheel/tread transport path exactly.
+    double supplyFootprintM{};
     double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
 };
 
@@ -74,9 +78,12 @@ class SoilMobility {
     std::uint64_t nextId_{1},nextWheel_{1};
     std::vector<MudParcel> parcels_;
     std::set<SoilCellKey> active_;
+    // Union of loaded footprints across substeps, in sparse 64-cell row spans.
+    std::map<SoilCellKey,uint64_t> footprint_;
     const void* impactContext_{};
     MudImpactQuery impactQuery_{};
     std::uint64_t impactCount_{},fractureCount_{};
+    size_t lastWork_{},lastSnowWork_{},lastSnowTransfers_{};
     bool InDomain(Tangent2 p)const{return patch_.InMatterDomain(patch_.Key(p));}
     void Activate(SoilCellKey k) {
         if(!patch_.InMatterDomain(k))return;
@@ -90,7 +97,7 @@ class SoilMobility {
     }
     void DepositParcel(const MudParcel& p){
         if(!InDomain(p.p))return;
-        const double r=p.Radius(),cell=patch_.CellSize(),area=cell*cell;
+        const double r=std::max(p.Radius(),p.supplyFootprintM),cell=patch_.CellSize(),area=cell*cell;
         const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
         std::vector<std::pair<SoilCellKey,double>> cells;
         double sum=0.;
@@ -116,6 +123,18 @@ public:
         double v=0.;for(const auto& p:parcels_)v+=p.volumeM3;return v;
     }
     std::uint64_t RegisterWheel(){return nextWheel_++;}
+    // Deliberate external material source. Unlike Move/CaptureTread this is
+    // new reference volume, not extraction from an existing column.
+    bool Supply(Tangent2 position,double height,Tangent2 velocity,double vertical,
+                double volumeM3,SoilHistory history,double footprintM){
+        if(!std::isfinite(position.x)||!std::isfinite(position.y)||!std::isfinite(height)||
+           !std::isfinite(velocity.x)||!std::isfinite(velocity.y)||!std::isfinite(vertical)||
+           !std::isfinite(volumeM3)||!std::isfinite(footprintM)||
+           volumeM3<=0.||footprintM<=0.||!InDomain(position))return false;
+        MudParcel parcel{nextId_++,position,velocity,height,vertical,volumeM3,history};
+        parcel.supplyFootprintM=footprintM;
+        parcels_.push_back(parcel);return true;
+    }
     // Capture only matter already mobilized by contact shear. Each pocket
     // has a geometric capacity; excess shear is transported along the soil.
     void CaptureTread(const std::vector<SoilTransfer>& moves,const TreadFrame& f){
@@ -175,7 +194,25 @@ public:
             ++it;
         }
     }
+    void ReleaseTreads(){
+        for(auto& p:parcels_)if(p.wheel){p.wheel=0;p.flightAge=0.;}
+    }
+    void MarkContact(SoilCellKey k){
+        if(!patch_.WheelSettlement()||(patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh))return;
+        for(auto y=k.y-1;y<=k.y+1;++y){
+            const auto bit=unsigned(k.x&63);
+            auto& row=footprint_[{k.x>>6,y}];
+            row|=uint64_t(1)<<bit;
+            if(bit)row|=uint64_t(1)<<(bit-1);
+            else footprint_[{(k.x>>6)-1,y}]|=uint64_t(1)<<63;
+            if(bit<63)row|=uint64_t(1)<<(bit+1);
+            else footprint_[{(k.x>>6)+1,y}]|=1;
+        }
+    }
     size_t ActiveCells()const{return active_.size();}
+    size_t LastWork()const noexcept{return lastWork_;}
+    size_t LastSnowWork()const noexcept{return lastSnowWork_;}
+    size_t LastSnowTransfers()const noexcept{return lastSnowTransfers_;}
     const auto& ActiveKeys()const noexcept{return active_;}
     void SetCohesionScale(double scale){
         const double before=patch_.CohesionScale();
@@ -227,11 +264,18 @@ public:
     void Push(const std::vector<SoilTransfer>& moves) {
         patch_.Transfer(moves);
     }
-    void Step(double dt) {
+    void Step(double dt){Step(dt,dt);}
+    // Only the passive settling stencil can integrate a longer interval. The
+    // material clock and every airborne parcel still use the actual step.
+    void Step(double dt,double settleDt) {
+        lastWork_=lastSnowWork_=lastSnowTransfers_=0;
         if(dt<=0.)return;
         patch_.AdvanceTime(dt);
-        ConsumeWakes();
-        if(parcels_.empty()&&active_.empty())return;
+        // Keep only the union of changed keys and wheel spans until the
+        // next wet-surface sample. No stencil expansion on skipped frames.
+        if(settleDt<=0.&&parcels_.empty())return;
+        if(settleDt>0.)ConsumeWakes();
+        if(parcels_.empty()&&active_.empty()){footprint_.clear();return;}
         const double cell=patch_.CellSize();
         // Integrate ballistic clods, then deposit the exact carried volume
         // into the receiving material column on contact with the surface.
@@ -244,6 +288,33 @@ public:
             // visual droplets are independent, and neither droplets nor
             // packets need the articulated triangle BVH of the vehicle.
             const bool fine=patch_.LocalReception();
+            if(p.supplyFootprintM>0.){
+                // A supplied packet needs a terrain hit (including existing
+                // banks), not collisions against every droplet or vehicle
+                // triangle. Bound the horizontal chord to half a soil cell;
+                // resolve the first crossing of the current height field.
+                const double radius=p.Radius();
+                const double speed=std::hypot(p.velocity.x,p.velocity.y);
+                const double maxStep=std::min(1./30.,.5*cell/std::max(.01,speed));
+                double remaining=dt-elapsed;
+                while(remaining>0.){
+                    const double h=std::min(remaining,maxStep);
+                    const auto position=[&](double t){return Tangent2{p.p.x+p.velocity.x*t,p.p.y+p.velocity.y*t};};
+                    const auto height=[&](double t){return p.height+p.vertical*t-.5*gravity_*t*t;};
+                    const auto clearance=[&](double t){return height(t)-radius-surface_.Height(position(t));};
+                    if(!InDomain(p.p))return true;
+                    if(clearance(0.)<=0.){DepositParcel(p);return true;}
+                    if(!InDomain(position(h)))return true; // existing absorbing site boundary
+                    if(clearance(h)<=0.){
+                        double lo=0.,hi=h;
+                        for(int i=0;i<10;++i){const double mid=(lo+hi)*.5;if(clearance(mid)>0.)lo=mid;else hi=mid;}
+                        p.p=position(hi);DepositParcel(p);return true;
+                    }
+                    const auto next=position(h);const double nextHeight=height(h);
+                    p.p=next;p.height=nextHeight;p.vertical-=gravity_*h;remaining-=h;
+                }
+                return false;
+            }
             if(fine){
                 const double h=dt-elapsed,r=p.Radius();
                 const double ground=surface_.Height(p.p);
@@ -362,21 +433,54 @@ public:
             auto [parcel,elapsed]=spawned[i];
             if(!advance(parcel,elapsed))parcels_.push_back(std::move(parcel));
         }
+        if(settleDt<=0.)return;
+        auto footprint=std::exchange(footprint_,{});
         // Nine-point isotropic diffusion stencil, with a cohesive yield
         // threshold and actual neighbour distances. Normalised conductance
         // distributes at most half of a local height imbalance per exchange.
         // Deposits from this step wake their actual receiving columns.
         ConsumeWakes();
+        static const double sleepMetres=[] {
+#ifdef _MSC_VER
+            char value[3]{};
+            size_t length=0;
+            if(getenv_s(&length,value,sizeof value,"OASIS_SOIL_SLEEP_MM")!=0)return .010;
+#else
+            const char* value=std::getenv("OASIS_SOIL_SLEEP_MM");
+#endif
+            if(!value||!*value)return .010;
+            if(value[0]=='1'&&value[1]=='0'&&!value[2])return .010;
+            return value[0]>='1'&&value[0]<='9'&&!value[1]?(value[0]-'0')*.001:.010;
+        }();
+        const double passiveThreshold=patch_.LocalReception()?sleepMetres:0.;
         auto work=std::exchange(active_,{});
+
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
+            double sleepRelief=passiveThreshold;
+            if(patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh)continue;
+            if(patch_.WheelSettlement()){
+                const auto row=footprint.find({k.x>>6,k.y});
+                const bool loaded=row!=footprint.end()&&(row->second&(uint64_t(1)<<(k.x&63)));
+                if(loaded)sleepRelief=patch_.IslandTrace()?.001:.0001;
+                else if(!patch_.IslandTrace())continue; // sand stops with the wheel
+            }
+            ++lastWork_;
             const auto source=patch_.Read(k);
+            if(patch_.SnowAtRest(source))continue; // A neighbouring mud deposit can also wake this cell.
             // An attached root mat is not loose earth. Only the deposits
             // above it can slump until the contact law fractures the roots.
             const double movable=SoilPatch::Movable(source);
             if(movable<=0.||SoilPatch::PackedGravel(source))continue;
             const auto& history=SoilPatch::ActiveHistory(source);
             const auto material=patch_.ContactMaterial(material_,history);
+            // The old reference density was 1600 kg/m3 even for powder snow
+            // (180 kg/m3). Its weight cannot overcome the same cohesive
+            // head as wet earth. Restrict this correction to snow mixtures
+            // so the creator-validated other materials keep their behavior.
+            const bool snow=history.snowFraction>=.5;
+            if(snow)++lastSnowWork_;
+            const double density=snow?material.bulkDensityKgM3:density_;
             const double a=std::exp(-history.plasticTravelM/material.remouldingLengthM);
             const double c=std::lerp(material.residualCohesionPa,material.peakCohesionPa,a);
             const double baseSource=surface_.BackgroundHeight({(double(k.x)+.5)*cell,(double(k.y)+.5)*cell});
@@ -392,17 +496,17 @@ public:
                 // An edited column on either side restores the ordinary law.
                 if(patch_.LocalReception()&&!patch_.HasEditedColumn(k)&&!patch_.HasEditedColumn(n))continue;
                 const double distance=cell*std::hypot(double(x),double(y));
-                const double yieldHead=friction*distance+c/(density_*gravity_);
+                const double yieldHead=friction*distance+c/(density*gravity_);
                 const double baseNeighbour=surface_.BackgroundHeight({(double(n.x)+.5)*cell,(double(n.y)+.5)*cell});
                 const double excess=sourceHeight-patch_.SurfaceDelta(n)-baseNeighbour-yieldHead;
-                // The 10 cm continuum grid cannot resolve sub-grain creep.
-                // Sleep at a physical 0.1 mm relief tolerance; a new contact
-                // or deposit reactivates the cell and its neighbours.
-                if(excess<=(patch_.LocalReception()?.0001:0.))continue;
-                const double fraction=-std::expm1(-dt*std::sqrt(gravity_*excess)/distance);
+                // Passive relaxation only. New wheel contacts wake the cells again.
+                if(excess<=sleepRelief)continue;
+                const double fraction=-std::expm1(-settleDt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;
                 const double depth=std::min(movable,excess*weight/40.*fraction);
-                if(depth>0.&&source.thicknessM-depth<source.thicknessM)transfers.push_back({k,n,depth});
+                if(depth>0.&&source.thicknessM-depth<source.thicknessM){
+                    transfers.push_back({k,n,depth});if(snow)++lastSnowTransfers_;
+                }
             }
         }
         // Transfers were emitted consecutively for each source in work.

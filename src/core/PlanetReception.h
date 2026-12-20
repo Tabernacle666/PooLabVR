@@ -1,6 +1,7 @@
 #pragma once
 #include "WorldCoordinates.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 namespace OASIS {
@@ -47,18 +48,32 @@ struct ReceptionGrid {
     static constexpr double Spacing=402.336,RoadHalf=4.;
     static double Anchor(double p){return Spacing*std::round(p/Spacing);}
     static constexpr double WalkWidth=1.65,WalkCorner=2.15,WalkTop=.155,CurbTop=.175;
-    // One authored block; same rounded curb outline as PATCH-008 geometry.
+    static constexpr double Bevel=.025,Lip=.185;
+    inline static const auto Arc=[]{
+        std::array<WorldPoint,8> arc{};
+        constexpr double step=1.5707963267948966/8.;
+        for(size_t i=0;i<arc.size();++i){
+            const double t=(i+.5)*step;
+            arc[i]={std::cos(t)/std::cos(.5*step),0.,std::sin(t)/std::cos(.5*step)};
+        }
+        return arc;
+    }();
     static double UrbanCurbDistance(WorldPoint p,const Planet& body){
         if(p.y<=body.center.y)return 1.e20;
-        const double x=p.x-Anchor(body.center.x)-Spacing*.5,z=p.z-Anchor(body.center.z)-Spacing*.5;
-        const double h=Spacing*.5-RoadHalf-WalkCorner;
-        const double a=std::abs(x)-h,b=std::abs(z)-h;
-        return std::hypot(std::max(a,0.),std::max(b,0.))+std::min(std::max(a,b),0.)-WalkCorner;
+        const double x=p.x-Anchor(body.center.x),z=p.z-Anchor(body.center.z);
+        const double a=RoadHalf+WalkCorner-std::min(x,Spacing-x);
+        const double b=RoadHalf+WalkCorner-std::min(z,Spacing-z);
+        double d=std::max(a,b);
+        if(a>0.&&b>0.)for(auto n:Arc)d=std::max(d,a*n.x+b*n.z);
+        return d-WalkCorner;
     }
     static double UrbanWalkLift(WorldPoint p,const Planet& body){
         if(!UrbanReception())return 0.;
-        const double d=UrbanCurbDistance(p,body);
-        return d<=0.&&d>=-WalkWidth?(d>=-.185?CurbTop:WalkTop):0.;
+        const double d=-UrbanCurbDistance(p,body);
+        if(d<=0.||d>=WalkWidth)return 0.;
+        if(d<Bevel)return CurbTop*d/Bevel;
+        if(d<Lip)return std::lerp(CurbTop,WalkTop,std::max(0.,1.-(Lip-d)/Bevel));
+        return WalkTop*std::min(1.,(WalkWidth-d)/Bevel);
     }
     static double AxisDistance(double p){return std::abs(p-Spacing*std::round(p/Spacing));}
     static int Axis(WorldPoint d){

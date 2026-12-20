@@ -62,6 +62,7 @@ public:
         }
     }
     std::size_t TriangleCount()const{return triangles_;}
+    void Rebase(Vec origin){origin_=origin;}
     void Update(const std::vector<SceneNode>& poses,bool reset=false,double poseInterval=0.){
         poseInterval_=reset?0.:poseInterval;
         const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);

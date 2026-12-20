@@ -248,7 +248,8 @@ cbuffer Frame:register(b0){
     float4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
     float4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin,radialAir;
     row_major float4x4 eyeInverse[MaxViews];
-    uint4 mobileLamps;float4 roadLamp; // low position and reverse-Z projection offset
+    uint4 mobileLamps;float4 roadLamp;
+    float4 orbitalSky; // x = altitude above reference sphere, y = Earth sky enabled
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;
@@ -445,6 +446,7 @@ uint RenderInstanceForRay(uint compactIndex){
 #define LightCount counts.z
 #define HasGlobalSun (lightBvhLayout.w!=0u)
 float SkyAmbient(){return nativeSky.z>0.f?nativeSky.w:1.f;}
+float SkyVertical(float3 v){return dot(radialAir.xyz,radialAir.xyz)>.5f?dot(v,radialAir.xyz):v.y;}
 // Analytic local rotor column, shared by precipitation and the fog composite.
 float3 ShuttleWashAt(float3 p){
     float3 flow=0.f;
@@ -778,7 +780,7 @@ float2 RayOpacity(uint instanceIndex,uint primitive,uint geometry,float2 barycen
 }
 
 
-uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c){
+uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c,bool relative=false){
     GpuInstance instance=LoadInstanceStable(RenderInstanceForRay(instanceIndex));
     StructuredBuffer<uint> indices=ResourceDescriptorHeap[
         NonUniformResourceIndex(MeshResource(instance.mesh,MeshIndices,Mg2Indices))];
@@ -796,7 +798,15 @@ uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex 
     const float uvScale=InstanceSurfaceUVScale(instance);
     a.uv*=uvScale;b.uv*=uvScale;c.uv*=uvScale;
     float3 scaleSign=sign(instance.scale.xyz)*max(abs(instance.scale.xyz),.000001);
-    a.position=World(a.position,instance);b.position=World(b.position,instance);c.position=World(c.position,instance);
+    // Footprints and tangent frames use edge differences. Keep their
+    // vertices relative to the instance so small triangles survive rounding.
+    if(relative){
+        a.position=Rotate(a.position*instance.scale.xyz,instance.rotation);
+        b.position=Rotate(b.position*instance.scale.xyz,instance.rotation);
+        c.position=Rotate(c.position*instance.scale.xyz,instance.rotation);
+    }else{
+        a.position=World(a.position,instance);b.position=World(b.position,instance);c.position=World(c.position,instance);
+    }
     a.normal=Rotate(a.normal/scaleSign,instance.rotation);
     b.normal=Rotate(b.normal/scaleSign,instance.rotation);
     c.normal=Rotate(c.normal/scaleSign,instance.rotation);

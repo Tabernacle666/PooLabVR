@@ -444,7 +444,7 @@ class TerrBenchFlora {
     TerrBenchPlantProducer broadleaf_{false},fruit_{true};
     TerrFernCover ferns_;
     std::optional<WorldObject> swarmSource_;
-    std::array<WorldObject,3> weatherSources_{};
+    std::array<WorldObject,5> weatherSources_{};
     bool weatherReady_{},continentalReception_{};
     RenderContributions base_{};
     const AtmosphereSettings* atmosphere_{};
@@ -522,7 +522,10 @@ public:
             if(c.base_.appendContext)c.base_.appendContext(c.base_.context,scene,input,time);
             if(c.weatherReady_&&c.atmosphere_&&input.forestExterior){
                 const auto& a=*c.atmosphere_;
-                for(unsigned kind=0;kind<3;++kind){
+                for(unsigned kind=0;kind<c.weatherSources_.size();++kind){
+                    if(input.earthBareTerrain){
+                        if(kind!=input.earthBarrenKind+2u||input.earthGust<=.001f)continue;
+                    }else if(kind>=3u)continue;
                     if(kind==0&&(input.weatherRainEffective>=0.f?input.weatherRainEffective:a.weatherRain)<=0.f)continue;
                     if(kind==1&&(a.weatherSnow<=0.f||input.weatherRainEffective>0.f))continue;
                     const auto& source=c.weatherSources_[kind];
@@ -535,7 +538,7 @@ public:
                 }
                 scene.count=uint32_t(scene.objects.size());
             }
-            if(!c.swarmSource_||!c.atmosphere_||c.atmosphere_->forestInsects<=0.f||!input.forestExterior)return;
+            if(!c.swarmSource_||!c.atmosphere_||c.atmosphere_->forestInsects<=0.f||!input.forestExterior||input.earthBareTerrain)return;
             // BETA flies are diurnal. Same astronomical horizon as the renderer.
             const auto sun=SkySunPosition(c.atmosphere_->center,input.skyTime,input.solarTime);
             if(c.atmosphere_->betaDayNight&&sun.y<=c.atmosphere_->center.y)return;

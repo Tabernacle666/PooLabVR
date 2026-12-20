@@ -17,6 +17,8 @@ public:
     void ResetSeat() noexcept {Clear();}
     bool Occupied() const noexcept {return occupied_;}
     bool Seated() const noexcept {return seated_;}
+    // Idling beside a pedestrian does not grant control of the seat.
+    void StartParked() noexcept {Clear();running_=true;}
     bool Running() const noexcept {return running_;}
     float Travel() const noexcept {return travel_;}
     Event Update(bool active,bool nearSeat,float left,float right,bool b,int64_t now) noexcept {
@@ -29,7 +31,7 @@ public:
             occupied_=true;boarded=true;buttonArmed_=!b;
         }
         if(!seated_){
-            if(grip<.035f){Clear();return Event::Cancel;}
+            if(grip<.035f){if(running_)StartParked();else Clear();return Event::Cancel;}
             travel_=std::clamp(grip,0.f,1.f);
             if(grip>=.94f){seated_=true;travel_=1.f;}
             if(boarded)return Event::Board;

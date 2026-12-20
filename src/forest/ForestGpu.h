@@ -4,6 +4,7 @@
 #include <array>
 #include <memory>
 #include <map>
+#include <unordered_set>
 namespace OASIS::Forest {
 using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
 // Submission-owned allocations. Reclaim only after the fence of the
@@ -32,8 +33,9 @@ struct ForestFrame {
     uint32_t ptlas[4]{};
     float flora[4]{}; // fern reach, fruit reach, fern density fraction, fruit density
     uint32_t changedFixedFrom[ModelSlots]{},changedMergedModels[4]{};
+    float fogAir[4]{},fogOptics[4]{};
 };
-static_assert(sizeof(ForestFrame)==368);
+static_assert(sizeof(ForestFrame)==400);
 struct ForestRayFrame {
     float vp[2][16]{},inverseVP[2][16]{},eyes[2][4]{};
     uint32_t dimensions[4]{};
@@ -67,15 +69,16 @@ class GpuForest {
         ComPtr<ID3D12Resource> storage;
     };
     struct GrassStand {
-        uint32_t id{},slot{},desired{},current=Invalid,version{},publishedVersion{};
+        uint32_t id{},slot{},desired{},current=Invalid;
         uint64_t firstFeedback=UINT64_MAX;
-        bool waiting{};
-        uint32_t affectedVersion=Invalid;
+        bool queued{},poseDirty{true},affectedDirty{true},cutDirty{true};
         std::vector<uint32_t> activeGroups,wantedGroups,affected;
         std::shared_ptr<GrassBlas> blas;
     };
     std::vector<GrassStand> grassStands_;
     std::vector<uint32_t> freeGrassRows_;
+    std::unordered_set<uint32_t> waitingGrass_,mergedGrass_;
+    void QueueGrass(uint32_t row,bool cutChanged=false);
     void AdvancePages(Publication&,WorldPoint,const ForestRayFrame&);
     void PublishPages(ID3D12GraphicsCommandList4*,Publication&);
     std::unordered_map<uint32_t,uint32_t> grassRows_;
@@ -83,7 +86,14 @@ class GpuForest {
     std::multimap<uint64_t,ComPtr<ID3D12Resource>> grassFree_;
     std::vector<uint32_t> grassGroupUse_;
     ComPtr<ID3D12Resource> grassOverrides_,grassSizes_,grassRefs_,grassScratch_,grassDemand_,grassDestinations_;
-    SparseGpuArena grassAffectedArena_;
+    SparseGpuArena grassAffectedArena_,grassMergedArena_;
+    // One sparse row per edited partition, not per instance or world tile.
+    std::vector<uint32_t> freeGrassPartitions_;
+    uint32_t grassPartitions_{},lastGrassDemand_{};
+    uint64_t lastGrassBinding_{};
+    uint64_t GrassMergedStride()const{
+        return uint64_t(catalog_.grassSourceGroupCount)+GrassAffectedStride()-1u;
+    }
     uint32_t GrassAffectedStride()const{return 1u+(catalog_.grassSourceGroupCount+31u)/32u;}
     void MarkGrassAffected(GrassStand&,uint16_t,uint8_t);
     ComputePasses grassGather_;
@@ -122,7 +132,7 @@ public:
     // World-space Euler rotation about the existing root: Ry(yaw), then
     // Rx(pitch), then Rz(roll). All angles in radians, botanical ID not slot.
     bool SetOrientation(uint32_t id,float yaw,float pitch,float roll);
-    bool CrushTuft(uint32_t id,uint16_t tuft,uint8_t direction);
+    bool CrushGrass(uint32_t id,std::span<const Grass::Contact> contacts);
     // All previous users must precede this list on its queue (or via GPU
     // dependencies); NEVER release resources based merely on a CPU frame ID.
     Publication Publish(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,uint32_t highWater);
@@ -133,7 +143,7 @@ public:
     // Called only when all owning slot queue fences completed.
     void CollectFrame(FrameWork&);
     // Allocate and fill immutable per-frame inputs before parallel graph recording.
-    void PrepareFrame(FrameWork&,const ForestRayFrame&,WorldPoint player);
+    bool PrepareFrame(FrameWork&,const ForestRayFrame&,WorldPoint player);
     void BeginFrame(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,FrameWork&,
         const ForestRayFrame&);
     void BindRay(ID3D12GraphicsCommandList4*,FrameWork&,ID3D12RootSignature*,

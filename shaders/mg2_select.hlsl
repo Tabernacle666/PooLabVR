@@ -1,3 +1,4 @@
+#include "../src/core/Mg2Error.h"
 // RTXMG-style spatial group traversal, exact DAG cut and GPU cut sharing.
 // All source-order masks are immutable before the hash/compact pass.
 struct Page {
@@ -95,7 +96,7 @@ bool Refine(Page p,Instance inst){
     for(uint eye=0;eye<inst.eyeCount;++eye){
         Eye v=inst.eyes[eye];
         float depth=max(v.motionNear.w,EyePathDistance(p.center,v)-p.radius);
-        if(p.error>DemandError(inst)*depth/v.positionFocal.w)return true;
+        if(Mg2Refine(p.error,depth,v.positionFocal.w,DemandError(inst)))return true;
     }
     return false;
 }

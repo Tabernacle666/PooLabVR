@@ -3,6 +3,25 @@
 #include <iostream>
 using namespace OASIS::Matter;
 int main(){
+    // A five-centimetre powder-snow berm on the rooted grass section is
+    // below the cohesive head at snow density, but not at mud density.
+    // It must sleep without losing material; a large new deposit wakes it.
+    {
+        SoilPatch p(.1,1600,2.,100);p.ConfigureExpandedReception(true);p.LimitTransportToHalo(0);
+        SoilMobility mobile(p,ForgivingMud);
+        const SoilCellKey key{1250,50};SoilHistory snow{};snow.snowFraction=1.;
+        p.Deposit(key,{.05,snow});
+        mobile.Step(1./72.);
+        assert(mobile.LastSnowWork()>0&&mobile.LastSnowTransfers()==0);
+        assert(mobile.ActiveCells()==0);
+        const auto height=p.SurfaceDelta(key);
+        p.TakeSurfaceChanges();
+        for(int i=0;i<100;++i){mobile.Step(1./72.);assert(p.TakeSurfaceChanges().empty());}
+        assert(p.SurfaceDelta(key)==height);
+        p.Deposit(key,{.60,snow});mobile.Step(1./72.);
+        assert(mobile.LastSnowTransfers()>0&&mobile.ActiveCells()>0);
+        assert(std::abs(p.EditedVolumeDelta()-.0065)<1.e-9);
+    }
     // The reception frontier is event-driven: a requested no-op cannot wake
     // the solver. After a real deposit has settled its geometry and history
     // persist without publishing further changes, then a new contact wakes it.

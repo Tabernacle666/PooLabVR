@@ -1,5 +1,6 @@
 #pragma once
 #include "../core/WorldCoordinates.h"
+#include "../core/EarthAtlas.h"
 #include "../core/PlanetReception.h"
 #include "BotanicalVariation.h"
 #include "../core/OceanDepth.h"
@@ -9,8 +10,16 @@ namespace OASIS {
 // native soil vertices and botanical roots, independently of the current eye,
 // chart, residency or LOD. Positive values are on the water side.
 struct OceanGeography {
-    static float Depth(float coast){return OceanDepth(coast);}
+    static float Depth(float coast){return EarthFreeRoam()?(coast>0.f?EarthFilmDepth():0.f):OceanDepth(coast);}
+    // Positive values retain the water sign. Only ocean vertices carry
+    // optical depth, biased by 100 so missing coverage keeps the old tint.
+    static float EarthCoast(EarthSample geo,WorldPoint relative){
+        if(!geo.Water())return -100.f;
+        if(geo.biome!=0)return 100.f;
+        return 100.f+ActiveEarthAtlas->OceanDepthAt(EarthGeo::Geographic(relative)).value_or(0.f);
+    }
     static float Coast(WorldPoint relative){
+        if(EarthFreeRoam())return ActiveEarthAtlas->At(relative).Water()?100.f:-100.f;
         if(FirstPlanetReception)return -1.f;
         using BotanicalVariation::Field;
         constexpr unsigned seed=666;

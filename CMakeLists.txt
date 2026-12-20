@@ -161,10 +161,13 @@ function(shader source entry profile)
         set(material_define "-DOASIS_MATERIAL_MASK=${ARGV3}")
     endif()
     set(shader_deps shaders/common.hlsli shaders/impact_shared.hlsli src/core/GpuInstanceVisual.h)
+    if(source STREQUAL "mg2_select.hlsl")
+        list(APPEND shader_deps src/core/Mg2Error.h)
+    endif()
     if(source STREQUAL "scene.hlsl" OR source STREQUAL "compute.hlsl" OR source STREQUAL "camera_occlusion.hlsl")
         list(APPEND shader_deps shaders/camera_visibility.hlsli)
     endif()
-    if(source MATCHES "^(forest_ray|forest_ray_spom|present|dlss_present)[.]hlsl$")
+    if(source MATCHES "^(forest_select|forest_ray|forest_ray_spom|present|dlss_present)[.]hlsl$")
         list(APPEND shader_deps shaders/forest_fog.hlsli)
     endif()
     if(source STREQUAL "forest_ray_spom.hlsl")
@@ -197,7 +200,7 @@ function(shader source entry profile)
         list(APPEND shader_deps shaders/solar_visibility.hlsli)
     endif()
     if(source STREQUAL "scene.hlsl")
-        list(APPEND shader_deps src/core/OceanDepth.h shaders/reflection_hit.hlsli shaders/solar_visibility.hlsli shaders/matrix_core.hlsli shaders/phosphor_glyphs.hlsli shaders/weather.hlsli)
+        list(APPEND shader_deps src/core/OceanDepth.h src/core/EarthBiomes.inc shaders/earth_soil.hlsli shaders/reflection_hit.hlsli shaders/solar_visibility.hlsli shaders/matrix_core.hlsli shaders/phosphor_glyphs.hlsli shaders/weather.hlsli)
         if(ARGC GREATER 3 AND ARGV3 STREQUAL "32")
             list(APPEND shader_deps shaders/shuttle_crt.hlsli shaders/phosphor_glyphs.hlsli)
         endif()
@@ -504,6 +507,10 @@ set(OASIS_RUNTIME_STAGE_COMMANDS
         "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/forest-materials"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_forest_materials.cmake"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/urban1994" "$<TARGET_FILE_DIR:OASIS>/urban1994"
+    COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets/earth"
+        "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/earth"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_earth.cmake"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/buildings" "$<TARGET_FILE_DIR:OASIS>/buildings"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/office1994" "$<TARGET_FILE_DIR:OASIS>/office1994"
     COMMAND ${CMAKE_COMMAND}

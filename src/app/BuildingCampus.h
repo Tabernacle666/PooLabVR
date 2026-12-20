@@ -1,4 +1,5 @@
 #pragma once
+#include "EarthSoilAdmission.h"
 #include "BuildingSession.h"
 #include "UrbanPlacement.h"
 #include "PermanentTerrain.h"
@@ -173,6 +174,7 @@ public:
         else terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
         SetGround(std::span<const TerrainTriangle>{});
         if(UrbanReception()){
+            if(ActiveEarthMatter)ActiveEarthMatter->SetDistrict(Territory().Body());
             const auto b=terrain_.Bounds();
             const float x=float(ReceptionGrid::Anchor(b.x)),z=float(ReceptionGrid::Anchor(b.y));
             XMFLOAT3 origin{x+18.f,b.z,z+105.f};
@@ -200,6 +202,9 @@ public:
         terrain_.PrepareMud(MasterFacadePoint(distance,false),longX,reverse);
     }
     NativeMudTerrain* MudExperiment()const noexcept{return terrain_.Mud();}
+    NativeMudTerrain* MudAt(XMFLOAT3 p,float radius=0.f)const noexcept{return terrain_.MudAt(p,radius);}
+    std::vector<NativeMudTerrain*> MudSites()const{return terrain_.MudSites();}
+
     struct PlantSites {
         PermanentTerrain terrain;
         std::array<XMFLOAT4,7> clearances;
@@ -353,6 +358,13 @@ public:
         ground_.ResetCraters();lights_.clear();scene.buildingOcclusionBoxes.clear();
     }
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
+        if(EarthFreeRoam()&&!UrbanReception()){
+            const auto& body=Territory().Body();
+            const auto p=body.center+EarthGeo::Direction(EarthGeo::SpawnLatitude,EarthGeo::SpawnLongitude)*Planet::Radius+WorldPoint{0,0,offset};
+            const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
+            if(!contact||ActiveEarthAtlas->At(p-body.center).Water())Fail("TERRE Montreal spawn not on land");
+            return {float(contact->x),float(contact->y),float(contact->z)};
+        }
         const auto b=terrain_.Bounds();
         XMFLOAT3 p{float(ReceptionGrid::Anchor(b.x)),b.z,
                    float(ReceptionGrid::Anchor(b.y)+20.+offset)};
@@ -445,7 +457,14 @@ public:
         UpdateLights();
     }
     void RestoreUrbanBuildings(WorldRegistry& world){
-        if(UrbanReception()&&urbanSaveValid_)for(const auto& p:urbanPlacements_)PublishUrbanPlacement(world,p);
+        if(UrbanReception()&&urbanSaveValid_)for(auto p:urbanPlacements_){
+            const auto& recipe=Buildings::Urban::Get(p.recipe);
+            float high=-std::numeric_limits<float>::max();
+            for(auto q:UrbanCorners(p.origin,p.yaw,recipe.width,recipe.depth))
+                if(const auto h=GroundHeight(q))high=std::max(high,*h);
+            if(high>-std::numeric_limits<float>::max())p.origin.y=high;
+            PublishUrbanPlacement(world,p);
+        }
     }
     bool CanPlaceUrban(const UrbanPlacement& p,XMFLOAT3 head)const{
         if(!urbanSaveValid_||p.recipe==0||p.recipe>Buildings::Urban::Count)return false;
@@ -456,18 +475,13 @@ public:
         // not an arbitrary planet hemisphere with false vertical walls.
         for(auto q:lot){
             if(!territory.Contains(q.x,q.z)||q.y<territory.Body().center.y)return false;
-            if(ReceptionGrid::RoadDistance({q.x,q.y,q.z},territory.Body())<ReceptionGrid::RoadHalf+.2)return false;
         }
         // A footprint may not cross a road even when all 4 corners miss it.
         float xmin=lot[0].x,xmax=xmin,zmin=lot[0].z,zmax=zmin;
         for(auto q:lot){xmin=std::min(xmin,q.x);xmax=std::max(xmax,q.x);zmin=std::min(zmin,q.z);zmax=std::max(zmax,q.z);}
-        const auto crosses=[](float a,float b){
-            const double spacing=ReceptionGrid::Spacing,margin=ReceptionGrid::RoadHalf+ReceptionGrid::WalkWidth;
-            return std::ceil((a-margin)/spacing)<=std::floor((b+margin)/spacing);
-        };
-        if(crosses(xmin,xmax)||crosses(zmin,zmax))return false;
         const auto& center=territory.Body().center;
         const double ax=ReceptionGrid::Anchor(center.x),az=ReceptionGrid::Anchor(center.z);
+        if(Pavement::Overlaps(xmin-ax,zmin-az,xmax-ax,zmax-az))return false;
         if(UrbanServices::Reserved(xmin-ax,zmin-az,xmax-ax,zmax-az,0.))return false;
         // Never create a wall through the player; keep one metre of reach.
         const float c=std::cos(p.yaw),s=std::sin(p.yaw);
@@ -572,6 +586,8 @@ public:
         input.forestExterior=false;
         input.forestFogExtension={};
         input.radialAir={};
+        input.earthSurface=input.earthBareTerrain=false;
+        input.earthBarrenKind=0;
         if(UrbanReception())for(const auto& letter:letters_)if(letter->Locate(input.head.p).inside)return;
         if(squareFog&&Territory().Ready()){
             const auto p=input.head.p;
@@ -579,7 +595,18 @@ public:
             if(OnOuterSurface(head)){
                 const auto& body=Territory().Body();
                 const auto up=body.Up(head);
-                input.radialAir={float(up.x),float(up.y),float(up.z),float(body.Altitude(head))};
+                double height=body.Altitude(head);
+                if(EarthFreeRoam()){
+                    input.earthSurface=true;
+                    input.earthAltitude=float(height);
+                    const auto geo=ActiveEarthAtlas->At(head-body.center);
+                    input.earthBareTerrain=geo.Desert()||geo.Ice();
+                    input.earthBarrenKind=geo.Ice()?2u:geo.Desert()?1u:0u;
+                    const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
+                    if(const auto ground=surface.RadialContact(head))height-=(body.Altitude(*ground));
+                    else height-=geo.height;
+                }
+                input.radialAir={float(up.x),float(up.y),float(up.z),float(height)};
                 input.forestExterior=true;
                 return;
             }
@@ -620,7 +647,7 @@ public:
     // mud displacement a second time.
     double MudBaseHeight(double x,double z,double datum)const{
         const XMFLOAT3 p{float(x),float(datum),float(z)};
-        if(const auto* mud=terrain_.Mud();mud&&mud->Intersects(p,0.f))
+        if(const auto* mud=terrain_.MudAt(p))
             return double(mud->Bounds().origin.y);
         return double(GroundHeight(p).value_or(float(datum)));
     }
@@ -705,8 +732,9 @@ public:
     // contacts, along the planet's radial gravity ray. The rest of the
     // planet still uses the native analytic/triangulated surface.
     std::optional<WorldPoint> LocalMatterFloor(WorldPoint p)const{
-        const auto* mud=MudExperiment();
-        if(!mud&&UrbanReception()){
+        if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(p))return floor;
+
+        if(UrbanReception()){
             const auto& body=Territory().Body();
             if(ReceptionGrid::UrbanWalkLift(body.Surface(p),body)<=0.)return {};
             const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
@@ -714,13 +742,16 @@ public:
             const auto lift=ReceptionGrid::UrbanWalkLift(*contact,body);
             if(lift>0.)return *contact+body.Up(*contact)*lift;
         }
-        if(!mud)return {};
+        if(!MudExperiment())return {};
         const auto& body=Territory().Body();
         const auto u=body.Up(p);
         if(u.y<=0.)return {};
+        const auto local=[](WorldPoint v){return XMFLOAT3{float(v.x),float(v.y),float(v.z)};};
+        const auto base=body.center+u*Planet::Radius;
+        const auto* mud=MudAt(local(base),2.f);
+        if(!mud)return {};
         const auto datum=mud->Bounds().origin.y;
         auto q=body.center+u*((double(datum)-body.center.y)/u.y);
-        const auto local=[](WorldPoint v){return XMFLOAT3{float(v.x),float(v.y),float(v.z)};};
         if(!mud->Intersects(local(q),0.f))return {};
         // The first query is the tangent datum, the second the actual
         // published surface. Repeat once for the radial XZ displacement.

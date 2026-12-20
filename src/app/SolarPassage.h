@@ -69,12 +69,18 @@ public:
         SetRotation(XMMatrixTranspose(XMMatrixRotationQuaternion(XMLoadFloat4(&raw.q)))*
                     XMMatrixRotationQuaternion(XMLoadFloat4(&spawn.q)));
     }
+    // Pitch belongs to the observer only. The walking/transport frame
+    // remains level so that looking around cannot reverse an ascent.
+    XMMATRIX ViewRotation(float pitch,float heading)const noexcept{
+        if(pitch==0.f)return Rotation();
+        return XMMatrixRotationY(-heading)*XMMatrixRotationX(pitch)*XMMatrixRotationY(heading)*Rotation();
+    }
     void Resume(const Pose& previous,const Pose& raw,FrameInput&,bool recenter,bool level=true,
-                bool unknownSpaceChange=false)noexcept{
+                bool unknownSpaceChange=false,float pitch=0.f,float heading=0.f)noexcept{
         // Focus loss, slow frames and tracking gaps are not changes of basis.
         // A known OpenXR space change is already normalized by XR before here.
         if(!unknownSpaceChange)
-            head_=head_+Position(TransformDirection(Sub(raw.p,previous.p),Rotation()));
+            head_=head_+Position(TransformDirection(Sub(raw.p,previous.p),ViewRotation(pitch,heading)));
         if(recenter)SetRotation(XMMatrixRotationY(-Yaw(raw)));
         else if(unknownSpaceChange){
             // No runtime transform exists: keep position, recover heading only
@@ -90,6 +96,9 @@ public:
     }
     void LevelRig()noexcept{AlignLocalUp();}
     XMMATRIX RigRotation()const noexcept{return Rotation();}
+    void RebaseHeading(float delta)noexcept{
+        if(delta!=0.f)SetRotation(XMMatrixRotationY(delta)*Rotation());
+    }
     void RotateRig(XMFLOAT3 headFromPivot,FXMMATRIX delta)noexcept{
         const auto before=Rotation();const auto after=delta*before;
         head_=head_+Position(Sub(TransformDirection(headFromPivot,after),TransformDirection(headFromPivot,before)));
@@ -100,20 +109,23 @@ public:
             Rotation()*XMMatrixTranslation(float(head_.x),float(head_.y),float(head_.z));
     }
     XMMATRIX TrackingToCosmos(const Pose& raw,double)const noexcept{return TrackingToFrame(raw);}
-    void Advance(const VrTravel& travel,XMFLOAT3 rawMeters,double begin,FrameInput& input,bool keepRig=false,bool walk=false)noexcept{
+    void Advance(const VrTravel& travel,XMFLOAT3 rawMeters,double begin,FrameInput& input,bool keepRig=false,bool walk=false,
+                 float pitch=0.f,float heading=0.f)noexcept{
         if(input.solarTime<=begin)return;
-        const auto physical=TransformDirection(rawMeters,Rotation());
+        const auto physical=TransformDirection(rawMeters,ViewRotation(pitch,heading));
         head_=head_+Position(Add(travel.meters,physical));
         if(travel.yaw!=0.f||(!keepRig&&travel.pitch!=0.f))
             SetRotation(walk?XMMatrixRotationY(travel.yaw)*Rotation():
                 XMMatrixRotationX(keepRig?0.f:travel.pitch)*Rotation()*XMMatrixRotationY(travel.yaw));
     }
-    void Publish(const Pose& raw,FrameInput& input,XMFLOAT4X4& trackingToWorld,float posture=0.f)const noexcept{
+    void Publish(const Pose& raw,FrameInput& input,XMFLOAT4X4& trackingToWorld,float posture=0.f,
+                 float pitch=0.f,float heading=0.f)const noexcept{
+        const auto view=ViewRotation(pitch,heading);
         const auto published=head_+Position(RigUp())*posture;
-        const auto tracking=XMMatrixTranslation(-raw.p.x,-raw.p.y,-raw.p.z)*Rotation()*
+        const auto tracking=XMMatrixTranslation(-raw.p.x,-raw.p.y,-raw.p.z)*view*
             XMMatrixTranslation(float(published.x),float(published.y),float(published.z));
         XMStoreFloat4x4(&trackingToWorld,tracking);
-        const auto rotated=TransformDirection(raw.p,Rotation());
+        const auto rotated=TransformDirection(raw.p,view);
         input.trackingResidual=published-Position(rotated)-WorldPoint{trackingToWorld._41,trackingToWorld._42,trackingToWorld._43};
         input.head=FromMatrix(Matrix(raw)*tracking);
         input.head.p={float(published.x),float(published.y),float(published.z)};

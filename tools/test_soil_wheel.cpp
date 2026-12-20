@@ -21,6 +21,22 @@ int main(){
         auto wrong=StepLugFace(m,h,2400.,.58,18000.,40000.,.05,.02,.10,1.,.2,-2.,.1,e);
         assert(wrong.forceN==0.&&wrong.plasticM==0.);
     }
+    // The field's centimetre film cannot deliver the deep mud's traction.
+    // The limit is isotropic and the bare load is routed to the icy base.
+    {
+        SoilPatch thin(.1,100,.01), deep(.1,100,.10), bare(.1,100,0.);
+        thin.ConfigureForgivingField();deep.ConfigureForgivingField();bare.ConfigureForgivingField();
+        assert(std::abs(thin.BasalGripLimit({50,50},.01,.02)-.22)<1e-12);
+        assert(std::isinf(deep.BasalGripLimit({50,50},.1,.02)));
+        assert(std::isinf(thin.BasalGripLimit({-1,50},.01,.02)));
+        SoilWheelState state{};
+        auto r=StepSoilWheel(thin,ForgivingMud,state,{5.,5.},0.,.2,.2,.02,800.,{0.,3.},0.,.1);
+        assert(r.forceN.y<0.&&std::hypot(r.forceN.x,r.forceN.y)<=176.+1e-8);
+        r=StepSoilWheel(bare,ForgivingMud,state,{5.,5.},0.,.2,.2,.02,800.,{0.,3.},0.,.1);
+        assert(std::abs(r.slipperyFirmLoadN-800.)<1e-8&&r.mudLoadN==0.);
+        r=StepSoilWheel(bare,ForgivingMud,state,{-1.,5.},0.,.2,.2,.02,800.,{0.,3.},0.,.1);
+        assert(r.slipperyFirmLoadN==0.);
+    }
     const SoilMaterial mud{4500.,800.,.35,.12,300000.,90000.,1.,120000.,.1};
     SoilPatch gentle(.1,100,2.), harsh(.1,100,2.);
     SoilWheelState a{}, b{};

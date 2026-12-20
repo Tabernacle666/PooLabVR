@@ -34,14 +34,17 @@ struct XRCaptureView {
     XrFovf fov;
 };
 enum class XRFrameFailure : uint8_t { None, Prepare, Tracking, SceneResidency, GraphResidency, Render };
+enum class SoilProjectorMode : uint8_t { None, Mud, Snow };
 struct XRFrame {
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};
     std::array<RelativePoint,HandCount> gloveLow{};
     RightHandTool rightTool{RightHandTool::Empty};
+    SoilProjectorMode soilProjectorMode{SoilProjectorMode::None};
     std::optional<Pose> toolExit;
     std::optional<std::array<XMFLOAT3,4>> urbanFootprint;
     bool urbanFootprintValid{};
+    bool earthInHand{};
     bool headLockedDiagnostic{};
     Pose stableHead{}; // physical head, in the same immersion-mapped space as gameplay
     std::optional<XMFLOAT4X4> observationTracking;

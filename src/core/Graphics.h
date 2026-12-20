@@ -18,6 +18,7 @@
 #include "PortalFilmLimits.h"
 #include "ForestAltitudeCurve.h"
 namespace OASIS {
+namespace Forest::Grass {struct Contact;}
 struct GpuProducerCoordinator {
     std::shared_ptr<GpuSubmissionProgress> progress;
     std::function<bool()> fallbackSubmitted;
@@ -311,6 +312,7 @@ public:
     void SetForestSpomTargets(const std::array<uint32_t,2>& ids);
     // Session-thread API: stable continental identity, root rotation in radians.
     bool SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll);
+    bool CrushContinentalGrass(uint32_t id,std::span<const Forest::Grass::Contact> contacts);
     bool CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction);
     Graphics();~Graphics();
     void Initialize(const XrGraphicsRequirementsD3D12KHR&);
@@ -328,11 +330,17 @@ public:
     // WorldRegistry routes only after RuntimeMeshReady. No scene replacement.
     void SetSoilSpray(std::span<const SoilSprayBlock> blocks);
     void BeginRuntimeMeshBatch();
-    void EndRuntimeMeshBatch();
+    // Queue serial remains valid after the last mesh of a batch is retired.
+    uint64_t EndRuntimeMeshBatch();
+    uint64_t CompletedRuntimeMeshBatch()const;
+    bool HasDedicatedRuntimeMeshQueue()const;
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex> triangles);
     bool RuntimeMeshReady(uint32_t mesh);
     // The caller must first retire every live route using this page.
     void ReleaseRuntimeMesh(uint32_t mesh);
+    // Non-blocking idle maintenance; retire completed slots and discard
+    // producer-only staging/scratch. Live geometry and BLAS remain intact.
+    bool TrimRuntimeMeshWork();
     // Nonblocking; no value until a complete committed GPU snapshot is ready.
     std::optional<NativeLampCutSnapshot> TakeNativeLampCutSnapshot();
     bool NativeLampSnapshotCurrent(uint64_t strokeRevision)const;

@@ -48,7 +48,7 @@ struct alignas(256) OrbitConstants {
     XMFLOAT4 shellVehicleState;
     XMFLOAT4X4 organicModel;
     XMFLOAT4 organicParams,organicOptics;
-    XMFLOAT4 gpuTiming; // x: calibrated GPU frame span in ms, negative if unavailable.
+    XMFLOAT4 gpuTiming; // x: calibrated GPU frame ms; y: right-hand soil projector mode.
     XMUINT4 urbanMeta;
     std::array<XMUINT4,5> urbanText;
     std::array<XMUINT4,288> urbanPixels;
@@ -292,7 +292,9 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         result.rightTool=xr.toolExit?xr.rightTool:RightHandTool::Empty;
         const auto& modelPose=xr.toolExit?*xr.toolExit:*right;
         const auto p=modelPose.p;
+        if(result.rightTool==RightHandTool::Scoria)constants.gpuTiming.y=float(xr.soilProjectorMode);
         result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?WorldPoint{p.x,p.y,p.z}:gloveOrigin(1));
+        constants.gpuTiming.y=0.f;
     }
     if(xr.urbanFootprint){
         result.urbanFootprintValid=xr.urbanFootprintValid;
@@ -307,7 +309,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
             result.urbanFootprint[i]=write(model,constants,{p.x,p.y,p.z});
         }
     }
-    if(!left&&spectator.mode!=2u)return result;
+    if((!left||xr.earthInHand)&&spectator.mode!=2u)return result;
 
     const auto& hud=frame.constants->hud;
     const auto renderPercent=hud.x>=0.f?100.f*hud.x/xr.headsetTargetHz:-1000.f;
@@ -351,7 +353,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.shellVehiclePoints=display.shellVehiclePoints;constants.shellVehicleGraph=display.shellVehicleGraph;
     constants.shellVehicleState=display.shellVehicleState;
     if(display.urbanPage){constants.urbanMeta=display.urbanMeta;constants.urbanText=display.urbanText;constants.urbanPixels=display.urbanPixels;}
-    if(left){
+    if(left&&!xr.earthInHand){
         Pose wrist=*left;wrist.p={};
         const auto offset=TransformPoint({0,0,0},PhosphorOrbitModel(wrist,units));
         result.orbit=write(PhosphorOrbitModel(*left,units),constants,

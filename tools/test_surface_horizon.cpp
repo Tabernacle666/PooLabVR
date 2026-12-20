@@ -25,7 +25,7 @@ int main(){
         auto keys=surface.Request(eye,surface.Stock);
         for(auto k:keys)surface.Generate(k,add);
         double extent=0,error=0;
-        surface.Extend(eye,horizon,1600.,{keys.begin(),keys.end()},[&](WorldPoint a,WorldPoint b,WorldPoint c){
+        surface.Select(eye,horizon,1600.,{keys.begin(),keys.end()},[&](WorldPoint a,WorldPoint b,WorldPoint c){
             for(auto p:{a,b,c}){
                 assert(std::abs((p-center).Length()-Planet::Radius)<1e-6);
                 extent=std::max(extent,(p-ground).Length());

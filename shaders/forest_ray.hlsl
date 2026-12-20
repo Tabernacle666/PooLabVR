@@ -352,7 +352,11 @@ Primary TracePrimary(VOut i){
     Instance inst=instances[instanceId];Group group=groups[cluster.group];
     float3 center=WorldPoint(inst,group.sphere.xyz);
     float cone=params.x*max(length(center-origin)-group.sphere.w*MaxInstanceScale(inst),.04)/max(eyes[eye].w*MaxInstanceScale(inst),1e-6);
-    InterlockedMin(hitSamples[g],asuint(max(cone,0)));
+    // The hit feedback must not request invisible detail again after
+    // selection. Use the same local optical law, at the actual hit.
+    const float transmission=ForestFogTransmission(fogAir,fogOptics.y,fogOptics.x,direction,t);
+    const float visibleCone=cone/max(transmission,1.f/16.f);
+    InterlockedMin(hitSamples[g],asuint(max(visibleCone,0.f)));
     HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye,true);
     const float3 toLight=sunPosition.xyz-(origin+direction*t);
     const float3 L=normalize(toLight);

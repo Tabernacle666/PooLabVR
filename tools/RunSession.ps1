@@ -146,10 +146,11 @@ try {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
             if ($PlanetBenchmarkKm -gt 0) {
-                Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
+                Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB -ErrorAction SilentlyContinue
             } else {
-                $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
-                $env:OASIS_BIGRED_GLB = $bigred.Model
+                $fourtrax = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax
+                $env:OASIS_FOURTRAX_GLB = $fourtrax.Model
+                Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
             }
             if ($PlanetBenchmarkKm -gt 0 -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
@@ -157,7 +158,6 @@ try {
             } else {Remove-Item Env:OASIS_LAMP_GLB -ErrorAction SilentlyContinue}
             # Urban reception: real street furniture, only in free exploration.
             if ($PlanetBenchmarkKm -le 0) {
-                $walk = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle sidewalk
                 $shelter = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle shelter
                 $hydrant = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle hydrant
                 $shed = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle shed
@@ -174,14 +174,12 @@ try {
                 $env:OASIS_BENCH_MODEL = $bench.Model
                 $env:OASIS_MAILBOX_MODEL = $mail.Model
                 $env:OASIS_BIN_MODEL = $binAsset.Model
-                $env:OASIS_SIDEWALK_MODEL = $walk.Model
-                $env:OASIS_SIDEWALK_CORNER = $walk.ExteriorCorner
                 $env:OASIS_SHELTER_MODEL = $shelter.Model
                 $env:OASIS_HYDRANT_MODEL = $hydrant.Model
                 $env:OASIS_SHED_MODEL = $shed.Model
                 $env:OASIS_ROCKSTAR_GLB = $drums.Model
             } else {
-                Remove-Item Env:OASIS_SIDEWALK_MODEL, Env:OASIS_SIDEWALK_CORNER, Env:OASIS_SHELTER_MODEL, Env:OASIS_HYDRANT_MODEL, Env:OASIS_SHED_MODEL, Env:OASIS_LIBRARY_MODEL, Env:OASIS_REGARD_MODEL, Env:OASIS_REGARD_FRAME, Env:OASIS_BENCH_MODEL, Env:OASIS_MAILBOX_MODEL, Env:OASIS_BIN_MODEL -ErrorAction SilentlyContinue
+                Remove-Item Env:OASIS_SHELTER_MODEL, Env:OASIS_HYDRANT_MODEL, Env:OASIS_SHED_MODEL, Env:OASIS_LIBRARY_MODEL, Env:OASIS_REGARD_MODEL, Env:OASIS_REGARD_FRAME, Env:OASIS_BENCH_MODEL, Env:OASIS_MAILBOX_MODEL, Env:OASIS_BIN_MODEL -ErrorAction SilentlyContinue
             }
             # Local BASALT journal only; no automatic Git upload or full profiling.
             $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
@@ -211,7 +209,7 @@ try {
             exit $process.ExitCode
         }
         if ($Mg2Review) {
-            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_SIDEWALK_MODEL, Env:OASIS_SIDEWALK_CORNER, Env:OASIS_SHELTER_MODEL, Env:OASIS_HYDRANT_MODEL, Env:OASIS_SHED_MODEL, Env:OASIS_LIBRARY_MODEL, Env:OASIS_REGARD_MODEL, Env:OASIS_REGARD_FRAME, Env:OASIS_BENCH_MODEL, Env:OASIS_MAILBOX_MODEL, Env:OASIS_BIN_MODEL, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
+            Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB, Env:OASIS_LAMP_GLB, Env:OASIS_SHELTER_MODEL, Env:OASIS_HYDRANT_MODEL, Env:OASIS_SHED_MODEL, Env:OASIS_LIBRARY_MODEL, Env:OASIS_REGARD_MODEL, Env:OASIS_REGARD_FRAME, Env:OASIS_BENCH_MODEL, Env:OASIS_MAILBOX_MODEL, Env:OASIS_BIN_MODEL, Env:OASIS_BASALT_LOG -ErrorAction SilentlyContinue
             $stamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
             $folder = Join-Path $repo "diagnostics\mg2-review\$stamp-$PID"
             New-Item -ItemType Directory -Force -Path (Join-Path $folder 'live') | Out-Null

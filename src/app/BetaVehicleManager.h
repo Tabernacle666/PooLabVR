@@ -1,6 +1,8 @@
 #pragma once
 #include "TerrBench.h"
+#include "EarthArrival.h"
 #include "VehicleBigRedSession.h"
+#include "VehicleFourTraxSession.h"
 #include "VehicleBikeSession.h"
 #include "VehicleEngineAudio.h"
 #include <limits>
@@ -46,7 +48,7 @@ class BetaVehicleManager {
         virtual VehicleLab::RoadPose Parking()const=0;
         virtual bool RestoreParking(const VehicleLab::RoadPose&)=0;
         virtual WorldPoint SeatPosition()const=0;
-        virtual std::array<VehicleLab::GrassWheel,3> GrassWheels()const=0;
+        virtual std::array<VehicleLab::GrassWheel,4> GrassWheels()const=0;
         virtual bool Mounted()const=0;
         virtual void LeaveSeat()=0;
         virtual bool Seated()const=0;
@@ -60,7 +62,8 @@ class BetaVehicleManager {
         virtual void Lights(SceneLight&)const=0;
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
-        virtual void UpdateAudio(bool)=0;
+        virtual bool AwaitRider(const VehicleLab::RoadPose&)=0;
+        virtual void UpdateAudio(bool,float)=0;
         virtual void ResetParking()=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
@@ -85,20 +88,22 @@ class BetaVehicleManager {
         uint32_t identity_{};
         XMFLOAT3 parking_{};
         float parkingYaw_{};
+        const BuildingCampus* building_{};
+        NativeMudTerrain* activeSoil_{};
     public:
         Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false)
-            :source_(Load(env)),session_(source_,building.LodExtent(),false,&building,
+            :source_(Load(env)),session_(source_,EarthFreeRoam()?XMFLOAT4{building.LodExtent().x,building.LodExtent().y,building.LodExtent().z,30000.f}:building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
-              identity_(identity),parking_(site),parkingYaw_(building.MudExperiment()?building.MudExperiment()->ParkingYaw():0.f){
+              identity_(identity),parking_(site),parkingYaw_(building.MudExperiment()?building.MudExperiment()->ParkingYaw():0.f),building_(&building){
             if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
             if constexpr(requires{session_.BindSurface(building.Territory().Body(),building.LodExtent().w);})
                 if(!building.MudExperiment())session_.BindSurface(building.Territory().Body(),building.LodExtent().w);
             if constexpr(requires{session_.BindSoil(std::declval<VehicleLab::AtcSoilDrive&>(),source_);}){
+                for(auto* mud:building.MudSites())mud->Drive().SetGroundQuery(&building,[](const void* context,double x,double z,double datum){
+                    return static_cast<const BuildingCampus*>(context)->MudBaseHeight(x,z,datum);
+                });
                 if(auto* mud=building.MudExperiment()){
-                    mud->Drive().SetGroundQuery(&building,[](const void* context,double x,double z,double datum){
-                        return static_cast<const BuildingCampus*>(context)->MudBaseHeight(x,z,datum);
-                    });
-                    session_.BindSoil(mud->Drive(),source_);
+                    activeSoil_=mud;session_.BindSoil(mud->Drive(),source_);
                 }
             }
             session_.Relocate(site.x,site.z,parkingYaw_);session_.Start();
@@ -143,13 +148,24 @@ class BetaVehicleManager {
             const auto p=session_.SeatPosition();
             return {p.x,p.y,p.z};
         }
-        std::array<VehicleLab::GrassWheel,3> GrassWheels()const override{return session_.GrassWheels();}
+        std::array<VehicleLab::GrassWheel,4> GrassWheels()const override{
+            std::array<VehicleLab::GrassWheel,4> out{};const auto wheels=session_.GrassWheels();
+            std::copy(wheels.begin(),wheels.end(),out.begin());return out;
+        }
         bool Mounted()const override{return session_.Mounted();}
         void LeaveSeat()override{session_.LeaveSeat();}
         bool Seated()const override{return session_.Seated();}
         bool HandLampActive()const override{return session_.HandLampActive();}
         bool SupportsHandLamp()const override{if constexpr(requires{Session::SupportsHandLamp;})return Session::SupportsHandLamp;else return true;}
         void Tick(FrameInput& f,const Pose* raw,XMFLOAT4X4& transform,const XMFLOAT4X4* walking)override{
+            if constexpr(requires{session_.SwitchSoil(std::declval<VehicleLab::AtcSoilDrive&>());}){
+                if(EarthFreeRoam()){
+                    const auto p=SeatPosition();
+                    if(auto* site=building_->MudAt({float(p.x),float(p.y),float(p.z)},2.f);site&&site!=activeSoil_){
+                        session_.SwitchSoil(site->Drive());activeSoil_=site;
+                    }
+                }
+            }
             session_.Tick(f,raw,transform,walking);
         }
         void Idle(const FrameInput& f)override{session_.IdleInteraction(f);}
@@ -230,26 +246,36 @@ class BetaVehicleManager {
             if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
             else return {};
         }
-        void UpdateAudio(bool enabled)override{
+        bool AwaitRider(const VehicleLab::RoadPose& pose)override{
+            if constexpr(requires{session_.AwaitRider(pose);})return session_.AwaitRider(pose);
+            return false;
+        }
+        void UpdateAudio(bool enabled,float gain)override{
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
-                audio_->Update(session_.EngineSound());
+                auto sound=session_.EngineSound();
+                sound.gain*=gain;
+                audio_->Update(sound);
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
         }
     };
+    const TerrBenchFlora& flora_;
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
     XMFLOAT3 bigRedSpawn_;
     std::vector<std::unique_ptr<Slot>> slots_;
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
+    unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
     WorldPoint boardOrigin_{};
     bool releaseBeforeBoard_{},bHeld_{};
     NativeMudTerrain* mud_{};
+    std::vector<NativeMudTerrain*> mudSites_;
     static XMFLOAT3 Spawn(const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player){
+        if(EarthFreeRoam())return building.ReceptionSpawn(5.f);
         if(auto* mud=building.MudExperiment())return mud->ParkingSite(false);
         if(FirstPlanetReception)return building.ReceptionSpawn(5.f);
         const auto selected=BetaFacadeSite(building,flora,player,20.f,false,2.f,2.4f);
@@ -280,12 +306,32 @@ class BetaVehicleManager {
     }
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
-        :bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()){
-        slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
+        :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
+        if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
+            bigRedTuning_=VehicleLab::FactoryFourTrax;
+            slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
+        }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
         if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
+    }
+    bool ArrivalClear(const BuildingCampus& building,WorldPoint p,double radius)const{
+        if(!ReceptionHasTrees()||ReceptionTreeProfile==ReceptionTrees::None)return true;
+        return flora_.VehicleSpawnClear(building,{float(p.x),float(p.y),float(p.z)},float(radius),2.1f);
+    }
+    bool AwaitArrival(const Planet& body,const EarthArrival& arrival){
+        if(rider_||slots_.empty())return false;
+        switch(arrival.vehicle){
+        case ArrivalVehicle::FourTrax:{
+            const VehicleLab::RoadPose pose{body.Up(arrival.parking)*Planet::Radius,arrival.right,0.};
+            if(!slots_.front()->AwaitRider(pose))return false;
+            slots_.front()->Publish(poses_);
+            releaseBeforeBoard_=true;
+            earthResetCycle_=0;
+            return true;
+        }}
+        return false;
     }
     VehicleLab::RoadPose BigRedParking()const{return slots_.front()->Parking();}
     bool RestoreBigRed(const VehicleLab::RoadPose& p){
@@ -297,19 +343,43 @@ public:
     // Actual separate wheel footprints: front and two rear ATC; front and rear moto.
     std::array<VehicleLab::GrassWheel,5> GrassWheelContacts()const{
         const auto atc=slots_[0]->GrassWheels();
-        const auto bike=slots_.size()>1?slots_[1]->GrassWheels():std::array<VehicleLab::GrassWheel,3>{};
+        const auto bike=slots_.size()>1?slots_[1]->GrassWheels():std::array<VehicleLab::GrassWheel,4>{};
+        if(atc[3].touching)return {atc[0],atc[1],atc[2],atc[3],{}};
         return {atc[0],atc[1],atc[2],bike[0],bike[1]};
     }
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
     VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
-    void ReleaseForRespawn(){if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}releaseBeforeBoard_=true;}
+    void ReleaseForRespawn(){
+        if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
+        if(EarthFreeRoam()&&!slots_.empty()){
+            // Menu respawn works even after dismounting on another continent.
+            slots_.front()->ResetParking();
+            slots_.front()->Publish(poses_);
+            earthResetCycle_=0;
+        }
+        releaseBeforeBoard_=true;
+    }
     bool Mounted()const{return rider_!=nullptr;}
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
-    std::optional<XMFLOAT3> BigRedObservationFocus()const{
+    void EarthResetCycle(){
+        if(!rider_)return;
+        if(!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
+            ResetCurrentVehicle();
+        }else{
+            constexpr EarthGeo::Coord sites[]={{-85.,40.},{24.,15.},{45.505,-73.587}};
+            const auto site=sites[earthResetCycle_-1];
+            const VehicleLab::RoadPose p{EarthGeo::Direction(site.lat,site.lon)*Planet::Radius,
+                EarthGeo::LongitudeEast(site.lon),0.};
+            if(!rider_->RestoreParking(p))return;
+            rider_->Publish(poses_);
+        }
+        if(EarthFreeRoam()&&rider_==slots_.front().get())earthResetCycle_=(earthResetCycle_+1)%4;
+    }
+    std::optional<WorldPoint> BigRedObservationFocus()const{
         if(!rider_||!rider_->Seated())return std::nullopt;
-        auto p=rider_->SeatPosition();return XMFLOAT3{float(p.x),float(p.y)-.65f,float(p.z)};
+        return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
     bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
@@ -338,6 +408,7 @@ public:
         Slot* target=rider_?rider_:(!releaseBeforeBoard_?closest:nullptr);
         bool owns=false;
         if(target){
+            if(target==rider_&&target->Seated()&&frame.Pressed(a.recenter,0))EarthResetCycle();
             const bool was=target->Mounted(),seated=target->Seated();
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
@@ -374,14 +445,24 @@ public:
         return owns;
     }
     void TrackingChanged(TrackingEvent e){for(const auto& slot:slots_)slot->TrackingChanged(e);}
-    void UpdateAudio(bool enabled){for(const auto& slot:slots_)slot->UpdateAudio(enabled);}
+    void UpdateAudio(bool enabled,const FrameInput* listener=nullptr){
+        for(const auto& slot:slots_){
+            float gain=1.f;
+            if(listener&&EarthFreeRoam()&&!slot->Mounted()){
+                const auto p=listener->head.p;
+                const double d=(WorldPoint{p.x,p.y,p.z}+listener->headResidual-slot->SeatPosition()).Length();
+                gain=float(1.5/std::max(1.5,d));
+            }
+            slot->UpdateAudio(enabled,gain);
+        }
+    }
     RenderContributions Bind(RenderContributions base){
         base_=base;base.context=this;
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){
             auto& self=*static_cast<BetaVehicleManager*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,frame,time);
             for(const auto& slot:self.slots_)slot->Append(render);
-            if(self.mud_)self.mud_->AppendClods(render);
+            for(auto* mud:self.mudSites_)mud->AppendClods(render);
         };
         base.lightContext=[](void* p,SceneLight& light,double time){
             auto& self=*static_cast<BetaVehicleManager*>(p);

@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/WorldCoordinates.h"
 #include <map>
+#include <memory>
 #include <functional>
 #include "ForestCatalog.h"
 #include "ForestResidency.h"
@@ -20,6 +21,7 @@ struct Variant {
     float error{};
     uint32_t species{},level{};
     bool merged{};
+    std::shared_ptr<const Grass::Crushed> grassOwners;
 };
 struct Cuts {
     std::vector<Model> models;

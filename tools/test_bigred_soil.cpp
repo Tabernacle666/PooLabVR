@@ -4,6 +4,17 @@
 using namespace OASIS::Matter;
 using namespace OASIS::VehicleLab;
 int main(){
+    // On the exposed basal layer the same chassis retains more lateral
+    // momentum than on ordinary firm ground, without a fake yaw impulse.
+    {
+        SoilPatch ice(.1,100,0.), ordinary(.1,100,0.);
+        ice.ConfigureForgivingField();
+        AtcSoilDrive a(ice,ForgivingMud,0.,0.), b(ordinary,ForgivingMud,0.,0.);
+        AtcSoilMotion x{5.,5.},y=x;
+        x.lateralMps=y.lateralMps=2.;
+        for(int i=0;i<30;++i){a.Resolve(x,0.,0.,0.,1./120.);b.Resolve(y,0.,0.,0.,1./120.);}
+        assert(std::abs(x.lateralMps)>std::abs(y.lateralMps));
+    }
     const SoilMaterial mud{4500.,800.,.35,.12,300000.,90000.,1.,120000.,.1};
     SoilPatch p(.1,100,2.);
     AtcSoilDrive drive(p,mud,1000.,2000.);

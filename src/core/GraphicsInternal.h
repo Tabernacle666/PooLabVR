@@ -239,6 +239,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin,radialAir;
     XMFLOAT4X4 eyeInverse[MaxViews];
     XMUINT4 mobileLamps;XMFLOAT4 roadLamp;
+    XMFLOAT4 orbitalSky; // x = altitude above reference sphere, y = Earth sky enabled
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);
@@ -337,7 +338,7 @@ struct Graphics::Impl : GpuDomainServices {
         std::wstring path;
         ComPtr<ID3D12Resource> buffer;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
-        UINT64 bytes{};
+        UINT64 bytes{},rightOffset{};
         UINT width{},height{};
         DXGI_FORMAT format{DXGI_FORMAT_UNKNOWN};
         bool requested{},recorded{},failed{};
@@ -1266,6 +1267,12 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         Commands commands;
         ComPtr<ID3D12Resource> staging,scratch;
     };
+    // Sole writer of unpublished runtime geometry slots in read-only scenes.
+    // NORMAL priority, deliberately outside the foreground frame graph.
+    QueueState runtimeMeshQueue;
+    bool AsyncRuntimeMeshes()const noexcept{return !writableSceneMeshes&&bool(runtimeMeshQueue.queue);}
+    QueueState& RuntimeMeshProducer()noexcept{return AsyncRuntimeMeshes()?runtimeMeshQueue:direct;}
+    uint64_t SubmitRuntimeMesh(Commands&);
     std::vector<RuntimeMeshPage> runtimeMeshPages;
     std::vector<RuntimeMeshUpload> runtimeMeshUploads;
     std::vector<size_t> runtimeMeshBatch;
