@@ -449,8 +449,8 @@ bool XAudioOutput::SubmitSlot(BufferSlot& slot) {
         parameters = parameters_;
     }
 
-    AudioMeters meters;
-    if (voice) voice->Render(temp.data(), 1024, control, parameters, &meters, monitor.data());
+    AudioMeters meters{};
+    if (voice) voice->Render(temp.data(), monitor.size(), control, parameters, meters, monitor.data());
     for (std::size_t i = 0; i < temp.size(); ++i) {
         const float v = std::clamp(temp[i], -1.0f, 1.0f);
         slot.pcm[i] = static_cast<std::int16_t>(std::lrint(v * 32767.0f));

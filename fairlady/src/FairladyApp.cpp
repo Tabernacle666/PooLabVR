@@ -1745,9 +1745,9 @@ void FairladyApp::DrawCylinderTrack(const D2D1_RECT_F& rect, int cylinderIndex, 
     const auto meters = audio_.Meters();
     DrawPanel(rect, 3.0f, selected);
 
-    const int bank = params.engine.cylinderBank[static_cast<std::size_t>(cylinderIndex)];
+    const int cylinderBank = params.engine.cylinderBank[static_cast<std::size_t>(cylinderIndex)];
     const std::wstring label = L"C" + std::to_wstring(cylinderIndex + 1) +
-        (bank == 0 ? L"  LEFT" : L"  RIGHT");
+        (cylinderBank == 0 ? L"  LEFT" : L"  RIGHT");
     DrawText(label, D2D1::RectF(rect.left + 8, rect.top + 4, rect.left + 110, rect.top + 25),
              fontSmall_.Get(), selected ? brushBronze_.Get() : brushText_.Get());
     DrawText(L"slot " + std::to_wstring(sequenceIndex + 1) + L"  fire " + Fixed(firingDegrees + phaseTrimDegrees, 1) + L"°",

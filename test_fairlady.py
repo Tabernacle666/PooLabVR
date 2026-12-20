@@ -53,6 +53,16 @@ class FairladyLaunch(unittest.TestCase):
             self.assertEqual(run.call_count, 1)
         self.assertFalse((self.build / 'sources.sha256').exists())
 
+    def test_compiler_diagnostic_survives_long_msbuild_notes(self):
+        def fail(args, **options):
+            options['stdout'].write(b'XAudioOutput.cpp(453,23): error C2664: AudioMeters&\n')
+            options['stdout'].write(b'    see declaration of Render\n' * 70)
+            return Mock(returncode=1)
+        with patch.object(ws.subprocess, 'run', fail):
+            with self.assertRaisesRegex(RuntimeError, r'XAudioOutput.cpp.*C2664'):
+                ws.run_fairlady(self.messages.append)
+        self.assertEqual((self.build / 'fairlady.log').read_bytes().count(b'declaration'), 70)
+
     def test_navigation(self):
         view = Mock(cursor='split', visible=['solo','split','fairlady','a','b','c','update'])
         launcher.Launcher.move(view, 1)

@@ -301,7 +301,11 @@ def run_fairlady(progress):
                                     creationflags=FLAGS)
             if result.returncode:
                 output.flush()
-                detail = log.read_bytes().decode('utf-8', 'replace')[-1050:]
+                report = log.read_bytes().decode('utf-8', 'replace')
+                # MSBuild often ends with a long chain of notes about overloads.
+                errors = [line.strip() for line in report.splitlines()
+                          if re.search(r'\b(?:error|erreur)\b', line, re.I)]
+                detail = '\n'.join(errors[:5])[:1050] if errors else report[-1050:]
                 raise RuntimeError(f'Fairlady · code {result.returncode}\n{detail}\n{log}')
         if not (exe.is_file() and stamp_file.is_file() and
                 stamp_file.read_text().strip() == revision and
