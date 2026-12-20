@@ -8,6 +8,9 @@
 using namespace OASIS;
 using namespace Maree;
 using Clock = std::chrono::steady_clock;
+#ifdef TORQUE_VK_PROBE
+#include "../vulkan/Probe.h"
+#endif
 static void check(bool ok) {
     if (!ok) throw std::logic_error("Invariant Maree");
 }
@@ -36,6 +39,9 @@ int main() {
     MG2::Residency r;
     r.Init(catalog.groups, catalog.clusters, catalog.vertices.size(), catalog.indices.size());
     auto cuts = MG2::BuildCuts(catalog, r);
+#ifdef TORQUE_VK_PROBE
+    Raster::Pack pack(catalog, cuts);
+#endif
     auto pool = MG2::BuildPartitions(*scene.world, cuts, 65536);
     std::cout << "Preparation " << now() - t << " ms\n";
     check(cuts.models.size() == 32);
@@ -100,6 +106,10 @@ int main() {
         }
         check(items == pool.live && terrain == (game->outside() ? 1 : 0));
         std::cout << m << (tunnel ? " mine" : "") << " live " << pool.live << " actors " << w.units.size() << "\n";
+#ifdef TORQUE_VK_PROBE
+        for (float px : {1.1f, 1.5f, 2.f})
+            Raster::sample(*game, *scene.world, cuts, pack, px);
+#endif
         stats("Simulation", sim);
         stats("HUD", hud);
         stats("Pages", submit);

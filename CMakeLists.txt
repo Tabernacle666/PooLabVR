@@ -14,6 +14,16 @@ set(DYNAMIC_LOADER OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(meshoptimizer
     URL https://codeload.github.com/zeux/meshoptimizer/zip/9e1f07b159d3cb777f1c67ed31fc11fd117986f4
     URL_HASH SHA256=0a26e578edbe4c392fdc7c41033d50cde2abbf8f598888b1abef6a6333418f49)
+option(TORQUE_VK_PROBE "Measure MG2 indexed Vulkan batches without a headset" OFF)
+if(TORQUE_VK_PROBE)
+    FetchContent_MakeAvailable(meshoptimizer)
+    find_path(VK_HEADERS vulkan/vulkan_core.h HINTS "$ENV{VULKAN_SDK}/Include" REQUIRED)
+    add_executable(TorqueVkProbe tests/measure.cpp mg2/Mg2Catalog.cpp mg2/Mg2Cuts.cpp)
+    target_compile_definitions(TorqueVkProbe PRIVATE TORQUE_VK_PROBE NOMINMAX)
+    target_include_directories(TorqueVkProbe PRIVATE "${VK_HEADERS}")
+    target_link_libraries(TorqueVkProbe PRIVATE meshoptimizer)
+    return()
+endif()
 FetchContent_Declare(openxr
     URL https://codeload.github.com/KhronosGroup/OpenXR-SDK/zip/release-1.1.63
     URL_HASH SHA256=3c3c040cc13bfc47b476c00204bd8b17fa8faf140048ad2590d5f48a17cb09e4)
