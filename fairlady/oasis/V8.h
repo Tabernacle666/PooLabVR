@@ -11,7 +11,12 @@ template<unsigned Cylinders,bool sport=false> class Fairlady {
     static_assert(Cylinders==6||Cylinders==8);
     static constexpr bool gt=Cylinders==8;
     static_assert(!sport||gt);
-    static constexpr auto tune=fairlady::devil::v8;
+    fairlady::devil::Recipe tune{};
+    float blockHz=sport?148.f:235.f,damping=sport?.23f:.19f,runner=.48f,loss=.18f;
+    float ductHz=2850,inletM=.42f,plenumM3=.0048f,collectorM3=.0036f,open=118,down=.92f,tip=.62f;
+    std::array<int,12> ignition=sport?fairlady::devil::crossPlane:std::array<int,12>{1,5,3,7,4,8,2,6,9,10,11,12};
+    std::array<int,12> banks=sport?std::array<int,12>{0,1,0,1,0,1,0,1}:std::array<int,12>{0,0,0,0,1,1,1,1};
+    std::array<float,12> phase{};
     fairlady::devil::Pipes split;
     fairlady::devil::Filter body,inletHP;
     static constexpr float pi=3.14159265358979323846f,tau=2*pi;
@@ -59,8 +64,9 @@ template<unsigned Cylinders,bool sport=false> class Fairlady {
         struct Point {float force{},gas{},difference{};};
         std::array<Point,size> curve{};
         std::array<float,size> discharge{},loadPulse{};
-        Cycle(){
-            constexpr unsigned order[]{1,5,3,7,4,8,2,6};
+        void Build(const fairlady::devil::Recipe& tune,const std::array<int,12>& order,
+                   const std::array<int,12>& bank,const std::array<float,12>& trim){
+            curve.fill({});
             constexpr float amplitudes[]{1,.5f,.333333f,.25f,.2f,.166667f,.142857f,.125f,
                 .111111f,.1f,.090909f,.083333f,.076923f,.071429f,.066667f,.0625f};
             std::array<float,size> pulse{};
@@ -76,10 +82,10 @@ template<unsigned Cylinders,bool sport=false> class Fairlady {
                     loadPulse[j]=fairlady::devil::Valve(age,0,1,1,tune)-fairlady::devil::Valve(age,0,0,1,tune);
                 }
             for(unsigned i=0;i<Cylinders;++i){
-                const bool right=sport?(fairlady::devil::crossPlane[i]%2==0):gt?order[i]>4:(i&1)!=0;
+                const bool right=gt?bank[order[i]-1]!=0:(i&1)!=0;
                 const float projection=std::cos(((right?1.f:-1.f)*(gt?45.f:30.f)-30.f)*pi/180.f);
                 for(unsigned j=0;j<size;++j){
-                    const float p=wrap(float(j)/size-float(i)/Cylinders)*size;
+                    const float p=wrap(float(j)/size-float(i)/Cylinders-trim[order[i]-1]/720.f)*size;
                     const unsigned k=unsigned(p);
                     const float x=std::lerp(pulse[k&(size-1)],pulse[(k+1)&(size-1)],p-k)/(norm*Cylinders);
                     curve[j].force+=projection*x;
@@ -106,17 +112,17 @@ template<unsigned Cylinders,bool sport=false> class Fairlady {
     struct Exhaust {
         Mode collector;
         Pipe<> runner,downpipe,neck,first,interconnect,second,tail;
-        float Tick(float pulse,float e,float load,float trim){
-            const float length=.48f+trim;
-            float x=runner.Tick(pulse,length*e)*std::exp(-.18f*length)*transfer(.036f,.052f);
+        float Tick(float pulse,float e,float load,float trim,const Fairlady& spec){
+            const float length=spec.runner+trim;
+            float x=runner.Tick(pulse,length*e)*std::exp(-spec.loss*length)*transfer(.036f,.052f);
             x=(.58f*x+.82f*collector.Tick(x))*(1-.42f*unit(load));
-            x=neck.Tick(downpipe.Tick(x,.92f*e)*std::exp(-.18f*.92f),.10f*e);
+            x=neck.Tick(downpipe.Tick(x,spec.down*e)*std::exp(-spec.loss*spec.down),.10f*e);
             constexpr float t1=transfer(.066f,.24f),t2=transfer(.050f,.22f);
             x*=t1;
             x=.62f*x+.52f*first.Tick(x,.80f*e,(t1-1)*.62f,.38f);
             x=interconnect.Tick(x*transfer(.24f,.05f),.24f*e)*t2;
             x=.62f*x+.52f*second.Tick(x,.68f*e,(t2-1)*.54f,.46f);
-            return tail.Tick(x*transfer(.22f,.06f),.62f*e)*std::exp(-.18f*.62f);
+            return tail.Tick(x*transfer(.22f,.06f),spec.tip*e)*std::exp(-spec.loss*spec.tip);
         }
     } pipes[gt?2:1];
     Pipe<> compressorIn,diffuserPipe,scroll,charge,post;
@@ -139,9 +145,9 @@ template<unsigned Cylinders,bool sport=false> class Fairlady {
     }
     void Modes(const VehicleLab::EngineTelemetry& t){
         const float c=sound(t.intakeK),e=sound(t.exhaustK);
-        block.Set(sport?148.f:235.f,sport?.23f:.19f);plenum.Set(helmholtz(c,.0048f,.085f,.10f),.2f+.12f*.22f);
-        for(auto& pipe:pipes)pipe.collector.Set(helmholtz(e,.0036f,.052f,.12f),.16f+.10f*.18f);
-        duct.Set(2850,.46f);
+        block.Set(blockHz,damping);plenum.Set(helmholtz(c,plenumM3,.085f,.10f),.2f+.12f*.22f);
+        for(auto& pipe:pipes)pipe.collector.Set(helmholtz(e,collectorM3,.052f,.12f),.16f+.10f*.18f);
+        duct.Set(ductHz,.46f);
         diffuser.Set(c/(pi*.092f),.24f);volute.Set(c/(pi*(.092f+.055f)),.20f);
         cooler.Set(helmholtz(c,.0046f,.060f,.46f),.16f+.48f*.45f);
         const float velocity=t.compressorKgS*287.05f*t.intakeK/(101325.f*area(.046f));
@@ -185,7 +191,21 @@ template<unsigned Cylinders,bool sport=false> class Fairlady {
     }
 public:
     static constexpr int rate=48000;
+    template<class Parameters> void SetLab(const Parameters& p){
+        const auto& motor=p.engine;
+        const bool changed=ignition!=motor.firingOrder||banks!=motor.cylinderBank||phase!=motor.ignitionPhaseTrimDegrees||
+          (sport&&(tune.rise!=p.pipes.rise||tune.decay!=p.pipes.decay||tune.blow!=p.pipes.blow));
+        ignition=motor.firingOrder;banks=motor.cylinderBank;phase=motor.ignitionPhaseTrimDegrees;
+        blockHz=motor.blockModalFrequencyHz;damping=motor.blockDampingRatio;open=motor.exhaustValveOpenDegreesAfterFire;
+        inletM=p.intake.runnerLengthM;plenumM3=p.intake.plenumVolumeM3;ductHz=p.turbo.ductModalFrequencyHz;
+        runner=p.exhaust.runnerLengthM;loss=p.exhaust.wallLossNepersPerM;
+        collectorM3=p.exhaust.manifoldVolumeM3;down=p.exhaust.downpipeLengthM;tip=p.exhaust.tailpipeLengthM;
+        tune=p.pipes;
+        if(changed)cycle.Build(tune,ignition,banks,phase);
+        if constexpr(sport)split.Prepare(tune,runner,loss);
+    }
     Fairlady(){
+        cycle.Build(tune,ignition,banks,phase);
         if constexpr(sport){
             split.Prepare(tune,.48f,.18f);
             body.Set(22,true,true);inletHP.Set(22,true,true);
@@ -214,33 +234,33 @@ public:
             const float force=block.Tick(cycle.Read(crank).force*piston);
             const float vacuum=std::clamp(-map+std::max(0.f,pedal-.15f)*.35f,0.f,1.4f);
             const float pulse=-cycle.Read(crank-.5f).gas*vacuum*std::min(1.4f,flow/280.f);
-            const float mouth=inlet.Tick(pulse,.42f*rate/c)*std::exp(-.22f*.42f);
+            const float mouth=inlet.Tick(pulse,inletM*rate/c)*std::exp(-.22f*inletM);
             const float intake=.45f*mouth*transfer(.038f,.085f)+.85f*plenum.Tick(mouth);
-            const auto valve=cycle.Read(crank-118.f/720.f);
+            const auto valve=cycle.Read(crank-open/720.f);
             const float amplitude=(pressure/6.5e6f)*std::min(1.6f,.18f+back);
             if constexpr(sport){
-                float banks[2]{};
+                float sum[2]{};
                 for(unsigned slot=0;slot<8;slot++){
-                    int i=fairlady::devil::crossPlane[slot]-1;
-                    const float puff=cycle.Puff(crank-118.f/720.f-float(slot)/8.f,load);
-                    banks[i%2]+=split.Primary(i,puff*amplitude,e);
+                    int i=ignition[slot]-1;
+                    const float puff=cycle.Puff(crank-open/720.f-float(slot)/8.f-phase[i]/720.f,load);
+                    sum[banks[i]]+=split.Primary(i,puff*amplitude,e);
                 }
                 // Feed the cabin separate radiators. Crossfeed, head delay, roof
                 // and final saturation belong to the moving listener there.
                 const float scale=tune.drive*tune.level;
-                const float common=pipes[0].Tick(valve.gas*amplitude,e,load,0)*.070f*tune.common;
+                const float common=pipes[0].Tick(valve.gas*amplitude,e,load,0,*this)*.070f*tune.common;
                 const float travel=rate/std::sqrt(1.4f*287.f*std::max(295.f,exhaustK));
                 sample={body.Tick(force*.035f)*scale,
                         inletHP.Tick(intake*.055f*tune.intake)*scale,
-                        (split.Exit(0,banks[0],travel,tune)+.5f*common)*scale,
+                        (split.Exit(0,sum[0],travel,tune)+.5f*common)*scale,
                         Compressor(c)*calibration,
-                        (split.Exit(1,banks[1],travel,tune)+.5f*common)*scale};
+                        (split.Exit(1,sum[1],travel,tune)+.5f*common)*scale};
             }else{
                 // The V6 has a common collector. On the GT the alternating
                 // banks pressurize separate exhausts on the same crank.
-                const float left=pipes[0].Tick((valve.gas-(gt?valve.difference:0.f))*amplitude,e,load,gt?-.036f:0.f);
+                const float left=pipes[0].Tick((valve.gas-(gt?valve.difference:0.f))*amplitude,e,load,gt?-.036f:0.f,*this);
                 float right=left;
-                if constexpr(gt)right=pipes[1].Tick((valve.gas+valve.difference)*amplitude,e,load,.042f);
+                if constexpr(gt)right=pipes[1].Tick((valve.gas+valve.difference)*amplitude,e,load,.042f,*this);
                 sample={force*.035f*calibration,intake*.055f*calibration,left*.070f*calibration,
                         Compressor(c)*calibration,right*.070f*calibration};
             }

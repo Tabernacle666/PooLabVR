@@ -28,15 +28,16 @@ class FairladyLaunch(unittest.TestCase):
         self.calls.append(args)
         self.assertEqual(options['cwd'], self.build)
         if '--build' in args:
-            (self.exe.parent / 'assets').mkdir(parents=True, exist_ok=True)
+            self.exe.parent.mkdir(parents=True, exist_ok=True)
             self.exe.write_bytes(b'lab')
-            (self.exe.parent / 'assets/gauge.png').write_bytes(b'asset')
+
         return Mock(returncode=0)
 
     def test_build_cache_and_changes(self):
         ws.run_fairlady(self.messages.append)
         self.assertEqual(self.messages, ['Compilation…', 'Ouvert'])
         self.assertIn('FairladyLab', self.calls[1])
+        (self.source / 'assets/gauge.png').write_bytes(b'ignored visual')
         self.assertEqual(self.calls[-1], [str(self.exe), '--windowed'])
         ws.run_fairlady(self.messages.append)
         self.assertEqual(len(self.calls), 4)

@@ -24,6 +24,8 @@ struct Spec {
     bool diesel=true, automatic=true, outside=false, colour=true, equal=false;
     int ground=0,tap=0; // Tail monitor: outlet, collector, turbine, before muffler
     float bore=111.76f,stroke=111.76f,compression=16.7f,idle=700,limit=2600,flywheel=1.65f;
+    // Acoustic estimates only. The first Ford revision had these paths off.
+    float torsion=.74f, branches=.78f, lash=.46f, rack=.58f;
     float burn=23,spread=.06f,blockHz=104,loss=.25f;
     std::array<int,6> order{1,5,3,6,2,4};
     std::array<float,6> tube{.54f,.41f,.29f,.29f,.41f,.54f};
@@ -90,6 +92,7 @@ class Synth {
     Channel channels[tracks]{};
     Delay runners[6],intake,down,pipe,can,returnLine;
     float reflection{},scatter[6]{};
+    Mode ends,cover,head,front,rear;
     Mode block,clank,plenum,collector,caseMode,body,mount,breath;
     LP turbine,silencer,air,road,wind,click,dc[2],tire;
     float cycle{},rpm{},load{},speed{},boost{},shaft{},mesh{},rotor{},brake{};

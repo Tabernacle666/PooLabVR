@@ -29,32 +29,26 @@ Le lanceur réutilise ADB du déployeur précédent ou du SDK Android. Au besoin
 
 **Journal USB** ouvre `.oasis-local/quest3s.log` dans le dossier du lanceur. Il conserve les étapes horodatées, la révision, l’empreinte SHA-256 de l’APK, le modèle du casque, le résultat ADB et les messages de démarrage du jeu. Le fichier précédent est conservé lors de la rotation à 1 Mio.
 
-## Fairlady · Atelier audio
+## Fairlady · Studio audio
 
-Le bouton **Fairlady** à droite de Split ouvre la banque de moteurs. La première ouverture compile l’atelier Windows x64 avec CMake 3.21 ou plus récent, Visual Studio avec les outils C++ et le SDK Windows. Les ouvertures suivantes réutilisent le programme jusqu’à une modification des sources ou des ressources. Le journal se trouve dans `.oasis-local/fairlady/fairlady.log`. Fairlady fait partie d’`integration` et suit la mise à jour du lanceur. Aucune installation d’équipe ni connexion de casque ou de manette n’est nécessaire.
+Le bouton **Fairlady** ouvre directement les 25 instruments. La compilation Windows x64 demande CMake 3.21 ou plus récent, les outils C++ de Visual Studio et le SDK Windows. La banque ne charge aucun habillage de véhicule. Le lanceur reconstruit le programme lorsque ses sources changent.
 
 | Commande | Fonction |
 |---|---|
-| Clic sur une carte ou croix puis A | Charger la recette et démarrer au ralenti |
-| RT / LT ou W / S | Accélérer et freiner dans tous les écrans |
-| Curseur Gaz en bas | Maintenir une ouverture pendant l’édition. Espace ou Relâcher ramène à zéro. Les commandes physiques reprennent la main dès qu’on les actionne. |
-| Curseur Pente, bouton Plat | Régler la route de −10 à +10 % ou revenir sur le plat |
-| F1 / F2 | Conduite ou montage de la chaîne mécanique |
-| F3 / F5 | Éditeur de son ou mixage |
-| F4 | Banc, charge de 0 à 6 000 N, pente, forces et convertisseur |
-| F6 ou B | Revenir à la banque. X alterne entre origine et réglages personnels avant de choisir un moteur. |
-| F7 / F8 | Réglages mécaniques ou visuels |
-| M / F11 | Couper le son ou basculer en plein écran |
-| F9 sur une carte Devil | [Atelier de construction et plages de réglage](fairlady/ATELIER.md) |
-| F10 ou bouton Studio | [Ford 6,6 TD et WRX 2,0 T · fiches mécaniques, banc et console](fairlady/STUDIO.md) |
+| Clic, flèches puis Entrée ou croix puis A | Ouvrir une recette avec son éditeur |
+| W / S, RT / LT | Gaz et frein |
+| Curseurs du bas | Tenir les gaz, freiner, régler la pente de −10 à +10 %, le frein du banc et le master |
+| Espace | Relâcher les pédales virtuelles et quitter une reprise |
+| Maj + glisser | Réglage fin, course divisée par dix |
+| F2 / F4 / F5 | Bloc, banc ou courbe, console |
+| F6 ou B | Retour à la banque, arrêt du son |
+| F9 | Accès aux deux lignes quand elles sont présentes et audibles |
+| F10 | [Ford 6,6 TD et WRX 2,0 T](fairlady/STUDIO.md) |
+| M / F11 | Muet ou plein écran |
 
-**23 cartes**. Les références sont Viper pour le V10, Cobra pour le V8 sport et K10 350 pour le V8 de berline ou de camion. La Gallardo garde sa cadence régulière. Les Z31 Devil V6 et V8 gardent la mécanique de juillet. Le V4 Devil de 1,48 L est un point de départ pour construire une variante. La Cobra correspond au bloc isolé du quatrième passage, sans prétention de reproduire la mécanique d’un 427.
+Les 23 cartes historiques ouvrent leurs propres modules et conservent leurs algorithmes de synthèse. Une recette **.flpatch** reprend le modèle de base, l’ordre d’allumage et les réglages exposés par cette architecture. Le Ford Grognon et la WRX utilisent les fiches **.flrig** et la console stéréo huit pistes. Les deux types de fiches peuvent être déposés dans la fenêtre. Avant de quitter une carte, enregistrer les variantes à conserver. Les sauvegardes restent locales.
 
-Sur les six cartes Devil, **F9** permet de modifier les bancs, les tubes et la cadence sous charge, de rappeler la reprise ou de revenir à la conduite libre. Chaque carte a trois copies A/B/C sous `%LOCALAPPDATA%\FairladyLab\Library\References`. **Mes réglages enregistrés** privilégie la copie A, puis les composants individuels sauvegardés avec **Seal**. Les cartes chargent les valeurs d’usine par défaut. Un changement de moteur abandonne les modifications non enregistrées. Les composants et copies gardent une sauvegarde précédente en `.bak`.
-
-La Z31 du 17 juillet conserve la 0.6.0-r2 et sa clé indépendante `Z31_060_R2`. Z31 Legacy quitte la grille. Son ancienne clé demeure lisible pour les packs importés. La Z31 V8 d’origine, le K10 350, le 6,2 IDI et le 6BT conservent leurs paramètres de Fairlady 0.10.1.
-
-Les douze cartes OASIS comprennent les dix profils classiques, la GT94 d’origine et la GT94 verte Devil. Le banc fournit le régime et la charge avec une transmission approximative. F3 et F5 ouvrent le mélangeur spécifique à ces profils. Pour travailler sur le moteur de la GT, choisir **Z31 Devil V8** puis **F9**. Le laboratoire reste indépendant des réglages de jeu. En conduite réelle, le DSP de la GT utilise la télémétrie et l’orientation de la tête du joueur.
+[Guide des familles et du mixage](fairlady/STUDIO.md) · [Réglages Devil et construction d’un V4](fairlady/ATELIER.md)
 
 ### Vérification des recettes
 

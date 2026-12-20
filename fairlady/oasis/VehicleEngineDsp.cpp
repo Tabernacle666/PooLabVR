@@ -259,6 +259,22 @@ VehicleEngineDsp::VehicleEngineDsp(const EngineSoundProfile& profile)
     manifold_.Configure(Helmholtz(profile.exhaust, exhaustSpeed), .16f + .10f * profile.exhaust.wallLoss);
 }
 
+void VehicleEngineDsp::Reconfigure(const EngineSoundProfile& p,float mechanical,float accessory){
+    const auto& a=profile_.engine;
+    const auto& b=p.engine;
+    // Only changing the source requires new pressure tables. Keep all delays,
+    // phases and resonators alive when editing the line or the mixer.
+    if(a.combustionDegrees!=b.combustionDegrees||a.harmonicCount!=b.harmonicCount||
+       a.harmonicAmplitude!=b.harmonicAmplitude||a.harmonicPhaseDegrees!=b.harmonicPhaseDegrees){
+        pressure_=BuildCycle(b,720.f/p.cycleDegrees);
+        intakePulse_=BuildCycle(b,1.35f*720.f/p.cycleDegrees);
+    }
+    profile_=p;mechanical_=mechanical;accessory_=accessory;
+    block_.Configure(b.blockFrequencyHz,b.blockDamping);
+    plenum_.Configure(Helmholtz(p.intake,AirSpeed),.2f+.12f*p.intake.wallLoss);
+    manifold_.Configure(Helmholtz(p.exhaust,std::sqrt(1.4f*287.05f*p.exhaustTemperatureK)),.16f+.10f*p.exhaust.wallLoss);
+}
+
 void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const auto& p = profile_;
     const auto& engine = p.engine;
@@ -310,7 +326,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     std::array<float, CylinderSound::MaxCylinders> exhaustSamples{}, exhaustLoss{}, firePhase{};
     for (std::size_t sequence = 0; sequence < engine.count; ++sequence) {
         const std::size_t cylinder = engine.firingOrder[sequence] - 1;
-        const float length = p.exhaust.runnerLengthM + engine.exhaustRunnerTrimM[cylinder];
+        const float length = std::max(.01f,p.exhaust.runnerLengthM + engine.exhaustRunnerTrimM[cylinder]);
         exhaustSamples[sequence] = length * exhaustSamplesM;
         exhaustLoss[sequence] = std::exp(-length * p.exhaust.wallLoss);
         firePhase[sequence] = float(sequence) * inverseCount + engine.ignitionTrimDegrees[cylinder] / degrees;
@@ -392,7 +408,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
         const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
-        float engineVoice=blockAir+intakeAir+tail+mechanical;
+        float engineVoice=blockAir+intakeAir+tail+mechanical*mechanical_;
         float implement=0.f;
         if(p.diesel){
             airSeed_=airSeed_*1664525u+1013904223u;
@@ -481,7 +497,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
             implement+=gearHit_*(std::sin(gearPhase_)+.35f*std::sin(gearPhase_*3.62f));
             gearHit_*=.99875f;
         }
-        const float mix = engineVoice + implement;
+        const float mix = engineVoice + implement*accessory_;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;
         previous_ = mix;

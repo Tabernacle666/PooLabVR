@@ -105,6 +105,7 @@ public:
 
     explicit VehicleEngineDsp(const EngineSoundProfile& profile);
     void Tune(const EngineSoundProfile& factory, const std::array<float,7>& factors);
+    void Reconfigure(const EngineSoundProfile& p,float mechanical,float accessory);
     void Render(std::span<float> out, EngineTelemetry target);
 
 private:
@@ -128,6 +129,7 @@ private:
     static float Wave(const Cycle& table, float phase);
 
     EngineSoundProfile profile_;
+    float mechanical_=1,accessory_=1;
     Cycle pressure_;
     Cycle intakePulse_;
     std::array<Delay, CylinderSound::MaxCylinders> intakeRunners_, exhaustRunners_;

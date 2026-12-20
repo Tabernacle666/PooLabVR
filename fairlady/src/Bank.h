@@ -61,12 +61,21 @@ inline constexpr VehiclePreset cards[]={
 void BuildFactoryPreset(VehiclePreset id, PowertrainConfig& config, AudioParameters& audio);
 AudioControlFrame Capture(const PowertrainSimulation& simulation);
 
+// Additional controls used only by the native OASIS instruments in the lab.
+// The unedited BankVoice API remains the reference for regression tests.
+struct Native {
+    OASIS::VehicleLab::EngineSoundProfile engine{};
+    float accessory=1,mechanical=1,jet=1,tool=1,fan=5,swivel=0,deflector=0,hoist=0;
+    float yaw=0,grip=1,pavement=1,body=1;
+    int cabin=0,opening=0;
+    bool outside=false;
+};
 class BankVoice {
 public:
     explicit BankVoice(VehiclePreset id);
     ~BankVoice();
     void Render(float* stereo, std::size_t frames, const AudioControlFrame& frame,
-                const AudioParameters& p, AudioMeters& meters, float* monitor);
+                const AudioParameters& p, AudioMeters& meters, float* monitor,const Native* native=nullptr);
 private:
     struct State;
     std::unique_ptr<State> state;

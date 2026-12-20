@@ -36,6 +36,14 @@ std::vector<Control> Controls(Spec& s,int page){
         v.push_back({"collector",L"Collecteur",L"L",L"Résonance avant turbine",&s.collector,0.5f,15.0f});
         v.push_back({"turbine",L"Turbine",L"×",L"Perte des aigus à la turbine",&s.turbine,0.0f,1.0f});
         break;
+    case 7:
+        if(s.diesel){
+            v.push_back({"torsion",L"Flexion longitudinale",L"×",L"Réponse opposée des extrémités",&s.torsion,0,1});
+            v.push_back({"branches",L"Deux groupes de trois",L"×",L"Écart des trajets vers la turbine",&s.branches,0,1});
+            v.push_back({"lash",L"Claquements",L"×",L"Chocs transmis par la culasse",&s.lash,0,1});
+            v.push_back({"rack",L"Pompe d’injection",L"×",L"Dispersion de l’attaque sous charge",&s.rack,0,1});
+        }
+        break;
     case 2:
         v.push_back({"inlet",L"Conduit",L"m",L"Retard de l’aspiration",&s.inlet,0.1f,1.5f});
         v.push_back({"mouth",L"Entrée",L"mm",L"Col du résonateur",&s.mouth,30.0f,130.0f});
@@ -101,9 +109,9 @@ bool Save(const std::filesystem::path& path,const Spec& s){
     if(ec)return false;
     auto tmp=path;tmp+=".tmp";
     std::ofstream out(tmp);out.imbue(std::locale::classic());
-    out<<std::setprecision(9)<<"FairladyRig 1 "<<(s.diesel?"Ford66":"WRX02")<<"\n";
+    out<<std::setprecision(9)<<"FairladyRig 2 "<<(s.diesel?"Ford66":"WRX02")<<"\n";
     Spec copy=s;
-    for(int i=0;i<7;i++)for(auto k:Controls(copy,i))out<<k.key<<' '<<*k.value<<"\n";
+    for(int i=0;i<8;i++)for(auto k:Controls(copy,i))out<<k.key<<' '<<*k.value<<"\n";
     out<<"rpm";
     for(auto n:s.rpm)out<<' '<<n;
     out<<"\norder";
@@ -127,8 +135,11 @@ bool Load(const std::filesystem::path& path,Spec& dest,std::wstring& error){
     std::string name,model,line;
     int version=0;
     error=L"Fiche absente ou format inconnu";
-    if(!(in>>name>>version>>model)||name!="FairladyRig"||version!=1||(model!="Ford66"&&model!="WRX02"))return false;
+    if(!(in>>name>>version>>model)||name!="FairladyRig"||(version!=1&&version!=2)||(model!="Ford66"&&model!="WRX02"))return false;
     Spec s=Factory(model=="Ford66");
+    if(version==1&&s.diesel){
+        s.master=-6;s.torsion=s.branches=s.lash=s.rack=0;
+    }
     std::set<std::string> seen;
     int number=0;
     while(std::getline(in,line)){
@@ -160,7 +171,7 @@ bool Load(const std::filesystem::path& path,Spec& dest,std::wstring& error){
                !(t.gain>=-60&&t.gain<=12&&std::abs(t.pan)<=1&&t.hp>=15&&t.hp<=500&&t.lp>=600&&t.lp<=20000&&t.route>=0&&t.route<=Direct))return false;
         }else{
             bool found=false;
-            for(int i=0;i<7&&!found;i++)for(auto k:Controls(s,i))if(name==k.key){
+            for(int i=0;i<8&&!found;i++)for(auto k:Controls(s,i))if(name==k.key){
                 if(!(row>>*k.value)||!(*k.value>=k.low&&*k.value<=k.high))return false;
                 found=true;break;
             }

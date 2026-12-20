@@ -60,7 +60,7 @@ Spec Factory(bool diesel){
         s.strips[Injection].gain=5;
         s.strips[Block].gain=2;
         s.strips[Tail].gain=-3;
-        s.master=-6;
+        s.master=-9.6f;
     }else{
         s.strips[Tail].gain=5;
         s.strips[Block].gain=3;
@@ -172,6 +172,14 @@ void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& level
     const float scale=std::sqrt(volume/.8f);
     const float compression=std::sqrt(s.compression/12);
     const float inletHz=helm(346,s.mouth,s.plenum,.1f);
+    // Antisymmetric bending and a short-lived pressure rise at each injector.
+    // Two groups of three cylinders feed one turbine, one silencer and one tail.
+    if(s.diesel){
+        ends.Tune(.58f*s.blockHz,.25f);cover.Tune(3.52f*s.blockHz,.125f);
+        head.Tune(7.6f*s.blockHz,.16f);
+        front.Tune(helm(sound,s.diameter,s.collector*.51f,.30f+s.Primary(0)),.21f);
+        rear.Tune(helm(sound,s.diameter,s.collector*.49f,.14f+s.Primary(5)),.19f);
+    }
     block.Tune(s.blockHz,s.loss);
     clank.Tune(s.diesel?1670:2380,.19f);
     plenum.Tune(inletHz,.26f);
@@ -219,7 +227,7 @@ void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& level
         const float previous=cycle;
         cycle=wrap(cycle+rpm/(120*rate));
         if(cycle<previous)for(int i=0;i<cylinders;i++)scatter[i]=Noise();
-        float pressure=0,valves=0,gas=0,suction=0,rock=0;
+        float pressure=0,valves=0,gas=0,suction=0,rock=0,twist=0,lash=0,groups[2]{};
         float white=Noise(),low=road.Tick(white);
         float charge=std::sqrt(std::max(0.f,load));
         const float burn=s.burn*(1.11f-.24f*load);
@@ -235,6 +243,15 @@ void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& level
                 float x=age/burn;
                 float front=1-std::exp(-x*(s.diesel?15.f:5.f));
                 float hit=asym*charge*compression*front*std::exp(-x);
+                if(s.diesel){
+                    const float advance=s.rack*(.34f+.66f*load);
+                    // Local attack varies with pump delivery, load and cylinder.
+                    const float r=age/(3.5f+advance*(4+2*scatter[id]));
+                    const float sharp=hit*std::exp(-r)*(.75f+.25f*white);
+                    twist+=side*hit;
+                    lash+=sharp*(1+.45f*side+advance*(.55f*scatter[id]-.22f*side));
+                    hit*=1+advance*.22f*scatter[id];
+                }
                 pressure+=hit*(1+.18f*side);
                 // First symmetric bending shape: the centre and ends
                 // push in opposite directions. Order comes from the firing map.
@@ -245,8 +262,17 @@ void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& level
             float exhaust=age-s.valve;
             if(exhaust<0)exhaust+=720;
             float opening=exhaust<180?(1-std::exp(-exhaust/5))*std::exp(-exhaust/(s.diesel?30.f:24.f)):0;
-            gas+=runners[id].Tick(opening*asym*(.16f+.84f*charge)*distance[id],delays[id]);
+            const float puff=runners[id].Tick(opening*asym*(.16f+.84f*charge)*distance[id],delays[id]);
+            gas+=puff;
+            if(s.diesel)groups[id/3]+=puff;
             if(age>345&&age<545)suction+=std::sin((age-345)*pi/200);
+        }
+        float flexion=0,metal=0;
+        if(s.diesel){
+            const float a=front.Tick(groups[0]),b=rear.Tick(groups[1]);
+            gas+=s.branches*((.74f+.48f*load)*(a-b)-.27f*gas);
+            flexion=s.torsion*(1.10f*ends.Tick(twist)+1.40f*cover.Tick(twist));
+            metal=s.lash*(1.65f*head.Tick(lash)+.78f*lash);
         }
         const float manifold=gas+.65f*collector.Tick(gas);
         float jet=turbine.Tick(manifold*(1-.50f*s.turbine));
@@ -293,13 +319,13 @@ void Synth::Render(const Frame& frame,float* out,std::size_t count,Levels& level
         // Optional ear calibration only. No changes to event angles or torque.
         float colour=s.colour?1.f:0.f;
         const float source[tracks]={
-            scale*(.28f*hit+.41f*pulse),
-            (s.diesel?.235f:.058f)*(click.Tick(valves)+chatter),
+            scale*(.28f*hit+.41f*pulse+flexion),
+            (s.diesel?.235f:.058f)*(click.Tick(valves)+chatter)+metal,
             (.03f+.056f*flow)*(gulps*.63f+.6f*hiss),
             turbo,
             scale*(.36f+.12f*colour)*std::sqrt(s.boreOut/65)*std::tanh(1.85f*tail),
             transmission,roadNoise,
-            .27f*shell+physicalMount*(.48f+colour*1.15f)+rush
+            .27f*shell+flexion*.34f*s.coupling+physicalMount*(.48f+colour*1.15f)+rush
         };
         float l=0,r=0;
         for(int i=0;i<tracks;i++){

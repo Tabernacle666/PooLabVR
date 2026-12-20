@@ -293,7 +293,7 @@ def run_fairlady(progress):
     stamp_file = build / 'sources.sha256'
     fingerprint = hashlib.sha256()
     for path in sorted(source.rglob('*')):
-        if path.is_file() and 'build' not in path.relative_to(source).parts:
+        if path.is_file() and not {'build', 'assets'}.intersection(path.relative_to(source).parts):
             fingerprint.update(path.relative_to(source).as_posix().encode('utf-8'))
             fingerprint.update(digest(path).encode('ascii'))
     revision = fingerprint.hexdigest()
@@ -310,8 +310,7 @@ def run_fairlady(progress):
                 detail = '\n'.join(errors[:5])[:1050] if errors else report[-1050:]
                 raise RuntimeError(f'Fairlady · code {result.returncode}\n{detail}\n{log}')
         if not (exe.is_file() and stamp_file.is_file() and
-                stamp_file.read_text().strip() == revision and
-                all((exe.parent / 'assets' / p.name).is_file() for p in (source / 'assets').glob('*.png'))):
+                stamp_file.read_text().strip() == revision):
             progress('Compilation…')
             cmake = fairlady_cmake()
             stamp_file.unlink(missing_ok=True)

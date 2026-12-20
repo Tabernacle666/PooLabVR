@@ -503,7 +503,7 @@ BankVoice::BankVoice(VehiclePreset id) : state(std::make_unique<State>(id)) {}
 BankVoice::~BankVoice()=default;
 
 void BankVoice::Render(float* stereo, std::size_t frames, const AudioControlFrame& f,
-                       const AudioParameters& p, AudioMeters& meters, float* monitor) {
+                       const AudioParameters& p, AudioMeters& meters, float* monitor,const Native* native) {
     auto& s=*state;
     if (s.original) {
         s.original->Generate(stereo,frames,f,p,&meters,monitor);
@@ -545,6 +545,22 @@ void BankVoice::Render(float* stereo, std::size_t frames, const AudioControlFram
     }
     std::array<float,7> factor{};
     for(int i=0;i<7;++i)factor[i]=std::pow(10.f,p.busTrimDb[i]/20.f);
+    if(native){
+        if(s.engine){
+            s.engine->Reconfigure(native->engine,native->mechanical,native->accessory);
+            t.jetWet*=native->jet;t.toolLoad*=native->tool;
+            if(s.id==VehiclePreset::Berco){
+                t.fanRpm=t.rpm/native->fan;t.swivel=native->swivel;t.deflector=native->deflector;t.hoist=native->hoist;
+            }
+        }else{
+            if(s.v8)s.v8->SetLab(p);
+            if(s.archive)s.archive->SetLab(p);
+            t.exterior=native->outside;t.aperture=native->opening;t.cabin=native->cabin;
+            t.headSide=std::sin(native->yaw*.01745329252f);t.headForward=std::cos(native->yaw*.01745329252f);
+            t.contact=native->grip;t.pavement=native->pavement;
+            for(int i=0;i<7;i++)if(!p.busEnabled[i])factor[i]=0;
+        }
+    }
     if(s.cabin) {
         t.airGps=f.airFlowGps;
         t.fuelGps=f.fuelFlowGps;
@@ -558,8 +574,8 @@ void BankVoice::Render(float* stereo, std::size_t frames, const AudioControlFram
         t.tipMach=f.compressorTipMach;
         t.surgeMargin=f.compressorSurgeMargin;
         t.chokeMargin=f.compressorChokeMargin;
-        t.mix={factor[0],factor[1],factor[3],factor[2],factor[4],factor[5],factor[6],1.f};
-    } else s.engine->Tune(EngineProfile(Entry(s.id).model),factor);
+        t.mix={factor[0],factor[1],factor[3],factor[2],factor[4],factor[5],factor[6],native?native->body:1.f};
+    } else if(!native)s.engine->Tune(EngineProfile(Entry(s.id).model),factor);
     const float gain=p.muted||!f.engineRunning?0.f:std::pow(10.f,p.masterTrimDb/20.f);
     double sum=0;
     for(std::size_t base=0;base<frames;base+=State::block) {

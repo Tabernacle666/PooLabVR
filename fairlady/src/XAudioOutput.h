@@ -12,7 +12,7 @@
 #include <thread>
 #include <vector>
 
-#include "Bank.h"
+#include "Rack.h"
 #include "Studio.h"
 
 namespace fairlady {
@@ -32,29 +32,10 @@ public:
     void PublishStudio(const studio::Frame& frame,bool reset=false);
     studio::Levels StudioLevels()const;
     void LeaveStudio();
-    void UpdateControl(const AudioControlFrame& control);
+    void Publish(const Patch& patch,const AudioControlFrame& control,bool reset=false);
+    void Silence();
     [[nodiscard]] AudioParameters Parameters() const;
-    void Select(VehiclePreset id, const AudioParameters& parameters);
     float TestClock(bool run,bool shortTest,bool gallardo,float idle,float limit);
-    void SetParameters(const AudioParameters& parameters);
-    void SetBusTrimDb(AudioBus bus, float db);
-    void SetMasterTrimDb(float db);
-    void SetMonitorTrimDb(float db);
-    void SetMixerEqGainDb(bool master, AudioBus bus, int band, float db);
-    void SetMixerHighPassHz(bool master, AudioBus bus, float hz);
-    void SetMixerLowPassHz(bool master, AudioBus bus, float hz);
-    void SetMixerTailDamping(bool master, AudioBus bus, float amount);
-    void ResetMixer();
-    void SetPhysicalParameter(AudioBus bus, int slot, float normalized);
-    void SetMonitorStage(WaveStage stage);
-    void ToggleMonitorSolo();
-    void SetCylinderWaveform(CylinderWaveform waveform);
-    void SetHarmonicCount(int harmonicCount);
-    void SetHarmonicAmplitude(int harmonicIndex, float amplitude);
-    void SetHarmonicPhase(int harmonicIndex, float phaseDegrees);
-    void SetCylinderPhaseTrim(int cylinderIndex, float phaseDegrees);
-    void CycleFiringOrderSlot(int sequenceSlot, int cylinderCount);
-    void ToggleBus(AudioBus bus);
     void ToggleMute();
 
     [[nodiscard]] AudioMeters Meters() const;
@@ -80,7 +61,7 @@ private:
         XAudioOutput& owner_;
     };
 
-    void ApplyParameters(const AudioParameters& parameters);
+    Native native_{};
     void WorkerMain();
     bool SubmitSlot(BufferSlot& slot);
 

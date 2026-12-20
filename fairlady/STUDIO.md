@@ -1,8 +1,26 @@
-# Fairlady Studio · Ford 6,6 TD et WRX 2,0 T
+# Fairlady Studio · Banque et banc d’écoute
 
-Depuis le lanceur, ouvrir **Fairlady**, puis **F10** ou la carte **Studio**. Les 23 recettes de la banque et l’atelier Devil restent disponibles avec F6. Le studio tourne indépendamment du jeu. Il contient deux architectures de départ. Le nom d’une autre voiture ne suffit pas pour en déduire la mécanique.
+Choisir **Fairlady** dans le lanceur. Une carte ouvre directement la recette et ses réglages. Le retour par **F6** coupe la synthèse et rouvre la banque. Sauvegarder avant de changer de carte. Tous les essais et toutes les sauvegardes restent dans Fairlady.
 
-## Première écoute
+## Choisir le bon moteur
+
+| Famille | Ce qui est modifiable |
+|---|---|
+| Z31 du 17 juillet, Z31 V8, K10 350, 6,2 IDI et 6BT | Bloc, séquence, admission, injection ou carburateur selon le modèle, onde harmonique ou impulsion diesel, deux chambres, boîte, banc et égalisation |
+| Viper, Gallardo, Cobra, Devil V4, V6 et V8 | De 1 à 12 cylindres, bancs, phase, corrections des primaires, lignes séparées, turbo optionnel, reprise. La Cobra ouvre le bloc seul. Désactiver ce réglage pour libérer la ligne. |
+| Dix instruments mono OASIS | Paramètres du profil sonore natif. La motomarine a sa turbine à eau, le Bercomac son rotor et ses actionneurs, les diesels leur charge de pompe. Le banc commun fournit régime et charge. Il ne simule pas le déplacement réel d’un bateau ou d’un souffleur. |
+| GT94 originale et GT94 verte | Deux variantes V8 fixes. Ordre, bancs, conduit, ligne, orientation de tête, isolation, pneus et ambiance. La verte possède aussi deux sorties Devil réglables. |
+| Ford Grognon R2 et WRX | Fiches mécaniques avec courbe à dix points, cabine et console stéréo. F10 ouvre le Ford. L’ancien F190 mono demeure accessible sur sa carte distincte. |
+
+La page **Banc** des cartes historiques trace la courbe utilisée par la simulation. Le point vert suit le régime. Les réglages de la pédale, du frein du banc, de la pente et du master restent accessibles. Les boutons de **solo** à droite isolent une source sans modifier la sauvegarde. Recliquer la réintègre au mix. Un mécanisme peut rester silencieux tant qu’il est déchargé ou que son rayonnement est nul. Les soupapes du simulateur mono se jugent en décélération. La piste de boîte demande un rapport engagé. Dans le DSP à écoulement, le souffle du turbo passe par l’admission. Les EQ de pistes apparaissent quand on les active dans **Console**. Dans la console Fairlady classique, activer un carter initialement muet amorce son rayonnement à 0,002.
+
+Les mémoires **A, B et C** des cartes historiques partent de la référence. Les flèches copient vers la mémoire suivante. **Sauver** écrit une fiche texte dans le dossier Studio local et vérifie sa relecture. **Charger** reprend la mémoire sélectionnée, **Origine** la remet au réglage initial. Déposer une fiche **.flpatch** ouvre la recette en A et garde la référence en B et C. Le fichier conserve la famille de synthèse, les paramètres accessibles et l’ordre des cylindres. Il nécessite toujours le DSP de cette famille. Les connexions se font selon la famille. Le studio ne permet pas de câbler librement des modules entre DSP différents.
+
+## Ford 6,6 TD et WRX 2,0 T
+
+Les deux cartes de tête ont leurs propres mémoires **A/B** et un format de fiche distinct. Sur le Ford, ouvrir **Injection** puis copier A en B avec les quatre effets coupés. À partir de la fiche d’origine, A donne la R2 et B retrouve la première version, avec son gain initial. Quatre paramètres acoustiques permettent d’isoler la flexion longitudinale, la différence de trajet entre les groupes de trois cylindres, les chocs de culasse et la dispersion d’injection. La turbine et la ligne de sortie restent communes. Ces choix sont des hypothèses d’écoute. Le couple et les rapports restent identiques.
+
+### Première écoute
 
 1. Choisir **Ford**, maintenir le frein avec S ou LT pour immobiliser le camion en prise. Passer de l’extérieur à l’habitacle, puis couper et remettre **Relief**. Sur F5, écouter la piste Caisse en solo. La vibration du support change, le compte-tours reste à 700 tr/min.
 2. Choisir **WRX**, copier A vers B, sélectionner B et activer **Primaires égaux**. Comparer A et B pendant une accélération. La longueur moyenne et l’ordre d’allumage restent identiques. Seule la distribution des trajets change. Les mémoires partagent le mouvement en cours.
@@ -44,7 +62,7 @@ Le bloc, les tubes, les volumes, les supports, la caisse et les pneus sont des m
 Une fiche texte partielle hérite de sa base. Déposer un seul fichier `.flrig` dans la fenêtre charge la fiche en A et garde la référence en B. Exemple de variante à quatre tubes égaux, en mètres, avec le séparateur décimal point.
 
 ```text
-FairladyRig 1 WRX02
+FairladyRig 2 WRX02
 order 1 3 2 4
 tube[0] 0.8475
 tube[1] 0.8475
@@ -52,9 +70,11 @@ tube[2] 0.8475
 tube[3] 0.8475
 ```
 
-Pour le camion, utiliser `FairladyRig 1 Ford66`. Sauver une fiche complète donne toutes les clés. La ligne `rpm` contient dix régimes strictement croissants et `nm0` à `nm9` leurs couples. Les tubes sont indexés à partir de zéro, les cylindres à partir de un. Un ordre invalide, une clé inconnue, un doublon ou une valeur hors plage annule le chargement.
+Pour le camion, utiliser `FairladyRig 2 Ford66`. Les anciennes fiches de version 1 sont lues avec le réglage Ford initial. Sauver une fiche complète donne toutes les clés. La ligne `rpm` contient dix régimes strictement croissants et `nm0` à `nm9` leurs couples. Les tubes sont indexés à partir de zéro, les cylindres à partir de un. Un ordre invalide, une clé inconnue, un doublon ou une valeur hors plage annule le chargement.
 
 ## Vérification
+
+Le test `rack_check` compare chaque carte historique à son chemin audio initial sur une commande de banc identique. Il vérifie le rechargement, une modification du bloc et, sur les lignes ouvertes, le solo et une modification de la géométrie.
 
 Le test `studio_check` vérifie les deux cylindrées, les couples de référence, les fréquences du ralenti, les solos, le silence, le changement de tubes, le rechargement, les limites et les passages de rapports. Passer un dossier existant en argument à cet exécutable écrit les deux parcours bruts de 32 s en stéréo 48 kHz flottant 32 bits. Les fichiers Ford66.f32 et WRX02.f32 y seront remplacés.
 

@@ -83,6 +83,9 @@ int main(int argc,char** argv)try{
     auto cab=steady(ford,3);
     auto rumble=amplitude(cab,700./30);
     require(rumble>.005&&amplitude(cab,35)>.005,"idle spectrum");
+    auto early=ford;
+    early.torsion=early.branches=early.lash=early.rack=0;
+    require(amplitude(cab,52.5)>amplitude(steady(early,3),52.5)*1.5,"different cylinder groups");
     ford.colour=false;
     require(amplitude(steady(ford,3),700./30)<rumble*.65,"mount calibration");
     for(auto& strip:ford.strips)strip.mute=true;
@@ -98,7 +101,7 @@ int main(int argc,char** argv)try{
         fileCheck(truck);
         for(float n:{0.f,1.f}){
             Frame f{Factory(truck),{}};
-            for(int i=0;i<7;i++)for(auto k:Controls(f.rig,i))k.Set(n);
+            for(int i=0;i<8;i++)for(auto k:Controls(f.rig,i))k.Set(n);
             Synth synth;Levels levels;float y[400];
             for(int i=0;i<480;i++){
                 f.state.Step(f.rig,1.f/240,1,0,-10);

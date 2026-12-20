@@ -30,8 +30,8 @@ void FairladyApp::OpenStudio(bool diesel){
     audio_.PublishStudio(rig_,true);
 }
 void FairladyApp::LeaveStudio(){
-    audio_.LeaveStudio();
-    studioDrag_=-1;pedal_=0;simulation_.StopEngine();
+    audio_.Silence();
+    studioDrag_=labDrag_=-1;reprise_=-1;simulation_.StopEngine();studioNote_.clear();
     activeView_=AppView::Bank;
 }
 void FairladyApp::StudioFile(bool save){
@@ -72,7 +72,7 @@ void FairladyApp::StudioDrag(float x,float y){
         if(j==2)t.hp=std::min(500.f,15*std::pow(500.f/15,n));
         if(j==3)t.lp=std::min(20000.f,600*std::pow(20000.f/600,n));
     }else{
-        auto list=studio::Controls(s,studioPage_);
+        auto list=studio::Controls(s,studioPage_==8?7:studioPage_);
         if(studioDrag_<int(list.size()))list[studioDrag_].Set(norm(panelControl(studioDrag_)));
     }
 }
@@ -98,7 +98,7 @@ void FairladyApp::StudioScreen(bool draw,float x,float y){
                 const auto& t=s.strips[(i-20)/4];
                 const float values[]={t.gain,(t.pan+1)*.5f,std::log(t.hp/15)/std::log(500.f/15),std::log(t.lp/600)/std::log(20000.f/600)};
                 studioStartValue_=values[(i-20)%4];
-            }else studioStartValue_=studio::Controls(s,studioPage_)[i].Pos();
+            }else studioStartValue_=studio::Controls(s,studioPage_==8?7:studioPage_)[i].Pos();
         }
         SetCapture(hwnd_);StudioDrag(x,y);
     };
@@ -141,9 +141,12 @@ void FairladyApp::StudioScreen(bool draw,float x,float y){
         readout(7,L"CRÊTE  /  dBFS",dbText(meter.output));
         readout(8,L"RÉDUCTION  /  dB",fmt(meter.maxReduction,1));
     }
-    for(int i=0;i<8;i++){
-        auto text=i==7?std::wstring(L"F5    CONSOLE"):std::to_wstring(i+1)+L"     "+studio::pages[i];
-        if(button(box(24+i*235.f,199,224,61),text,studioPage_==i)){studioPage_=i;return;}
+    const int tabs=s.diesel?9:8;
+    const float tabWidth=1872.f/tabs;
+    for(int j=0;j<tabs;j++){
+        int i=j==tabs-1?7:j==7?8:j;
+        auto text=i==8?std::wstring(L"8     Injection"):i==7?std::wstring(L"F5    CONSOLE"):std::to_wstring(i+1)+L"     "+studio::pages[i];
+        if(button(box(24+j*tabWidth,199,tabWidth-8,61),text,studioPage_==i)){studioPage_=i;return;}
     }
     if(studioPage_==7){
         for(int i=0;i<8;i++){
@@ -184,9 +187,9 @@ void FairladyApp::StudioScreen(bool draw,float x,float y){
             for(int k=0;k<4;k++)drag(consoleControl(i,k),20+4*i+k);
         }
     }else{
-        auto list=studio::Controls(s,studioPage_);
+        auto list=studio::Controls(s,studioPage_==8?7:studioPage_);
         auto base=studio::Factory(s.diesel);
-        auto defaults=studio::Controls(base,studioPage_);
+        auto defaults=studio::Controls(base,studioPage_==8?7:studioPage_);
         if(draw){
             DrawPanel(box(24,280,1221,607));
             DrawPanel(box(1261,280,635,607));
@@ -230,6 +233,12 @@ void FairladyApp::StudioScreen(bool draw,float x,float y){
             for(int i=0;i<4;i++)if(button(box(1295+141.f*i,642,134,54),taps[i],s.tap==(i+1)%4))s.tap=(i+1)%4;
         }else for(int i=0;i<s.Count();i++)if(button(box(1295+93.f*i,642,83,54),std::to_wstring(s.order[i])))
             std::swap(s.order[i],s.order[(i+1)%s.Count()]);
+    }
+    if(s.diesel&&studioPage_==8&&button(box(52,630,548,55),L"Copier A en B sans les quatre effets · gain R1")){
+        if(useB_){std::swap(s,alternate_);useB_=false;}
+        alternate_=s;alternate_.torsion=alternate_.branches=alternate_.lash=alternate_.rack=0;
+        alternate_.master=-6;
+        studioNote_=L"A · version courante     B · sans les quatre voies, gain initial";
     }
     if(button(box(29,896,205,39),s.outside?L"Extérieur":L"Habitacle",s.outside))s.outside=!s.outside;
     if(button(box(243,896,220,39),s.colour?L"Relief activé":L"Relief coupé",s.colour))s.colour=!s.colour;
