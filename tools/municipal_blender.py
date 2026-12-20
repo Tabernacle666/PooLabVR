@@ -62,47 +62,72 @@ def lamp(p,w=.185):
     x,y,z=p;s=1 if y>0 else -1
     box(p,(w,.117,.12),dark);box((x,y+s*.062,z),(w*.87,.018,.091),lens)
     for i in range(-3,4):box((x+i*w*.106,y+s*.073,z),(.004,.003,.083),ivory)
+def spun(section,c,n=56):
+    # Closed lathe section (axial position, radius). Keep shoulders continuous.
+    i=len(verts);m=len(section)
+    for j in range(n):
+        a=2*pi*j/n
+        verts.extend((x,r*cos(a),r*sin(a)) for x,r in section)
+    for j in range(n):
+        a=i+j*m;b=i+((j+1)%n)*m
+        for k in range(m):
+            l=(k+1)%m
+            face((a+k,a+l,b+l,b+k),c)
+
 def tyre(R,W,hole,steps):
-    # Revolved sidewall, moulded bead and shoulder bands. Lug corners are
-    # swept around the crown, staggered a half pitch across the centre.
-    profile=[(hole,-.36),(hole+.019,-.42),(hole+.044,-.46),(hole+.09,-.493),
-             ((R+hole)*.5,-.50),(R-.108,-.476),(R-.067,-.44),(R-.052,-.35),(R-.046,0.)]
-    profile+= [(a,-b) for a,b in reversed(profile[:-1])]
-    N=96
-    for j in range(N):
-        for k,(rr,w) in enumerate(profile):verts.append((w*W,rr*cos(j*2*pi/N),rr*sin(j*2*pi/N)))
-    m=len(profile)
-    for j in range(N):
-        for k in range(m-1):
-            a=j*m+k;b=(j+1)%N*m+k;face((a,a+1,b+1,b),rub)
+    # R4 contact pitch and stagger are shared with the soil imprint.
+    depth=.046 if R>.6 else .034
+    D=R-hole
+    side=[(.35,0),(.423,.015),(.448,.066),(.45,.11),(.465,.16),
+          (.489,.28),(.50,.42),(.498,.52),(.485,.63),(.46,.73),
+          (.423,.795),(.37,.839),(.30,.863)]
+    half=[(w*W,hole+t*D) for w,t in side]+[(.18*W,R-depth-.004)]
+    spun(half+[(0,R-depth)]+[(-x,r) for x,r in reversed(half)],rub,80)
     for s in (-1,1):
-        for rr in (hole+.037,hole+.059,R-.1):ring((s*W*.466,0,0),rr,.005,tread)
+        for w,t in [(.45,.11),(.499,.40),(.49,.59)]:
+            spun([(s*(W*w+.0035*cos(a*pi/3)),hole+t*D+.0035*sin(a*pi/3))
+                  for a in range(6)],tread)
         for j in range(steps):
             h=2*pi*(j+.24*s)/steps
             i=len(verts)
-            for k in range(6):
-                u=k/5;x=s*W*(.46-.51*u)
-                for dh,dr in [(-.215,-.075),(.215,-.075),(.186,0.),(-.186,0.)]:
-                    t=h+(dh+.56*u)*2*pi/steps;rr=R+dr-.017*(1-u)**3
+            # Rounded shoulder, drafted sides and chamfered leading edges.
+            for u,drop,width in [(0,.194,.62),(.07,.112,.91),(.18,.049,1),
+                                 (.34,.013,1),(.65,.002,.95),(.96,0,.92),(1,.012,.78)]:
+                x=s*W*(.488-.538*u)
+                for dh,dr in [(-.215,-1.48),(.215,-1.48),(.172,-.14),
+                              (.142,0),(-.142,0),(-.172,-.14)]:
+                    t=h+(dh*width+.56*u+.035*sin(pi*u))*2*pi/steps
+                    rr=R+dr*depth-drop*D
                     verts.append((x,rr*cos(t),rr*sin(t)))
-            for k in range(5):
-                for l in range(4):
-                    a=i+4*k+l;b=i+4*k+(l+1)%4;face((a,b,b+4,a+4),tread)
-            face(tuple(range(i,i+4)),tread);face(tuple(range(i+20,i+24)),tread)
-        for j in range(40):
-            h=2*pi*j/40
-            box((s*W*.498,(R+hole)*.5*cos(h),(R+hole)*.5*sin(h)),(.006,.025,.012),tread,j*9)
+            for k in range(6):
+                for l in range(6):
+                    a=i+6*k+l;b=i+6*k+(l+1)%6
+                    face((a,b,b+6,a+6),tread)
+            face(tuple(range(i,i+6)),tread);face(tuple(range(i+36,i+42)),tread)
+
 def wheel(name,x,y,z,R,W,hole):
     group(name,(x,y,z));tyre(R,W,hole,22 if R>.6 else 18)
     s=1 if x>0 else -1
-    pin(0,0,0,hole+.012,W*.73,gold,56)
-    for f,r,c in [(.38,hole+.017,edge),(.405,hole-.012,gold),(.426,hole*.72,iron),(.46,hole*.63,gold),(.515,hole*.34,dark)]:
-        pin(s*f*W,0,0,r,.052,c,48)
-    ring((s*W*.413,0,0),hole*.88,.012,edge)
+    # Rolled bead seats, recessed barrel and pressed steel dish.
+    def turn(section,c):
+        spun([(s*f*W,r*hole) for f,r in section],c)
+    turn([(-.44,1.04),(-.415,1.07),(-.38,1.015),(.38,1.015),
+          (.414,1.067),(.445,1.058),(.45,1.03),(.42,.99),(.397,.96),
+          (.23,.954),(.18,.918),(.154,.86),(-.18,.86),(-.25,.948),
+          (-.41,.96),(-.448,1.012)],gold)
+    turn([(.06,.88),(.135,.88),(.145,.816),(.16,.77),(.2,.726),
+          (.277,.678),(.324,.615),(.344,.56),(.344,.29),(.29,.29),
+          (.29,.55),(.242,.616),(.112,.715),(.06,.79)],gold)
+    turn([(.34,.33),(.365,.345),(.38,.32),(.38,.259),(.34,.259)],iron)
+    pin(.16*s*W,0,0,.296*hole,.62*W,dark,48)
+    pipe((s*.46*W,0,0),(s*.49*W,0,0),.284*hole,iron,48,.234*hole)
+    pin(.49*s*W,0,0,.174*hole,.012,gold,32)
     for j in range(8):
         a=pi*j/4
-        bolt(s*(.46*W+.033),.49*hole*cos(a),.49*hole*sin(a),.021)
-        pin(s*(W*.407+.027),.79*hole*cos(a+.21),.79*hole*sin(a+.21),.022,.009,dark,12)
+        u=.458*hole*cos(a);v=.458*hole*sin(a)
+        pin(s*(.344*W+.003),u,v,.085*hole,.008,iron,16)
+        pin(s*(.344*W+.015),u,v,.066*hole,.023,rod,6)
+    pipe((s*.26*W,0,.94*hole),(s*.32*W,0,.83*hole),.006,rub)
 for s,t in [(-1,'L'),(1,'R')]:
     wheel('Rear'+t,s*.847,-1.03,.677,.70,.497,.3048)
     wheel('Front'+t,s*.826,1.14,.457,.477,.32,.2096)
@@ -132,43 +157,58 @@ for s in (-1,1):
     prism([(-.50,.70),(.56,.71),(.41,1.05),(.04,1.75),(-.235,1.73)],.136,gold,s*.665)
     for y,z in [(-.12,1.63),(.49,.76),(-.245,1.002)]:pin(s*.71,y,z,.093,.22,iron);bolt(s*.84,y,z,.038)
     for k in range(2):
-        box((s*(.94+.07*k),-.253,.675-.24*k),(.285,.635,.052),iron)
-        for i in range(9):box((s*(.94+.07*k),-.52+.067*i,.704-.24*k),(.262,.026,.022),dark)
+        box((s*(.94+.07*k),-.072,.675-.24*k),(.285,.478,.023),iron)
+        for i in range(8):box((s*(.94+.07*k),-.277+.058*i,.691-.24*k),(.262,.018,.012),dark)
+    for y in (-.258,.113):
+        box((s*.803,y,.647),(.193,.045,.047),iron)
+        box((s*.887,y,.541),(.042,.045,.239),iron)
+        box((s*.943,y,.416),(.158,.045,.032),iron)
+        bolt(s*.912,y,.623,.014)
     # rear fenders
-    prism([(-1.865,1.37),(-1.52,1.516),(-.58,1.516),(-.29,1.222),(-.35,1.17),(-.61,1.427),(-1.52,1.427),(-1.838,1.306)],.55,gold,s*.84)
+    prism([(-1.865,1.354),(-1.52,1.482),(-.625,1.482),(-.335,1.178),(-.356,1.16),(-.637,1.454),(-1.514,1.454),(-1.855,1.328)],.55,gold,s*.84)
     box((s*.855,-1.835,1.347),(.36,.099,.15),dark)
     box((s*.922,-1.888,1.35),(.163,.024,.097),red);box((s*.762,-1.888,1.35),(.117,.024,.097),orange)
-    for y in [-1.62,-1.43,-1.24,-1.05]:bolt(s*1.12,y,1.43,.013)
+    for y in [-1.47,-1.23,-.99,-.75]:bolt(s*1.113,y,1.468,.009)
 # exhaust and precleaner, heat shield seams
-pipe((.35,.79,1.5),(.35,.79,2.30),.095,dark,24)
-for i in range(14):pipe((.35,.79,1.57+i*.044),(.35,.79,1.585+i*.044),.1,iron,24)
-hose([(.35,.79,2.28),(.35,.79,2.74),(.35,.94,2.84)],.048,dark,20)
+pipe((.35,.79,1.5),(.35,.79,2.30),.071,dark,24)
+for i in range(14):pipe((.35,.79,1.57+i*.044),(.35,.79,1.585+i*.044),.076,iron,24)
+hose([(.35,.79,2.28),(.35,.79,2.74),(.35,.94,2.84)],.038,dark,20)
 pipe((-.30,1.45,1.43),(-.30,1.45,1.89),.052,dark)
 pipe((-.30,1.45,1.81),(-.30,1.45,1.956),.115,iron,24)
 pipe((-.30,1.45,1.956),(-.30,1.45,2.019),.123,dark,24,.039)
+cab_start=len(verts)
 # ROPS with overhang, light cages, laminated windows
 box((0,-.563,.995),(1.48,1.89,.155),dark)
 box((0,-.57,1.082),(1.4,1.7,.03),mat)
 for k in range(-13,14):box((k*.049,-.55,1.102),(.012,1.60,.009),rub)
 for s in (-1,1):
-    for y in (.313,-1.411):box((s*.735,y,1.985),(.101,.105,1.91),dark)
-    box((s*.742,-.55,2.86),(.10,1.82,.117),dark)
-    box((s*.742,-1.086,1.34),(.085,.61,.48),gold)
-    box((s*.736,-1.095,2.2),(.012,.506,1.201),glass)
-    box((s*.744,-.812,2.147),(.063,.071,1.45),dark)
+    for y in (.313,-1.411):box((s*.735,y,1.985),(.069,.084,1.91),dark)
+    box((s*.742,-.55,2.86),(.072,1.8,.086),dark)
+    box((s*.742,-1.086,1.34),(.048,.61,.48),dark)
+    box((s*.736,-1.095,2.2),(.012,.55,1.248),glass)
+    box((s*.744,-.812,2.147),(.043,.045,1.45),dark)
     hose([(s*.767,.29,2.66),(s*.94,.33,2.715),(s*1.02,.33,2.526)],.019,dark)
     box((s*1.02,.33,2.526),(.17,.074,.314),dark,0,-s*16)
     box((s*1.02,.293,2.526),(.142,.028,.273),rod,0,-s*16)
-    for y in [.416,-1.522]:lamp((s*.57,y,2.861))
-box((0,-.546,2.979),(1.732,2.07,.159),gold)
-box((0,-.546,2.894),(1.72,2.055,.045),dark)
-for i in range(-4,5):box((i*.161,-.55,3.071),(.037,1.76,.022),edge)
+    for y in [.403,-1.494]:lamp((s*.57,y,2.861))
+# Shallow folded canopy with a drip edge, pressed ribs and inset headliner.
+prism([(-1.501,2.91),(.412,2.91),(.404,2.96),(.29,2.99),
+       (-1.36,2.99),(-1.495,2.96)],1.614,dark)
+box((0,-.546,2.912),(1.638,1.934,.019),iron)
+for i in range(-4,5):box((i*.154,-.55,2.994),(.026,1.591,.014),dark)
 for y in (.325,-1.407):
-    box((0,y,1.64),(1.514,.067,.062),dark)
-    box((0,y,1.35),(1.36,.015,.511),glass)
-box((0,.315,2.233),(1.385,.012,1.137),glass)
-pipe((0,-.89,3.045),(0,-.89,3.139),.116,dark,24)
-pipe((0,-.89,3.138),(0,-.89,3.298),.096,orange,32,.075)
+    box((0,y,1.64),(1.514,.044,.046),dark)
+    box((0,y,1.35),(1.412,.015,.511),glass)
+box((0,.315,2.233),(1.415,.012,1.16),glass)
+pipe((0,-.89,2.99),(0,-.89,3.075),.116,dark,24)
+pipe((0,-.89,3.074),(0,-.89,3.226),.096,orange,32,.075)
+# Narrow the upper glazing as one assembly, keeping hinge origins in place.
+def cab_taper(start=0):
+    for i in range(start,len(verts)):
+        x,y,z=V(verts[i])+obj.location
+        factor=min(1,max(0,(z-1.6)/1.28))
+        verts[i]=V((x*(1-.077*factor),y,z))-obj.location
+cab_taper(cab_start)
 # dash, pedals, side pod, circular analog instruments and vents
 box((0,.174,1.483),(.425,.287,.747),dark)
 pipe((0,.185,1.41),(0,-.085,1.876),.048,iron)
@@ -220,16 +260,18 @@ for i,x in enumerate([-.21,-.071,.071,.21,.371]):
     pipe((0,0,h+.04),(0,0,h+.045),.024,orange if i%2 else ivory)
 for s,t in [(-1,'L'),(1,'R')]:
     group('Door'+t,(s*.768,.241,1.101))
-    for y in [0,-1.008]:box((0,y,.859),(.055,.051,1.712),dark)
-    for z in [.031,.533,1.69]:box((0,-.503,z),(.055,1.026,.052),dark)
-    box((0,-.497,.271),(.038,.98,.475),gold)
-    box((0,-.497,1.11),(.012,.97,1.117),glass)
+    for y in [0,-1.008]:box((0,y,.859),(.039,.041,1.712),dark)
+    for z in [.031,.533,1.69]:box((0,-.503,z),(.035,1.026,.039),dark)
+    box((0,-.497,.271),(.018,.98,.475),dark)
+    box((0,-.497,1.11),(.012,.99,1.137),glass)
     hose([(0,-.94,.61),(s*.069,-.94,.61),(s*.069,-.94,.847),(0,-.94,.847)],.015,iron)
     box((-s*.06,-.912,.702),(.12,.129,.054),dark)
+    cab_taper()
 group('Window',(0,-1.414,2.821))
-box((0,0,-.588),(1.365,.013,1.121),glass)
+box((0,0,-.588),(1.415,.013,1.125),glass)
 for z in [0,-1.151]:box((0,0,z),(1.415,.048,.051),dark)
 box((0,.064,-1.089),(.299,.064,.04),iron)
+cab_taper()
 group('Wiper',(0,.35,2.803))
 pipe((0,0,0),(.207,0,-.782),.014,iron);pipe((.117,-.013,-.37),(.29,-.013,-1.083),.017,rub)
 # Kinematics use local +Y forward, +Z up. Loader coupler and tool pitches
@@ -253,13 +295,19 @@ box((0,2.903,-.013),(1.606,.143,.23),dark)
 def bucket(name,width,pos,angle,rear=False):
     group(name,pos,angle)
     if rear:
-        poly=[(-.219,.125),(-.34,-.032),(-.36,-.414),(-.24,-.688),(.12,-.82),(.49,-.82),(.35,-.62),(.117,.06)]
-    else:poly=[(-.175,.598),(-.18,.12),(-.077,-.224),(.135,-.318),(.909,-.318),(.7,-.129),(.29,.427),(.258,.577)]
-    for a,b in zip(poly[:4],poly[1:5]):
+        poly=[(-.219,.125),(-.34,-.032),(-.36,-.414),(-.333,-.549),(-.256,-.674),(-.136,-.762),(-.006,-.808),(.12,-.82),(.49,-.82),(.35,-.62),(.117,.06)]
+    else:poly=[(-.175,.598),(-.18,.12),(-.155,-.06),(-.104,-.181),(-.034,-.26),(.052,-.305),(.135,-.318),(.909,-.318),(.7,-.129),(.29,.427),(.258,.577)]
+    shell=poly[:poly.index((.49,-.82) if rear else (.909,-.318))+1]
+    for a,b in zip(shell,shell[1:]):
         dy=b[0]-a[0];dz=b[1]-a[1]
-        box((0,(a[0]+b[0])*.5,(a[1]+b[1])*.5),(width,math.hypot(dy,dz)+.017,.041),iron,math.degrees(math.atan2(dz,dy)))
+        box((0,(a[0]+b[0])*.5,(a[1]+b[1])*.5),(width,math.hypot(dy,dz)+.009,.018),iron,math.degrees(math.atan2(dz,dy)))
     for s in [-1,1]:
-        prism(poly,.041,dark,s*(width/2-.021))
+        prism(poly,.016,dark,s*(width/2-.008))
+        # Wear runners follow the curved shell up the back of the bucket.
+        for a,b in zip(shell[1:],shell[2:]):
+            dy=b[0]-a[0];dz=b[1]-a[1];length=math.hypot(dy,dz)
+            box((s*width*.348,(a[0]+b[0])*.5+.012*dz/length,(a[1]+b[1])*.5-.012*dy/length),
+                (.056,length+.006,.014),iron,math.degrees(math.atan2(dz,dy)))
         prism([(-.172,.015),(-.161,.245),(.114,.21),(.127,-.123),(-.126,-.16)],.043,gold,s*(.173 if rear else .55))
     pin(0,0,0,.071,.485 if rear else 1.48,iron)
     d=.485 if rear else .899;h=-.819 if rear else -.32
@@ -269,7 +317,7 @@ def bucket(name,width,pos,angle,rear=False):
         prism([(d-.096,h+.068),(d+.172,h-.051),(d+.142,h-.083),(d-.125,h-.017)],.084,iron,x)
         pipe((x,d-.012,h+.014),(x,d-.012,h+.061),.016,rod,6)
     if not rear:
-        box((0,.03,.583),(width,.51,.049),gold)
+        box((0,.03,.583),(width,.51,.021),gold)
         for x in [-.79,-.33,.33,.79]:box((x,-.187,.256),(.065,.062,.69),dark)
 bucket('Bucket',2.083,(0,*B),4)
 bucket('Scoop',.61,(0,*E),-30,True)
@@ -369,7 +417,11 @@ for name,(v,f,cols) in data.items():
     used=sorted(set(cols))
     for k in used:mesh.materials.append(materials[k])
     for polygon,i in zip(mesh.polygons,cols):polygon.material_index=used.index(i)
-    bm=bmesh.new();bm.from_mesh(mesh);bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces));bm.to_mesh(mesh);bm.free()
+    bm=bmesh.new();bm.from_mesh(mesh);bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
+    if name in ('RearL','RearR','FrontL','FrontR'):
+        for f in bm.faces:f.smooth=True
+        for e in bm.edges:e.smooth=e.calc_face_angle(3.14)<.54
+    bm.to_mesh(mesh);bm.free()
     ob=bpy.data.objects.new(name+'_mesh',mesh);scene.collection.objects.link(ob);ob.parent=nodes[name]
     if name in ('Seat','Boom','Dipper','Bucket','Scoop','Frame','Lift','Grader','Plow','DoorL','DoorR'):
         b=ob.modifiers.new('Rounded cast edges','BEVEL');b.width=.018 if name=='Seat' else .006;b.segments=2;b.limit_method='ANGLE';b.angle_limit=.666;b.use_clamp_overlap=False
