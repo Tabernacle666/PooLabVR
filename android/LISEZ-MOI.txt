@@ -1,0 +1,45 @@
+OASIS Marée | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.1.0
+
+1. Compte Meta du casque
+   Si nécessaire, crée une organisation et vérifie ton compte.
+   https://developers.meta.com/vr/manage/organizations/create/
+   https://developers.meta.com/vr/manage/verify/
+
+2. Téléphone
+   Meta Horizon > icône du casque > Quest 3S > Paramètres du casque
+   > Mode développeur > Activé.
+
+3. Windows
+   Si le pilote Oculus ADB manque, télécharge et décompresse le pilote Meta.
+   https://developers.meta.com/vr/downloads/package/oculus-adb-drivers/
+   Clic droit sur android_winusb.inf > Installer.
+   Extrais le ZIP OASIS dans un dossier où tu peux écrire.
+   Le lanceur utilise .NET Framework de Windows et télécharge ADB depuis Google
+   au premier lancement si nécessaire. Android Studio est facultatif.
+
+4. Casque
+   Quitte Quest Link et garde le câble USB branché. Garde le casque éveillé.
+   Paramètres rapides > roue dentée > Développeur > Notification MTP activée.
+   Laisse uniquement le Quest comme appareil Android en USB.
+
+5. Sur Windows, double-clique sur deploy.bat.
+   Dans le casque, accepte « Autoriser le débogage USB » pour ton PC.
+   Coche « Toujours autoriser depuis cet ordinateur » puis « Autoriser ».
+   L'autorisation de transfert de fichiers seule ne suffit pas.
+   Le lanceur installe l'APK et démarre le jeu. Attends de voir la colonie
+   dans le casque avant de débrancher. L'initialisation peut prendre du temps.
+   Pour rejouer, cherche OASIS Marée dans Bibliothèque > Sources inconnues.
+
+Regarde droit devant pendant le décompte. Clic du stick gauche pour recentrer.
+X démarre la simulation. Y ouvre le menu. Y > Quitter enregistre sur le casque.
+
+En cas de souci, colle le chemin suivant dans la barre de l'Explorateur Windows
+%LOCALAPPDATA%\OASIS\Quest3S\quest3s.log
+Si « unauthorized » apparaît, remets le casque et accepte le débogage USB.
+Si « no devices » apparaît, vérifie le pilote et rebranche le câble.
+Si la signature diffère, conserve l'installation existante pour protéger ta partie.
+Le lanceur ne désinstalle rien. Le journal confirme la soumission OpenXR,
+seul le joueur peut confirmer l'image et la fluidité dans le casque.
+
+Guide Meta
+https://developers.meta.com/vr/documentation/native/android/mobile-device-setup/

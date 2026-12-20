@@ -1,3 +1,6 @@
+#ifdef __ANDROID__
+#include "../android/Quest.h"
+#endif
 #include "Live.h"
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
@@ -6,6 +9,8 @@
 #include <thread>
 #ifdef _WIN32
 #include "../maree/Audio.h"
+#elif defined(__ANDROID__)
+#include "../android/QuestAudio.h"
 #endif
 
 namespace OASIS::Raster {
@@ -13,6 +18,11 @@ void Xr(XrResult r,const char* op){
     if(XR_FAILED(r)) throw std::runtime_error(std::string(op)+" OpenXR "+std::to_string(r));
 }
 struct Headset final : Stereo::Runtime {
+#ifdef __ANDROID__
+    Quest* mobile{};
+    bool refresh{};
+    bool firstImage=true;
+#endif
     Live gpu;
     Touch touch;
     FrameCost cost;
@@ -95,6 +105,14 @@ struct Headset final : Stereo::Runtime {
         }
     }
     void open(const Pack& pack){
+#ifdef __ANDROID__
+        auto* activity=mobile->activity;
+        XrLoaderInitInfoAndroidKHR androidInit{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
+        androidInit.applicationVM=activity->vm;
+        androidInit.applicationContext=activity->clazz;
+        auto init=proc<PFN_xrInitializeLoaderKHR>("xrInitializeLoaderKHR");
+        Xr(init(reinterpret_cast<const XrLoaderInitInfoBaseHeaderKHR*>(&androidInit)),"Android loader");
+#endif
         uint32_t n=0;
         Xr(xrEnumerateInstanceExtensionProperties(nullptr,0,&n,nullptr),"OpenXR runtime");
         std::vector<XrExtensionProperties> available(n,{XR_TYPE_EXTENSION_PROPERTIES});
@@ -108,7 +126,17 @@ struct Headset final : Stereo::Runtime {
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
         std::strcpy(ci.applicationInfo.applicationName,"OASIS Vulkan");
         ci.applicationInfo.apiVersion=XR_MAKE_VERSION(1,0,0);
-        ci.enabledExtensionCount=1; ci.enabledExtensionNames=&ext;
+        std::vector<const char*> extensions{ext};
+#ifdef __ANDROID__
+        XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
+        androidInfo.applicationVM=activity->vm;
+        androidInfo.applicationActivity=activity->clazz;
+        ci.next=&androidInfo;
+        extensions.push_back(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME);
+        refresh=has(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+        if(refresh) extensions.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+#endif
+        ci.enabledExtensionCount=uint32_t(extensions.size()); ci.enabledExtensionNames=extensions.data();
         Xr(xrCreateInstance(&ci,&instance),"xrCreateInstance");
         XrInstanceProperties props{XR_TYPE_INSTANCE_PROPERTIES};
         Xr(xrGetInstanceProperties(instance,&props),"runtime");
@@ -161,7 +189,13 @@ struct Headset final : Stereo::Runtime {
         std::vector<VkImage> targets;
         for(auto& im:images) targets.push_back(im.image);
         gpu.prepare(pack,targets,format);
+#ifdef __ANDROID__
+        auto log=std::filesystem::path(activity->internalDataPath)/"vulkan-xr.csv";
+        cost.open(log.c_str());
+        QUEST_LOG("OpenXR %s %s %ux%u x2 MG2 1.1px",props.runtimeName,ext,gpu.width,gpu.height);
+#else
         cost.open("build/bin/vulkan-xr.csv");
+#endif
         std::cout<<"OpenXR ready, "<<n<<" stereo images"<<std::endl;
     }
     bool Poll(){
@@ -182,6 +216,13 @@ struct Headset final : Stereo::Runtime {
             if(state==XR_SESSION_STATE_READY&&!running){
                 XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=stereo;
                 Xr(xrBeginSession(session,&begin),"Begin session");running=true;
+#ifdef __ANDROID__
+                if(refresh){
+                    auto request=proc<PFN_xrRequestDisplayRefreshRateFB>("xrRequestDisplayRefreshRateFB");
+                    auto status=request(session,72.f);
+                    QUEST_LOG("Request 72 Hz result %d",int(status));
+                }
+#endif
             }
             if(state==XR_SESSION_STATE_STOPPING){
                 Xr(xrEndSession(session),"End session");running=false;
@@ -210,7 +251,11 @@ struct Headset final : Stereo::Runtime {
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
         end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
         bool tracked=false;
-        if(state.shouldRender){
+        bool visible=state.shouldRender;
+#ifdef __ANDROID__
+        visible=visible && mobile->ready();
+#endif
+        if(visible){
             XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
             locate.viewConfigurationType=stereo;locate.displayTime=end.displayTime;locate.space=local;
             XrViewState tracking{XR_TYPE_VIEW_STATE};
@@ -260,11 +305,23 @@ struct Headset final : Stereo::Runtime {
         }
         if(scene.game&&!tracked)scene.game->seat.suspend();
         Xr(xrEndFrame(session,&end),"End frame");
+#ifdef __ANDROID__
+        if(firstImage && end.layerCount){
+            QUEST_LOG("First stereo frame submitted");
+            firstImage=false;
+        }
+#endif
     }
 };
 }
 
+#ifdef __ANDROID__
+static int questGame(Quest& mobile){
+    int argc=0;
+    const char** argv=nullptr;
+#else
 int main(int argc,char** argv){
+#endif
     using namespace OASIS;
     using namespace OASIS::Maree;
     try{
@@ -272,8 +329,15 @@ int main(int argc,char** argv){
         const std::map<std::string,Mode> modes{{"strategie",Strategy},{"marche",Walk},{"vol",Flight},{"tactique",Tactics}};
         if(!modes.contains(name))throw std::invalid_argument("strategie | marche | vol | tactique");
         uint32_t seed=argc>2?uint32_t(std::stoul(argv[2])):1993u;
+#ifdef __ANDROID__
+        const auto root=std::filesystem::path(mobile.activity->internalDataPath);
+        std::filesystem::create_directories(root);
+        const auto save=root/"maree-1993.sav";
+        QUEST_LOG("Preparing campaign and MG2 catalog");
+#else
         std::filesystem::create_directories("build/bin");
         const std::filesystem::path save="build/bin/maree-vulkan-"+std::to_string(seed)+".sav";
+#endif
         Scene scene;
         auto game=std::make_shared<Game>(modes.at(name),seed);
         stage(scene,game);
@@ -287,18 +351,30 @@ int main(int argc,char** argv){
         auto pool=MG2::BuildPartitions(*scene.world,cuts,65536);
         Raster::Pack pack(catalog,cuts);
         Raster::Headset headset;
+#ifdef __ANDROID__
+        while(!mobile.ready()&&!mobile.finish) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if(mobile.finish) return 0;
+        headset.mobile=&mobile;
+#endif
         headset.open(pack);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
         Sound sound;
         sound.open();
 #endif
         while(headset.Poll()){
+#ifdef __ANDROID__
+            if(mobile.finish) break;
+            if(mobile.save.exchange(false)){
+                Archive::save(*game,save);
+                game->seat.pending=true;
+            }
+#endif
             if(!headset.running){
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 continue;
             }
             headset.tick(scene,pool,cuts,pack);
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__ANDROID__)
             if(headset.focused) sound.play(*game);
 #endif
             if(game->quit&&!headset.exiting){
@@ -308,7 +384,47 @@ int main(int argc,char** argv){
         }
         Archive::save(*game,save);
     }catch(const std::exception& e){
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_ERROR,"OASIS","%s",e.what());
+#endif
         std::cerr<<"OASIS Vulkan: "<<e.what()<<std::endl;
         return 1;
     }
+    return 0;
 }
+
+#ifdef __ANDROID__
+// Keep native_app_glue responsive during catalog generation and xrWaitFrame.
+extern "C" void android_main(android_app* app){
+    Quest mobile;
+    mobile.activity=app->activity;
+    app->userData=&mobile;
+    app->onAppCmd=Quest::event;
+    std::thread engine;
+    bool closing=false;
+    while(!app->destroyRequested){
+        android_poll_source* src=nullptr;
+        int events=0;
+        int id=ALooper_pollOnce(30,nullptr,&events,reinterpret_cast<void**>(&src));
+        if(id>=0 && src) src->process(app,src);
+        if(!engine.joinable() && mobile.ready()){
+            engine=std::thread([&]{
+                JNIEnv* env=nullptr;
+                auto vm=mobile.activity->vm;
+                if(vm->AttachCurrentThread(&env,nullptr)==JNI_OK){
+                    int rc=questGame(mobile);
+                    QUEST_LOG("Session ended %d",rc);
+                    vm->DetachCurrentThread();
+                }else QUEST_LOG("JNI attach failed");
+                mobile.done=true;
+            });
+        }
+        if(mobile.done&&!closing&&!app->destroyRequested){
+            closing=true;
+            ANativeActivity_finish(mobile.activity);
+        }
+    }
+    mobile.finish=true;
+    if(engine.joinable()) engine.join();
+}
+#endif

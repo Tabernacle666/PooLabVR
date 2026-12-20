@@ -1,4 +1,20 @@
-# OASIS · Vulkan et OpenXR sur PC
+# OASIS Marée · Quest 3S autonome
+
+Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 conserve le seuil de 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. La version Android utilise une synthèse stéréo AAudio simplifiée avec des tonalités de recentrage.
+
+## Installation USB sous Windows
+
+Suivre le [guide de configuration](android/LISEZ-MOI.txt). Quitter Quest Link en gardant le câble branché et lancer **deploy.bat** depuis le dossier extrait. Le lanceur Windows embarque [l’APK signé de test](android/test/OASIS-Quest3S.apk), installe par USB et vérifie la première soumission stéréo OpenXR. Débrancher quand la colonie apparaît. La sauvegarde reste dans les fichiers privés de l’application `com.oasis.maree.quest3s`.
+
+Avec un lanceur OASIS configuré sur cette branche, **Compiler** appelle `build.bat` pour fabriquer le déployeur Windows `build/bin/Release/OASIS.exe` avec l’APK fourni. **Jouer** appelle `run.bat` pour installer et démarrer sur le casque. Les erreurs sont consignées dans `%LOCALAPPDATA%\OASIS\Quest3S\quest3s.log`.
+
+## Recompiler le jeu Android
+
+Installer Python 3, Git, CMake 3.24+, Ninja, un JDK 17 et le SDK Android avec plateforme 35, Build Tools 35.0.0 et NDK 27.3.13750724. Définir `ANDROID_HOME`. Lancer `build.bat source` puis `run.bat` ou directement `deploy.bat source`. Sous Linux, `python3 android/package.py` génère `build/OASIS-Quest3S.apk`. Les shaders sont inclus. Pour publier une révision, remplacer explicitement le fichier de test après compilation.
+
+La clé de développement locale est conservée dans `~/.android/oasis-quest3s-debug.p12` ou à l’emplacement `OASIS_DEBUG_KEY`. Elle est distincte de celle du paquet fourni. Pour mettre à jour une installation en préservant la sauvegarde, conserver la même clé. Aucune désinstallation automatique.
+
+## Référence PC sur la branche team/vulkan
 
 Sur `team/vulkan`, **Compiler** construit `build/bin/Release/OASIS.exe`. **Jouer** démarre Marée inverse en stratégie dans le casque. Activer le runtime OpenXR PC avec prise en charge Vulkan et connecter le casque avant le lancement. Prérequis de compilation Windows x64, Visual Studio C++, Git et CMake 3.24 ou plus récent. Le premier lancement télécharge les dépendances. Le SDK Vulkan est facultatif.
 
@@ -8,7 +24,7 @@ Sur `team/vulkan`, **Compiler** construit `build/bin/Release/OASIS.exe`. **Jouer
 - Lancement direct avec `build.bat` puis `run.bat`. Modes Vulkan disponibles avec `run.bat strategie`, `run.bat marche`, `run.bat vol` et `run.bat tactique`, suivis d’une graine facultative.
 - Le lanceur conserve les erreurs dans `.oasis-local/vulkan-run.bat.log` du dossier d’intégration. `build/bin/vulkan-xr.csv` conserve les durées CPU en jeu. Le [banc hors écran](vulkan/README.md) reste disponible avec `run.bat banc`.
 
-Le rendu Vulkan utilise les poses et les champs de vision des deux yeux, un seuil MG2 de 1,1 px et une passe multivue avec panneau stéréo. Les matériaux, le ciel, les transparences et l’eau sont simplifiés. Les ombres et reflets par rayons de la version DX12 restent à remplacer. Le port Android autonome est une étape ultérieure.
+Le rendu Vulkan utilise les poses et les champs de vision des deux yeux, un seuil MG2 de 1,1 px et une passe multivue avec panneau stéréo. Les matériaux, le ciel, les transparences et l’eau sont simplifiés. Les ombres et reflets par rayons de la version DX12 restent à remplacer. Le port Android se trouve sur `team/quest3s`.
 
 ## Référence Torque sous DirectX 12
 
