@@ -52,6 +52,7 @@ class BetaVehicleManager {
         virtual ~Slot()=default;
         virtual VehicleLab::RoadPose Parking()const=0;
         virtual bool RestoreParking(const VehicleLab::RoadPose&)=0;
+        virtual uint32_t Identity()const=0;
         virtual WorldPoint SeatPosition()const=0;
         virtual std::array<VehicleLab::GrassWheel,4> GrassWheels()const=0;
         virtual bool Mounted()const=0;
@@ -165,6 +166,7 @@ class BetaVehicleManager {
             if constexpr(requires{session_.RestoreParking(p);})return session_.RestoreParking(p);
             return false;
         }
+        uint32_t Identity()const override{return identity_;}
         WorldPoint SeatPosition()const override{
             if constexpr(requires{session_.WorldSeat();})return session_.WorldSeat();
             const auto p=session_.SeatPosition();
@@ -207,6 +209,9 @@ class BetaVehicleManager {
             if constexpr(requires{session_.TyreWork();}){
                 if(identity_<render.tyreHeat.size())
                     render.tyreHeat[identity_]=warmth_.Update(render.time,session_.TyreWork(),session_.Seated());
+            }
+            if constexpr(requires{session_.Navigation();}){
+                if(session_.Dashboard().mapOpen)render.gt94Map=session_.Navigation().screen;
             }
             const auto lampOrigin=render.roadOrigin;
             const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
@@ -331,6 +336,18 @@ class BetaVehicleManager {
                 watercraft_->Vehicle().Moor(services_.boat->p,services_.boat->heading);
         }
         if(quad_&&old.blower!=services_.blower)quad_->Vehicle().SnowStop(services_.blower);
+        if(auto* gt=RiderGT();gt&&(gt->Dashboard().mapOpen||gt->Dashboard().selected==GT94::MapTile)){
+            auto& live=gt->Navigation().live;
+            live={};
+            // Slot identity is stable even as service vehicles come and go.
+            for(const auto& slot:slots_)if(slot->visible&&slot.get()!=pomona_){
+                const auto id=slot->Identity();
+                constexpr const char* labels[]={"FOURTRAX","XL500R","PEPINE","BIG RED","GT94","F190","BERCOMAC","MOTOMARINE"};
+                if(id<live.size())live[id]={labels[id],slot->SeatPosition()-centre_};
+            }
+            if(quad_&&services_.blower)
+                live[6]={"BERCOMAC",quad_->Blowing()?quad_->SeatPosition()-centre_:services_.blower->Stand()};
+        }
     }
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
@@ -550,6 +567,7 @@ public:
     void UpdateAudio(bool enabled){for(const auto& slot:slots_)if(slot->visible)slot->UpdateAudio(enabled);}
     RenderContributions Bind(RenderContributions base){
         base_=base;base.context=this;
+        if(pomona_)base.shuttleCrt=true;
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){
             auto& self=*static_cast<BetaVehicleManager*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,frame,time);

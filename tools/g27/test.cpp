@@ -52,6 +52,10 @@ void inputChecks(){
     for(int i=0;i<200;++i){tick(Bit(Ignition),i<5?1.:0.);assert(!c.startStop);}
     tick();for(int i=0;i<200;++i){tick(Bit(Ignition));starts+=c.startStop;}
     assert(starts==1);
+    tick();r.buttons=Bit(Ignition);
+    c.Update(r,.01,0.,1,6,false,true);
+    assert(c.Edge(Ignition)&&!c.startStop);
+    for(int i=0;i<150;++i){tick(Bit(Ignition));assert(!c.startStop);}
     c.Update({},.01,1.,1,6);assert(!c.driving&&!c.startStop&&!c.manual&&!c.pressed);
     OASIS::VehicleInteraction v;
     v.ToggleIgnition();assert(!v.Running());

@@ -10,7 +10,7 @@ Le profil de départ suppose le G27 en mode PC avec les trois pédales séparée
 |---|---|
 | D-pad | À l'arrêt, revient en cabine et déplace la sélection. En roulant, conserve le point de vue. |
 | Noir du haut, près du D-pad | Valide la sélection. Sur SOS de la GT94, maintenir 1,5 s à l'arrêt, gaz relâchés. |
-| Noir du bas | Marche ou arrêt moteur. Maintenir 0,85 s à l'arrêt, gaz relâchés. |
+| Noir du bas | Carte ouverte, retour immédiat aux options. Hors carte, marche ou arrêt moteur. Maintenir 0,85 s à l'arrêt, gaz relâchés. |
 | Noir de gauche | Retour à la boîte automatique avec le levier au neutre. |
 | Noir de droite | À l'arrêt, cycle de sensibilité équivalent à 900, 540 ou 270 degrés pour un G27 configuré à 900 degrés. La butée physique reste inchangée. |
 | Volant gauche, de haut en bas | Clignotant gauche, essuie-glaces, feux de détresse. |
@@ -22,7 +22,7 @@ Aucun bouton du G27 ne redémarre la partie. Les clignotants se coupent après l
 
 ## Profils
 
-- **GT94 verte** — Le D-pad parcourt les sept tuiles du CRT. Les deux palettes imposent un rapport pendant 2,5 s après la dernière impulsion en automatique. Le régime, la demande à la pédale, la pente et la résistance du sol interviennent dans la reprise. Le levier en H passe en mode manuel avec six rapports et le recul. Le neutre reste un vrai neutre. Sous KM/H, le point clignote pendant la priorité des palettes et reste fixe en manuel. Le volant, le frein, la pédale d'embrayage, le levier et les palettes peuvent interrompre le pilotage vers Vancouver.
+- **GT94 verte** — Le D-pad parcourt les huit tuiles du CRT. MAP, en bas à droite, ouvre [la carte et les points d’intérêt](../gt94/README.md#carte). Les deux palettes imposent un rapport pendant 2,5 s après la dernière impulsion en automatique. Le régime, la demande à la pédale, la pente et la résistance du sol interviennent dans la reprise. Le levier en H passe en mode manuel avec six rapports et le recul. Le neutre reste un vrai neutre. Sous KM/H, le point clignote pendant la priorité des palettes et reste fixe en manuel. Le volant, le frein, la pédale d'embrayage, le levier et les palettes peuvent interrompre le pilotage vers Vancouver.
 - **F190 blanc** — Le D-pad fait défiler les tirettes éclairées en ambre. LIGHTS commande les phares, WIPER les balais, PARK le frein de stationnement à l'arrêt et AUX la vitre gauche. La boîte conserve ses quatre rapports et son convertisseur. En H, les positions 5 et 6 donnent le neutre. En automatique les palettes ont la même priorité que sur la GT94.
 - **Pépine** — Les trois premiers rouges commandent, dans l'ordre, les blocages avant, central et arrière. Le quatrième libère tout. Sur la console de droite, le D-pad parcourt ces trois blocages, le balai, les projecteurs et la vitre arrière. Une commande active garde son témoin allumé. Les positions avant du levier commandent l'avancement, R le recul. Le modèle conserve sa transmission de travail. Les sticks Quest gardent la priorité pour la pelle arrière, l'attelage et les commandes de cabine.
 

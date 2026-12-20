@@ -922,12 +922,15 @@ float UrbanMacro(float3 p){
 struct ColorOut{float4 direct:SV_Target0;float4 reflection:SV_Target1;};
 #if OASIS_SHUTTLE_CRT
 #include "shuttle_crt.hlsli"
+#include "gt94_map.hlsli"
 [earlydepthstencil]
 ColorOut PixelMain(Out i){
     StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];
     ColorOut screen;
     if(solarCacheInfo.w==5u){screen.direct=float4(.5f,.5f,.5f,1.f);screen.reflection=0.f;return screen;}
-    screen.direct=float4(ShuttleCrt(materials[i.material],i.uv,i.uv1,i.crt),1.f);
+    [branch]if(i.crt==0x47543940u||i.crt==0x47543948u)
+        screen.direct=float4(Gt94Map(float2(i.uv.x,1.f-i.uv.y),i.crt==0x47543948u),1.f);
+    else screen.direct=float4(ShuttleCrt(materials[i.material],i.uv,i.uv1,i.crt),1.f);
     screen.reflection=0.f;
     return screen;
 }

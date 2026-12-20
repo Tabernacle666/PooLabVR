@@ -1,5 +1,6 @@
 #pragma once
-#include "../../tools/gt94/Trip.h"
+#include "Gt94Map.h"
+#include "G27Cab.h"
 #include "CanadaDrive.h"
 #include "PlanetRoad.h"
 #include "VehicleRiderCamera.h"
@@ -11,6 +12,23 @@ namespace OASIS::VehicleLab {
 struct Gt94Driver {
     GT94::Console console{};
     GT94::Trip trip{};
+    GT94::Navigator nav;
+    unsigned artwork{},mapPanel{},mapIcon{};
+    void AddMap(SceneData& scene,unsigned root){
+        const auto material=G27::Material(scene,false);
+        // One of the two quads is visible. CRT payloads with low bits 000
+        // are unused by powered shuttle displays.
+        auto pane=[&](XMFLOAT3 size,XMFLOAT3 pos,unsigned code){
+            const auto id=G27::Part(scene,root,material,size,true);
+            scene.nodes[id].pose.p=pos;
+            auto& o=scene.objects.back();
+            o.flags|=ShuttleCrt|NoShadow|NoRayTracing;
+            o.cockpitDisplay=code;
+            return id;
+        };
+        mapPanel=pane({.254f,.174f,1.f},{.068f,.628f,-.246f},0x47543940u);
+        mapIcon=pane({.052f,.055f,1.f},{.161f,.584f,-.246f},0x47543948u);
+    }
     double station{},remaining{},factor=1.,lookYaw{},lookPitch{},wheel{},lift{};
     bool exterior=true,onRoute{};
     unsigned held{};
@@ -22,7 +40,7 @@ struct Gt94Driver {
     std::array<unsigned,8> rollers{};
     unsigned side{},roof{},cursor{},rpmBar{},cluster{},lids{},bulbs{};
     void Bind(const std::unordered_map<std::string_view,unsigned>& ids,size_t n){
-        visible.assign(n,true);
+        visible.assign(n,true);artwork=ids.at("CRT");
         side=ids.at("side");roof=ids.at("t-top");cursor=ids.at("CURSOR");
         rpmBar=ids.at("RPM");cluster=ids.at("CLUSTER");lids=ids.at("LIDS");bulbs=ids.at("BULBS");
         for(unsigned i=0;i<84;++i){
@@ -46,7 +64,7 @@ struct Gt94Driver {
     }
     void Reset(const PlanetRoad& road){
         held=0;wheel=lookYaw=lookPitch=lift=0.;
-        console={};console.state[GT94::Lights]=1;
+        nav={};console={};console.state[GT94::Lights]=1;
         trip={};factor=1.;
         const auto loc=Canada::At(road.origin-road.surface.body.center);
         station=loc.station;onRoute=loc.Distance()<250.;
@@ -92,15 +110,19 @@ struct Gt94Driver {
         road.support.pitch=float(-std::atan2(rise,ahead-behind));road.support.roll=0.f;
         remaining=path.back().station-station;onRoute=true;
     }
-    bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d,const G27::Controls& rig){
+    bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d,const G27::Controls& rig,bool back){
         const auto& a=StandardVrActions();
         auto v=f.Vector(a.move);
         const int previous=console.state[GT94::Drive];
         const bool hat=rig.input.x||rig.input.y;
         const bool click=rig.Edge(G27::OK)&&!hat&&console.selected!=GT94::Rescue;
         const bool blockStick=hat||click||rig.rescue;
+        const bool wasOpen=console.mapOpen;
         const bool rescue=console.Input(blockStick?float(rig.dx):v.x,blockStick?float(rig.dy):v.y,
-            f.Down(a.vehicleRearBrake,1)||click||rig.rescue);
+            f.Down(a.vehicleRearBrake,1)||click||rig.rescue,back||rig.Edge(G27::Ignition));
+        if(console.mapOpen&&!wasOpen){
+            nav.group=GT94::Navigator::Follow;nav.index=0;nav.width=0.;
+        }
         if(rig.Edge(G27::Lights))console.state[GT94::Lights]=console.state[GT94::Lights]>=2?1:2;
         if(rig.Edge(G27::Beam))console.state[GT94::Lights]=console.state[GT94::Lights]==3?2:3;
         if(rig.manual||rig.hold>0.||rig.input.clutch>.1||rig.input.brake>.05||
@@ -160,8 +182,12 @@ struct Gt94Driver {
         lift+=std::clamp(double(state[GT94::Lights]>=2)-lift,-dt*3.,dt*3.);
         XMStoreFloat4(&nodes[lids].pose.q,XMQuaternionRotationRollPitchYaw(float((lift-1.)*.61),0,0));
         visible[bulbs]=lift>.96;
-        for(unsigned i=0;i<7;++i)for(int j=0;j<5;++j)if(states[i][j])visible[states[i][j]]=state[i]==j;
-        const int cell=console.selected==GT94::Windows?3:console.selected>=GT94::Rescue?int(console.selected)+1:int(console.selected);
+        const bool open=console.mapOpen;
+        visible[mapPanel]=open;
+        visible[mapIcon]=visible[cursor]=visible[artwork]=!open;
+        for(unsigned i=0;i<7;++i)for(int j=0;j<5;++j)if(states[i][j])visible[states[i][j]]=!open&&state[i]==j;
+        constexpr int cells[]={0,1,2,4,5,6,3,7};
+        const int cell=cells[console.selected];
         nodes[cursor].pose.p.x=.068f+(float(cell%4)-1.5f)*.062f;
         nodes[cursor].pose.p.y=.628f+(.5f-float(cell/4))*.078f+.029f;
         visible[rpmBar]=visible[cluster]=dash;
@@ -182,13 +208,15 @@ struct Gt94Driver {
         number(7,3,minutes<0?-1:minutes/60);number(10,2,minutes<0?-1:minutes%60);
         const auto forward=road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);
         const auto right=road.right*std::cos(d.yaw)-road.forward*std::sin(d.yaw);
-        const double range=std::max(150.,std::abs(d.speed)*factor*12.);
+        const GT94::RoadView view{road.origin-road.surface.body.center,forward,right,station,std::abs(d.speed)*factor,onRoute};
+        if(open)nav.Draw(view,console,dt);
+        const double range=view.ClusterRange();
         for(unsigned i=0;i<dots.size();++i){
             const double s=station+range*i/16.;
             const auto id=dots[i];
             visible[id]=dash&&onRoute&&s<=Canada::Spine().back().station;
             if(!visible[id])continue;
-            const auto delta=GT94::RightLane(Canada::Spine(),s).position-(road.origin-road.surface.body.center);
+            const auto delta=view.Lane(s)-view.car;
             auto& p=nodes[id].pose.p;
             p.x=-.195f+float(.068*EarthGeo::Dot(delta,right)/range);
             p.y=.682f+float(.068*EarthGeo::Dot(delta,forward)/range);

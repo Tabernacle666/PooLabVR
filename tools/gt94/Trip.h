@@ -6,7 +6,7 @@
 #include <limits>
 
 namespace OASIS::GT94 {
-enum Tile { Weather, Drive, Clock, Rescue, Lights, Wheels, Windows };
+enum Tile { Weather, Drive, Clock, Rescue, Lights, Wheels, Windows, MapTile };
 enum class Opening { None, Side, TTop, All };
 struct Cruise {
     double mechanicalKmh;
@@ -14,30 +14,45 @@ struct Cruise {
     double EffectiveKmh()const{return mechanicalKmh*travelFactor;}
 };
 struct Console {
-    // Panels on the CRT: weather, drive, clock, windows / rescue, lights, wheels.
+    // Panels on the CRT: weather, drive, clock, windows / rescue, lights, wheels, map.
     // Respect the original indices of the first six commands.
     std::array<int,7> state{};
     Tile selected=Weather;
     bool neutral=true,held=false;
+    bool mapOpen{},details{};
+    int mapX{},mapY{};
     Opening Glass()const{return static_cast<Opening>(state[Windows]);}
     bool SidesOpen()const{return Glass()==Opening::Side||Glass()==Opening::All;}
     bool RoofOpen()const{return Glass()==Opening::TTop||Glass()==Opening::All;}
     // x,y: left stick. aDown: physical A, sampled once per input frame.
     // Only a rising A edge activates a tile. A true return is a rescue request.
-    bool Input(double x,double y,bool aDown) {
+    bool Input(double x,double y,bool aDown,bool back=false) {
+        mapX=mapY=0;
+        const bool edge=aDown&&!held;
+        held=aDown;
+        if(mapOpen&&back){mapOpen=details=false;neutral=false;return false;}
         const double magnitude=std::max(std::abs(x),std::abs(y));
         if(magnitude<.32)neutral=true;
         if(neutral && magnitude>.68){
             neutral=false;
-            constexpr Tile next[]={Drive,Clock,Windows,Lights,Wheels,Rescue,Weather};
-            constexpr Tile prev[]={Windows,Weather,Drive,Wheels,Rescue,Lights,Clock};
-            constexpr Tile vertical[]={Rescue,Lights,Wheels,Weather,Drive,Clock,Wheels};
+            if(mapOpen){
+                if(std::abs(x)>std::abs(y))mapX=x>0?1:-1;
+                else mapY=y>0?1:-1;
+                details=false;
+                return false;
+            }
+            constexpr Tile next[]={Drive,Clock,Windows,Lights,Wheels,MapTile,Weather,Rescue};
+            constexpr Tile prev[]={Windows,Weather,Drive,MapTile,Rescue,Lights,Clock,Wheels};
+            constexpr Tile vertical[]={Rescue,Lights,Wheels,Weather,Drive,Clock,MapTile,Windows};
             if(std::abs(x)>std::abs(y))selected=(x>0?next:prev)[selected];
             else selected=vertical[selected];
         }
-        const bool edge=aDown&&!held;
-        held=aDown;
         if(!edge)return false;
+        if(selected==MapTile){
+            if(mapOpen)details=!details;
+            else mapOpen=true;
+            return false;
+        }
         if(selected==Rescue){state[Drive]=0;return true;}
         constexpr int count[]={4,4,5,1,4,2,4};
         state[selected]=(state[selected]+1)%count[selected];

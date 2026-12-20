@@ -68,7 +68,7 @@ struct Controls {
         }
         return false;
     }
-    void Update(Report r,double dt,double speed,int actual,int top,bool sos=false){
+    void Update(Report r,double dt,double speed,int actual,int top,bool sos=false,bool mapOpen=false){
         if(!r.device||r.device!=input.device){
             Reset();input=r;armed=r.device&&r.gas==0.&&r.Gate()==0;
             return;
@@ -82,7 +82,7 @@ struct Controls {
         if(!armed&&r.gas==0.&&r.Gate()==0)armed=true;
         if(armed&&(r.gas>0.||r.brake>0.||std::abs(r.steer-old.steer)>.002||r.clutch>.08||
                    r.Gate()||Edge(Up)||Edge(Down)||Edge(Auto)))driving=true;
-        startStop=Long(Ignition,stopped&&r.gas==0.,dt,ignition,.85);
+        startStop=Long(Ignition,!mapOpen&&stopped&&r.gas==0.,dt,ignition,.85);
         rescue=Long(OK,sos&&stopped&&!dx&&!dy&&r.gas==0.,dt,confirm,1.5);
         if(Edge(Sensitivity)&&stopped)range=(range+1)%3;
         highlight=std::max(0.,highlight-dt);

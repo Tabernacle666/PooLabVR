@@ -866,6 +866,7 @@ float Halton(uint32_t index,uint32_t base){
         }
         const auto roadAnchor=visualFrame.roadOrigin;
         c.roadOrigin={roadAnchor.x,roadAnchor.y,roadAnchor.z,0.f};
+        std::memcpy(c.gt94Map,visualFrame.gt94Map.data(),sizeof(c.gt94Map));
         const auto& heat=visualFrame.tyreHeat;
         c.vehicleFinish={atmosphere.vehicleCoat,atmosphere.vehicleSky,atmosphere.wheelShine,atmosphere.tyreSheen};
         c.vehicleTyres={heat[0],heat[1],heat[3],heat[4]};

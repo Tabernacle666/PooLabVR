@@ -12,14 +12,14 @@ inline unsigned Material(SceneData& scene,bool amber){
     scene.materials.push_back(m);
     return unsigned(scene.materials.size()-1);
 }
-inline unsigned Part(SceneData& scene,unsigned root,unsigned material,XMFLOAT3 size){
+inline unsigned Part(SceneData& scene,unsigned root,unsigned material,XMFLOAT3 size,bool pane=false){
     const auto id=unsigned(scene.nodes.size());
     SceneNode node{};node.parent=root;node.scale=size;
     scene.nodes.push_back(node);
     scene.nodeNames.push_back("CabPart"+std::to_string(id));
     scene.nodeOrder.push_back(id);
     RenderObject object{};
-    object.mesh=AppendBuildingBox(scene);
+    object.mesh=AppendBuildingBox(scene,pane);
     scene.meshes.motions[object.mesh].node=id;
     object.id=unsigned(scene.objects.size());
     object.material=material;object.flags=DynamicObject|NoCollision;

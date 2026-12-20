@@ -29,7 +29,15 @@ int main(){
         assert(w.RoofOpen()==bool(i&2));
         w.Input(0,0,false);
     }
-    w.Input(0,-.8,false);assert(w.selected==Wheels);
+    w.Input(0,-.8,false);assert(w.selected==MapTile);
+    w.Input(0,0,true);assert(w.mapOpen&&!w.details);
+    w.Input(0,0,true);assert(!w.details);
+    w.Input(1,0,false);assert(w.mapX==1);
+    w.Input(1,0,false);assert(!w.mapX);
+    w.Input(0,0,true);assert(w.details);
+    w.Input(0,0,false,true);assert(!w.mapOpen&&!w.details&&w.selected==MapTile);
+    w.Input(0,0,false);w.Input(-1,0,false);assert(w.selected==Wheels);
+    w.Input(0,0,false);w.Input(1,0,false);assert(w.selected==MapTile);
     w.Input(0,0,false);w.Input(1,0,false);assert(w.selected==Rescue);
     w.state[Drive]=3;
     auto cruise=w.Command(10000,false,false);

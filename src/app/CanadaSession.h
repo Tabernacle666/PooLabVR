@@ -222,6 +222,7 @@ template<TourRig Kind> class CanadaSession {
 public:
     static constexpr bool SupportsHandLamp=false;
     WorldPoint Heading()const{return road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);}
+    GT94::Navigator& Navigation() requires(gt){return driver.nav;}
     const GT94::Console& Dashboard()const{return driver.console;}
     void WheelView(bool& exterior)const{rig.View(exterior,d.speed,true);}
     void Exterior(bool external){
@@ -241,6 +242,7 @@ public:
             root=unsigned(it-scene.nodeNames.begin());
             blades.Add(scene,root);
             display.Add(scene,root);
+            driver.AddMap(scene,root);
         }
         original=nodes=scene.nodes;
         for(unsigned i=0;i<scene.nodeNames.size();++i)ids.emplace(scene.nodeNames[i],i);
@@ -363,7 +365,7 @@ public:
             }
             else{
                 const auto previousDevice=rig.input.device;
-                rig.Update(G27::Read(),dt,d.speed,d.gear,gt?6:4,gt&&driver.console.selected==GT94::Rescue);
+                rig.Update(G27::Read(),dt,d.speed,d.gear,gt?6:4,gt&&driver.console.selected==GT94::Rescue,gt&&driver.console.mapOpen);
                 if(previousDevice&&previousDevice!=rig.input.device){driver.ClearControls();parking=false;}
                 if(!rig.input.device)parking=false;
                 if(rig.startStop&&event!=VehicleInteraction::Event::Start){
@@ -385,7 +387,7 @@ public:
             if constexpr(gt){
                 driver.Hands(f,camera,dt);
                 if(physical||pad)driver.wheel=rig.Steering();
-                if(driver.Input(f,road,d,rig)){
+                if(driver.Input(f,road,d,rig,event==VehicleInteraction::Event::Feature)){
                     for(auto& tyre:wheels)tyre={};
                     timeLeft=0.;
                 }

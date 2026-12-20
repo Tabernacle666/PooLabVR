@@ -253,6 +253,7 @@ cbuffer Frame:register(b0){
     float4 vehicleFinish;  // coat, reflected sky, bright metal, warm tyre sheen
     float4 vehicleTyres;   // TRX, XL, Big Red, GT94
     float4 vehicleWeather; // F190 heat, optional cloud coverage, municipal heat, reserved
+    uint4 gt94Map[16];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;
