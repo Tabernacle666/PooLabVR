@@ -1,0 +1,259 @@
+"""Install the signed Quest build from Git. No checkout, SDK build or Tk calls."""
+from datetime import datetime
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+import urllib.request
+import zipfile
+
+import workshops as ws
+
+BRANCH = 'team/quest3s'
+REF = 'refs/remotes/origin/' + BRANCH
+APK = 'android/test/OASIS-Quest3S.apk'
+PACKAGE = 'com.oasis.maree.quest3s'
+TOOLS = 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip'
+USB_HINT = ('Branche ton Quest 3S, quitte Quest Link et garde le casque éveillé. '
+            'Accepte le débogage USB dans le casque, puis clique sur OK.')
+
+
+class Retry(Exception):
+    """The same worker job can be submitted again after the user's OK."""
+
+
+def journal():
+    return ws.ROOT / '.oasis-local' / 'quest3s.log'
+
+
+def log(message):
+    file = journal()
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with file.open('a', encoding='utf-8') as stream:
+        print(datetime.now().isoformat(timespec='seconds'), message, file=stream)
+
+
+def revision(target):
+    manifest = ws.git(ws.ROOT, 'show', target + ':android/AndroidManifest.xml')
+    version = re.search(r'android:versionName="([0-9.]+)"', manifest)
+    return 'v' + version[1] if version else target[:7]
+
+
+def extract_apk(target):
+    # Git's text-mode helpers would corrupt a binary on Windows.
+    blob = ws.git(ws.ROOT, 'rev-parse', '--verify', target + ':' + APK)
+    result = subprocess.run(['git', 'cat-file', 'blob', blob], cwd=ws.ROOT, env=ws.ENV,
+                            creationflags=ws.FLAGS, capture_output=True, timeout=45)
+    data = result.stdout
+    if result.returncode or not data.startswith(b'PK'):
+        raise RuntimeError('APK absent ou illisible sur la révision ' + target[:8])
+    dest = journal().parent / 'quest3s'
+    dest.mkdir(parents=True, exist_ok=True)
+    apk = dest / 'OASIS-Quest3S.apk'
+    temp = apk.with_suffix('.tmp')
+    temp.write_bytes(data)
+    try:
+        if ws.git(ws.ROOT, 'hash-object', '--no-filters', str(temp)) != blob:
+            raise RuntimeError('Contenu reçu différent du paquet Git.')
+        with zipfile.ZipFile(temp) as archive:
+            if not {'AndroidManifest.xml', 'lib/arm64-v8a/liboasis.so'} <= set(archive.namelist()) or archive.testzip():
+                raise RuntimeError('APK ARM64 incomplet.')
+        temp.replace(apk)
+    finally:
+        temp.unlink(missing_ok=True)
+    log(f'APK {target} · {len(data)} octets · SHA256 {hashlib.sha256(data).hexdigest()}')
+    return apk
+
+
+def find_adb():
+    base = Path(os.environ['LOCALAPPDATA'])
+    cache = base / 'OASIS/Quest3S/google'
+    for folder in (cache, os.getenv('ANDROID_SDK_ROOT'), os.getenv('ANDROID_HOME'), base / 'Android/Sdk'):
+        if folder:
+            adb = Path(folder) / 'platform-tools/adb.exe'
+            if adb.is_file():
+                return adb
+    # Same cache as the original standalone deployer. Publish only a complete download.
+    cache.mkdir(parents=True, exist_ok=True)
+    log('Téléchargement des outils Android depuis Google')
+    with tempfile.TemporaryDirectory(dir=cache) as work:
+        dest = Path(work)
+        with urllib.request.urlopen(TOOLS, timeout=45) as response, (dest / 'tools.zip').open('wb') as out:
+            shutil.copyfileobj(response, out)
+        with zipfile.ZipFile(dest / 'tools.zip') as archive:
+            for name in ('adb.exe', 'AdbWinApi.dll', 'AdbWinUsbApi.dll'):
+                archive.extract('platform-tools/' + name, dest)
+        tools = cache / 'platform-tools'
+        tools.mkdir(exist_ok=True)
+        for name in ('AdbWinApi.dll', 'AdbWinUsbApi.dll', 'adb.exe'):
+            (dest / 'platform-tools' / name).replace(tools / name)
+    return tools / 'adb.exe'
+
+
+class Deployment:
+    def __init__(self, progress):
+        self.progress = progress
+        self.target = self.apk = self.adb = self.serial = None
+        self.warned = self.installed = self.started = False
+        self.epoch = 0
+        self.pid = ''
+        self.first = True
+        self.version = ''
+
+    def stage(self, title):
+        log(title)
+        self.progress(title)
+
+    def fetch(self):
+        self.stage('Actualisation…')
+        try:
+            fetch = subprocess.run(['git', 'fetch', '--no-tags', '--no-write-fetch-head', '--refmap=',
+                                    'origin', '+refs/heads/' + BRANCH + ':' + REF],
+                                   cwd=ws.ROOT, env=ws.ENV, creationflags=ws.FLAGS,
+                                   capture_output=True, timeout=45)
+            if fetch.returncode:
+                raise RuntimeError(fetch.stderr.decode('utf-8', 'replace')[-500:])
+        except (subprocess.TimeoutExpired, RuntimeError) as error:
+            log('Échec Git · ' + str(error))
+            try:
+                cached = ws.git(ws.ROOT, 'rev-parse', '--verify', REF)
+                version = revision(cached)
+            except RuntimeError:
+                raise Retry('Git inaccessible. Vérifie le réseau puis clique sur OK pour réessayer.') from error
+            self.target = cached
+            raise Retry(f'Actualisation impossible. OK pour utiliser la copie locale {version} '
+                        f'({cached[:7]}), Annuler pour ne rien envoyer.') from error
+        self.target = ws.git(ws.ROOT, 'rev-parse', '--verify', REF)
+
+    def call(self, *args, usb=False, timeout=12, optional=False):
+        selector = ['-d'] if usb else ['-s', self.serial]
+        try:
+            result = subprocess.run([str(self.adb), *selector, *args], capture_output=True,
+                                    timeout=timeout, creationflags=ws.FLAGS, encoding='utf-8', errors='replace')
+        except subprocess.TimeoutExpired:
+            raise Retry('ADB ne répond plus. ' + USB_HINT) from None
+        text = result.stdout.strip()
+        if not result.returncode:
+            return text
+        error = (result.stderr + '\n' + text).strip()
+        if self.serial:
+            error = error.replace(self.serial, '[Quest]')
+        low = error.lower()
+        log('ADB ' + args[0] + ' · ' + (error[-850:] or str(result.returncode)))
+        if 'unauthorized' in low or 'authorizing' in low:
+            raise Retry('Dans le casque, autorise le débogage USB de ce PC puis clique sur OK.')
+        if 'more than one' in low:
+            raise Retry('Plusieurs appareils Android USB. Garde uniquement le Quest puis clique sur OK.')
+        if any(term in low for term in ('no device', 'not found', 'offline', 'disconnected', 'closed',
+                                        'connection reset', 'transport error', 'cannot connect')):
+            raise Retry(USB_HINT)
+        if optional and not error:
+            return ''
+        if 'update_incompatible' in low or 'version_downgrade' in low:
+            raise RuntimeError('Signature différente ou version plus récente sur le casque. '
+                               'Installation existante conservée. Consulte le journal.')
+        raise Retry((error[-300:] or 'Échec ADB') + '\nCorrige le problème puis clique sur OK.')
+
+    def connect(self):
+        self.stage('Connexion USB…')
+        if self.call('get-state', usb=True) != 'device':
+            raise Retry(USB_HINT)
+        serial = self.call('get-serialno', usb=True)
+        if not serial or serial == 'unknown':
+            raise Retry(USB_HINT)
+        if self.serial and self.serial != serial:
+            raise Retry('Le casque a changé. Rebranche le premier Quest ou annule et relance.')
+        self.serial = serial
+        model = self.call('shell', 'getprop', 'ro.product.model')
+        code = self.call('shell', 'getprop', 'ro.product.device')
+        log(f'USB · {model} / {code}')
+        if re.sub('[ _]', '', model.lower()) not in ('quest3s', 'metaquest3s') and code.lower() != 'panther':
+            self.serial = None
+            raise Retry(f'Appareil détecté · {model}. Branche ton Quest 3S puis clique sur OK.')
+
+    def process(self):
+        pid = self.call('shell', 'pidof', PACKAGE, optional=True)
+        return pid if pid.isdigit() else ''
+
+    def traces(self):
+        filters = ['--pid=' + self.pid, '-s', 'OASIS:I', 'AndroidRuntime:E', 'libc:F'] if self.pid else ['-s', 'OASIS:I']
+        lines = self.call('logcat', '-d', '-v', 'epoch', '-T', str(self.epoch) + '.000', *filters)
+        return '\n'.join(line for line in lines.splitlines()
+                         if line.split() and line.split()[0].partition('.')[0].isdigit()
+                         and int(line.split()[0].partition('.')[0]) >= self.epoch)
+
+    def wait_frame(self):
+        self.stage('Attente de la stéréo…')
+        start = time.monotonic()
+        previous = ''
+        while time.monotonic() - start < 90:
+            pid = self.process()
+            if pid:
+                self.pid = pid
+            lines = self.traces()
+            if lines and lines != previous:
+                log(lines[len(previous):].strip() if lines.startswith(previous) else lines)
+                previous = lines
+            if pid and 'First stereo frame submitted' in lines:
+                return
+            if not pid and (self.pid or time.monotonic() - start > 10):
+                self.started = False
+                raise Retry('Le jeu a quitté avant la première image. OK pour le relancer sans réinstaller.')
+            time.sleep(1)
+        raise Retry('APK installé. Aucune image confirmée. Réveille le casque puis OK pour reprendre la vérification.')
+
+    def run(self):
+        if self.first:
+            file = journal()
+            if file.exists() and file.stat().st_size > 1024 * 1024:
+                file.replace(file.with_suffix('.previous.log'))
+            log('--- Déploiement OASIS Quest 3S ---')
+            self.first = False
+        try:
+            if not self.target:
+                self.fetch()
+            if not self.apk:
+                self.version = revision(self.target)
+                self.apk = extract_apk(self.target)
+            if not self.adb:
+                self.stage('Préparation ADB…')
+                self.adb = find_adb()
+            self.connect()
+            if not self.installed:
+                if not self.warned and self.process():
+                    # Android may retain the process after NativeActivity finishes.
+                    self.warned = True
+                    raise Retry('OASIS est encore en mémoire. Si tu joues, fais Y → Quitter pour sauvegarder. '
+                                'OK installe la mise à jour et ferme la session restante.')
+                self.stage('Installation ' + self.version + '…')
+                result = self.call('install', '-r', str(self.apk), timeout=120)
+                log(result)
+                if 'Success' not in result.splitlines():
+                    raise Retry('Installation non confirmée. Vérifie le casque puis clique sur OK.')
+                self.installed = True
+            if not self.started:
+                self.stage('Démarrage…')
+                self.pid = ''
+                stamp = self.call('shell', 'date', '+%s')
+                if not stamp.isdigit():
+                    raise Retry('Horloge du casque indisponible. Réessaie avec OK.')
+                self.epoch = int(stamp)
+                result = self.call('shell', 'am', 'start', '-W', '-n', PACKAGE + '/android.app.NativeActivity', timeout=50)
+                log(result)
+                if 'Error:' in result or 'Status: ok' not in result:
+                    raise Retry('Android ne confirme pas le lancement. OK pour relancer.')
+                self.started = True
+            self.wait_frame()
+            log('Première image stéréo confirmée · ' + self.version)
+            return self.version
+        except (OSError, subprocess.SubprocessError, zipfile.BadZipFile, KeyError) as error:
+            log('Erreur · ' + str(error))
+            self.adb = None
+            raise Retry(str(error)[:250] + '\nOK pour reprendre.') from error
+        except (Retry, RuntimeError) as error:
+            log('Interruption · ' + str(error))
+            raise

@@ -1,0 +1,150 @@
+"""Use a local Git remote and a simulated USB transport. No headset required."""
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import workshops as ws
+import quest_usb as quest
+
+
+class QuestUSB(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='OASIS USB ')
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        ws.git(self.root, 'init', '-b', 'integration')
+        ws.git(self.root, 'config', 'user.name', 'OASIS')
+        ws.git(self.root, 'config', 'user.email', 'local@example.org')
+        (self.root / 'launcher.py').write_text('# integration')
+        self.commit()
+        self.initial = ws.git(self.root, 'rev-parse', 'HEAD')
+        ws.git(self.root, 'switch', '-c', quest.BRANCH)
+        apk = self.root / quest.APK
+        apk.parent.mkdir(parents=True)
+        with zipfile.ZipFile(apk, 'w') as z:
+            z.writestr('AndroidManifest.xml', b'Android')
+            z.writestr('lib/arm64-v8a/liboasis.so', b'\xff\x00\r\n\x80')
+        self.binary = apk.read_bytes()
+        (self.root / 'android/AndroidManifest.xml').write_text('android:versionName="0.2.0"')
+        self.commit()
+        ws.git(self.root, 'switch', 'integration')
+        ws.git(self.root, 'remote', 'add', 'origin', str(self.root))
+        self.progress, self.calls = [], []
+        self.job = quest.Deployment(self.progress.append)
+        self.usb, self.serial, self.running = 'device', 'one', False
+        self.model, self.code = 'Quest 3S', 'panther'
+        self.drop = self.crash = False
+        self.install_error = ''
+        self.real = subprocess.run
+        for mock in (patch.object(ws, 'ROOT', self.root), patch.object(quest, 'find_adb', return_value='adb'),
+                     patch.object(subprocess, 'run', self.invoke)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def commit(self):
+        ws.git(self.root, 'add', '.')
+        ws.git(self.root, 'commit', '-m', 'test')
+
+    def invoke(self, args, **kwargs):
+        if args[0] != 'adb':
+            return self.real(args, **kwargs)
+        self.calls.append(args)
+        def reply(out='', err='', code=0):
+            return subprocess.CompletedProcess(args, code, out, err)
+        if args[1] == '-d':
+            if self.usb != 'device':
+                return reply(err='error: ' + self.usb, code=1)
+            return reply('device' if args[2] == 'get-state' else self.serial)
+        self.assertEqual(args[1:3], ['-s', self.serial])
+        op = args[3:]
+        if op[:2] == ['shell', 'getprop']:
+            return reply(self.model if op[2].endswith('model') else self.code)
+        if op[0] == 'install':
+            self.assertEqual(op[1], '-r')
+            self.assertEqual(Path(op[2]).read_bytes(), self.binary)
+            if self.install_error:
+                return reply(err=self.install_error, code=1)
+            self.running = False
+            return reply('Performing Streamed Install\nSuccess\n')
+        if op[0] == 'logcat':
+            if self.drop:
+                self.drop = False
+                return reply(err='error: device offline', code=1)
+            if self.crash:
+                self.running = self.crash = False
+                return reply('90.000 I OASIS : First stereo frame submitted\n101.000 E OASIS : OpenXR error')
+            return reply('101.000 I OASIS : First stereo frame submitted')
+        if op[:2] == ['shell', 'date']:
+            return reply('100')
+        if op[:2] == ['shell', 'pidof']:
+            return reply('726') if self.running else reply(code=1)
+        if op[:3] == ['shell', 'am', 'start']:
+            self.assertEqual(op[-1], quest.PACKAGE + '/android.app.NativeActivity')
+            self.running = True
+            return reply('Status: ok')
+        self.fail(str(op))
+
+    def installs(self):
+        return sum(c[3:4] == ['install'] for c in self.calls)
+
+    def test_unplugged_then_permission_then_ok(self):
+        for state in ('no devices found', 'device unauthorized', 'more than one device'):
+            self.usb = state
+            with self.assertRaises(quest.Retry):
+                self.job.run()
+            self.assertEqual(self.installs(), 0)
+        self.usb = 'device'
+        self.assertEqual(self.job.run(), 'v0.2.0')
+        self.assertEqual(self.installs(), 1)
+        self.assertEqual(ws.git(self.root, 'rev-parse', 'HEAD'), self.initial)
+        self.assertFalse((self.root / 'android').exists())
+        self.assertIn('First stereo frame', quest.journal().read_text(encoding='utf8'))
+        self.assertEqual(self.progress.count('Actualisation…'), 1)
+
+    def test_other_device_never_receives_apk(self):
+        self.model, self.code = 'Pixel', 'other'
+        with self.assertRaisesRegex(quest.Retry, 'Pixel'):
+            self.job.run()
+        self.assertEqual(self.installs(), 0)
+
+    def test_reconnect_after_install(self):
+        self.drop = True
+        with self.assertRaises(quest.Retry):
+            self.job.run()
+        self.serial = 'two'
+        with self.assertRaisesRegex(quest.Retry, 'changé'):
+            self.job.run()
+        self.serial = 'one'
+        self.job.run()
+        self.assertEqual(self.installs(), 1)
+        self.assertEqual(self.progress.count('Démarrage…'), 1)
+
+    def test_old_marker_does_not_mask_crash(self):
+        self.crash = True
+        with patch.object(quest.time, 'sleep'), self.assertRaisesRegex(quest.Retry, 'quitté'):
+            self.job.run()
+        self.job.run()
+        self.assertEqual(self.installs(), 1)
+        self.assertEqual(self.progress.count('Démarrage…'), 2)
+
+    def test_running_game_and_signature_conflict(self):
+        self.running = True
+        with self.assertRaisesRegex(quest.Retry, 'sauvegarder'):
+            self.job.run()
+        self.assertEqual(self.installs(), 0)
+        self.install_error = 'INSTALL_FAILED_UPDATE_INCOMPATIBLE'
+        with self.assertRaisesRegex(RuntimeError, 'Signature'):
+            self.job.run()
+        self.assertFalse(any('uninstall' in c for c in self.calls))
+
+    def test_offline_requires_explicit_ok(self):
+        self.job.fetch()
+        self.job.target = None
+        ws.git(self.root, 'remote', 'set-url', 'origin', str(self.root / 'missing'))
+        with self.assertRaisesRegex(quest.Retry, 'copie locale'):
+            self.job.run()
+        self.assertFalse(self.calls)
+        self.assertEqual(self.job.run(), 'v0.2.0')

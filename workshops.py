@@ -61,7 +61,9 @@ def update_launcher(progress):
     git(ROOT, 'merge', '--ff-only', target)
     if git(ROOT, 'rev-parse', 'HEAD') != target:
         raise RuntimeError('La révision du lanceur a changé.')
-    for name in ('launcher.py', 'workshops.py'):
+    for name in ('launcher.py', 'workshops.py', 'quest_usb.py'):
+        if not (ROOT / name).is_file():
+            continue
         py_compile.compile(str(ROOT / name), doraise=True,
                            invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
 

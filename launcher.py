@@ -7,6 +7,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox
 import workshops as ws
+import quest_usb as quest
 
 INK, PANEL, PAPER, MINT, GOLD = '#0d1e21', '#203f40', '#f3f0d7', '#92cdb4', '#fbbc3d'
 NAMES = {'capacites': 'Capacité', 'vegetation': 'Végétation', 'vehicules': 'Véhicules',
@@ -48,6 +49,9 @@ class Launcher:
         self.events = queue.SimpleQueue()
         self.states, self.busy, self.buttons = {}, {}, {}
         self.active = None
+        self.quest_version = ''
+        self.quest_target = self.quest_sent = None
+        self.quest_label = ''
         self.lag = None
         self.restart = False
         self.scanning = False
@@ -74,7 +78,11 @@ class Launcher:
             self.button(row, key, key.upper(), 15).pack(side='left', expand=True, fill='both', padx=4)
         self.button(row, 'fairlady', 'FAIRLADY', 15).pack(side='left', expand=True, fill='both', padx=4)
         self.settings = self.label('', 10)
-        self.label('VR SOLO', 12)
+        vr_header = tk.Frame(self.body, bg=INK)
+        vr_header.pack(fill='x', pady=3)
+        tk.Label(vr_header, text='VR SOLO', bg=INK, fg=MINT,
+                 font=('Segoe UI', 12, 'bold')).pack(side='left')
+        self.button(vr_header, 'usb-log', 'Journal USB', 9).pack(side='right', padx=4)
         self.grid = tk.Frame(self.body, bg=INK)
         self.grid.pack(fill='both', expand=True)
         for i in range(3):
@@ -134,15 +142,23 @@ class Launcher:
         mats = ('Boue', 'Neige', 'Eau', 'Mousse')
         profiles = ('Complet', 'Sans immeuble', 'Sans arbres', 'Sans végétation', 'Terrain et véhicules')
         self.settings.config(text=f'X   {mats[self.material]}       Y   {profiles[self.profile]}       •       Start en jeu pour changer de mode')
-        vr = sorted(((k, v) for k, v in self.states.items() if k != ws.FLAT), key=ws.order)
-        n = self.rows*3
+        vr = sorted(((k, v) for k, v in self.states.items() if k not in (ws.FLAT, quest.BRANCH)), key=ws.order)
+        # The USB action stays in the first slot on every page.
+        n = self.rows*3-1
         self.last = max(0, (len(vr)-1)//n)
         self.page = min(self.page, self.last)
         for key, button in self.buttons.items():
             if key.startswith('team/'):
                 button.grid_forget()
         self.visible = ['solo', 'split', 'fairlady']
-        for i, (key, _) in enumerate(vr[self.page*n:(self.page+1)*n]):
+        if 'quest' not in self.buttons:
+            self.button(self.grid, 'quest', '')
+        version = '  ·  ' + self.quest_version if self.quest_version else ''
+        usb = self.busy.get('quest') or self.quest_label or 'Déployer par USB'
+        self.buttons['quest'].config(text=f'QUEST 3S{version}\n{usb}')
+        self.buttons['quest'].grid(row=0, column=0, sticky='nsew', padx=4, pady=3)
+        self.visible.append('quest')
+        for i, (key, _) in enumerate(vr[self.page*n:(self.page+1)*n], 1):
             if key not in self.buttons:
                 self.button(self.grid, key, '')
             b = self.buttons[key]
@@ -152,7 +168,7 @@ class Launcher:
         self.buttons['next'].config(text=f'{self.page+1} / {self.last+1}   ›')
         if self.last:
             self.visible.extend(['prev', 'next'])
-        self.visible.extend(['update', 'refresh', 'quit'])
+        self.visible.extend(['update', 'refresh', 'quit', 'usb-log'])
         if self.cursor not in self.visible:
             self.cursor = 'solo'
         for key in self.visible + ['prev', 'next']:
@@ -163,13 +179,16 @@ class Launcher:
                 state = self.states.get(branch)
                 disabled = (not state or self.scanning or branch in self.busy
                             or (self.active is not None and state.action == 'Jouer'))
+            elif key == 'quest':
+                disabled = self.active is not None or self.scanning
             elif key == 'fairlady':
                 disabled = self.active is not None
             elif key in ('prev', 'next'):
                 disabled = not self.last
             elif key in ('update', 'refresh'):
                 disabled = self.scanning or bool(self.busy)
-            self.buttons[key].config(bg=GOLD if selected else PANEL, fg=INK if selected else PAPER,
+            accent = '#145650' if key == 'quest' else PANEL
+            self.buttons[key].config(bg=GOLD if selected else accent, fg=INK if selected else PAPER,
                                      state='disabled' if disabled or 'update' in self.busy else 'normal')
 
     def submit(self, job, done):
@@ -193,7 +212,17 @@ class Launcher:
                 self.status.config(text=str(f.exception() or 'Aucune équipe trouvée')[-180:])
                 self.draw()
                 return
-            teams, self.lag = f.result()
+            teams, self.lag, version = f.result()
+            target = teams.pop(quest.BRANCH, (None, None))[1]
+            if target != self.quest_target:
+                self.quest_label = 'Mettre à jour par USB' if self.quest_sent and self.quest_sent != target else ''
+            self.quest_target, self.quest_version = target, version
+            if not teams:
+                self.states = {}
+                self.scanning = False
+                self.status.config(text='Quest 3S · Prêt pour le déploiement USB')
+                self.draw()
+                return
             self.pending = len(teams)
             self.fresh = {}
             for key, (path, rev) in teams.items():
@@ -207,7 +236,16 @@ class Launcher:
                         self.status.config(text='Croix ou stick   ·   A choisir   ·   B quitter   ·   F5 actualiser')
                         self.draw()
                 self.submit(lambda k=key,p=path,r=rev: ws.inspect(k,p,r), collect)
-        self.submit(lambda: (ws.catalog(), ws.launcher_lag()), discovered)
+        def scan():
+            teams = ws.catalog()
+            version = ''
+            if quest.BRANCH in teams:
+                try:
+                    version = quest.revision(teams[quest.BRANCH][1])
+                except (RuntimeError, OSError):
+                    pass  # A missing manifest must not hide other teams.
+            return teams, ws.launcher_lag(), version
+        self.submit(scan, discovered)
 
     def update_launcher(self):
         def stage(name):
@@ -229,10 +267,62 @@ class Launcher:
         stage('Pull')
         self.submit(lambda: ws.update_launcher(lambda name: self.events.put((stage, name))), done)
 
+    def deploy_quest(self):
+        self.active = 'quest'
+
+        def stage(label):
+            self.progress('quest', label)
+            self.status.config(text='Quest 3S · ' + label)
+
+        job = quest.Deployment(lambda label: self.events.put((stage, label)))
+
+        def finish(f):
+            error = f.exception()
+            if job.version:
+                self.quest_version, self.quest_target = job.version, job.target
+            if isinstance(error, quest.Retry):
+                stage('En attente · OK pour reprendre')
+                if messagebox.askokcancel('OASIS · Quest 3S', str(error), parent=self.root):
+                    stage('Reprise…')
+                    self.submit(job.run, finish)
+                    return
+            self.busy.pop('quest', None)
+            self.active = None
+            if error:
+                self.quest_label = 'Réessayer par USB'
+                if isinstance(error, quest.Retry):
+                    self.status.config(text='Déploiement arrêté · Journal USB disponible')
+                    try:
+                        quest.log('Annulation depuis le lanceur')
+                    except OSError:
+                        pass
+                else:
+                    self.status.config(text='Quest 3S · ' + str(error)[-140:])
+                    messagebox.showerror('OASIS · Quest 3S', str(error), parent=self.root)
+            else:
+                self.quest_sent = job.target
+                self.quest_label = 'Stéréo OK · Redéployer'
+                self.status.config(text='Quest 3S · Première image soumise. Débranche quand la colonie apparaît.')
+            self.draw()
+
+        stage('Préparation…')
+        self.submit(job.run, finish)
+
     def invoke(self, key, port=None):
         if self.buttons[key]['state'] == 'disabled':
             return
         self.cursor = key
+        if key == 'quest':
+            return self.deploy_quest()
+        if key == 'usb-log':
+            try:
+                if quest.journal().is_file():
+                    os.startfile(str(quest.journal()))
+                else:
+                    self.status.config(text='Le journal USB sera créé au premier déploiement.')
+            except OSError as error:
+                self.status.config(text=str(error)[-170:])
+            return
         if key == 'quit':
             return self.close()
         if key == 'update':

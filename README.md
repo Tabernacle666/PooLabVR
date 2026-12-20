@@ -15,6 +15,18 @@ redémarre. Les copies Flat et VR restent inchangées.
 Le bouton est grisé pendant une tâche ou une partie. En cas d’erreur,
 le lanceur reste ouvert et affiche la cause.
 
+## Quest 3S · Déploiement autonome
+
+Dans **VR Solo**, le premier bouton **Quest 3S** reste visible sur chaque page. Depuis Solo, appuyer sur Bas puis A ou cliquer sur **Déployer par USB**. La version affichée vient de la dernière actualisation. Le clic vérifie de nouveau `team/quest3s`, récupère l’APK ARM64 signé de cette révision et contrôle son contenu. Aucune copie de travail de l’équipe n’est requise. Les modifications locales et les autres branches restent en place.
+
+1. Sur le casque, quitter Quest Link. Si une partie est ouverte, faire **Y → Quitter** pour sauvegarder.
+2. Si le casque manque, brancher le câble USB, autoriser le débogage sur le Quest puis choisir **OK** sur le PC. Une interruption après installation reprend le démarrage ou la vérification. **Annuler** rend la main au lanceur et conserve toute installation terminée.
+3. Le bouton indique la version, l’installation, le démarrage puis la première soumission stéréo OpenXR. Débrancher quand la colonie apparaît. Le jeu continue dans le casque.
+
+Le lanceur réutilise ADB du déployeur précédent ou du SDK Android. Au besoin, il récupère les outils Android depuis Google. Le mode développeur du Quest et le pilote Oculus ADB sur Windows restent nécessaires. En cas de panne réseau, le lanceur propose la révision locale disponible et affiche sa version avant tout envoi. Une signature incompatible interrompt la mise à jour. Le lanceur ne désinstalle jamais le jeu.
+
+**Journal USB** ouvre `.oasis-local/quest3s.log` dans le dossier du lanceur. Il conserve les étapes horodatées, la révision, l’empreinte SHA-256 de l’APK, le modèle du casque, le résultat ADB et les messages de démarrage du jeu. Le fichier précédent est conservé lors de la rotation à 1 Mio.
+
 ## Fairlady · Atelier audio
 
 Le bouton **Fairlady** à droite de Split ouvre la banque de moteurs. La première ouverture compile l’atelier Windows x64 avec CMake 3.21 ou plus récent, Visual Studio avec les outils C++ et le SDK Windows. Les ouvertures suivantes réutilisent le programme jusqu’à une modification des sources ou des ressources. Le journal se trouve dans `.oasis-local/fairlady/fairlady.log`. Fairlady fait partie d’`integration` et suit la mise à jour du lanceur. Aucune installation d’équipe ni connexion de casque ou de manette n’est nécessaire.
@@ -71,7 +83,7 @@ Confirmer un changement de matière ou de profil démarre une partie vierge.
 
 ## VR solo
 
-Les équipes team/* sauf multiplayer sont classées par nombre de commits
+Les équipes team/* sauf multiplayer et quest3s sont classées par nombre de commits
 distants manquants, du plus grand au plus petit. F5 actualise le classement.
 Une branche sans copie propose Installer. Le lanceur retrouve les chemins par
 git worktree list puis cherche les clones frères OASIS-*. À défaut, il
