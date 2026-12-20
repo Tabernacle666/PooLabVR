@@ -1,7 +1,10 @@
 # Optional regeneration. The Windows build uses the checked-in SPIR-V.
 find_program(COMPILER NAMES glslang glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
-foreach(name live panel gallery)
+foreach(name live panel gallery atlas folio forest)
     foreach(stage vert frag)
+        if((name STREQUAL "forest" OR name STREQUAL "folio") AND stage STREQUAL "vert")
+            continue()
+        endif()
         set(id ${name}_${stage})
         execute_process(COMMAND "${COMPILER}" -V --target-env vulkan1.1 -g0 --vn ${id} ${name}.${stage} -o ${id}.inc
                         WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" COMMAND_ERROR_IS_FATAL ANY)

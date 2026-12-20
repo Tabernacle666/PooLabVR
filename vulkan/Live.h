@@ -1,5 +1,9 @@
 #pragma once
 #include "Stereo.h"
+#include "Atlas.h"
+#include "Forest.h"
+#include "forest_frag.inc"
+#include "../museum/Trials.h"
 #include "GroundShade.h"
 #include "live_vert.inc"
 #include "live_frag.inc"
@@ -18,6 +22,12 @@ struct Live : Stereo {
     VkPipeline sculpture{},translucent{};
     Sculpture works;
     Lettering lettering;
+    Atlas atlas;
+    Forest forest;
+    VkPipeline canopy{};
+    Colony colony;
+    Choir choir;
+    bool audioReady=true;
     GroundShade shade;
     bool timed{};
     double gpuMs=-1,recordMs{};
@@ -36,13 +46,14 @@ struct Live : Stereo {
         binding.descriptorCount=1;
         binding.stageFlags=VK_SHADER_STAGE_VERTEX_BIT|VK_SHADER_STAGE_FRAGMENT_BIT;
         VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        info.bindingCount=1; info.pBindings=&binding;
+        VkDescriptorSetLayoutBinding bindings[]={binding,{1,VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1,VK_SHADER_STAGE_FRAGMENT_BIT,nullptr}};
+        info.bindingCount=2; info.pBindings=bindings;
         VkDescriptorSetLayout set{};
         ok(vkCreateDescriptorSetLayout(device,&info,nullptr,&set),"console layout");
         cleanup.push_back([this,set]{vkDestroyDescriptorSetLayout(device,set,nullptr);});
-        VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1};
+        VkDescriptorPoolSize sizes[]={{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,1},{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,1}};
         VkDescriptorPoolCreateInfo pc{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pc.maxSets=pc.poolSizeCount=1; pc.pPoolSizes=&size;
+        pc.maxSets=1;pc.poolSizeCount=2; pc.pPoolSizes=sizes;
         VkDescriptorPool pool{};
         ok(vkCreateDescriptorPool(device,&pc,nullptr,&pool),"console pool");
         cleanup.push_back([this,pool]{vkDestroyDescriptorPool(device,pool,nullptr);});
@@ -67,10 +78,50 @@ struct Live : Stereo {
         sculpture=pipeline;
         shaders(set,gallery_vert,sizeof(gallery_vert),gallery_frag,sizeof(gallery_frag),false,2);
         translucent=pipeline;
+        // Optional exhibits must not stop the colony or the other rooms at startup.
+        try{atlas.init(*this,board,set,gallery_vert,sizeof gallery_vert);}
+        catch(const std::exception& e){std::cerr<<"Atlas unavailable: "<<e.what()<<'\n';}
+        try{
+            shaders(set,live_vert,sizeof live_vert,forest_frag,sizeof forest_frag,false,3);
+            canopy=pipeline;
+        }catch(const std::exception& e){std::cerr<<"Forest unavailable: "<<e.what()<<'\n';}
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fc.flags=VK_FENCE_CREATE_SIGNALED_BIT;
         ok(vkCreateFence(device,&fc,nullptr,&complete),"frame fence");
         cleanup.push_back([this]{vkDestroyFence(device,complete,nullptr);});
+    }
+    void prepareTrial(Game& g,const Eyes& eyes,const MG2::Cuts& cuts,const Pack& pack){
+        auto& m=g.museum;
+        if(!m.showing() || m.room!=8)colony.reset();
+        if(!m.showing() || m.room!=9)choir.reset();
+        if(!m.showing())return;
+        auto n=m.quantity();
+        m.workers=n;
+        m.triangles=works.objects[m.room].count/3*n;
+        try{
+            switch(m.room){
+                case 4:m.triangles=2;break;
+                case 5:
+                case 6:
+                    if(!atlas.display){m.recover();break;}
+                    m.triangles=works.objects[m.room].count/3*(m.room==5?std::min(n,48):n);
+                    break;
+                case 7:
+                    if(!canopy || !forest.build(g,cuts,pack,eyes)){m.recover();break;}
+                    m.triangles=uint32_t(forest.frame.triangles)+4;
+                    m.workers=unsigned(forest.frame.instances.size());
+                    break;
+                case 8:
+                    if(!colony.update(m)){m.recover("guard");break;}
+                    m.triangles=works.queen.count/3+2*colony.visible;
+                    break;
+                case 9:
+                    if(!audioReady){m.recover();break;}
+                    if(!choir.mix(m)){m.recover("guard");break;}
+                    m.triangles=2*m.workers;
+                    break;
+            }
+        }catch(const std::exception&){m.recover();}
     }
     void prepareGallery(const Museum& m){
         Console::Row rows[5]{};
@@ -82,6 +133,12 @@ struct Live : Stereo {
         rows[3]={{fade,float(m.score),float(m.won)},float(m.rested)};
         rows[4]={{m.hitX,m.hitY,float(m.time-m.hitAt)},0};
         std::memcpy(console.map,rows,sizeof(rows));
+        if(m.showing() && m.room==8){
+            static_assert(Colony::displayed*16<=sizeof(Console::pixels));
+            colony.write(static_cast<unsigned char*>(console.map)+offsetof(Console,pixels));
+        }
+        if(m.showing() && m.room==7)
+            std::memcpy(poses.map,forest.frame.instances.data(),forest.frame.instances.size()*sizeof(MG2::Instance));
         copied=UINT64_MAX;
         if(lettering.update(m)){
             if(lettering.size()>Lettering::maxVertices)lettering.mesh.clear();
@@ -94,12 +151,23 @@ struct Live : Stereo {
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,sculpture);
         auto draw=[&](Sculpture::Range r,unsigned n=1,unsigned start=0){vkCmdDraw(cmd,r.count,n,r.first,start);};
         draw(works.sky);
-        if(m.exhibit()){
+        if(m.exhibit() && (m.room<5 || m.showing())){
             auto r=works.objects[m.room];
             if(m.room==2)vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,translucent);
             if(m.room==3){
                 for(int i=0;i<m.quantity();++i)draw(r,1,i);
             }else if(m.room==4)draw(r);
+            else if(m.room==5 || m.room==6){
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,atlas.display);
+                draw(r,m.room==5?std::min(48,m.quantity()):m.quantity());
+            }else if(m.room==7){
+                draw(r);
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,canopy);
+                vkCmdBindVertexBuffers(cmd,0,1,&geometry.handle,&zero);
+                forest.frame.record(cmd,vkCmdDrawIndexed);
+            }else if(m.room==8){
+                draw(works.queen);draw(r,colony.visible);
+            }else if(m.room==9)draw(r,m.workers);
             else if(m.room==2 && m.quantity()>1){
                 draw(r,m.quantity()-1,1);draw(r);
             }else draw(r,m.quantity());
@@ -149,6 +217,7 @@ struct Live : Stereo {
             b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask=VK_ACCESS_INDEX_READ_BIT;
             vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,1,&b,0,nullptr,0,nullptr);
         }
+        atlas.record(*this,game.museum);
         VkClearValue clear[2]{};
         clear[0].color={{.105f,.19f,.29f,1.f}};
         if(!game.outside()) clear[0].color={{.012f,.032f,.058f,1.f}};

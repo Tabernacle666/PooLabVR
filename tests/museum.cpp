@@ -1,7 +1,7 @@
 #include "../maree/Game.h"
 #include "../museum/Report.h"
 #include "../museum/Lettering.h"
-#include "../museum/Spatial.h"
+#include "../museum/Trials.h"
 #include <cassert>
 #include <iostream>
 
@@ -18,7 +18,7 @@ static Museum tour(int hz, bool slow, bool spike){
         m.advance(t,in,in,-1,.1);
         labels.update(m);
         assert(labels.size() && labels.size()<Lettering::maxVertices);
-        assert(m.total<110);
+        assert(m.total<210);
         t+=spike && m.level==2 && !m.rested?.12:slow && m.level>=3?1./36:1./hz;
     }
     assert(m.publish && m.report.complete);
@@ -32,11 +32,11 @@ int main(){
     assert(props.objects[0].count==768*3 && props.objects[1].count==48*3);
     auto normal=tour(72,false,false), faster=tour(144,false,false);
     auto slow=tour(72,true,false), spike=tour(72,false,true);
-    assert(!normal.report.failed && normal.report.used==55 && normal.total<104);
+    assert(!normal.report.failed && normal.report.used==110 && normal.total<196);
     assert(std::abs(normal.total-faster.total)<.3);
-    assert(slow.report.failed==5 && slow.report.used==20 && slow.total<normal.total);
-    assert(!spike.report.failed && spike.report.used==15);
-    for(int j=0;j<5;j++){
+    assert(slow.report.failed==10 && slow.report.used==40 && slow.total<normal.total);
+    assert(!spike.report.failed && spike.report.used==30);
+    for(int j=0;j<rooms;j++){
         assert(std::string(normal.report.rows[11*j+10].result)=="ceiling");
         assert(std::string(slow.report.rows[4*j+3].result)=="saturated");
         assert(std::string(spike.report.rows[3*j+2].result)=="guard");
@@ -93,8 +93,56 @@ int main(){
     std::ifstream f(dest/"museum.csv");
     std::string line;
     std::getline(f,line);std::getline(f,line);
-    assert(line.find(",SATURATION,5,")!=std::string::npos);
+    assert(line.find(",SATURATION,10,10,")!=std::string::npos);
     f.close();
+    Museum broken;
+    broken.begin();
+    assert(broken.fixed());
+    bool sawLast=false;
+    for(int i=0;i<20000 && broken.active;++i){
+        broken.advance(double(i)/72,in,in,-1,1);
+        if(broken.room==5 && broken.level==1)broken.recover();
+        if(broken.room==9)sawLast=true;
+    }
+    assert(sawLast && broken.report.complete && !broken.fixed());
+    assert(std::string(broken.report.rows[56].result)=="error");
+    Museum stall;
+    stall.begin();
+    stall.advance(0,in,in,-1,0);
+    stall.advance(6,in,in,-1,0);
+    stall.advance(90,in,in,-1,0);
+    assert(stall.room==1 && std::string(stall.report.rows[0].result)=="timeout");
+    // Simulate loss of the entire process, then restart the next room.
+    {MuseumWriter writer;writer.collect(stall,dest);}
+    Museum restart;
+    MuseumWriter::restore(restart,dest);
+    assert(restart.resumeRoom==2 && restart.report.used==2);
+    assert(std::string(restart.report.rows[1].result)=="restart");
+    restart.begin();
+    restart.advance(0,in,in,-1,0);
+    restart.advance(6,in,in,-1,0);
+    assert(restart.room==2 && restart.report.used==2);
+    restart.advance(7,leave,in,-1,0);
+    {MuseumWriter writer;writer.collect(restart,dest);}
+    assert(!std::filesystem::exists(dest/"museum.resume"));
     std::filesystem::remove_all(dest);
+
+    Colony ants;
+    Choir choir;
+    Museum exhibit;
+    exhibit.begin();exhibit.enter(8);exhibit.level=5;exhibit.time=10.;
+    assert(ants.update(exhibit) && ants.visible==6144);
+    auto first=ants.ants[0];
+    exhibit.time+=1./72;
+    assert(ants.update(exhibit) && ants.ants[0].x!=first.x);
+    exhibit.enter(9);exhibit.level=4;exhibit.time=9.;
+    assert(choir.mix(exhibit) && exhibit.workers==16);
+    double stereo=0;
+    for(int j=0;j<667;j++){auto p=choir.next();stereo+=std::abs(p.l-p.r);}
+    assert(stereo>0.1);
+    choir.reset();
+    assert(choir.next().l==0);
+    Museum arcade;
+    arcade.begin(4);assert(!arcade.fixed());
     std::cout<<"Tour seconds (72, 144, overload, spike): "<<normal.total<<" "<<faster.total<<" "<<slow.total<<" "<<spike.total<<"\n";
 }

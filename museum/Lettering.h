@@ -33,24 +33,39 @@ struct Lettering : Sculpture {
     }
     bool update(const Museum& m){
         int stamp=(m.room+2)*10000+int(m.arcade)*5000+int(m.rested)*2000+m.score*100+
-                  (m.time>=Museum::intro?30:0)+m.level+int(m.report.failed>0)*60;
+                  (m.time>=Museum::intro?30:0)+m.level+int(m.report.failed>0)*60+int(m.disabled)*1000;
         if(stamp==previous)return false;
         previous=stamp;
         mesh.clear();
         static constexpr const char32_t* titles[]={U"Le service impérial",U"L’impôt sur les ailes",
-            U"Les veuves de verre",U"La messe des machines",U"Le dernier soleil"};
+            U"Les veuves de verre",U"La messe des machines",U"Le dernier soleil",
+            U"La bibliothèque infinie",U"Le palais des miroirs",U"La forêt qui respire",
+            U"La fourmilière impériale",U"La cathédrale des murmures"};
         static constexpr const char32_t* room[]={U"I   /   PORCELAINE",U"II   /   ORIGAMI",
-            U"III   /   TRANSPARENCE",U"IV   /   GRAND ORGUE",U"V   /   PLASMA"};
+            U"III   /   TRANSPARENCE",U"IV   /   GRAND ORGUE",U"V   /   PLASMA",U"VI   /   MÉMOIRE",
+            U"VII   /   REFLETS",U"VIII   /   CANOPÉE",U"IX   /   COLONIE",U"X   /   POLYPHONIE"};
         static constexpr const char32_t* first[]={U"UNE TASSE.  768 TRIANGLES.",U"UN PAPILLON.  48 TRIANGLES DE PAPIER.",
-            U"LE CRISTAL LAISSE PASSER LA LUMIÈRE.",U"CINQ TUYAUX.  UNE COMMANDE.",U"LE SOLEIL EST EN LOCATION."};
+            U"LE CRISTAL LAISSE PASSER LA LUMIÈRE.",U"CINQ TUYAUX.  UNE COMMANDE.",U"LE SOLEIL EST EN LOCATION.",
+            U"UN LIVRE.  J’Y RACONTE MES DÉBUTS.",U"UN MIROIR.  JE ME TROUVAIS UN PEU SEULE.",
+            U"LA FORÊT RESPIRE.  REGARDEZ LES FEUILLES.",U"UNE FOURMI.  SA MISSION, ORGANISER LE CHAOS.",
+            U"UNE VOIX.  TOUT PRÈS DE VOTRE OREILLE."};
         static constexpr const char32_t* next[]={U"UN SEUL MOULE.  LA MÉMOIRE SOURIT.",U"CHAQUE PLI EST ANIMÉ À CHAQUE IMAGE.",
             U"CHAQUE VOILE REPEINT CE QU’IL RECOUVRE.",U"UN ORDRE PAR ACCORD.  VIVE LA PAPERASSE.",
-            U"DES ÉQUATIONS DANS CHAQUE FILAMENT."};
+            U"DES ÉQUATIONS DANS CHAQUE FILAMENT.",
+            U"CHAQUE PAGE RÉCLAME DE LA MÉMOIRE.",U"CHAQUE MIROIR REPEINT SON UNIVERS.",
+            U"AU LOIN, JE RETIRE DES DÉTAILS.",U"CHACUNE ÉVITE SES VOISINES.",
+            U"JE RASSEMBLE LES VOIX PAR DIRECTION."};
         static constexpr const char32_t* quips[]={U"LE CAFÉ EST EN SUPPLÉMENT.",U"JE VIENS DE PLIER LA LUMIÈRE.",
-            U"VOUS VOYEZ À TRAVERS.  QUEL TALENT.",U"J’AI INVITÉ TOUTE LA PAROISSE.",U"APPROCHEZ.  IL EST FROID."};
+            U"VOUS VOYEZ À TRAVERS.  QUEL TALENT.",U"J’AI INVITÉ TOUTE LA PAROISSE.",U"APPROCHEZ.  IL EST FROID.",
+            U"TOME PREMIER.  AVANT MA NAISSANCE.",U"ÇA VA DÉJÀ BEAUCOUP MIEUX.",
+            U"LE PRINTEMPS EST SOUS CONTRAT.",U"ELLE A DEMANDÉ DU RENFORT.",
+            U"MÊME LES PIERRES CHANTENT ICI."};
         static constexpr const char32_t* more[]={U"LE PEINTRE DOIT TOUTES LES PEINDRE.",U"FERMER LES YEUX NE L’AIDE PAS.",
             U"LE VERRE A UN GOÛT DE MILLEFEUILLE.",U"LE CHEF D’ORCHESTRE RÉCLAME UN SYNDICAT.",
-            U"LE BUDGET DE L’UNIVERS EST DÉPASSÉ."};
+            U"LE BUDGET DE L’UNIVERS EST DÉPASSÉ.",
+            U"MA MODESTIE OCCUPE LE DERNIER PARAGRAPHE.",U"JE VIENS D’INVENTER LA VANITÉ EN GROS.",
+            U"LES ARBRES N’ONT RIEN REMARQUÉ.",U"NOUS AVONS RÉINVENTÉ LE TRAFIC DE MONTRÉAL.",
+            U"LE SILENCE DEMANDE UNE AUGMENTATION."};
         static constexpr const char32_t* games[]={U"VISEZ LE CERCLE ET CASSEZ LA PORCELAINE.",
             U"ATTRAPEZ LE PAPILLON AU VOL.",U"GARDEZ LA GÂCHETTE SUR LA MÉDUSE.",
             U"JOUEZ QUAND LES DEUX ANNEAUX COÏNCIDENT.",U"ÉCLIPSEZ LE SOLEIL DANS SA COURSE."};
@@ -60,11 +75,12 @@ struct Lettering : Sculpture {
             text(m.room<0?U"Musée Vulkan":m.report.failed?U"Le vertige a gagné":U"Quelle humiliation",0,.012f,.19f,1.92f,ivory);
             a=m.room<0?U"PARLEZ TOUT BAS.  LES POLYGONES DORMENT.":m.report.failed?
                 U"LA CADENCE A CÉDÉ.  DÉLICIEUX.":U"AUCUNE SATURATION CONFIRMÉE.  ÉCHEC.";
-            b=m.room<0?U"CINQ SALLES     /     X  VOIX     /     B  SORTIE":m.report.failed?
+            b=m.room<0?U"DIX SALLES     /     X  VOIX     /     B  SORTIE":m.report.failed?
                 U"VOTRE CASQUE MÉRITE DES VACANCES.":U"IL NOUS FAUDRA UN MUSÉE PLUS GRAND.";
+            if(m.room<0 && m.resumeRoom>=0)b=U"REPRISE     /     X  VOIX     /     B  SORTIE";
         }else{
             int j=m.room;
-            if(m.level || j==4){
+            if(m.level || j>=4){
                 box(-.965f,.34f,1.93f,.285f,ink,3);
                 for(float side:{-1.f,1.f}){
                     box(side*.935f,.373f,.004f,.19f,gold);
@@ -82,6 +98,10 @@ struct Lettering : Sculpture {
                 a=m.report.rows[std::max(0,m.report.used-1)].result==std::string("ceiling")?
                     U"LE CASQUE A REFUSÉ DE PLIER.":U"ASSEZ.  LE MARBRE VIENT DE SOUPIRER.";
                 b=U"ON CHANGE DE SALLE AVANT LA FACTURE.";
+            }
+            if(m.disabled){
+                a=U"CETTE SALLE A PRIS CONGÉ.";
+                b=U"LA DIRECTION NIE TOUTE RESPONSABILITÉ.";
             }
             if(m.arcade){
                 a=m.won?U"BRAVO.  VOUS ÊTES DÉSORMAIS UNE ŒUVRE.":games[j];

@@ -30,7 +30,7 @@ struct Ears {
 };
 
 struct Guide {
-    std::array<std::vector<float>,13> clips;
+    std::array<std::vector<float>,23> clips;
     double pos{};
     int clip=-1;
     bool load(const unsigned char* src,size_t bytes){

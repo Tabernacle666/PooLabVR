@@ -261,7 +261,7 @@ struct Stereo {
         }
     }
     void shaders(VkDescriptorSetLayout panelLayout={},const uint32_t* vert=nullptr,size_t vs=0,
-                 const uint32_t* frag=nullptr,size_t fs=0,bool panel=false,int art=0){
+                 const uint32_t* frag=nullptr,size_t fs=0,bool panel=false,int art=0,VkRenderPass destination={}){
         VkPipelineShaderStageCreateInfo stages[2]{};
         for(int k=0;k<2;++k){
             VkShaderModuleCreateInfo sc{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -309,7 +309,7 @@ struct Stereo {
         VkGraphicsPipelineCreateInfo pc{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
         pc.stageCount=2; pc.pStages=stages; pc.pVertexInputState=&vi; pc.pInputAssemblyState=&ia;
         pc.pViewportState=&vp; pc.pRasterizationState=&rs; pc.pMultisampleState=&ms;
-        pc.pDepthStencilState=&ds; pc.pColorBlendState=&cb; pc.layout=layout; pc.renderPass=pass;
+        pc.pDepthStencilState=&ds; pc.pColorBlendState=&cb; pc.layout=layout; pc.renderPass=destination?destination:pass;
         VkDynamicState dynamicStates[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
         VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
         if(vert){
@@ -322,10 +322,14 @@ struct Stereo {
             blend.srcAlphaBlendFactor=VK_BLEND_FACTOR_ONE;
             blend.dstAlphaBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         }
-        if(art){
+        if(art==1 || art==2){
             vi.vertexBindingDescriptionCount=1;
             vi.vertexAttributeDescriptionCount=3;
             if(art==2)ds.depthTestEnable=ds.depthWriteEnable=VK_FALSE;
+        }
+        if(art==4){
+            vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
+            ds.depthTestEnable=ds.depthWriteEnable=blend.blendEnable=VK_FALSE;
         }
         if(panel){
             vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;

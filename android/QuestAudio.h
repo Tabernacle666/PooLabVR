@@ -2,7 +2,7 @@
 #include <aaudio/AAudio.h>
 #include <android/asset_manager.h>
 #include "../maree/Game.h"
-#include "../museum/Spatial.h"
+#include "../museum/Trials.h"
 
 namespace OASIS::Maree {
 class Sound {
@@ -12,6 +12,7 @@ class Sound {
     Direction direction[4];
     Ears ears[4];
     Guide guide;
+    Choir* choir{};
     std::atomic<int> cue{},effect{},start{-2};
     std::atomic<float> goal{54}, wind{}, note{440};
     std::atomic<bool> gallery{}, silent{true},voiceOff{};
@@ -55,6 +56,8 @@ class Sound {
             float l=0,r=0;
             float inputs[]={engine,water,event,voice};
             for(int i=0;i<4;i++) s.ears[i].mix(inputs[i]*gain[i],x[i],rear[i],l,r);
+            auto chorus=s.choir->next();
+            if(exhibition){l+=chorus.l;r+=chorus.r;}
             float bell=s.chime*std::sin(s.chimePhase);
             l+=bell;r+=bell;
             auto i=s.head%3917, k=s.head%4811; ++s.head;
@@ -67,14 +70,15 @@ class Sound {
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
 public:
-    void open(AAssetManager* manager){
+    bool open(AAssetManager* manager,Choir& source){
+        choir=&source;
         if(auto* file=AAssetManager_open(manager,"guide.adpcm",AASSET_MODE_BUFFER)){
             bool ok=guide.load(static_cast<const unsigned char*>(AAsset_getBuffer(file)),AAsset_getLength(file));
             QUEST_LOG("Guide FR %s",ok?"ready":"unavailable");
             AAsset_close(file);
         }
         AAudioStreamBuilder* b=nullptr;
-        if(AAudio_createStreamBuilder(&b)!=AAUDIO_OK) return;
+        if(AAudio_createStreamBuilder(&b)!=AAUDIO_OK) return false;
         AAudioStreamBuilder_setFormat(b,AAUDIO_FORMAT_PCM_FLOAT);
         AAudioStreamBuilder_setChannelCount(b,2);
         AAudioStreamBuilder_setSampleRate(b,rate);
@@ -84,6 +88,7 @@ public:
         AAudioStreamBuilder_delete(b);
         if(result==AAUDIO_OK) result=AAudioStream_requestStart(stream);
         QUEST_LOG("Spatial stereo 48000 Hz status %d",int(result));
+        return result==AAUDIO_OK;
     }
     void pause(){silent=true;}
     void play(const Game& g){
@@ -93,7 +98,7 @@ public:
         voiceOff=m.muted;
         if(spoken!=m.soundId){spoken=m.soundId;start=m.clip;}
         auto locate=[&](int i,V delta,float amplitude){
-            auto v=g.seat.relative.inv().turn(delta.unit());
+            auto v=m.fixed()?delta.unit():g.seat.relative.inv().turn(delta.unit());
             direction[i].x=v.x;direction[i].back=std::max(0.f,v.z);direction[i].gain=amplitude;
         };
         if(m.active){

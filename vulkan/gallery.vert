@@ -50,6 +50,49 @@ void main(){
         p=vec3(center+rotate(a+life*6.)*pos.xy*size,-2.6+.36*sin(a*11.)*life);
         paint.rgb=mix(vec3(.13,.88,.97),vec3(1.,.55,.08),step(.4,seed));
     }
+    if(role==9){
+        float rise=abs(p.x);
+        p=vec3(p.x,p.y*.57+.092*sin(3.14*rise),.18*rise+.16*sin(3.14*rise));
+        p.yz=rotate(-.24)*p.yz;
+        p.xz=rotate(.23*sin(t*.61))*p.xz;
+        if(id==0)p+=vec3(0.,.037*sin(t),-2.8);
+        else{
+            float a=float(id)*2.4+.07*t;
+            float r=.4+.58*fract(float(id)*.347);
+            p=p*.56+vec3(5.*r*cos(a),5.*r*sin(a),-5.);
+        }
+    }
+    if(role==10){
+        seed=float(id);
+        if(id==0)p=vec3(p.xy*.69, -3.);
+        else{
+            float a=float(id)*2.4+t*.085;
+            float r=.37+.064*sqrt(float(id));
+            p=vec3(4.*(r*vec2(cos(a),sin(a))+.102*p.xy),-4.-.15*sin(t+a));
+        }
+    }
+    if(role==12){
+        int i=id*4;
+        vec2 center=vec2(uintBitsToFloat(board.pixels[i]),uintBitsToFloat(board.pixels[i+1]));
+        vec2 d=vec2(uintBitsToFloat(board.pixels[i+2]),uintBitsToFloat(board.pixels[i+3]));
+        d=length(d)>.001?normalize(d):vec2(1,0);
+        float scale=.031+.018*seed;
+        p=vec3(center*vec2(4.6,3.6)+mat2(d,vec2(-d.y,d.x))*p.xy*scale,-4.+.1*seed);
+    }
+    if(role==14){
+        p.xy=rotate(.42+.18*sin(t))*p.xy;
+        p.xz=rotate(.26*sin(.72*t))*p.xz;
+        p+=vec3(.07*sin(1.42*t),.067*cos(1.17*t),-2.6);
+    }
+    if(role==13){
+        if(id==0)p=vec3(p.xy*.75,-3.);
+        else{
+            float a=2.399963*float(id)+t*.45;
+            float r=.31+.62*fract(sqrt(float(id))*.084);
+            float size=.066+.032*sin(a*7.+t);
+            p=vec3(4.*(r*vec2(cos(a),sin(a))+size*p.xy),-4.4);
+        }
+    }
     if(role==1 || role==5){
         bool hero=id==0;
         vec3 anchor=vec3(0.,0.,-2.6);

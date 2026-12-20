@@ -11,7 +11,8 @@ float stripe(float x,float w){return 1.-smoothstep(w,w+max(.0003,fwidth(x)),abs(
 float hash(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 vec3 hall(vec3 d,float time,int room){
     vec3 accent=room==1?vec3(.06,.7,.52):room==2?vec3(.3,.16,.78):room==3?vec3(.85,.17,.03):
-                room==4?vec3(.9,.07,.12):vec3(.06,.38,.65);
+                room==4?vec3(.9,.07,.12):room==5?vec3(.72,.25,.06):room==6?vec3(.22,.09,.79):
+                room==7?vec3(.02,.56,.33):room==8?vec3(.77,.18,.04):room==9?vec3(.66,.09,.61):vec3(.06,.38,.65);
     float a=atan(d.x,-d.z), y=d.y;
     vec2 uv=vec2(a,asin(clamp(y,-1.,1.)));
     vec3 sky=vec3(.003,.008,.025)+accent*(.04+.17*exp(-abs(y)*4.));
@@ -69,6 +70,35 @@ void main(){
             alpha=.105+.35*rim+.10*veins;
         }
         if(room==3)col+=brass*(.5+.5*sin(t*3.14+seed*26.))*smoothstep(.0,.4,local.y);
+    }
+    if(role==11){
+        float x=abs(local.x)-2.1;
+        col=mix(vec3(.005,.036,.023),vec3(.05,.27,.17),.5+.5*cos(33.*x));
+        col+=brass*(.32*stripe(x-.12,.008)+.81*stripe(x-.024,.012));
+        col+=vec3(.24,.61,.39)*exp(-18.*abs(x-.3-.12*cos(local.y*5.+t)));
+    }
+    if(role==12){
+        vec2 p=local.xy;
+        float y=abs(p.y);
+        float body=min(length((p-vec2(-.41,0.))*vec2(.83,1.1)),length((p-vec2(.41,0.))*vec2(.98,1.3)));
+        float legs=abs(cos(p.x*6.1+2.*y+.48*sin(t*22.+seed*6.)));
+        if(body>.38 && !(abs(p.x)<.69 && y<.82 && legs<.28) && length(p)>.26)discard;
+        col=mix(vec3(.04,.006,.003),vec3(1.,.43,.065),seed)*(.5+1.35*exp(-4.*body));
+    }
+    if(role==14){
+        vec3 n=normalize(norm);
+        col=paint.rgb*(.45+max(0.,dot(n,normalize(vec3(-.5,.91,.77)))));
+        col+=brass*(pow(abs(n.z),17.)+.8*pow(1.-abs(dot(n,v)),3.));
+    }
+    if(role==13){
+        vec2 p=local.xy;float r=length(p),a=atan(p.y,p.x);
+        if(r>1.)discard;
+        float petals=cos(12.*a+t*.38);
+        float flare=.5+.5*sin(2.31*t+seed*20.+r*9.);
+        vec3 gem=mix(vec3(.016,.63,.86),vec3(.84,.012,.19),.5+.5*cos(a*6.+r*4.+t*.23));
+        float trim=stripe(r-.91,.024)+stripe(r-.43-.28*petals,.014)+stripe(r-.69+.16*petals,.012);
+        col=gem*(.24+.64*flare)*(.4+.6*abs(petals))+brass*(trim+exp(-14.*abs(r-.94)));
+        col+=vec3(1.,.92,.61)*exp(-r*7.)*3.;
     }
     if(role==5){
         vec2 p=local.xy;

@@ -8,7 +8,7 @@ struct Sculpture {
     static_assert(sizeof(Point)==40);
     struct Range {uint32_t first{},count{};};
     std::vector<Point> mesh;
-    Range sky,objects[5],halo,reticle,spark;
+    Range sky,objects[rooms],halo,reticle,spark,queen;
     static constexpr V ivory{.94f,.77f,.57f}, gold{1,.54f,.105f}, aqua{.04f,.85f,.83f}, ink{.006f,.012f,.027f};
     uint32_t size()const{return uint32_t(mesh.size());}
     void tri(V a,V b,V c,V color,float role=1){
@@ -71,17 +71,53 @@ struct Sculpture {
     void build(){
         tri({-1,-1,0},{3,-1,0},{-1,3,0},ink,0);
         sky={0,3};
-        for(int room=0;room<5;room++){
+        for(int room=0;room<rooms;room++){
             auto start=size();
             switch(room){
                 case 0:vessel();break;
                 case 1:butterfly();break;
                 case 2:jelly();break;
                 case 3:organ();break;
+                case 5:
+                    for(int i=-24;i<24;i++){
+                        float l=i/24.f,r=(i+1)/24.f;
+                        quad({l,-1,0},{r,-1,0},{r,1,0},{l,1,0},gold,9);
+                    }
+                    break;
+                case 6:quad({-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0},gold,10);break;
+                case 7:
+                    for(float side:{-1.f,1.f})
+                        quad({side*2.1f,-6,-3},{side*7,-6,-3},{side*7,6,-3},{side*2.1f,6,-3},gold,11);
+                    break;
+                case 8:quad({-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0},gold,12);break;
+                case 9:quad({-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0},gold,13);break;
                 case 4:quad({-1,-1,0},{1,-1,0},{1,1,0},{-1,1,0},gold,5);break;
             }
             objects[room]={start,size()-start};
         }
+        auto base=size();
+        for(int i=-1;i<=1;i++){
+            patch(22,12,[&](float u,float v){
+                float a=tau*u,b=pi*v,r=i==0?.116f:i<0?.187f:.151f;
+                return V{std::sin(b)*std::cos(a)*r*(i<0?1.37f:1.f)+.313f*i,
+                         std::sin(a)*std::sin(b)*r,std::cos(b)*r};
+            },i==0?gold:V{.32f,.033f,.009f});
+        }
+        auto wire=[&](V a,V b,float w){
+            V d=cross(b-a,V{0,0,1}).unit()*w;
+            quad(a-d,a+d,b+d,b-d,gold,14);
+        };
+        for(float side:{-1.f,1.f}){
+            for(int i=-1;i<=1;i++){
+                V joint{.25f*i,side*.27f,.02f};
+                wire({.07f*i,0,0},joint,.017f);
+                wire(joint,{.36f*i-.09f,side*(.39f-.06f*std::abs(i)),.06f},.009f);
+            }
+            wire({.39f,.05f*side,0},{.59f,.14f*side,0},.009f);
+            wire({.59f,.14f*side,0},{.64f,.26f*side,0},.006f);
+        }
+        for(unsigned i=base;i<size();i++)mesh[i].role=14;
+        queen={base,size()-base};
         auto ring=[&](float role){
             auto start=size();
             for(int i=0;i<64;i++){

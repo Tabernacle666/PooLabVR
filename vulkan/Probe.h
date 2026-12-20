@@ -112,6 +112,11 @@ struct TerrainCache {
         old=eyes; hz=rate; tag=attribute; count=n; error=px; seed=g.w.seed; translation=margin;
     }
 };
+inline unsigned selectCut(const MG2::Cuts& cuts,const MG2::Model& m,float scale,float focal,float pixels,float nearest){
+    auto last=m.first+m.count-1,k=m.first;
+    while(k<last && cuts.variants[k].error*scale*focal>pixels*nearest)++k;
+    return k;
+}
 // Synthetic 90 degree symmetric frusta, IPD 64 mm, 1680x1760.
 // Conservative sphere about anchor includes off-centre meshes and tagged scales.
 inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& cuts,
@@ -143,8 +148,7 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
             }
         }
         if (!std::isfinite(nearest)) continue;
-        auto last = m.first + m.count - 1, k = m.first;
-        while (k < last && cuts.variants[k].error*i.scale*focal > pixels*nearest) ++k;
+        auto last = m.first + m.count - 1, k = selectCut(cuts,m,i.scale,focal,pixels,nearest);
         full += pack.ranges[last].indexCount/3;
         auto n = pack.ranges[k].indexCount/3;
         tris += n;

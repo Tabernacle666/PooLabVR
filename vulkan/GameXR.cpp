@@ -32,7 +32,9 @@ struct Headset final : Stereo::Runtime {
     XrInstance instance{};
     XrSystemId system{};
     XrSession session{};
-    XrSpace local{};
+    XrSpace local{},viewer{};
+    bool locked{};
+    XrView still[2]{{XR_TYPE_VIEW},{XR_TYPE_VIEW}};
     XrSwapchain chain{};
     XrTime changeTime{};
     uint32_t api=VK_API_VERSION_1_1;
@@ -44,6 +46,7 @@ struct Headset final : Stereo::Runtime {
         gpu.releaseResources();
         if(chain) xrDestroySwapchain(chain);
         if(touch.pointer) xrDestroySpace(touch.pointer);
+        if(viewer) xrDestroySpace(viewer);
         if(local) xrDestroySpace(local);
         if(session) xrDestroySession(session);
         if(touch.set) xrDestroyActionSet(touch.set);
@@ -172,6 +175,8 @@ struct Headset final : Stereo::Runtime {
         XrReferenceSpaceCreateInfo space{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
         space.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_LOCAL; space.poseInReferenceSpace.orientation.w=1;
         Xr(xrCreateReferenceSpace(session,&space,&local),"Local space");
+        space.referenceSpaceType=XR_REFERENCE_SPACE_TYPE_VIEW;
+        Xr(xrCreateReferenceSpace(session,&space,&viewer),"View space");
         touch.open(instance,session);
         Xr(xrEnumerateSwapchainFormats(session,0,&n,nullptr),"formats");
         std::vector<int64_t> formats(n);
@@ -280,14 +285,35 @@ struct Headset final : Stereo::Runtime {
                 Eyes eyes{};
                 auto& game=*scene.game;
                 const auto rect=gpu.extentFor(game);
+                auto& m=game.museum;
                 scene.error=game.setting(Geometry)*.1f;
+                if(!m.fixed())locked=false;
+                else if(!locked){
+                    // Capture the runtime's stereo calibration once, independent of head motion.
+                    locate.space=viewer;
+                    locked=XR_SUCCEEDED(xrLocateViews(session,&locate,&tracking,2,&count,still)) &&
+                           count==2 && (tracking.viewStateFlags&valid)==valid;
+                    if(!locked){
+                        // Relative eye poses derived from the tracked pair if VIEW is momentarily unavailable.
+                        auto center=(Touch::vec(views[0].pose.position)+Touch::vec(views[1].pose.position))*.5f;
+                        auto inverse=Seat::middle(Touch::quat(views[0].pose.orientation),Touch::quat(views[1].pose.orientation)).inv();
+                        for(int i=0;i<2;++i){
+                            auto p=inverse.turn(Touch::vec(views[i].pose.position)-center);
+                            auto q=inverse*Touch::quat(views[i].pose.orientation);
+                            still[i]=views[i];
+                            still[i].pose={{q.x,q.y,q.z,q.w},{p.x,p.y,p.z}};
+                        }
+                        locked=true;
+                    }
+                }
+                if(locked)layer.space=viewer;
                 for(uint32_t i=0;i<2;++i){
-                    const auto& pose=renderEyes[i].pose;
-                    const auto& f=views[i].fov;
+                    const auto& pose=locked?still[i].pose:renderEyes[i].pose;
+                    const auto& f=locked?still[i].fov:views[i].fov;
                     eyes.eye[i].set(game.camera+Touch::vec(pose.position),Touch::quat(pose.orientation),
                         std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp),
                         float(rect.width),float(rect.height),.015f*game.scale);
-                    submitted[i].pose=views[i].pose; submitted[i].fov=f;
+                    submitted[i].pose=locked?still[i].pose:views[i].pose; submitted[i].fov=f;
                     submitted[i].subImage={chain,{{0,0},{int32_t(rect.width),int32_t(rect.height)}},i};
                 }
                 Frame batch;
@@ -296,6 +322,7 @@ struct Headset final : Stereo::Runtime {
                     game.museum.report.width=rect.width;
                     game.museum.report.height=rect.height;
                     terrain.count=0;
+                    gpu.prepareTrial(game,eyes,cuts,pack);
                 }else{
                     pool.Recycle(retired);
                     retired.clear();
@@ -392,13 +419,14 @@ int main(int argc,char** argv){
 #if defined(_WIN32) || defined(__ANDROID__)
         Sound sound;
 #ifdef __ANDROID__
-        sound.open(mobile.activity->assetManager);
+        headset.gpu.audioReady=sound.open(mobile.activity->assetManager,headset.gpu.choir);
 #else
         sound.open();
 #endif
 #endif
         MuseumWriter reports;
         const auto reportFolder=save.parent_path();
+        MuseumWriter::restore(game->museum,reportFolder);
         while(headset.Poll()){
 #ifdef __ANDROID__
             if(mobile.finish) break;
@@ -428,7 +456,7 @@ int main(int argc,char** argv){
                 headset.exiting=true;
             }
         }
-        if(game->museum.active)game->museum.stop();
+        // An OS/session shutdown preserves the last restart point. B/Y explicitly cancels it.
         reports.collect(game->museum,reportFolder);
         persist();
         Archive::save(*game,save);
