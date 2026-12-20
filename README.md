@@ -1,4 +1,12 @@
-# OASIS · Torque
+# OASIS · Vulkan
+
+Sur `team/vulkan`, **Compiler** lance `build.bat` et produit `build/bin/Release/OASIS.exe`. **Jouer** lance le banc CPU MG2, puis ouvre `build/vulkan-mg2.txt` dans le Bloc-notes. Le banc mesure la préparation des lots Vulkan sans rendu dans le casque. Le lanceur conserve aussi la sortie dans `.oasis-local/vulkan-run.bat.log` du dossier d’intégration.
+
+En ligne de commande, utiliser `build.bat` puis `run.bat`. Prérequis Windows x64, Visual Studio C++, Git et CMake 3.24 ou plus. Le premier build télécharge meshoptimizer et les en-têtes Vulkan si nécessaire. [Méthode et mesures](vulkan/README.md).
+
+## Référence Torque sous DirectX 12
+
+Les modes explicites de `run.bat` ci-dessous utilisent le rendu DX12 historique.
 
 **Invariant de Torque — augmenter la richesse visuelle que les deux yeux peuvent recevoir à cadence constante.** À 72 Hz, le budget par image stéréo est de 13,89 ms. On compare à résolution, point de vue et erreur projetée identiques.
 
@@ -10,7 +18,7 @@ Utiliser un dossier dédié, Windows x64, Visual Studio avec C++ et SDK Windows,
 
 | Commande | Résultat |
 | --- | --- |
-| `run.bat` | Un cube de 36 cm, un tour en 24 s. Aucun HUD. |
+| `run.bat cube` | Un cube de 36 cm, un tour en 24 s. Aucun HUD. |
 | `run.bat torque` | Un astrolabe animé et des orbites de sphères et d’anneaux, avec un HUD fixe. |
 | Stick horizontal Touch ou flèches gauche et droite | Diminue ou augmente la charge. Revenir au centre conserve le réglage. |
 | Échap | Quitte la session. |

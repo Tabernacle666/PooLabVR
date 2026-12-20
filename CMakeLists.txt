@@ -17,9 +17,25 @@ FetchContent_Declare(meshoptimizer
 option(TORQUE_VK_PROBE "Measure MG2 indexed Vulkan batches without a headset" OFF)
 if(TORQUE_VK_PROBE)
     FetchContent_MakeAvailable(meshoptimizer)
-    find_path(VK_HEADERS vulkan/vulkan_core.h HINTS "$ENV{VULKAN_SDK}/Include" REQUIRED)
+    find_path(VK_HEADERS vulkan/vulkan_core.h HINTS "$ENV{VULKAN_SDK}/Include")
+    if(NOT EXISTS "${VK_HEADERS}/vulkan/vulkan_core.h")
+        FetchContent_Declare(vkheaders
+            GIT_REPOSITORY https://github.com/KhronosGroup/Vulkan-Headers.git
+            GIT_TAG v1.4.372
+            GIT_SHALLOW TRUE
+            SOURCE_SUBDIR include)
+        FetchContent_MakeAvailable(vkheaders)
+        set(VK_HEADERS "${vkheaders_SOURCE_DIR}/include")
+    endif()
     add_executable(TorqueVkProbe tests/measure.cpp mg2/Mg2Catalog.cpp mg2/Mg2Cuts.cpp)
     target_compile_definitions(TorqueVkProbe PRIVATE TORQUE_VK_PROBE NOMINMAX)
+    if(MSVC)
+        target_compile_options(TorqueVkProbe PRIVATE /EHsc /utf-8 /bigobj)
+    endif()
+    if(OASIS_LAUNCHER)
+        set_target_properties(TorqueVkProbe PROPERTIES OUTPUT_NAME OASIS
+            RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}/build/bin/Release")
+    endif()
     target_include_directories(TorqueVkProbe PRIVATE "${VK_HEADERS}")
     target_link_libraries(TorqueVkProbe PRIVATE meshoptimizer)
     return()

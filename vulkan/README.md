@@ -1,10 +1,10 @@
 # Torque sur Quest 3S autonome
 
-Étude sur dbd10b3, graine 1993. Le banc prépare les lots Vulkan sur CPU. Il ne crée ni périphérique, ni pipeline, ni image. Le jeu Windows reste le chemin par défaut.
+Étude sur dbd10b3, graine 1993. Le banc prépare les lots Vulkan sur CPU. Il ne crée ni périphérique, ni pipeline, ni image. Le lanceur exécute ce banc. Les modes DX12 restent disponibles avec un argument explicite.
 
 ## Reproduire
 
-CMake 3.24+, C++20, en-têtes Vulkan dans le SDK ou définir VK_HEADERS pour pointer vers le dossier contenant vulkan/vulkan_core.h. Utiliser un dossier de compilation séparé.
+CMake 3.24+, C++20, Git. Le SDK Vulkan est facultatif. CMake utilise les en-têtes installés ou télécharge Vulkan-Headers v1.4.372. VK_HEADERS peut pointer vers le dossier contenant vulkan/vulkan_core.h. Utiliser un dossier de compilation séparé.
 
 ```sh
 cmake -S . -B build/vk -DTORQUE_VK_PROBE=ON -DCMAKE_BUILD_TYPE=Release
