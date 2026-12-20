@@ -9,7 +9,7 @@ namespace OASIS::Maree {
 // AAudio only consumes ready samples. It never waits for a slow benchmark frame.
 struct Choir {
     struct Pair {float l{},r{};};
-    static constexpr int capacity=4096, maxGroups=1024;
+    static constexpr int capacity=4096, maxGroups=2048;
     std::array<Pair,capacity> buffer{};
     std::atomic<unsigned> written{},read{};
     std::atomic<bool> enabled{};

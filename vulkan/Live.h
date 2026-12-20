@@ -9,6 +9,8 @@
 #include "live_frag.inc"
 #include "panel_vert.inc"
 #include "panel_frag.inc"
+#include "footprint_vert.inc"
+#include "footprint_frag.inc"
 #include "gallery_vert.inc"
 #include "gallery_frag.inc"
 #include "../museum/Lettering.h"
@@ -24,7 +26,7 @@ struct Live : Stereo {
     Lettering lettering;
     Atlas atlas;
     Forest forest;
-    VkPipeline canopy{};
+    VkPipeline canopy{},calibration{};
     Colony colony;
     Choir choir;
     bool audioReady=true;
@@ -85,6 +87,10 @@ struct Live : Stereo {
             shaders(set,live_vert,sizeof live_vert,forest_frag,sizeof forest_frag,false,3);
             canopy=pipeline;
         }catch(const std::exception& e){std::cerr<<"Forest unavailable: "<<e.what()<<'\n';}
+        try{
+            shaders(set,footprint_vert,sizeof footprint_vert,footprint_frag,sizeof footprint_frag,false,5);
+            calibration=pipeline;
+        }catch(const std::exception& e){std::cerr<<"MG2 calibration unavailable: "<<e.what()<<'\n';}
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fc.flags=VK_FENCE_CREATE_SIGNALED_BIT;
         ok(vkCreateFence(device,&fc,nullptr,&complete),"frame fence");
@@ -104,13 +110,30 @@ struct Live : Stereo {
                 case 5:
                 case 6:
                     if(!atlas.display){m.recover();break;}
-                    m.triangles=works.objects[m.room].count/3*(m.room==5?std::min(n,48):n);
+                    m.workers=std::min(n,m.room==5?48:64);
+                    m.triangles=works.objects[m.room].count/3*m.workers;
                     break;
                 case 7:
                     if(!canopy || !forest.build(g,cuts,pack,eyes)){m.recover();break;}
                     m.triangles=uint32_t(forest.frame.triangles)+4;
                     m.workers=unsigned(forest.frame.instances.size());
                     break;
+                case facets:case coverage:case material:case overlap:{
+                    if(!calibration){m.recover();break;}
+                    m.surface=m.calibration();
+                    m.triangles=m.surface.triangles();
+                    m.workers=m.surface.layers;
+                    auto extent=extentFor(g);
+                    m.projectedPixels=0;
+                    for(const auto& e:eyes.eye){
+                        auto p=V{0,0,-3}-e.origin;
+                        float z=dot(e.forward,p);
+                        if(z<=e.nearZ){m.recover();break;}
+                        m.projectedPixels+=.5*m.surface.pixels(extent.width,extent.height,
+                            dot(e.x,p)/z+e.cx,dot(e.y,p)/z+e.cy);
+                    }
+                    break;
+                }
                 case 8:
                     if(!colony.update(m)){m.recover("guard");break;}
                     m.triangles=works.queen.count/3+2*colony.visible;
@@ -124,7 +147,7 @@ struct Live : Stereo {
         }catch(const std::exception&){m.recover();}
     }
     void prepareGallery(const Museum& m){
-        Console::Row rows[5]{};
+        Console::Row rows[6]{};
         rows[0]={{float(m.room),float(m.time),float(m.quantity())},float(m.arcade)};
         rows[1]={{m.targetX,m.targetY,m.radius},float(m.aimed)};
         rows[2]={{m.aimX,m.aimY,sat(1-float(m.time-m.hitAt)*3)},float(m.lock)};
@@ -132,6 +155,7 @@ struct Live : Stereo {
         if(m.rested)fade*=smooth(float(std::max(13.,m.restAt+2.2)-m.time)*2.5f);
         rows[3]={{fade,float(m.score),float(m.won)},float(m.rested)};
         rows[4]={{m.hitX,m.hitY,float(m.time-m.hitAt)},0};
+        rows[5]={{float(m.surface.grid),m.surface.halfNdc,float(m.surface.materialPasses)},float(m.surface.layers)};
         std::memcpy(console.map,rows,sizeof(rows));
         if(m.showing() && m.room==8){
             static_assert(Colony::displayed*16<=sizeof(Console::pixels));
@@ -159,7 +183,7 @@ struct Live : Stereo {
             }else if(m.room==4)draw(r);
             else if(m.room==5 || m.room==6){
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,atlas.display);
-                draw(r,m.room==5?std::min(48,m.quantity()):m.quantity());
+                draw(r,m.workers);
             }else if(m.room==7){
                 draw(r);
                 vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,canopy);
@@ -168,7 +192,10 @@ struct Live : Stereo {
             }else if(m.room==8){
                 draw(works.queen);draw(r,colony.visible);
             }else if(m.room==9)draw(r,m.workers);
-            else if(m.room==2 && m.quantity()>1){
+            else if(m.room>=facets){
+                vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,calibration);
+                vkCmdDraw(cmd,3*m.surface.baseTriangles(),m.surface.layers,0,0);
+            }else if(m.room==2 && m.quantity()>1){
                 draw(r,m.quantity()-1,1);draw(r);
             }else draw(r,m.quantity());
         }

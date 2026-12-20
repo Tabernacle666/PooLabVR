@@ -2,34 +2,36 @@
 
 Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. Le mixeur Android AAudio applique aux sources un décalage entre les oreilles (jusqu’à 0,625 ms à 48 kHz), une différence de niveau et un filtre d’ombre de la tête. L’orientation suit le casque. C’est une approximation binaurale sans HRTF individuelle.
 
-## Musée Vulkan et arcade · 0.5.0
+## Musée Vulkan et arcade · 0.6.0
 
 Dans le lanceur de `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. La signature est conservée. Débrancher quand la colonie apparaît.
 
 **Y → Musée Vulkan / Bench** ouvre la visite. **X** coupe ou rétablit la voix française embarquée. **B** ou **Y** ramène au menu. La colonie reste en mémoire et sa simulation est suspendue. Du premier mot au verdict, la visite se fait sans HUD, texte ni viseur. Couper le son ne fait apparaître aucun sous-titre. Les cinq jeux de l’arcade conservent leurs consignes et leur viseur. La résolution choisie reste active. Le banc fige les deux caméras et leurs projections dans l’espace VIEW d’OpenXR dès l’entrée. La salle reste devant les yeux même si la tête tourne. L’écart stéréo fourni par le runtime est conservé. En jeu et en arcade, la caméra suit toujours les mouvements réels. Pour comparer deux visites, conserver la même résolution et le même réglage MG2.
 
-Les salles suivent un ordre de charge croissante estimée au palier 7 sur 10. La comparaison utilise la médiane de trois passages après échauffement, préparation et rendu Vulkan hors écran sur SwiftShader à 720 × 720 par œil. Le classement peut changer sur Quest. Dans le CSV, `room` indique le rang dans la visite et `units` identifie l’épreuve, y compris pour comparer avec les anciens rapports. Une visite interrompue sous 0.4.0 recommence au début sous 0.5.0.
+Le parcours actif contient huit salles. Les quatre reprises sont classées par coût du dernier palier mesuré sur Quest 3S à 1 680 × 1 760 par œil, en prenant le plus grand des deux temps moyens CPU et GPU. Les quatre expériences MG2 suivent en ordre de calibration. Leur coût sur casque reste à mesurer. Les plafonds bornent le travail même si la cadence tient encore.
 
-| Salle | Ce que la charge fait croître | Plafond par image |
-| --- | --- | ---: |
-| Le dernier soleil | Itérations du shader par fragment du disque | 192 itérations |
-| La cathédrale des murmures | Émetteurs synthétiques groupés par direction, 16 par voix stéréo spatialisée | 16 384 sources, 1 024 voix |
-| La bibliothèque infinie | Lectures filtrées par fragment des livres dans un atlas de 2 048 × 2 048 | 88 lectures |
-| La fourmilière impériale | Agents CPU avec évitement sur grille, 12 voisins au plus, 8 192 représentants dessinés en plus de la reine | 192 000 agents |
-| Le palais des miroirs | Vues indépendantes d’un mobile, chacune rendue dans une tuile de 256 × 256, partagée entre les yeux | 64 vues |
-| La messe des machines | Commandes de dessin distinctes pour des groupes de cinq tuyaux | 4 600 commandes |
-| Les veuves de verre | Couches translucides qui se recouvrent | 560 méduses |
-| La forêt qui respire | Plantes du catalogue, visibilité des deux yeux, masques latéraux et coupes MG2 selon le réglage en pixels | 560 candidates |
-| L’impôt sur les ailes | Sommets animés des ailes de papier | 200 000 papillons |
-| Le service impérial | Instances d’une seule tasse de 768 triangles | 12 000 tasses |
+| Rang | Œuvre | Charge maximale prévue | Repère du premier passage |
+| --- | --- | --- | --- |
+| 1 | Le palais des miroirs | 320 vues de 256 × 256, jusqu’à 5 angles combinés par miroir | 64 vues, GPU 10,31 ms |
+| 2 | La fourmilière impériale | 96 000 agents, paliers intermédiaires dès 52 000, 8 192 représentants visibles au plus | 48 000 agents, CPU 12,05 ms. Protection à 96 000 |
+| 3 | Le dernier soleil | 704 itérations par fragment du disque | 192 itérations, GPU 12,06 ms |
+| 4 | La cathédrale des murmures | 32 768 sources regroupées en 2 048 voix | 16 384 sources, CPU 15,25 ms |
+| 5 | Le vitrail de givre | 1 280 × 1 280 cellules, 3 276 800 triangles par œil | Géométrie, surface fixe de 36 % |
+| 6 | La marée de jade | 1 à 90 % de la surface de rendu | Couverture, 2 triangles, 96 itérations fixes |
+| 7 | La perle | 1 à 320 itérations par fragment | Coût du matériau, 2 triangles sur 36 % |
+| 8 | Les voiles de la mariée | 1 à 60 couches translucides | Superposition sur 20,25 %, 2 triangles par couche, 4 itérations fixes |
 
-Les plafonds sont des bornes de sécurité. Une tasse copiée mille fois conserve son unique maillage en mémoire, mais représente 768 000 triangles soumis par vue. La bataille et le terrain de la colonie restent suspendus. Le miroir montre un univers dédié, sans reproduire toute la colonie. La forêt partage la sélection de variantes MG2 avec le jeu. La fourmilière et le chœur sont des expériences autonomes. Le chœur prépare un bloc de 1/72 s à 48 kHz par image sur le fil mesuré. AAudio consomme les échantillons disponibles sans attendre. Si le débit baisse, seuls les échantillons prêts sont lus. Le test chiffre le coût du mixage et de la spatialisation groupée. Il ne vérifie pas la continuité sonore au casque.
+La porcelaine, les papillons, les méduses, les orgues, la bibliothèque et la forêt MG2 ont déjà saturé. Le catalogue et leurs voix restent disponibles. Seule la liste `tourOrder` détermine la visite. La reprise d’une visite antérieure à la 0.6 est ignorée pour éviter de mélanger les deux parcours.
 
-Le chronomètre suit le temps actif, avec pause si le suivi ou le focus est perdu. Une visite ordinaire dure environ 142 à 194 s. Chaque salle a son propre délai de 19,5 s, vérifié dès que le programme reprend la main. Aucune attente d’un nombre d’images pour changer de palier. Après une introduction par salle, la charge augmente toutes les 1,04 s. À partir de 0,45 s et cinq échantillons, un quart des intervalles au-delà de 18,75 ms ou une cadence inférieure à 60 images/s après exclusion du pire intervalle confirme une saturation. Un intervalle isolé de plus de 80 ms ou un temps GPU supérieur à 65 ms pendant la montée provoque un repli de précaution. Les boucles de simulation et de spatialisation vérifient également un seuil de 23 ms de travail CPU. Après un repli, la visite continue. Un délai dépassé ou une erreur récupérable ne doit pas interrompre les salles suivantes.
+Les miroirs utilisent le même atlas de 2 048 × 2 048. La colonne `amount` indique les vues calculées et `active` les surfaces visibles. Le chœur prépare un bloc de 1/72 s à 48 kHz par image sur le fil mesuré. AAudio lit les échantillons disponibles sans attendre. La continuité sonore reste à vérifier à l’oreille.
+
+Les quatre salles MG2 utilisent chacune un seul appel de dessin pour l’œuvre. La grille est procédurale. Les cinq colonnes de calibration du CSV `OASIS_MUSEUM_06` donnent les triangles de base, les pixels couverts en moyenne par œil, les itérations du matériau, les couches et les fragments estimés par œil. La surface provient du rectangle projeté et découpé dans chaque vue. Les fragments sont estimés par la surface multipliée par les couches. Ces colonnes restent vides hors calibration. Les compteurs ne déduisent aucune invocation réelle du GPU. Les temps incluent aussi le décor. Le banc laisse inchangée la sélection MG2 de la colonie.
+
+Le chronomètre suit le temps actif, avec pause si le suivi ou le focus est perdu. Une visite ordinaire dure environ 115 à 158 s. Chaque salle a son propre délai de 19,5 s, vérifié dès que le programme reprend la main. Aucune attente d’un nombre d’images pour changer de palier. Après une introduction par salle, la charge augmente toutes les 1,04 s. À partir de 0,45 s et cinq échantillons, un quart des intervalles au-delà de 18,75 ms ou une cadence inférieure à 60 images/s après exclusion du pire intervalle confirme une saturation. Un intervalle isolé de plus de 80 ms ou un temps GPU supérieur à 65 ms pendant la montée provoque un repli de précaution. Les boucles de simulation et de spatialisation vérifient également un seuil de 23 ms de travail CPU. Après un repli, la visite continue. Un délai dépassé ou une erreur récupérable ne doit pas interrompre les salles suivantes.
 
 Le rapport rassemble les paliers en mémoire dans un tableau fixe. Un travailleur écrit `files/museum.csv` par remplacement atomique au changement de salle, après la dernière ou en cas de sortie. Le fichier privé `museum.resume` conserve les résultats des salles terminées et le numéro de la salle en cours. Après une fermeture forcée, relancer le jeu puis la visite. Le dernier point enregistré permet de sauter la salle interrompue. Une annulation par B ou Y efface la reprise. Une perte du périphérique Vulkan ou du processus Android peut exiger cette relance. **Rapport musée** dans le lanceur récupère le dernier rapport par USB et ouvre le dossier contenant `.oasis-local/quest3s-musee.csv`. Le débogage USB suffit, même si le casque est absent de l’Explorateur Windows. Récupérer le rapport avant la visite suivante. Les intervalles décrivent la boucle de l’application avec une cible de 72 Hz. La colonne CPU couvre préparation, enregistrement et soumission hors attentes explicites. La durée GPU concerne les deux yeux ensemble et reste vide si les horodatages sont indisponibles. Aucun chiffre ne mesure directement les images présentées par le compositeur.
 
-- `triangles_per_view` compte les triangles soumis pour les œuvres par vue, hors décor, lettrage et vues auxiliaires. `active` donne la moyenne des plantes retenues, agents simulés ou groupes audio selon la salle. Les autres salles reprennent la charge nominale.
+- `triangles_per_view` compte les triangles soumis pour les œuvres par vue, hors décor, lettrage et vues auxiliaires. `active` donne la moyenne des instances de calibration, agents simulés, miroirs ou groupes audio selon la salle. Les autres salles reprennent la charge nominale.
 - `error`, `timeout` et `restart` indiquent une erreur locale, un dépassement de temps ou une reprise après arrêt. Ils ne valident aucune saturation.
 - `saturated` signale une saturation soutenue, `guard` un repli de précaution, `ceiling` le plafond atteint.
 - `FAILED_NO_SATURATION` signale une visite terminée sans saturation confirmée. Une sortie anticipée donne `INCOMPLETE`.

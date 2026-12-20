@@ -84,12 +84,16 @@ struct Atlas {
         vkCmdBeginRenderPass(g.cmd,&begin,VK_SUBPASS_CONTENTS_INLINE);
         vkCmdBindPipeline(g.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,bake);
         unsigned side=book?2048:256;
-        for(int i=0;i<(book?1:m.quantity());i++){
+        int views=book?1:m.quantity();
+        for(int i=0;i<std::min(64,views);i++){
             VkRect2D r{{(i%8)*256,(i/8)*256},{side,side}};
             VkViewport v{float(r.offset.x),float(r.offset.y),float(side),float(side),0,1};
             vkCmdSetViewport(g.cmd,0,1,&v);
             vkCmdSetScissor(g.cmd,0,1,&r);
-            float camera[]={float(m.time),float(i),float(book),0};
+            // Integrate several camera samples per tile past 64 without
+            // exceeding the 8x8 atlas. Distribute the remainder exactly.
+            int samples=1+(views-1-i)/64;
+            float camera[]={float(m.time),float(i),book?1.f:-float(samples),0};
             vkCmdPushConstants(g.cmd,g.layout,VK_SHADER_STAGE_VERTEX_BIT,0,sizeof camera,camera);
             vkCmdDraw(g.cmd,3,1,0,0);
         }

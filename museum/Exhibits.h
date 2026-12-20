@@ -8,7 +8,7 @@ struct Sculpture {
     static_assert(sizeof(Point)==40);
     struct Range {uint32_t first{},count{};};
     std::vector<Point> mesh;
-    Range sky,objects[rooms],halo,reticle,spark,queen;
+    Range sky,objects[exhibits],halo,reticle,spark,queen;
     static constexpr V ivory{.94f,.77f,.57f}, gold{1,.54f,.105f}, aqua{.04f,.85f,.83f}, ink{.006f,.012f,.027f};
     uint32_t size()const{return uint32_t(mesh.size());}
     void tri(V a,V b,V c,V color,float role=1){
@@ -71,7 +71,7 @@ struct Sculpture {
     void build(){
         tri({-1,-1,0},{3,-1,0},{-1,3,0},ink,0);
         sky={0,3};
-        for(int room=0;room<rooms;room++){
+        for(int room=0;room<exhibits;room++){
             auto start=size();
             switch(room){
                 case 0:vessel();break;

@@ -107,7 +107,7 @@ void main(){
         float a=atan(p.y,p.x);
         float fire=0.;
         vec2 z=p;
-        int count=clamp(int(board.row[0].z),1,192);
+        int count=clamp(int(board.row[0].z),1,704);
         for(int i=0;i<count;i++){
             float k=float(i);
             z=.71*sin(z.yx*2.3+t*.23+k*.135)+.64*p;

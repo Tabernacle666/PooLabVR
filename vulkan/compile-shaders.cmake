@@ -1,6 +1,6 @@
 # Optional regeneration. The Windows build uses the checked-in SPIR-V.
 find_program(COMPILER NAMES glslang glslangValidator HINTS "$ENV{VULKAN_SDK}/Bin" REQUIRED)
-foreach(name live panel gallery atlas folio forest)
+foreach(name live panel gallery atlas folio forest footprint)
     foreach(stage vert frag)
         if((name STREQUAL "forest" OR name STREQUAL "folio") AND stage STREQUAL "vert")
             continue()

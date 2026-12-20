@@ -32,9 +32,8 @@ vec3 environment(vec3 d,float t){
     c+=gold*pow(max(0.,dot(d,normalize(vec3(.6,.8,.42)))),34.);
     return c;
 }
-void main(){
-    if(frame.z>.5){pixel=vec4(manuscript(uv),1.);return;}
-    float t=frame.x*.71,phi=frame.y*2.39996+t*.41;
+vec3 orrery(float offset){
+    float t=frame.x*.71,phi=frame.y*2.39996+t*.41+offset;
     vec3 forward=normalize(vec3(cos(phi),.28*sin(phi*3.),sin(phi)));
     vec3 right=normalize(cross(forward,vec3(0,1,0)));
     vec2 p=uv*2.-1.;
@@ -57,5 +56,12 @@ void main(){
         col=env*(j==0?vec3(.72,1.,1.):gold)+gold*pow(1.-clamp(-dot(d,n),0.,1.),2.);
         col+=.7*gold*shine(n.y+.36*sin(n.x*4.+t),58.);
     }
-    pixel=vec4(col,1.);
+    return col;
+}
+void main(){
+    if(frame.z>.5){pixel=vec4(manuscript(uv),1.);return;}
+    int n=clamp(int(-frame.z),1,5);
+    vec3 integrated=vec3(0.);
+    for(int j=0;j<n;j++)integrated+=orrery((float(j)-.5*float(n-1))*.044);
+    pixel=vec4(integrated/float(n),1.);
 }

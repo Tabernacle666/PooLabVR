@@ -12,7 +12,7 @@ class MuseumWriter {
     std::future<void> writing;
     // Private, version-specific restart file. Only finished rooms go in the snapshot.
     struct Checkpoint {
-        uint32_t marker=0x4d555305;
+        uint32_t marker=0x4d555306;
         int room{};
         TourReport data{};
     };
@@ -21,7 +21,7 @@ public:
     static void restore(Museum& m,const std::filesystem::path& folder){
         std::ifstream file(folder/"museum.resume",std::ios::binary);
         Checkpoint c;
-        if(!file.read(reinterpret_cast<char*>(&c),sizeof c) || c.marker!=0x4d555305 ||
+        if(!file.read(reinterpret_cast<char*>(&c),sizeof c) || c.marker!=0x4d555306 ||
            c.room<0 || c.room>=rooms || c.data.used<0 || c.data.used>c.room*levels ||
            c.data.failed<0 || c.data.failed>c.room)return;
         for(int j=0;j<c.data.used;j++){
@@ -55,10 +55,10 @@ public:
                     if(state)std::filesystem::rename(folder/"museum.state",resume,ec);
                 }
                 std::ofstream file(temp);
-                file<<"OASIS_MUSEUM_04,unix,verdict,saturated,rooms,width,height,target_hz\n";
+                file<<"OASIS_MUSEUM_06,unix,verdict,saturated,rooms,width,height,target_hz\n";
                 file<<"tour,"<<std::time(nullptr)<<','<<(!report.complete?"INCOMPLETE":report.failed?"SATURATION":"FAILED_NO_SATURATION")
                     <<','<<report.failed<<','<<rooms<<','<<report.width<<','<<report.height<<",72\n";
-                file<<"room,level,units,amount,frames,seconds,fps,late,worst_interval_ms,cpu_prepare_record_submit_ms,gpu_ms,triangles_per_view,active,exit\n";
+                file<<"room,level,units,amount,frames,seconds,fps,late,worst_interval_ms,cpu_prepare_record_submit_ms,gpu_ms,triangles_per_view,active,base_triangles,pixels_per_view,material_passes,layers,fragments_per_view,exit\n";
                 file<<std::fixed<<std::setprecision(3);
                 for(int i=0;i<report.used;i++){
                     auto& s=report.rows[i];
@@ -66,7 +66,12 @@ public:
                     file<<s.room<<','<<s.level<<','<<units[tourOrder[s.room-1]]<<','<<s.load<<','<<s.frames<<','<<s.elapsed<<','
                         <<(s.elapsed>0?s.frames/s.elapsed:0)<<','<<s.late<<','<<s.worst<<','<<s.cpu/n<<',';
                     if(s.gpuSamples)file<<s.gpu/s.gpuSamples;
-                    file<<','<<s.triangles/n<<','<<s.workers/n<<','<<s.result<<'\n';
+                    file<<','<<s.triangles/n<<','<<s.workers/n<<',';
+                    if(s.surface.grid){
+                        file<<s.surface.baseTriangles()<<','<<s.pixels/n<<','<<s.surface.materialPasses
+                            <<','<<s.surface.layers<<','<<s.pixels/n*s.surface.layers<<',';
+                    }else file<<",,,,,";
+                    file<<s.result<<'\n';
                 }
                 file.close();
                 if(file)std::filesystem::rename(temp,target,ec);

@@ -1,10 +1,10 @@
-OASIS Marée | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.5.0
+OASIS Marée | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.6.0
 
 Lanceur integration
 Lanceur > Pull | Compile | Restart puis Quest 3S > Déployer par USB.
 Y > Musée Vulkan / Bench lance la visite sans HUD ni texte. X coupe la voix, B ou Y sort.
-La charge estimée augmente du soleil aux tasses. L’arcade garde ses consignes.
-Les dix salles restent centrées pendant la visite. Durée habituelle de 2 min 22 à 3 min 14.
+Quatre reprises puis quatre expériences MG2. L’arcade garde ses consignes.
+Les huit salles restent centrées pendant la visite. Durée habituelle de 1 min 55 à 2 min 38.
 Si Android ferme le jeu, relance le musée pour reprendre après la salle interrompue.
 B et Y annulent la reprise. Le suivi de tête reste libre en jeu et en arcade.
 Y > Arcade ouvre les cinq défis. Gâchette droite ou A pour jouer.
