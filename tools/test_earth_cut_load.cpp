@@ -11,7 +11,8 @@ int main(int argc,char** argv){
     const PlanetSurface s{{},5000.,1000.};
     const auto catalogue=s.MeasuredPages();
     struct Case { double lat,lon,altitude; };
-    for(auto site:{Case{27.9881,86.925,0},Case{45.83,6.86,0},
+    for(auto site:{Case{48.36047,-71.5562,0},Case{48.36047,-71.5562,5000},Case{48.36047,-71.5562,25000},
+                   Case{27.9881,86.925,0},Case{45.83,6.86,0},
                    Case{36.1,-112.1,0},Case{24.,15.,0},
                    Case{-85.,40.,0},Case{45.505,-73.587,0},
                    Case{70.,-82.,1800000.},Case{45.,-80.,1000000.},

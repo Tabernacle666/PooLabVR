@@ -14,12 +14,18 @@ struct OceanGeography {
     // Positive values retain the water sign. Only ocean vertices carry
     // optical depth, biased by 100 so missing coverage keeps the old tint.
     static float EarthCoast(EarthSample geo,WorldPoint relative){
+        // Optical channel encodes inferred depth in units of the lake
+        // bank slope. The stream bed can be steeper than the lake bed.
+        if(geo.Regional())return geo.Water()?geo.waterDepth/.28f:geo.bank;
         if(!geo.Water())return -100.f;
         if(geo.biome!=0)return 100.f;
         return 100.f+ActiveEarthAtlas->OceanDepthAt(EarthGeo::Geographic(relative)).value_or(0.f);
     }
     static float Coast(WorldPoint relative){
-        if(EarthFreeRoam())return ActiveEarthAtlas->At(relative).Water()?100.f:-100.f;
+        if(EarthFreeRoam()){
+            const auto geo=ActiveEarthAtlas->At(relative);
+            return geo.Regional()?geo.bank:geo.Water()?100.f:-100.f;
+        }
         if(FirstPlanetReception)return -1.f;
         using BotanicalVariation::Field;
         constexpr unsigned seed=666;

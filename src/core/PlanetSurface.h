@@ -117,6 +117,11 @@ struct PlanetSurface {
             if(s< -1e-9||t< -1e-9||s+t>1.+1e-9)return;
             result=q+u*(dot(f,w)/det);
             if(normal){auto n=cross(e,f);if(dot(n,u)<0.)n=n*(-1.);*normal=n*(1./n.Length());}
+            // Narrow regional channels cut across this support triangle.
+            if(coast&&shore&&EarthFreeRoam()){
+                const auto c=EarthGeo::Geographic(u);
+                if(Kenogami::Inside(c.lat,c.lon)){*shore=coast(q-body.center);return;}
+            }
             // Interpolate the exact three UV1 samples used by the fine mesh.
             if(coast&&shore)*shore=float((1.-s-t)*coast(a-body.center)+
                 s*coast(b-body.center)+t*coast(c-body.center));

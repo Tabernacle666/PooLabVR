@@ -2271,6 +2271,13 @@ Pose BetaSpawn(const BuildingCampus& building){
         eye.y=building.GroundHeight(eye).value_or(eye.y)+1.72f;
         return SolarLookAt(eye,Add(eye,forward));
     }
+    if(EarthFreeRoam()){
+        const auto p=building.ReceptionSpawn();
+        const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
+        const auto look=KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82;
+        const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
+        return SolarLookAt(eye,Add(eye,{float(look.x),float(look.y),float(look.z)}));
+    }
     if(FirstPlanetReception){auto eye=building.ReceptionSpawn();eye.y+=1.72f;return SolarLookAt(eye,Add(eye,{0,0,1}));}
     auto eye=building.MasterFacadePoint(25.f,false);
     const auto ground=building.GroundHeight(eye);
@@ -4059,7 +4066,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         // Skip the entire botanical catalogue and population in Earth free roam.
         PlanetComposition=ReceptionComposition::Ground;
         ReceptionTreeProfile=ReceptionTrees::None;
-        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes water_cm=14 arrival_s=3 plants=0 spawn=Montreal boost=agl_200m orbit=stereo_90pct\r\n");
+        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=0 spawn=Kenogami spx=hydro boost=agl_200m orbit=stereo_90pct\r\n");
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;

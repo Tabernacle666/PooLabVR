@@ -377,6 +377,16 @@ class SurfaceSupply {
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
         const auto emit=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+            if(EarthFreeRoam()){
+                const auto q=EarthGeo::Geographic((x+y+z)*(1./3.)-surface.body.center);
+                if(Kenogami::Inside(q.lat,q.lon)){
+                    const EarthMaterialCut cut{*ActiveEarthAtlas,surface.body.center,{},0.};
+                    cut.Regional(x,y,z,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+                        AppendGround(surface,batch,a,b,c);
+                    },true);
+                    return;
+                }
+            }
             AppendGround(surface,batch,x,y,z);
         };
         const auto triangle=[&](GpuTileKey cell,WorldPoint a,WorldPoint b,WorldPoint c){
@@ -463,7 +473,9 @@ class SurfaceSupply {
                 }
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
-                    const float biome=EarthDetailClass(EarthSample{leaf->biome,0.f,1.f,leaf->facies},leaf->cover[cell]);
+                    const auto sample=leaf->mixedBank?ActiveEarthAtlas->At((a.point+b.point+c.point)*(1./3.)-surface.body.center):
+                        EarthSample{leaf->biome,0.f,1.f,leaf->facies};
+                    const float biome=EarthDetailClass(sample,leaf->cover[cell]);
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
                     AppendVertex(surface,batch,c.point,biome,c.normal);
@@ -472,7 +484,7 @@ class SurfaceSupply {
                     if(!mark.code)return;
                     // Never repurpose the signed coastline on a mixed or wet triangle.
                     auto* v=batch.vertices.data()+batch.vertices.size()-3;
-                    if(v[0].uv1.x!=-100.f||v[1].uv1.x!=-100.f||v[2].uv1.x!=-100.f)return;
+                    if(std::max({v[0].uv1.x,v[1].uv1.x,v[2].uv1.x})>=-.16f)return;
                     const double x=leaf->key.x*2.+(cell%20+.5)*.1;
                     const double y=leaf->key.y*2.+(cell/20+.5)*.1;
                     const auto imprint=[&](Vertex& out,WorldPoint p){
@@ -556,11 +568,15 @@ class SurfaceSupply {
             }
             auto& batch=result.batches.back();
             if(cut){
-                // Categorical per face, including water: re-sampling the three
-                // edge vertices would put a second shoreline inside the face.
+                // Global categorical cuts have one coast code per face.
+                // Regional cuts instead carry signed distance at every vertex.
                 const auto geo=cut->Material((x+y+z)*(1./3.));
                 const auto normal=ReliefNormal(surface,x,y,z);
-                for(auto p:{x,y,z})AppendVertex(surface,batch,p,EarthClass(geo),normal,OceanGeography::EarthCoast(geo,p-surface.body.center));
+                for(auto p:{x,y,z}){
+                    const auto rel=p-surface.body.center;
+                    const auto sample=geo.Regional()?ActiveEarthAtlas->At(rel):geo;
+                    AppendVertex(surface,batch,p,EarthClass(geo),normal,OceanGeography::EarthCoast(sample,rel));
+                }
             }else AppendGround(surface,batch,x,y,z);
             ++result.triangles;
         };

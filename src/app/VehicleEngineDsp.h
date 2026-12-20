@@ -6,7 +6,7 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300 };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, Rotax657 };
 
 struct EngineTelemetry {
     float rpm{};
@@ -14,6 +14,7 @@ struct EngineTelemetry {
     float combustionLoad{}; // Positive simulated combustion torque / peak torque.
     float gain{1.f}; // Model-specific gain before existing soft limiter.
     bool misfire{}; // Physical missed combustion cycle (edge-triggered).
+    float jetWet{}; // Fractional intake immersion.
 };
 
 struct CylinderSound {
@@ -71,6 +72,8 @@ struct EngineSoundProfile {
     float intakeGain;
     float exhaustGain;
     float redlineRpm;
+    bool waterJet{};
+    float cycleDegrees=720.f;
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -83,6 +86,8 @@ public:
     void Render(std::span<float> out, EngineTelemetry target);
 
 private:
+    float jetWet_{},jetLow_{},jetHigh_{};
+    uint32_t airSeed_=17417u;
     static constexpr std::size_t CycleSamples = 4096;
     using Cycle = std::array<float, CycleSamples>;
     struct Delay {

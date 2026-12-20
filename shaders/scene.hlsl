@@ -1351,7 +1351,8 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(s.extra.w==14u)roughness=max(roughness,.80f);
     [branch]if(hydro&&hydroSample.x>.001f){
         const float wet=saturate(hydroSample.x);
-        const float depth=earthSoil?EarthFilmDepth():12.f*hydroSample.y/wet;
+        const float opticalDepth=i.uv1.x>=0.f&&i.uv1.x<=40.f?i.uv1.x*.28f:EarthFilmDepth();
+        const float depth=earthSoil?opticalDepth:12.f*hydroSample.y/wet;
         // Water surface normals in world metres, with phase/footprint shared
         // between both eyes. Keep long-wave structure and filter tiny ripples.
         const float2 p=i.uv*2.1f;

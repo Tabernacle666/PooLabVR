@@ -66,7 +66,9 @@ public:
         return .68*octave(105.)+.32*octave(32.);
     }
     static Material RecipeAt(WorldPoint relative,const EarthAtlas& atlas){
-        const auto geo=atlas.At(relative);
+        return RecipeAt(relative,atlas.At(relative));
+    }
+    static Material RecipeAt(WorldPoint relative,EarthSample geo){
         if(geo.biome==EarthSample::MontrealMud){
             const auto d=relative*(Planet::Radius/relative.Length());
             return MarshWeight(d.x,d.z)>.56?Material::PlanetMarsh:Material::PlanetMud;

@@ -4,6 +4,8 @@
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
 #include "VehicleBikeSession.h"
+#include "SpxSession.h"
+#include <type_traits>
 #include "VehicleEngineAudio.h"
 #include <limits>
 #include <memory>
@@ -106,7 +108,7 @@ class BetaVehicleManager {
                     activeSoil_=mud;session_.BindSoil(mud->Drive(),source_);
                 }
             }
-            session_.Relocate(site.x,site.z,parkingYaw_);session_.Start();
+            ResetParking();session_.Start();
 
             if constexpr(requires{session_.EnableNightTestLighting();})if(night)session_.EnableNightTestLighting();
             world_.resize(source_.nodes.size());
@@ -134,7 +136,18 @@ class BetaVehicleManager {
             parts_=std::move(source_.objects);motions_=std::move(source_.meshes.motions);
             source_.meshes={};source_.textures={};source_.materials={};source_.samplers={};
         }
-        void ResetParking()override{session_.Relocate(parking_.x,parking_.z,parkingYaw_);}
+        void ResetParking()override{
+            if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>){
+                if(EarthFreeRoam()){
+                    const auto q=KenogamiLaunch::Quad();
+                    const VehicleLab::RoadPose launch{q,EarthGeo::LongitudeEast(EarthGeo::Geographic(q).lon),KenogamiLaunch::QuadYaw};
+                    if(!(session_.Mounted()?session_.RestoreParking(launch):session_.AwaitRider(launch)))
+                        Fail("TERRE FourTrax launch");
+                    return;
+                }
+            }
+            session_.Relocate(parking_.x,parking_.z,parkingYaw_);
+        }
         VehicleLab::RoadPose Parking()const override{
             if constexpr(requires{session_.Parking();})return session_.Parking();
             return {};
@@ -267,6 +280,7 @@ class BetaVehicleManager {
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
+    Slot* spx_{};
     unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
@@ -312,6 +326,10 @@ public:
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
         }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
         if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
+        if(EarthFreeRoam()){
+            slots_.push_back(std::make_unique<Model<VehicleLab::SpxSession>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",7u,bigRedTuning_,night));
+            spx_=slots_.back().get();
+        }
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
@@ -349,12 +367,13 @@ public:
     }
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
-    VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
+    VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2||slots_[1].get()==spx_?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     void ReleaseForRespawn(){
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
+            if(spx_){spx_->ResetParking();spx_->Publish(poses_);}
             slots_.front()->ResetParking();
             slots_.front()->Publish(poses_);
             earthResetCycle_=0;
@@ -382,7 +401,7 @@ public:
         return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
-    bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
+    bool RiderBike()const{return slots_.size()>1&&slots_[1].get()!=spx_&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();
@@ -461,7 +480,9 @@ public:
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){
             auto& self=*static_cast<BetaVehicleManager*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,frame,time);
-            for(const auto& slot:self.slots_)slot->Append(render);
+            // Rig anchors are per object. Leave the shared headlight origin with the quad.
+            if(self.spx_)self.spx_->Append(render);
+            for(const auto& slot:self.slots_)if(slot.get()!=self.spx_)slot->Append(render);
             for(auto* mud:self.mudSites_)mud->AppendClods(render);
         };
         base.lightContext=[](void* p,SceneLight& light,double time){

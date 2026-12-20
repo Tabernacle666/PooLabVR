@@ -180,6 +180,7 @@ class SoilPatch {
     bool reception_{},expanded_{},forgivingField_{},longX_{},reverse_{};
     std::shared_ptr<const std::vector<FieldMaterial>> fieldMap_;
     std::function<FieldMaterial(int64_t,int64_t)> fieldProvider_;
+    std::function<FieldMaterial(SoilCellKey)> cellProvider_;
     bool HasField()const noexcept{return bool(fieldMap_)||bool(fieldProvider_);}
     int64_t fieldWidth_{},fieldHeight_{};
     static constexpr double FieldTileM=2.;
@@ -360,7 +361,7 @@ public:
     void ConfigureExpandedReception(bool longX,bool reverse=false){expanded_=true;longX_=longX;reverse_=reverse;}
     void ConfigureForgivingField(){forgivingField_=true;}
     void ConfigureMosaicField(bool plowReception=false,bool longX=false,bool reverse=false){
-        forgivingField_=true;fieldProvider_={};
+        forgivingField_=true;fieldProvider_={};cellProvider_={};
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
         auto map=std::make_shared<std::vector<FieldMaterial>>();
@@ -408,11 +409,12 @@ public:
     // as the km² workshop, without allocating a 2 m raster for the entire face.
     // Configure before mutation. Its provider must be immutable and noexcept.
     void ConfigureProceduralField(std::function<FieldMaterial(int64_t,int64_t)> provider,
-                                  bool nativeRelief=false){
+                                  bool nativeRelief=false,
+                                  std::function<FieldMaterial(SoilCellKey)> detail={}){
         // An external terrain already supplies the elevation of virgin land.
         // The workshop's 18 cm pool depression would open a step at every cut.
         nativeRelief_=nativeRelief;
-        fieldMap_.reset();fieldProvider_=std::move(provider);forgivingField_=true;
+        fieldMap_.reset();fieldProvider_=std::move(provider);cellProvider_=std::move(detail);forgivingField_=true;
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
     }
@@ -434,6 +436,7 @@ public:
         return (*fieldMap_)[size_t(z*fieldWidth_+x)];
     }
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{
+        if(cellProvider_&&InCore(k))return cellProvider_(k);
         return FieldTile(int64_t(std::floor((k.x+.5)*cellM_/FieldTileM)),
                          int64_t(std::floor((k.y+.5)*cellM_/FieldTileM)));
     }

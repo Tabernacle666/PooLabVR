@@ -1,5 +1,7 @@
 # TERRE — Croûte terrestre, première passe mondiale 3 à 7
 
+Le départ libre au lac Kénogami et la priorité des données locales sont documentés dans [Kenogami.md](Kenogami.md).
+
 Cette section décrit les données actives sur `team/moteur`. Les sections historiques
 plus bas décrivent la construction de la base et des essais antérieurs.
 

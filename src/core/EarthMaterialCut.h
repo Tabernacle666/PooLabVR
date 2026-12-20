@@ -136,6 +136,44 @@ private:
         Partition(high,depth,Split(Box(high),depth),emit);
     }
 public:
+    // Refine in the existing face plane only where a bank, wetland or
+    // corridor can cross it. Signed distance interpolates the last fraction.
+    template<class Emit> void Regional(WorldPoint a,WorldPoint b,WorldPoint c,const Emit& emit,bool native=false)const{
+        const auto mid=(a+b+c)*(1./3.);
+        const double radius=std::max({(a-mid).Length(),(b-mid).Length(),(c-mid).Length()});
+        const double pixel=native?0.:std::max(0.,(eye-mid).Length()-radius)/projection;
+        if(radius<=std::max(1.5,pixel)){emit(a,b,c);return;}
+        const auto q=EarthGeo::Geographic(mid-center);
+        if(!Kenogami::Inside(q.lat,q.lon)){emit(a,b,c);return;}
+        const auto col=atlas.Hydrography().Query(q.lat,q.lon);
+        if(col.Margin()>1.03*radius){emit(a,b,c);return;}
+        // Preserve both edges of the narrowest dry channel at native
+        // resolution. Elsewhere the bank remains continuous inside a face.
+        if(native&&radius<=3.&&std::abs(col.trail)>radius&&std::abs(col.stream)>radius&&
+            col.launch>radius+23.){emit(a,b,c);return;}
+        if(!native){
+            // A straight shoreline is already exact in the signed vertex
+            // field. Measure the residual, not the size of the entire face.
+            const auto bank=[&](WorldPoint p){
+                const auto v=EarthGeo::Geographic(p-center);
+                if(!Kenogami::Inside(v.lat,v.lon))return atlas.At(v).Water()?40.:-40.;
+                return atlas.Hydrography().Query(v.lat,v.lon).Wet();
+            };
+            const double u=bank(a),v=bank(b),w=bank(c),h=col.Wet();
+            const bool mixed=std::min({u,v,w,h})<=0.&&std::max({u,v,w,h})>0.;
+            const bool shore=mixed&&Mg2Refine(std::abs(h-(u+v+w)/3.),pixel,1.,1.);
+            // Dry strips have categorical material, no distance channel.
+            const bool strip=h<=0.&&radius>pixel*3.&&(
+                (std::abs(col.trail)<=radius&&col.trail> -40.&&pixel<4.2)||
+                (std::abs(col.wetland)<=radius&&std::abs(col.wetland)<40.)||
+                (std::abs(col.clearing)<=radius&&std::abs(col.clearing)<40.)||
+                (std::abs(col.bank+4.)<=radius&&col.bank> -40.&&pixel<4.));
+            if(!shore&&!strip){emit(a,b,c);return;}
+        }
+        const auto ab=(a+b)*.5,bc=(b+c)*.5,ca=(a+c)*.5;
+        Regional(a,ab,ca,emit,native);Regional(ab,b,bc,emit,native);
+        Regional(ca,bc,c,emit,native);Regional(ab,bc,ca,emit,native);
+    }
     EarthSample Material(WorldPoint point)const{
         // An unresolved centreline must not flood its entire parent triangle.
         return atlas.At(EarthGeo::Geographic(point-center),ResolveRiver((point-eye).Length()));
@@ -146,6 +184,9 @@ public:
         const double depth=std::max(0.,(eye-mid).Length()-radius);
         if(!Mg2Refine(radius,depth,projection,1.)){emit(a,b,c);return;}
         const auto origin=EarthGeo::Geographic(mid-center);
+        if(Kenogami::Inside(origin.lat,origin.lon)){
+            Regional(a,b,c,emit);return;
+        }
         const auto point=[&](WorldPoint p){
             const auto q=EarthGeo::Geographic(p-center);
             return Point{p,origin.lon+std::remainder(q.lon-origin.lon,360.),q.lat};

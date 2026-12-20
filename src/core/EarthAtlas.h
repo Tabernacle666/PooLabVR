@@ -2,6 +2,7 @@
 #include "WorldCoordinates.h"
 #include "EarthBiomes.h"
 #include "EarthEnvironment.h"
+#include "Kenogami.h"
 #include "MontrealDetail.h"
 #include <algorithm>
 #include <array>
@@ -40,6 +41,20 @@ struct EarthGeo {
         return {Dot(e,East()),Dot(e,Up()),Dot(e,North())};
     }
 };
+struct KenogamiLaunch {
+    static WorldPoint Radial(double east,double north){
+        const auto base=EarthGeo::Direction(Kenogami::LaunchLat,Kenogami::LaunchLon);
+        const auto e=EarthGeo::LongitudeEast(Kenogami::LaunchLon);
+        const WorldPoint n{e.y*base.z-e.z*base.y,e.z*base.x-e.x*base.z,e.x*base.y-e.y*base.x};
+        const auto p=base*Planet::Radius+e*east+n*north;
+        return p*(Planet::Radius/p.Length());
+    }
+    static WorldPoint Beach(){return Radial(4.,2.65);}
+    static WorldPoint Quad(){return Radial(-1.,2.6);}
+    static WorldPoint Berth(){return Radial(1.1,-3.1);}
+    static WorldPoint Course(){return Radial(38.,-93.)-Berth();}
+    static constexpr double QuadYaw=-.59;
+};
 // RESOLVE biome numbers are deliberately kept, with 0=ocean, 15=permanent
 // snow/ice (also high elevation), 16=inland water. The ID is not an RGB colour.
 struct EarthSample {
@@ -48,6 +63,10 @@ struct EarthSample {
     float duneWeight{1.f};
     EarthFacies facies{};
     bool riverAxis{};
+    // Signed horizontal distance, positive in water. 100 denotes the
+    // pre-existing global coast encoding outside regional hydrography.
+    float bank=100.f,waterDepth=0.f;
+    bool Regional()const{return bank!=100.f;}
     EarthBed Bed()const{
         switch(facies){
         case EarthFacies::Strand:return EarthBed::Strand;
@@ -132,6 +151,7 @@ class EarthAtlas {
     Grid world_;std::vector<Grid> detail_;
     EarthEnvironmentGrid environment_;
     MontrealDetail montreal_;
+    Kenogami lakes_;
     void LoadCrust(const std::filesystem::path& path){
         std::ifstream in(path,std::ios::binary);
         char magic[8]{};in.read(magic,8);
@@ -197,6 +217,7 @@ public:
     static constexpr double PolarIceLatitude=82.;
     explicit EarthAtlas(const std::filesystem::path& dir):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
         Fingerprint(world_);
+        lakes_.Load(dir,fingerprint_);
         LoadCrust(dir/"crust.bin");
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
@@ -227,6 +248,25 @@ public:
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=world_.At(c,resolveRiver);
+        if(Kenogami::Inside(c.lat,c.lon)){
+            const auto col=lakes_.Query(c.lat,c.lon);
+            s.height=float(std::lerp(double(s.height),col.elevation,col.blend));
+            if(col.blend<.5)return s;
+            s.bank=float(col.Wet());
+            s.waterDepth=float(col.Depth());
+            s.facies=EarthFacies::Native;
+            s.riverAxis=col.stream>0.&&col.bank<=0.;
+            if(col.Wet()>0.)s.biome=16;
+            else{
+                // Erase the old, kilometre-wide water mask on surveyed land.
+                if(s.Water())s.biome=4;
+                if(col.launch<23.||col.bank> -4.)s.facies=EarthFacies::Strand;
+                else if(col.wetland>0.)s.biome=9;
+                else if(col.trail>0.)s.biome=7;
+                else if(col.clearing>0.)s.biome=8;
+            }
+            return s;
+        }
         for(const auto& g:detail_)if(g.Inside(c)){
             auto d=g.At(c);
             // The old mountain grids have the same spacing. Only their
@@ -261,6 +301,7 @@ public:
         if(c.lat>=PolarIceLatitude&&s.biome==0)return {15,.25f}; // static polar sea-ice baseline, not a measured ice map
         return s;
     }
+    const Kenogami& Hydrography()const{return lakes_;}
     EarthEnvironment EnvironmentAt(EarthGeo::Coord c)const{
         const auto s=At(c);
         return environment_.Query(c.lon+180.,90.-c.lat,s.biome,s.facies,s.riverAxis);
@@ -280,6 +321,8 @@ public:
         // Longitude span has its maximum at the most poleward edge.
         const double polar=std::min(90.,std::abs(c.lat)+dlat);
         const double dlon=polar>=89.5?180.:std::min(180.,dlat/std::cos(polar*EarthGeo::Rad));
+        if(c.lat+dlat>=Kenogami::South&&c.lat-dlat<=Kenogami::North&&
+           c.lon+dlon>=Kenogami::West&&c.lon-dlon<=Kenogami::East)return true;
         const auto intersects=[&](const Grid& g){
             if(c.lat+dlat<g.south||c.lat-dlat>g.north)return false;
             for(double lon:{c.lon-360.,c.lon,c.lon+360.}){

@@ -74,6 +74,7 @@ public:
         Matter::FieldMaterial substrate{};
         uint8_t biome{};
         EarthFacies facies{};
+        bool mixedBank{};
         FourTraxPrint::Image print;
         Matter::Tangent2 Local(WorldPoint p)const{
             const auto q=p-center;const double scale=Planet::Radius/Dot(q,up);
@@ -96,6 +97,27 @@ public:
         using CellKey=Matter::SoilCellKey;
         static constexpr int N=20;
         static_assert(RecipeSide*N==Cells);
+        // Only mixed recipes need per-cell material. Resolve these before
+        // publication so contact queries never allocate or touch the atlas.
+        using Bank=std::array<Matter::FieldMaterial,N*N>;
+        std::vector<std::unique_ptr<Bank>> banks_;
+        void ResolveBank(size_t index,int x,int y){
+            if(banks_.empty())banks_.resize(recipes_.size());
+            auto& bank=banks_[index];
+            bank=std::make_unique<Bank>();
+            // A signed distance larger than the half-diagonal proves all
+            // cell centres in this block are on the same side of the bank.
+            for(int j=0;j<N;j+=5)for(int i=0;i<N;i+=5){
+                const auto sample=[&](int u,int v){
+                    return atlas_.At(Radial({(x+i+u+.5)*Cell,(y+j+v+.5)*Cell}));
+                };
+                const auto mid=sample(2,2);
+                for(int v=0;v<5;++v)for(int u=0;u<5;++u){
+                    const auto geo=std::abs(mid.bank)>.30?mid:sample(u,v);
+                    (*bank)[(j+v)*N+i+u]=EarthMatter::Recipe(geo);
+                }
+            }
+        }
         bool timed_{},changing_{},held_{};
         uint64_t seenRevision_{};
         TraceCadence cadence_;
@@ -192,12 +214,19 @@ public:
             });
             for(size_t z=0;z<RecipeSide;++z)for(size_t x=0;x<RecipeSide;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
-                const auto material=EarthMatter::RecipeAt(p,atlas_);
-                recipes_[z*RecipeSide+x]=material;
+                const auto sample=atlas_.At(p);
+                const auto index=z*RecipeSide+x;
+                recipes_[index]=EarthMatter::RecipeAt(p,sample);
+                if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
             }
+            std::function<Matter::FieldMaterial(CellKey)> detail;
+            if(!banks_.empty())detail=[this](CellKey k)noexcept{
+                const auto i=size_t(k.y/N)*RecipeSide+size_t(k.x/N);
+                return banks_[i]?(*banks_[i])[size_t(k.y%N)*N+size_t(k.x%N)]:recipes_[i];
+            };
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
-            },true);
+            },true,std::move(detail));
             const auto kind=recipes_.front();
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
@@ -314,6 +343,7 @@ public:
             // One geographic lookup per 2 m recipe instead of per triangle.
             const auto sample=atlas_.At(l.Mid()-l.center);
             l.biome=sample.biome;l.facies=sample.facies;
+            l.mixedBank=sample.Regional()&&std::abs(sample.bank)<=1.5;
             for(int y=0;y<=N;++y)for(int x=0;x<=N;++x){
                 const CellKey v{k.x*N+x,k.y*N+y};
                 l.height[y*(N+1)+x]=float(Ground({v.x*Cell,v.y*Cell})+VisibleRelief(v));
@@ -520,6 +550,13 @@ private:
         }
     }
 public:
+    void JetWake(WorldPoint stern,WorldPoint across,double speed,double throttle){
+        const auto up=surface_.body.Up(stern);
+        const double force=std::clamp(speed/15.,0.,1.);
+        for(double side:{-.43,.43})
+            wakes_.push_back({stern+across*side,up,0.,.72, .35+force*.96,++seed_,3});
+        wakes_.push_back({stern,up,0.,.26+.18*force,.12+force*(.4+.6*throttle),++seed_,2});
+    }
     const auto& Wakes()const{return wakes_;}
     void Tick(double dt){
         std::erase_if(wakes_,[&](Wake& w){w.age+=dt;return w.age>=w.life;});

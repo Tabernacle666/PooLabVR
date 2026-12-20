@@ -17,6 +17,14 @@ constexpr float PressureEfficiency = .38f;
 constexpr float PressureReference = 5.e6f;
 constexpr float ForceReference = 22000.f;
 
+// PATCH-015 twin, one combustion cycle per revolution.
+constexpr EngineSoundProfile Rotax657{
+    {2,{1,2},{},{0.f,.025f},.650f,.078f,37.f,89.f,116.f,390.f,.21f,42.f,48},
+    {.154f,.038f,.0031f,.070f,.051f,.55f},
+    {.173f,.039f,.0012f,.083f,.054f,.27f},
+    .42f,.054f,{.34f,.119f,.24f},.23f,.048f,{.31f,.132f,.72f},
+    .43f,.049f,545.f,.072f,.69f,1.65f,18.f,7550.f,true,360.f
+};
 // Bore and displacement from the Honda and Ford specifications. Pipe geometry,
 // damping, pulse widths and gains are first-pass acoustic calibration values.
 constexpr EngineSoundProfile XL500R{
@@ -111,6 +119,7 @@ float Unit(float value) {
 
 const EngineSoundProfile& EngineProfile(EngineModel model) {
     switch (model) {
+        case EngineModel::Rotax657: return Rotax657;
         case EngineModel::XL500R: return XL500R;
         case EngineModel::BigRed250: return BigRed250;
         case EngineModel::FourTrax300: return FourTrax300;
@@ -187,8 +196,8 @@ float VehicleEngineDsp::Wave(const Cycle& table, float phase) {
 
 VehicleEngineDsp::VehicleEngineDsp(const EngineSoundProfile& profile)
     : profile_(profile),
-      pressure_(BuildCycle(profile.engine, 1.f)),
-      intakePulse_(BuildCycle(profile.engine, 1.35f)) {
+      pressure_(BuildCycle(profile.engine, 720.f/profile.cycleDegrees)),
+      intakePulse_(BuildCycle(profile.engine, 1.35f*720.f/profile.cycleDegrees)) {
     block_.Configure(profile.engine.blockFrequencyHz, profile.engine.blockDamping);
     plenum_.Configure(Helmholtz(profile.intake, AirSpeed), .2f + .12f * profile.intake.wallLoss);
     const float exhaustSpeed = std::sqrt(1.4f * 287.05f * profile.exhaustTemperatureK);
@@ -229,8 +238,8 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const float tailT = Transmission(p.secondChamber.diameterM, p.tailpipeDiameterM);
     const float firstFilter=ChamberFilterStep(p.firstChamber,p.interconnectDiameterM,p.interconnectM,exhaustSpeed);
     const float secondFilter=ChamberFilterStep(p.secondChamber,p.tailpipeDiameterM,p.tailpipeM,exhaustSpeed);
-    const float valveExhaust = engine.exhaustOpenAfterFire / 720.f;
-    const float valveIntake = 1.f - engine.intakeOpenBeforeFire / 720.f;
+    const float valveExhaust = engine.exhaustOpenAfterFire / p.cycleDegrees;
+    const float valveIntake = 1.f - engine.intakeOpenBeforeFire / p.cycleDegrees;
     const float inverseCount = 1.f / float(engine.count);
     std::array<float, CylinderSound::MaxCylinders> exhaustSamples{}, exhaustLoss{}, firePhase{};
     for (std::size_t sequence = 0; sequence < engine.count; ++sequence) {
@@ -238,7 +247,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float length = p.exhaust.runnerLengthM + engine.exhaustRunnerTrimM[cylinder];
         exhaustSamples[sequence] = length * exhaustSamplesM;
         exhaustLoss[sequence] = std::exp(-length * p.exhaust.wallLoss);
-        firePhase[sequence] = float(sequence) * inverseCount + engine.ignitionTrimDegrees[cylinder] / 720.f;
+        firePhase[sequence] = float(sequence) * inverseCount + engine.ignitionTrimDegrees[cylinder] / p.cycleDegrees;
     }
 
     if(previousThrottle_>.45f&&throttle<.12f&&rpm_>.94f*p.redlineRpm)
@@ -255,7 +264,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         charge_ = Approach(charge_, charge, smooth);
         gain_ = Approach(gain_, std::clamp(target.gain,0.f,5.f), smooth);
         const float lastPhase=phase_;
-        phase_ = Wrap(phase_ + rpm_ / (120.f * SampleRate));
+        phase_ = Wrap(phase_ + rpm_ / ((p.cycleDegrees/6.f) * SampleRate));
 
         if(phase_<lastPhase){skipCycle_=missedPending_;missedPending_=false;}
         const float firing=skipCycle_?0.f:1.f;
@@ -311,7 +320,25 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
         const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
-        const float mix = blockAir + intakeAir + tail + mechanical;
+        float implement=0.f;
+        if(p.waterJet){
+            // Three swept vanes in PATCH-015, direct drive. Phase-lock
+            // blade pass to the crank. Aeration breaks up the water sheet
+            // as the intake uncovers, leaving mechanical whine on land.
+            jetWet_=Approach(jetWet_,Unit(target.jetWet),smooth);
+            const float speed=Unit(rpm_/p.redlineRpm);
+            const float air=4.f*jetWet_*(1.f-jetWet_);
+            airSeed_=airSeed_*1664525u+1013904223u;
+            const float white=float(airSeed_>>8u)*(2.f/16777216.f)-1.f;
+            jetLow_+=.032f*(white-jetLow_);
+            jetHigh_+=.39f*(white-jetHigh_);
+            const float blade=TwoPi*3.f*phase_;
+            const float tone=std::sin(blade)+.31f*std::sin(2.f*blade);
+            const float wash=jetWet_*(.7f*jetLow_+.3f*jetHigh_)+air*(jetHigh_-jetLow_);
+            implement=speed*speed*((.032f+.060f*jetWet_)*tone+
+                (.18f+.26f*throttle_)*wash*(1.f+.29f*tone));
+        }
+        const float mix = blockAir + intakeAir + tail + mechanical + implement;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;
         previous_ = mix;
