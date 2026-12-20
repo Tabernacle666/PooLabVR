@@ -46,13 +46,17 @@ Le bouton **Fairlady** à droite de Split ouvre la banque de moteurs. La premiè
 | F7 / F8 | Réglages mécaniques ou visuels |
 | M / F11 | Couper le son ou basculer en plein écran |
 
-Les cartes chargent les **recettes d’origine** par défaut. Les deux Z31 ont les mêmes paramètres, y compris la cylindrée totale. Seul le nombre de cylindres change. Le K10 350, le 6,2 IDI et le six cylindres 6BT ont chacun leurs propres paramètres. Ces cinq cartes emploient le DSP, le laboratoire d’ondes et le mélangeur de Fairlady 0.10.1.
+Les cartes chargent les **recettes d’origine** par défaut. La première carte **Z31 · 17 juillet** reprend la 300ZX V6 turbo de Fairlady 0.6.0-r2. Elle conserve la commande de boîte, la courbe de couple, le rayon de roue de 315 mm et les modèles d’admission et de turbo de cette version. Elle réagit en direct à la pédale, au frein et à la pente. Sa clé de sauvegarde indépendante est `Z31_060_R2`. Les réglages de la Z31 Legacy restent disponibles sur leur carte d’origine.
+
+La Z31 Legacy et la Z31 V8 conservent les mêmes paramètres, y compris la cylindrée totale. Seul le nombre de cylindres change. Le K10 350, le 6,2 IDI et le six cylindres 6BT ont chacun leurs propres paramètres. Ces cinq cartes emploient le DSP, le laboratoire d’ondes et le mélangeur de Fairlady 0.10.1.
 
 Dans l’éditeur, enregistrer la référence du composant ou du mélangeur avec **Seal**. Recharger depuis **Mes réglages enregistrés**. Chaque moteur a une clé distincte sous `%LOCALAPPDATA%\FairladyLab\Library\References`. Un enregistrement garde la version précédente du composant en `.bak`. Le retour au son d’origine conserve les réglages enregistrés. Un changement de moteur réinitialise les essais non enregistrés et la charge du banc.
 
 Les onze cartes OASIS reprennent les DSP de `team/vehicules` à la révision `f74e6f8`. Ce sont des copies versionnées pour préserver le son d’une révision. Le banc Fairlady fournit le régime et la charge. Sa transmission et ses résistances sont des approximations pour ces cartes, y compris la GT94. Les bruits de contact avec le terrain, les accessoires et les interactions du jeu ne sont pas simulés intégralement. F3 et F5 donnent les commandes propres à ces moteurs. Sur les dix profils classiques on règle le bloc, l’admission, l’échappement, les conduits et l’absorption. Sur la GT94 on règle les sources du mélange d’habitacle. Utiliser **Enregistrer pour ce moteur** pour garder le réglage. Les éditions restent locales à Fairlady.
 
 ### Vérification des recettes
+
+Le test `z31_july` rejoue les commandes de `Z31-17-juillet-0.6.0-r2.flac` avec la simulation à 240 Hz et des blocs de 1 024 trames à 48 kHz. Il vérifie les niveaux, le verrouillage en quatrième et la reprise en deuxième. Pour exiger en plus une correspondance exacte sur la plateforme de référence, décoder le FLAC en PCM stéréo signé 16 bits little-endian sans filtre et fournir le fichier obtenu comme unique argument à `z31_july`.
 
 Le test `original_signals` rejoue les 28 secondes de pédale des deux Z31 et des deux V8 K10. Il compare les niveaux de chaque seconde aux rendus originaux avant les fondus et l’encodage. La tolérance couvre les différences de calcul entre plateformes. Pour une comparaison échantillon par échantillon sur le même compilateur, passer un répertoire existant à `bank_check`. Les fichiers de 0 à 3 sont respectivement la Z31 Legacy, la Z31 V8, le 350 et le 6,2 en mono flottant 32 bits à 48 kHz.
 

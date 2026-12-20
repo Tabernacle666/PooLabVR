@@ -37,6 +37,7 @@ enum class ModuleType : std::uint8_t {
 };
 
 struct PowertrainConfig {
+    bool julyPowertrain = false;  // Z31 0.6.0-r2
     float idleRpm = 850.0f;
     float converterCouplingRpm = 650.0f;
     float converterStallRpm = 2150.0f;
@@ -306,6 +307,8 @@ private:
     void UpdateShift(float dtSeconds);
     void UpdateTransmissionLogic(float dtSeconds);
     void UpdateGasPath(float dtSeconds);
+    void UpdateGasPath06(float dtSeconds);
+    void UpdateTransmissionLogic06(float dtSeconds);
     void UpdateShaftKinematics();
     void UpdateConverterAndVehicle(float dtSeconds, float grossEngineTorqueNm, float frictionTorqueNm);
     float PredictedRpmForGear(int gear) const;

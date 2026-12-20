@@ -32,11 +32,13 @@ int main(int argc,char** argv) {
         std::array<float,800> samples{};
         AudioMeters m;
         float peak=0, high=0;
-        const bool reference=(argc==2)&&int(r.preset)<4;
+        // Keep the original reference files numbered 0..3.
+        const int index=int(r.preset)-int(VehiclePreset::Fairlady300ZX);
+        const bool reference=(argc==2) && index>=0 && index<4;
         double energy=0;
         FILE* output=nullptr;
         if(reference && std::string(argv[1])!="--reference"){
-            output=std::fopen((std::string(argv[1])+"/"+std::to_string(int(r.preset))+".raw").c_str(),"wb");
+            output=std::fopen((std::string(argv[1])+"/"+std::to_string(index)+".raw").c_str(),"wb");
             check(output!=nullptr);
         }
         for(int n=0;n<(reference?28:6)*120;++n){
@@ -62,7 +64,7 @@ int main(int argc,char** argv) {
                     if(output)check(std::fwrite(&y,sizeof(float),1,output)==1);
                 }
                 if(n%120==119) {
-                    const auto expected=referenceRms[int(r.preset)][n/120];
+                    const auto expected=referenceRms[index][n/120];
                     check(std::abs(std::sqrt(energy/48000.)-expected)<.001+expected*.04);
                     energy=0.;
                 }

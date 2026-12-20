@@ -6,17 +6,18 @@
 
 namespace fairlady {
 enum class VehiclePreset {
-    Fairlady300ZX, Z31Eight, ChevyK10_1978, ChevyK10_62IDI, ChevyK10_6BT59,
+    Z31July, Fairlady300ZX, Z31Eight, ChevyK10_1978, ChevyK10_62IDI, ChevyK10_6BT59,
     GT94, BigRed, FourTrax, XL500R, Civic, Ford300, Japan, F190, Backhoe, Berco, SPX
 };
 struct Recipe {
     VehiclePreset preset;
     const wchar_t *key, *name, *detail;
-    // No engine model for the five native Fairlady presets.
+    // No engine model for the six native Fairlady presets.
     OASIS::VehicleLab::EngineModel model{};
     float idle{}, torqueNm{}, massKg{}, finalDrive{};
 };
 inline constexpr Recipe bank[] = {
+    {VehiclePreset::Z31July,L"Z31_060_R2",L"Z31 · 17 juillet",L"1988  ·  V6 2,96 L turbo"},
     {VehiclePreset::Fairlady300ZX,L"300ZX_1988_TT",L"Z31 Legacy",L"1988  ·  V6 2,96 L turbo"},
     {VehiclePreset::Z31Eight,L"Z31_EIGHT",L"Z31 V8",L"2,96 L turbo  ·  8 cylindres"},
     {VehiclePreset::ChevyK10_1978,L"CHEVY_K10_1978_350",L"K10 1978 · 350",L"V8 5,7 L  ·  4 corps  ·  TH350"},

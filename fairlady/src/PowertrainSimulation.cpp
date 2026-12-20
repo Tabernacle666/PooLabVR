@@ -163,8 +163,9 @@ float PowertrainSimulation::TorqueAtRpm(float rpm) const {
     const float broadPeak = std::exp(-std::pow((x - peakFraction) / width, 2.0f));
     const float lowReference = config_.combustionType == EngineCombustionType::SparkIgnition ? 1300.0f : 900.0f;
     const float lowEnd = std::clamp(rpm / lowReference, 0.20f, 1.0f);
-    const float highStart = config_.redlineRpm * (config_.combustionType == EngineCombustionType::SparkIgnition ? 0.80f : 0.76f);
-    const float highSpan = std::max(450.0f, config_.redlineRpm - highStart);
+    const float highStart = config_.julyPowertrain ? 5200.0f : config_.redlineRpm * (config_.combustionType == EngineCombustionType::SparkIgnition ? 0.80f : 0.76f);
+    // 0.6.0-r2 uses a fixed 5200..6700 rpm torque falloff.
+    const float highSpan = config_.julyPowertrain ? 1500.0f : std::max(450.0f, config_.redlineRpm - highStart);
     const float highFalloff = 1.0f - 0.34f * std::pow(std::max(0.0f, (rpm - highStart) / highSpan), 1.4f);
     return config_.peakTorqueNm * (0.56f + 0.44f * broadPeak) * lowEnd * std::max(0.45f, highFalloff);
 }
@@ -230,6 +231,276 @@ void PowertrainSimulation::UpdateShift(float dtSeconds) {
         state_.shiftTorqueFactor = 1.0f;
         state_.gearTime = 0.0f;
     }
+}
+
+// Original 0.6.0-r2 shift map and air/fuel/turbo simulation. Both feed
+// the sound through the actual shaft speeds and combustion load.
+void PowertrainSimulation::UpdateTransmissionLogic06(float dtSeconds) {
+    state_.kickdownCooldown = std::max(0.0f, state_.kickdownCooldown - dtSeconds);
+
+    if (state_.throttle < 0.36f) {
+        state_.kickdownRearmTime += dtSeconds;
+        if (state_.kickdownRearmTime >= 0.42f) {
+            state_.kickdownArmed = true;
+            state_.kickdownStage = 0;
+        }
+    } else {
+        state_.kickdownRearmTime = 0.0f;
+    }
+
+    if (!HasCompleteDrivetrain() || !state_.engineRunning || state_.rpm <= config_.converterCouplingRpm) {
+        state_.gear = 0;
+        state_.kickdownDemandTime = 0.0f;
+        state_.upshiftDemandTime = 0.0f;
+        return;
+    }
+    if (state_.gear == 0 && !state_.shifting) {
+        state_.gear = 1;
+        state_.gearTime = 0.0f;
+        state_.kickdownCooldown = 0.65f;
+        return;
+    }
+    if (state_.shifting) return;
+
+    const float t = state_.throttle;
+    const float speedKmh = SpeedKmh();
+
+    // Deliberate kickdown: one request per throttle press, then rearm below 36%.
+    const bool kickdownRequest = t > 0.62f && speedKmh > 18.0f;
+    state_.kickdownDemandTime = kickdownRequest ? state_.kickdownDemandTime + dtSeconds : 0.0f;
+    if (state_.kickdownArmed && state_.kickdownCooldown <= 0.0f && state_.kickdownDemandTime >= 0.24f) {
+        int target = state_.gear;
+        if (t > 0.94f && state_.gear >= 3 && PredictedRpmForGear(2) < config_.redlineRpm * 0.95f) {
+            target = 2;
+            state_.kickdownStage = 2;
+        } else if (state_.gear == std::clamp(config_.gearCount, 1, 4) && state_.gear > 2 &&
+                   PredictedRpmForGear(state_.gear - 1) < config_.redlineRpm * 0.93f) {
+            target = state_.gear - 1;
+            state_.kickdownStage = 1;
+        } else if (t > 0.90f && state_.gear == 3 && PredictedRpmForGear(2) < config_.redlineRpm * 0.93f) {
+            target = 2;
+            state_.kickdownStage = 2;
+        }
+        if (target != state_.gear) {
+            state_.kickdownArmed = false;
+            BeginShift(target);
+            return;
+        }
+        // A high-throttle launch is not a deferred kickdown request. Consume the latch now
+        // so the box does not upshift to third and immediately fall back to second.
+        if (state_.gear < 3) {
+            state_.kickdownArmed = false;
+            state_.kickdownDemandTime = 0.0f;
+        }
+    }
+
+    if (state_.gearTime < config_.minimumGearHoldSeconds) return;
+
+    // Upshift speed maps are load-aware and require a sustained decision.
+    if (state_.gear >= 1 && state_.gear < std::clamp(config_.gearCount, 1, 4)) {
+        const std::size_t index = static_cast<std::size_t>(state_.gear - 1);
+        const float mapBlend = std::pow(t, 2.15f);
+        const float targetSpeed = config_.upshiftLowKmh[index] +
+                                  (config_.upshiftHighKmh[index] - config_.upshiftLowKmh[index]) * mapBlend;
+        const int nextGear = state_.gear + 1;
+        const float predicted = PredictedRpmForGear(nextGear);
+        const float nextForce = AvailableWheelForceForGear(nextGear);
+        const float required = state_.roadLoadForceN + 120.0f;
+        const bool forceMargin = nextForce > required || t < 0.28f;
+        const bool request = speedKmh > targetSpeed && predicted > 1050.0f && forceMargin;
+        state_.upshiftDemandTime = request ? state_.upshiftDemandTime + dtSeconds : 0.0f;
+        const float dwell = t < 0.35f ? 0.52f : 0.30f;
+        if (state_.upshiftDemandTime >= dwell) {
+            BeginShift(nextGear);
+            return;
+        }
+    }
+
+    // Normal load downshift with wide hysteresis, distinct from kickdown.
+    if (state_.gear > 1 && state_.kickdownCooldown <= 0.0f) {
+        const std::array<float, 4> baseDown{0.0f, 13.0f, 27.0f, 46.0f};
+        const float threshold = baseDown[static_cast<std::size_t>(state_.gear - 1)] + t * 13.0f;
+        const bool lugging = state_.rpm < 1080.0f && t > 0.22f;
+        const bool request = speedKmh < threshold || lugging;
+        state_.downshiftDemandTime = request ? state_.downshiftDemandTime + dtSeconds : 0.0f;
+        if (state_.downshiftDemandTime >= 0.44f && PredictedRpmForGear(state_.gear - 1) < config_.redlineRpm * 0.92f) {
+            BeginShift(state_.gear - 1);
+        }
+    }
+}
+
+void PowertrainSimulation::UpdateGasPath06(float dtSeconds) {
+    const float maxTurboRpm = std::max(10000.0f, config_.turboMaximumRpm);
+    const float inertia = std::max(1.0e-7f, config_.turboShaftInertiaKgM2);
+    float turboOmega = std::max(0.0f, state_.turboRpm) * kTwoPi / 60.0f;
+
+    if (!state_.engineRunning) {
+        state_.fuelDemand = ExpApproach(state_.fuelDemand, 0.0f, 8.0f, dtSeconds);
+        state_.fuelFlowGps = ExpApproach(state_.fuelFlowGps, 0.0f, 8.0f, dtSeconds);
+        state_.airFlowGps = ExpApproach(state_.airFlowGps, 0.0f, 5.0f, dtSeconds);
+        state_.wastegateOpen = ExpApproach(state_.wastegateOpen, 1.0f, 6.0f, dtSeconds);
+
+        state_.turbinePowerW = 0.0f;
+        state_.compressorPowerW = 0.0f;
+        state_.turboBearingPowerW = config_.turboBearingLossWatts +
+            config_.turboBearingLossCoeff * turboOmega * turboOmega;
+        const float bearingTorque = state_.turboBearingPowerW / std::max(220.0f, turboOmega);
+        state_.turboAngularAccelerationRadS2 = -bearingTorque / inertia;
+        turboOmega = std::max(0.0f, turboOmega + state_.turboAngularAccelerationRadS2 * dtSeconds);
+        state_.turboRpm = turboOmega * 60.0f / kTwoPi;
+        state_.turboSpool = std::clamp(state_.turboRpm / maxTurboRpm, 0.0f, 1.0f);
+        state_.compressorPressureRatio = 1.0f;
+
+        state_.manifoldPressureBar = ExpApproach(state_.manifoldPressureBar, -0.65f, 4.0f, dtSeconds);
+        state_.exhaustPressureBar = ExpApproach(state_.exhaustPressureBar, 0.0f, 4.0f, dtSeconds);
+        state_.intakeTemperatureK = ExpApproach(state_.intakeTemperatureK, kAmbientTemperatureK, 1.5f, dtSeconds);
+        state_.exhaustTemperatureK = ExpApproach(state_.exhaustTemperatureK, 295.0f, 1.2f, dtSeconds);
+        state_.combustionLoad = 0.0f;
+        return;
+    }
+
+    const float idleFuel = std::clamp((config_.idleRpm + 90.0f - state_.rpm) / 520.0f, 0.0f, 0.19f);
+    const float requestedFuel = std::clamp(state_.throttle + idleFuel, 0.0f, 1.0f);
+    state_.fuelDemand = ExpApproach(state_.fuelDemand, requestedFuel,
+                                    requestedFuel > state_.fuelDemand ? 11.0f : 6.0f, dtSeconds);
+
+    const float rpmNorm = std::clamp(state_.rpm / config_.redlineRpm, 0.0f, 1.0f);
+    const float speedNorm = std::clamp(state_.turboRpm / maxTurboRpm, 0.0f, 1.05f);
+
+    if (!config_.turboEnabled) {
+        state_.turboRpm = 0.0f;
+        state_.turboSpool = 0.0f;
+        state_.turboAngularAccelerationRadS2 = 0.0f;
+        state_.turbinePowerW = 0.0f;
+        state_.compressorPowerW = 0.0f;
+        state_.turboBearingPowerW = 0.0f;
+        state_.wastegateOpen = 1.0f;
+        const float vacuumBar = -0.68f * std::pow(std::clamp(1.0f - state_.fuelDemand, 0.0f, 1.0f), 1.35f);
+        state_.manifoldPressureBar = ExpApproach(state_.manifoldPressureBar, vacuumBar, 5.2f, dtSeconds);
+        state_.compressorPressureRatio = 1.0f;
+    }
+
+    // Fuel is the driver's direct demand. The command is scaled by the amount of
+    // charge this displacement can consume at the current RPM and at the configured
+    // compressor-map ceiling. It is never translated directly into RPM or torque.
+    // Air remains a separate constrained result and therefore can temporarily limit
+    // how much of the demanded fuel is actually burned.
+    const float sweptVolumeM3PerSecond = config_.engineDisplacementL * 0.001f *
+        std::max(0.0f, state_.rpm) / 120.0f * std::clamp(config_.volumetricEfficiency, 0.35f, 1.25f);
+    const float potentialPressureRatio = config_.turboEnabled
+        ? 1.0f + std::max(0.0f, config_.turboCompressorMapMaxBoostBar)
+        : 1.0f;
+    const float potentialAirGps = sweptVolumeM3PerSecond * kAirDensity * potentialPressureRatio * 1000.0f;
+    const float potentialFuelGps = std::min(config_.maximumFuelFlowGps,
+        potentialAirGps / 14.7f);
+    const float idleFuelGps = 0.20f + idleFuel * 0.72f;
+    const float pedalFuelFraction = std::pow(std::clamp(state_.fuelDemand, 0.0f, 1.0f), 1.80f);
+    const float fuelTargetGps = idleFuelGps + pedalFuelFraction * potentialFuelGps;
+    state_.fuelFlowGps = ExpApproach(state_.fuelFlowGps, fuelTargetGps,
+                                    fuelTargetGps > state_.fuelFlowGps ? 10.0f : 6.0f, dtSeconds);
+
+    const float compressorFlowWindow = std::clamp(0.42f + 0.58f * rpmNorm, 0.30f, 1.0f);
+    const float availableBoostBar = (config_.turboEnabled ? config_.turboCompressorMapMaxBoostBar : 0.0f) *
+        std::pow(std::clamp(speedNorm, 0.0f, 1.0f), 2.10f) *
+        (0.85f + 0.15f * compressorFlowWindow);
+    const float boostDemand = (config_.turboEnabled ? config_.wastegateTargetBoostBar : 0.0f) *
+        std::clamp((state_.fuelDemand - 0.18f) / 0.82f, 0.0f, 1.0f);
+    const float vacuumBar = -0.68f * std::pow(std::clamp(1.0f - state_.fuelDemand, 0.0f, 1.0f), 1.35f);
+    const float compressorManifoldTarget = availableBoostBar *
+        std::clamp(0.18f + 0.82f * state_.fuelDemand, 0.0f, 1.0f);
+    const float manifoldTarget = !config_.turboEnabled ? vacuumBar :
+        (state_.fuelDemand < 0.24f ? vacuumBar : std::max(vacuumBar, compressorManifoldTarget));
+    state_.manifoldPressureBar = ExpApproach(state_.manifoldPressureBar, manifoldTarget, 5.2f, dtSeconds);
+    state_.compressorPressureRatio = 1.0f + std::max(0.0f, state_.manifoldPressureBar);
+
+    const float intakeDensity = kAirDensity * state_.compressorPressureRatio *
+        (kAmbientTemperatureK / std::max(220.0f, state_.intakeTemperatureK));
+    const float maximumAirGps = sweptVolumeM3PerSecond * intakeDensity * 1000.0f;
+    const float requestedAirGps = state_.fuelFlowGps * 14.7f;
+    const float idleAirGps = 4.2f + 0.0026f * state_.rpm;
+    const float airTargetGps = std::max(idleAirGps, std::min(requestedAirGps, maximumAirGps));
+    state_.airFlowGps = ExpApproach(state_.airFlowGps, airTargetGps,
+                                    airTargetGps > state_.airFlowGps ? 8.0f : 5.0f, dtSeconds);
+
+    const float burnableFuelGps = std::min(state_.fuelFlowGps, state_.airFlowGps / 14.7f);
+    // Load is referenced to the fuel that the air currently trapped by the engine
+    // could support, not to an arbitrary global injector number. This closes the
+    // low-RPM load loop and lets vehicle mass be felt at the crankshaft.
+    const float fullLoadFuelAtOperatingPoint = std::max(0.20f, maximumAirGps / 14.7f);
+    state_.combustionLoad = std::clamp(burnableFuelGps / fullLoadFuelAtOperatingPoint, 0.0f, 1.0f);
+
+    const float compressorHeatingK = std::max(0.0f, state_.manifoldPressureBar) * 72.0f;
+    const float intakeTargetK = kAmbientTemperatureK + compressorHeatingK * 0.42f;
+    const float exhaustTargetK = 410.0f + 500.0f * state_.combustionLoad +
+                                 115.0f * rpmNorm * std::clamp(state_.engineLoad, 0.0f, 1.2f);
+    state_.intakeTemperatureK = ExpApproach(state_.intakeTemperatureK, intakeTargetK, 2.8f, dtSeconds);
+    state_.exhaustTemperatureK = ExpApproach(state_.exhaustTemperatureK, exhaustTargetK, 2.2f, dtSeconds);
+
+    const float exhaustMassKgS = std::max(0.0f, state_.airFlowGps + burnableFuelGps) * 0.001f;
+    const float flowNorm = std::clamp(exhaustMassKgS / 0.27f, 0.0f, 1.6f);
+    const float exhaustPressureTarget = 0.03f + flowNorm *
+        (0.36f + 0.78f * (1.0f - state_.wastegateOpen));
+    state_.exhaustPressureBar = ExpApproach(state_.exhaustPressureBar, exhaustPressureTarget, 6.0f, dtSeconds);
+
+    if (!config_.turboEnabled) {
+        state_.turboRpm = 0.0f;
+        state_.turboSpool = 0.0f;
+        state_.turboAngularAccelerationRadS2 = 0.0f;
+        state_.turbinePowerW = 0.0f;
+        state_.compressorPowerW = 0.0f;
+        state_.turboBearingPowerW = 0.0f;
+        state_.wastegateOpen = 1.0f;
+        return;
+    }
+
+    const float turbinePressureRatio = 1.0f + std::max(0.0f, state_.exhaustPressureBar);
+    const float turbineTemperatureDropFactor = 1.0f - std::pow(1.0f / turbinePressureRatio,
+        (kGammaAir - 1.0f) / kGammaAir);
+    const float turbineSpecificWork = kCpAir * state_.exhaustTemperatureK *
+        turbineTemperatureDropFactor * std::clamp(config_.turboTurbineEfficiency, 0.05f, 0.90f);
+    const float turbineCapture = 0.16f + 0.84f * std::sqrt(std::clamp(speedNorm, 0.0f, 1.0f));
+    const float rawTurbinePowerW = exhaustMassKgS * turbineSpecificWork * turbineCapture;
+
+    const float airMassKgS = std::max(0.0f, state_.airFlowGps) * 0.001f;
+    const float compressorTemperatureRise = kAmbientTemperatureK *
+        (std::pow(std::max(1.0f, state_.compressorPressureRatio),
+                  (kGammaAir - 1.0f) / kGammaAir) - 1.0f);
+    state_.compressorPowerW = airMassKgS * kCpAir * compressorTemperatureRise /
+        std::clamp(config_.turboCompressorEfficiency, 0.05f, 0.90f);
+    state_.turboBearingPowerW = config_.turboBearingLossWatts +
+        config_.turboBearingLossCoeff * turboOmega * turboOmega;
+
+    // The wastegate controller asks for the turbine power needed to reach and
+    // then hold the shaft speed that corresponds to the requested boost. This
+    // gives the turbo a genuine equilibrium instead of letting a normalized
+    // spool variable crawl forever toward a hard limit.
+    const float mapFactor = config_.turboCompressorMapMaxBoostBar *
+        (0.85f + 0.15f * compressorFlowWindow);
+    const float desiredSpeedNorm = mapFactor > 0.001f
+        ? std::pow(std::clamp(boostDemand / mapFactor, 0.0f, 1.0f), 1.0f / 2.10f)
+        : 0.0f;
+    const float desiredOmega = desiredSpeedNorm * maxTurboRpm * kTwoPi / 60.0f;
+    const float desiredAngularAcceleration = std::clamp((desiredOmega - turboOmega) * 2.0f,
+                                                        -3500.0f, 3500.0f);
+    const float desiredNetPowerW = desiredAngularAcceleration * inertia * std::max(650.0f, turboOmega);
+    const float requiredTurbinePowerW = std::max(0.0f, state_.compressorPowerW +
+        state_.turboBearingPowerW + desiredNetPowerW);
+    const float requiredFraction = rawTurbinePowerW > 1.0f
+        ? std::clamp(requiredTurbinePowerW / rawTurbinePowerW, 0.0f, 1.0f)
+        : 1.0f;
+    const float wastegateTarget = std::clamp((1.0f - requiredFraction) / 0.90f, 0.0f, 1.0f);
+    state_.wastegateOpen = ExpApproach(state_.wastegateOpen, wastegateTarget,
+                                      config_.wastegateResponseHz, dtSeconds);
+    state_.turbinePowerW = rawTurbinePowerW * (1.0f - 0.90f * state_.wastegateOpen);
+
+    const float netTurboPowerW = state_.turbinePowerW - state_.compressorPowerW - state_.turboBearingPowerW;
+    const float shaftTorqueNm = netTurboPowerW / std::max(650.0f, turboOmega);
+    state_.turboAngularAccelerationRadS2 = std::clamp(shaftTorqueNm / inertia, -7000.0f, 7000.0f);
+    turboOmega = std::max(0.0f, turboOmega + state_.turboAngularAccelerationRadS2 * dtSeconds);
+    const float maxOmega = maxTurboRpm * kTwoPi / 60.0f;
+    turboOmega = std::min(turboOmega, maxOmega);
+    state_.turboRpm = turboOmega * 60.0f / kTwoPi;
+    state_.turboSpool = std::clamp(state_.turboRpm / maxTurboRpm, 0.0f, 1.0f);
 }
 
 void PowertrainSimulation::UpdateTransmissionLogic(float dtSeconds) {
@@ -915,7 +1186,14 @@ void PowertrainSimulation::UpdateConverterAndVehicle(float dtSeconds, float gros
 void PowertrainSimulation::Update(float dtSeconds) {
     dtSeconds = std::clamp(dtSeconds, 0.0f, 0.05f);
     UpdateShaftKinematics();
-    UpdateGasPath(dtSeconds);
+    if (config_.julyPowertrain) {
+        UpdateGasPath06(dtSeconds);
+        // Expose the older model's values to the modern instruments.
+        state_.actualAfr = state_.fuelFlowGps > 0.f ? state_.airFlowGps / state_.fuelFlowGps : 0.f;
+        state_.compressorOutletPressureBar = state_.compressorPressureRatio - 1.f;
+    } else {
+        UpdateGasPath(dtSeconds);
+    }
 
     if (!state_.engineRunning) {
         state_.rpm = MoveToward(state_.rpm, 0.0f, 900.0f * dtSeconds);
@@ -938,7 +1216,8 @@ void PowertrainSimulation::Update(float dtSeconds) {
         if (state_.rpm >= config_.idleRpm * 0.92f) state_.starterActive = false;
     }
 
-    UpdateTransmissionLogic(dtSeconds);
+    if (config_.julyPowertrain) UpdateTransmissionLogic06(dtSeconds);
+    else UpdateTransmissionLogic(dtSeconds);
     UpdateShift(dtSeconds);
     UpdateShaftKinematics();
 
@@ -952,7 +1231,9 @@ void PowertrainSimulation::Update(float dtSeconds) {
     const float frictionTorque = 15.0f + 0.0042f * state_.rpm;
     const float manifoldVacuumBar = std::max(0.0f, -state_.manifoldPressureBar);
     const float pumpingTorque = state_.rpm > config_.idleRpm
-        ? manifoldVacuumBar * (8.0f + 0.0062f * state_.rpm)
+        ? (config_.julyPowertrain
+            ? (1.0f - state_.throttle) * (6.0f + 0.0046f * state_.rpm)
+            : manifoldVacuumBar * (8.0f + 0.0062f * state_.rpm))
         : 0.0f;
     const float totalFriction = (frictionTorque + pumpingTorque) * config_.parasiticLossScale;
 

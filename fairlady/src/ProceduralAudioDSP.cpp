@@ -172,7 +172,8 @@ void ProceduralAudioDSP::MixerProcessState::Reset() {
     tailEnvelope = 0.0f;
 }
 
-ProceduralAudioDSP::ProceduralAudioDSP(float sampleRate) : sampleRate_(sampleRate) {
+ProceduralAudioDSP::ProceduralAudioDSP(float sampleRate, TurboModel turbo)
+    : turboModel_(turbo), sampleRate_(sampleRate) {
     Reset();
 }
 
@@ -695,211 +696,253 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
                               std::exp(-p.exhaust.wallLossNepersPerM * p.exhaust.tailpipeLengthM);
         float tailpipeAir = tailGas * p.exhaust.tailpipeRadiationEfficiency;
 
-        // TURBO FLOW ACOUSTICS + STRUCTURE PATHS.
-        // The compressor is a chain of physical excitations and propagation
-        // elements: convected eddies at the inducer, tip leakage, periodic blade
-        // loading, diffuser/volute interaction, surge/choke and the actual duct
-        // network. No standalone "turbo note" is mixed into the output.
-        const int compressorMainBlades = std::max(1, p.turbo.compressorBladeCount);
-        const int compressorTotalBlades = compressorMainBlades +
-            std::max(0, p.turbo.compressorSplitterBladeCount);
-        const float compressorBladeHz = smooth_.turboRpm / 60.0f *
-            static_cast<float>(compressorTotalBlades);
-        const float turbineBladeHz = smooth_.turboRpm / 60.0f *
-            static_cast<float>(std::max(1, p.turbo.turbineBladeCount));
-        const float shaftHz = smooth_.turboRpm / 60.0f;
-        const float turboRunGate = target.engineRunning && smooth_.turboRpm > 250.0f ? 1.0f : 0.0f;
+        std::array<float, kWaveStageCount> stages{};
+        float turboAir, turboDiagnostic;
+        if (turboModel_ == TurboModel::Housing06) {
+            // 0.6.0-r2 routes compressor and turbine excitations to the
+            // housing only. No compressor duct is mixed into the intake.
+            // TURBO HOUSING PATHS.
+            const float compressorBladeHz = smooth_.turboRpm / 60.0f *
+                static_cast<float>(std::max(1, p.turbo.compressorBladeCount));
+            const float turbineBladeHz = smooth_.turboRpm / 60.0f *
+                static_cast<float>(std::max(1, p.turbo.turbineBladeCount));
+            const float shaftHz = smooth_.turboRpm / 60.0f;
 
-        const float inletDensityKgM3 = GasDensity(smooth_.intakeTemperatureK);
-        const float inducerAreaM2 = CrossSection(p.turbo.compressorInducerDiameterM);
-        const float inletDuctAreaM2 = CrossSection(p.turbo.inletDuctDiameterM);
-        const float compressorMassFlowKgS = std::max(0.0f, smooth_.compressorCorrectedFlowKgS > 0.0f
-            ? smooth_.compressorCorrectedFlowKgS
-            : smooth_.throttleAirFlowGps * 0.001f);
-        const float inducerVelocityMps = compressorMassFlowKgS /
-            std::max(1.0e-6f, inletDensityKgM3 * inducerAreaM2);
-        const float inletVelocityMps = compressorMassFlowKgS /
-            std::max(1.0e-6f, inletDensityKgM3 * inletDuctAreaM2);
-        const float dynamicPressurePa = 0.5f * inletDensityKgM3 * inducerVelocityMps * inducerVelocityMps;
-        const float compressorPressureRisePa = std::max(0.0f,
-            smooth_.compressorOutletPressureBar) * 100000.0f;
-        const float flowPresence = std::clamp(compressorMassFlowKgS / 0.008f, 0.0f, 1.0f);
-        const float flowAuthority = turboRunGate *
-            std::clamp(dynamicPressurePa / 4200.0f, 0.0f, 2.5f) *
-            std::sqrt(std::clamp(compressorPressureRisePa / 85000.0f, 0.0f, 2.0f));
+            const float massFlowNorm = std::clamp(smooth_.airFlowGps / 300.0f, 0.0f, 1.5f);
+            const float pressureRatio = std::max(1.0f, 1.0f + smooth_.manifoldPressureBar);
+            // Frequencies above the representable audio band are not clamped back into
+            // the band. Clamping created the identical artificial whistles reported in
+            // v0.5.0. An unrepresentable blade-pass source contributes zero here.
+            const float compressorExcitation = BandLimitedSine(turboCompressorPhase_, compressorBladeHz) *
+                massFlowNorm * std::clamp(pressureRatio - 1.0f, 0.0f, 1.5f);
+            const float turbineExcitation = BandLimitedSine(turboTurbinePhase_, turbineBladeHz) *
+                std::clamp(smooth_.exhaustPressureBar, 0.0f, 1.8f) * 0.72f;
 
-        // Convected turbulence is represented by deterministic eddy bands. Their
-        // centre frequencies move with local velocity / eddy scale, while energy
-        // comes from dynamic pressure. This is not a fixed white-noise bed.
-        static constexpr std::array<float, kTurboTurbulenceBands> eddyScaleFractions{
-            0.020f, 0.032f, 0.052f, 0.085f, 0.140f, 0.230f, 0.380f, 0.620f};
-        float inducerTurbulence = 0.0f;
-        std::array<float, kTurboTurbulenceBands> turbulenceBands{};
-        for (std::size_t band = 0; band < kTurboTurbulenceBands; ++band) {
-            const float eddyScaleM = std::max(0.00018f,
-                p.turbo.compressorInducerDiameterM * eddyScaleFractions[band]);
-            const float centreHz = std::clamp(inducerVelocityMps /
-                std::max(0.0002f, kTwoPi * eddyScaleM), 45.0f, sampleRate_ * 0.40f);
-            const float lowHz = std::clamp(centreHz * 0.52f, 18.0f, sampleRate_ * 0.38f);
-            const float highHz = std::clamp(centreHz * 1.85f, lowHz + 8.0f, sampleRate_ * 0.44f);
-            const float lowCoeff = 1.0f - std::exp(-kTwoPi * lowHz / sampleRate_);
-            const float highCoeff = 1.0f - std::exp(-kTwoPi * highHz / sampleRate_);
-            const float noise = DeterministicNoise(band);
-            turboNoiseLow_[band] += (noise - turboNoiseLow_[band]) * lowCoeff;
-            turboNoiseHigh_[band] += (noise - turboNoiseHigh_[band]) * highCoeff;
-            const float bandPressure = turboNoiseHigh_[band] - turboNoiseLow_[band];
-            const float scaleWeight = 1.0f / std::sqrt(1.0f + static_cast<float>(band));
-            turbulenceBands[band] = bandPressure * scaleWeight;
-            inducerTurbulence += turbulenceBands[band];
+            const float thermalEccentricity = std::max(0.0f, smooth_.exhaustTemperatureK -
+                p.turbo.thermalClearanceStartK) * p.turbo.thermalEccentricityPerK;
+            const float effectiveEccentricity = std::max(0.0f, p.turbo.eccentricityM + thermalEccentricity);
+            const float shaftOmega = smooth_.turboRpm * kTwoPi / 60.0f;
+            const float imbalanceForceN = std::max(0.0f, p.turbo.imbalanceMassKg) *
+                                          effectiveEccentricity * shaftOmega * shaftOmega;
+            localMeters.turboImbalanceForceN = std::max(localMeters.turboImbalanceForceN, imbalanceForceN);
+            const float imbalanceExcitation = BandLimitedSine(turboShaftPhase_, shaftHz) *
+                                              (imbalanceForceN / kReferenceTurboForceN);
+            const float turboStructureSource = compressorExcitation + turbineExcitation + imbalanceExcitation;
+            turboAir = turboHousingMode_.Process(turboStructureSource) *
+                             p.turbo.housingRadiationEfficiency;
+            turboDiagnostic = turboAir;
+        } else {
+            // TURBO FLOW ACOUSTICS + STRUCTURE PATHS.
+            // The compressor is a chain of physical excitations and propagation
+            // elements: convected eddies at the inducer, tip leakage, periodic blade
+            // loading, diffuser/volute interaction, surge/choke and the actual duct
+            // network. No standalone "turbo note" is mixed into the output.
+            const int compressorMainBlades = std::max(1, p.turbo.compressorBladeCount);
+            const int compressorTotalBlades = compressorMainBlades +
+                std::max(0, p.turbo.compressorSplitterBladeCount);
+            const float compressorBladeHz = smooth_.turboRpm / 60.0f *
+                static_cast<float>(compressorTotalBlades);
+            const float turbineBladeHz = smooth_.turboRpm / 60.0f *
+                static_cast<float>(std::max(1, p.turbo.turbineBladeCount));
+            const float shaftHz = smooth_.turboRpm / 60.0f;
+            const float turboRunGate = target.engineRunning && smooth_.turboRpm > 250.0f ? 1.0f : 0.0f;
+
+            const float inletDensityKgM3 = GasDensity(smooth_.intakeTemperatureK);
+            const float inducerAreaM2 = CrossSection(p.turbo.compressorInducerDiameterM);
+            const float inletDuctAreaM2 = CrossSection(p.turbo.inletDuctDiameterM);
+            const float compressorMassFlowKgS = std::max(0.0f, smooth_.compressorCorrectedFlowKgS > 0.0f
+                ? smooth_.compressorCorrectedFlowKgS
+                : smooth_.throttleAirFlowGps * 0.001f);
+            const float inducerVelocityMps = compressorMassFlowKgS /
+                std::max(1.0e-6f, inletDensityKgM3 * inducerAreaM2);
+            const float inletVelocityMps = compressorMassFlowKgS /
+                std::max(1.0e-6f, inletDensityKgM3 * inletDuctAreaM2);
+            const float dynamicPressurePa = 0.5f * inletDensityKgM3 * inducerVelocityMps * inducerVelocityMps;
+            const float compressorPressureRisePa = std::max(0.0f,
+                smooth_.compressorOutletPressureBar) * 100000.0f;
+            const float flowPresence = std::clamp(compressorMassFlowKgS / 0.008f, 0.0f, 1.0f);
+            const float flowAuthority = turboRunGate *
+                std::clamp(dynamicPressurePa / 4200.0f, 0.0f, 2.5f) *
+                std::sqrt(std::clamp(compressorPressureRisePa / 85000.0f, 0.0f, 2.0f));
+
+            // Convected turbulence is represented by deterministic eddy bands. Their
+            // centre frequencies move with local velocity / eddy scale, while energy
+            // comes from dynamic pressure. This is not a fixed white-noise bed.
+            static constexpr std::array<float, kTurboTurbulenceBands> eddyScaleFractions{
+                0.020f, 0.032f, 0.052f, 0.085f, 0.140f, 0.230f, 0.380f, 0.620f};
+            float inducerTurbulence = 0.0f;
+            std::array<float, kTurboTurbulenceBands> turbulenceBands{};
+            for (std::size_t band = 0; band < kTurboTurbulenceBands; ++band) {
+                const float eddyScaleM = std::max(0.00018f,
+                    p.turbo.compressorInducerDiameterM * eddyScaleFractions[band]);
+                const float centreHz = std::clamp(inducerVelocityMps /
+                    std::max(0.0002f, kTwoPi * eddyScaleM), 45.0f, sampleRate_ * 0.40f);
+                const float lowHz = std::clamp(centreHz * 0.52f, 18.0f, sampleRate_ * 0.38f);
+                const float highHz = std::clamp(centreHz * 1.85f, lowHz + 8.0f, sampleRate_ * 0.44f);
+                const float lowCoeff = 1.0f - std::exp(-kTwoPi * lowHz / sampleRate_);
+                const float highCoeff = 1.0f - std::exp(-kTwoPi * highHz / sampleRate_);
+                const float noise = DeterministicNoise(band);
+                turboNoiseLow_[band] += (noise - turboNoiseLow_[band]) * lowCoeff;
+                turboNoiseHigh_[band] += (noise - turboNoiseHigh_[band]) * highCoeff;
+                const float bandPressure = turboNoiseHigh_[band] - turboNoiseLow_[band];
+                const float scaleWeight = 1.0f / std::sqrt(1.0f + static_cast<float>(band));
+                turbulenceBands[band] = bandPressure * scaleWeight;
+                inducerTurbulence += turbulenceBands[band];
+            }
+            const float inletContractionAuthority = std::clamp(
+                inducerVelocityMps / std::max(1.0f, inletVelocityMps), 0.55f, 3.0f);
+            inducerTurbulence *= flowAuthority * p.turbo.inducerTurbulenceEfficiency *
+                std::sqrt(inletContractionAuthority);
+
+            // Tip leakage is a pressure-driven secondary jet through the declared
+            // wheel-to-housing clearance. It emphasizes the smaller eddy scales but
+            // remains a turbulent band rather than a pure whistle.
+            const float clearanceRatio = std::clamp(p.turbo.compressorTipClearanceM /
+                std::max(0.002f, p.turbo.compressorExducerDiameterM), 0.0f, 0.05f);
+            const float tipLeakAuthority = turboRunGate *
+                std::clamp(compressorPressureRisePa / 90000.0f, 0.0f, 2.0f) *
+                std::clamp(clearanceRatio / 0.006f, 0.0f, 3.0f) *
+                std::clamp(smooth_.compressorTipMach, 0.0f, 1.8f) *
+                p.turbo.tipLeakageEfficiency;
+            const float tipLeakage = (0.48f * turbulenceBands[5] +
+                                      0.78f * turbulenceBands[6] +
+                                      1.00f * turbulenceBands[7]) * tipLeakAuthority;
+
+            // Blade loading is periodic pressure work. It colours and modulates the
+            // flow field; its declared efficiency is deliberately small so the result
+            // is not an isolated sine-wave siren.
+            const float compressorRipple = BandLimitedSine(turboCompressorPhase_, compressorBladeHz);
+            const float turbineRipple = BandLimitedSine(turboTurbinePhase_, turbineBladeHz);
+            const float bladeLoadingAuthority = turboRunGate *
+                flowPresence *
+                std::clamp(compressorPressureRisePa / 100000.0f, 0.0f, 1.8f) *
+                std::clamp(smooth_.compressorTipMach, 0.0f, 1.7f) *
+                p.turbo.bladeLoadingEfficiency;
+            const float bladeLoading = (0.76f * compressorRipple + 0.24f * turbineRipple) *
+                bladeLoadingAuthority;
+            const float bladeModulation = 1.0f +
+                std::clamp(p.turbo.bladeFlowModulationDepth, 0.0f, 0.65f) *
+                (0.65f * compressorRipple + 0.20f * turbineRipple);
+
+            // Surge is a low-frequency flow/pressure exchange with the charge volume;
+            // choke adds high-frequency turbulence only when the point approaches the
+            // high-flow boundary of the compressor map.
+            const float compressorPressureAuthority = std::clamp(
+                compressorPressureRisePa / 70000.0f, 0.0f, 1.5f);
+            const float surgeAuthority = SmoothStep01(std::clamp(
+                (0.22f - smooth_.compressorSurgeMargin) / 0.42f, 0.0f, 1.0f)) *
+                p.turbo.surgePulsationEfficiency * turboRunGate * compressorPressureAuthority;
+            const float chargeAreaM2 = CrossSection(p.turbo.chargePipeDiameterM);
+            const float equivalentChargeLengthM = p.turbo.chargePipeLengthM +
+                p.turbo.postIntercoolerLengthM +
+                p.turbo.intercoolerVolumeM3 / std::max(1.0e-5f, chargeAreaM2);
+            const float surgeHz = std::clamp(GasSpeedOfSound(smooth_.intakeTemperatureK) /
+                std::max(2.0f, 4.0f * equivalentChargeLengthM), 5.0f, 42.0f);
+            const float surgeOscillation = BandLimitedSine(turboSurgePhase_, surgeHz);
+            const float surgeFlow = surgeOscillation * surgeAuthority *
+                (0.36f + 0.64f * std::abs(inducerTurbulence));
+
+            const float chokeAuthority = SmoothStep01(std::clamp(
+                (0.20f - smooth_.compressorChokeMargin) / 0.36f, 0.0f, 1.0f)) *
+                p.turbo.chokeTurbulenceEfficiency * turboRunGate * flowPresence;
+            const float chokeFlow = (0.35f * turbulenceBands[4] +
+                                     0.72f * turbulenceBands[5] +
+                                     0.94f * turbulenceBands[6] +
+                                     1.15f * turbulenceBands[7]) * chokeAuthority;
+
+            const float inducerSource = (inducerTurbulence * bladeModulation + tipLeakage +
+                                         0.24f * bladeLoading + surgeFlow + chokeFlow);
+            const float currentIntakeC = std::max(180.0f, GasSpeedOfSound(smooth_.intakeTemperatureK));
+            const float turboInletDelaySamples = p.turbo.inletDuctLengthM / currentIntakeC * sampleRate_;
+            float turboInducerWave = turboInletDelay_.Process(inducerSource, turboInletDelaySamples);
+
+            // Diffuser: blade pressure field expands radially and converts velocity to
+            // pressure. Geometry supplies both delay and a real annular mode.
+            const float diffuserTravelM = std::max(0.002f,
+                0.5f * (p.turbo.diffuserOuterDiameterM - p.turbo.compressorExducerDiameterM));
+            const float diffuserDelaySamples = diffuserTravelM / currentIntakeC * sampleRate_;
+            const float diffuserTransmission = InterfaceTransmission(
+                p.turbo.compressorExducerDiameterM,
+                std::max(p.turbo.compressorExducerDiameterM, p.turbo.diffuserOuterDiameterM));
+            float turboDiffuserWave = turboDiffuserDelay_.Process(
+                turboInducerWave * diffuserTransmission + bladeLoading,
+                diffuserDelaySamples);
+            turboDiffuserWave = 0.68f * turboDiffuserWave +
+                0.52f * turboDiffuserMode_.Process(turboDiffuserWave);
+
+            // Volute tongue: the rotating pressure field encounters a fixed geometric
+            // discontinuity once per blade passage. The result passes through the
+            // volute mode and remains coupled to the broadband flow.
+            const float tongueClearanceRatio = std::clamp(p.turbo.voluteTongueClearanceM /
+                std::max(0.002f, p.turbo.diffuserOuterDiameterM), 0.0f, 0.30f);
+            const float tongueAuthority = (1.0f - SmoothStep01(tongueClearanceRatio / 0.16f)) *
+                std::clamp(compressorPressureRisePa / 100000.0f, 0.0f, 1.8f) *
+                p.turbo.voluteTongueEfficiency * turboRunGate * flowPresence;
+            const float tonguePulse = BandLimitedSine(turboVolutePhase_, compressorBladeHz) *
+                tongueAuthority * (0.35f + 0.65f * std::abs(turboDiffuserWave));
+            const float volutePathM = std::max(0.015f, kPi * p.turbo.diffuserOuterDiameterM * 0.72f);
+            const float voluteDelaySamples = volutePathM / currentIntakeC * sampleRate_;
+            float turboVoluteWave = turboVoluteDelay_.Process(turboDiffuserWave + tonguePulse,
+                                                               voluteDelaySamples);
+            turboVoluteWave = 0.72f * turboVoluteWave +
+                0.46f * turboVoluteMode_.Process(turboVoluteWave);
+
+            // Charge pipe and intercooler are propagation elements. The intercooler
+            // volume creates a mode while core passages dissipate pressure-wave energy.
+            const float chargeDelaySamples = p.turbo.chargePipeLengthM / currentIntakeC * sampleRate_;
+            float turboChargePipeWave = turboChargePipeDelay_.Process(
+                turboVoluteWave * InterfaceTransmission(p.turbo.voluteOutletDiameterM,
+                                                        p.turbo.chargePipeDiameterM),
+                chargeDelaySamples);
+            const float intercoolerEquivalentLengthM = p.turbo.intercoolerVolumeM3 /
+                std::max(1.0e-5f, CrossSection(p.turbo.intercoolerHydraulicDiameterM));
+            const float intercoolerDelaySamples = std::clamp(intercoolerEquivalentLengthM /
+                currentIntakeC * sampleRate_, 1.0f, 8190.0f);
+            const float intercoolerLoss = std::clamp(p.turbo.intercoolerLoss, 0.0f, 0.96f);
+            float turboIntercoolerWave = turboIntercoolerDelay_.ProcessFeedback(
+                turboChargePipeWave, intercoolerDelaySamples,
+                0.18f * (1.0f - intercoolerLoss), 0.62f + 0.30f * intercoolerLoss);
+            turboIntercoolerWave = (0.62f * turboChargePipeWave +
+                0.44f * turboIntercoolerMode_.Process(turboIntercoolerWave)) *
+                (1.0f - 0.74f * intercoolerLoss);
+            const float postDelaySamples = p.turbo.postIntercoolerLengthM /
+                currentIntakeC * sampleRate_;
+            const float turboPostIntercoolerWave = turboPostIntercoolerDelay_.Process(
+                turboIntercoolerWave * InterfaceTransmission(p.turbo.chargePipeDiameterM,
+                                                             p.turbo.postIntercoolerDiameterM),
+                postDelaySamples);
+
+            const float turboDuctAir = turboDuctMode_.Process(turboPostIntercoolerWave) *
+                p.turbo.ductRadiationEfficiency;
+            intakeAir += turboDuctAir;
+
+            localMeters.turboInducerPeak = std::max(localMeters.turboInducerPeak, std::abs(turboInducerWave));
+            localMeters.turboTipLeakagePeak = std::max(localMeters.turboTipLeakagePeak, std::abs(tipLeakage));
+            localMeters.turboBladeLoadingPeak = std::max(localMeters.turboBladeLoadingPeak, std::abs(bladeLoading));
+            localMeters.turboVoluteTonguePeak = std::max(localMeters.turboVoluteTonguePeak, std::abs(tonguePulse));
+            localMeters.turboSurgePeak = std::max(localMeters.turboSurgePeak, std::abs(surgeFlow));
+            localMeters.turboChokePeak = std::max(localMeters.turboChokePeak, std::abs(chokeFlow));
+
+            // Separate structural path from explicit rotating imbalance/tolerance.
+            const float thermalEccentricity = std::max(0.0f, smooth_.exhaustTemperatureK -
+                p.turbo.thermalClearanceStartK) * p.turbo.thermalEccentricityPerK;
+            const float effectiveEccentricity = std::max(0.0f, p.turbo.eccentricityM + thermalEccentricity);
+            const float shaftOmega = smooth_.turboRpm * kTwoPi / 60.0f;
+            const float imbalanceForceN = std::max(0.0f, p.turbo.imbalanceMassKg) *
+                                          effectiveEccentricity * shaftOmega * shaftOmega;
+            localMeters.turboImbalanceForceN = std::max(localMeters.turboImbalanceForceN, imbalanceForceN);
+            const float imbalanceExcitation = BandLimitedSine(turboShaftPhase_, shaftHz) *
+                                              (imbalanceForceN / kReferenceTurboForceN);
+            const float turboStructureAir = turboHousingMode_.Process(imbalanceExcitation) *
+                                            p.turbo.housingRadiationEfficiency;
+            turboDiagnostic = turboPostIntercoolerWave + turboStructureAir;
+            turboAir = turboStructureAir;
+            stages[static_cast<std::size_t>(WaveStage::TurboInducer)] = turboInducerWave;
+            stages[static_cast<std::size_t>(WaveStage::TurboDiffuser)] = turboDiffuserWave;
+            stages[static_cast<std::size_t>(WaveStage::TurboVolute)] = turboVoluteWave;
+            stages[static_cast<std::size_t>(WaveStage::TurboChargePipe)] = turboChargePipeWave;
+            stages[static_cast<std::size_t>(WaveStage::TurboIntercooler)] = turboIntercoolerWave;
         }
-        const float inletContractionAuthority = std::clamp(
-            inducerVelocityMps / std::max(1.0f, inletVelocityMps), 0.55f, 3.0f);
-        inducerTurbulence *= flowAuthority * p.turbo.inducerTurbulenceEfficiency *
-            std::sqrt(inletContractionAuthority);
-
-        // Tip leakage is a pressure-driven secondary jet through the declared
-        // wheel-to-housing clearance. It emphasizes the smaller eddy scales but
-        // remains a turbulent band rather than a pure whistle.
-        const float clearanceRatio = std::clamp(p.turbo.compressorTipClearanceM /
-            std::max(0.002f, p.turbo.compressorExducerDiameterM), 0.0f, 0.05f);
-        const float tipLeakAuthority = turboRunGate *
-            std::clamp(compressorPressureRisePa / 90000.0f, 0.0f, 2.0f) *
-            std::clamp(clearanceRatio / 0.006f, 0.0f, 3.0f) *
-            std::clamp(smooth_.compressorTipMach, 0.0f, 1.8f) *
-            p.turbo.tipLeakageEfficiency;
-        const float tipLeakage = (0.48f * turbulenceBands[5] +
-                                  0.78f * turbulenceBands[6] +
-                                  1.00f * turbulenceBands[7]) * tipLeakAuthority;
-
-        // Blade loading is periodic pressure work. It colours and modulates the
-        // flow field; its declared efficiency is deliberately small so the result
-        // is not an isolated sine-wave siren.
-        const float compressorRipple = BandLimitedSine(turboCompressorPhase_, compressorBladeHz);
-        const float turbineRipple = BandLimitedSine(turboTurbinePhase_, turbineBladeHz);
-        const float bladeLoadingAuthority = turboRunGate *
-            flowPresence *
-            std::clamp(compressorPressureRisePa / 100000.0f, 0.0f, 1.8f) *
-            std::clamp(smooth_.compressorTipMach, 0.0f, 1.7f) *
-            p.turbo.bladeLoadingEfficiency;
-        const float bladeLoading = (0.76f * compressorRipple + 0.24f * turbineRipple) *
-            bladeLoadingAuthority;
-        const float bladeModulation = 1.0f +
-            std::clamp(p.turbo.bladeFlowModulationDepth, 0.0f, 0.65f) *
-            (0.65f * compressorRipple + 0.20f * turbineRipple);
-
-        // Surge is a low-frequency flow/pressure exchange with the charge volume;
-        // choke adds high-frequency turbulence only when the point approaches the
-        // high-flow boundary of the compressor map.
-        const float compressorPressureAuthority = std::clamp(
-            compressorPressureRisePa / 70000.0f, 0.0f, 1.5f);
-        const float surgeAuthority = SmoothStep01(std::clamp(
-            (0.22f - smooth_.compressorSurgeMargin) / 0.42f, 0.0f, 1.0f)) *
-            p.turbo.surgePulsationEfficiency * turboRunGate * compressorPressureAuthority;
-        const float chargeAreaM2 = CrossSection(p.turbo.chargePipeDiameterM);
-        const float equivalentChargeLengthM = p.turbo.chargePipeLengthM +
-            p.turbo.postIntercoolerLengthM +
-            p.turbo.intercoolerVolumeM3 / std::max(1.0e-5f, chargeAreaM2);
-        const float surgeHz = std::clamp(GasSpeedOfSound(smooth_.intakeTemperatureK) /
-            std::max(2.0f, 4.0f * equivalentChargeLengthM), 5.0f, 42.0f);
-        const float surgeOscillation = BandLimitedSine(turboSurgePhase_, surgeHz);
-        const float surgeFlow = surgeOscillation * surgeAuthority *
-            (0.36f + 0.64f * std::abs(inducerTurbulence));
-
-        const float chokeAuthority = SmoothStep01(std::clamp(
-            (0.20f - smooth_.compressorChokeMargin) / 0.36f, 0.0f, 1.0f)) *
-            p.turbo.chokeTurbulenceEfficiency * turboRunGate * flowPresence;
-        const float chokeFlow = (0.35f * turbulenceBands[4] +
-                                 0.72f * turbulenceBands[5] +
-                                 0.94f * turbulenceBands[6] +
-                                 1.15f * turbulenceBands[7]) * chokeAuthority;
-
-        const float inducerSource = (inducerTurbulence * bladeModulation + tipLeakage +
-                                     0.24f * bladeLoading + surgeFlow + chokeFlow);
-        const float currentIntakeC = std::max(180.0f, GasSpeedOfSound(smooth_.intakeTemperatureK));
-        const float turboInletDelaySamples = p.turbo.inletDuctLengthM / currentIntakeC * sampleRate_;
-        float turboInducerWave = turboInletDelay_.Process(inducerSource, turboInletDelaySamples);
-
-        // Diffuser: blade pressure field expands radially and converts velocity to
-        // pressure. Geometry supplies both delay and a real annular mode.
-        const float diffuserTravelM = std::max(0.002f,
-            0.5f * (p.turbo.diffuserOuterDiameterM - p.turbo.compressorExducerDiameterM));
-        const float diffuserDelaySamples = diffuserTravelM / currentIntakeC * sampleRate_;
-        const float diffuserTransmission = InterfaceTransmission(
-            p.turbo.compressorExducerDiameterM,
-            std::max(p.turbo.compressorExducerDiameterM, p.turbo.diffuserOuterDiameterM));
-        float turboDiffuserWave = turboDiffuserDelay_.Process(
-            turboInducerWave * diffuserTransmission + bladeLoading,
-            diffuserDelaySamples);
-        turboDiffuserWave = 0.68f * turboDiffuserWave +
-            0.52f * turboDiffuserMode_.Process(turboDiffuserWave);
-
-        // Volute tongue: the rotating pressure field encounters a fixed geometric
-        // discontinuity once per blade passage. The result passes through the
-        // volute mode and remains coupled to the broadband flow.
-        const float tongueClearanceRatio = std::clamp(p.turbo.voluteTongueClearanceM /
-            std::max(0.002f, p.turbo.diffuserOuterDiameterM), 0.0f, 0.30f);
-        const float tongueAuthority = (1.0f - SmoothStep01(tongueClearanceRatio / 0.16f)) *
-            std::clamp(compressorPressureRisePa / 100000.0f, 0.0f, 1.8f) *
-            p.turbo.voluteTongueEfficiency * turboRunGate * flowPresence;
-        const float tonguePulse = BandLimitedSine(turboVolutePhase_, compressorBladeHz) *
-            tongueAuthority * (0.35f + 0.65f * std::abs(turboDiffuserWave));
-        const float volutePathM = std::max(0.015f, kPi * p.turbo.diffuserOuterDiameterM * 0.72f);
-        const float voluteDelaySamples = volutePathM / currentIntakeC * sampleRate_;
-        float turboVoluteWave = turboVoluteDelay_.Process(turboDiffuserWave + tonguePulse,
-                                                           voluteDelaySamples);
-        turboVoluteWave = 0.72f * turboVoluteWave +
-            0.46f * turboVoluteMode_.Process(turboVoluteWave);
-
-        // Charge pipe and intercooler are propagation elements. The intercooler
-        // volume creates a mode while core passages dissipate pressure-wave energy.
-        const float chargeDelaySamples = p.turbo.chargePipeLengthM / currentIntakeC * sampleRate_;
-        float turboChargePipeWave = turboChargePipeDelay_.Process(
-            turboVoluteWave * InterfaceTransmission(p.turbo.voluteOutletDiameterM,
-                                                    p.turbo.chargePipeDiameterM),
-            chargeDelaySamples);
-        const float intercoolerEquivalentLengthM = p.turbo.intercoolerVolumeM3 /
-            std::max(1.0e-5f, CrossSection(p.turbo.intercoolerHydraulicDiameterM));
-        const float intercoolerDelaySamples = std::clamp(intercoolerEquivalentLengthM /
-            currentIntakeC * sampleRate_, 1.0f, 8190.0f);
-        const float intercoolerLoss = std::clamp(p.turbo.intercoolerLoss, 0.0f, 0.96f);
-        float turboIntercoolerWave = turboIntercoolerDelay_.ProcessFeedback(
-            turboChargePipeWave, intercoolerDelaySamples,
-            0.18f * (1.0f - intercoolerLoss), 0.62f + 0.30f * intercoolerLoss);
-        turboIntercoolerWave = (0.62f * turboChargePipeWave +
-            0.44f * turboIntercoolerMode_.Process(turboIntercoolerWave)) *
-            (1.0f - 0.74f * intercoolerLoss);
-        const float postDelaySamples = p.turbo.postIntercoolerLengthM /
-            currentIntakeC * sampleRate_;
-        const float turboPostIntercoolerWave = turboPostIntercoolerDelay_.Process(
-            turboIntercoolerWave * InterfaceTransmission(p.turbo.chargePipeDiameterM,
-                                                         p.turbo.postIntercoolerDiameterM),
-            postDelaySamples);
-
-        const float turboDuctAir = turboDuctMode_.Process(turboPostIntercoolerWave) *
-            p.turbo.ductRadiationEfficiency;
-        intakeAir += turboDuctAir;
-
-        localMeters.turboInducerPeak = std::max(localMeters.turboInducerPeak, std::abs(turboInducerWave));
-        localMeters.turboTipLeakagePeak = std::max(localMeters.turboTipLeakagePeak, std::abs(tipLeakage));
-        localMeters.turboBladeLoadingPeak = std::max(localMeters.turboBladeLoadingPeak, std::abs(bladeLoading));
-        localMeters.turboVoluteTonguePeak = std::max(localMeters.turboVoluteTonguePeak, std::abs(tonguePulse));
-        localMeters.turboSurgePeak = std::max(localMeters.turboSurgePeak, std::abs(surgeFlow));
-        localMeters.turboChokePeak = std::max(localMeters.turboChokePeak, std::abs(chokeFlow));
-
-        // Separate structural path from explicit rotating imbalance/tolerance.
-        const float thermalEccentricity = std::max(0.0f, smooth_.exhaustTemperatureK -
-            p.turbo.thermalClearanceStartK) * p.turbo.thermalEccentricityPerK;
-        const float effectiveEccentricity = std::max(0.0f, p.turbo.eccentricityM + thermalEccentricity);
-        const float shaftOmega = smooth_.turboRpm * kTwoPi / 60.0f;
-        const float imbalanceForceN = std::max(0.0f, p.turbo.imbalanceMassKg) *
-                                      effectiveEccentricity * shaftOmega * shaftOmega;
-        localMeters.turboImbalanceForceN = std::max(localMeters.turboImbalanceForceN, imbalanceForceN);
-        const float imbalanceExcitation = BandLimitedSine(turboShaftPhase_, shaftHz) *
-                                          (imbalanceForceN / kReferenceTurboForceN);
-        const float turboStructureAir = turboHousingMode_.Process(imbalanceExcitation) *
-                                        p.turbo.housingRadiationEfficiency;
-        const float turboDiagnostic = turboPostIntercoolerWave + turboStructureAir;
-        float turboAir = turboStructureAir;
 
         // CONVERTER PATH: fluid blade pressure ripple -> housing -> air.
         const float pumpBladeHz = smooth_.pumpRpm / 60.0f *
@@ -940,17 +983,11 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
             tireRoadAir = 0.0f;
         }
 
-        std::array<float, kWaveStageCount> stages{};
         stages[static_cast<std::size_t>(WaveStage::CylinderSource)] = rawCylinderSource;
         stages[static_cast<std::size_t>(WaveStage::BlockForce)] = blockStructureSource;
         stages[static_cast<std::size_t>(WaveStage::BlockRadiation)] = blockAir;
         stages[static_cast<std::size_t>(WaveStage::IntakeRunner)] = intakePlenumInput;
         stages[static_cast<std::size_t>(WaveStage::IntakeMouth)] = intakeAir;
-        stages[static_cast<std::size_t>(WaveStage::TurboInducer)] = turboInducerWave;
-        stages[static_cast<std::size_t>(WaveStage::TurboDiffuser)] = turboDiffuserWave;
-        stages[static_cast<std::size_t>(WaveStage::TurboVolute)] = turboVoluteWave;
-        stages[static_cast<std::size_t>(WaveStage::TurboChargePipe)] = turboChargePipeWave;
-        stages[static_cast<std::size_t>(WaveStage::TurboIntercooler)] = turboIntercoolerWave;
         stages[static_cast<std::size_t>(WaveStage::ExhaustRunner)] = exhaustCollectorInput;
         stages[static_cast<std::size_t>(WaveStage::ExhaustManifold)] = manifoldMode;
         stages[static_cast<std::size_t>(WaveStage::TurbineOutlet)] = exhaustGas;

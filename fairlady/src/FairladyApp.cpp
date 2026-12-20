@@ -485,7 +485,7 @@ int FairladyApp::Run(HINSTANCE instance, int showCommand) {
     audio_.Initialize(); // Non-fatal: the visual/mechanical lab remains usable without an audio device.
     RefreshVehicleAssetPacks();
     activeVisualPackIndex_ = -1;
-    ApplyPreset(VehiclePreset::Fairlady300ZX);
+    ApplyPreset(VehiclePreset::Z31July);
     activeView_ = AppView::Bank;
     DragAcceptFiles(hwnd_, TRUE);
     lastFrame_ = std::chrono::steady_clock::now();
@@ -534,7 +534,7 @@ bool FairladyApp::CreateMainWindow(HINSTANCE instance, int showCommand) {
     RECT rect{0,0,width,width*9L/16L};
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
     hwnd_ = CreateWindowExW(
-        0, className, L"OASIS — Fairlady Lab 0.10.1",
+        0, className, L"OASIS — Fairlady Lab",
         WS_OVERLAPPEDWINDOW,
         CW_USEDEFAULT, CW_USEDEFAULT,
         rect.right - rect.left, rect.bottom - rect.top,
@@ -815,7 +815,7 @@ void FairladyApp::DrawTopBar() {
     DrawText(L"FL", D2D1::RectF(16, 10, 62, 60), fontTitle_.Get(), brushBronze_.Get(),
              DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     DrawText(L"Fairlady Lab", D2D1::RectF(76, 10, 238, 39), fontTitle_.Get(), brushText_.Get());
-    DrawText(L"OASIS  /  0.10.1", D2D1::RectF(76, 40, 250, 63), fontSmall_.Get(), brushMuted_.Get());
+    DrawText(activePreset_==VehiclePreset::Z31July ? L"OASIS  /  0.6.0-r2" : L"OASIS  /  0.10.1", D2D1::RectF(76, 40, 250, 63), fontSmall_.Get(), brushMuted_.Get());
 
     struct Tab { const wchar_t* label; AppView view; float width; };
     const std::array<Tab, 8> tabs{{
@@ -849,6 +849,10 @@ void FairladyApp::DrawTopBar() {
         }};
         float wx = 1240.0f;
         for (const auto& tab : waveTabs) {
+            if (tab.page == WaveLabPage::TurboFlow && activePreset_ == VehiclePreset::Z31July) {
+                wx += 136.0f;
+                continue;
+            }
             const bool active = waveLabPage_ == tab.page;
             const D2D1_RECT_F r = D2D1::RectF(wx, 14, wx + 132.0f, 56);
             DrawPanel(r, 3.0f, active);
@@ -1027,6 +1031,7 @@ void FairladyApp::DrawInspector() {
         switch (activePreset_) {
             case VehiclePreset::Z31Eight: architecture = L"Z31 V8 · EFI TURBO"; break;
             default: architecture = Entry(activePreset_).detail; break;
+            case VehiclePreset::Z31July:
             case VehiclePreset::Fairlady300ZX: architecture = L"V6 60° EFI TURBO"; break;
             case VehiclePreset::ChevyK10_1978: architecture = L"V8 90° 4BBL CARB"; break;
             case VehiclePreset::ChevyK10_6BT59: architecture = L"I6 DIRECT DIESEL TURBO"; break;
@@ -1164,8 +1169,8 @@ void FairladyApp::DrawBottomPanel() {
 
 namespace {
 D2D1_RECT_F RecipeCard(int i) {
-    float x=42.f+464.f*(i%4), y=228.f+177.f*(i/4);
-    return D2D1::RectF(x,y,x+444,y+158);
+    float x=42.f+464.f*(i%4), y=222.f+144.f*(i/4);
+    return D2D1::RectF(x,y,x+444,y+132);
 }
 D2D1_RECT_F MixTrack(int i) {
     float x=60.f+916.f*(i%2), y=530.f+93.f*(i/2);
@@ -1195,14 +1200,16 @@ void FairladyApp::DrawBank() {
         bool selected=i==selection_ || PointInRect(mouseLogicalX_,mouseLogicalY_,card);
         DrawPanel(card,5,selected);
         bool oasis=Oasis(item.preset);
-        float x=card.left+22,y=card.top+16;
-        DrawText(oasis?L"OASIS":L"FAIRLADY   /   0.10.1",D2D1::RectF(x,y,card.right-46,y+25),
+        float x=card.left+22,y=card.top+10;
+        const wchar_t* version = oasis ? L"OASIS" :
+            item.preset == VehiclePreset::Z31July ? L"FAIRLADY   /   0.6.0-r2" : L"FAIRLADY   /   0.10.1";
+        DrawText(version,D2D1::RectF(x,y,card.right-46,y+25),
                  fontSmall_.Get(),oasis?brushGreen_.Get():brushBronze_.Get());
         if(activePreset_==item.preset && simulation_.State().engineRunning)
             DrawStatusDot(card.right-27,y+10,true);
-        DrawText(item.name,D2D1::RectF(x,y+37,card.right-10,y+82),
+        DrawText(item.name,D2D1::RectF(x,y+29,card.right-10,y+71),
                  fontTitle_.Get(),selected?brushBronze_.Get():brushText_.Get());
-        DrawText(item.detail,D2D1::RectF(x,y+91,card.right-12,y+131),fontBody_.Get(),brushMuted_.Get());
+        DrawText(item.detail,D2D1::RectF(x,y+76,card.right-12,y+114),fontBody_.Get(),brushMuted_.Get());
     }
     DrawText(L"F1   Conduite      F2   Mécanique      F3   Son      F4   Banc      F5   Mixage      F6   Banque      F7   Réglages      F8   Visuels",
              D2D1::RectF(44,950,1878,994),fontBody_.Get(),brushMuted_.Get());
@@ -2430,9 +2437,9 @@ void FairladyApp::DrawVehicles() {
     DrawPanel(D2D1::RectF(28, 180, 420, 944), 4.0f);
     DrawText(L"VEHICLE LIBRARY", D2D1::RectF(46, 194, 402, 226), fontHeader_.Get(), brushText_.Get());
     const std::array<std::wstring, 4> builtins{
-        L"300ZX 1988 TURBO", L"K10 1978 · 350 4BBL", L"K10 SWAP · 6BT 5.9", L"K10 SWAP · GM 6.2 IDI"};
+        L"Z31 · 17 juillet", L"K10 1978 · 350 4BBL", L"K10 SWAP · 6BT 5.9", L"K10 SWAP · GM 6.2 IDI"};
     const std::array<VehiclePreset, 4> presets{
-        VehiclePreset::Fairlady300ZX, VehiclePreset::ChevyK10_1978,
+        VehiclePreset::Z31July, VehiclePreset::ChevyK10_1978,
         VehiclePreset::ChevyK10_6BT59, VehiclePreset::ChevyK10_62IDI};
     for (int i = 0; i < 4; ++i) {
         const D2D1_RECT_F r = D2D1::RectF(46, 244.0f + i * 72.0f, 402, 306.0f + i * 72.0f);
@@ -2855,7 +2862,7 @@ void FairladyApp::OnLeftButtonDown(float x, float y) {
     if (activeView_ == AppView::WaveLab && !Oasis(activePreset_)) {
         if (PointInRect(x, y, D2D1::RectF(1240, 14, 1372, 56))) { waveLabPage_ = WaveLabPage::EngineSource; return; }
         if (PointInRect(x, y, D2D1::RectF(1376, 14, 1508, 56))) { waveLabPage_ = WaveLabPage::WavePath; return; }
-        if (PointInRect(x, y, D2D1::RectF(1512, 14, 1644, 56))) { waveLabPage_ = WaveLabPage::TurboFlow; selectedAudioBus_ = AudioBus::TurboHousing; physicalParameterPage_ = 0; return; }
+        if (activePreset_ != VehiclePreset::Z31July && PointInRect(x, y, D2D1::RectF(1512, 14, 1644, 56))) { waveLabPage_ = WaveLabPage::TurboFlow; selectedAudioBus_ = AudioBus::TurboHousing; physicalParameterPage_ = 0; return; }
         if (PointInRect(x, y, D2D1::RectF(1648, 14, 1780, 56))) { waveLabPage_ = WaveLabPage::Radiators; return; }
     } else if (PointInRect(x, y, D2D1::RectF(1318, 14, 1780, 56))) {
         activeView_ = AppView::Bank;
@@ -2901,7 +2908,7 @@ void FairladyApp::OnLeftButtonDown(float x, float y) {
 
     if (activeView_ == AppView::Vehicles) {
         const std::array<VehiclePreset, 4> builtInPresets{
-            VehiclePreset::Fairlady300ZX, VehiclePreset::ChevyK10_1978,
+            VehiclePreset::Z31July, VehiclePreset::ChevyK10_1978,
             VehiclePreset::ChevyK10_6BT59, VehiclePreset::ChevyK10_62IDI};
         for (int i = 0; i < 4; ++i) {
             const D2D1_RECT_F r = D2D1::RectF(46, 244.0f + i * 72.0f, 402, 306.0f + i * 72.0f);

@@ -224,7 +224,7 @@ private:
     UserLibrary userLibrary_;
     AppView activeView_ = AppView::Drive;
     WaveLabPage waveLabPage_ = WaveLabPage::EngineSource;
-    VehiclePreset activePreset_ = VehiclePreset::Fairlady300ZX;
+    VehiclePreset activePreset_ = VehiclePreset::Z31July;
     AudioBus selectedAudioBus_ = AudioBus::BlockRadiation;
     bool mixerMasterSelected_ = false;
     WaveStage selectedWaveStage_ = WaveStage::CylinderSource;

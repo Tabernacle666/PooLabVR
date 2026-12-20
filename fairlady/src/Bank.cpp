@@ -102,6 +102,14 @@ void BuildFactoryPreset(VehiclePreset preset, PowertrainConfig& config,
     config = PowertrainConfig{};
     audioParams = AudioParameters{};
 
+    if (preset == VehiclePreset::Z31July) {
+        // Fairlady_v0.6.0-r2, ApplyPreset(Fairlady300ZX). The common audio
+        // parameters still have the original defaults. No 0.10.1 overrides.
+        config.julyPowertrain = true;
+        config.speedometerCalibrationRadiusM = config.tireRadiusM = 0.315f;
+        audioParams.engine.firingOrder = {1,2,3,4,5,6,7,8,9,10,11,12};
+        return;
+    }
     if (Oasis(preset)) {
         ConfigureBench(Entry(preset), config, audioParams);
         return;
@@ -416,7 +424,8 @@ struct BankVoice::State {
     std::array<EngineStems,block> stems{};
     std::array<float,block> mono{};
     explicit State(VehiclePreset preset) : id(preset) {
-        if (!Oasis(id)) original=std::make_unique<ProceduralAudioDSP>();
+        if (!Oasis(id)) original=std::make_unique<ProceduralAudioDSP>(
+            48000.f, id == VehiclePreset::Z31July ? TurboModel::Housing06 : TurboModel::Flow10);
         else if (id==VehiclePreset::GT94) {
             v8=std::make_unique<OASIS::GT94::V8>();
             cabin=std::make_unique<VehicleCabin>(EngineModel::PomonaV8);

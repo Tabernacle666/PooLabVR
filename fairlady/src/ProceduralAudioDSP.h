@@ -331,9 +331,11 @@ struct AudioMeters {
     float transmissionMeshHz = 0.0f;
 };
 
+enum class TurboModel { Housing06, Flow10 };
+
 class ProceduralAudioDSP {
 public:
-    explicit ProceduralAudioDSP(float sampleRate = 48000.0f);
+    explicit ProceduralAudioDSP(float sampleRate = 48000.0f, TurboModel turbo = TurboModel::Flow10);
 
     void Reset();
     void SetSampleRate(float sampleRate);
@@ -408,6 +410,7 @@ private:
     void ConfigureMixerState(MixerProcessState& state, const MixerChannelConfig& config);
     float ProcessMixerChannel(MixerProcessState& state, const MixerChannelConfig& config, float input);
 
+    TurboModel turboModel_;
     float sampleRate_ = 48000.0f;
     float cyclePhase_ = 0.0f;
     float turboCompressorPhase_ = 0.0f;
