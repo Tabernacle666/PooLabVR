@@ -80,6 +80,17 @@ class QuestUSB(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.job.report()
 
+    def test_mg2_calibration_and_old_room_count(self):
+        self.csv = ('OASIS_MUSEUM_06,unix,verdict,saturated,rooms,width,height,target_hz\n'
+                    'tour,1797780000,SATURATION,1,8,1680,1760,72\n'
+                    'room,level,units,amount,frames,seconds,fps,late,worst_interval_ms,cpu_prepare_record_submit_ms,gpu_ms,triangles_per_view,active,base_triangles,pixels_per_view,material_passes,layers,fragments_per_view,exit\n'
+                    '1,4,mirror_views,64,75,1.04,72.1,0,14,0.4,10,128,64,,,,,,step\n'
+                    '8,5,layers,9,20,0.5,40,18,25,0.3,24.0,18,9,2,598752,4,9,5388768,saturated')
+        self.assertIn('1 salle(s) saturée(s) sur 8', self.job.report())
+        self.csv = self.csv.replace('8,5,layers', '9,5,layers')
+        with self.assertRaises(RuntimeError):
+            self.job.report()
+
     def commit(self):
         ws.git(self.root, 'add', '.')
         ws.git(self.root, 'commit', '-m', 'test')

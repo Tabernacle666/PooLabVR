@@ -189,13 +189,19 @@ class Deployment:
                             'sur la version 0.3 ou plus récente puis clique sur OK.') from error
             raise
         rows = text.splitlines()
-        extended = text.startswith('OASIS_MUSEUM_04,')
-        version, rooms = ('04', 10) if extended else ('03', 5)
+        calibration = text.startswith('OASIS_MUSEUM_06,')
+        extended = calibration or text.startswith('OASIS_MUSEUM_04,')
+        version, rooms = ('06', 8) if calibration else ('04', 10) if extended else ('03', 5)
         units = 'cups|butterflies|glass|draws|harmonics'
         if extended:
             units += '|fetches|mirrors|plants|ants|sources'
         metrics = 'triangles_per_view,active,' if extended else ''
         extra = r'[0-9.]+,[0-9.]+,' if extended else ''
+        if calibration:
+            units = 'mirror_views|ants|harmonics|sources|grid_side|area_pct|material_passes|layers'
+            metrics += 'base_triangles,pixels_per_view,material_passes,layers,fragments_per_view,'
+            # No synthetic zeros for old exhibits or a room skipped after restart.
+            extra += r'(?:[0-9]+,[0-9.]+,[0-9]+,[0-9]+,[0-9.]+,|,,,,,)'
         summary = r'tour,[0-9]{1,10},(SATURATION|FAILED_NO_SATURATION|INCOMPLETE),([0-9]|10),'
         sample = re.compile(r'([1-9]|10),([0-9]|10),(' + units + r'),'
                             r'[0-9]+,[0-9]+,[0-9.]+,[0-9.]+,[0-9]+,[0-9.]+,[0-9.]+,[0-9.]*,'
