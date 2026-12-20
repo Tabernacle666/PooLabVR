@@ -74,7 +74,7 @@ inline Q axis(V v, float a) {
 inline Q view(float yaw, float pitch = 0, float bank = 0) {
     return axis(up, yaw) * axis({1, 0, 0}, pitch) * axis({0, 0, 1}, bank);
 }
-constexpr int edge = 22, width = edge * 2 + 1, area = width * width;
+constexpr int edge = 220, width = edge * 2 + 1, area = width * width;
 constexpr float step = 6, extent = edge * step;
 inline int tile(int x, int z) {
     return (z + edge) * width + x + edge;
@@ -192,14 +192,16 @@ struct World {
     std::deque<Unit> units;
     std::vector<Shot> shots;
     std::vector<Effect> effects;
-    std::array<int, area> occupied{};
-    std::array<float, area> alt{};
-    mutable std::map<int, std::array<int, area>> routes;
-    std::array<int, area> nav{};
-    void invalidate() {
-        routes.clear();
-        for (int c = 0; c < area; c++) nav[c] = freeCell(c);
-    }
+    std::vector<int> occupied = std::vector<int>(area, -1);
+    std::vector<float> bed;
+    float altitude(int c) const { return bed[c] * relief; }
+    struct Flood {
+        std::vector<int8_t> direction = std::vector<int8_t>(area, -1);
+        std::deque<int> frontier;
+        float low = -1e6f, high = 1e6f;
+    };
+    mutable std::map<int, Flood> routes;
+    void invalidate() { routes.clear(); }
     void animate(double dt) {
         visual += dt;
         std::erase_if(effects, [&](auto& e) { return e.age(visual) >= 1; });
@@ -214,7 +216,8 @@ struct World {
     float sea() const { return -.48f - 5.5f * eclipse(); }
     float river(float z) const { return 12 * std::sin(z * .047f + float(geology % 701)); }
     V beach() const { return ground({river(32) + 15.3f, 0, 32}); }
-    float height(float x, float z) const {
+    float height(float x, float z) const { return relief * bedrock(x, z); }
+    float bedrock(float x, float z) const {
         float s = float(geology % 701);
         float d = std::hypot(x, z);
         float swell = std::sin(.052f * x + s) * std::cos(.071f * z - s);
@@ -223,9 +226,17 @@ struct World {
         trench *= smooth((std::abs(x) - 11) / 5) + smooth((55 - std::abs(z)) / 12) * (1 - smooth((std::abs(x) - 11) / 5));
         trench *= smooth((std::hypot(std::abs(x) - 36.f, std::abs(z) - 60.f) - 27.f) / 9.f);
         float coast = smooth((d - 112 + 8 * swell) / 36);
-        float outer = std::max(0.f, d - 185);
-        return relief * (.25f + .34f * swell + .15f * std::sin(.085f * z + .074f * x) - trench - coast * 9 +
-                         outer * (.12f + .23f * std::sin(.034f * x + s) * std::cos(.064f * z)));
+        float basin = .25f + .34f * swell + .15f * std::sin(.085f * z + .074f * x) - trench;
+        if (d <= 104) return basin;
+        float links = smooth((15 - std::min(std::abs(x), std::abs(z))) / 10);
+        float rift = std::sin(x * .0061f + s) + std::cos(z * .009f + s * .21f) + .45f * std::sin((x - z) * .013f);
+        float fold = std::abs(std::sin(x * .021f + .75f * std::cos(z * .012f)) * std::cos(.017f * z + s));
+        float shelf = smooth((d - 150) / 114);
+        float peaks = smooth((rift - .22f) * .66f);
+        float high = 5.5f + 11 * rift + peaks * (19 + 32 * fold) + 3.4f * fold;
+        float shore = smooth((std::max(std::abs(x), std::abs(z)) - extent) / 85);
+        float land = basin + coast * (1 - links) * (-8 + 8 * shelf) + shelf * (high + links * std::max(0.f, 3 - high));
+        return land - (land + 20) * shore;
     }
     V ground(V p) const { return {p.x, height(p.x, p.z), p.z}; }
     V site(int c) const { return ground(center(c)); }
@@ -245,15 +256,24 @@ struct World {
         u.charge = k == Shield ? 260 : 0;
         u.yaw = side == 0 ? pi : 0;
         if (k == Drone) u.p.y += 7;
-        if (u.building() || k == Ore || k == Relic) occupied[tile(p)] = u.id;
+        if (u.building() || k == Ore || k == Relic) {
+            occupied[tile(p)] = u.id;
+            invalidate();
+        }
         units.push_back(u);
         return u.id;
     }
     explicit World(uint32_t value = 1993) : World(value, value) {}
-    World(uint32_t value, uint32_t root)
-        : seed(value), geology(root), relief(value == root ? 1.f : .54f + .46f * rnd(value + 182)) {
-        occupied.fill(-1);
-        for (int c = 0; c < area; c++) alt[c] = site(c).y;
+    World(uint32_t value, uint32_t root, std::vector<float> base = {})
+        : seed(value), geology(root), relief(value == root ? 1.f : .54f + .46f * rnd(value + 182)), bed(std::move(base)) {
+
+        if (bed.empty()) {
+            bed.reserve(area);
+            for (int c = 0; c < area; c++) {
+                V p = center(c);
+                bed.push_back(bedrock(p.x, p.z));
+            }
+        }
         for (int side : {0, 1}) {
             float sign = side ? -1.f : 1.f;
             auto add = [&](Kind k, int x, int z) { return spawn(k, side, {sign * x * step, 0, sign * z * step}); };
@@ -274,7 +294,8 @@ struct World {
             spawn(Ore, 2, center(tile({-10 * step * sign, 0, 6 * step * sign})));
         }
         for (int i = 0; i < 50; i++) {
-            int c = int(rnd(seed + 2 * i) * area);
+            int old = int(rnd(seed + 2 * i) * 2025);
+            int c = tile(old % 45 - 22, old / 45 - 22);
             if (occupied[c] < 0 && site(c).y > -.2f && dist(center(c), units[hq[0]].p) > 30 &&
                 dist(center(c), units[hq[1]].p) > 30)
                 spawn(Ore, 2, center(c));
@@ -283,9 +304,32 @@ struct World {
             if (int id = occupied[tile(p)]; id >= 0) units[id].hp = 0;
             spawn(Relic, 2, p);
         }
+        archipelago();
         power(0);
         invalidate();
     }
+    void reset(uint32_t value) { *this = World(value, geology, std::move(bed)); }
+    void archipelago() {
+        for (int sector = 0; sector < 24; sector++) {
+            for (int trial = 0; trial < 80 + area; trial++) {
+                unsigned key = seed + 331 * sector + trial;
+                int c = trial < 80 ? tile(polar((sector % 8 + .22f + .56f * rnd(key)) * tau / 8,
+                                                310 + 343 * (sector / 8) + 255 * rnd(key + 9111)))
+                                   : (trial - 80 + int(hash(seed + sector) % area)) % area;
+                if (trial >= 80 && (center(c).flat().sq() < 300 * 300 || center(c).flat().sq() > 1250 * 1250)) continue;
+                if (altitude(c) < 2 || occupied[c] >= 0 ||
+                    nearest(center(c), 98, [](auto& a) { return a.k == Relic; }) >= 0)
+                    continue;
+                spawn(Relic, 2, center(c));
+                for (int j = 0; j < 7; j++) {
+                    int t = tile(center(c) + polar(2.4f * j + sector, 24 + 30 * rnd(key + 17 * j)));
+                    if (altitude(t) > 0 && occupied[t] < 0) spawn(Ore, 2, center(t));
+                }
+                break;
+            }
+        }
+    }
+    static bool relay(const Unit& u) { return u.k == Relic && u.p.flat().sq() > 200 * 200; }
     template <class Test> int nearest(V p, float range, Test test) const {
         int id = -1;
         for (auto& u : units)
@@ -298,28 +342,39 @@ struct World {
             }
         return id;
     }
-    bool freeCell(int c) const { return occupied[c] < 0 && alt[c] >= sea(); }
+    bool freeCell(int c) const { return occupied[c] < 0 && altitude(c) >= sea(); }
     int route(const Unit& u, V goal) const {
         int a = tile(u.p), b = tile(goal);
         if (a == b || u.k == Drone) return b;
-        auto [it, fresh] = routes.try_emplace(b);
-        auto& next = it->second;
-        if (fresh) {
-            next.fill(-1);
-            next[b] = b;
-            std::array<int, area> q;
-            int head = 0, tail = 1;
-            q[0] = b;
-            while (head < tail) {
-                int p = q[head++];
-                for (int c : {p - width, p + 1, p + width, p - 1}) {
-                    if (c < 0 || c >= area || next[c] >= 0 || std::abs(c % width - p % width) > 1) continue;
-                    next[c] = p;
-                    if (nav[c]) q[tail++] = c;
-                }
+        if (routes.size() >= 96 && !routes.contains(b)) routes.erase(routes.begin());
+        float water = sea();
+        auto& flow = routes[b];
+        if (water <= flow.low || water > flow.high) flow = Flood{};
+        auto& next = flow.direction;
+        auto& q = flow.frontier;
+        if (next[b] < 0) {
+            q.push_back(b);
+            next[b] = 4;
+        }
+        constexpr int delta[] = {-width, 1, width, -1};
+        while (next[a] < 0 && !q.empty()) {
+            int p = q.front();
+            q.pop_front();
+            for (int i = 0; i < 4; i++) {
+                int c = p + delta[i];
+                if (c < 0 || c >= area || next[c] >= 0 || std::abs(c % width - p % width) > 1) continue;
+                next[c] = int8_t(i);
+                if (occupied[c] >= 0) continue;
+                if (altitude(c) >= water) {
+                    flow.high = std::min(flow.high, altitude(c));
+                    q.push_back(c);
+                } else
+                    flow.low = std::max(flow.low, altitude(c));
             }
         }
-        return next[a] < 0 || (next[a] == b && !nav[b]) ? a : next[a];
+        if (next[a] < 0) return a;
+        int n = a - delta[next[a]];
+        return n == b && !freeCell(n) ? a : n;
     }
     void power(float dt) {
         for (auto& u : units)
@@ -334,6 +389,12 @@ struct World {
             if (!root.alive()) continue;
             root.active = true;
             std::vector<int> network{root.id};
+            if (!side)
+                for (auto& r : units)
+                    if (relay(r) && r.alive() && r.charge > 0) {
+                        g.supply += 25;
+                        network.push_back(r.id);
+                    }
             for (size_t i = 0; i < network.size(); i++) {
                 auto& a = units[network[i]];
                 g.supply += std::max(0, spec[a.k].watts);
@@ -372,7 +433,10 @@ struct World {
         int c = tile(p);
         return k > Base && k < Truck && inside(p) && grid[side].credits >= spec[k].cost && freeCell(c) &&
                site(c).y > -.28f &&
-               nearest(center(c), 27.01f, [&](auto& u) { return u.building() && u.active && u.side == side; }) >= 0 &&
+               nearest(center(c), 27.01f,
+                       [&](auto& u) {
+                           return (u.building() && u.active && u.side == side) || (!side && relay(u) && u.charge > 0);
+                       }) >= 0 &&
                nearest(center(c), 3, [](auto& u) { return u.mobile(); }) < 0;
     }
     bool build(Kind k, V p, int side = 0) {
@@ -429,7 +493,10 @@ struct World {
         }
         u.hp -= amount;
         if (u.hp > 0) return;
-        if (occupied[tile(u.p)] == id) occupied[tile(u.p)] = -1;
+        if (occupied[tile(u.p)] == id) {
+            occupied[tile(u.p)] = -1;
+            invalidate();
+        }
         effects.push_back({u.p, u.p + up * 4, visual, 1.8f, 1, u.side});
         if (u.k == Base) win = 1 - u.side;
         if (u.side < 2 && u.k != Guard && u.k != Ore) spawn(Wreck, 2, u.p);
@@ -477,7 +544,10 @@ struct World {
             b.hp -= n;
             u.load += n;
             u.charge += n;
-            if (!b.alive() && occupied[tile(b.p)] == dest) occupied[tile(b.p)] = -1;
+            if (!b.alive() && occupied[tile(b.p)] == dest) {
+                occupied[tile(b.p)] = -1;
+                invalidate();
+            }
             if (!b.alive() || u.load >= 100) u.order = -1;
             u.think = time + .48;
             effects.push_back({b.p + up * 2, u.p + up * 2, visual, .48f, 3, u.side});
@@ -522,12 +592,6 @@ struct World {
         if (win >= 0) return;
         time += dt;
         sky += dt;
-        const float water = sea();
-        for (int i = 0; i < area; i++)
-            if (nav[i] != (occupied[i] < 0 && alt[i] >= water)) {
-                invalidate();
-                break;
-            }
         power(dt);
         for (size_t i = 0; i < shots.size();) {
             auto s = shots[i];
@@ -575,7 +639,7 @@ struct World {
                 if (!u.queue.empty() && u.finish <= time) {
                     for (int d : {-width, 1, width, -1, width + 1, -width - 1}) {
                         int c = tile(u.p) + d;
-                        if (c < 0 || c >= area || !freeCell(c)) continue;
+                        if (c < 0 || c >= area || std::abs(c % width - tile(u.p) % width) > 1 || !freeCell(c)) continue;
                         int id = spawn(u.queue.front(), u.side, center(c));
                         u.queue.pop_front();
                         if (dist(u.goal, u.p) > 1) command(units[id], u.goal);

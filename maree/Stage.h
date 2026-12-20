@@ -28,8 +28,8 @@ struct Batch {
         float l = d.len();
         if (l < .0001f) return;
         unsigned s = unsigned(std::clamp(2047 * radius / (l * (k == Tube ? .045f : .012f)), 1.f, 2047.f));
-        put(k, a, l, tag | 0x80000000u | (s << 8) | (s << 19), std::atan2(d.x, d.z),
-            -std::asin(std::clamp(d.y / l, -1.f, 1.f)));
+        float yaw = std::atan2(d.x, std::hypot(d.y, d.z)), pitch = std::atan2(-d.y, d.z);
+        put(k, a, l, tag | 0x80000000u | (s << 8) | (s << 19), yaw, pitch);
     }
     void wall(V p, float x, float y, float z, uint32_t tag = Natural, float yaw = 0) {
         float size = std::max({x, y, z});
@@ -49,22 +49,44 @@ struct Batch {
     }
     void landscape(World& w) {
         put(Terrain, {}, 1, 0x80000000u | (2047u << 8) | (unsigned(2047 * w.relief) << 19));
-        for (int j = 0; j < 1600; j++) {
-            unsigned i = w.seed + 7 * j;
-            float d = 105 + 142 * rnd(i);
-            V v = w.ground(polar(tau * rnd(i + 1), d));
-            if (d < 124 && v.y > -.5f) continue;
-            if (j % 4 == 0)
-                put(Fan, v, 1 + 4 * rnd(i + 2), Natural, rnd(i + 3) * tau);
-            else
-                put(Rock, v - up * 2, 1 + smooth((d - 105) / 75) * (6 + 32 * rnd(i + 4)), Natural, tau * rnd(i + 5));
+        for (int j = 0; j < 260; j++) {
+            uint32_t key = w.seed + j * 107;
+            float a = tau * rnd(key);
+            float d = 122 + 1180 * std::sqrt(rnd(key + 1));
+            V grove = w.ground(polar(a, d));
+            bool reef = grove.y < .6f;
+            for (int i = 0; i < 17; i++) {
+                V v = w.ground(grove + polar(i * 2.4f + float(j), 6.f * std::sqrt(float(i))));
+                if (w.occupied[tile(v)] >= 0 || std::abs(v.z) < 12 || std::abs(v.x) < 12) continue;
+                float size = .38f + rnd(key + 3 + i) * (reef ? 2.9f : 1.74f);
+                put((i % 4 == 0 || v.y > 38) ? Rock : Fan, v - up * .16f, size, Natural, rnd(key + 111 + i) * tau);
+            }
+            if (j % 5 == 0 && d > 240) {
+                float r = 12 + 32 * rnd(key + 4);
+                for (int i = 0; i < 6; i++) {
+                    V v = w.ground(grove + polar(a, (i - 3) * r * .45f));
+                    put(Arch, v, r * (1 - .103f * i), Natural, a + .09f * i);
+                }
+            }
         }
-        for (int i = 0; i < 17; i++) {
-            float a = tau * i / 17 + .08f;
-            float r = 148 + 18 * rnd(w.seed + i);
-            for (int j = 0; j < 4; j++)
-                put(Arch, w.ground(polar(a, r + 8 * j)), (21 + 34 * rnd(i + 79)) * (1 - .09f * j), Natural, a);
+        for (int i = 0; i < 72; i++) {
+            float a = tau * i / 72;
+            V v = polar(a, 1.f);
+            v = w.ground(v * ((extent + 57) / std::max(std::abs(v.x), std::abs(v.z))));
+            put(Rock, v - up * 6, 46 + 45 * rnd(w.seed + i), Natural, a);
         }
+        for (auto& r : w.units)
+            if (w.relay(r)) {
+                for (int i = 0; i < 5; i++) {
+                    float a = tau * i / 5;
+                    V pad = w.ground(r.p + polar(a, 13));
+                    put(Arch, pad, 4.3f, Natural, a);
+                    for (int o : {-1, 1}) {
+                        auto foot = pad + polar(a + pi * .5f, 4.3f * o);
+                        beam(w.ground(foot) - up, foot + up * 1.4f, Natural, .46f, Tube);
+                    }
+                }
+            }
         V beach = w.beach();
         for (int i = 0; i < 6; i++) {
             float z = beach.z - 7 - i * 3;
@@ -92,6 +114,23 @@ struct Batch {
     }
     void colony(Game& g) {
         auto& w = g.w;
+        float clock = float(g.show);
+        auto gate = Pilot::gate(w);
+        for (int i = 0; i < 5; i++) {
+            V t = gate + V{0, 0, (i - 2) * 1.32f};
+            put(Ring, t, 7.1f + .6f * std::abs(i - 2), i % 2 ? Amber : Plasma, 0, pi / 2);
+            for (int j = 0; j < 8; j++) {
+                float a = j * pi / 4 + .34f * clock + i * .31f;
+                put(Orb, t + V{std::cos(a) * 7, std::sin(a) * 7, 0}, .18f, Plasma);
+            }
+        }
+        for (float sign : {-1.f, 1.f}) put(Rock, w.ground(gate + V{sign * 8, 0, 0}), 4.9f);
+        if (g.mode != Flight) {
+            auto& p = g.pilot;
+            frame(p.ship, p.attitude(), Ship, 1);
+            put(Ring, p.ship - up * 1.39f, 3.1f, Azure);
+            for (int j = 0; j < 4; j++) put(Orb, p.ship - up * 1.22f + polar(clock + j * pi * .5f, 3.1f), .094f, Azure);
+        }
         for (auto& u : w.units)
             if (u.alive()) {
                 const auto& pose = g.motion.pose(u, g.camera, g.rig.turn(g.prev.look), g.scale, g.show, w.time + g.carry);
@@ -136,6 +175,17 @@ struct Batch {
                     }
                 }
                 if (u.k == Relic) {
+                    if (w.relay(u)) {
+                        uint32_t tag = u.charge > 0 ? Azure : Plasma;
+                        float t = .32f * clock + u.id;
+                        for (int j = 0; j < 3; j++)
+                            put(Ring, p + up * (10 + 1.6f * j), 5.1f - j * .6f, tag, t + j, pi * .24f);
+                        for (int j = 0; j < 9; j++) {
+                            V bird = p + polar(t + j * .19f, 23.f + 2 * std::sin(j * 1.2f));
+                            bird.y += 25 + std::sin(2 * t + j * .7f) * 3 + 6 * w.eclipse();
+                            put(Fish, bird, 1.62f, tag, t + j * .19f + pi / 2, .17f * std::sin(t + j));
+                        }
+                    }
                     if (u.charge > 0)
                         beam(p, p + up * 45, Amber, .3f);
                     else
@@ -193,8 +243,70 @@ struct Batch {
     }
     void incident(Game& g) {
         auto& e = *g.tactical;
-        wall(e.origin - up * .27f, 30, .5f, 30);
-        wall(e.origin + V{0, .98f, -11}, 30, 2, 8);
+        float clock = float(g.show);
+        wall(e.origin - up * .53f, 30, .76f, 30);
+        for (int j = 0; j < 15; j++) {
+            float x = j * 2 - 14.f;
+            V rail = {x, 2, -16.4f};
+            wall(rail, 1.93f, 2.8f, 2.4f, Disabled);
+            beam(rail + V{-.87f, 1.55f, 1.02f}, rail + V{.87f, 1.55f, 1.02f}, j % 3 ? Azure : Amber, .052f);
+            if (j % 3 == 1) {
+                V hub = rail + up * 1.5f;
+                if (j == 4 || j == 10) {
+                    for (int t = -1; t <= 1; t++) {
+                        V a = hub + V{1.49f * t, 0, 0};
+                        float height = 2.4f + 1.4f * rnd(e.mission + j + t);
+                        beam(a, a + up * height, Natural, .42f, Tube);
+                        for (int k = 0; k < 3; k++)
+                            put(Ring, a + up * (height - .24f * k), .49f, e.dark ? Enemy : Plasma);
+                        V cap = a + up * height;
+                        beam(cap, cap + V{0, 0, -1.2f}, Natural, .21f, Tube);
+                    }
+                    continue;
+                }
+                switch (e.building) {
+                case Reactor:
+                    put(Reactor, hub, .76f);
+                    put(Ring, hub + up * 3, 1.96f, Plasma, clock, pi / 3);
+                    break;
+                case Hangar:
+                    put(Ship, hub + up * (1.6f + .3f * std::sin(clock + j)), .88f, Azure, pi);
+                    put(Ring, hub + up * .12f, 2.3f, Amber);
+                    break;
+                case Works:
+                    put(Tank, hub, .79f, Natural, pi / 2);
+                    for (float f : {-1.f, 1.f}) put(Rotor, hub + V{f * 1.6f, 1.7f, 1.25f}, .91f, Amber, 0, 0, clock * f);
+                    break;
+                case Barracks:
+                    for (int k = -1; k <= 1; k++) {
+                        V pod = hub + V{k * 1.6f, 0, 0};
+                        put(Guard, pod, 1.15f, Azure);
+                        put(Shell, pod + up, 1.22f, GlassFilm);
+                        put(Ring, pod, .8f, Plasma);
+                    }
+                    break;
+                case Base:
+                    put(Orb, hub + up * 1.6f, 1.12f, Plasma);
+                    for (int k = 0; k < 3; k++) put(Ring, hub + up * 1.6f, 1.62f + k * .22f, Azure, clock + k, pi / 4);
+                    break;
+                default:
+                    put(Refinery, hub, .68f, Natural);
+                    for (int k = 0; k < 6; k++) {
+                        float phase = std::fmod(clock * .41f + k / 6.f, 1.f);
+                        put(Ore, hub + V{phase * 6 - 3, 1, 1.7f}, .23f, Amber, phase * tau);
+                    }
+                }
+            }
+        }
+        for (float f : {-1.f, 1.f}) {
+            for (int j = 0; j < 9; j++) {
+                V o = {f * 15.65f, 0, -14 + 3.5f * j};
+                wall(o, 1, 2.36f, 1.53f);
+                put(Wheel, o + up * 1.7f, .94f, Natural, 0, clock * .34f);
+                beam(o + up * 2.4f, o + up * 2.84f, e.dark ? Enemy : Azure, .18f, Tube);
+            }
+        }
+        wall(e.origin + V{0, .85f, -11}, 30, 2, 8);
         for (int j = 0; j <= 15; j++) {
             float x = 2.f * j - 15;
             beam(e.origin + V{x, .04f, -7}, e.origin + V{x, .04f, 15}, Disabled, .015f);
@@ -210,7 +322,17 @@ struct Batch {
         for (int c = 0; c < 225; c++) {
             auto& t = e.cells[c];
             V p = e.at(c);
+            wall(p - up * .08f, 1.95f, .16f, 1.95f, (c + c / 15) % 3 == 0 ? Disabled : Natural);
+            if (c / 15 == 14) {
+                for (float f : {-1.f, 1.f})
+                    beam(p + V{f * .47f, .045f, 0}, p + V{0, .045f, .55f}, e.intel ? Amber : Azure, .045f);
+            }
             if (t.type == Encounter::Terminal) {
+                if (!e.intel) {
+                    for (int j = 0; j < 3; j++)
+                        put(Ring, p + up * (2.9f + .19f * j), 1.31f - .18f * j, Amber, clock + j, pi * .31f);
+                    put(Orb, p + up * (3.46f + .33f * std::sin(clock * 2)), .42f, Amber);
+                }
                 put(Relic, p, .44f, Amber);
                 put(Ring, p + up * .22f, .98f, Amber);
             }
@@ -218,10 +340,18 @@ struct Batch {
                 for (int l = 0; l < 4; l++) wall(p + V{0, -.25f - l * .5f, 1.25f + .5f * l}, 1.95f, .49f, .5f);
             if (t.hp) switch (t.type) {
                 case Encounter::Crate:
-                    wall(p + up * .8f, 1.8f, 1.6f, 1.8f, Amber);
+                    wall(p + up * .8f, 1.79f, 1.6f, 1.79f, Amber);
+                    for (float f : {-1.f, 1.f}) {
+                        wall(p + V{f * .61f, .8f, 0}, .13f, 1.69f, 1.84f, Disabled);
+                        wall(p + V{0, .8f, .91f * f}, 1.82f, .14f, .07f);
+                    }
+                    beam(p + V{-.42f, 1.64f, 0}, p + V{-.42f + .84f * t.hp / 70, 1.64f, 0}, Amber, .045f);
                     break;
                 case Encounter::Glass:
                     wall(p + up * 1.6f, 1.99f, 3.2f, .09f, GlassFilm);
+                    wall(p + V{-.95f, 1.59f, 0}, .085f, 3.25f, .18f);
+                    beam(p + V{-.95f, 3.17f, 0}, p + V{.95f, 3.17f, 0}, Azure, .036f);
+                    for (int j = 0; j < 4; j++) wall(p + V{j * .44f - .66f, 1.26f, .062f}, .23f, .14f, .04f, Amber);
                     break;
                 case Encounter::Valve:
                     put(Reactor, p, .38f, Enemy);
@@ -232,7 +362,12 @@ struct Batch {
                 default:
                     break;
                 }
-            if (t.fire) put(Orb, p + up, .58f + .1f * std::sin(float(g.show) * 24 + c), Enemy);
+            if (t.fire)
+                for (int k = 0; k < 7; k++) {
+                    float age = std::fmod(clock * 1.31f + k * .618f, 1.f);
+                    auto spark = p + polar(k * 2.4f, .5f * (1 - age)) + up * (.3f + age * 2.14f);
+                    put(Orb, spark, .36f * (1 - age), k % 2 ? Amber : Enemy);
+                }
             if (t.water) wall(p + up * .18f, 2, .32f, 2, GlassFilm);
             if (t.smoke) put(Shell, p + up * 1.6f, 1.48f, SmokeFilm);
         }
@@ -241,6 +376,13 @@ struct Batch {
             if (a.out) continue;
             auto p = e.at(a.cell);
             put(a.hp <= 0 ? Wreck : j < 4 ? Guard : Crab, p, j < 4 ? 1 : .54f, j < 4 ? Azure : Enemy, j < 4 ? pi : 0);
+            if (a.hp > 0) {
+                auto health = p + V{-.64f, j < 4 ? 2.21f : 1.55f, 0};
+                beam(health, health + V{1.28f * a.hp / (j < 4 ? 100.f : 85.f), 0, 0}, j < 4 ? Azure : Enemy, .048f);
+                if (j < 4)
+                    for (int l = 0; l < a.ap; l++) put(Orb, p + polar(2.1f + l * .41f, .79f) + up * .13f, .067f, Amber);
+                if (a.watch) put(Shell, p + up, .95f, ShieldFilm);
+            }
             if (j == e.active || a.watch) put(Ring, p + up * .16f, .87f, a.watch ? Amber : Azure);
         }
         if (g.cell >= 0 && !g.over()) {
@@ -259,13 +401,16 @@ struct Batch {
         auto& p = g.pilot;
         frame(p.ship, p.attitude(), Ship, 1);
         float gauge[] = {p.hull / 100, p.energy / 100, p.velocity.len() / 92, p.heat / 100,
-                         sat(-p.ship.z / Pilot::length)};
+                         p.below ? sat(-p.ship.z / Pilot::length) : sat((p.ship.y - Pilot::floorAt(g.w, p.ship)) / 100)};
         for (int i = 0; i < 5; i++) {
             float t = -2.4f + 4.8f * gauge[i];
             V a{(i - 2) * .23f, -.41f, -.545f};
             beam(p.ship + p.attitude().turn(a),
                  p.ship + p.attitude().turn(a + V{.067f * std::sin(t), .067f * std::cos(t), 0}), Amber, .004f);
         }
+        V gun = p.ship + p.attitude().turn({.33f, -.26f, -1.2f});
+        put(Ring, gun + g.dir * 12, .18f, Azure, std::atan2(g.dir.x, g.dir.z), std::acos(std::clamp(g.dir.y, -1.f, 1.f)));
+        if (!p.below) return;
         int station = int(-p.ship.z / Pilot::spacing);
         for (int j = std::max(-1, station - 6); j <= std::min(Pilot::stations, station + 6); j++) {
             float z = -Pilot::spacing * (j + .5f);
@@ -303,8 +448,6 @@ struct Batch {
                     }
             }
         }
-        V gun = p.ship + p.attitude().turn({.33f, -.26f, -1.2f});
-        put(Ring, gun + g.dir * 12, .18f, Azure, std::atan2(g.dir.x, g.dir.z), std::acos(std::clamp(g.dir.y, -1.f, 1.f)));
     }
     void fx(Game& g) {
         auto& w = g.w;
@@ -316,7 +459,17 @@ struct Batch {
         for (auto& e : w.effects) {
             float t = e.age(w.visual);
             if (t >= 1) continue;
-            if (e.type == 0 || e.type == 3) beam(e.a, e.b, e.side ? Enemy : Azure, .067f);
+            if (e.type == 6) {
+                beam(e.a, e.b, e.side ? Enemy : Azure, .056f * (1 - t));
+                put(Orb, mix(e.a, e.b, t), .17f, e.side ? Enemy : Azure);
+            }
+            if (e.type == 0 || e.type == 3) {
+                beam(e.a, e.b, e.side ? Enemy : Azure, .067f);
+                put(Orb, mix(e.a, e.b, sat(t * 2.5f)), .19f * (1 - t), Amber);
+                if (g.mode == Tactics)
+                    for (int j = 0; j < 4; j++)
+                        put(Ring, mix(e.a, e.b, sat(t * 2.2f - j * .15f)), .18f + t * .4f, Plasma);
+            }
             if (e.type == 2 || e.type == 4) put(Ring, e.a + up * .3f, .1f + t * (e.type == 4 ? 16 : 4), Azure);
             if (e.type == 4) {
                 V n = (e.b - e.a + up * 3).unit();
@@ -347,27 +500,32 @@ inline void stage(Scene& scene, std::shared_ptr<Game> game) {
     land.objects = std::move(staticSet.items);
     for (auto& obj : land.objects) obj.id = id++;
     population.maxScale = 95;
-    population.populate = [game, batch = Batch{},
+    population.populate = [game, batch = Batch{}, parked = Batch{},
                            seed = game->w.seed](const MG2::Population& source, MG2::PartitionedPopulation& pool,
                                                 const MG2::Cuts& cuts, std::vector<uint32_t>& retired) mutable {
-        if (seed != game->w.seed) {
-            auto& land = source.pages.at({0, 0, -4, 0});
-            pool.Remove(land, retired);
-            Batch next;
-            next.landscape(game->w);
-            land.objects = std::move(next.items);
-            uint32_t id = source.handles.Admit(land.key);
-            for (auto& a : land.objects) a.id = id++;
-            pool.Add(land, cuts.models);
-            seed = game->w.seed;
+        auto& land = source.pages.at({0, 0, -4, 0});
+        bool showingLand = !land.objects.empty();
+        if (seed != game->w.seed || game->outside() != showingLand) {
+            if (!land.objects.empty()) {
+                pool.Remove(land, retired);
+                parked.items.swap(land.objects);
+            }
+            if (seed != game->w.seed) {
+                parked.items.clear();
+                parked.landscape(game->w);
+                uint32_t first = source.handles.Admit(land.key);
+                for (auto& a : parked.items) a.id = first++;
+                seed = game->w.seed;
+            }
+            if (game->outside()) {
+                parked.items.swap(land.objects);
+                pool.Add(land, cuts.models);
+            }
         }
         batch.items.clear();
-        if (game->mode == Flight)
-            batch.abyss(*game);
-        else {
-            batch.colony(*game);
-            if (game->mode == Tactics) batch.incident(*game);
-        }
+        if (game->outside()) batch.colony(*game);
+        if (game->mode == Flight) batch.abyss(*game);
+        if (game->mode == Tactics) batch.incident(*game);
         batch.fx(*game);
         size_t offset = 0;
         for (int n = 0;; n++) {

@@ -43,8 +43,11 @@ int main() {
         for (float f : m.normal) check(std::isfinite(f));
     std::array<std::vector<uint32_t>, 3> retired;
     int frame = 0;
-    auto simulate = [&](Mode m, int count) {
+    auto simulate = [&](Mode m, int count, bool tunnel = false) {
+        if (m == Flight && game->mode != Flight) game->joinShip();
         game->enter(m);
+        if (tunnel) game->pilot.liftGate(w);
+        check(game->mode == m);
         game->paused = false;
         Input in;
         in.focus = true;
@@ -85,7 +88,18 @@ int main() {
             }
             frame++;
         }
-        std::cout << m << " live " << pool.live << " actors " << w.units.size() << "\n";
+        size_t items = 0, terrain = 0;
+        for (auto& [key, page] : scene.world->pages) {
+            check(page.objects.size() <= MG2::PageSlots);
+            items += page.objects.size();
+            for (auto& a : page.objects) {
+                terrain += a.species == Terrain;
+                check(pool.SortedIndex(a) != MG2::Invalid);
+                if (m == Tactics) check(std::abs(a.x) < 21 && std::abs(a.z) < 21);
+            }
+        }
+        check(items == pool.live && terrain == (game->outside() ? 1 : 0));
+        std::cout << m << (tunnel ? " mine" : "") << " live " << pool.live << " actors " << w.units.size() << "\n";
         stats("Simulation", sim);
         stats("HUD", hud);
         stats("Pages", submit);
@@ -98,7 +112,10 @@ int main() {
     simulate(Strategy, 5400);
     simulate(Walk, 1200);
     simulate(Flight, 1200);
+    simulate(Flight, 1200, true);
     simulate(Tactics, 1200);
+    simulate(Strategy, 120);
+    simulate(Tactics, 120);
     game->enter(Strategy);
     for (int i = 0; i < 1000; i++) {
         auto& u = w.units[w.spawn(i % 3 ? Guard : Tank, i % 2, polar(2.4f * i, 70 * rnd(i)))];

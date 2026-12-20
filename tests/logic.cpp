@@ -1,14 +1,135 @@
 #include "../maree/Save.h"
 #include "../maree/Display.h"
 #include <iostream>
+#include <chrono>
 using namespace OASIS::Maree;
 static void verify(bool b, int n) {
     if (!b) throw std::logic_error("test " + std::to_string(n));
 }
 #define CHECK(x) verify((x), __LINE__)
 int main() {
+    {
+        Seat seat;
+        V pose{3, 1.27f, -2};
+        Q q = view(.72f, .39f, -.35f);
+        Q flipped{-q.x, -q.y, -q.z, -q.w};
+        CHECK(!seat.track(10, true, false, {}, {}));
+        CHECK(seat.cue == 3);
+        CHECK(!seat.track(11, true, false, {}, q) && seat.cue == 2);
+        CHECK(!seat.track(12, true, false, {}, q) && seat.cue == 1);
+        CHECK(seat.track(13, true, false, pose, Seat::middle(q, flipped)) && seat.cue == 4);
+        V aim{.3f, -.1f, -.5f};
+        CHECK((seat.position(pose + q.turn(aim)) - aim).len() < 1.e-5f);
+        CHECK((seat.relative.turn(up) - up).len() < 1.e-5f);
+        for (float x : {-.032f, .032f}) {
+            V eye{x, 0, 0};
+            CHECK((seat.position(pose + q.turn(eye)) - eye).len() < 1.e-5f);
+        }
+        CHECK(!seat.track(14, true, true, {}, q) && seat.cue == 3);
+        CHECK(!seat.track(15, false, false, {}, q) && seat.cue == 0);
+        CHECK(!seat.track(16, true, false, {}, q) && seat.cue == 3);
+        CHECK(seat.track(19, true, false, {}, {}));
+        CHECK(seat.position(aim).x == aim.x);
+    }
+    for (int seed = 0; seed < 200; seed++) {
+        int n = 0;
+        for (int i = 0; i < 100; i++) n += Encounter::optimum(seed, i);
+        CHECK(n == 62);
+    }
+    {
+        auto g = std::make_unique<Game>(Strategy, 1993);
+        auto& w = g->w;
+        auto& p = g->pilot;
+        Input hand;
+        hand.focus = true;
+        double t = 0;
+        auto tick = [&] { g->stepFrame(1 + (t += 1. / 72), hand); };
+        tick();
+        auto pivot = g->pivot;
+        g->angle = .45f;
+        g->tilt = 29;
+        g->press(105);
+        CHECK(g->seat.pending);
+        g->align();
+        tick();
+        CHECK(g->angle == 0 && g->tilt == 55 && dist(g->pivot, pivot) < .001f);
+        CHECK(std::abs(g->rig.turn({1, 0, 0}).y) < 1.e-6f);
+        g->enter(Flight);
+        CHECK(g->mode == Strategy);
+        g->press(102);
+        CHECK(g->mode == Walk && p.nearShip());
+        hand.b = true;
+        tick();
+        CHECK(g->mode == Flight && g->outside());
+        hand.b = false;
+        hand.lift = 1;
+        for (int i = 0; i < 100; i++) tick();
+        CHECK(p.ship.y > 10);
+        hand.lift = 0;
+        hand.b = true;
+        tick();
+        hand.b = false;
+        CHECK(p.landing);
+        for (int i = 0; i < 240; i++) tick();
+        CHECK(g->mode == Walk && p.nearShip());
+        hand.b = true;
+        tick();
+        hand.b = false;
+        tick();
+        p.ship = Pilot::gate(w);
+        hand.b = true;
+        tick();
+        hand.b = false;
+        tick();
+        CHECK(p.below && !g->outside());
+        hand.b = true;
+        tick();
+        hand.b = false;
+        tick();
+        CHECK(!p.below && g->outside());
+        auto ore = w.nearest({}, 150, [](auto& a) { return a.k == Ore; });
+        CHECK(ore >= 0);
+        int money = w.grid[0].credits;
+        p.pulse(w, w.units[ore].p + up * 10, up * (-1));
+        CHECK(w.grid[0].credits == money + 15);
+        g->enter(Walk);
+        int relay = w.nearest({}, 2000, [](auto& a) { return World::relay(a); });
+        CHECK(relay >= 0);
+        auto& tower = w.units[relay];
+        p.feet = tower.p + V{4, 0, 0};
+        int watts = w.grid[0].supply;
+        hand.trigger = true;
+        tick();
+        tick();
+        CHECK(w.grid[0].credits == money + 195 && w.grid[0].supply == watts + 25 && p.fragments == 0);
+        bool built = false;
+        for (int i = 0; i < 16 && !built; i++) built = w.build(Reactor, tower.p + polar(i * pi / 8, 18));
+        CHECK(built);
+        for (int i = 0; i < 140; i++) w.tick(.05f);
+        CHECK(w.units.back().active && w.units.back().link == relay);
+        for (auto kind : {Base, Refinery, Reactor, Works, Hangar, Barracks}) {
+            int id = w.spawn(kind, 0, {-84.f + int(kind) * 6, 0, 120});
+            g->clearSelection();
+            w.units[id].selected = true;
+            g->enter(Tactics);
+            CHECK(!g->outside() && g->tactical->base == id);
+            auto& e = *g->tactical;
+            for (int i = 4; i < 8; i++) e.team[i].hp = 0;
+            CHECK(!e.path(e.team[0].cell, Encounter::slot(7, 2)).empty());
+            e.intel = true;
+            for (int i = 0; i < 4; i++) e.team[i].out = true;
+            e.outcome(w);
+            CHECK(e.result == 1 && w.units[id].charge == 1);
+            if (kind == Works || kind == Hangar || kind == Barracks) CHECK(w.units[id].queue.size() == 1);
+            g->enter(Strategy);
+            CHECK(g->outside() && w.effects.empty());
+        }
+    }
     for (unsigned seed = 0; seed < 50; seed++) {
         World w(seed);
+        CHECK(std::count_if(w.units.begin(), w.units.end(), World::relay) == 24);
+        Pilot p(w);
+        CHECK(p.nearShip() && Pilot::clearPad(w, p.ship));
         for (auto& a : w.units)
             if (a.k < Ore) CHECK(a.p.y > w.sea());
         CHECK(w.beach().y > w.sea());
@@ -63,8 +184,8 @@ int main() {
         frame({0, 0, -1}, false);
         hand.y = false;
         CHECK(user->menu);
-        frame(button(400, 40), true);
-        frame(button(400, 40), false);
+        frame({0, 80.f / 600, -1}, true);
+        frame({0, 80.f / 600, -1}, false);
         CHECK(user->mode == Walk);
     }
     auto g = std::make_unique<Game>(Strategy, 1993);
@@ -119,7 +240,9 @@ int main() {
         e.play(w, e.team[i].cell);
     }
     CHECK(e.result == 1 && w.eclipse() == 1);
+    g->joinShip();
     g->enter(Flight);
+    g->pilot.liftGate(w);
     in.ly = 1;
     in.trigger = true;
     for (int i = 1; i <= 210; i++) g->stepFrame(1 + i / 72., in);

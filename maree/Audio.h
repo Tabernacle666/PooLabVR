@@ -2,6 +2,8 @@
 #include "Game.h"
 #include <windows.h>
 #include <mmsystem.h>
+#include <objbase.h>
+#include <sapi.h>
 
 namespace OASIS::Maree {
 class Sound {
@@ -12,6 +14,9 @@ class Sound {
     };
     std::array<Block, 6> queue{};
     HWAVEOUT out{};
+    ISpVoice* speech{};
+    bool apartment{};
+    int lastCue{};
     float phase{}, wash{}, blast{}, chirp{}, pan{}, engine{};
     uint32_t noise = 91;
     double lastEvent = -1;
@@ -40,6 +45,11 @@ class Sound {
 
   public:
     void open() {
+        HRESULT result = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        apartment = SUCCEEDED(result);
+        if (apartment || result == RPC_E_CHANGED_MODE)
+            CoCreateInstance(CLSID_SpVoice, nullptr, CLSCTX_INPROC_SERVER, IID_ISpVoice,
+                             reinterpret_cast<void**>(&speech));
         WAVEFORMATEX format{WAVE_FORMAT_PCM, 2, rate, rate * 4, 4, 16, 0};
         if (waveOutOpen(&out, WAVE_MAPPER, &format, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) {
             out = nullptr;
@@ -52,6 +62,14 @@ class Sound {
         }
     }
     void play(const Game& g) {
+        if (g.seat.cue != lastCue) {
+            lastCue = g.seat.cue;
+            static const wchar_t* const words[] = {L"", L"1", L"2", L"3", L"Snap"};
+            if (!speech ||
+                FAILED(speech->Speak(words[lastCue], SPF_ASYNC | SPF_PURGEBEFORESPEAK | SPF_IS_NOT_XML, nullptr))) {
+                if (lastCue) chirp = lastCue == 4 ? 1.f : .6f;
+            }
+        }
         if (!out) return;
         auto right = g.rig.turn({1, 0, 0});
         double latest = lastEvent;
@@ -76,6 +94,8 @@ class Sound {
         }
     }
     ~Sound() {
+        if (speech) speech->Release();
+        if (apartment) CoUninitialize();
         if (out) {
             waveOutReset(out);
             for (auto& b : queue) waveOutUnprepareHeader(out, &b.head, sizeof(WAVEHDR));

@@ -21,7 +21,29 @@ struct Encounter {
     bool dark{}, intel{};
     Action action{};
     std::string status = "PRENDRE LE NOYAU / SORTIE SUD";
-    V origin;
+    V origin{};
+    Kind building;
+    uint32_t mission;
+    static bool eligible(const Unit& a) {
+        return a.side == 0 && a.progress >= 1 &&
+               (a.k == Base || a.k == Reactor || a.k == Refinery || a.k == Barracks || a.k == Works || a.k == Hangar);
+    }
+    const char* objective() const {
+        switch (building) {
+        case Reactor:
+            return "STABILISER LE FLUX";
+        case Barracks:
+            return "SAUVER LA GARDE";
+        case Works:
+            return "REPRENDRE LA FORGE";
+        case Hangar:
+            return "LIBERER LE DRONE";
+        case Base:
+            return "SAUVER LES CODES";
+        default:
+            return "REPRENDRE LE NOYAU";
+        }
+    }
     static int gap(int a, int b) { return std::abs(a % n - b % n) + std::abs(a / n - b / n); }
     static bool high(int c) { return c / n <= 3; }
     V at(int c) const { return origin + V{(c % n - 7) * 2.f, high(c) ? 2.f : 0.f, (c / n - 7) * 2.f}; }
@@ -30,15 +52,19 @@ struct Encounter {
         if (std::abs(p.x) >= 15 || std::abs(p.z) >= 15) return -1;
         return slot(int((p.x + 15) / 2), int((p.z + 15) / 2));
     }
-    explicit Encounter(World& w, int id) : base(id), origin(w.units[id].p + up * 8) {
+    explicit Encounter(World& w, int id)
+        : base(id), building(w.units[id].k), mission(w.seed + uint32_t(w.units[id].charge) * 131 + id * 37) {
+        status = objective();
+        int barrier = building == Refinery ? 6 : 5 + (building % 4);
+        int aisle = building == Hangar ? 2 : building == Barracks ? 4 : 3;
         for (int x = 0; x < n; x++) {
             cells[slot(x, 3)] = {Stair};
-            if (x != 3 && x != 11) cells[slot(x, 6)] = {Glass, 38};
+            if (x != aisle && x != 14 - aisle) cells[slot(x, barrier)] = {Glass, 38};
         }
-        uint32_t mission = w.seed + uint32_t(w.units[id].charge) * 131;
+
         for (int j = 0; j < 23; j++) {
             int c = slot(1 + int(13 * rnd(mission + id + 5 * j)), 4 + int(8 * rnd(mission + id + 3 * j)));
-            if (c % n != 3 && c % n != 11 && c % n != 7 && c / n != 6) cells[c] = {Crate, 70};
+            if (c % n != aisle && c % n != 14 - aisle && c % n != 7 && c / n != barrier) cells[c] = {Crate, 70};
         }
         cells[slot(7, 1)] = {Terminal, 80};
         cells[slot(1, 10)] = {Panel, 50};
@@ -142,19 +168,107 @@ struct Encounter {
         if (!alive && !result) {
             result = out && intel ? 1 : -1;
             if (result > 0) {
-                w.grid[0].credits += 450;
-                w.forced = w.sky + 80;
-                w.units[base].charge += 1;
+                auto& b = w.units[base];
+                b.charge++;
+                b.hp = float(spec[building].hp);
+                w.grid[0].credits += building == Refinery ? 450 : 150;
+                if (building == Refinery || building == Reactor)
+                    w.forced = std::max(w.forced, w.sky + (building == Reactor ? 180 : 80));
+                if (building == Base) w.nextRaid += 75;
+                if (building == Barracks || building == Works || building == Hangar) {
+                    b.queue.push_back(building == Barracks ? Guard : building == Works ? Tank : Drone);
+                    if (b.queue.size() == 1) b.finish = w.time;
+                }
             }
         }
         if (result)
-            status = result > 0 ? "EXTRACTION / 450 / ECLIPSE" : "EQUIPE PERDUE";
+            status = result < 0             ? "EQUIPE PERDUE"
+                     : building == Refinery ? "450 MIN / ECLIPSE"
+                     : building == Reactor  ? "FLUX STABLE / 180 S"
+                     : building == Base     ? "RAID RETARDE / 75 S"
+                                            : "RENFORT EN PRODUCTION";
         else if (team[active].hp <= 0 || team[active].out)
             for (int i = 0; i < 4; i++)
                 if (team[i].hp > 0 && !team[i].out) {
                     active = i;
                     break;
                 }
+    }
+    struct Choice {
+        int cell, score;
+        bool fire;
+    };
+    static bool optimum(uint32_t code, int decision) {
+        return (uint32_t(decision) * 37u + hash(code) % 100u) % 100u < 62u;
+    }
+    Choice choose(int j) const {
+        int a = team[j].cell;
+        std::vector<Choice> options;
+        std::array<bool, n * n> seen{};
+        std::deque<std::pair<int, int>> q{{a, 0}};
+        seen[a] = true;
+        while (!q.empty()) {
+            auto [c, steps] = q.front();
+            q.pop_front();
+            int pressure = -1000, exposure = 0;
+            for (int i = 0; i < 4; i++) {
+                auto& target = team[i];
+                if (target.out || target.hp <= 0) continue;
+                int d = gap(c, target.cell);
+                bool sight = true;
+                int pane = -1;
+                for (int cell : line(c, target.cell)) {
+                    if (cells[cell].smoke || (cells[cell].hp && cells[cell].type != Glass)) {
+                        sight = false;
+                        break;
+                    }
+                    if (cells[cell].hp && pane < 0) pane = cell;
+                    int pawn = who(cell);
+                    if (pawn >= 0 && pawn != j && pawn != i) {
+                        sight = false;
+                        break;
+                    }
+                }
+                if (sight && d < (dark ? 5 : 12)) {
+                    exposure++;
+                    if (!steps)
+                        options.push_back({pane >= 0 ? pane : target.cell,
+                                           pane >= 0 ? 52 - d : 108 - d + (100 - target.hp) / 4 + 35 * (target.hp <= 24),
+                                           true});
+                }
+                pressure = std::max(pressure,
+                                    -4 * d + int(sight) * 22 + (sight && pane < 0 ? 10 : 0) + (target.hp < 30 ? 7 : 0));
+            }
+            int cover = 0;
+            for (int k : {c - 1, c + 1, c - n, c + n})
+                if (k >= 0 && k < n * n && gap(c, k) == 1) {
+                    if (cells[k].hp > 0) {
+                        cover++;
+                        continue;
+                    }
+                    if (steps < 3 && !seen[k] && who(k) < 0) {
+                        q.emplace_back(k, steps + 1);
+                        seen[k] = true;
+                    }
+                }
+            if (steps) {
+                int risk = 90 * (cells[c].fire > 0) + 25 * (cells[c].water > 0) + exposure * (team[j].hp < 40 ? 9 : 3);
+                int protect = int(!intel && gap(c, slot(7, 1)) < 4) * 4;
+                options.push_back({c, pressure + 4 * cover + protect - risk, false});
+            }
+        }
+        if (options.empty()) return {a, 0, false};
+        std::stable_sort(options.begin(), options.end(), [](auto x, auto y) { return x.score > y.score; });
+        auto best = options.front();
+        int index = (turn - 1) * 4 + j - 4;
+        if (!optimum(mission, index)) {
+            int skip = int(hash(mission + index) % 3);
+            for (auto opt : options)
+                if (opt.score < best.score && skip-- == 0) return opt;
+            for (auto opt : options)
+                if (opt.score < best.score) return opt;
+        }
+        return best;
     }
     void end(World& w) {
         if (result) return;
@@ -169,26 +283,12 @@ struct Encounter {
                 }
             }
             if (e.hp <= 0) continue;
-            int target = -1;
-            for (int i = 0; i < 4; i++)
-                if (team[i].hp > 0 && !team[i].out &&
-                    (target < 0 || gap(e.cell, team[i].cell) < gap(e.cell, team[target].cell)))
-                    target = i;
-            if (target < 0) break;
-            int goal = team[target].cell;
-            if (gap(e.cell, goal) < (dark ? 5 : 12) && clear(e.cell, goal))
-                strike(w, j, goal, 24);
-            else {
-                std::vector<int> best;
-                for (int c : {goal + 1, goal - 1, goal + n, goal - n})
-                    if (c >= 0 && c < n * n && gap(c, goal) == 1) {
-                        auto p = path(e.cell, c);
-                        if (!p.empty() && (best.empty() || best.size() > p.size())) best = std::move(p);
-                    }
-                if (!best.empty())
-                    e.cell = best[std::min<size_t>(2, best.size() - 1)];
-                else
-                    strike(w, j, goal, 35);
+            auto move = choose(j);
+            if (move.fire)
+                strike(w, j, move.cell, 24);
+            else if (move.cell != e.cell) {
+                w.effects.push_back({at(e.cell) + up * .25f, at(move.cell) + up * .25f, w.visual, .64f, 6, 1});
+                e.cell = move.cell;
             }
         }
         for (auto& p : team) {
@@ -228,6 +328,11 @@ struct Encounter {
         if (action == Move) {
             auto route = path(f.cell, c);
             if (!route.empty() && pay(int(route.size()))) {
+                int last = f.cell;
+                for (int loc : route) {
+                    w.effects.push_back({at(last) + up * .16f, at(loc) + up * .16f, w.visual, .7f, 6, 0});
+                    last = loc;
+                }
                 f.cell = c;
                 status = "EN POSITION";
             }
@@ -257,10 +362,12 @@ struct Encounter {
                 status = "EVACUE";
             } else if (tile.type == Terminal && pay(1)) {
                 intel = true;
+                w.effects.push_back({at(c), at(c) + up * 9, w.visual, 1.25f, 3, 0});
                 status = "NOYAU / REJOINDRE LE BORD SUD";
             } else if ((tile.type == Valve || tile.type == Panel) && pay(1)) {
                 tile.hp = 0;
                 rupture(c);
+                w.effects.push_back({at(c), {}, w.visual, .94f, 1, 0});
                 status = "SABOTAGE";
             }
         } else if (action == Watch && pay(2)) {

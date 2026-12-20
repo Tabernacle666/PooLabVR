@@ -1,6 +1,7 @@
 #pragma once
 #include "Console.h"
 #include "Motion.h"
+#include "Seat.h"
 #include <memory>
 #include <optional>
 
@@ -19,6 +20,8 @@ struct Game {
         if (i == 7) y++;
         return (x & 65535u) | (y << 16);
     }
+    Seat seat;
+    float tilt = 55;
     World w;
     Motion motion;
     Pilot pilot;
@@ -26,47 +29,70 @@ struct Game {
     Mode mode;
     bool paused = true, menu{}, quit{}, drag{}, grabbing{}, repair{}, wasFocused{};
     int buildKind = -1, hover = -1, cell = -1, downKey = -1, picked = -1, group = 1;
-    V pivot{-36, 0, 61}, camera{}, cursor{}, start{}, anchor{}, laser{}, dir{};
+    V pivot{-36, 0, 61}, boardFocus{}, camera{}, cursor{}, start{}, anchor{}, laser{}, dir{};
     Q rig{};
-    float zoom = 51, scale = 1, angle{}, tacticalZoom = 39, hudX{}, hudY{};
+    float zoom = 42, scale = 1, angle{}, tacticalZoom = 39, hudX{}, hudY{};
     double last{}, carry{}, show{};
     Input prev{};
     Console console;
-    explicit Game(Mode m, uint32_t seed) : w(seed), pilot(w), mode(m) { enter(m); }
+    explicit Game(Mode m, uint32_t seed) : w(seed), pilot(w), mode(Strategy) { enter(m == Flight ? Walk : m); }
+    bool outside() const { return mode != Tactics && !(mode == Flight && pilot.below); }
+    void joinShip() {
+        enter(Walk);
+        pilot.dismount(w);
+    }
     void enter(Mode m) {
-        for (const auto& a : w.units)
-            if (a.selected && a.alive() && a.side == 0) {
-                if (m == Walk && mode == Strategy) {
-                    auto p = w.ground(a.p + V{0, 0, 4});
-                    if (p.y >= w.sea()) {
-                        pilot.feet = p;
+        if (m == Flight && (mode != Walk || !pilot.nearShip())) return;
+        if (m == Tactics) {
+            if (tactical && !w.live(tactical->base)) tactical.reset();
+            int id = w.nearest(pivot, 4000, [](auto& u) { return u.selected && Encounter::eligible(u); });
+            if (tactical && tactical->result && id >= 0 && id != tactical->base) tactical.reset();
+            if (!tactical) {
+                if (id < 0)
+                    id = w.nearest(pivot, 4000, [](auto& u) { return Encounter::eligible(u) && u.k == Refinery; });
+                if (id < 0) id = w.nearest(pivot, 4000, [](auto& u) { return Encounter::eligible(u); });
+                if (id < 0) {
+                    w.note("CONSTRUIRE UN BATIMENT");
+                    return;
+                }
+                tactical.emplace(w, id);
+                boardFocus = {};
+            }
+        }
+        if (mode == Flight && m != Flight) {
+            pilot.park(w);
+            pilot.dismount(w);
+        }
+        if (mode == Strategy && m == Walk) {
+            for (auto& a : w.units)
+                if (a.alive() && a.side == 0 && a.selected) {
+                    V landing = Pilot::landingSite(w, a.p + V{0, 0, 4.5f});
+                    if (landing.sq() > 0) {
+                        pilot.feet = w.ground(landing);
                         pilot.walkYaw = 0;
                     }
+                    break;
                 }
-                if (m == Tactics && a.k == Refinery && a.progress >= 1 && (!tactical || tactical->base != a.id))
-                    tactical.emplace(w, a.id);
-                break;
-            }
-        if (m == Tactics && tactical && !w.live(tactical->base)) tactical.reset();
-        if (m == Tactics && !tactical) {
-            int id = w.nearest(pivot, 500, [](auto& u) { return u.k == Refinery && u.side == 0 && u.progress >= 1; });
-            if (id < 0) {
-                w.note("CONSTRUIRE UNE RAFFINERIE");
-                return;
-            }
-            tactical.emplace(w, id);
         }
+        if (m == Strategy && (mode == Walk || mode == Flight)) pivot = w.ground(pilot.feet);
+        if ((mode == Tactics) != (m == Tactics) || (mode == Flight && m != Flight)) w.effects.clear();
+        if (m == Tactics && mode != Tactics) {
+            tableAngle = angle;
+            angle = pi * .25f;
+        }
+        if (mode == Tactics && m != Tactics) angle = tableAngle;
         mode = m;
         atlas = menu = drag = grabbing = repair = false;
         buildKind = downKey = -1;
     }
+    float tableAngle{};
     void cameraPose(const Input& in) {
-        rig = view(angle, -.95993f);
+        rig = view(angle, -tilt * pi / 180);
         if (mode == Strategy || mode == Tactics) {
             float range = mode == Strategy ? zoom : tacticalZoom;
             scale = range / 1.42f;
-            V focus = mode == Strategy ? pivot : tactical->origin;
-            camera = focus + rig.turn({0, -range * .12f, range});
+            V focus = mode == Strategy ? pivot : tactical->origin + boardFocus;
+            camera = focus + rig.turn({0, -range * (mode == Tactics ? .205f : .11f), range});
         } else if (mode == Walk) {
             scale = 1;
             camera = pilot.eye();
@@ -82,7 +108,7 @@ struct Game {
         float t = in.dir.z < -.01f ? (-1 - ray.z) / in.dir.z : -1;
         V p = ray + in.dir * t;
         hudX = t > 0 ? Console::left + p.x * Console::density : -1;
-        hudY = t > 0 ? -p.y * Console::density - Console::top : -1;
+        hudY = t > 0 ? -p.y * Console::density - hudTop() : -1;
         hover = -1;
         cell = -1;
         if (dir.y < -.025f) {
@@ -111,6 +137,19 @@ struct Game {
             }
         } else
             cursor = laser + dir * 500;
+    }
+    float hudTop() const { return menu ? -120.f : Console::top; }
+    void align() {
+        angle = mode == Tactics ? pi * .25f : 0;
+        tableAngle = 0;
+        tilt = 55;
+        boardFocus = {};
+        drag = grabbing = menu = atlas = false;
+        downKey = -1;
+        if (mode == Flight) {
+            pilot.roll = 0;
+            pilot.pitch = 0;
+        }
     }
     bool over() const { return (mode != Walk || menu) && hudX >= 0 && hudX < 800 && hudY >= 0 && hudY < 240; }
     int key() const {
@@ -193,24 +232,17 @@ struct Game {
             return;
         }
         if (k >= 100) {
-            if (k <= 103) enter(Mode(k - 100));
+            if (k == 102)
+                joinShip();
+            else if (k <= 103)
+                enter(Mode(k - 100));
             if (k == 104) {
                 atlas = true;
                 cargo = 0;
             }
             if (k == 105) {
-                angle = 0;
-                zoom = 51;
-                pivot = w.units[w.hq[0]].p;
+                seat.pending = true;
                 menu = false;
-                if (mode == Walk) {
-                    pilot.feet = w.beach();
-                    pilot.walkYaw = 1.25f;
-                }
-                if (mode == Flight) {
-                    pilot.pitch = pilot.roll = pilot.yaw = 0;
-                    pilot.velocity = {};
-                }
             }
             if (k == 106) {
                 pilot.assist = !pilot.assist;
@@ -290,6 +322,13 @@ struct Game {
             cameraPose(in);
             return;
         }
+        if (seat.cue > 0) {
+            downKey = -1;
+            drag = grabbing = false;
+            prev = in;
+            cameraPose(in);
+            return;
+        }
         if (!wasFocused) {
             prev = in;
             wasFocused = true;
@@ -306,8 +345,15 @@ struct Game {
             if (mode == Tactics) tactical->end(w);
             if (mode == Flight) pilot.assist = !pilot.assist;
         }
-        if (!menu && in.b && !prev.b && mode != Flight) {
-            if (buildKind >= 0 || repair || drag) {
+        if (!menu && in.b && !prev.b) {
+            if (mode == Walk) {
+                if (pilot.nearShip())
+                    enter(Flight);
+                else
+                    w.note("Y / NAVETTE POUR LA REJOINDRE");
+            } else if (mode == Flight)
+                pilot.requestLanding(w);
+            else if (buildKind >= 0 || repair || drag) {
                 buildKind = -1;
                 drag = repair = false;
             } else if (mode == Tactics)
@@ -319,10 +365,20 @@ struct Game {
         if (!menu) {
             if (mode == Strategy || mode == Tactics) {
                 auto& z = mode == Strategy ? zoom : tacticalZoom;
-                z = std::clamp(z * std::exp(-in.ry * dt * 1.55f), mode == Strategy ? 3.f : 8.f,
-                               mode == Strategy ? 260.f : 60.f);
+                if (in.lift > .5f)
+                    tilt = std::clamp(tilt + in.ry * dt * 45, 25.f, 90.f);
+                else
+                    z = std::clamp(z * std::exp(-in.ry * dt * 1.55f), mode == Strategy ? 3.f : 8.f,
+                                   mode == Strategy ? 2800.f : 60.f);
                 angle -= in.rx * dt * 1.6f;
-                if (mode == Strategy) pivot = pivot + view(angle).turn({in.lx, 0, -in.ly}) * (dt * zoom * .7f);
+                auto motionDelta = view(angle).turn({in.lx, 0, -in.ly}) * (dt * z * .7f);
+                if (mode == Strategy)
+                    pivot = pivot + motionDelta;
+                else {
+                    boardFocus = boardFocus + motionDelta;
+                    boardFocus.x = std::clamp(boardFocus.x, -14.f, 14.f);
+                    boardFocus.z = std::clamp(boardFocus.z, -14.f, 14.f);
+                }
             }
             if (mode == Walk) pilot.walk(w, in, dt);
             if (mode == Flight) {
@@ -331,11 +387,17 @@ struct Game {
                 float left = dt;
                 while (left > .00001f) {
                     float d = std::min(.01f, left);
-                    pilot.fly(w, controls, d);
+                    if (pilot.landing) {
+                        if (pilot.descend(w, d)) {
+                            enter(Walk);
+                            break;
+                        }
+                    } else
+                        pilot.fly(w, controls, d);
                     left -= d;
                 }
             }
-            if (mode == Strategy && !paused) {
+            if (outside() && !paused && w.win < 0) {
                 carry += dt;
                 while (carry >= .05) {
                     w.tick(.05f);
@@ -374,12 +436,14 @@ struct Game {
             if (grabbing && dir.y < -.1f) pivot = pivot + (anchor - cursor).flat();
             pivot = w.ground({std::clamp(pivot.x, -extent, extent), 0, std::clamp(pivot.z, -extent, extent)});
             if (w.win >= 0 && in.a && !prev.a) {
-                w = World(w.seed, w.geology);
+                w.reset(w.seed);
                 pilot = Pilot(w);
                 motion.samples.clear();
                 tactical.reset();
                 paused = true;
-                press(105);
+                align();
+                zoom = 42;
+                pivot = w.units[w.hq[0]].p;
             }
         }
         cameraPose(in);

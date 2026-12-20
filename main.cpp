@@ -152,6 +152,7 @@ struct Headset {
         if(scene.game){touch.open(instance,session);cost.open();}
         gpu.Init(scene,textures);
     }
+    XrTime changeTime{};
     bool Poll(){
         for(;;){
             XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
@@ -159,6 +160,10 @@ struct Headset {
             if(r==XR_EVENT_UNAVAILABLE)break;
             Xr(r,"Poll");
             if(event.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING)return false;
+            if(event.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING){
+                auto& change=reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
+                if(change.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL)changeTime=change.changeTime;
+            }
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             auto state=reinterpret_cast<const XrEventDataSessionStateChanged&>(event).state;
             focused=state==XR_SESSION_STATE_FOCUSED;
@@ -190,6 +195,7 @@ struct Headset {
         auto* base=reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
         XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
         end.displayTime=state.predictedDisplayTime;end.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+        bool tracked=false;
         if(state.shouldRender){
             XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};
             locate.viewConfigurationType=stereo;locate.displayTime=end.displayTime;locate.space=local;
@@ -206,6 +212,11 @@ struct Headset {
                 frame.params[0]=scene.error;frame.params[2]=100000000.f;frame.params[3]=.035f;
                 XrView renderEyes[2]{views[0],views[1]};
                 if(scene.game){
+                    tracked=true;
+                    if(changeTime&&end.displayTime>=changeTime){
+                        scene.game->seat.pending=true;
+                        changeTime=0;
+                    }
                     cost.begin();
                     touch.update(scene,session,local,end.displayTime,focused,renderEyes);
                     frame.params[3]*=scene.game->scale;
@@ -245,6 +256,7 @@ struct Headset {
                 end.layers=&base;end.layerCount=1;
             }
         }
+        if(scene.game&&!tracked)scene.game->seat.suspend();
         Xr(xrEndFrame(session,&end),"End frame");
     }
 };
@@ -268,6 +280,7 @@ int main(int argc,char** argv){
         if(scene.game){
             save="maree-"+std::to_string(scene.game->w.seed)+".sav";
             Archive::restore(*scene.game,save);
+            if(name=="vol")scene.game->joinShip();
             sound.open();
         }
         OASIS::Headset headset;

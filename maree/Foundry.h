@@ -169,7 +169,15 @@ struct Foundry {
             globe(Ivory, {0, 1.62f, 0}, {.3f, .31f, .3f});
             globe(Signal, {0, 1.63f, .17f}, {.265f, .155f, .19f});
             pipe(Iron, {.24f, 1.2f, .15f}, {.24f, 1.2f, .98f}, .1f);
+            ring(Copper, up * 1.44f, .296f, .043f, 24);
+            pipe(Iron, {-.21f, 1.26f, -.31f}, {-.21f, 1.98f, -.31f}, .023f, .012f);
+            pipe(Signal, {.24f, 1.2f, .93f}, {.24f, 1.2f, 1.04f}, .076f, .052f);
+            for (int i = 0; i < 6; i++) box(i % 2 ? Copper : Iron, {0, .96f + i * .068f, .208f}, {.49f, .049f, .04f});
             for (float x : {-1.f, 1.f}) {
+                globe(Iron, {x * .34f, 1.34f, 0}, {.175f, .177f, .215f}, 12);
+                globe(Copper, {x * .17f, .48f, x * .072f + .09f}, {.146f, .17f, .11f}, 12);
+                box(Ivory, {x * .198f, .31f, x * .1f}, {.206f, .29f, .23f});
+                box(Gold, {x * .235f, .83f, .11f}, {.154f, .19f, .25f});
                 pipe(Rubber, {x * .14f, .85f, 0}, {x * .2f, .13f, x * .13f}, .13f);
                 box(Iron, {x * .2f, .1f, x * .13f}, {.25f, .2f, .43f});
                 pipe(Ivory, {x * .34f, 1.33f, 0}, {x * .28f, 1.15f, .39f}, .12f);
@@ -177,6 +185,20 @@ struct Foundry {
         } else if (k == Drone || k == Crab) {
             globe(Iron, {0, .9f, 0}, {.94f, .64f, 1.06f});
             globe(k == Drone ? Signal : Ember, {0, 1, .88f}, {.56f, .27f, .23f});
+            if (k == Crab) {
+                for (int i = -3; i <= 3; i++) {
+                    float t = i * .23f;
+                    pipe(Copper, {-.78f, 1.1f, t}, {0, 1.56f - .41f * t * t, t}, .092f, .127f);
+                    pipe(Ivory, {0, 1.56f - .41f * t * t, t}, {.78f, 1.1f, t}, .127f, .092f);
+                }
+                for (float f : {-1.f, 1.f}) {
+                    for (int j = 0; j < 3; j++)
+                        globe(Ember, {f * (.21f + j * .17f), 1.31f, .81f - j * .08f}, {.084f, .084f, .12f}, 12);
+                    pipe(Iron, {f * .5f, .8f, .6f}, {f * .94f, .83f, 1.38f}, .13f, .23f);
+                    for (float s : {-1.f, 1.f})
+                        pipe(Gold, {f * .94f, .83f + s * .1f, 1.38f}, {f * .66f, .83f + s * .32f, 1.89f}, .175f, .01f);
+                }
+            }
             for (int j = 0; j < 6; j++) {
                 V p = polar(tau * (j + .5f) / 6);
                 pipe(Ivory, up * .9f, p * 1.44f + up * 1.4f, .21f, .15f);
@@ -209,7 +231,11 @@ struct Foundry {
         else if (k <= Drone || k == Crab)
             vehicle(k);
         else if (k == Terrain) {
-            patch(Earth, 320, 320, [&](float a, float b) { return w.ground({(a - .5f) * 600, 0, (.5f - b) * 600}); });
+            auto coordinate = [](float t) {
+                float cell = (t - .5f) * 760;
+                return std::copysign(1.5f * std::abs(cell) + 3.f * std::max(0.f, std::abs(cell) - 100), cell);
+            };
+            patch(Earth, 760, 760, [&](float a, float b) { return w.ground({coordinate(a), 0, -coordinate(b)}); });
         } else if (k == Ore || k == Relic) {
             for (int j = 0; j < (k == Ore ? 17 : 9); j++) {
                 V p = polar(j * 2.4f, .27f * std::sqrt(float(j)));
@@ -281,6 +307,41 @@ struct Foundry {
                 box(Iron, {0, 0, .53f}, {.21f, .052f, .72f});
             }
         } else if (k == Ship) {
+            box(Iron, {0, -.86f, .26f}, {1.46f, .42f, 2.98f});
+            globe(Ivory, {0, -.38f, 1.13f}, {.91f, .87f, 1.26f}, 36);
+            pipe(Iron, {0, -.41f, 1.93f}, {0, -.41f, 2.43f}, .74f, .58f, 32);
+            pipe(Copper, {0, -.41f, 2.38f}, {0, -.41f, 2.53f}, .61f, .54f, 32);
+            pipe(Rubber, {0, -.41f, 2.52f}, {0, -.41f, 2.55f}, .44f, .44f, 32);
+            pipe(Signal, {0, -.41f, 2.54f}, {0, -.41f, 2.58f}, .23f, .19f, 32);
+            for (int j = 0; j < 16; j++) {
+                float a = tau * j / 16;
+                V v = {std::cos(a), std::sin(a), 0};
+                V o = {0, -.41f, 2.57f};
+                pipe(Iron, o + v * .26f, o + v * .41f, .035f, .053f, 8);
+                pipe(Gold, o + v * .48f, o + v * .48f + V{0, 0, .038f}, .024f, .031f, 6);
+            }
+            for (float f : {-1.f, 1.f}) {
+                V wing = {f * 2.05f, -.53f, 1.48f};
+                V top = {f * 1.21f, .92f, 2.23f};
+                pipe(Ivory, wing, top, .245f, .063f, 6);
+                pipe(Copper, wing + V{0, 0, .59f}, top + V{0, 0, .22f}, .154f, .045f, 6);
+                pipe(Signal, top, top + V{0, 0, .22f}, .055f, .043f);
+                for (int j = 0; j < 4; j++)
+                    box(j == 0 ? Gold : Iron, {f * .63f, -.07f, 1.14f + j * .18f}, {.17f, .57f, .09f});
+                pipe(Ivory, {f * .46f, -.71f, -.74f}, wing, .27f, .14f, 8);
+                pipe(Copper, {f * .55f, -.55f, .96f}, wing, .42f, .23f, 8);
+                pipe(Iron, wing - V{0, 0, 1.23f}, wing + V{0, 0, .8f}, .26f, .43f, 24);
+                pipe(Ember, wing + V{0, 0, .81f}, wing + V{0, 0, .95f}, .34f, .26f, 24);
+                for (int j = 0; j < 6; j++) {
+                    V rib = wing + V{0, 0, -.82f + j * .24f};
+                    pipe(j % 2 ? Ivory : Copper, rib, rib + V{0, 0, .08f}, .35f + .018f * j, .35f + .018f * j, 24);
+                }
+                for (float z : {-.63f, 1.28f}) {
+                    pipe(Copper, {f * .56f, -.84f, z}, {f * .92f, -1.52f, z}, .074f, .048f);
+                    box(Rubber, {f * .92f, -1.53f, z}, {.28f, .14f, .58f});
+                }
+                pipe(Signal, {f * .56f, -.63f, -1.16f}, {f * .56f, -.64f, -1.38f}, .12f, .064f);
+            }
             for (float f : {1.f, -1.f}) {
                 pipe(Iron, {f * .64f, -.6f, -.85f}, {f * .42f, .62f, -.66f}, .039f);
                 pipe(Copper, {f * .42f, .62f, -.66f}, {f * .62f, .55f, .4f}, .041f);

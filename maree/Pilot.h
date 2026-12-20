@@ -4,11 +4,111 @@
 namespace OASIS::Maree {
 struct Input {
     V aim{}, dir{0, 0, -1}, head{}, look{0, 0, -1};
-    float lx{}, ly{}, rx{}, ry{}, grip{}, lift{};
+    float lx{}, ly{}, rx{}, ry{}, grip{}, lift{}, bank{};
     bool trigger{}, a{}, b{}, x{}, y{}, focus{};
 };
 struct Pilot {
-    V feet{}, ship{0, -20, 0}, velocity{};
+    V feet{}, ship{}, velocity{}, surface{}, depth{0, -20, 0};
+    bool below{}, landing{};
+    V port() const { return below ? surface : ship; }
+    static V gate(const World& w) { return w.ground({-24, 0, 12}) + up * 9; }
+    bool atGate(const World& w) const { return (ship - gate(w)).len() < 10; }
+    bool nearShip() const { return (eye() - port()).len() <= 6; }
+    static float floorAt(const World& w, V p) { return std::max(w.sea(), w.height(p.x, p.z)) + 1.6f; }
+    static bool clearPad(const World& w, V p) {
+        if (!inside(p) || w.height(p.x, p.z) < -.35f) return false;
+        for (int i = 0; i < 8; i++) {
+            auto q = p + polar(i * pi * .25f, 2.2f);
+            if (std::abs(w.height(q.x, q.z) - w.height(p.x, p.z)) > 1.4f) return false;
+        }
+        return w.nearest(p, 4, [](auto& a) { return a.building() || a.k == Relic || a.k == Ore; }) < 0;
+    }
+    static V landingSite(const World& w, V pos) {
+        for (int i = 0; i < 320; i++) {
+            auto a = pos + polar(2.4f * i, 1.95f * std::sqrt(float(i)));
+            if (clearPad(w, a)) return w.ground(a) + up * 1.6f;
+        }
+        return {};
+    }
+    void stop() {
+        velocity = {};
+        roll = pitch = 0;
+        landing = false;
+    }
+    void liftGate(World& w) {
+        if (below) {
+            depth = ship;
+            ship = surface;
+        } else {
+            surface = ship;
+            ship = depth;
+        }
+        below = !below;
+        stop();
+        yaw = 0;
+        w.effects.clear();
+        w.effects.push_back({ship, {}, w.visual, .7f, 2, 0});
+    }
+    void park(World& w) {
+        if (below) liftGate(w);
+        auto pad = landingSite(w, ship.flat());
+        if (pad.sq() == 0) pad = landingSite(w, {-24, 0, 48});
+        if (pad.sq() > 0) ship = pad;
+        stop();
+    }
+    void dismount(const World& w) {
+        for (int i = 0; i < 16; i++) {
+            auto spot = ship + polar(yaw + (i + 2) * pi / 8, 5.1f);
+            if (inside(spot) && w.occupied[tile(spot)] < 0 && w.height(spot.x, spot.z) >= w.sea() &&
+                std::abs(ship.y - w.height(spot.x, spot.z) - 1.62f) < 2.7f) {
+                feet = w.ground(spot);
+                walkYaw = yaw + (i + 2) * pi / 8;
+                return;
+            }
+        }
+        feet = w.ground(ship);
+        walkYaw = yaw;
+    }
+    bool requestLanding(World& w) {
+        if (below || atGate(w)) {
+            liftGate(w);
+            return false;
+        }
+        if (landing) {
+            landing = false;
+            return false;
+        }
+        auto pad = landingSite(w, ship.flat());
+        if (pad.sq() == 0) {
+            w.note("PAS DE SOL STABLE / REJOINDRE LA COTE");
+            return false;
+        }
+        targetPad = pad;
+        landing = true;
+        return true;
+    }
+    V targetPad{};
+    bool descend(World& w, float dt) {
+        auto dir = targetPad - ship;
+        if (!clearPad(w, targetPad)) {
+            landing = false;
+            velocity = {};
+            return false;
+        }
+        if (dir.len() < .21f) {
+            ship = targetPad;
+            stop();
+            dismount(w);
+            return true;
+        }
+        float k = std::min(1.f, dt * 4);
+        pitch *= 1 - k;
+        roll *= 1 - k;
+        velocity = dir.unit() * std::min(28.f, dir.len() * 3);
+        ship = ship + velocity * dt;
+        ship.y = std::max(ship.y, floorAt(w, ship));
+        return false;
+    }
     float pitch{}, yaw{}, roll{}, walkYaw{}, energy = 100, hull = 100, heat{}, oxygen = 100;
     bool assist = true, level = true;
     int fragments{}, kills{};
@@ -29,8 +129,8 @@ struct Pilot {
                 -20 - h * (17 + 16 * std::sin(z * .006f) + 3 * std::cos(z * .014f)), z};
     }
     explicit Pilot(World& w) {
-        feet = w.beach();
-        walkYaw = 1.25f;
+        ship = landingSite(w, {-24, 0, 48});
+        dismount(w);
         for (int i = 0; i < stations; i++) {
             float z = -spacing * (i + .5f);
             auto o = tunnel(z);
@@ -48,7 +148,7 @@ struct Pilot {
         float floor = w.height(next.x, next.z);
         bool diving = floor + 1.9f < w.sea();
         float target = diving && in.grip < .4f ? w.sea() - 1 : floor;
-        if (std::hypot(next.x, next.z) > 174) {
+        if (!inside(next)) {
             next = feet;
             target = feet.y;
         }
@@ -71,11 +171,16 @@ struct Pilot {
             oxygen = 20;
         }
         for (auto& b : w.units)
-            if (b.k == Relic && dist(feet, b.p) < 8 && in.trigger && b.charge < 1) {
+            if (b.alive() && b.k == Relic && dist(feet, b.p) < 8 && in.trigger && b.charge < 1) {
                 b.charge = 1;
-                fragments++;
+                if (w.relay(b)) {
+                    w.grid[0].credits += 180;
+                    w.power(0);
+                    w.note("RELAIS / 25 MW / 180 MIN");
+                } else
+                    fragments++;
                 w.effects.push_back({b.p, b.p + up * 60, w.visual, 4, 3, 0});
-                if (fragments == 3) w.forced = w.sky + 180;
+                if (!w.relay(b) && fragments == 3) w.forced = std::max(w.forced, w.sky + 180);
             }
     }
     V position(int i, double time) const {
@@ -83,8 +188,37 @@ struct Pilot {
         float t = float(time) + i;
         return m.turbine ? m.p : m.p + V{3 * std::sin(t), 2 * std::sin(t * 1.7f), 3 * std::cos(.5f * t)};
     }
+    void pulse(World& w, V start, V dir) {
+        V end = start + dir * 210;
+        for (float t = 1; t < 210; t += 1) {
+            V v = start + dir * t;
+            if (v.y < w.height(v.x, v.z)) {
+                end = v;
+                break;
+            }
+        }
+        int id = -1;
+        for (auto& a : w.units)
+            if (a.alive() && (a.side == 1 || a.k == Ore || a.k == Wreck || a.side == 0)) {
+                V p = a.pos(w.time) + up * (a.building() ? 2.5f : 1.1f);
+                float t = dot(p - start, dir);
+                if (t > 0 && t < (end - start).len() && (start + dir * t - p).len() < (a.building() ? 3.2f : 1.9f)) {
+                    id = a.id;
+                    end = start + dir * t;
+                }
+            }
+        heat += 18;
+        nextShot = w.sky + .15;
+        w.effects.push_back({start, end, w.visual, .11f, 0, 0});
+        if (id < 0 || w.units[id].side == 0) return;
+        auto& a = w.units[id];
+        if (a.side == 2) w.grid[0].credits += int(std::min(a.hp, 15.f));
+        w.damage(id, a.side == 2 ? 15.f : 27.f, 0);
+        if (!a.alive() && a.side == 1) kills++;
+        w.effects.push_back({end, {}, w.visual, .56f, 1, 1});
+    }
     void fly(World& w, const Input& in, float dt) {
-        if (in.b) {
+        if (in.bank > .45f) {
             roll -= dt * in.rx * 1.9f;
         } else {
             yaw -= dt * in.rx * 1.65f;
@@ -105,6 +239,48 @@ struct Pilot {
                 contact = true;
             }
         };
+        if (!below) {
+            wall(next.x, velocity.x, -extent, extent);
+            wall(next.z, velocity.z, -extent, extent);
+            float floor = floorAt(w, next);
+            if (next.y < floor) {
+                contact |= velocity.y < -9;
+                next.y = floor;
+                velocity.y = std::max(velocity.y, 0.f);
+            }
+            wall(next.y, velocity.y, floor, 650);
+            int block = w.occupied[tile(next)];
+            if (w.live(block)) {
+                auto& a = w.units[block];
+                if (next.y < a.p.y + (a.k == Ore ? 3 : 7) && dist(next, a.p) < (a.k == Ore ? 2 : 3)) {
+                    next = ship;
+                    velocity = velocity * (-.36f);
+                    contact = true;
+                }
+            }
+            if (w.sky >= nextHit) {
+                int threat = w.nearest(ship, 65, [&](auto& a) {
+                    return a.side == 1 && a.active && a.weapon() && (a.p - ship).len() < spec[a.k].range * 1.5f;
+                });
+                if (threat >= 0 || contact) {
+                    hull -= contact ? 8 : 5;
+                    nextHit = w.sky + 1.2;
+                    if (threat >= 0)
+                        w.effects.push_back({w.units[threat].p + up * 2, ship + up * .25f, w.visual, .28f, 0, 1});
+                }
+            }
+            if (in.trigger && w.sky >= nextShot && heat < 90)
+                pulse(w, ship + attitude().turn({.33f, -.26f, -1.2f}), attitude().turn(in.dir));
+            heat = std::max(0.f, heat - 42 * dt);
+            ship = next;
+            if (hull <= 0) {
+                ship = landingSite(w, {-24, 0, 48});
+                stop();
+                yaw = 0;
+                hull = 100;
+            }
+            return;
+        }
         wall(next.z, velocity.z, -length, 15);
         auto o = tunnel(next.z);
         wall(next.x, velocity.x, o.x - rail, o.x + rail);

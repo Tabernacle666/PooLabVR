@@ -16,11 +16,51 @@ inline void display(Game& g) {
     rows[5] = {g.laser - g.camera, g.over() ? 0.f : 1.f};
     rows[6] = {g.dir, 0};
     rows[8] = {{}, g.mode == Tactics && g.tactical->dark ? 1.f : 0.f};
-    rows[11] = {{}, float(g.mode)};
+    rows[11] = {{p.below ? 1.f : 0.f, 0, 0}, float(g.mode)};
+    rows[10] = {};
     rows[12] = {};
+    rows[7] = {{}, g.hudTop()};
+    rows[9] = {g.rig.turn(g.seat.offset), float(g.seat.cue)};
+    auto head = g.rig * g.seat.relative;
+    rows[13] = {head.turn({1, 0, 0}), 0};
+    rows[14] = {head.turn(up), 0};
+    rows[15] = {head.turn({0, 0, -1}), 0};
+    if (g.mode == Tactics) {
+        auto& e = *g.tactical;
+        rows[10] = {e.at(22), e.intel ? 1.f : 0.f};
+        for (auto& fx : w.effects)
+            if (fx.type == 1) {
+                rows[8].v = fx.a;
+                rows[11].v.y = 1 - fx.age(w.visual);
+            }
+    }
+    if (g.seat.cue) {
+        c.pixels.fill(C::Dark);
+        auto ink = g.seat.cue == 4 ? C::Gold : C::Cyan;
+        std::string label = g.seat.cue == 4 ? "SNAP" : num(g.seat.cue);
+        c.text(400 - 54 * int(label.size()), 28, label, ink, 18);
+        c.text(400 - 18 * 12, 180, "CENTRE DU REGARD", C::Lit, 4);
+        c.rect(0, 0, 800, 6, ink);
+        c.rect(0, 234, 800, 6, ink);
+        return;
+    }
     if (!g.menu && g.mode == Walk) {
-        int relic = w.nearest(g.camera, 500, [](auto& a) { return a.k == Relic && a.charge < 1; });
+        int relic = w.nearest(g.camera, 4000, [](auto& a) { return a.k == Relic && a.charge < 1; });
         if (relic >= 0) rows[12] = {w.units[relic].p + up * 8 - g.camera, 1};
+        std::string prompt;
+        if (p.nearShip())
+            prompt = "B  /  EMBARQUER";
+        else if (relic >= 0 && dist(p.feet, w.units[relic].p) < 8)
+            prompt = w.relay(w.units[relic]) ? "GACHETTE  /  RELAIS  +25 MW" : "GACHETTE  /  TEMPLE";
+        else if (w.expiry > w.visual)
+            prompt = w.message;
+        else if (p.oxygen < 85)
+            prompt = "OXYGENE " + num(p.oxygen) + " %";
+        if (!prompt.empty()) {
+            rows[10].f = 1;
+            c.rect(0, 0, 800, 46, C::Dark);
+            c.text(400 - 9 * int(prompt.size()), 12, prompt, C::Cyan, 3);
+        }
         return;
     }
     c.pixels.fill(C::Dark);
@@ -31,7 +71,7 @@ inline void display(Game& g) {
     if (g.menu) {
         std::string list[] = {"STRATEGIE",
                               "MARCHE",
-                              "VOL",
+                              "NAVETTE A PIED",
                               "TACTIQUE",
                               "PLANETE",
                               "RECENTRER",
@@ -50,7 +90,8 @@ inline void display(Game& g) {
             }
         }
         for (int i = 0; i < 9; i++)
-            c.key(i % 3 * 266 + 1, i / 3 * 80 + 1, 263, 77, list[i], hit == 100 + i, g.atlas ? i == 4 : g.mode == i);
+            c.key(i % 3 * 266 + 1, i / 3 * 80 + 1, 263, 77, list[i], hit == 100 + i,
+                  g.atlas ? i == 4 : g.mode == i && i != 2);
     } else if (g.mode == Tactics) {
         auto& b = *g.tactical;
         for (int i = 0; i < 225; i++) {
@@ -64,12 +105,16 @@ inline void display(Game& g) {
         }
         c.text(8, 168, "TOUR " + num(b.turn), C::Gold);
         c.text(8, 193, b.dark ? "HORS LIGNE" : "EN LIGNE", C::Cyan);
-        c.text(8, 214, "Y MENU");
-        c.text(166, 7, "INCIDENT  /  " + b.status, C::Gold);
+        c.text(8, 214, "IA 62%");
+        c.text(166, 7, std::string(spec[b.building].name) + "  /  " + b.status, C::Gold);
         auto& a = b.team[b.active];
         c.text(166, 31, "PV " + num(a.hp) + "   PA " + num(a.ap) + "   BALISE OR   EXTRACTION SUD", C::Cyan);
         int cost = g.cell < 0 ? 0 : int(b.path(a.cell, g.cell).size());
-        c.text(166, 55, "TRAJET " + num(cost) + " PA     A COUVERT DERRIERE LES CAISSES");
+        c.text(166, 55,
+               "TRAJET " + num(cost) + " PA     " +
+                   (b.intel       ? "EVACUER PAR LE SUD"
+                    : b.turn == 1 ? "LES FAUCHEURS DRAINENT LE FLUX"
+                                  : std::string(b.objective())));
         const char* names[] = {"CHEF",     "TIREUR",  "MEDECIN", "TECH",     "FIN TOUR", "MARCHE",  "TIR 2", "USAGE 1",
                                "VEILLE 2", "FUMEE 2", "SOINS 2", "REBOND 3", "PIVOT G",  "PIVOT D", "MENU"};
         for (int i = 0; i < 15; i++) put(i, names[i], i == b.active || i == 5 + b.action);
@@ -87,8 +132,10 @@ inline void display(Game& g) {
         put(19, "MENU");
     } else if (g.mode == Flight) {
         c.text(16, 12,
-               "ABYSSE  /  PUITS " + num(1 + std::max(0, int(-p.ship.z / Pilot::spacing))) + "  /  " +
-                   num(-p.ship.z / 1000) + " KM",
+               !p.below ? "CONCESSION  /  ALT " + num(p.ship.y - Pilot::floorAt(w, p.ship)) + " M  /  PUITS " +
+                              num(dist(p.ship, Pilot::gate(w))) + " M"
+                        : "ABYSSE  /  PUITS " + num(1 + std::max(0, int(-p.ship.z / Pilot::spacing))) + "  /  " +
+                              num(-p.ship.z / 1000) + " KM",
                C::Gold, 3);
         c.text(16, 50,
                "COQUE " + num(p.hull) + "   ENERGIE " + num(p.energy) + "   VITESSE " + num(p.velocity.len() * 3.6) +
@@ -96,7 +143,11 @@ inline void display(Game& g) {
                C::Cyan);
         c.text(16, 82, "CHALEUR " + num(p.heat) + "   NEUTRALISES " + num(p.kills) + "   Y MENU");
         c.text(16, 115,
-               p.ship.z < -Pilot::length + 40 ? "ARRIVEE / PUITS TRAVERSE" : "BRISER LES ROTORS / ELIMINER LES DRONES",
+               p.below       ? (p.ship.z < -Pilot::length + 40 ? "ARRIVEE / B SURFACE" : "BRISER LES ROTORS / B SURFACE")
+               : p.landing   ? "APPROCHE AUTO / B ANNULER"
+               : p.atGate(w) ? "B / PLONGER DANS LE PUITS"
+               : w.visual < w.expiry ? w.message
+                                     : "B POSER / GACHETTE TIR OU EXTRACTION / ANNEAU VIOLET",
                C::Gold);
         for (int j = 0; j < 4; j++) {
             const char* label[] = {p.assist ? "FREIN AUTO" : "INERTIE", p.level ? "HORIZON" : "LIBRE", "STOP", "MENU"};
@@ -133,6 +184,9 @@ inline void display(Game& g) {
                             spec[a.queue.front()].name + std::string(" ") + num(std::max(0., a.finish - w.time)) + "S";
                 }
             }
+        for (auto& r : w.units)
+            if (r.k == Relic && r.alive()) radar(r.p, 5, r.charge > 0 ? C::Cyan : C::Hover);
+        radar(p.ship, 4, C::Gold);
         radar(g.pivot, 7, C::Lit);
         radar(g.pivot, 5, C::Dark);
         c.text(8, 167, "SEL " + num(n), C::Cyan);
@@ -154,6 +208,8 @@ inline void display(Game& g) {
         else if (w.live(g.hover)) {
             auto& a = w.units[g.hover];
             s = spec[a.k].name + std::string("  PV ") + num(a.hp) + (a.active ? "" : "  HORS LIGNE");
+            if (w.relay(a)) s = a.charge > 0 ? "RELAIS / 25 MW / CONSTRUCTION" : "RELAIS / ACTIVER A PIED";
+            if (Encounter::eligible(a)) s += "   Y TACTIQUE";
             if (a.k == Truck) s += "  CHARGE " + num(a.load);
             if (a.k == Shield) s += "  CHAMP " + num(a.charge);
         } else

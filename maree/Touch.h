@@ -6,9 +6,9 @@
 namespace OASIS::Maree {
 struct Touch {
     XrActionSet set{};
-    XrAction sticks[2]{}, buttons[4]{}, values[3]{}, aim{};
+    XrAction sticks[2]{}, buttons[4]{}, values[4]{}, aim{}, recenter{};
     XrSpace pointer{};
-    std::optional<V> anchor;
+
     static void ok(XrResult r) {
         if (XR_FAILED(r)) throw std::runtime_error("Touch XR " + std::to_string(r));
     }
@@ -41,6 +41,8 @@ struct Touch {
         make(values[0], "ordre", XR_ACTION_TYPE_FLOAT_INPUT, false, "trigger/value");
         make(values[1], "saisir", XR_ACTION_TYPE_FLOAT_INPUT, false, "squeeze/value");
         make(values[2], "monter", XR_ACTION_TYPE_FLOAT_INPUT, true, "trigger/value");
+        make(values[3], "roulis", XR_ACTION_TYPE_FLOAT_INPUT, true, "squeeze/value");
+        make(recenter, "recentrer", XR_ACTION_TYPE_BOOLEAN_INPUT, true, "thumbstick/click");
         make(aim, "viseur", XR_ACTION_TYPE_POSE_INPUT, false, "aim/pose");
         XrInteractionProfileSuggestedBinding profile{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
         profile.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
@@ -62,7 +64,9 @@ struct Touch {
         auto& g = *scene.game;
         Input in;
         in.head = (vec(views[0].pose.position) + vec(views[1].pose.position)) * .5f;
-        in.look = quat(views[0].pose.orientation).turn({0, 0, -1});
+        auto head = Seat::middle(quat(views[0].pose.orientation), quat(views[1].pose.orientation));
+        in.look = head.turn({0, 0, -1});
+        bool reset = false;
         in.aim = in.head;
         in.dir = in.look;
         XrActiveActionSet active{set, XR_NULL_PATH};
@@ -89,6 +93,10 @@ struct Touch {
                 ok(xrGetActionStateBoolean(session, &get, &value));
                 *buttonsOut[i] = value.isActive && value.currentState;
             }
+            get.action = recenter;
+            XrActionStateBoolean click{XR_TYPE_ACTION_STATE_BOOLEAN};
+            ok(xrGetActionStateBoolean(session, &get, &click));
+            reset = click.isActive && click.currentState;
             auto read = [&](XrAction a) {
                 get.action = a;
                 XrActionStateFloat value{XR_TYPE_ACTION_STATE_FLOAT};
@@ -98,14 +106,18 @@ struct Touch {
             in.trigger = read(values[0]) > (g.prev.trigger ? .31f : .64f);
             in.grip = read(values[1]);
             in.lift = read(values[2]);
+            in.bank = read(values[3]);
             XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
             ok(xrLocateSpace(pointer, local, time, &loc));
             if (loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT)
                 in.dir = quat(loc.pose.orientation).turn({0, 0, -1});
             if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) in.aim = vec(loc.pose.position);
         }
-        if (!anchor || (g.menu && in.trigger && !g.prev.trigger && g.key() == 105)) anchor = in.head;
-        in.head = *anchor;
+        if (g.seat.track(double(time) * 1.e-9, in.focus, reset, in.head, head)) g.align();
+        in.aim = g.seat.position(in.aim);
+        in.dir = g.seat.inverse.turn(in.dir);
+        in.look = g.seat.inverse.turn(in.look);
+        in.head = {};
         g.stepFrame(double(time) * 1.e-9, in);
         if (g.destination != g.sector) {
             Archive::travel(g);
@@ -116,8 +128,8 @@ struct Touch {
         scene.light = scene.origin + WorldPoint{-1000, 360, -310};
         for (int i = 0; i < 2; i++) {
             auto& pose = views[i].pose;
-            auto p = g.rig.turn(vec(pose.position) - in.head) * g.scale;
-            auto q = g.rig * quat(pose.orientation);
+            auto p = g.rig.turn(g.seat.position(vec(pose.position))) * g.scale;
+            auto q = g.rig * g.seat.inverse * quat(pose.orientation);
             pose.position = {p.x, p.y, p.z};
             pose.orientation = {q.x, q.y, q.z, q.w};
         }

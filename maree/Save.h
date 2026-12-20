@@ -39,22 +39,22 @@ class Archive {
     }
     void transfer(Game& game) {
         auto& w = game.w;
-        unsigned version = 1, seed = w.seed;
+        unsigned version = 2, seed = w.seed;
         fields(version, seed);
-        require(version == 1 && seed == w.seed);
+        require((version == 1 || version == 2) && seed == w.seed);
         fields(w.time, w.sky, w.forced, w.raid, w.nextRaid, w.nextIndustry, w.win, w.hq[0], w.hq[1]);
         fields(game.pivot, game.angle, game.zoom, game.group, game.tacticalZoom, game.carry);
-        require(game.zoom >= 3 && game.zoom <= 260 && game.tacticalZoom >= 8 && game.tacticalZoom <= 60 &&
+        require(game.zoom >= 3 && game.zoom <= 2800 && game.tacticalZoom >= 8 && game.tacticalZoom <= 60 &&
                 game.carry >= 0 && game.carry < .05);
         for (auto& g : w.grid) fields(g.credits, g.load, g.supply, g.reserve);
-        if (input) w.occupied.fill(-1);
+        if (input) std::fill(w.occupied.begin(), w.occupied.end(), -1);
         int id = 0;
         sequence(w.units, 1000000, [&](Unit& a) {
             fields(a.id, a.k, a.side, a.p, a.hp, a.from, a.goal, a.leg, a.yaw, a.travel, a.load, a.charge, a.progress,
                    a.start, a.arrival, a.ready, a.think, a.finish, a.target, a.order, a.link, a.group, a.active,
                    a.selected, a.moving, a.attackMove, a.hold);
             require(a.id == id++ && a.k <= Crab && a.side >= 0 && a.side <= 2 && a.link < int(w.units.size()) &&
-                    a.p.len() < 1000);
+                    inside(a.p));
             if (input && a.alive() && (a.building() || a.k == Ore || a.k == Relic)) w.occupied[tile(a.p)] = a.id;
             sequence(a.queue, 100000, [&](Kind& k) {
                 fields(k);
@@ -66,14 +66,14 @@ class Archive {
         auto& p = game.pilot;
         fields(p.feet, p.ship, p.velocity, p.pitch, p.yaw, p.roll, p.walkYaw, p.energy, p.hull, p.heat, p.oxygen,
                p.assist, p.level, p.fragments, p.kills, p.nextShot, p.nextHit);
-        require(p.ship.len() < Pilot::length + 100 && p.feet.len() < 1000);
+        require(p.ship.len() < Pilot::length + 100 && inside(p.feet));
         for (auto& m : p.mine) field(m.hp);
         bool has = game.tactical.has_value();
         fields(has);
         if (has) {
             int base = game.tactical ? game.tactical->base : 0;
             fields(base);
-            require(base >= 0 && base < int(w.units.size()) && w.units[base].k == Refinery);
+            require(base >= 0 && base < int(w.units.size()) && Encounter::eligible(w.units[base]));
             if (input) game.tactical.emplace(w, base);
             auto& e = *game.tactical;
             fields(e.turn, e.active, e.result, e.intel, e.dark, e.action);
@@ -83,9 +83,27 @@ class Archive {
                 fields(a.cell, a.hp, a.ap, a.out, a.watch);
                 require(a.cell >= 0 && a.cell < 225);
             }
-            if (input) e.status = e.intel ? "EXTRACTION AU SUD" : "PRENDRE LE NOYAU";
+            if (input) e.status = e.intel ? "EXTRACTION AU SUD" : e.objective();
         } else if (input)
             game.tactical.reset();
+        if (version == 2) {
+            fields(p.below, p.surface, p.depth);
+        } else {
+            p.depth = p.ship;
+            p.ship = Pilot::landingSite(w, {-24, 0, 48});
+            p.yaw = 0;
+            p.stop();
+            w.archipelago();
+        }
+        if (input) {
+            if (p.below) {
+                p.depth = p.ship;
+                p.ship = p.surface;
+                p.below = false;
+            }
+            if (p.ship.y > Pilot::floorAt(w, p.ship) + .01f || !Pilot::clearPad(w, p.ship)) p.park(w);
+            p.stop();
+        }
         unsigned endMark = 1993;
         fields(endMark);
         require(endMark == 1993);
@@ -94,13 +112,14 @@ class Archive {
 
     static void init(Game& g, uint32_t sector) {
         auto root = g.w.geology;
+        g.mode = Strategy;
         g.sector = g.destination = sector;
-        g.w = World(root ^ hash(sector), root);
+        g.w.reset(root ^ hash(sector));
         g.pilot = Pilot(g.w);
         g.tactical.reset();
         g.pivot = {-36, 0, 61};
         g.angle = 0;
-        g.zoom = 51;
+        g.zoom = 42;
         g.carry = 0;
         g.motion.samples.clear();
         g.paused = true;
@@ -155,11 +174,12 @@ class Archive {
         std::ifstream stream(path);
         Archive a;
         a.input = &stream;
+        auto mode = g.mode;
         a.campaign(g);
-        if (g.mode == Tactics && !g.tactical) {
-            g.mode = Strategy;
+        if (mode == Tactics)
             g.enter(Tactics);
-        }
+        else
+            g.mode = mode;
         g.w.note("COLONIE RESTAUREE");
     }
     static void save(Game& g, const std::filesystem::path& path) {

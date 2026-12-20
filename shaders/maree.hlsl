@@ -29,6 +29,11 @@ float3 sky(float3 d,float eclipse,float time){
     c+=float3(1,.58,.26)*(.038/max(.018,a)+6*exp(-abs(a-.095)*128));
     c+=float3(9,6,2)*(1-smoothstep(.094,.096,a));
     c=lerp(c,float3(.004,.009,.024),1-smoothstep(.092,.094,moon));
+    float band=d.y+.33*d.x-.41+.085*sin(4*d.z+time*.09);
+    float aurora=exp(-19*abs(band))*(.34+.66*f)*(.22+.78*eclipse);
+    c+=aurora*lerp(float3(.026,.9,.78),float3(.68,.21,1),smoothstep(-.06,.04,band));
+    float orbit=abs(dot(d,normalize(float3(-.45,.83,.32)))-.19);
+    c+=float3(.67,.48,.29)*(.6*exp(-180*orbit)+.25*exp(-430*abs(orbit-.013)));
     return c+smoothstep(.998,1.,rand3(floor(d*460)))*eclipse;
 }
 float3 tint(uint tag){
@@ -77,7 +82,7 @@ Contact visit(float3 o,float3 d,float lo,float hi,uint eye,bool primary){
 }
 float3 secondary(float3 p,float3 d,uint eye,float e,float tm){
     Contact c=visit(p,d,.008,460,eye,false);
-    if(c.id==Invalid)return sky(d,e,tm);
+    if(c.id==Invalid)return row(11).w==3?float3(.034,.069,.11):row(11).x>0?float3(.025,.075,.09):sky(d,e,tm);
     float3 base=c.pigment.xyz;
     if(c.pigment.w==4||c.pigment.w==10)return tint(c.tag)*2;
     return base*(.24+.87*saturate(dot(c.norm,normalize(sunPosition.xyz-p))))+float3(.036,.055,.07);
@@ -101,6 +106,15 @@ float3 shade(Contact c,float3 p,float3 d,float tm,float eclipse,uint eye,bool mi
         float seam=abs(sin(1.5*world.y+4*h+world.x*.1));
         base=lerp(float3(.03,.036,.045),float3(.28,.166,.125),h*h*1.6);
         base+=float3(.8,.16,.01)*exp(-seam*75)*smoothstep(.4,.63,h);
+        if(mat==11){
+            float flow=noise(float3(world.xz*.009,2.5))+.17*h;
+            float coral=smoothstep(.42,.78,flow)*smoothstep(0.,8.,world.y);
+            base=lerp(base,float3(.08,.24,.21)*(.52+1.6*h),coral);
+            base=lerp(base,float3(.49,.42,.68),smoothstep(31.,62.,world.y+8*h));
+            float band=abs(sin(world.y*2.7+flow*4+seam*.15));
+            base+=float3(.015,.29,.38)*exp(-band*25)*smoothstep(.34,.7,flow);
+            base+=float3(.04,.31,.33)*exp(-abs(world.y-row(3).w)*2.1);
+        }
         n=normalize(n+.18*float3(variation-.5,0,h-.5));
     }else if(mat==1||mat==2||mat==0){
         float f=sin(dot(c.local,float3(240,490,170)));
@@ -122,6 +136,23 @@ float3 shade(Contact c,float3 p,float3 d,float tm,float eclipse,uint eye,bool mi
         diffuse=saturate(dot(n,L))*(1.15+.5*cos(world.z*1.2));
         ambient*=.67;
     }
+    if(row(11).w==3){
+        float3 delta=world-row(10).xyz;
+        float3 flash=world-row(8).xyz;
+        float alarm=pow(saturate(cos(tm*2+world.x*.52)),8);
+        float pulse=pow(saturate(cos(length(delta)*2.4-tm*4)),16);
+        ambient=float3(.14,.22,.32)+.19*n.y*n.y;
+        ambient+=float3(1.65,.51,.05)*(1+2.4*pulse)/(1+dot(delta,delta)*.18)*(1-row(10).w);
+        ambient+=float3(.08,.93,1.44)*exp(-abs(world.z-14)*.72)*(.35+row(10).w);
+        ambient+=float3(.93,.17,.03)*alarm*smoothstep(10.,16.,abs(world.x));
+        ambient+=float3(5,1.7,.26)*pow(row(11).y,3)/(1+.31*dot(flash,flash));
+        key=float3(1.1,.88,.61);
+        if(c.kind==30&&n.y>.95){
+            float2 plate=abs(frac((world.xz+1)*.5)-.5);
+            base*=.83+.17*step(.39,max(plate.x,plate.y));
+            if(all(abs(plate-.396)<.016))base=float3(.74,.54,.29);
+        }
+    }
     float spec=pow(saturate(dot(n,normalize(L-d))),mat==1?66:31);
     float3 rgb=base*(ambient+key*diffuse)+key*spec*(mat==8?.06:.36)*diffuse;
     if(mat==3||mat==6){
@@ -142,19 +173,26 @@ Primary MareePS(VOut i){
     float4 right=row(0),up=row(1),front=row(2),origin=row(3);
     float tm=up.w,e=row(4).w;
     float3 eye=o/right.w;
+    bool cue=row(9).w>0;
+    if(cue){
+        eye-=row(9).xyz;
+        right.xyz=row(13).xyz;up.xyz=row(14).xyz;front.xyz=row(15).xyz;
+    }
     float t=(1-dot(eye,front.xyz))/max(.00001,dot(d,front.xyz));
     float3 pt=eye+t*d;
-    float2 uv=float2(400,-196)+600*float2(dot(pt,right.xyz),-dot(pt,up.xyz));
-    if(front.w!=1&&dot(d,front.xyz)>0&&all(uv>=0)&&all(uv<float2(800,240))){
+    float2 uv=float2(400,cue?120:-row(7).w)+(cue?1150:600)*float2(dot(pt,right.xyz),-dot(pt,up.xyz));
+    bool hint=front.w==1&&!cue;
+    if((!hint||row(10).w>0)&&dot(d,front.xyz)>0&&all(uv>=0)&&all(uv<float2(800,hint?46:240))){
         uint raw=board.Load(256+(uint(uv.y)*800+uint(uv.x))*4);
         r.color.rgb=pow(float3((raw>>16)&255,(raw>>8)&255,raw&255)/255.,2.1);
         return r;
     }
-    bool mine=row(11).w==2;
-    float low=params.w*length(i.ray),far=mine?312.:950.;
+    bool mine=row(11).x>0,interior=row(11).w==3;
+    if(interior)e=0;
+    float low=params.w*length(i.ray),far=mine?312.:interior?180.:6300.;
     float3 col=0;float3 trans=1;float distanceHit=far;
     float3 ray=d,src=o;
-    bool liquid=!mine&&front.w!=3&&abs(d.y)>.0001;
+    bool liquid=!mine&&!interior&&abs(d.y)>.0001;
     [loop]for(int j=0;j<6;j++){
         Contact c=visit(src,ray,low,far,i.eye,true);
         float water=(origin.w-origin.y-src.y)/(abs(ray.y)>.0001?ray.y:.0001);
@@ -167,7 +205,14 @@ Primary MareePS(VOut i){
             trans*=(1-f)*float3(.36,.76,.78);
             ray=normalize(lerp(ray,-n,.18));src=p;liquid=false;low=.008;continue;
         }
-        if(c.id==Invalid){col+=trans*(mine?float3(.024,.061,.071):sky(ray,e,tm));break;}
+        if(c.id==Invalid){
+            float3 backdrop;
+            if(interior){
+                float2 xy=float2(dot(ray,right.xyz),dot(ray,up.xyz));
+                backdrop=lerp(float3(.007,.014,.031),float3(.039,.109,.15),exp(-3.*dot(xy,xy)));
+            }else backdrop=mine?float3(.024,.061,.071):sky(ray,e,tm);
+            col+=trans*backdrop;break;
+        }
         float3 p=src+ray*c.t;
         distanceHit=min(distanceHit,length(p-o));
         float rim=pow(1-saturate(-dot(c.norm,ray)),3);
@@ -191,13 +236,14 @@ Primary MareePS(VOut i){
         col+=trans*shade(c,p,ray,tm,e,i.eye,mine);break;
     }
     float3 haze=mine?float3(.048,.17,.21):lerp(float3(.67,.49,.39),float3(.19,.22,.32),e);
-    if(distanceHit<far)col=lerp(haze,col,exp(-distanceHit*(mine?.012:.0026)));
-    if(origin.y<origin.w&&!mine)col=lerp(float3(.013,.086,.12),col*float3(.36,.83,.92),exp(-distanceHit*.038));
+    float density=mine?.012:row(11).w==0?.0026/max(1.,right.w*.023):.00117;
+    if(distanceHit<far&&!interior)col=lerp(haze,col,exp(-distanceHit*density));
+    if(origin.y<origin.w&&!mine&&!interior)col=lerp(float3(.013,.086,.12),col*float3(.36,.83,.92),exp(-distanceHit*.038));
     if(front.w==1&&row(12).w>0){
         float3 delta=row(12).xyz-o;float h=length(cross(d,normalize(delta)));
         if(dot(delta,d)>0)col+=float3(.06,.73,.92)*exp(-h*150);
     }
-    if(front.w==3&&row(8).w>0)col*=float3(.42,.56,.74);
+    if(interior&&row(8).w>0)col*=float3(.42,.56,.74);
     if((front.w==0||front.w==3)&&row(5).w>0){
         float3 a=row(5).xyz-o,b=row(6).xyz;
         float k=dot(d,b),u=(dot(d,a)*k-dot(a,b))/max(1.e-5,1-k*k);
