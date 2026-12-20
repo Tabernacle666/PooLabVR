@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/EnvironmentClocks.h"
 #include "RiverLink.h"
+#include "TraceCadence.h"
 #include <optional>
 #include <algorithm>
 #include <array>
@@ -15,7 +16,7 @@ namespace OASIS {
 class RiverReach {
 public:
     static constexpr int Length=64, Width=40, Count=Length*Width;
-    static constexpr double Dx=.25, Area=Dx*Dx, Half=Length*Dx/2, Bank=Width*Dx/2, Dt=1./24;
+    static constexpr double Dx=.25, Area=Dx*Dx, Half=Length*Dx/2, Bank=Width*Dx/2, Dt=1./TraceCadence::Rate;
     struct Column {
         double floor{},water{},moisture{};
         double Level()const{return floor+water;}
@@ -33,7 +34,7 @@ public:
         return std::clamp(int((p.s+Half)/Dx),0,Length-1)+Length*std::clamp(int((p.n+Bank)/Dx),0,Width-1);
     }
     const double radius,grade;
-    RiverReach(double halfWidth,double slope)
+    RiverReach(double halfWidth,double slope,double initialScale=1.)
         :radius(std::clamp(halfWidth,.7,3.25)),grade(std::clamp(slope,.012,.13)){
         for(int i=0;i<Count;++i){
             auto& c=cells_[i];
@@ -42,10 +43,12 @@ public:
             c.water=std::max(0.,-p.s*grade-c.floor);
             c.moisture=c.water>0.?1.:0.;
             if(i%Length==0)feed_+=c.water;
+            c.water*=std::sqrt(initialScale);
 
             storage_+=c.water*Area;
         }
         initial_=storage_;
+        inflowScale=initialScale;
     }
     // A V-shaped thalweg with a low alluvial bench. Width and grade come
     // from the map. Cross sections, discharge and drying time are estimates.
@@ -71,8 +74,8 @@ public:
     double Discharge()const{return feed_*Dx*Velocity();}
     // Reduce every changed soil column by volume, including narrow deposits
     // between hydraulic cell centres. No dense sampling of virgin hectares.
-    template<class Scan> void ReadBed(uint64_t revision,Scan scan){
-        if(revision==revision_)return;
+    template<class Scan> bool ReadBed(uint64_t revision,Scan scan){
+        if(revision==revision_)return false;
         revision_=revision;
         for(int i=0;i<Count;++i)cells_[i].floor=Bed(Center(i));
         scan([&](Point p,double volume){
@@ -87,7 +90,9 @@ public:
                 cells_[i].floor+=volume/Area*(k?x-ix:1.-(x-ix))*(j?y-iy:1.-(y-iy));
             }
         });
+        return true;
     }
+    double inflowScale{1.},phase{};
     bool Due(double dt)const{return pending_+dt+1.e-12>=Dt;}
     static constexpr double DrySeconds=12.;
     // Physical-duration detents below the usual 5% step. The persisted value
@@ -136,7 +141,8 @@ private:
             const double move=std::min({depth,.47*head,depth*(sub/Dx)*std::sqrt(19.62*head)});
             src.water-=move;dst.water+=move;
         };
-        const double supply=link_?link_->Supply(Dt):Discharge()*Dt;
+        phase=std::fmod(phase+Dt*std::sqrt(inflowScale),12.566370614359172);
+        const double supply=(link_?link_->Supply(Dt):Discharge()*Dt)*inflowScale;
         for(int z=0;z<Width;++z){
             auto& inlet=cells_[z*Length];
             const auto p=Center(z*Length);

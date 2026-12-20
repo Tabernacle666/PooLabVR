@@ -105,8 +105,9 @@ class SurfaceSupply {
     LeafPtr contact_;
     void UpdateTechnical(WorldPoint viewer,double time,double projection,bool residencyChanged,const EarthApproach& view,WorldPoint motion){
         if(!technical_)return;
-        technical_->Update(viewer,view,motion);
-        technical_->Tick(soilTime_>0.?std::clamp(time-soilTime_,0.,.1):0.);
+        technical_->Update(viewer,view,motion,projection);
+        const double elapsed=soilTime_>0.?std::max(0.,time-soilTime_):0.;
+        technical_->Tick(std::min(elapsed,.1),elapsed);
         soilTime_=time;
         auto changes=technical_->SnapshotChanges();
         const auto eye=surface_.body.Surface(viewer);

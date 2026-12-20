@@ -79,7 +79,7 @@ static double InChannel(const RiverReach& w){
 static void PushBank(const EarthAtlas& atlas,const PlanetSurface& surface){
     using namespace VehicleLab;
     EarthSoilAdmission a(atlas,surface);
-    const auto site=surface.body.center+KenogamiSurvey::Centre();
+    const auto site=surface.body.center+(KenoMode==KenoPass::Basin?KenogamiSurvey::BasinCentre():KenogamiSurvey::Centre());
     const auto arrival=a.RiverArrival(site);
     Check(bool(arrival),"bank landing");
     auto r=a.Acquire(arrival->parking);
@@ -120,11 +120,24 @@ static void PushBank(const EarthAtlas& atlas,const PlanetSurface& surface){
     std::printf("dry loose earth in bed %.4f m3\n",drySoil);
     std::printf("physical blade stock %.3f -> %.3f m3, channel gain %.4f m3\n",initial,end,fill);
     Check(!d.bladeUp&&d.bladeAngle==0.&&end<initial-.03&&fill>.02&&drySoil>.01,"no physical push into channel");
+    const auto state=c.state;
     a.Update(site+surface.body.Up(site)*5000.);
+    // Release flushes the latest blade sweep, even between hydraulic steps.
+    const auto committed=InChannel(*state);
+    Check(committed>.02,"lost final blade sweep");
     Check(!a.Flowing(),"airborne simulation");
     a.Update(arrival->site+surface.body.Up(arrival->site)*1.72);
-    Check(r->river&&std::abs(measure()-end)<1.e-6&&std::abs(InChannel(r->river->flow)-fill)<1.e-6,
+    Check(r->river&&std::abs(measure()-end)<1.e-6&&std::abs(InChannel(r->river->flow)-committed)<1.e-6,
           "duplicate stock or lost dam");
+    if(KenoMode==KenoPass::Basin){
+        const auto check=a.Basin().Downstream(atlas.Hydrography(),KenogamiSurvey::BasinAxis(),2000.);
+        r.reset();
+        a.Update(site+surface.body.Up(site)*5000.);
+        for(int i=0;i<1500;++i)a.Tick(1./72.);
+        const double ratio=a.Basin().Scale(check);
+        std::printf("single FourTrax push, downstream flow %.6f of baseline\n",ratio);
+        Check(ratio<1.&&ratio>=0.,"blade did not restrict downstream flow");
+    }
 }
 
 static void PlanetRivers(const EarthAtlas& atlas,const PlanetSurface& surface){
@@ -309,6 +322,8 @@ int main(int argc,char** argv){
     a.Update(p);
     Check(a.Flowing()==r,"pilot was not restored");
     ActivePlanetSoil=nullptr;
+    PushBank(atlas,s); // default basin launch
+    KenoMode=KenoPass::River; // exercise the original Moise launch
     PushBank(atlas,s);
     PlanetRivers(atlas,s);
 }

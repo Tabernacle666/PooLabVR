@@ -1,6 +1,7 @@
 #pragma once
 #include "EarthMatter.h"
 #include "RiverChart.h"
+#include "RiverBasin.h"
 #include "EarthApproach.h"
 #include "../core/EarthArrival.h"
 #include "../core/Mg2Error.h"
@@ -304,7 +305,7 @@ public:
         // same page. Native terrain and any moved earth are then restored.
         void QueueBanks(){
             for(int y=0;y<Cells/N;++y)for(int x=0;x<Cells/N;++x){
-                if(!river->Touches({2.*x+1.,2.*y+1.},RiverChart::Apron+1.42))continue;
+                if(RiverChart::Footprint(river->Coordinates({2.*x+1.,2.*y+1.}))>RiverChart::Apron+1.42)continue;
                 // Cull only when all four corners are beyond one ownership
                 // plane. The final triangles are clipped by EarthSoilCut.
                 const int axis=key.face/2;
@@ -477,6 +478,9 @@ private:
     // descent, including the frames when the solver is suspended.
     std::map<Key,std::deque<RiverSite>> sites_;
     RiverSite* lastSite_{};
+    RiverBasin basin_;
+    bool landing_{};
+    double riverProjection_{1000.};
     std::set<Key> working_;
     bool enableTiming_{};
     TraceStats stats_{};
@@ -549,6 +553,7 @@ private:
         return ground?surface_.body.Altitude(p)-surface_.body.Altitude(*ground):INFINITY;
     }
     void ReleaseRiver(){
+        if(flowing_)SyncBed(); // Capture edits made since the last hydraulic step.
         for(auto& r:banks_)r->ReleaseRiver();
         banks_.clear();flowing_.reset();
     }
@@ -562,7 +567,8 @@ private:
             if(std::abs(x)<19&&std::abs(y)<13&&((x%6)||(y%6)))continue;
             owners.insert(Locate(site.center+site.along*(x*.5)+across*(y*.5)));
         }
-        for(int x=-7;x<=7;++x)owners.insert(Locate(site.center+site.along*(x*.5)-across*7.5));
+        for(int y=14;y<=17;++y)for(int x=-9;x<=9;++x)
+            owners.insert(Locate(site.center+site.along*(x*.5)-across*(y*.5)));
         for(const auto k:owners){
             auto* r=Ensure(k);
             r->BindRiver(site);
@@ -576,7 +582,7 @@ private:
         flowing_=regions_.at(Locate(site.center));
     }
     void SelectRiver(WorldPoint point,double height){
-        if(!active_||height>=Side){
+        if(!active_||!Mg2Refine(RiverReach::Dx,std::max(0.,height),riverProjection_,1.1)){
             if(flowing_)ReleaseRiver();
             return;
         }
@@ -599,7 +605,8 @@ private:
         }
         // Resolve at the actual observer/landing ray, never the page centre.
         const bool pilot=(p-KenogamiSurvey::Centre()).Length()<7.;
-        const auto query=pilot?KenogamiSurvey::Pilot:EarthGeo::Geographic(p);
+        const bool start=KenoMode==KenoPass::Basin&&(p-KenogamiSurvey::BasinCentre()).Length()<7.;
+        const auto query=pilot?KenogamiSurvey::Pilot:EarthGeo::Geographic(start?KenogamiSurvey::BasinCentre():p);
         const auto axis=RiverSite::Axis(atlas_,query);
         if(!(axis.radius>0.))return;
         const auto d=EarthGeo::Direction(axis.lat,axis.lon);
@@ -616,6 +623,7 @@ private:
             const auto it=sites_.find(k);
             if(it==sites_.end())continue;
             for(auto& site:it->second){
+                if(site.axis.arc!=axis.arc)continue;
                 const double distance=(center-site.center).Length();
                 if(distance<best&&std::abs(Dot(p-site.center,Cross(site.along,d)))<7.){
                     nearest=&site;best=distance;
@@ -633,24 +641,30 @@ private:
             return owner->NativeGround(owner->Local(surface_.body.center+center+along*s));
         };
         const double grade=pilot?KenogamiSurvey::Grade:(altitude(-8.)-altitude(8.))/16.;
-        auto state=std::make_shared<RiverReach>(axis.radius,grade);
-        if(pilot)state->Connect(KenogamiSurvey::SourceArea,KenogamiSurvey::MoiseArea,
+        auto state=std::make_shared<RiverReach>(axis.radius,grade,basin_.Scale(axis,true));
+        if(pilot&&KenoMode==KenoPass::River)state->Connect(KenogamiSurvey::SourceArea,KenogamiSurvey::MoiseArea,
             .42,KenogamiSurvey::Length,KenogamiSurvey::Station);
-        BindRiver(sites_[key].emplace_back(RiverSite{center,along,altitude(0.),std::move(state)}));
+        BindRiver(sites_[key].emplace_back(RiverSite{center,along,altitude(0.),std::move(state),false,axis}));
     }
-    void StepRiver(double dt){
+    void SyncBed(){
         auto& flow=flowing_->river->flow;
-        if(flow.Due(dt)){
-            uint64_t rev=0;
-            for(const auto& r:banks_)rev+=r->patch.SurfaceRevision();
-            flow.ReadBed(rev,[&](auto add){
-                for(const auto& r:banks_)for(const auto& entry:r->patch.Edits()){
-                    const auto k=entry.first;
-                    const auto p=r->river->Coordinates({(k.x+.5)*Cell,(k.y+.5)*Cell});
-                    if(RiverReach::Inside(p))add(p,r->patch.SurfaceRelief(k)*Cell*Cell);
-                }
-            });
-        }
+        uint64_t rev=0;
+        for(const auto& r:banks_)rev+=r->patch.SurfaceRevision();
+        const bool changed=flow.ReadBed(rev,[&](auto add){
+            for(const auto& r:banks_)for(const auto& entry:r->patch.Edits()){
+                const auto k=entry.first;
+                const auto p=r->river->Coordinates({(k.x+.5)*Cell,(k.y+.5)*Cell});
+                if(RiverReach::Inside(p))add(p,r->patch.SurfaceRelief(k)*Cell*Cell);
+            }
+        });
+        if(changed)basin_.ReadBed(lastSite_->axis,flow);
+    }
+    void StepRiver(double dt,double elapsed){
+        if(flowing_&&lastSite_->state->Due(dt))SyncBed();
+        basin_.Advance(elapsed);
+        if(!flowing_)return;
+        auto& flow=*lastSite_->state;
+        flow.inflowScale=basin_.Scale(lastSite_->axis,true);
         flow.Advance(dt,dryingRate);
     }
     Region* Activate(WorldPoint point,double height){
@@ -662,12 +676,17 @@ private:
             active_=Ensure(key);
             working_.insert(key);
         }
-        if(KenoMode!=KenoPass::Beach)SelectRiver(point,height);
+        if(!landing_&&KenoMode!=KenoPass::Beach)SelectRiver(point,height);
         Prune();return active_;
     }
 public:
+    // During an automatic trip the landing bank owns the one contact grid.
+    // Passing over another bend must not stock it or change the destination.
+    void Landing(bool on){landing_=on;}
     Region* Admit(WorldPoint point){return Activate(point,Clearance(point));}
-    void Update(WorldPoint viewer,const EarthApproach& view={},WorldPoint motion={}){
+    void Update(WorldPoint viewer,const EarthApproach& view={},WorldPoint motion={},double projection=0.){
+        const bool opticsChanged=projection>0.&&projection!=riverProjection_;
+        if(opticsChanged)riverProjection_=projection;
         // Re-evaluate even when stationary: a head turn moves the ground
         // footprint. Water under the viewer does not exclude land ahead.
         const auto delta=lastProbe_?(viewer-*lastProbe_).Length():0.;
@@ -675,7 +694,7 @@ public:
         // Acquire() can also have selected a different chart for a vehicle.
         const auto rel=viewer-surface_.body.center;
         const bool valid=rel.Length()>0.&&EarthMatter::Technical(rel,atlas_);
-        if(!lastProbe_||delta>=2.||valid!=bool(active_)||(valid&&active_&&Locate(rel)!=active_->key)){
+        if(opticsChanged||!lastProbe_||delta>=2.||valid!=bool(active_)||(valid&&active_&&Locate(rel)!=active_->key)){
             lastProbe_=viewer;
             clearance_=Clearance(viewer);
             Activate(viewer,clearance_);
@@ -764,8 +783,8 @@ public:
     }
     double dryingRate{1.};
     const auto& Wakes()const{return wakes_;}
-    void Tick(double dt){
-        if(flowing_)StepRiver(dt);
+    void Tick(double dt,double elapsed=-1.){
+        StepRiver(dt,elapsed<0.?dt:elapsed);
         std::erase_if(wakes_,[&](Wake& w){w.age+=dt;return w.age>=w.life;});
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
@@ -850,6 +869,15 @@ public:
         const auto forward=flowing_->north*c.along.x-flowing_->east*c.along.y;
         return EarthArrival{*site,*quad,KenogamiSurvey::BankRight(body.Up(*quad),forward),ArrivalVehicle::FourTrax};
     }
+    std::optional<EarthArrival> DownstreamArrival(WorldPoint head,double metres){
+        if(!lastSite_||lastSite_->axis.arc<0)return {};
+        const auto p=surface_.body.Surface(head)-surface_.body.center;
+        if((p-lastSite_->center).Length()>Side)return {};
+        const auto dest=basin_.Downstream(atlas_.Hydrography(),lastSite_->axis,metres);
+        if(dest.arc<0)return {};
+        return RiverArrival(surface_.body.center+EarthGeo::Direction(dest.lat,dest.lon)*Planet::Radius);
+    }
+    const RiverBasin& Basin()const{return basin_;}
     const Region* Flowing()const{return flowing_.get();}
     Region* Active()const{return active_;}
     size_t ResidentRegions()const{return regions_.size();}

@@ -24,7 +24,7 @@ private:
     double pulse_{},time_{},recoilFrom_{};
     bool radial_{},returning_{};
     WorldPoint launch_{},touchdown_{};
-    double eyeHeight_;
+    double eyeHeight_,riverLift_{};
     double heading_{},neutralPitch_{};
     std::array<double,2> reach_{};
 
@@ -149,8 +149,23 @@ public:
     }
     void BeginLanding(const Planet& body,WorldPoint head,WorldPoint site){
         mode_=Mode::Landing;returning_=false;
-        launch_=head;touchdown_=site+body.Up(site)*eyeHeight_;
+        riverLift_=0.;launch_=head;touchdown_=site+body.Up(site)*eyeHeight_;
         held_=0;reach_={};time_=0.;pitch_=Nadir;
+    }
+    template<class Ground>
+    void BeginRiverTrip(const Planet& body,WorldPoint head,WorldPoint site,Ground ground){
+        BeginLanding(body,head,site);
+        // Smooth parabolic clearance above the chord between banks. Sample
+        // the real terrain before departure, including hills between bends.
+        const double start=body.Altitude(head),end=body.Altitude(touchdown_);
+        const int n=std::max(2,int(std::ceil((touchdown_-head).Length()/10.)));
+        riverLift_=180.;
+        for(int i=1;i<n;++i){
+            const double u=double(i)/n;
+            const auto p=head+(touchdown_-head)*u;
+            const double need=ground(p)+eyeHeight_-std::lerp(start,end,u);
+            riverLift_=std::max(riverLift_,need/(4.*u*(1.-u))+10.);
+        }
     }
     WorldPoint Descend(const Planet& body,double dt){
         time_=std::min(ArrivalSeconds,time_+dt);
@@ -164,7 +179,8 @@ public:
         // Keep the ground in view until the last part of the approach.
         const double progress=Smooth(t);
         const double start=body.Altitude(launch_),end=body.Altitude(touchdown_);
-        const double height=end+std::expm1((1.-progress)*std::log1p(std::max(0.,start-end)));
+        const double height=riverLift_>0.?std::lerp(start,end,progress)+4.*progress*(1.-progress)*riverLift_:
+            end+std::expm1((1.-progress)*std::log1p(std::max(0.,start-end)));
         pitch_=Nadir*(1.-Smooth((t-.64)/.36));
         return body.Surface(launch_+(touchdown_-launch_)*progress,height);
     }

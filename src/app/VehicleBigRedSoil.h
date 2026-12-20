@@ -201,7 +201,7 @@ public:
     // The material above the 438 mm blade can spill over; mobility handles
     // the sides and repose. A free winch hinge floats on unexcavatable ground.
     double plowFloatM{};
-    double PlowSweep(const AtcSoilMotion& m,double edgeFore,double edgeHeight,double width,double dt,bool transfer=true){
+    double PlowSweep(const AtcSoilMotion& m,double edgeFore,double edgeHeight,double width,double dt,bool transfer=true,bool dig=false){
         if(!patch_||width<=0.||dt<=0.)return 0.;
         const double cell=patch_->CellSize(),travel=std::max(0.,m.forwardMps*dt);
         const double sn=std::sin(m.yaw),cs=std::cos(m.yaw);
@@ -210,7 +210,10 @@ public:
         const auto base=[&](Matter::Tangent2 p){return groundHeight_?Background(this,p):0.;};
         const auto cutAt=[&](Matter::SoilPatch::Address at,Matter::Tangent2 p,double side,double lift){
             const auto soil=at.patch->Read(at.key);
-            const double movable=Matter::SoilPatch::PackedGravel(soil)?0.:Matter::SoilPatch::Movable(soil);
+            const double loose=Matter::SoilPatch::Movable(soil);
+            const bool cut=dig&&!at.patch->IsAsphalt(at.key)&&!Matter::SoilPatch::PackedGravel(soil);
+            const double movable=cut?std::min(Matter::SoilPatch::ActiveDepth(soil),loose+.04):
+                (Matter::SoilPatch::PackedGravel(soil)?0.:loose);
             const double surface=base(p)+at.patch->SurfaceDelta(at.key);
             const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_;
             return std::pair{std::min(movable,std::clamp(surface-lip-lift,0.,.438)),surface-movable-lip};
@@ -282,7 +285,7 @@ public:
             }
             if(!moves.empty()){
                 if(!patch_->HasNeighbour()){
-                    patch_->Transfer(moves);
+                    patch_->Transfer(moves,dig);
                     continue;
                 }
                 // Group transactions per owner. Extract all cross-page
@@ -297,7 +300,7 @@ public:
                     if(from.patch==to.patch)local[from.patch].push_back({from.key,to.key,move.depthM});
                     else deliveries.push_back({to,from.patch->Extract(from.key,move.depthM)});
                 }
-                for(auto& [owner,batch]:local)owner->Transfer(batch);
+                for(auto& [owner,batch]:local)owner->Transfer(batch,dig);
                 for(auto& [to,parcel]:deliveries)to.patch->Deposit(to.key,parcel);
             }
         }
@@ -344,7 +347,7 @@ public:
     // equal and opposite reaction torque to the appropriate axle. Chassis
     // yaw follows the force moments instead of an imposed steering rotation.
     // Caller supplies engine-coupled rearOmega before this contact step.
-    void Resolve(AtcSoilMotion& m,double steer,double frontBrake,double rearBrake,double dt,double bladeFore=0.,double bladeHeight=0.,double bladeWidth=0.){
+    void Resolve(AtcSoilMotion& m,double steer,double frontBrake,double rearBrake,double dt,double bladeFore=0.,double bladeHeight=0.,double bladeWidth=0.,bool dig=false){
         const auto& s=setup;
         const double sinY=std::sin(m.yaw),cosY=std::cos(m.yaw);
         double vx=sinY*m.forwardMps+cosY*m.lateralMps;
@@ -524,7 +527,7 @@ public:
                           rearBrake*850.*s.wheelRadiusM,s.rearInertia,dt);
         plowFloatM=0.;
         if(bladeWidth>0.){
-            rolling+=PlowSweep(m,bladeFore,bladeHeight,bladeWidth,dt,false);
+            rolling+=PlowSweep(m,bladeFore,bladeHeight,bladeWidth,dt,false,dig);
             // Sliding shoe on the firm substrate, not excavation of asphalt.
             if(plowFloatM>0.)rolling+=80.;
         }
@@ -536,7 +539,7 @@ public:
         }
         if(bladeWidth>0.){
             auto swept=m;swept.forwardMps=vx*sinY+vz*cosY;
-            PlowSweep(swept,bladeFore,bladeHeight,bladeWidth,dt);
+            PlowSweep(swept,bladeFore,bladeHeight,bladeWidth,dt,true,dig);
         }
         heaveRate_+=vertical*dt/s.massKg;heave_+=heaveRate_*dt;
         pitchRate_+=pitchMoment*dt/s.pitchInertia;pitch_+=pitchRate_*dt;

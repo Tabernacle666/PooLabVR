@@ -41,10 +41,15 @@ struct FourTraxDynamics {
     double rearOmega{}, frontOmega{}, lateralSpeed{}, yawRate{};
     double frontWheelDelta{}, rearWheelDelta{};
     bool axlesInitialized{};
-    bool bladeAttached{},bladeUp{true};
+    bool bladeAttached{},bladeUp{true},bladeDig{};
     double bladeAngle{13.};
     double BladeCommandRadians()const{return (-8.+21.*bladeAngle/13.)*Pi/180.;}
-    void SetBlade(bool on){bladeAttached=on;bladeUp=true;bladeAngle=13.;}
+    double BladeTarget()const{return bladeUp?13.:(bladeDig?-1.5:0.);}
+    void ToggleBlade(bool dig){
+        bladeUp=!bladeUp;
+        bladeDig=!bladeUp&&dig;
+    }
+    void SetBlade(bool on){bladeDig=false;bladeAttached=on;bladeUp=true;bladeAngle=13.;}
     // Measured in the simulation at the clutch, not inferred from throttle.
     double transmittedClutchNm{}, transmittedAxleNm{}, clutchSlipRadS{};
 
@@ -176,13 +181,13 @@ struct FourTraxDynamics {
         }
         if(bladeAttached){
             constexpr double step=Tick*13./1.12668;
-            bladeAngle+=std::clamp((bladeUp?13.:0.)-bladeAngle,-step,step);
+            bladeAngle+=std::clamp(BladeTarget()-bladeAngle,-step,step);
         }
         if(bladeAttached&&bladeAngle<12.99&&soilDrive){
             const double a=BladeCommandRadians();
             const double fore=.30+1.268*std::cos(a)+.205*std::sin(a);
             const double height=.205*(1.-std::cos(a))+1.268*std::sin(a);
-            drive.Resolve(motion,input.steering,input.front,input.rear,Tick,fore,height,1.2192);
+            drive.Resolve(motion,input.steering,input.front,input.rear,Tick,fore,height,1.2192,bladeDig);
         }else drive.Resolve(motion,input.steering,input.front,input.rear,Tick);
         LockAxles(motion,drive.setup);
         rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;

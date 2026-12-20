@@ -12,6 +12,7 @@ struct RiverSite {
     double datum;
     std::shared_ptr<RiverReach> state;
     bool stocked{};
+    Kenogami::Axis axis{};
     // A surveyed vector has priority. Else infer a tangent from the principal
     // direction of neighbouring occupied 1/480 degree river-mask samples.
     // A wet pixel alone (lake, marsh, ocean) is never a river source.
@@ -64,9 +65,16 @@ struct RiverChart {
         const auto p=Coordinates(v);
         return std::abs(p.s)<=RiverReach::Half+pad&&std::abs(p.n)<=RiverReach::Bank+pad;
     }
+    // Continue the existing working slope underneath both axles. Otherwise
+    // the native bank can put a step between the parking point and the pile.
+    static double Footprint(Point p){
+        const double bed=std::max(std::abs(p.s)-RiverReach::Half,std::abs(p.n)-RiverReach::Bank);
+        const double lane=std::max(std::abs(p.s)-3.,std::abs(p.n+5.)-2.25);
+        return std::min(bed,lane);
+    }
     double Ground(XY v,double native)const{
         const auto p=Coordinates(v);
-        const double d=std::max(std::abs(p.s)-RiverReach::Half,std::abs(p.n)-RiverReach::Bank);
+        const double d=Footprint(p);
         if(d>=Apron)return native;
         const double t=std::max(0.,d/Apron);
         return std::lerp(datum+flow.Bed(p),native,t*t*(3.-2.*t));

@@ -738,7 +738,7 @@ float Halton(uint32_t index,uint32_t base){
                 const auto& ep=xr.eyes[view];
                 const auto d=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-image->origin;
                 const auto axis=[&](XMFLOAT4 v){return float(d.x*v.x+d.y*v.y+d.z*v.z);};
-                c.riverEye[view]={axis(c.riverAxes[0]),axis(c.riverAxes[1]),axis(c.riverAxes[2]),0.f};
+                c.riverEye[view]={axis(c.riverAxes[0]),axis(c.riverAxes[1]),axis(c.riverAxes[2]),image->phase};
             }
         }
         for(uint32_t view=0;view<xr.viewCount;view++){

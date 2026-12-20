@@ -712,7 +712,7 @@ public:
     // A transaction samples the pre-transfer columns. Competing contacts share
     // the available volume; received soil cannot be excavated again in the
     // same transaction. Uniform bulk density is assumed for this first model.
-    void Transfer(const std::vector<SoilTransfer>& moves) {
+    void Transfer(const std::vector<SoilTransfer>& moves,bool excavate=false) {
         struct Source { double requested{},movable{}; SoilHistory sliceHistory{}; };
         std::map<SoilCellKey, Source> sources;
         for (const auto& m : moves)
@@ -722,7 +722,7 @@ public:
         // keeping the original order of destination mixing below.
         for(auto& [key,s]:sources){
             auto source=Read(key);
-            s.movable=Movable(source);
+            s.movable=excavate?ActiveDepth(source):Movable(source);
             if(s.movable>0.)
                 s.sliceHistory=RemoveFrom(source,std::min(s.movable,s.requested)).history;
         }

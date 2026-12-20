@@ -154,7 +154,7 @@ class FourTraxSession final {
             }
             Rotate("TRX_PLOW_LIFT",{1,0,0},angle);
             const auto fair=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_FAIRLEAD")));
-            const double target=vehicle_.bladeUp?13.:0.;
+            const double target=vehicle_.BladeTarget();
             const auto hook=TransformPoint({0,0,0},RootLocal(Node("TRX_WINCH_HOOK")));
             const ATC::Vec span{hook.x-fair.x,hook.y-fair.y,hook.z-fair.z};
             const auto cable=Node("TRX_WINCH_CABLE");
@@ -220,7 +220,7 @@ class FourTraxSession final {
         const auto before=vehicle_.gear;
         if(!demo_){
             const bool seated=active&&rider_.Seated();
-            if(seated&&vehicle_.bladeAttached&&frame.Pressed(actions.gravity,0))vehicle_.bladeUp=!vehicle_.bladeUp;
+            if(seated&&vehicle_.bladeAttached&&frame.Pressed(actions.gravity,0))vehicle_.ToggleBlade(frame.Analog(actions.primary,0)>.75f);
             const bool handsOn=seated&&(leftGrip||rightGrip);
             const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
             const int step=shift_.Update(frame.Vector(actions.turn).x,handsOn);
@@ -318,7 +318,7 @@ public:
         mudCollision_=std::make_unique<VehicleMudCollision>(source,soil.MudWorldOrigin());
         mudCollision_->Update(poses_,true);
         soil.SetMudImpactQuery(mudCollision_.get(),&VehicleMudCollision::Query);
-        char line[160];std::snprintf(line,sizeof(line),"capacites_fourtrax wheels=4 idle=1150 blade=absent collision_triangles=%zu\r\n",mudCollision_->TriangleCount());DiagnosticLine(line);
+        char line[160];std::snprintf(line,sizeof(line),"capacites_fourtrax wheels=4 idle=1150 blade=%s collision_triangles=%zu\r\n",vehicle_.bladeAttached?"attached":"absent",mudCollision_->TriangleCount());DiagnosticLine(line);
     }
     void SwitchSoil(AtcSoilDrive& soil){
         if(vehicle_.soilDrive==&soil)return;

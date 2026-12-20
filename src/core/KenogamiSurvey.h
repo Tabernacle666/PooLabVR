@@ -12,18 +12,30 @@ struct KenogamiSurvey {
     static constexpr double SourceArea=1204.0805,MoiseArea=340461.6492; // square metres
     static constexpr double Length=573.5283,Station=182.2; // metres along GRHQ
     static constexpr double Grade=(340.6-298.)/Length; // inferred GLO-30 lake elevations
+    // Launch upstream of two junctions, with >2 km of open channel.
+    static Kenogami::Axis BasinAxis(){return ActiveEarthAtlas->Hydrography().AtStation(63,300.);}
+    static WorldPoint BasinCentre(){
+        const auto a=BasinAxis();
+        return EarthGeo::Direction(a.lat,a.lon)*Planet::Radius;
+    }
     static WorldPoint Centre(){return EarthGeo::Direction(Pilot.lat,Pilot.lon)*Planet::Radius;}
     static WorldPoint Downstream(){
         const auto d=EarthGeo::Direction(48.3399592,-71.5914415)-EarthGeo::Direction(48.3399650,-71.5917653);
         return d*(1./d.Length());
     }
+    static WorldPoint LaunchAlong(){
+        if(KenoMode!=KenoPass::Basin)return Downstream();
+        const auto a=BasinAxis();
+        const auto east=EarthGeo::LongitudeEast(a.lon);
+        return east*a.east+BankRight(east,BasinCentre())*a.north;
+    }
     static WorldPoint Across(){
-        const auto e=Downstream(),u=Centre()*(1./Planet::Radius);
+        const auto e=LaunchAlong(),u=(KenoMode==KenoPass::Basin?BasinCentre():Centre())*(1./Planet::Radius);
         return {e.y*u.z-e.z*u.y,e.z*u.x-e.x*u.z,e.x*u.y-e.y*u.x};
     }
     static constexpr double Parking=-5.8,Offset=1.35;
-    static WorldPoint Quad(){return Centre()+Across()*Parking;}
-    static WorldPoint Player(){return Quad()-Downstream()*Offset;}
+    static WorldPoint Quad(){return (KenoMode==KenoPass::Basin?BasinCentre():Centre())+Across()*Parking;}
+    static WorldPoint Player(){return Quad()-LaunchAlong()*Offset;}
     static WorldPoint BankRight(WorldPoint radial,WorldPoint forward){
         WorldPoint r{radial.y*forward.z-radial.z*forward.y,radial.z*forward.x-radial.x*forward.z,radial.x*forward.y-radial.y*forward.x};
         return r*(1./r.Length());

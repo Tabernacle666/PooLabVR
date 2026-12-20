@@ -95,6 +95,7 @@ struct OfficePcInput {
     bool awake{},leftButton{},rightButton{},returning{};
 };
 struct RiverImage {
+    float phase{};
     WorldPoint origin{};
     std::array<XMFLOAT4,3> axes{};
     XMFLOAT4 bounds{};

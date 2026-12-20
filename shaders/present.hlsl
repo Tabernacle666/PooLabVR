@@ -852,8 +852,8 @@ float3 RiverComposite(float3 color,float3 ray,float reach,uint view){
     float meters=leave-enter;
     float2 xz=o.xz+d.xz*(d.y<0.f?enter:leave);
     float light=.06f+.94f*saturate(nativeSky.w);
-    float2 ripple=sin(float2(dot(xz,float2(8.1f,3.7f))-timing.z*4.f,
-                             dot(xz,float2(13.7f,-6.2f))-timing.z*6.5f));
+    float2 ripple=sin(float2(dot(xz,float2(8.1f,3.7f))-riverEye[view].w*4.f,
+                             dot(xz,float2(13.7f,-6.2f))-riverEye[view].w*6.5f));
     float3 n=normalize(float3(riverAxes[1].w+.049f*ripple.x,1.f,.035f*ripple.y));
     float fresnel=.03f+.97f*pow(1.f-saturate(abs(dot(d,n))),5.f);
     float3 transmit=exp(-meters*float3(6.8f,4.5f,3.8f));

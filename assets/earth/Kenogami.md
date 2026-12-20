@@ -107,14 +107,14 @@ c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_cover.cpp -o cover-t
 ./cover-test earth-test ids.bin
 ```
 
-## Essai de barrage en amont du lac Moïse
+## Barrages sur les cours permanents du Kénogami
 
 Le bouton habituel du lanceur suffit. Le choix de la végétation se fait avant la création de la scène.
 
 | Commande | Contenu de la session |
 | --- | --- |
-| `run.bat` | Berge du tributaire du lac Moïse, FourTrax avec lame relevée, moteur au ralenti, terre devant le quad, sans végétation |
-| `run.bat riviere` ou `run.bat bassin` | Alias du même essai |
+| `run.bat` ou `run.bat bassin` | Départ à 48,364646° N, 71,795138° O, FourTrax avec lame relevée, moteur au ralenti, terre devant le quad, sans végétation |
+| `run.bat riviere` | Pilote historique au lac Moïse avec deux réserves finies |
 | `run.bat champs` | Même essai avec les hautes herbes selon les cultures et pâturages cartographiés |
 | `run.bat boise` | Champs et arbres dans les boisés et lisières identifiés |
 | `run.bat plage` | Ancien départ avec SPX et FourTrax sans lame, hors essai hydraulique |
@@ -122,12 +122,18 @@ Le bouton habituel du lanceur suffit. Le choix de la végétation se fait avant 
 ### Essayer la lame et le MatterGun
 
 1. Relâcher les grips, puis en serrer un à fond près du siège. Le FourTrax pointe à travers le tas vers la rivière.
-2. Une fois assis, appuyer sur **X à gauche** pour descendre la lame. Le treuil prend environ 1,13 s. X la remonte. À pied, X garde sa fonction de posture.
+2. Une fois assis, appuyer sur **X à gauche** pour descendre la lame. Le treuil prend environ 1,13 s. X la remonte. Pour creuser, garder le frein avant (gâchette gauche) serré à plus de 75 % en abaissant la lame avec X, puis relâcher le frein et avancer. La lame coupe les racines, déplace la matière locale et flotte sur le roc, l’asphalte et la gravelle compactée. À pied, X garde sa fonction de posture.
 3. Garder un grip serré, centrer le stick droit puis le pousser à droite pour passer du neutre en première. Doser la gâchette droite. Avancer à travers la terre, remonter la lame, reculer et reprendre une passe. À l’arrêt, deux impulsions à gauche depuis la première passent par le neutre puis la marche arrière.
 4. Surveiller les fuites aux extrémités du barrage. Le volume transporté dépend de la trajectoire, de la vitesse et de la hauteur de lame. Le tas mesure environ 2 m³ au départ. Chaque nouvelle visite retrouve la matière restante dans la session.
 5. À pied, **A à droite** fait défiler les outils. Scoria projette sa boue ou sa neige habituelle à la gâchette droite. Chaque salve lance quatre paquets de 8 L soumis à la gravité. Pour rouvrir une brèche, déplacer la matière avec la lame.
 
-Dans les modes d’essai, choisir une rivière depuis l’orbite ou rejoindre sa berge en déplacement libre. L’atterrissage automatique conserve le tronçon choisi pendant les trois secondes de descente et vérifie le dégagement sur la rive. Le quad pointe vers le tas. Le solveur suspend le tronçon à 64 m de hauteur au-dessus du terrain, à plus de 64 m de son centre au sol ou quand un autre tronçon prend le relais. Il reprend son état au retour dans la même session.
+### Voir arriver la baisse
+
+Depuis le départ normal, barrer le lit d’une rive à l’autre. Quitter le quad, garder les mains libres, passer en vol libre par clic du stick droit et appuyer sur **X gauche** au-dessus du chantier. Le trajet dure trois secondes. Le point d’arrivée se trouve à 48,377103° N, 71,784298° O, à 2 000 m le long du réseau après deux jonctions. On peut aussi s’y rendre manuellement.
+
+X utilise le dernier tronçon admis à proximité (64 m au sol). Le raccourci suit le bras de plus fort débit nominal à une bifurcation. Il exige une berge libre à 2 km et un trajet cartographié jusque-là. Sur une rivière plus courte, se déplacer librement. Les changements continuent à se propager au-delà de 2 km, jusqu’aux sorties du relevé.
+
+Une fermeture complète envoie la baisse au point de contrôle en environ 21 secondes. La section locale se vide ensuite progressivement. Une digue basse peut déborder avant que le lit sèche. Une branche encore alimentée conserve sa contribution après une confluence.
 
 ### Temps de jeu
 
@@ -149,22 +155,30 @@ En dessous de 5 % (4 min), le cadran de séchage propose aussi 10 min, 1 h, 24 h
 Le segment permanent GRHQ `10f899aef2ed5894e05358f2298e1981` relie un plan d’eau de 1 204 m² (`10f899b00a655894e05358f2298e1981`) au lac Moïse de 34,05 ha (`10f899b011b95894e05358f2298e1981`). Le tronçon d’essai est centré à 48,339961° N, 71,591549° O, vers le mètre 182 de ce parcours de 573,5 m. Les altitudes GLO-30 de 340,6 et 298 m donnent une pente moyenne estimée de 7,43 %. La section en travers, les berges asymétriques, le débit et les 42 cm de réserve au-dessus du seuil sont des hypothèses de jeu.
 
 - Le calcul local couvre 16 × 10 m au pas de 25 cm. Il échange de l’eau entre cellules à 24 Hz avec quatre sous-pas. Le relief des colonnes de sol technique de 10 cm est réparti par volume sur cette grille. La couche mobile de 12 cm passe de la boue amusante à la terre sèche. Les matériaux déposés restent dans le sol. La composition optique par œil utilise la profondeur de scène et l’épaisseur traversée. La SPX interroge les mêmes colonnes d’eau.
-- Sur le pilote, deux réserves et une succession de sections de transport suivent les volumes en amont et en aval. Le débit sortant atteint le lac après propagation. Les berges distantes restent fixes. Le modèle ne recharge pas le lac par les pluies.
+- Avec `run.bat riviere` sur le pilote, deux réserves et une succession de sections de transport suivent les volumes en amont et en aval. Le débit sortant atteint le lac après propagation. Les berges distantes restent fixes. Le modèle ne recharge pas le lac par les pluies.
 - Les vecteurs permanents de la GRHQ fournissent position, direction et largeur dans le relevé du Kénogami. Ailleurs, le masque de rivière de l’atlas mondial a un pas de 1/480° (environ 232 m nord-sud). Le jeu ancre le segment au point visé dans la cellule identifiée. Il estime sa direction par les cellules voisines et le relief, et utilise une demi-largeur de jeu de 1,5 m. Une rive, une courbe ou un débit estimés ne constituent pas un relevé métrique. Les lacs, marais, fossés intermittents et océans sans axe de rivière sont exclus.
-- Une seule grille hydraulique couvre les pages de sol traversées. La lame et les paquets de Scoria peuvent transporter la matière entre pages. Chaque tronçon a son propre état pendant la session. Seul le pilote est relié aux deux réserves. La succession de tronçons indépendants ne propage pas une onde à l’échelle du bassin.
+- Une seule grille hydraulique couvre les pages de sol traversées. La lame et les paquets de Scoria peuvent transporter la matière entre pages. Chaque tronçon a son propre état pendant la session. La grille se retire lorsque MG2 estime que 25 cm couvrent au plus 1,1 pixel ou qu’on quitte le chantier local. MT2 fournit la cadence de référence de 24 Hz. Le réseau tourne indépendamment de la grille affichée et de l’orientation du casque.
+- `python tools/build_kenogami_network.py` reconstruit `src/core/KenogamiNetwork.inc` depuis le relevé GRHQ et les berges du paquet. Les 457 liaisons dirigées incluent 123 tronçons permanents ouverts (3 137 segments). Les autres assurent la continuité du réseau. Un fossé intermittent à sec ne produit aucun débit. L’atlas mondial hors relevé conserve son fonctionnement local.
+- Le modèle 1D transporte le débit, estime les apports à 0,14 m³/s aux têtes de cours permanentes sans alimentation, partage à parts égales aux bifurcations et amortit le transit lacustre. `RiverBasin::WaveSpeed` règle la propagation accélérée (96 m/s de jeu, environ 4 m par pas). Les entrées et sorties sont comptabilisées avec les volumes en transit et en retenue.
+- Chaque chantier transmet une courbe de capacité dérivée de sa section modifiée la plus restrictive. L’accumulation augmente la charge, autorise la surverse et se libère à la réouverture. Le débit relatif reçu commande l’apport et le rythme des rides dans la grille locale. Les bilans 1D et 2D sont distincts. Le contournement détaillé et le séchage cellulaire sont calculés dans la grille active. Les rives des lacs restent fixes. Les débits et les temps sont des paramètres de jeu.
 - Les champs reprennent les IDs du couvert, avec des hauteurs de jeu allant de 38 cm à 1,68 m. Le profil boisé exige un ID de boisé ou de lisière et le respect de la marge de rive.
 
 ### Reproduction sans casque
 
-Depuis la racine du dépôt, avec le dossier `earth-test` préparé plus haut, exécuter les deux tests suivants.
+Depuis la racine du dépôt, avec le dossier `earth-test` préparé plus haut, exécuter les trois tests suivants.
 
 ```sh
 c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_river.cpp -o river-test
 ./river-test earth-test
 c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_survey.cpp -o survey-test
 ./survey-test earth-test
+c++ -std=c++20 -O2 -Isrc/core -Isrc/app tools/test_kenogami_network.cpp -o network-test
+./network-test earth-test
 ```
 
 Le premier test sépare le barrage calibré (conservation, exposition, séchage, contournement, brèche) de la conduite simulée du FourTrax. Il vérifie le déplacement de terre sèche, le retour sur le site, la pause de l’autre tronçon, les tirs de boue et de neige et le passage de la lame entre deux pages en Amazonie.
 
 Le second échantillonne le triangle tous les 10 m environ et teste un point par secteur contenant un axe permanent. Il simule la descente depuis 100 km en 216 images. Chaque arrivée doit retrouver le même tronçon, un tas d’au moins 25 cm à son centre et un point de stationnement à sec. Ce sont des tests CPU sans casque.
+
+
+Le troisième ferme le lit par des dépôts calibrés, quitte le site avant le premier pas hydraulique, contrôle l’arrivée de la baisse à 2 km puis rouvre la digue. Il vérifie aussi une confluence alimentée et 123 fermetures simultanées dans le réseau réduit.

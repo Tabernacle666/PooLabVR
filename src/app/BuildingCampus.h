@@ -501,6 +501,7 @@ public:
                         const auto& chart=*region->river;
                         const auto& flow=chart.flow;
                         auto image=std::make_shared<RiverImage>();
+                        image->phase=float(flow.phase);
                         image->origin=region->Position(chart.center,chart.datum);
                         const auto axis=[](WorldPoint d,double w){return XMFLOAT4{float(d.x),float(d.y),float(d.z),float(w)};};
                         const auto a=chart.along;

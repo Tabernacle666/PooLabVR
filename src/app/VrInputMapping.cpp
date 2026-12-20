@@ -300,6 +300,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     if(move.x==0.f&&move.y==0.f)solarEntryBrake_=false;
     const bool earth=EarthFreeRoam()&&building_&&!buildingGravity_&&!aboard&&!benchmarkForward_&&!lodTour_;
     if(!earth)earthFlight_.Reset();
+    if(ActivePlanetSoil)ActivePlanetSoil->Landing(earthFlight_.Landing());
     bool framed=false;
     if(raw){
         const double elapsed=input.solarTime-lastSolarTime_;
@@ -313,6 +314,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             solarPassage_.SetWorldHead(earthFlight_.Descend(body,elapsed));
             locomotionTime_=input.targetDisplayTime;
             if(!earthFlight_.Landing()){
+                if(ActivePlanetSoil)ActivePlanetSoil->Landing(false);
                 building_->ResetVrBody();
                 buildingGravity_=true;betaPosture_=0;betaPostureOffset_=0.f;
                 respawnGripLock_=landingRelease_=true;
@@ -379,6 +381,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 trackingContinuous_!=input.focused||(input.focused&&(elapsed<=0.||elapsed>.25));
             earthFlight_.Interrupt();
             if(boardShuttle||starting){
+                if(ActivePlanetSoil)ActivePlanetSoil->Landing(false);
                 earthFlight_.Reset();
                 betaPosture_=0;betaPostureOffset_=0.f;
                 if(building_)building_->ResetVrBody();
@@ -852,6 +855,20 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         if(betaPostureEnabled_){
             if(input.Pressed(controls.noclip,1u))toggleNoclip();
             if(buildingGravity_&&input.Pressed(controls.gravity,0u))betaPosture_=(betaPosture_+1u)%3u;
+            if(!buildingGravity_&&solarSystem_&&EarthFreeRoam()&&ActivePlanetSoil&&vehicles_&&
+               !vehicles_->Mounted()&&!earthFlight_.Active()&&input.Pressed(controls.gravity,0u)){
+                const auto head=solarPassage_.WorldHead();
+                const auto& body=building_->Territory().Body();
+                const auto dest=ActivePlanetSoil->DownstreamArrival(head,2000.);
+                if(dest&&vehicles_->ArrivalClear(*building_,dest->site,.55)&&
+                   vehicles_->ArrivalClear(*building_,dest->parking,1.35)&&vehicles_->AwaitArrival(body,*dest)){
+                    building_->ResetVrBody();
+                    ActivePlanetSoil->Landing(true);
+                    earthFlight_.BeginRiverTrip(body,head,dest->site,[this](WorldPoint p){return EarthFloor(p);});
+                    solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(*raw)));
+                    DiagnosticLine("earth_arrival=downstream metres=2000\r\n");
+                }
+            }
         }else if(input.Pressed(controls.gravity,0u))toggleNoclip();
     }
     const bool recenter=!aboard&&input.Pressed(controls.recenter);

@@ -24,7 +24,7 @@ function Add-KenoLabel($text,$y,$size) {
 Add-KenoLabel 'K E N O G A M I     /     Terrain VR' 20 16
 Add-KenoLabel 'Le lancement normal ouvre directement la rivière.' 64 10
 $rows = @(
-    @{Id='bassin';  Text='01     Rivière   /   Lac Moïse et autres rivières'},
+    @{Id='bassin';  Text='01     Rivière   /   Barrage et vol à 2 km en aval'},
     @{Id='champs';  Text='02     Champs   /   Cultures et pâturages'},
     @{Id='boise';   Text='03     Boisés   /   Forêt et lisières cartographiées'},
     @{Id='plage';   Text='Plage et SPX   /   Hors essai hydraulique'}

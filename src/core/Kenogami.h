@@ -9,6 +9,10 @@
 #include <vector>
 
 namespace OASIS {
+struct HydroArc {int from,to;double metres;int segments;bool lake,intermittent;};
+inline constexpr HydroArc HydroArcs[]={
+#include "KenogamiNetwork.inc"
+};
 // Fixed earth coordinates, independent of the tracking origin and of resident
 // soil charts. Bins accelerate queries only. The original vectors cut the bank.
 class Kenogami {
@@ -20,6 +24,35 @@ class Kenogami {
     std::vector<uint8_t> flags_,land_;
     static constexpr int LandW=4440,LandH=1334;
     std::vector<Edge> edges_;
+    struct Station {int arc{-1};double start{},step{};};
+    std::vector<Station> stations_;
+    size_t firstBank_[std::size(HydroArcs)]{};
+    void IndexNetwork(){
+        stations_.assign(edges_.size(),{});
+        size_t cursor=0;
+        for(int a=0;a<int(std::size(HydroArcs));++a){
+            const auto& arc=HydroArcs[a];
+            if(!arc.segments)continue;
+            const auto first=cursor;
+            firstBank_[a]=first;
+            double length=0.;
+            for(int n=0;n<arc.segments;++n){
+                while(cursor<edges_.size()&&edges_[cursor].kind!=3)++cursor;
+                if(cursor==edges_.size())throw std::runtime_error("GRHQ: missing banks");
+                const auto& e=edges_[cursor];
+                const double step=std::hypot(e.u-e.x,e.v-e.y);
+                stations_[cursor++]={a,length,step};
+                length+=step;
+            }
+            if(!(length>0.))throw std::runtime_error("GRHQ: empty reach");
+            for(auto i=first;i<cursor;++i){
+                stations_[i].start*=arc.metres/length;
+                stations_[i].step*=arc.metres/length;
+            }
+        }
+        for(;cursor<edges_.size();++cursor)if(edges_[cursor].kind==3)
+            throw std::runtime_error("GRHQ: unindexed banks");
+    }
     std::vector<uint32_t> first_,refs_;
     template<class F> void Bins(const Edge& e,F use)const{
         // Extend beyond each bank for soundings and the wet sand strip.
@@ -44,7 +77,7 @@ public:
             if(!f.read(p,std::streamsize(bytes)))throw std::runtime_error("TERRE: truncated Kenogami");
             for(size_t i=0;i<bytes;++i){hash^=uint8_t(p[i]);hash*=1099511628211ull;}
         };
-        read(dem_,N*(H*3+1));read(flags_,W*H);read(edges_,count);
+        read(dem_,N*(H*3+1));read(flags_,W*H);read(edges_,count);IndexNetwork();
         f.close();
         f.open(dir/"kenogami-cover.bin",std::ios::binary);
         if(!f.read(tag,8)||std::string_view(tag,8)!="LAND0001")
@@ -76,7 +109,19 @@ public:
     }
     // The same GRHQ permanent vectors as Query(). Never promote a marsh,
     // a lake polygon or an intermittent ditch to a flowing channel.
-    struct Axis {double lat{},lon{},east{},north{},radius{};};
+    struct Axis {double lat{},lon{},east{},north{},radius{};int arc{-1};double station{};};
+    Axis AtStation(int arc,double metres)const{
+        if(arc<0||arc>=int(std::size(HydroArcs))||!HydroArcs[arc].segments||metres<0.||metres>HydroArcs[arc].metres)return {};
+        for(size_t i=firstBank_[arc];i<stations_.size();++i){
+            const auto& s=stations_[i];
+            if(s.arc!=arc||!s.step||metres>s.start+s.step+1.e-7)continue;
+            const auto& e=edges_[i];
+            const double t=std::clamp((metres-s.start)/s.step,0.,1.);
+            const double dx=e.u-e.x,dy=e.v-e.y,len=std::hypot(dx,dy);
+            return {South+(e.y+t*dy)/111200.,West+(e.x+t*dx)/74000.,dx/len,dy/len,e.width,arc,metres};
+        }
+        return {};
+    }
     Axis Reach(double lat,double lon)const{
         if(!Inside(lat,lon))return {};
         const double x=(lon-West)*74000.,y=(lat-South)*111200.;
@@ -87,11 +132,12 @@ public:
             const auto& e=edges_[refs_[k]];
             if(e.kind!=3)continue;
             const double dx=e.u-e.x,dy=e.v-e.y,len=std::hypot(dx,dy);
-            if(len<1.)continue;
+            if(len<=0.)continue;
             const double t=std::clamp(((x-e.x)*dx+(y-e.y)*dy)/(len*len),0.,1.);
             const double a=e.x+t*dx,b=e.y+t*dy,d=std::hypot(x-a,y-b);
             if(d>=best)continue;
-            result={South+b/111200.,West+a/74000.,dx/len,dy/len,e.width};
+            const auto& s=stations_[refs_[k]];
+            result={South+b/111200.,West+a/74000.,dx/len,dy/len,e.width,s.arc,s.start+t*s.step};
             best=d;
         }
         return result;

@@ -60,6 +60,32 @@ int main(){
     assert(force>0.&&patch.Edits().size()>count);
     assert(std::abs(patch.EditedVolumeDelta()-before)<1e-7);
     std::cout<<"plow "<<force<<" N; volume error "<<patch.EditedVolumeDelta()-before<<" m3\n";
+    d.SetBlade(true);
+    d.ToggleBlade(true);
+    assert(d.bladeDig&&!d.bladeUp&&d.BladeTarget()<0.);
+    d.ToggleBlade(false);
+    assert(!d.bladeDig&&d.bladeUp);
+    d.SetBlade(false);
+    for(const auto material:{FieldMaterial::GrassSand,FieldMaterial::PlanetSand,FieldMaterial::Outcrop,FieldMaterial::Asphalt}){
+        SoilPatch virgin(.1,640,.01,640);
+        virgin.ConfigureProceduralField([material](auto,auto){return material;},true);
+        AtcSoilDrive shovel(virgin,ReceptionMud,0.,0.);
+        AtcSoilMotion pass{30.,30.,0.,1.,0.,0.};
+        if(material==FieldMaterial::GrassSand){
+            shovel.PlowSweep(pass,1.568,-.22,1.2192,.3);
+            assert(virgin.Edits().empty());
+        }
+        shovel.PlowSweep(pass,1.568,-.22,1.2192,.3,true,true);
+        double loss=0.,gain=0.;
+        for(const auto& [k,col]:virgin.Edits()){
+            const double v=virgin.SurfaceDelta(k)*.01;
+            loss-=std::min(v,0.);gain+=std::max(v,0.);
+        }
+        std::cout<<"excavation "<<int(material)<<" removed "<<loss<<" received "<<gain<<" m3\n";
+        assert(std::abs(loss-gain)<1.e-9);
+        if(material==FieldMaterial::Outcrop||material==FieldMaterial::Asphalt)assert(!loss);
+        else assert(loss>.001);
+    }
     // One square kilometre still uses sparse mutable columns, with a
     // positive snow layer and three positive heaps on real firm asphalt.
     SoilPatch field(.1,10000,.01,10000);field.ConfigureMosaicField(true,false,false);
