@@ -209,7 +209,8 @@ struct Stereo {
             ok(vkBindImageMemory(device,image,m,0),"bind image");
             VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             vi.image=image; vi.format=ci.format; vi.viewType=VK_IMAGE_VIEW_TYPE_2D_ARRAY;
-            vi.subresourceRange={k?VK_IMAGE_ASPECT_DEPTH_BIT:VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,2};
+            const auto aspect = static_cast<VkImageAspectFlags>(k ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT);
+            vi.subresourceRange={aspect,0,1,0,2};
             ok(vkCreateImageView(device,&vi,nullptr,&views[k]),"view");
             cleanup.push_back([this,view=views[k]]{vkDestroyImageView(device,view,nullptr);});
             at[k].format=ci.format; at[k].samples=ci.samples; at[k].loadOp=VK_ATTACHMENT_LOAD_OP_CLEAR;
