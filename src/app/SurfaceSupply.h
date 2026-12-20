@@ -91,6 +91,37 @@ class SurfaceSupply {
                 {p.low.x,p.low.y,p.low.z,0.f},
                 {w.seed*2654435761u,64u,code,std::bit_cast<uint32_t>(grain)}});
         }
+        technical_->VisitSpray([&](WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,
+                                   double age,double r,uint32_t seed,unsigned effect){
+            const auto pos=SplitPosition(at);
+            const bool ring=effect==3,splash=effect==2,mist=effect==1;
+            const auto total=mist?24u:64u;
+            const auto water=uint32_t(std::lround(std::clamp(h.waterFraction,0.,1.)*total));
+            const auto snow=std::min(total-water,uint32_t(std::lround(std::clamp(h.snowFraction,0.,1.)*total)));
+            const auto dry=total-water-snow;
+            const auto byte=[](double a){return uint32_t(std::clamp(a,0.,1.)*255.+.5);};
+            for(unsigned i=0;i<3;++i){
+                const uint32_t count=i==0?dry:i==1?snow:water;
+                if(!count)continue;
+                auto part=h;
+                if(i==0){
+                    part.waterFraction+=part.snowFraction;
+                    part.snowFraction=0.;part=part.Solids();
+                }else{
+                    part={};if(i==1)part.snowFraction=1.;else part.waterFraction=1.;
+                }
+                const auto rgb=Matter::MatterColor(part);
+                const uint32_t kind=i==2?3u:i==1?2u:
+                    part.sandFraction+part.gravelFraction+part.dryEarthFraction>=.5?1u:0u;
+                const auto code=kind|4u|8u|(effect<<4)|(byte(rgb[0])<<8)|(byte(rgb[1])<<16)|(byte(rgb[2])<<24);
+                const float grain=float(ring?.018:splash?(i==2?.018:.048)*r:
+                    mist?(i==2?.010:r*.39):std::min(i==2?.014:.026,r*.24));
+                waterBlocks_.push_back({{pos.high.x,pos.high.y,pos.high.z,float(r)},
+                    {float(v.x),float(v.y),float(v.z),float(age)},
+                    {pos.low.x,pos.low.y,pos.low.z,0.f},
+                    {seed*2654435761u+i*0x5312au,count,code,std::bit_cast<uint32_t>(grain)}});
+            }
+        });
         if(clear||!waterBlocks_.empty())graphics.SetSoilSpray(waterBlocks_);
     }
     size_t visibleLeaves_{},detailSlots_{},poolSlots_{};
@@ -472,31 +503,42 @@ class SurfaceSupply {
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
                     const float biome=EarthDetailClass(EarthSample{leaf->biome,0.f,1.f,leaf->facies},leaf->cover[cell]);
-                    if(Pavement::Partition(surface.body,a.point,b.point,c.point,
-                        [&](WorldPoint x,WorldPoint y,WorldPoint z,Pavement::Bed bed){
-                            const bool hard=bed!=Pavement::Bed::Native;
-                            // Deposited material remains visible until the hard bed is exposed.
-                            const float kind=hard&&leaf->cover[cell]==9u?float(bed):biome;
+                    const auto draw=[&](WorldPoint x,WorldPoint y,WorldPoint z,Pavement::Bed bed,bool original){
+                        const unsigned cover=leaf->cover[cell];
+                        using Bed=Pavement::Bed;
+                        const bool paved=bed!=Bed::Native;
+                        float kind=biome;
+                        if(paved){
+                            const bool touched=(leaf->touched[cell/20]&(1u<<(cell%20)))!=0;
+                            if(!touched||cover==9u||(bed==Bed::Gravel&&cover==6u)||(bed==Bed::Grass&&cover==1u)||
+                               (bed==Bed::Earth&&cover==7u))kind=float(bed);
+                            else if(cover==3u||cover==10u)kind=25.f;
+                            else if(cover==4u||cover==0u)kind=26.f;
+                        }
+                        if(original){
+                            AppendVertex(surface,batch,x,kind,a.normal);
+                            AppendVertex(surface,batch,y,kind,b.normal);
+                            AppendVertex(surface,batch,z,kind,c.normal);
+                        }else{
                             const auto n=ReliefNormal(surface,x,y,z);
-                            for(auto p:{x,y,z})AppendVertex(surface,batch,p,kind,n,hard?std::optional<float>(-100.f):std::nullopt);
-                        }))return;
-                    AppendVertex(surface,batch,a.point,biome,a.normal);
-                    AppendVertex(surface,batch,b.point,biome,b.normal);
-                    AppendVertex(surface,batch,c.point,biome,c.normal);
-                    if(!leaf->print)return;
-                    const auto& mark=(*leaf->print)[cell];
-                    if(!mark.code)return;
-                    // Never repurpose the signed coastline on a mixed or wet triangle.
-                    auto* v=batch.vertices.data()+batch.vertices.size()-3;
-                    if(v[0].uv1.x!=-100.f||v[1].uv1.x!=-100.f||v[2].uv1.x!=-100.f)return;
-                    const double x=leaf->key.x*2.+(cell%20+.5)*.1;
-                    const double y=leaf->key.y*2.+(cell/20+.5)*.1;
-                    const auto imprint=[&](Vertex& out,WorldPoint p){
-                        const auto q=leaf->Local(p);
-                        const auto uv=mark.Encode(q.x-x,q.y-y);
-                        out.uv1={float(uv.x),biome+float(uv.y)};
+                            for(auto p:{x,y,z})AppendVertex(surface,batch,p,kind,n,paved?std::optional<float>(-100.f):std::nullopt);
+                        }
+                        if(!leaf->print||cover>=9u)return;
+                        const auto& mark=(*leaf->print)[cell];
+                        if(!mark.code)return;
+                        auto* v=batch.vertices.data()+batch.vertices.size()-3;
+                        if(v[0].uv1.x!=-100.f||v[1].uv1.x!=-100.f||v[2].uv1.x!=-100.f)return;
+                        const auto imprint=[&](Vertex& out,WorldPoint p){
+                            const auto q=leaf->Local(p);
+                            const auto uv=mark.Encode(q.x-leaf->key.x*2.-(cell%20+.5)*.1,
+                                                      q.y-leaf->key.y*2.-(cell/20+.5)*.1);
+                            out.uv1={float(uv.x),kind+float(uv.y)};
+                        };
+                        imprint(v[0],x);imprint(v[1],y);imprint(v[2],z);
                     };
-                    imprint(v[0],a.point);imprint(v[1],b.point);imprint(v[2],c.point);
+                    if(!Pavement::Partition(surface.body,a.point,b.point,c.point,
+                        [&](WorldPoint x,WorldPoint y,WorldPoint z,Pavement::Bed bed){draw(x,y,z,bed,false);}))
+                        draw(a.point,b.point,c.point,Pavement::Bed::Native,true);
                 });
             }
             auto& part=result.batches.emplace_back();

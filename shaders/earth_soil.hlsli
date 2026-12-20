@@ -19,6 +19,9 @@ uint EarthPaint(float biome){
         case 27:return 0x01484948u; // asphalt
         case 28:return 0x01AEA99Eu; // sidewalk
         case 29:return 0x01949088u; // curb
+        case 30:return 0x01898175u; // shoulder aggregate
+        case 31:return 0x0180674Bu; // soil
+        case 32:return 0x00697945u; // rooted verge
         default:return 0x00659B56u;
     }
 }

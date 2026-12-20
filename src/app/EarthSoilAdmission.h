@@ -71,6 +71,9 @@ public:
         WorldPoint center,up,east,north;
         std::array<float,441> height{};
         std::array<uint8_t,400> cover{};
+        // A 10 cm cell may straddle a bevel. Only touched columns can
+        // replace the analytic bed of sub-triangles inside that cell.
+        std::array<uint32_t,20> touched{};
         Matter::FieldMaterial substrate{};
         uint8_t biome{};
         EarthFacies facies{};
@@ -161,10 +164,12 @@ public:
                     const uint8_t kind=uint8_t(patch.SurfaceKind(cell));
                     changed|=kind!=(old?old->cover[y*N+x]:patch.InitialKind(cell));
                     next.cover[y*N+x]=kind;
+                    next.touched[y]|=1u<<x;
                 }
                 if(!changed)continue;
                 if(!old)FillLeaf(k,next);
                 if(next.substrate!=Matter::FieldMaterial::PlanetMarsh)drive.tirePrint.Apply(next,old,&d.covers);
+                municipalPrint.Apply(next,next.substrate==Matter::FieldMaterial::PlanetMarsh?old:nullptr,&d.covers);
                 auto leaf=std::make_shared<const Leaf>(std::move(next));
                 leaves_[k]=leaf;
                 if(changes)changes->push_back(std::move(leaf));
@@ -181,6 +186,7 @@ public:
         Matter::SoilPatch patch{Cell,Cells,.01,Cells};
         Matter::SoilSurface soil{patch,20};
         Matter::SoilMobility mobility{patch,Matter::ReceptionMud};
+        FourTraxPrint municipalPrint{true};
         VehicleLab::AtcSoilDrive drive{patch,Matter::ReceptionMud,0.,0.,0.};
         Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true)
             :atlas_(atlas),surface_(surface),key(k),up(Direction(k)),
@@ -205,12 +211,12 @@ public:
                 });
             }
             const auto kind=recipes_.front();
-            timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
+            const bool uniformTrace=(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
             // One chart can straddle both muds and the firm shoreline.
             // Wet and dry columns may share the same physical chart.
             using Material=Matter::FieldMaterial;
-            const bool island=enableTiming&&!timed_&&
+            const bool island=!uniformTrace&&
                 std::any_of(recipes_.begin(),recipes_.end(),Matter::IslandMud)&&
                 std::all_of(recipes_.begin(),recipes_.end(),[](auto r){
                     return Matter::IslandMud(r)||r==Material::Water;
@@ -218,8 +224,10 @@ public:
             if(island){
                 const bool marsh=std::find(recipes_.begin(),recipes_.end(),Material::PlanetMarsh)!=recipes_.end();
                 patch.SetPlanetTrace(marsh?Material::PlanetMarsh:Material::PlanetMud);
-                timed_=true;
-            }else if(timed_)patch.SetPlanetTrace(kind);
+            }else if(uniformTrace)patch.SetPlanetTrace(kind);
+            // Cadence belongs to the changing surface, independently of
+            // biome, road overlays and the native settlement model.
+            timed_=enableTiming;
             surface_.LocalTriangles(anchor,Side,[&](WorldPoint a,WorldPoint b,WorldPoint c){
                 const auto x=Local(a),y=Local(b),z=Local(c);
                 if(std::max({x.x,y.x,z.x})< -4.||std::min({x.x,y.x,z.x})>Side+4.||
@@ -273,11 +281,11 @@ public:
             return surface_.body.center+Unit(Radial(p))*(Planet::Radius+altitude);
         }
         void Tick(double dt){
-            // Only marsh levelling uses the publication clock. Contact,
+            // Passive relaxation uses the publication clock. Contact,
             // ejection and parcel flight still use their real physical step.
             if(dt<=0.)return;
             const bool wasSettling=passiveStep_;
-            passiveStep_=patch.IslandTrace()&&patch.WheelSettlement()&&
+            passiveStep_=timed_&&
                 (mobility.ActiveCells()||patch.PendingMobility()||!mobility.Parcels().empty());
             if(passiveStep_){
                 settleElapsed_+=dt;
@@ -294,7 +302,7 @@ public:
             const bool fresh=seenRevision_!=patch.SurfaceRevision();
             seenRevision_=patch.SurfaceRevision();
             if(fresh)++stats.changedFrames;
-            if(!patch.PendingSurface()){changing_=false;drive.tirePrint.Finish();return;}
+            if(!patch.PendingSurface()){changing_=false;drive.tirePrint.Finish();municipalPrint.Finish();return;}
             // Finalize any unsampled tail on the first quiet frame or departure.
             // Until then the patch retains a union of keys, never old meshes.
             const bool take=!timed_||leaving||!fresh||
@@ -329,11 +337,14 @@ public:
                 const CellKey v{k.x*N+x,k.y*N+y};
                 l.height[y*(N+1)+x]=float(Ground({v.x*Cell,v.y*Cell})+VisibleRelief(v));
             }
-            for(int y=0;y<N;++y)for(int x=0;x<N;++x)
-                l.cover[y*N+x]=uint8_t(patch.SurfaceKind({k.x*N+x,k.y*N+y}));
+            for(int y=0;y<N;++y)for(int x=0;x<N;++x){
+                const CellKey cell{k.x*N+x,k.y*N+y};
+                l.cover[y*N+x]=uint8_t(patch.SurfaceKind(cell));
+                if(patch.HasEditedColumn(cell))l.touched[y]|=1u<<x;
+            }
         }
         void Snapshot(LeafList* changes=nullptr){
-            if(timed_){SnapshotTrace(changes);drive.tirePrint.Finish();return;}
+            if(timed_){SnapshotTrace(changes);drive.tirePrint.Finish();municipalPrint.Finish();return;}
             for(auto k:soil.AffectedPages(patch.TakeSurfaceChanges(),2)){
                 if(k.x<0||k.y<0||k.x>=Cells/N||k.y>=Cells/N)continue;
                 auto l=std::make_shared<Leaf>();
@@ -348,10 +359,12 @@ public:
                 const auto previous=leaves_.find(k);
                 if(l->substrate!=Matter::FieldMaterial::PlanetMarsh)
                     drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
+                municipalPrint.Apply(*l,l->substrate==Matter::FieldMaterial::PlanetMarsh&&previous!=leaves_.end()?
+                    previous->second.get():nullptr);
                 leaves_[k]=std::move(l);
                 if(changes)changes->push_back(leaves_.at(k));
             }
-            drive.tirePrint.Finish();
+            drive.tirePrint.Finish();municipalPrint.Finish();
         }
         const auto& Leaves()const{return leaves_;}
         bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}
@@ -372,7 +385,17 @@ private:
     bool Prepared(Key k)const{return std::find(ahead_.begin(),ahead_.end(),k)!=ahead_.end();}
     Region* Ensure(Key k){
         auto it=regions_.find(k);
-        if(it==regions_.end())it=regions_.emplace(k,std::make_shared<Region>(k,atlas_,surface_,enableTiming_)).first;
+        if(it==regions_.end()){
+            it=regions_.emplace(k,std::make_shared<Region>(k,atlas_,surface_,enableTiming_)).first;
+            auto* src=it->second.get();
+            src->mobility.ConnectCharts([this,src](Matter::Tangent2 p){
+                const auto at=src->Position(p,0.);
+                Matter::Tangent2 q;
+                if(auto* dst=Receiver(at,q))
+                    return dst->Support(q)+dst->patch.SurfaceDelta(dst->patch.Key(q));
+                return std::numeric_limits<double>::infinity();
+            });
+        }
         return it->second.get();
     }
     void Target(size_t slot,std::optional<WorldPoint> p){
@@ -531,8 +554,111 @@ private:
         }
     }
 public:
+    struct Cloud {
+        WorldPoint position,velocity;
+        Matter::SoilHistory history;
+        double age,life,radius;
+        uint32_t seed;
+        unsigned effect{1}; // 1 wisps, 2 impact crown, 3 free-surface ring
+    };
+private:
+    std::vector<Cloud> clouds_;
+    uint32_t cloudSeed_{};
+    Region* Receiver(WorldPoint at,Matter::Tangent2& local,WorldPoint probeOffset={}){
+        const auto rel=at-surface_.body.center;
+        if(!EarthMatter::Technical(rel,atlas_))return nullptr;
+        const auto key=Locate(rel+probeOffset);
+        auto& r=*Ensure(key);
+        local=r.Local(at);
+        // Metric chart cells and ownership seams can differ by half a cell.
+        if(!r.patch.InMatterDomain(r.patch.Key(local))){
+            bool found=false;
+            for(int j=-1;j<=1&&!found;++j)for(int i=-1;i<=1;++i){
+                Matter::Tangent2 q{local.x+i*Cell,local.y+j*Cell};
+                if(r.patch.InMatterDomain(r.patch.Key(q))){local=q;found=true;break;}
+            }
+            if(!found)return nullptr;
+        }
+        working_.insert(key);
+        return &r;
+    }
+    void Deliver(Region& src,const Matter::SoilMobility::Delivery& d){
+        using Type=Matter::SoilMobility::Delivery::Type;
+        auto p=d.parcel;
+        const auto at=src.Position(p.p,p.height);
+        const auto v=src.east*p.velocity.x+src.north*p.velocity.y+src.up*p.vertical;
+        if(d.type==Type::Impact){
+            const double force=std::clamp(v.Length()/11.,.45,1.5);
+            const double radius=std::clamp(p.Radius()*10.*std::sqrt(force),.34,1.75);
+            clouds_.push_back({at,src.up,p.history,0.,.48+.20*force,radius,++cloudSeed_,2});
+            if(p.history.waterFraction>.01||src.patch.WaterDepth(src.patch.Key(p.p))>.01)
+                Ring(src,p.p,radius);
+            return;
+        }
+        Matter::Tangent2 q;
+        // A cell centre may have crossed before the continuous position
+        // reaches the seam. Probe ownership just beyond it, then localize
+        // the actual position, preserving velocity, altitude and age.
+        WorldPoint probe{};
+        if(d.type==Type::Crossing&&Locate(at-surface_.body.center)==src.key){
+            const auto horizontal=src.east*p.velocity.x+src.north*p.velocity.y;
+            if(horizontal.Length()>1.e-9)probe=horizontal*(1.5*Cell/horizontal.Length());
+        }
+        if(auto* dst=Receiver(at,q,probe)){
+            if(d.type==Type::Overlap){
+                dst->patch.Deposit(dst->patch.Key(q),{p.volumeM3/(Cell*Cell),p.history});
+                return;
+            }
+            if(dst!=&src){
+                p.p=q;p.velocity={Dot(v,dst->east),Dot(v,dst->north)};
+                p.vertical=Dot(v,dst->up);
+                if(dst->mobility.ReceiveParcel(p))return;
+            }
+        }
+        // Water or no owned column beyond the coast. Return to the last
+        // valid column instead of silently deleting transported matter.
+        src.patch.Deposit(src.patch.Key(d.fallback),{p.volumeM3/(Cell*Cell),p.history});
+    }
+public:
+    Region* Resolve(Region& src,Matter::Tangent2& q){
+        if(src.patch.InMatterDomain(src.patch.Key(q)))return &src;
+        return Receiver(src.Position(q,0.),q);
+    }
+    void Ring(const Region& region,Matter::Tangent2 point,double radius){
+        const auto k=region.patch.Key(point);
+        const double level=region.Support(point)+region.patch.SurfaceDelta(k)+region.patch.WaterDepth(k);
+        const auto at=region.Position(point,level+.013);
+        Matter::SoilHistory h{};h.waterFraction=1.;
+        clouds_.push_back({at,region.up,h,0.,.84,radius,++cloudSeed_,3});
+    }
+    void Mist(WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,double duration,double radius){
+        clouds_.push_back({at,v,h,0.,duration,radius,++cloudSeed_});
+    }
+    bool Launch(WorldPoint at,WorldPoint v,double volume,const Matter::SoilHistory& h){
+        Matter::Tangent2 q;
+        auto* r=Receiver(at,q);
+        return r&&r->mobility.Supply(q,surface_.body.Altitude(at),{Dot(v,r->east),Dot(v,r->north)},
+            Dot(v,r->up),volume,h,.21+.18*h.waterFraction,true);
+    }
+    template<class F> void VisitSpray(F&& emit)const{
+        for(const auto& k:working_){
+            const auto& r=*regions_.at(k);
+            for(const auto& p:r.mobility.Parcels())if(p.crossChart){
+                const auto v=r.east*p.velocity.x+r.north*p.velocity.y+r.up*p.vertical;
+                emit(r.Position(p.p,p.height),v,p.history,p.flightAge,p.Radius(),uint32_t(p.id),0u);
+            }
+        }
+        for(const auto& c:clouds_){
+            const auto up=surface_.body.Up(c.position);
+            const double a=c.age;
+            if(c.effect>=2){emit(c.position,c.velocity,c.history,a/c.life,c.radius,c.seed,c.effect);continue;}
+            const auto v=c.velocity-up*(a*(4.-2.8*c.history.snowFraction));
+            emit(c.position+(v+c.velocity)*(.5*a),v,c.history,a/c.life,c.radius,c.seed,c.effect);
+        }
+    }
     const auto& Wakes()const{return wakes_;}
     void Tick(double dt){
+        std::erase_if(clouds_,[&](Cloud& c){c.age+=dt;return c.age>=c.life;});
         std::erase_if(wakes_,[&](Wake& w){w.age+=dt;return w.age>=w.life;});
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
@@ -541,6 +667,11 @@ public:
             WheelWater(*region,dt);
             stats_.passiveCells+=region->mobility.LastWork();
             stats_.snowTransfers+=region->mobility.LastSnowTransfers();
+        }
+        // Handoffs happen after every owner has advanced exactly once.
+        for(const auto& key:working_){
+            auto& src=*regions_.at(key);
+            src.mobility.DrainDeliveries([&](const auto& transfer){Deliver(src,transfer);});
         }
     }
     // Keep the persistent regions for revisits. Only current interactions,
@@ -590,7 +721,7 @@ public:
         for(int i=0;i<4;++i)
             supplied|=region->mobility.Supply(p,surface_.body.Altitude(point),
                 {10.*Dot(direction,region->east)+(i&1?.8:-.8),10.*Dot(direction,region->north)},
-                10.*Dot(direction,region->up)+(i&2?.55:-.55),.008,history,.25);
+                10.*Dot(direction,region->up)+(i&2?.55:-.55),.008,history,.25,true);
         return supplied;
     }
     std::optional<WorldPoint> Floor(WorldPoint world)const{

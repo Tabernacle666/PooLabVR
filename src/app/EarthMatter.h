@@ -75,6 +75,9 @@ public:
     }
     static Material Street(WorldPoint point,const Planet& body,Material base){
         switch(Pavement::At(point,body)){
+        case Pavement::Bed::Gravel:return Material::Gravel;
+        case Pavement::Bed::Grass:return Material::Grass;
+        case Pavement::Bed::Earth:return Material::Dry;
         case Pavement::Bed::Asphalt:return Material::Asphalt;
         case Pavement::Bed::Curb:case Pavement::Bed::Concrete:return Material::Concrete;
         default:return base;
@@ -111,7 +114,7 @@ inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
 // per vertex would alias every triangle spanning more than one repeat.
 inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float biome){
     // EarthBarrenColor computes broad non-periodic pigment in world XZ.
-    if(biome==20.f||biome==22.f||(biome>=23.f&&biome<=29.f)||
+    if(biome==20.f||biome==22.f||(biome>=23.f&&biome<=32.f)||
        (biome>=1.f&&biome<=17.f&&(EarthBiomes[unsigned(biome)-1].bed==EarthBed::Sable||
                                    EarthBiomes[unsigned(biome)-1].bed==EarthBed::Neige)))
         return {float(p.x/2.1),float(p.z/2.1)};
@@ -132,6 +135,7 @@ inline float EarthDetailClass(EarthSample geo,unsigned cover){
     const auto native=EarthClass(geo);
     if(geo.Water())return native;
     switch(cover){
+    case 10:return 25.f; // exposed mineral base below the excavated foundation
     case 1:case 2:return native; // rooted cover
     case 3:return geo.facies!=EarthFacies::Native?25.f:native;
     case 5:return geo.Desert()||geo.facies==EarthFacies::Strand?native:20.f;

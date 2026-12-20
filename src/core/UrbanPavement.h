@@ -10,7 +10,15 @@ using P=WorldPoint;
 using Grid=ReceptionGrid;
 constexpr double B=Grid::Spacing,H=Grid::RoadHalf,C=H+Grid::WalkCorner;
 constexpr double Low=B*.5-500.,High=Low+1000.;
-enum class Bed : unsigned { Native=0,Asphalt=27,Concrete=28,Curb=29 };
+enum class Bed : unsigned { Native=0,Asphalt=27,Concrete=28,Curb=29,Gravel=30,Earth=31,Grass=32 };
+// Metres from the outside edge of the road or sidewalk, cumulative.
+constexpr std::array<double,3> Verge{.80,1.55,3.};
+constexpr std::array<Bed,3> Bands{Bed::Gravel,Bed::Earth,Bed::Grass};
+constexpr double Extent=H+Grid::WalkWidth+Verge.back();
+inline Bed Shoulder(double d){
+    for(size_t i=0;i<Verge.size();++i)if(d<=Verge[i])return Bands[i];
+    return Bed::Native;
+}
 inline P Origin(const Planet& body){
     return {Grid::Anchor(body.center.x),0.,Grid::Anchor(body.center.z)};
 }
@@ -20,11 +28,12 @@ inline Bed At(P p,const Planet& body){
     if(q.x<Low||q.x>High||q.z<Low||q.z>High)return Bed::Native;
     const double x=std::min(q.x,B-q.x),z=std::min(q.z,B-q.z);
     if(std::abs(x)<=H||std::abs(z)<=H)return Bed::Asphalt;
-    if(x<H||z<H||std::min(x,z)>C)return Bed::Native;
+    if(x<H||z<H)return Shoulder(std::min(std::abs(x),std::abs(z))-H);
+    if(std::min(x,z)>Extent)return Bed::Native;
     const double d=-Grid::UrbanCurbDistance(p,body);
     if(d<=0)return Bed::Asphalt;
     if(d<=Grid::Lip)return Bed::Curb;
-    return d<=Grid::WalkWidth?Bed::Concrete:Bed::Native;
+    return d<=Grid::WalkWidth?Bed::Concrete:Shoulder(std::min(x,z)-H-Grid::WalkWidth);
 }
 // Bounds in local survey coordinates. The planet beyond these four
 // streets must not reserve the old infinite grid for building or trees.
@@ -41,7 +50,7 @@ inline bool Near(const Planet& body,P p,double margin){
     const auto q=p-Origin(body);
     if(!UrbanReception()||p.y<=body.center.y||q.x<Low-margin||q.x>High+margin||
        q.z<Low-margin||q.z>High+margin)return false;
-    return std::min(std::abs(std::min(q.x,B-q.x)),std::abs(std::min(q.z,B-q.z)))<=C+margin;
+    return std::min(std::abs(std::min(q.x,B-q.x)),std::abs(std::min(q.z,B-q.z)))<=Extent+margin;
 }
 // Convex subdivision of the support, never a second surface over it.
 // Split the transition bands too, so a 50 m source triangle and a deformed
@@ -68,7 +77,7 @@ template<class Emit> bool Partition(const Planet& body,P a,P b,P c,Emit emit){
     a=a-o;b=b-o;c=c-o;
     auto misses=[](double x,double y,double z){
         const double lo=std::min({x,y,z}),hi=std::max({x,y,z});
-        return hi< -H||lo>B+H||(lo>C&&hi<B-C);
+        return hi< -Extent||lo>B+Extent||(lo>Extent&&hi<B-Extent);
     };
     if((misses(a.x,b.x,c.x)&&misses(a.z,b.z,c.z))||
         std::min({a.x,b.x,c.x})>High||std::max({a.x,b.x,c.x})<Low||
@@ -106,6 +115,22 @@ template<class Emit> bool Partition(const Planet& body,P a,P b,P c,Emit emit){
             emit(lift(p[0]),lift(p[i-1]),lift(p[i]),bed);
         }
     };
+    // After removing carriageways the remaining pieces lie wholly on
+    // one side of each axis. Subtract nested strips, including their union
+    // at intersections. No second mesh or competing edge heights.
+    const auto verge=[&](Poly p,bool block){
+        if(p.empty())return;
+        const double sx=p.front().x<0.?-1.:1.,sz=p.front().z<0.?-1.:1.;
+        const double tx=p.front().x>B?1.:-1.,tz=p.front().z>B?1.:-1.;
+        for(size_t i=0;i<Verge.size()&&!p.empty();++i){
+            const double w=H+(block?Grid::WalkWidth:0.)+Verge[i];
+            fan(Slice(p,[&](P v){return sx*v.x-w;}),Bands[i]);
+            fan(Slice(p,[&](P v){return sz*v.z-w;}),Bands[i]);
+            fan(Slice(p,[&](P v){return tx*(v.x-B)-w;}),Bands[i]);
+            fan(Slice(p,[&](P v){return tz*(v.z-B)-w;}),Bands[i]);
+        }
+        fan(p,Bed::Native);
+    };
     const auto profile=[&](Poly p){
         if(p.empty())return;
         for(double t:{0.,Grid::Bevel,Grid::Lip-Grid::Bevel,Grid::Lip,Grid::WalkWidth-Grid::Bevel,Grid::WalkWidth}){
@@ -113,7 +138,7 @@ template<class Emit> bool Partition(const Planet& body,P a,P b,P c,Emit emit){
             fan(band,t==0.?Bed::Asphalt:t<=Grid::Lip?Bed::Curb:Bed::Concrete);
             if(p.empty())return;
         }
-        fan(p,Bed::Native);
+        verge(std::move(p),true);
     };
     constexpr double stations[]{Low,-H,H,C,B-C,B-H,B+H,High};
     const auto strips=[&](Poly poly,bool alongX,auto visit){
@@ -129,7 +154,8 @@ template<class Emit> bool Partition(const Planet& body,P a,P b,P c,Emit emit){
         strips(std::move(column),false,[&](Poly p,size_t z){
             if(!z){fan(p,Bed::Native);return;}
             if(x==2||x==6||z==2||z==6){fan(p,Bed::Asphalt);return;}
-            if(x<3||x>5||z<3||z>5||(x==4&&z==4)){fan(p,Bed::Native);return;}
+            if(x<3||x>5||z<3||z>5){verge(std::move(p),false);return;}
+            if(x==4&&z==4){verge(std::move(p),true);return;}
             if(x==4||z==4){profile(std::move(p));return;}
             // One planar face per angular sector of the rounded corner.
             for(size_t j=1;j<Grid::Arc.size()&&!p.empty();++j){

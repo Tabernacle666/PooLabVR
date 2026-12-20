@@ -1037,6 +1037,29 @@ void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
 // each of the five rows. Only the closest row and one period are evaluated.
 float FourTraxDepression(float2 localUV,float footprint){
     const float band=round(-localUV.x);
+    // Municipal R4 bars. Match the two staggered sweeps of the GLB tyre,
+    // including the overlapping tips and the falloff at the shoulder.
+    if(band>384.f){
+        const bool large=band>448.f;
+        const float width=large?497.f:320.f;
+        const float repeatLength=large?199.9195f:166.5044f;
+        const float lateral=(localUV.y-round(localUV.y))*1000.f;
+        const float rolling=(localUV.x+band)*1000.f/repeatLength;
+        const float inset=(band-(large?448.f:384.f))*.25f;
+        const float aa=2.5f+footprint*500.f;
+        float relief=0.f;
+        [unroll]for(int i=0;i<2;++i){
+            const float s=i?1.f:-1.f;
+            const float u=(.46f-s*lateral/width)/.51f;
+            const float phase=rolling-.24f*s-.56f*saturate(u);
+            const float endDistance=max(-u,u-1.f)*.51f*width;
+            const float barDistance=(abs(phase-round(phase))-.186f)*repeatLength;
+            const float shoulder=1.f-saturate(u);
+            const float press=max(0.f,inset-17.f*shoulder*shoulder*shoulder);
+            relief=max(relief,press*(1.f-smoothstep(-aa,aa,max(barDistance,endDistance))));
+        }
+        return relief*.001f;
+    }
     const bool rear=band>320.f;
     const float depth=(band-(rear?320.f:256.f))*.25f;
     const float side=(localUV.y-round(localUV.y))*1000.f;
@@ -1125,7 +1148,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // Only dry, detailed triangles can carry a FourTrax contact. Restore
     // their authored coast and biome before evaluating the normal ground path.
     const float2 printUV=i.uv1;
-    const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -384.5f;
+    const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -511.5f;
     if(printed)i.uv1=float2(-100.f,round(printUV.y));
     const bool barren=earthSoil&&EarthBarren(i.uv1.y);
     const bool hydro=s.extra.w==17u||earthSoil;

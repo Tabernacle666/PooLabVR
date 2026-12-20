@@ -3,6 +3,7 @@
 #include "EarthArrival.h"
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
+#include "MunicipalSession.h"
 #include "VehicleBikeSession.h"
 #include "VehicleEngineAudio.h"
 #include <limits>
@@ -182,6 +183,7 @@ class BetaVehicleManager {
             light.animationNode-=offsets_.node;session_.AdjustLight(light);light.animationNode+=offsets_.node;
         }
         void Append(RenderScene& render)override{
+            const auto lampOrigin=render.roadOrigin;
             const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
             const auto& pose=*source_.liveNodePoses;
             if constexpr(requires{session_.RoadOrigin();}){
@@ -209,8 +211,12 @@ class BetaVehicleManager {
                 auto& object=render.objects[i];
                 const auto& motion=motions_.at(object.mesh);
                 if(motion.node!=Invalid&&!motion.boneCount){
-                    if(roadNodes_[motion.node])render.AttachOrigin(i,{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z});
-                    const auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    WorldPoint origin{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z};
+                    bool anchored=roadNodes_[motion.node]!=0;
+                    if constexpr(requires{session_.ParkedPart(motion.node,origin,world);})
+                        anchored=session_.ParkedPart(motion.node,origin,world)||anchored;
+                    if(anchored)render.AttachOrigin(i,origin);
                     XMVECTOR scale,rotation,translation;
                     if(!XMMatrixDecompose(&scale,&rotation,&translation,world))Fail("vehicle part transform");
                     XMStoreFloat3(&object.current.p,translation);
@@ -219,6 +225,8 @@ class BetaVehicleManager {
                     object.previous=object.current;
                     if(!motion.morphCount)object.flags&=~uint32_t(DeformedObject);
                 }
+                if constexpr(requires{session_.LoadMaterial(motion.node,object.material);})
+                    object.material=session_.LoadMaterial(motion.node,object.material);
                 object.mesh+=offsets_.mesh;object.material+=offsets_.material;
                 object.id=0x60000000u|object.mesh;
                 // Ground vehicles already publish native OASIS world metres.
@@ -238,6 +246,7 @@ class BetaVehicleManager {
                     auto& m=world_[index];m._41+=p.x;m._42+=p.y;m._43-=p.z;
                 }
             }
+            if constexpr(requires{session_.RoadLamp();})if(session_.RoadLamp()==Invalid)render.roadOrigin=lampOrigin;
             if constexpr(requires{session_.AppendWorldLights(render,world_);})session_.AppendWorldLights(render,world_);
             if constexpr(requires{session_.AppendMicroLights(render,world_);})session_.AppendMicroLights(render,world_);
             render.count=uint32_t(render.objects.size());
@@ -267,6 +276,7 @@ class BetaVehicleManager {
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
+    Slot* municipal_{};
     unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
@@ -312,6 +322,13 @@ public:
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
         }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
         if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
+        if(UrbanReception()&&GetEnvironmentVariableW(L"OASIS_MUNICIPAL_GLB",nullptr,0)){
+            // Six metres north of the southwest intersection. The rear arm
+            // faces the crossing, clear of the FourTrax and the entry point.
+            auto machine=std::make_unique<Model<VehicleLab::MunicipalSession>>(
+                scene,building,building.ReceptionSpawn(-14.f),L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night);
+            municipal_=machine.get();slots_.push_back(std::move(machine));
+        }
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
@@ -342,14 +359,17 @@ public:
     XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
     // Actual separate wheel footprints: front and two rear ATC; front and rear moto.
     std::array<VehicleLab::GrassWheel,5> GrassWheelContacts()const{
+        if(municipal_&&rider_==municipal_){
+            const auto w=municipal_->GrassWheels();return {w[0],w[1],w[2],w[3],{}};
+        }
         const auto atc=slots_[0]->GrassWheels();
-        const auto bike=slots_.size()>1?slots_[1]->GrassWheels():std::array<VehicleLab::GrassWheel,4>{};
+        const auto bike=slots_.size()>1&&slots_[1].get()!=municipal_?slots_[1]->GrassWheels():std::array<VehicleLab::GrassWheel,4>{};
         if(atc[3].touching)return {atc[0],atc[1],atc[2],atc[3],{}};
         return {atc[0],atc[1],atc[2],bike[0],bike[1]};
     }
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
-    VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
+    VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2||slots_[1].get()==municipal_?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     void ReleaseForRespawn(){
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
@@ -382,7 +402,7 @@ public:
         return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
-    bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
+    bool RiderBike()const{return rider_!=municipal_&&slots_.size()>1&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();

@@ -146,10 +146,12 @@ try {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
             if ($PlanetBenchmarkKm -gt 0) {
-                Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB -ErrorAction SilentlyContinue
+                Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_MUNICIPAL_GLB -ErrorAction SilentlyContinue
             } else {
                 $fourtrax = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax
                 $env:OASIS_FOURTRAX_GLB = $fourtrax.Model
+                $municipal = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal
+                $env:OASIS_MUNICIPAL_GLB = $municipal.Model
                 Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
             }
             if ($PlanetBenchmarkKm -gt 0 -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
