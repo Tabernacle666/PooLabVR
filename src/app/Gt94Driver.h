@@ -134,12 +134,12 @@ struct Gt94Driver {
     }
     void ManualTrip(const PlanetRoad& road,double dt){
         const auto loc=Canada::At(road.origin-road.surface.body.center);
-        const bool near=loc.Distance()<250.;
-        if(near){
+        const bool closeToRoute=loc.Distance()<250.;
+        if(closeToRoute){
             trip.Sample(onRoute?loc.station-station:0.,dt);
             station=loc.station;remaining=Canada::Spine().back().station-station;
         }
-        onRoute=near;
+        onRoute=closeToRoute;
     }
     void Animate(std::vector<SceneNode>& nodes,const PlanetRoad& road,const CanadaDrive& d,double dt){
         const auto& state=console.state;
