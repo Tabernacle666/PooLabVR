@@ -123,7 +123,7 @@ struct Touch {
             Archive::travel(g);
             g.cameraPose(in);
         }
-        display(g);
+        display(g, true);
         scene.origin = {g.camera.x, g.camera.y, g.camera.z};
         scene.light = scene.origin + WorldPoint{-1000, 360, -310};
         for (int i = 0; i < 2; i++) {

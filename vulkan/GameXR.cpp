@@ -24,6 +24,7 @@ struct Headset final : Stereo::Runtime {
     bool firstImage=true;
 #endif
     Live gpu;
+    TerrainCache terrain;
     Touch touch;
     FrameCost cost;
     XrInstance instance{};
@@ -275,20 +276,23 @@ struct Headset final : Stereo::Runtime {
                 touch.update(scene,session,local,end.displayTime,focused,renderEyes);
                 Eyes eyes{};
                 auto& game=*scene.game;
+                const auto rect=gpu.extentFor(game);
+                scene.error=game.setting(Geometry)*.1f;
                 for(uint32_t i=0;i<2;++i){
                     const auto& pose=renderEyes[i].pose;
                     const auto& f=views[i].fov;
                     eyes.eye[i].set(game.camera+Touch::vec(pose.position),Touch::quat(pose.orientation),
                         std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp),
-                        float(gpu.width),float(gpu.height),.015f*game.scale);
+                        float(rect.width),float(rect.height),.015f*game.scale);
                     submitted[i].pose=views[i].pose; submitted[i].fov=f;
-                    submitted[i].subImage={chain,{{0,0},{int32_t(gpu.width),int32_t(gpu.height)}},i};
+                    submitted[i].subImage={chain,{{0,0},{int32_t(rect.width),int32_t(rect.height)}},i};
                 }
                 pool.Recycle(retired);
                 retired.clear();
                 pool.changed.clear();
                 scene.world->populate(*scene.world,pool,cuts,retired);
-                auto batch=sample(game,*scene.world,cuts,pack,scene.error,false,&eyes);
+                auto batch=sample(game,*scene.world,cuts,pack,scene.error,false,&eyes,&terrain);
+                bool shadows=gpu.shade.update(game,*scene.world);
                 cost.prepared();
                 uint32_t index{};
                 XrSwapchainImageAcquireInfo acquire{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -296,7 +300,8 @@ struct Headset final : Stereo::Runtime {
                 XrSwapchainImageWaitInfo ready{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};ready.timeout=XR_INFINITE_DURATION;
                 Xr(xrWaitSwapchainImage(chain,&ready),"Wait image");
                 cost.acquired();
-                gpu.render(index,eyes,game,batch);
+                gpu.render(index,eyes,game,batch,shadows);
+                cost.measure(game,game.setting(Counter),gpu.gpuMs,batch.triangles);
                 cost.submitted(scene.game->mode);
                 XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 Xr(xrReleaseSwapchainImage(chain,&release),"Release");
@@ -340,15 +345,27 @@ int main(int argc,char** argv){
 #endif
         Scene scene;
         auto game=std::make_shared<Game>(modes.at(name),seed);
-        stage(scene,game);
+        stage(scene,game,true);
         Archive::restore(*game,save);
-        if(name=="vol") game->joinShip();
+        if(name=="vol") {game->enter(Walk); game->pilot.dismount(game->w); game->enter(Flight);}
+        const auto config=save.parent_path()/"quest-interface.cfg";
+        game->prefs.read(config);
+        auto savedPrefs=game->prefs.value;
+        auto persist=[&]{
+            if(game->prefs.value==savedPrefs) return;
+            try { game->prefs.write(config); savedPrefs=game->prefs.value; }
+            catch(const std::exception& e){
+#ifdef __ANDROID__
+                QUEST_LOG("Preferences: %s",e.what());
+#endif
+            }
+        };
         std::cout<<"OASIS Vulkan / "<<name<<" / "<<seed<<" / MG2 "<<scene.error<<" px"<<std::endl;
         auto catalog=MG2::BuildCatalog(scene.models);
         MG2::Residency residency;
         residency.Init(catalog.groups,catalog.clusters,catalog.vertices.size(),catalog.indices.size());
         auto cuts=MG2::BuildCuts(catalog,residency);
-        auto pool=MG2::BuildPartitions(*scene.world,cuts,65536);
+        MG2::PartitionedPopulation pool;
         Raster::Pack pack(catalog,cuts);
         Raster::Headset headset;
 #ifdef __ANDROID__
@@ -365,6 +382,7 @@ int main(int argc,char** argv){
 #ifdef __ANDROID__
             if(mobile.finish) break;
             if(mobile.save.exchange(false)){
+                persist();
                 Archive::save(*game,save);
                 game->seat.pending=true;
             }
@@ -373,7 +391,9 @@ int main(int argc,char** argv){
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
                 continue;
             }
+            const bool editing=game->menu!=Playing;
             headset.tick(scene,pool,cuts,pack);
+            if(editing && game->menu==Playing) persist();
 #if defined(_WIN32) || defined(__ANDROID__)
             if(headset.focused) sound.play(*game);
 #endif
@@ -382,6 +402,7 @@ int main(int argc,char** argv){
                 headset.exiting=true;
             }
         }
+        persist();
         Archive::save(*game,save);
     }catch(const std::exception& e){
 #ifdef __ANDROID__

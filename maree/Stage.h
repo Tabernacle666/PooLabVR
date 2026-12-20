@@ -112,6 +112,10 @@ struct Batch {
             if (w.occupied[tile(p)] < 0 && p.y > -.3f) put(Fan, p, .13f + .37f * rnd(i + 86), Natural, i * 2.4f);
         }
     }
+    std::vector<MG2::Instance> fauna;
+    double nextFauna{};
+    int lastRate{};
+    uint32_t lastSeed{};
     void colony(Game& g) {
         auto& w = g.w;
         float clock = float(g.show);
@@ -131,9 +135,11 @@ struct Batch {
             put(Ring, p.ship - up * 1.39f, 3.1f, Azure);
             for (int j = 0; j < 4; j++) put(Orb, p.ship - up * 1.22f + polar(clock + j * pi * .5f, 3.1f), .094f, Azure);
         }
+        auto forward = g.rig.turn(g.prev.look);
+        const int rate = g.setting(Actors);
         for (auto& u : w.units)
             if (u.alive()) {
-                const auto& pose = g.motion.pose(u, g.camera, g.rig.turn(g.prev.look), g.scale, g.show, w.time + g.carry);
+                const auto& pose = g.motion.pose(u, g.camera, forward, g.scale, g.show, w.time + g.carry, rate);
                 V p = pose.p;
                 uint32_t color = u.side == 0 ? Azure : u.side == 1 ? Enemy : Natural;
                 float size = u.k == Ore ? .48f + .55f * u.hp / spec[Ore].hp : .1f + .9f * u.progress;
@@ -226,6 +232,18 @@ struct Batch {
             beam(b, d);
             beam(d, a);
         }
+        const int hz = g.setting(Decor);
+        if (hz != lastRate || lastSeed != w.seed || g.show + .00001 >= nextFauna) {
+            auto first = items.size();
+            animateFauna(g);
+            fauna.assign(items.begin() + first, items.end());
+            nextFauna = (hz == lastRate ? std::clamp(nextFauna, g.show - .5 / hz, g.show) : g.show) + 1. / hz;
+            lastRate = hz;
+            lastSeed = w.seed;
+        } else items.insert(items.end(), fauna.begin(), fauna.end());
+    }
+    void animateFauna(Game& g) {
+        auto& w = g.w;
         for (int j = 0; j < 93; j++) {
             float a = float(g.show) * .45f + j * 2.4f;
             float z = 31 + 7 * std::sin(a * .35f) + rnd(j) * 7;
@@ -488,7 +506,9 @@ struct Batch {
         }
     }
 };
-inline void stage(Scene& scene, std::shared_ptr<Game> game) {
+// The indexed Vulkan renderer reads the pages directly. Only DXR and the
+// partition benchmark need a second copy and acceleration-structure bounds.
+inline void stage(Scene& scene, std::shared_ptr<Game> game, bool directPages=false) {
     scene.game = game;
     catalog(scene, game->w);
     Batch staticSet;
@@ -500,14 +520,14 @@ inline void stage(Scene& scene, std::shared_ptr<Game> game) {
     land.objects = std::move(staticSet.items);
     for (auto& obj : land.objects) obj.id = id++;
     population.maxScale = 95;
-    population.populate = [game, batch = Batch{}, parked = Batch{},
+    population.populate = [game, directPages, batch = Batch{}, parked = Batch{},
                            seed = game->w.seed](const MG2::Population& source, MG2::PartitionedPopulation& pool,
                                                 const MG2::Cuts& cuts, std::vector<uint32_t>& retired) mutable {
         auto& land = source.pages.at({0, 0, -4, 0});
         bool showingLand = !land.objects.empty();
         if (seed != game->w.seed || game->outside() != showingLand) {
             if (!land.objects.empty()) {
-                pool.Remove(land, retired);
+                if (!directPages) pool.Remove(land, retired);
                 parked.items.swap(land.objects);
             }
             if (seed != game->w.seed) {
@@ -519,7 +539,7 @@ inline void stage(Scene& scene, std::shared_ptr<Game> game) {
             }
             if (game->outside()) {
                 parked.items.swap(land.objects);
-                pool.Add(land, cuts.models);
+                if (!directPages) pool.Add(land, cuts.models);
             }
         }
         batch.items.clear();
@@ -538,6 +558,14 @@ inline void stage(Scene& scene, std::shared_ptr<Game> game) {
             auto src = std::span(batch.items).subspan(offset, count);
             for (unsigned j = 0; j < src.size(); j++) src[j].id = first + j;
             offset += count;
+            if (directPages) {
+                if (count) page.objects.assign(src.begin(),src.end());
+                else {
+                    source.pages.erase(key);
+                    source.handles.Release(key);
+                }
+                continue;
+            }
             if (count == page.objects.size() &&
                 (!count || !std::memcmp(src.data(), page.objects.data(), src.size_bytes())))
                 continue;

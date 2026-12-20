@@ -1,12 +1,34 @@
 # OASIS Marée · Quest 3S autonome
 
-Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 conserve le seuil de 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. La version Android utilise une synthèse stéréo AAudio simplifiée avec des tonalités de recentrage.
+Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. La version Android utilise une synthèse stéréo AAudio simplifiée avec des tonalités de recentrage.
 
 ## Installation USB sous Windows
 
 Suivre le [guide de configuration](android/LISEZ-MOI.txt). Quitter Quest Link en gardant le câble branché et lancer **deploy.bat** depuis le dossier extrait. Le lanceur Windows embarque [l’APK signé de test](android/test/OASIS-Quest3S.apk), installe par USB et vérifie la première soumission stéréo OpenXR. Débrancher quand la colonie apparaît. La sauvegarde reste dans les fichiers privés de l’application `com.oasis.maree.quest3s`.
 
 Avec un lanceur OASIS configuré sur cette branche, **Compiler** appelle `build.bat` pour fabriquer le déployeur Windows `build/bin/Release/OASIS.exe` avec l’APK fourni. **Jouer** appelle `run.bat` pour installer et démarrer sur le casque. Les erreurs sont consignées dans `%LOCALAPPDATA%\OASIS\Quest3S\quest3s.log`.
+
+## Réglages du Quest en jeu · 0.2.0
+
+Cette version reprend les changements d’interface de `team/torque` au commit `364a543` directement dans `team/quest3s`. Le moteur graphique du casque reste Vulkan. Installer avec le nouveau **deploy.bat** après avoir quitté la partie. Le paquet fourni conserve le certificat de la 0.1.0. Les réglages sont enregistrés séparément de la partie dans `quest-interface.cfg` en fermant le menu, en suspendant ou en quittant.
+
+- **Y → Confort → Vers siège** permet de régler le panneau et le point de vue séparément sur trois axes. L’opacité concerne le fond du HUD. Maintenir **A** affiche l’aperçu. Clic du stick gauche pour le décompte de recentrage.
+- **Y → Options** ouvre **Visuel**. Le bouton du haut passe à **Performance**, puis à **MT2** puis revient à **Visuel**. Glisser à la gâchette droite ou pointer la ligne et donner une impulsion horizontale au stick droit. **Défauts** réinitialise la page courante. **B** revient au menu et **Y** le referme.
+- Dans ces trois pages, maintenir **A** pour voir les réglages choisis, **X** pour une référence sans les nouveaux effets, à 100 %, MG2 1,1 px et cadences maximales. Relâcher rend les réglages courants. La comparaison garde le nouveau HUD et les optimisations communes. La simulation RTS reste suspendue dans les menus. Fermer avec Y pour mesurer une vraie bataille.
+- Sur la carte, **Pied** mène à la marche. **B** près de la navette permet d’embarquer. **Table** revient à la stratégie depuis la marche.
+
+| Commande | Plage et effet |
+| --- | --- |
+| Ombres | Sans, contact, soleil, flore, flore HD. Masque local partagé entre les yeux, de 256 à 512 texels de côté. Silhouettes approximées sur le terrain, sans auto-ombrage. |
+| Reflets | Sans, ciel, soleil, horizon, nuages. Environnement analytique sur métal, opale et verre. Les objets voisins ne sont pas réfléchis. |
+| Eau et verre | Vagues, rides, écume et caustiques simulées sur le terrain immergé. Le verre ajuste l’opacité de 20 à 100 % du réglage nominal maximal, sans lancer de rayons. |
+| Résolution | 60 à 100 % par axe sur les deux yeux. 80 % donne 64 % des pixels. Le HUD est aussi mis à l’échelle. |
+| Erreur MG2 | 0,6 à 3,0 px. Augmenter pour alléger la géométrie. Le calcul suit la résolution active. |
+| MT2 sol | 24 à 72 Hz. Réutilise les indices du terrain entre deux coupes. Une marge de visibilité protège les deux yeux. Mouvement important, zoom ou changement de qualité peuvent imposer une coupe anticipée. |
+| MT2 unités et faune | 24 à 72 Hz. Les poses mobiles gardent une cadence adaptative selon distance, direction, vitesse et priorité. Les changements d’ordre et de sélection sont prioritaires. Les poissons et particules de la rivière partagent un cache. |
+| MT2 HUD et ombres | 12 à 72 Hz. Le pointeur, le suivi de tête et les contrôles restent traités par image. La simulation conserve son pas de 50 ms. |
+
+**Performance → Mesures → Détail** affiche les soumissions par seconde, le P95 des intervalles entre soumissions en ms, la préparation CPU moyenne en ms, le temps GPU moyen des commandes Vulkan pour les deux yeux et les milliers de triangles soumis en multivue. Fenêtre d’environ 0,5 seconde. Le CPU exclut l’attente des images et la soumission. Le GPU exclut le compositeur et affiche `--` si les horodatages sont indisponibles. Ces temps se recouvrent. La cible à 72 Hz est 13,89 ms entre images. Le compteur mesure l’application, pas les images synthétisées par le casque.
 
 ## Recompiler le jeu Android
 

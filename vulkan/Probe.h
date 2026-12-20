@@ -38,6 +38,7 @@ struct Pack {
     }
 };
 struct Frame {
+    uint64_t triangles{};
     std::vector<MG2::Instance> instances;
     std::vector<VkDrawIndexedIndirectCommand> draws;
     // Append this stream after Pack::indices in the bound index buffer.
@@ -84,10 +85,37 @@ struct Eyes {
         return eye[0].sees(center,radius)||eye[1].sees(center,radius);
     }
 };
+// Valid only for the single immutable terrain mesh and the last submitted index tail.
+// Expand every culling plane by translation + |point-eye| * change in unit normal.
+// The same translation margin tightens projected error for both eyes.
+struct TerrainCache {
+    Eyes old{};
+    double next{};
+    float error{}, translation{};
+    static constexpr float turn=.022f;
+    uint32_t tag{},seed{},count{};
+    int hz{};
+    bool reuse(const Game& g,const Eyes& eyes,float px,uint32_t attribute) const {
+        if(!count || hz==72 || hz!=g.setting(TerrainHz) || g.last+.00001>=next ||
+           g.w.seed!=seed || tag!=attribute || px!=error) return false;
+        for(int k=0;k<2;k++){
+            auto& a=old.eye[k]; auto& b=eyes.eye[k];
+            if(a.focal!=b.focal || a.nearZ!=b.nearZ || (a.origin-b.origin).len()>translation ||
+               (a.forward-b.forward).len()>turn) return false;
+            for(int j=0;j<4;j++) if((a.planes[j]-b.planes[j]).len()>turn) return false;
+        }
+        return true;
+    }
+    void remember(const Game& g,const Eyes& eyes,float px,uint32_t attribute,uint32_t n,float margin){
+        int rate=g.setting(TerrainHz);
+        next=(hz==rate?std::clamp(next,g.last-.5/rate,g.last):g.last)+1./rate;
+        old=eyes; hz=rate; tag=attribute; count=n; error=px; seed=g.w.seed; translation=margin;
+    }
+};
 // Synthetic 90 degree symmetric frusta, IPD 64 mm, 1680x1760.
 // Conservative sphere about anchor includes off-centre meshes and tagged scales.
 inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& cuts,
-                    const Pack& pack, float pixels, bool report = true, const Eyes* xr = nullptr) {
+                    const Pack& pack, float pixels, bool report = true, const Eyes* xr = nullptr, TerrainCache* cache = nullptr) {
     V right = g.rig.turn({1,0,0}), top = g.rig.turn(up), forward = g.rig.turn({0,0,-1});
     std::vector<std::vector<MG2::Instance>> bins(pack.ranges.size()*(xr?2:1));
     const float focal=xr?std::max(xr->eye[0].focal,xr->eye[1].focal):880.f;
@@ -124,6 +152,14 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
             // Stage emits a single axis-aligned terrain with only Y scaled.
             if (!out.ground.empty() || i.yaw || i.pitch || i.roll || i.scale != 1)
                 throw std::logic_error("unexpected terrain pose");
+            if(xr && cache && cache->reuse(g,*xr,pixels,i.attribute)){
+                terrain=cache->count/3;
+                tris=tris-n+terrain;
+                out.instances.push_back(i);
+                out.draws.push_back({cache->count,1,uint32_t(pack.indices.size()),0,0});
+                continue;
+            }
+            const float margin=xr && cache && g.setting(TerrainHz)<72 ? .018f*g.scale : 0.f;
             auto& c = pack.catalog;
             float height = float((i.attribute >> 19) & 2047u)/2047;
             auto center = [&](const auto& b) {
@@ -134,7 +170,7 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
             std::vector<bool> open(c.groups.size());
             for (auto id : m.groups) {
                 auto& b = c.groups[id];
-                float d = std::max(0.f, center(b).len()-b.radius-eyeRadius);
+                float d = std::max(0.f, center(b).len()-b.radius-eyeRadius-margin);
                 bool refine = b.error*focal > pixels*d;
                 for (uint32_t j=0; j<b.clusterCount; ++j) {
                     auto child = c.clusters[b.firstCluster+j].refinedGroup;
@@ -152,13 +188,15 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
                     V p = center(cl);
                     float depth = dot(p,forward), edge = depth + cl.radius*std::sqrt(2.f);
                     if(xr){
-                        if(!xr->sees(p+g.camera,cl.radius)) continue;
+                        float guard=margin>0 ? margin+TerrainCache::turn*(p.len()+eyeRadius) : 0.f;
+                        if(!xr->sees(p+g.camera,cl.radius+guard)) continue;
                     } else if (depth+cl.radius <= 0 || std::abs(dot(p,top)) > edge ||
                         std::abs(dot(p,right)) > edge+.032f*g.scale) continue;
                     for (uint32_t t=0; t<cl.indexCount; ++t)
                         out.ground.push_back(cl.firstVertex + c.indices[cl.firstIndex+t]);
                 }
             }
+            if(xr && cache) cache->remember(g,*xr,pixels,i.attribute,uint32_t(out.ground.size()),margin);
             terrain = out.ground.size()/3;
             tris = tris - n + terrain;
             if (terrain) {
@@ -168,7 +206,7 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
             continue;
         }
         byKind[i.species] += n;
-        auto pose = pop.OrientationOf(i);
+        auto pose = pop.orientations.empty()?MG2::InstanceOrientation(i):pop.OrientationOf(i);
         i.yaw = pose.yaw;
         i.pitch = pose.pitch;
         i.roll = pose.roll;
@@ -187,11 +225,12 @@ inline Frame sample(const Game& g, const MG2::Population& pop, const MG2::Cuts& 
     uint64_t submitted = 0;
     for (auto d : out.draws) {
         if (size_t(d.firstInstance)+d.instanceCount > out.instances.size() ||
-            size_t(d.firstIndex)+d.indexCount > pack.indices.size()+out.ground.size())
+            size_t(d.firstIndex)+d.indexCount > pack.indices.size()+terrain*3)
             throw std::logic_error("draw range");
         submitted += uint64_t(d.indexCount)*d.instanceCount;
     }
     if (submitted != tris*3) throw std::logic_error("triangle count");
+    out.triangles=tris;
     if (!report) return out;
     std::cout << "VK px=" << pixels << " instances=" << out.instances.size()
               << " draws=" << out.draws.size() << " full=" << full

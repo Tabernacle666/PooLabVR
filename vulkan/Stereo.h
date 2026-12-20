@@ -92,7 +92,7 @@ struct Stereo {
         VkPhysicalDeviceProperties prop{};
         vkGetPhysicalDeviceProperties(physical,&prop);
         software=prop.deviceType==VK_PHYSICAL_DEVICE_TYPE_CPU;
-        if(xr) bits=0;
+
         if(software && !xr){width=420; height=440; bits=0;}
         std::cout<<"Vulkan "<<prop.deviceName<<" multiview "<<width<<"x"<<height
                  <<" x2, timestamp bits="<<bits<<(software?" (software validation)":"")<<std::endl;
@@ -118,8 +118,9 @@ struct Stereo {
         if(bits){
             VkQueryPoolCreateInfo qc{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             qc.queryType=VK_QUERY_TYPE_TIMESTAMP; qc.queryCount=2;
-            ok(vkCreateQueryPool(device,&qc,nullptr,&queries),"timestamps");
-            cleanup.push_back([this]{vkDestroyQueryPool(device,queries,nullptr);});
+            if(vkCreateQueryPool(device,&qc,nullptr,&queries)==VK_SUCCESS)
+                cleanup.push_back([this]{vkDestroyQueryPool(device,queries,nullptr);});
+            else bits=0;
         }
     }
     VkDeviceMemory allocate(VkMemoryRequirements req,VkMemoryPropertyFlags flags){
@@ -309,7 +310,12 @@ struct Stereo {
         pc.stageCount=2; pc.pStages=stages; pc.pVertexInputState=&vi; pc.pInputAssemblyState=&ia;
         pc.pViewportState=&vp; pc.pRasterizationState=&rs; pc.pMultisampleState=&ms;
         pc.pDepthStencilState=&ds; pc.pColorBlendState=&cb; pc.layout=layout; pc.renderPass=pass;
+        VkDynamicState dynamicStates[]{VK_DYNAMIC_STATE_VIEWPORT,VK_DYNAMIC_STATE_SCISSOR};
+        VkPipelineDynamicStateCreateInfo dynamic{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
         if(vert){
+            dynamic.dynamicStateCount=2;
+            dynamic.pDynamicStates=dynamicStates;
+            pc.pDynamicState=&dynamic;
             blend.blendEnable=VK_TRUE;
             blend.srcColorBlendFactor=VK_BLEND_FACTOR_SRC_ALPHA;
             blend.dstColorBlendFactor=VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;

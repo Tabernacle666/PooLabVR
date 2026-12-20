@@ -1,27 +1,26 @@
 #pragma once
-#include "Pilot.h"
+#include "Interface.h"
 #include <cstring>
 #include <cstdio>
 
 namespace OASIS::Maree {
 struct Console {
-    static constexpr int width = 800, height = 240;
-    static constexpr float density = 600, left = 400, top = 196;
+    static constexpr int width = Hud::width, height = Hud::height, rows = 20;
     enum Ink : uint32_t {
-        Dark = 0x061721,
-        Line = 0x29515a,
-        Cyan = 0x40f8ed,
-        Gold = 0xffba47,
-        Red = 0xff6241,
-        Lit = 0xf2edda,
-        Hover = 0x137172,
-        Shade = 0x132e38
+        Dark = 0xc8061721,
+        Line = 0xef29515a,
+        Cyan = 0xff40f8ed,
+        Gold = 0xffffba47,
+        Red = 0xffff6241,
+        Lit = 0xfff2edda,
+        Hover = 0xf4137172,
+        Shade = 0xe4132e38
     };
     struct Row {
         V v;
         float f;
     };
-    std::array<Row, 16> data{};
+    std::array<Row, rows> data{};
     std::array<uint32_t, width * height> pixels{};
     static constexpr const char* glyph[] = {
         "0E11131119110E", "040C040404040E", "0E11010204081F", "1E01010601110E", "02060A121F0202", "1F10101E01011E",
@@ -54,14 +53,25 @@ struct Console {
             x += scale * 6;
         }
     }
-    void key(int x, int y, int w, int h, std::string label, bool hot, bool active = false, uint32_t ink = Lit) {
+    void line(int x, int y, int x2, int y2, int size, uint32_t ink) {
+        int n = std::max({1, std::abs(x2 - x), std::abs(y2 - y)});
+        for (int i = 0; i <= n; i++)
+            rect(x + (x2 - x) * i / n - size / 2, y + (y2 - y) * i / n - size / 2, size, size, ink);
+    }
+    void fill(Box box, uint32_t ink) { rect(box.x, box.y, box.w, box.h, ink); }
+    void center(int x, int y, const std::string& label, uint32_t ink = Lit, int scale = 2) {
+        text(x - int(label.size()) * 3 * scale, y - 3 * scale, label, ink, scale);
+    }
+    void key(Box box, const std::string& label, bool hot, bool active = false, uint32_t ink = Lit) {
+        auto [x, y, w, h] = box;
         rect(x, y, w, h, active ? Gold : hot ? Cyan : Line);
         rect(x + 1, y + 1, w - 2, h - 2, hot ? Hover : Shade);
         int scale = int(label.size()) * 12 > w - 2 ? 1 : 2;
-        text(x + w / 2 - int(label.size()) * 3 * scale, y + h / 2 - 3 * scale, label, active ? Gold : ink, scale);
+        if (active || hot) rect(x + 1, y + h - 4, w - 2, 3, active ? Gold : Cyan);
+        center(box.cx(), box.cy(), label, active ? Gold : ink, scale);
     }
 };
-static_assert(sizeof(Console) == 256 + Console::width * Console::height * 4);
+static_assert(sizeof(Console) == 16 * Console::rows + Console::width * Console::height * 4);
 inline std::string num(double value) {
     return std::to_string(int(std::round(value)));
 }

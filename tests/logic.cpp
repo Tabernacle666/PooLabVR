@@ -9,6 +9,34 @@ static void verify(bool b, int n) {
 #define CHECK(x) verify((x), __LINE__)
 int main() {
     {
+        Unit u;
+        u.moving=true; u.selected=true; u.leg={12,0,0}; u.arrival=2; u.order=7;
+        Motion motion;
+        auto pose=[&](int frame, int hz) {
+            double t=frame/72.;
+            return motion.pose(u,{0,0,5},{0,0,-1},1,t,t,hz).p.x;
+        };
+        CHECK(pose(0,24)==0 && pose(1,24)==0 && pose(2,24)==0);
+        CHECK(pose(3,24)>.24f && pose(4,72)>.32f);
+        u.order=9;
+        CHECK(pose(5,24)>.41f);
+        u.moving=false;
+        u.p=u.leg;
+        CHECK(pose(6,24)==12);
+        auto game=std::make_unique<Game>(Strategy,1993);
+        game->last=1.;
+        game->prefs.value[Readouts]=12;
+        display(*game,true);
+        auto first=game->hudRevision;
+        game->last+=1./72.;
+        display(*game,true);
+        CHECK(game->hudRevision==first);
+        game->pointing=true;
+        game->hudX=Hud::hamburger.cx();game->hudY=Hud::hamburger.cy();
+        display(*game,true);
+        CHECK(game->hudRevision>first && game->console.data[13].f==game->hudX);
+    }
+    {
         Seat seat;
         V pose{3, 1.27f, -2};
         Q q = view(.72f, .39f, -.35f);
@@ -56,7 +84,7 @@ int main() {
         CHECK(std::abs(g->rig.turn({1, 0, 0}).y) < 1.e-6f);
         g->enter(Flight);
         CHECK(g->mode == Strategy);
-        g->press(102);
+        g->press(92);
         CHECK(g->mode == Walk && p.nearShip());
         hand.b = true;
         tick();
@@ -169,10 +197,18 @@ int main() {
         frame(target, true);
         frame(target, false);
         CHECK(dist(user->w.units[6].goal, goal) < 1);
-        auto button = [](float x, float y) {
-            return V{(x - Console::left) / Console::density, (-y - Console::top) / Console::density, -1};
+        auto button = [&](int x, int y) {
+            auto plane = Hud::plane(user->prefs, user->menu, false);
+            return V{plane.center.x + (x - Hud::width * .5f) / plane.pixels,
+                     plane.center.y - (y - Hud::height * .5f) / plane.pixels, -plane.center.z};
         };
-        frame(button(222, 98), true);
+        auto tap = [&](Box box) {
+            auto dir = button(box.cx(), box.cy());
+            frame(dir, true);
+            frame(dir, false);
+        };
+        auto reactor = Hud::action(0);
+        frame(button(reactor.cx(), reactor.cy()), true);
         CHECK(user->buildKind == Reactor);
         V pad{-36, 0, 72};
         auto drop = point(user->w.ground(pad));
@@ -180,13 +216,146 @@ int main() {
         frame(drop, false);
         CHECK(user->w.units.back().k == Reactor);
         CHECK(dist(user->w.units.back().p, pad) < .1f);
+        CHECK(user->console.pixels[127 * Hud::width + 388] == 0);
+        auto compareRefresh = [&] {
+            display(*user);
+            auto copy = std::make_unique<Console>(user->console);
+            user->painted = -1;
+            display(*user);
+            CHECK(copy->pixels == user->console.pixels);
+        };
+        compareRefresh();
+        user->w.grid[0].credits = 100;
+        compareRefresh();
+        auto previous = user->w.grid[0].credits;
+        frame(button(reactor.cx(), reactor.cy()), false);
+        compareRefresh();
+        CHECK(user->w.grid[0].credits == previous);
+        CHECK(std::abs(user->console.data[13].f - reactor.cx()) < .1f);
+        CHECK(Hud::pick(Playing, Strategy, 388, 130) < 0);
+        CHECK(Hud::pick(Playing, Walk, 725, 128) < 0);
+        CHECK(Hud::pick(Playing, Strategy, 242, 4) < 0);
+        CHECK(Hud::pick(Playing, Strategy, 170, 79) < 0);
+        tap(Hud::swap);
+        CHECK(user->mode == Walk);
+        compareRefresh();
+        int relic = user->w.nearest({}, 200, [](auto& a) { return a.k == Relic; });
+        CHECK(relic >= 0);
+        user->pilot.feet = user->w.units[relic].p + V{3, 0, 0};
+        frame(button(Hud::swap.cx(), Hud::swap.cy()), true);
+        frame(button(395, 114), true);
+        frame(button(395, 114), false);
+        CHECK(user->pilot.fragments == 0 && user->mode == Walk);
+        tap(Hud::swap);
+        CHECK(user->mode == Strategy);
+        tap(Hud::hamburger);
+        CHECK(user->menu == MainMenu);
+        compareRefresh();
+        tap(Hud::tileKey(1));
+        CHECK(user->menu == ComfortMenu);
+        auto slide = [&](int row, int x) {
+            frame(button(Hud::trackMin, Hud::slider(row).cy()), true);
+            frame(button(x, Hud::slider(row).cy()), true);
+            frame(button(x, Hud::slider(row).cy()), false);
+        };
+        auto sameCamera = user->camera;
+        slide(0, Hud::trackMax);
+        slide(1, Hud::trackMin);
+        slide(2, Hud::trackMax);
+        slide(3, Hud::trackMin);
+        CHECK((user->camera - sameCamera).len() < 1.e-4f);
+        CHECK(user->prefs.value[0] == 150 && user->prefs.value[1] == -22 && user->prefs.value[2] == 26 &&
+              user->prefs.value[3] == 42);
+        hand.a = true;
+        frame({0, 0, -1}, false);
+        CHECK(user->preview && user->console.data[7].v.z == 1.5f);
+        hand.a = false;
+        frame({0, 0, -1}, false);
+        CHECK(!user->preview && user->console.data[7].v.z == 1.f);
+        tap(Hud::other);
+        CHECK(user->menu == SeatMenu);
+        for (int i = 0; i < 3; i++) slide(i, Hud::trackMax);
+        CHECK((user->rig.inv().turn(user->camera - sameCamera) * (1 / user->scale) - user->prefs.viewer()).len() <
+              .0001f);
+        tap(Hud::restore);
+        CHECK(user->prefs.viewer().len() < .001f);
+        tap(Hud::back);
+        CHECK(user->menu == MainMenu);
+        tap(Hud::tileKey(2));
+        CHECK(user->menu == GraphicsMenu);
+        for (int i = 0; i < 4; i++) slide(i, Hud::trackMax + 25);
+        auto visual = user->console.data[16];
+        CHECK(visual.v.x == 4 && visual.v.y == 4 && visual.v.z == 4 && visual.f == 10);
+        hand.rx = -1;
+        frame(button(Hud::trackMax, Hud::slider(2).cy()), false);
+        hand.rx = 0;
+        CHECK(user->prefs.value[9] == 3);
+        double frozen = user->show;
+        hand.x = true;
+        frame({0, 0, -1}, false);
+        CHECK(user->preview && user->baseline && user->console.data[16].v.z == 0);
+        hand.x = false;
+        hand.a = true;
+        frame({0, 0, -1}, false);
+        CHECK(user->preview && !user->baseline && user->console.data[16].v.z == 3);
+        CHECK(user->show == frozen && user->prefs.value[9] == 3);
+        hand.a = false;
+        frame({0, 0, -1}, false);
+        CHECK(!user->preview);
+        tap(Hud::other);
+        CHECK(user->menu == PerfMenu);
+        slide(0, Hud::trackMin);
+        slide(1, Hud::trackMax);
+        slide(2, Hud::trackMax);
+        slide(3,Hud::trackMin);
+        CHECK(user->setting(TerrainHz)==24);
+        CHECK(user->setting(Resolution) == 60 && user->setting(Geometry) == 30 && user->setting(Counter) == 2);
+        tap(Hud::other);
+        CHECK(user->menu == TimingMenu);
+        for(int i=0;i<4;++i) slide(i,Hud::trackMin);
+        CHECK(user->setting(Actors)==24 && user->setting(Decor)==24 && user->setting(Readouts)==12 && user->setting(ShadowsHz)==12);
+        hand.x=true;
+        frame({0,0,-1},false);
+        CHECK(user->setting(Actors)==72 && user->setting(Resolution)==100 && user->setting(Geometry)==11);
+        hand.x=false;
+        frame({0,0,-1},false);
+        auto config =
+            std::filesystem::temp_directory_path() /
+            ("interface-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".cfg");
+        user->prefs.write(config);
+        Preferences restored;
+        restored.read(config);
+        CHECK(restored.value == user->prefs.value);
+        std::ofstream(config) << "MAREE-1 -8";
+        restored.read(config);
+        CHECK(restored.value == user->prefs.value);
+        std::filesystem::remove(config);
+        tap(Hud::restore);
+        tap(Hud::other);
+        CHECK(user->menu==GraphicsMenu);
+        tap(Hud::other);
+        tap(Hud::restore);
+        tap(Hud::other);
+        tap(Hud::other);
+        tap(Hud::restore);
+        CHECK(user->prefs.value[7] == 1 && user->prefs.value[10] == 6 && user->prefs.value[0] == 150);
+        hand.b = true;
+        frame({0, 0, -1}, false);
+        hand.b = false;
+        CHECK(user->menu == MainMenu);
+        tap(Hud::tileKey(0));
+        CHECK(!user->menu);
+        tap(Hud::swap);
+        CHECK(user->mode == Walk);
         hand.y = true;
         frame({0, 0, -1}, false);
         hand.y = false;
-        CHECK(user->menu);
-        frame({0, 80.f / 600, -1}, true);
-        frame({0, 80.f / 600, -1}, false);
-        CHECK(user->mode == Walk);
+        CHECK(user->menu == MainMenu);
+        tap(Hud::tileKey(1));
+        tap(Hud::restore);
+        tap(Hud::back);
+        tap(Hud::tileKey(0));
+        CHECK(user->prefs.value == Preferences{}.value);
     }
     auto g = std::make_unique<Game>(Strategy, 1993);
     auto& w = g->w;
@@ -240,7 +409,8 @@ int main() {
         e.play(w, e.team[i].cell);
     }
     CHECK(e.result == 1 && w.eclipse() == 1);
-    g->joinShip();
+    g->enter(Walk);
+    g->pilot.dismount(w);
     g->enter(Flight);
     g->pilot.liftGate(w);
     in.ly = 1;
@@ -260,9 +430,9 @@ int main() {
     auto path = std::filesystem::temp_directory_path() /
                 ("maree-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".sav");
     auto credits = w.grid[0].credits;
-    g->menu = true;
+    g->openSheet(MainMenu);
     g->press(104);
-    CHECK(g->atlas);
+    CHECK(g->menu == PlanetMenu);
     g->press(102);
     g->press(105);
     Archive::travel(*g);

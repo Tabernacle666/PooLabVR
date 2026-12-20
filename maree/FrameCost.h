@@ -11,6 +11,11 @@ class FrameCost {
     Time previous{}, start{}, draw{}, end{};
     std::array<std::array<double, 4>, 72> costs{};
     std::FILE* log{};
+    std::array<double,72> intervals{};
+    unsigned samples{}, validGpu{};
+    double elapsed{}, work{}, gpuTime{};
+    Time lastSubmit{};
+    int lastState=-1;
     unsigned count{}, frame{}, mode{};
     static double ms(Time a, Time b) { return std::chrono::duration<double, std::milli>(b - a).count(); }
     void publish() {
@@ -41,6 +46,31 @@ class FrameCost {
     void begin() { start = Clock::now(); }
     void prepared() { draw = Clock::now(); }
     void acquired() { end = Clock::now(); }
+    template<class GameType>
+    void measure(GameType& g,int detail,double gpuMs,uint64_t triangles) {
+        auto now=Clock::now();
+        int state=detail + 4*int(g.mode) + 16*int(g.menu) + 256*g.preview + 512*g.baseline;
+        double delta=ms(lastSubmit,now);
+        lastSubmit=now;
+        if (!detail || state!=lastState || delta>500 || delta<=0) {
+            lastState=state;
+            samples=validGpu=0;
+            elapsed=work=gpuTime=0;
+            if(!detail) g.meter={};
+            return;
+        }
+        intervals[samples++]=delta;
+        elapsed+=delta;
+        work+=ms(start,draw);
+        if(gpuMs>=0){gpuTime+=gpuMs; ++validGpu;}
+        if(elapsed<500 && samples<intervals.size()) return;
+        std::sort(intervals.begin(),intervals.begin()+samples);
+        g.meter={int(1000*samples/elapsed+.5),int(10*work/samples+.5),
+                 validGpu?int(10*gpuTime/validGpu+.5):-1,
+                 int(10*intervals[(95*samples-1)/100]+.5),int((triangles+500)/1000)};
+        samples=validGpu=0;
+        elapsed=work=gpuTime=0;
+    }
     void submitted(unsigned scene) {
         auto done = Clock::now();
         ++frame;

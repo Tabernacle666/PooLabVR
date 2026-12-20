@@ -63,7 +63,7 @@ int main() {
 #endif
     int frame = 0;
     auto simulate = [&](Mode m, int count, bool tunnel = false) {
-        if (m == Flight && game->mode != Flight) game->joinShip();
+        if (m == Flight && game->mode != Flight) { game->enter(Walk); game->pilot.dismount(w); }
         game->enter(m);
         if (tunnel) game->pilot.liftGate(w);
         check(game->mode == m);

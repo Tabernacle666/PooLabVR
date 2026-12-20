@@ -1,4 +1,21 @@
-OASIS Marée | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.1.0
+OASIS Marée | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.2.0
+
+Mise à jour depuis la version 0.1.0
+Quitte la partie avec Y > Quitter. Branche le Quest et lance le nouveau
+deploy.bat depuis le dossier extrait. Conserve la version déjà installée.
+La signature et le nom du paquet sont les mêmes.
+
+Réglages accessibles sans redémarrer
+Y > Confort > Vers siège pour ajuster le HUD et le point de vue.
+Y > Options > Performance > MT2 avec le bouton en haut de chaque page.
+Gâchette droite pour glisser, stick droit pour régler finement.
+A maintenu montre tes réglages, X maintenu montre la référence visuelle.
+Défauts réinitialise la page courante. Y ferme et enregistre.
+Mesures > Détail pour afficher IPS, intervalle P95, préparation CPU et GPU
+en ms et milliers de triangles. GPU -- si les horodatages sont indisponibles.
+Ferme le menu pour mesurer la partie en mouvement.
+
+Première installation
 
 1. Compte Meta du casque
    Si nécessaire, crée une organisation et vérifie ton compte.

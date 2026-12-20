@@ -1,5 +1,6 @@
 #pragma once
 #include "Stereo.h"
+#include "GroundShade.h"
 #include "live_vert.inc"
 #include "live_frag.inc"
 #include "panel_vert.inc"
@@ -11,10 +12,18 @@ struct Live : Stereo {
     VkDescriptorSet board{};
     VkFence complete{};
     Buffer console,ground;
+    GroundShade shade;
+    bool timed{};
+    double gpuMs=-1;
+    uint64_t copied=UINT64_MAX;
+    VkExtent2D extentFor(const Game& g) const {
+        auto scaled=[&](uint32_t n){return std::max(1u,n*uint32_t(g.setting(Resolution))/100);};
+        return {scaled(width),scaled(height)};
+    }
     void prepare(const Pack& pack,const std::vector<VkImage>& images,VkFormat format){
         targets(images,format);
         upload(pack,true);
-        console=buffer(sizeof(Console),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);
+        console=buffer(sizeof(Console)+GroundShade::capacity,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);
         ground=buffer(indices.size-tail,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true);
         VkDescriptorSetLayoutBinding binding{};
         binding.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -48,14 +57,31 @@ struct Live : Stereo {
         ok(vkCreateFence(device,&fc,nullptr,&complete),"frame fence");
         cleanup.push_back([this]{vkDestroyFence(device,complete,nullptr);});
     }
-    void render(uint32_t image,const Eyes& eyes,const Game& game,const Frame& frame){
+    void render(uint32_t image,const Eyes& eyes,const Game& game,const Frame& frame,bool shadowChanged){
         ok(vkWaitForFences(device,1,&complete,VK_TRUE,UINT64_MAX),"previous draw");
+        gpuMs=-1;
+        if(timed){
+            uint64_t stamp[2]{};
+            // The previous fence has completed. Never wait on a query to profile the game.
+            if(vkGetQueryPoolResults(device,queries,0,2,sizeof(stamp),stamp,8,VK_QUERY_RESULT_64_BIT)==VK_SUCCESS)
+                gpuMs=double((stamp[1]-stamp[0]) & (UINT64_MAX>>(64-bits)))*period*1.e-6;
+        }
+        timed=bits && game.setting(Counter)==2;
         const auto bytes=frame.instances.size()*sizeof(MG2::Instance);
         const auto count=frame.ground.size()*sizeof(uint32_t);
         if(bytes>poses.size||count>ground.size) throw std::runtime_error("MG2 frame buffer overflow");
         if(bytes) std::memcpy(poses.map,frame.instances.data(),bytes);
-        std::memcpy(console.map,&game.console,sizeof(Console));
+        auto* dst=static_cast<uint8_t*>(console.map);
+        bool refresh=copied!=game.hudRevision;
+        std::memcpy(dst,&game.console,refresh?sizeof(Console):sizeof(game.console.data));
+        copied=game.hudRevision;
+        std::memcpy(dst+19*sizeof(Console::Row),&shade.mapping,sizeof(shade.mapping));
+        if(shadowChanged) std::memcpy(dst+sizeof(Console),shade.texels.data(),shade.texels.size());
         begin();
+        if(timed){
+            vkCmdResetQueryPool(cmd,queries,0,2);
+            vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,queries,0);
+        }
         if(count){
             std::memcpy(ground.map,frame.ground.data(),count);
             VkBufferCopy region{0,tail,count};
@@ -68,9 +94,12 @@ struct Live : Stereo {
         clear[0].color={{.105f,.19f,.29f,1.f}};
         if(!game.outside()) clear[0].color={{.012f,.032f,.058f,1.f}};
         VkRenderPassBeginInfo rp{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rp.renderPass=pass; rp.framebuffer=frames.at(image); rp.renderArea.extent={width,height};
+        rp.renderPass=pass; rp.framebuffer=frames.at(image); rp.renderArea.extent=extentFor(game);
         rp.clearValueCount=2; rp.pClearValues=clear;
         vkCmdBeginRenderPass(cmd,&rp,VK_SUBPASS_CONTENTS_INLINE);
+        VkViewport viewport{0,0,float(rp.renderArea.extent.width),float(rp.renderArea.extent.height),0,1};
+        vkCmdSetViewport(cmd,0,1,&viewport);
+        vkCmdSetScissor(cmd,0,1,&rp.renderArea);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,world);
         VkBuffer streams[]={geometry.handle,poses.handle};
         VkDeviceSize offsets[]={0,0};
@@ -80,11 +109,11 @@ struct Live : Stereo {
         for(unsigned i=0;i<2;++i)
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,64*i,64,&eyes.eye[i]);
         frame.record(cmd,vkCmdDrawIndexed);
-        if(game.seat.cue||game.menu||game.mode!=Walk||game.console.data[10].f>0){
-            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,overlay);
-            vkCmdDraw(cmd,4,1,0,0);
-        }
+        vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,overlay);
+        if(game.console.data[17].v.z>0 && !game.seat.cue) vkCmdDraw(cmd,4,1,0,1);
+        vkCmdDraw(cmd,4,1,0,0);
         vkCmdEndRenderPass(cmd);
+        if(timed) vkCmdWriteTimestamp(cmd,VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,queries,1);
         ok(vkEndCommandBuffer(cmd),"finish frame");
         ok(vkResetFences(device,1,&complete),"reset frame");
         VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};

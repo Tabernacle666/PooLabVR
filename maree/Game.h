@@ -8,7 +8,25 @@
 namespace OASIS::Maree {
 struct Game {
     uint32_t sector{}, destination{};
-    bool atlas{};
+    Sheet menu = Playing;
+    Preferences prefs;
+    int setting(Knob k) const {
+        if (!baseline || k == Counter) return prefs.value[k];
+        // Compare against the first standalone build without discarding custom settings.
+        if (k == Shadow || k == Reflection || k == Water) return 0;
+        if (k == Decor || k == Readouts || k == TerrainHz) return 72;
+        return Preferences::controls[k].initial;
+    }
+    struct Meter { int fps{}, cpu10{}, gpu10=-1, frame95{}, kiloTris{}; } meter;
+    int hudHit=-1, hudRate{}, hudCue=-1;
+    double nextHud{};
+    uint64_t hudRevision{};
+    MapBackground mapImage;
+    std::optional<CommandState> commands;
+    int painted = -1;
+    bool preview{}, baseline{};
+    bool pointing{}, triggerCaptured{};
+    double nextNudge{};
     int cargo{};
     std::map<uint32_t, std::string> colonies;
     uint32_t neighbor(int i) const {
@@ -27,7 +45,7 @@ struct Game {
     Pilot pilot;
     std::optional<Encounter> tactical;
     Mode mode;
-    bool paused = true, menu{}, quit{}, drag{}, grabbing{}, repair{}, wasFocused{};
+    bool paused = true, quit{}, drag{}, grabbing{}, repair{}, wasFocused{};
     int buildKind = -1, hover = -1, cell = -1, downKey = -1, picked = -1, group = 1;
     V pivot{-36, 0, 61}, boardFocus{}, camera{}, cursor{}, start{}, anchor{}, laser{}, dir{};
     Q rig{};
@@ -35,12 +53,8 @@ struct Game {
     double last{}, carry{}, show{};
     Input prev{};
     Console console;
-    explicit Game(Mode m, uint32_t seed) : w(seed), pilot(w), mode(Strategy) { enter(m == Flight ? Walk : m); }
+    explicit Game(Mode m, uint32_t seed) : w(seed), pilot(w), mode(Strategy) { enter(m); }
     bool outside() const { return mode != Tactics && !(mode == Flight && pilot.below); }
-    void joinShip() {
-        enter(Walk);
-        pilot.dismount(w);
-    }
     void enter(Mode m) {
         if (m == Flight && (mode != Walk || !pilot.nearShip())) return;
         if (m == Tactics) {
@@ -82,7 +96,8 @@ struct Game {
         }
         if (mode == Tactics && m != Tactics) angle = tableAngle;
         mode = m;
-        atlas = menu = drag = grabbing = repair = false;
+        openSheet(Playing);
+        repair = false;
         buildKind = downKey = -1;
     }
     float tableAngle{};
@@ -102,13 +117,13 @@ struct Game {
             camera = pilot.ship;
             rig = pilot.attitude();
         }
+        camera = camera + rig.turn(prefs.viewer() * scale);
         laser = camera + rig.turn((in.aim - in.head) * scale);
         dir = rig.turn(in.dir);
-        V ray = in.aim - in.head;
-        float t = in.dir.z < -.01f ? (-1 - ray.z) / in.dir.z : -1;
-        V p = ray + in.dir * t;
-        hudX = t > 0 ? Console::left + p.x * Console::density : -1;
-        hudY = t > 0 ? -p.y * Console::density - hudTop() : -1;
+        auto uv = Hud::plane(prefs, menu, seat.cue > 0).project(in.aim - in.head, in.dir);
+        pointing = uv.z > 0;
+        hudX = uv.x;
+        hudY = uv.y;
         hover = -1;
         cell = -1;
         if (dir.y < -.025f) {
@@ -138,28 +153,43 @@ struct Game {
         } else
             cursor = laser + dir * 500;
     }
-    float hudTop() const { return menu ? -120.f : Console::top; }
     void align() {
         angle = mode == Tactics ? pi * .25f : 0;
         tableAngle = 0;
         tilt = 55;
         boardFocus = {};
-        drag = grabbing = menu = atlas = false;
-        downKey = -1;
+        openSheet(Playing);
         if (mode == Flight) {
             pilot.roll = 0;
             pilot.pitch = 0;
         }
     }
-    bool over() const { return (mode != Walk || menu) && hudX >= 0 && hudX < 800 && hudY >= 0 && hudY < 240; }
-    int key() const {
-        if (!over()) return -1;
-        if (menu) return 100 + int(hudY / 80) * 3 + int(hudX * 3 / 800);
-        if (mode == Flight) return hudY > 164 ? 60 + int(hudX / 200) : 99;
-        if (hudX < 160) return 90;
-        int x = int((hudX - 160) / 128);
-        if (hudY < 76) return 99;
-        return x + int((hudY - 76) / 41) * 5;
+    int key() const { return pointing && !seat.cue && !preview ? Hud::pick(menu, mode, hudX, hudY) : -1; }
+    bool over() const { return preview || key() >= 0; }
+    void openSheet(Sheet sheet) {
+        preview = baseline = false;
+        menu = sheet;
+        downKey = -1;
+        drag = grabbing = false;
+        nextNudge = 0;
+    }
+    void adjust(double now, const Input& in, int hit) {
+        if (menu != ComfortMenu && menu != SeatMenu && !tuning(menu)) return;
+        bool dragging = downKey >= 120 && in.trigger;
+        int row = (dragging ? downKey : hit) - 120;
+        if (row < 0 || row >= Preferences::rows(menu) || !pointing) return;
+        int index = Preferences::start(menu) + row;
+        auto bounds = Preferences::controls[index];
+        int& value = prefs.value[index];
+        if (dragging) {
+            auto t = sat((hudX - Hud::trackMin) / (Hud::trackMax - Hud::trackMin));
+            value = bounds.low + int(std::round(t * (bounds.high - bounds.low)));
+        } else if (std::abs(in.rx) < .4f)
+            nextNudge = 0;
+        else if (now >= nextNudge) {
+            value = std::clamp(value + (in.rx > 0 ? 1 : -1), bounds.low, bounds.high);
+            nextNudge = now + (nextNudge ? .12 : .36);
+        }
     }
     void clearSelection() {
         for (auto& a : w.units) a.selected = false;
@@ -221,43 +251,81 @@ struct Game {
             order(cursor, hover);
     }
     void press(int k) {
-        if (k >= 100 && atlas) {
+        if (k == 99 || k < 0) return;
+        if (k == 91) {
+            openSheet(MainMenu);
+            return;
+        }
+        if (k == 92) {
+            if (mode == Flight)
+                pilot.requestLanding(w);
+            else
+                enter(mode == Strategy ? Walk : Strategy);
+            return;
+        }
+        if (menu == PlanetMenu) {
             int i = k - 100;
             if (i == 2 || i == 6)
                 cargo = std::clamp(cargo + (i == 2 ? 100 : -100), 0, w.grid[0].credits);
             else if (i == 4 || i == 8)
-                atlas = false;
-            else
+                openSheet(MainMenu);
+            else {
                 destination = neighbor(i);
+                if (destination == sector) openSheet(Playing);
+            }
             return;
         }
         if (k >= 100) {
-            if (k == 102)
-                joinShip();
-            else if (k <= 103)
-                enter(Mode(k - 100));
-            if (k == 104) {
-                atlas = true;
+            switch (k) {
+            case 100:
+                openSheet(Playing);
+                break;
+            case 101:
+                openSheet(ComfortMenu);
+                break;
+            case 102:
+                openSheet(GraphicsMenu);
+                break;
+            case 103:
+                enter(mode == Tactics ? Strategy : Tactics);
+                break;
+            case 104:
+                openSheet(PlanetMenu);
                 cargo = 0;
-            }
-            if (k == 105) {
+                break;
+            case 105:
                 seat.pending = true;
-                menu = false;
+                openSheet(Playing);
+                break;
+            case 106:
+                if (mode == Flight)
+                    pilot.assist = !pilot.assist;
+                else if (mode == Tactics)
+                    tactical->end(w);
+                else
+                    paused = !paused;
+                openSheet(Playing);
+                break;
+            case 108:
+                quit = true;
+                break;
+            case 111:
+                openSheet(MainMenu);
+                break;
+            case 112:
+                prefs.reset(menu);
+                break;
+            case 113:
+                openSheet(menu == GraphicsMenu ? PerfMenu : menu == PerfMenu ? TimingMenu :
+                          menu == TimingMenu ? GraphicsMenu : menu == SeatMenu ? ComfortMenu : SeatMenu);
+                break;
             }
-            if (k == 106) {
-                pilot.assist = !pilot.assist;
-            }
-            if (k == 107) {
-                pilot.level = !pilot.level;
-            }
-            if (k == 108) quit = true;
             return;
         }
         if (mode == Flight) {
             if (k == 60) pilot.assist = !pilot.assist;
             if (k == 61) pilot.level = !pilot.level;
             if (k == 62) pilot.velocity = {};
-            if (k == 63) menu = true;
             return;
         }
         if (mode == Tactics) {
@@ -267,7 +335,8 @@ struct Game {
             if (k >= 5 && k <= 11) b.action = Encounter::Action(k - 5);
             if (k == 12) angle += pi * .5f;
             if (k == 13) angle -= pi * .5f;
-            if (k == 14 || k == 19) menu = true;
+            if (k == 14) boardFocus = b.at(22).flat();
+            if (k == 19) boardFocus = {};
             if (k >= 15 && k <= 18 && b.result) {
                 tactical.reset();
                 enter(Strategy);
@@ -276,7 +345,8 @@ struct Game {
             return;
         }
         if (k == 90) {
-            pivot = w.ground({(hudX - 80) * extent / 76, 0, (hudY - 80) * extent / 76});
+            pivot = w.ground({std::clamp((hudX - Hud::map.cx()) / 78.f, -1.f, 1.f) * extent, 0,
+                              std::clamp((hudY - Hud::map.cy()) / 78.f, -1.f, 1.f) * extent});
             return;
         }
         if (k < 0 || k >= 20) return;
@@ -310,7 +380,7 @@ struct Game {
             select(false);
         }
         if (k == 18) paused = !paused;
-        if (k == 19) menu = true;
+        if (k == 19) pivot = w.units[w.hq[0]].p;
     }
     void stepFrame(double now, Input in) {
         float dt = last ? float(std::clamp(now - last, 0., .25)) : 0;
@@ -334,23 +404,29 @@ struct Game {
             wasFocused = true;
         }
         bool click = in.trigger && !prev.trigger, upClick = !in.trigger && prev.trigger;
-        if (in.y && !prev.y) {
-            menu = !menu;
-            atlas = false;
-            drag = grabbing = false;
-            downKey = -1;
-        }
+        bool back = menu && in.b && !prev.b;
+        if (!in.trigger)
+            triggerCaptured = false;
+        else if (menu)
+            triggerCaptured = true;
+        if (in.y && !prev.y)
+            openSheet(menu ? Playing : MainMenu);
+        else if (back)
+            openSheet(menu == MainMenu ? Playing : MainMenu);
+        baseline = tuning(menu) && in.x;
+        preview = baseline || ((menu == ComfortMenu || menu == SeatMenu || tuning(menu)) && in.a);
+        if (preview) downKey = -1;
         if (!menu && in.x && !prev.x) {
             if (mode == Strategy) paused = !paused;
             if (mode == Tactics) tactical->end(w);
             if (mode == Flight) pilot.assist = !pilot.assist;
         }
-        if (!menu && in.b && !prev.b) {
+        if (!back && !menu && in.b && !prev.b) {
             if (mode == Walk) {
                 if (pilot.nearShip())
                     enter(Flight);
                 else
-                    w.note("Y / NAVETTE POUR LA REJOINDRE");
+                    w.note("NAVETTE / LOSANGE OR SUR LA CARTE");
             } else if (mode == Flight)
                 pilot.requestLanding(w);
             else if (buildKind >= 0 || repair || drag) {
@@ -380,10 +456,14 @@ struct Game {
                     boardFocus.z = std::clamp(boardFocus.z, -14.f, 14.f);
                 }
             }
-            if (mode == Walk) pilot.walk(w, in, dt);
+            auto controls = in;
+            if (mode == Walk || mode == Flight) {
+                cameraPose(in);
+                if (in.trigger && over()) triggerCaptured = true;
+                if (triggerCaptured) controls.trigger = false;
+            }
+            if (mode == Walk) pilot.walk(w, controls, dt);
             if (mode == Flight) {
-                auto controls = in;
-                if (over()) controls.trigger = false;
                 float left = dt;
                 while (left > .00001f) {
                     float d = std::min(.01f, left);
@@ -407,11 +487,13 @@ struct Game {
                 w.sky += dt;
             }
         }
-        show += dt;
-        w.animate(dt);
+        if (menu != GraphicsMenu) {
+            show += dt;
+            w.animate(dt);
+        }
         cameraPose(in);
         int k = key();
-        if (click) {
+        if (click && !preview) {
             downKey = k;
             picked = hover;
             start = cursor;
@@ -419,7 +501,8 @@ struct Game {
             if (k >= 0 && k < 8 && drag) press(k);
             if (k < 0 && mode == Tactics && !menu) tactical->play(w, cell);
         }
-        if (upClick) {
+        adjust(now, in, k);
+        if (upClick && !preview) {
             if (drag && k < 0)
                 release();
             else if (k == downKey && k >= 0 && !(drag && k < 8))
