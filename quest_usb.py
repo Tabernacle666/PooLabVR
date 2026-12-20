@@ -17,6 +17,7 @@ BRANCH = 'team/quest3s'
 REF = 'refs/remotes/origin/' + BRANCH
 APK = 'android/test/OASIS-Quest3S.apk'
 PACKAGE = 'com.oasis.maree.quest3s'
+NACRE = 'com.oasis.nacre.quest3s'
 TOOLS = 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip'
 USB_HINT = ('Branche ton Quest 3S, quitte Quest Link et garde le casque éveillé. '
             'Accepte le débogage USB dans le casque, puis clique sur OK.')
@@ -103,6 +104,7 @@ class Deployment:
         self.pid = ''
         self.first = True
         self.version = ''
+        self.package = PACKAGE
 
     def stage(self, title):
         log(title)
@@ -181,13 +183,20 @@ class Deployment:
             self.adb = find_adb()
         self.connect()
         self.stage('Lecture du musée…')
-        try:
-            text = self.call('shell', 'run-as', PACKAGE, 'cat', 'files/museum.csv')
-        except Retry as error:
-            if 'no such file' in str(error).lower():
-                raise Retry('Aucun rapport disponible. Termine la visite dans Musée Vulkan '
-                            'sur la version 0.3 ou plus récente puis clique sur OK.') from error
-            raise
+        # Both standalone editions may be installed. Keep the newest completed tour.
+        reports = []
+        for package in (NACRE, PACKAGE):
+            try:
+                data = self.call('shell', 'run-as', package, 'cat', 'files/museum.csv')
+            except Retry as error:
+                if any(term in str(error).lower() for term in ('unknown package', 'no such file', 'not installed')):
+                    continue
+                raise
+            stamp = re.search(r'^tour,([0-9]+),', data, re.MULTILINE)
+            reports.append((int(stamp[1]) if stamp else 0, data))
+        if not reports:
+            raise Retry('Aucun rapport disponible. Termine la visite dans Musée Vulkan puis clique sur OK.')
+        text = max(reports, key=lambda item: item[0])[1]
         rows = text.splitlines()
         calibration = text.startswith('OASIS_MUSEUM_06,')
         extended = calibration or text.startswith('OASIS_MUSEUM_04,')
@@ -231,7 +240,7 @@ class Deployment:
         return f'{stamp} · {result}'
 
     def process(self):
-        pid = self.call('shell', 'pidof', PACKAGE, optional=True)
+        pid = self.call('shell', 'pidof', self.package, optional=True)
         return pid if pid.isdigit() else ''
 
     def traces(self):
@@ -273,6 +282,9 @@ class Deployment:
                 self.fetch()
             if not self.apk:
                 self.version = revision(self.target)
+                manifest = ws.git(ws.ROOT, 'show', self.target + ':android/AndroidManifest.xml')
+                self.package = NACRE if f'package="{NACRE}"' in manifest else PACKAGE
+                log('Application · ' + self.package)
                 self.apk = extract_apk(self.target)
             if not self.adb:
                 self.stage('Préparation ADB…')
@@ -282,7 +294,7 @@ class Deployment:
                 if not self.warned and self.process():
                     # Android may retain the process after NativeActivity finishes.
                     self.warned = True
-                    raise Retry('OASIS est encore en mémoire. Si tu joues, fais Y → Quitter pour sauvegarder. '
+                    raise Retry('OASIS est encore en mémoire. Si tu joues, quitte la partie pour sauvegarder. '
                                 'OK installe la mise à jour et ferme la session restante.')
                 self.stage('Installation ' + self.version + '…')
                 result = self.call('install', '-r', str(self.apk), timeout=120)
@@ -297,7 +309,7 @@ class Deployment:
                 if not stamp.isdigit():
                     raise Retry('Horloge du casque indisponible. Réessaie avec OK.')
                 self.epoch = int(stamp)
-                result = self.call('shell', 'am', 'start', '-W', '-n', PACKAGE + '/android.app.NativeActivity', timeout=50)
+                result = self.call('shell', 'am', 'start', '-W', '-n', self.package + '/android.app.NativeActivity', timeout=50)
                 log(result)
                 if 'Error:' in result or 'Status: ok' not in result:
                     raise Retry('Android ne confirme pas le lancement. OK pour relancer.')

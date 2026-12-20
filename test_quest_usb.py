@@ -59,6 +59,13 @@ class QuestUSB(unittest.TestCase):
         self.assertIn('1 salle', self.job.report())
         path = quest.journal().with_name('quest3s-musee.csv')
         self.assertEqual(path.read_text().strip(), self.csv)
+        self.nacre_csv = self.csv.replace('1797780000', '1797780010')
+        self.job.report()
+        self.assertEqual(path.read_text().strip(), self.nacre_csv)
+        self.nacre_csv = self.csv.replace('1797780000', '1797779999')
+        self.job.report()
+        self.assertEqual(path.read_text().strip(), self.csv)
+        self.nacre_csv = ''
         self.csv = 'invalid'
         with self.assertRaises(RuntimeError):
             self.job.report()
@@ -109,6 +116,10 @@ class QuestUSB(unittest.TestCase):
         op = args[3:]
         if op[:2] == ['shell', 'getprop']:
             return reply(self.model if op[2].endswith('model') else self.code)
+        if op == ['shell', 'run-as', quest.NACRE, 'cat', 'files/museum.csv']:
+            if getattr(self, 'nacre_csv', ''):
+                return reply(self.nacre_csv)
+            return reply(err='run-as: unknown package: ' + quest.NACRE, code=1)
         if op == ['shell', 'run-as', quest.PACKAGE, 'cat', 'files/museum.csv']:
             return reply(self.csv) if self.csv else reply(err='No such file or directory', code=1)
         if op[0] == 'install':
@@ -131,13 +142,24 @@ class QuestUSB(unittest.TestCase):
         if op[:2] == ['shell', 'pidof']:
             return reply('726') if self.running else reply(code=1)
         if op[:3] == ['shell', 'am', 'start']:
-            self.assertEqual(op[-1], quest.PACKAGE + '/android.app.NativeActivity')
+            self.assertEqual(op[-1], getattr(self, 'expected_package', quest.PACKAGE) + '/android.app.NativeActivity')
             self.running = True
             return reply('Status: ok')
         self.fail(str(op))
 
     def installs(self):
         return sum(c[3:4] == ['install'] for c in self.calls)
+
+    def test_nacre_starts_separate_package(self):
+        ws.git(self.root, 'switch', quest.BRANCH)
+        (self.root / 'android/AndroidManifest.xml').write_text(
+            '<manifest package="com.oasis.nacre.quest3s" android:versionName="0.7.0"/>')
+        self.commit()
+        ws.git(self.root, 'switch', 'integration')
+        self.expected_package = quest.NACRE
+        self.assertEqual(self.job.run(), 'v0.7.0')
+        self.assertTrue(any(c[3:] == ['shell', 'pidof', quest.NACRE] for c in self.calls))
+        self.assertFalse(any('uninstall' in c for c in self.calls))
 
     def test_unplugged_then_permission_then_ok(self):
         for state in ('no devices found', 'device unauthorized', 'more than one device'):
