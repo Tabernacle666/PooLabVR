@@ -25,7 +25,7 @@ struct Panel {
     uint64_t hz{},version{};
     HDC dc{};
     HBITMAP image{},previous{};
-    HFONT large{},small{};
+    HFONT valueFont{},labelFont{};
     void* pixels{};
     double painted=-1,lastFrame{},lastSample=-1;
     std::FILE* report{};
@@ -35,8 +35,8 @@ struct Panel {
         if(dc&&previous)SelectObject(dc,previous);
         if(image)DeleteObject(image);
         if(dc)DeleteDC(dc);
-        if(large)DeleteObject(large);
-        if(small)DeleteObject(small);
+        if(valueFont)DeleteObject(valueFont);
+        if(labelFont)DeleteObject(labelFont);
     }
     static ComPtr<ID3D12Resource> Buffer(ID3D12Device* device,UINT64 length,D3D12_HEAP_TYPE type,D3D12_RESOURCE_STATES state){
         D3D12_HEAP_PROPERTIES props{};props.Type=type;props.CreationNodeMask=props.VisibleNodeMask=1;
@@ -67,8 +67,8 @@ struct Panel {
         info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
         image=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,nullptr,0);
         auto font=[](int height){return CreateFontW(-height,0,0,0,FW_BOLD,0,0,0,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,DEFAULT_PITCH,L"Consolas");};
-        large=font(40);small=font(26);
-        if(!dc||!image||!pixels||!large||!small)throw std::runtime_error("Torque HUD");
+        valueFont=font(40);labelFont=font(26);
+        if(!dc||!image||!pixels||!valueFont||!labelFont)throw std::runtime_error("Torque HUD");
         previous=static_cast<HBITMAP>(SelectObject(dc,image));
         SetBkMode(dc,TRANSPARENT);
     }
@@ -87,20 +87,20 @@ struct Panel {
             return s;
         };
         rect(0,0,1024,256,RGB(6,17,31));rect(0,0,1024,4,mint);
-        label(24,12,mint,large,"TORQUE");
-        label(222,19,slate,small,"OASIS / MG2");
-        label(525,18,white,small,"%5.1f IPS",m.fps);
-        label(742,18,m.gpuMs>13.89?amber:mint,small,"GPU %6.2f ms",m.gpuMs);
+        label(24,12,mint,valueFont,"TORQUE");
+        label(222,19,slate,labelFont,"OASIS / MG2");
+        label(525,18,white,labelFont,"%5.1f IPS",m.fps);
+        label(742,18,m.gpuMs>13.89?amber:mint,labelFont,"GPU %6.2f ms",m.gpuMs);
         rect(24,61,976,2,RGB(40,64,78));
-        label(24,73,slate,small,"TRI. VISIBLES VR");
-        label(345,73,slate,small,"TRI. MG2");
-        label(683,73,slate,small,"TRI. SOURCE");
-        label(24,102,mint,large,"%s%s",m.overflow?">=":"",m.valid?number(m.visible).c_str():"...");
-        label(345,102,white,large,"%s",m.valid?number(m.selected).c_str():"...");
-        label(683,102,white,large,"%s",m.valid?number(m.source).c_str():"...");
-        label(24,157,amber,small,"CHARGE %3.0f %%",m.level*100);
-        label(315,157,white,small,"%s INSTANCES",m.valid?number(m.instances).c_str():"...");
-        label(795,157,slate,small,"STICK  <  >");
+        label(24,73,slate,labelFont,"TRI. VISIBLES VR");
+        label(345,73,slate,labelFont,"TRI. MG2");
+        label(683,73,slate,labelFont,"TRI. SOURCE");
+        label(24,102,mint,valueFont,"%s%s",m.overflow?">=":"",m.valid?number(m.visible).c_str():"...");
+        label(345,102,white,valueFont,"%s",m.valid?number(m.selected).c_str():"...");
+        label(683,102,white,valueFont,"%s",m.valid?number(m.source).c_str():"...");
+        label(24,157,amber,labelFont,"CHARGE %3.0f %%",m.level*100);
+        label(315,157,white,labelFont,"%s INSTANCES",m.valid?number(m.instances).c_str():"...");
+        label(795,157,slate,labelFont,"STICK  <  >");
         int x=int(959*m.level);
         rect(32,213,960,10,RGB(47,70,88));rect(32,213,x,10,amber);
         for(int i=0;i<=12;++i)rect(32+80*i,209,2,18,slate);
