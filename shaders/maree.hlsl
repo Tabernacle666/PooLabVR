@@ -93,6 +93,21 @@ bool shadow(float3 p,float3 L){
     test.TraceRayInline(mg2,RAY_FLAG_NONE,255,r);while(test.Proceed()){}
     return test.CommittedStatus()==COMMITTED_TRIANGLE_HIT;
 }
+float sunlight(float3 p,float3 L,float quality){
+    if(quality<1)return 1;
+    if(quality==1)return shadow(p,L)?.13:1;
+    float3 u=normalize(cross(L,abs(L.y)<.98?float3(0,1,0):float3(1,0,0)));
+    float3 v=cross(u,L);
+    int count=int(quality-1)*4;
+    float blocked=0;
+    [loop]for(int j=0;j<count;j++){
+        float a=j*2.3999632;
+        float r=.028*sqrt((j+.5)/count);
+        float3 sampleDir=normalize(L+r*(u*cos(a)+v*sin(a)));
+        blocked+=shadow(p,sampleDir)?1:0;
+    }
+    return 1-.87*blocked/count;
+}
 float3 shade(Contact c,float3 p,float3 d,float tm,float eclipse,uint eye,bool mine){
     float3 n=c.norm;
     float3 world=p+row(3).xyz;
@@ -126,7 +141,8 @@ float3 shade(Contact c,float3 p,float3 d,float tm,float eclipse,uint eye,bool mi
     float facing=saturate(-dot(d,n)),rim=pow(1-facing,4);
     float3 L=normalize(sunPosition.xyz-p);
     float diffuse=saturate(dot(n,L));
-    if(!mine&&diffuse>0&&shadow(p+n*.008,L))diffuse*=.13;
+    float4 options=row(16);
+    if(!mine&&diffuse>0)diffuse*=sunlight(p+n*.008,L,options.x);
     float3 key=float3(1,.69,.44)*1.5*(1-.8*eclipse);
     float3 ambient=lerp(float3(.061,.047,.064),float3(.32,.48,.62),n.y*.5+.5);
     if(mine){
@@ -159,9 +175,28 @@ float3 shade(Contact c,float3 p,float3 d,float tm,float eclipse,uint eye,bool mi
         float3 rainbow=.5+.5*cos(9*facing+float3(0,2,4)+variation);
         rgb+=rainbow*(mat==6?.54:.19)+base*rim;
     }
-    if((mat==1||mat==2||mat==6)&&c.t<60){
-        float3 refl=secondary(p+n*.01,reflect(d,n),eye,eclipse,tm);
-        rgb+=refl*(.16+.47*rim)*saturate((60-c.t)*.1);
+    float reach=options.y==1?60:options.y==2?100:options.y==3?160:220;
+    if(options.y>0&&(mat==1||mat==2||mat==6)&&c.t<reach){
+        float3 direction=reflect(d,n);
+        float3 refl=secondary(p+n*.01,direction,eye,eclipse,tm);
+        if(options.y>=3&&mat!=6&&c.t<60){
+            float3 tangent=normalize(cross(direction,abs(direction.y)<.97?float3(0,1,0):float3(1,0,0)));
+            float3 bitangent=cross(direction,tangent);
+            int count=options.y==3?2:4;
+            float blur=mat==1?.035:.018;
+            float3 extra=0;
+            [loop]for(int k=0;k<count;k++){
+                float3 spread=k<2?tangent:bitangent;
+                extra+=secondary(p+n*.01,normalize(direction+spread*((k%2==0?1:-1)*blur)),eye,eclipse,tm);
+            }
+            refl=lerp(refl,(refl+extra)/(count+1),saturate((60-c.t)/12));
+        }
+        rgb+=refl*(.16+.47*rim)*saturate((reach-c.t)*.1);
+    }
+    if(options.z>=4&&!mine&&row(11).w!=3&&mat==11&&world.y<row(3).w){
+        float2 q=world.xz*4+world.y*.8;
+        float band=abs(sin(q.x+1.4*sin(q.y+tm))+cos(q.y+1.6*sin(q.x-.63*tm)));
+        rgb+=float3(.16,.62,.54)*exp(-10*band)*saturate(n.y)*(1-eclipse)*exp((world.y-row(3).w)*.38)*saturate(1-c.t/90);
     }
     if(c.tag==4)rgb*=.43;
     if(c.tag==1||c.tag==2)rgb+=rim*tint(c.tag)*.32;
@@ -178,14 +213,36 @@ Primary MareePS(VOut i){
         eye-=row(9).xyz;
         right.xyz=row(13).xyz;up.xyz=row(14).xyz;front.xyz=row(15).xyz;
     }
-    float t=(1-dot(eye,front.xyz))/max(.00001,dot(d,front.xyz));
-    float3 pt=eye+t*d;
-    float2 uv=float2(400,cue?120:-row(7).w)+(cue?1150:600)*float2(dot(pt,right.xyz),-dot(pt,up.xyz));
-    bool hint=front.w==1&&!cue;
-    if((!hint||row(10).w>0)&&dot(d,front.xyz)>0&&all(uv>=0)&&all(uv<float2(800,hint?46:240))){
-        uint raw=board.Load(256+(uint(uv.y)*800+uint(uv.x))*4);
-        r.color.rgb=pow(float3((raw>>16)&255,(raw>>8)&255,raw&255)/255.,2.1);
-        return r;
+    float4 plane=row(7),layout=row(18),guide=row(17),options=row(16);
+    float3 overlay=0;
+    float alphaHud=0;
+    float dz=dot(d,front.xyz),offset=dot(eye,front.xyz);
+    if(dz>0&&plane.z>offset){
+        float3 pt=eye+d*((plane.z-offset)/dz);
+        float2 uv=layout.xy*.5+plane.w*float2(dot(pt,right.xyz)-plane.x,plane.y-dot(pt,up.xyz));
+        if(all(uv>=0)&&all(uv<layout.xy)){
+            uint raw=board.Load(uint(layout.z)+(uint(uv.y)*uint(layout.x)+uint(uv.x))*4);
+            float2 shift=abs(uv-float2(row(13).w,row(14).w));
+            if(max(shift.x,shift.y)<8.5&&min(shift.x,shift.y)<1.5)raw=0xffffba47u;
+            uint opacity=raw>>24;
+            if(opacity>0){
+                overlay=float3((raw>>16)&255,(raw>>8)&255,raw&255)/255.;
+                if(opacity==255){
+                    r.color.rgb=pow(overlay,2.1);
+                    return r;
+                }
+                alphaHud=saturate(guide.w*opacity/200.);
+            }
+        }
+        if(guide.z>offset&&guide.z>0&&!cue&&alphaHud==0){
+            float3 ghost=eye+d*((guide.z-offset)/dz);
+            float2 delta=abs(float2(dot(ghost,right.xyz),dot(ghost,up.xyz))-guide.xy)*layout.w;
+            float2 edge=layout.xy*.5-delta;
+            if(all(edge>=0)&&min(edge.x,edge.y)<3&&max(edge.x,edge.y)<54){
+                overlay=float3(.25,.97,.93);
+                alphaHud=.9;
+            }
+        }
     }
     bool mine=row(11).x>0,interior=row(11).w==3;
     if(interior)e=0;
@@ -193,15 +250,31 @@ Primary MareePS(VOut i){
     float3 col=0;float3 trans=1;float distanceHit=far;
     float3 ray=d,src=o;
     bool liquid=!mine&&!interior&&abs(d.y)>.0001;
-    [loop]for(int j=0;j<6;j++){
+    int layers=int(options.w);
+    [loop]for(int j=0;j<layers;j++){
         Contact c=visit(src,ray,low,far,i.eye,true);
         float water=(origin.w-origin.y-src.y)/(abs(ray.y)>.0001?ray.y:.0001);
         if(liquid&&water>low&&water<c.t){
             float3 p=src+ray*water;float3 wp=p+origin.xyz;
             float3 n=normalize(float3(.04*sin(2*wp.x+tm)+.028*cos(4*wp.z+tm),1,.055*cos(wp.x+wp.z-tm)));
+            if(options.z>=2&&water<120){
+                float2 uvWater=wp.xz;
+                float2 ripple=float2(cos(dot(uvWater,float2(14,8))+tm*2.8),sin(dot(uvWater,float2(-9,17))-tm*3.7));
+                n=normalize(n+float3(ripple.x,0,ripple.y)*.021*saturate(1-water/120));
+            }
             if(ray.y>0)n=-n;
             float f=.09+.89*pow(1-saturate(-dot(n,ray)),5);
-            col+=trans*f*secondary(p+n*.01,reflect(ray,n),i.eye,e,tm);
+            float3 reflected=reflect(ray,n);
+            float3 glint=float3(.19,.39,.45);
+            if(options.z>0)glint=secondary(p+n*.01,reflected,i.eye,e,tm);
+            col+=trans*f*glint;
+            if(options.z>=3&&ray.y<0&&c.pigment.w==11&&c.t-water<2.4){
+                float foam=noise(float3(wp.xz*3,tm*.75));
+                float edge=saturate(1-(c.t-water)*abs(ray.y)*1.6);
+                float white=edge*smoothstep(.38,.65,foam+.22*edge)*saturate(1-water/180);
+                col+=trans*white*float3(.55,.79,.76);
+                trans*=1-.65*white;
+            }
             trans*=(1-f)*float3(.36,.76,.78);
             ray=normalize(lerp(ray,-n,.18));src=p;liquid=false;low=.008;continue;
         }
@@ -231,7 +304,9 @@ Primary MareePS(VOut i){
                 ray=normalize(lerp(ray,bend,.43));
                 trans*=exp(-float3(.09,.035,.017)/max(.23,1-rim));
             }
-            col+=trans*ink*alpha;trans*=1-alpha;src=p;low=.003;continue;
+            col+=trans*ink*alpha;trans*=1-alpha;
+            if(j+1==layers)col+=trans*float3(.048,.092,.12);
+            src=p;low=.003;continue;
         }
         col+=trans*shade(c,p,ray,tm,e,i.eye,mine);break;
     }
@@ -253,5 +328,6 @@ Primary MareePS(VOut i){
             col+=float3(.03,1,1)*.7*exp(-h*330);
     }
     r.color.rgb=ramp(col);
+    if(alphaHud>0)r.color.rgb=pow(lerp(pow(r.color.rgb,1./2.1),overlay,alphaHud),2.1);
     return r;
 }

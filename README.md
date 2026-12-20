@@ -17,27 +17,47 @@ Utiliser un dossier dédié, Windows x64, Visual Studio avec C++ et SDK Windows,
 
 ## Marée inverse
 
-La stratégie est le point d’entrée de la campagne. Les quatre commandes ouvrent la même sauvegarde pour une graine donnée. Une partie commence en pause. On peut donner ses ordres avant de lancer la première offensive.
+La stratégie est le point d’entrée de la campagne. Les trois commandes ouvrent la même sauvegarde pour une graine donnée. Une partie commence en pause. On peut donner ses ordres avant de lancer la première offensive.
 
 | Commande | Objectif |
 |---|---|
 | `run.bat strategie` | Gérer la concession et détruire le QG rouge |
 | `run.bat marche` | Parcourir la colonie à pied, réveiller les temples et les relais |
-| `run.bat vol` | Rejoindre la navette à pied, puis embarquer avec B |
 | `run.bat tactique` | Ouvrir le plateau intérieur de la mission |
 
-La graine par défaut est 1993. Avec `run.bat strategie 42` puis `run.bat vol 42`, on joue sur la même autre campagne. À la fermeture normale, la sauvegarde est écrite dans `build/bin/maree-42.sav`. Conserver ce fichier avant de supprimer le dossier build. Les modèles, les matériaux, les signaux sonores et les caractères du panneau sont générés par le programme.
+La graine par défaut est 1993. Avec `run.bat strategie 42` puis `run.bat marche 42`, on joue sur la même autre campagne. À la fermeture normale, la sauvegarde est écrite dans `build/bin/maree-42.sav`. Conserver ce fichier avant de supprimer le dossier build. Les modèles, les matériaux, les signaux sonores et les caractères du panneau sont générés par le programme.
 
 **Recentrage.** Au lancement, au clic du stick gauche ou via **Y → Recentrer**, prendre la position habituelle de jeu et regarder droit devant soi. Le décompte « 3, 2, 1, SNAP » reste dans le champ de vision. La voix Windows le lit sur la sortie par défaut. Si la synthèse vocale est indisponible, une tonalité accompagne chaque étape. Au SNAP, le milieu des deux yeux et l’orientation du casque deviennent la référence commune aux yeux et à la visée. Le roulis et l’inclinaison de la tête au repos sont compensés. Le suivi normal reprend depuis cette pose. Une perte de suivi pendant le décompte le fait recommencer. Le recentrage système du repère local OpenXR relance aussi cette séquence.
 
-**Y** ouvre le menu au centre du regard de référence. Viser de la main droite et relâcher la gâchette droite sur le choix. **Quitter** enregistre puis ferme la session. Les sauvegardes de la première version sont converties à la prochaine écriture, y compris la progression dans le puits.
+**Y** ou le pictogramme Menu à côté de la carte ouvre le menu. Viser de la main droite et relâcher la gâchette sur le bouton. **B** revient à la page précédente. **Y** revient directement au jeu. **Quitter** enregistre la partie et les réglages puis ferme la session.
+
+### Confort
+
+Les commandes sont à droite, la carte et les pictogrammes à gauche. Le vide entre les panneaux laisse passer la visée. Le fond est translucide, les chiffres et les icônes restent opaques.
+
+- **Menu → Confort** règle la distance Z du menu et du HUD de 82 à 150 cm, le décalage latéral X, la hauteur Y et l’opacité des fonds. Les coins turquoise indiquent la position du HUD. Maintenir **A** pour prévisualiser le HUD entier.
+- **Vers siège** règle séparément le point de vue dans le monde et le cockpit. Z positif recule la vue, X positif la décale vers la droite et Y positif la relève. Le décompte de recentrage conserve ces réglages.
+- Les pages de confort restent devant le joueur pendant le réglage. Glisser à la gâchette ou viser une ligne et incliner le stick droit horizontalement pour ajuster par petits pas. **Défauts** réinitialise la page affichée. Le fichier local `build/bin/maree-interface.cfg` conserve les réglages pour toutes les concessions à la fermeture normale.
+
+### Options visuelles
+
+**Menu → Options** fige la scène pendant la comparaison. Maintenir **X** pour voir le rendu d’origine ou **A** pour voir les réglages choisis, sans le panneau. Relâcher pour reprendre les ajustements. Les changements sont immédiats. La sélection stéréo MG2 reste à 1,1 pixel.
+
+| Curseur | Origine | Détail à observer |
+|---|---|---|
+| Ombres | Nettes | Sur le sol éclairé, les bords des ombres deviennent plus doux avec 4, 8 ou 12 rayons. |
+| Reflets | 60 m | La portée sur le métal et l’opale va jusqu’à 220 m. Les deux derniers niveaux adoucissent aussi les reflets proches sur le fer et le cuivre. |
+| Eau | Vagues | Les niveaux suivants ajoutent les rides à la surface, l’écume au rivage puis les dessins lumineux des caustiques sur le fond. |
+| Verre | 6 couches | De 2 à 10 intersections successives pour traverser les vitres, les dômes, l’eau et les effets superposés. |
+
+Essayer un seul curseur à la fois dans une vue où la matière est présente. Les ombres douces et les reflets satinés demandent des rayons supplémentaires. Les gains et les coûts dépendent de ce que regarde le joueur.
 
 ### Concession
 
 La table fait face au joueur avec une plongée de 55°. Le suivi des yeux reste celui d’OpenXR. Turquoise désigne la colonie, rouge désigne l’adversaire, or désigne le minerai. Le premier convoi travaille automatiquement.
 
 - **X** lance ou suspend la stratégie. La commande Lancer du panneau fait la même chose.
-- **Stick gauche** déplace la table. La prise droite permet de l’agripper et de la tirer. Le radar déplace directement le centre. Le stick droit tourne et zoome. Maintenir la gâchette gauche et pousser le stick droit verticalement règle la plongée de 25° à 90° sur les deux tables. Le recentrage rétablit 55° et conserve le secteur observé en stratégie. Les sticks ont une zone morte de 24 %.
+- **Stick gauche** déplace la table. La prise droite permet de l’agripper et de la tirer. Pointer la carte déplace directement le centre de la table. **QG** ramène la vue à la base. Le stick droit tourne et zoome. Maintenir la gâchette gauche et pousser le stick droit verticalement règle la plongée de 25° à 90° sur les deux tables. Le recentrage rétablit 55° et conserve le secteur observé en stratégie. Les sticks ont une zone morte de 24 %.
 - **Gâchette droite** sélectionne une unité. Pointer ensuite une destination ou une cible ennemie. Glisser depuis une unité donne un ordre en un geste. Glisser depuis le sol trace une sélection rectangulaire. Donner un ordre de déplacement à un bâtiment de production règle son point de rassemblement.
 - **A** sélectionne toute l’armée. **B** annule le placement ou la sélection. Après victoire ou défaite, A recommence la concession active.
 - **Mémo** enregistre la sélection. **Groupe** la rappelle. Maintenir la prise droite en choisissant Groupe passe au groupe suivant parmi quatre.
@@ -53,7 +73,9 @@ La navigation entre concessions se fait par la carte. Si la stratégie est lanc�
 
 ### La concession à pied et en navette
 
-**Y → Marche** reprend la position à pied. Depuis la table, sélectionner un allié puis choisir Marche dépose le joueur près de lui. **Y → Navette à pied** rejoint directement le lieu de stationnement. La navette reste visible à sa position sur la table. **B** permet d’embarquer à moins de six mètres. Revenir à la table depuis le terrain centre la vue sur le joueur. Quitter le pilotage par le menu gare automatiquement la navette sur une zone dégagée à proximité ou, en pleine mer, à la base.
+Le pictogramme **Pied** à côté de la carte descend de la table dans la concession. Si un allié est sélectionné, on apparaît à proximité. Sinon on retrouve sa dernière position à pied. Le pictogramme devient **Table** et ramène à la stratégie au même endroit.
+
+La navette se pilote uniquement après avoir embarqué à pied. Sur la carte locale de 312 m de côté, le losange or indique la navette et reste au bord de la carte si elle est plus loin. Suivre la distance sous la carte puis appuyer sur **B** à moins de six mètres. Le pictogramme du cockpit reprend l’action contextuelle de B pour se poser ou franchir le puits. Quitter le pilotage par le menu gare automatiquement la navette sur une zone dégagée à proximité ou, en pleine mer, à la base.
 
 - À pied, le stick gauche déplace, le droit fait pivoter. **A** permet de courir. La gâchette gauche aide à monter sur une construction et la prise droite permet de plonger. Viser les cristaux et presser la gâchette droite dans un rayon de huit mètres.
 - Les trois temples du centre provoquent ensemble une éclipse de trois minutes. L’eau se retire et les bancs lumineux s’élèvent au-dessus des ruines. Les 24 relais extérieurs se reconnaissent à leurs trois couronnes et aux bancs volants. Chaque relais réactivé donne 180 unités de minerai et 25 MW. Il permet d’établir un réseau à 27 m du pylône, même loin du QG.
@@ -93,7 +115,7 @@ MareeLogic exerce 50 graines, les entrées synthétiques, l’économie, les con
 
 Sur le poste VR, chaque lancement de Marée remplace `build/bin/maree-cpu.csv`. Les colonnes donnent médiane, 95e percentile et maximum en millisecondes sur des groupes de 72 images ou moins. Le mode vaut 0 pour la stratégie, 1 pour la marche, 2 pour le vol et 3 pour le tactique. Le bloc play mesure entrées, jeu, HUD et caméras. Acquire mesure les attentes du swapchain. Draw va jusqu’à la soumission DX12 et inclut les attentes de réutilisation des buffers. Interval sépare deux soumissions successives, attente de la prochaine image OpenXR comprise. Ces mesures côté application ne donnent pas le temps GPU isolé.
 
-Le coût visuel est piloté par la sélection stéréo MG2 à 1,1 pixel. La stratégie calcule les événements par pas de 50 ms et interpole les trajets horodatés. MT2 module la publication des poses selon la distance, l’angle de vue, la vitesse et l’importance de l’unité. Ce réglage ne change ni les dégâts ni les stocks. Les gestes, la caméra et le pilotage suivent chaque image. Le shader évalue les matériaux sur la géométrie, trace les ombres et les reflets et traverse jusqu’à six intersections successives. Le son est synthétisé en stéréo sur la sortie Windows par défaut.
+Le coût visuel est piloté par la sélection stéréo MG2 à 1,1 pixel. La stratégie calcule les événements par pas de 50 ms et interpole les trajets horodatés. MT2 module la publication des poses selon la distance, l’angle de vue, la vitesse et l’importance de l’unité. Ce réglage ne change ni les dégâts ni les stocks. Les gestes, la caméra et le pilotage suivent chaque image. Le shader évalue les matériaux sur la géométrie, trace les ombres et les reflets et traverse par défaut jusqu’à six intersections successives. Le son est synthétisé en stéréo sur la sortie Windows par défaut.
 
 ## Lire les mesures
 

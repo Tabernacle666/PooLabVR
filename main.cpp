@@ -270,8 +270,8 @@ int main(int argc,char** argv){
         if(name=="cube")scene=OASIS::CreateScene();
         else if(name=="torque")scene=OASIS::Torque::Exhibit(std::make_shared<OASIS::Torque::Meter>());
         else{
-            const std::map<std::string,Mode> modes{{"strategie",Strategy},{"marche",Walk},{"vol",Flight},{"tactique",Tactics}};
-            if(!modes.contains(name))throw std::invalid_argument("cube | torque | strategie | marche | vol | tactique");
+            const std::map<std::string,Mode> modes{{"strategie",Strategy},{"marche",Walk},{"tactique",Tactics}};
+            if(!modes.contains(name))throw std::invalid_argument("cube | torque | strategie | marche | tactique");
             uint32_t seed=argc>2?uint32_t(std::stoul(argv[2])):1993u;
             stage(scene,std::make_shared<Game>(modes.at(name),seed));
         }
@@ -280,7 +280,7 @@ int main(int argc,char** argv){
         if(scene.game){
             save="maree-"+std::to_string(scene.game->w.seed)+".sav";
             Archive::restore(*scene.game,save);
-            if(name=="vol")scene.game->joinShip();
+            scene.game->prefs.read("maree-interface.cfg");
             sound.open();
         }
         OASIS::Headset headset;
@@ -295,7 +295,10 @@ int main(int argc,char** argv){
             }
             else Sleep(10);
         }
-        if(scene.game)Archive::save(*scene.game,save);
+        if(scene.game){
+            Archive::save(*scene.game,save);
+            scene.game->prefs.write("maree-interface.cfg");
+        }
     }catch(const std::exception& e){
         std::fprintf(stderr,"%s\n",e.what());
         return 1;
