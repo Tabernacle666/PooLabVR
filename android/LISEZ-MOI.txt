@@ -1,8 +1,17 @@
-OASIS Marée | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.6.0
+OASIS Nacre | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.7.0
 
 Lanceur integration
 Lanceur > Pull | Compile | Restart puis Quest 3S > Déployer par USB.
-Y > Musée Vulkan / Bench lance la visite sans HUD ni texte. X coupe la voix, B ou Y sort.
+Attends de voir le Big Red puis débranche le câble. Nacre cohabite avec Marée.
+RT accélère, LT freine et recule après l’arrêt. Stick gauche pour tourner.
+A change de vue, stick droit pour pivoter, B réaligne et X regarde derrière.
+Y ouvre les réglages. Un stick choisit verticalement et règle horizontalement.
+X restaure les réglages. Y reprend la conduite après relâchement des gâchettes.
+Le sol, la position et les réglages se sauvegardent dans le casque.
+Dans le menu Nacre, B rejoint Marée. Relance Nacre pour retrouver le Big Red.
+
+Dans Marée
+Musée Vulkan / Bench lance la visite sans HUD ni texte. X coupe la voix, B ou Y sort.
 Quatre reprises puis quatre expériences MG2. L’arcade garde ses consignes.
 Les huit salles restent centrées pendant la visite. Durée habituelle de 1 min 55 à 2 min 38.
 Si Android ferme le jeu, relance le musée pour reprendre après la salle interrompue.
@@ -13,12 +22,7 @@ Le débogage USB suffit même si le casque est absent de l’Explorateur Windows
 Le lanceur ouvre le dossier du fichier .oasis-local/quest3s-musee.csv sur le PC.
 Récupère ce fichier avant une nouvelle visite.
 
-Autre méthode de mise à jour depuis 0.1.0 ou 0.2.0
-Quitte la partie avec Y > Quitter. Branche le Quest et lance le nouveau
-deploy.bat depuis le dossier extrait. Conserve la version déjà installée.
-La signature et le nom du paquet sont les mêmes.
-
-Réglages accessibles sans redémarrer
+Réglages de Marée accessibles sans redémarrer
 Y > Confort > Vers siège pour ajuster le HUD et le point de vue.
 Y > Options > Performance > MT2 avec le bouton en haut de chaque page.
 Gâchette droite pour glisser, stick droit pour régler finement.
@@ -43,7 +47,7 @@ Première installation
    Si le pilote Oculus ADB manque, télécharge et décompresse le pilote Meta.
    https://developers.meta.com/vr/downloads/package/oculus-adb-drivers/
    Clic droit sur android_winusb.inf > Installer.
-   Extrais le ZIP OASIS dans un dossier où tu peux écrire.
+   Le bouton du lanceur integration récupère le jeu directement.
    Le lanceur utilise .NET Framework de Windows et télécharge ADB depuis Google
    au premier lancement si nécessaire. Android Studio est facultatif.
 
@@ -52,16 +56,16 @@ Première installation
    Paramètres rapides > roue dentée > Développeur > Notification MTP activée.
    Laisse uniquement le Quest comme appareil Android en USB.
 
-5. Sur Windows, double-clique sur deploy.bat.
+5. Dans le lanceur, clique sur Quest 3S > Déployer par USB.
    Dans le casque, accepte « Autoriser le débogage USB » pour ton PC.
    Coche « Toujours autoriser depuis cet ordinateur » puis « Autoriser ».
    L'autorisation de transfert de fichiers seule ne suffit pas.
-   Le lanceur installe l'APK et démarre le jeu. Attends de voir la colonie
+   Le lanceur installe l'APK et démarre le jeu. Attends de voir le Big Red
    dans le casque avant de débrancher. L'initialisation peut prendre du temps.
-   Pour rejouer, cherche OASIS Marée dans Bibliothèque > Sources inconnues.
+   Pour rejouer, cherche OASIS Nacre dans Bibliothèque > Sources inconnues.
 
 Regarde droit devant pendant le décompte. Clic du stick gauche pour recentrer.
-X démarre la simulation. Y ouvre le menu. Y > Quitter enregistre sur le casque.
+Dans Marée, X démarre la simulation. Y ouvre le menu. Y > Quitter enregistre sur le casque.
 
 En cas de souci, colle le chemin suivant dans la barre de l'Explorateur Windows
 %LOCALAPPDATA%\OASIS\Quest3S\quest3s.log

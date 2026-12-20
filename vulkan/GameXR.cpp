@@ -2,6 +2,7 @@
 #include "../android/Quest.h"
 #endif
 #include "Live.h"
+#include "../nacre/Save.h"
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include "../maree/Touch.h"
@@ -318,7 +319,9 @@ struct Headset final : Stereo::Runtime {
                 }
                 Frame batch;
                 bool shadows=false;
-                if(game.museum.active){
+                if(game.ride.active){
+                    terrain.count=0;
+                }else if(game.museum.active){
                     game.museum.report.width=rect.width;
                     game.museum.report.height=rect.height;
                     terrain.count=0;
@@ -341,7 +344,7 @@ struct Headset final : Stereo::Runtime {
                 cost.acquired();
                 gpu.render(index,eyes,game,batch,shadows);
                 cpuMs+=gpu.recordMs;
-                if(!game.museum.active){
+                if(!game.museum.active && !game.ride.active){
                     cost.measure(game,game.setting(Counter),gpu.gpuMs,batch.triangles);
                     cost.submitted(scene.game->mode);
                 }else cost.skip();
@@ -390,10 +393,23 @@ int main(int argc,char** argv){
         stage(scene,game,true);
         Archive::restore(*game,save);
         if(name=="vol") {game->enter(Walk); game->pilot.dismount(game->w); game->enter(Flight);}
+        Nacre::Save journal;
+#ifdef __ANDROID__
+        game->ride.active=true;
+        journal.open(game->ride,root);
+        QUEST_LOG("Nacre ATC250ES / MG2 / %zu tiles",game->ride.ground.tiles.size());
+        auto vehicle=std::async(std::launch::async,[manager=mobile.activity->assetManager]{
+            std::unique_ptr<AAsset,decltype(&AAsset_close)> source(
+                AAssetManager_open(manager,"red.mesh",AASSET_MODE_BUFFER),AAsset_close);
+            if(!source||!AAsset_getBuffer(source.get())) throw std::runtime_error("ATC asset absent");
+            return Raster::Lagoon::catalog(AAsset_getBuffer(source.get()),AAsset_getLength(source.get()));
+        });
+#endif
         const auto config=save.parent_path()/"quest-interface.cfg";
         game->prefs.read(config);
         auto savedPrefs=game->prefs.value;
         auto persist=[&]{
+            journal.sync(game->ride,game->last,true);
             if(game->prefs.value==savedPrefs) return;
             try { game->prefs.write(config); savedPrefs=game->prefs.value; }
             catch(const std::exception& e){
@@ -419,6 +435,8 @@ int main(int argc,char** argv){
 #if defined(_WIN32) || defined(__ANDROID__)
         Sound sound;
 #ifdef __ANDROID__
+        headset.gpu.lagoon.load(headset.gpu,vehicle.get(),headset.gpu.atlas);
+        QUEST_LOG("Nacre ready / Big Red / three contacts");
         headset.gpu.audioReady=sound.open(mobile.activity->assetManager,headset.gpu.choir);
 #else
         sound.open();
@@ -446,6 +464,7 @@ int main(int argc,char** argv){
             }
             const bool editing=game->menu!=Playing;
             headset.tick(scene,pool,cuts,pack);
+            journal.sync(game->ride,game->last);
             reports.collect(game->museum,reportFolder);
             if(editing && game->menu==Playing) persist();
 #if defined(_WIN32) || defined(__ANDROID__)

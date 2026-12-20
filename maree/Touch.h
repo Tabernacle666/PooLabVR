@@ -103,7 +103,8 @@ struct Touch {
                 ok(xrGetActionStateFloat(session, &get, &value));
                 return value.isActive ? value.currentState : 0.f;
             };
-            in.trigger = read(values[0]) > (g.prev.trigger ? .31f : .64f);
+            in.gas = read(values[0]);
+            in.trigger = in.gas > (g.prev.trigger ? .31f : .64f);
             in.grip = read(values[1]);
             in.lift = read(values[2]);
             in.bank = read(values[3]);
@@ -113,12 +114,26 @@ struct Touch {
                 in.dir = quat(loc.pose.orientation).turn({0, 0, -1});
             if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) in.aim = vec(loc.pose.position);
         }
-        if (g.seat.track(double(time) * 1.e-9, in.focus, reset, in.head, head) && !g.museum.active) g.align();
+        if (g.seat.track(double(time) * 1.e-9, in.focus, reset, in.head, head) && !g.museum.active && !g.ride.active) g.align();
         in.aim = g.seat.position(in.aim);
         in.dir = g.seat.inverse.turn(in.dir);
         in.look = g.seat.inverse.turn(in.look);
         in.head = {};
-        if(g.museum.active){
+        if(g.ride.active){
+            double now=double(time)*1.e-9;
+            auto& r=g.ride;
+            r.controls(in,g.prev,g.last?std::clamp(now-g.last,0.,.09):0.);
+            r.pose(g.camera,g.rig,in.x&&!r.menu);
+            g.scale=1;
+            if(r.menu){
+                r.panel(g.console,gpuMs);
+                if(in.b&&!g.prev.b){
+                    r.active=false;
+                    g.openSheet(MainMenu);g.cameraPose(in);g.painted=-1;
+                }
+            }
+            g.last=now;g.prev=in;
+        }else if(g.museum.active){
             g.last=double(time)*1.e-9;
             g.museum.advance(Museum::clock(),in,g.prev,gpuMs,cpuMs);
             g.prev=in;
@@ -134,7 +149,7 @@ struct Touch {
         }
         if(g.museum.active){
             g.rig={}; g.camera={};g.scale=1;
-        }else display(g,true);
+        }else if(!g.ride.active) display(g,true);
         scene.origin = {g.camera.x, g.camera.y, g.camera.z};
         scene.light = scene.origin + WorldPoint{-1000, 360, -310};
         for (int i = 0; i < 2; i++) {

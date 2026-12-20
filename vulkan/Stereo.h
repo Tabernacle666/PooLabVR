@@ -327,6 +327,7 @@ struct Stereo {
             vi.vertexAttributeDescriptionCount=3;
             if(art==2)ds.depthTestEnable=ds.depthWriteEnable=VK_FALSE;
         }
+        if(art==6){vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;blend.blendEnable=VK_FALSE;}
         if(art==5){ // Procedural MG2 calibration grid, one instance per blended sheet.
             vi.vertexBindingDescriptionCount=vi.vertexAttributeDescriptionCount=0;
             ds.depthTestEnable=ds.depthWriteEnable=VK_FALSE;

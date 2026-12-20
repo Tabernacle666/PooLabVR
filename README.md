@@ -1,10 +1,34 @@
-# OASIS Marée · Quest 3S autonome
+# OASIS Nacre · Quest 3S autonome
 
 Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. Le mixeur Android AAudio applique aux sources un décalage entre les oreilles (jusqu’à 0,625 ms à 48 kHz), une différence de niveau et un filtre d’ombre de la tête. L’orientation suit le casque. C’est une approximation binaurale sans HRTF individuelle.
 
+## Nacre et le Big Red · 0.7.0
+
+Dans `integration`, faire **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. Garder le casque éveillé jusqu’à l’apparition du Big Red. Nacre peut ensuite rouler sans le câble. Son identifiant `com.oasis.nacre.quest3s` et sa signature sont distincts de ceux de Marée 0.6. Les deux applications peuvent cohabiter. Chacune conserve ses propres données.
+
+| Commande Touch | Sur la membrane |
+| --- | --- |
+| RT | Accélérer. La transmission passe les rapports automatiquement. |
+| LT | Freiner, puis maintenir à l’arrêt pour reculer. |
+| Stick gauche | Tourner. Cliquer pour recentrer après trois secondes. |
+| A | Basculer entre poursuite et guidon. |
+| Stick droit, B, X | Pivoter autour du Big Red, remettre la caméra dans l’axe, regarder derrière en maintenant X. |
+| Y | Immobiliser la conduite et ouvrir les réglages. Y referme. Relâcher les gâchettes avant de repartir. |
+| Un stick dans le menu | Haut et bas choisissent le réglage. Gauche et droite modifient le rendu immédiatement. |
+| X dans le menu | Restaurer les valeurs visuelles initiales. Les sillons sont conservés. |
+| B dans le menu | Passer au menu de Marée et au musée. Relancer l’application pour retourner sur Nacre. |
+
+Treize réglages sont conservés. Les palettes Opale, Ambre et Violet se combinent avec les matières Aplat, Argile, Miroir et Membrane. Les vagues, leur vitesse, le reflet du ciel, la réfraction du fond minéral, les veines, la lueur et le relief des sillons, la résolution, l’erreur MG2, la hauteur et le recul de la caméra se règlent séparément. Le recul agit en poursuite. Les veines et la réfraction se voient en mode Membrane. Le menu indique le temps GPU du rendu stéréo quand les horodatages sont disponibles.
+
+La lagune est une surface locale. Le ciel et les montagnes sont un panorama procédural fixe réfléchi dans le sol. Les trois pneus creusent des empreintes en chevrons et repoussent des bourrelets. La pente sous les trois appuis détermine la pose du châssis. La transmission reprend le modèle roulant du Big Red, sans la simulation de boue et d’enlisement de la planète.
+
+Les hauteurs sont échantillonnées tous les 4 cm et enregistrées au millimètre signé par tuiles de 2,56 m. Une représentation à 16 cm prolonge les traces à distance. Les tuiles restent en mémoire pendant la session. Le stockage et le chargement initial croissent avec la surface parcourue. Le dossier privé `files/nacre-v1` reçoit les tuiles modifiées, la position, le cap et les réglages environ toutes les deux secondes, puis à la suspension et à la fermeture normale. Le redémarrage remet la vitesse à zéro. Une fermeture forcée peut perdre les derniers instants.
+
+Les quatre ensembles articulés du modèle entrent dans MG2 avec les 1 078 480 triangles d’origine. Pour reconstruire `nacre/red.bin`, lancer `python nacre/bake.py chemin/atc250es-1985.glb` avec NumPy et SciPy. La source est dans `patches/PATCH-014-atc250es-1985.zip` du commit moteur `24c93b9`. Le codage différentiel conserve les bits des sommets et des indices. Pour régénérer les shaders, placer les outils du NDK dans le PATH et lancer `python nacre/build_shaders.py`. Le contrôle de conduite et de persistance s’exécute avec `g++ -std=c++20 -O2 -pthread tests/nacre.cpp -o build/nacre && build/nacre`.
+
 ## Musée Vulkan et arcade · 0.6.0
 
-Dans le lanceur de `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. La signature est conservée. Débrancher quand la colonie apparaît.
+Depuis Nacre, ouvrir **Y** puis choisir **B** pour rejoindre Marée.
 
 **Y → Musée Vulkan / Bench** ouvre la visite. **X** coupe ou rétablit la voix française embarquée. **B** ou **Y** ramène au menu. La colonie reste en mémoire et sa simulation est suspendue. Du premier mot au verdict, la visite se fait sans HUD, texte ni viseur. Couper le son ne fait apparaître aucun sous-titre. Les cinq jeux de l’arcade conservent leurs consignes et leur viseur. La résolution choisie reste active. Le banc fige les deux caméras et leurs projections dans l’espace VIEW d’OpenXR dès l’entrée. La salle reste devant les yeux même si la tête tourne. L’écart stéréo fourni par le runtime est conservé. En jeu et en arcade, la caméra suit toujours les mouvements réels. Pour comparer deux visites, conserver la même résolution et le même réglage MG2.
 
@@ -39,13 +63,13 @@ Le rapport rassemble les paliers en mémoire dans un tableau fixe. Un travailleu
 
 ## Installation USB sous Windows avec le déployeur séparé
 
-Suivre le [guide de configuration](android/LISEZ-MOI.txt). Quitter Quest Link en gardant le câble branché et lancer **deploy.bat** depuis le dossier extrait. Le lanceur Windows embarque [l’APK signé de test](android/test/OASIS-Quest3S.apk), installe par USB et vérifie la première soumission stéréo OpenXR. Débrancher quand la colonie apparaît. La sauvegarde reste dans les fichiers privés de l’application `com.oasis.maree.quest3s`.
+Suivre le [guide de configuration](android/LISEZ-MOI.txt). Quitter Quest Link en gardant le câble branché et lancer **deploy.bat** depuis le dossier extrait. Le lanceur Windows embarque [l’APK signé de test](android/test/OASIS-Quest3S.apk), installe par USB et vérifie la première soumission stéréo OpenXR. Débrancher quand le Big Red apparaît. La sauvegarde reste dans les fichiers privés de l’application `com.oasis.nacre.quest3s`.
 
 Avec un lanceur OASIS configuré sur cette branche, **Compiler** appelle `build.bat` pour fabriquer le déployeur Windows `build/bin/Release/OASIS.exe` avec l’APK fourni. **Jouer** appelle `run.bat` pour installer et démarrer sur le casque. Les erreurs sont consignées dans `%LOCALAPPDATA%\OASIS\Quest3S\quest3s.log`.
 
 ## Réglages du Quest en jeu · 0.2.0
 
-Cette version reprend les changements d’interface de `team/torque` au commit `364a543` directement dans `team/quest3s`. Le moteur graphique du casque reste Vulkan. Installer avec le nouveau **deploy.bat** après avoir quitté la partie. Le paquet fourni conserve le certificat de la 0.1.0. Les réglages sont enregistrés séparément de la partie dans `quest-interface.cfg` en fermant le menu, en suspendant ou en quittant.
+Cette version reprend les changements d’interface de `team/torque` au commit `364a543` directement dans `team/quest3s`. Le moteur graphique du casque reste Vulkan. Installer avec le nouveau **deploy.bat** après avoir quitté la partie. Les anciennes versions Marée utilisaient un certificat commun. Les réglages sont enregistrés séparément de la partie dans `quest-interface.cfg` en fermant le menu, en suspendant ou en quittant.
 
 - **Y → Confort → Vers siège** permet de régler le panneau et le point de vue séparément sur trois axes. L’opacité concerne le fond du HUD. Maintenir **A** affiche l’aperçu. Clic du stick gauche pour le décompte de recentrage.
 - **Y → Options** ouvre **Visuel**. Le bouton du haut passe à **Performance**, puis à **MT2** puis revient à **Visuel**. Glisser à la gâchette droite ou pointer la ligne et donner une impulsion horizontale au stick droit. **Défauts** réinitialise la page courante. **B** revient au menu et **Y** le referme.
@@ -69,7 +93,7 @@ Cette version reprend les changements d’interface de `team/torque` au commit `
 
 Installer Python 3, Git, CMake 3.24+, Ninja, un JDK 17 et le SDK Android avec plateforme 35, Build Tools 35.0.0 et NDK 27.3.13750724. Définir `ANDROID_HOME`. Lancer `build.bat source` puis `run.bat` ou directement `deploy.bat source`. Sous Linux, `python3 android/package.py` génère `build/OASIS-Quest3S.apk`. Les shaders sont inclus. Pour publier une révision, remplacer explicitement le fichier de test après compilation.
 
-La clé de développement locale est conservée dans `~/.android/oasis-quest3s-debug.p12` ou à l’emplacement `OASIS_DEBUG_KEY`. Elle est distincte de celle du paquet fourni. Pour mettre à jour une installation en préservant la sauvegarde, conserver la même clé. Aucune désinstallation automatique.
+La clé de développement locale est conservée dans `~/.android/oasis-nacre-test.p12` ou à l’emplacement `OASIS_DEBUG_KEY`. Elle est distincte de celle du paquet fourni. Pour mettre à jour une installation en préservant la sauvegarde, conserver la même clé. Aucune désinstallation automatique.
 
 ## Référence PC sur la branche team/vulkan
 

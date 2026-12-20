@@ -1,4 +1,5 @@
 #pragma once
+#include "../nacre/Ride.h"
 #include "Console.h"
 #include "Motion.h"
 #include "Seat.h"
@@ -12,6 +13,7 @@ struct Game {
     Sheet menu = Playing;
     Preferences prefs;
     Museum museum;
+    Nacre::Ride ride;
     int setting(Knob k) const {
         if (!baseline || k == Counter) return prefs.value[k];
         // Compare against the first standalone build without discarding custom settings.

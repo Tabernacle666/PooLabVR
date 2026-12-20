@@ -101,6 +101,15 @@ public:
             auto v=m.fixed()?delta.unit():g.seat.relative.inv().turn(delta.unit());
             direction[i].x=v.x;direction[i].back=std::max(0.f,v.z);direction[i].gain=amplitude;
         };
+        if(g.ride.active){
+            auto& r=g.ride;
+            goal=float(r.red.Rpm()/60.);
+            wind=.009f+float(std::abs(r.red.speed))*.002f;
+            locate(0,g.rig.inv().turn(V{0,.45f,0}-g.camera),r.menu?.18f:1.35f);
+            locate(1,{.3f,0,-1},1);locate(2,{0,0,-1},.8f);locate(3,{0,0,-1},0);
+            if(g.seat.cue!=lastCue){lastCue=g.seat.cue;if(lastCue)cue=lastCue;}
+            return;
+        }
         if(m.active){
             float t=float(m.time),side=m.room%2?-1.f:1.f;
             static constexpr float notes[]={164.81f,220.f,293.66f,246.94f,329.63f,196.f};

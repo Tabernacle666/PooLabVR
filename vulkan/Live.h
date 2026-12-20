@@ -1,6 +1,7 @@
 #pragma once
 #include "Stereo.h"
 #include "Atlas.h"
+#include "../nacre/Lagoon.h"
 #include "Forest.h"
 #include "forest_frag.inc"
 #include "../museum/Trials.h"
@@ -25,6 +26,7 @@ struct Live : Stereo {
     Sculpture works;
     Lettering lettering;
     Atlas atlas;
+    Lagoon lagoon;
     Forest forest;
     VkPipeline canopy{},calibration{};
     Colony colony;
@@ -35,13 +37,13 @@ struct Live : Stereo {
     double gpuMs=-1,recordMs{};
     uint64_t copied=UINT64_MAX;
     VkExtent2D extentFor(const Game& g) const {
-        auto scaled=[&](uint32_t n){return std::max(1u,n*uint32_t(g.setting(Resolution))/100);};
+        auto scaled=[&](uint32_t n){return std::max(1u,n*uint32_t(g.ride.active?g.ride.value[Nacre::Ride::Scale]:g.setting(Resolution))/100);};
         return {scaled(width),scaled(height)};
     }
     void prepare(const Pack& pack,const std::vector<VkImage>& images,VkFormat format){
         targets(images,format);
         upload(pack,true);
-        console=buffer(sizeof(Console)+GroundShade::capacity,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);
+        console=buffer(sizeof(Console)+std::max(GroundShade::capacity,size_t(Nacre::Surface::storage)),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);
         ground=buffer(indices.size-tail,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true);
         VkDescriptorSetLayoutBinding binding{};
         binding.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -91,6 +93,7 @@ struct Live : Stereo {
             shaders(set,footprint_vert,sizeof footprint_vert,footprint_frag,sizeof footprint_frag,false,5);
             calibration=pipeline;
         }catch(const std::exception& e){std::cerr<<"MG2 calibration unavailable: "<<e.what()<<'\n';}
+        if(atlas.display)lagoon.init(*this,set,atlas);
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fc.flags=VK_FENCE_CREATE_SIGNALED_BIT;
         ok(vkCreateFence(device,&fc,nullptr,&complete),"frame fence");
@@ -216,12 +219,13 @@ struct Live : Stereo {
                 gpuMs=double((stamp[1]-stamp[0]) & (UINT64_MAX>>(64-bits)))*period*1.e-6;
         }
         double start=game.museum.active?Museum::clock():0.;
-        timed=bits && (game.museum.active || game.setting(Counter)==2);
+        timed=bits && ((game.ride.active&&game.ride.menu) || game.museum.active || game.setting(Counter)==2);
         const auto bytes=frame.instances.size()*sizeof(MG2::Instance);
         const auto count=frame.ground.size()*sizeof(uint32_t);
         if(bytes>poses.size||count>ground.size) throw std::runtime_error("MG2 frame buffer overflow");
         if(bytes) std::memcpy(poses.map,frame.instances.data(),bytes);
-        if(game.museum.active) prepareGallery(game.museum);
+        if(game.ride.active) lagoon.update(game,console.map);
+        else if(game.museum.active) prepareGallery(game.museum);
         else {
         auto* dst=static_cast<uint8_t*>(console.map);
         bool refresh=copied!=game.hudRevision;
@@ -262,7 +266,8 @@ struct Live : Stereo {
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&board,0,nullptr);
         for(unsigned i=0;i<2;++i)
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,64*i,64,&eyes.eye[i]);
-        if(game.museum.active)drawGallery(game.museum);
+        if(game.ride.active)lagoon.draw(cmd,game,eyes,overlay);
+        else if(game.museum.active)drawGallery(game.museum);
         else {
         frame.record(cmd,vkCmdDrawIndexed);
         vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,overlay);

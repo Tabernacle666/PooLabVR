@@ -6,6 +6,7 @@ struct Input {
     V aim{}, dir{0, 0, -1}, head{}, look{0, 0, -1};
     float lx{}, ly{}, rx{}, ry{}, grip{}, lift{}, bank{};
     bool trigger{}, a{}, b{}, x{}, y{}, focus{};
+    float gas{};
 };
 struct Pilot {
     V feet{}, ship{}, velocity{}, surface{}, depth{0, -20, 0};
