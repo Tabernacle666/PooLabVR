@@ -489,7 +489,7 @@ class SurfaceSupply {
                     const float biome=film>0.f?(cover==5?13.f:cover==8?25.f:classes[cover]):
                         mud?26.f:classes[cover];
                     vertex(a.point,biome,a.normal);vertex(b.point,biome,b.normal);vertex(c.point,biome,c.normal);
-                    if(cover==9u){
+                    if(cover==9u||(cover==3u&&leaf->substrate==Matter::FieldMaterial::Bedrock)){
                         auto* v=batch.vertices.data()+batch.vertices.size()-3;
                         for(unsigned i=0;i<3;++i)v[i].uv1.x=-100.f;
                     }

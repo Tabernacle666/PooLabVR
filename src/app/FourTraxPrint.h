@@ -125,8 +125,9 @@ public:
                 // Wheel spin or lateral scraping washes out the block edges.
                 const double strength=1./(1.+3.*std::lerp(a.slip,b.slip,t)/(1.+std::lerp(a.speed,b.speed,t)));
                 const double depth=std::min(.016,std::lerp(a.sinkage,b.sinkage,t))*strength;
-                // A road carries a dark rubber transfer, never a rut of that depth.
-                const int d=leaf.cover[y*20+x]==9?int(14.+24.*(1.-strength)):
+                // Pavement or bare rock carries a dark rubber transfer, never a rut of that depth.
+                const auto cover=leaf.cover[y*20+x];
+                const int d=(cover==9||cover==3)?int(14.+24.*(1.-strength)):
                     int(std::round(4000.*depth));
                 const double arc=std::remainder(a.phase*a.radius+t*roll+along,pitch);
                 if(d<1){if(std::abs(side)<.1)write(y*20+x,{});continue;}

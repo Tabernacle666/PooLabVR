@@ -62,13 +62,20 @@ public:
     static Material RecipeAt(WorldPoint relative,const EarthAtlas& atlas){
         const auto s=Canada::At(relative);
         if(s.Paved())return Material::Road;
-        if(s.Verge()&&s.Habitat()==Canada::Zone::Muskeg)return Material::PlanetMarsh;
-        if((s.Distance()<155.||s.island)&&!atlas.At(relative).Water())return Material::Grass;
-        if(atlas.MontrealIsland(relative)){
+        const auto geo=atlas.At(relative);
+        if(geo.Water())return Material::Water;
+        if(s.bay==Canada::Bay::Clear)return Material::Road;
+        if(s.bay==Canada::Bay::Rock)return Material::Bedrock;
+        if(s.bay==Canada::Bay::Gravel)return Material::DepotGravel;
+        if(s.bay==Canada::Bay::Sand)return Material::DepotSand;
+        if(s.Snow())return Material::PlanetSnow;
+        if(geo.biome==EarthSample::MontrealMud){
             const auto d=relative*(Planet::Radius/relative.Length());
             return MarshWeight(d.x,d.z)>.56?Material::PlanetMarsh:Material::PlanetMud;
         }
-        return Recipe(atlas.At(relative));
+        if(s.Verge()&&s.Habitat()==Canada::Zone::Muskeg)return Material::PlanetMarsh;
+        if(s.Verge()||s.island)return Material::Grass;
+        return Recipe(geo);
     }
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
@@ -96,8 +103,12 @@ inline float EarthTerrainClass(WorldPoint relative){
     const auto s=Canada::At(relative);
     if(s.Paved())return 23.f;
     if(geo.Water())return float(geo.biome)+1.f;
-    if(s.Verge())return s.Habitat()==Canada::Zone::Muskeg?26.f:18.f;
+    if(s.bay==Canada::Bay::Clear)return 23.f;
+    if(s.bay==Canada::Bay::Rock||s.bay==Canada::Bay::Gravel)return 19.f;
+    if(s.bay==Canada::Bay::Sand)return 14.f;
+    if(s.Snow())return 16.f;
     if(geo.biome==EarthSample::MontrealMud)return 26.f;
+    if(s.Verge())return s.Habitat()==Canada::Zone::Muskeg?26.f:18.f;
     if(geo.Desert())return 14.f; // virgin planetary sand recipe
     if(geo.Ice())return 16.f; // virgin planetary snow recipe
     return float(geo.biome)+1.f;

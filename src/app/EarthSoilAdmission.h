@@ -166,7 +166,9 @@ public:
                         dirty[{x,y}].Mark(int(cell.x-x*N),int(cell.y-y*N));
             }
             const auto touch=[&](int x,int y){
-                if(x>=0&&y>=0&&x<cells_/N&&y<cells_/N&&patch.FieldTile(x,y)==Matter::FieldMaterial::Road)
+                if(x<0||y<0||x>=cells_/N||y>=cells_/N)return;
+                const auto bed=patch.FieldTile(x,y);
+                if(bed==Matter::FieldMaterial::Road||bed==Matter::FieldMaterial::Bedrock)
                     dirty[{x,y}].contact=true;
             };
             drive.tirePrint.ContactPages(touch);municipalPrint.ContactPages(touch);

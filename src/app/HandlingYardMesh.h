@@ -6,9 +6,9 @@ namespace OASIS::Yard {
 // original triangle avoids floating pavement and duplicate depth surfaces.
 template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,WorldPoint c,Emit emit){
     const auto roadSite=Canada::At((a+b+c)*(1./3.)-center);
-    if(roadSite.end>100.||roadSite.Distance()>106.){emit(a,b,c,0.f);return;}
+    if(roadSite.end>100.||roadSite.Distance()>(roadSite.layby?162.:106.)){emit(a,b,c,0.f);return;}
     struct V {WorldPoint p;double x,along;};
-    std::array<V,10> q{},next{},left{};
+    std::array<V,16> q{},next{},left{};
     int count=0;
     for(auto p:{a,b,c}){
         const auto s=Canada::At(p-center);
@@ -48,7 +48,22 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
     if(roadSite.dock){clip(5.5,19.f);fan(q,count,0.f);return;}
     clip(-4.65,23.f);clip(-4.48,25.f);
     clip(-.085,23.f);clip(.085,24.f);clip(4.48,23.f);
-    clip(4.65,25.f);clip(5.5,23.f);fan(q,count,0.f);
+    clip(4.65,25.f);clip(5.5,23.f);
+    const auto* lot=roadSite.layby;
+    if(!lot||!count){fan(q,count,0.f);return;}
+    // Split the remaining roadside polygon in the parking area's own frame.
+    // Use the same planes for virgin terrain and the technical surface.
+    const auto axis=[&](WorldPoint direction){
+        for(int i=0;i<count;++i)
+            q[i].x=EarthGeo::Dot(Canada::UnitVector(q[i].p-center)*Planet::Radius-lot->p,direction);
+    };
+    axis(lot->along);clip(-28.,0.f);
+    axis(lot->along*(-1.));clip(-28.,0.f);
+    axis(lot->side*(-1.));clip(lot->winter?-31.:-62.,0.f);
+    if(lot->winter){fan(q,count,23.f);return;}
+    axis(lot->side);clip(32.,19.f);
+    axis(lot->along);clip(0.,19.f);
+    fan(q,count,14.f);
 }
 
 // Use the native triangle on both sides of the apron. Clip only the paint
@@ -107,12 +122,12 @@ inline const char* Glyph(char c){
 }
 template<class Emit> void Signs(const PlanetSurface& surface,Emit emit){
     // Bays face the central aisle. Keep the walking approach unobstructed.
-    for(double x=-33.;x<=33.;x+=6.){
+    for(double x=-9.;x<=9.;x+=6.){
         auto at=[&](double dx,double dz){
             const auto p=surface.body.center+Point(x+dx,dz);
             return surface.RadialContact(p).value_or(p)+Up()*.026;
         };
-        const auto a=at(-.06,-47.),b=at(.06,-47.),c=at(.06,-33.),d=at(-.06,-33.);
+        const auto a=at(-.06,-42.),b=at(.06,-42.),c=at(.06,-34.),d=at(-.06,-34.);
         emit(a,d,c,Up(),25.f);emit(a,c,b,Up(),25.f);
     }
     constexpr Stock boards[]{{-24,-36,0,0,"VANCOUVER",Bed::Asphalt},{24,-36,0,0,"SEPT ILES",Bed::Asphalt}};

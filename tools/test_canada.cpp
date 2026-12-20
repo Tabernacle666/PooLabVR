@@ -1,5 +1,5 @@
 // g++ -std=c++20 -O2 tools/test_canada.cpp src/app/VehicleEngineDsp.cpp -o tour && ./tour <earth directory>
-#include "../src/app/CanadaDrive.h"
+#include "../src/app/RouteServices.h"
 #include "../src/app/HandlingYardMesh.h"
 #include "../src/app/VehicleEngineDsp.h"
 #include "../src/app/VehicleFourTraxDynamics.h"
@@ -44,6 +44,81 @@ int main(int argc,char** argv){
         assert(paint);
     }
     EarthSoilAdmission earth(*ActiveEarthAtlas,surface);earth.OpenYard();
+    using Mat=Matter::FieldMaterial;
+    const auto material=[](WorldPoint p){return EarthMatter::RecipeAt(p,*ActiveEarthAtlas);};
+    const auto checkGround=[&](WorldPoint p,Mat expected,double loose){
+        const auto world=p+surface.body.center;
+        const auto r=earth.AcquireGround(world);
+        assert(r);
+        const auto k=r->patch.Key(r->Local(world));
+        assert(r->patch.FieldAt(k)==expected);
+        assert(std::abs(r->patch.Read(k).looseM-loose)<.001);
+        assert(r->Cover(k)==Matter::FieldKind(expected));
+    };
+    Canada::Roadside services;
+    services.Update(Yard::Centre(),false,false,false);
+    assert(!services.boat&&!services.machine&&!services.blower);
+    for(double z:{80.,125.}){
+        const auto p=Yard::Point(0.,z);
+        assert(EarthTerrainClass(p)==26.f&&Matter::IslandMud(material(p)));
+        checkGround(p,material(p),0.);
+    }
+    int winter=0,depots=0;
+    for(const auto& l:Canada::Laybys()){
+        assert(Canada::At(l.Stand()).layby==&l);
+        const auto eye=[&](double x){
+            auto p=l.Point(x,18.);
+            return Canada::UnitVector(p)*(Planet::Radius+Canada::At(p).height+1.7);
+        };
+        const auto observe=[&](double x){services.Update(eye(x),true,false,false);};
+        services.Update(eye(0.)+Canada::UnitVector(l.p)*105.,true,false,false);
+        assert(!services.machine&&!services.blower);
+        observe(-101.);
+        assert(!services.machine&&!services.blower);
+        observe(-99.);
+        assert((l.winter?services.blower:services.machine)==&l);
+        observe(110.);
+        assert((l.winter?services.blower:services.machine)==&l);
+        services.Update(eye(180.),true,true,true);
+        assert((l.winter?services.blower:services.machine)==&l);
+        observe(180.);
+        assert(!services.machine&&!services.blower);
+        if(l.winter){
+            assert(material(l.Stand())==Mat::Road&&material(l.Point(0.,50.))==Mat::PlanetSnow);
+            if(!winter++){
+                checkGround(l.Stand(),Mat::Road,0.);
+                checkGround(l.Point(0.,50.),Mat::PlanetSnow,.60);
+            }
+        }else{
+            assert(material(l.Stand())==Mat::Bedrock);
+            assert(material(l.Point(-12.,45.))==Mat::DepotGravel&&material(l.Point(12.,45.))==Mat::DepotSand);
+            if(!depots++){
+                checkGround(l.Stand(),Mat::Bedrock,0.);
+                checkGround(l.Point(-12.,45.),Mat::DepotGravel,2.50);
+                checkGround(l.Point(12.,45.),Mat::DepotSand,2.50);
+            }
+        }
+        bool colored=false;
+        Yard::Highway({},l.Point(-15.,10.),l.Point(15.,10.),l.Point(15.,65.),
+            [&](WorldPoint,WorldPoint,WorldPoint,float color){colored|=color==(l.winter?23.f:14.f);});
+        assert(colored);
+    }
+    std::cout<<winter<<" snow stops, "<<depots<<" aggregate depots"<<std::endl;
+    assert(winter&&depots);
+    bool inland=false;
+    for(const auto& k:path)if(k.water&&k.station>100000.&&k.station<path.back().station-100000.){
+        auto b=Canada::WaterNear(Canada::UnitVector(k.p)*(Planet::Radius+k.height+1.7));
+        if(b){assert(Canada::Fits(*b)&&(b->p-k.p).Length()<=100.);inland=true;break;}
+    }
+    assert(inland);
+    for(int approach:{112,150,500,2000}){
+        services={};
+        for(int i=approach;i>=0;i-=2){
+            const auto p=dock+east*i;
+            services.Update(p,services.boat&&Canada::Roadside::Close(p,services.boat->p,45.),false,false);
+        }
+        assert(services.boat&&Canada::Fits(*services.boat)&&(services.boat->p-dock).Length()<1.6);
+    }
     TouringTyre tyre;
     auto at=surface.body.center+Yard::Point(-18.,-38.);
     auto region=earth.Acquire(*surface.RadialContact(at));
@@ -108,7 +183,7 @@ int main(int argc,char** argv){
         assert(sum>.0001);
     }
     SpxDynamics boat;
-    const auto start=dock-east*1.5;
+    const auto start=services.boat->p;
     const auto water=SeaBed(start);
     assert(water.depth>1.);
     boat.y=water.bed+water.depth-.21;boat.yaw=-.5*std::numbers::pi;

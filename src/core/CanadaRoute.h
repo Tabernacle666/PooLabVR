@@ -23,10 +23,32 @@ inline constexpr Stop stops[]{
     {122.31,49.05},{122.82,49.18},{123.12,49.22},{123.202,49.22}
 };
 inline constexpr double halfWidth=5.5,degree=Planet::Radius*EarthGeo::Rad,step=.002;
+inline constexpr double snowLine=1400.,activation=100.;
+inline WorldPoint UnitVector(WorldPoint v){return v*(1./v.Length());}
+inline WorldPoint Across(WorldPoint d,WorldPoint up){
+    return UnitVector({d.y*up.z-d.z*up.y,d.z*up.x-d.x*up.z,d.x*up.y-d.y*up.x});
+}
+enum class Bay { None, Clear, Rock, Gravel, Sand };
+struct Layby {
+    WorldPoint p,along,side;
+    double station;
+    bool winter;
+    WorldPoint Point(double x,double z)const{return UnitVector(p+along*x+side*z)*Planet::Radius;}
+    WorldPoint Stand()const{return Point(0.,18.);}
+    Bay Cover(double x,double z)const{
+        if(std::abs(x)>28.||z<halfWidth||z>(winter?31.:62.))return Bay::None;
+        if(winter)return Bay::Clear;
+        if(z<32.)return Bay::Rock;
+        return x<0.?Bay::Gravel:Bay::Sand;
+    }
+};
 enum class Zone { Forest, Prairie, Muskeg, Giant, Island };
 struct Site {
     double lateral=1.e10,station{},height{},west{},end{};
+    const Layby* layby{};
+    Bay bay{};
     bool bridge{},dock{},island{},parking{};
+    bool Snow()const{return height>=snowLine&&Distance()<=250.&&end<=0.&&!bridge;}
     double Distance()const{return std::abs(lateral);}
     bool Paved()const{return parking||(end<=1.e-6&&Distance()<=halfWidth);}
     bool Verge()const{return end<=0.&&!parking&&Distance()>halfWidth&&Distance()<=halfWidth+100.;}
@@ -87,6 +109,32 @@ inline const std::vector<Knot>& Spine(){
     }();
     return path;
 }
+// Build a sparse index off the road profile. Neither arrival order nor
+// frame timing changes the locations or the physical surface of a depot.
+inline const std::vector<Layby>& Laybys(){
+    static const auto sites=[]{
+        const auto& path=Spine();
+        std::vector<Layby> result;
+        for(size_t i=1;i+1<path.size();++i){
+            const auto& k=path[i];const auto& a=path[i-1];const auto& b=path[i+1];
+            const bool winter=k.height>=snowLine;
+            if(k.water||a.water||b.water||k.station<3000.||path.back().station-k.station<3000.)continue;
+            if(!result.empty()&&k.station-result.back().station<(winter?4000.:16000.))continue;
+            if(std::abs(a.height-k.height)>.022*(k.station-a.station)||
+               std::abs(b.height-k.height)>.022*(b.station-k.station))continue;
+            if(winter&&std::min(a.height,b.height)<snowLine)continue;
+            const auto d=UnitVector(b.p-a.p);
+            Layby l{k.p,d,Across(d,k.p),k.station,winter};
+            if(ActiveEarthAtlas->MontrealIsland(k.p))continue;
+            bool land=true;
+            for(double x:{-30.,0.,30.})for(double z:{10.,32.,64.})
+                if(ActiveEarthAtlas->At(l.Point(x,z)).Water())land=false;
+            if(land)result.push_back(l);
+        }
+        return result;
+    }();
+    return sites;
+}
 inline Site At(WorldPoint relative){
     Site s;
     if(laboratoryFixture||!EarthFreeRoam())return s;
@@ -120,6 +168,16 @@ inline Site At(WorldPoint relative){
         s.dock=j==last&&t>.50;
         s.bridge=a.water||b.water||s.dock;
 
+    }
+    if(s.Distance()<200.){
+        const auto& stopsHere=Laybys();
+        const auto it=std::lower_bound(stopsHere.begin(),stopsHere.end(),s.station-180.,
+            [](const Layby& l,double t){return l.station<t;});
+        if(it!=stopsHere.end()&&std::abs(it->station-s.station)<=180.){
+            s.layby=&*it;
+            const auto r=pos-it->p;
+            s.bay=it->Cover(EarthGeo::Dot(r,it->along),EarthGeo::Dot(r,it->side));
+        }
     }
     s.parking=std::abs(w-73.56981404)*degree*.70074<50.&&std::abs(c.lat-45.51349729)*degree<50.;
     return s;

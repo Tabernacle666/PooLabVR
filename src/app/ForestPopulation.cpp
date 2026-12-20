@@ -51,7 +51,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         if(EarthFreeRoam()){
             const auto relative=PlantStock::Global(WorldPoint{pos.x,pos.y,pos.z}-stock.body.center,face);
             const auto site=Canada::At(relative);
-            if(site.Paved()||!ActiveEarthAtlas->At(relative).Grass())return VisualHydrography::Lake;
+            if(site.Paved()||site.bay!=Canada::Bay::None||site.Snow()||!ActiveEarthAtlas->At(relative).Grass())return VisualHydrography::Lake;
             return VisualHydrography::Forest;
         }
         if(!face&&pos.x>=domain.left&&pos.x<domain.right&&pos.z>=domain.front&&pos.z<domain.back)
@@ -227,7 +227,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     const auto site=Canada::At(relative);
-                    if(site.Paved()||site.Distance()<11.||!ActiveEarthAtlas->At(relative).Grass())continue;
+                    if(site.Paved()||site.bay!=Canada::Bay::None||site.Snow()||site.Distance()<11.||!ActiveEarthAtlas->At(relative).Grass())continue;
                     if(site.Verge()&&site.Habitat()==Canada::Zone::Muskeg)continue;
                     tall=site.island||(site.Verge()&&site.Habitat()==Canada::Zone::Prairie);
                 }else if(FirstPlanetReception){

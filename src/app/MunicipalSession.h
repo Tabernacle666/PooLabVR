@@ -20,7 +20,9 @@ class MunicipalSession {
         {.sandFraction=1.},{.gravelFraction=1.},{.dryEarthFraction=1.},
         {.snowFraction=1.},{.waterFraction=1.}
     };
-    WorldPoint origin{},depot{},home{};
+    PlanetSurface surface{};
+    WorldPoint origin{},depot{},home{},homeForward{},homeRight{},homeUp{};
+    EarthSoilAdmission::Key homeKey{};
     std::shared_ptr<EarthSoilAdmission::Region> region;
     VehicleInteraction rider;
     RiderCamera camera;
@@ -34,7 +36,7 @@ class MunicipalSession {
     XMMATRIX Basis(bool garage=false)const{
         auto v=[](WorldPoint p){return XMVectorSet(float(p.x),float(p.y),float(p.z),0.f);};
         if(region&&!garage)return XMMATRIX(v(region->east),v(region->up),v(region->north),XMVectorSet(0,0,0,1));
-        return XMMATRIX(v(Yard::East()),v(Yard::Up()),v(Yard::North()),XMVectorSet(0,0,0,1));
+        return XMMATRIX(v(homeRight),v(homeUp),v(homeForward),XMVectorSet(0,0,0,1));
     }
     XMMATRIX Orientation()const{
         return XMMatrixRotationRollPitchYaw(float(-d.pitch),float(d.yaw),float(d.roll))*Basis();
@@ -132,7 +134,12 @@ class MunicipalSession {
     void Simulate(MunicipalCommand command,double dt){
         if(!region&&ActivePlanetSoil){
             region=ActivePlanetSoil->Acquire(origin);
-            if(region)d.height=region->soil.Height({d.x,d.z});
+            if(region){
+                const auto pos=region->Local(origin);
+                d.x=d.depotX=pos.x;d.z=d.depotZ=pos.y;
+                d.yaw=d.depotYaw=std::atan2(EarthGeo::Dot(homeForward,region->east),EarthGeo::Dot(homeForward,region->north));
+                homeKey=region->key;d.height=region->soil.Height(pos);
+            }
         }
         if(!region)return;
         d.Buttons(command);
@@ -151,7 +158,7 @@ class MunicipalSession {
                 d.x=p.x;d.z=p.y;
                 d.yaw=std::atan2(EarthGeo::Dot(h,next->east),EarthGeo::Dot(h,next->north));
                 for(auto& tyre:d.wheels)tyre.contacts.clear();
-                region=next;d.atDepot=region->key==EarthSoilAdmission::YardKey();
+                region=next;d.atDepot=region->key==homeKey;
             }
         }
         origin=region->Position({d.x,d.z},d.height);
@@ -203,15 +210,19 @@ public:
         }
         return fallback;
     }
-    void BindSurface(Planet body,double half){
-        PlanetSurface surface{body,half};
-        auto at=[&](double x){
-            const auto where=body.center+Yard::Point(x,-26.);
-            return surface.RadialContact(where).value_or(where);
-        };
-        home=origin=at(6);depot=at(10);
+    void BindSurface(Planet body,double half){surface={body,half};}
+    void PlaceAt(const Canada::Layby& site){
+        const auto where=surface.body.center+site.Stand();
+        home=surface.RadialContact(where).value_or(where);
+        homeUp=surface.body.Up(home);
+        homeRight=Canada::Across(homeUp,site.side);
+        homeForward=Canada::Across(homeRight,homeUp);
+        const auto tools=home+homeRight*5.;
+        depot=surface.RadialContact(tools).value_or(tools);
+        Relocate(0,0,0);
     }
     void Relocate(float,float,float){
+        if(homeUp.Length()==0.)return;
         if(region&&ActivePlanetSoil&&(d.pads[0].volume>0.||d.pads[1].volume>0.))
             d.Shoes(*ActivePlanetSoil,*region,false);
         const auto front=d.front,rear=d.rear;

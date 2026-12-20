@@ -84,7 +84,8 @@ struct MunicipalDynamics : TractorChassis {
     double Y(Point p)const{return height+p.h+p.f*sin(pitch)+p.x*sin(roll);}
     static double Approach(double a,double b,double step){return a+std::clamp(b-a,-step,step);}
     bool atDepot=true;
-    bool Parked()const{return atDepot&&std::abs(speed)<.045&&std::hypot(x-parkX,z-parkZ)<1.75&&cos(yaw)>.90;}
+    double depotX=parkX,depotZ=parkZ,depotYaw{};
+    bool Parked()const{return atDepot&&std::abs(speed)<.045&&std::hypot(x-depotX,z-depotZ)<1.75&&cos(yaw-depotYaw)>.90;}
     void Buttons(MunicipalCommand c){
         if(c.seat&&!box&&std::abs(speed)<.045){flipped=!flipped;speed=0;}
         if(c.coupler){

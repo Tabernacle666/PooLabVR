@@ -87,12 +87,12 @@ inline constexpr bool ReceptionForgiving(unsigned band){
 }
 inline constexpr double ReceptionDepthM=2.;
 enum class Bed : unsigned char { Fatal, Forgiving, Dry, Sand, Gravel, Asphalt, Pool };
-enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss, GrassMud, GrassFatal, GrassSand, PlanetSand, PlanetSnow, PlanetMud, PlanetMarsh, Road };
+enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss, GrassMud, GrassFatal, GrassSand, PlanetSand, PlanetSnow, PlanetMud, PlanetMarsh, Road, Bedrock, DepotGravel, DepotSand };
 inline bool IslandMud(FieldMaterial m){return m==FieldMaterial::PlanetMud||m==FieldMaterial::PlanetMarsh;}
 inline bool FieldWet(FieldMaterial m){return m==FieldMaterial::Marsh||m==FieldMaterial::Water;}
 inline bool FieldGrass(FieldMaterial m){return m==FieldMaterial::Grass||m==FieldMaterial::SnowGrass||m==FieldMaterial::Marsh||m==FieldMaterial::GrassMud||m==FieldMaterial::GrassFatal||m==FieldMaterial::GrassSand;}
 inline unsigned FieldKind(FieldMaterial m){
-    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2,1,1,1,5,8,4,0,9};return kinds[unsigned(m)];
+    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2,1,1,1,5,8,4,0,9,3,6,5};return kinds[unsigned(m)];
 }
 inline double FieldNoise(double x,double z,double scale,uint64_t salt){
     x/=scale;z/=scale;
@@ -329,7 +329,12 @@ class SoilPatch {
         case FieldMaterial::Asphalt:break;
         // Rubber transfer is published separately from vertical relief,
         // so pavement has firm support without a mobile layer.
-        case FieldMaterial::Road:break;
+        case FieldMaterial::Road:case FieldMaterial::Bedrock:break;
+        case FieldMaterial::DepotGravel:case FieldMaterial::DepotSand:
+            // Loose aggregate in a deep working bed, over a rigid floor.
+            c.thicknessM=c.looseM=c.overburdenM=2.5;
+            c.looseHistory=BedHistory(m==FieldMaterial::DepotGravel?Bed::Gravel:Bed::Sand);
+            break;
         case FieldMaterial::Sand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
         // Three 10 cm cells over rigid support. Once exposed, the base
         // uses ordinary firm tyre friction without a second mobile layer.

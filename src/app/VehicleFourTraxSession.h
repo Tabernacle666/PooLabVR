@@ -101,6 +101,7 @@ class FourTraxSession final {
     // blade is reattached or dropped at a new location.
     std::vector<unsigned char> bercoPart_;
     WorldPoint bercoOrigin_{};
+    bool bercoParked_{};
     XMFLOAT4X4 bercoPlacement_{};
     WorldPoint parkedOrigin_{};
     XMFLOAT4X4 parkedRotation_{};
@@ -110,10 +111,19 @@ class FourTraxSession final {
         bercoOrigin_=RootPosition()+WorldPoint{offset.x,offset.y,offset.z};
         if(road_)if(auto floor=road_->surface.RadialContact(bercoOrigin_))bercoOrigin_=*floor;
         XMStoreFloat4x4(&bercoPlacement_,XMMatrixTranslation(0.f,.212f,0.f)*rotation);
-        blower_.Disconnect();vehicle_.implementLoad={};
+        blower_.Disconnect();vehicle_.implementLoad={};bercoParked_=true;
     }
     void ToggleImplement(float select){
         if(blower_.attached){ParkBerco();return;}
+        if(EarthFreeRoam()){
+            if(bercoParked_){
+                const auto d=TransformDirection({0.f,0.f,1.282f},RootRotation());
+                if((RootPosition()+WorldPoint{d.x,d.y,d.z}-bercoOrigin_).Length()<2.25){
+                    blower_.Attach();bercoParked_=false;
+                }
+            }
+            return;
+        }
         if(vehicle_.bladeAttached){ParkBlade(false);return;}
         if(!bercoPart_.empty()){
             const auto point=[](WorldPoint p,FXMMATRIX rotation){
@@ -438,6 +448,26 @@ public:
     }
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),vehicle_.engineRunning,rider_.Seated(),vehicle_.misfiring};}
     bool Blowing()const{return blower_.attached;}
+    bool KeepBlower(WorldPoint eye)const{
+        return blower_.attached||(bercoParked_&&(eye-bercoOrigin_).Length()<45.);
+    }
+    void SnowStop(const Canada::Layby* site){
+        if(blower_.attached||!road_||bercoPart_.empty())return;
+        bercoParked_=site!=nullptr;
+        if(!site)return;
+        const auto p=road_->surface.body.center+site->Stand();
+        bercoOrigin_=road_->surface.RadialContact(p).value_or(p);
+        const auto up=road_->surface.body.Up(bercoOrigin_);
+        const auto right=Canada::Across(up,site->side);
+        const auto row=[](WorldPoint a){return XMVectorSet(float(a.x),float(a.y),float(a.z),0.f);};
+        const auto basis=XMMATRIX(row(right),row(up),row(Canada::Across(right,up)),XMVectorSet(0,0,0,1));
+        XMStoreFloat4x4(&bercoPlacement_,XMMatrixTranslation(0,.212f,0)*basis);
+    }
+    bool VisiblePart(uint32_t node)const{
+        if(!EarthFreeRoam()||node>=poses_.size())return true;
+        if(!bercoPart_.empty()&&bercoPart_[node])return blower_.attached||bercoParked_;
+        return !implement_[node]||(blower_.attached&&!bladeHead_[node]);
+    }
     EngineTelemetry BlowerSound()const{
         const auto& g=blower_.motor;
         return {float(g.Rpm()),float(g.throttle),float(g.torque/25.8),.83f,g.skipped,
@@ -563,7 +593,8 @@ public:
         accumulated_=0.;previousTime_=0;frontSpin_=rearSpin_=0.;
         camera_.Park(x,z,yaw);
         Apply({},0.,0.,vehicle_.gear);
-        ParkBlade(true);
+        if(EarthFreeRoam()){vehicle_.SetBlade(false);bercoParked_=false;}
+        else ParkBlade(true);
         Apply({},0.,0.,vehicle_.gear);
         if(mudCollision_)mudCollision_->Update(poses_,true);
     }

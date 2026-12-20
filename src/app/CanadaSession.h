@@ -10,10 +10,10 @@
 #include <unordered_map>
 
 namespace OASIS::VehicleLab {
-enum class TourRig { Civic, Frost, Coach, River, Pacific };
+enum class TourRig { Civic, Frost, Coach, Water };
 template<TourRig Kind> class CanadaSession {
     static constexpr bool bus=Kind==TourRig::Coach;
-    static constexpr bool boat=Kind==TourRig::River||Kind==TourRig::Pacific;
+    static constexpr bool boat=Kind==TourRig::Water;
     std::vector<SceneNode> original,nodes;
     std::unordered_map<std::string_view,unsigned> ids;
     unsigned root{};
@@ -23,8 +23,9 @@ template<TourRig Kind> class CanadaSession {
     VehicleInteraction rider;
     RiderCamera camera;
     SpxDynamics spx{};
+    WorldPoint berth{},departure{};
     double timeLeft{},door{},window{},hood{},arm{},wipe{},wake{};
-    bool opened{},glass{},raised{},warning{},wipers{},display{},slow{},lit{};
+    bool opened{},glass{},raised{},warning{},wipers{},slow{},lit{};
     int64_t last{};
     void Rotate(std::string_view name,double pitch,double yaw=0,double roll=0){
         const auto it=ids.find(name);if(it==ids.end())return;
@@ -98,23 +99,15 @@ template<TourRig Kind> class CanadaSession {
         road.Locate(road.origin);
         road.support.height=float(body.Altitude(road.surface.RadialContact(p).value_or(road.origin)));
     }
-    void FloatAt(WorldPoint p){
-        Locate(p);display=slow=false;spx={};
-        const auto water=SeaBed(p-road.surface.body.center);
-        spx.y=water.bed+water.depth-.21;spx.yaw=-.5*std::numbers::pi;
-    }
-    void LaunchRiver(){
-        // Find a clear berth on the actual water raster south of the lot.
-        for(double z=-300.;z>=-8000.;z-=100.)for(double x:{0.,600.,-600.,1300.,-1300.}){
-            const auto p=Yard::Point(x,z);
-            bool clear=true;
-            for(double i:{-80.,0.,80.})for(double j:{-80.,0.,80.})
-                clear&=ActiveEarthAtlas->At(p+Yard::East()*i+Yard::North()*j).Water();
-            if(clear){FloatAt(road.surface.body.center+p);return;}
-        }
+    void FloatAtBerth(){
+        Locate(road.surface.body.center+berth);
+        slow=false;spx={};wake=0.;timeLeft=0.;last=0;
+        const auto water=SeaBed(berth);
+        spx.y=water.bed+water.depth-.21;
+        spx.yaw=std::atan2(EarthGeo::Dot(departure,road.right),EarthGeo::Dot(departure,road.forward));
+        Animate(0.);
     }
     void WaterStep(double helm,double lean,double gas){
-        if(display)return;
         const auto read=[&](double x,double z){
             return SeaBed(road.origin-road.surface.body.center+road.right*x+road.forward*z);
         };
@@ -163,17 +156,18 @@ public:
         scene.liveNodePoses=&nodes;
     }
     void BindSurface(Planet body,double half){road.surface={body,half};}
+    void Moor(WorldPoint p,WorldPoint heading){
+        berth=p;departure=heading;FloatAtBerth();
+    }
     void Relocate(float x,float z,float){
+        if constexpr(boat){if(berth.Length()>0.)FloatAtBerth();return;}
         d={};d.bus=bus;d.frost=Kind==TourRig::Frost;d.rpm=bus?700.:820.;last=0;timeLeft=0;
         opened=glass=warning=raised=wipers=lit=false;door=window=hood=arm=wipe=0.;
         for(auto& w:wheels)w={};
         Locate({x,road.surface.body.TangentHeight(x,z),z});
-        if constexpr(Kind==TourRig::Pacific)
-            FloatAt(road.surface.body.center+Canada::Dock()-EarthGeo::LongitudeEast(-123.202)*1.5);
-        if constexpr(Kind==TourRig::River){display=true;spx={};}
         Animate(0.);
     }
-    WorldPoint RoadOrigin()const{return boat&&!display?road.origin+road.up*spx.y:road.Position();}
+    WorldPoint RoadOrigin()const{return boat?road.origin+road.up*spx.y:road.Position();}
     uint32_t RoadRoot()const{return root;}
     uint32_t RoadLamp()const{return Invalid;}
     WorldPoint WorldSeat()const{
@@ -243,7 +237,6 @@ public:
             const auto input=f.Vector(a.move);
             const float gas=f.Analog(a.secondary,1),reverse=f.Analog(a.primary,0);
             if(boat){
-                if(display&&(f.Pressed(a.gravity,0)||gas>.35f))LaunchRiver();
                 if(event==VehicleInteraction::Event::Feature)slow=!slow;
             }else{
                 if(std::abs(d.speed)<.15){
