@@ -5,8 +5,8 @@ namespace OASIS::Yard {
 // Cut the lane bands out of each resident support triangle. Clipping the
 // original triangle avoids floating pavement and duplicate depth surfaces.
 template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,WorldPoint c,Emit emit){
-    const auto near=Canada::At((a+b+c)*(1./3.)-center);
-    if(near.end>100.||near.Distance()>106.){emit(a,b,c,0.f);return;}
+    const auto roadSite=Canada::At((a+b+c)*(1./3.)-center);
+    if(roadSite.end>100.||roadSite.Distance()>106.){emit(a,b,c,0.f);return;}
     struct V {WorldPoint p;double x,along;};
     std::array<V,10> q{},next{},left{};
     int count=0;
@@ -35,7 +35,7 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
             u=v;
         }
         fan(left,l,color);
-        if(hits==2&&near.bridge&&!near.dock&&std::abs(x)==Canada::halfWidth){
+        if(hits==2&&roadSite.bridge&&!roadSite.dock&&std::abs(x)==Canada::halfWidth){
             const auto a0=cut[0],b0=cut[1],up=(a0-center)*(1./Planet::Radius);
             const auto a1=a0+up*.68,b1=b0+up*.68;
             emit(a0,b0,a1,19.f);emit(a1,b0,b1,19.f);
@@ -43,9 +43,9 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
         }
         count=n;q=next;
     };
-    if(near.end>-100.)clip(0.,0.f,true);
+    if(roadSite.end>-100.)clip(0.,0.f,true);
     clip(-5.5,0.f);
-    if(near.dock){clip(5.5,19.f);fan(q,count,0.f);return;}
+    if(roadSite.dock){clip(5.5,19.f);fan(q,count,0.f);return;}
     clip(-4.65,23.f);clip(-4.48,25.f);
     clip(-.085,23.f);clip(.085,24.f);clip(4.48,23.f);
     clip(4.65,25.f);clip(5.5,23.f);fan(q,count,0.f);
