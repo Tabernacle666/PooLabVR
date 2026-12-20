@@ -9,7 +9,7 @@ using namespace OASIS::VehicleLab;
 // The dyno supplies RPM and load. These are bench fixtures, not vehicle physics
 // for a boat, a snowblower or an ATV. Sound profiles come from OASIS itself.
 static void ConfigureBench(const Recipe& r, PowertrainConfig& c, AudioParameters& p) {
-    const bool gt = r.preset == VehiclePreset::GT94;
+    const bool gt = GranTurismo(r.preset);
     if (gt) {
         c.cylinderCount = 8;
         c.engineDisplacementL = 3.5f;
@@ -102,6 +102,71 @@ void BuildFactoryPreset(VehiclePreset preset, PowertrainConfig& config,
     config = PowertrainConfig{};
     audioParams = AudioParameters{};
 
+    if (Devil(preset)) {
+        BuildFactoryPreset(VehiclePreset::Z31July,config,audioParams);
+        auto& p=audioParams;
+        auto& e=p.engine;
+        p.masterTrimDb=0;
+        p.monitorStage=WaveStage::FinalMix;
+        e.bankAngleDegrees=90;
+        e.blockModalFrequencyHz=148;
+        e.blockDampingRatio=.23f;
+        if(preset==VehiclePreset::Viper||preset==VehiclePreset::Gallardo){
+            const bool l=preset==VehiclePreset::Gallardo;
+            p.pipes=l?devil::gallardo:devil::viper;
+            config.cylinderCount=10;
+            config.julyPowertrain=false;
+            config.turboEnabled=false;
+            config.engineDisplacementL=e.displacementL=l?4.961f:8.f;
+            config.idleRpm=l?950.f:700.f;
+            config.redlineRpm=l?8150.f:5650.f;
+            config.peakTorqueNm=l?510.f:630.f;
+            config.maximumFuelFlowGps=56.f;
+            config.throttleBoreDiameterM=l?.086f:.094f;
+            config.idleAirBypassAreaM2*=e.displacementL/2.96f;
+            config.intakeManifoldVolumeM3=p.intake.plenumVolumeM3=l?.0036f:.008f;
+            config.finalDrive=l?4.1f:3.07f;
+            config.engineInertiaKgM2=l?.35f:.56f;
+            config.converterCouplingRpm=config.idleRpm*.75f;
+            config.converterStallRpm=l?3200.f:2250.f;
+            config.converterStallKFactor=config.converterStallRpm/std::sqrt(config.peakTorqueNm*.7f);
+            config.converterCouplingKFactor=1.55f*config.converterStallKFactor;
+            for(int i=0;i<3;i++){
+                const float limit=config.redlineRpm*.377f*config.tireRadiusM/(config.finalDrive*config.gearRatios[i]);
+                config.upshiftLowKmh[i]=.38f*limit;
+                config.upshiftHighKmh[i]=.92f*limit;
+            }
+            p.exhaust.turbinePressureTransmissionAtFullLoad=1;
+            p.exhaust.runnerLengthM=l?.41f:.50f;
+            p.intake.runnerLengthM=l?.23f:.37f;
+            e.boreM=l?.0825f:.1016f;
+            if(l){
+                e.firingOrder={1,6,5,10,2,7,3,8,4,9,11,12};
+                e.cylinderBank={0,0,0,0,0,1,1,1,1,1,0,1};
+                e.blockModalFrequencyHz=235;
+                e.blockDampingRatio=.24f;
+            } else {
+                e.firingOrder={1,10,9,4,3,6,5,8,7,2,11,12};
+                for(int i=1;i<10;i+=2)e.ignitionPhaseTrimDegrees[i]=-18;
+            }
+        } else if(preset==VehiclePreset::Devil6){
+            p.pipes=devil::v6;
+            e.bankAngleDegrees=60;
+            e.blockModalFrequencyHz=177;
+            e.blockDampingRatio=.25f;
+        } else if(preset==VehiclePreset::Devil4){
+            config.cylinderCount=4;
+            config.engineDisplacementL=e.displacementL=1.48f;
+            config.peakTorqueNm=172;
+            e.firingOrder={1,3,2,4,5,6,7,8,9,10,11,12};
+        } else {
+            config.cylinderCount=8;
+            e.firingOrder=devil::crossPlane;
+            p.isolated=preset==VehiclePreset::Cobra;
+        }
+        p.cylinders=config.cylinderCount;
+        return;
+    }
     if (preset == VehiclePreset::Z31July) {
         // Fairlady_v0.6.0-r2, ApplyPreset(Fairlady300ZX). The common audio
         // parameters still have the original defaults. No 0.10.1 overrides.
@@ -419,16 +484,18 @@ struct BankVoice::State {
     std::unique_ptr<ProceduralAudioDSP> original;
     std::unique_ptr<VehicleEngineDsp> engine;
     std::unique_ptr<OASIS::GT94::V8> v8;
+    std::unique_ptr<OASIS::GT94::Fairlady<8>> archive;
     std::unique_ptr<VehicleCabin> cabin;
     static constexpr int block = 1024;
     std::array<EngineStems,block> stems{};
     std::array<float,block> mono{};
     explicit State(VehiclePreset preset) : id(preset) {
         if (!Oasis(id)) original=std::make_unique<ProceduralAudioDSP>(
-            48000.f, id == VehiclePreset::Z31July ? TurboModel::Housing06 : TurboModel::Flow10);
-        else if (id==VehiclePreset::GT94) {
-            v8=std::make_unique<OASIS::GT94::V8>();
-            cabin=std::make_unique<VehicleCabin>(EngineModel::PomonaV8);
+            48000.f, July(id) ? TurboModel::Housing06 : TurboModel::Flow10);
+        else if (GranTurismo(id)) {
+            if(id==VehiclePreset::GT94)archive=std::make_unique<OASIS::GT94::Fairlady<8>>();
+            else v8=std::make_unique<OASIS::GT94::V8>();
+            cabin=std::make_unique<VehicleCabin>(EngineModel::PomonaV8, bool(v8));
         } else engine=std::make_unique<VehicleEngineDsp>(EngineProfile(Entry(id).model));
     }
 };
@@ -478,7 +545,7 @@ void BankVoice::Render(float* stereo, std::size_t frames, const AudioControlFram
     }
     std::array<float,7> factor{};
     for(int i=0;i<7;++i)factor[i]=std::pow(10.f,p.busTrimDb[i]/20.f);
-    if(s.v8) {
+    if(s.cabin) {
         t.airGps=f.airFlowGps;
         t.fuelGps=f.fuelFlowGps;
         t.afr=t.fuelGps>.01f?t.airGps/t.fuelGps:14.7f;
@@ -498,9 +565,10 @@ void BankVoice::Render(float* stereo, std::size_t frames, const AudioControlFram
     for(std::size_t base=0;base<frames;base+=State::block) {
         const auto count=std::min<std::size_t>(State::block,frames-base);
         if(s.v8) s.v8->Render(std::span(s.stems).first(count),t);
+        else if(s.archive) s.archive->Render(std::span(s.stems).first(count),t);
         else s.engine->Render(std::span(s.mono).first(count),t);
         for(std::size_t i=0;i<count;++i) {
-            auto pair=s.v8?s.cabin->Tick(t,0,s.stems[i]):std::array<float,2>{s.mono[i],s.mono[i]};
+            auto pair=s.cabin?s.cabin->Tick(t,0,s.stems[i]):std::array<float,2>{s.mono[i],s.mono[i]};
             for(int ch=0;ch<2;++ch) {
                 const float y=std::clamp(gain*pair[ch],-1.f,1.f);
                 stereo[2*(base+i)+ch]=y;

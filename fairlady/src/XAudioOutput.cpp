@@ -1,4 +1,5 @@
 #include "XAudioOutput.h"
+#include "Reprise.h"
 
 #include <algorithm>
 #include <cmath>
@@ -105,8 +106,22 @@ void XAudioOutput::Select(VehiclePreset id, const AudioParameters& parameters) {
     auto fresh = std::make_shared<BankVoice>(id);
     std::lock_guard lock(stateMutex_);
     voice_.swap(fresh);
+    testFrame_=-1;
     control_ = {};
     ApplyParameters(parameters);
+}
+
+// Run the reference on the sound device clock, independently of GUI frame rate.
+// Return -1 at the end or when the driver takes over.
+float XAudioOutput::TestClock(bool run,bool shortTest,bool gallardo,float idle,float limit){
+    std::lock_guard lock(stateMutex_);
+    if(!run || testFrame_>=(shortTest?264000:1200000)){
+        testFrame_=-1;
+        return -1;
+    }
+    if(testFrame_<0)testFrame_=0;
+    shortTest_=shortTest;gallardo_=gallardo;testIdle_=idle;testLimit_=limit;
+    return float(testFrame_)/48000;
 }
 
 void XAudioOutput::SetParameters(const AudioParameters& parameters) {
@@ -204,7 +219,7 @@ void XAudioOutput::SetMixerTailDamping(bool master, AudioBus bus, float amount) 
 
 void XAudioOutput::ResetMixer() {
     std::lock_guard lock(stateMutex_);
-    parameters_.masterTrimDb = 12.0f;
+    parameters_.masterTrimDb = parameters_.cylinders?0.f:12.f;
     parameters_.busTrimDb.fill(0.0f);
     parameters_.busTrimDb[static_cast<std::size_t>(AudioBus::TireRoad)] = -20.0f;
     parameters_.busEnabled = {true, true, true, false, false, false, false};
@@ -447,6 +462,12 @@ bool XAudioOutput::SubmitSlot(BufferSlot& slot) {
         voice = voice_;
         control = control_;
         parameters = parameters_;
+        if(testFrame_>=0 && testFrame_<(shortTest_?264000:1200000)){
+            const float t=float(testFrame_)/48000;
+            control=shortTest_?FourthPass(t,parameters.engine.displacementL,parameters.cylinders):
+                Reprise(gallardo_,t,parameters.engine.displacementL,parameters.cylinders,testIdle_,testLimit_);
+            testFrame_+=int(monitor.size());
+        }
     }
 
     AudioMeters meters{};

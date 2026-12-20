@@ -214,6 +214,9 @@ void ProceduralAudioDSP::Reset() {
     dcLeft_ = dcRight_ = previousLeft_ = previousRight_ = 0.0f;
     for (auto& mixer : busMixerState_) mixer.Reset();
     masterMixerState_.Reset();
+    rightMaster_.Reset();
+    for(auto& m:sideMixer_)m.Reset();
+    split_={}; seat_={};
     for (std::size_t i = 0; i < kTurboTurbulenceBands; ++i) {
         turboNoiseState_[i] = 0x6d2b79f5u ^ static_cast<std::uint32_t>(0x9e3779b9u * (i + 1));
         turboNoiseLow_[i] = 0.0f;
@@ -424,7 +427,7 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
     AudioMeters localMeters{};
     double sumSquares = 0.0;
 
-    const int cylinderCount = std::clamp(target.cylinderCount, 1, static_cast<int>(kMaxCylinders));
+    const int cylinderCount = std::clamp(p.cylinders ? p.cylinders : target.cylinderCount, 1, static_cast<int>(kMaxCylinders));
     const float engineHzTarget = std::max(0.0f, target.rpm / 60.0f);
     const float perCylinderEventHz = engineHzTarget * 0.5f;
     const float totalEventHz = perCylinderEventHz * static_cast<float>(cylinderCount);
@@ -520,6 +523,17 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
         ConfigureMixerState(busMixerState_[bus], p.busMixer[bus]);
     }
     ConfigureMixerState(masterMixerState_, p.masterMixer);
+    const auto& recipe=p.pipes;
+    const bool devilVoice=p.cylinders!=0;
+    std::array<float,kAudioBusCount> gains{};
+    if(devilVoice){
+        split_.Prepare(recipe,p.exhaust.runnerLengthM,p.exhaust.wallLossNepersPerM);
+        seat_.Prepare(recipe);
+        ConfigureMixerState(rightMaster_,p.masterMixer);
+        for(auto& m:sideMixer_) ConfigureMixerState(m,p.busMixer[2]);
+        for(std::size_t i=0;i<kAudioBusCount;i++)
+            gains[i]=p.busEnabled[i]?DbToLinear(p.busTrimDb[i]):0;
+    }
 
     for (std::size_t frame = 0; frame < frames; ++frame) {
         const float c = target.engineRunning ? smoothCoeff : stopCoeff;
@@ -559,6 +573,7 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
         cyclePhase_ = Wrap01(cyclePhase_ + cycleHz / sampleRate_);
         localMeters.engineCycleDegrees = cyclePhase_ * 720.0f;
 
+        float split[2]{};
         float rawCylinderSource = 0.0f;
         float blockStructureSource = 0.0f;
         float exhaustCollectorInput = 0.0f;
@@ -617,6 +632,12 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
             exhaustCollectorInput += exhaustRunnerDelay_[static_cast<std::size_t>(cylinderIndex)].Process(
                 exhaustWave, exhaustRunnerDelaySamples) * exhaustRunnerLoss;
 
+            if(devilVoice){
+                const float age=720.f*Wrap01(cylinderPhase-exhaustEventPosition);
+                const float drive=devil::Valve(age,exhaustBase,smooth_.combustionLoad,exhaustAmplitude,recipe);
+                const int bank=p.engine.cylinderBank[cylinderIndex]==0?0:1;
+                split[bank]+=split_.Primary(cylinderIndex,drive,sampleRate_/GasSpeedOfSound(smooth_.exhaustTemperatureK));
+            }
             const float intakeEventPosition = 1.0f - p.engine.intakeValveEventDegreesBeforeFire / 720.0f;
             const float intakeBase = p.engine.waveform == CylinderWaveform::HarmonicBank
                 ? HarmonicBankWave(cylinderPhase - intakeEventPosition, p.engine)
@@ -1013,6 +1034,41 @@ void ProceduralAudioDSP::Generate(float* out, std::size_t frames,
         // below is a declared monitor calibration plus mixer trims; it does not
         // create or alter any mechanical source.
         const float referenceAmplitude = std::max(1.0e-5f, p.outputReferenceAmplitude);
+        if(devilVoice){
+            // Apply the regular channel strips before radiation. Bus 2 controls
+            // the common outlet and both side pipes, with independent EQ state.
+            buses[0]*=recipe.block; buses[1]*=recipe.intake; buses[2]*=recipe.common;
+            float core=0;
+            for(std::size_t i=0;i<buses.size();i++){
+                float x=ProcessMixerChannel(busMixerState_[i],p.busMixer[i],buses[i])*gains[i];
+                localMeters.busPeak[i]=std::max(localMeters.busPeak[i],std::abs(x*recipe.drive));
+                if(!p.isolated||i==0)core+=x;
+            }
+            const float travel=sampleRate_/std::sqrt(1.4f*287.f*std::max(smooth_.exhaustTemperatureK,295.f));
+            std::array<float,2> side{};
+            for(int i=0;i<2;i++){
+                auto y=split_.Exit(i,split[i],travel,recipe);
+                y=ProcessMixerChannel(sideMixer_[i],p.busMixer[2],y)*gains[2];
+                localMeters.busPeak[2]=std::max(localMeters.busPeak[2],std::abs(y*recipe.drive));
+                if(!p.isolated)side[i]=y;
+            }
+            auto pair=seat_.Tick(core,side,recipe);
+            if(p.isolated)pair.fill(core*recipe.drive*recipe.level);
+            const auto tap=std::min(std::size_t(p.monitorStage),kWaveStageCount-1);
+            const float probe=p.monitorStage==WaveStage::FinalMix?
+                .5f*(pair[0]+pair[1]):stages[tap]/referenceAmplitude;
+            if(monitorMono)monitorMono[frame]=ClampAudio(probe);
+            if(p.monitorSolo) pair.fill(probe*DbToLinear(p.monitorTrimDb));
+            for(int i=0;i<2;i++){
+                const float master=ProcessMixerChannel(i?rightMaster_:masterMixerState_,p.masterMixer,pair[i]);
+                float y=master*DbToLinear(p.masterTrimDb)*(.020f/referenceAmplitude);
+                if(std::abs(y)>.85f)y=std::copysign(.85f+.15f*std::tanh((std::abs(y)-.85f)/.15f),y);
+                out[frame*2+i]=p.muted?0.f:ClampAudio(y);
+                localMeters.masterPeak=std::max(localMeters.masterPeak,std::abs(out[frame*2+i]));
+                sumSquares+=.5*double(out[frame*2+i])*out[frame*2+i];
+            }
+            continue;
+        }
         float mono = 0.0f;
         for (std::size_t bus = 0; bus < buses.size(); ++bus) {
             const float calibrated = buses[bus] / referenceAmplitude;

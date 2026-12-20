@@ -31,6 +31,7 @@ public:
     void UpdateControl(const AudioControlFrame& control);
     [[nodiscard]] AudioParameters Parameters() const;
     void Select(VehiclePreset id, const AudioParameters& parameters);
+    float TestClock(bool run,bool shortTest,bool gallardo,float idle,float limit);
     void SetParameters(const AudioParameters& parameters);
     void SetBusTrimDb(AudioBus bus, float db);
     void SetMasterTrimDb(float db);
@@ -82,6 +83,9 @@ private:
     mutable std::mutex stateMutex_;
     AudioControlFrame control_{};
     AudioParameters parameters_{};
+    int testFrame_=-1;
+    bool shortTest_=false,gallardo_=false;
+    float testIdle_=850,testLimit_=6500;
     AudioMeters meters_{};
     std::vector<float> waveform_;
 

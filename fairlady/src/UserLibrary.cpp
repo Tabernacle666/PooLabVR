@@ -1,4 +1,5 @@
 #include "UserLibrary.h"
+#include "Workshop.h"
 
 #include <algorithm>
 #include <chrono>
@@ -205,6 +206,41 @@ std::filesystem::path UserLibrary::VehiclesRoot() const { return root_ / L"Vehic
 std::filesystem::path UserLibrary::ComponentPath(const std::wstring& vehicleId,
                                                  ReferenceComponent component) const {
     return ReferencesRoot() / vehicleId / ComponentFileName(component);
+}
+
+namespace {
+// Independent versioned snapshot, including cylinder count and the dyno.
+// Do not extend the payload of historical single-component references.
+constexpr auto workshopId=static_cast<ReferenceComponent>(0x44455631u);
+struct Snapshot {
+    AudioParameters audio;
+    PowertrainConfig config;
+};
+std::filesystem::path SlotName(int slot){
+    return L"Devil-v1-"+std::to_wstring(slot)+L".bin";
+}
+}
+bool UserLibrary::SaveWorkshop(const std::wstring& id,int slot,const AudioParameters& p,const PowertrainConfig& c) const{
+    if(slot<0||slot>2||!p.cylinders)return false;
+    Snapshot snapshot{p,c};
+    snapshot.audio.monitorSolo=false;
+    snapshot.audio.muted=false;
+    return WritePayload(ReferencesRoot()/id/SlotName(slot),workshopId,snapshot);
+}
+bool UserLibrary::LoadWorkshop(const std::wstring& id,int slot,AudioParameters& p,PowertrainConfig& c) const{
+    Snapshot snapshot{};
+    if(slot<0||slot>2||!ReadPayload(ReferencesRoot()/id/SlotName(slot),workshopId,snapshot))return false;
+    auto& a=snapshot.audio;
+    if(a.cylinders<1||a.cylinders>12||snapshot.config.gearCount!=c.gearCount)return false;
+    for(auto k:Workshop(a,snapshot.config))
+        if(!std::isfinite(*k.value)||*k.value<k.low||*k.value>k.high)return false;
+    for(int i=0;i<12;i++){
+        if(!(std::abs(a.engine.ignitionPhaseTrimDegrees[i])<=90)||
+            !(a.pipes.trim[i]>=-.25f && a.pipes.trim[i]<=.35f))return false;
+    }
+    SyncEngine(a,snapshot.config);
+    p=a;c=snapshot.config;
+    return true;
 }
 
 bool UserLibrary::ApplyDefaults(const std::wstring& vehicleId, AudioParameters& p) const {

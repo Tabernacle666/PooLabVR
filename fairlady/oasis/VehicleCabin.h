@@ -68,6 +68,7 @@ class VehicleCabin {
     std::uint32_t seed=0x9465;
     float Noise(){seed=seed*1664525u+1013904223u;return float(seed>>8)/8388608.f-1.f;}
     EngineModel model;
+    bool devilVoice;
     Source motor,tail[2],compressor;
     Filter seal,inside,side,forward,aperture,road,paved,slip,wind,rpm,shaft,charge,rich,fluid;
     Filter ventLow,ductLow,buffet,bus[8],rubber[2],air[2],body,thump,rumble[2],caseLow,boxLow;
@@ -75,7 +76,7 @@ class VehicleCabin {
     Stereo previous{},hp{};
     int lastGear=-1;
 public:
-    explicit VehicleCabin(EngineModel m):model(m){}
+    explicit VehicleCabin(EngineModel m,bool devil=true):model(m),devilVoice(devil){}
     std::array<float,2> Tick(const EngineTelemetry& t,float mono,
                              EngineStems engine={}){
         const auto cab=Cabin(model,t.cabin);
@@ -102,7 +103,7 @@ public:
         if(model==EngineModel::PomonaV8){
             // The duct has already radiated its pressure wave. There is
             // no separate shaft oscillator, artificial vent or intake hiss.
-            const float nose=gain[0]*engine.block+gain[1]*(.21f*engine.intake);
+            const float nose=gain[0]*engine.block+gain[1]*((devilVoice?1.f:.21f)*engine.intake);
             out.Add(motor.Tick(nose,pan,front,wall,pass(cab.engine)));
             // Pressure in the charge system is not sound pressure at the
             // listener. Two acoustic high passes reject bulk surge flow.
@@ -112,9 +113,10 @@ public:
             for(int bank=0;bank<2;++bank){
                 const float x=bank?engine.otherTail:engine.exhaust;
                 const float bass=rumble[bank].Tick(x,.028f);
-                const float rear=gain[3]*(x+(1.f+fuel*2.f)*bass);
-                const float direction=-.94f*pan+(bank?.32f:-.32f)*front;
-                out.Add(tail[bank].Tick(rear*10.f,direction,-front,wall,pass(cab.tail)));
+                const float rear=gain[3]*(x+(devilVoice?fuel*.35f:1.f+fuel*2.f)*bass);
+                const float direction=devilVoice?-.75f*pan+(bank?.65f:-.65f)*front:
+                    -.94f*pan+(bank?.32f:-.32f)*front;
+                out.Add(tail[bank].Tick(rear*(devilVoice?.82f:10.f),direction,-front,wall,pass(cab.tail)));
             }
         }else{
             out.Add(motor.Tick(gain[0]*mono,pan,front,wall,pass(cab.engine)));

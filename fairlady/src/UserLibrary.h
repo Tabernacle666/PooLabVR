@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "ProceduralAudioDSP.h"
+#include "PowertrainSimulation.h"
 
 namespace fairlady {
 
@@ -52,6 +53,8 @@ public:
     [[nodiscard]] std::filesystem::path ReferencesRoot() const;
     [[nodiscard]] std::filesystem::path VehiclesRoot() const;
 
+    bool SaveWorkshop(const std::wstring& id,int slot,const AudioParameters& p,const PowertrainConfig& c) const;
+    bool LoadWorkshop(const std::wstring& id,int slot,AudioParameters& p,PowertrainConfig& c) const;
     bool ApplyDefaults(const std::wstring& vehicleId, AudioParameters& parameters) const;
     bool SaveComponent(const std::wstring& vehicleId, ReferenceComponent component,
                        const AudioParameters& parameters) const;

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include "Devil.h"
 
 namespace fairlady {
 
@@ -253,6 +254,11 @@ struct AudioParameters {
     ConverterWaveConfig converter{};
     TransmissionWaveConfig transmission{};
     RoadWaveConfig road{};
+    // Separate extension. EngineWaveConfig and all historical component files
+    // keep their original binary layout.
+    devil::Recipe pipes{};
+    int cylinders=0; // 0 = unchanged original routing
+    bool isolated=false;
 };
 
 struct AudioControlFrame {
@@ -453,7 +459,9 @@ private:
     float previousLeft_ = 0.0f;
     float previousRight_ = 0.0f;
     std::array<MixerProcessState, kAudioBusCount> busMixerState_{};
-    MixerProcessState masterMixerState_{};
+    MixerProcessState masterMixerState_{},rightMaster_{},sideMixer_[2]{};
+    devil::Pipes split_{};
+    devil::Seat seat_{};
     static constexpr std::size_t kTurboTurbulenceBands = 8;
     std::array<std::uint32_t, kTurboTurbulenceBands> turboNoiseState_{};
     std::array<float, kTurboTurbulenceBands> turboNoiseLow_{};

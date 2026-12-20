@@ -1,4 +1,6 @@
 #include "FairladyApp.h"
+#include "Workshop.h"
+#include "Reprise.h"
 
 #include <algorithm>
 #include <cmath>
@@ -485,7 +487,7 @@ int FairladyApp::Run(HINSTANCE instance, int showCommand) {
     audio_.Initialize(); // Non-fatal: the visual/mechanical lab remains usable without an audio device.
     RefreshVehicleAssetPacks();
     activeVisualPackIndex_ = -1;
-    ApplyPreset(VehiclePreset::Z31July);
+    ApplyPreset(VehiclePreset::Viper);
     activeView_ = AppView::Bank;
     DragAcceptFiles(hwnd_, TRUE);
     lastFrame_ = std::chrono::steady_clock::now();
@@ -729,10 +731,10 @@ void FairladyApp::Update(float dt) {
     if (activeView_ == AppView::Bank) {
         if (edges & 0x4000) usePersonal_ = !usePersonal_;
         if (edges & 1) selection_ = std::max(0, selection_-4);
-        if (edges & 2) selection_ = std::min(int(std::size(bank))-1, selection_+4);
+        if (edges & 2) selection_ = std::min(int(std::size(cards))-1, selection_+4);
         if (edges & 4) selection_ = std::max(0, selection_-1);
-        if (edges & 8) selection_ = std::min(int(std::size(bank))-1, selection_+1);
-        if (edges & 0x1000) Choose(bank[selection_].preset);
+        if (edges & 8) selection_ = std::min(int(std::size(cards))-1, selection_+1);
+        if (edges & 0x1000) Choose(cards[selection_]);
     } else if (edges & 0x2000) activeView_ = AppView::Bank;
     float throttle = focused && pad.connected ? pad.rightTrigger : 0.f;
     float brake = focused && pad.connected ? pad.leftTrigger : 0.f;
@@ -751,7 +753,16 @@ void FairladyApp::Update(float dt) {
         simulation_.Update(step);
         accumulator -= step;
     }
+    const auto& c=simulation_.Config();
+    const bool shortTest=activePreset_==VehiclePreset::Cobra;
+    const bool run=reprise_>=0 && activeView_==AppView::DevilLab && throttle<=.03f && brake<=.03f;
     audio_.UpdateControl(Capture(simulation_));
+    reprise_=audio_.TestClock(run,shortTest,activePreset_==VehiclePreset::Gallardo,c.idleRpm,c.redlineRpm);
+    if(reprise_>=0){
+        auto f=shortTest?FourthPass(reprise_,c.engineDisplacementL,c.cylinderCount):
+            Reprise(activePreset_==VehiclePreset::Gallardo,reprise_,c.engineDisplacementL,c.cylinderCount,c.idleRpm,c.redlineRpm);
+        repriseRpm_=f.rpm;
+    }
 
     animationTime_ += dt;
     referenceToastSeconds_ = std::max(0.0f, referenceToastSeconds_ - dt);
@@ -775,6 +786,8 @@ void FairladyApp::Render() {
     DrawTopBar();
     if (activeView_ == AppView::Bank) {
         DrawBank();
+    } else if(activeView_==AppView::DevilLab && Devil(activePreset_)){
+        DrawDevil();
     } else if (Oasis(activePreset_) && (activeView_ == AppView::Mixer || activeView_ == AppView::WaveLab)) {
         DrawOasis();
     } else if (activeView_ == AppView::Drive) {
@@ -815,7 +828,7 @@ void FairladyApp::DrawTopBar() {
     DrawText(L"FL", D2D1::RectF(16, 10, 62, 60), fontTitle_.Get(), brushBronze_.Get(),
              DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     DrawText(L"Fairlady Lab", D2D1::RectF(76, 10, 238, 39), fontTitle_.Get(), brushText_.Get());
-    DrawText(activePreset_==VehiclePreset::Z31July ? L"OASIS  /  0.6.0-r2" : L"OASIS  /  0.10.1", D2D1::RectF(76, 40, 250, 63), fontSmall_.Get(), brushMuted_.Get());
+    DrawText(July(activePreset_) ? L"OASIS  /  0.6.0-r2" : L"OASIS  /  0.10.1", D2D1::RectF(76, 40, 250, 63), fontSmall_.Get(), brushMuted_.Get());
 
     struct Tab { const wchar_t* label; AppView view; float width; };
     const std::array<Tab, 8> tabs{{
@@ -849,7 +862,7 @@ void FairladyApp::DrawTopBar() {
         }};
         float wx = 1240.0f;
         for (const auto& tab : waveTabs) {
-            if (tab.page == WaveLabPage::TurboFlow && activePreset_ == VehiclePreset::Z31July) {
+            if (tab.page == WaveLabPage::TurboFlow && July(activePreset_)) {
                 wx += 136.0f;
                 continue;
             }
@@ -861,6 +874,7 @@ void FairladyApp::DrawTopBar() {
             wx += 136.0f;
         }
     } else {
+        if(Devil(activePreset_))DrawRoundedButton(D2D1::RectF(1233,12,1314,58),L"F9 DEVIL",true,activeView_==AppView::DevilLab);
         const D2D1_RECT_F preset = D2D1::RectF(1318, 14, 1780, 56);
         DrawPanel(preset, 3.0f);
         DrawText(PresetName(), D2D1::RectF(1332, 14, 1750, 56), fontBody_.Get(), brushText_.Get(),
@@ -1169,8 +1183,8 @@ void FairladyApp::DrawBottomPanel() {
 
 namespace {
 D2D1_RECT_F RecipeCard(int i) {
-    float x=42.f+464.f*(i%4), y=222.f+144.f*(i/4);
-    return D2D1::RectF(x,y,x+444,y+132);
+    float x=42.f+464.f*(i%4), y=218.f+122.f*(i/4);
+    return D2D1::RectF(x,y,x+444,y+115);
 }
 D2D1_RECT_F MixTrack(int i) {
     float x=60.f+916.f*(i%2), y=530.f+93.f*(i/2);
@@ -1194,30 +1208,30 @@ void FairladyApp::DrawBank() {
     DrawRoundedButton(D2D1::RectF(1480,106,1878,161),L"Mes réglages enregistrés",true,usePersonal_);
     DrawText(usePersonal_ ? L"Les réglages absents prennent les valeurs d’origine." : L"Les réglages personnels restent intacts.",
              D2D1::RectF(1128,174,1878,210),fontBody_.Get(),brushMuted_.Get());
-    for(int i=0;i<int(std::size(bank));++i) {
-        const auto& item=bank[i];
+    for(int i=0;i<int(std::size(cards));++i) {
+        const auto& item=Entry(cards[i]);
         auto card=RecipeCard(i);
         bool selected=i==selection_ || PointInRect(mouseLogicalX_,mouseLogicalY_,card);
         DrawPanel(card,5,selected);
         bool oasis=Oasis(item.preset);
-        float x=card.left+22,y=card.top+10;
+        float x=card.left+22,y=card.top+5;
         const wchar_t* version = oasis ? L"OASIS" :
-            item.preset == VehiclePreset::Z31July ? L"FAIRLADY   /   0.6.0-r2" : L"FAIRLADY   /   0.10.1";
+            Devil(item.preset) ? L"DEVIL   /   F9  ATELIER" : item.preset == VehiclePreset::Z31July ? L"FAIRLADY   /   0.6.0-r2" : L"FAIRLADY   /   0.10.1";
         DrawText(version,D2D1::RectF(x,y,card.right-46,y+25),
                  fontSmall_.Get(),oasis?brushGreen_.Get():brushBronze_.Get());
         if(activePreset_==item.preset && simulation_.State().engineRunning)
             DrawStatusDot(card.right-27,y+10,true);
         DrawText(item.name,D2D1::RectF(x,y+29,card.right-10,y+71),
                  fontTitle_.Get(),selected?brushBronze_.Get():brushText_.Get());
-        DrawText(item.detail,D2D1::RectF(x,y+76,card.right-12,y+114),fontBody_.Get(),brushMuted_.Get());
+        DrawText(item.detail,D2D1::RectF(x,y+72,card.right-12,y+108),fontBody_.Get(),brushMuted_.Get());
     }
-    DrawText(L"F1   Conduite      F2   Mécanique      F3   Son      F4   Banc      F5   Mixage      F6   Banque      F7   Réglages      F8   Visuels",
+    DrawText(L"F1   Conduite      F2   Mécanique      F3   Son      F4   Banc      F5   Mixage      F6   Banque      F7   Réglages      F8   Visuels      F9   Atelier Devil",
              D2D1::RectF(44,950,1878,994),fontBody_.Get(),brushMuted_.Get());
 }
 
 void FairladyApp::DrawOasis() {
     const auto p=audio_.Parameters();
-    const bool gt=activePreset_==VehiclePreset::GT94;
+    const bool gt=GranTurismo(activePreset_);
     DrawPanel(D2D1::RectF(12,82,1908,1008),4);
     DrawText(VehicleCaption(),D2D1::RectF(42,106,1280,151),fontTitle_.Get(),brushText_.Get());
     DrawText(L"DSP OASIS   /   Régime et charge du banc Fairlady   /   F4 pour régler la pente et la résistance",
@@ -1249,6 +1263,7 @@ void FairladyApp::DrawFooter() {
     DrawRoundedButton(D2D1::RectF(1120,1028,1225,1070),L"Plat",true);
     std::wstring text=Fixed(ps.rpm)+L" tr/min     "+Fixed(simulation_.SpeedKmh(),1)+L" km/h     "+
         (ps.engineRunning?L"F6  Banque":L"Entrée  Démarrer");
+    if(reprise_>=0)text=L"Reprise  ·  "+Fixed(repriseRpm_)+L" tr/min";
     if (referenceToastSeconds_>0.f) text=referenceToast_;
     if (!audio_.IsAvailable()) text=L"Audio indisponible";
     else if (audio_.Parameters().muted) text=L"Muet   ·   M pour réactiver";
@@ -1256,7 +1271,127 @@ void FairladyApp::DrawFooter() {
              DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
 }
 
+namespace {
+D2D1_RECT_F RowBox(float x,float y,float step,int i,float height=46){
+    x+=i*step;
+    return D2D1::RectF(x,y,x+step-8,y+height);
+}
+D2D1_RECT_F DevilTrack(int i){
+    if(i<0)return i==-1?D2D1::RectF(565,353,1170,380):D2D1::RectF(1240,353,1860,380);
+    const float x=54.f+930.f*(i%2),y=453.f+100.f*(i/2);
+    return D2D1::RectF(x,y,x+878,y+23);
+}
+int Decimals(float span){return span<.1f?5:span<=2?3:span<=20?2:span<=200?1:0;}
+}
+void FairladyApp::DrawDevil(){
+    auto p=audio_.Parameters();
+    auto& c=simulation_.Config();
+    auto knobs=Workshop(p,c);
+    DrawPanel(D2D1::RectF(18,82,1902,1006),5);
+    const wchar_t* tabs[]={L"1   BLOC",L"2   SOUFFLE",L"3   TUYAUX",L"4   ÉCOUTE",L"5   BANC"};
+    for(int i=0;i<5;i++)DrawRoundedButton(RowBox(40,98,190,i),tabs[i],true,devilPage_==i);
+    DrawRoundedButton(RowBox(1000,98,213,0),p.isolated?L"Bloc seul":L"Mix complet",true,p.isolated);
+    DrawRoundedButton(RowBox(1215,98,165,0),c.turboEnabled?L"Turbo":L"Atmosphérique",true,c.turboEnabled);
+    DrawRoundedButton(RowBox(1380,98,267,0),reprise_>=0?L"Arrêter la reprise":activePreset_==VehiclePreset::Cobra?L"Passage 4  ·  5,5 s":L"Reprise  ·  25 s",true,reprise_>=0);
+    DrawRoundedButton(RowBox(1647,98,240,0),L"Réglages usine",true);
+    DrawText(L"Cylindres",D2D1::RectF(45,184,190,217),fontHeader_.Get(),brushText_.Get());
+    DrawText(L"Allumage",D2D1::RectF(45,253,190,287),fontHeader_.Get(),brushText_.Get());
+    for(int i=0;i<12;i++){
+        DrawRoundedButton(RowBox(190,170,68,i),std::to_wstring(i+1),true,p.cylinders==i+1);
+        if(i<p.cylinders){
+            const int id=p.engine.firingOrder[i];
+            DrawRoundedButton(RowBox(190,239,68,i),std::to_wstring(id),true,id==selectedCylinder_+1);
+            DrawRoundedButton(RowBox(1050,170,69,i),std::to_wstring(i+1)+(p.engine.cylinderBank[i]?L"D":L"G"),true,selectedCylinder_==i);
+        }
+    }
+    DrawText(L"Cliquer sur un rang pour échanger deux cylindres. En haut à droite, choisir le cylindre à régler.",
+             D2D1::RectF(1050,249,1880,287),fontBody_.Get(),brushMuted_.Get());
+    DrawText(L"Cylindre "+std::to_wstring(selectedCylinder_+1),D2D1::RectF(45,335,205,373),fontTitle_.Get(),brushBronze_.Get());
+    const bool right=p.engine.cylinderBank[selectedCylinder_]!=0;
+    DrawRoundedButton(RowBox(220,330,145,0),L"Gauche",true,!right);
+    DrawRoundedButton(RowBox(220,330,145,1),L"Droite",true,right);
+    const float phase=p.engine.ignitionPhaseTrimDegrees[selectedCylinder_],trim=p.pipes.trim[selectedCylinder_];
+    DrawParameterSlider(DevilTrack(-1),L"PHASE   −90 à +90°",(phase+90)/180,Fixed(phase,1)+L"°");
+    DrawParameterSlider(DevilTrack(-2),L"TUBE   −25 à +35 cm",(trim+.25f)/.6f,Fixed(100*trim,1)+L" cm");
+    for(int i=0;i<10;i++){
+        const auto k=knobs[devilPage_*10+i];
+        const auto bar=DevilTrack(i);
+        const int precision=Decimals(k.high-k.low);
+        DrawParameterSlider(bar,k.label,k.Fraction(),Fixed(*k.value,precision)+L" "+k.unit);
+        DrawText(std::wstring(k.part)+L"    ·    "+Fixed(k.low,precision)+L" à "+Fixed(k.high,precision)+L" "+k.unit,
+            D2D1::RectF(bar.left+180,bar.top-21,bar.right-142,bar.top),fontSmall_.Get(),brushBronze_.Get());
+        DrawText(k.effect,D2D1::RectF(bar.left,bar.bottom+6,bar.right,bar.bottom+33),fontBody_.Get(),brushMuted_.Get());
+    }
+    for(int i=0;i<3;i++)DrawRoundedButton(RowBox(44,937,82,i),std::wstring(1,wchar_t(L'A'+i)),true,i==devilSlot_);
+    DrawRoundedButton(RowBox(300,937,185,0),L"Sauver",true);
+    DrawRoundedButton(RowBox(300,937,185,1),L"Charger",true);
+    DrawText(reprise_>=0?L"Banc de reprise   ·   "+Fixed(reprise_,1)+L" s   ·   "+Fixed(repriseRpm_)+L" tr/min   ·   Espace pour reprendre la main":
+        L"Copies personnelles par moteur   ·   F3  Harmoniques et silencieux   ·   F5  Mixage   ·   F6  Banque",
+        D2D1::RectF(699,945,1870,986),fontHeader_.Get(),brushText_.Get());
+}
+void FairladyApp::ClickDevil(float x,float y){
+    auto p=audio_.Parameters();
+    auto& c=simulation_.Config();
+    auto hit=[&](D2D1_RECT_F r){return PointInRect(x,y,r);};
+    for(int i=0;i<5;i++)if(hit(RowBox(40,98,190,i))){devilPage_=i;return;}
+    if(hit(RowBox(1000,98,213,0)))p.isolated=!p.isolated;
+    else if(hit(RowBox(1215,98,165,0)))c.turboEnabled=!c.turboEnabled;
+    else if(hit(RowBox(1380,98,267,0))){
+        pedal_=0;
+        reprise_=reprise_<0?0.f:-1.f;
+        return;
+    }else if(hit(RowBox(1647,98,240,0))){
+        const bool personal=usePersonal_;
+        usePersonal_=false;
+        ApplyPreset(activePreset_);
+        usePersonal_=personal;
+        simulation_.StartEngine();
+        return;
+    }else if(hit(RowBox(300,937,185,0))){
+        referenceToast_=userLibrary_.SaveWorkshop(ActiveVehicleId(),devilSlot_,p,c)?
+            L"Copie personnelle enregistrée":L"Échec de l’enregistrement";
+        referenceToastSeconds_=3;
+        return;
+    }else if(hit(RowBox(300,937,185,1))){
+        bool ok=userLibrary_.LoadWorkshop(ActiveVehicleId(),devilSlot_,p,c);
+        if(ok){selectedCylinder_=0;reprise_=-1;audio_.SetParameters(p);}
+        referenceToast_=ok?L"Copie chargée":L"Copie absente ou incompatible";
+        referenceToastSeconds_=3;
+        return;
+    }
+    for(int i=0;i<3;i++)if(hit(RowBox(44,937,82,i))){devilSlot_=i;return;}
+    for(int i=0;i<12;i++){
+        if(hit(RowBox(190,170,68,i))){
+            ResizeEngine(p,c,i+1);
+            selectedCylinder_=std::min(selectedCylinder_,i);
+        }
+        if(i>=p.cylinders)continue;
+        if(hit(RowBox(1050,170,69,i))){selectedCylinder_=i;return;}
+        if(hit(RowBox(190,239,68,i))){audio_.CycleFiringOrderSlot(i,p.cylinders);return;}
+    }
+    for(int i=0;i<2;i++)if(hit(RowBox(220,330,145,i)))p.engine.cylinderBank[selectedCylinder_]=i;
+    for(int i=-2;i<10;i++){
+        auto bar=DevilTrack(i);
+        bar.top-=8;bar.bottom+=8;
+        if(hit(bar)){labDrag_=100+i;SetCapture(hwnd_);DriveSlider(x);return;}
+    }
+    audio_.SetParameters(p);
+}
+void FairladyApp::MoveDevil(float x,int i){
+    if(activeView_!=AppView::DevilLab||!Devil(activePreset_))return;
+    auto p=audio_.Parameters();
+    auto& c=simulation_.Config();
+    const auto bar=DevilTrack(i);
+    const float v=std::clamp((x-bar.left)/(bar.right-bar.left),0.f,1.f);
+    if(i==-1)p.engine.ignitionPhaseTrimDegrees[selectedCylinder_]=std::round(180*v)-90;
+    else if(i==-2)p.pipes.trim[selectedCylinder_]=(std::round(600*v)-250)/1000.f;
+    else Workshop(p,c)[devilPage_*10+i].Move(v);
+    SyncEngine(p,c);
+    audio_.SetParameters(p);
+}
+
 void FairladyApp::DriveSlider(float x) {
+    if(labDrag_>=98){MoveDevil(x,labDrag_-100);return;}
     if(labDrag_==0) {
         pedal_=std::clamp((x-32.f)/405.f,0.f,1.f);
         if(pedal_>0 && simulation_.CanStart() && !simulation_.State().engineRunning)simulation_.StartEngine();
@@ -1268,7 +1403,7 @@ void FairladyApp::DriveSlider(float x) {
         const auto r=MixTrack(i);
         float value=std::clamp(2.f*(x-r.left)/(r.right-r.left)-1.f,-1.f,1.f);
         if(std::abs(value)<.02f)value=0;
-        float range=activePreset_!=VehiclePreset::GT94 && i>=3 && i<=6?6.f:20.f;
+        float range=!GranTurismo(activePreset_) && i>=3 && i<=6?6.f:20.f;
         if(i==7)audio_.SetMasterTrimDb(value*range);
         else audio_.SetBusTrimDb(static_cast<AudioBus>(i),value*range);
     }
@@ -2859,10 +2994,13 @@ void FairladyApp::OnLeftButtonDown(float x, float y) {
     if (PointInRect(x, y, D2D1::RectF(884, 8, 1004, 62))) { activeView_ = AppView::Bank; return; }
     if (PointInRect(x, y, D2D1::RectF(1116, 8, 1228, 62))) { activeView_ = AppView::Vehicles; return; }
     if (PointInRect(x, y, D2D1::RectF(1008, 8, 1112, 62))) { activeView_ = AppView::System; return; }
+    if(Devil(activePreset_)&&activeView_!=AppView::WaveLab&&PointInRect(x,y,D2D1::RectF(1233,12,1314,58))){
+        activeView_=AppView::DevilLab;return;
+    }
     if (activeView_ == AppView::WaveLab && !Oasis(activePreset_)) {
         if (PointInRect(x, y, D2D1::RectF(1240, 14, 1372, 56))) { waveLabPage_ = WaveLabPage::EngineSource; return; }
         if (PointInRect(x, y, D2D1::RectF(1376, 14, 1508, 56))) { waveLabPage_ = WaveLabPage::WavePath; return; }
-        if (activePreset_ != VehiclePreset::Z31July && PointInRect(x, y, D2D1::RectF(1512, 14, 1644, 56))) { waveLabPage_ = WaveLabPage::TurboFlow; selectedAudioBus_ = AudioBus::TurboHousing; physicalParameterPage_ = 0; return; }
+        if (!July(activePreset_) && PointInRect(x, y, D2D1::RectF(1512, 14, 1644, 56))) { waveLabPage_ = WaveLabPage::TurboFlow; selectedAudioBus_ = AudioBus::TurboHousing; physicalParameterPage_ = 0; return; }
         if (PointInRect(x, y, D2D1::RectF(1648, 14, 1780, 56))) { waveLabPage_ = WaveLabPage::Radiators; return; }
     } else if (PointInRect(x, y, D2D1::RectF(1318, 14, 1780, 56))) {
         activeView_ = AppView::Bank;
@@ -2879,11 +3017,12 @@ void FairladyApp::OnLeftButtonDown(float x, float y) {
         else if (x>=1120 && x<=1225) simulation_.Config().roadGradePercent=0.f;
         return;
     }
+    if(activeView_==AppView::DevilLab&&Devil(activePreset_)){ClickDevil(x,y);return;}
     if(activeView_==AppView::Bank) {
         if(PointInRect(x,y,D2D1::RectF(1128,106,1460,161)))usePersonal_=false;
         if(PointInRect(x,y,D2D1::RectF(1480,106,1878,161)))usePersonal_=true;
-        for(int i=0;i<int(std::size(bank));++i) {
-            if(PointInRect(x,y,RecipeCard(i))) {Choose(bank[i].preset);return;}
+        for(int i=0;i<int(std::size(cards));++i) {
+            if(PointInRect(x,y,RecipeCard(i))) {Choose(cards[i]);return;}
         }
         return;
     }
@@ -3436,6 +3575,10 @@ void FairladyApp::OnMouseMove(float x, float y) {
         } else {
             const int slot = physicalParameterPage_ * 5 + audioSliderDragging_;
             audio_.SetPhysicalParameter(selectedAudioBus_, slot, normalized);
+            if(Devil(activePreset_)){
+                auto p=audio_.Parameters();
+                SyncEngine(p,simulation_.Config());
+            }
         }
         return;
     }
@@ -3608,7 +3751,9 @@ const wchar_t* FairladyApp::ActiveVehicleAsset(bool brick) const {
 
 void FairladyApp::ApplyPreset(VehiclePreset preset) {
     activePreset_ = preset;
-    selection_ = int(preset);
+    selection_=0;
+    for(int i=0;i<int(std::size(cards));i++)if(cards[i]==preset)selection_=i;
+    reprise_=-1;devilSlot_=0;
     pedal_ = 0.f;
     labDrag_ = -1;
     selectedCylinder_ = 0;
@@ -3619,7 +3764,10 @@ void FairladyApp::ApplyPreset(VehiclePreset preset) {
     PowertrainConfig config{};
     AudioParameters audioParams{};
     BuildFactoryPreset(preset, config, audioParams);
-    const bool loadedUserDefaults = usePersonal_ && userLibrary_.ApplyDefaults(ActiveVehicleId(), audioParams);
+    const bool loadedUserDefaults=usePersonal_ &&
+        ((Devil(preset)&&userLibrary_.LoadWorkshop(ActiveVehicleId(),0,audioParams,config))||
+         userLibrary_.ApplyDefaults(ActiveVehicleId(),audioParams));
+    if(Devil(preset))SyncEngine(audioParams,config);
 
     simulation_.Config() = config;
     simulation_.Reset();
@@ -3702,6 +3850,7 @@ void FairladyApp::RestoreFactoryComponent() {
             current.masterMixer = factory.masterMixer;
             break;
     }
+    if(Devil(activePreset_))SyncEngine(current,simulation_.Config());
     audio_.SetParameters(current);
     // Reverting an audition must not delete the saved reference.
     referenceToast_ = std::wstring(UserLibrary::ComponentDisplayName(component)) + L" restored to immutable factory reference.";
@@ -3749,7 +3898,7 @@ void FairladyApp::ActivateVehicleAssetPack(int index) {
     activeVisualPackIndex_ = index;
     selectedVehiclePackIndex_ = index;
     const auto& pack = vehicleAssetPacks_[static_cast<std::size_t>(index)];
-    VehiclePreset base = VehiclePreset::Fairlady300ZX;
+    VehiclePreset base = VehiclePreset::Z31July;
     if (pack.basePreset.find(L"6BT") != std::wstring::npos) base = VehiclePreset::ChevyK10_6BT59;
     else if (pack.basePreset.find(L"6.2") != std::wstring::npos || pack.basePreset.find(L"62IDI") != std::wstring::npos) base = VehiclePreset::ChevyK10_62IDI;
     else if (pack.basePreset.find(L"K10") != std::wstring::npos) base = VehiclePreset::ChevyK10_1978;
@@ -3938,12 +4087,13 @@ LRESULT FairladyApp::HandleMessage(HWND hwnd, UINT message, WPARAM wParam, LPARA
             if (wParam == VK_F5) { activeView_ = AppView::Mixer; return 0; }
             if (wParam == VK_F6) { activeView_ = AppView::Bank; return 0; }
             if (wParam == VK_F8) { activeView_ = AppView::Vehicles; return 0; }
-            if (wParam == VK_SPACE) { pedal_ = 0; return 0; }
+            if(wParam==VK_F9 && Devil(activePreset_)){activeView_=AppView::DevilLab;return 0;}
+            if (wParam == VK_SPACE) { reprise_=-1;pedal_ = 0; return 0; }
             if (activeView_ == AppView::Bank) {
-                if (wParam == VK_RETURN) { Choose(bank[selection_].preset); return 0; }
+                if (wParam == VK_RETURN) { Choose(cards[selection_]); return 0; }
                 if (wParam == VK_LEFT || wParam == VK_RIGHT || wParam == VK_UP || wParam == VK_DOWN) {
                     const int delta = wParam == VK_LEFT ? -1 : wParam == VK_RIGHT ? 1 : wParam == VK_UP ? -4 : 4;
-                    selection_ = std::clamp(selection_+delta,0,int(std::size(bank))-1);
+                    selection_ = std::clamp(selection_+delta,0,int(std::size(cards))-1);
                     return 0;
                 }
             }
