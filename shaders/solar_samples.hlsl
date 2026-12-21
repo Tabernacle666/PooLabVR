@@ -133,10 +133,13 @@ SolarReceiver SolarReadReceiver(Texture2DArray<float> depth,uint2 pixel,uint vie
 bool SolarCompatible(SolarReceiver a,SolarReceiver b){
     if(!a.valid||!b.valid||a.receiver!=b.receiver||dot(a.n,b.n)<.999f)return false;
     const float footprint=max(a.footprint,b.footprint);
-    const float3 delta=a.p-b.p;
-    const float limit=3.f*footprint+0.116504854f;
+    // A single rig material can span several different panels. Compare
+    // precise ray-space positions before sharing a visibility witness.
+    const float3 delta=SolarRig(a.receiver)?a.tracePoint-b.tracePoint:a.p-b.p;
+    const float tolerance=2.f*SolarBias(a.receiver,footprint);
+    const float limit=3.f*footprint+tolerance;
     return dot(delta,delta)<=limit*limit&&
-        abs(dot(delta,a.n))<=0.116504854f+.05f*footprint&&
+        abs(dot(delta,a.n))<=tolerance+.05f*footprint&&
         dot(SolarDirection(a.p),SolarDirection(b.p))>.99999f;
 }
 // A shared light-space table, independent of the projected screen coordinates.
@@ -252,14 +255,15 @@ float SolarTraceReceiver(inout SolarReceiver r,uint view,uint sample){
     // object crosses the reorder point, and compute shaders see no intrinsic.
     if(param2==2u)dx::MaybeReorderThread(hasHint?1u:0u,1u);
 #endif
-    RayDesc ray;ray.Origin=r.p+r.n*0.0582524271f;ray.Direction=SolarDirection(r.p);
-    ray.TMin=0.0582524271f;ray.TMax=SolarTraceLimit(ray.Origin,ray.Direction);
-    ray.Origin=r.tracePoint+r.n*0.0582524271f;
+    const float bias=SolarBias(r.receiver,r.footprint);
+    RayDesc ray;ray.Origin=r.p+r.n*bias;ray.Direction=SolarDirection(r.p);
+    ray.TMin=bias;ray.TMax=SolarTraceLimit(ray.Origin,ray.Direction);
+    ray.Origin=r.tracePoint+r.n*bias;
     if(hasHint){
         const float oldT=previousT+dot(delta,ray.Direction);
         const float margin=max(0.349514563f,4.f*r.footprint);
         RayDesc local=ray;
-        local.TMin=max(0.0582524271f,oldT-margin);
+        local.TMin=max(ray.TMin,oldT-margin);
         local.TMax=min(ray.TMax,oldT+margin);
         if(!(local.TMax<=local.TMin)){
             float hit;
@@ -281,8 +285,10 @@ groupshared uint solarGroupOwner[64];
 SolarReceiver SolarGroupReceiver(uint lane){
     SolarReceiver r=(SolarReceiver)0;
     const float4 p=solarGroupPosition[lane],n=solarGroupNormal[lane];
-    r.p=p.xyz;r.footprint=p.w;r.n=n.xyz;r.value=n.w;
     r.receiver=solarGroupOwner[lane];
+    r.tracePoint=p.xyz;
+    r.p=SolarRig(r.receiver)?p.xyz+traceBase.xyz:p.xyz;
+    r.footprint=p.w;r.n=n.xyz;r.value=n.w;
     r.valid=r.value>=0.f;return r;
 }
 [numthreads(8,8,1)]
@@ -304,7 +310,7 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
     if(r.valid&&anchor&&r.value<0.f){
         OpticalCount(sample,25u);r.value=SolarTraceReceiver(r,id.z,sample);
     }
-    solarGroupPosition[lane]=float4(r.p,r.footprint);
+    solarGroupPosition[lane]=float4(SolarRig(r.receiver)?r.tracePoint:r.p,r.footprint);
     solarGroupNormal[lane]=float4(r.n,r.valid?r.value:-1.f);
     solarGroupOwner[lane]=r.receiver;
     GroupMemoryBarrierWithGroupSync();
@@ -315,10 +321,10 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
         bool canReuseShadow=false;
         if(low){
             const float width=max(r.footprint,a.footprint);
-            const float3 delta=r.p-a.p;
+            const float3 delta=SolarRig(r.receiver)?r.tracePoint-a.tracePoint:r.p-a.p;
             canReuseShadow=a.valid&&a.receiver==r.receiver&&(a.value==0.f||a.value==1.f)&&
                 dot(r.n,a.n)>.999f&&length(delta)<=4.f*width&&
-                abs(dot(delta,r.n))<=.116504854f+.05f*width&&
+                abs(dot(delta,r.n))<=2.f*SolarBias(r.receiver,width)+.05f*width&&
                 max(r.footprint,a.footprint)<=2.f*min(r.footprint,a.footprint)&&
                 dot(SolarDirection(r.p),SolarDirection(a.p))>.99999f;
         }else canReuseShadow=a.value==b.value&&(a.value==0.f||a.value==1.f)&&

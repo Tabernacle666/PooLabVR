@@ -14,10 +14,11 @@ class AdventureSession final {
     WorldPoint origin{},east{},north{},up{},heading{};
     std::vector<SceneNode> nodes;
     std::unordered_map<std::string_view,uint32_t> names;
-    uint32_t root{},pick{},relocation{},highlight=Invalid;
+    uint32_t root{},pick{},relocation{},highlight=Invalid,hoodNode{},spareMount{},spareWheel{};
+    uint32_t tell[4]{};
     int64_t last{};
     bool cover{},screen{},wiping{},bonnet{};
-    double canvas{},glass{},wipe{},lid{},braking{};
+    double canvas{},glass{},wipe{},lid{},braking{},firing{},mountRoll{};
     uint32_t Id(std::string_view name)const{return names.at(name);}
     SceneNode& Part(std::string_view name){return nodes[Id(name)];}
     // Convert rotation in the native cab frame into the mirrored rig basis.
@@ -65,33 +66,69 @@ class AdventureSession final {
         }
         nodes[root].pose.p={float(origin.x),float(origin.y),float(-origin.z)};
         Rotate("Frame",Orientation());
-        Tilt("Bonnet",-1.06*lid);
         Tilt("Screen",1.583-1.79*glass);
         for(auto w:{"Wiper0","Wiper1"})Tilt(w,0.,0.,-.96*(1.-cos(wipe)));
         Part("Hood").scale={1.f,float(.002+.998*std::min(1.,canvas*2.4)),float(.002+.998*canvas)};
-        Part("Hub4").pose.p.y=d.spare?1.149f:-.8f;
-        const float spareScale=d.spare?1.f:.001f;
-        Part("Hub4").scale={spareScale,spareScale,spareScale};
         for(int i=0;i<4;++i){
             const auto suffix=std::to_string(i);
             auto& hub=Part("Hub"+suffix);
             hub.pose.p.y=float(.423+d.travel[i]);
+            if(i<2){
+                // Steering around the swivel, not through the rim centre.
+                const double side=i?1.:-1.;
+                hub.pose.p.x=float(side*(.623+.153*cos(d.angle[i])));
+                hub.pose.p.z=float(-D::Axle(i)+side*.153*sin(d.angle[i]));
+            }
             Tilt("Hub"+suffix,0.,d.angle[i]);
             Tilt("Wheel"+suffix,-d.spin[i]);
             Part("Spring"+suffix).pose.p.y=hub.pose.p.y;
             Part("Spring"+suffix).scale.y=float(1.-d.travel[i]/.31);
         }
+        for(int i=0;i<2;++i){
+            const double arm=i?.187:-.206;
+            const auto name="Link"+std::to_string(i);
+            const double lx=arm*sin(d.angle[0]),rx=arm*sin(d.angle[1]);
+            const double lz=arm*cos(d.angle[0]),rz=arm*cos(d.angle[1]);
+            auto& link=Part(name);
+            link.pose.p.x=float((lx+rx)*.5);
+            link.pose.p.z=float(-(lz+rz)*.5);
+            link.scale.x=float(std::hypot(1.246+rx-lx,rz-lz)/1.246);
+            Tilt(name,0.,atan2(lz-rz,1.246+rx-lx));
+        }
         for(int j=0;j<2;++j){
             const auto a="Axle"+std::to_string(j),s="Shaft"+std::to_string(j);
             const double h=(d.travel[j*2]+d.travel[j*2+1])*.5;
-            Part(a).pose.p.y=Part(s).pose.p.y=float(.423+h);
-            Tilt(a,0.,0.,atan((d.travel[j*2+1]-d.travel[j*2])/D::track));
-            Tilt(s,(j?1.:-1.)*h/1.18);
+            const double roll=atan((d.travel[j*2+1]-d.travel[j*2])/D::track);
+            Part(a).pose.p.y=float(.423+h);
+            Tilt(a,0.,0.,roll);
+            // Joint at the offset pinion follows axle roll. The transfer
+            // output stays on the frame. Only the sliding shaft changes length.
+            auto& shaft=Part(s);
+            const double x=.20*cos(roll),y=.423+h+.20*sin(roll);
+            shaft.pose.p.x=float(x);shaft.pose.p.y=float(y);
+            const double dx=.20-x,dy=.552-y,dz=j?.654:-.786;
+            const double run=std::hypot(dx,dz);
+            shaft.scale.z=float(std::hypot(run,dy)/std::hypot(dz,.129));
+            Rotate(s,XMMatrixRotationZ(float(d.propAngle[j]*(j?1.:-1.)))*
+                XMMatrixRotationX(float(-atan2(dy,run)))*XMMatrixRotationY(float(atan2(dx,dz))));
         }
+        // Soft mounts admit a small torque reaction. Keep it off the camera,
+        // wheel and lever frames. Attenuate firing pulses above Nyquist.
+        const double hz=d.rpm/30.;
+        firing=std::remainder(firing+dt*2.*D::pi*hz,2.*D::pi);
+        mountRoll=D::Follow(mountRoll,.014*d.load,dt*12.);
+        const double pulse=.0028*sin(firing)*std::clamp((.5-hz*dt)*7.,0.,1.);
+        Tilt("Diesel",0.,0.,mountRoll+pulse);
+        Tilt("Bonnet",-1.06*lid,0.,(1.-lid)*(.12*pulse+.026*mountRoll));
         Rotate("Helm",XMMatrixRotationZ(float(-d.steer*2.01))*XMMatrixRotationX(.472f));
         Tilt("Dial0",0.,0.,2.3-std::abs(d.speed)*.1035);
-        Tilt("Dial1",0.,0.,2.3-.00101*d.rpm);
-        Tilt("Dial2",0.,0.,1.27-.86*d.load);
+        Tilt("Cluster",.47);
+        Part("Cluster").pose.p.y=1.201f;
+        Tilt("Radio",.36);
+        Tilt("Dial1",0.,0.,2.3-.00092*d.rpm);
+        Tilt("Dial2",0.,0.,.98-1.96*d.load);
+        const double volts=12.4+1.65*std::clamp((d.rpm-600.)/390.,0.,1.)-.19*double(wiping);
+        Tilt("Dial3",0.,0.,.98*(13.-volts)/3.);
         for(int i=0;i<9;++i){
             const double w=(9.-i)/45.;
             Tilt("Whip"+std::to_string(i),d.bend*w,0.,d.sideBend*w);
@@ -143,8 +180,18 @@ public:
         :nodes(scene.nodes){
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names.emplace(scene.nodeNames[i],i);
         root=Id("Frame");scene.liveNodePoses=&nodes;
+        for(int i=0;i<4;++i)tell[i]=Id("Tell"+std::to_string(i));
+        hoodNode=Id("Hood");spareMount=Id("Hub4");spareWheel=Id("Wheel4");
         AssetMaterial m{};m.colorRoughness={.49f,.83f,.72f,.21f};m.emissionMetallic={.21f,.46f,.31f,.2f};
         pick=uint32_t(scene.materials.size());scene.materials.push_back(m);scene.materialNames.emplace_back("Grip");
+    }
+    bool VisiblePart(uint32_t node)const{
+        if(node==hoodNode)return canvas>0.;
+        if(node==tell[0])return d.park;
+        if(node==tell[1])return d.range<0;
+        if(node==tell[2])return d.locked;
+        if(node==tell[3])return d.gear<0;
+        return d.spare||(node!=spareMount&&node!=spareWheel);
     }
     uint32_t LoadMaterial(uint32_t id,uint32_t fallback)const{return id==highlight?pick:fallback;}
     void BindSurface(Planet body,double half){surface={body,half};}

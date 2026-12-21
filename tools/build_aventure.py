@@ -42,7 +42,12 @@ edge=paint('Fold','b29c74',.52,.2)
 black=paint('Enamel','252527',.34,.57)
 steel=paint('Galvanised','9b9b91',.36,.77)
 nickel=paint('Nickel','dfded4',.2,.83)
-iron=paint('Cast','474340',.56,.62)
+iron=paint('Cast','514f4b',.56,.28)
+housing=paint('Baked enamel','414444',.37)
+turned=paint('Machined','a3a09a',.4,.85)
+satin=paint('Trim','37393b',.46)
+mirror=paint('Silvering','e3e6e1',.07,1.)
+lens=paint('Amber glass','ff9b29',.24,0.,1.,.72)
 dark=paint('Void','101113',.94)
 rub=paint('Sidewall','302e2d',.79)
 lug=paint('Rubber','242321',.84)
@@ -78,14 +83,30 @@ def lathe(m,p,axis,path,n=32):
     r=np.cos(t[:,None])*u+np.sin(t[:,None])*v
     grid(m,[p+z*k+w*r for z,w in path],True)
 def cyl(m,p,axis,r,l,n=24):
-    lathe(m,p,axis,[(-l/2,.0001),(-l/2,r),(-l*.44,r),(l*.44,r),(l/2,r),(l/2,.0001)],n)
+    # Split the hard end normals, without concentric rings on the caps.
+    u,v,k=frame(axis)
+    t=np.arange(n)*tau/n
+    rim=r*(np.cos(t[:,None])*u+np.sin(t[:,None])*v)
+    a,b=V(p)-k*l*.5,V(p)+k*l*.5
+    grid(m,[a+rim,b+rim],True)
+    fan=[[0,i,i+1] for i in range(1,n-1)]
+    add(m,a+rim[::-1],fan)
+    add(m,b+rim,fan)
 def rod(m,a,b,r,n=12):
     a,b=V(a),V(b)
     cyl(m,(a+b)*.5,b-a,r,np.linalg.norm(a-b),n)
 def pipe(m,ps,r,n=10):
-    for a,b in zip(ps,ps[1:]):rod(m,a,b,r,n)
+    # One continuous sweep, transporting the section through each bend.
+    ps=V(ps);u=frame(ps[1]-ps[0])[0]
+    t=np.arange(n)*tau/n
+    rows=[]
+    for j,p in enumerate(ps):
+        k=unit(ps[min(j+1,len(ps)-1)]-ps[max(j-1,0)])
+        v=unit(np.cross(k,u));u=np.cross(v,k)
+        rows.append(p+r*(np.cos(t[:,None])*u+np.sin(t[:,None])*v))
+    grid(m,rows,True)
 def ring(m,p,axis,r,w,n=48):
-    lathe(m,p,axis,[(sin(t)*w,r+cos(t)*w) for t in np.linspace(0,tau,11)],n)
+    lathe(m,p,axis,[(sin(t)*w,r+cos(t)*w) for t in np.linspace(0,tau,7 if w<.005 else 11)],n)
 def pad(m,p,size,r=.02,basis=(X,Y,Z)):
     # Upholstery and radiused pressed panels, rounded on all twelve edges.
     size=V(size)*.5
@@ -103,7 +124,26 @@ def pad(m,p,size,r=.02,basis=(X,Y,Z)):
 def fastener(p,axis,r=.008):
     cyl(steel,p,axis,r*1.45,r*.48,12)
     cyl(nickel,V(p)+axis*r*.48,axis,r,r,6)
-def arc(t):return Y*cos(t)+Z*sin(t)
+def rim(m,p,w,h,r,path,n=5):
+    # Closed rectangular moulding. Cross section in (inset, depth).
+    rows=[]
+    for inset,z in path:
+        row=[]
+        for j,(sx,sy) in enumerate([(1,1),(-1,1),(-1,-1),(1,-1)]):
+            for t in np.linspace(j*pi/2,(j+1)*pi/2,n):
+                row.append(V(p)+X*(sx*(w*.5-r)+(r-inset)*cos(t))+
+                           Y*(sy*(h*.5-r)+(r-inset)*sin(t))+Z*z)
+        rows.append(row)
+    grid(m,rows,True)
+def marker(p,axis,m):
+    # Sealed base, chrome compression ring, concentric Fresnel lens and screws.
+    p=V(p)
+    cyl(lug,p,axis,.0395,.016,32)
+    ring(turned,p+axis*.009,axis,.035,.0016,32)
+    lathe(m,p,axis,[(.008,.034),(.022,.034),(.028,.031),(.03,.026),(.032,.017),(.033,.0001)],36)
+    for r in (.009,.016,.024,.03):
+        ring(m,p+(.034-r*.17)*axis,axis,r,.0012,32)
+    for side in (-1,1):cyl(turned,p+side*.027*X+.03*axis,axis,.0022,.003,8)
 node('Frame',O,None)
 # Four independent running gears, 35.3 x 13.2 section, 15 x 8.5 rim.
 for i in range(5):
@@ -119,7 +159,7 @@ for i in range(5):
     for j in range(2):
         ax=a*(1-2*j)
         for w,r in [(.13,.21),(.145,.236),(.161,.279),(.165,.31),(.163,.346),(.159,.361)]:
-            ring(lug,p+w*ax,ax,r,.0016,96)
+            ring(lug,p+w*ax,ax,r,.0016,72)
     # Alternating three-stage cross bars and hooked shoulders with drafted,
     # chamfered crowns. Each side reaches beyond centre on every third bar.
     for j in range(36):
@@ -154,8 +194,8 @@ for i in range(5):
         t=tau*j/10
         rad=rotate(u,v,t);tan=np.cross(a,rad)
         pts=[]
-        for l in range(33):
-            angle=tau*l/32
+        for l in range(21):
+            angle=tau*l/20
             d=cos(angle)*rad+sin(angle)*tan
             hole=p+rad*.136+d*.026
             # Map a round aperture to its enclosing annular sector.
@@ -183,39 +223,141 @@ for i in range(5):
             box(steel,p+X*dx+Z*.244,(.063,.176,.021))
             for dy in [-.066,.066]:fastener(p+X*dx+Y*dy+Z*.225,-Z)
         continue
+    # Rotor/drum bolted to the wheel. The knuckle and caliper only steer.
+    if i<2:
+        lathe(turned,p,a,[(-.092,.09),(-.092,.148),(-.091,.149),(-.079,.149),(-.078,.148),(-.078,.09)],48)
+        lathe(housing,p,a,[(-.092,.096),(-.076,.096),(-.071,.073),(-.038,.069),(-.037,.052)],32)
+        for side in (-.092,-.078):
+            ring(iron,p+a*side,a,.146,.0012,48)
+    else:
+        lathe(housing,p,a,[(-.116,.055),(-.116,.137),(-.11,.143),(-.044,.143),(-.039,.132),(-.037,.048)],48)
+        for x in (-.105,-.095,-.085):ring(iron,p+x*a,a,.143,.0022,40)
     use('Hub%d'%i)
-    cyl(steel,p-.085*a,a,.149,.017,64)
-    cyl(iron,p-.122*a,a,.075,.087)
-    box(iron,p-.094*a+.119*Z,(.061,.116,.063))
+    if i<2:
+        c=p-.085*a-.121*Z
+        for side in (-1,1):
+            pad(iron,c+.023*a*side,(.03,.106,.056),.008)
+            for dy in (-.027,.027):
+                cyl(housing,c+.036*a*side+dy*Y,a,.024,.014,12)
+        for dy in (-.039,.039):
+            box(iron,c+dy*Y-.032*Z,(.066,.022,.015))
+            fastener(c-.044*a+dy*Y,-a,.006)
+        pipe(lug,[c-.042*a,c-.077*a+.042*Y,c-.111*a+.138*Y,c-.156*a+.14*Y],.004,7)
+        # Spherical swivel and gaiter, kingpin seats and steering arms.
+        swivel=p-.153*a
+        lathe(turned,swivel,a,[(.069*sin(t),.069*cos(t)) for t in np.linspace(-1.08,1.08,10)],28)
+        ring(lug,swivel-.023*a,a,.064,.005,32)
+        lathe(housing,swivel,a,[(-.012,.07),(.002,.074),(.035,.069),(.058,.058),(.065,.05)],24)
+        for sign in (-1,1):
+            top=swivel+.015*a+sign*.071*Y
+            cyl(iron,top,Y,.031,.013,12)
+            for z in (-.019,.019):fastener(top+sign*.006*Y+Z*z,sign*Y,.006)
+        for arm,drop in ((-.206,.108),(.187,.041)):
+            joint=swivel+Z*arm-Y*drop
+            rod(housing,swivel-.034*Y,joint,.014)
+            cyl(lug,joint,Y,.022,.03,14)
+            fastener(joint+.016*Y,Y,.009)
+    else:
+        cyl(iron,p-.133*a,a,.066,.069)
+        cyl(iron,p-.119*a,a,.137,.006,40)
     use('Frame')
     # Spring and telescoping damper endpoints ride on the axle.
     q=p-.26*a
     node('Spring%d'%i,q)
     pipe(iron,[q+.094*rotate(X,Z,t)+Y*(.31*t/(tau*7)) for t in np.linspace(0,tau*7,113)],.010,7)
-    cyl(black,q,Y,.115,.025)
+    cyl(housing,q,Y,.108,.013)
     cyl(steel,q+.16*Y,Y,.014,.32)
     cyl(iron,q+.226*Y,Y,.034,.18)
 for i in range(2):
     z=1.18*(-1)**i
-    off=.20 if i==0 else -.17
+    off=.20
     p=V([0,.423,z])
     node('Axle%d'%i,p)
-    cyl(iron,p,X,.049,1.45)
+    cyl(housing,p,X,.036,1.234,32)
     q=p+X*off
-    lathe(iron,q,Z,[(-.19,.048),(-.145,.117),(-.095,.162),(-.063,.182),(.053,.181),(.117,.144),(.16,.082),(.17,.026)],40)
-    ring(steel,q+.06*Z,Z,.18,.009)
-    for j in range(12):fastener(q+.072*Z+.163*rotate(X,Y,tau*j/12),Z)
+    out=Z*(-1)**i
+    # The front of a Rover banjo is pressed and welded. The ten studs
+    # retain the removable third member on the pinion (propeller) side.
+    lathe(housing,q,out,[(-.065,.125),(-.055,.152),(-.032,.155),(.022,.151),(.061,.138)],40)
+    # Unequal shoulders over the crown wheel, with a flat drain land below.
+    u,v,k=X*(-1)**i,Y,out
+    def pan(z,r,dx):
+        return [q+z*k+dx*X+r*cos(t)*u+max(-.139,r*sin(t))*v for t in np.arange(40)*tau/40]
+    grid(housing,[pan(*row) for row in [(.039,.146,0),(.06,.141,0),(.091,.12,.005),(.12,.093,.013),
+              (.139,.068,.019),(.147,.046,.022),(.148,.001,.022)]],True)
+    ring(iron,q+.049*out,out,.144,.0038,40)
+    filler=q+.021*X+.147*out
+    cyl(iron,filler,out,.027,.008,20)
+    cyl(turned,filler+.006*out,out,.019,.006,12)
+    box(dark,filler+.01*out,(.012,.012,.002))
+    cyl(iron,q-.15*Y,-Y,.029,.014,16)
+    fastener(q-.159*Y,-Y,.014)
+    inn=-out
+    lathe(iron,q,inn,[(.054,.157),(.068,.157),(.071,.124),(.107,.109),(.148,.079),(.20,.058),(.239,.047)],36)
+    for j in range(10):
+        d=rotate(X,Y,tau*j/10+.13)
+        fastener(q+.07*inn+.14*d,inn,.009)
+        if j%2==0:rod(housing,q+.072*inn+.119*d,q+.198*inn+.055*d,.008,7)
     for s in [-1,1]:
-        rod(iron,p+X*s*.54,p+X*s*.41+Y*.11-Z*.91*(-1)**i,.032)
+        x=s*X
+        for dx,r in [(.565,.046),(.576,.057),(.587,.048)]:
+            cyl(iron,p+dx*x,X,r,.011,20)
+        for j in range(6):fastener(p+.568*x+.045*rotate(Y,Z,tau*j/6),-x,.006)
+        b=p+x*.48-Y*.022
+        for d in [-1,1]:
+            box(iron,b+d*.03*X,(.009,.108,.165))
+        rod(housing,b,p+x*.407+Y*.131+inn*.91,.022,14)
+        cyl(lug,b,X,.036,.069,16)
+        fastener(b+.038*x,x,.012)
     if not i:
-        rod(iron,p-X*.56-Z*.104,p+X*.56-Z*.104,.018)
-        rod(iron,p-X*.51,p+X*.46+Y*.19,.022)
+        # Track rod behind, drag link and Panhard rod ahead of the banjo.
+        for idx,(arm,drop) in enumerate([(-.206,.108),(.187,.041)]):
+            origin=p+arm*Z-drop*Y
+            node('Link%d'%idx,origin,'Axle0')
+            rod(housing,origin-.623*X,origin+.623*X,.013,14)
+            for x in (-.54,.54):cyl(turned,origin+x*X,X,.017,.046,8)
+        # Panhard clevises and the steering damper. The rod follows the
+        # moving link clamp, sliding through a chassis-side outer sleeve.
+        clamp=origin+.17*X
+        cyl(iron,clamp,X,.021,.052,16)
+        rod(housing,clamp,clamp+.075*Y+.045*Z,.012,10)
+        cyl(lug,clamp+.075*Y+.045*Z,Z,.019,.032,14)
+        fastener(clamp+.075*Y+.063*Z,Z,.009)
+        rod(turned,clamp+.075*Y+.045*Z,clamp-.399*X+.075*Y+.045*Z,.008,12)
+        use('Axle0')
+        left=p-X*.486+.171*Z+.17*Y
+        right=p+X*.49+.171*Z+.053*Y
+        rod(iron,left,right,.016)
+        for at,base in [(left,p-X*.386+.181*Z+.301*Y),(right,p+X*.488)]:
+            cyl(lug,at,Z,.033,.051,16)
+            for step in (-.028,.028):rod(housing,at+step*Z,base+step*Z,.019,10)
+            fastener(at+.036*Z,Z,.012)
+        mount=p-X*.457+.232*Z+.034*Y
+        rod(iron,p-X*.455,mount,.017,12)
+        cyl(lug,mount,Z,.025,.039,16)
+        fastener(mount+.028*Z,Z,.009)
+        rod(housing,mount+.017*X,mount+.353*X,.023,20)
+        for offset in (.031,.345):ring(iron,mount+offset*X,X,.023,.002,20)
     else:
-        for s in (-1,1):rod(iron,p+Y*.13,p+X*s*.34+Z*.67+Y*.28,.025)
-    node('Shaft%d'%i,q)
-    end=V([.04,.58,.05])
-    rod(iron,q,end,.036)
-    for a in (.19,.78):cyl(black,q+(end-q)*a,end-q,.054,.097)
+        for s in (-1,1):rod(iron,p+Y*.13,p+X*s*.34+Z*.67+Y*.28,.022)
+    # Shaft is authored along +Z. Runtime aligns and telescopes it between
+    # both joint centres even when the axle articulates.
+    start=q+.275*inn
+    end=V([.20,.552,.119 if not i else -.251])
+    length=np.linalg.norm(end-start)
+    node('Shaft%d'%i,start)
+    rod(housing,start+.048*Z,start+(length-.05)*Z,.029,18)
+    cyl(iron,start+.156*Z,Z,.035,.128,20)
+    for a in [.091,.099,.214,.227]:ring(lug,start+a*Z,Z,.034,.003,20)
+    for origin,axis in [(start,Z),(start+length*Z,-Z)]:
+        cyl(iron,origin-axis*.041,axis,.054,.012,24)
+        for j in range(4):fastener(origin-axis*.033+.044*rotate(X,Y,pi*.25+j*pi*.5),axis,.006)
+        for arm,d in [(X,axis),(Y,-axis)]:
+            cyl(turned,origin,arm,.012,.088,12)
+            for sign in (-1,1):
+                ear=origin+.032*sign*arm
+                cyl(iron,ear,arm,.019,.014,14)
+                rod(iron,ear,origin+.038*d+.017*sign*arm,.012,9)
 use('Frame')
 for s in [-1,1]:
     rail=[(-1.815,.695),(-1.42,.77),(-.927,.77),(-.65,.59),(.69,.59),(.992,.767),(1.50,.767),(1.803,.617)]
@@ -223,13 +365,25 @@ for s in [-1,1]:
         d=unit(V([0,yy-y,zz-z]))
         box(iron,(s*.378,(y+yy)/2,(z+zz)/2),(.09,.144,sqrt((y-yy)**2+(zz-z)**2)+.012),(X,np.cross(d,X),d))
     for z in (-1.18,1.18):
-        box(black,(s*.463,.757,z),(.265,.093,.273))
+        box(housing,(s*.463,.757,z),(.245,.069,.212))
+        cyl(housing,(s*.516,.736,z),Y,.105,.019,28)
+        for dz in (-.079,.079):fastener((s*.584,.733,z+dz),-Y,.008)
     box(iron,(s*.62,.625,-.063),(.37,.189,1.049))
-for z in (-1.805,-.79,.105,.65,1.69):box(iron,(0,.619,z),(.91,.125,.076))
+for z in (-1.805,-.79,.105,.65,1.69):
+    box(iron,(0,.683 if z in (-.79,.65) else .619,z),(.91,.092,.071))
 # Transfer case, ribbed alloy gearbox, engine and indirect plumbing.
 cyl(iron,(.04,.62,.22),Z,.154,.72)
 for j in range(11):ring(steel,(.04,.62,.09+.044*j),Z,.151,.005)
 pad(iron,(.09,.61,-.052),(.37,.34,.26))
+# Twin chassis outriggers, elastomer mounts and the turbo diesel on its own axis.
+for side in (-1,1):
+    pad(iron,(side*.303,.784,1.106),(.168,.047,.138),.006)
+    cyl(lug,(side*.265,.829,1.106),Y,.048,.056,16)
+    fastener((side*.265,.869,1.106),Y,.012)
+    box(turned,(side*.225,.856,1.106),(.117,.018,.094))
+cyl(iron,(.20,.552,-.203),Z,.119,.092,28)
+cyl(iron,(.20,.552,.073),Z,.057,.079,24)
+node('Diesel',(0,.832,1.09))
 pad(iron,(0,.872,1.086),(.416,.526,.73))
 pad(steel,(0,1.176,1.085),(.288,.117,.687))
 pad(black,(0,1.238,1.086),(.216,.046,.585))
@@ -244,11 +398,31 @@ cyl(iron,(-.314,1.,1.087),X,.07,.14)
 pipe(black,[(-.36,1.066,1.102),(-.42,1.221,1.21),(-.42,1.238,1.55),(-.32,1.15,1.61)],.039)
 cyl(black,(.384,1.11,1.1),Z,.11,.41)
 for z in (.966,1.23):ring(steel,(.384,1.11,z),Z,.111,.006)
+for z in (.811,1.367):
+    for dx in (-.09,.09):fastener((dx,1.26,z),Y)
+pipe(lug,[(.032,1.083,1.44),(.06,1.226,1.469),(.25,1.225,1.523),(.271,1.205,1.558)],.026)
+# Fan belt, timing cover and pressed oil pan.
+pad(housing,(0,.646,1.141),(.34,.177,.553),.033)
+box(iron,(0,.726,1.14),(.372,.017,.58))
+for x in (-.172,.172):
+    for z in np.linspace(.902,1.382,6):fastener((x,.716,z),-Y,.006)
+pipe(lug,[(-.11,.884,1.508),(.079,.824,1.508),(.221,1.088,1.508),(.184,1.132,1.508),(-.15,1.179,1.508),(-.19,1.116,1.508),(-.11,.884,1.508)],.009)
+use('Frame')
 pad(black,(0,.994,1.583),(.929,.597,.081))
 for j in range(39):box(iron,(-.446+j*.023,1.,1.628),(.006,.516,.006))
+box(housing,(0,1.276,1.588),(.998,.032,.106))
+for x in (-.407,-.254,.251,.403):fastener((x,1.296,1.581),Y,.009)
+pad(white,(.395,1.218,.77),(.181,.126,.19),.027)
+cyl(black,(.394,1.289,.77),Y,.032,.02,22)
+cyl(housing,(-.34,1.134,.693),Z,.129,.123,32)
+cyl(turned,(-.34,1.144,.826),Z,.038,.161,20)
+pad(white,(-.34,1.203,.833),(.08,.069,.129),.012)
+cyl(black,(-.34,1.247,.833),Y,.023,.021)
+use('Diesel')
 for x,y,r in [(0,.9,.113),(.172,1.075,.056),(-.136,1.116,.06)]:
     cyl(iron,(x,y,1.482),Z,r,.051)
     ring(lug,(x,y,1.501),Z,r,.009)
+use('Frame')
 pipe(iron,[(-.32,1.,1.03),(-.275,.562,.64),(-.252,.452,.29),(-.25,.462,-.76),(-.266,.697,-1.18),(-.24,.51,-1.703),(-.49,.50,-1.883)],.032)
 cyl(iron,(-.25,.47,-.59),Z,.078,.529)
 # Aluminium wings, open wheel wells and rubber eyebrow mouldings.
@@ -275,36 +449,69 @@ for s in [-1,1]:
     arch(s,1.18,.528,1.793,1.289)
     arch(s,-1.18,-1.809,-.504,1.259)
     pad(cream,(s*.677,1.288,1.165),(.289,.049,1.252))
-    pad(cream,(s*.683,1.016,1.776),(.273,.539,.042))
-    box(cream,(s*.661,1.097,-1.16),(.298,.04,1.21))
-    box(cream,(s*.515,.958,-1.16),(.019,.309,1.21))
-    box(steel,(s*.805,1.267,-1.156),(.047,.037,1.306))
+    pad(cream,(s*.674,1.016,1.776),(.29,.539,.042),.018)
+    box(cream,(s*.648,1.102,-1.16),(.328,.026,1.21))
+    for w in (.544,.599,.654,.709,.764):box(edge,(s*w,1.116,-1.16),(.01,.005,1.191))
+    box(cream,(s*.491,.958,-1.16),(.019,.309,1.21))
+    box(steel,(s*.805,1.267,-1.156),(.047,.026,1.306))
+    box(edge,(s*.812,1.235,-1.156),(.018,.012,1.299))
+    # Return on the rear side and the two end caps of the inner wheel box.
+    for z in (-1.762,-.56):box(cream,(s*.656,.957,z),(.298,.31,.01))
+    for z in (-1.614,-.731):
+        box(steel,(s*.804,1.277,z),(.04,.006,.07))
+        cyl(dark,(s*.804,1.281,z),Y,.013,.002,16)
+    for z in (-1.694,-1.37,-1.022,-.664):
+        box(steel,(s*.825,1.184,z),(.009,.031,.027))
+        fastener((s*.83,1.195,z),s*X,.003)
+    if s==1:
+        neck=V([.825,1.04,-.624])
+        pad(lug,neck,(.014,.173,.135),.009)
+        cyl(iron,neck+.011*X,X,.056,.019,28)
+        ring(turned,neck+.022*X,X,.045,.004,28)
+        cyl(black,neck+.025*X,X,.042,.015,28)
+        box(satin,neck+.037*X,(.013,.021,.072))
+        cyl(turned,neck+.045*X,X,.008,.004,12)
+        box(dark,neck+.048*X,(.003,.003,.011))
+    box(edge,(s*.819,1.255,1.157),(.006,.005,1.199))
+    box(lug,(s*.822,1.236,1.38),(.01,.042,.075))
+    pad(orange,(s*.831,1.236,1.38),(.013,.032,.067),.005)
     for z in np.linspace(-1.76,-.559,17):fastener((s*.825,1.238,z),s*X,.0037)
     for z in (-1.694,-1.37,-1.022,-.664):
         rod(iron,(s*.835,1.172,z),(s*.851,1.201,z),.005)
-    # Paired lamp housings with concentric chrome bezels and glass fluting.
-    p=V([s*.645,1.058,1.805])
-    pad(black,p,(.238,.289,.031))
-    cyl(iron,p+.017*Z,Z,.108,.015,48)
-    ring(nickel,p+.031*Z,Z,.092,.006)
-    lathe(lamp,p,Z,[(.03,.088),(.048,.076),(.058,.041),(.059,.001)],56)
-    for k in range(-7,8):
-        l=sqrt(.082**2-(.011*k)**2)
-        rod(steel,p+Z*(.059-.00022*k*k)+X*k*.011-Y*l*.82,p+Z*(.059-.00022*k*k)+X*k*.011+Y*l*.82,.0012,6)
-    for h,m in [(1.175,orange),(.972,lamp)]:
-        q=V([s*.779,h,1.803])
-        cyl(black,q,Z,.041,.029)
-        cyl(m,q+.02*Z,Z,.034,.031)
-        ring(steel,q+.029*Z,Z,.035,.002)
+    # Shallow headlamp surround with a radiused return, small corner screws,
+    # and the two outboard marker lamps sharing the same black backplate.
+    plate=V([s*.67,1.054,1.807])
+    pad(satin,plate,(.293,.305,.021),.009)
+    rim(black,plate,.301,.313,.023,[(0,-.008),(0,.009),(.004,.014),(.01,.014),(.013,.01)])
+    for dx in (-.124,.124):
+        for dy in (-.129,.129):fastener(plate+dx*X+dy*Y+.012*Z,Z,.0034)
+    p=V([s*.637,1.061,1.814])
+    cyl(dark,p+.007*Z,Z,.105,.013,48)
+    lathe(black,p,Z,[(.005,.108),(.01,.107),(.024,.099),(.027,.091),(.021,.088)],56)
+    ring(nickel,p+.025*Z,Z,.09,.0028,56)
+    # Crown and fine fluting follow the lens instead of floating in front.
+    def depth(x,y):return .048-.022*(x*x+y*y)/.088**2
+    lathe(lamp,p,Z,[(depth(r,0),r) for r in np.linspace(.088,.0001,11)],56)
+    for j in range(-12,13):
+        x=j*.0069;half=sqrt(.087**2-x*x)
+        grid(turned,[[p+X*xx+y*Y+Z*(depth(xx,y)+dz) for xx,dz in
+                      [(x-.0006,.00028),(x,.001),(x+.0006,.00028)]] for y in np.linspace(-half,half,11)])
+    for r in (.036,.058,.08):
+        ring(turned,p+Z*(depth(r,0)+.0002),Z,r,.00062,56)
+    for r in (.026,.083):ring(lamp,p+depth(r,0)*Z+Z*.0004,Z,r,.001,44)
+    for h,m in [(1.164,lamp),(1.003,orange)]:marker([s*.77,h,1.824],Z,m)
+    pad(cream,(s*.674,.711,1.775),(.289,.091,.043),.009)
     box(cream,(s*.697,.91,-1.791),(.25,.699,.035))
-    for h,m in [(1.192,orange),(1.063,red),(.839,lamp)]:
-        p=V([s*.74,h,-1.831])
-        cyl(black,p,Z,.046,.032)
-        cyl(m,p-.018*Z,Z,.038,.034)
-        ring(iron,p-.032*Z,Z,.032,.003)
-    for z in (-1.75,.021):
-        box(lug,(s*.711,.412,z if z<0 else .612),(.326,.385,.016))
+    for h,m in [(1.192,orange),(1.063,red)]:marker([s*.74,h,-1.817],-Z,m)
+    pad(lug,(s*.726,.835,-1.817),(.138,.083,.021),.009)
+    pad(lamp if s>0 else red,(s*.726,.835,-1.837),(.128,.075,.026),.008)
+    for dx in np.linspace(-.055,.055,12):
+        box(lamp if s>0 else red,(s*.726+dx,.835,-1.851),(.002,.061,.002))
+    for dx in (-.055,.055):fastener((s*.726+dx,.835,-1.852),-Z,.003)
+    for z in (-1.75,.612):
+        box(lug,(s*.711,.412,z),(.326,.385,.016))
     box(black,(s*.77,.571,-.014),(.077,.077,1.079))
+    box(edge,(s*.825,.683,0),(.003,.004,.983))
     box(cream,(s*.806,.621,0),(.035,.098,1.025))
     for z in (-.439,.432):box(iron,(s*.566,.562,z),(.445,.056,.056))
     for z in (-1.792,-.549):
@@ -321,18 +528,51 @@ for s in (-1,1):
     box(cream,(s*.473,1.018,-1.82),(.062,.38,.025))
     cyl(iron,(s*.473,.835,-1.852),X,.018,.141)
     fastener((s*.47,.89,-1.843),-Z,.012)
-    box(steel,(s*.562,1.164,-1.843),(.113,.038,.023))
+    # Galvanised over-centre tailgate catches, pin, and a pressed stiffener.
+    box(steel,(s*.562,1.164,-1.843),(.113,.038,.012))
+    box(iron,(s*.535,1.165,-1.854),(.023,.065,.013))
+    cyl(turned,(s*.543,1.165,-1.867),Y,.009,.074,12)
+    rod(steel,(s*.549,1.165,-1.87),(s*.626,1.182,-1.862),.007)
+    for dx in (.522,.611):fastener((s*dx,1.159,-1.852),-Z,.005)
+    box(edge,(s*.474,1.022,-1.838),(.034,.294,.012))
+    for dh in (.908,1.125):fastener((s*.473,dh,-1.848),-Z,.006)
     box(black,(s*.569,.638,-1.84),(.441,.121,.07))
     for x in (.418,.484,.715):fastener((s*x,.652,-1.885),-Z,.011)
-box(black,(0,.641,1.814),(1.786,.123,.092))
+# Folded channel bumper with open returns, end caps and recessed bolt heads.
+pad(housing,(0,.641,1.852),(1.786,.119,.014),.005)
+for y in (.583,.699):box(housing,(0,y,1.812),(1.78,.008,.092))
 for s in (-1,1):
-    for x in (.354,.419):fastener((s*x,.643,1.864),Z,.012)
-    ring(iron,(s*.392,.548,1.829),X,.046,.012)
-box(dark,(0,1.014,1.699),(1.067,.586,.021))
-for y in np.linspace(.761,1.274,9):pad(black,(0,y,1.75),(1.093,.028,.069),.007)
-for x in np.linspace(-.48,.48,17):box(iron,(x,1.027,1.719),(.009,.535,.012))
+    pad(lug,(s*.881,.641,1.816),(.034,.122,.104),.009)
+    for x in (.354,.419):
+        cyl(black,(s*x,.643,1.859),Z,.018,.003,16)
+        fastener((s*x,.643,1.863),Z,.009)
+    ring(iron,(s*.392,.548,1.829),X,.041,.009)
+    box(housing,(s*.392,.574,1.826),(.063,.034,.055))
+# The panel behind the grille carries the radiator. Paint shows on the
+# upper lip and the skirt below, with daylight between horizontal louvres.
+box(cream,(0,.786,1.741),(1.079,.167,.057))
+box(edge,(0,.843,1.773),(1.047,.008,.008))
+box(cream,(0,1.241,1.73),(1.062,.071,.062))
+box(dark,(0,1.042,1.666),(1.059,.409,.023))
+for x in np.linspace(-.495,.495,72):box(housing,(x,1.041,1.684),(.003,.362,.013))
+for y in np.linspace(.88,1.205,21):box(iron,(0,y,1.689),(1.002,.002,.009))
+for x in (-.518,.518):box(edge,(x,1.04,1.735),(.031,.4,.121))
+g0=V([0,1.045,1.783])
+rim(black,g0,1.059,.399,.027,[(0,-.045),(0,.011),(.004,.018),(.014,.018),(.018,.013),(.018,-.049)])
+for x in np.linspace(-.484,.484,9):box(satin,(x,1.045,1.751),(.006,.37,.049))
+for y in np.linspace(.869,1.221,8):
+    # Swept louvre section: leading edge rolled down and mitred into jambs.
+    grid(satin,[[V([x,y+dy,1.796+dz-.012*(abs(x)>.503)]) for dy,dz in
+            [(-.003,-.069),(-.009,-.003),(-.006,.004),(.003,.004),(.006,-.001),(.01,-.069)]]
+            for x in (-.516,-.499,.499,.516)])
+for s in (-1,1):
+    for y in (.914,1.067,1.171):
+        cyl(black,(s*.495,y,1.781),Z,.012,.039,14)
+        fastener((s*.495,y,1.803),Z,.005)
+    for y in (.863,1.229):fastener((s*.171,y,1.804),Z,.005)
 node('Bonnet',(0,1.325,.549))
-pad(cream,(0,1.307,1.143),(1.055,.075,1.157),.024)
+pad(cream,(0,1.307,1.155),(1.055,.075,1.181),.027)
+box(lug,(0,1.272,1.732),(1.002,.009,.029))
 pad(cream,(0,1.348,1.125),(.894,.036,1.09),.017)
 for s in (-1,1):
     box(iron,(s*.383,1.361,.624),(.064,.022,.145))
@@ -340,9 +580,11 @@ for s in (-1,1):
     cyl(lug,(s*.489,1.389,1.045),Y,.018,.079)
     for x in (.267,.312):
         cyl(iron,(s*x,1.371,.722),Y,.009,.011)
+    use('Frame')
     pad(black,(s*.665,1.315,.863),(.162,.019,.256))
     for j in range(12):
         box(iron,(s*.665,1.325,.759+j*.019),(.138,.007,.006))
+    use('Bonnet')
 use('Frame')
 # Footwell, two-part doors, exposed hinges, mirror stalks.
 box(iron,(0,.687,.025),(1.56,.05,1.15))
@@ -359,12 +601,22 @@ for s in (-1,1):
             for dz in (-.024,.024):fastener((s*.838,y,z+dz),s*X,.006)
     pad(cream,(s*.8,.958,.001),(.049,.585,1.003),.011)
     pad(vinyl,(s*.769,1.012,0),(.031,.401,.972))
+    for z in (-.479,.486):
+        box(lug,(s*.815,.961,z),(.011,.575,.009))
     pad(black,(s*.807,1.261,.003),(.062,.043,1.008))
-    box(black,(s*.832,1.131,-.374),(.016,.091,.149))
+    pad(lug,(s*.832,1.131,-.374),(.014,.071,.155),.006)
+    pad(dark,(s*.84,1.131,-.374),(.005,.052,.117),.002)
+    cyl(turned,(s*.842,1.079,-.417),s*X,.011,.012,18)
+    for dz in (-.053,.053):
+        box(satin,(s*.844,1.136,-.374+dz),(.02,.019,.018))
     rod(iron,(s*.848,1.136,-.425),(s*.848,1.136,-.318),.012)
     pipe(black,[(s*.846,1.169,.508),(s*.928,1.244,.55),(s*.991,1.491,.541)],.014)
     pad(black,(s*.991,1.509,.552),(.158,.232,.055))
-    pad(nickel,(s*.991,1.509,.522),(.143,.215,.012))
+    pad(mirror,(s*.991,1.509,.522),(.143,.215,.012))
+    # Pull loop and the inner latch behind it.
+    pipe(satin,[(s*.746,1.028,.218),(s*.703,1.081,.14),(s*.703,1.081,-.073),(s*.746,1.028,-.129)],.012)
+    box(black,(s*.748,1.172,-.32),(.015,.051,.106))
+    rod(turned,(s*.74,1.174,-.355),(s*.722,1.177,-.28),.007)
     # Twin padded seats with seam piping and sliders.
     x=s*.392
     pad(iron,(x,.793,-.24),(.537,.173,.506))
@@ -421,24 +673,90 @@ pad(vinyl,(0,1.194,.427),(1.544,.225,.181))
 pad(black,(0,1.313,.411),(1.586,.036,.222))
 box(dark,(.431,1.197,.33),(.612,.13,.015))
 pad(vinyl,(.434,1.108,.287),(.66,.051,.127))
-pad(black,(-.392,1.297,.343),(.468,.217,.146))
-for j,(x,r) in enumerate([(-.48,.081),(-.315,.045),(-.207,.025)]):
-    p=V([x,1.311,.262])
-    cyl(dark,p,Z,r,.026,48)
-    ring(steel,p-.016*Z,Z,r,.004)
-    for k in range(41):
-        t=(k-20)*.116
-        direction=rotate(Y,X,t)
-        box(white,p+r*.82*direction-Z*.015,(.0014,r*(.19 if k%5==0 else .083),.002),
-            (rotate(X,-Y,t),direction,Z))
-    node('Dial%d'%j,p)
-    box(orange,p+.304*r*Y-.019*Z,(.003,1.08*r,.003))
-    cyl(iron,p-.022*Z,Z,r*.097,.009)
+# Instrument silk screen. Strokes use a 4 x 6 grid and share the instrument
+# primitive. No font files, HUD or per-character draw calls.
+glyphs={
+'0':'0116364541301001','1':'142620 1040','2':'0516364543030040','3':'063645443323 33424000',
+'4':'4640 360242','5':'4606033342413000','6':'46360501103041423303','7':'064610',
+'8':'1304051636454433130201103041423313','9':'0030414536160504133344',
+'A':'000416364440 0343','B':'00063645443303 3342413000','C':'46361605011040',
+'D':'00062645412000','E':'46060040 0333','F':'000646 0333','G':'46361605011030414323',
+'H':'0006 0343 4640','I':'0646 2620 0040','K':'0006 460240','L':'060040','M':'0006234640',
+'N':'00064046','O':'0116364541301001','P':'00063645443303','Q':'0116364541301001 2240',
+'R':'00063645443303 2340','S':'46160504133342413000','T':'0646 2620','U':'060110304146',
+'V':'062046','W':'0600234046','X':'0640 0046','/':'0046','-':'0343',' ':'',
+}
+
+def legend(m,p,string,h,vertical=Y):
+    step=h*.99
+    for i,ch in enumerate(string):
+        center=V(p)+step*(i-(len(string)-1)*.5)*X
+        for path in glyphs[ch].split():
+            points=[center+h/6*((int(x)-2)*X+(int(y)-3)*vertical) for x,y in zip(path[::2],path[1::2])]
+            for start,end in zip(points,points[1:]):
+                d=unit(end-start)*(.068*h)
+                perp=np.cross(np.cross(X,vertical),d)
+                a=start-.72*d;b=end+.72*d
+                quad(m,a-perp,a+perp,b+perp,b-perp)
+# Recessed binnacle, return around the sun visor, screws and warning strip.
+pad(black,(-.392,1.224,.374),(.394,.19,.098),.014)
+node('Cluster',(-.392,1.289,.278))
+pad(vinyl,(-.392,1.289,.309),(.429,.196,.064),.018)
+panel=V([-.392,1.289,.278])
+box(satin,panel,(.403,.17,.012))
+rim(black,panel,.424,.19,.019,[(0,.014),(0,-.017),(.004,-.023),(.011,-.023),(.014,-.007)])
+pad(vinyl,(-.392,1.382,.292),(.435,.023,.108),.009)
+for x in (-.582,-.202):
+    for y in (1.224,1.354):fastener((x,y,.268),-Z,.0035)
+for j,(x,y,r) in enumerate([(-.297,1.281,.058),(-.392,1.307,.030),(-.457,1.307,.030),(-.522,1.307,.030)]):
+    use('Cluster')
+    p=V([x,y,.267])
+    cyl(dark,p,Z,r,.012,48)
+    lathe(black,p,-Z,[(0,r+.004),(.01,r+.004),(.013,r),(.012,r-.002),(.006,r-.004)],44)
+    ring(turned,p-.012*Z,Z,r,.001,44)
+    face=p-.0066*Z
+    if j<=1:
+        steps=32 if j==0 else 20
+        for k in range(steps+1):
+            t=-2.3+4.6*k/steps
+            d=rotate(Y,X,t);major=k%4==0
+            mark=red if j==1 and k>16 else white
+            box(mark,face+r*.82*d,(.0012,r*(.16 if major else .072),.0005),(rotate(X,-Y,t),d,Z))
+            if major:
+                legend(white,face+d*r*.57,str(k*5 if j==0 else k//4),.0074 if j==0 else .0057)
+        legend(white,face-Y*r*.39,'KM/H' if j==0 else 'RPM',.0051 if j==0 else .0042)
+        if j==1:legend(white,face+Y*.009,'X1000',.0031)
+    else:
+        for k in range(9):
+            t=(k-4)*.245
+            box(red if k==8 else white,face+r*.8*rotate(Y,X,t),(.0014,.005 if k%4==0 else .0026,.0005),
+                (rotate(X,-Y,t),rotate(Y,X,t),Z))
+        legend(white,face-Y*.012,'LOAD' if j==2 else 'V',.0055)
+        for direction,ch in [(-1,'0' if j==2 else '10'),(1,'1' if j==2 else '16')]:
+            legend(white,face+X*direction*.016+Y*.008,ch,.005)
+    node('Dial%d'%j,p,'Cluster')
+    box(orange,p+.311*r*Y-.009*Z,(.0021,1.06*r,.001))
+    cyl(housing,p-.011*Z,Z,r*.1,.005,16)
+use('Cluster')
+pad(black,(-.495,1.241,.268),(.162,.049,.01),.004)
+for j,ch in enumerate(('P','L','D','R')):
+    x=-.552+j*.038
+    box(dark,(x,1.241,.261),(.033,.031,.005))
+    legend(satin,(x,1.241,.257),ch,.016)
+    node('Tell%d'%j,(x,1.241,.256),'Cluster')
+    legend(lens if j else red,(x,1.241,.256),ch,.016)
+    use('Cluster')
 use('Frame')
 for j in range(6):
     x=-.134+j*.047
-    box(black,(x,1.223,.321),(.034,.059,.041))
-    box(orange if j==0 else steel,(x,1.239,.299),(.016,.005,.004))
+    pad(housing,(x,1.223,.321),(.038,.065,.041),.006)
+    pad(black,(x,1.223,.301),(.032,.054,.013),.004)
+    box(orange if j==0 else steel,(x,1.239,.294),(.016,.004,.002))
+    for h in range(3):box(satin,(x,1.202+h*.005,.293),(.025,.002,.002))
+for x in (.275,.575):
+    box(lug,(x,1.238,.32),(.224,.093,.024))
+    for k in range(6):box(satin,(x,1.207+.012*k,.304),(.209,.004,.013))
+    box(black,(x,1.241,.294),(.017,.029,.009))
 for j in range(3):
     x=-.597+.134*j
     rod(iron,(x,1.115,.428),(x,.859,.251),.011)
@@ -458,6 +776,9 @@ for s in (-1,1):
         cyl(lug,q+rotate(Y,X,t)*.204+Z*.012,Z,.009,.008,12)
 cyl(black,q-.022*Z,Z,.063,.068)
 pad(vinyl,q-.062*Z,(.165,.082,.023))
+rim(black,q-.074*Z,.139,.066,.016,[(0,.002),(0,-.001),(.002,-.001),(.003,.002)])
+for side in (-1,1):
+    for i in range(4):box(satin,q-.075*Z+X*side*(.042+.005*i),(.002,.028,.002))
 # Two mechanically keyed shift levers. Raised H or I diagram on the cap.
 for j,(x,z,h) in enumerate([(-.107,.07,.257),(.078,.018,.186)]):
     p=V([x,.966,z])
@@ -468,25 +789,64 @@ for j,(x,z,h) in enumerate([(-.107,.07,.257),(.078,.018,.186)]):
     cyl(steel,p+Y*h*.5,Y,.009,h)
     lathe(black,p,Y,[(h+dy,w) for dy,w in [(-.043,.011),(-.034,.022),(-.022,.032),(0,.037),(.021,.033),(.029,.026),(.03,.001)]])
     ring(steel,p+Y*(h+.028),Y,.026,.0018,30)
-    for k in [-1,0,1] if not j else [-1,1]:
-        box(white,p+Y*(h+.031)+X*.012*k,(.0016,.001,.024))
-    box(white,p+Y*(h+.031),(.025,.001,.0016))
-    if not j:box(red,p+Y*(h+.032)-X*.018+Z*.011,(.009,.001,.003))
+    cap=p+Y*(h+.031)
+    for xslot in ([-.006,.006,.018] if not j else [-.009,.009]):
+        box(white,cap+X*xslot,(.001,.0005,.015))
+    box(white,cap,(.037 if not j else .018,.0005,.001))
+    if not j:
+        box(white,cap+X*(-.018)+Z*.0035,(.001,.0005,.007))
+        for k,ch in enumerate('R135'):legend(red if not k else white,cap+X*(k-1.5)*.012+Z*.012,ch,.0054,Z)
+        for k,ch in enumerate('24'):legend(white,cap+X*(k-.5)*.012-Z*.012,ch,.0054,Z)
+    else:
+        for a in [-1,1]:legend(white,cap+.012*a*Z,'L' if a>0 else 'H',.006,Z)
 node('Brake',(.139,.894,-.242))
 rod(iron,(.139,.894,-.242),(.139,1.016,-.017),.012)
-rod(lug,(.139,.977,-.09),(.139,1.028,.003),.021)
+rod(lug,(.139,.977,-.09),(.139,1.028,.003),.019)
+release=unit(V([0,.051,.093]))
+cyl(turned,V([.139,1.028,.003])+release*.007,release,.009,.016,16)
+for t in range(9):
+    ring(satin,V([.139,.977,-.09])+release*(.01*t+.01),release,.0188,.0013,18)
 use('Frame')
 # Radio: ventilated shell, channel display, mic, coiled lead and whip.
-pad(black,(.285,1.027,.335),(.321,.087,.171))
-box(iron,(.281,1.027,.242),(.312,.077,.012))
-for i in range(16):box(dark,(.239+.007*i,1.028,.234),(.003,.049,.006))
-for x in (.158,.209,.405):
-    cyl(black,(x,1.028,.224),Z,.019,.031)
-    box(white,(x,1.039,.207),(.002,.011,.002))
-box(dark,(.363,1.027,.232),(.041,.034,.012))
-for x in (.355,.371):
-    for y in [1.016,1.038]:box(orange,(x,y,.224),(.012,.002,.002))
-    for dx in [-.006,.006]:box(orange,(x+dx,1.027,.224),(.002,.023,.002))
+# Under-dash CB. Tilt the entire face up to the seated eye.
+cb=V([.28,1.03,.227])
+pad(housing,(.28,1.03,.326),(.327,.09,.179),.01)
+for x in (.124,.436):
+    box(iron,(x,1.067,.322),(.009,.117,.077))
+    fastener((x,1.042,.327),X if x>.3 else -X,.008)
+for k in range(23):box(dark,(.167+.01*k,1.076,.306),(.004,.002,.084))
+node('Radio',cb)
+pad(black,cb,(.321,.094,.026),.008)
+rim(turned,cb,.32,.092,.008,[(0,0),(0,-.012),(.002,-.016),(.003,-.016),(.004,-.013)])
+for side in (-1,1):
+    for h in (-.034,.034):fastener(cb+side*.147*X+h*Y-.014*Z,-Z,.0024)
+for x,label,r,turn in [(-.115,'VOL',.017,.36),(-.066,'SQ',.017,-.82),(.112,'CH',.024,.93)]:
+    p=cb+x*X-.006*Y
+    cyl(turned,p-.016*Z,Z,r+.002,.006,28)
+    cyl(black,p-.028*Z,Z,r,.027,32)
+    cyl(satin,p-.042*Z,Z,r*.83,.003,32)
+    for i in range(20):
+        a=tau*i/20;d=rotate(Y,X,a)
+        box(housing,p+d*r-.031*Z,(.002,.002,.018),(rotate(X,-Y,a),d,Z))
+    for i in range(9):
+        a=(i-4)*.58;d=rotate(Y,X,a)
+        box(white,p+(r+.005)*d-.014*Z,(.001,.003,.001),(rotate(X,-Y,a),d,Z))
+    box(white,p+rotate(Y,X,turn)*r*.61-.044*Z,(.0017,r*.65,.0008),(rotate(X,-Y,turn),rotate(Y,X,turn),Z))
+    legend(white,cb+x*X+.03*Y-.014*Z,label,.0086)
+box(dark,cb+.046*X-.016*Z,(.063,.046,.007))
+legend(lens,cb+.046*X-.020*Z,'19',.028)
+legend(white,cb+.046*X+.032*Y-.014*Z,'CB 40',.006)
+box(white,cb-.018*X+.009*Y-.014*Z,(.056,.025,.002))
+for i in range(11):
+    box(red if i>7 else dark,cb+(-.04+.0044*i)*X+.015*Y-.016*Z,(.001,.007 if i%2==0 else .004,.001))
+rod(red,cb-.02*X-.003*Y-.017*Z,cb-.035*X+.014*Y-.017*Z,.0008,6)
+for i in range(2):
+    x=-.032+i*.029
+    box(dark,cb+x*X-.02*Y-.015*Z,(.021,.012,.004))
+    box(turned,cb+(x-.005)*X-.02*Y-.021*Z,(.008,.01,.009))
+    legend(white,cb+x*X-.035*Y-.014*Z,'AM' if i==0 else 'FM',.005)
+cyl(turned,(.166,.995,.207),Z,.01,.024,16)
+use('Frame')
 pad(vinyl,(.545,1.081,.186),(.074,.111,.045))
 for j in range(7):box(dark,(.545,1.071+.008*j,.162),(.052,.004,.005))
 box(black,(.506,1.085,.186),(.01,.052,.033))
@@ -532,11 +892,19 @@ for name,groups in mesh.items():
         assert np.isfinite(v).all() and np.isfinite(n).all()
         total+=len(f)
         prim.append(dict(attributes=dict(POSITION=attr(v),NORMAL=attr(n)),indices=attr(f.flatten()),material=material))
+# Never ship an unclassified finish: the importer otherwise drops its
+# optical identity while still loading a seemingly valid GLB.
+root=Path(__file__).resolve().parents[1]
+materials=root/'assets'/'materials'
+bindings=json.loads((materials/'bindings.json').read_text(encoding='utf-8'))['sources']['Aventure90.glb']['slots']
+library=json.loads((materials/'library.json').read_text(encoding='utf-8'))['materials']
+assert set(bindings)=={m['name'] for m in g['materials']}
+assert set(bindings.values())<=set(library)
 g['buffers']=[dict(byteLength=len(data))]
 meta=json.dumps(g,separators=(',',':')).encode()
 meta+=b' '*(-len(meta)%4)
 # Deterministic runtime package. Same segmented archive contract as the truck.
-path=Path(__file__).resolve().parents[1]/'patches'/'Aventure90'
+path=root/'patches'/'Aventure90'
 path.mkdir(exist_ok=True)
 payload=(struct.pack('<4sIII4s',b'glTF',2,28+len(meta)+len(data),len(meta),b'JSON')+meta+struct.pack('<I4s',len(data),b'BIN\0')+data)
 archive=io.BytesIO()

@@ -716,7 +716,8 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
     const float staticVisibility=slot>=0?StaticShadow(p+n*0.0582524271f,light,(uint)slot):1.f;
     if(staticVisibility<=0.f)return 0.f;
     if((Quality==0&&index>=4)||RayInstanceCount==0)return staticVisibility;
-    RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];RayDesc ray;ray.Origin=p+visibilityNormal*0.0582524271f;ray.Direction=normalize(direction);ray.TMin=0.0582524271f;ray.TMax=max(0.0873786407f,distance-0.291262136f);
+    const float bias=geometricSun?SolarBias(receiver,footprint):.0582524271f;
+    RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];RayDesc ray;ray.Origin=p+visibilityNormal*bias;ray.Direction=normalize(direction);ray.TMin=bias;ray.TMax=max(0.0873786407f,distance-0.291262136f);
     if(solarSun.w>0.f&&sphereScene.z==0u){
         // Only the active body's geometry occupies this canonical space.
         const float3 local=ray.Origin-atmosphereSphere.xyz;
@@ -747,13 +748,13 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
             OpticalCount(opticalSample,31u);
         // A missing receiver is handled by the pre-existing material wave
         // sharing path. Exact mode and live cut tracing remain untouched.
-        ray.Origin=tracePoint+visibilityNormal*0.0582524271f;
+        ray.Origin=tracePoint+visibilityNormal*bias;
         return AdaptiveSolarVisibility(ray,receiver,receiverMaterial,visibilityNormal,
             footprint,screen,view,opticalSample);
     }
     if(sun)OpticalCount(opticalSample,2u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    RayDesc localTrace=ray;localTrace.Origin=tracePoint+visibilityNormal*0.0582524271f;
+    RayDesc localTrace=ray;localTrace.Origin=tracePoint+visibilityNormal*bias;
     q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){

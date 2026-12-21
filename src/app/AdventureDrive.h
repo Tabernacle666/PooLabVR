@@ -17,7 +17,7 @@ struct AdventureDrive {
     bool locked{},park{},spare{};
     double x{},z{},height{},pitch{},roll{},yaw{},speed{},steer{},acc{},heave{},springV{},shock{};
     double rpm=790.,clutch{},shift{},slip{},gas{},load{},road{},wet{},bend{},bendV{},sideBend{},sideV{};
-    double angle[4]{},spin[4]{},travel[4]{},compression[4]{};
+    double propAngle[2]{},angle[4]{},spin[4]{},travel[4]{},compression[4]{};
     Matter::SoilWheelState tyre[4];
     static double Follow(double a,double b,double t){return a+(b-a)*(1.-std::exp(-t));}
     static double Side(int i){return (i%2?.5:-.5)*track;}
@@ -83,7 +83,11 @@ struct AdventureDrive {
             const double heading=yaw+angle[i],dx=sin(heading),dz=cos(heading);
             const double rolling=speed*path/cos(angle[i]);
             const double belt=rolling+(reduction<0.?-slip:slip);
-            spin[i]=std::remainder(spin[i]+dt*belt/radiusNow,2.*pi);
+            const double rotation=dt*belt/radiusNow;
+            spin[i]=std::remainder(spin[i]+rotation,2.*pi);
+            // The crown wheel follows the mean half-shaft rotation. Integrate
+            // before wrapping the individual wheels to avoid a 3.54:1 jump.
+            propAngle[i/2]=std::remainder(propAngle[i/2]+.5*3.54*rotation,2.*pi);
             grip[i]=normal*.86;
             const auto kind=r.patch.FieldAt(key);
             const bool marsh=kind==Matter::FieldMaterial::PlanetMarsh,sand=kind==Matter::FieldMaterial::PlanetSand;

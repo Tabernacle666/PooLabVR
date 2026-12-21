@@ -220,7 +220,10 @@ class BetaVehicleManager {
                 XMStoreFloat4x4(&world_[index],world);
             }
             const auto first=render.objects.size();
-            render.objects.insert(render.objects.end(),parts_.begin(),parts_.end());
+            if constexpr(requires{session_.VisiblePart(uint32_t{});}){
+                for(const auto& part:parts_)
+                    if(session_.VisiblePart(motions_.at(part.mesh).node))render.objects.push_back(part);
+            }else render.objects.insert(render.objects.end(),parts_.begin(),parts_.end());
             session_.AppendPilotLamps(render);
             for(size_t i=first;i<render.objects.size();++i){
                 auto& object=render.objects[i];
@@ -409,6 +412,9 @@ public:
             rider_->Publish(poses_);
         }
         if(EarthFreeRoam()&&rider_==slots_.front().get())earthResetCycle_=(earthResetCycle_+1)%4;
+    }
+    bool DrivingAdventure()const{
+        return KenoMode==KenoPass::Adventure&&rider_&&rider_==slots_.front().get()&&rider_->Seated();
     }
     std::optional<WorldPoint> BigRedObservationFocus()const{
         if(!rider_||!rider_->Seated())return std::nullopt;

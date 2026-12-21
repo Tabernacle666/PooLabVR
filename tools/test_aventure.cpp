@@ -28,7 +28,26 @@ int main(int argc,char** argv){
     for(int j=0;j<12;++j)hands.Update(drive,l,r,0.,.016);
     r.z+=.11;
     for(int j=0;j<18;++j)hands.Update(drive,l,r,0.,.016);
-    assert(drive.range==-1);
+    assert(drive.range==-1&&hands.held[1]==C::Transfer);
+    for(bool raised:{false,true}){
+        hands.Update(drive,l,{},0.,.016);
+        r=C::Grip(C::Brake,drive);
+        r.x+=.32;
+        r.grip=0.;
+        hands.Update(drive,l,r,0.,.016);
+        assert(hands.hover==C::Brake);
+        r.grip=1.;
+        for(int j=0;j<12;++j)hands.Update(drive,l,r,0.,.016);
+        r.y+=raised?-.095:.095;
+        for(int j=0;j<12;++j)hands.Update(drive,l,r,0.,.016);
+        assert(hands.held[1]==C::Brake&&drive.park!=raised&&hands.turn>.1);
+    }
+    hands.Update(drive,l,{},0.,.016);
+    for(auto t:{C::Main,C::Transfer}){
+        r=C::Grip(t,drive);r.grip=0.;
+        hands.Update(drive,l,r,0.,.016);
+        assert(hands.hover==t);
+    }
     for(double x:{MacMac::Mud(95.),MacMac::Sand(95.)}){
         const auto at=s.RadialContact(s.body.center+MacMac::At(x,95.)).value();
         auto region=soil.Acquire(at);assert(region);
