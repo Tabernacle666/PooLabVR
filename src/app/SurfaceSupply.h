@@ -1,6 +1,7 @@
 #pragma once
 #include "PlanetSurface.h"
 #include "OceanGeography.h"
+#include "RiverSheet.h"
 #include "EarthMatter.h"
 #include "EarthMaterialCut.h"
 #include "EarthSoilAdmission.h"
@@ -632,6 +633,79 @@ class SurfaceSupply {
         batch.vertices.resize(batch.vertices.size()-count);
         return true;
     }
+    // Publish the surveyed crossing through the existing native soil pool.
+    // Retain the complete preceding surface until every new range is ready.
+    struct WaterCut {
+        Batch batch;
+        std::vector<Page> pages;
+        std::array<uint32_t,RiverReach::Count> shape{};
+        bool pending{},valid{};
+    } water_;
+    std::vector<Page> visibleWater_;
+    void ReplaceWater(Graphics& graphics,WorldRegistry& world){
+        std::vector<uint64_t> removed;
+        std::vector<WorldObject> added;
+        for(const auto& old:visibleWater_)removed.push_back(old.route);
+        for(const auto& page:water_.pages)added.push_back(Object(page));
+        if(!removed.empty()||!added.empty()){
+            const auto ids=world.ApplyBatch({},removed,added,{},{},true);
+            for(size_t i=0;i<ids.size();++i)water_.pages[i].route=ids[i];
+        }
+        for(const auto& old:visibleWater_)graphics.ReleaseRuntimeMesh(old.mesh);
+        visibleWater_.clear();visibleWater_.swap(water_.pages);
+        water_.pending=false;
+    }
+    void UpdateRiverMesh(Graphics& graphics,WorldRegistry& world,bool bootstrap){
+        const auto* region=technical_?technical_->Flowing():nullptr;
+        const auto* flow=region?&region->river->flow:nullptr;
+        if(!flow||!flow->Works()){
+            if(!water_.valid)return;
+            for(const auto& part:water_.pages)if(!graphics.RuntimeMeshReady(part.mesh))return;
+            for(const auto& part:water_.pages)graphics.ReleaseRuntimeMesh(part.mesh);
+            water_.pages.clear();
+            ReplaceWater(graphics,world);water_=WaterCut{};
+            return;
+        }
+        if(water_.pending&&water_.batch.vertices.empty()){
+            for(const auto& part:water_.pages)if(!graphics.RuntimeMeshReady(part.mesh))return;
+            ReplaceWater(graphics,world);
+        }
+        if(!water_.pending){
+            // The existing packed hydraulic representation is millimetric.
+            // Soil drying alone must never rebuild the water or its BLAS.
+            bool changed=!water_.valid;
+            for(int i=0;i<RiverReach::Count;++i){
+                const auto code=flow->Cells()[i].water<.001?0u:flow->Pack(i)&0x0fffffffu;
+                changed|=water_.shape[i]!=code;
+                water_.shape[i]=code;
+            }
+            if(!changed)return;
+            water_.valid=water_.pending=true;
+            const auto& site=KenogamiSurvey::Works();
+            auto& batch=water_.batch;
+            batch.anchor=surface_.body.center+site.center;
+            const auto up=site.center*(1./Planet::Radius);
+            const auto vertex=[&](const RiverSheet::Vertex& v){
+                const auto radial=site.At(v.s,v.n);
+                const auto point=surface_.body.center+radial*((Planet::Radius+site.datum+v.h)/radial.Length());
+                const auto normal=up+site.along*v.ds+site.across*v.dn;
+                // 17.25 retains lake ID 17 after rounding in all material paths.
+                AppendVertex(surface_,batch,point,17.25f,normal*(1./normal.Length()),float(v.depth/.28));
+            };
+            RiverSheet::Build(*flow,[&](const auto& a,const auto& b,const auto& c){
+                vertex(a);vertex(b);vertex(c);
+            });
+        }
+        while(!water_.batch.vertices.empty()){
+            if(!UploadPart(graphics,water_.batch,water_.pages)){
+                if(bootstrap)Fail("Initial river mesh upload");
+                return;
+            }
+            water_.pages.back().radius=water_.batch.radius;
+            if(bootstrap)graphics.WaitBootstrapFrame();
+        }
+        if(bootstrap)ReplaceWater(graphics,world);
+    }
     void PublishReady(Graphics& graphics,WorldRegistry& world){
         std::vector<WorldObject> added;
         std::vector<Page*> reveal;
@@ -849,7 +923,7 @@ public:
             groups.emplace(GpuTileKey::At(leaf->Mid()-surface.Origin(),PlanetSurface::Page),Group(*leaf));
         if(!ground->Flowing()||groups.empty())Fail("Missing opening river");
         // One additional group per owner for a new contact on the perimeter.
-        const auto count=uint32_t(groups.size()+ground->ResidentRegions());
+        const auto count=uint32_t(groups.size()+ground->ResidentRegions()+2u);
         return {std::move(ground),count};
     }
     SurfaceSupply(SceneData& scene,const Planet& body,double half,std::vector<BuildingFootprint> matter,Opening opening):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},localMatter_(matter){
@@ -895,6 +969,7 @@ public:
             PublishReady(graphics,world);
             if(technical_)demand_.insert(key);
         }
+        if(works)UpdateRiverMesh(graphics,world,true);
         if(technical_)SelectTerrain(graphics,world,viewer,projection,true);
     }
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view){
@@ -990,6 +1065,7 @@ public:
                 if(!UploadPart(graphics,batch,pages_[batch.key]))break;
                 if(batch.vertices.empty())ready_.pop_back();
             }
+            if(KenoMode==KenoPass::Works)UpdateRiverMesh(graphics,world,false);
             if(!localOnly)SelectTerrain(graphics,world,viewer,projection);
             const auto submitted=batchRecording_?graphics.EndRuntimeMeshBatch():0;
             batchOpen_=batchRecording_=false;

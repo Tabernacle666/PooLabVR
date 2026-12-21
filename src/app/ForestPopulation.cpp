@@ -77,6 +77,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                    !KenogamiSurvey::InArea(relative)||
                    (relative-KenogamiSurvey::Centre()).Length()<12.))continue;
                 if(geo.TreeWeight()<=0.f)continue;
+                if(KenoMode==KenoPass::Works&&KenogamiSurvey::Works().Clearance(relative,2.5))continue;
                 if(geo.Tropical())d=std::max(d,.75f); // existing HIGH recipe
                 d*=geo.TreeWeight();                   // MED remains the normal dense forest
                 if(geo.biome==6||geo.biome==11){
@@ -95,8 +96,13 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const float chance=young?std::clamp(d*(.5f+.5f*d)*(.65f+.7f*grove),0.f,1.f):std::min(1.f,1.12f*d);
             if(random(seed,0x44454e53u)>=chance)continue;
             const float roll=random(seed,0x53504543u);
-            const float fir=EarthFreeRoam()?geo.ConiferShare()*.5f:atmosphere.firShare;
-            const float spruce=EarthFreeRoam()?geo.ConiferShare()*.5f:atmosphere.spruceShare;
+            // In the mixed Lac Saint-Jean woodland retain pockets of hardwoods
+            // among spruce and fir. Density still comes from surveyed cover.
+            float conifers=geo.ConiferShare();
+            if(EarthFreeRoam()&&KenoMode==KenoPass::Works)
+                conifers=std::clamp(.3f*conifers+.18f+.5f*grove,.28f,.91f);
+            const float fir=EarthFreeRoam()?conifers*.5f:atmosphere.firShare;
+            const float spruce=EarthFreeRoam()?conifers*.5f:atmosphere.spruceShare;
             unsigned species=roll<fir?0u:roll<fir+spruce?1u:2u;
             const float growth=BotanicalVariation::Plant(random(seed,0x414745u),atmosphere.treeMin,atmosphere.treeMax);
             // Rare conifers are emergent adults, not saplings hidden among
@@ -221,8 +227,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     const auto geo=ActiveEarthAtlas->At(relative);
                     if(!geo.Grass())continue;
                     if(ReceptionHasCrops()){
-                        if(!KenogamiSurvey::InArea(relative)||
-                           !KenogamiSurvey::CropHeight(geo.land)||geo.bank> -5.f)continue;
+                        if(!KenogamiSurvey::InArea(relative)||geo.bank> -5.f)continue;
+                        if(KenoMode==KenoPass::Works){
+                            if(KenogamiSurvey::Works().Clearance(relative,1.))continue;
+                            if(!KenogamiSurvey::CropHeight(geo.land)&&!KenogamiSurvey::Meadow(geo))continue;
+                        }else if(!KenogamiSurvey::CropHeight(geo.land))continue;
                         crop=geo.land;
                     }
                 }else if(FirstPlanetReception){
@@ -234,7 +243,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=crop!=EarthCover::None?KenogamiSurvey::CropHeight(crop):FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                const float coverHeight=KenogamiSurvey::CropHeight(crop);
+                const float height=coverHeight>0.f?coverHeight:
+                    crop!=EarthCover::None?std::lerp(.22f,.69f,random(seed,0x42414e4bu)):
+                    FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;

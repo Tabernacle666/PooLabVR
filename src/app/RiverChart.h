@@ -86,9 +86,15 @@ struct RiverChart {
             const double t=std::clamp(-d/6.,0.,1.);
             // Continue the wet cross section into the two receiving shorelines.
             const double edge=std::max(0.,std::abs(p.s)-flow.extent);
-            const auto bed=flow.Bed({std::clamp(p.s,-flow.extent,flow.extent),p.n});
-            const double w=edge>0.?std::max(0.,1.-edge):1.;
-            return std::lerp(native,datum+bed,std::min(w,t*t*(3.-2.*t)));
+            const double x=std::clamp(p.s,-flow.extent,flow.extent);
+            const auto bed=flow.Bed({x,p.n});
+            // Meet the lake plane at the open boundary. Never leave a
+            // submerged step, nor a straight artificial wall across the lake.
+            const double lip=std::clamp((std::abs(p.s)-flow.extent+2.)*.5,0.,1.);
+            const double bank=std::clamp((std::abs(p.n)-flow.radius)/3.,0.,1.);
+            const double join=std::lerp(bed,-flow.grade*x,lip*bank);
+            const double fade=std::min(std::clamp(1.-edge/2.,0.,1.),t);
+            return std::lerp(native,datum+join,fade*fade*(3.-2.*fade));
         }
         const double d=Footprint(p);
         if(d>=Apron)return native;
@@ -106,7 +112,7 @@ struct RiverChart {
         if(!flow.Contains(p))return !moisture&&Approach(p)?0.:-1.;
         const auto& c=flow.At(p);
         if(!moisture)return c.water;
-        return std::abs(p.n)<=flow.radius+.45?c.moisture:-1.;
+        return std::abs(p.n-flow.Centre(p.s))<=flow.RadiusAt(p.s)+.45?c.moisture:-1.;
     }
 
 };

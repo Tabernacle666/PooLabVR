@@ -1,5 +1,6 @@
 #pragma once
 #include "MunicipalDynamics.h"
+#include "MunicipalControls.h"
 #include "VehicleFourTraxSession.h"
 
 namespace OASIS::VehicleLab {
@@ -9,6 +10,7 @@ class MunicipalSession {
     using D=MunicipalDynamics;
     using P=D::Point;
     D d;
+    MunicipalControls controls;
     std::vector<SceneNode> nodes;
     std::unordered_map<std::string_view,uint32_t> names;
     std::vector<bool> parked;
@@ -227,7 +229,7 @@ public:
         if(region&&ActivePlanetSoil&&(d.pads[0].volume>0.||d.pads[1].volume>0.))
             d.Shoes(*ActivePlanetSoil,*region,false);
         const auto front=d.front,rear=d.rear;
-        d=D{};d.front=front;d.rear=rear;
+        controls.Reset();d=D{};d.front=front;d.rear=rear;
         origin=home=*ground;region.reset();last=0;++relocation;
         up=surface.body.Up(origin);
         const auto forward=KenogamiSurvey::BankRight(p.right,up);
@@ -278,7 +280,7 @@ public:
     bool Running()const{return rider.Running();}
     bool Mounted()const{return rider.Occupied();}
     bool Seated()const{return rider.Seated();}
-    void LeaveSeat(){rider.StartParked();last=0;d.speed=0;}
+    void LeaveSeat(){controls.Reset();rider.StartParked();last=0;d.speed=0;}
     static constexpr bool SupportsHandLamp=false;
     bool HandLampActive()const{return false;}
     void ToggleHandLamp(){}
@@ -292,7 +294,7 @@ public:
     }
     TrackingMapping Mapping(){
         return {this,nullptr,[](void* ptr,TrackingEvent e){
-            auto& self=*static_cast<MunicipalSession*>(ptr);self.last=0;self.camera.ResetTracking(e);
+            auto& self=*static_cast<MunicipalSession*>(ptr);self.last=0;self.controls.Reset();self.camera.ResetTracking(e);
         }};
     }
     void Tick(FrameInput& f,const Pose* raw,XMFLOAT4X4& out,const XMFLOAT4X4* walking){
@@ -306,10 +308,25 @@ public:
         if(event==VehicleInteraction::Event::Leave){d.speed=0.;rider.StartParked();}
         if(active&&Running()&&Seated()){
             const auto l=f.Vector(a.move),r=f.Vector(a.turn);
-            Simulate({l.x,l.y,r.x,r.y,f.Analog(a.secondary,1),f.Analog(a.primary,0),
-                event==VehicleInteraction::Event::Feature,f.Pressed(a.gravity,0),f.Pressed(a.vehicleRearBrake,1)},dt);
-        }
-        const auto local=Mounted()?camera.Local(2.27f,0)*Seat():camera.Local(1.58f,0)*XMMatrixTranslation(-1.58f,0,-.54f);
+            const bool change=event==VehicleInteraction::Event::Feature;
+            const bool tools=f.Pressed(a.gravity,0),cab=f.Pressed(a.vehicleRearBrake,1);
+            const bool driving=!d.flipped&&d.seat==0.;
+            if(driving){
+                const auto hand=[&](uint32_t id){
+                    const auto& pose=f.PoseState(a.handPose,id);
+                    if(!pose.tracked)return MunicipalControls::Hand{};
+                    const auto p=TransformPoint(pose.pose.p,camera.Local(0.f,0.f));
+                    return MunicipalControls::Hand{p.x,p.y,p.z,f.Analog(a.grab,id),true};
+                };
+                const bool chord=f.Down(a.gravity,0)||f.Down(a.vehicleRearBrake,1);
+                controls.Update(hand(0),hand(1),chord?0.:l.x,(chord||d.box)?0.:l.y,dt);
+            }else controls.Reset();
+            // Button combinations and the rear arm still read the raw stick.
+            Simulate({driving&&!tools&&!cab?controls.steering:double(l.x),l.y,r.x,r.y,
+                f.Analog(a.secondary,1),f.Analog(a.primary,0),change,tools,cab},dt);
+        }else controls.Reset();
+        const auto look=XMMatrixRotationRollPitchYaw(float(controls.pitch),float(controls.yaw),0.f);
+        const auto local=Mounted()?camera.Local(0,0)*look*XMMatrixTranslation(0,2.27f,0)*Seat():camera.Local(1.58f,0)*XMMatrixTranslation(-1.58f,0,-.54f);
         View(f,local,out);
         if(raw)f.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&out));
         f.trackingRevision=camera.Revision();
@@ -320,7 +337,7 @@ public:
         return {float(d.rpm),load,load,.77f};
     }
     BigRedTelemetry Telemetry()const{
-        return {float(d.rpm),d.speed<-.04?0:d.speed>.04?2:1,Running(),float(d.speed),float(d.pitch),0,0,false,Seated(),false};
+        return {float(d.rpm),d.speed<-.04?0:d.speed>.04?2:1,Running(),float(d.speed),float(d.pitch),0,0,false,Seated(),false,float(d.front.volume/.89)};
     }
 };
 }

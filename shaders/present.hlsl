@@ -824,6 +824,13 @@ float2 RiverSurface(float2 xz){
 }
 float3 RiverComposite(float3 color,float3 ray,float reach,uint view){
     const float3 o=riverEye[view].xyz,d=RiverVector(ray);
+    // The two-lake crossing now writes real scene depth and uses lake PBR.
+    // Keep volumetric absorption only for a submerged eye on that crossing.
+    [branch]if(riverAxes[0].w>8.f){
+        if(abs(o.x)>=riverAxes[0].w||abs(o.z)>=riverAxes[2].w)return color;
+        const float2 water=RiverSurface(o.xz);
+        if(o.y>=water.x||o.y<water.x-water.y)return color;
+    }
     // Intersect a tight, sloping prism before making any grid reads.
     const float3 r=float3(o.x,o.y+o.x*riverAxes[1].w,o.z);
     const float3 v=float3(d.x,d.y+d.x*riverAxes[1].w,d.z);

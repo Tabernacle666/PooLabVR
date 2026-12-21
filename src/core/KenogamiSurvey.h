@@ -23,15 +23,24 @@ struct KenogamiSurvey {
         const auto d=EarthGeo::Direction(48.3399592,-71.5914415)-EarthGeo::Direction(48.3399650,-71.5917653);
         return d*(1./d.Length());
     }
-    // GRHQ reach 122. Use the chord between the surveyed lake contacts
-    // for a graded demonstration channel. The excavation is intentional.
+    // GRHQ reach 122. Use the chord as the metric frame only. The
+    // cross-stream offsets of the thalweg come from the surveyed polyline.
     struct WorkSite {
         WorldPoint center,along,across;
         double half,datum,grade;
         Kenogami::Axis axis;
+        std::array<double,65> thalweg{};
+        double Level(double s)const{return datum-grade*std::clamp(s,-half,half);}
+        bool Clearance(WorldPoint relative,double buffer)const{
+            const auto p=relative-center;
+            if(EarthGeo::Dot(p,p)>150.*150.)return false;
+            const double s=EarthGeo::Dot(p,along),n=EarthGeo::Dot(p,across);
+            return (std::abs(s)<half+6.+buffer&&std::abs(n)<16.+buffer)||
+                   (std::abs(s)<27.+buffer&&std::abs(n+26.)<22.+buffer);
+        }
         WorldPoint At(double s,double n)const{return center+along*s+across*n;}
-        WorldPoint Forward()const{return across*.8+along*.6;}
-        WorldPoint Right()const{return along*.8-across*.6;}
+        WorldPoint Forward()const{return across;}
+        WorldPoint Right()const{return along;}
     };
     static const WorkSite& Works(){
         static const auto site=[]{
@@ -44,8 +53,19 @@ struct KenogamiSurvey {
             const auto a=radial(0.),b=radial(length);
             const auto c=(a+b)*(Planet::Radius/(a+b).Length()),t=(b-a)*(1./(b-a).Length());
             const double top=ActiveEarthAtlas->At(a).height,bottom=ActiveEarthAtlas->At(b).height;
-            return WorkSite{c,t,BankRight(t,c),(b-a).Length()*.5,(top+bottom)*.5,
+            WorkSite result{c,t,BankRight(t,c),(b-a).Length()*.5,(top+bottom)*.5,
                             (top-bottom)/(b-a).Length(),map.AtStation(122,length*.5)};
+            for(size_t i=1;i+1<result.thalweg.size();++i){
+                const double x=result.half*(double(i)/32.-1.);
+                double lo=0.,hi=length;
+                for(int j=0;j<18;++j){
+                    const double m=(lo+hi)*.5;
+                    if(EarthGeo::Dot(radial(m)-c,t)<x)lo=m;
+                    else hi=m;
+                }
+                result.thalweg[i]=EarthGeo::Dot(radial((lo+hi)*.5)-c,result.across);
+            }
+            return result;
         }();
         return site;
     }
@@ -63,7 +83,7 @@ struct KenogamiSurvey {
     }
     static constexpr double Parking=-5.8,Offset=1.35;
     static WorldPoint Quad(){
-        if(KenoMode==KenoPass::Works)return Works().At(-3.,-26.);
+        if(KenoMode==KenoPass::Works)return Works().At(-3.,-12.5);
         return (KenoMode==KenoPass::Basin?BasinCentre():Centre())+Across()*Parking;}
     static WorldPoint Player(){
         if(KenoMode==KenoPass::Works)return Quad()-Works().Right()*1.51-Works().Forward()*.59;
@@ -89,6 +109,9 @@ struct KenogamiSurvey {
         case EarthCover::OtherCrop:case EarthCover::Field:case EarthCover::FieldGreen:return .75f;
         default:return 0.f;
         }
+    }
+    static bool Meadow(const EarthSample& sample){
+        return sample.land==EarthCover::WoodEdge||sample.land==EarthCover::Open;
     }
     static bool Wooded(const EarthSample& sample){
         return (sample.land==EarthCover::Woodland||sample.land==EarthCover::WoodEdge)

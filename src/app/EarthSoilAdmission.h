@@ -635,7 +635,7 @@ private:
                 auto& sites=sites_[Locate(w.center)];
                 auto it=std::find_if(sites.begin(),sites.end(),[](const auto& s){return s.state->Works();});
                 if(it==sites.end()){
-                    auto flow=std::make_shared<RiverReach>(4.,w.grade,basin_.Scale(w.axis,true),w.half);
+                    auto flow=std::make_shared<RiverReach>(4.,w.grade,basin_.Scale(w.axis,true),w.half,w.thalweg);
                     sites.push_back({w.center,w.along,w.datum,std::move(flow),false,w.axis});
                     it=std::prev(sites.end());
                 }

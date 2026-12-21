@@ -4,7 +4,7 @@ Le bouton habituel du lanceur ouvre le chantier entre deux lacs avec `run.bat`.
 
 ## Chantier entre deux lacs
 
-Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralenti, sur un stationnement de gravelle nivelé de 42 × 32 m. Le tas de sable est à gauche depuis le siège, en retrait de la berge. Il contient environ 195,5 m³ et atteint presque 3 m. Le godet avant porte jusqu’à 0,89 m³ selon la charge. Le sable est déjà au repos, et la première coupe réveille les colonnes touchées. Replacer la machine ne recharge pas le tas.
+Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralenti, sur un stationnement de gravelle nivelé de 42 × 32 m. Depuis le siège, la rivière coule de gauche à droite, du lac amont vers le lac aval. Le tas de sable est à gauche, un peu en arrière. Il contient environ 195,5 m³ et atteint presque 3 m. Le godet avant porte jusqu’à 0,89 m³ selon la charge. Le sable est déjà au repos, et la première coupe réveille les colonnes touchées. Replacer la machine ne recharge pas le tas.
 
 | Commande VR | Action |
 | --- | --- |
@@ -12,7 +12,10 @@ Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralen
 | Gâchette droite | Avancer |
 | Gâchette gauche | Freiner puis reculer en la gardant serrée |
 | Relâcher les deux gâchettes | Freiner et tenir à l’arrêt |
-| Stick gauche | Braquer |
+| Deux grips légèrement serrés, mains écartées | Tourner les mains comme un volant. La position de départ est libre. Environ 35° donnent le braquage maximal |
+| Relâcher un grip, puis le reprendre | Conserver le braquage et reprendre à un angle confortable |
+| Relâcher les deux grips | Ramener progressivement les roues droites |
+| Stick gauche, siège avant | Regarder à gauche ou à droite et en hauteur. Retour au centre au relâchement. La lame arrière attelée garde son axe vertical |
 | Stick droit vers soi ou vers l’avant | Lever ou baisser le chargeur |
 | Stick droit vers la gauche ou la droite | Retenir le sable ou vider le godet |
 | B bref à l’arrêt | Pivoter vers le bras arrière et déployer les stabilisateurs, ou revenir à l’avant |
@@ -23,9 +26,13 @@ Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralen
 
 Pour une première passe, reculer dans la partie libre du stationnement, s’aligner sur le bout du tas, entrer doucement godet bas, le refermer puis lever en reculant. Choisir la section à barrer et faire plusieurs voyages. Les roues et les godets interagissent avec les colonnes de sol de 10 cm. Les dépôts, les coupes et le débit sont conservés pendant la session selon les règles du bassin.
 
-Les deux embouchures proviennent du tronçon 122 du réseau GRHQ préparé pour Kénogami. Pour cet essai, le chenal est rectifié sur les 87,70 m entre ces extrémités. La différence de niveau estimée est de 4,80 m, la largeur initiale de jeu de 8 m et la profondeur centrale nominale de 44 cm. La grille d’eau de 64 × 40 cellules couvre toute la liaison avec ses berges. Le réseau régional règle l’apport. Les surfaces des deux lacs gardent leur cote cartographique.
+Le premier contact significatif du godet avec le sable se ressent à droite. Une deuxième impulsion dans les deux mains indique que le godet est presque plein.
 
-Le test CPU sépare la conduite, la prise et la vidange d’une charge, puis dépose un barrage complet directement sur les colonnes. Il vérifie aussi une ligne de vue vers le lac aval, le bilan d’eau et le retour au chantier après un vol.
+Le chenal suit le tracé du tronçon GRHQ 122 entre les deux lacs sur 87,70 m. Les cotes de l’atlas donnent 122,70 m à gauche et 117,90 m à droite. Le profil du lit, les variations autour de 8 m de largeur et la profondeur centrale d’environ 44 cm sont des estimations de jeu. Le stationnement et le dépôt de sable sont des aménagements de jeu.
+
+La grille d’eau de 64 × 40 cellules couvre la liaison et ses berges. Le réseau régional règle l’apport. Le maillage humide du chantier partage le matériau et les reflets des lacs. Les rides et l’écume suivent le sens du tronçon et s’atténuent quand la surface devient horizontale. La forêt mixte, les herbes et les cultures utilisent le couvert régional, avec une réserve dégagée pour la machinerie.
+
+Le test CPU conduit la pépine du stationnement au tas et transporte la charge jusqu’au chenal sans la repositionner. Un essai distinct dépose un barrage complet directement sur les colonnes. Le test vérifie aussi les commandes du volant, les deux lignes de vue sur le terrain, les raccords du maillage humide, le bilan d’eau et le retour au chantier après un vol.
 
 ```sh
 c++ -std=c++20 -O2 -Isrc/core -Isrc/app -Isrc/forest tools/test_kenogami_works.cpp src/app/VehicleEngineDsp.cpp -o works-test
@@ -81,7 +88,7 @@ La BDPPAD recoupe 220 parcelles sur 1 834,73 ha, dont 17 avec le blé en premiè
 |---|---|---|
 | 1 à 12 | Pâturage, blé, canola, foin, avoine, orge, maïs, soya, pommes de terre, maraîchage, autres cultures et jachères | Herbe technique et teintes par groupe |
 | 13, 21, 22 | Champ sans majorité identifiable, sec ou vert | Herbe, estimation spectrale |
-| 14, 15 | Boisé, lisière | Mousse et herbe, arbres admissibles à terme |
+| 14, 15 | Boisé, lisière | Mousse et herbe, arbres admissibles |
 | 16, 20 | Milieu ouvert, indéterminé | Herbe, sans arbres |
 | 17, 18, 19 | Sol exposé, surface aménagée probable, emprise routière | Terre sèche provisoire, sans chaussée ni bâtiment |
 
@@ -89,7 +96,7 @@ La palette partagée est dans `src/core/EarthCover.inc`. Les entrées sont indé
 
 L'eau, la grève, les milieux humides potentiels, la piste et les couloirs techniques conservent la priorité. L'export de contrôle les numérote de 23 à 27 dans cet ordre. AQréseau réserve 10 m de chaque côté des nationales et 6 m ailleurs. Ces largeurs de travail sur 64,81 km d'axes dans le triangle seront à remplacer par les emprises réelles d'urbanisme. Les cultures passent ensuite, avant la classification des autres surfaces.
 
-Les seuls candidats aux arbres dans le secteur combinent couvert arboré WorldCover, NDVI supérieur à 0,48, moyenne RVB inférieure à 86 et au moins trois cellules candidates sur neuf, cellule centrale comprise. La lisière correspond au premier rang de cellules après exclusion des routes et champs. Le masque est une hypothèse à contrôler, particulièrement près des coupes, des courtes haies et des chalets. Aucun peuplement activé. En comptant les centres des cellules après arbitrage moteur et en normalisant à la surface du triangle, on trouve 61,30 km² de boisés et 2,96 km² de lisières. Ensemble, en connexité par côtés, 91 fragments atteignent 0,5 ha. Le plus grand couvre 11,30 km². La résolution de la grille peut scinder ou relier des îlots réels.
+Les seuls candidats aux arbres dans le secteur combinent couvert arboré WorldCover, NDVI supérieur à 0,48, moyenne RVB inférieure à 86 et au moins trois cellules candidates sur neuf, cellule centrale comprise. La lisière correspond au premier rang de cellules après exclusion des routes et champs. Le masque est une hypothèse à contrôler, particulièrement près des coupes, des courtes haies et des chalets. Les modes chantier et boisé activent le peuplement. En comptant les centres des cellules après arbitrage moteur et en normalisant à la surface du triangle, on trouve 61,30 km² de boisés et 2,96 km² de lisières. Ensemble, en connexité par côtés, 91 fragments atteignent 0,5 ha. Le plus grand couvre 11,30 km². La résolution de la grille peut scinder ou relier des îlots réels.
 
 ### Repères confirmés sur le terrain
 
@@ -143,7 +150,7 @@ Le bouton habituel du lanceur suffit. Le choix de la végétation se fait avant 
 
 | Commande | Contenu de la session |
 | --- | --- |
-| `run.bat` ou `run.bat chantier` | Municipale automatique, stationnement et sable entre deux lacs |
+| `run.bat` ou `run.bat chantier` | Municipale automatique, stationnement, sable, deux lacs, boisés et cultures |
 | `run.bat bassin` | Départ à 48,364646° N, 71,795138° O, FourTrax avec lame relevée, moteur au ralenti, terre devant le quad, sans végétation |
 | `run.bat riviere` | Pilote historique au lac Moïse avec deux réserves finies |
 | `run.bat champs` | Même essai avec les hautes herbes selon les cultures et pâturages cartographiés |
@@ -160,7 +167,7 @@ Le bouton habituel du lanceur suffit. Le choix de la végétation se fait avant 
 
 ### Voir arriver la baisse
 
-Depuis le départ normal, barrer le lit d’une rive à l’autre. Quitter le quad, garder les mains libres, passer en vol libre par clic du stick droit et appuyer sur **X gauche** au-dessus du chantier. Le trajet dure trois secondes. Le point d’arrivée se trouve à 48,377103° N, 71,784298° O, à 2 000 m le long du réseau après deux jonctions. On peut aussi s’y rendre manuellement.
+Depuis le départ de `run.bat bassin`, barrer le lit d’une rive à l’autre. Quitter le quad, garder les mains libres, passer en vol libre par clic du stick droit et appuyer sur **X gauche** au-dessus du chantier. Le trajet dure trois secondes. Le point d’arrivée se trouve à 48,377103° N, 71,784298° O, à 2 000 m le long du réseau après deux jonctions. On peut aussi s’y rendre manuellement.
 
 X utilise le dernier tronçon admis à proximité (64 m au sol). Le raccourci suit le bras de plus fort débit nominal à une bifurcation. Il exige une berge libre à 2 km et un trajet cartographié jusque-là. Sur une rivière plus courte, se déplacer librement. Les changements continuent à se propager au-delà de 2 km, jusqu’aux sorties du relevé.
 

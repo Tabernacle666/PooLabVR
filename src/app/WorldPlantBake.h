@@ -1,5 +1,6 @@
 #pragma once
 #include "DiskBake.h"
+#include "KenogamiSurvey.h"
 #include "../forest/PlantStock.h"
 #include "TerritorialCatalog.h"
 #include "PlanetReception.h"
@@ -63,8 +64,8 @@ public:
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
         if(EarthFreeRoam()){
-            constexpr char earthRecipe[]="TERRE5-slope-grass-v3-keno";
-            if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(PlanetComposition)||!add(ActiveEarthAtlas->Fingerprint())||(ActiveEarthRoadMask&&!add(ActiveEarthRoadMask->fingerprint)))return {};
+            constexpr char earthRecipe[]="TERRE5-slope-grass-v4-keno";
+            if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(PlanetComposition)||!add(KenoMode)||!add(ActiveEarthAtlas->Fingerprint())||(ActiveEarthRoadMask&&!add(ActiveEarthRoadMask->fingerprint)))return {};
         }
         if(!ReceptionHasGrass()){constexpr char noGrass[]="no-grass";if(!hash.Add(noGrass,sizeof(noGrass)))return {};}
         for(const auto& c:clearances)if(!add(c.x)||!add(c.y)||!add(c.z)||!add(c.w))return {};

@@ -213,9 +213,15 @@ struct MunicipalDynamics : TractorChassis {
         pitch=Approach(pitch,atan((ground[0]+ground[1]-ground[2]-ground[3])/4.34),dt*1.25);
         roll=Approach(roll,atan((ground[1]+ground[3]-ground[0]-ground[2])/3.35),dt*1.25);
         if(!mobile){speed=0;return;}
-        steering=Approach(steering,.54*c.lx,1.65*dt);
+        steering=Approach(steering,.54*c.lx,2.25*dt);
         const double pedal=Starved()?0.:c.forward-c.reverse;
-        const double thrust=std::min({available,38500.,53550./std::max(.5,std::abs(speed))});
+        // Torque converter and limited slip in the low-speed loading range.
+        // Keep each tyre's bearing limit, the wet traction penalty and the
+        // transport speed limits. Never use tool cutting force as engine power.
+        const double grip=limit[0]+limit[1]+limit[2]+limit[3];
+        const double low=std::clamp((4.-std::abs(speed))/2.,0.,1.);
+        const double thrust=std::min({std::lerp(available,grip,.85*low),
+            58000.,82500./std::max(.5,std::abs(speed))});
         const double accel=(pedal*thrust-(mass*9.81-buoyancyN)*sin(pitch))/mass;
         // A released shuttle holds the machine. Opposite trigger brakes
         // through neutral before taking up drive in the other direction.
@@ -288,11 +294,11 @@ struct MunicipalDynamics : TractorChassis {
         const double step=r.patch.CellSize(),area=step*step;
         const int n=int(std::ceil(width/step));
         const double capacity=back?.20:.89,kg=back?1120.:LiftLimit();
-        const double force=back?29000.:41500.;
+        const double force=back?38500.:57000.;
         const double heightAtTip=Y(tip);
         double work=0;
         if(dump&&payload&&payload->volume>0.){
-            const double v=std::min(payload->volume,dt*capacity*1.6);
+            const double v=std::min(payload->volume,dt*capacity*2.1);
             if(world){
                 // Walk the lip in a low-discrepancy sequence, one packet per substep.
                 const double u=std::fmod(++discharge[back]*.61803398875,1.)-.5;
@@ -366,7 +372,9 @@ struct MunicipalDynamics : TractorChassis {
             if(payload)Shed(*world,r,source,dir*.83+Point{.47,0,.62},*payload,std::min(.00032,bite.volume*.06));
             biteDelay[back]=.085;
         }
-        resistance+=std::min(work,force);
+        // A lifted cutting edge must not pin the machine in the pile while
+        // backing out. Loose sand rolls into the bucket, rock still resists.
+        resistance+=std::min(work,force)*(back||blade?1.:(speed<0.?.08:.54));
         pressure=std::max(pressure,std::min(1.,work/force));
     }
     void Step(EarthSoilAdmission::Region& r,MunicipalCommand c,double dt,EarthSoilAdmission* world=nullptr){
@@ -403,12 +411,12 @@ struct MunicipalDynamics : TractorChassis {
         if(mobile){
             const double load=front.mass/LiftLimit();
             const auto previousLift=lift;
-            Axis(0,lift,-c.ry,23.*(1.-.29*std::min(1.,load)),-27,39,dt);
+            Axis(0,lift,-c.ry,32.*(1.-.17*std::min(1.,load)),-27,39,dt);
             if(lift>previousLift){
                 pressure=std::max(pressure,std::min(1.,load));
                 if(load>1.)lift=previousLift;
             }
-            Axis(1,blade?plowYaw:tilt,blade?c.rx:-c.rx,49,blade?-28.:-58.,blade?28.:38.,dt);
+            Axis(1,blade?plowYaw:tilt,blade?c.rx:-c.rx,62,blade?-28.:-58.,blade?28.:38.,dt);
             if(box)Axis(2,grader,-c.ly,.48,.22,.89,dt);
         }
         if(mobile&&Edge().h<.35){
