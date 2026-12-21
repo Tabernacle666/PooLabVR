@@ -82,6 +82,15 @@ public:
                 const auto d=Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius);
                 return RecipeAt(d,atlas);
             },true);
+            if(Axis(SweniFrame().up)==face/2u)
+                patch->SetMarshDepth([face](Matter::SoilCellKey k){
+                    const auto r=Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius);
+                    if(SweniFrame().contains(r)){
+                        const auto p=SweniFrame().local(r);
+                        if(p.norm()<80.)return Sweni::mud(p);
+                    }
+                    return .60;
+                });
             pages_[face]=std::move(patch);
         }
     }

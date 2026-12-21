@@ -1,10 +1,13 @@
 # Faune terrestre · Lamar
 
-Cette branche démarre sur une colline dans le secteur de Lamar, Yellowstone (44,910° N, 110,220° O). Les versants viennent de l’atlas OASIS. La butte d’observation, la prairie, les plaques sèches et les lisières sont aménagées pour ce test. La population et le gabarit sont volontairement exagérés. La scène n’est pas une reconstitution historique.
+Par défaut, le départ se fait à Sweni en vol libre, face au lion. Depuis la clairière, une pression sur **B** (manette droite) lance le voyage de six secondes. La caméra s’élève et pivote vers le sol pendant 1,1 s. Elle suit le relief à 100 m pendant 3,4 s. Les 1,5 s finales la descendent sur la colline et relèvent progressivement le regard vers le troupeau. Le suivi de tête et le vol libre reprennent en arrivant. La perte du suivi ou du focus suspend le trajet. La commande de réapparition du menu ramène au départ de la session.
+
+La colline se situe dans le secteur de Lamar, Yellowstone (44,910° N, 110,220° O). Les versants viennent de l’atlas OASIS. La butte d’observation, la prairie, les plaques sèches et les lisières sont aménagées pour ce test. La population et le gabarit sont volontairement exagérés. La scène n’est pas une reconstitution historique.
 
 | Commande | Essai |
 | --- | --- |
-| `run.bat` | 218 000 bisons, départ en vol libre |
+| `run.bat` ou `run.bat sweni` | Sweni en vol libre, puis **B** pour rejoindre les 218 000 bisons |
+| `run.bat faune` | Départ direct sur la colline de Lamar en vol libre avec 218 000 bisons |
 | `run.bat faune 2000000` | Deux millions d’identités, même caméra et mêmes premières rangées |
 | `run.bat faune 1` | Un seul bison pour l’inspection en vol |
 | `run.bat chantier` | Retour à la réception Kénogami du moteur |

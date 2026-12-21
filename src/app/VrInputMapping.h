@@ -2,6 +2,7 @@
 #include "InputSystem.h"
 #include "SolarPassage.h"
 #include "EarthFlight.h"
+#include "FaunaFlight.h"
 #include "OrganicTube.h"
 #include "TreeClimbing.h"
 #include "BuildingSession.h"
@@ -73,6 +74,11 @@ class StandardVrInput {
     Pose lastSolarRaw_{};
     SolarPassage solarPassage_;
     EarthFlight earthFlight_{PedestrianEyeHeight};
+    FaunaFlight faunaFlight_;
+    Pose departureView_{},arrivalRig_{};
+    WorldPoint departureHead_{};
+    bool approachingLamar_{};
+    bool FaunaFrame(FrameInput&,const Pose*,XMFLOAT4X4&);
     double EarthFloor(WorldPoint point)const;
     bool landingRelease_{};
     void PrepareArrival();
@@ -129,6 +135,7 @@ public:
     void RequestRespawn(const Pose& pose)noexcept{respawnPending_=pose;}
     void SetInitialPose(const Pose& pose)noexcept{
         earthFlight_.Reset();
+        faunaFlight_={};
         initialPose_=pose;initialPosePending_=anchorPending_=true;
     }
     void EnableSessionTour(double duration) noexcept {sessionTour_=true;sessionTourDuration_=duration;}

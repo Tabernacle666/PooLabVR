@@ -289,7 +289,7 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
             }
         }
         if(!capture&&!f.headLockedDiagnostic)eye=eye+f.input.trackingResidual;
-        if(!capture&&f.headLockedDiagnostic&&PlanetBenchmarkKm>0.)eye=eye+f.input.headResidual;
+        if(!capture&&f.headLockedDiagnostic&&(PlanetBenchmarkKm>0.||f.input.faunaTravel))eye=eye+f.input.headResidual;
         f.worldEyes[i]=eye;f.worldEyesValid=true;
     }
     if(f.immersionObservation.valid)

@@ -1,6 +1,7 @@
 #include "GraphicsInternal.h"
 #include "Fireflies.h"
 #include "EarthAtlas.h"
+#include "FaunaFlight.h"
 #include "PlanetReception.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
@@ -1217,7 +1218,16 @@ float Halton(uint32_t index,uint32_t base){
             // survey palette for ordinary grass and all benchmark modes.
             continentalRay.fogOptics[2]=float(std::fmod(xr.input.floraTime,6.283185307179586));
             continentalRay.fogOptics[3]=ReceptionHasCrops()?xr.input.cropDormancy:-1.f;
-            if(Lamar::population){
+            if(SweniFrame().contains(player-continentalForest->BodyCenter(),1200.)){
+                continentalRay.fogOptics[3]=-2.f;
+                const auto local=SweniFrame().local(player-continentalForest->BodyCenter());
+                const auto wind=[](float* v,WorldPoint a,double d){
+                    v[0]=float(a.x);v[1]=float(a.y);v[2]=float(a.z);v[3]=float(d);
+                };
+                wind(continentalRay.herd[0],SweniFrame().east,local.x);
+                wind(continentalRay.herd[1],SweniFrame().north,local.z);
+                wind(continentalRay.herd[2],{0.,2.,0.},std::floor(xr.input.faunaTime*24.)/24.);
+            }else if(xr.input.lamarActive){
                 const LamarValley valley;
                 const auto p=valley.Local(player-continentalForest->BodyCenter());
                 if(std::abs(p.x)<26000.&&std::abs(p.z)<3500.){
@@ -1247,7 +1257,10 @@ float Halton(uint32_t index,uint32_t base){
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
-            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player);
+            WorldPoint destination{};
+            if(xr.input.faunaStation)destination=continentalForest->BodyCenter()+FaunaFlight::Hill();
+            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player,
+                xr.input.faunaStation?&destination:nullptr);
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){

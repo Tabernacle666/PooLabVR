@@ -36,15 +36,28 @@ public:
         return std::clamp(int((p.s+Half)/Dx),0,Length-1)+Length*std::clamp(int((p.n+Bank)/Dx),0,Width-1);
     }
     const double radius,grade,extent,dx,dn,area,bank;
+    using Path=std::array<double,Length+1>;
+    const Path path;
+    double Centre(double s)const{
+        const double x=std::clamp((s+extent)/dx,0.,double(Length));
+        const int i=std::min(int(x),Length-1);
+        return std::lerp(path[i],path[i+1],x-i);
+    }
+    double RadiusAt(double s)const{
+        if(!Works())return radius;
+        // Estimated pool/riffle widths; keep both lake openings and work lane.
+        const double envelope=std::sin(3.141592653589793*s/extent);
+        return radius+envelope*(.62*std::sin(.32*s)+.33*std::sin(.83*s));
+    }
     bool Works()const{return extent!=Half;}
     Point MetricCenter(int i)const{return {dx*(i%Length+.5)-extent,dn*(i/Length+.5)-bank};}
     bool Contains(Point p)const{return std::abs(p.s)<extent&&std::abs(p.n)<bank;}
     int MetricIndex(Point p)const{
         return std::clamp(int((p.s+extent)/dx),0,Length-1)+Length*std::clamp(int((p.n+bank)/dn),0,Width-1);
     }
-    RiverReach(double halfWidth,double slope,double initialScale=1.,double halfLength=Half)
+    RiverReach(double halfWidth,double slope,double initialScale=1.,double halfLength=Half,Path course={})
         :radius(std::clamp(halfWidth,.7,halfLength==Half?3.25:4.)),grade(std::clamp(slope,.012,.13)),
-         extent(halfLength),dx(2.*extent/Length),dn(halfLength==Half?Dx:.5),area(dx*dn),bank(Width*dn*.5){
+         extent(halfLength),dx(2.*extent/Length),dn(halfLength==Half?Dx:.5),area(dx*dn),bank(Width*dn*.5),path(course){
         for(int i=0;i<Count;++i){
             auto& c=cells_[i];
             const auto p=MetricCenter(i);
@@ -65,12 +78,15 @@ public:
         const double r=std::abs(p.n)/radius;
         if(Works()){
             const double slope=-grade*p.s;
-            if(r<1.)return slope-.44*(1.-r*r);
+            const double axis=Centre(p.s),offset=p.n-axis,width=RadiusAt(p.s);
+            const double u=std::abs(offset)/width;
+            if(u<1.)return slope-.44*(1.-u*u);
             // Feather the graded access to the level apron. Keep freeboard
             // even at the upstream corner, with no lip at the waterline.
-            const double t=std::clamp((std::abs(p.n)-radius)/(bank-radius),0.,1.);
+            const double edge=bank-std::copysign(1.,offset)*axis;
+            const double t=std::clamp((std::abs(offset)-width)/(edge-width),0.,1.);
             const double shoulder=p.n<0.?std::lerp(1.45,slope+.85,
-                std::clamp((std::abs(p.s)-21.)/8.,0.,1.)):slope+.9;
+                std::clamp((std::abs(p.s)-21.)/8.,0.,1.)):slope+.88+.19*std::sin(.58*p.s)+.11*std::sin(1.28*p.s+.6*p.n);
             return std::lerp(slope,shoulder,t);
         }
         const double shape=.016*std::sin(p.s*.82+.6*p.n)*std::min(1.,r);

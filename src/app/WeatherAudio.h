@@ -220,7 +220,7 @@ public:
         for(unsigned i=0;i<obstacles.size();++i)obstacles[i]={V4(a.weatherCenters[i]),V4(a.weatherHalves[i])};
         const float rain=input.weatherRainEffective>=0.f?input.weatherRainEffective:a.weatherRain;
         const Weather::Settings settings{radius,std::clamp(input.weatherPhysicalIntensity,0.f,2.f),rain>0.f,a.weatherSnow>0.f};
-        if(Lamar::population){
+        if(input.lamarActive){
             if(enabled&&input.focused&&!input.herdPaused){
                 const auto eye=WorldPoint{head.x,head.y,head.z}+input.headResidual;
                 const auto paths=Lamar::Paths(eye,input.herdTime,Lamar::population,building.Territory().Body());

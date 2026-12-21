@@ -41,6 +41,7 @@
 #include "HapticRuntime.h"
 #include "WeatherAudio.h"
 #include "BisonScene.h"
+#include "SweniScene.h"
 #include "LocalProfile.h"
 #include "MaterialProfiles.h"
 #include "ShuttlePilot.h"
@@ -2277,7 +2278,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=Lamar::population?LamarValley{}.across-LamarValley{}.along*.31-up*.14:KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
+        const auto look=Sweni::visit?SweniFrame().direction(Sweni::Population::shade()-Sweni::lookout)-up*1.18:Lamar::population?LamarValley{}.across-LamarValley{}.along*.31-up*.14:KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
             KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*1.5-up*.48:
             KenogamiSurvey::Across()*3.5-up*1.05;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
@@ -2378,7 +2379,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(building&&!(betaMode&&FirstPlanetReception))orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
-    if(Lamar::population)mappings.StartInFlight();
+    if(Lamar::population||Sweni::visit)mappings.StartInFlight();
     std::optional<BuildingTour> buildingTour;
     if(buildingLoop)buildingTour.emplace(std::filesystem::path(diagnostic.path).parent_path());
     mappings.SetNavigationOptions((!automated||passageCalibration)&&!buildingLoop&&!sunTest&&!prismTest,!automated&&!buildingLoop&&!sunTest&&!prismTest);
@@ -2449,6 +2450,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             shuttle.SetParkingPosition(Add(*parking,{0.f,.925f,0.f}));
         }
     }
+    std::optional<Sweni::Wildlife> wildlife;
+    if(betaMode&&Sweni::visit){
+        atmosphere.mg2PixelError=1.1f;
+        wildlife.emplace(scene,building->Territory().Body());
+        contributions=wildlife->Bind(contributions);
+    }
+    Lamar::Clock faunaSoil;
     std::optional<Lamar::Herd> bison;
     if(betaMode&&Lamar::population){
         atmosphere.mg2PixelError=1.1f;
@@ -2456,7 +2464,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         contributions=bison->Bind(contributions);
     }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review&&!planetBenchmark&&!Lamar::population){
+    if(betaMode&&!mg2Review&&!planetBenchmark&&!Lamar::population&&!Sweni::visit){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
@@ -2835,7 +2843,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     RightHandTool hapticTool=RightHandTool::Empty;
     using HA=HapticAction;
     const HA wired[]={HA::CaptureSaved,HA::SurfaceEnter,HA::SurfaceSlide,HA::SurfaceExit,HA::ShuttleBoot,HA::ShuttleIgnition,HA::RotorReverse,HA::ShuttleJet,HA::ShuttleFan,HA::DustGlass,HA::DustHull,HA::MenuDetent,
-        HA::ToolPush,HA::ToolClick,HA::ToolLevel,HA::ToolSelect,HA::ToolAdjust,HA::ToolSnap,HA::ToolSet,HA::ToolAux,HA::ToolCycle,HA::Recenter,HA::GravityOn,HA::GravityOff,HA::Posture,HA::Noclip,HA::BranchGrab,HA::BranchRelease,HA::Landing,HA::Walk,HA::Turn,HA::BookGrab,HA::BookPage,
+        HA::ToolPush,HA::ToolClick,HA::ToolLevel,HA::ToolSelect,HA::ToolAdjust,HA::ToolSnap,HA::ToolLimit,HA::ToolSet,HA::ToolAux,HA::ToolCycle,HA::Recenter,HA::GravityOn,HA::GravityOff,HA::Posture,HA::Noclip,HA::BranchGrab,HA::BranchRelease,HA::Landing,HA::Walk,HA::Turn,HA::BookGrab,HA::BookPage,
         HA::ShipBoard,HA::ShipOff,HA::ShipGrip,HA::ShipRelease,HA::ThrustDelta,HA::ShipAccel,HA::ShipTurn,HA::AirBrake,HA::ShipAssist,HA::TravelOn,HA::TravelOff,HA::SeekTravel,HA::ShipLight,HA::ShipLeave,
         HA::VehicleBoard,HA::VehicleIgnition,HA::VehicleStart,HA::VehicleStop,HA::VehicleStall,HA::VehicleRestart,HA::GearUp,HA::GearDown,HA::GearNeutral,HA::GearReverse,HA::ClutchIn,HA::ClutchDrop,HA::VehicleAccel,HA::VehicleBrake,HA::WheelLift,HA::WheelLand,HA::Misfire,HA::Redline,HA::EngineSteady,HA::VehicleLight,HA::LampDetach,HA::LampAttach,HA::VehicleLeave,
         HA::Basalt,HA::Scoria,HA::LaserEnter,HA::LaserCutting,HA::LaserExit,HA::CutComplete,HA::Fragment,HA::Projectile,HA::Mug,HA::PortalEnter,HA::PortalExit};
@@ -3224,6 +3232,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     const float acceleration=float((s.speed-hapticRider.speed)/hdt);
                     if(acceleration>2.5f)hap(HA::VehicleAccel,both,std::clamp(acceleration/9.f,.1f,1.f));
                     if(acceleration< -2.5f&&s.brake>.2f)hap(HA::VehicleBrake,both,std::clamp(-acceleration/9.f,.1f,1.f));
+                    // A bite through the loader lever, then the full bucket through the chassis.
+                    if(s.bucketFill>=.05f&&hapticRider.bucketFill<.05f)hap(HA::ToolPush,1u,.76f);
+                    if(s.bucketFill>=.97f&&hapticRider.bucketFill<.97f)hap(HA::ToolLimit,both,.85f);
                     if(s.missed&&!hapticRider.missed)hap(HA::Misfire,both);
                     if(s.rpm>7600&&hapticRider.rpm<=7600)hap(HA::Redline,both);
                 }
@@ -3297,7 +3308,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // machinery. The destination is the real SoilPatch exclusively.
             if(equipped)shot.fired=false;
         }
-        if(mg2Review){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
+        if(frame.input.faunaTravel)frame.glovePoses={};
+        if(mg2Review||frame.input.faunaTravel){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
@@ -3314,14 +3326,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             approach.up=axis({0,1,0});
             if(ActivePlanetSoil)ActivePlanetSoil->dryingRate=atmosphere.dryCycle;
             const double surfaceTime=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
+            if(wildlife)wildlife->Tick(frame.input,viewer,terrainFocalPixels,liveInput,
+                frame.input.controlContext==ControlContext::Pedestrian&&frame.input.Pressed(actions.gravity,0u));
             if(bison){
                 const float pulse=bison->Tick(frame.input,viewer,terrainFocalPixels,liveInput,
                     frame.input.controlContext==ControlContext::Pedestrian&&frame.input.Pressed(actions.gravity,0u),approach);
-                frame.input.herdPaused=bison->Paused();
                 if(pulse>0.f)hap(HA::RoadImpact,both,pulse);
             }
-            surfaceSupply->Advance(graphics,world,viewer,bison?frame.input.herdTime:surfaceTime,
-                terrainFocalPixels/atmosphere.mg2PixelError,double(frame.displayPeriod)*1.e-9,approach);
+            // Soil time must stay monotonic when the local animal clock changes
+            // regions. X still freezes the physics of the occupied region.
+            if(wildlife)faunaSoil.Advance(surfaceTime,liveInput&&!frame.input.herdPaused,false);
+            surfaceSupply->Advance(graphics,world,viewer,wildlife?faunaSoil.seconds:bison?frame.input.herdTime:surfaceTime,
+                terrainFocalPixels/atmosphere.mg2PixelError,double(frame.displayPeriod)*1.e-9,approach,frame.input.faunaStation);
         }
         if(receptionContent&&!exitInitiated){
             const auto p=frame.input.head.p;
@@ -3459,7 +3475,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const double rainDt=std::min(weatherDt,.1);
             previousRainClock=frame.input.weatherTime;
             biology.Advance(weatherDt,atmosphere.faunaCycle,atmosphere.floraCycle,atmosphere.seasonCycle);
-            frame.input.faunaTime=bison?frame.input.herdTime:biology.fauna;
+            frame.input.faunaTime=(wildlife||bison)?frame.input.herdTime:biology.fauna;
             frame.input.floraTime=biology.flora;
             frame.input.cropDormancy=float(biology.Dormancy());
             // Integrate only the storm envelope clock: changing speed does not jump
@@ -3533,7 +3549,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             materialRevision=materialProfiles.Revision();
         }
         started=stamp();
-        frame.headLockedDiagnostic=planetBenchmark||sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest||chokepointTest;
+        frame.headLockedDiagnostic=frame.input.faunaTravel||planetBenchmark||sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest||chokepointTest;
         frame.captureOnly=captureView!=nullptr;
         if(building&&betaMode&&PlanetComposition==ReceptionComposition::Full){
             const bool humans=!FirstPlanetReception&&!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
@@ -4054,7 +4070,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
-    Lamar::population=0;
+    Lamar::population=0;Sweni::visit=false;
     KenoMode=KenoPass::Beach;
     FirstPlanetReception=betaMode;
     PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
@@ -4092,9 +4108,12 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     ActiveEarthAtlas.reset();
     wchar_t legacy[4]{};
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
+        wchar_t sweni[4]{};
+        Sweni::visit=GetEnvironmentVariableW(L"OASIS_SWENI",sweni,4u)==1u&&sweni[0]==L'1';
         wchar_t herd[24]{};
         const auto requested=GetEnvironmentVariableW(L"OASIS_BISONS",herd,24u);
-        if(requested){
+        if(Sweni::visit)Lamar::population=218000u;
+        else if(requested){
             if(requested>=24)Fail("Bisons: 1..2000000");
             wchar_t* end=nullptr;
             const auto count=std::wcstoul(herd,&end,10);
@@ -4114,16 +4133,16 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             else if(!_wcsicmp(keno,L"champs"))KenoMode=KenoPass::Crops;
             else if(!_wcsicmp(keno,L"boise"))KenoMode=KenoPass::Woods;
         }
-        PlanetComposition=KenoMode==KenoPass::Woods?ReceptionComposition::Woods:
+        PlanetComposition=(KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
-        if(Lamar::population){
+        if(Lamar::population||Sweni::visit){
             KenoMode=KenoPass::Beach; // no river lab
             PlanetComposition=ReceptionComposition::Full;
         }
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
         std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=%u spawn=%s keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
-            unsigned(ReceptionHasPlants()),Lamar::population?"Lamar":"Kenogami",unsigned(KenoMode));
+            unsigned(ReceptionHasPlants()),Sweni::visit?"Sweni":Lamar::population?"Lamar":"Kenogami",unsigned(KenoMode));
         DiagnosticLine(report);
     }
     const bool mg2Review=false;

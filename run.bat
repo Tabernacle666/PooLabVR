@@ -8,7 +8,12 @@ set "OASIS_LAUNCH_FIFTH=%~5"
 set "OASIS_LAUNCH_SIXTH=%~6"
 set "OASIS_SOIL_SLEEP_MM=10"
 set "OASIS_BISONS="
-if "%~1"=="" goto herd
+set "OASIS_SWENI="
+if "%~1"=="" goto savanna
+if /i "%~1"=="sweni" (
+    if not "%~2"=="" goto invalid
+    goto savanna
+)
 if /i "%~1"=="faune" goto herd
 if /i not "%~1"=="sable" goto launch
 if not "%~3"=="" goto invalid
@@ -19,6 +24,10 @@ for /L %%N in (1,1,10) do if "%~2"=="%%N" (
     goto launch
 )
 goto invalid
+:savanna
+set "OASIS_SWENI=1"
+set "OASIS_LAUNCH_FIRST="
+goto launch
 :herd
 if not "%~3"=="" goto invalid
 set "OASIS_BISONS=218000"
@@ -32,6 +41,7 @@ set "OASIS_LAUNCH_SECOND="
 goto launch
 :invalid
 echo Usage: run.bat faune [1-2000000]
+echo        run.bat sweni
 echo Usage: run.bat sable [1-10]
 exit /b 2
 :launch

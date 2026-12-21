@@ -49,6 +49,7 @@ void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
         float edge=3.1f*min(heads,512.f);
         float crush=smoothstep(-3.f,3.f,z)*(1.f-smoothstep(edge-3.f,edge+3.f,z))*
             smoothstep(-4.f,4.f,start+12.f*t-x)*smoothstep(-4.f,4.f,x-back);
+        if(herdClock.y>1.f)crush=0.f;
         float gust=.19f+.14f*sin(.094f*x+.056f*z-1.86f*t)+.084f*sin(.29f*z-3.7f*t);
         float3 tip=float3(m0.y,m1.y,m2.y)*(1.f-.88f*crush)+
             herdX.xyz*scale.y*lerp(gust,.73f,crush);

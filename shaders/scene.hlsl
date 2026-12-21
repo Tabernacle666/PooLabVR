@@ -1101,13 +1101,14 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // Only suppress the static hydrographic interface inside the live
     // control volume. There is always a real, depth-writing bed below it.
     float riverMud=-1.f;
-    [branch]if(earthSoil&&riverBounds.w>0.f){
+    const bool riverSheet=earthSoil&&i.uv1.y>17.125f&&i.uv1.y<17.375f;
+    [branch]if(earthSoil&&!riverSheet&&riverBounds.w>0.f){
         const float3 p=riverEye[i.view].xyz+RiverVector(fromEye);
         const bool approach=abs(p.x)<3.f&&p.z<=-riverAxes[2].w&&p.z> -7.25f;
         if(((abs(p.x)<riverAxes[0].w&&abs(p.z)<riverAxes[2].w)||approach)&&abs(p.y)<16.f){
             i.uv1.x=-100.f;
             if(round(i.uv1.y)==17.f)i.uv1.y=21.f;
-            if(abs(p.z)<riverBounds.z+.45f&&round(i.uv1.y)!=19.f&&round(i.uv1.y)!=20.f&&round(i.uv1.y)!=22.f){
+            if(abs(p.z)<riverBounds.z+(riverAxes[0].w>8.f?2.8f:.45f)&&round(i.uv1.y)!=19.f&&round(i.uv1.y)!=20.f&&round(i.uv1.y)!=22.f){
                 i.uv1.y=21.f;
                 riverMud=float(RiverCode(int2(RiverGrid(p.xz)))>>28)/15.f;
             }
@@ -1391,6 +1392,21 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             float k=dot(up.xz,slope)/(1.f+signY*up.y);
             ripple-=float3(up.x,up.y+signY,up.z)*k;
         }
+        // The same water BRDF on both sides of each mouth. Current streaks
+        // travel downstream in surveyed metres and fade on a ponded reach.
+        float froth=0.f;
+        [branch]if(riverSheet&&riverBounds.w>0.f){
+            const float3 q=riverEye[i.view].xyz+RiverVector(fromEye);
+            const float pitch=dot(up,riverAxes[0].xyz);
+            const float run=smoothstep(.003f,.043f,pitch)*smoothstep(.01f,.13f,depth);
+            const float crossWave=q.z*3.8f+.81f*sin(q.x*.79f+1.3f*q.z);
+            const float riffle=sin(4.f*q.x-6.f*riverEye[i.view].w+1.2f*sin(crossWave));
+            const float crest=sin(9.f*q.x-13.f*riverEye[i.view].w+crossWave);
+            ripple+=run*f1*(riverAxes[0].xyz*(.059f*riffle+.029f*crest)+
+                              riverAxes[2].xyz*.036f*cos(crossWave));
+            froth=run*f1*smoothstep(.55f,1.f,riffle)*smoothstep(.32f,1.f,crest)*
+                (.17f+.5f*smoothstep(.06f,.22f,pitch)+.22f*(1.f-smoothstep(.12f,.38f,depth)));
+        }
         const float3 waterNormal=normalize(up+ripple);
         const float3 transmit=exp(-float3(1.55f,.78f,.52f)*depth/max(.35f,abs(dot(up,v))));
         const float3 deep=float3(.009f,.025f,.038f);
@@ -1398,7 +1414,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         // same tint and waves over every contact, including edited triangles.
         const float3 waterBase=earthSoil?EarthWaterTint(i.uv1.y,i.uv1.x)*(1.f+.18f*transmit):
             deep+base*transmit*.35f;
-        base=lerp(base,waterBase,wet);
+        base=lerp(base,lerp(waterBase,float3(.59f,.66f,.63f),froth),wet);
         n=normalize(lerp(n,waterNormal,wet));
         roughness=lerp(roughness,lerp(.105f,.22f,saturate(pixelWidth*.4f)),wet);
         metal=lerp(metal,0.f,wet);

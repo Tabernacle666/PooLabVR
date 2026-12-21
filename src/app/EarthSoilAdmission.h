@@ -234,7 +234,17 @@ public:
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
                 const double d=works?margin(p):INFINITY;
                 if(d< -1.42){recipes_[index]=Matter::FieldMaterial::Gravel;continue;}
-                if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
+                if(SweniFrame().contains(p)&&SweniFrame().local(p).norm()<75.){
+                    // All 10 cm centres must agree with the native material cut,
+                    // including the two changes of substrate below the water.
+                    const auto local=SweniFrame().local(p);
+                    if(std::abs(Sweni::bank(local)+1.6)<4.||std::abs(local.x+7.)<1.6||std::abs(local.x-12.)<1.6){
+                        if(banks_.empty())banks_.resize(recipes_.size());
+                        auto& bank=banks_[index];bank=std::make_unique<Bank>();
+                        for(int j=0;j<N;++j)for(int i=0;i<N;++i)
+                            (*bank)[j*N+i]=EarthMatter::RecipeAt(Radial({x*2.+(i+.5)*Cell,z*2.+(j+.5)*Cell}),atlas_);
+                    }
+                }else if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
                 if(d<=1.42){
                     if(banks_.empty())banks_.resize(recipes_.size());
                     auto& bank=banks_[index];
@@ -253,6 +263,12 @@ public:
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
+            if(SweniFrame().contains(anchor-surface.body.center)){
+                patch.SetMarshDepth([this](CellKey k){
+                    const auto p=SweniFrame().local(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}));
+                    return p.norm()<80.?Sweni::mud(p):.60;
+                });
+            }
             const auto kind=recipes_.front();
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
@@ -635,7 +651,7 @@ private:
                 auto& sites=sites_[Locate(w.center)];
                 auto it=std::find_if(sites.begin(),sites.end(),[](const auto& s){return s.state->Works();});
                 if(it==sites.end()){
-                    auto flow=std::make_shared<RiverReach>(4.,w.grade,basin_.Scale(w.axis,true),w.half);
+                    auto flow=std::make_shared<RiverReach>(4.,w.grade,basin_.Scale(w.axis,true),w.half,w.thalweg);
                     sites.push_back({w.center,w.along,w.datum,std::move(flow),false,w.axis});
                     it=std::prev(sites.end());
                 }
@@ -918,6 +934,28 @@ public:
             touched=true;
         }
         return touched;
+    }
+    // One weight-bearing pad or digit. Split the large pads across the
+    // existing ten-centimetre cells and conserve the displaced volume.
+    void Paw(WorldPoint point,WorldPoint forward,WorldPoint across,double load,double width){
+        const auto key=Locate(point-surface_.body.center);
+        auto* region=Ensure(key);working_.insert(key);
+        auto& patch=region->patch;
+        const int n=width>.31?4:width>.155?2:1;
+        double area=std::max(.001,width*width*.785)/(n*n);
+        for(int i=0;i<n;++i)for(int j=0;j<n;++j){
+            double x=((i+.5)/n-.5)*width,z=((j+.5)/n-.5)*width;
+            const auto p=region->Local(point+forward*x+across*z);
+            const auto edge=region->Local(point+forward*x+across*((z<0.?-1.:1.)*(width*.5+.115)));
+            if(!region->Owns(p)||!region->Owns(edge))continue;
+            const auto k=patch.Key(p),dst=patch.Key(edge);if(k==dst)continue;
+            Matter::SoilContactState state{};
+            auto response=patch.Contact(Matter::ReceptionMud,k,state,load/(n*n),area,
+                {-.18*Dot(forward,region->east),-.18*Dot(forward,region->north)},.18);
+            const double depth=std::min(std::clamp(response.sinkageM*.45,0.,.079),
+                std::max(0.,.135+patch.SurfaceDelta(k)));
+            if(depth>0.)patch.Transfer({{k,dst,depth,true}});
+        }
     }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
         auto* region=Admit(point);

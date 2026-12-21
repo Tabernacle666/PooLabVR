@@ -1,6 +1,7 @@
 #pragma once
 #include "WorldCoordinates.h"
 #include "EarthAtlas.h"
+#include "KenogamiSurvey.h"
 #include "Mg2Error.h"
 #include <array>
 #include <optional>
@@ -36,6 +37,22 @@ struct PlanetSurface {
         const auto relative=p-body.center;
         const auto sample=ActiveEarthAtlas->At(relative);
         double height=ActiveEarthAtlas->TerrainHeight(relative,sample.height);
+        if(KenoMode==KenoPass::Works&&sample.Regional()){
+            const auto& site=KenogamiSurvey::Works();
+            const auto delta=relative-site.center;
+            if(Distance2(delta)<215.*215.){
+                const double s=EarthGeo::Dot(delta,site.along),n=EarthGeo::Dot(delta,site.across);
+                // Both GRHQ basins have flat water levels. Carry those levels
+                // through the last bank triangles; taper on dry land only.
+                const double mouth=std::hypot(std::max(0.,site.half-std::abs(s)),n);
+                const double shore=std::min(sample.riverAxis?0.:double(sample.bank),0.);
+                const double fade=std::min({(std::abs(s)-site.half+16.)/12.,
+                    (75.-std::abs(n))/16.,(207.-std::abs(s))/20.,
+                    std::max(1.+shore/11.,(15.-mouth)/7.)});
+                const double t=std::clamp(fade,0.,1.);
+                height=std::lerp(height,site.Level(std::copysign(site.half,s)),t*t*(3.-2.*t));
+            }
+        }
         if(sample.Desert()){
             // Kilometre-scale asymmetric wind ridges, in the planet frame.
             // The same displacements feed MG2 error estimates, the native
@@ -388,7 +405,52 @@ private:
         // splits. A shared edge decides solely from its own midpoint.
         const bool local=side==Step&&EarthFreeRoam()&&lo.y>body.center.y&&
             std::abs(lo.x-body.center.x-4900.)<2300.&&std::abs(lo.z-body.center.z+550.)<2300.;
+        // Shoreline detail in native, contact and ray triangles alike.
+        // Shared edges make the same decision in both neighbouring cells.
+        const bool lakes=side==Step&&EarthFreeRoam()&&KenoMode==KenoPass::Works&&
+            Distance2(center-body.center-KenogamiSurvey::Works().center)<320.*320.;
+        const bool sweni=side==Step&&EarthFreeRoam()&&SweniFrame().contains(center-body.center)&&
+            SweniFrame().local(center-body.center).norm()<180.;
         for(unsigned j=2;j<n;++j){
+            if(lakes||sweni){
+                const auto refine=[&](auto&& self,WorldPoint a,WorldPoint b,WorldPoint c,int depth)->void{
+                    if(depth==(sweni?5:3)){emit(a,b,c);return;}
+                    const WorldPoint v[]{a,b,c};
+                    WorldPoint m[3];
+                    unsigned mask=0;
+                    for(int k=0;k<3;++k){
+                        const auto mid=(v[k]+v[(k+1)%3])*.5;
+                        bool split=false;
+                        if(sweni){
+                            const auto q=SweniFrame().local(mid-body.center);
+                            const double guard=11.+38./double(1u<<depth);
+                            split=std::abs(q.x)<52.+guard&&std::abs(q.z)<22.+guard;
+                        }else{
+                            const auto& site=KenogamiSurvey::Works();
+                            const auto delta=mid-body.center-site.center;
+                            const double s=EarthGeo::Dot(delta,site.along),n0=EarthGeo::Dot(delta,site.across);
+                            split=std::abs(s-35.)<175.-depth*12.&&std::abs(n0)<100.-depth*16.;
+                        }
+                        if(split){
+                            mask|=1u<<k;m[k]=body.Surface(mid);
+                        }
+                    }
+                    if(!mask){emit(a,b,c);return;}
+                    const auto sub=[&](WorldPoint x,WorldPoint y,WorldPoint z){self(self,x,y,z,depth+1);};
+                    if(mask==7u){
+                        sub(a,m[0],m[2]);sub(m[0],b,m[1]);sub(m[2],m[1],c);sub(m[0],m[1],m[2]);
+                    }else for(int k=0;k<3;++k){
+                        const int l=(k+1)%3,h=(k+2)%3;
+                        if(mask==(1u<<k)){
+                            sub(v[k],m[k],v[h]);sub(m[k],v[l],v[h]);
+                        }else if(mask==(7u^(1u<<k))){
+                            sub(v[k],v[l],m[l]);sub(v[k],m[l],m[h]);sub(m[h],m[l],v[h]);
+                        }
+                    }
+                };
+                refine(refine,points[0],points[j-1],points[j],0);
+                continue;
+            }
             if(!local){emit(points[0],points[j-1],points[j]);continue;}
             const WorldPoint v[]{points[0],points[j-1],points[j]};
             WorldPoint m[3];

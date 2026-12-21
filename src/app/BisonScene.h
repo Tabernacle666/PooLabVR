@@ -90,6 +90,7 @@ class Herd {
         scene.objects.push_back(o);
     }
     void Draw(RenderScene& scene,const FrameInput& input){
+        if(!input.lamarActive)return;
         const auto& v=ground.v;
         const auto p=input.head.p;
         const auto eye=WorldPoint{p.x,p.y,p.z}+input.headResidual;
@@ -250,10 +251,15 @@ public:
         return out;
     }
     float Tick(FrameInput& frame,WorldPoint eye,double pixels,bool live,bool toggle,const EarthApproach& eyes){
+        // A Sweni session reserves both catalogues. Start Lamar's clock only
+        // when the observer actually reaches the valley, even hours later.
+        const auto relative=eye-ground.surface.body.center;
+        frame.lamarActive=!Sweni::visit||(!frame.faunaStation&&(relative-ground.v.up*Planet::Radius).Length()<60000.);
+        if(!frame.lamarActive){clock.last=-1.;return 0.f;}
         view=eyes;focal=pixels;
         clock.Advance(frame.time,live,toggle);
         const double time=clock.seconds;
-        frame.herdTime=time;
+        frame.herdTime=time;frame.herdPaused=clock.paused;
         const auto viewer=ground.v.Local(eye-ground.surface.body.center);
         nearest=1.e8;
         tracks.Begin();
@@ -282,6 +288,5 @@ public:
         nextPulse=frame.time+.071;
         return float(std::clamp(.53*(1.-nearest/38.)*(.68+.28*std::sin(time*39.))+jolt,.02,.94));
     }
-    bool Paused()const{return clock.paused;}
 };
 }

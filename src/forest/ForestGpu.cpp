@@ -1025,19 +1025,22 @@ void GpuForest::PublishPages(ID3D12GraphicsCommandList4* l,Publication& pub){
     changed.clear();
 }
 
-bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoint player){
-    AdvancePages(work.publication,player,ray);
+bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoint player,const WorldPoint* destination){
+    // Streaming and acceleration can settle at the destination while the
+    // rendering origin and the stereo rays stay with the real observer.
+    const auto focus=destination?*destination:player;
+    AdvancePages(work.publication,focus,ray);
     // A spare partition satisfies the NVAPI capacity contract but is not a
     // forest. Keep streaming, and commit removals once before going idle.
     // A first arrival will rebase and build the PTLAS on that very frame.
     if(!population_.live&&population_.changed.empty())return false;
     WorldFrame origins{player,accelerationOrigin_};
-    const auto delta=origins.RayOrigin();
+    const auto delta=RelativeTo(focus,accelerationOrigin_);
     const float distance=std::max({std::abs(delta.x),std::abs(delta.y),std::abs(delta.z)});
     const float nearPixel=ray.params[3]/std::max(ray.eyes[0][3],ray.eyes[1][3]);
     const bool rebase=!built_||std::nextafter(distance,FLT_MAX)-distance>nearPixel;
     if(rebase||!population_.changed.empty()){
-        if(rebase)accelerationOrigin_=origins.acceleration=player;
+        if(rebase)accelerationOrigin_=origins.acceleration=focus;
         std::vector<PtlasTranslation> shifts(rebase?population_.centers.size():population_.changed.size());
         for(uint32_t j=0;j<shifts.size();++j){
             const auto id=rebase?j:population_.changed[j];

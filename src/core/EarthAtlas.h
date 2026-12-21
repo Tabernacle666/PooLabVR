@@ -1,5 +1,6 @@
 #pragma once
 #include "WorldCoordinates.h"
+#include "Sweni.h"
 #include "Lamar.h"
 #include "EarthBiomes.h"
 #include "EarthEnvironment.h"
@@ -42,6 +43,11 @@ struct EarthGeo {
         return {Dot(e,East()),Dot(e,Up()),Dot(e,North())};
     }
 };
+inline const Sweni::Frame& SweniFrame(){
+    static const Sweni::Frame f{EarthGeo::Direction(Sweni::latitude,Sweni::longitude),
+        EarthGeo::LongitudeEast(Sweni::longitude),EarthGeo::Direction(Sweni::latitude+90.,Sweni::longitude)};
+    return f;
+}
 struct LamarValley {
     WorldPoint up=EarthGeo::Direction(Lamar::latitude,Lamar::longitude);
     WorldPoint east=EarthGeo::LongitudeEast(Lamar::longitude);
@@ -282,6 +288,22 @@ public:
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=world_.At(c,resolveRiver);
+        if(Sweni::near(c.lat,c.lon)){
+            const auto a=SweniFrame().local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
+            if(std::hypot(a.x,a.z+35.)<260.){
+                const double d=Sweni::bank(a);
+                s.height=float(Sweni::elevation(a,s.height));
+                s.biome=7;s.facies=EarthFacies::Native;s.riverAxis=false;
+                // Water has its own free surface. Keep the substrate physically
+                // addressable and keep the dry bank out of the ocean shader.
+                if(d> -1.6){
+                    if(a.x< -7.)s.land=EarthCover::QuarrySand;
+                    else if(a.x<12.)s.land=EarthCover::PeatCap;
+                    else {s.land=EarthCover::None;s.biome=14;}
+                }else s.land=Sweni::edge(a)?EarthCover::WoodEdge:EarthCover::FieldDry;
+                return s;
+            }
+        }
         if(Lamar::population&&std::abs(c.lat-Lamar::latitude)<.25&&std::abs(c.lon-Lamar::longitude)<.39){
             static const LamarValley valley;
             const auto p=valley.Local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
@@ -398,7 +420,9 @@ public:
             c.lon+dlon>=-74.03&&c.lon-dlon<=-73.42)return true;
         return false;
     }
-    bool MayContainVegetation(WorldPoint relative,double radius)const{return MayContainLand(relative,radius,true);}
+    bool MayContainVegetation(WorldPoint relative,double radius)const{
+        return SweniFrame().contains(relative,radius)||MayContainLand(relative,radius,true);
+    }
 };
 inline std::unique_ptr<const EarthAtlas> ActiveEarthAtlas;
 inline bool EarthFreeRoam(){return bool(ActiveEarthAtlas);}

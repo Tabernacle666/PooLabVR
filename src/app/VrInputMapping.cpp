@@ -67,6 +67,84 @@ static WorldPoint PoseForwardRay(const Pose& pose){
     return {v.x,v.y,v.z};
 }
 
+namespace {
+XMMATRIX FaunaBasis(WorldPoint right,WorldPoint up,WorldPoint forward){
+    return XMMatrixSet(float(right.x),float(right.y),float(right.z),0.f,
+        float(up.x),float(up.y),float(up.z),0.f,float(forward.x),float(forward.y),float(forward.z),0.f,
+        0.f,0.f,0.f,1.f);
+}
+XMMATRIX FaunaRig(const Pose& raw,FaunaFlight::Frame frame){
+    const auto f=PoseForwardRay(raw);
+    return XMMatrixRotationY(-float(std::atan2(f.x,f.z)))*FaunaBasis(frame.right,frame.up,frame.forward);
+}
+Pose FaunaDown(FaunaFlight::Frame frame){
+    return FromMatrix(FaunaBasis(frame.right,frame.forward,frame.up*(-1.)));
+}
+}
+
+bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& tracking){
+    const auto& controls=StandardVrActions();
+    const auto& body=building_->Territory().Body();
+    auto& flight=faunaFlight_;
+    if(!flight.active){
+        if(!raw||!input.focused||!input.Pressed(controls.shuttle,1u)||!anchored_||anchorPending_||
+           initialPosePending_||EarthInHand()||climbing_.Active()||pc_.station||
+           (orbit_&&orbit_->Display().locked!=OrbitControl::None)||
+           !SweniFrame().contains(solarPassage_.WorldHead()-body.center,5000.))return false;
+        departureHead_=solarPassage_.WorldHead()+body.Up(solarPassage_.WorldHead())*betaPostureOffset_;
+        departureView_=FromMatrix(Matrix(*raw)*solarPassage_.ViewRotation(earthFlight_.ViewPitch(),earthFlight_.Heading()));
+        flight.Start(input.targetDisplayTime);approachingLamar_=false;
+        buildingGravity_=false;betaPosture_=0;betaPostureOffset_=0.f;
+        earthFlight_.Reset();building_->ResetVrBody();climbing_.ClearPreview();
+        if(orbit_)orbit_->Suspend();
+        if(ActivePlanetSoil)ActivePlanetSoil->Landing(false);
+        ++trackingRevision_;
+    }
+    const bool live=raw&&input.focused;
+    const auto& head=live?*raw:lastSolarRaw_;
+    flight.Advance(input.targetDisplayTime,live);
+    input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
+    input.controlContext=ControlContext::Diagnostic;
+    input.crossingCount=0;input.shuttleCondensationCount=0;
+    input.faunaTravel=flight.active;
+    input.faunaStation=flight.Station();
+    WorldPoint position;
+    Pose view;
+    if(input.faunaStation){
+        const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
+        position=FaunaFlight::Sample(surface,input.faunaStation);
+        view=FaunaDown(FaunaFlight::Course(input.faunaStation));
+    }else if(flight.elapsed<FaunaFlight::lift){
+        const auto up=body.Up(departureHead_);
+        const double climb=EarthFloor(departureHead_)+FaunaFlight::height-body.Altitude(departureHead_);
+        position=departureHead_+up*(climb*flight.Rise());
+        const auto down=FaunaDown(FaunaFlight::Level(up,FaunaFlight::Course(0).forward));
+        view=Blend(departureView_,down,float(flight.Rise()));
+    }else{
+        const auto frame=FaunaFlight::Arrival();
+        const auto hill=body.center+FaunaFlight::Hill();
+        const double above=std::lerp(FaunaFlight::height,FaunaFlight::eye,flight.Descent());
+        position=hill+frame.up*(EarthFloor(hill)+above);
+        // Capture neutral yaw once. Ramp in real tracking, including physical
+        // pitch and roll, so the first live frame uses the identical level rig.
+        if(!approachingLamar_){arrivalRig_=FromMatrix(FaunaRig(head,frame));approachingLamar_=true;}
+        view=Blend(FaunaDown(frame),FromMatrix(Matrix(head)*Matrix(arrivalRig_)),float(flight.Release()));
+    }
+    if(flight.active)solarPassage_.Scripted(view,head,input,false);
+    else{
+        solarPassage_.SetTrackingToFrame(Matrix(arrivalRig_),head);
+        building_->ResetVrBody();landingRelease_=true;
+        ++trackingRevision_;
+    }
+    solarPassage_.SetWorldHead(position);
+    solarPassage_.Publish(head,input,tracking);
+    lastSolarRaw_=head;lastSolarTime_=input.solarTime;
+    trackingContinuous_=live;solarRecenterPending_=anchorPending_=false;
+    locomotionFocused_=live;locomotionTime_=input.targetDisplayTime;
+    input.trackingRevision=trackingRevision_;
+    return true;
+}
+
 double StandardVrInput::EarthFloor(WorldPoint point)const{
     const auto& body=building_->Territory().Body();
     if(const auto floor=building_->LocalMatterFloor(point))return body.Altitude(*floor);
@@ -388,6 +466,16 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 const auto spawn=boardShuttle?shuttle_->ParkingPose(input.solarTime):
                     initialPosePending_?initialPose_:SolarOasisApproach(input.solarTime);
                 solarPassage_.Start(spawn,*raw,input.solarTime);
+                if(Sweni::visit&&building_&&!boardShuttle&&initialPosePending_){
+                    const auto& body=building_->Territory().Body();
+                    const auto point=body.center+SweniFrame().at(Sweni::lookout);
+                    if((solarPassage_.WorldHead()-point).Length()<5000.){
+                        const auto up=body.Up(point);
+                        const auto face=SweniFrame().direction(Sweni::LionRest()-Sweni::lookout);
+                        solarPassage_.SetTrackingToFrame(FaunaRig(*raw,FaunaFlight::Level(up,face)),*raw);
+                        solarPassage_.SetWorldHead(point+up*(EarthFloor(point)+FaunaFlight::eye));
+                    }
+                }
             }else{
                 const auto before=solarPassage_.LocalHead();
                 // Recentring in orbit must preserve the transported tangent
@@ -641,7 +729,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         climbing_.ReleaseForRespawn();
         shuttleSeatTransition_=shuttleReturn_=shuttleCancel_=false;
         tubeInside_=tubeExitPending_=false;
-        betaPosture_=0;betaPostureOffset_=0.f;buildingGravity_=!Lamar::population;
+        betaPosture_=0;betaPostureOffset_=0.f;buildingGravity_=!Lamar::population&&!Sweni::visit;
         if(building_)building_->ResetVrBody();
         if(orbit_){orbit_->Suspend();orbit_->SetOrganicContext(false);}
         SetInitialPose(*respawnPending_);respawnPending_.reset();
@@ -681,6 +769,8 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     // locomotion can use this frame's thumbstick for turning or stance.
     const auto& controls=StandardVrActions();
     bool aboard=false,boardShuttle=false;
+    if(Sweni::visit&&betaPostureEnabled_&&solarSystem_&&building_&&!shuttle_&&!vehicles_&&
+       EarthFreeRoam()&&FaunaFrame(input,raw,trackingToWorld))return false;
     if(landingRelease_){
         const auto move=input.Vector(controls.move);
         if(move.x==0.f&&move.y==0.f)landingRelease_=false;
@@ -854,7 +944,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(building_&&!aboard&&!toolOwnsStick&&input.focused&&raw&&anchored_){
         if(betaPostureEnabled_){
             if(input.Pressed(controls.noclip,1u))toggleNoclip();
-            if(buildingGravity_&&!Lamar::population&&input.Pressed(controls.gravity,0u))betaPosture_=(betaPosture_+1u)%3u;
+            if(buildingGravity_&&!Lamar::population&&!Sweni::visit&&input.Pressed(controls.gravity,0u))betaPosture_=(betaPosture_+1u)%3u;
             if(!buildingGravity_&&solarSystem_&&EarthFreeRoam()&&ActivePlanetSoil&&vehicles_&&
                !vehicles_->Mounted()&&!earthFlight_.Active()&&input.Pressed(controls.gravity,0u)){
                 const auto head=solarPassage_.WorldHead();
