@@ -116,6 +116,8 @@ class QuestUSB(unittest.TestCase):
         op = args[3:]
         if op[:2] == ['shell', 'getprop']:
             return reply(self.model if op[2].endswith('model') else self.code)
+        if op == ['shell', 'run-as', quest.TERRA, 'cat', 'files/museum.csv']:
+            return reply(err='run-as: unknown package: ' + quest.TERRA, code=1)
         if op == ['shell', 'run-as', quest.NACRE, 'cat', 'files/museum.csv']:
             if getattr(self, 'nacre_csv', ''):
                 return reply(self.nacre_csv)
@@ -159,6 +161,17 @@ class QuestUSB(unittest.TestCase):
         self.expected_package = quest.NACRE
         self.assertEqual(self.job.run(), 'v0.7.0')
         self.assertTrue(any(c[3:] == ['shell', 'pidof', quest.NACRE] for c in self.calls))
+        self.assertFalse(any('uninstall' in c for c in self.calls))
+
+    def test_terra_starts_separate_package(self):
+        ws.git(self.root, 'switch', quest.BRANCH)
+        (self.root / 'android/AndroidManifest.xml').write_text(
+            '<manifest package="com.oasis.terra.quest3s" android:versionName="0.8.0"/>')
+        self.commit()
+        ws.git(self.root, 'switch', 'integration')
+        self.expected_package = quest.TERRA
+        self.assertEqual(self.job.run(), 'v0.8.0')
+        self.assertTrue(any(c[3:] == ['shell', 'pidof', quest.TERRA] for c in self.calls))
         self.assertFalse(any('uninstall' in c for c in self.calls))
 
     def test_unplugged_then_permission_then_ok(self):

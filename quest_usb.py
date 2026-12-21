@@ -18,6 +18,8 @@ REF = 'refs/remotes/origin/' + BRANCH
 APK = 'android/test/OASIS-Quest3S.apk'
 PACKAGE = 'com.oasis.maree.quest3s'
 NACRE = 'com.oasis.nacre.quest3s'
+TERRA = 'com.oasis.terra.quest3s'
+EDITIONS = (TERRA, NACRE, PACKAGE)
 TOOLS = 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip'
 USB_HINT = ('Branche ton Quest 3S, quitte Quest Link et garde le casque éveillé. '
             'Accepte le débogage USB dans le casque, puis clique sur OK.')
@@ -183,9 +185,9 @@ class Deployment:
             self.adb = find_adb()
         self.connect()
         self.stage('Lecture du musée…')
-        # Both standalone editions may be installed. Keep the newest completed tour.
+        # Several standalone editions may be installed. Keep the newest completed tour.
         reports = []
-        for package in (NACRE, PACKAGE):
+        for package in EDITIONS:
             try:
                 data = self.call('shell', 'run-as', package, 'cat', 'files/museum.csv')
             except Retry as error:
@@ -283,7 +285,10 @@ class Deployment:
             if not self.apk:
                 self.version = revision(self.target)
                 manifest = ws.git(ws.ROOT, 'show', self.target + ':android/AndroidManifest.xml')
-                self.package = NACRE if f'package="{NACRE}"' in manifest else PACKAGE
+                name = re.search(r'\bpackage="([^"]+)"', manifest)
+                self.package = name[1] if name else PACKAGE
+                if self.package not in EDITIONS:
+                    raise RuntimeError("Édition Quest inconnue. Actualise le lanceur avant installation.")
                 log('Application · ' + self.package)
                 self.apk = extract_apk(self.target)
             if not self.adb:
