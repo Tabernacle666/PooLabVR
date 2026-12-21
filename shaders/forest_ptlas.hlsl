@@ -4,6 +4,9 @@
 #include "forest_pose.hlsli"
 cbuffer ForestFrame:register(b0){
     row_major float4x4 vp[2];float4 eyes[2];uint4 counts;float4 params;uint4 ptlas;
+    float4 flora;uint4 changedFixedFrom[8];uint4 changedMergedModels;
+    float4 fogAir,fogOptics;
+    float4 herdX,herdZ,herdClock;
     // counts: instances, geometries, groups, models
     // params: error pixels, argument buffer size in 64 KiB units, initial-build flag, force classification
     // ptlas: variant count, unused, partitions, serial
@@ -16,6 +19,7 @@ StructuredBuffer<uint4> blasCache:register(t3);
 StructuredBuffer<uint4> activeBlocks:register(t4);
 StructuredBuffer<uint> dispatchShape:register(t5);
 StructuredBuffer<uint4> grassOverrides:register(t6);
+StructuredBuffer<float3> renderCenters:register(t7);
 RWStructuredBuffer<uint2> previousBlas:register(u0);
 RWStructuredBuffer<uint> args:register(u1);
 RWStructuredBuffer<uint> op:register(u2); // 24-byte operation, count, actual updates
@@ -32,7 +36,21 @@ void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
     const float3 anchor=ForestAnchor(i);
     const float3 scale=ForestScale(i);
     const float3x3 rot=ForestRotation(i);
-    const float3 m0=rot[0]*scale,m1=rot[1]*scale,m2=rot[2]*scale;
+    float3 m0=rot[0]*scale,m1=rot[1]*scale,m2=rot[2]*scale;
+    // Shear only the vertical column. Every blade stays rooted, including
+    // rotated stands. Use a swept front so a newly streamed stand has history.
+    if(enabled&&herdClock.y!=0.f&&i.data.x==14u){
+        float3 p=anchor+renderCenters[ForestPartitionId(i)];
+        float x=dot(p,herdX.xyz)+herdX.w,z=dot(p,herdZ.xyz)+herdZ.w;
+        float strip=clamp(floor(z/24.8),0.f,63.f),t=herdClock.w;
+        float start=-118.f+27.f*sin(.39*strip)+15.f*sin(1.13*strip)+5.f*cos(.2*strip);
+        float crush=smoothstep(-3.f,3.f,z)*(1.f-smoothstep(1584.f,1590.f,z))*
+            smoothstep(-4.f,4.f,start+12.f*t-x)*smoothstep(-4.f,4.f,x-start);
+        float gust=.19f+.14f*sin(.094f*x+.056f*z-1.86f*t)+.084f*sin(.29f*z-3.7f*t);
+        float3 tip=float3(m0.y,m1.y,m2.y)*(1.f-.88f*crush)+
+            herdX.xyz*scale.y*lerp(gust,.73f,crush);
+        m0.y=tip.x;m1.y=tip.y;m2.y=tip.z;
+    }
     uint b=slot*26u;
     uint4 r0=asuint(float4(m0,anchor.x));
     uint4 r1=asuint(float4(m1,anchor.y));
@@ -80,6 +98,7 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(valid){
         uint2 previous=previousBlas[id];changed=any(tagged!=previous);
         rewrite=changed&&(all(previous==0u)||((previous.x^tagged.x)&1u)!=0);
+        if(herdClock.y!=0.f&&enabled&&instances[id].data.x==14u){changed=true;rewrite=true;}
     }
     uint slot=0;
     if(rewrite)InterlockedAdd(localWrite,1u,slot);

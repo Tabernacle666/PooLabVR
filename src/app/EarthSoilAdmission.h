@@ -893,6 +893,32 @@ public:
         }
         return out;
     }
+    // A two-toed contact uses the same pressure, root work and volume transfer
+    // law as the vehicle treads. Never relocate the player's active soil chart.
+    bool Hoof(WorldPoint point,WorldPoint forward,WorldPoint across,double load,double duration){
+        const auto key=Locate(point-surface_.body.center);
+        auto* region=Ensure(key);
+        working_.insert(key);
+        auto& patch=region->patch;
+        bool touched=false;
+        for(double sign:{-1.,1.})for(double longitudinal:{-.052,.052}){
+            const auto p=region->Local(point+across*(sign*.061)+forward*longitudinal);
+            if(!region->Owns(p))continue;
+            const auto k=patch.Key(p);
+            const auto edge=region->Local(point+across*(sign*.182)+forward*longitudinal);
+            if(!region->Owns(edge))continue;
+            const auto dst=patch.Key(edge);
+            if(k==dst)continue;
+            Matter::SoilContactState state{};
+            const auto contact=patch.Contact(Matter::ReceptionMud,k,state,load*.25,.008,
+                {-.24*Dot(forward,region->east),-.24*Dot(forward,region->north)},duration);
+            const double depth=std::clamp(contact.sinkageM*.38,0.,.061);
+            const double remaining=std::max(0.,.095+patch.SurfaceDelta(k));
+            if(depth>0.&&remaining>0.)patch.Transfer({{k,dst,std::min(depth,remaining),true}});
+            touched=true;
+        }
+        return touched;
+    }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
         auto* region=Admit(point);
         if(!region)return false;

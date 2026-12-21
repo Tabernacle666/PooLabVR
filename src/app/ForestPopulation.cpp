@@ -234,7 +234,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=crop!=EarthCover::None?KenogamiSurvey::CropHeight(crop):FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                const float height=Lamar::population?1.05f+.48f*random(seed,91u):crop!=EarthCover::None?KenogamiSurvey::CropHeight(crop):FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
@@ -266,7 +266,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     };
     // Cache only the deterministic reception world; mutable player deltas,
     // physical instance handles and GPU allocations are deliberately absent.
-    auto bake=FirstPlanetReception?WorldPlantBake::Open(stock,territory,sites->clearances,
+    auto bake=FirstPlanetReception&&!Lamar::population?WorldPlantBake::Open(stock,territory,sites->clearances,
         radius,coverRadius,understory,atmosphere):nullptr;
     if(PlanetBakeOnly&&!bake)Fail("World bake directory unavailable");
     result.prepare=[recipe,bake](PlantPage& page,uint32_t base){

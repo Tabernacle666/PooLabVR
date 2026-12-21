@@ -854,7 +854,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     if(building_&&!aboard&&!toolOwnsStick&&input.focused&&raw&&anchored_){
         if(betaPostureEnabled_){
             if(input.Pressed(controls.noclip,1u))toggleNoclip();
-            if(buildingGravity_&&input.Pressed(controls.gravity,0u))betaPosture_=(betaPosture_+1u)%3u;
+            if(buildingGravity_&&!Lamar::population&&input.Pressed(controls.gravity,0u))betaPosture_=(betaPosture_+1u)%3u;
             if(!buildingGravity_&&solarSystem_&&EarthFreeRoam()&&ActivePlanetSoil&&vehicles_&&
                !vehicles_->Mounted()&&!earthFlight_.Active()&&input.Pressed(controls.gravity,0u)){
                 const auto head=solarPassage_.WorldHead();

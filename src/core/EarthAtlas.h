@@ -1,5 +1,6 @@
 #pragma once
 #include "WorldCoordinates.h"
+#include "Lamar.h"
 #include "EarthBiomes.h"
 #include "EarthEnvironment.h"
 #include "Kenogami.h"
@@ -39,6 +40,21 @@ struct EarthGeo {
     static WorldPoint Direction(double lat,double lon){
         const auto p=lat*Rad,l=lon*Rad;const WorldPoint e{std::cos(p)*std::cos(l),std::cos(p)*std::sin(l),std::sin(p)};
         return {Dot(e,East()),Dot(e,Up()),Dot(e,North())};
+    }
+};
+struct LamarValley {
+    WorldPoint up=EarthGeo::Direction(Lamar::latitude,Lamar::longitude);
+    WorldPoint east=EarthGeo::LongitudeEast(Lamar::longitude);
+    WorldPoint north{east.y*up.z-east.z*up.y,east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x};
+    // Follow the valley towards the southeast.
+    WorldPoint along=east*.8-north*.6,across=east*.6+north*.8;
+    WorldPoint Relative(double x,double z)const{
+        const auto p=up*Planet::Radius+along*x+across*z;
+        return p*(Planet::Radius/p.Length());
+    }
+    WorldPoint Local(WorldPoint relative)const{
+        const double k=Planet::Radius/std::max(1.,EarthGeo::Dot(relative,up));
+        return {k*EarthGeo::Dot(relative,along),relative.Length()-Planet::Radius,k*EarthGeo::Dot(relative,across)};
     }
 };
 struct KenogamiLaunch {
@@ -266,6 +282,19 @@ public:
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=world_.At(c,resolveRiver);
+        if(Lamar::population&&std::abs(c.lat-Lamar::latitude)<.25&&std::abs(c.lon-Lamar::longitude)<.39){
+            static const LamarValley valley;
+            const auto p=valley.Local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
+            if(std::abs(p.x)<26000.&&p.z> -750.&&p.z<Lamar::width+700.){
+                // Only the lookout changes the atlas elevation. Keep the actual mountain relief.
+                s.height+=float(Lamar::Knoll(p.x,p.z));
+                s.biome=8;s.facies=EarthFacies::Native;s.riverAxis=false;
+                const double edge=12.+7.*std::sin(p.x*.042);
+                if((p.z< -edge&&std::abs(p.x)>112.)||p.z>Lamar::width+edge)s.land=EarthCover::Woodland;
+                else s.land=Lamar::Dry(p.x,p.z)>.88?EarthCover::Exposed:EarthCover::Open;
+                return s;
+            }
+        }
         if(Kenogami::Inside(c.lat,c.lon)){
             const auto col=lakes_.Query(c.lat,c.lon);
             s.height=float(std::lerp(double(s.height),col.elevation,col.blend));

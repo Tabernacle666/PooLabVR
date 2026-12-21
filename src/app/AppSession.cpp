@@ -40,6 +40,7 @@
 #include "Feedback.h"
 #include "HapticRuntime.h"
 #include "WeatherAudio.h"
+#include "BisonScene.h"
 #include "LocalProfile.h"
 #include "MaterialProfiles.h"
 #include "ShuttlePilot.h"
@@ -2276,7 +2277,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
+        const auto look=Lamar::population?LamarValley{}.across-LamarValley{}.along*.31-up*.14:KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
             KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*1.5-up*.48:
             KenogamiSurvey::Across()*3.5-up*1.05;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
@@ -2377,6 +2378,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(building&&!(betaMode&&FirstPlanetReception))orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
+    if(Lamar::population)mappings.StartInFlight();
     std::optional<BuildingTour> buildingTour;
     if(buildingLoop)buildingTour.emplace(std::filesystem::path(diagnostic.path).parent_path());
     mappings.SetNavigationOptions((!automated||passageCalibration)&&!buildingLoop&&!sunTest&&!prismTest,!automated&&!buildingLoop&&!sunTest&&!prismTest);
@@ -2447,8 +2449,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             shuttle.SetParkingPosition(Add(*parking,{0.f,.925f,0.f}));
         }
     }
+    std::optional<Lamar::Herd> bison;
+    if(betaMode&&Lamar::population){
+        atmosphere.mg2PixelError=1.1f;
+        bison.emplace(scene,building->Territory().Body());
+        contributions=bison->Bind(contributions);
+    }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review&&!planetBenchmark){
+    if(betaMode&&!mg2Review&&!planetBenchmark&&!Lamar::population){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
@@ -3306,6 +3314,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             approach.up=axis({0,1,0});
             if(ActivePlanetSoil)ActivePlanetSoil->dryingRate=atmosphere.dryCycle;
             const double surfaceTime=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
+            if(bison){
+                const float pulse=bison->Tick(frame.input,viewer,terrainFocalPixels,liveInput,
+                    frame.input.controlContext==ControlContext::Pedestrian&&frame.input.Pressed(actions.gravity,0u));
+                frame.input.herdPaused=bison->Paused();
+                if(pulse>0.f)hap(HA::RoadImpact,both,pulse);
+            }
             surfaceSupply->Advance(graphics,world,viewer,surfaceTime,
                 terrainFocalPixels/atmosphere.mg2PixelError,double(frame.displayPeriod)*1.e-9,approach);
         }
@@ -3445,7 +3459,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const double rainDt=std::min(weatherDt,.1);
             previousRainClock=frame.input.weatherTime;
             biology.Advance(weatherDt,atmosphere.faunaCycle,atmosphere.floraCycle,atmosphere.seasonCycle);
-            frame.input.faunaTime=biology.fauna;
+            frame.input.faunaTime=bison?frame.input.herdTime:biology.fauna;
             frame.input.floraTime=biology.flora;
             frame.input.cropDormancy=float(biology.Dormancy());
             // Integrate only the storm envelope clock: changing speed does not jump
@@ -4040,6 +4054,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    Lamar::population=0;
     KenoMode=KenoPass::Beach;
     FirstPlanetReception=betaMode;
     PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
@@ -4077,6 +4092,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     ActiveEarthAtlas.reset();
     wchar_t legacy[4]{};
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
+        wchar_t herd[24]{};
+        const auto requested=GetEnvironmentVariableW(L"OASIS_BISONS",herd,24u);
+        if(requested){
+            wchar_t* end=nullptr;
+            const auto count=std::wcstoul(herd,&end,10);
+            if(requested>=24||!count||count>2000000||*end)Fail("Bisons: 1..2000000");
+            Lamar::population=unsigned(count);
+        }
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         KenoMode=KenoPass::Works; // Default beta scene, including direct launcher starts.
@@ -4092,10 +4115,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         }
         PlanetComposition=KenoMode==KenoPass::Woods?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
+        if(Lamar::population){
+            KenoMode=KenoPass::Beach; // no river lab
+            PlanetComposition=ReceptionComposition::Full;
+        }
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
-        std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=%u spawn=Kenogami keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
-            unsigned(ReceptionHasPlants()),unsigned(KenoMode));
+        std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=%u spawn=%s keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
+            unsigned(ReceptionHasPlants()),Lamar::population?"Lamar":"Kenogami",unsigned(KenoMode));
         DiagnosticLine(report);
     }
     const bool mg2Review=false;

@@ -1217,6 +1217,18 @@ float Halton(uint32_t index,uint32_t base){
             // survey palette for ordinary grass and all benchmark modes.
             continentalRay.fogOptics[2]=float(std::fmod(xr.input.floraTime,6.283185307179586));
             continentalRay.fogOptics[3]=ReceptionHasCrops()?xr.input.cropDormancy:-1.f;
+            if(Lamar::population){
+                const LamarValley valley;
+                const auto p=valley.Local(player-Planet{}.center);
+                if(std::abs(p.x)<26000.&&std::abs(p.z)<3500.){
+                    const auto axis=[](float* v,WorldPoint a,double d){
+                        v[0]=float(a.x);v[1]=float(a.y);v[2]=float(a.z);v[3]=float(d);
+                    };
+                    axis(continentalRay.herd[0],valley.along,p.x);
+                    axis(continentalRay.herd[1],valley.across,p.z);
+                    axis(continentalRay.herd[2],valley.up,xr.input.herdTime);
+                }
+            }
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
             const auto lightPosition=daylight>0.f?sceneSun:lunarPosition;

@@ -322,7 +322,7 @@ public:
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
         if(EarthFreeRoam()){
             const auto& body=Territory().Body();
-            const auto p=body.center+(KenoMode==KenoPass::Beach?
+            const auto p=body.center+(Lamar::population?LamarValley{}.Relative(offset,Lamar::hillZ):KenoMode==KenoPass::Beach?
                 (offset==0.f?KenogamiLaunch::Beach():KenogamiLaunch::Quad()):
                 (offset==0.f?KenogamiSurvey::Player():KenogamiSurvey::Quad()));
             const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);

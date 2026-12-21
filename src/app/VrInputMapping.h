@@ -117,6 +117,7 @@ public:
     bool ClimbingOwnsFrame()const noexcept{return climbingOwnsFrame_;}
     std::array<uint32_t,2> ForestSpomTargets()const{return climbing_.ForestSpomTargets();}
     bool ClimbingLanded()const noexcept{return climbingLanded_;}
+    void StartInFlight(){buildingGravity_=false;}
     bool GravityEnabled()const noexcept{return buildingGravity_;}
     unsigned Posture()const noexcept{return betaPosture_;}
     void ApplyClimbingGloves(std::array<std::optional<Pose>,HandCount>& gloves)const{climbing_.ApplyGloves(gloves);}

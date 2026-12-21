@@ -34,8 +34,9 @@ struct ForestFrame {
     float flora[4]{}; // fern reach, fruit reach, fern density fraction, fruit density
     uint32_t changedFixedFrom[ModelSlots]{},changedMergedModels[4]{};
     float fogAir[4]{},fogOptics[4]{};
+    float herd[3][4]{};
 };
-static_assert(sizeof(ForestFrame)==400);
+static_assert(sizeof(ForestFrame)==448);
 struct ForestRayFrame {
     float vp[2][16]{},inverseVP[2][16]{},eyes[2][4]{};
     uint32_t dimensions[4]{};
@@ -45,8 +46,9 @@ struct ForestRayFrame {
     uint32_t spomNormal[4]{},spomHeight[4]{},spomHero[4]{};
     float spomBlend[4]{};
     float spomMaterial[4]{}; // x: moss relief in metres
+    float herd[3][4]{};
 };
-static_assert(sizeof(ForestRayFrame)==496);
+static_assert(sizeof(ForestRayFrame)==544);
 struct FrameWork {
     Publication publication;
     ComPtr<ID3D12Resource> feedback,grassFeedback;
