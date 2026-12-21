@@ -299,9 +299,10 @@ public:
                 return C::Hand{p.x,p.y,p.z,f.Analog(a.grab,id),h.tracked};
             };
             controls.Update(d,hand(0),hand(1),f.Vector(a.move).x,dt);
-            const double gas=controls.Pedal(f.Analog(a.secondary,1),f.Vector(a.move).y);
+            const double gas=f.Analog(a.secondary,1);
             if(controls.held[1]==C::Handset){
-                mic.hand=FromMatrix(Matrix(f.PoseState(a.handPose,1).pose)*Seat());
+                const auto& right=f.PoseState(a.handPose,1);
+                if(right.tracked)mic.hand=FromMatrix(Matrix(right.pose)*Seat());
                 mic.head=FromMatrix(Matrix(*raw)*Seat());
             }
             braking=f.Analog(a.primary,0);

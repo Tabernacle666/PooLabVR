@@ -19,19 +19,28 @@ struct AdventureCab : ManualVrGrip {
     }
 };
 struct AdventureControls : ManualVrControls<AdventureDrive,AdventureCab> {
-    bool transmitting{},awaitNeutral{};
-    // Grip owns the trigger through key-up, even if the hand loses tracking.
-    double Pedal(double trigger,double forward=0.){
-        const bool radio=held[1]==Handset;
-        transmitting=radio&&trigger>(transmitting?.13:.31);
-        awaitNeutral=radio||(awaitNeutral&&trigger>.08);
-        if(radio&&held[0]==Wheel)return std::clamp((forward-.24)/.76,0.,1.);
-        return awaitNeutral?0.:trigger;
+    bool transmitting{};
+    double untracked{};
+    static bool AtDash(Hand r){
+        // Broad return target, including the instrument side of the dash.
+        return Distance(r,AdventureCab::dock)<.30||
+               (r.z>.025&&r.y>1.00&&r.y<1.46&&std::abs(r.x)<.78);
     }
-    void Suspend(){
-        const bool guard=awaitNeutral;
-        *this={};
-        awaitNeutral=guard;
+    void Update(AdventureDrive& d,Hand l,Hand r,double stick,double dt){
+        const bool carried=held[1]==Handset;
+        // Separate the physical PTT switch from the palm attachment. Retain
+        // the same pickup, wrist reference and cable when switching to RX.
+        const bool squeezed=r.grip>(transmitting?.105:.26);
+        untracked=carried&&!r.tracked?untracked+dt:0.;
+        const bool dropout=carried&&!r.tracked&&untracked<.35;
+        const bool listen=carried&&r.tracked&&!squeezed&&!AtDash(r);
+        if(dropout||listen){
+            // Only the grip latch in the shared manual controls sees this.
+            r.tracked=true;r.grip=1.;
+        }else if(carried&&!squeezed)r.grip=0.;
+        ManualVrControls<AdventureDrive,AdventureCab>::Update(d,l,r,stick,dt);
+        transmitting=held[1]==Handset&&squeezed&&!dropout;
     }
+    void Suspend(){*this={};}
 };
 }

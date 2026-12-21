@@ -34,12 +34,12 @@ Garder la main gauche au volant. Approcher la droite par le haut du poste jusqu�
 
 | Geste à droite | Effet |
 |---|---|
-| Serrer le grip | Le combiné rejoint la paume. Ses 22 spires se déploient. |
-| Garder le grip et presser la gâchette | Le bouton latéral s’enfonce. Les chiffres s’interrompent et le souffle d’émission prend la place. |
-| Relâcher la gâchette seule | Retour à l’écoute. Une voix anglaise énonce deux à cinq chiffres aléatoires. Entre les groupes, il reste deux à cinq secondes de friture. |
-| Lâcher le grip | Le son s’éteint et le combiné revient sur son clip suivant une courbe de 0,21 à 0,50 s. |
+| Serrer le grip sur le combiné surligné | Le combiné rejoint la paume en émission. Le bouton latéral s’enfonce et le cordon suit la main. |
+| Relâcher le grip près de l’oreille | Le combiné reste en main et passe en écoute. Une voix anglaise énonce des groupes de chiffres aléatoires séparés par de la friture. |
+| Resserrer le grip | Émission immédiate. La voix s’interrompt. |
+| Relâcher le grip près du tableau de bord ou y ramener la main déjà ouverte | Le son s’éteint et le combiné revient sur son clip suivant une courbe de 0,21 à 0,50 s. |
 
-Avec la main gauche au volant et la droite sur le combiné, pousser le stick gauche vers l’avant pour accélérer. Ses premiers 24 % de course absorbent la dérive. Au centre, le véhicule continue sur son élan. La gâchette gauche freine toujours. Si la gâchette est encore pressée au raccrochage, la relâcher avant de réaccélérer.
+La gâchette droite commande toujours les gaz et la gauche le frein, même en émission et pendant le raccrochage. Le grip droit suffit pour alterner entre émission et écoute. La zone d’écoute s’étend jusqu’à l’approche du tableau de bord pour permettre de baisser le bras.
 
 La position de la grille par rapport au casque règle le délai, le niveau et le filtrage de chaque oreille. La vitesse du bout du fouet, mesurée après l’animation de ses neuf segments dans le repère du châssis, module le ronflement à 50 Hz, ses harmoniques et les crépitements. Le CB simule une émission locale sans capturer le micro ni transmettre sur le réseau. Les trois molettes de façade restent fixes.
 
