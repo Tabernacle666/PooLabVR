@@ -91,6 +91,22 @@ int main(int argc,char** argv){
     }
     assert(power>10.);
     std::cout<<"Direct to echo delay "<<paths[0].emitted-paths[4].emitted<<" s, RMS "<<std::sqrt(power/51200.)<<"\n";
+    const auto closeEar=b+v.up*1.72;
+    int impacts=0;double closePower=0.;
+    std::array<Pressure,4> mix;
+    for(int sample=0;sample<48000;sample+=1024){
+        const double t=19.+sample/48000.;
+        auto field=Paths(closeEar,t,population,planet.body);
+        for(int j=0;j<4;++j){
+            for(auto hit:field[j].feet)if(hit.gain>0.)++impacts;
+            mix[j].SetFeet(field[j].feet,t);
+            for(int i=0;i<1024;++i){
+                const double y=mix[j].Close(1./48000.,j);
+                assert(std::isfinite(y)&&std::abs(y)<.11);closePower+=y*y;
+            }
+        }
+    }
+    assert(impacts>0&&closePower>0.);
     EarthSoilAdmission soil(atlas,planet);
     auto* r=soil.Admit(b);assert(r);
     const double volume=r->patch.EditedVolumeDelta();

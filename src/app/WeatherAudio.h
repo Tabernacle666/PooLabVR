@@ -21,7 +21,7 @@ namespace OASIS {
 // resource, no audio per tree. XAPO HRTF uses Windows' native HRIR dataset.
 class WeatherAudio {
     static constexpr unsigned Count=10,Block=1024,Rate=48000;
-    struct Target {XMFLOAT3 direction{0,0,1};float gain{},gust{},brightness{1.f};unsigned kind{};double emission{};};
+    struct Target {XMFLOAT3 direction{0,0,1};float gain{},gust{},brightness{1.f};unsigned kind{};double emission{},heard{};std::array<Lamar::Strike,6> feet{};};
     struct Snapshot {std::array<Target,Count> targets{};};
     std::mutex mutex_;
     Snapshot pending_{};
@@ -67,9 +67,12 @@ class WeatherAudio {
         void Fill(std::array<float,Block>& buffer,const Target& target){
             if(target.kind>=3u){
                 const auto step=pressure.Step(target.emission,Block,Rate);
+                const auto sector=(target.kind-3u)%4u;
+                pressure.SetFeet(target.feet,target.heard);
                 for(auto& sample:buffer){
                     gain+=.002f*(target.gain-gain);
-                    sample=gain*pressure.Sample(step,(target.kind-3u)%4u,target.brightness);
+                    sample=gain*pressure.Sample(step,sector,target.brightness);
+                    if(target.kind<7u)sample+=pressure.Close(1./Rate,sector);
                 }
                 return;
             }
@@ -226,6 +229,7 @@ public:
                     const auto dir=p.direction;
                     if(dir.Length()>.001)t.direction=relative({float(dir.x),float(dir.y),float(dir.z)});
                     t.kind=3u+j;t.gain=p.gain;t.brightness=p.presence;t.emission=p.emitted;
+                    t.feet=p.feet;t.heard=input.herdTime;
                 }
                 snapshot.targets[8].kind=1;snapshot.targets[8].gain=.033f*a.windVolume;
                 snapshot.targets[8].direction={-.8f,.1f,.4f};

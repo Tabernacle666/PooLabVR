@@ -30,7 +30,7 @@ La sélection utilise la focale stéréo, le test `Mg2Refine` et la cible 1,1 pi
 
 Le sol technique reçoit les deux onglons d’un appui proche et redistribue la terre sur les côtés. Les contacts matérialisés sont dédoublonnés par animal, pied et cycle. À l’arrivée tardive, les dernières rangées reconstruisent une partie des traces. Le calcul ne rejoue pas tous les appuis antérieurs. La prairie se couche par parcelles de 10 m. Les feuilles sont des particules de lisière. La poussière dépend du champ de sécheresse.
 
-Le moteur audio synthétise quatre secteurs et quatre retours retardés selon le relief de l’atlas. Le casque reçoit le mixage HRTF de Windows lorsqu’il est disponible et un panoramique stéréo sinon. L’énergie croît de façon logarithmique puis sature. Les vibrations proches utilisent le profil de choc routier existant.
+Le moteur audio synthétise quatre secteurs et quatre retours retardés selon le relief de l’atlas. Le casque reçoit le mixage HRTF de Windows lorsqu’il est disponible et un panoramique stéréo sinon. L’énergie croît de façon logarithmique puis sature. À moins de 20 m, chaque secteur conserve jusqu’à six attaques de sabot datées par la même foulée que le sol. Les vibrations proches utilisent le profil de choc routier existant.
 
 Les lignes `lamar` du journal donnent la population logique, les animaux soumis au rendu, les instances, la distribution des niveaux, la focale, les impacts et le temps CPU de préparation des poses. Comparer les mêmes points de vue en mouvement puis en pause. Ce compteur exclut le calcul du sol et le GPU. Vérifier séparément les temps d’image et les images manquées à 72 Hz.
 
