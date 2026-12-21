@@ -187,6 +187,7 @@ private:
     std::shared_ptr<const std::vector<FieldMaterial>> fieldMap_;
     std::function<FieldMaterial(int64_t,int64_t)> fieldProvider_;
     std::function<FieldMaterial(SoilCellKey)> cellProvider_;
+    std::function<double(SoilCellKey,FieldMaterial,double)> depthProvider_;
     // Negative values leave the original field recipe untouched.
     std::function<double(SoilCellKey,bool)> river_;
     void ConditionBed(SoilCellKey k,SoilColumn& c)const{
@@ -241,8 +242,8 @@ private:
         // Three 10 cm cells over rigid support. Once exposed, the base
         // uses ordinary firm tyre friction without a second mobile layer.
         case FieldMaterial::PlanetMud:c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
-        case FieldMaterial::PlanetMarsh:c.thicknessM=.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
-        case FieldMaterial::PlanetSand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
+        case FieldMaterial::PlanetMarsh:c.thicknessM=depthProvider_?depthProvider_(k,m,.60):.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
+        case FieldMaterial::PlanetSand:c.thicknessM=depthProvider_?depthProvider_(k,m,.30):.30;c.history=BedHistory(Bed::Sand);break;
         case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.60;c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
         case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
@@ -429,6 +430,7 @@ public:
     // An implicit geographical field uses exactly the same physical columns
     // as the km² workshop, without allocating a 2 m raster for the entire face.
     // Configure before mutation. Its provider must be immutable and noexcept.
+    void SetFieldDepth(std::function<double(SoilCellKey,FieldMaterial,double)> f){depthProvider_=std::move(f);}
     void ConfigureProceduralField(std::function<FieldMaterial(int64_t,int64_t)> provider,
                                   bool nativeRelief=false,
                                   std::function<FieldMaterial(SoilCellKey)> detail={}){

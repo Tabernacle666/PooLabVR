@@ -73,7 +73,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             if(EarthFreeRoam()){
                 const auto relative=PlantStock::Global(root-stock.body.center,face);
                 geo=ActiveEarthAtlas->At(relative);
-                if(ReceptionHasCrops()&&(!KenogamiSurvey::Wooded(geo)||
+                if(KenoMode==KenoPass::Adventure){
+                    if((relative-MacMac::Lip()).Length()>315.||geo.land!=EarthCover::WoodEdge)continue;
+                    d=std::max(.62f,d);geoScale=.87f;
+                }else if(ReceptionHasCrops()&&(!KenogamiSurvey::Wooded(geo)||
                    !KenogamiSurvey::InArea(relative)||
                    (relative-KenogamiSurvey::Centre()).Length()<12.))continue;
                 if(geo.TreeWeight()<=0.f)continue;
@@ -226,7 +229,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     const auto geo=ActiveEarthAtlas->At(relative);
                     if(!geo.Grass())continue;
-                    if(ReceptionHasCrops()){
+                    if(KenoMode==KenoPass::Adventure){
+                        if((relative-MacMac::Lip()).Length()>315.)continue;
+                    }else if(ReceptionHasCrops()){
                         if(!KenogamiSurvey::InArea(relative)||geo.bank> -5.f)continue;
                         if(KenoMode==KenoPass::Works){
                             if(KenogamiSurvey::Works().Clearance(relative,1.))continue;
@@ -246,6 +251,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const float coverHeight=KenogamiSurvey::CropHeight(crop);
                 const float height=coverHeight>0.f?coverHeight:
                     crop!=EarthCover::None?std::lerp(.22f,.69f,random(seed,0x42414e4bu)):
+                    KenoMode==KenoPass::Adventure?std::lerp(.84f,1.62f,random(seed,0x41465249u)):
                     FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;

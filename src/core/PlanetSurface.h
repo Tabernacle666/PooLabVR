@@ -407,21 +407,24 @@ private:
             std::abs(lo.x-body.center.x-4900.)<2300.&&std::abs(lo.z-body.center.z+550.)<2300.;
         // Shoreline detail in native, contact and ray triangles alike.
         // Shared edges make the same decision in both neighbouring cells.
+        const bool falls=side==Step&&EarthFreeRoam()&&Distance2(center-body.center-MacMac::Lip())<345.*345.;
         const bool lakes=side==Step&&EarthFreeRoam()&&KenoMode==KenoPass::Works&&
             Distance2(center-body.center-KenogamiSurvey::Works().center)<320.*320.;
         for(unsigned j=2;j<n;++j){
-            if(lakes){
-                const auto& site=KenogamiSurvey::Works();
+            if(lakes||falls){
+                const auto* site=falls?nullptr:&KenogamiSurvey::Works();
                 const auto refine=[&](auto&& self,WorldPoint a,WorldPoint b,WorldPoint c,int depth)->void{
-                    if(depth==3){emit(a,b,c);return;}
+                    if(depth==(falls?4:3)){emit(a,b,c);return;}
                     const WorldPoint v[]{a,b,c};
                     WorldPoint m[3];
                     unsigned mask=0;
                     for(int k=0;k<3;++k){
                         const auto mid=(v[k]+v[(k+1)%3])*.5;
-                        const auto delta=mid-body.center-site.center;
-                        const double s=EarthGeo::Dot(delta,site.along),n0=EarthGeo::Dot(delta,site.across);
-                        if(std::abs(s-35.)<175.-depth*12.&&std::abs(n0)<100.-depth*16.){
+                        const auto delta=mid-body.center-(falls?MacMac::Lip():site->center);
+                        const double reach=250.-depth*25.;
+                        if(falls?Distance2(delta)<reach*reach:
+                           (std::abs(EarthGeo::Dot(delta,site->along)-35.)<175.-depth*12.&&
+                            std::abs(EarthGeo::Dot(delta,site->across))<100.-depth*16.)){
                             mask|=1u<<k;m[k]=body.Surface(mid);
                         }
                     }

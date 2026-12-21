@@ -253,6 +253,10 @@ public:
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
+            if((anchor-surface.body.center-MacMac::Lip()).Length()<410.)
+                patch.SetFieldDepth([this](Matter::SoilCellKey k,Matter::FieldMaterial m,double h){
+                    return EarthMatter::Depth(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}),m,h);
+                });
             const auto kind=recipes_.front();
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
@@ -732,7 +736,7 @@ private:
             active_=Ensure(key);
             working_.insert(key);
         }
-        if(!landing_&&KenoMode!=KenoPass::Beach)SelectRiver(point,height);
+        if(!landing_&&KenoMode!=KenoPass::Beach&&KenoMode!=KenoPass::Adventure)SelectRiver(point,height);
         Prune();return active_;
     }
 public:

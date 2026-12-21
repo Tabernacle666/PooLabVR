@@ -85,7 +85,7 @@ struct VehicleEngineAudio::Stream {
     std::atomic<AudioTarget> target{};
     std::atomic<float> gain{1.f};
     std::atomic<bool> misfire{};
-    std::atomic<float> jetWet{};
+    std::atomic<float> jetWet{},roadHz{},roadGrip{};
     std::atomic<Status> status{Status::Starting};
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::jthread worker;
@@ -133,7 +133,8 @@ struct VehicleEngineAudio::Stream {
                 continue;
             }
             const auto commands = target.load(std::memory_order_relaxed);
-            dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed),jetWet.load(std::memory_order_relaxed)});
+            dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed),jetWet.load(std::memory_order_relaxed),
+                roadHz.load(std::memory_order_relaxed),roadGrip.load(std::memory_order_relaxed)});
             for (std::size_t i = 0; i < samples.size(); ++i)
                 slot.samples[i] = static_cast<std::int16_t>(samples[i] * 32767.f);
             XAUDIO2_BUFFER buffer{};
@@ -157,6 +158,8 @@ VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_un
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
 void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
+    stream_->roadHz.store(telemetry.roadHz,std::memory_order_relaxed);
+    stream_->roadGrip.store(telemetry.roadGrip,std::memory_order_relaxed);
     stream_->jetWet.store(telemetry.jetWet,std::memory_order_relaxed);
     stream_->misfire.store(telemetry.misfire,std::memory_order_relaxed);
     stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f),std::memory_order_relaxed);

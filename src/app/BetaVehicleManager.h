@@ -4,6 +4,7 @@
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
 #include "MunicipalSession.h"
+#include "AdventureSession.h"
 #include "VehicleBikeSession.h"
 #include "SpxSession.h"
 #include <type_traits>
@@ -330,7 +331,9 @@ class BetaVehicleManager {
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
         :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
-        if(EarthFreeRoam()&&KenoMode==KenoPass::Works){
+        if(EarthFreeRoam()&&KenoMode==KenoPass::Adventure){
+            slots_.push_back(std::make_unique<Model<VehicleLab::AdventureSession>>(scene,building,bigRedSpawn_,L"OASIS_90_GLB",0u,bigRedTuning_,night));
+        }else if(EarthFreeRoam()&&KenoMode==KenoPass::Works){
             slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",0u,bigRedTuning_,night));
         }else if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
             bigRedTuning_=VehicleLab::FactoryFourTrax;
@@ -395,7 +398,7 @@ public:
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
     void EarthResetCycle(){
         if(!rider_)return;
-        if(KenoMode==KenoPass::Works||!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
+        if(KenoMode==KenoPass::Adventure||KenoMode==KenoPass::Works||!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
             ResetCurrentVehicle();
         }else{
             constexpr EarthGeo::Coord sites[]={{-85.,40.},{24.,15.},{45.505,-73.587}};
@@ -442,6 +445,13 @@ public:
             const bool was=target->Mounted(),seated=target->Seated();
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
+            if(KenoMode==KenoPass::Adventure&&target==slots_.front().get()){
+                if(target->Seated())frame.State(a.handPose)=vehicleFrame.State(a.handPose);
+                else if(!was){
+                    frame.State(a.equipRightTool).pressed[1]=false;
+                    frame.State(a.gravity).pressed[0]=false;
+                }
+            }
             if(target->Seated()||(was&&seated&&!target->Mounted()))
                 frame.trackingResidual=vehicleFrame.trackingResidual;
             if(target->Mounted()){

@@ -75,6 +75,10 @@ public:
         }
         return Recipe(geo);
     }
+    static double Depth(WorldPoint p,Material m,double fallback){
+        if((p-MacMac::Lip()).Length()>320.)return fallback;
+        return m==Material::PlanetMarsh?1.:.76;
+    }
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
             auto patch=std::make_unique<Matter::SoilPatch>(Cell,Width,.01,Width);
@@ -82,6 +86,9 @@ public:
                 const auto d=Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius);
                 return RecipeAt(d,atlas);
             },true);
+            patch->SetFieldDepth([face](Matter::SoilCellKey k,Material m,double h){
+                return Depth(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius),m,h);
+            });
             pages_[face]=std::move(patch);
         }
     }

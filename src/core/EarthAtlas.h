@@ -106,6 +106,7 @@ struct EarthSample {
     float ConiferShare()const{return biome==5||biome==6||biome==11?.99f:biome==3?.9f:biome==1?.005f:.35f;}
     bool Grass()const{return Bed()==EarthBed::Herbe||Bed()==EarthBed::Mousse;}
 };
+#include "MacMac.inl"
 class EarthAtlas {
     friend struct EarthCartography;
     friend struct EarthMaterialCut;
@@ -266,6 +267,7 @@ public:
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=world_.At(c,resolveRiver);
+        if(MacMac::Near(c))return MacMac::Sample(c,s);
         if(Kenogami::Inside(c.lat,c.lon)){
             const auto col=lakes_.Query(c.lat,c.lon);
             s.height=float(std::lerp(double(s.height),col.elevation,col.blend));
@@ -343,6 +345,7 @@ public:
         // Longitude span has its maximum at the most poleward edge.
         const double polar=std::min(90.,std::abs(c.lat)+dlat);
         const double dlon=polar>=89.5?180.:std::min(180.,dlat/std::cos(polar*EarthGeo::Rad));
+        if(std::abs(c.lat-MacMac::Lat)<=dlat+.004&&std::abs(c.lon-MacMac::Lon)<=dlon+.004)return true;
         if(c.lat+dlat>=Kenogami::South&&c.lat-dlat<=Kenogami::North&&
            c.lon+dlon>=Kenogami::West&&c.lon-dlon<=Kenogami::East)return true;
         const auto intersects=[&](const Grid& g){

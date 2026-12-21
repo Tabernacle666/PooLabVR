@@ -1,0 +1,51 @@
+// g++ -std=c++20 -O2 -Isrc/app -Isrc/core tools/test_aventure.cpp -o aventure
+#include "AdventureControls.h"
+#include <cassert>
+#include <iostream>
+using namespace OASIS;
+int main(int argc,char** argv){
+    if(argc!=2)return 1;
+    ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
+    KenoMode=KenoPass::Adventure;
+    PlanetSurface s{Planet{},5000.};
+    EarthSoilAdmission soil(*ActiveEarthAtlas,s);
+    using D=VehicleLab::AdventureDrive;
+    using C=VehicleLab::AdventureControls;
+    D drive;
+    C hands;
+    C::Hand l{-.59,1.21,.085,1,true},r{-.19,1.21,.085,1,true};
+    hands.Update(drive,l,r,0.,.016);
+    r.grip=0;l.y+=.059;
+    hands.Update(drive,l,r,0.,.016);
+    assert(hands.turn>.1);
+    r=C::Grip(C::Main,drive);
+    for(int j=0;j<12;++j)hands.Update(drive,l,r,0.,.016);
+    r.z-=.16;
+    for(int j=0;j<18;++j)hands.Update(drive,l,r,0.,.016);
+    assert(drive.gear==2&&hands.turn>.1);
+    hands.Update(drive,l,{},0.,.016);
+    r=C::Grip(C::Transfer,drive);
+    for(int j=0;j<12;++j)hands.Update(drive,l,r,0.,.016);
+    r.z+=.11;
+    for(int j=0;j<18;++j)hands.Update(drive,l,r,0.,.016);
+    assert(drive.range==-1);
+    for(double x:{MacMac::Mud(95.),MacMac::Sand(95.)}){
+        const auto at=s.RadialContact(s.body.center+MacMac::At(x,95.)).value();
+        auto region=soil.Acquire(at);assert(region);
+        const auto pos=region->Local(at);
+        const auto key=region->patch.Key(pos);
+        const bool marsh=x<70.;
+        assert(region->patch.FieldAt(key)==(marsh?Matter::FieldMaterial::PlanetMarsh:Matter::FieldMaterial::PlanetSand));
+        assert(std::abs(region->patch.Read(key).thicknessM-(marsh?1.:.76))<1.e-6);
+    }
+    const auto p=s.RadialContact(s.body.center+MacMac::Park()).value();
+    auto region=soil.Acquire(p);
+    drive={};
+    drive.Locate(*region,p,KenogamiSurvey::BankRight(MacMac::Right(),s.body.Up(p)),true);
+    for(int j=0;j<120;j++){
+        drive.Step(*region,.64,0.,0.,1./120.);
+        region->Tick(1./120.);
+    }
+    std::cout<<"Mac-Mac | 1 s, 64% | "<<drive.speed<<" m/s, "<<drive.rpm<<" rpm\n";
+    assert(drive.speed>.2&&std::isfinite(drive.height));
+}

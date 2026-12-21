@@ -3,7 +3,7 @@
 
 namespace OASIS {
 // The mode is chosen before creating the session or any terrain/forest jobs.
-enum class KenoPass { Beach, River, Basin, Works, Crops, Woods };
+enum class KenoPass { Beach, River, Basin, Works, Crops, Woods, Adventure };
 inline KenoPass KenoMode=KenoPass::Beach;
 struct KenogamiSurvey {
     // GRHQ 10f899aef2ed5894e05358f2298e1981, digitized downstream
@@ -83,9 +83,11 @@ struct KenogamiSurvey {
     }
     static constexpr double Parking=-5.8,Offset=1.35;
     static WorldPoint Quad(){
+        if(KenoMode==KenoPass::Adventure)return MacMac::Park();
         if(KenoMode==KenoPass::Works)return Works().At(-3.,-12.5);
         return (KenoMode==KenoPass::Basin?BasinCentre():Centre())+Across()*Parking;}
     static WorldPoint Player(){
+        if(KenoMode==KenoPass::Adventure)return MacMac::Player();
         if(KenoMode==KenoPass::Works)return Quad()-Works().Right()*1.51-Works().Forward()*.59;
         return Quad()-LaunchAlong()*Offset;
     }
