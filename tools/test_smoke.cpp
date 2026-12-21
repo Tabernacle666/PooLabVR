@@ -1,4 +1,5 @@
 // g++ -std=c++20 -O2 tools/test_smoke.cpp -o smoke && ./smoke
+#define OASIS_SMOKE_TEST
 #include "../src/app/Smoke.h"
 #include "../src/app/HandlingYardMesh.h"
 #include "../shaders/smoke.hlsli"
@@ -31,55 +32,102 @@ int main(){
     assert(SmokeChord(3,0,1,1,1)==1); // receiver before smoke
     assert(SmokeChord(-3,0,1,1,20)==1); // behind eye
     assert(SmokeChord(3,.8f,1,.5f,20)>layer);
-    assert(std::abs(SmokeChord(0,0,1,.5f,20)-std::sqrt(layer))<1.e-6f);
+    assert(SmokeChord(0,0,1,.5f,20)==.75f);
     Field f;
-    Particle a,b;
+    Particle a,b;a.radius=b.radius=.024f;
+    a.mass=a.energy=8;
     f.opacity(a);f.opacity(b);
-    assert(f.merge(a,b)&&a.mass==2&&a.energy==2&&a.alpha==1);
-    assert(!f.merge(a,b));
-    a.delay=0;
-    assert(f.merge(a,b)&&a.mass==3&&a.energy==3&&a.alpha==1);
+    assert(a.alpha==1);
+    b.transfer=f.law.absorbSeconds;
+    f.absorb(a,b,.05f);
+    assert(a.alpha==1&&b.mass>0&&a.energy>8&&a.mass+b.mass==9);
+    f.absorb(a,b,.2f);
+    assert(a.alpha==1&&b.mass==0&&a.mass==9&&a.energy==9);
+    b=Particle{};b.radius=.025f;
     a.p.y=2.95f;b.p.y=3.f;
-    f.live={a,b};f.step(.01f);
-    assert(f.live[0].v.x==0&&f.live[1].v.x>0);
+    f.live={a,b};
+    Field still=f;still.law.wind={};
+    f.step(.01f);still.step(.01f);
+    assert(f.live[0].v.x==still.live[0].v.x&&f.live[1].v.x>still.live[1].v.x);
     assert(f.live[0].v.y>f.live[1].v.y);
-    b.energy=.1f;
+    b.energy=.06f;f.opacity(b);
     f.live={b};f.step(.01f);
-    assert(f.live.size()==2&&f.live[0].alpha<b.alpha&&!f.merge(f.live[0],f.live[1]));
+    assert(f.live.size()==2&&f.live[0].alpha<b.alpha&&f.live[0].delay>0);
     f=Field{};
     f.sources={{-1,.37f,0},{1,.37f,0}};
     size_t peak=0;
-    int opaque=0,descending=0,dense=0,umbra=0,penumbra=0;
-    const Vec sun=Vec{0,1,.88f}*(1.f/std::sqrt(1.f+.88f*.88f));
-    const auto light=[&](Vec receiver){
-        float result=1;
-        for(auto& p:f.live){
-            const auto v=p.p-receiver;
-            const float t=v.y*sun.y+v.z*sun.z;
-            const float q=(v-sun*t).squared()/(p.radius*p.radius);
-            result*=SmokeChord(t,q,p.radius,p.alpha,100000);
-        }
-        return result;
-    };
-    for(int i=0;i<36*600;++i){
-        f.step(1.f/36);
+    int opaque=0,descending=0,mixed=0,stable=0;
+    float maxWidth=0,maxLength=0;
+    for(int i=0;i<72*30;++i){
+        f.step(1.f/72);
         peak=std::max(peak,f.live.size());
-        bool full=false;
+        bool full=false,joined=false;
         for(const auto& p:f.live){
-            assert(p.alpha>0&&p.alpha<=1&&std::isfinite(p.p.squared()));
+            assert(p.alpha>=0&&p.alpha<=1&&std::isfinite(p.p.squared()));
+            if(p.into>=0)assert(size_t(p.into)<f.live.size()&&f.live[p.into].into<0);
             full|=p.alpha==1;
             descending+=p.v.y<0;
-            dense+=p.p.y>3&&p.mass>15;
+            joined|=p.provenance==3&&p.p.y>3;
+            maxWidth=std::max(maxWidth,p.radius*2);
+            maxLength=std::max(maxLength,kernel(p).extent()*2);
         }
-        opaque+=full;
-        // Probe the sand down-sun of the contact zone, between both axes.
-        const float transmission=light({.6f,0,-3.6f});
-        umbra+=transmission==0;
-        penumbra+=transmission>0&&transmission<1;
+        opaque+=full;mixed+=joined;
+        if(i>72*10){assert(f.live.size()>1000);++stable;}
     }
-    std::printf("peak=%zu opaque_ticks=%d descending=%d dense_aloft=%d umbra=%d penumbra=%d faces=%u\n",peak,opaque,descending,dense,umbra,penumbra,faces);
-    assert(peak<256&&opaque&&descending&&dense&&umbra&&penumbra);
+    assert(opaque&&descending&&mixed>stable/2&&maxWidth<.20f&&maxLength<.65f);
+    std::printf("peak=%zu mixed_ticks=%d opaque_ticks=%d width_max=%.3f length_max=%.3f faces=%u\n",
+                peak,mixed,opaque,maxWidth,maxLength,faces);
+    Snapshot s;
+    for(const auto& p:f.live)if(p.alpha>0)s.kernels.push_back(kernel(p));
+    RayIndex index;
+    const Vec sun{0,75000,66000};
+    const auto solarLens=solar(sun,s);
+    unsigned probes=0,blocked=0,partial=0;
+    // Compare exact all-particle and indexed ray integrals, including
+    // stereo parallax, a near-plane crossing and rays starting inside.
+    for(Vec eye:{Vec{-.032f,1.67f,-4},Vec{.032f,1.67f,-4},Vec{-1,1.65f,0},s.kernels[0].p}){
+        index.begin(1);
+        const Projection lens{{.5f,0,0},{0,-.5f,0},{0,0,1},eye};
+        index.append(s,lens,0);
+        index.append(s,solarLens,index.Count+1);
+        for(int mode=0;mode<2;++mode){
+            const auto& proj=mode?solarLens:lens;
+            for(unsigned j=0;j<s.kernels.size();j+=41){
+                const auto& k=s.kernels[j];
+                Vec o=eye;
+                if(mode)o=k.p+(k.p-sun)*(k.p.y/(sun.y-k.p.y));
+                Vec d=(mode?sun-o:k.p-o).unit();
+                Vec p=(mode?o:k.p)-proj.origin;
+                const float w=proj.depth.dot(p)+proj.bias;
+                if(w<=0)continue;
+                const float u=.5f+proj.horizontal.dot(p)/w,v=.5f+proj.vertical.dot(p)/w;
+                if(u<0||u>=1||v<0||v>=1)continue;
+                const auto trace=[&](const Kernel& a){
+                    const Vec r=a.p-o;
+                    const float da=d.dot(a.axis),inv=1.f/(1.f-da*da);
+                    const float t=(d.dot(r)-da*r.dot(a.axis))*inv;
+                    const Vec m=r-d*t;
+                    const float q=std::max(0.f,m.squared()-m.dot(a.axis)*m.dot(a.axis))*a.inverseR2;
+                    return SmokeChord(t,q,inv/a.inverseR2,a.alpha,100000);
+                };
+                float exact=1,fast=1;
+                for(const auto& b:s.kernels)exact*=trace(b);
+                const auto base=mode*(index.Count+1);
+                for(unsigned side:{index.Side,index.Wide}){
+                    const unsigned tile=base+(side==index.Wide?index.Side*index.Side:0)
+                         +unsigned(u*side)+side*unsigned(v*side);
+                    for(unsigned i=index.words[tile];i<index.words[tile+1];++i)
+                        fast*=trace(s.kernels[index.words[i]]);
+                }
+                assert(std::abs(exact-fast)<.00001f);
+                ++probes;
+                if(mode){partial+=exact>0&&exact<1;blocked+=exact==0;}
+            }
+        }
+    }
+    std::printf("rays=%u solar_partial=%u solar_blocked=%u\n",probes,partial,blocked);
+    assert(probes&&partial&&blocked);
     f.sources.clear();
-    for(int i=0;i<36*30;++i)f.step(1.f/36);
-    assert(f.live.empty()&&light({.6f,0,-3.6f})==1);
+    for(int i=0;i<72*30;++i)f.step(1.f/72);
+    assert(f.live.empty());
 }

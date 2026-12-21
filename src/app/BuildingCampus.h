@@ -36,15 +36,15 @@ class BuildingCampus {
             const auto p=smoke_.sources[i];
             input.flameSources[i]={p.x,p.y-.37f,p.z,float(std::fmod(now,1024.))};
         }
-        // Sort a copy for ray rejection. Never reorder the simulation.
-        auto sorted=smoke_.live;
-        std::sort(sorted.begin(),sorted.end(),[](const auto& a,const auto& b){return a.p.x+a.p.y<b.p.x+b.p.y;});
-        if(sorted.size()>input.smokeBalls.size())Fail("Smoke frame capacity exceeded");
-        for(const auto& a:sorted){
-            const auto i=input.smokeCount++;
-            input.smokeBalls[i]={a.p.x,a.p.y,a.p.z,a.radius};
-            input.smokeAlpha[i]=a.alpha;
+        auto snapshot=std::make_shared<Smoke::Snapshot>();
+        snapshot->kernels.reserve(smoke_.live.size());
+        for(const auto& a:smoke_.live){
+            if(a.alpha<=0)continue;
+            auto k=Smoke::kernel(a);
+            k.p=k.p+a.v*float(smoke_.pending);
+            snapshot->kernels.push_back(k);
         }
+        input.smoke=std::move(snapshot);
     }
     std::array<std::unique_ptr<BuildingSession>,5> letters_;
     WorldRegistry* world_{};
@@ -511,7 +511,7 @@ public:
         input.forestExterior=false;
         input.forestFogExtension={};
         input.radialAir={};
-        input.smokeCount=0;
+        input.smoke.reset();
         input.smokeAxes={};
         if(squareFog&&EarthFreeRoam()&&ActivePlanetSoil)
             if(const auto* yard=ActivePlanetSoil->YardRegion())SmokeFrame(input,*yard);

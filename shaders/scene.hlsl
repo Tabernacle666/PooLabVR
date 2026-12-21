@@ -877,10 +877,8 @@ float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughn
     if(all(unshadowed<=0.f))return bounce;
     const float3 lightSideNormal=diffuseTransmission>0.f&&dot(n,direction)<0.f?-n:n;
     float shadow=Visibility(p,TracePoint(fromEye,eyeIndex),delta,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
-    [branch]if(index==LightCount&&smokeAxes[1].w>0.f){
-        float3 receiverPos=smokeEye[eyeIndex].xyz+SmokeVector(fromEye);
-        shadow*=SmokeTransmission(receiverPos,SmokeVector(direction),distance);
-    }
+    [branch]if(index==LightCount&&smokeSun[3].w>0.f&&shadow>0.f)
+        shadow*=SmokeSolar(fromEye,eyeIndex);
     return bounce+unshadowed*shadow;
 }
 

@@ -251,7 +251,8 @@ cbuffer Frame:register(b0){
     uint4 mobileLamps;float4 roadLamp;
     uint4 earthMap;float4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
     float4 smokeEye[MaxViews],smokeAxes[3],flameSources[2];
-    float4 smokeBalls[256],smokeAlpha[64],smokeBounds[66];
+    float4 smokeBounds[MaxViews],flameBounds[MaxViews],smokeSun[5];
+    uint4 smokeInfo;
     float4 trenchEye[MaxViews],trenchAxes[3],trenchRipples[8];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];

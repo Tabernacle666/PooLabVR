@@ -27,6 +27,7 @@
 #include <cwchar>
 #include <thread>
 #include <vector>
+#include <memory>
 #include <limits>
 
 namespace OASIS {
@@ -93,6 +94,7 @@ struct OfficePcInput {
     XMFLOAT3 mouseOffset{},mouseGrip{};
     bool awake{},leftButton{},rightButton{},returning{};
 };
+namespace Smoke {struct Snapshot;}
 struct FrameInput {
     ControlContext controlContext{ControlContext::Pedestrian};
     OfficePcInput officePc{};
@@ -121,9 +123,7 @@ struct FrameInput {
     WorldPoint smokeOrigin{};
     std::array<XMFLOAT4,3> smokeAxes{};
     std::array<XMFLOAT4,2> flameSources{};
-    std::array<XMFLOAT4,256> smokeBalls{};
-    std::array<float,256> smokeAlpha{};
-    uint32_t smokeCount{};
+    std::shared_ptr<const Smoke::Snapshot> smoke;
     WorldPoint trenchOrigin{};
     std::array<XMFLOAT4,3> trenchAxes{};
     std::array<XMFLOAT4,8> trenchRipples{};

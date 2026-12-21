@@ -1,52 +1,63 @@
-// The scalar chord integral is also compiled by tools/test_smoke.cpp.
+// Shared with the CPU regression. q is the squared transverse distance
+// in the particle's flow-aligned metric. No opaque surface at its boundary.
 #ifdef __cplusplus
 namespace OASIS::Smoke {
 using std::min;
 using std::max;
 using std::sqrt;
-using std::pow;
 #endif
-static float SmokeChord(float t,float q,float radius,float opacity,float limit){
+static float SmokeChord(float t,float q,float r2,float opacity,float limit){
     if(q>=1.f)return 1.f;
-    float halfChord=radius*sqrt(1.f-q);
-    float start=max(0.f,t-halfChord),endT=min(limit,t+halfChord);
-    if(endT<=start)return 1.f;
-    float u=max(0.f,(q-.18f)/.82f);
-    float a=opacity*(1.f-u*u*(3.f-2.f*u));
+    float h=sqrt((1.f-q)*r2);
+    float lengthInside=min(limit,t+h)-max(0.f,t-h);
+    if(lengthInside<=0.f)return 1.f;
+    float w=min(1.f,(1.f-q)*1.04f);
+    float a=opacity*w*w;
     if(a>=1.f)return 0.f;
-    return pow(max(0.f,1.f-a),min(1.f,(endT-start)/(2.f*halfChord)));
+    return 1.f-a*min(1.f,lengthInside/(2.f*h));
 }
 #ifdef __cplusplus
 }
 #else
-// Translations are done in double precision per eye before this rotation.
+struct SmokeKernel {float4 positionInvR2,axisAlpha;};
 float3 SmokeVector(float3 d){
     return float3(dot(d,smokeAxes[0].xyz),dot(d,smokeAxes[1].xyz),dot(d,smokeAxes[2].xyz));
 }
-bool SmokeBox(float3 o,float3 inv,float limit,uint k){
-    float3 a=(smokeBounds[k].xyz-o)*inv,b=(smokeBounds[k+1].xyz-o)*inv;
-    float3 nearT=min(a,b),farT=max(a,b);
-    return max(0.f,max(nearT.x,max(nearT.y,nearT.z)))<min(limit,min(farT.x,min(farT.y,farT.z)));
+bool SmokeCovered(float2 uv,float4 box){
+    return all(uv>=box.xy)&&all(uv<=box.zw);
 }
-// Same clipped chord, radial density profile and transmission for both paths.
-// A saturated core is opaque even for an eye starting within that core.
-float SmokeTransmission(float3 o,float3 d,float limit){
-    uint count=(uint)smokeAxes[0].w;
-    float3 inv=lerp(-1.f,1.f,step(0.f,d))/max(abs(d),1.e-8f);
-    [branch]if(count==0||!SmokeBox(o,inv,limit,0))return 1.f;
+float SmokeTransmission(float3 o,float3 d,float limit,float2 uv,uint base){
+    StructuredBuffer<uint> tiles=ResourceDescriptorHeap[smokeInfo.y];
+    uint side=smokeInfo.z;
+    uint2 cell=min((uint2)(saturate(uv)*side),side-1u);
+    uint fine=base+cell.y*side+cell.x;
+    uint wide=base+side*side+(cell.y/8u)*(side/8u)+cell.x/8u;
+    uint begin=tiles[fine],endFine=tiles[fine+1];
+    uint beginWide=tiles[wide],endWide=tiles[wide+1];
+    if(begin==endFine&&beginWide==endWide)return 1.f;
+    StructuredBuffer<SmokeKernel> particles=ResourceDescriptorHeap[smokeInfo.x];
     float trans=1.f;
-    [loop]for(uint first=0;first<count;first+=8u){
-        if(!SmokeBox(o,inv,limit,2u+first/4u))continue;
-        [loop]for(uint j=first;j<min(count,first+8u);++j){
-            float4 ball=smokeBalls[j];
-            float3 v=ball.xyz-o;
-            float t=dot(d,v);
-            float3 offset=v-t*d;
-            float q=dot(offset,offset)/(ball.w*ball.w);
-            trans*=SmokeChord(t,q,ball.w,smokeAlpha[j/4u][j%4u],limit);
-            if(trans==0.f)return 0.f;
-        }
+    [loop]for(uint i=begin;i<endFine+(endWide-beginWide);++i){
+        uint index=i<endFine?i:beginWide+(i-endFine);
+        SmokeKernel k=particles[tiles[index]];
+        float3 v=k.positionInvR2.xyz-o,a=k.axisAlpha.xyz;
+        float da=dot(d,a);
+        float inv=rcp(1.f-da*da);
+        float t=(dot(d,v)-da*dot(v,a))*inv;
+        float3 m=v-d*t;
+        float q=max(0.f,dot(m,m)-dot(m,a)*dot(m,a))*k.positionInvR2.w;
+        trans*=SmokeChord(t,q,inv/k.positionInvR2.w,k.axisAlpha.w,limit);
+        if(trans==0.f)return 0.f;
     }
     return trans;
+}
+float SmokeSolar(float3 fromEye,uint view){
+    float3 p=smokeEye[view].xyz+SmokeVector(fromEye);
+    float w=1.f+dot(p,smokeSun[2].xyz);
+    if(w<=0.f)return 1.f;
+    float2 uv=.5f+float2(dot(p,smokeSun[0].xyz),dot(p,smokeSun[1].xyz))/w;
+    [branch]if(!SmokeCovered(uv,smokeSun[4]))return 1.f;
+    float3 toLight=smokeSun[3].xyz-p;
+    return SmokeTransmission(p,normalize(toLight),length(toLight),uv,smokeInfo.w);
 }
 #endif

@@ -6,28 +6,33 @@
 #include "phosphor_glyphs.hlsli"
 #include "forest_fog.hlsli"
 // Emissive decorative tongues only. No heat is inferred from the image.
-float3 SmokeComposite(float3 color,float3 ray,float limit,uint view){
+float3 SmokeComposite(float3 color,float3 ray,float limit,uint view,float2 uv){
     float3 o=smokeEye[view].xyz,d=SmokeVector(ray);
-    [unroll]for(uint k=0;k<2;++k){
-        float4 source=flameSources[k];
-        float3 local=o-source.xyz;
-        float along=clamp(-dot(local,d),0.f,limit);
-        float3 closest=local+d*along;
-        if(dot(closest,closest)>1.44f)continue;
-        [unroll]for(uint j=0;j<5;++j){
-            float phase=source.w*(8.f+j)+4.8f*k+2.4f*j;
-            float h=.22f+.085f*sin(phase)+.06f*cos(phase*1.61f);
-            float3 center=float3(.16f*sin(2.4f*j)+.035f*sin(phase),.15f+h,.13f*cos(2.4f*j));
-            float3 scale=rcp(float3(.105f,h,.105f));
-            float3 v=(local-center)*scale,w=d*scale;
-            float t=clamp(-dot(v,w)/dot(w,w),0.f,limit);
-            float3 radial=v+t*w;
-            float glow=saturate(1.f-dot(radial,radial));
-            color+=float3(4.f,1.2f*glow,.09f)*glow;
+    [branch]if(SmokeCovered(uv,flameBounds[view])){
+        [unroll]for(uint k=0;k<2;++k){
+            float4 source=flameSources[k];
+            float3 local=o-source.xyz;
+            float along=clamp(-dot(local,d),0.f,limit);
+            float3 closest=local+d*along;
+            if(dot(closest,closest)>1.44f)continue;
+            [unroll]for(uint j=0;j<5;++j){
+                float phase=source.w*(8.f+j)+4.8f*k+2.4f*j;
+                float h=.22f+.085f*sin(phase)+.06f*cos(phase*1.61f);
+                float3 center=float3(.16f*sin(2.4f*j)+.035f*sin(phase),.15f+h,.13f*cos(2.4f*j));
+                float3 scale=rcp(float3(.105f,h,.105f));
+                float3 v=(local-center)*scale,w=d*scale;
+                float t=clamp(-dot(v,w)/dot(w,w),0.f,limit);
+                float3 radial=v+t*w;
+                float glow=saturate(1.f-dot(radial,radial));
+                color+=float3(4.f,1.2f*glow,.09f)*glow;
+            }
         }
     }
-    float transmission=SmokeTransmission(o,d,limit);
-    float3 ash=float3(.165f,.157f,.15f)*(.12f+.88f*SkyAmbient());
+    [branch]if(!SmokeCovered(uv,smokeBounds[view]))return color;
+    const uint side=smokeInfo.z;
+    float transmission=SmokeTransmission(o,d,limit,uv,view*(side*side+(side/8u)*(side/8u)+1u));
+    float3 ash=lerp(float3(.094f,.091f,.089f),float3(.38f,.39f,.40f),transmission)
+        *(.12f+.88f*SkyAmbient());
     return lerp(ash,color,transmission);
 }
 
@@ -1090,7 +1095,8 @@ Present Tonemap(Out i){
         color=lerp(color,air,haze);
     }
     [branch]if(trenchAxes[1].w>0.f)color=TrenchComposite(color,ViewRay(uv,i.view),distance,i.view);
-    [branch]if(smokeAxes[1].w>0.f)color=SmokeComposite(color,ViewRay(uv,i.view),distance,i.view);
+    [branch]if(smokeAxes[1].w>0.f&&(SmokeCovered(uv,smokeBounds[i.view])||SmokeCovered(uv,flameBounds[i.view])))
+        color=SmokeComposite(color,ViewRay(uv,i.view),distance,i.view,uv);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

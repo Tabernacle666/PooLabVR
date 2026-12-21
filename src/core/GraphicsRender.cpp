@@ -729,33 +729,6 @@ float Halton(uint32_t index,uint32_t base){
             const auto sample=uint32_t(frameNumber%phases)+1u;
             c.dlssJitter={Halton(sample,2)-.5f,Halton(sample,3)-.5f,0.f,0.f};
         }
-        if(xr.input.smokeAxes[1].w>0.f){
-            const auto& in=xr.input;
-            std::copy(in.smokeAxes.begin(),in.smokeAxes.end(),c.smokeAxes);
-            std::copy(in.flameSources.begin(),in.flameSources.end(),c.flameSources);
-            c.smokeAxes[0].w=float(in.smokeCount);
-            c.smokeAxes[1].w=1.f;
-            for(uint32_t view=0;view<xr.viewCount;++view){
-                const auto& ep=xr.eyes[view];
-                const auto d=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-in.smokeOrigin;
-                const auto axis=[&](XMFLOAT4 v){return float(d.x*v.x+d.y*v.y+d.z*v.z);};
-                c.smokeEye[view]={axis(c.smokeAxes[0]),axis(c.smokeAxes[1]),axis(c.smokeAxes[2]),0.f};
-            }
-            std::copy_n(in.smokeBalls.begin(),in.smokeCount,c.smokeBalls);
-            std::memcpy(c.smokeAlpha,in.smokeAlpha.data(),in.smokeCount*sizeof(float));
-            // Exact support bounds for the whole set and runs of eight.
-            for(uint32_t group=0;group<1u+(in.smokeCount+7u)/8u;++group){
-                const auto start=group?(group-1u)*8u:0u;
-                const auto end=group?std::min(in.smokeCount,start+8u):in.smokeCount;
-                XMFLOAT4 lo{1.e20f,1.e20f,1.e20f,0},hi{-1.e20f,-1.e20f,-1.e20f,0};
-                for(auto i=start;i<end;++i){
-                    const auto b=in.smokeBalls[i];
-                    lo.x=std::min(lo.x,b.x-b.w);lo.y=std::min(lo.y,b.y-b.w);lo.z=std::min(lo.z,b.z-b.w);
-                    hi.x=std::max(hi.x,b.x+b.w);hi.y=std::max(hi.y,b.y+b.w);hi.z=std::max(hi.z,b.z+b.w);
-                }
-                c.smokeBounds[2*group]=lo;c.smokeBounds[2*group+1]=hi;
-            }
-        }
         std::copy(xr.input.trenchAxes.begin(),xr.input.trenchAxes.end(),c.trenchAxes);
         std::copy(xr.input.trenchRipples.begin(),xr.input.trenchRipples.end(),c.trenchRipples);
         for(uint32_t view=0;view<xr.viewCount;view++){
@@ -1039,9 +1012,68 @@ float Halton(uint32_t index,uint32_t base){
         const bool mergeReflections=passPlan.reflections&&
             (useFxaa||useDlss||hdrProjectileComposite||!externalDomains.empty());
         const bool presentReflections=passPlan.reflections&&!mergeReflections;
-        // Frame-slot upload is read directly by the vertex shader. Reuse the
+        // Frame-slot uploads are read directly by the shaders. Reuse the
         // allocation only after that frame's queues have retired (Prepare).
         // There is no copy/compute synchronization or resident instance here.
+        if(xr.input.smoke&&coreSceneWork){
+            const auto& in=xr.input;
+            const auto& snapshot=*in.smoke;
+            std::copy(in.smokeAxes.begin(),in.smokeAxes.end(),c.smokeAxes);
+            std::copy(in.flameSources.begin(),in.flameSources.end(),c.flameSources);
+            const auto rotate=[&](WorldPoint d){
+                const auto dot=[&](XMFLOAT4 v){return float(d.x*v.x+d.y*v.y+d.z*v.z);};
+                return Smoke::Vec{dot(c.smokeAxes[0]),dot(c.smokeAxes[1]),dot(c.smokeAxes[2])};
+            };
+            const auto pack=[](Smoke::Vec p){return XMFLOAT4{p.x,p.y,p.z,0};};
+            auto& index=f.smokeIndex;
+            index.begin(xr.viewCount);
+            const unsigned stride=Smoke::RayIndex::Count+1;
+            for(uint32_t view=0;view<xr.viewCount;++view){
+                const auto& ep=xr.eyes[view];
+                const auto o=rotate((xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-in.smokeOrigin);
+                c.smokeEye[view]=pack(o);
+                // Project eye-relative vectors with the actual (possibly jittered) VP.
+                const auto& m=c.vp[view];
+                const Smoke::Projection lens{rotate({m._11,m._21,m._31})*.5f,
+                    rotate({m._12,m._22,m._32})*(-.5f),rotate({m._14,m._24,m._34}),o};
+                const auto box=index.append(snapshot,lens,view*stride);
+                c.smokeBounds[view]={box.x,box.y,box.u,box.v};
+                Smoke::Rect flames;
+                for(auto p:in.flameSources)
+                    flames.include(lens.bounds({{p.x,p.y+.44f,p.z},1.f/(.66f*.66f),{},1.f}));
+                c.flameBounds[view]={flames.x,flames.y,flames.u,flames.v};
+            }
+            const auto light=rotate(WorldPoint{sceneSun.x,sceneSun.y,sceneSun.z}-in.smokeOrigin);
+            if(solarLightActive&&light.squared()>1.f){
+                const auto solarLens=Smoke::solar(light,snapshot);
+                c.smokeSun[0]=pack(solarLens.horizontal);
+                c.smokeSun[1]=pack(solarLens.vertical);
+                c.smokeSun[2]=pack(solarLens.depth);
+                c.smokeSun[3]=pack(light);
+                c.smokeSun[3].w=1.f;
+                const auto box=index.append(snapshot,solarLens,xr.viewCount*stride);
+                c.smokeSun[4]={box.x,box.y,box.u,box.v};
+            }
+            // Same retired frame-slot lifetime as soil spray. No fixed particle cap.
+            const auto uploadSmoke=[&](unsigned slot,const void* data,uint32_t count,uint32_t bytes){
+                if(!count)return Invalid;
+                if(count>f.smokeCapacity[slot]){
+                    const auto capacity=std::max(count,f.smokeCapacity[slot]*2u);
+                    f.smokeUpload[slot]=Host(UINT64(capacity)*bytes,D3D12_HEAP_TYPE_UPLOAD);
+                    f.smokeSRV[slot]=Srv(f.smokeUpload[slot].Get(),capacity,bytes,f.smokeSRV[slot]);
+                    f.smokeCapacity[slot]=capacity;
+                }
+                void* mapped{};const D3D12_RANGE empty{0,0},written{0,size_t(count)*bytes};
+                Hr(f.smokeUpload[slot]->Map(0,&empty,&mapped),"Smoke upload");
+                std::memcpy(mapped,data,written.End);
+                f.smokeUpload[slot]->Unmap(0,&written);
+                return Physical(f.smokeSRV[slot]);
+            };
+            static_assert(sizeof(Smoke::Kernel)==32);
+            c.smokeInfo={uploadSmoke(0,snapshot.kernels.data(),uint32_t(snapshot.kernels.size()),32u),
+                         uploadSmoke(1,index.words.data(),uint32_t(index.words.size()),4u),
+                         Smoke::RayIndex::Side,xr.viewCount*stride};
+        }
         const bool drawSoilSpray=coreSceneWork&&!soilSpray.empty();
         if(drawSoilSpray){
             if(soilSpray.size()>UINT32_MAX/64u)Fail("Soil spray draw address space");

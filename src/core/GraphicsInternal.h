@@ -1,5 +1,6 @@
 #pragma once
 #include "Graphics.h"
+#include "SmokeOptics.h"
 #include "Assets.h"
 #include "Mg2Pages.h"
 #include "../forest/ForestGpu.h"
@@ -241,7 +242,8 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMUINT4 mobileLamps;XMFLOAT4 roadLamp;
     XMUINT4 earthMap;XMFLOAT4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
     XMFLOAT4 smokeEye[MaxViews],smokeAxes[3],flameSources[2];
-    XMFLOAT4 smokeBalls[256],smokeAlpha[64],smokeBounds[66];
+    XMFLOAT4 smokeBounds[MaxViews],flameBounds[MaxViews],smokeSun[5];
+    XMUINT4 smokeInfo;
     XMFLOAT4 trenchEye[MaxViews],trenchAxes[3],trenchRipples[8];
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
@@ -1031,6 +1033,10 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool cutDiagnosticEnabled{},opticalDiagnosticEnabled{};
     static constexpr uint32_t CutDiagnosticStride=80u;
     struct Frame {
+        Smoke::RayIndex smokeIndex;
+        ComPtr<ID3D12Resource> smokeUpload[2];
+        DescriptorHandle smokeSRV[2]{};
+        uint32_t smokeCapacity[2]{};
         ComPtr<ID3D12Resource> soilSprayUpload;
         DescriptorHandle soilSpraySRV;
         uint32_t soilSprayCapacity{};

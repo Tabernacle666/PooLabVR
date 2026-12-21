@@ -761,6 +761,10 @@ void DiagnosticLine(const char*) noexcept;
         for(auto& f:frames){
             release(f.ptlasCentersSRV);f.ptlasCenters.Reset();f.ptlasOrigins.clear();
             release(f.soilSpraySRV);f.soilSprayUpload.Reset();f.soilSprayCapacity=0;
+            for(unsigned i=0;i<2;++i){
+                release(f.smokeSRV[i]);f.smokeUpload[i].Reset();f.smokeCapacity[i]=0;
+            }
+            f.smokeIndex={};
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;
             release(f.opticalStatsUAV);resetResource(f.opticalStats);f.opticalStatsReadback.Reset();
             f.opticalSampleFence=f.opticalSampleFrame=0;
