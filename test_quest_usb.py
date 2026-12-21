@@ -189,6 +189,11 @@ class QuestUSB(unittest.TestCase):
                        'facets,1,2,0.5010,24,47.90,20,26.000,1.030,,20,120,1,0,1680,1760,1.1,saturated')
         self.assertIn('1/3', self.job.strata())
         path = quest.journal().with_name('quest3s-strates.csv')
+        self.strata = ('OASIS_STRATES_02,1797780000,72,1mm\n'
+                       'test,level,load,seconds,frames,fps,late,worst_ms,cpu_ms,gpu_ms,faces,triangles_per_eye,draws,edits,width,height,mg2_px,removed_mm3,exit\n'
+                       'tunnel,1,4,0.5010,24,47.90,20,26.000,1.030,1.041,20,120,1,96,1680,1760,1.1,3111111,saturated')
+        self.assertIn('1/3', self.job.strata())
+        self.assertIn('removed_mm3', path.read_text())
         self.strata = 'broken'
         with self.assertRaises(RuntimeError):
             self.job.strata()

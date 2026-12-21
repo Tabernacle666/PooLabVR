@@ -194,11 +194,16 @@ class Deployment:
         rows = text.splitlines()
         header = ('test,level,load,seconds,frames,fps,late,worst_ms,cpu_ms,gpu_ms,'
                   'faces,triangles_per_eye,draws,edits,width,height,mg2_px,exit')
-        sample = re.compile(r'(facets|edits|light),[0-9],[0-9]+,[0-9]+\.[0-9]+,[0-9]+,[0-9.]+,'
+        second = text.startswith('OASIS_STRATES_02,')
+        if second:
+            header = header.replace('mg2_px,exit', 'mg2_px,removed_mm3,exit')
+        stages = 'relief|grain|tunnel' if second else 'facets|edits|light'
+        sample = re.compile('(' + stages + r'),[0-9],[0-9]+,[0-9]+\.[0-9]+,[0-9]+,[0-9.]+,'
                             r'[0-9]+,[0-9.]+,[0-9.]+,[0-9.]*,(?:[0-9]+,){6}'
-                            r'[0-9]+\.[0-9],(step|saturated|stall|guard|ceiling|cancel)')
+                            r'[0-9]+\.[0-9],' + (r'[0-9]+,' if second else '') +
+                            r'(step|saturated|stall|guard|ceiling|cancel)')
         if (len(text) > 12000 or not 3 <= len(rows) <= 32
-                or not re.fullmatch(r'OASIS_STRATES_01,[0-9]{1,10},72,1mm', rows[0])
+                or not re.fullmatch(r'OASIS_STRATES_0[12],[0-9]{1,10},72,1mm', rows[0])
                 or rows[1] != header or not all(sample.fullmatch(row) for row in rows[2:])):
             raise RuntimeError('Rapport voxel non reconnu. Copie locale conservée.')
         path = journal().with_name('quest3s-strates.csv')
@@ -209,7 +214,7 @@ class Deployment:
         except PermissionError as error:
             raise Retry('Ferme le rapport voxel puis clique sur OK.') from error
         saturated = sum(line.endswith(',saturated') for line in rows[2:])
-        complete = rows[-1].startswith('light,') and not rows[-1].endswith((',step', ',cancel'))
+        complete = rows[-1].startswith('tunnel,' if second else 'light,') and not rows[-1].endswith((',step', ',cancel'))
         result = f'Strates · {saturated}/3 saturés' + ('' if complete else ' · partiel')
         log(f'{result} · {path.name}\n{text}')
         return result
