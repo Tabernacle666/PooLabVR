@@ -167,7 +167,7 @@ struct Ride {
         c.rect(0,0,1080,252,Console::Dark);
         c.rect(0,0,8,252,Console::Gold);
         auto line=[&](int y,const std::string& text,unsigned ink,int size=3){c.text(30,y,text,ink,size);};
-        line(14,saveError?"NACRE   ERREUR SAUVEGARDE":"TERRA   BIG RED   1985        B   MAREE",Console::Gold);
+        line(14,saveError?"NACRE   ERREUR SAUVEGARDE":"TERRA   BIG RED   1985        B   ACCUEIL",Console::Gold);
         if(gpuMs>=0){
             char ms[48];
             std::snprintf(ms,sizeof ms,"GPU %.1f MS",gpuMs);

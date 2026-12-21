@@ -3,6 +3,7 @@
 #endif
 #include "Live.h"
 #include "../nacre/Save.h"
+#include "../strates/Journal.h"
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include "../maree/Touch.h"
@@ -288,7 +289,7 @@ struct Headset final : Stereo::Runtime {
                 const auto rect=gpu.extentFor(game);
                 auto& m=game.museum;
                 scene.error=game.setting(Geometry)*.1f;
-                if(!m.fixed())locked=false;
+                if(!m.fixed()&&!game.portal.trial())locked=false;
                 else if(!locked){
                     // Capture the runtime's stereo calibration once, independent of head motion.
                     locate.space=viewer;
@@ -319,7 +320,11 @@ struct Headset final : Stereo::Runtime {
                 }
                 Frame batch;
                 bool shadows=false;
-                if(game.ride.active){
+                if(game.portal.active()){
+                    terrain.count=0;
+                    game.portal.bench.pixelError=scene.error;
+                    game.portal.bench.width=rect.width;game.portal.bench.height=rect.height;
+                }else if(game.ride.active){
                     terrain.count=0;
                 }else if(game.museum.active){
                     game.museum.report.width=rect.width;
@@ -343,8 +348,9 @@ struct Headset final : Stereo::Runtime {
                 Xr(xrWaitSwapchainImage(chain,&ready),"Wait image");
                 cost.acquired();
                 gpu.render(index,eyes,game,batch,shadows);
+                game.portal.load=gpu.quarry.load;
                 cpuMs+=gpu.recordMs;
-                if(!game.museum.active && !game.ride.active){
+                if(!game.museum.active && !game.ride.active && !game.portal.active()){
                     cost.measure(game,game.setting(Counter),gpu.gpuMs,batch.triangles);
                     cost.submitted(scene.game->mode);
                 }else cost.skip();
@@ -353,7 +359,10 @@ struct Headset final : Stereo::Runtime {
                 end.layers=&base;end.layerCount=1;
             }
         }
-        if(scene.game&&!tracked){scene.game->seat.suspend();scene.game->museum.pause();}
+        if(scene.game&&!tracked){
+            scene.game->seat.suspend();scene.game->museum.pause();
+            scene.game->portal.bench.previous=-1;
+        }
         Xr(xrEndFrame(session,&end),"End frame");
 #ifdef __ANDROID__
         if(firstImage && end.layerCount){
@@ -394,8 +403,9 @@ int main(int argc,char** argv){
         Archive::restore(*game,save);
         if(name=="vol") {game->enter(Walk); game->pilot.dismount(game->w); game->enter(Flight);}
         Nacre::Save journal;
+        Strates::Journal digs;
 #ifdef __ANDROID__
-        game->ride.active=true;
+        digs.open(game->portal,root);
         journal.open(game->ride,root);
         QUEST_LOG("Terra ATC250ES / MG2 / %zu tiles",game->ride.ground.tiles.size());
         auto vehicle=std::async(std::launch::async,[manager=mobile.activity->assetManager]{
@@ -409,6 +419,7 @@ int main(int argc,char** argv){
         game->prefs.read(config);
         auto savedPrefs=game->prefs.value;
         auto persist=[&]{
+            digs.sync(game->portal,game->last,true);
             journal.sync(game->ride,game->last,true);
             if(game->prefs.value==savedPrefs) return;
             try { game->prefs.write(config); savedPrefs=game->prefs.value; }
@@ -436,7 +447,7 @@ int main(int argc,char** argv){
         Sound sound;
 #ifdef __ANDROID__
         headset.gpu.lagoon.load(headset.gpu,vehicle.get(),headset.gpu.atlas);
-        QUEST_LOG("Terra ready / Big Red / six MG2 rings / living shore");
+        QUEST_LOG("OASIS ready / Maree / Terra / Strates");
         headset.gpu.audioReady=sound.open(mobile.activity->assetManager,headset.gpu.choir);
 #else
         sound.open();
@@ -456,6 +467,7 @@ int main(int argc,char** argv){
             if(!headset.running || !headset.focused || !mobile.ready()){
                 sound.pause();
                 game->museum.pause();
+                game->portal.bench.previous=-1;
             }
 #endif
             if(!headset.running){
@@ -464,6 +476,7 @@ int main(int argc,char** argv){
             }
             const bool editing=game->menu!=Playing;
             headset.tick(scene,pool,cuts,pack);
+            digs.sync(game->portal,game->last);
             journal.sync(game->ride,game->last);
             reports.collect(game->museum,reportFolder);
             if(editing && game->menu==Playing) persist();

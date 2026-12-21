@@ -1,7 +1,7 @@
 #pragma once
 #include "Stereo.h"
 #include "Atlas.h"
-#include "../nacre/Lagoon.h"
+#include "../strates/Raster.h"
 #include "Forest.h"
 #include "forest_frag.inc"
 #include "../museum/Trials.h"
@@ -27,6 +27,8 @@ struct Live : Stereo {
     Lettering lettering;
     Atlas atlas;
     Lagoon lagoon;
+    Quarry quarry;
+    bool dirtyAtlas{};
     Forest forest;
     VkPipeline canopy{},calibration{};
     Colony colony;
@@ -93,7 +95,7 @@ struct Live : Stereo {
             shaders(set,footprint_vert,sizeof footprint_vert,footprint_frag,sizeof footprint_frag,false,5);
             calibration=pipeline;
         }catch(const std::exception& e){std::cerr<<"MG2 calibration unavailable: "<<e.what()<<'\n';}
-        if(atlas.display)lagoon.init(*this,set,atlas);
+        if(atlas.display){lagoon.init(*this,set,atlas);quarry.init(*this,set);}
         VkFenceCreateInfo fc{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
         fc.flags=VK_FENCE_CREATE_SIGNALED_BIT;
         ok(vkCreateFence(device,&fc,nullptr,&complete),"frame fence");
@@ -218,13 +220,16 @@ struct Live : Stereo {
             if(vkGetQueryPoolResults(device,queries,0,2,sizeof(stamp),stamp,8,VK_QUERY_RESULT_64_BIT)==VK_SUCCESS)
                 gpuMs=double((stamp[1]-stamp[0]) & (UINT64_MAX>>(64-bits)))*period*1.e-6;
         }
-        double start=game.museum.active?Museum::clock():0.;
-        timed=bits && ((game.ride.active&&game.ride.menu) || game.museum.active || game.setting(Counter)==2);
+        double start=(game.portal.trial()||game.museum.active)?Museum::clock():0.;
+        timed=bits && (game.portal.trial()||(game.ride.active&&game.ride.menu) || game.museum.active || game.setting(Counter)==2);
         const auto bytes=frame.instances.size()*sizeof(MG2::Instance);
         const auto count=frame.ground.size()*sizeof(uint32_t);
         if(bytes>poses.size||count>ground.size) throw std::runtime_error("MG2 frame buffer overflow");
         if(bytes) std::memcpy(poses.map,frame.instances.data(),bytes);
-        if(game.ride.active) lagoon.update(game,console.map,eyes);
+        if(game.portal.active()){
+            quarry.prepare(*this,console,board,game,eyes,lagoon);
+            copied=UINT64_MAX;lagoon.revision=0;shade.level=0;
+        }else if(game.ride.active) lagoon.update(game,console.map,eyes);
         else if(game.museum.active) prepareGallery(game.museum);
         else {
         auto* dst=static_cast<uint8_t*>(console.map);
@@ -247,7 +252,10 @@ struct Live : Stereo {
             b.srcAccessMask=VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask=VK_ACCESS_INDEX_READ_BIT;
             vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,0,1,&b,0,nullptr,0,nullptr);
         }
-        atlas.record(*this,game.museum);
+        if(game.museum.showing()&&(game.museum.room==5||game.museum.room==6))dirtyAtlas=true;
+        if(game.ride.active&&dirtyAtlas){
+            lagoon.bake(*this,atlas);atlas.pages=false;dirtyAtlas=false;
+        }else atlas.record(*this,game.museum);
         VkClearValue clear[2]{};
         clear[0].color={{.105f,.19f,.29f,1.f}};
         if(!game.outside()) clear[0].color={{.012f,.032f,.058f,1.f}};
@@ -266,7 +274,8 @@ struct Live : Stereo {
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&board,0,nullptr);
         for(unsigned i=0;i<2;++i)
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,64*i,64,&eyes.eye[i]);
-        if(game.ride.active)lagoon.draw(cmd,game,eyes,overlay);
+        if(game.portal.active())quarry.draw(cmd,game.portal,lagoon,overlay);
+        else if(game.ride.active)lagoon.draw(cmd,game,eyes,overlay);
         else if(game.museum.active)drawGallery(game.museum);
         else {
         frame.record(cmd,vkCmdDrawIndexed);
@@ -281,7 +290,7 @@ struct Live : Stereo {
         VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submitInfo.commandBufferCount=1; submitInfo.pCommandBuffers=&cmd;
         ok(vkQueueSubmit(queue,1,&submitInfo,complete),"submit frame");
-        recordMs=game.museum.active?1000.*(Museum::clock()-start):0.;
+        recordMs=(game.portal.trial()||game.museum.active)?1000.*(Museum::clock()-start):0.;
     }
 };
 }

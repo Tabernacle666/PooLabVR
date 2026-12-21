@@ -1,10 +1,36 @@
-# OASIS Terra · Quest 3S autonome
+# OASIS · Quest 3S autonome
 
 Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. Le mixeur Android AAudio applique aux sources un décalage entre les oreilles (jusqu’à 0,625 ms à 48 kHz), une différence de niveau et un filtre d’ombre de la tête. L’orientation suit le casque. C’est une approximation binaurale sans HRTF individuelle.
 
-## Terra · 0.8.0
+## Portail · 0.9.0
 
-Dans `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. Débrancher quand le Big Red apparaît au lac. Terra utilise `com.oasis.terra.quest3s` et une nouvelle signature de développement. Nacre et Marée gardent leurs données dans leurs propres applications. Terra démarre avec une sauvegarde indépendante.
+Dans `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. Débrancher au portail. L’application **OASIS** utilise `com.oasis.hub.quest3s`. La signature de test et les sauvegardes sont indépendantes des éditions antérieures, qui restent installées.
+
+Choisir avec un stick puis **A**, ou pointer et presser **RT**. **Stratégie** mène à Marée (Y → Accueil), **Planète** au Big Red de Terra (Y puis B), **Musée** à la visite (B ou Y). **Quitter** enregistre et ferme le programme. Le clic gauche du stick lance le recentrage.
+
+### Strates · jeu libre
+
+Un filon d’ambre entoure le mur face au départ. Creuser au centre ouvre une galerie vers une deuxième cavité. Le volume mesure 32,768 m de côté. Une racine couvre 1 024 mm, dix subdivisions donnent le millimètre entier. Seules les zones hétérogènes se subdivisent. L’octree décide du contact et conserve le détail. Les faces entre solides sont éliminées avant le rendu. Les deux yeux partagent la sélection MG2 du relief optique des facettes en fonction de leur taille projetée. Les réglages de résolution et d’erreur MG2 de Marée s’appliquent aussi ici.
+
+| Commande | Action |
+| --- | --- |
+| Stick gauche, stick droit | Avancer et glisser, monter et descendre ou pivoter par 30° |
+| Pointer à droite, RT ou LT | Creuser ou déposer. Maintenir pour répéter |
+| A, B | Diviser ou doubler le côté de l’outil entre 1 et 1 024 mm. Départ à 512 mm |
+| X | Faire défiler les six pierres |
+| Poignée droite maintenue sur une face | Fixer la visée perpendiculairement. Une impulsion du stick gauche décale la cible de la largeur de l’outil |
+| Poignée gauche | Annuler la dernière modification |
+| Y | Revenir au portail |
+
+Les modifications et leur historique sont conservés dans `files/strates-1.mine`. Écriture en arrière-plan toutes les deux secondes en cas de changement, au retour au portail et à la suspension. Le jeu repart à l’entrée après fermeture de l’application.
+
+### Bench voxel
+
+Le banc utilise sa propre grotte. La vue stéréo est fixe et sans HUD. **B** ou **Y** interrompt le parcours. Les trois épreuves augmentent les facettes instanciées par côté, les modifications de 1 mm par mise à jour, puis les itérations de lumière par fragment. Chaque palier vise 1,15 s de mesure après stabilisation, sans quota d’images. Après 0,48 s, moins de 62 images/s ou plus de 20 % d’intervalles dépassant 18,75 ms déclenchent le passage à la suite. Le banc passe aussi à la suite si un intervalle dépasse 200 ms ou si la géométrie prévue dépasse 3,6 millions de triangles par œil. Ces limites de protection ne constituent pas des mesures de saturation.
+
+Le jeu remplace `files/strates.csv` en arrière-plan à chaque palier. Rebrancher le casque et choisir **Rapport voxel** dans le lanceur. Joindre `.oasis-local/quest3s-strates.csv` à la conversation. Les temps CPU couvrent la préparation et l’enregistrement des commandes, le temps GPU couvre le dessin stéréo si les horodatages sont disponibles. Les triangles par œil sont les triangles soumis. Les verdicts sont `step`, `saturated`, `ceiling`, `guard`, `stall` ou `cancel`. Les débits sont ceux de la boucle OpenXR observée par l’application.
+
+## Planète · Terra
 
 | Commande Touch | Effet |
 | --- | --- |
@@ -15,7 +41,7 @@ Dans `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest
 | En vol, stick gauche et stick droit | Déplacer le point de survol sur le globe et orienter la vue |
 | En vol, B | Revenir au lac de départ avec les traces intactes |
 | Y | Suspendre la conduite pour modifier le rendu. Haut et bas choisissent le réglage, gauche et droite changent la valeur. Y reprend |
-| Dans le menu, X ou B | Revenir aux réglages visuels initiaux ou accéder à Marée et au musée |
+| Dans le menu, X ou B | Revenir aux réglages visuels initiaux ou retourner au portail |
 
 Les 17 réglages comprennent la finition nacrée du Big Red, la taille de l’herbe et du feuillu, la brise et les 13 réglages de Nacre. Mettre le revêtement à zéro pour retrouver la peinture d’origine. À zéro, herbe et feuillus quittent le rendu. Les poignées déplacent le véhicule et la vue ensemble. Au sol, relâcher les gâchettes pour réarmer l’accélérateur.
 
@@ -94,7 +120,7 @@ Le rapport rassemble les paliers en mémoire dans un tableau fixe. Un travailleu
 
 ## Installation USB sous Windows avec le déployeur séparé
 
-Suivre le [guide de configuration](android/LISEZ-MOI.txt). Quitter Quest Link en gardant le câble branché et lancer **deploy.bat** depuis le dossier de la branche. Le lanceur Windows embarque [l’APK signé de test](android/test/OASIS-Quest3S.apk), installe par USB et vérifie la première soumission stéréo OpenXR. Débrancher quand le Big Red apparaît. La sauvegarde reste dans les fichiers privés de l’application `com.oasis.terra.quest3s`.
+Suivre le [guide de configuration](android/LISEZ-MOI.txt). Quitter Quest Link en gardant le câble branché et lancer **deploy.bat** depuis le dossier de la branche. Le lanceur Windows embarque [l’APK signé de test](android/test/OASIS-Quest3S.apk), installe par USB et vérifie la première soumission stéréo OpenXR. Débrancher quand le portail apparaît. La sauvegarde reste dans les fichiers privés de l’application `com.oasis.hub.quest3s`.
 
 Avec un lanceur OASIS configuré sur cette branche, **Compiler** appelle `build.bat` pour fabriquer le déployeur Windows `build/bin/Release/OASIS.exe` avec l’APK fourni. **Jouer** appelle `run.bat` pour installer et démarrer sur le casque. Les erreurs sont consignées dans `%LOCALAPPDATA%\OASIS\Quest3S\quest3s.log`.
 

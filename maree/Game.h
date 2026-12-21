@@ -1,4 +1,5 @@
 #pragma once
+#include "../strates/Portal.h"
 #include "../nacre/Ride.h"
 #include "Console.h"
 #include "Motion.h"
@@ -14,6 +15,7 @@ struct Game {
     Preferences prefs;
     Museum museum;
     Nacre::Ride ride;
+    Strates::Portal portal;
     int setting(Knob k) const {
         if (!baseline || k == Counter) return prefs.value[k];
         // Compare against the first standalone build without discarding custom settings.
@@ -317,7 +319,8 @@ struct Game {
                 openSheet(Playing);
                 break;
             case 108:
-                quit = true;
+                if(portal.mine){portal.home();openSheet(Playing);}
+                else quit = true;
                 break;
             case 111:
                 openSheet(MainMenu);

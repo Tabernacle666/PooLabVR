@@ -44,7 +44,7 @@ with zipfile.ZipFile(unsigned,'a',compression=zipfile.ZIP_DEFLATED) as z:
     z.write('museum/guide.adpcm','assets/guide.adpcm')
 run(tool('zipalign'),'-f','-P','16','4',unsigned,aligned)
 # A local development identity, never stored in the repository or installer.
-key = Path(os.environ.get('OASIS_DEBUG_KEY',Path.home()/'.android/oasis-terra-test.p12'))
+key = Path(os.environ.get('OASIS_DEBUG_KEY',Path.home()/'.android/oasis-hub-test.p12'))
 if not key.is_file():
     key.parent.mkdir(exist_ok=True, parents=True)
     run('keytool','-genkeypair','-noprompt','-keystore',key,'-storetype','PKCS12',

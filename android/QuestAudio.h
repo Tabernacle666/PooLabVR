@@ -91,6 +91,7 @@ public:
         return result==AAUDIO_OK;
     }
     void pause(){silent=true;}
+    unsigned lastDig{};
     void play(const Game& g){
         auto& m=g.museum;
         gallery=m.active;
@@ -101,6 +102,15 @@ public:
             auto v=m.fixed()?delta.unit():g.seat.relative.inv().turn(delta.unit());
             direction[i].x=v.x;direction[i].back=std::max(0.f,v.z);direction[i].gain=amplitude;
         };
+        if(g.portal.active()){
+            voiceOff=true;
+            goal=43.f;wind=.008f;
+            locate(0,{0,0,-1},.07f);locate(1,{.3f,0,-1},1);locate(3,{0,0,-1},0);
+            auto& p=g.portal;
+            locate(2,p.hit.valid?g.rig.inv().turn(p.hit.point-g.camera):V{0,0,-1},.65f);
+            if(lastDig!=p.clicks){lastDig=p.clicks;effect=1;}
+            return;
+        }
         if(g.ride.active){
             auto& r=g.ride;
             goal=float(r.red.Rpm()/60.);

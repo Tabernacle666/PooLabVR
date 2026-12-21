@@ -1,8 +1,19 @@
-OASIS Terra | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.8.0
+OASIS | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.9.0
 
 Lanceur integration
 Lanceur > Pull | Compile | Restart puis Quest 3S > Déployer par USB.
-Attends de voir le Big Red puis débranche le câble. Terra conserve les autres éditions installées.
+Débranche quand le portail apparaît. OASIS cohabite avec Terra et possède ses propres sauvegardes.
+Un stick puis A, ou pointe à droite et valide avec RT.
+
+Strates
+Stick gauche pour avancer, stick droit pour monter et pivoter. RT creuse, LT pose.
+A réduit et B agrandit de 1 à 1 024 mm. X change de matière. Poignée gauche pour annuler.
+Maintiens la poignée droite pour fixer la visée et décaler la coupe au stick gauche.
+Y rejoint le portail. Les tunnels se sauvegardent automatiquement.
+Bench voxel lance les trois essais sur une copie. B ou Y interrompt le banc.
+Rebranche et clique sur Rapport voxel pour récupérer .oasis-local/quest3s-strates.csv.
+
+Planète
 RT accélère, LT freine et recule après l’arrêt. Stick gauche pour tourner.
 A change de vue, stick droit pour pivoter, B réaligne et X regarde derrière.
 Poignée droite pour monter, gauche pour descendre. Relâche pour rester en vol.
@@ -11,7 +22,7 @@ Y ouvre les réglages. Un stick choisit verticalement et règle horizontalement.
 X restaure les réglages. Y reprend la conduite après relâchement des gâchettes.
 Les 17 paramètres incluent la finition du Big Red, les herbes, les feuillus et la brise.
 Le sol, la position et les réglages se sauvegardent dans le casque.
-Dans le menu Terra, B rejoint Marée. Relance Terra pour retrouver le Big Red.
+Dans le menu Terra, B revient au portail.
 
 Dans Marée
 Musée Vulkan / Bench lance la visite sans HUD ni texte. X coupe la voix, B ou Y sort.
@@ -68,7 +79,7 @@ Première installation
    Pour rejouer, cherche OASIS Terra dans Bibliothèque > Sources inconnues.
 
 Regarde droit devant pendant le décompte. Clic du stick gauche pour recentrer.
-Dans Marée, X démarre la simulation. Y ouvre le menu. Y > Quitter enregistre sur le casque.
+Dans Marée, X démarre la simulation. Y ouvre le menu. Y > Accueil rejoint le portail. Quitter enregistre et ferme le jeu.
 
 En cas de souci, colle le chemin suivant dans la barre de l'Explorateur Windows
 %LOCALAPPDATA%\OASIS\Quest3S\quest3s.log

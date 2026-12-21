@@ -65,7 +65,7 @@ inline void paintMenu(Game& g) {
                                 : g.mode == Tactics ? "FIN TOUR"
                                 : g.paused          ? "LANCER RTS"
                                                     : "PAUSE RTS",
-                                "QUITTER"};
+                                g.portal.mine?"ACCUEIL":"QUITTER"};
         for (int i = 0; i < 8; i++) {
             auto b = Hud::tileKey(i);
             c.key(b, labels[i], hit == Hud::shortcuts[i], false, i == 7 ? C::Red : i == 1 || i == 2 ? C::Cyan : C::Lit);

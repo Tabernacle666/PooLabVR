@@ -1,4 +1,5 @@
 #pragma once
+#include "../strates/Crystal.h"
 #include "Garden.h"
 #include "../vulkan/Atlas.h"
 #include "lagoon_vert.inc"
@@ -130,6 +131,7 @@ struct Lagoon {
         }
         if(size)throw std::runtime_error("ATC trailing data");
         Nacre::Garden::build(models);
+        Strates::Crystal::add(models);
         return MG2::BuildCatalog(models);
     }
     void load(Stereo& g,const MG2::Catalog& c,const Atlas& atlas){
@@ -151,7 +153,10 @@ struct Lagoon {
             std::memcpy(v[i].paint,c.geometry.at(p.material[i]).baseColor,16);
         }
         // The gallery atlas is idle during a ride. Bake before XR starts.
-        g.begin();
+        g.begin();bake(g,atlas);
+        Stereo::ok(vkEndCommandBuffer(g.cmd),"bake dusk");g.submit();
+    }
+    void bake(Stereo& g,const Atlas& atlas){
         VkRenderPassBeginInfo b{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         b.renderPass=atlas.pass;b.framebuffer=atlas.fb;b.renderArea.extent={2048,2048};
         vkCmdBeginRenderPass(g.cmd,&b,VK_SUBPASS_CONTENTS_INLINE);
@@ -163,7 +168,6 @@ struct Lagoon {
         vkCmdPushConstants(g.cmd,g.layout,VK_SHADER_STAGE_VERTEX_BIT,0,16,zero);
         vkCmdDraw(g.cmd,3,1,0,0);
         vkCmdEndRenderPass(g.cmd);
-        Stereo::ok(vkEndCommandBuffer(g.cmd),"bake dusk");g.submit();
     }
     void update(const Game& g,void* dst,const Eyes& eyes){
         auto& r=g.ride;

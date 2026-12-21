@@ -114,12 +114,44 @@ struct Touch {
                 in.dir = quat(loc.pose.orientation).turn({0, 0, -1});
             if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) in.aim = vec(loc.pose.position);
         }
-        if (g.seat.track(double(time) * 1.e-9, in.focus, reset, in.head, head) && !g.museum.active && !g.ride.active) g.align();
+        if (g.seat.track(double(time) * 1.e-9, in.focus, reset, in.head, head) && !g.museum.active && !g.ride.active && !g.portal.active()) g.align();
         in.aim = g.seat.position(in.aim);
         in.dir = g.seat.inverse.turn(in.dir);
         in.look = g.seat.inverse.turn(in.look);
         in.head = {};
-        if(g.ride.active){
+        auto& portal=g.portal;
+        if(portal.active()){
+            double now=double(time)*1.e-9;
+            float dt=g.last?float(std::clamp(now-g.last,0.,.06)):0;
+            if(portal.mode==Strates::Portal::Home){
+                int button=portal.choose(in,g.prev);
+                if(button>=0){
+                    portal.enter(button);
+                    g.painted=-1;
+                    if(button==Strates::Portal::Strategy){
+                        g.openSheet(Playing);if(g.mode!=Strategy)g.enter(Strategy);
+                        g.cameraPose(in);g.wasFocused=false;
+                    }else if(button==Strates::Portal::Terra){
+                        g.ride.active=true;g.ride.menu=false;g.ride.armed=false;
+                        g.ride.pose(g.camera,g.rig,false);g.scale=1;
+                    }else if(button==Strates::Portal::Museum)g.museum.begin();
+                    else if(button==Strates::Portal::Quit)g.quit=true;
+                }
+            }else if(portal.trial()){
+                auto& b=portal.bench;
+                int old=b.serial;
+                if(in.focus&&((in.b&&!g.prev.b)||(in.y&&!g.prev.y)))b.cancel();
+                else if(in.focus){
+                    int room=b.room;
+                    b.collect(Museum::clock(),cpuMs,gpuMs,portal.load);
+                    if(room==1&&b.room==2)portal.exhibit->generate();
+                    b.work(*portal.exhibit);
+                }else b.previous=-1;
+                if(b.serial!=old){portal.report=b.csv;++portal.reportRevision;}
+                if(b.done){portal.exhibit->generate();portal.home();}
+            }else portal.play(in,g.prev,dt,g.seat.offset);
+            g.prev=in;g.last=now;
+        }else if(g.ride.active){
             double now=double(time)*1.e-9;
             auto& r=g.ride;
             r.controls(in,g.prev,g.last?std::clamp(now-g.last,0.,.09):0.);
@@ -129,7 +161,7 @@ struct Touch {
                 r.panel(g.console,gpuMs);
                 if(in.b&&!g.prev.b){
                     r.active=false;
-                    g.openSheet(MainMenu);g.cameraPose(in);g.painted=-1;
+                    portal.home();g.painted=-1;
                 }
             }
             g.last=now;g.prev=in;
@@ -138,7 +170,8 @@ struct Touch {
             g.museum.advance(Museum::clock(),in,g.prev,gpuMs,cpuMs);
             g.prev=in;
             if(!g.museum.active){
-                g.openSheet(g.museum.arcade?ArcadeMenu:MainMenu);
+                if(portal.directMuseum)portal.home();
+                else g.openSheet(g.museum.arcade?ArcadeMenu:MainMenu);
                 g.cameraPose(in);
                 g.painted=-1;
             }
@@ -147,7 +180,15 @@ struct Touch {
             Archive::travel(g);
             g.cameraPose(in);
         }
-        if(g.museum.active){
+        if(portal.active()){
+            g.scale=1;g.rig={};g.camera={0,.17f,.56f};
+            if(portal.mode==Strates::Portal::Home)portal.menu(g.console,in);
+            else if(portal.trial()&&portal.bench.room==1)g.camera={.064f,.16f,-4.53f};
+            else if(portal.mode==Strates::Portal::Free){
+                g.camera=portal.eye;g.rig=view(portal.yaw);
+                if(portal.toast>0)portal.label(g.console);
+            }
+        }else if(g.museum.active){
             g.rig={}; g.camera={};g.scale=1;
         }else if(!g.ride.active) display(g,true);
         scene.origin = {g.camera.x, g.camera.y, g.camera.z};
