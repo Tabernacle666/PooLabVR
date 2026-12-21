@@ -1,0 +1,108 @@
+OASIS    /    RADIO GT94                                      team/audio
+
+PREMIER BRANCHEMENT SOUS WINDOWS
+
+1. Dans loopMIDI, crée deux ports avec ces noms exacts et laisse loopMIDI
+   ouvert. Un autre pilote de ports MIDI virtuels compatible SysEx convient.
+
+       OASIS To FL
+       FL To OASIS
+
+   https://www.tobias-erichsen.de/software/loopmidi.html
+
+2. Lance radio.bat avec Python 3.10+ x64 et Tk. Aucun paquet pip requis.
+   Clique sur « Installer le script MIDI » puis sélectionne le dossier
+   Settings\Hardware de ton dossier de données FL Studio. Si tu as déplacé
+   tes données, utilise le chemin indiqué dans Options > File settings.
+
+3. Dans FL Studio, actualise les scripts MIDI ou redémarre FL.
+   F10 > MIDI settings. Prends un numéro de port libre identique dans les
+   deux sens. Ici on utilise 94.
+
+       Input    OASIS To FL   Enable   OASIS GT94    Port 94
+       Output   FL To OASIS                          Port 94
+
+   Laisse les deux directions inverses désactivées et l’envoi d’horloge
+   MIDI désactivé. Garde une seule instance FL branchée à ces ports.
+   Sélectionne la sortie audio du casque dans FL. Vérifie que FL continue
+   de jouer en arrière-plan et que le pilote partage la sortie avec OASIS.
+
+UN PROJET PAR PROFIL
+
+4. Choisis FM 01, 02 ou 03, puis « Choisir un FLP ». Windows ouvre le projet
+   dans FL Studio par association .flp. « Ouvrir » rappelle le projet du
+   profil sélectionné. Termine le chargement des échantillons et des effets.
+
+5. Dans FL, arrête le transport et désarme l’enregistrement. Prends un
+   pattern de quatre temps, un morceau de quatre temps ou sélectionne
+   exactement quatre noires dans la Playlist en mode Song. FL garde la
+   boucle et le BPM. Le script ne recale jamais la lecture à chaque tour.
+
+6. Dans l’éditeur OASIS, clique sur « Lire les contrôleurs ». La liste vient
+   de l’instance FL connectée. Vérifie le titre et les noms. On interroge
+   les effets du mélangeur, y compris le master. Les instances imbriquées
+   dans Patcher ne sont pas explorées. Le script agit sur les paramètres
+   que FL expose pour Peak Controller, X-Y et X-Y-Z Controller. Les sorties
+   calculées Peak et LFO restent dans FL. Tes liaisons internes aussi.
+
+7. Sélectionne une ligne, choisis la quantité du monde et les deux bornes
+   d’entrée dans son unité. La sortie est un intervalle de 0 à 100 % du
+   paramètre FL. Inversion avant la courbe. « Appliquer le lien » mémorise
+   le réglage. Tu peux relier plusieurs destinations à une même source.
+   Une destination prend une source. Une modification remplace son lien.
+
+   Les trois profils sont dans %LOCALAPPDATA%\OASIS\radio-v1.json.
+   Une seule chaîne est active à la fois, sélectionnée sur le PC.
+   Répète la lecture des contrôleurs après un changement de projet, de
+   slot, de nom ou de contrôleur. Un lien devenu absent reste mémorisé.
+   FL peut considérer les changements de paramètres comme des éditions.
+   Le script ne sauvegarde jamais le FLP. À l’arrêt il tente de rétablir
+   chaque valeur, sauf si tu l’as modifiée depuis sa dernière écriture.
+
+AU VOLANT
+
+8. Compile depuis team/audio par le lanceur habituel ou pull_compile_run.bat.
+   Après compilation « Rouler » appelle run.bat. Garde l’éditeur ouvert.
+   La GT démarre au ralenti, en première, face à l’ouest à Montréal.
+   Poignée gauche au volant, gâchette droite pour accélérer, gauche pour
+   freiner. La poignée droite commande le volant ou la pièce éclairée.
+   Le bouton rond à gauche de l’écran ambre s’allume à l’approche.
+   Prends-le et tourne le poignet d’environ 13 degrés dans le sens horaire
+   pour jouer, dans l’autre sens pour arrêter. Le témoin reste allumé.
+   Le geste ne prend aucune gâchette.
+
+   Grille à six rapports, embrayage assisté. Tire le levier au neutre
+   avant de changer de couloir. Pour reculer, va complètement à gauche
+   au neutre, puis pousse vers l’avant à l’arrêt. Relâche la poignée
+   après chaque engagement. Lève ou abaisse le frein à main à droite.
+   Stick gauche et A pour le CRT, stick droit pour regarder, R3 pour
+   changer de vue, B maintenu pour sortir. Le G27 conserve ses commandes.
+   Le pilote du CRT reprend la boîte automatique tant qu’il conduit.
+
+   Au départ, les averses se déplacent le long de la route. La première
+   sélection météo au CRT reprend la main pour la session. Le cycle
+   saisonnier de moteur dure une heure, avec départ en été. Il intervient
+   ici dans le choix pluie/neige. La densité routière mesure la proportion
+   pondérée de pixels routiers dans un rayon de 240 m sur le masque de
+   Montréal. Hors de sa couverture, ce lien est relâché.
+
+   Aucun lien musical par défaut. « Précipitations » varie même à l’arrêt.
+   Pour un test rapide en roulant, « Réseau routier · Montréal » entre
+   0,08 et 0,40 exploite les premières variations. Le point sur la courbe
+   montre l’entrée et la consigne, sans mesure du signal sonore.
+
+LIMITES DU PREMIER BRANCHEMENT
+
+FL Studio sur le PC produit la stéréo. Le bouton commande son transport.
+La radio n’est pas encore une source spatiale du moteur XAudio2. Fermer
+l’éditeur, quitter la GT ou perdre le flux arrête la lecture pilotée.
+Pas de séquenceur ni de changement de BPM dans OASIS. Le pilotage passe
+par messages SysEx sur 14 bits à une cadence cible de 40 Hz. Aucune
+garantie de précision à l’échantillon pour les modulations.
+
+Pour le banc Big Red historique, audio_bigred.bat prépare une copie locale
+voisine à la révision 44dec185. Cette opération compile séparément le labo
+et demande l’historique Git correspondant. Elle ne change pas la branche.
+
+Manuel Image-Line
+https://www.image-line.com/fl-studio-learning/fl-studio-online-manual/html/midi_scripting.htm

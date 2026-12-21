@@ -494,24 +494,6 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
         c+=amber*(Line(length(p-sun)-9.f,1.f)+.5f*shellSky.z*step(length(p-sun),8.f));
         c+=float3(.55f,.73f,1.f)*(Line(length(p-moon)-7.f,1.f)+.5f*shellSky.w*step(length(p-moon),6.f));
         c+=green*Number(p,float2(290,106),shellSky.x,1.6f,2u,false);
-    }else if(shellContext.x==5u&&(shellContext.w&32u)!=0u){
-        if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
-            const float x=saturate((p.x-202.f)/252.f)*39.f;
-            const uint j=min((uint)x,38u);
-            const float db=lerp(shellVehicleGraph[j].y,shellVehicleGraph[j+1u].y,saturate(x-j));
-            c+=green*.18f*(Line(frac((p.y-43.f)/33.f)*33.f,.6f)+Line(frac((p.x-202.f)/50.4f)*50.4f,.6f));
-            c+=green*.35f*Line(p.y-109.f,.6f);
-            c+=green*Line(p.y-(175.f-132.f*saturate((db+24.f)/48.f)),1.4f);
-            [unroll]for(uint k=0;k<8u;++k){
-                const float2 pt=shellVehicleGraph[k].zw;
-                const float2 xy=float2(202.f+252.f*pt.x/250.f,175.f-132.f*saturate((pt.y+24.f)/48.f));
-                c+=(abs(float(k)-shellVehicleState.y)<.1f?amber:green)*Line(length(p-xy)-3.f,.9f);
-            }
-            c+=amber*.55f*Line(p.x-(202.f+252.f*saturate(shellVehicleState.x/250.f)),.7f);
-        }
-        c+=green*.7f*Number(p,float2(205,178),0.f,1.1f,0u,false);
-        c+=green*.7f*Number(p,float2(419,178),250.f,1.1f,0u,false);
-        c+=amber*.8f*Word(p,float2(206,34),uint4(0x2f4244u,0x484d4bu,0u,0u),1.15f);
     }else if((shellContext.z&128u)!=0u&&(shellContext.w&8u)!=0u){
         if(p.x>=202.f&&p.x<=454.f&&p.y>=43.f&&p.y<=175.f){
             const float x=saturate((p.x-202.f)/252.f)*39.f;
@@ -831,11 +813,19 @@ float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
         const float worn=smoothstep(.956f,.997f,grain)*saturate(abs(n.x)+abs(n.y)-.82f);
         base=lerp(base,float3(.33f,.28f,.20f),worn*.68f);
     }
+    // Only the equipped SCORIA model gets this per-draw material selector.
+    // Leave glove fabric, glass, and the wrist instrument unchanged.
+    const bool soilProjector=gpuTiming.y>.5f&&i.surface!=4u;
+    const float3 soilColor=gpuTiming.y>3.5f?float3(.13f,.65f,.045f):
+        gpuTiming.y>2.5f?float3(.045f,.51f,.97f):gpuTiming.y>1.5f?float3(.83f,.92f,1.f):float3(.34f,.17f,.065f);
+    if(gpuTiming.y<0.f&&i.surface==6u)base=float3(-gpuTiming.y-1.f,gpuTiming.zw);
+    if(soilProjector)base=lerp(base,soilColor,.86f);
     const float light=.39f+.60f*saturate(dot(n,key));
     const float metal=min(i.emissionMetallic.w,i.opticalPolicy.w);
     const float specular=lerp(i.opticalPolicy.y,.32f,metal);
-    const float3 emission=i.part>SetPart&&i.part<AuxPart&&i.part!=SetPart+1u+controls.z?
+    float3 emission=i.part>SetPart&&i.part<AuxPart&&i.part!=SetPart+1u+controls.z?
         i.emissionMetallic.rgb*.13f:i.emissionMetallic.rgb;
+    if(soilProjector)emission=soilColor*max(emission.r,max(emission.g,emission.b));
     float3 color=base*light*(.91f+.18f*grain)+
         float3(.70f,.60f,.39f)*glint*specular*(i.surface==4u?.32f:1.f)+emission;
     // Only covered view-model pixels in the tube evaluate one transmitted source.

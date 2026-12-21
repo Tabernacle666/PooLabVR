@@ -355,7 +355,17 @@ Graphics::Graphics():impl_(std::make_unique<Impl>()){}Graphics::~Graphics(){if(i
     const bool ready=impl_->Prepare(s);
     impl_->cpuPrepareMs=float(QpcSeconds(QpcCounter()-start)*1000.0);
     return ready;
-}void Graphics::Render(XRFrame& f,const GpuProducerCoordinator& coordinator){try{impl_->Render(f,coordinator);}catch(...){DumpRemovedDevice(impl_->device.Get());throw;}}void Graphics::WaitIdle(){impl_->WaitStartup(impl_->direct);impl_->WaitStartup(impl_->compute);impl_->WaitStartup(impl_->copy);}
+}void Graphics::Render(XRFrame& f,const GpuProducerCoordinator& coordinator){try{impl_->Render(f,coordinator);}catch(...){DumpRemovedDevice(impl_->device.Get());throw;}}void Graphics::WaitIdle(){impl_->WaitStartup(impl_->direct);impl_->WaitStartup(impl_->compute);impl_->WaitStartup(impl_->copy);if(impl_->runtimeMeshQueue.queue)impl_->WaitStartup(impl_->runtimeMeshQueue);}
+bool Graphics::SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll){
+    return impl_->continentalForest&&impl_->continentalForest->SetOrientation(id,yaw,pitch,roll);
+}
+bool Graphics::CrushContinentalGrass(uint32_t id,std::span<const Forest::Grass::Contact> contacts){
+    return impl_->continentalForest&&impl_->continentalForest->CrushGrass(id,contacts);
+}
+bool Graphics::CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction){
+    const Forest::Grass::Contact contact{tuft,direction};
+    return CrushContinentalGrass(id,std::span(&contact,1));
+}
 void Graphics::WaitVrPresent(const XRFrame& frame){
     if(!frame.submitted)return;
     const auto target=frame.presentationFence;
@@ -392,15 +402,16 @@ void Graphics::WaitVrPresent(const XRFrame& frame){
 void Graphics::WaitBootstrapFrame(){
     // All submissions have already been issued. Signal every engine queue
     // before waiting, so inter-queue dependencies can continue to progress.
-    QueueState* queues[]{&impl_->direct,&impl_->compute,&impl_->copy};
-    UINT64 targets[3]{};
-    for(unsigned i=0;i<3;++i)targets[i]=queues[i]->Signal();
+    QueueState* queues[]{&impl_->direct,&impl_->compute,&impl_->copy,&impl_->runtimeMeshQueue};
+    UINT64 targets[4]{};
+    const unsigned count=impl_->runtimeMeshQueue.queue?4u:3u;
+    for(unsigned i=0;i<count;++i)targets[i]=queues[i]->Signal();
     const auto started=GetTickCount64();
     for(;;){
         const HRESULT removed=impl_->device->GetDeviceRemovedReason();
         if(FAILED(removed)){DumpRemovedDevice(impl_->device.Get());Hr(removed,"D3D12 device removed during BETA bootstrap");}
         bool complete=true;
-        for(unsigned i=0;i<3;++i){
+        for(unsigned i=0;i<count;++i){
             const auto done=queues[i]->fence->GetCompletedValue();
             if(done==UINT64_MAX){DumpRemovedDevice(impl_->device.Get());Hr(impl_->device->GetDeviceRemovedReason(),"D3D12 device removed during BETA bootstrap");Fail("BETA bootstrap invalid fence");}
             complete=complete&&done>=targets[i];

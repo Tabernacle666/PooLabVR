@@ -23,7 +23,7 @@ struct TireWheel {
     float sing{1.f},h2{1.f},h3{1.f},upper{1.f},singSpeed{35.f};
 };
 struct TireTelemetry {
-    std::array<TireWheel,3> wheels{};
+    std::array<TireWheel,4> wheels{};
     bool enabled{};
 };
 class VehicleTireDsp {
@@ -34,8 +34,9 @@ class VehicleTireDsp {
         float tonal{}, h1{}, h2{}, h3{}, h4{}, h5{};
         uint32_t seed{};
     };
-    std::array<State,3> states_{};
-    float frontPhase_{}, rearPhase_{};
+    std::array<State,4> states_{};
+    std::array<float,4> phase_{};
+    bool highway_{};
     static constexpr unsigned TableSize=1024;
     std::array<float,TableSize+1> sine_{};
     float Sin(float cycles) const noexcept {
@@ -47,38 +48,42 @@ class VehicleTireDsp {
         const float x=(hz-center)/width;
         return 1.f/(1.f+x*x);
     }
-    static constexpr std::array<float,3> TreadOffsets{0.f,.173f,.619f};
+    static constexpr std::array<float,4> TreadOffsets{0.f,.173f,.619f,.417f};
     static float Wrap(float cycles) noexcept {return cycles-std::floor(cycles);}
     static float Noise(uint32_t& seed) noexcept {
         seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;
         return float(seed>>8)*(2.f/16777216.f)-1.f;
     }
 public:
-    VehicleTireDsp() noexcept {
+    explicit VehicleTireDsp(bool highway=false) noexcept : highway_(highway) {
         for(unsigned i=0;i<=TableSize;++i)sine_[i]=std::sin(6.283185307179586f*float(i)/float(TableSize));
         sine_[TableSize]=sine_[0];
         states_[0].seed=0x6275a123u;
         states_[1].seed=0xc915ea31u;
         states_[2].seed=0x81ce3427u;
+        states_[3].seed=0x4e9d267bu;
     }
     // Two angular clocks: independent front and rigid rear axle. Fixed tread
     // indexing and independently filtered road noise for each contact patch.
     // No allocations, samples, worker or device here.
     void Mix(std::span<float> left,std::span<float> right,const TireTelemetry& t) noexcept {
         const auto frames=std::min(left.size(),right.size());
-        const float frontStep=t.enabled?t.wheels[0].rotationsPerSecond/Rate:0.f;
-        const float rearStep=t.enabled?t.wheels[1].rotationsPerSecond/Rate:0.f;
-        for(unsigned w=0;w<states_.size();++w){
+        // Authored highway rib/tread calibration, not measured B700 tire spectra.
+        constexpr TireSignature highwayFront{.12f,.045f,.65f,0.f,{44,88,132}};
+        constexpr TireSignature highwayRear{.145f,.065f,.57f,0.f,{40,80,120}};
+        const unsigned count=highway_?4u:3u;
+        for(unsigned w=0;w<count;++w){
             auto& s=states_[w];const auto& v=t.wheels[w];
-            const auto& sig=w==0?BigRedFrontTire:BigRedRearTire;
-            s.phase=Wrap((w==0?frontPhase_:rearPhase_)+TreadOffsets[w]);
+            const auto& sig=highway_?(w<2?highwayFront:highwayRear):(w==0?BigRedFrontTire:BigRedRearTire);
+            s.phase=Wrap(phase_[w]+TreadOffsets[w]);
             const float speed=std::abs(v.speed);
             const float target=t.enabled&&v.contact?std::clamp(speed/18.f,0.f,1.7f)*v.gain:0.f;
             const float rough=v.surface==TireSurface::Asphalt?.72f:v.surface==TireSurface::Dirt?1.25f:.52f;
             const float damp=std::clamp((v.surface==TireSurface::Asphalt?.14f:v.surface==TireSurface::Dirt?.055f:.09f)*v.tone,.001f,.9f);
             const float decay=std::pow(.965f,1.f/std::max(.25f,v.decay));
             const float tread=v.surface==TireSurface::Asphalt?1.f:v.surface==TireSurface::Dirt?.38f:.55f;
-            const float step=w==0?frontStep:rearStep;
+            const float step=t.enabled?t.wheels[(!highway_&&w>0)?1u:w].rotationsPerSecond/Rate:0.f;
+            phase_[w]=Wrap(phase_[w]+step*float(frames));
             const float order=float(sig.treadOrders[0]);
             const float hz=std::abs(step)*Rate*order;
             // Smooth transition from separate lug thumps to coherent singing.
@@ -135,8 +140,7 @@ public:
                 left[i]+=sample*(.5f-.5f*s.pan);right[i]+=sample*(.5f+.5f*s.pan);
             }
         }
-        frontPhase_=Wrap(frontPhase_+frontStep*float(frames));
-        rearPhase_=Wrap(rearPhase_+rearStep*float(frames));
+
     }
 };
 }

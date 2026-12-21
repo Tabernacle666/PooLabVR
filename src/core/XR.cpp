@@ -1,4 +1,5 @@
 #include "XR.h"
+#include "PlanetReception.h"
 #include <algorithm>
 #include <cstring>
 #include <iterator>
@@ -120,6 +121,7 @@ void XR::LocateInput(XRFrame& f,bool pollControllers){
         }
         lastStableHead_=raw.p;haveStableHead_=true;
         raw.p=MapImmersionPosition(raw.p);
+        f.stableHead=raw;
     }
     f.immersion=appliedImmersion_;f.immersionRevision=immersionRevision_;
     if(pollControllers){
@@ -141,7 +143,13 @@ void XR::LocateInput(XRFrame& f,bool pollControllers){
     if(!pollControllers)return;
     auto tracking=XMLoadFloat4x4(&trackingToWorld_);
     for(const auto& info:inputSystem_->PhysicalControls())if(info.type==InputActionType::Pose)for(auto& pose:physical.State(info.id).pose)if(pose.tracked){
+        const auto offset=TransformDirection(pose.pose.p,tracking);
+        const auto row=tracking.r[3];
+        const auto position=WorldPoint{XMVectorGetX(row),XMVectorGetY(row),XMVectorGetZ(row)}+
+            f.input.trackingResidual+WorldPoint{offset.x,offset.y,offset.z};
         pose.pose=FromMatrix(Matrix(pose.pose)*tracking);
+        pose.pose.p={float(position.x),float(position.y),float(position.z)};
+        pose.positionLow=RelativeTo(position,{pose.pose.p.x,pose.pose.p.y,pose.pose.p.z});
         XMStoreFloat3(&pose.velocity,XMVector3TransformNormal(XMLoadFloat3(&pose.velocity),tracking));
         const auto angular=XMVector3TransformNormal(XMLoadFloat3(&pose.angularVelocity),tracking);
         XMStoreFloat3(&pose.angularVelocity,XMVectorScale(angular,1.f/f.input.sceneUnitsPerMeter));
@@ -222,12 +230,18 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
                 XMLoadFloat4x4(&trackingToWorld_);
         f.immersionObservation={f.immersion,nativeMm,0.f,nativeMm,nativeMm>0.f};
     }
+    if(f.observationTracking&&!capture){
+        const float scale=f.immersion.TrackingScale();
+        tracking=XMLoadFloat4x4(&rawToStable_)*XMMatrixScaling(scale,scale,scale)*
+            XMMatrixTranslation(immersionOffset_.x,immersionOffset_.y,immersionOffset_.z)*
+            XMLoadFloat4x4(&*f.observationTracking);
+    }
     if(capture){
         // Anchor the capture to eye zero while preserving the runtime's interocular transforms.
         tracking=XMMatrixInverse(nullptr,Matrix(Convert(views_[0].pose)))*Matrix(capture->eye);
         f.captureOnly=true;
     }
-    if(!capture&&!f.headLockedDiagnostic&&f.input.cameraWoodGuard&&mapping_.constrainCamera&&viewCount_){
+    if(!capture&&!f.headLockedDiagnostic&&!f.observationTracking&&f.input.cameraWoodGuard&&mapping_.constrainCamera&&viewCount_){
         // Enclose both eyes AND the corners of their near planes in one
         // sphere. Translate the rig once, never correct each eye separately.
         XMFLOAT3 center{};
@@ -263,6 +277,20 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         XMStoreFloat4x4(&f.vp[i],vp);
         XMStoreFloat4x4(&f.inverseVP[i],XMMatrixInverse(nullptr,vp));
         f.eyes[i]=pose.p;
+        // Keep tracking-space eye separation through the world translation.
+        WorldPoint eye{pose.p.x,pose.p.y,pose.p.z};
+        if(!capture||i!=0){
+            const auto local=Convert(renderViews[i].pose).p;
+            for(unsigned axis=0;axis<3;++axis){
+                const auto row=tracking.r[axis];
+                const double value=axis==0?local.x:axis==1?local.y:local.z;
+                if(!axis)eye={XMVectorGetX(tracking.r[3]),XMVectorGetY(tracking.r[3]),XMVectorGetZ(tracking.r[3])};
+                eye=eye+WorldPoint{XMVectorGetX(row),XMVectorGetY(row),XMVectorGetZ(row)}*value;
+            }
+        }
+        if(!capture&&!f.headLockedDiagnostic)eye=eye+f.input.trackingResidual;
+        if(!capture&&f.headLockedDiagnostic&&PlanetBenchmarkKm>0.)eye=eye+f.input.headResidual;
+        f.worldEyes[i]=eye;f.worldEyesValid=true;
     }
     if(f.immersionObservation.valid)
         f.immersionObservation.renderedMm=1000.f*Length(Sub(f.eyes[1],f.eyes[0]));
@@ -270,8 +298,20 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
 void XR::EndFrame(const XRFrame& f){
     if(!f.begun)return;
     const bool fresh=f.render&&f.ready&&f.tracked&&f.submitted&&!f.captureOnly;
-    const bool live=f.render&&!f.captureOnly&&!f.headLockedDiagnostic&&f.headValid&&
+    const bool live=f.render&&!f.captureOnly&&!f.headLockedDiagnostic&&!f.observationTracking&&f.headValid&&
         f.presentationFailure!=XRFrameFailure::Tracking;
+    // Live A/B of compositor depth reprojection. Native color, depth,
+    // MG2, DLSS, pose and swapchain ownership remain unchanged.
+    const bool depthKey=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
+    if(depthKey&&!depthReprojectionKeyHeld_&&live){
+        submitCompositionDepth_=!submitCompositionDepth_;
+        char line[256];std::snprintf(line,sizeof(line),
+            "xr_depth_ab frame=%llu submit_depth=%u fresh=%u fresh_total=%llu reused_total=%llu\r\n",
+            static_cast<unsigned long long>(f.input.frameId),unsigned(submitCompositionDepth_),unsigned(fresh),
+            static_cast<unsigned long long>(freshTotal_),static_cast<unsigned long long>(reusedTotal_));
+        DiagnosticLine(line);
+    }
+    depthReprojectionKeyHeld_=depthKey;
     // Reuse only a complete, previously released stereo pair with its original
     // poses/FOV/depth range. Never reuse across a tracking/scale discontinuity.
     bool reuse=!fresh&&live&&lastPresented_.valid&&
@@ -301,7 +341,7 @@ void XR::EndFrame(const XRFrame& f){
         lastPresented_.immersionTrackingScale=f.headLockedDiagnostic?1.f:f.immersion.TrackingScale();
         lastPresented_.color=f.color;lastPresented_.depth=f.depth;
         // Scripted VIEW-space and screenshot frames never seed live recovery.
-        lastPresented_.valid=!f.headLockedDiagnostic&&f.headValid;
+        lastPresented_.valid=!f.headLockedDiagnostic&&!f.observationTracking&&f.headValid;
     }
     std::array<XrCompositionLayerProjectionView,MaxViews> p{};
     std::array<XrCompositionLayerDepthInfoKHR,MaxViews> d{};
@@ -315,7 +355,7 @@ void XR::EndFrame(const XRFrame& f){
             d[i]={XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR};
             d[i].subImage={depth_,{{0,0},{int32_t(submitWidth_),int32_t(submitHeight_)}},i};
             d[i].minDepth=0;d[i].maxDepth=1;d[i].nearZ=farClip/depthScale;d[i].farZ=NearZ/depthScale;
-            p[i]={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};p[i].next=&d[i];
+            p[i]={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};p[i].next=submitCompositionDepth_?&d[i]:nullptr;
             p[i].pose=source[i].pose;p[i].fov=source[i].fov;
             p[i].subImage={color_,{{0,0},{int32_t(submitWidth_),int32_t(submitHeight_)}},i};
         }

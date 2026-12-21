@@ -1,3 +1,5 @@
+> Archive du banc Big Red à la révision `44dec185`. Utiliser `audio_bigred.bat` pour retrouver ce banc. Le lancement courant de `team/audio` ouvre la GT sur la Transcanadienne.
+
 # AUDIO #250 — Big Red reception 01
 Run `pull_compile_run.bat` on `team/audio`, then `run.bat` for subsequent sessions. Both select the audio lab on this branch.
 - The Big Red is the only ground vehicle admitted. Two adjacent strips (805 m × 16 m each) begin at its parking site and have separate surface coefficients. Steering across the seam changes each contact independently.

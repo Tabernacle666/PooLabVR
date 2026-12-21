@@ -110,7 +110,7 @@ static const uint RayInstanceMapSlot=3;
 
 static const uint ShuttleCrtFlag=OASIS_INSTANCE_COCKPIT_DISPLAY;
 static const uint ShuttleSpeedDustFlag=OASIS_INSTANCE_SPEED_DUST;
-struct GpuInstance {float4 positionRadius;float4 rotation;float3 scale;uint visualData;uint mesh;uint material;uint id;uint flags;};
+struct GpuInstance {float4 positionRadius;float4 rotation;float3 scale;uint visualData;uint mesh;uint material;uint id;uint flags;float4 positionLow;};
 struct Vertex {float3 position;float3 normal;float2 uv;float2 uv1;};
 struct Meshlet {uint vertexOffset;uint triangleOffset;uint vertexCount;uint triangleCount;};
 struct MeshRange {uint firstMeshlet;uint meshletCount;uint firstVertex;uint vertexCount;uint firstIndex;uint indexCount;float4 bounds;};
@@ -246,6 +246,14 @@ cbuffer Frame:register(b0){
     uint4 pauseMeta,pauseTitle,pauseDetail;
     uint4 pauseRows[8],pauseValues[8];
     float4 pauseOrigin,pauseRight,pauseUp,pauseNormal;
+    float4 eyeLow[MaxViews],traceBase,shuttleOrigin,roadOrigin,radialAir;
+    row_major float4x4 eyeInverse[MaxViews];
+    uint4 mobileLamps;float4 roadLamp;
+    uint4 earthMap;float4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
+    float4 vehicleFinish;  // coat, reflected sky, bright metal, warm tyre sheen
+    float4 vehicleTyres;   // TRX, XL, Big Red, GT94
+    float4 vehicleWeather; // F190 heat, optional cloud coverage, municipal heat, reserved
+    uint4 gt94Map[16];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;
@@ -442,6 +450,67 @@ uint RenderInstanceForRay(uint compactIndex){
 #define LightCount counts.z
 #define HasGlobalSun (lightBvhLayout.w!=0u)
 float SkyAmbient(){return nativeSky.z>0.f?nativeSky.w:1.f;}
+float SkyVertical(float3 v){return dot(radialAir.xyz,radialAir.xyz)>.5f?dot(v,radialAir.xyz):v.y;}
+// Both eyes and reflective surfaces use the same sun and local horizon.
+float3 DaySkyRadiance(float3 ray,float3 sd){
+    const float h=max(0.f,SkyVertical(ray));
+    const float horizon=exp(-h*5.f);
+    const float light=smoothstep(-.309f,.06f,SkyVertical(sd));
+    const float day=smoothstep(-.10f,.18f,SkyVertical(sd));
+    const float dusk=light*(1.f-day);
+    const float3 blue=lerp(float3(.48f,.67f,.83f),float3(.10f,.34f,.70f),1.f-horizon);
+    const float forward=pow(saturate(dot(ray,sd)),8.f);
+    const float3 warm=lerp(float3(.055f,.09f,.19f),float3(.65f,.23f,.055f),horizon*(.35f+.65f*forward));
+    return day*(blue+float3(.12f,.10f,.07f)*horizon*forward)+dusk*warm+
+        nativeSky.x*float3(.001f,.002f,.005f);
+}
+
+float4 GarageCloudHash(float2 cell){
+    float4 x=cell.x+float4(0,1,0,1);
+    float4 y=cell.y+float4(0,0,1,1);
+    x=frac(x*.1031f);y=frac(y*.11369f);
+    float4 h=x*(y+33.33f)+y*(x+17.71f);
+    return frac((x+h)*(y+h));
+}
+float GarageCloudNoise(float2 p){
+    float2 t=frac(p);t=t*t*(3.f-2.f*t);
+    float4 h=GarageCloudHash(floor(p));
+    float2 a=lerp(h.xz,h.yw,t.x);
+    return lerp(a.x,a.y,t.y);
+}
+// Optional angular sky layer at infinity. No pass, render target, sampler,
+// time update or eye-dependent parallax. Both callers bypass it when off.
+float3 GarageCloudLayer(float3 sky,float3 ray,float3 sd,float blur){
+    const float elevation=SkyVertical(ray);
+    [branch]if(elevation<=.015f)return sky;
+    const float3 up=dot(radialAir.xyz,radialAir.xyz)>.5f?radialAir.xyz:float3(0,1,0);
+    const float3 east=normalize(cross(abs(up.y)<.96f?float3(0,1,0):float3(0,0,1),up));
+    float2 p=float2(dot(ray,east),dot(ray,cross(up,east)))*float2(4.f,6.f)/(elevation+.30f);
+    p+=float2(12.8f,3.9f);
+    float field=.58f*GarageCloudNoise(p);
+    p=float2(p.x-p.y,p.x+p.y)*1.55f;
+    field+=.29f*GarageCloudNoise(p+5.6f)+.13f*GarageCloudNoise(2.17f*p);
+    const float edge=.89f-.78f*vehicleWeather.y;
+    const float spread=.075f+.24f*blur;
+    float opacity=smoothstep(edge-spread,edge+spread,field)*smoothstep(.015f,.17f,elevation);
+    if(earthMap.y!=0u)opacity*=1.f-smoothstep(10000.f,100000.f,length(earthOrigin[0].xyz)-earthOrigin[0].w);
+    const float noon=smoothstep(-.09f,.24f,SkyVertical(sd));
+    const float rim=pow(saturate(dot(ray,sd)),6.f);
+    float3 lit=lerp(float3(.47f,.54f,.62f),float3(1.18f,1.14f,1.07f),saturate(1.25f-field+.28f*rim));
+    const float3 dusk=float3(.76f,.27f,.105f)*(.35f+.65f*rim)*smoothstep(-.27f,.02f,SkyVertical(sd));
+    return lerp(sky,lerp(dusk+nativeSky.x*.007f,lit,noon),opacity*.94f);
+}
+
+float3 GarageEnvironment(float3 ray,float rough){
+    const float3 sd=normalize(solarSun.xyz-eye[0].xyz+float3(0.f,.0001f,0.f));
+    const float h=SkyVertical(ray);
+    float3 sky=DaySkyRadiance(ray,sd);
+    if(earthMap.y!=0u)sky*=1.f-smoothstep(10000.f,100000.f,length(earthOrigin[0].xyz)-earthOrigin[0].w);
+    [branch]if(vehicleWeather.y>0.f)sky=GarageCloudLayer(sky,ray,sd,rough);
+    const float3 ground=lerp(float3(.024f,.029f,.023f),float3(.092f,.088f,.074f),saturate(-h))*SkyAmbient();
+    const float spread=.035f+.52f*rough*rough;
+    return lerp(ground,sky,smoothstep(-spread,spread,h));
+}
 // Analytic local rotor column, shared by precipitation and the fog composite.
 float3 ShuttleWashAt(float3 p){
     float3 flow=0.f;
@@ -531,7 +600,10 @@ uint LightBvhNextLight(inout uint cursor,uint leaves,float3 center,float radius)
 #define ViewCount topology.x
 static const float Pi=3.14159265358979323846;
 float3 Rotate(float3 v,float4 q){return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v);}
-float3 World(float3 p,GpuInstance i){return i.positionRadius.xyz+Rotate(p*i.scale.xyz,i.rotation);}
+float3 World(float3 p,GpuInstance i){
+    precise float3 pos=i.positionRadius.xyz+(i.positionLow.xyz+Rotate(p*i.scale.xyz,i.rotation));
+    return pos;
+}
 // Tree bark instances are uniformly scaled. UV0 is local metres; preserve
 // physical texel density without changing any material sampling path.
 float InstanceSurfaceUVScale(GpuInstance i){
@@ -551,10 +623,19 @@ GpuInstance NativeSolarInstance(GpuInstance instance){
         owner+=uint(objectId>=solarObjectOffsets[i/4u][i%4u]);
     const float4 q=solarBodyRotation[owner];
     instance.positionRadius.xyz=Rotate(instance.positionRadius.xyz,q)+solarBodyShift[owner].xyz;
+    instance.positionLow.xyz=Rotate(instance.positionLow.xyz,q);
     instance.rotation=SolarQuat(q,instance.rotation);
     return instance;
 }
 
+float3 TracePoint(float3 fromEye,uint view){
+    precise float3 local=(eye[view].xyz-traceBase.xyz)+(eyeLow[view].xyz+fromEye);
+    return local;
+}
+float3 EyeVector(float2 uv,float depth,uint view){
+    float4 p=mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1),eyeInverse[view]);
+    return p.xyz/p.w-(eyeLow[view].w==0.f?eye[view].xyz:float3(0,0,0));
+}
 float3 Unproject(float2 uv,float depth,uint view){float4 p=mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1),inverseVP[view]);return p.xyz/p.w;}
 float DepthAt(float z){return (timing.x*timing.y/z-timing.x)/(timing.y-timing.x);}
 float LinearDepth(float d){return timing.x*timing.y/(timing.x+d*(timing.y-timing.x));}
@@ -763,7 +844,7 @@ float2 RayOpacity(uint instanceIndex,uint primitive,uint geometry,float2 barycen
 }
 
 
-uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c){
+uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c,bool relative=false){
     GpuInstance instance=LoadInstanceStable(RenderInstanceForRay(instanceIndex));
     StructuredBuffer<uint> indices=ResourceDescriptorHeap[
         NonUniformResourceIndex(MeshResource(instance.mesh,MeshIndices,Mg2Indices))];
@@ -781,7 +862,15 @@ uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex 
     const float uvScale=InstanceSurfaceUVScale(instance);
     a.uv*=uvScale;b.uv*=uvScale;c.uv*=uvScale;
     float3 scaleSign=sign(instance.scale.xyz)*max(abs(instance.scale.xyz),.000001);
-    a.position=World(a.position,instance);b.position=World(b.position,instance);c.position=World(c.position,instance);
+    // Footprints and tangent frames use edge differences. Keep their
+    // vertices relative to the instance so small triangles survive rounding.
+    if(relative){
+        a.position=Rotate(a.position*instance.scale.xyz,instance.rotation);
+        b.position=Rotate(b.position*instance.scale.xyz,instance.rotation);
+        c.position=Rotate(c.position*instance.scale.xyz,instance.rotation);
+    }else{
+        a.position=World(a.position,instance);b.position=World(b.position,instance);c.position=World(c.position,instance);
+    }
     a.normal=Rotate(a.normal/scaleSign,instance.rotation);
     b.normal=Rotate(b.normal/scaleSign,instance.rotation);
     c.normal=Rotate(c.normal/scaleSign,instance.rotation);

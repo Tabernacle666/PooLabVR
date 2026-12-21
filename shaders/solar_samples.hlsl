@@ -6,21 +6,21 @@
 // Reconstruct position from the matching depth, never normals from neighbours.
 float4 SolarReceiverHomogeneous(uint2 pixel,float depth,uint view){
     const float2 uv=(float2(pixel)+.5f)/float2(Width,Height);
-    return mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1),inverseVP[view]);
+    return mul(float4(uv*float2(2,-2)+float2(-1,1),depth,1),eyeInverse[view]);
 }
 // Evaluate the same adjacent-pixel footprint using homogeneous differences.
 // Avoid two complete unprojections and subtraction of large world positions.
 float SolarReceiverFootprint(uint2 pixel,uint view,float4 h,float3 p){
     const float sx=pixel.x+1u<Width?1.f:(pixel.x>0u?-1.f:0.f);
     const float sy=pixel.y+1u<Height?1.f:(pixel.y>0u?-1.f:0.f);
-    const float4 dx=inverseVP[view][0]*(2.f*sx/float(Width));
-    const float4 dy=inverseVP[view][1]*(-2.f*sy/float(Height));
+    const float4 dx=eyeInverse[view][0]*(2.f*sx/float(Width));
+    const float4 dy=eyeInverse[view][1]*(-2.f*sy/float(Height));
     const float3 xDelta=(dx.xyz-p*dx.w)/(h.w+dx.w);
     const float3 yDelta=(dy.xyz-p*dy.w)/(h.w+dy.w);
     if(!all(isfinite(xDelta))||!all(isfinite(yDelta)))return -1.f;
     return max(0.00291262136f,sqrt(max(dot(xDelta,xDelta),dot(yDelta,yDelta))));
 }
-struct SolarReceiver {float3 p,n;float depth,footprint;float value,hit;uint receiver;bool valid;};
+struct SolarReceiver {float3 p,n,tracePoint;float depth,footprint;float value,hit;uint receiver;bool valid;};
 
 // H3: one compact tile list per eye. The first four words per eye are
 // count, indirect dispatch X, Y, Z. Entries after the fixed header are
@@ -115,13 +115,17 @@ SolarReceiver SolarReadReceiver(Texture2DArray<float> depth,uint2 pixel,uint vie
     r.depth=depth.Load(int4(pixel,view,0));
     if(r.depth<=0.f||!isfinite(r.depth))return r;
     const float4 h=SolarReceiverHomogeneous(pixel,r.depth,view);
-    r.p=h.xyz/h.w;r.n=SolarUnpackReceiverNormal(packed.x);
+    const float3 localEye=h.xyz/h.w;
+    const float3 fromEye=eyeLow[view].w!=0.f?localEye:localEye-eye[view].xyz;
+    r.tracePoint=TracePoint(fromEye,view);
+    r.p=eyeLow[view].w!=0.f?eye[view].xyz+(eyeLow[view].xyz+fromEye):localEye;
+    r.n=SolarUnpackReceiverNormal(packed.x);
     if((packed.x&0x40000000u)!=0u&&dot(r.n,SolarDirection(r.p))<0.f)r.n=-r.n;
     r.receiver=packed.y;
     if(!all(isfinite(r.p))||!SolarLightAdmits(r.p,r.n)){
         OpticalCount(sample,37u);return r;
     }
-    r.footprint=SolarReceiverFootprint(pixel,view,h,r.p);
+    r.footprint=SolarReceiverFootprint(pixel,view,h,localEye);
     r.valid=r.footprint>0.f&&isfinite(r.footprint);
     if(r.valid)OpticalCount(sample,35u);
     return r;
@@ -158,9 +162,13 @@ SolarReceiver SolarStored(RWTexture2DArray<float4> output,uint2 pixel){
     if((packed.x&0x80000000u)==0u)return r;
     r.receiver=packed.y;
     const float4 h=SolarReceiverHomogeneous(pixel,value.x,0u);
-    r.p=h.xyz/h.w;r.n=SolarUnpackReceiverNormal(packed.x);
+    const float3 localEye=h.xyz/h.w;
+    const float3 fromEye=eyeLow[0u].w!=0.f?localEye:localEye-eye[0u].xyz;
+    r.tracePoint=TracePoint(fromEye,0u);
+    r.p=eyeLow[0u].w!=0.f?eye[0u].xyz+(eyeLow[0u].xyz+fromEye):localEye;
+    r.n=SolarUnpackReceiverNormal(packed.x);
     if((packed.x&0x40000000u)!=0u&&dot(r.n,SolarDirection(r.p))<0.f)r.n=-r.n;
-    r.footprint=SolarReceiverFootprint(pixel,0u,h,r.p);
+    r.footprint=SolarReceiverFootprint(pixel,0u,h,localEye);
     r.hit=max(0.f,-value.w);r.value=max(0.f,value.w);
     r.valid=all(isfinite(r.p))&&r.footprint>0.f&&isfinite(r.footprint);
     return r;
@@ -246,6 +254,7 @@ float SolarTraceReceiver(inout SolarReceiver r,uint view,uint sample){
 #endif
     RayDesc ray;ray.Origin=r.p+r.n*0.0582524271f;ray.Direction=SolarDirection(r.p);
     ray.TMin=0.0582524271f;ray.TMax=SolarTraceLimit(ray.Origin,ray.Direction);
+    ray.Origin=r.tracePoint+r.n*0.0582524271f;
     if(hasHint){
         const float oldT=previousT+dot(delta,ray.Direction);
         const float margin=max(0.349514563f,4.f*r.footprint);

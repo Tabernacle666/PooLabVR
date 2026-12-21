@@ -15,11 +15,15 @@ public:
     static constexpr int64_t ExitNs=int64_t(ExitDefaultMs)*1'000'000ll;
     static constexpr float ApproachMeters=1.8f;
     void ResetSeat() noexcept {Clear();}
-    // Audio branch audition policy: release ownership without cutting ignition.
-    void ReleaseSeatForAudio() noexcept {const bool engine=running_;Clear();running_=engine;}
+    void StartDriving() noexcept {
+        Clear();occupied_=seated_=running_=true;travel_=1.f;
+    }
     bool Occupied() const noexcept {return occupied_;}
     bool Seated() const noexcept {return seated_;}
     bool Running() const noexcept {return running_;}
+    void ToggleIgnition() noexcept {
+        if(seated_){running_=!running_;releaseIgnition_=!running_;}
+    }
     float Travel() const noexcept {return travel_;}
     Event Update(bool active,bool nearSeat,float left,float right,bool b,int64_t now) noexcept {
         if(!active){bSince_=0;buttonArmed_=false;return Event::None;}
@@ -31,7 +35,7 @@ public:
             occupied_=true;boarded=true;buttonArmed_=!b;
         }
         if(!seated_){
-            if(grip<.035f){ReleaseSeatForAudio();return Event::Cancel;}
+            if(grip<.035f){Clear();return Event::Cancel;}
             travel_=std::clamp(grip,0.f,1.f);
             if(grip>=.94f){seated_=true;travel_=1.f;}
             if(boarded)return Event::Board;
@@ -40,19 +44,20 @@ public:
         if(b){
             if(buttonArmed_){
                 if(!bSince_)bSince_=now;
-                if(now-bSince_>=ExitHoldNs()){ReleaseSeatForAudio();return Event::Leave;}
+                if(now-bSince_>=ExitHoldNs()){Clear();return Event::Leave;}
             }
         }else{
             const bool shortPress=buttonArmed_&&bSince_!=0;
             buttonArmed_=true;bSince_=0;
             if(shortPress)return Event::Feature;
         }
-        if(!running_&&left>=.65f&&right>=.65f){running_=true;return Event::Start;}
+        if(left<.5f||right<.5f)releaseIgnition_=false;
+        if(!releaseIgnition_&&!running_&&left>=.65f&&right>=.65f){running_=true;return Event::Start;}
         return Event::None;
     }
 private:
     inline static int exitMilliseconds_=ExitDefaultMs;
-    bool occupied_{},seated_{},running_{},requireGripRelease_{},buttonArmed_{};
+    bool occupied_{},seated_{},running_{},releaseIgnition_{},requireGripRelease_{},buttonArmed_{};
     float travel_{};
     int64_t bSince_{};
     void Clear() noexcept {*this={};requireGripRelease_=true;}

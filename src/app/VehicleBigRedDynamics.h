@@ -2,6 +2,7 @@
 #include "VehicleLabControls.h"
 #include "VehicleDrivetrain.h"
 #include "BigRedTuning.h"
+#include "VehicleBigRedSoil.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -40,9 +41,15 @@ struct AtcDynamics {
     static constexpr double idle=idleRpm/RpmPerRadSecond;
     double x{},z{},yaw{},speed{},engine{idle},combustionLoad{};
     AtcGear gear{AtcGear::Neutral};
+    AtcSoilDrive* soilDrive{};
+    double rearOmega{}, frontOmega{}, lateralSpeed{}, yawRate{};
+    double frontWheelDelta{}, rearWheelDelta{};
+    bool soilDriving{};
+    // Measured in the simulation at the clutch, not inferred from throttle.
+    double transmittedClutchNm{}, transmittedAxleNm{}, clutchSlipRadS{};
 
     bool engineRunning{true};
-    double shiftClutch{1.}, coastTime{}, overrunLoad{};
+    double shiftClutch{1.};
     bool neutralTakeUp{};
     const BigRedTuning* settings{};
     const BigRedTuning& Tuning()const{return settings?*settings:FactoryBigRed;}
@@ -86,7 +93,6 @@ struct AtcDynamics {
             engineRunning = enabled;
             engine = enabled ? Tuning().idleRpm/RpmPerRadSecond : 0.;
             combustionLoad = 0.;
-            coastTime=overrunLoad=0.;
             shiftClutch = 1.;
             neutralTakeUp=false;
             ignition.missedCycle=0.;
@@ -94,8 +100,9 @@ struct AtcDynamics {
     }
 
     // Dry mass is 184 kg. Loaded mass, clutch engagement and torque curve
-    // are lab estimates. Signed axle travel also drives the front wheel.
-    double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ) {
+    // are lab estimates. Without an installed soil drive the original
+    // rolling solution is unchanged; an installed drive owns all support.
+    double Step(AtcCommand input,double minX,double maxX,double minZ,double maxZ,double waterDepth=0.) {
         constexpr double mass=266.;
         const auto& tune=Tuning();
         const double inertia=tune.inertia;
@@ -110,7 +117,6 @@ struct AtcDynamics {
             neutralTakeUp=gear==AtcGear::Neutral&&
                 (input.gear==AtcGear::Reverse||input.gear==AtcGear::SuperLow||input.gear==AtcGear::First);
             shiftClutch=0.;
-            coastTime=overrunLoad=0.;
         }
         gear=input.gear;
         // The selector unloads the semi-automatic clutch. As it returns,
@@ -118,6 +124,21 @@ struct AtcDynamics {
         shiftClutch+=(1.-shiftClutch)*(1.-std::exp(-Tick/.14));
         const double reduction=AtcReduction(gear)*(gear==AtcGear::Reverse?-1.:1.);
         const double before=speed;
+        frontWheelDelta=rearWheelDelta=0.;
+        transmittedClutchNm=transmittedAxleNm=clutchSlipRadS=0.;
+        AtcSoilMotion motion{x,z,yaw,speed,lateralSpeed,yawRate,rearOmega,frontOmega};
+        // Do not change integrators when a tire crosses a material boundary.
+        // Firm and soft fractions are resolved by the same contact solver.
+        const bool soft=soilDrive!=nullptr;
+        if(soft&&!soilDriving){
+            motion.rearOmega=motion.frontOmega=speed/radius;
+            motion.lateralMps=0.;motion.yawRate=speed*std::tan(input.steering)/1.237;
+        }else if(!soft&&soilDriving){
+            if(soilDrive)soilDrive->ClearContacts();
+            lateralSpeed=yawRate=0.;
+        }
+        soilDriving=soft;
+        const double beforeRear=motion.rearOmega,beforeFront=motion.frontOmega;
         if(engineRunning){
             const double rpm=Rpm();
             const bool lowRange=gear==AtcGear::Reverse||gear==AtcGear::SuperLow||gear==AtcGear::First;
@@ -130,38 +151,42 @@ struct AtcDynamics {
             const bool fires=ignition.Fires(rpm,tune);
             // Intake vacuum falls rapidly as the throttle opens.
             const double closed=1.-Clamp(input.throttle,0.,1.);
-            // Pumping drag must remain compatible with the 22 Nm crank and
-            // the 29 Nm clutch; .24 demanded roughly 100 Nm at road RPM,
-            // forcing prolonged slip even with the clutch fully engaged.
-            const double pumping=.035*closed*closed*closed;
+            const double pumping=.24*closed*closed*closed;
             const auto free=FreeCrank(engine,idle,input.throttle,TorqueAt(curve,rpm),
                 inertia,1.15,.006,pumping,.34,limit,Tick,fires,takeUpDrag);
             engine=free.speed;
             combustionLoad=free.combustion/22.;
-            const double backDrivenRpm=speed*reduction/radius*RpmPerRadSecond;
+            double driveSpeed=soft?motion.rearOmega*radius:speed;
+            const double backDrivenRpm=driveSpeed*reduction/radius*RpmPerRadSecond;
             const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1250.)/1200.,0.,1.);
-            // Centrifugal clutch remains engaged when the road drives the crank.
-            // Brief freewheel/soft take-up, then engine braking in the selected
-            // gear. Reopening the throttle never resets the rotating inertia.
-            const bool coast=input.throttle<.05&&reduction!=0.&&backDrivenRpm>tune.idleRpm+250.;
-            coastTime=coast?std::min(coastTime+Tick,1.):0.;
-            const double takeUp=Clamp((coastTime-.18)/.22,0.,1.);
-            const double coastCapacity=coast?std::lerp(.22,1.,takeUp*takeUp*(3.-2.*takeUp)):1.;
-            const double crankBefore=engine;
-            const double coastEngagement=coast?std::max(engagement,
-                Clamp((backDrivenRpm-tune.idleRpm-250.)/500.,0.,1.)):engagement;
-            const double capacity=engine<backDrivenRpm/RpmPerRadSecond?
-                coastEngagement*coastCapacity:engagement;
-            CoupleCrank(engine,speed,reduction,radius,inertia,mass,tune.clutchNm*capacity*shiftClutch,Tick);
-            // Negative load is actual torque transferred from the road into the
-            // engine, not a second audio RPM or a simulated ignition pulse.
-            const double brakingTorque=std::max(0.,(engine-crankBefore)*inertia/Tick);
-            overrunLoad=coast?Clamp(brakingTorque/22.,0.,1.):0.;
+            // The physical-contact solver uses axle inertia on every surface.
+            // Crank coupling, gear ratios and clutch remain shared.
+            const double drivenMass=soft?soilDrive->setup.rearInertia/(radius*radius):mass;
+            const double beforeCouple=engine;
+            clutchSlipRadS=engine-driveSpeed*reduction/radius;
+            CoupleCrank(engine,driveSpeed,reduction,radius,inertia,drivenMass,tune.clutchNm*engagement*shiftClutch,Tick);
+            transmittedClutchNm=(beforeCouple-engine)*inertia/Tick;
+            transmittedAxleNm=transmittedClutchNm*reduction;
+            if(soft)motion.rearOmega=driveSpeed/radius;else speed=driveSpeed;
         }
-        const double resist=38.+.58*speed*speed+1400.*input.front+850.*input.rear;
+        if(soft){
+            soilDrive->Resolve(motion,input.steering,input.front,input.rear,Tick);
+            rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;
+            rearWheelDelta=(beforeRear+rearOmega)*.5*Tick;
+            frontWheelDelta=(beforeFront+frontOmega)*.5*Tick;
+            if(motion.x<minX||motion.x>maxX||motion.z<minZ||motion.z>maxZ){
+                speed=lateralSpeed=yawRate=0.;return rearWheelDelta;
+            }
+            soilDrive->AdvanceTread(motion,input.steering,frontWheelDelta,rearWheelDelta);
+            x=motion.x;z=motion.z;yaw=motion.yaw;
+            speed=motion.forwardMps;lateralSpeed=motion.lateralMps;yawRate=motion.yawRate;
+            return rearWheelDelta;
+        }
+        const double wetArea=.84*std::min(waterDepth,.79);
+        const double resist=38.+(.58+500.*wetArea)*speed*speed+1400.*input.front+850.*input.rear;
         const double nextSpeed=ApplyRoadResistance(speed,resist,mass,Tick);
         const double distance=(before+nextSpeed)*.5*Tick;
-        const double turn=distance*std::tan(RoadSteering(input.steering,(before+nextSpeed)*.5))/1.237;
+        const double turn=distance*std::tan(input.steering)/1.237;
         const double nextX=x+std::sin(yaw+turn*.5)*distance;
         const double nextZ=z+std::cos(yaw+turn*.5)*distance;
         if(nextX<minX||nextX>maxX||nextZ<minZ||nextZ>maxZ){speed=0.;return 0.;}
@@ -169,7 +194,9 @@ struct AtcDynamics {
         x=nextX;
         z=nextZ;
         yaw=std::remainder(yaw+turn,2.*Pi);
-        return distance/radius;
+        rearOmega=frontOmega=speed/radius;
+        rearWheelDelta=frontWheelDelta=distance/radius;
+        return rearWheelDelta;
     }
     double Rpm() const {return engine*30./Pi;}
 };

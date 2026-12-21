@@ -18,11 +18,18 @@
 #include "PortalFilmLimits.h"
 #include "ForestAltitudeCurve.h"
 namespace OASIS {
+namespace Forest::Grass {struct Contact;}
 struct GpuProducerCoordinator {
     std::shared_ptr<GpuSubmissionProgress> progress;
     std::function<bool()> fallbackSubmitted;
     std::function<void()> finishFallback;
 };
+// One 64-grain procedural draw block. No per-grain CPU object or state.
+struct SoilSprayBlock {
+    XMFLOAT4 positionRadius,velocityAge,tintFloor;
+    XMUINT4 identityCountKind{};
+};
+static_assert(sizeof(SoilSprayBlock)==64);
 struct SurfaceSettings {
     uint32_t material{};
     XMFLOAT3 color{};
@@ -149,6 +156,7 @@ struct AtmosphereSettings {
     // Negative values retain intensity while the effect is off.
     float forestFog{.20f},forestDew{.35f},forestInsects{.40f};
     float forestFogTone{.50f},forestFogContrast{.75f}; // unsigned appearance controls
+    float soilCohesion{1.f}; // local material calibration, no rendering policy
     float mossReliefMm{3.5f}; // additional apparent height on source-classified moss, 0 restores prior SPOM
     float barkSpom{1.f}; // live binary switch: original forest PSO when disabled
     float forestBarkSpecular{.20f}; // unsigned multiplier of the complete bark specular lobe
@@ -165,6 +173,14 @@ struct AtmosphereSettings {
     float treeDensity{1.f};
     float firShare{},spruceShare{},fruitDensity{1.f};
     float mg2PixelError{1.1f}; // live reference threshold, internal render pixels
+    float vehicleCoat{0.85f};
+    float vehicleSky{0.85f};
+    float wheelShine{0.8f};
+    float tyreSheen{0.75f};
+    float testClouds{0.0f};
+    float cloudCover{0.55f};
+    // CPU vehicle mix, persisted by ORBIT.
+    float mixBlock{1.f},mixIntake{1.f},mixTurbo{1.f},mixTail{1.f},mixBox{1.f},mixTyres{1.f},mixWind{1.f},mixBody{1.f},mixCabin{};
     float randomGreen{.45f}; // tree crown pigment variation only
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density
@@ -302,6 +318,10 @@ public:
     void SetDeveloperMode(bool enabled);
     void SetAtmosphere(const AtmosphereSettings& settings);
     void SetForestSpomTargets(const std::array<uint32_t,2>& ids);
+    // Session-thread API: stable continental identity, root rotation in radians.
+    bool SetContinentalOrientation(uint32_t id,float yaw,float pitch,float roll);
+    bool CrushContinentalGrass(uint32_t id,std::span<const Forest::Grass::Contact> contacts);
+    bool CrushContinentalTuft(uint32_t id,uint16_t tuft,uint8_t direction);
     Graphics();~Graphics();
     void Initialize(const XrGraphicsRequirementsD3D12KHR&);
     void InitializeDesktop();
@@ -316,10 +336,19 @@ public:
     bool SceneLoaded()const;
     // Submit an immutable triangle-soup mesh into a free local page. Publish
     // WorldRegistry routes only after RuntimeMeshReady. No scene replacement.
+    void SetSoilSpray(std::span<const SoilSprayBlock> blocks);
+    void BeginRuntimeMeshBatch();
+    // Queue serial remains valid after the last mesh of a batch is retired.
+    uint64_t EndRuntimeMeshBatch();
+    uint64_t CompletedRuntimeMeshBatch()const;
+    bool HasDedicatedRuntimeMeshQueue()const;
     std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex> triangles);
     bool RuntimeMeshReady(uint32_t mesh);
     // The caller must first retire every live route using this page.
     void ReleaseRuntimeMesh(uint32_t mesh);
+    // Non-blocking idle maintenance; retire completed slots and discard
+    // producer-only staging/scratch. Live geometry and BLAS remain intact.
+    bool TrimRuntimeMeshWork();
     // Nonblocking; no value until a complete committed GPU snapshot is ready.
     std::optional<NativeLampCutSnapshot> TakeNativeLampCutSnapshot();
     bool NativeLampSnapshotCurrent(uint64_t strokeRevision)const;

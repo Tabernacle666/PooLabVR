@@ -26,7 +26,9 @@ namespace OASIS {
     }
 
     const RenderScene& Graphics::Impl::Visuals(const FrameInput& input){
-        auto& r=visualFrame;r.lightbeamOptics={};r.lightbeamAim={};r.lightbeamHeat={};r.microLights.clear();r.objects.clear();r.count=0;r.lights=baseLights;r.lightCount=uint32_t(r.lights.size());double displayTime=input.worldTime>=0.?input.worldTime:input.targetDisplayQpc?QpcSeconds(input.targetDisplayQpc):input.time;if(!sceneTimeOriginValid&&displayTime>0){sceneTimeOrigin=displayTime;sceneTimeOriginValid=true;}double sceneTime=sceneTimeOriginValid?displayTime-sceneTimeOrigin:0;r.time=displayTime;r.inputFrameId=input.frameId;r.simulationTick=0;
+        auto& r=visualFrame;
+        r.shuttleOrigin={};r.roadOrigin={};r.tyreHeat={};r.roadLampNode=Invalid;r.roadLamp={};
+        r.lightbeamOptics={};r.lightbeamAim={};r.lightbeamHeat={};r.microLights.clear();r.objects.clear();r.localOrigins.clear();r.count=0;r.lights=baseLights;r.lightCount=uint32_t(r.lights.size());double displayTime=input.worldTime>=0.?input.worldTime:input.targetDisplayQpc?QpcSeconds(input.targetDisplayQpc):input.time;if(!sceneTimeOriginValid&&displayTime>0){sceneTimeOrigin=displayTime;sceneTimeOriginValid=true;}double sceneTime=sceneTimeOriginValid?displayTime-sceneTimeOrigin:0;r.time=displayTime;r.inputFrameId=input.frameId;r.simulationTick=0;
         r.lights.insert(r.lights.end(),buildingLights.begin(),buildingLights.end());
         r.lightCount=uint32_t(r.lights.size());
         if(contributions.appendContext)contributions.appendContext(contributions.context,r,input,sceneTime);
@@ -75,7 +77,7 @@ namespace OASIS {
 
 
         const uint32_t conversionGrain=std::max(256u,(f.snapshotCount+11u)/12u);
-        jobs->ParallelFor(f.snapshotCount,conversionGrain,[](void* context,uint32_t begin,uint32_t end){auto& work=*static_cast<Work*>(context);auto& self=*work.self;auto& f=*work.frame;for(uint32_t i=begin;i<end;i++)f.objects[i]=self.ConvertObject(work.snapshot->objects[i],work.alpha);},&work);
+        jobs->ParallelFor(f.snapshotCount,conversionGrain,[](void* context,uint32_t begin,uint32_t end){auto& work=*static_cast<Work*>(context);auto& self=*work.self;auto& f=*work.frame;for(uint32_t i=begin;i<end;i++)f.objects[i]=self.ConvertObject(work.snapshot->objects[i],work.alpha,work.snapshot->Origin(i));},&work);
 
 
         f.deformationWork.BeginFrame();f.blasWork.BeginFrame();

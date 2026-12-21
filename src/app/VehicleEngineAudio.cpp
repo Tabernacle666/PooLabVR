@@ -1,4 +1,7 @@
 #include "VehicleEngineAudio.h"
+#include "VehicleCabin.h"
+#include <mutex>
+#include "../../tools/gt94/V8.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -20,7 +23,7 @@ constexpr unsigned BufferCount = 3;
 struct AudioTarget {
     float rpm{};
     std::uint16_t throttle{};
-    std::int16_t load{};
+    std::uint16_t load{};
 };
 static_assert(std::atomic<AudioTarget>::is_always_lock_free);
 
@@ -29,13 +32,8 @@ std::uint16_t EncodeUnit(float value) {
     return static_cast<std::uint16_t>(65535.f * std::clamp(value, 0.f, 1.f) + .5f);
 }
 
-std::int16_t EncodeLoad(float value) {
-    if (!std::isfinite(value)) return 0;
-    return static_cast<std::int16_t>(std::lround(32767.f*std::clamp(value,-1.f,1.f)));
-}
-
 struct Buffer {
-    std::array<std::int16_t, BlockFrames*2> samples{};
+    std::array<std::int16_t, 2*BlockFrames> samples{};
     std::atomic<bool> inUse{};
 };
 
@@ -87,24 +85,17 @@ struct AudioDevice {
 } // namespace
 
 struct VehicleEngineAudio::Stream {
-    std::atomic<AudioTarget> target{};
-    std::atomic<float> gain{1.f};
-    // Coherent snapshot protected by a sequence counter; the render thread never locks.
-    std::atomic<unsigned> sequence{};
-    std::array<std::atomic<float>,8> physical{};
-    std::atomic<int> gear{};
-    std::array<std::atomic<float>,51> tireValues{};
-    std::atomic<bool> tiresEnabled{};
-    std::array<std::atomic<float>,6> acousticValues{};
-    std::array<std::atomic<float>,MasteringSettings::Buses*MasteringSettings::Parameters> masteringValues{};
-    std::atomic<bool> masteringBypass{};
-    std::atomic<bool> shifting{};
+    std::mutex state;
+    EngineTelemetry target{};
+    std::atomic<AudioTarget> blower{},rotor{};
+    std::atomic<bool> blowerMiss{};
+    std::atomic<float> swivel{},deflector{},hoist{};
+    std::atomic<unsigned> stones{};
     std::atomic<Status> status{Status::Starting};
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::jthread worker;
 
     explicit Stream(EngineModel model) {
-        physical[0].store(-1.f);
         if (wake) {
             try {
                 worker = std::jthread([this, model](std::stop_token stop) { Run(model, stop); });
@@ -134,72 +125,58 @@ struct VehicleEngineAudio::Stream {
             return;
         }
 
-        VehicleEngineDsp dsp(EngineProfile(model));
-        VehicleTireDsp tireDsp;
-        VehicleAcousticDsp acousticDsp;
-        std::array<MasteringStrip,MasteringSettings::Buses> masteringDsp;
+        std::unique_ptr<VehicleEngineDsp> dsp;
+        std::unique_ptr<GT94::V8> v8;
+        if(model==EngineModel::PomonaV8)v8=std::make_unique<GT94::V8>();
+        else dsp=std::make_unique<VehicleEngineDsp>(EngineProfile(model));
+        static_assert(GT94::V8::rate==VehicleEngineDsp::SampleRate);
+        VehicleCabin cabin(model);
+        EngineTelemetry motor{};
+        std::array<EngineStems,BlockFrames> stems{};
+        // Both voices share the existing device, queue and worker. Allocate
+        // the auxiliary voice off the VR thread once, before the first snap.
+        std::unique_ptr<VehicleEngineDsp> auxiliary;
+        if(model==EngineModel::FourTrax300)
+            auxiliary=std::make_unique<VehicleEngineDsp>(EngineProfile(EngineModel::GX390));
+        std::array<float,BlockFrames> work{};
+        unsigned tailBlocks=0;
         // Submit in ring order. The callback releases the buffer only after
         // XAudio2 finishes reading it. Three queued blocks cover 30 ms.
         std::array<float, BlockFrames> samples{};
         unsigned next = 0;
         bool started = false;
-        EngineTelemetry lastTelemetry{};
-        TireTelemetry lastTires{};
-        VehicleAcousticFrame lastAcoustics{};
-        MasteringSettings lastMastering{};
-        std::array<float,BlockFrames> left{},right{},engineL{},engineR{},airL{},airR{};
         while (!stop.stop_requested() && !callback.failed.load(std::memory_order_acquire)) {
             auto& slot = buffers[next];
             if (slot.inUse.load(std::memory_order_acquire)) {
                 if (WaitForSingleObject(wake, 50) == WAIT_FAILED) break;
                 continue;
             }
-            // Single writer; bound retries and keep the last complete frame if the writer is preempted.
-            for(int retry=0;retry<3;++retry){
-                const unsigned before=sequence.load(std::memory_order_seq_cst);
-                if(before&1u)continue;
-                const auto commands=target.load(std::memory_order_seq_cst);
-                EngineTelemetry nextTarget{commands.rpm,commands.throttle/65535.f,commands.load/32767.f,gain.load(std::memory_order_seq_cst)};
-                nextTarget.fuelFlowGps=physical[0].load();nextTarget.airFlowGps=physical[1].load();
-                nextTarget.turboRpm=physical[2].load();nextTarget.boostPa=physical[3].load();
-                nextTarget.exhaustTemperatureK=physical[4].load();nextTarget.turbineRpm=physical[5].load();
-                nextTarget.converterTorqueNm=physical[6].load();nextTarget.transmissionTorqueNm=physical[7].load();
-                nextTarget.gear=gear.load();nextTarget.shifting=shifting.load();
-                TireTelemetry nextTires{};nextTires.enabled=tiresEnabled.load();
-                for(unsigned w=0;w<3;++w){
-                    const unsigned k=w*17;
-                    nextTires.wheels[w]={tireValues[k].load(),tireValues[k+1].load(),
-                        tireValues[k+2].load(),tireValues[k+3].load(),
-                        static_cast<TireSurface>(unsigned(tireValues[k+4].load())),tireValues[k+5].load()!=0.f,
-                        tireValues[k+6].load(),tireValues[k+7].load(),tireValues[k+8].load(),
-                        tireValues[k+9].load(),tireValues[k+10].load(),tireValues[k+11].load(),
-                        tireValues[k+12].load(),tireValues[k+13].load(),tireValues[k+14].load(),
-                        tireValues[k+15].load(),tireValues[k+16].load()};
+            // One coherent physics/pose snapshot. Keep the last complete
+            // frame on contention, never stall the audio callback.
+            {
+                std::unique_lock lock(state,std::try_to_lock);
+                if(lock)motor=target;
+            }
+            if(v8)v8->Render(stems,motor);
+            else dsp->Render(samples,motor);
+            if(auxiliary){
+                const auto b=blower.load(std::memory_order_acquire);
+                if(b.rpm>0.f)tailBlocks=14;
+                if(tailBlocks){
+                    const auto f=rotor.load(std::memory_order_relaxed);
+                    auxiliary->Render(work,{b.rpm,b.throttle/65535.f,b.load/65535.f,
+                        b.rpm>0.f?.83f:0.f,blowerMiss.load(std::memory_order_relaxed),f.rpm,f.load/65535.f,-1,
+                        swivel.load(std::memory_order_relaxed),deflector.load(std::memory_order_relaxed),
+                        hoist.load(std::memory_order_relaxed),stones.load(std::memory_order_relaxed)});
+                    for(size_t i=0;i<work.size();++i)
+                        samples[i]=std::tanh(samples[i]+work[i]);
+                    --tailBlocks;
                 }
-                const VehicleAcousticFrame nextAcoustics{acousticValues[0].load(),acousticValues[1].load(),
-                    acousticValues[2].load(),acousticValues[3].load(),acousticValues[4].load(),acousticValues[5].load()};
-                MasteringSettings nextMastering;
-                for(unsigned b=0;b<MasteringSettings::Buses;++b)
-                    for(unsigned p=0;p<MasteringSettings::Parameters;++p)
-                        nextMastering.strips[b][p]=masteringValues[b*MasteringSettings::Parameters+p].load();
-                nextMastering.bypass=masteringBypass.load();
-                if(sequence.load(std::memory_order_seq_cst)==before){lastTelemetry=nextTarget;lastTires=nextTires;lastAcoustics=nextAcoustics;lastMastering=nextMastering;break;}
             }
-            dsp.Render(samples,lastTelemetry);
-            acousticDsp.Render(samples,engineL,engineR,airL,airR,lastAcoustics);
-            left.fill(0.f);right.fill(0.f);
-            if(model==EngineModel::BigRed250)tireDsp.Mix(left,right,lastTires);
-            if(model==EngineModel::BigRed250){
-                masteringDsp[0].Process(engineL,engineR,lastMastering.strips[0],lastMastering.bypass);
-                masteringDsp[1].Process(left,right,lastMastering.strips[1],lastMastering.bypass);
-                masteringDsp[2].Process(airL,airR,lastMastering.strips[2],lastMastering.bypass);
-            }
-            for(std::size_t i=0;i<samples.size();++i){left[i]+=engineL[i]+airL[i];right[i]+=engineR[i]+airR[i];}
-            if(model==EngineModel::BigRed250)
-                masteringDsp[3].Process(left,right,lastMastering.strips[3],lastMastering.bypass);
             for(std::size_t i=0;i<samples.size();++i){
-                slot.samples[2*i]=static_cast<std::int16_t>(std::clamp(left[i],-1.f,1.f)*32767.f);
-                slot.samples[2*i+1]=static_cast<std::int16_t>(std::clamp(right[i],-1.f,1.f)*32767.f);
+                const auto pair=cabin.Tick(motor,samples[i],stems[i]);
+                for(unsigned ch=0;ch<2;++ch)
+                    slot.samples[2*i+ch]=static_cast<std::int16_t>(pair[ch]*32767.f);
             }
             XAUDIO2_BUFFER buffer{};
             buffer.AudioBytes = static_cast<UINT32>(sizeof(slot.samples));
@@ -221,29 +198,20 @@ struct VehicleEngineAudio::Stream {
 VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_unique<Stream>(model)) {}
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
-void VehicleEngineAudio::Update(EngineTelemetry telemetry, TireTelemetry tires, VehicleAcousticFrame acoustics, const MasteringSettings& mastering) noexcept {
-    stream_->sequence.fetch_add(1);
-    stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f));
-    stream_->target.store({telemetry.rpm,EncodeUnit(telemetry.throttle),EncodeLoad(telemetry.combustionLoad)});
-    const float values[]={telemetry.fuelFlowGps,telemetry.airFlowGps,telemetry.turboRpm,telemetry.boostPa,
-        telemetry.exhaustTemperatureK,telemetry.turbineRpm,telemetry.converterTorqueNm,telemetry.transmissionTorqueNm};
-    for(unsigned i=0;i<8;++i)stream_->physical[i].store(values[i]);
-    stream_->gear.store(telemetry.gear);stream_->shifting.store(telemetry.shifting);
-    for(unsigned w=0;w<3;++w){
-        const auto& v=tires.wheels[w];const unsigned k=w*17;
-        const float values[]={v.speed,v.rotationsPerSecond,v.pan,v.attenuation,float(v.surface),v.contact?1.f:0.f,
-            v.gain,v.rolling,v.impacts,v.brightness,v.decay,v.tone,
-            v.sing,v.h2,v.h3,v.upper,v.singSpeed};
-        for(unsigned i=0;i<17;++i)stream_->tireValues[k+i].store(values[i]);
-    }
-    stream_->tiresEnabled.store(tires.enabled);
-    const float av[]{acoustics.distanceM,acoustics.pan,acoustics.front,acoustics.earPressureL,acoustics.earPressureR,acoustics.bodyDragN};
-    for(unsigned i=0;i<6;++i)stream_->acousticValues[i].store(av[i]);
-    for(unsigned b=0;b<MasteringSettings::Buses;++b)
-        for(unsigned p=0;p<MasteringSettings::Parameters;++p)
-            stream_->masteringValues[b*MasteringSettings::Parameters+p].store(mastering.strips[b][p]);
-    stream_->masteringBypass.store(mastering.bypass);
-    stream_->sequence.fetch_add(1);
+void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
+    telemetry.gain=std::clamp(telemetry.gain,0.f,5.f);
+    std::lock_guard lock(stream_->state);
+    stream_->target=telemetry;
+}
+
+void VehicleEngineAudio::UpdateBlower(EngineTelemetry t) noexcept {
+    stream_->swivel.store(t.swivel,std::memory_order_relaxed);
+    stream_->deflector.store(t.deflector,std::memory_order_relaxed);
+    stream_->hoist.store(t.hoist,std::memory_order_relaxed);
+    stream_->stones.store(t.stoneSerial,std::memory_order_relaxed);
+    stream_->blowerMiss.store(t.misfire,std::memory_order_relaxed);
+    stream_->rotor.store({t.fanRpm,0,EncodeUnit(t.toolLoad)},std::memory_order_relaxed);
+    stream_->blower.store({t.rpm,EncodeUnit(t.throttle),EncodeUnit(t.combustionLoad)},std::memory_order_release);
 }
 
 VehicleEngineAudio::Status VehicleEngineAudio::CurrentStatus() const noexcept {

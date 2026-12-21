@@ -184,12 +184,11 @@ Plan Generate(const Definition& d){
     }
     return plan;
 }
-namespace {
 std::filesystem::path CurrentSave(const std::filesystem::path& legacy){
+    if(legacy.empty())return {};
     auto current=legacy;
     current.replace_extension(".v2.json");
     return current;
-}
 }
 
 Plan Load(const std::filesystem::path& path,const Definition& d){

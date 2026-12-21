@@ -67,7 +67,8 @@ namespace OASIS {
         const auto local=XMVectorSet(bounds.x*s.x,bounds.y*s.y,bounds.z*s.z,0.f);
         const auto center=XMVector3Rotate(local,XMVectorSet(q.x,q.y,q.z,q.w));
         const auto& p=instance.positionRadius;
-        return {p.x+XMVectorGetX(center),p.y+XMVectorGetY(center),p.z+XMVectorGetZ(center),
+        const auto& low=instance.positionLow;
+        return {p.x+(low.x+XMVectorGetX(center)),p.y+(low.y+XMVectorGetY(center)),p.z+(low.z+XMVectorGetZ(center)),
             bounds.w*std::max({std::abs(s.x),std::abs(s.y),std::abs(s.z)})};
     }
 

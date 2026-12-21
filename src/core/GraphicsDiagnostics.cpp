@@ -5,6 +5,7 @@
 namespace OASIS {
     void DiagnosticLine(const char*) noexcept;
     bool RtxTimelineEnabled() noexcept;
+    bool EmptyCostEnabled() noexcept;
     void RtxTimelineRecord(const char*) noexcept;
     void Graphics::SetCutDiagnostic(bool enabled){impl_->cutDiagnosticEnabled=enabled;}
     void Graphics::SetOpticalDiagnostic(bool enabled){impl_->opticalDiagnosticEnabled=enabled;}
@@ -172,7 +173,7 @@ namespace OASIS {
             if(valid){
                 // Use existing resolved timestamp pairs and queue calibration.
                 // No added query, GPU wait, Map or submission.
-                if(RtxTimelineEnabled()&&sample.directPassMask!=0){
+                if(RtxTimelineEnabled()&&(sample.directPassMask!=0||EmptyCostEnabled())){
                     constexpr const char* queueNames[]={"copy","compute","direct"};
                     for(uint32_t q=0;q<GraphQueueCount;++q){
                         if(!timerQueues[q].calibrationValid||!timerQueues[q].frequency)continue;
@@ -198,6 +199,18 @@ namespace OASIS {
                         if(a.second<=b.second)++d;else ++c;
                     }
                     timings.directComputeOverlapMs=float(overlap);
+                }
+                if(EmptyCostEnabled()){
+                    char line[512];
+                    std::snprintf(line,sizeof(line),
+                        "empty_cost_gpu frame=%llu xr=%llu cpu_prepare_render_ms=%.6f direct_ms=%.6f compute_ms=%.6f copy_ms=%.6f frame_span_ms=%.6f present_pass_ms=%.6f direct_batches=%u compute_batches=%u copy_batches=%u calibrated=%u",
+                        static_cast<unsigned long long>(sample.renderFrame),static_cast<unsigned long long>(sample.diagnosticFrame),
+                        sample.cpuMs,sample.counts[QI(GraphQueue::Direct)]?queueMs[QI(GraphQueue::Direct)]:0.f,
+                        sample.counts[QI(GraphQueue::Compute)]?queueMs[QI(GraphQueue::Compute)]:0.f,
+                        sample.counts[QI(GraphQueue::Copy)]?queueMs[QI(GraphQueue::Copy)]:0.f,
+                        timings.gpuFrameSpanMs,timings.PassMs(DirectGpuPass::Present),
+                        sample.counts[QI(GraphQueue::Direct)],sample.counts[QI(GraphQueue::Compute)],sample.counts[QI(GraphQueue::Copy)],unsigned(calibrated));
+                    RtxTimelineRecord(line);
                 }
                 if(diagnosticSample){
                     dlssDiagnostic.gpuFrame=sample.diagnosticFrame;

@@ -529,7 +529,10 @@ void RayBuildMain(uint3 id:SV_DispatchThreadID){
     // and MG2 CLAS. FORCE_NON_OPAQUE would re-test known opaque microtriangles.
     const bool omm=(i.flags&OASIS_INSTANCE_FOREST)!=0u&&material.extra.y==1u;
     uint flags=rayCullDisabled|(material.extra.y==0u?rayForceOpaque:(omm?0u:rayForceNonOpaque));
-    rays.Store4(offset,asuint(float4(x.x,y.x,z.x,i.positionRadius.x)));rays.Store4(offset+16,asuint(float4(x.y,y.y,z.y,i.positionRadius.y)));rays.Store4(offset+32,asuint(float4(x.z,y.z,z.z,i.positionRadius.z)));rays.Store4(offset+48,uint4(index|(mask<<24),flags<<24,blas));
+    // traceBase.w marks the ordinary, rebased planetary TLAS. The PTLAS
+    // packer keeps its own partition-local split translation.
+    precise float3 translation=(i.positionRadius.xyz-(traceBase.w!=0.f?traceBase.xyz:0.f))+i.positionLow.xyz;
+    rays.Store4(offset,asuint(float4(x.x,y.x,z.x,translation.x)));rays.Store4(offset+16,asuint(float4(x.y,y.y,z.y,translation.y)));rays.Store4(offset+32,asuint(float4(x.z,y.z,z.z,translation.z)));rays.Store4(offset+48,uint4(index|(mask<<24),flags<<24,blas));
 }
 // NVAPI_D3D12_BUILD_RAYTRACING_PARTITIONED_TLAS_OP_ARG_WRITE_INSTANCE.
 // Pack only the dirty stable slots; no readback of instance descriptors.
@@ -553,6 +556,15 @@ void PtlasPackMain(uint3 id:SV_DispatchThreadID){
         tail=rays.Load4(src+48u);
     }
     uint mask=tail.x>>24u;
+    StructuredBuffer<float4> centers=ResourceDescriptorHeap[param2];
+    const float4 partitionOrigin=centers[slot>>8u];
+    precise float3 localPosition=asfloat(uint3(a.w,b.w,c.w))-partitionOrigin.xyz;
+    if(mask!=0u){
+        const uint renderIndex=RenderInstanceForRay(slot);
+        GpuInstance part=LoadInstanceStable(renderIndex);
+        localPosition=(part.positionRadius.xyz-partitionOrigin.xyz)+part.positionLow.xyz;
+    }
+    a.w=asuint(localPosition.x);b.w=asuint(localPosition.y);c.w=asuint(localPosition.z);
     output.Store4(dst,a);output.Store4(dst+16u,b);output.Store4(dst+32u,c);
     output.Store4(dst+48u,uint4(0,0,0,0));output.Store2(dst+64u,uint2(0,0));
     output.Store4(dst+72u,uint4(slot,mask,tail.y&0xffffffu,tail.y>>24u));

@@ -1,9 +1,11 @@
 #include "common.hlsli"
+#include "../src/core/OceanDepth.h"
 #include "camera_visibility.hlsli"
 #include "cut_ray.hlsli"
 #include "solar_visibility.hlsli"
 #include "weather.hlsli"
 #include "matrix_core.hlsli"
+#include "earth_soil.hlsli"
 #ifndef OASIS_MATERIAL_MASK
 #define OASIS_MATERIAL_MASK -1
 #endif
@@ -137,15 +139,48 @@ float3 CameraMeshWorld(Vertex v,GpuInstance inst,uint view,float3 restWorld){
     return world;
 }
 
+// Keep the rotated vertex local until the common eye translation has
+// cancelled. All rigid mesh passes use the same order of operations.
+float4 CameraClip(Vertex v,GpuInstance inst,uint view,float3 world){
+    if(eyeLow[view].w==0.f)return mul(float4(world,1),vp[view]);
+    precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)+(inst.positionLow.xyz-eyeLow[view].xyz);
+    precise float3 relative=anchor+Rotate(v.position*inst.scale.xyz,inst.rotation);
+#if !OASIS_SHUTTLE_CRT
+    if(WeatherParticleId(inst.id)||(inst.flags&(ShuttleSpeedDustFlag|OASIS_INSTANCE_FOREST_INSECTS|OASIS_INSTANCE_GHOST_VISIBLE))!=0u)
+        relative=(world-eye[view].xyz)-eyeLow[view].xyz;
+    else
+#endif
+    if((inst.flags&OASIS_INSTANCE_FOREST)!=0u)
+        relative+=world-World(v.position,inst);
+    precise float4 clip=mul(float4(relative,0.f),vp[view]);
+    clip.z+=eyeLow[view].w;
+    return clip;
+}
+
+#if !OASIS_SHUTTLE_CRT
+// Only weather vertices can carry an eye-zero-relative position.
+// Ordinary scene vertices never depend on the opposite eye.
+float4 WeatherClip(Vertex v,GpuInstance inst,uint view,float3 world){
+    if(inst.id<0x53000004u)return CameraClip(v,inst,view,world);
+    if(eyeLow[view].w==0.f)return mul(float4(world+eye[0].xyz,1),vp[view]);
+    precise float3 relative=world+(eye[0].xyz-eye[view].xyz)+(eyeLow[0].xyz-eyeLow[view].xyz);
+    precise float4 clip=mul(float4(relative,0.f),vp[view]);
+    clip.z+=eyeLow[view].w;
+    return clip;
+}
+#endif
+
 float4 WorldMeshletSphere(GpuInstance instance,float4 local){
     const float3 scale=abs(instance.scale.xyz);
     return float4(World(local.xyz,instance),local.w*max(scale.x,max(scale.y,scale.z))+0.00291262136f+(weatherParams.x>0.f&&(instance.flags&OASIS_INSTANCE_FOREST)!=0u&&(instance.flags&(OASIS_INSTANCE_METRIC_BARK|OASIS_INSTANCE_FOREST_INSECTS))==0u?.23f:0.f));
 }
-bool MeshletSphereInAnyView(float4 sphere){
-    const float4 center=float4(sphere.xyz,1.f);
+bool MeshletSphereInAnyView(float4 sphere,float3 anchor,float3 offset){
     const float radius=sphere.w;
     // The mesh output counts and triangle indices are shared by all view instances.
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
+        const float3 eyeCenter=eyeLow[eyeIndex].w==0.f?sphere.xyz:
+            ((anchor-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+offset;
+        const float4 center=float4(eyeCenter,1.f);
         bool inside=true;
         [unroll]for(uint plane=0;plane<6u;++plane)
             inside=inside&&(dot(center,meshletClipPlanes[eyeIndex][plane])>=-radius);
@@ -156,7 +191,9 @@ bool MeshletSphereInAnyView(float4 sphere){
 bool PagedMeshletInAnyView(GpuInstance instance,uint meshlet){
     [branch]if(!IsForestPage(instance.mesh)||(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
     StructuredBuffer<float4> bounds=ResourceDescriptorHeap[DomainResource(ResourceDomainMeshes,Mg2Bounds)];
-    return MeshletSphereInAnyView(WorldMeshletSphere(instance,bounds[meshlet]));
+    const float4 local=bounds[meshlet];
+    return MeshletSphereInAnyView(WorldMeshletSphere(instance,local),instance.positionRadius.xyz,
+        Rotate(local.xyz*instance.scale.xyz,instance.rotation));
 }
 
 [outputtopology("triangle")]
@@ -214,7 +251,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
                 const float2 corner=k==0u?float2(-.8f,-1.f):k==1u?float2(.8f,-1.f):float2(0.f,1.f);
                 const float3 world=WeatherParticlePosition(f,corner);
                 const uint j=first+k;
-                precise float4 clipPosition=mul(float4(world,1),vp[view]);
+                precise float4 clipPosition=WeatherClip(seed,inst,view,world);
                 verts[j].position=clipPosition;
                 verts[j].world=world;verts[j].normal=float3(0,1,0);
                 verts[j].uv=corner;verts[j].uv1=seed.uv1;
@@ -239,7 +276,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
         const float3 restWorld=World(v.position,inst);
         const float3 world=CameraMeshWorld(v,inst,view,restWorld);
         // Match the depth prepass even when color also uses the rest position.
-        precise float4 clipPosition=mul(float4(world,1),vp[view]);
+        precise float4 clipPosition=CameraClip(v,inst,view,world);
         verts[vertex].position=clipPosition;
         verts[vertex].world=world;
         verts[vertex].normal=normalize(Rotate(v.normal/
@@ -403,13 +440,16 @@ bool DepthMeshletVisible(GpuInstance inst,uint index){
     // Both tests used to transform the same immutable MG2 bound separately.
     const float4 sphere=WorldMeshletSphere(inst,local);
     if(paged&&(dimensions.w&VisibilityMeshletFrustumBypass)!=0u)return true;
-    if(paged&&!MeshletSphereInAnyView(sphere))return false;
+    if(paged&&!MeshletSphereInAnyView(sphere,inst.positionRadius.xyz,Rotate(local.xyz*inst.scale.xyz,inst.rotation)))return false;
     [loop]for(uint eyeIndex=0;eyeIndex<ViewCount;++eyeIndex){
         const float3 delta=sphere.xyz-eye[eyeIndex].xyz;
         const float reach=sphere.w+.28f;
         if(dot(delta,delta)<=reach*reach)return true;
         float2 lo,hi;float nearest;
-        if(Frustum(sphere,eyeIndex,lo,hi,nearest)&&
+        bool inside;
+        if(RigidEyeBounds(inst,eyeIndex))inside=RigidFrustum(inst,local,eyeIndex,lo,hi,nearest);
+        else inside=Frustum(sphere,eyeIndex,lo,hi,nearest);
+        if(inside&&
            ((dimensions.w&VisibilityMeshletHiZBypass)!=0u||!Occluded(lo,hi,nearest,eyeIndex)))
             return true;
     }
@@ -471,9 +511,11 @@ void DepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
         }
         float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
-        if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
+        if(WeatherParticleId(inst.id))
+            verts[vertex].position=WeatherClip(v,inst,view,WeatherParticleVertex(v,inst));
+        else
 #endif
-        verts[vertex].position=mul(float4(world,1),vp[view]);
+            verts[vertex].position=CameraClip(v,inst,view,world);
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;
 #if OASIS_MATERIAL_MASK == 64
@@ -538,9 +580,11 @@ void DepthSeedMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
         }
         float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
-        if(WeatherParticleId(inst.id))world=WeatherParticleVertex(v,inst);
+        if(WeatherParticleId(inst.id))
+            verts[vertex].position=WeatherClip(v,inst,view,WeatherParticleVertex(v,inst));
+        else
 #endif
-        verts[vertex].position=mul(float4(world,1),vp[view]);
+            verts[vertex].position=CameraClip(v,inst,view,world);
 #if OASIS_MATERIAL_MASK == 64
         verts[vertex].uv=v.uv*InstanceSurfaceUVScale(inst);verts[vertex].uv1=v.uv1;
         verts[vertex].material=inst.material;
@@ -638,7 +682,7 @@ float StaticShadow(float3 p,Light light,uint slot) {
     Texture2D<float> atlas=ResourceDescriptorHeap[ShadowAtlas];SamplerComparisonState comparison=SamplerDescriptorHeap[1];
     [unroll]for(int y=-1;y<=1;y++)[unroll]for(int x=-1;x<=1;x++){float2 q=clamp(uv+float2(x,y)/512,.5/512,1-.5/512);result+=atlas.SampleCmpLevelZero(comparison,(q+tile)/float2(6,4),ndc.z+.0006);}return result/9;
 }
-float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=OpticalNoSample,
+float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light light,uint index,uint opticalSample=OpticalNoSample,
                  uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
                   float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f) {
     // Derivatives are evaluated by the caller; helpers have no color output.
@@ -654,11 +698,12 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
         ghostRay.Direction=delta/reach;ghostRay.TMin=.012f;ghostRay.TMax=reach-.012f;
         RaytracingAccelerationStructure ghostScene=ResourceDescriptorHeap[TLAS];
         RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> ghostQuery;
-        ghostQuery.TraceRayInline(ghostScene,RAY_FLAG_NONE,OASIS_RAY_GHOST_PROXY,ghostRay);
+        RayDesc localTrace=ghostRay;localTrace.Origin=tracePoint+n*.012f;
+        ghostQuery.TraceRayInline(ghostScene,RAY_FLAG_NONE,OASIS_RAY_GHOST_PROXY,localTrace);
         while(ghostQuery.Proceed()){}
         return ghostQuery.CommittedStatus()==COMMITTED_TRIANGLE_HIT?.22f:1.f;
     }
-    bool directional=((uint)light.parameters.z&2)!=0;float3 direction=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;float distance=directional?timing.y:length(direction);
+    bool directional=((uint)light.parameters.z&2)!=0;float3 direction=lightDelta;float distance=directional?timing.y:length(direction);
     int slot=(int)light.parameters.y;
     const bool sun=HasGlobalSun&&index==LightCount&&slot<0;
     // The BRDF is evaluated with the mapped shading normal in ShadeLight.
@@ -702,12 +747,14 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
             OpticalCount(opticalSample,31u);
         // A missing receiver is handled by the pre-existing material wave
         // sharing path. Exact mode and live cut tracing remain untouched.
+        ray.Origin=tracePoint+visibilityNormal*0.0582524271f;
         return AdaptiveSolarVisibility(ray,receiver,receiverMaterial,visibilityNormal,
             footprint,screen,view,opticalSample);
     }
     if(sun)OpticalCount(opticalSample,2u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,ray);
+    RayDesc localTrace=ray;localTrace.Origin=tracePoint+visibilityNormal*0.0582524271f;
+    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
@@ -751,7 +798,8 @@ float MicroVisibility(float3 p,float3 geometricNormal,Light source,float3 l,floa
     RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH|RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     OpticalCount(sampleIndex,39u);
-    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut)|OASIS_RAY_GHOST_PROXY,ray);
+    RayDesc localTrace=ray;localTrace.Origin-=traceBase.xyz;
+    q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(3u,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
@@ -780,9 +828,9 @@ float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 
     }
     return result;
 }
-float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
+float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
                   uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
-                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f){
+                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f,float2 coat=float2(0,1)){
 
 
     if(light.colorPower.w<=0||all(light.colorPower.rgb==0))return 0;
@@ -797,7 +845,13 @@ float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,floa
         roomRadiance+=float4(irradiance,1.f);
     }
     bool directional=((uint)light.parameters.z&2)!=0;
-    float3 delta=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;
+    precise float3 delta=directional?-light.directionOuter.xyz:light.positionRadius.xyz-p;
+    if(index==mobileLamps.x||index==mobileLamps.y){
+        const float3 partOffset=shuttleLamp[index==mobileLamps.x?0u:1u].xyz;
+        delta=((shuttleOrigin.xyz-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+(partOffset-fromEye);
+    }else if(index==mobileLamps.z){
+        delta=((roadOrigin.xyz-eye[eyeIndex].xyz)-eyeLow[eyeIndex].xyz)+(roadLamp.xyz-fromEye);
+    }
     if(diffuseTransmission<=0.f&&dot(n,delta)<=0.f)return bounce;
 
 
@@ -813,15 +867,21 @@ float3 ShadeLight(float3 p,float3 base,float roughness,float metal,float3 n,floa
         float ratioSquared=ratio*ratio;
         float fade=saturate(1-ratioSquared*ratioSquared);
         falloff=fade*fade/max(16.9667263f,distanceSquared);
-        if(!room&&light.directionOuter.w<-1.5f)falloff*=ShuttleRoadMask(p,light.positionRadius.xyz,light.directionOuter.xyz)*lerp(.4f,1.f,smoothstep(10.f,45.f,distance));
+        if(!room&&light.directionOuter.w<-1.5f)falloff*=ShuttleRoadMask(-delta,float3(0,0,0),light.directionOuter.xyz)*lerp(.4f,1.f,smoothstep(10.f,45.f,distance));
         else if(!room&&light.directionOuter.w>-1)
             falloff*=saturate((dot(-direction,light.directionOuter.xyz)-light.directionOuter.w)/max(.00001,light.parameters.x-light.directionOuter.w));
         if(falloff<=0)return bounce;
     }
-    const float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,light.colorPower.rgb*light.colorPower.w*falloff,dielectricF0,diffuseTransmission,specularScale);
+    const float3 incident=light.colorPower.rgb*light.colorPower.w*falloff;
+    float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,incident,dielectricF0,diffuseTransmission,specularScale);
+    // Share the sun visibility test with the underlying paint.
+    [branch]if(coat.x>0.f){
+        const float fc=.04f+.96f*pow(1.f-saturate(dot(v,normalize(v+direction))),5.f);
+        unshadowed=unshadowed*(1.f-coat.x*fc)+coat.x*BRDF(0.f.xxx,coat.y,0.f,n,v,direction,incident,.04f,1.f);
+    }
     if(all(unshadowed<=0.f))return bounce;
     const float3 lightSideNormal=diffuseTransmission>0.f&&dot(n,direction)<0.f?-n:n;
-    float shadow=Visibility(p,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
+    float shadow=Visibility(p,TracePoint(fromEye,eyeIndex),delta,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
     return bounce+unshadowed*shadow;
 }
 
@@ -862,12 +922,15 @@ float UrbanMacro(float3 p){
 struct ColorOut{float4 direct:SV_Target0;float4 reflection:SV_Target1;};
 #if OASIS_SHUTTLE_CRT
 #include "shuttle_crt.hlsli"
+#include "gt94_map.hlsli"
 [earlydepthstencil]
 ColorOut PixelMain(Out i){
     StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];
     ColorOut screen;
     if(solarCacheInfo.w==5u){screen.direct=float4(.5f,.5f,.5f,1.f);screen.reflection=0.f;return screen;}
-    screen.direct=float4(ShuttleCrt(materials[i.material],i.uv,i.uv1,i.crt),1.f);
+    [branch]if(i.crt==0x47543940u||i.crt==0x47543948u)
+        screen.direct=float4(Gt94Map(float2(i.uv.x,1.f-i.uv.y),i.crt==0x47543948u),1.f);
+    else screen.direct=float4(ShuttleCrt(materials[i.material],i.uv,i.uv1,i.crt),1.f);
     screen.reflection=0.f;
     return screen;
 }
@@ -879,8 +942,10 @@ float3 MappedSurfaceNormal(Surface s,float3 n,float3 world,float2 uv0,float2 uv1
     float determinant=duv1.x*duv2.y-duv1.y*duv2.x;
     if(abs(determinant)<=.0000001f)return n;
     float direction=determinant<0?-1:1;
-    float3 tangent=normalize((dp1*duv2.y-dp2*duv1.y)*direction);
-    float3 bitangent=normalize((dp2*duv1.x-dp1*duv2.x)*direction);
+    float3 tangent=(dp1*duv2.y-dp2*duv1.y)*direction;
+    float3 bitangent=(dp2*duv1.x-dp1*duv2.x)*direction;
+    if(dot(tangent,tangent)<1.e-20f||dot(bitangent,bitangent)<1.e-20f)return n;
+    tangent=normalize(tangent);bitangent=normalize(bitangent);
     return normalize(tangent*xy.x+bitangent*xy.y+n*sqrt(saturate(1-dot(xy,xy))));
 }
 #include "reflection_hit.hlsli"
@@ -948,16 +1013,106 @@ void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
     rgb=lerp(rgb,float3(.025f,.028f,.030f)*light,blade);
     alpha=max(alpha,.94f*blade);
 }
+// PATCH-026, cylindrical projection in mm. A rounded, sheared block fits
+// each of the five rows. Only the closest row and one period are evaluated.
+float FourTraxDepression(float2 localUV,float footprint){
+    const float band=round(-localUV.x);
+    if(band>512.f){
+        const float family=floor((band-256.f)/256.f);
+        const float tag=band-256.f*(1.f+family);
+        const bool rear=tag>64.f;
+        const float inset=(tag-(rear?64.f:0.f))*.25f;
+        const float lateral=abs(localUV.y-round(localUV.y))*1000.f;
+        // The rear bus contact spans both casings, with a clear centre gap.
+        const bool coach=family==3.f,bike=family==1.f;
+        const float x=coach&&rear?abs(lateral-140.f):lateral;
+        const float halfWidth=coach?(rear?116.f:131.f):bike?(rear?65.f:55.f):87.5f;
+        const float pitch=coach?61.f:bike?82.f:32.f;
+        const float phase=(localUV.x+band)*1000.f/pitch+x*(bike?.009f:.005f);
+        const float aa=1.f+footprint*450.f;
+        const float notch=abs(phase-round(phase))*pitch;
+        const float channels=abs(frac(x/(coach?48.f:32.f))-.5f)*(coach?48.f:32.f);
+        const float shoulder=1.f-smoothstep(halfWidth-aa,halfWidth+aa,x);
+        const float bars=smoothstep(-aa,aa,notch-(bike?11.f:coach?4.f:2.f));
+        const float ribs=smoothstep(-aa,aa,channels-(bike?4.f:2.5f));
+        return .001f*shoulder*inset*bars*ribs;
+    }
+    // Municipal R4 bars. Match the two staggered sweeps of the GLB tyre,
+    // including the overlapping tips and the falloff at the shoulder.
+    if(band>384.f){
+        const bool large=band>448.f;
+        const float width=large?497.f:320.f;
+        const float repeatLength=large?199.9195f:166.5044f;
+        const float lateral=(localUV.y-round(localUV.y))*1000.f;
+        const float rolling=(localUV.x+band)*1000.f/repeatLength;
+        const float inset=(band-(large?448.f:384.f))*.25f;
+        const float aa=2.5f+footprint*500.f;
+        float relief=0.f;
+        [unroll]for(int i=0;i<2;++i){
+            const float s=i?1.f:-1.f;
+            const float u=(.46f-s*lateral/width)/.51f;
+            const float phase=rolling-.24f*s-.56f*saturate(u);
+            const float endDistance=max(-u,u-1.f)*.51f*width;
+            const float barDistance=(abs(phase-round(phase))-.186f)*repeatLength;
+            const float shoulder=1.f-saturate(u);
+            const float press=max(0.f,inset-17.f*shoulder*shoulder*shoulder);
+            relief=max(relief,press*(1.f-smoothstep(-aa,aa,max(barDistance,endDistance))));
+        }
+        return relief*.001f;
+    }
+    const bool rear=band>320.f;
+    const float depth=(band-(rear?320.f:256.f))*.25f;
+    const float side=(localUV.y-round(localUV.y))*1000.f;
+    const float arc=(localUV.x+band)*1000.f;
+    const float spacing=rear?43.44f:38.61f;
+    const float pitch=rear?76.6046f:61.1773f;
+    const float row=clamp(round(side/spacing),-2.f,2.f);
+    const bool outer=abs(row)>1.5f;
+    const bool middle=abs(row)<.5f;
+    const float across=side-row*spacing;
+    const float offset=rear?(middle?-37.76f:(row<0.f?(outer?-30.45f:4.17f):(outer?36.53f:-5.46f))):
+        (middle?0.f:(row<0.f?(outer?5.92f:-27.74f):(outer?-1.82f:25.69f)));
+    const float shear=middle?-.18f:-sign(row)*(rear?1.0f:.44f);
+    const float u=arc-offset-shear*across;
+    const float along=u-pitch*round(u/pitch);
+    const float2 extent=rear?float2(middle?17.f:15.6f,outer?16.5f:23.4f):
+                              float2(middle?15.f:13.9f,outer?12.7f:14.3f);
+    const float2 q=abs(float2(across,along))-extent+5.f;
+    const float dist=length(max(q,0.f))+min(max(q.x,q.y),0.f)-5.f;
+    const float pressed=max(depth-(outer?6.f:0.f),0.f);
+    const float edge=3.f+footprint*500.f;
+    return pressed*(1.f-smoothstep(-edge,edge,dist))*.001f;
+}
+void ShadeFourTrax(float2 localUV,float3 fromEye,float footprint,inout float3 base,inout float3 n){
+    const float d=FourTraxDepression(localUV,footprint);
+    const float fade=1.f-smoothstep(.003f,.018f,footprint);
+    // Surface gradient of negative height. Normal perturbation is local to
+    // the hit, with no change to silhouettes, support, or shadow geometry.
+    const float3 r1=cross(ddy(fromEye),n),r2=cross(n,ddx(fromEye));
+    const float det=dot(ddx(fromEye),r1);
+    const float3 grad=ddx(d)*r1+ddy(d)*r2;
+    const float scale=sign(det)/max(abs(det),1.e-12f);
+    n=normalize(n+grad*(scale*.45f*fade));
+    base*=1.f-.23f*saturate(d*75.f)*fade;
+}
+
 // The prepass writes depth. Color passes only read it, including alpha-masked surfaces.
 [earlydepthstencil]
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     
-    StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;float3 v=normalize(eye[i.view].xyz-i.world);
+    StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;
+    const float3 fromEye=eyeLow[i.view].w!=0.f?
+        EyeVector(i.position.xy/float2(Width,Height),i.position.z,i.view):i.world-eye[i.view].xyz;
+    float3 v=normalize(-fromEye);
     const uint prism=solarCacheInfo.w;
     // The particle material is already unlit and untextured. Preserve its
     // exact existing color/alpha/reflection output without derivatives,
     // material optics, light-list traversal or PBR work.
     [branch]if(WeatherParticleId(i.receiver)&&prism==0u){
+        if(i.receiver>=0x53000004u){
+            alpha*=weatherParams.y*saturate(1.f-abs(i.uv.y)*.85f);
+            base*=max(.04f,SkyAmbient());
+        }
         ColorOut weather;weather.direct=float4(base+emission,saturate(alpha));
         weather.reflection=float4(0.f,0.f,0.f,saturate(alpha));return weather;
     }
@@ -969,11 +1124,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         minimal.reflection=0.f;return minimal;
     }
     // Derivatives before divergent material/ray branches, in the actual per-eye render space.
-    const float2 worldDerivatives=float2(length(ddx(i.world)),length(ddy(i.world)));
+    const float2 worldDerivatives=float2(length(ddx(fromEye)),length(ddy(fromEye)));
     [branch]if(s.extra.w==16u){
         // UV gradients recover the moving fragment's tangent frame. Both
         // virtual layers follow the same world-space depth in stereo.
-        const float3 px=ddx(i.world),py=ddy(i.world);
+        const float3 px=ddx(fromEye),py=ddy(fromEye);
         const float2 ux=ddx(i.uv),uy=ddy(i.uv);
         const float det=dot(px,cross(py,n));
         float2 parallax=0.f;
@@ -987,10 +1142,29 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         core.reflection=0.f;return core;
     }
     // Hydro map is immutable and shared by both eyes; no camera-relative biome.
-    const bool hydro=s.extra.w==17u;
+    const bool earthSoil=s.extra.w==19u;
+    // Only dry, detailed triangles can carry a tread contact. Restore
+    // their authored coast and biome before evaluating the normal ground path.
+    const float2 printUV=i.uv1;
+    const bool printed=earthSoil&&(printUV.y>17.5f||round(printUV.y)==2.f||round(printUV.y)==16.f||round(printUV.y)==14.f)&&
+        printUV.x< -256.5f&&printUV.x> -1279.5f;
+    if(printed)i.uv1=float2(-100.f,round(printUV.y));
+    const bool barren=earthSoil&&EarthBarren(i.uv1.y);
+    const bool receptionSoil=s.extra.w==18u;
+    if(receptionSoil)s.extra.w=14u;
+    const bool hydro=s.extra.w==17u||earthSoil;
     float2 hydroSample=0.f;
+    float soilRoughness=.97f;
     if(hydro){
-        hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
+        // Exterior soil carries signed coast in metres. Do not stretch
+        // the campus texture's outermost texels across the planet.
+        if(earthSoil||i.uv1.y>.5f){
+            float coast=i.uv1.x;
+            float wet=saturate(.5f+coast/max(fwidth(coast),.001f));
+            hydroSample=float2(wet,wet*(OceanDepth(coast)/12.f));
+        }else if(s.emissive!=0xffffffffu){
+            hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
+        }
         // Continue through the original scanned-soil path on dry pixels.
         s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;
     }
@@ -1092,7 +1266,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     if(s.extra.w==3u||s.extra.w==4u){
         const bool crtGlass=s.extra.w==4u;
-        if(s.normal!=0xffffffffu)n=MappedSurfaceNormal(s,n,i.world,i.uv,i.uv1);
+        if(s.normal!=0xffffffffu)n=MappedSurfaceNormal(s,n,fromEye,i.uv,i.uv1);
         const float sharpness=exp2(-2.f*(AuthorRoughness(s,roughness,i.uv,false)-roughness));
         float4 glassTexture=1.f;
         if(s.albedo!=0xffffffffu)glassTexture=SampleMaterial(s.albedo,s,0,i.uv,i.uv1);
@@ -1131,11 +1305,41 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     surfaceUV=UrbanHeightUV(s,surfaceUV,i.world,n,v);
 #endif
 #if OASIS_MATERIAL_MASK < 0
-    if(s.albedo!=0xffffffff){float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
+    if(!barren&&s.albedo!=0xffffffff){float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #elif (OASIS_MATERIAL_MASK & 1)
-    {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
+    if(!barren){float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
+    if(barren)base=EarthBarrenColor(i.uv1.y,i.uv,soilRoughness);
+    else if(earthSoil)base=EarthSoilColor(base,i.uv1.y);
+    if(barren){
+        // World-locked, filtered grain. No geometric displacement, extra
+        // texture allocations or high-frequency specular sparkles.
+        const float3 phase=(frac(eye[i.view].xyz/256.f)*256.f)+eyeLow[i.view].xyz+fromEye;
+        const float3 axis=abs(radialAir.xyz);
+        const float2 p=axis.y>=axis.x&&axis.y>=axis.z?phase.xz:axis.x>=axis.z?phase.yz:phase.xy;
+        const float footprint=max(worldDerivatives.x,worldDerivatives.y);
+        const bool snow=round(i.uv1.y)==16.f||round(i.uv1.y)==22.f;
+        const float med=EarthPeriodicPigment(p*4.f,1023);
+        const float fine=EarthPeriodicPigment(p*32.f,8191);
+        const float mediumWeight=1.f-smoothstep(.035f,.20f,footprint);
+        const float fineWeight=1.f-smoothstep(.008f,.028f,footprint);
+        base*=1.f+(med-.5f)*mediumWeight*(snow?.10f:.19f)+(fine-.5f)*fineWeight*(snow?.07f:.12f);
+    }
+    if(receptionSoil){
+        const float3 axis=abs(n);
+        const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:
+                          axis.x>=axis.z?i.world.yz:i.world.xy;
+        const float2 d=abs(grid-1000.f*round(grid/1000.f));
+        const float edge=min(d.x,d.y);
+        const float width=max(max(worldDerivatives.x,worldDerivatives.y),.02f);
+        const float road=1.f-smoothstep(5.f-width,5.f+width,edge);
+        const float3 grass=base*float3(.55f,1.08f,.42f);
+        const float grit=.035f*frac(sin(dot(floor(grid*5.f),float2(12.9898f,78.233f)))*43758.5453f);
+        const float3 asphalt=float3(.055f,.06f,.063f)+grit;
+        base=lerp(grass,asphalt,road);
+        roughness=lerp(roughness,.94f,road);
+    }
     if(s.extra.y==1u){
         // POM modifies material appearance, not the depth silhouette.
         // Ordinary foliage and other cutouts reuse the existing albedo sample.
@@ -1145,11 +1349,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     if(s.extra.y!=2u)alpha=1.f;
 #if OASIS_MATERIAL_MASK < 0
-    if(s.normal!=0xffffffff)n=MappedSurfaceNormal(s,n,i.world,surfaceUV,i.uv1);
+    if(!barren&&s.normal!=0xffffffff)n=MappedSurfaceNormal(s,n,fromEye,surfaceUV,i.uv1);
 #elif (OASIS_MATERIAL_MASK & 2)
-    n=MappedSurfaceNormal(s,n,i.world,surfaceUV,i.uv1);
+    if(!barren)n=MappedSurfaceNormal(s,n,fromEye,surfaceUV,i.uv1);
 #endif
-    if(s.procedural.y>0){
+    if(!barren&&s.procedural.y>0){
         float3 q=i.world*s.procedural.y*6.2831853;float footprint=max(length(ddx(q)),length(ddy(q)));float filtered=exp(-footprint*footprint*.08);
         float3 gradient=float3(cos(q.x)*sin(q.z*.79),cos(q.y*.83)*sin(q.x*.71),cos(q.z*.79)*sin(q.y*.83));
         n=normalize(n+(gradient-n*dot(gradient,n))*s.procedural.x*filtered);
@@ -1162,9 +1366,9 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     float surfaceAo=1.;
 #if OASIS_MATERIAL_MASK < 0
-    if(s.metalRough!=0xffffffff){
+    if(!barren&&s.metalRough!=0xffffffff){
 #elif (OASIS_MATERIAL_MASK & 4)
-    {
+    if(!barren){
 #endif
 #if OASIS_MATERIAL_MASK < 0 || (OASIS_MATERIAL_MASK & 4)
         float4 sample=SampleMaterial(s.metalRough,s,2,surfaceUV,i.uv1);
@@ -1172,7 +1376,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         if(s.extra.w==2)surfaceAo=lerp(1.,sample.r,.82);
     }
 #endif
-    if(s.parameters.w>0){
+    if(!barren&&s.parameters.w>0){
         float variation=UrbanMacro(i.world)*s.parameters.w;
         base*=1.+variation;
         roughness=saturate(roughness*(1.-variation*.45));
@@ -1192,6 +1396,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         roughness=lerp(roughness,s.extra.w==12u?.26f:.43f,wet);
         s.opticalPolicy.y=lerp(s.opticalPolicy.y,.04f,wet);
     }
+    [branch]if(printed&&soilRoughness>.5f&&pixelWidth<.018f)ShadeFourTrax(printUV,fromEye,pixelWidth,base,n);
     // PBR plaster must not reflect like varnished metal even when a scanned
     // roughness map contains local dark texels.
     if(s.extra.w==9u)roughness=max(roughness,.82f);
@@ -1211,7 +1416,14 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         slope+=.026f*f2*float2(.71f,-.71f)*cos(dot(p,float2(20.f,-20.f))-t*4.2f);
         slope+=.018f*f2*float2(.94f,.34f)*cos(dot(p,float2(36.f,13.f))+t*5.1f);
         const float3 up=normalize(i.normal);
-        const float3 waterNormal=normalize(up+float3(slope.x,0.f,slope.y));
+        float3 ripple=float3(slope.x,0.f,slope.y);
+        if(i.uv1.y>.5f){
+            // Rotate the slope from campus up to the local radial normal.
+            float signY=up.y>-.999999f?1.f:-1.f;
+            float k=dot(up.xz,slope)/(1.f+signY*up.y);
+            ripple-=float3(up.x,up.y+signY,up.z)*k;
+        }
+        const float3 waterNormal=normalize(up+ripple);
         const float3 transmit=exp(-float3(1.55f,.78f,.52f)*depth/max(.35f,abs(dot(up,v))));
         const float3 deep=float3(.009f,.025f,.038f);
         const float3 waterBase=deep+base*transmit*.35f;
@@ -1234,13 +1446,14 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         emission*=atmosphereParams.y*(.9+.1*alignment);
     }
 #if OASIS_MATERIAL_MASK < 0
-    occlusion=(s.extra.x==0xffffffff?1:
+    occlusion=(barren||s.extra.x==0xffffffff?1:
         lerp(1,SampleMaterial(s.extra.x,s,4,surfaceUV,i.uv1).r,s.opacity.z))*surfaceAo;
 #elif (OASIS_MATERIAL_MASK & 16)
-    occlusion=lerp(1,SampleMaterial(s.extra.x,s,4,surfaceUV,i.uv1).r,s.opacity.z)*surfaceAo;
+    occlusion=barren?1.f:lerp(1,SampleMaterial(s.extra.x,s,4,surfaceUV,i.uv1).r,s.opacity.z)*surfaceAo;
 #else
     occlusion=surfaceAo;
 #endif
+    if(barren){roughness=soilRoughness;metal=0.f;occlusion=1.f;}
     } // Full material path.
     // Last implicit-LOD material sample and all derivatives are above.
     // Helpers have no render-target contribution: no light-list traversal,
@@ -1248,16 +1461,45 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     [branch]if(IsHelperLane()){
         ColorOut helper;helper.direct=0.f;helper.reflection=0.f;return helper;
     }
-    float3 color=base*(.026+.018*saturate(n.y))*occlusion*SkyAmbient()+emission;
+    const uint finish=s.extra.w;
+    const bool vehicle=finish>=32u&&finish<=45u;
+    float2 coat=float2(0.f,1.f);
+    [branch]if(vehicle){
+        if(finish==32u||finish==33u||finish==36u){
+            coat=float2(vehicleFinish.x*s.opticalLayers.x,s.opticalLayers.y);
+            // Painted steel rims retain their enamel under the wheel gloss.
+            if(finish==36u)roughness=lerp(roughness,min(roughness,.23f),vehicleFinish.z);
+            if(finish==32u){
+                // Candy flake base shifts to forest green below the shoulder.
+                const float skyFacing=smoothstep(-.45f,.85f,SkyVertical(n));
+                base*=lerp(1.f.xxx,lerp(float3(.26f,.54f,.72f),float3(1.52f,1.43f,1.f),skyFacing),coat.x);
+                metal=lerp(metal,.32f,coat.x);
+                roughness=lerp(roughness,.32f,coat.x);
+            }
+        }else if(finish==34u||finish==35u){
+            roughness=lerp(roughness,min(roughness,finish==34u?.145f:.26f),vehicleFinish.z);
+        }else if(finish>=40u){
+            const float warmth=finish==40u?vehicleTyres.x:finish==41u?vehicleTyres.y:
+                finish==42u?vehicleWeather.z:finish==43u?vehicleTyres.z:finish==44u?vehicleTyres.w:vehicleWeather.x;
+            const float sheen=vehicleFinish.w*warmth;
+            roughness=lerp(roughness,.37f,sheen);
+            base*=1.f-.19f*sheen;
+        }
+    }
+    float3 color=base*(.026+.018*saturate(SkyVertical(n)))*occlusion*SkyAmbient()+emission;
+    if(barren){
+        const bool snow=round(i.uv1.y)==16.f||round(i.uv1.y)==22.f;
+        color+=base*(snow?float3(.045f,.065f,.105f):float3(.048f,.038f,.034f))*SkyAmbient();
+    }
     // Low-frequency interior ambient fill for plaster and ceiling surfaces.
-    if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(n.y))*occlusion*SkyAmbient();
+    if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(SkyVertical(n)))*occlusion*SkyAmbient();
     if((sphereScene.y!=0u||sphereScene.z!=0u)&&s.extra.w!=7u&&s.extra.w!=9u)color+=base*(.095f*occlusion)*SkyAmbient();
 
 
     if(s.extra.w==2){
 
 
-        float hemisphere=.27+.49*saturate(n.y);
+        float hemisphere=.27+.49*saturate(SkyVertical(n));
         color+=base*occlusion*hemisphere*float3(.32,.39,.52)*SkyAmbient();
     }
     const float specularScale=BarkSpecularScale(s);
@@ -1266,13 +1508,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];
     if(s.extra.w==1)color=base+emission;
     else if(prism==3u){} // PRISM D: skip local light/probe shading, preserve global sun.
-    else if(LightCount<=4){[loop]for(uint index=0;index<LightCount;index++)color+=ShadeLight(i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);}
+    else if(LightCount<=4){[loop]for(uint index=0;index<LightCount;index++)color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);}
     else{
         StructuredBuffer<uint> directionalCount=ResourceDescriptorHeap[DirectionalCount];
         StructuredBuffer<uint> directional=ResourceDescriptorHeap[DirectionalIndices];
         [loop]for(uint j=0;j<directionalCount[0];++j){
             uint index=directional[j];
-            color+=ShadeLight(i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
+            color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
         }
         StructuredBuffer<uint2> clusters=ResourceDescriptorHeap[Clusters];
         StructuredBuffer<uint> indices=ResourceDescriptorHeap[ClusterIndices];
@@ -1286,13 +1528,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
                                             i.world,0.0f);
                 if(index==0xffffffffu)break;
                 if(((uint)lights[index].parameters.z&2u)==0u)
-                    color+=ShadeLight(i.world,base,roughness,metal,n,v,
+                    color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,
                                       lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
             }
         }else{
             [loop]for(uint j=0;j<span.y;++j){
                 uint index=indices[span.x+j];
-                color+=ShadeLight(i.world,base,roughness,metal,n,v,
+                color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,
                                   lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
             }
         }
@@ -1301,9 +1543,9 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 
     if(s.extra.w!=1u&&prism!=3u)color+=ShadeMicroLights(i.world,base,roughness,metal,n,v,normalize(i.normal),s.opticalPolicy.y,diffuseTransmission,specularScale,opticalSample,s.extra.w==15u);
     if(HasGlobalSun&&s.extra.w!=1u)
-        color+=ShadeLight(i.world,base,roughness,metal,n,v,globalSun,LightCount,
+        color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,globalSun,LightCount,
                           s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,
-                          i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z);
+                          i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z,coat);
 
     // Admission and reflected detail are separate. Diffuse materials never
     // request a scene image. Broad finishes use the existing low-frequency
@@ -1345,13 +1587,22 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 opticalEnvironment=s.extra.w==17u?
             lerp(float3(.020f,.034f,.046f),float3(.16f,.23f,.34f),
                  smoothstep(-.1f,.8f,mirrorDirection.y))*SkyAmbient():environment;
-        color+=opticalEnvironment*weight*(1.f-detail);
+        [branch]if(vehicle&&!indoors&&nativeSky.z>0.f){
+            [branch]if(vehicleFinish.y>0.f){
+                const float fc=coat.x*(.04f+.96f*pow(1.f-saturate(dot(n,v)),5.f));
+                const float3 sky=GarageEnvironment(mirrorDirection,lerp(roughness,coat.y,coat.x));
+                color+=sky*(weight*(1.f-fc)+fc)*vehicleFinish.y*occlusion;
+            }
+        }else color+=opticalEnvironment*weight*(1.f-detail);
         [branch]if(detail>0.f){
             reflective=true;
             RayDesc ray;
             ray.Origin=i.world+n*0.0873786407f;ray.Direction=mirrorDirection;
             ray.TMin=0.0873786407f;ray.TMax=reflectionSettings.y;
-            const float4 incident=SharedReflectionIncident(ray,CutRayActive(),i.receiver,i.material,i.view,
+            // Keep the cut query in world space. The hardware ray needs
+            // its bias after rebasing, while centimetres are representable.
+            precise float3 localOrigin=TracePoint(fromEye,i.view)+n*0.0873786407f;
+            const float4 incident=SharedReflectionIncident(ray,localOrigin,CutRayActive(),i.receiver,i.material,i.view,
                 i.position.xy,n,roughness,pixelWidth,coneAngle,coneSpread,footprintPixels,
                 s.extra.y==0u,opticalSample);
             reflection=incident.w>0.f?incident.rgb:opticalEnvironment;

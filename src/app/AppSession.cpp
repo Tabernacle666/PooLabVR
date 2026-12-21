@@ -1,4 +1,6 @@
+#include "EarthGust.h"
 #include "AppSession.h"
+#include <cwchar>
 #include "OasisMetric.h"
 #include "SessionLaunch.h"
 #include "TargetCalibration.h"
@@ -19,8 +21,13 @@
 #include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
 #include "ForestPopulation.h"
+#include "SurfaceSupply.h"
+#include "EarthRoadMask.h"
+#include "ReceptionContent.h"
 #include "Hydrography.h"
 #include "BetaVehicleManager.h"
+#include "HandlingShovel.h"
+#include "VehicleGrassContact.h"
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
 #include "BetaMugGun.h"
@@ -32,6 +39,8 @@
 #include "Feedback.h"
 #include "HapticRuntime.h"
 #include "WeatherAudio.h"
+#include "RadioFeed.h"
+#include "RadioStreets.h"
 #include "LocalProfile.h"
 #include "MaterialProfiles.h"
 #include "ShuttlePilot.h"
@@ -47,6 +56,29 @@
 
 namespace OASIS {
 namespace {
+// Independent of runtime mesh slots. The same geographic overlays as the
+// physical surface classify ocean, inland water, desert and ice.
+TextureData EarthBackdrop(const EarthAtlas& atlas){
+    TextureData map;
+    map.width=4096;map.height=2048;map.mips=1;
+    map.format=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    map.offsets={0};map.bytes.resize(size_t(map.width)*map.height*4);
+    for(uint32_t y=0;y<map.height;++y){
+        const double lat=90.-(double(y)+.5)*180./map.height;
+        for(uint32_t x=0;x<map.width;++x){
+            const double lon=(double(x)+.5)*360./map.width-180.;
+            const auto s=atlas.At(EarthGeo::Coord{lat,lon});
+            // Display RGB sampled over Quebec, plus the sand and snow palettes.
+            const uint32_t rgb=s.Water()?(s.biome==16?0x080e13u:0x0a1015u):
+                s.Ice()?0xbfc6cdu:s.Desert()?0xa97e46u:
+                s.TreeWeight()>=.5f?0x0e240bu:0x14280fu;
+            auto* dst=map.bytes.data()+4*(size_t(y)*map.width+x);
+            dst[0]=std::byte((rgb>>16)&255u);dst[1]=std::byte((rgb>>8)&255u);
+            dst[2]=std::byte(rgb&255u);dst[3]=std::byte{255};
+        }
+    }
+    return map;
+}
 // Only explicit milestones on the render thread extend the MG2 startup deadline.
 thread_local std::atomic<ULONGLONG>* mg2StartupProgress{};
 }
@@ -72,7 +104,7 @@ namespace {
     size_t loopLogSize{};
     std::atomic<bool> loopLogLost{};
     bool bufferLoopLog{};
-    bool rtxVerbose{},rtxTimeline{};
+    bool rtxVerbose{},rtxTimeline{},emptyCost{};
     std::wstring rtxTimelinePath;
     std::vector<char> rtxJournal;
     SRWLOCK rtxJournalLock=SRWLOCK_INIT;
@@ -83,13 +115,14 @@ namespace {
         return GetEnvironmentVariableW(name,value,4)==1&&value[0]==L'1';
     }
     bool TimelineMarker(const char* text) noexcept {
-        constexpr const char* prefixes[]={"etape=","mg2_phase=","lod_extent_prepare=","sf8_publish ","cache_cpu ","startup_checkpoint=","mg2_a13_growth ","lod21_patrimony ","lod_block=","lod_segment ","lod_result=","prism_result=","resultat=","blocage_ms=","reprise=","mg2_a17 valid=","lod23_select_stage ","lod23_territorial_publish ","xr_startup_","gpu_startup ","rtx_stop_request ","erreur=","dred_begin","dred_end"};
+        constexpr const char* prefixes[]={"etape=","mg2_phase=","lod_extent_prepare=","sf8_publish ","cache_cpu ","startup_checkpoint=","mg2_a13_growth ","lod21_patrimony ","lod_block=","lod_segment ","lod_result=","prism_result=","resultat=","blocage_ms=","reprise=","mg2_a17 valid=","lod23_select_stage ","lod23_territorial_publish ","xr_startup_","gpu_startup ","rtx_stop_request ","planet_stage_begin ","planet_stage_end ","planet_warmup_begin","planet_benchmark_complete ","planet_benchmark_end ","erreur=","dred_begin","dred_end"};
         for(const char* prefix:prefixes)if(std::strncmp(text,prefix,std::strlen(prefix))==0)return true;
         return false;
     }
 }
 bool RtxVerboseEnabled() noexcept{return rtxVerbose;}
 bool RtxTimelineEnabled() noexcept{return rtxTimeline;}
+bool EmptyCostEnabled() noexcept{return emptyCost&&rtxTimeline;}
 void RtxTimelineRecord(const char* text) noexcept {
     if(!rtxTimeline)return;
     char prefix[96];
@@ -116,26 +149,33 @@ namespace {
             name,static_cast<unsigned long long>(frame),static_cast<long long>(begin),static_cast<long long>(end));
         RtxTimelineRecord(line);
     }
-    void FlushRtxTimeline() noexcept {
-        if(!rtxTimeline||!TryAcquireSRWLockExclusive(&rtxJournalLock))return;
+    bool FlushRtxTimeline() noexcept {
+        if(!rtxTimeline)return true;
+        if(!TryAcquireSRWLockExclusive(&rtxJournalLock))return false;
+        bool ok=false;
         HANDLE file=CreateFileW(rtxTimelinePath.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
         if(file!=INVALID_HANDLE_VALUE){
             DWORD written=0;
-            const bool ok=WriteFile(file,rtxJournal.data(),DWORD(rtxJournalSize),&written,nullptr)&&written==rtxJournalSize;
+            ok=WriteFile(file,rtxJournal.data(),DWORD(rtxJournalSize),&written,nullptr)&&written==rtxJournalSize;
             if(ok){
                 char footer[100];const int n=std::snprintf(footer,sizeof(footer),"rtx_timeline_lost=%llu\r\n",static_cast<unsigned long long>(rtxJournalLost.load(std::memory_order_relaxed)));
-                if(n>0&&size_t(n)<sizeof(footer)){DWORD ignored=0;WriteFile(file,footer,DWORD(n),&ignored,nullptr);}
+                if(n>0&&size_t(n)<sizeof(footer)){
+                    DWORD footerWritten=0;
+                    ok=WriteFile(file,footer,DWORD(n),&footerWritten,nullptr)&&footerWritten==DWORD(n);
+                }else ok=false;
             }
             CloseHandle(file);
         }
         ReleaseSRWLockExclusive(&rtxJournalLock);
+        return ok;
     }
 }
 void DiagnosticLine(const char* text) noexcept {
     if(diagnosticLogPath.empty()){
-        // BETA freeplay normally has no journal. Preserve only BASALT evidence
-        // in a local, opt-in launcher path; do not enable full session tracing.
-        if(std::strncmp(text,"basalt_",7u)!=0)return;
+        // Preserve startup provenance and the existing DRED crash dump
+        // alongside BASALT, without a per-frame log in freeplay.
+        if(std::strncmp(text,"basalt_",7u)!=0&&std::strncmp(text,"dred_",5u)!=0&&
+           std::strncmp(text,"terrain_start ",14u)!=0&&std::strncmp(text,"continental_forest ",19u)!=0)return;
         wchar_t path[32768]{};
         const DWORD count=GetEnvironmentVariableW(L"OASIS_BASALT_LOG",path,DWORD(std::size(path)));
         if(!count||count>=std::size(path))return;
@@ -165,7 +205,7 @@ void DiagnosticLine(const char* text) noexcept {
 }
 bool FlushDiagnostic() noexcept {
     // Preserve the original diagnostic before the optional timeline.
-    if(!bufferLoopLog||diagnosticLogPath.empty())return true;
+    if(!bufferLoopLog||diagnosticLogPath.empty())return FlushRtxTimeline();
     // Called after render.join(), or on forced termination. Never wait for a stalled writer.
     if(!TryAcquireSRWLockExclusive(&loopLogLock))return false;
     HANDLE file=CreateFileW(diagnosticLogPath.c_str(),GENERIC_WRITE,FILE_SHARE_READ,
@@ -183,8 +223,8 @@ bool FlushDiagnostic() noexcept {
     }
     ReleaseSRWLockExclusive(&loopLogLock);
     // Only existing flush sites; no file IO added to the per-frame path.
-    FlushRtxTimeline();
-    return ok;
+    const bool timelineOk=FlushRtxTimeline();
+    return ok&&timelineOk;
 }
 void DiagnosticFailure(const char* text) noexcept {
     char line[1024];std::snprintf(line,sizeof(line),"erreur=%s\r\n",text);DiagnosticLine(line);
@@ -209,7 +249,14 @@ bool StartDiagnostic(const std::wstring& directory){
     CloseHandle(file);diagnosticLogPath=path;failureSink=DiagnosticFailure;startupCheckpointSink=DiagnosticStartupCheckpoint;
     const auto mode=LaunchSessionMode();
     rtxVerbose=RtxEnvFlag(L"OASIS_RTX_VERBOSE");
-    if(rtxVerbose&&RtxEnvFlag(L"OASIS_RTX_TIMELINE")&&(mode==SessionMode::Lod||mode==SessionMode::Prism)){
+    wchar_t emptyProfile[16]{};
+    wchar_t emptyRadius[16]{};
+    emptyCost=mode==SessionMode::Beta&&RtxEnvFlag(L"OASIS_EMPTY_COST")&&
+        GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_TREE",emptyProfile,DWORD(std::size(emptyProfile)))==5&&
+        std::wcscmp(emptyProfile,L"empty")==0&&
+        GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_KM",emptyRadius,DWORD(std::size(emptyRadius)))==2&&
+        std::wcscmp(emptyRadius,L"10")==0;
+    if(emptyCost||(rtxVerbose&&RtxEnvFlag(L"OASIS_RTX_TIMELINE")&&(mode==SessionMode::Lod||mode==SessionMode::Prism))){
         try{
             std::error_code timelineError;
             std::filesystem::create_directories(std::filesystem::path(directory)/L"rtx",timelineError);
@@ -232,7 +279,7 @@ bool StartDiagnostic(const std::wstring& directory){
     if(mode==SessionMode::Prism)walkLog.resize(32u*1024u*1024u);
     if(mode==SessionMode::Lod||IsBench(mode))walkLog.resize(64u*1024u*1024u);
     DiagnosticLine("OASIS\r\n");
-    if(rtxVerbose)DiagnosticLine(rtxTimeline?"rtx_timeline=enabled\r\n":"rtx_timeline=disabled\r\n");
+    if(rtxVerbose||emptyCost)DiagnosticLine(rtxTimeline?"rtx_timeline=enabled\r\n":"rtx_timeline=disabled\r\n");
     SYSTEMTIME now{};GetLocalTime(&now);
     char line[160];std::snprintf(line,sizeof(line),"date=%04u-%02u-%02u %02u:%02u:%02u\r\n",unsigned(now.wYear),unsigned(now.wMonth),unsigned(now.wDay),unsigned(now.wHour),unsigned(now.wMinute),unsigned(now.wSecond));DiagnosticLine(line);
     char revision[80]{};const DWORD n=GetEnvironmentVariableA("OASIS_SOURCE_REVISION",revision,DWORD(sizeof(revision)));
@@ -256,6 +303,10 @@ bool continentKeyDown=false;     // window thread only
 std::atomic<bool> spectatorSession{};
 std::atomic<unsigned> spectatorRequested{};
 bool spectatorHomeDown=false; // window thread only
+std::atomic<unsigned> bigRedViewPresses{};
+bool bigRedViewDown=false; // window thread only
+std::atomic<unsigned> vehicleResetPresses{};
+bool vehicleResetDown=false; // window thread only
 void CycleSpectator(){
     unsigned old=spectatorRequested.load(std::memory_order_relaxed);
     while(!spectatorRequested.compare_exchange_weak(old,(old+1u)%3u,std::memory_order_relaxed)){}
@@ -2010,6 +2061,20 @@ struct PrismBenchmark {
 
 // One process, one fixed stereo camera, DXR ON versus DXR OFF. GPU samples
 // are assigned by their producing frame, not by readback arrival time.
+// Begin a finite stationary warmup on the first submitted image after
+// bootstrap. Open on a submitted image, never on an in-flight loading stall.
+// Streaming status, tracking flags, and frame pacing cannot reset this clock.
+struct BenchmarkStartup {
+    int64_t since{};
+    bool ready{};
+    bool Observe(int64_t now,bool submitted,double warmup){
+        if(ready)return true;
+        if(!submitted)return false;
+        if(!since)since=now;
+        ready=QpcSeconds(now-since)>=warmup;
+        return ready;
+    }
+};
 struct SunBenchmark {
     struct Case {
         const char* name;
@@ -2032,6 +2097,7 @@ struct SunBenchmark {
     uint64_t rayFrames{},tlasFrames{},blasFrames{},probeDispatches{},maxRaySlots{};
     uint32_t mg2Pages{},mg2Clusters{},mg2Triangles{};
     bool complete{};
+    BenchmarkStartup startup;
     void Apply(Graphics& graphics){
         graphics.SetDiagnosticRayTracing(Cases[index].dxr);
         options.solarVisibility=Cases[index].sun;
@@ -2063,8 +2129,10 @@ struct SunBenchmark {
         const double warmup=index==0?6.:2.;
         if(!measureStart){
             if(QpcSeconds(now-phaseStart)>60.)Fail("Sun benchmark warmup timeout or MG2 not resident");
-            if(!frame.submitted||QpcSeconds(now-phaseStart)<warmup||
-               applied.dxrForestBuildPending||!frame.forestPages)return false;
+            if(!startup.Observe(now,frame.submitted,warmup))return false;
+            // SUN is an explicit fixed-geometry A/B diagnostic; keep its
+            // original residency check and existing finite failure timeout.
+            if(!frame.submitted||applied.dxrForestBuildPending||!frame.forestPages)return false;
             if(applied.applied.solarVisibility!=Cases[index].sun||
                applied.applied.reflections!=Cases[index].reflections||
                applied.applied.antialiasing!=SceneAntialiasing::Native||
@@ -2146,7 +2214,7 @@ struct SunBenchmark {
                 fps[0],fps[1],direct[0],direct[1],direct[0]-direct[1]);
             DiagnosticLine(line);complete=true;return true;
         }
-        phaseStart=measureStart=0;firstFrame=submitted=gpuSamples=opticalSamples=0;
+        phaseStart=measureStart=0;startup={};firstFrame=submitted=gpuSamples=opticalSamples=0;
         directTotal=computeTotal=opaqueTotal=residentTotal=tailTotal=reflectionTotal=0.;
         opaqueN=residentN=tailN=reflectionN=0;optical={};
         rayFrames=tlasFrames=blasFrames=probeDispatches=maxRaySlots=0;
@@ -2172,11 +2240,6 @@ void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCam
     std::optional<XMFLOAT3> site;
     for(const auto& offset:offsets){
         auto point=Add(bigRedSite,master.PlaceDirection(offset));
-        if(building.AudioLab()){
-            // Keep the acoustic prop out of both acceleration lanes.
-            const float yaw=building.AudioLabYaw();
-            point=Add(point,{-16.f*std::cos(yaw),0.f,16.f*std::sin(yaw)});
-        }
         const auto ground=building.GroundHeight(point);
         if(!ground)continue;
         point.y=*ground;
@@ -2228,6 +2291,13 @@ void InstallBetaRockstar(SceneData& scene,WorldRegistry& world,const BuildingCam
 Pose BetaSpawn(const BuildingCampus& building){
     const auto& master=building.MasterSpawn();
     static_assert(BuildingCampus::MasterPlayerDistance==ChokepointEndMeters);
+    if(const auto* mud=building.MudExperiment()){
+        auto eye=mud->ParkingSite(false);const auto forward=mud->TrackForward();
+        eye=Add(eye,{-3.f*forward.x,0.f,-3.f*forward.z});
+        eye.y=building.GroundHeight(eye).value_or(eye.y)+1.72f;
+        return SolarLookAt(eye,Add(eye,forward));
+    }
+    if(FirstPlanetReception){auto eye=building.ReceptionSpawn();eye.y+=1.72f;return SolarLookAt(eye,Add(eye,{0,0,1}));}
     auto eye=building.MasterFacadePoint(25.f,false);
     const auto ground=building.GroundHeight(eye);
     if(!ground)Fail("BETA master spawn has no ground support");
@@ -2255,8 +2325,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool automated=automatedDlss||sphereDiagnostic;
     const bool targetMode=LaunchSessionMode()==SessionMode::Target;
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    const bool planetBenchmark=betaMode&&PlanetBenchmarkKm>0.;
     const bool mg2Review=false; // Historical survey is not the C2 reception.
-    if((targetMode||betaMode)&&(!scene.solarSystem||!building||!shuttleAssets||automated))Fail("Target/BETA requires campus and shuttle");
+    if((targetMode||betaMode)&&(!scene.solarSystem||!building||(!shuttleAssets&&!(betaMode&&FirstPlanetReception))||automated))Fail("Target/BETA requires campus and shuttle");
     if(betaMode&&!terrFlora)Fail("BETA requires territorial flora");
     wchar_t betaNightValue[4]{};
     const bool betaNight=betaMode&&GetEnvironmentVariableW(L"OASIS_BETA_NIGHT",betaNightValue,4u)==1u&&betaNightValue[0]==L'1';
@@ -2275,7 +2346,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool benchGround=LaunchSessionMode()==SessionMode::Bench||terrTest;
     if(terrTest&&!terrFlora)Fail("TERR benchmark requires prepared flora");
     unsigned terrPhase=0,terrObserved=0;
-    bool campusActive=true;
+    bool campusActive=!(betaMode&&FirstPlanetReception);
     if(benchTest&&(!scene.solarSystem||!building||automated||diagnosticLogPath.empty()))
         Fail("Benchmark requires live VR campus and log");
     const bool cosmosRooftop=(LaunchSessionMode()==SessionMode::Cosmos||LaunchSessionMode()==SessionMode::BenchRoof)&&scene.solarSystem&&building&&!automated;
@@ -2297,11 +2368,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=betaMode;}
     if(betaMode){
         const auto bounds=building->LodExtent();
-        atmosphere.center={bounds.x,bounds.z,bounds.y}; // actual permanent ground horizon
+        atmosphere.center={bounds.x,bounds.z,bounds.y}; // fixed planetary datum
         atmosphere.betaDayNight=true;
         // Static building envelopes; future city producers can supply local envelopes.
         size_t weatherIndex=0;
-        for(const auto& letter:building->Letters()){
+        if(!FirstPlanetReception)for(const auto& letter:building->Letters()){
             const auto& d=letter->Definition();
             const auto center=letter->Scene({d.width*.5f,d.height*.5f,d.depth*.5f});
             atmosphere.weatherCenters[weatherIndex]={center.x,center.y,center.z,letter->PlacementYaw()};
@@ -2311,12 +2382,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     const auto city=CityAtmosphere();
     // The integrated portal belongs to the world, not to the sky preset.
-    atmosphere.organicPortalEnabled=betaMode&&!mg2Review;
+    atmosphere.organicPortalEnabled=betaMode&&!mg2Review&&!FirstPlanetReception;
     OrbitProfile reviewProfile(std::wstring{});
     OrbitTool orbit(mg2Review?reviewProfile:profile,logo,atmosphere.density);
-    orbit.EnablePauseMenu(betaMode&&!mg2Review&&!automated);
+    orbit.EnablePauseMenu(betaMode&&!mg2Review&&!automated&&!planetBenchmark);
     if(mg2Review)orbit.SetMg2Review();
-    if(building)orbit.SetBuilding(&building->Pilot());
+    if(building&&!(betaMode&&FirstPlanetReception))orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
     std::optional<BuildingTour> buildingTour;
@@ -2338,6 +2409,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         shuttleContribution.emplace(ShuttleAssets::Contribution{contributions,*shuttleAssets,shuttle,betaMode?&atmosphere:nullptr,&orbit});
         contributions=shuttleContribution->Bind();
     }
+    // A population can outlive RunVr through the scene cache. Join its
+    // outstanding recipes while the session's JobSystem still accepts work.
+    struct ForestPreparation {
+        SceneData& scene;
+        ~ForestPreparation(){if(scene.forestPopulation)scene.forestPopulation->StopPreparation();}
+    } forestPreparation{scene};
+    const auto forestSave=profileFolder/"moteur"/(EarthFreeRoam()?"terre3-forest-deltas.bin":FirstPlanetReception?"reception-forest-deltas.bin":"forest-deltas.bin");
+    bool persistForest=betaMode&&!automated&&!mg2Review&&!sunTest&&!prismTest&&!planetBenchmark&&!building->MudExperiment()&&!EarthFreeRoam();
+    bool persistVehicles=persistForest&&!FirstPlanetReception&&!building->MudExperiment();
+    const auto parkingSave=profileFolder/"moteur"/"vehicle-poses.bin";
+    // Fixed canonical records: campus Big Red, then OASIS shuttle.
+    constexpr uint32_t parkingVersion=2;
     if(betaMode){
         // Keep the continental catalogue and donor defaults; freeplay restores
         // the normal user profile before baking the actual population.
@@ -2345,20 +2428,32 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         atmosphere.treeDensity=1.f;atmosphere.treeMin=.35f;atmosphere.treeMax=4.f;
         atmosphere.firShare=.005f;atmosphere.spruceShare=.005f;
         if(!mg2Review)profile.RestoreAtmosphere(atmosphere);
+        if(ReceptionHasPlants()){
         terrFlora->ConfigureFreeplay(atmosphere);
         contributions=terrFlora->BindFreeplay(contributions,atmosphere);
         if(!mg2Review)terrFlora->PrepareContinentalUnderstory(scene,atmosphere);
-        std::optional<VisualHydrography> hydro;
-        if(!mg2Review&&!building->AudioLab())hydro.emplace(InstallVisualHydrography(scene,*building));
+        std::shared_ptr<const VisualHydrography> hydro;
+        if(!mg2Review&&!FirstPlanetReception)hydro=std::make_shared<VisualHydrography>(InstallVisualHydrography(scene,*building));
+        const auto spawnPoint=BetaSpawn(*building).p;
         scene.forestPopulation=std::make_shared<Forest::Population>(
-            Forest::BuildPopulation(scene,*building,atmosphere,hydro?&*hydro:nullptr));
+            Forest::BuildPopulation(jobs,{spawnPoint.x,spawnPoint.y,spawnPoint.z},scene,*building,atmosphere,std::move(hydro)));
+        if(PlanetBakeOnly){DiagnosticLine("world_bake_result=complete\r\n");return LoopResult::Exit;}
+        if(persistForest){
+            std::error_code ec;
+            const bool exists=std::filesystem::exists(forestSave,ec);
+            if(exists){
+                DiskBake::Reader reader(forestSave);
+                persistForest=scene.forestPopulation->Restore(reader);
+            }else if(ec)persistForest=false;
+            if(!persistForest)DiagnosticLine("forest_deltas=read_failed_original_preserved\r\n");
+        }
         terrFlora->BindContinental(*scene.forestPopulation);
         if(!mg2Review)mappings.BindClimbing(scene,world);
-        building->InstallAudioTrack(scene,world);
-        shuttle.SetFlightWeather(atmosphere.center.y,Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),atmosphere.weatherRain,0.);
+        } // No botanical population in the non-vegetation isolation profiles.
+        shuttle.SetFlightWeather(building->Territory().Body(),EarthFreeRoam()?0.f:Weather::EffectiveIntensity(atmosphere.weatherIntensity,0.),EarthFreeRoam()?0.f:atmosphere.weatherRain,0.);
         if(betaNight)shuttle.EnableNightTestLighting();
         if(mg2Review)shuttle.SetParkingPosition(TargetCalibration::Parking(building->MasterSpawn()));
-        else{
+        else if(!FirstPlanetReception){
             const auto masterSpawn=BetaSpawn(*building);
             const auto parking=BetaFacadeSite(*building,*terrFlora,masterSpawn,20.f,true,3.5f,3.f);
             if(!parking)Fail("BETA shuttle: no master rear facade spawn at 20 m");
@@ -2366,20 +2461,66 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review){
-        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight);
-        InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
+    if(betaMode&&!mg2Review&&!planetBenchmark){
+        vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
+        if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
+        if(persistVehicles){
+            std::error_code ec;
+            if(std::filesystem::exists(parkingSave,ec)){
+                DiskBake::Reader reader(parkingSave);
+                uint32_t version{};
+                VehicleLab::RoadPose atc{};
+                XMFLOAT4X4 ship{};
+                WorldPoint low{};
+                persistVehicles=reader.Pod(version)&&(version==1||version==parkingVersion)&&reader.Pod(atc)&&
+                    reader.Pod(ship)&&(version==1||reader.Pod(low))&&std::isfinite(low.Length())&&
+                    reader.Finish()&&ShuttlePilot::ValidParking(ship)&&vehicles->RestoreBigRed(atc);
+                if(persistVehicles)shuttle.RestoreParking(ship,low);
+            }else if(ec)persistVehicles=false;
+            if(!persistVehicles)DiagnosticLine("vehicle_poses=read_failed_original_preserved\r\n");
+        }
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
-        orbit.BindBike(vehicles->BikeSettings());
         contributions=vehicles->Bind(contributions);
     }
+    std::optional<VehicleGrassContact> vehicleGrass;
+    if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
+    std::optional<SurfaceSupply> surfaceSupply;
     std::optional<BetaMugGun> mugGun;
+    auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
+    const bool planetaryProjector=betaMode&&EarthFreeRoam()&&!automated&&!mg2Review&&!planetBenchmark;
+    if(soilProjector||planetaryProjector)orbit.EnableSoilProjector();
     std::optional<BetaResidentLamp> streetLamp;
-    if(betaMode&&!mg2Review){
-        streetLamp.emplace(scene,world,*building);
+    std::optional<ReceptionContent> receptionContent;
+    if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
+        if(FirstPlanetReception){
+            if(!EarthFreeRoam()&&(ReceptionHasLamps()||ReceptionHasOffices())){
+                receptionContent.emplace(scene,*building);
+                const auto spawn=BetaSpawn(*building).p;
+                receptionContent->Advance(world,{spawn.x,spawn.y,spawn.z});
+                contributions=receptionContent->Bind(contributions);
+            }
+            if(ReceptionHasSurface())ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,EarthFreeRoam()?64u:0u);
+            scene.residentLampCuts=!EarthFreeRoam()&&ReceptionHasLamps();
+        }else{
+        streetLamp.emplace(scene,world,*building,
+            betaMode&&!automated&&!sunTest&&!prismTest?profileFolder/"moteur"/"lamp-deltas.bin":std::filesystem::path{});
         contributions=streetLamp->Bind(contributions);
-        mugGun.emplace(scene,world);
+        if(soilProjector)ReserveRuntimeMeshPages(scene,NativeMudTerrain::GeometryPages);
+        else mugGun.emplace(scene,world);
+        }
+        if(!automated&&ReceptionHasSurface()){
+            std::vector<BuildingFootprint> localMatter;
+            for(const auto* mud:building->MudSites())localMatter.push_back(mud->Bounds());
+            surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter);
+            if(EarthFreeRoam()){
+                if(scene.earthBackdropTexture==Invalid){
+                    scene.earthBackdropTexture=uint32_t(scene.textures.size());
+                    scene.textures.push_back(EarthBackdrop(*ActiveEarthAtlas));
+                }
+                scene.earthBackdropCenter=building->Territory().Body().center;
+            }
+        }
     }
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
@@ -2429,7 +2570,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         graphics.SetBuildingRevision(0,{});
         if(world.Count()!=1u)Fail("TERR benchmark initial ground is not isolated");
         DiagnosticLine("terr_phase=0 name=ground elapsed_walk_s=-10 campus=0 flora=0 fruit=0 routes=1\r\n");
-    }else if(building)graphics.SetBuildingRevision(building->Revision(),building->Lights());
+    }else if(building&&!PlanetBenchmarkEmpty)graphics.SetBuildingRevision(building->Revision(),building->Lights());
     const auto betaSpawn=betaMode?std::optional<Pose>(mg2Review?TargetCalibration::Spawn(building->MasterSpawn()):BetaSpawn(*building)):std::nullopt;
     if(atmosphere.organicPortalEnabled){
         const auto site=BetaFacadeSite(*building,*terrFlora,*betaSpawn,30.f,false,2.5f,3.3f);
@@ -2441,7 +2582,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             static_cast<unsigned long long>(master.Definition().id),portal.x,portal.y,portal.z);DiagnosticLine(line);
     }
     std::optional<BookSession> book;
-    if(betaSpawn&&!mg2Review&&BookSession::Enabled()){
+    if(betaSpawn&&!mg2Review&&!FirstPlanetReception&&!building->MudExperiment()&&BookSession::Enabled()){
         book.emplace(scene,*betaSpawn,building->GroundHeight(betaSpawn->p).value());
         contributions=book->Bind(contributions);
         DiagnosticLine("fables=1668 spreads=4\r\n");
@@ -2449,10 +2590,28 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(betaSpawn){
         // Prepare the territory catalogue before Configure and the first stereo image.
         world.SetViewer(betaSpawn->p.x,betaSpawn->p.z);
-        terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
+        if(ReceptionHasPlants())terrFlora->UpdateFreeplay(world,*building,betaSpawn->p);
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=chargement\r\n");FlushDiagnostic();
+    if(PlanetComposition!=ReceptionComposition::Full){
+        if(PlanetBenchmarkEmpty&&(world.Count()!=0u||scene.forestPopulation||!scene.objects.empty()||!scene.meshes.ranges.empty()))
+            Fail("Empty benchmark must have zero scene geometry and routes");
+        char line[384];std::snprintf(line,sizeof(line),"planet_composition=%s world_routes=%llu meshes=%llu terrain=%u roads=%u buildings=%u lamps=%u trees=%u grass=%u sky=1\r\n",
+            ReceptionCompositionName(),(unsigned long long)world.Count(),(unsigned long long)scene.meshes.ranges.size(),
+            unsigned(ReceptionHasSurface()),unsigned(ReceptionHasSurface()),
+            unsigned(ReceptionHasOffices()),unsigned(ReceptionHasLamps()),unsigned(ReceptionHasTrees()),unsigned(ReceptionHasGrass()));
+        DiagnosticLine(line);
+    }
+    if(betaMode){
+        char line[256];
+        std::snprintf(line,sizeof(line),
+            "terrain_start earth=%u benchmark_km=%.0f campus=%u reception_offices=%u routes=%llu vehicle=%u\r\n",
+            unsigned(EarthFreeRoam()),PlanetBenchmarkKm,unsigned(campusActive),
+            unsigned(receptionContent.has_value()&&ReceptionHasOffices()),
+            static_cast<unsigned long long>(world.Count()),unsigned(vehicles.has_value()));
+        DiagnosticLine(line);
+    }
     graphics.Configure(xr,scene,jobs,contributions);
     std::optional<OfficePcRuntime> officeRuntime;
     if(betaMode&&!mg2Review&&scene.officePcTexture!=Invalid)
@@ -2482,11 +2641,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     constexpr unsigned BetaBootstrapFrames=32u;
     unsigned betaBootstrapCompleted=0u;
     if(betaMode)graphics.WaitBootstrapFrame();
+    if(surfaceSupply&&betaSpawn){
+        const auto p=betaSpawn->p;
+        surfaceSupply->Prime(graphics,world,{p.x,p.y,p.z});
+    }
+    if(planetBenchmark)graphics.SetGpuTimestampTiming(true);
     if(sunTest)sunBenchmark.Start(graphics);
     if(routeTest)prismBenchmark.Start(graphics);
     DlssLoop dlssLoop;
     const bool reviewTraceEnabled=mg2Review&&!diagnosticLogPath.empty();
-    const bool sessionTraceEnabled=!automated&&!diagnosticLogPath.empty()&&!mg2Review;
+    const bool sessionTraceEnabled=!automated&&!diagnosticLogPath.empty()&&!mg2Review&&!planetBenchmark;
     SessionTrace sessionTrace;
     Mg2Trace mg2Trace;
     Mg2ReviewTrace reviewTrace;
@@ -2495,7 +2659,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     wchar_t microDiag[8]{};
     const bool microDiagnostic=GetEnvironmentVariableW(L"OASIS_MICRO_DIAG",microDiag,DWORD(std::size(microDiag)))==1u&&microDiag[0]==L'1';
     graphics.SetOpticalDiagnostic(prismTest||microDiagnostic);
-    DlssDiagnosticCapture dlssTrace{!mg2Review&&!sphereDiagnostic&&!diagnosticLogPath.empty()&&!routeTest&&!benchTest};
+    DlssDiagnosticCapture dlssTrace{!mg2Review&&!sphereDiagnostic&&!diagnosticLogPath.empty()&&!routeTest&&!benchTest&&!planetBenchmark};
     graphics.SetDlssDiagnostic(dlssTrace.enabled);
     if(automatedDlss){
         DiagnosticLine("dlss_loop=preparation_sdk\r\n");
@@ -2510,12 +2674,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     HapticRuntime hapticRuntime(orbit.Haptics(),StandardVrActions().feedback);
     if(!automated&&!mg2Review){hapticRuntime.Migrate(shuttle.Profiles());orbit.RefreshHapticCounts();}
     std::optional<Feedback> feedback;
-    if(!automated&&!mg2Review)feedback.emplace(profileFolder/"audio",shuttle.Profiles(),
+    if(!automated&&!mg2Review&&!planetBenchmark)feedback.emplace(profileFolder/"audio",shuttle.Profiles(),
                                   StandardVrActions().feedback,shuttleAssets!=nullptr,
                                   std::filesystem::path(config).parent_path()/"audio",&hapticRuntime);
     std::optional<WeatherAudio> weatherAudio;
-    if(betaMode&&!mg2Review)weatherAudio.emplace();
+    if(betaMode&&!mg2Review&&!planetBenchmark)weatherAudio.emplace();
     std::optional<double> weatherEpoch;
+    RadioFeed radioFeed;
+    RadioWorld radioWorld;
+    RadioStreets radioStreets;
+    if(betaMode&&!mg2Review&&!planetBenchmark&&vehicles){
+        radioFeed.Open();
+        if(EarthFreeRoam())radioStreets.Load(AssetPath(L"earth/montreal_roads.mask"));
+    }
     double weatherIntensityClock=0.;
     double skyClock=0.,previousSkySource=-1.;
     if(betaNight)atmosphere.skyMode=3.f;
@@ -2638,6 +2809,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             else if(mappings.OrganicInside())mappings.ExitOrganicTube();
         }
     };
+    BenchmarkStartup benchmarkStartup;
     int64_t benchOrigin=0,benchLastSubmit=0;
     uint64_t benchSubmitted=0,benchAttempts=0;
     int benchLastSecond=-1;
@@ -2663,12 +2835,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::array<float,2> hapticBrake{};
     std::array<bool,2> hapticGrip{};
     VehicleLab::BigRedTelemetry hapticRider{};
+    HandlingShovel shovel;
     RightHandTool hapticTool=RightHandTool::Empty;
     using HA=HapticAction;
     const HA wired[]={HA::CaptureSaved,HA::SurfaceEnter,HA::SurfaceSlide,HA::SurfaceExit,HA::ShuttleBoot,HA::ShuttleIgnition,HA::RotorReverse,HA::ShuttleJet,HA::ShuttleFan,HA::DustGlass,HA::DustHull,HA::MenuDetent,
         HA::ToolPush,HA::ToolClick,HA::ToolLevel,HA::ToolSelect,HA::ToolAdjust,HA::ToolSnap,HA::ToolSet,HA::ToolAux,HA::ToolCycle,HA::Recenter,HA::GravityOn,HA::GravityOff,HA::Posture,HA::Noclip,HA::BranchGrab,HA::BranchRelease,HA::Landing,HA::Walk,HA::Turn,HA::BookGrab,HA::BookPage,
         HA::ShipBoard,HA::ShipOff,HA::ShipGrip,HA::ShipRelease,HA::ThrustDelta,HA::ShipAccel,HA::ShipTurn,HA::AirBrake,HA::ShipAssist,HA::TravelOn,HA::TravelOff,HA::SeekTravel,HA::ShipLight,HA::ShipLeave,
-        HA::VehicleBoard,HA::VehicleIgnition,HA::VehicleStart,HA::VehicleStop,HA::VehicleStall,HA::VehicleRestart,HA::GearUp,HA::GearDown,HA::GearNeutral,HA::GearReverse,HA::ClutchIn,HA::ClutchDrop,HA::VehicleAccel,HA::VehicleBrake,HA::WheelLift,HA::WheelLand,HA::Misfire,HA::Redline,HA::EngineSteady,HA::VehicleLight,HA::LampDetach,HA::LampAttach,HA::VehicleLeave,
+        HA::VehicleBoard,HA::VehicleIgnition,HA::VehicleStart,HA::VehicleStop,HA::VehicleStall,HA::VehicleRestart,HA::GearUp,HA::GearDown,HA::GearNeutral,HA::GearReverse,HA::ClutchIn,HA::ClutchDrop,HA::VehicleAccel,HA::VehicleBrake,HA::WheelLift,HA::WheelLand,HA::Misfire,HA::Redline,HA::EngineSteady,HA::BercoRumble,HA::VehicleLight,HA::LampDetach,HA::LampAttach,HA::VehicleLeave,
         HA::Basalt,HA::Scoria,HA::LaserEnter,HA::LaserCutting,HA::LaserExit,HA::CutComplete,HA::Fragment,HA::Projectile,HA::Mug,HA::PortalEnter,HA::PortalExit};
     for(auto a:wired)orbit.Haptics().MarkConnected(unsigned(a));
     auto hapticToolEvents=[&](){const int probe=orbit.ConsumeHapticProbe();if(probe)hapticRuntime.Probe(xr,probe);const auto events=orbit.TakeHapticEvents();for(unsigned i=0;i<events.size();++i)if(events[i])hapticRuntime.Emit(HA(i),1u);int hand=0;const int preset=orbit.ConsumeHapticPreview(hand);if(preset)hapticRuntime.Preview(preset,hand);};
@@ -2679,9 +2852,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     MembranePassages passages;
     OrganicMembraneHands organicMembraneHands;
     uint64_t materialRevision=materialProfiles.Revision();
-    double previousBuildingTime=0.,worldPauseOffset=0.;
+    double previousBuildingTime=0.,previousMatterTime=0.,worldPauseOffset=0.;
+    double nextMatterShot=0.;bool matterTriggerArmed=true;
     std::optional<FrameInput> lastWorldInput;
-    auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled||reviewTraceEnabled?QpcCounter():dlssTrace.Stamp();};
+    auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled||reviewTraceEnabled||planetBenchmark?QpcCounter():dlssTrace.Stamp();};
     unsigned startupXrAttempts=0;
     bool rtxTourStarted=false;
     float lastOpticalFar=0.f;
@@ -2697,8 +2871,46 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     spectatorRequested.store(0u,std::memory_order_relaxed);
     spectatorSession.store(!fixedDiagnosticFraming&&!benchTest&&!automated,std::memory_order_release);
     bool homeFallbackHeld=(GetAsyncKeyState(VK_HOME)&0x8000)!=0;
+    // CAPACITES: observation camera for the Big Red soil experiment. The
+    // rider's actual tracking/hand rig remains first-person for interaction.
+    bool bigRedThirdPerson=true,wasInGT=false,savedThirdPerson=true;
+    std::optional<std::array<float,3>> beforeGT;
+    bool bigRedViewFallbackHeld=(GetAsyncKeyState('V')&0x8000)!=0;
+    float bigRedOrbitYaw=0.f,bigRedOrbitPitch=.38f;
+    bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
+    vehicleResetPresses.exchange(0u,std::memory_order_relaxed);
+    bool vehicleResetFallbackHeld=(GetAsyncKeyState('X')&0x8000)!=0;
+    std::optional<Pose> observationHeadAnchor;
+    // One continuous pedestrian eye path along the same meridian as the
+    // reception road, at 1.72 m above the native surface. No vehicle physics.
+    int64_t planetStart=0,planetStageStart=0,planetLastSubmit=0,planetLastReport=0;
+    unsigned planetStage=0;
+    constexpr double planetSpeeds[]{50.,200.,800.};
+    const unsigned planetSpeedOffset=PlanetShortBenchmark?1u:0u;
+    const unsigned planetStageCount=unsigned(std::size(planetSpeeds))-planetSpeedOffset;
+    double planetSpeed=planetSpeeds[planetSpeedOffset],planetLeg=0.,planetDistance=0.,planetWorstMs=0.;
+    std::array<uint64_t,1002> planetGaps{};
+    uint64_t planetGapCount=0,planetOver28=0,planetOver50=0,planetOver100=0;
+    double planetGapSum=0.;
+    bool planetFirstImage=false,planetComplete=false;
+    const auto resetPlanetGaps=[&]{planetGaps.fill(0);planetGapCount=planetOver28=planetOver50=planetOver100=0;planetGapSum=0.;};
+    const auto planetPercentile=[&](double p){
+        if(!planetGapCount)return 0.;
+        const auto rank=uint64_t(std::ceil(p*double(planetGapCount)));uint64_t count=0;
+        for(size_t i=0;i<planetGaps.size();++i){count+=planetGaps[i];if(count>=rank)return double(i);}
+        return double(planetGaps.size()-1);
+    };
+    uint64_t planetAttempts=0,planetSubmitted=0;
+    WorldPoint planetRouteStart{};
+    if(planetBenchmark){
+        if(!building||diagnosticLogPath.empty())Fail("Planet benchmark requires VR and journal");
+        const auto p=building->ReceptionSpawn();
+        planetRouteStart=building->Territory().Body().Surface({p.x,p.y,p.z});
+        char line[384];std::snprintf(line,sizeof(line),"planet_benchmark version=5 radius_km=%.0f tree=%s composition=%s warmup_s=12 warmup_after_bootstrap=1 warmup_fixed=1 leg_m=2000 speeds_kmh=%s vehicle=none camera=locked_forward start_x=%.3f start_z=%.3f\r\n",PlanetBenchmarkKm,ReceptionTreeName(),ReceptionCompositionName(),PlanetShortBenchmark?"200,800":"50,200,800",double(p.x),double(p.z));
+        DiagnosticLine(line);
+    }
     while(!xr.ExitRequested()){
-        if(sessionTraceEnabled)MarkSession(SessionStage::Loop);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Loop);
         xr.PollEvents();if(xr.ExitRequested())break;
         if(stop.load(std::memory_order_relaxed)||finishCapture){
             if(!xr.Running())break;
@@ -2744,16 +2956,23 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool orbitTelemetry=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!benchTest&&!exitInitiated;
         auto started=stamp();
         XRFrame frame;
-        if(sessionTraceEnabled)MarkSession(SessionStage::Begin);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Begin);
         const bool startupXrTrace=sessionTraceEnabled&&startupXrAttempts++<128u;
         if(startupXrTrace)DiagnosticLine("xr_startup_begin_enter\r\n");
         const auto rtxBegin=rtxTimeline?QpcCounter():0;
+        unsigned resetPresses=vehicleResetPresses.exchange(0u,std::memory_order_relaxed);
+        if(!continentRawKeyboard){
+            const bool down=(GetAsyncKeyState('X')&0x8000)!=0;
+            if(down&&!vehicleResetFallbackHeld)++resetPresses;
+            vehicleResetFallbackHeld=down;
+        }
+        if(resetPresses&&vehicles&&!automated&&!exitInitiated)vehicles->ResetCurrentVehicle();
         xr.SetImmersion(orbit.Immersion());
         const bool began=xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||reviewTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
                           !fixedDiagnosticFraming);
         if(rtxTimeline)RtxCpuSpan("XR.BeginFrame",frame.input.frameId,rtxBegin);
         if(!began)continue;
-        if(betaMode&&frame.input.pauseFrame){
+        if(betaMode&&frame.input.pauseFrame&&!planetBenchmark){
             // The menu owns input and this branch owns world suspension.
             // Never run gameplay ticks, cut publication, ghost updates or weather
             // integration. Render the frozen world with the current late XR eyes.
@@ -2770,6 +2989,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.controlContext=ControlContext::PedestrianTool;
             frame.input.cameraWoodGuard=false;frame.input.crossingCount=0;
             hapticStateValid=false;
+            matterTriggerArmed=false;
             hapticRuntime.Begin(xr,frame.input,!exitInitiated);
             if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\\r\\n");
             hapticToolEvents();hapticRuntime.Tick(xr);
@@ -2800,7 +3020,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             DiagnosticLine(line);
         }
         timing.ms[DlssDiagnosticCapture::Begin]=dlssTrace.Elapsed(started);
-        if(sessionTraceEnabled)MarkSession(SessionStage::Input);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Input);
         timing.wanted=frame.render;
         int scaleStep=0;
         const auto& actions=StandardVrActions();
@@ -2817,8 +3037,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             hapticToolEvents();hapticRuntime.Tick(xr);
             frame.orbit=orbit.Display();
-            frame.glovePoses[0]=VrGlovePose(frame.input.PoseState(actions.handPose,0),0);
-            frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
+            for(uint32_t hand=0;hand<HandCount;++hand){
+                const auto& grip=frame.input.PoseState(actions.handPose,hand);
+                frame.glovePoses[hand]=VrGlovePose(grip,hand);
+                frame.gloveLow[hand]=grip.positionLow;
+            }
             frame.rightTool=RightHandTool::Empty;
             if(vehicles)vehicles->UpdateAudio(false);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,false);
@@ -2845,13 +3068,56 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
-
+        if(vehicles){
+            const bool inGT=vehicles->RiderGT()!=nullptr;
+            if(inGT&&!wasInGT){savedThirdPerson=bigRedThirdPerson;bigRedThirdPerson=false;}
+            if(!inGT&&wasInGT)bigRedThirdPerson=savedThirdPerson;
+            wasInGT=inGT;
+            vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,bigRedThirdPerson,&atmosphere);
+            if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),frame.input.targetDisplayTime,
+                [&](uint32_t id,auto contacts){return graphics.CrushContinentalGrass(id,contacts);});
+        }
         if(fixedDiagnosticFraming&&!(shuttleCalibration&&aboard))
             ApplyOasisDiagnosticControllers(frame.input,actions,sphereDiagnostic);
         if(sunTest||prismTest||chokepointTest)ApplyOasisDiagnosticControllers(frame.input,actions,true);
         const double prismElapsed=mappings.PrismElapsed();
         if(routeTest&&!exitInitiated)prismBenchmark.Apply(graphics,prismBenchmark.Block(prismElapsed));
         passages.Update(frame,sessionTraceEnabled||passageCalibration||shuttleCalibration);
+        if(planetBenchmark&&!exitInitiated&&!planetComplete){
+            const auto now=QpcCounter();
+            if(benchmarkStartup.ready&&planetStage==0){
+                planetStage=1;planetStageStart=now;planetLastReport=0;
+                planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;resetPlanetGaps();
+                char line[128];std::snprintf(line,sizeof(line),"planet_stage_begin stage=1 speed_kmh=%.0f distance_m=0\r\n",planetSpeed);DiagnosticLine(line);
+            }
+            if(planetStage){
+                planetLeg=std::min(2000.,QpcSeconds(now-planetStageStart)*planetSpeed/3.6);
+                planetDistance=double(planetStage-1)*2000.+planetLeg;
+            }
+            const auto& body=building->Territory().Body();
+            const auto radial=planetRouteStart-body.center;
+            const double r=std::hypot(radial.y,radial.z);
+            const double angle=std::atan2(radial.z,radial.y)+planetDistance/r;
+            const WorldPoint ground=body.center+WorldPoint{radial.x,r*std::cos(angle),r*std::sin(angle)};
+            const auto up=body.Up(ground);
+            auto eye=ground+up*1.72;
+            if(up.y>.5){
+                const XMFLOAT3 p{float(ground.x),float(ground.y),float(ground.z)};
+                if(auto height=building->GroundHeight(p))eye.y=double(*height)+1.72*up.y;
+            }
+            const auto fwd=XMVectorSet(0.f,float(-std::sin(angle)),float(std::cos(angle)),0.f);
+            const auto normal=XMVectorSet(float(up.x),float(up.y),float(up.z),0.f);
+            const auto right=XMVector3Normalize(XMVector3Cross(normal,fwd));
+            const auto forward=XMVector3Cross(right,normal);
+            frame.input.head=FromMatrix(XMMATRIX(right,normal,forward,XMVectorSet(float(eye.x),float(eye.y),float(eye.z),1.f)));
+            frame.input.headResidual=eye-WorldPoint{frame.input.head.p.x,frame.input.head.p.y,frame.input.head.p.z};
+            frame.input.sceneUnitsPerMeter=1.f;frame.input.insideSphere=0u;
+            frame.input.controlContext=ControlContext::PedestrianTool;
+            frame.input.cameraWoodGuard=false;frame.input.crossingCount=0;
+            frame.input.pauseFrame=false;++frame.input.trackingRevision;
+            ApplyOasisDiagnosticControllers(frame.input,actions,true);
+            ++planetAttempts;
+        }
         if(buildingTour){
             buildingTour->PoseForFrame(frame,building->Pilot());
             ApplyOasisDiagnosticControllers(frame.input,actions,true);
@@ -2873,24 +3139,29 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             auto& selected=building->Select(local.head.p);
             orbit.SetBuilding(&selected);
             if(buildingTour&&!exitInitiated)buildingTour->Before(graphics,building->Pilot(),local.head.p);
-            if(!mg2Review&&local.insideSphere==0u)orbit.BuildingContext(local);
+            if(!mg2Review&&!building->MudExperiment()&&local.insideSphere==0u)orbit.BuildingContext(local);
             else orbit.ClearBuildingContext();
             if(started)mg2CampusMs=dlssTrace.Elapsed(started);
         }
         frame.orbit=orbit.Display();
         if(buildingTour)frame.orbit.buildingPage=true;
         if(!aboard&&!groundVehicle){
-            frame.glovePoses[0]=VrGlovePose(frame.input.PoseState(actions.handPose,0),0);
-            frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
+            for(uint32_t hand=0;hand<HandCount;++hand){
+                const auto& grip=frame.input.PoseState(actions.handPose,hand);
+                frame.glovePoses[hand]=VrGlovePose(grip,hand);
+                frame.gloveLow[hand]=grip.positionLow;
+            }
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
-            if(climbing){mappings.ApplyClimbingGloves(frame.glovePoses);frame.rightTool=RightHandTool::Empty;}
+            if(climbing){mappings.ApplyClimbingGloves(frame.glovePoses);frame.gloveLow={};frame.rightTool=RightHandTool::Empty;}
             if(officePc){
                 frame.rightTool=RightHandTool::Empty;
-                if(frame.input.officePc.awake&&frame.input.officePc.travel>=.999f&&frame.glovePoses[1])
+                if(frame.input.officePc.awake&&frame.input.officePc.travel>=.999f&&frame.glovePoses[1]){
                     frame.glovePoses[1]->p=frame.input.officePc.mouseGrip;
+                    frame.gloveLow[1]={};
+                }
             }
         }
-        const bool liveInput=!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
+        const bool liveInput=!planetBenchmark&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!chokepointTest&&!exitInitiated&&frame.input.focused;
         if(book){
             const auto support=building->GroundHeight(book->Position()).value_or(book->Ground());
             book->Tick(frame.input,liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&frame.headValid,support);
@@ -2944,7 +3215,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(fresh&&hapticVehicle){
                     if(s.seated&&!hapticRider.seated)hap(HA::VehicleIgnition,both);
                     if(s.running!=hapticRider.running)hap(s.running?(hapticRider.seated?HA::VehicleRestart:HA::VehicleStart):HA::VehicleStall,both);
-                    if(s.gear!=hapticRider.gear)hap(s.gear==1?HA::GearNeutral:!bike&&s.gear==0?HA::GearReverse:s.gear>hapticRider.gear?HA::GearUp:HA::GearDown,both);
+                    if(s.gear!=hapticRider.gear)hap(s.gear==1?HA::GearNeutral:!bike&&s.gear==0?HA::GearReverse:s.gear>hapticRider.gear?HA::GearUp:HA::GearDown,both,vehicles->RiderFourTrax()?.56f:1.f);
                     if(s.light!=hapticRider.light)hap(HA::VehicleLight,1u);
                     if(bike){if(s.clutch>.65f&&hapticRider.clutch<=.65f)hap(HA::ClutchIn,0u);
                         if(hapticRider.clutch-s.clutch>.25f&&s.clutch<.3f&&s.gear!=1)hap(HA::ClutchDrop,both,std::clamp(hapticRider.clutch-s.clutch,0.f,1.f));
@@ -2958,6 +3229,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     if(s.rpm>7600&&hapticRider.rpm<=7600)hap(HA::Redline,both);
                 }
                 if(s.running)hap(HA::EngineSteady,both,std::clamp(s.rpm/7800.f,0.f,1.f));
+                if(s.seated&&vehicles->Blowing())hap(HA::BercoRumble,both,.76f);
                 hapticRider=s;
             }else hapticRider={};
             hapticVehicle=groundVehicle;
@@ -2994,11 +3266,91 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
+        const bool canShovel=planetaryProjector&&liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&
+            !orbit.PauseOpen()&&(!vehicles||(!vehicles->Mounted()&&!vehicles->HandLampActive()))&&
+            (!book||!book->Held())&&(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid);
+        shovel.Input(canShovel,frame.input.Pressed(actions.shuttle,1u),frame.input.Down(actions.shuttle,1u),
+                     frame.input.targetDisplayTime);
+        if(canShovel&&shovel.Equipped()){
+            frame.rightTool=RightHandTool::Empty;
+            frame.shotHands[1].fired=false;
+            const auto& grip=frame.input.PoseState(actions.handPose,1);
+            const auto& aim=frame.input.PoseState(actions.aimPose,1);
+            if(grip.tracked&&aim.tracked){
+                frame.shovelPose=Pose{grip.pose.p,aim.pose.q};
+                if(ActivePlanetSoil&&shovel.Pull(frame.input.Analog(actions.secondary,1u))){
+                    const auto p=grip.pose.p;
+                    const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(aim.pose)));
+                    const auto low=grip.positionLow;
+                    if(shovel.Use(*ActivePlanetSoil,WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z},
+                                  {dir.x,dir.y,dir.z}))hap(HA::Projectile,1u,.4f);
+                }
+                frame.shovelLoaded=shovel.Volume()>0.;
+                if(frame.shovelLoaded){
+                    const auto rgb=Matter::MatterColor(shovel.Contents());
+                    frame.shovelColor={rgb[0],rgb[1],rgb[2]};
+                }
+            }
+        }
         TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(soilProjector||planetaryProjector){
+            const bool equipped=frame.rightTool==RightHandTool::Scoria;
+            if(equipped)frame.soilProjectorMode=static_cast<SoilProjectorMode>(1u+orbit.ProjectorIndex());
+            auto& shot=frame.shotHands[1u];
+            const bool held=frame.input.Down(actions.secondary,1u);
+            const bool switching=frame.input.Pressed(actions.equipRightTool,1u);
+            const bool ready=equipped&&liveInput&&!aboard&&!groundVehicle&&!climbing&&!officePc&&
+                (!book||!book->Held())&&frame.toolExit&&shot.aim.tracked&&
+                (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid);
+            // A held trigger repeats in world time. No catch-up volley when
+            // focus returns, while switching, or when boarding the FourTrax.
+            if(!held){matterTriggerArmed=true;nextMatterShot=0.;}
+            else if(!ready||switching)matterTriggerArmed=false;
+            if(held&&ready&&!switching&&matterTriggerArmed){
+                const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
+                if(now>=nextMatterShot){
+                    bool supplied=false;
+                    Matter::SoilHistory material{};
+                    switch(frame.soilProjectorMode){
+                    case SoilProjectorMode::Snow:material.snowFraction=1.;break;
+                    case SoilProjectorMode::Moss:material.mossFraction=1.;break;
+                    case SoilProjectorMode::Water:material.waterFraction=1.;break;
+                    default:material.forgivingMudFraction=1.;break;
+                    }
+                    if(planetaryProjector&&ActivePlanetSoil){
+                        const auto p=frame.toolExit->p;
+                        const auto origin=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
+                        const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(*frame.toolExit)));
+                        supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},material);
+                    }else if(auto* target=building->MudAt(frame.toolExit->p))supplied=target->ProjectMatter(*frame.toolExit,material);
+                    if(supplied)hap(HA::Projectile,1u,.4f);
+                    nextMatterShot=now+.20;
+                }
+            }
+            // Never send this source through the spectacle projectile/crater
+            // machinery. The destination is the real SoilPatch exclusively.
+            if(equipped)shot.fired=false;
+        }
         if(mg2Review){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
+        if(surfaceSupply&&!exitInitiated){
+            const auto p=frame.input.head.p;
+            double projection=1.;
+            for(uint32_t eye=0;eye<frame.viewCount;++eye){
+                const auto& fov=frame.fov[eye];
+                projection=std::max({projection,
+                    double(xr.Width())/std::max(.01,std::tan(double(fov.angleRight))-std::tan(double(fov.angleLeft))),
+                    double(xr.Height())/std::max(.01,std::tan(double(fov.angleUp))-std::tan(double(fov.angleDown)))});
+            }
+            const auto viewer=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
+            surfaceSupply->Advance(graphics,world,viewer,frame.input.time,projection,double(frame.displayPeriod)*1.e-9);
+        }
+        if(receptionContent&&!exitInitiated){
+            const auto p=frame.input.head.p;
+            receptionContent->Advance(world,WorldPoint{p.x,p.y,p.z}+frame.input.headResidual);
+        }
         if(mugGun){
             mugGun->Tick(graphics,*building,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);
             auto& shot=frame.shotHands[1u];
@@ -3083,13 +3435,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.input.head=OasisDiagnosticHead();
             ++frame.input.trackingRevision;
         }
-        if(sessionTraceEnabled)MarkSession(SessionStage::Prepare);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Prepare);
         if(terrTest&&!exitInitiated&&!finishCapture){
             terrFlora->Update(world,*building,frame.input.head.p,frame.input.farClipMeters,terrPhases[terrPhase].flora,terrPhases[terrPhase].fruit);
             if(!campusActive&&world.Count()!=1u+terrFlora->Routes())Fail("TERR benchmark ground/flora route isolation");
         }
         // Collective source routes do not follow the player; MG2 owns the cut.
-        if(betaMode&&!mg2Review&&!exitInitiated){
+        if(betaMode&&!mg2Review&&!exitInitiated&&ReceptionHasPlants()){
             const auto mg2=graphics.GetMg2ClusterStatus();
             const auto renderState=graphics.GetRenderingState();
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,mg2.floraRevision,
@@ -3098,6 +3450,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(betaMode){
+            const auto* gt=vehicles?vehicles->RiderGT():nullptr;
+            const int gtWeather=gt?gt->Dashboard().state[GT94::Weather]:0;
+            if(gt){
+                if(!beforeGT)beforeGT=std::array<float,3>{atmosphere.skyMode,atmosphere.weatherRain,atmosphere.weatherSnow};
+                constexpr float modes[]={0.f,4.f,1.f,2.f,3.f};
+                atmosphere.skyMode=modes[gt->Dashboard().state[GT94::Clock]];
+                atmosphere.weatherSnow=gtWeather==2?1.f:0.f;
+                atmosphere.weatherRain=gtWeather==1||gtWeather==3?1.f:0.f;
+            }else if(beforeGT){
+                atmosphere.skyMode=(*beforeGT)[0];atmosphere.weatherRain=(*beforeGT)[1];atmosphere.weatherSnow=(*beforeGT)[2];
+                beforeGT.reset();
+            }
             // Only the analytic light uses this clock; leave vehicle and world time alone.
             if(frame.input.solarTime>=0.){
                 const double source=frame.input.solarTime,period=BetaSkyPeriod;
@@ -3134,30 +3498,52 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // its phase or change the movement/wiper/audio sampling clocks.
             weatherIntensityClock+=weatherDt*double(atmosphere.weatherCycle);
             frame.input.weatherPhysicalIntensity=mg2Review?0.f:Weather::EffectiveIntensity(atmosphere.weatherIntensity,weatherIntensityClock);
-            const float altitude=frame.input.head.p.y-atmosphere.center.y;
-            frame.input.weatherStorm=mg2Review?0.f:Weather::Storm(altitude);
-            frame.input.weatherRainEffective=mg2Review?0.f:Weather::Rain(atmosphere.weatherRain,altitude);
-            shuttle.SetFlightWeather(atmosphere.center.y,frame.input.weatherPhysicalIntensity,atmosphere.weatherRain,frame.input.weatherTime);
+            const auto eyePoint=frame.input.head.p;
+            const float altitude=frame.input.earthSurface?frame.input.radialAir.w:float(building->Territory().Body().Altitude(
+                WorldPoint{eyePoint.x,eyePoint.y,eyePoint.z}+frame.input.headResidual));
+            radioWorld.clocks.Advance(weatherDt,1.,1.,1.);
+            const double front=gt?radioWorld.Front(gt->Station(),frame.input.weatherTime,gtWeather):0.;
+            if(gt&&radioWorld.natural){
+                const bool snow=radioWorld.Snow(gt->Altitude());
+                atmosphere.weatherSnow=front>.001&&snow?1.f:0.f;
+                atmosphere.weatherRain=front>.001&&!snow?1.f:0.f;
+            }
+            const bool clear=mg2Review||(gt?gtWeather==0&&front<=.001:(frame.input.earthBareTerrain||EarthFreeRoam()));
+            if(gt&&!clear)frame.input.weatherPhysicalIntensity=radioWorld.natural?float(front*1.65):gtWeather==3?2.f:.9f;
+            frame.input.earthGust=0.f;
+            if(frame.input.earthBarrenKind&&!mg2Review){
+                const auto g=EarthGust::At(frame.input.weatherTime,frame.input.earthBarrenKind);
+                const auto radial=frame.input.radialAir;
+                const WorldPoint up{radial.x,radial.y,radial.z};
+                const auto east=EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon);
+                const WorldPoint north{east.y*up.z-east.z*up.y,east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x};
+                const auto wind=east*std::cos(g.angle)+north*std::sin(g.angle);
+                frame.input.earthGust=g.gain*std::clamp((18.f-altitude)/12.f,0.f,1.f);
+                frame.input.earthGustPhase=g.phase;
+                frame.input.earthGustDirection={float(wind.x),float(wind.y),float(wind.z)};
+            }
+            frame.input.weatherStorm=clear?0.f:Weather::Storm(altitude);
+            frame.input.weatherRainEffective=clear?0.f:Weather::Rain(atmosphere.weatherRain,altitude);
+            if(clear)frame.input.weatherPhysicalIntensity=0.f;
+            shuttle.SetFlightWeather(building->Territory().Body(),frame.input.weatherPhysicalIntensity,clear?0.f:atmosphere.weatherRain,frame.input.weatherTime);
             const auto meanWind=Weather::MeanWind(frame.input.weatherPhysicalIntensity,frame.input.weatherTime)*Weather::WindScale(altitude);
+            if(gt&&frame.input.focused&&!exitInitiated){
+                const auto motor=gt->EngineSound();
+                const float wet=frame.input.weatherPhysicalIntensity;
+                radioFeed.Publish({gt->RadioOn()?1.f:0.f,atmosphere.skyHour,
+                    float(radioWorld.clocks.season/EnvironmentClocks::Year),float(radioWorld.clocks.Dormancy()),
+                    wet,wet*frame.input.weatherRainEffective,wet*atmosphere.weatherSnow,
+                    float(Weather::Len(meanWind)),float(gt->Altitude()),float(gt->Grade()),
+                    float(gt->RoadSpeed()),motor.rpm,motor.throttle,motor.combustionLoad,
+                    float(gt->Gear()),motor.braking,float(gt->Grip()),float(gt->Station()/1000.),
+                    radioStreets.Read(gt->RoadOrigin()-building->Territory().Body().center)});
+            }else radioFeed.Publish({});
             weatherDriftX+=double(meanWind.x)*rainDt;
             weatherDriftZ+=double(meanWind.z)*rainDt;
             frame.input.weatherDrift={float(weatherDriftX),0.f,float(weatherDriftZ)};
             // Four real canopy hits initiate the existing wiper animation.
             frame.input.shuttleRainPhase=shuttle.Active()?shuttle.RainPhase():0.f;
-            if(!mg2Review&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
-            if(vehicles){
-                const auto p=frame.input.head.p;
-                std::array<Weather::Obstacle,5> obstacles{};
-                for(unsigned i=0;i<obstacles.size();++i){
-                    const auto c=atmosphere.weatherCenters[i],h=atmosphere.weatherHalves[i];
-                    obstacles[i]={{c.x,c.y,c.z},{h.x,h.y,h.z}};
-                }
-                const Weather::Settings settings{atmosphere.weatherRadius,frame.input.weatherPhysicalIntensity,
-                    frame.input.weatherRainEffective>0.f,atmosphere.weatherSnow>0.f};
-                const Weather::Vec head{p.x,p.y,p.z};
-                const auto wind=Weather::Evaluate(head,head,frame.input.weatherTime,settings,obstacles).wind*Weather::WindScale(altitude);
-                vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input.head,{wind.x,wind.y,wind.z});
-            }
+            if(!FirstPlanetReception&&!mg2Review&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
             // Ownership starts with the first grip, not with a valid running
             // flight pose. Publish rotor wash only from a seated running craft.
@@ -3184,7 +3570,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
         }
         if(building&&scene.solarSystem&&!automated&&!buildingTour&&!sessionTour&&!sunTest&&!prismTest&&!targetMode){
-            // Optical reach follows the permanent square; it does not admit routes.
             const float residencyReach=frame.input.farClipMeters;
             frame.input.farClipMeters=building->OpticalFarMeters(frame.input.head.p,residencyReach);
             if(frame.input.farClipMeters!=lastOpticalFar){
@@ -3199,21 +3584,93 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             materialRevision=materialProfiles.Revision();
         }
         started=stamp();
-        frame.headLockedDiagnostic=sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest||chokepointTest;
+        frame.headLockedDiagnostic=planetBenchmark||sphereDiagnostic||buildingTour.has_value()||sunTest||sessionTour||prismTest||chokepointTest;
         frame.captureOnly=captureView!=nullptr;
-        if(building&&betaMode){
-            const bool humans=!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
+        if(building&&betaMode&&PlanetComposition==ReceptionComposition::Full){
+            const bool humans=!FirstPlanetReception&&!automated&&!mg2Review&&!frame.headLockedDiagnostic&&campusActive&&profile.Effective(OrbitFeature::HumanGhosts).value_or(0.f)>.5f;
             const bool night=atmosphere.skyHour<6.f||atmosphere.skyHour>=18.f;
             if(building->TickGhosts(world,frame.input.head.p,humans,night,profileFolder/"ghost-clock.txt",worldPauseOffset))graphics.SetBuildingRevision(building->Revision(),building->Lights());
         }
         if(betaMode)lastWorldInput=frame.input;
+        if(building&&!exitInitiated&&building->MudExperiment()){
+            const double now=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
+            const double elapsed=previousMatterTime>0.?std::max(0.,now-previousMatterTime):0.;
+            previousMatterTime=now;
+            // Flight follows elapsed world time, not the headset refresh period.
+            for(auto* mud:building->MudSites()){
+                mud->SetCohesionScale(atmosphere.soilCohesion);
+                mud->Tick(graphics,world,elapsed,frame.input.head.p);
+            }
+        }
+        // Read the key even outside the vehicle so stale presses cannot
+        // toggle the camera on the next boarding. The raw-input sink works
+        // while the headset owns focus; poll when registration failed.
+        unsigned viewPresses=bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
+        if(!continentRawKeyboard){
+            const bool down=(GetAsyncKeyState('V')&0x8000)!=0;
+            if(down&&!bigRedViewFallbackHeld)++viewPresses;
+            bigRedViewFallbackHeld=down;
+        }
+        const auto observationFocus=groundVehicle&&vehicles&&!automated&&!exitInitiated
+            ?vehicles->BigRedObservationFocus():std::optional<WorldPoint>{};
+        if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
+            // R3 shares the pedestrian noclip binding. Only a seated rider gets this view.
+            if((viewPresses&1u)||frame.input.Pressed(actions.noclip,1u))bigRedThirdPerson=!bigRedThirdPerson;
+            else vehicles->WheelView(bigRedThirdPerson);
+            if(auto* gt=vehicles->RiderGT())gt->Exterior(bigRedThirdPerson);
+            if(auto* truck=vehicles->RiderTruck())truck->Exterior(bigRedThirdPerson);
+            if(bigRedThirdPerson){
+                const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
+                const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
+                auto stick=vehicles->RiderTour()?frame.input.Vector(actions.turn):EarthFreeRoam()&&!vehicles->Blowing()&&!vehicles->RiderMunicipal()?frame.input.Vector(actions.move):XMFLOAT2{};
+                if(vehicles->RiderFourTrax()){
+                    const auto look=frame.input.Vector(actions.turn);
+                    if(std::abs(look.x)>.2f||std::abs(look.y)>.2f)stick=look;
+                }
+                const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
+                bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
+                    step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);
+                bigRedOrbitPitch=std::clamp(bigRedOrbitPitch+
+                    step*(float(int(held(VK_UP))-int(held(VK_DOWN)))+axis(stick.y)),.05f,1.35f);
+                const auto up=EarthFreeRoam()?building->Territory().Body().Up(*observationFocus):WorldPoint{0,1,0};
+                const auto cross=[](WorldPoint a,WorldPoint b){return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};};
+                auto right=EarthFreeRoam()?EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon):WorldPoint{1,0,0};
+                right=right*(1./right.Length());
+                const auto forward=cross(right,up);
+                const float distance=vehicles->RiderTruck()?9.f:4.5f;
+                const float horizontal=distance*std::cos(bigRedOrbitPitch);
+                float orbitHeading=bigRedOrbitYaw;
+                if(vehicles->RiderTruck()||vehicles->RiderGT()){
+                    const auto heading=vehicles->RiderTruck()?vehicles->RiderTruck()->Heading():vehicles->RiderGT()->Heading();
+                    orbitHeading-=float(std::atan2(EarthGeo::Dot(heading,right),EarthGeo::Dot(heading,forward)));
+                }
+                const auto offset=right*(horizontal*std::sin(orbitHeading))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(orbitHeading));
+                const auto eye=*observationFocus-up*.65+offset;
+                const auto view=XMMatrixLookAtLH(XMVectorZero(),
+                    XMVectorSet(float(-offset.x),float(-offset.y),float(-offset.z),1.f),
+                    XMVectorSet(float(up.x),float(up.y),float(up.z),0.f));
+                if(!observationHeadAnchor)observationHeadAnchor=frame.stableHead;
+                auto tracking=XMMatrixInverse(nullptr,Matrix(*observationHeadAnchor))*XMMatrixInverse(nullptr,view);
+                const auto relative=tracking.r[3];
+                const auto exact=eye+WorldPoint{XMVectorGetX(relative),XMVectorGetY(relative),XMVectorGetZ(relative)};
+                const XMFLOAT3 rounded{float(exact.x),float(exact.y),float(exact.z)};
+                tracking.r[3]=XMVectorSet(rounded.x,rounded.y,rounded.z,1.f);
+                frame.input.trackingResidual=exact-WorldPoint{rounded.x,rounded.y,rounded.z};
+                frame.observationTracking.emplace();
+                XMStoreFloat4x4(&*frame.observationTracking,tracking);
+                frame.input.head=FromMatrix(Matrix(frame.stableHead)*tracking);
+                const auto localHead=TransformDirection(frame.stableHead.p,tracking);
+                const auto worldHead=exact+WorldPoint{localHead.x,localHead.y,localHead.z};
+                frame.input.headResidual=worldHead-WorldPoint{frame.input.head.p.x,frame.input.head.p.y,frame.input.head.p.z};
+            }else observationHeadAnchor.reset();
+        }else observationHeadAnchor.reset();
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
         timing.ms[DlssDiagnosticCapture::Prepare]=dlssTrace.Elapsed(started);
         if(rtxTimeline)RtxCpuSpan("Graphics.Prepare",frame.input.frameId,started);
         if(timing.prepared){
             started=stamp();
-            if(sessionTraceEnabled)MarkSession(SessionStage::Acquire);
+            if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Acquire);
             xr.LocateLate(frame,captureView);
             if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
             if(targetMode)frame.targetOrigin=TargetCalibration::Ruler(building->Pilot());
@@ -3222,13 +3679,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             timing.ms[DlssDiagnosticCapture::Acquire]=dlssTrace.Elapsed(started);
             if(rtxTimeline)RtxCpuSpan("XR.LocateAcquire",frame.input.frameId,started);
             if(acquired){
-                if(!mg2Review&&!sunTest&&!routeTest&&!benchTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
+                if(!planetBenchmark&&!mg2Review&&!sunTest&&!routeTest&&!benchTest&&!sessionTour&&!buildingTour&&(!automated||captureLoopFrame||
                     (calibration&&calibration->CaptureReady()))&&!exitInitiated)
                     diagnostic.BeforeRender(graphics,automated,diagnostic.mg2&&building&&
                         frame.input.insideSphere==0u&&building->ResidentWorktops()>0u);
                 if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics);
                 started=stamp();
-                if(sessionTraceEnabled)MarkSession(SessionStage::Render);
+                if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Render);
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)cutTrace.Collect(graphics);
                 const auto orbitRenderStart=orbitTelemetry?QpcCounter():0;
                 graphics.SetForestSpomTargets(mappings.ForestSpomTargets());
@@ -3245,10 +3702,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
         }
         started=stamp();
-        if(sessionTraceEnabled)MarkSession(SessionStage::Submit);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Submit);
         xr.EndFrame(frame);
+        if(EmptyCostEnabled())RtxCpuSpan("XR.EndFrame.native",frame.input.frameId,started);
         if(frame.submitted&&frame.tracked&&!frame.captureOnly)orbit.ObserveImmersion(frame.immersionObservation);
+        const auto spectatorStart=EmptyCostEnabled()?QpcCounter():0;
         graphics.PresentSpectator(frame.submitted);
+        if(EmptyCostEnabled())RtxCpuSpan("Graphics.PresentSpectator",frame.input.frameId,spectatorStart);
         if(rtxTimeline)RtxCpuSpan("XR.EndFrame",frame.input.frameId,started);
         if(startupXrTrace){
             char line[192];
@@ -3267,7 +3727,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         timing.submitted=frame.submitted;
         if(orbitTelemetry)orbit.RecordFrame(graphics,frame,orbitRenderCpuMs,world.Count());
         {
-            if(sessionTraceEnabled)MarkSession(SessionStage::Options);
+            if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Options);
             const auto before=dlssTrace.enabled||automatedDlss?graphics.GetDlssDiagnostic():DlssDiagnosticState{};
             started=stamp();
             if(automatedDlss&&!exitInitiated){
@@ -3287,7 +3747,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     DiagnosticLine(line);
                 }
             }
-            if(vehicles){orbit.SetBigRedTelemetry(vehicles->BigRedState());orbit.SetBikeTelemetry(vehicles->BikeState());}
+            if(vehicles){orbit.SetBigRedTelemetry(vehicles->BigRedState());}
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             if(reviewTraceEnabled){
                 timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);
@@ -3311,10 +3771,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             calibration->Record(frame,timing.ms[DlssDiagnosticCapture::Prepare]+timing.ms[DlssDiagnosticCapture::Render]);
             calibration->Collect(graphics);
         }
-        if(frame.submitted&&sessionTour)mappings.StartSessionTour();
+        // Hold the initial position until startup has stopped blocking.
+        // The regular benchmark clocks and all measured phase transitions
+        // remain unmodified once this one-way gate opens.
+        if((benchTest||routeTest||planetBenchmark||sessionTour)&&!benchmarkStartup.ready&&!exitInitiated){
+            const bool submitted=frame.submitted&&!frame.captureOnly&&
+                (!betaMode||betaBootstrapCompleted>=BetaBootstrapFrames);
+            if(benchmarkStartup.Observe(QpcCounter(),submitted,planetBenchmark?12.:6.))
+                DiagnosticLine("benchmark_startup_ready\r\n");
+        }
+        if(frame.submitted&&sessionTour&&benchmarkStartup.ready)mappings.StartSessionTour();
         if(frame.submitted)
             navigation={frame.input.head,true,frame.input.insideSphere!=Invalid};
-        if(sessionTraceEnabled)MarkSession(SessionStage::Capture);
+        if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Capture);
         if(benchTest){
             if(chokepointTest)collectChokepointGpu();
             sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
@@ -3322,7 +3791,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto now=QpcCounter();
             if(submitted){
                 frameSeen.store(true,std::memory_order_release);
-                if(!benchOrigin){benchOrigin=now;benchStart=frame.input.head.p;if(chokepointTest)mappings.StartChokepoint(now);}
+                if(!benchOrigin&&benchmarkStartup.ready){benchOrigin=now;benchStart=frame.input.head.p;if(chokepointTest)mappings.StartChokepoint(now);}
             }
             if(benchOrigin&&!exitInitiated&&!finishCapture){
                 const double elapsed=QpcSeconds(now-benchOrigin);
@@ -3384,10 +3853,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
         }else if(routeTest){
             sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
-            if(frame.submitted){frameSeen.store(true,std::memory_order_release);mappings.StartPrismTour();
-                if(rtxTimeline&&!rtxTourStarted){rtxTourStarted=true;RtxTimelineRecord("rtx_benchmark_start");}
+            if(frame.submitted){frameSeen.store(true,std::memory_order_release);
+                if(benchmarkStartup.ready){
+                    mappings.StartPrismTour();
+                    if(rtxTimeline&&!rtxTourStarted){rtxTourStarted=true;RtxTimelineRecord("rtx_benchmark_start");}
+                }
             }
-            if(!exitInitiated){
+            if(!exitInitiated&&benchmarkStartup.ready){
                 prismBenchmark.Record(graphics,frame,timing,prismElapsed);
                 if(prismElapsed>=prismBenchmark.Duration()){
                     if(lodTest){
@@ -3413,6 +3885,58 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 diagnosticCaptured.store(diagnostic.captured,std::memory_order_release);
                 finishCapture=true;
             }
+        }else if(planetBenchmark){
+            if(planetComplete||exitInitiated)continue;
+            const auto now=QpcCounter();
+            sessionFrame.store(frame.input.frameId,std::memory_order_relaxed);
+            if(frame.submitted){
+                frameSeen.store(true,std::memory_order_release);
+                if(!planetFirstImage){planetFirstImage=true;DiagnosticLine("planet_first_image\r\n");}
+                if(!planetStart&&betaBootstrapCompleted>=BetaBootstrapFrames){
+                    planetStart=now;planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=0;resetPlanetGaps();
+                    DiagnosticLine("planet_warmup_begin\r\n");
+                }
+                if(planetLastSubmit){
+                    const double gap=1000.*QpcSeconds(now-planetLastSubmit);
+                    planetWorstMs=std::max(planetWorstMs,gap);
+                    ++planetGapCount;planetGapSum+=gap;
+                    ++planetGaps[size_t(std::min(1001.,std::ceil(std::max(0.,gap))))];
+                    planetOver28+=gap>=28.;planetOver50+=gap>=50.;planetOver100+=gap>=100.;
+                }
+                planetLastSubmit=now;++planetSubmitted;
+            }
+            const bool legDone=planetStage&&planetLeg>=2000.&&frame.submitted;
+            if(!planetLastReport||QpcSeconds(now-planetLastReport)>=1.||legDone){
+                planetLastReport=now;
+                const auto m=graphics.GetMetrics();
+                const auto gpu=graphics.GetOrbitGpuMetrics();
+                const auto mg2=graphics.GetMg2ClusterStatus();
+                const auto state=graphics.GetRenderingState();
+                const double elapsed=planetStage?QpcSeconds(now-planetStageStart):planetStart?QpcSeconds(now-planetStart):0.;
+                const double gap=planetLastSubmit?1000.*QpcSeconds(now-planetLastSubmit):0.;
+                char line[1536];std::snprintf(line,sizeof(line),
+                    "planet_%s stage=%u speed_kmh=%.0f leg_m=%.3f total_m=%.3f elapsed_s=%.4f attempts=%llu submitted=%llu max_submit_gap_ms=%.3f current_gap_ms=%.3f fps=%.2f gpu_frame=%llu gpu_span_ms=%.3f direct_ms=%.3f compute_ms=%.3f prepare_ms=%.3f render_cpu_ms=%.3f vram_mio=%llu budget_mio=%llu routes=%llu mg2_publications=%u ptlas_slots=%u ptlas_writes=%u ptlas_updates=%u gap_mean_ms=%.3f gap_p95_ms=%.0f gap_p99_ms=%.0f gaps_ge28=%llu gaps_ge50=%llu gaps_ge100=%llu forest_cpu_ms=%.3f forest_request_ms=%.3f resident_cpu_ms=%.3f ray_cpu_ms=%.3f\r\n",
+                    legDone?"stage_end":"progress",planetStage,planetStage?planetSpeed:0.,planetLeg,planetDistance,elapsed,
+                    static_cast<unsigned long long>(planetAttempts),static_cast<unsigned long long>(planetSubmitted),planetWorstMs,gap,m.fps,
+                    static_cast<unsigned long long>(gpu.frame),gpu.frameSpanMs,gpu.directMs,gpu.computeMs,
+                    timing.ms[DlssDiagnosticCapture::Prepare],timing.ms[DlssDiagnosticCapture::Render],
+                    static_cast<unsigned long long>(m.vramUsed>>20),static_cast<unsigned long long>(m.vramBudget>>20),
+                    static_cast<unsigned long long>(world.Count()),mg2.publications,state.dxrRaySlots,state.ptlasWrites,state.ptlasAddressUpdates,
+                    planetGapCount?planetGapSum/double(planetGapCount):0.,planetPercentile(.95),planetPercentile(.99),
+                    (unsigned long long)planetOver28,(unsigned long long)planetOver50,(unsigned long long)planetOver100,
+                    mg2.traceForestMs,mg2.traceForestRequestMs,mg2.traceResidentMs,mg2.traceRayMs);
+                DiagnosticLine(line);
+            }
+            if(legDone&&!exitInitiated){
+                if(planetStage==planetStageCount){
+                    planetComplete=true;finishCapture=true;
+                    char line[128];std::snprintf(line,sizeof(line),"planet_benchmark_complete stages=%u distance_m=%.0f\r\n",planetStageCount,2000.*planetStageCount);DiagnosticLine(line);continue;
+                }
+                ++planetStage;planetSpeed=planetSpeeds[planetSpeedOffset+planetStage-1];
+                planetStageStart=now;planetLeg=0.;planetAttempts=planetSubmitted=0;planetWorstMs=0.;planetLastSubmit=now;planetLastReport=0;resetPlanetGaps();
+                char line[192];std::snprintf(line,sizeof(line),"planet_stage_begin stage=%u speed_kmh=%.0f distance_m=%.3f\r\n",planetStage,planetSpeed,planetDistance);
+                DiagnosticLine(line);
+            }
         }else if(mg2Review){
             if(frame.submitted)frameSeen.store(true,std::memory_order_release);
         }else if(!sessionTour&&diagnostic.AfterRender(graphics,frame.submitted,false,frameSeen,
@@ -3426,16 +3950,34 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     // Join the PC worker (snapshot and process exit) BEFORE GPU/scene teardown.
     officeRuntime.reset();
     if(dlssTrace.enabled)dlssTrace.Finish(graphics.GetDlssDiagnostic(),automatedDlss);
-    if(sessionTraceEnabled)MarkSession(SessionStage::Shutdown);
+    if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
+    // Drain already-resolved GPU timestamps while the diagnostic journal is live.
+    // WaitIdle above is the pre-existing shutdown wait, not a new render wait.
+    if(EmptyCostEnabled()){
+        std::array<SphereGpuTimings,12> remaining{};
+        graphics.ReadSphereGpuTimings(remaining);
+    }
     if(reviewTraceEnabled){liveCapture.Finish(graphics);reviewTrace.Finish(graphics);}
     if(chokepointTest)collectChokepointGpu();
     if(calibration){calibration->Collect(graphics);diagnostic.sphereBaselineCompleted=calibration->Write();}
     if(sessionTraceEnabled&&!lodTest&&!benchTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}
     if(sessionTour)diagnostic.loopCompleted=sessionTrace.FinishLoop();
     if(routeTest)diagnostic.prismCompleted=prismBenchmark.Finish(graphics,diagnostic.prismCompleted);
+    if(streetLamp&&!streetLamp->Save())DiagnosticLine("lamp_deltas=write_failed\r\n");
+    if(persistVehicles&&vehicles){
+        const auto ship=shuttle.SavedRoot();
+        DiskBake::Writer writer(parkingSave);
+        if(!ShuttlePilot::ValidParking(ship)||!writer.Pod(parkingVersion)||!writer.Pod(vehicles->BigRedParking())||
+           !writer.Pod(ship)||!writer.Pod(shuttle.RootLow())||!writer.Finish())DiagnosticLine("vehicle_poses=write_failed\r\n");
+    }
+    if(persistForest&&scene.forestPopulation){
+        DiskBake::Writer writer(forestSave);
+        if(!scene.forestPopulation->Save(writer))DiagnosticLine("forest_deltas=write_failed\r\n");
+    }
+    if(planetBenchmark)DiagnosticLine(planetComplete?"planet_benchmark_end reason=complete\r\n":"planet_benchmark_end reason=session_exit\r\n");
     graphics.UnloadScene();
-    if(!mg2Review&&!automated&&!sunTest&&!prismTest&&!shuttle.SaveSettings())DiagnosticLine("navette_profil=echec_ecriture\r\n");
+    if(!planetBenchmark&&!mg2Review&&!automated&&!sunTest&&!prismTest&&!shuttle.SaveSettings())DiagnosticLine("navette_profil=echec_ecriture\r\n");
     return LoopResult::Exit;
 }
 
@@ -3552,6 +4094,47 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    FirstPlanetReception=betaMode;
+    PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
+    wchar_t bakeOnly[4]{};
+    PlanetBakeOnly=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_BAKE_ONLY",bakeOnly,4u)==1u&&bakeOnly[0]==L'1';
+    ReceptionTreeProfile=ReceptionTrees::Low;
+    PlanetBenchmarkEmpty=false;
+    PlanetComposition=ReceptionComposition::Full;
+    wchar_t shortBench[4]{};
+    PlanetShortBenchmark=PlanetBenchmarkKm>0.&&GetEnvironmentVariableW(L"OASIS_PLANET_SHORT",shortBench,4u)==1u&&shortBench[0]==L'1';
+    if(PlanetBenchmarkKm>0.){
+        wchar_t tree[16]{};
+        const DWORD n=GetEnvironmentVariableW(L"OASIS_PLANET_BENCHMARK_TREE",tree,DWORD(std::size(tree)));
+        if(n&&n<std::size(tree)){
+            if(!std::wcscmp(tree,L"empty")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Empty;
+            else if(!std::wcscmp(tree,L"ground")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Ground;
+            else if(!std::wcscmp(tree,L"grass")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Grass;
+            else if(!std::wcscmp(tree,L"trees")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Trees;
+            else if(!std::wcscmp(tree,L"lightpole")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Lightpole;
+            else if(!std::wcscmp(tree,L"offices")&&!PlanetBakeOnly)PlanetComposition=ReceptionComposition::Offices;
+            else if(!std::wcscmp(tree,L"none"))ReceptionTreeProfile=ReceptionTrees::None;
+            else if(!std::wcscmp(tree,L"med"))ReceptionTreeProfile=ReceptionTrees::Med;
+            else if(!std::wcscmp(tree,L"high"))ReceptionTreeProfile=ReceptionTrees::High;
+            else if(!std::wcscmp(tree,L"max"))ReceptionTreeProfile=ReceptionTrees::Max;
+            else if(std::wcscmp(tree,L"low"))Fail("Invalid planet benchmark tree profile");
+        }
+    }
+    if(PlanetComposition!=ReceptionComposition::Full)
+        ReceptionTreeProfile=PlanetComposition==ReceptionComposition::Trees?ReceptionTrees::Med:ReceptionTrees::None;
+    PlanetBenchmarkEmpty=PlanetComposition==ReceptionComposition::Empty;
+    ReceptionResidentRadius=PlanetBenchmarkKm>0.?PlanetBenchmarkKm*1000.:1000.;
+    // Keep existing benchmark/bake recipes bit-for-bit isolated from free roam.
+    ActiveEarthRoadMask.reset();
+    ActiveEarthMatter.reset();
+    ActiveEarthAtlas.reset();
+    wchar_t legacy[4]{};
+    if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
+        ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
+        ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
+        ReceptionTreeProfile=ReceptionTrees::Med;
+        DiagnosticLine("terre1 atlas=real free_roam=1 spawn=Montreal boost=1,10,100\r\n");
+    }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;
     mg2StartupProgress=(mg2||LaunchSessionMode()!=SessionMode::Default)?&startupProgress:nullptr;
@@ -3581,7 +4164,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const auto pack=std::filesystem::path(AssetPath(L"packs/oasis_mg2_v1"));
     std::filesystem::path campusKey;
     const auto campusStart=GetTickCount64();
-    if(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json"))){
+    if(!(betaMode&&FirstPlanetReception)&&(mg2||(useCampus&&!sphereDiagnostic&&!buildingLoop&&std::filesystem::exists(pack/"pack.json")))){
         try{
             // The campus cache retains architecture independently of the territory.
             mg2Catalog.emplace(pack,useCampus&&!buildingLoop);
@@ -3594,8 +4177,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     WorldRegistry world;
     std::optional<BuildingCampus> building;
     if(useCampus){
-        // BETA damage testing is disposable; leave non-BETA saves and all user tuning untouched.
-        const auto save=(buildingLoop||betaMode)?std::filesystem::path{}:local.parent_path()/"buildings"/"oasis-metric";
+        std::filesystem::path save;
+        if(!buildingLoop){
+            if(!betaMode)save=local.parent_path()/"buildings"/"oasis-metric";
+            else if(!automatedDlss&&!sphereDiagnostic&&!mg2Review){
+                const auto folder=local.empty()?std::filesystem::path(config).parent_path()/".oasis-local":local.parent_path();
+                save=folder/"moteur"/"buildings";
+            }
+        }
         try{building.emplace(AssetPath(L"buildings/oasis"),save,betaMode,mg2Review||continentalForest);}
         catch(const std::bad_alloc&){throw;}
         catch(const std::exception& e){
@@ -3616,6 +4205,9 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }
         }
         building->SetPermanentTerrain(scene,sites);
+        if(betaMode&&!mg2Review&&PlanetBenchmarkKm<=0.&&!PlanetBakeOnly&&ReceptionHasSurface()){
+            if(!EarthFreeRoam())building->PrepareMudExperiment();
+        }
         DiagnosticLine("terr01_source=ready legacy_forest=0 river=0\r\n");
     }
     if(mg2Catalog&&useCampus&&!buildingLoop){
@@ -3635,7 +4227,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         pair->sphereObjectOffsets.clear();
         pair->lights.clear();
         PrepareSpectacleGeometry(*pair);
-        if(!mg2Review&&pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
+        if(!(betaMode&&FirstPlanetReception)&&!mg2Review&&pair->solarSystem&&(!useCampus||betaMode||LaunchSessionMode()==SessionMode::Target)&&(!sphereDiagnostic||shuttleCalibration))try{shuttleAssets.emplace(*pair);}
         catch(const AssetImportError& error){pair->assetDegraded=true;const auto line=std::string("asset_unavailable source=navette_organes.glb reason=")+error.what()+"\r\n";DiagnosticLine(line.c_str());}
         if(!local.empty())materialProfiles.Install(*pair);
     }
@@ -3673,7 +4265,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         std::optional<TerrBenchFlora> terrFlora;
         if(building){
             world=WorldRegistry{};
-            if(mg2Catalog){
+            if(mg2Catalog&&!building->MudExperiment()){
                 if(campusKeyDesktop!=desktop){
                     campusKey=CampusBake::Key(pack,local.parent_path(),desktop,replacesLowVegetation,betaMode||LaunchSessionMode()==SessionMode::Target,betaMode);
                     campusKeyDesktop=desktop;
@@ -3723,14 +4315,30 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             // BETA only: install the external lawn material after the campus cache,
-            // before the permanent ground is installed.
-            if(betaMode&&!building->AudioLab())InstallForestGroundMaterial(*campusScene);
+            // before the native surface producer is bound.
+            if(betaMode&&ReceptionHasSurface()){
+                InstallForestGroundMaterial(*campusScene);
+                if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
+                    if(campusScene->materialNames[i]=="Island soil"){
+                        auto& material=campusScene->materials[i];
+                        material.unlit=EarthFreeRoam()?19u:18u;
+                    }
+            }
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
                 catch(const std::exception& e){const auto line=std::string("PC01 asset error: ")+e.what()+"\r\n";DiagnosticLine(line.c_str());}
             }
-            building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
-            if(betaMode&&!mg2Review)building->InstallGhostAssets(*campusScene);
+            if(betaMode&&FirstPlanetReception){
+                // Keep the fixed datum and physical contact for every composition.
+                // Only SurfaceSupply may publish BETA terrain geometry.
+                building->InstallReceptionGround(*campusScene,world);
+                if(!ReceptionHasSurface()){
+                    *campusScene=SceneData{};
+                    campusScene->solarSystem=true;
+                }
+            }
+            else building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
+            if(betaMode&&!mg2Review&&!FirstPlanetReception&&!building->MudExperiment())building->InstallGhostAssets(*campusScene);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);
             MarkDiagnosticStartupProgress();
@@ -3765,7 +4373,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             }else if(architectureFreeplay)
                 DiagnosticLine("freeplay_architecture mode=live fallback=no_mg2_catalog\r\n");
             if(betaMode||LaunchSessionMode()==SessionMode::Terr||LaunchSessionMode()==SessionMode::Coolprit||LaunchSessionMode()==SessionMode::Chokepoint){
-                terrFlora.emplace();terrFlora->Prepare(*campusScene,betaMode,mg2Review,continentalForest);
+                terrFlora.emplace();
+                if(ReceptionHasPlants())terrFlora->Prepare(*campusScene,betaMode,mg2Review,continentalForest);
                 // Review excludes BASALT; use the existing native cut-source bypass.
                 // This flag is a legacy routing switch, not a lamp installation.
                 if(mg2Review)campusScene->residentLampCuts=true;
@@ -3821,6 +4430,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         desktop=!desktop;diagnostic.ResetPending();
     }
     jobs.Stop();
+    if(PlanetBakeOnly)return 0;
     if(!orbitProfile.LocalFile().empty()){
         std::error_code error;
         if(!std::filesystem::exists(controlProfile,error)&&!error){
@@ -3853,6 +4463,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     }
     if(mg2Review){
         DiagnosticLine("resultat=mg2_review_termine\r\n");
+        return 0;
+    }
+    if(PlanetBenchmarkKm>0.){
+        DiagnosticLine("resultat=planet_benchmark_session_exit\r\n");
         return 0;
     }
     if(!capturePath.empty()){
@@ -3903,6 +4517,12 @@ LRESULT CALLBACK OutputWindowProcedure(HWND window,UINT message,WPARAM wparam,LP
             }else if(raw.data.keyboard.VKey==VK_HOME){
                 if(down&&!spectatorHomeDown&&spectatorSession.load(std::memory_order_acquire))CycleSpectator();
                 spectatorHomeDown=down;
+            }else if(raw.data.keyboard.VKey=='V'){
+                if(down&&!bigRedViewDown)bigRedViewPresses.fetch_add(1u,std::memory_order_relaxed);
+                bigRedViewDown=down;
+            }else if(raw.data.keyboard.VKey=='X'){
+                if(down&&!vehicleResetDown)vehicleResetPresses.fetch_add(1u,std::memory_order_relaxed);
+                vehicleResetDown=down;
             }
         }
         return DefWindowProcW(window,message,wparam,lparam);

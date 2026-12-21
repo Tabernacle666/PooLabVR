@@ -207,7 +207,20 @@ public:
         for(unsigned i=0;i<obstacles.size();++i)obstacles[i]={V4(a.weatherCenters[i]),V4(a.weatherHalves[i])};
         const float rain=input.weatherRainEffective>=0.f?input.weatherRainEffective:a.weatherRain;
         const Weather::Settings settings{radius,std::clamp(input.weatherPhysicalIntensity,0.f,2.f),rain>0.f,a.weatherSnow>0.f};
-        if(enabled&&input.focused){
+        if(enabled&&input.focused&&input.earthBarrenKind){
+            // No tree emitter traversal in a barren biome. The same rare
+            // envelope controls the visible spindrift and the wind voice.
+            for(auto& emitter:emitters_)emitter.reset();
+            nextSelection_=0.;
+            for(unsigned i=8;i<Count;++i){
+                auto& target=snapshot.targets[i];
+                const auto d=V(input.earthGustDirection)*(i==8?-1.f:1.f);
+                target.direction=relative(d);target.kind=1u;
+                target.gust=input.earthGust;
+                target.brightness=input.earthBarrenKind==1u?.72f:.91f;
+                target.gain=input.earthGust*a.windVolume*(i==8?.065f:.023f);
+            }
+        }else if(enabled&&input.focused){
             if(input.weatherTime>=nextSelection_||std::abs(radius-selectedRadius_)>.5f){
                 // Keep prior sources inside to allow a muffled exterior instead of silence.
                 if(input.forestExterior||selectedRadius_==0.f){
