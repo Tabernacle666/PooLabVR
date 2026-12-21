@@ -115,15 +115,15 @@ struct Population {
             const auto f=a.form();
             const bool leader=a.calf;
             auto distance=[&](const Animal& b){return std::hypot((b.p-observer).norm(),height-b.form().eyeAtRest().y*b.scale);};
-            double near=distance(a);P threat=a.p;
+            double observerDistance=distance(a);P threat=a.p;
             if(leader)for(unsigned k:{a.id-1,a.id+1}){
                 double candidate=distance(herd[k]);
-                if(candidate<near){near=candidate;threat=herd[k].p;}
+                if(candidate<observerDistance){observerDistance=candidate;threat=herd[k].p;}
             }
-            if(near<3.)a.escape=2.4;
+            if(observerDistance<3.)a.escape=2.4;
             else a.escape=std::max(0.,a.escape-dt);
             a.fleeing=a.escape>0.;
-            a.watching=near<7.&&!a.fleeing;
+            a.watching=observerDistance<7.&&!a.fleeing;
             auto ease=[&](double& x,double target,double rate){x+=std::clamp(target-x,-rate*dt,rate*dt);};
             ease(a.look,a.watching?1.:0.,4.5);
             const bool nap=a.id==0&&(a.p-shade()).norm()<.47&&!a.watching&&!a.fleeing;

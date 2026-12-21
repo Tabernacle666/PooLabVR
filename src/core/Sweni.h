@@ -74,7 +74,7 @@ inline double grass(P p,double random){
     const double field=.86+.115*std::sin(.18*p.x+.11*p.z)+.08*std::cos(.28*p.z-.07*p.x)+.11*random;
     return mix(.13,clearingAt(p)?field:.33+.39*random,a);
 }
-inline bool near(double lat,double lon){
+inline bool NearSweni(double lat,double lon){
     return std::abs(lat-latitude)<.004&&std::abs(lon-longitude)<.0045;
 }
 struct Frame {

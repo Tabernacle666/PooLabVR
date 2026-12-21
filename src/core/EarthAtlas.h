@@ -288,7 +288,7 @@ public:
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=world_.At(c,resolveRiver);
-        if(Sweni::near(c.lat,c.lon)){
+        if(Sweni::NearSweni(c.lat,c.lon)){
             const auto a=SweniFrame().local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
             if(std::hypot(a.x,a.z+35.)<260.){
                 const double d=Sweni::bank(a);
