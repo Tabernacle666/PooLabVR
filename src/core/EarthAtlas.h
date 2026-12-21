@@ -106,6 +106,74 @@ struct EarthSample {
     float ConiferShare()const{return biome==5||biome==6||biome==11?.99f:biome==3?.9f:biome==1?.005f:.35f;}
     bool Grass()const{return Bed()==EarthBed::Herbe||Bed()==EarthBed::Mousse;}
 };
+// An authored survey on Earth, in the same altitude datum as Kenogami.
+// Outside the two survey footprints the source atlas remains authoritative.
+namespace MarineSurvey {
+inline bool enabled=false;
+struct Chart {
+    EarthGeo::Coord centre;
+    WorldPoint up,east,north;
+    bool hadal;
+    explicit Chart(EarthGeo::Coord c,bool trench):centre(c),up(EarthGeo::Direction(c.lat,c.lon)),
+        east(EarthGeo::LongitudeEast(c.lon)),north{east.y*up.z-east.z*up.y,
+        east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x},hadal(trench){}
+    WorldPoint Radial(double x,double z)const{
+        auto p=up*Planet::Radius+east*x+north*z;
+        return p*(Planet::Radius/p.Length());
+    }
+    WorldPoint Local(WorldPoint relative)const{
+        auto q=relative*(Planet::Radius/relative.Length());
+        return {EarthGeo::Dot(q,east),relative.Length()-Planet::Radius,EarthGeo::Dot(q,north)};
+    }
+    double Elevation(double x,double z)const{
+        if(hadal)return -10901.55+std::min(1200.,.00012*(x*x+z*z));
+        // Linear through the beach, so the 50 m ground triangles and
+        // centimetric contact model have the same grade across the tideline.
+        if(z< -80.)return 14.4+std::min(110.,(-80.-z)*.09);
+        if(z<=100.)return -.18*z;
+        if(z<900.)return -18.-(z-100.)*((283.55-std::min(18.,.00014*(40000.+x*x)))/800.);
+        return -301.55+std::min(18.,.00014*((z-1100.)*(z-1100.)+x*x));
+    }
+    double radius()const{return hadal?30000.:2300.;}
+};
+inline const Chart& Site(bool deep=false){
+    static const Chart coast({-31.55,159.09},false),trench({11.35,142.20},true);
+    return deep?trench:coast;
+}
+inline const Chart* Find(WorldPoint relative){
+    if(!enabled)return nullptr;
+    auto radial=relative*(Planet::Radius/relative.Length());
+    for(bool deep:{false,true}){
+        const auto& site=Site(deep);
+        if((radial-site.up*Planet::Radius).Length()<site.radius())return &site;
+    }
+    return nullptr;
+}
+inline bool Survey(EarthGeo::Coord c,EarthSample& sample){
+    if(!enabled)return false;
+    const bool deep=c.lat>0;
+    const auto& site=Site(deep);
+    if(std::abs(c.lat-site.centre.lat)>.31||std::abs(c.lon-site.centre.lon)>.36)return false;
+    auto p=site.Local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
+    double distance=std::hypot(p.x,p.z);
+    if(distance>=site.radius())return false;
+    double blend=std::clamp((site.radius()-distance)/(site.radius()-(deep?2500.:1450.)),0.,1.);
+    blend=blend*blend*(3.-2.*blend);
+    double h=std::lerp(double(sample.height),site.Elevation(p.x,p.z),blend);
+    sample={4,float(h),0.f};
+    // The Earth mesh is the actual bottom. Optical depth is a separate
+    // quantity, never a "Water" soil column occluding objects underneath.
+    if(!deep&&p.z< -11.){
+        sample.land=std::abs(p.x)<1.45&&p.z> -31.?EarthCover::Pasture:EarthCover::Woodland;
+    }else sample.facies=deep?EarthFacies::Scree:EarthFacies::Strand;
+    sample.waterDepth=float(std::max(0.,-h));
+    return true;
+}
+inline double Wave(double x,double z,double time){
+    return .095*std::sin(z*1.6+x*.55+time*1.7)+.055*std::sin(x*2.3-time*2.1);
+}
+}
+
 class EarthAtlas {
     friend struct EarthCartography;
     friend struct EarthMaterialCut;
@@ -243,7 +311,7 @@ public:
         fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
     double MaximumHeight()const{return std::max(maxHeight_,montreal_.MaximumHeight());}
-    uint64_t Fingerprint()const{return fingerprint_;}
+    uint64_t Fingerprint()const{return MarineSurvey::enabled?fingerprint_^0x4d4152494e450001ull:fingerprint_;}
     template<class Visit> void MeasuredLandRuns(Visit visit)const{montreal_.LandRuns(visit);}
     uint8_t MontrealZone(WorldPoint relative)const{
         if(relative.y<=0.||std::abs(relative.x)>31000.||std::abs(relative.z)>27000.)return 0;
@@ -266,6 +334,7 @@ public:
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=world_.At(c,resolveRiver);
+        if(MarineSurvey::Survey(c,s))return s;
         if(Kenogami::Inside(c.lat,c.lon)){
             const auto col=lakes_.Query(c.lat,c.lon);
             s.height=float(std::lerp(double(s.height),col.elevation,col.blend));
@@ -338,6 +407,10 @@ public:
         // The hierarchy queries enclosing boxes whose centres can lie inside
         // the sphere. A cone around the actual centre direction bounds them.
         if(radius>=relative.Length())return true;
+        if(MarineSurvey::enabled){
+            const auto& site=MarineSurvey::Site();
+            if((relative-site.up*Planet::Radius).Length()<radius+site.radius())return true;
+        }
         const auto c=EarthGeo::Geographic(relative);
         const double dlat=std::asin(std::clamp(radius/relative.Length(),0.,1.))/EarthGeo::Rad;
         // Longitude span has its maximum at the most poleward edge.

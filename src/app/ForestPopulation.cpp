@@ -79,6 +79,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(geo.TreeWeight()<=0.f)continue;
                 if(geo.Tropical())d=std::max(d,.75f); // existing HIGH recipe
                 d*=geo.TreeWeight();                   // MED remains the normal dense forest
+                if(MarineSurvey::enabled&&ReceptionTreeProfile==ReceptionTrees::Low&&MarineSurvey::Find(relative))
+                    d*=.42f;
                 if(geo.biome==6||geo.biome==11){
                     const auto latitude=std::abs(EarthGeo::Geographic(relative).lat);
                     const float north=float(std::clamp((latitude-57.)/17.,0.,1.));

@@ -268,6 +268,24 @@ public:
                     (input.forestExterior?1.f:.10f)*(settings.rain?a.rainVolume:a.windVolume)*(1.f+.45f*input.weatherStorm);
             }
         }
+        if(enabled&&input.focused&&MarineSurvey::enabled){
+            const auto rel=WorldPoint{input.head.p.x,input.head.p.y,input.head.p.z}+
+                input.headResidual-building.Territory().Body().center;
+            if(const auto* site=MarineSurvey::Find(rel)){
+                const auto q=site->Local(rel);
+                const double t=input.worldTime>=0.?input.worldTime:input.time;
+                const float wet=float(std::clamp((MarineSurvey::Wave(q.x,q.z,t)-q.y+.045)/.09,0.,1.));
+                for(auto& target:snapshot.targets){
+                    target.gain*=1.f-.94f*wet;
+                    target.brightness*=1.f-.96f*wet;
+                }
+                for(unsigned i=8;i<Count;i++){
+                    auto& target=snapshot.targets[i];
+                    target.gain+=wet*a.windVolume*(.043f+.009f*float(std::sin(t*.82+i)));
+                    if(wet>.5f){target.kind=1u;target.direction={i==8?1.f:-1.f,.25f,.4f};}
+                }
+            }
+        }
         // Never wait on the graphics thread. A missed update retains the prior snapshot.
         if(mutex_.try_lock()){pending_=snapshot;mutex_.unlock();}
     }

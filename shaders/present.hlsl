@@ -863,6 +863,67 @@ float3 RiverComposite(float3 color,float3 ray,float reach,uint view){
     return lerp(submerged,reflected,saturate(meters*55.f)*fresnel);
 }
 
+// The ray terminates on the real scene depth, including palms, tree trunks
+// and displaced sand. The altitude and crossing time belong to this eye.
+float MarineWave(float2 p,float t){
+    return .095f*sin(p.y*1.6f+p.x*.55f+t*1.7f)+.055f*sin(p.x*2.3f-t*2.1f);
+}
+float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
+    const float3 o=riverEye[view].xyz,d=RiverVector(ray);
+    const float t=riverEye[view].w;
+    const float h=o.y-MarineWave(o.xz,t);
+    const bool wet=h<0.f;
+    const float dist=min(reach,120000.f);
+    float crossing=dist;
+    const bool toward=wet?d.y>0.f:d.y<0.f;
+    if(toward){
+        // A flat first intersection, two wave refinements and curvature.
+        crossing=clamp(-h/d.y,0.f,dist);
+        [unroll]for(int j=0;j<2;j++){
+            float2 q=o.xz+crossing*d.xz;
+            float level=MarineWave(q,t)-dot(d.xz,d.xz)*crossing*crossing/12742000.f;
+            crossing=clamp((level-o.y)/d.y,0.f,dist);
+        }
+    }
+    float metres=wet?crossing:dist-crossing;
+    const float3 hit=o+d*min(dist,100.f);
+    const float sunlight=exp(min(0.f,o.y*.034f))*(.07f+.93f*saturate(nativeSky.w));
+    if(metres>.0001f){
+        float3 water=lerp(float3(.0006f,.002f,.006f),float3(.012f,.205f,.253f),sunlight);
+        float3 transmit=exp(-metres*float3(.245f,.094f,.067f));
+        if(hit.y<0.f&&hit.y>-36.f&&dist<80.f){
+            float2 p=hit.xz*4.2f+hit.y*.65f;
+            float caustic=sin(p.x+sin(p.y+t))+cos(p.y*1.4f+sin(p.x-.8f*t));
+            color*=1.f+1.46f*pow(saturate(1.f-abs(caustic)),6.f)*exp(.095f*hit.y)*sunlight;
+        }
+        // Local dive lamp uses the gaze vector and scene depth.
+        if(wet&&hit.y<0.f&&dist<30.f){
+            float beam=smoothstep(.66f,.97f,dot(ray,ViewRay(float2(.5f,.5f),view)));
+            color=color*(.16f+.84f*sunlight+beam*2.5f/(1.f+.09f*dist*dist));
+        }
+        color=lerp(water,color,transmit);
+        if(crossing<dist){
+            float2 p=o.xz+d.xz*crossing;
+            float a=cos(p.y*1.6f+p.x*.55f+t*1.7f);
+            float3 n=normalize(float3(-.052f*a-.126f*cos(p.x*2.3f-t*2.1f),1.f,-.152f*a));
+            float cosine=saturate(abs(dot(n,d)));
+            float f=.025f+.975f*pow(1.f-cosine,5.f);
+            if(wet)f=max(f,1.f-smoothstep(.63f,.69f,cosine))*exp(-.09f*metres);
+            color=lerp(color,wet?water:float3(.38f,.57f,.74f)*sunlight,f);
+        }
+    }
+    float age=view==0u?riverBounds.x:riverBounds.y;
+    float fade=1.f-saturate(age/(wet?1.1f:2.4f));
+    if(fade>0.f){
+        float2 a=uv*(wet?23.f:9.f)+float2(0.f,age*(wet?11.f:-2.f));
+        float seed=frac(sin(dot(floor(a),float2(17.1f,79.3f)))*4532.3f);
+        float2 v=frac(a)-.32f-.36f*float2(seed,frac(17.f*seed));
+        float edge=saturate(1.f-abs(length(v)-.16f*seed)*44.f);
+        color+=float3(.21f,.37f,.47f)*edge*fade*step(.39f,seed);
+    }
+    return color;
+}
+
 Present Tonemap(Out i){
     // SV_Position is in the full swapchain; UV is local to the cropped scene.
     float2 pixel=i.uv*float2(outputDimensions.xy);
@@ -1027,6 +1088,7 @@ Present Tonemap(Out i){
         color=lerp(color,air,haze*localAir);
     }
     [branch]if(riverBounds.w>0.f)color=RiverComposite(color,ViewRay(uv,i.view),distance,i.view);
+    else if(riverBounds.w<0.f)color=MarineComposite(color,ViewRay(uv,i.view),distance,i.view,uv);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

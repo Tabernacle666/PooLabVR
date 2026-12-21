@@ -1,6 +1,12 @@
 @echo off
 setlocal
 set "OASIS_LAUNCH_FIRST=%~1"
+if "%~1"=="" set "OASIS_LAUNCH_FIRST=marine"
+if /i "%OASIS_LAUNCH_FIRST%"=="marine" (
+    set "OASIS_KENO=marine"
+    set "OASIS_LAUNCH_FIRST=beta"
+    set "OASIS_EARTH_LEGACY="
+)
 set "OASIS_LAUNCH_SECOND=%~2"
 set "OASIS_LAUNCH_THIRD=%~3"
 set "OASIS_LAUNCH_FOURTH=%~4"

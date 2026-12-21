@@ -15,6 +15,7 @@
 #include "Assets.h"
 #include "InputSystem.h"
 #include "VrInputMapping.h"
+#include "MarineLife.h"
 #include "OrbitTool.h"
 #include "BuildingTour.h"
 #include "BookSession.h"
@@ -2276,7 +2277,8 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
+        const auto look=MarineSurvey::enabled?MarineSurvey::Site().north*40.-up*2.:
+            KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
             KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*1.5-up*.48:
             KenogamiSurvey::Across()*3.5-up*1.05;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
@@ -2447,8 +2449,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             shuttle.SetParkingPosition(Add(*parking,{0.f,.925f,0.f}));
         }
     }
+    std::optional<MarineLife> marine;
+    if(MarineSurvey::enabled){
+        marine.emplace(scene,world,building->Territory().Body());
+        mappings.BindMarine(*marine);
+    }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review&&!planetBenchmark){
+    if(betaMode&&!mg2Review&&!planetBenchmark&&!MarineSurvey::enabled){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
@@ -3058,6 +3065,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         frame.toggleCompositionDepth=groundVehicle&&frame.input.focused&&!exitInitiated&&frame.input.Pressed(actions.noclip,1u);
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
+        const bool swimming=marine&&marine->Swimming();
+        if(marine&&!exitInitiated)marine->Tick(world,frame.input);
         if(vehicles){
             vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input);
             if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),frame.input.targetDisplayTime,
@@ -3256,7 +3265,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
-        TrackRightTool(frame,actions,!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(swimming)marine->Gloves(frame,xr);
+        TrackRightTool(frame,actions,!swimming&&!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
             if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;
@@ -4040,6 +4050,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    MarineSurvey::enabled=false;
     KenoMode=KenoPass::Beach;
     FirstPlanetReception=betaMode;
     PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
@@ -4078,24 +4089,26 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     wchar_t legacy[4]{};
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
-        ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         KenoMode=KenoPass::Works; // Default beta scene, including direct launcher starts.
         wchar_t keno[16]{};
         const auto len=GetEnvironmentVariableW(L"OASIS_KENO",keno,16u);
         if(len>0&&len<16){
-            if(!_wcsicmp(keno,L"chantier"))KenoMode=KenoPass::Works;
+            if(!_wcsicmp(keno,L"marine")){MarineSurvey::enabled=true;KenoMode=KenoPass::Beach;}
+            else if(!_wcsicmp(keno,L"chantier"))KenoMode=KenoPass::Works;
             else if(!_wcsicmp(keno,L"plage"))KenoMode=KenoPass::Beach;
             else if(!_wcsicmp(keno,L"riviere"))KenoMode=KenoPass::River;
             else if(!_wcsicmp(keno,L"bassin"))KenoMode=KenoPass::Basin;
             else if(!_wcsicmp(keno,L"champs"))KenoMode=KenoPass::Crops;
             else if(!_wcsicmp(keno,L"boise"))KenoMode=KenoPass::Woods;
         }
-        PlanetComposition=KenoMode==KenoPass::Woods?ReceptionComposition::Woods:
+        ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
+        PlanetComposition=MarineSurvey::enabled?ReceptionComposition::Marine:
+            KenoMode==KenoPass::Woods?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
-        ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
+        ReceptionTreeProfile=MarineSurvey::enabled?ReceptionTrees::Low:ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
-        std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=%u spawn=Kenogami keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
-            unsigned(ReceptionHasPlants()),unsigned(KenoMode));
+        std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=%u spawn=%s keno_pass=%u spx=%s boost=agl_200m orbit=stereo_90pct\r\n",
+            unsigned(ReceptionHasPlants()),MarineSurvey::enabled?"LordHowe":"Kenogami",unsigned(KenoMode),MarineSurvey::enabled?"off":"hydro");
         DiagnosticLine(report);
     }
     const bool mg2Review=false;

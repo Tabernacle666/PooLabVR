@@ -741,6 +741,32 @@ float Halton(uint32_t index,uint32_t base){
                 c.riverEye[view]={axis(c.riverAxes[0]),axis(c.riverAxes[1]),axis(c.riverAxes[2]),image->phase};
             }
         }
+        // Ocean and river share the depth composite. Only supply ocean optics
+        // inside a marine survey, and never supersede a live hydraulic reach.
+        if(MarineSurvey::enabled&&!xr.input.river&&xr.worldEyesValid){
+            const Planet body{};
+            if(const auto* site=MarineSurvey::Find(xr.worldEyes[0]-body.center)){
+                const auto axis=[](WorldPoint v){return XMFLOAT4{float(v.x),float(v.y),float(v.z),0};};
+                c.riverAxes[0]=axis(site->east);
+                c.riverAxes[1]=axis(body.Up(xr.worldEyes[0]));
+                c.riverAxes[2]=axis(site->north);
+                c.riverBounds={100.f,100.f,0.f,-1.f}; // negative spacing denotes continuous sea
+                const double t=xr.input.worldTime>=0.?xr.input.worldTime:xr.input.time;
+                struct Transition {double when=-1.e12;bool wet=false;};
+                static thread_local Transition state[MaxViews]{};
+                for(uint32_t view=0;view<xr.viewCount;view++){
+                    const auto q=site->Local(xr.worldEyes[view]-body.center);
+                    const auto phase=std::fmod(t,20.*3.141592653589793);
+                    c.riverEye[view]={float(q.x),float(q.y),float(q.z),float(phase)};
+                    auto& last=state[view];
+                    const bool wet=q.y<MarineSurvey::Wave(q.x,q.z,phase);
+                    if(last.wet!=wet||t<last.when)last={t,wet};
+                    const float age=float(std::min(100.,t-last.when));
+                    if(view==0)c.riverBounds.x=age;
+                    else c.riverBounds.y=age;
+                }
+            }
+        }
         for(uint32_t view=0;view<xr.viewCount;view++){
             c.vp[view]=xr.vp[view];
             c.inverseVP[view]=xr.inverseVP[view];

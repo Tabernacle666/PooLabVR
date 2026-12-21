@@ -1,4 +1,5 @@
 #include "VrInputMapping.h"
+#include "MarineLife.h"
 #include "SessionLaunch.h"
 #include "BuildingCampus.h"
 #include "OrbitTool.h"
@@ -388,6 +389,8 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 const auto spawn=boardShuttle?shuttle_->ParkingPose(input.solarTime):
                     initialPosePending_?initialPose_:SolarOasisApproach(input.solarTime);
                 solarPassage_.Start(spawn,*raw,input.solarTime);
+                if(marine_&&!aboard&&!boardShuttle)
+                    marine_->Control(input,*raw,*raw,solarPassage_,trackingToWorld,0.,false,true);
             }else{
                 const auto before=solarPassage_.LocalHead();
                 // Recentring in orbit must preserve the transported tangent
@@ -693,6 +696,30 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         return false;
     }
     if(respawnGripLock_&&input.Analog(controls.grab,0)<.05f&&input.Analog(controls.grab,1)<.05f)respawnGripLock_=false;
+    // Water is one locomotion context on the existing pedestrian rig.
+    // Leave menu, trees, flight and the ordinary dry walk with their owners.
+    if(marine_&&raw&&input.focused&&anchored_&&!initialPosePending_&&buildingGravity_&&
+       !climbing_.Active()&&(!shuttle_||!shuttle_->Active())&&
+       (!orbit_||orbit_->Display().locked==OrbitControl::None)){
+        const auto time=SolarElapsed(input.targetDisplayTime,solarOrigin_);
+        const double dt=time-lastSolarTime_;
+        const bool jump=input.Pressed(controls.vehicleRearBrake,1)||input.Pressed(controls.shuttle,1);
+        const bool swimming=marine_->Swimming();
+        if(marine_->Control(input,*raw,lastSolarRaw_,solarPassage_,trackingToWorld,dt,
+                            trackingContinuous_&&!anchorPending_&&dt>0.&&dt<.2)){
+            if(jump||swimming!=marine_->Swimming()){
+                if(orbit_)orbit_->Suspend();
+                building_->ResetVrBody();++trackingRevision_;
+            }
+            input.solarTime=time;lastSolarTime_=time;lastSolarRaw_=*raw;
+            trackingContinuous_=true;anchorPending_=solarRecenterPending_=false;
+            locomotionTime_=input.targetDisplayTime;locomotionFocused_=true;
+            input.controlContext=ControlContext::Pedestrian;input.crossingCount=0;
+            input.trackingRevision=trackingRevision_;
+            betaPostureOffset_=0;betaPosture_=0;
+            return false;
+        }
+    }
     if(betaPostureEnabled_&&solarSystem_&&building_&&
        (pc_.station||((!vehicles_||!vehicles_->Mounted())&&(!shuttle_||!shuttle_->Active())&&!climbing_.Active()))){
         const bool allow=anchored_&&!respawnGripLock_&&!vehicleInteractionBlocked_&&!anchorPending_&&!initialPosePending_&&
