@@ -183,8 +183,8 @@ class MarineLife {
             if(!o.buried&&o.held<0&&d<best){h.hold=i;best=d;}
         }
         if(h.hold>=0)loose_[h.hold].held=side;
-        else if(const auto q=surfacePoint(h.point,.23)){
-            h.hold=-2;h.anchor=*q;
+        else if(const auto contact=surfacePoint(h.point,.23)){
+            h.hold=-2;h.anchor=*contact;
         }else for(const auto& g:grips_){
             P q=MarineContact::Nearest(h.point,g.a,g.b);
             double d=(h.point-q).Length()-g.radius;
@@ -499,14 +499,14 @@ public:
             double power=1.;
             switch(animal.kind){
             case Life::Whale:case Life::Shark:case Life::Tuna:case Life::Reef:{
-                const bool large=animal.kind==Life::Whale,small=animal.kind==Life::Reef,shark=animal.kind==Life::Shark;
-                const double u=large?9.5:small?1.03:shark?3.9:5.75;
-                const double v=large?4.1:small?.51:shark?2.9:2.35;
-                const double d=large?.167:small?.92:shark?.38:.65;
+                const bool large=animal.kind==Life::Whale,isReefFish=animal.kind==Life::Reef,shark=animal.kind==Life::Shark;
+                const double u=large?9.5:isReefFish?1.03:shark?3.9:5.75;
+                const double v=large?4.1:isReefFish?.51:shark?2.9:2.35;
+                const double d=large?.167:isReefFish?.92:shark?.38:.65;
                 double a=d*t+animal.site*2.63+(shark?1.1:0.)+.067*std::sin(d*t*3.);
-                local=local+P{u*std::sin(a),(large?.71:small?.16:.34)*std::sin(2*a+.4),v*std::cos(a)};
+                local=local+P{u*std::sin(a),(large?.71:isReefFish?.16:.34)*std::sin(2*a+.4),v*std::cos(a)};
                 P separation{};
-                const double safe=large?3.8:small?.92:1.67;
+                const double safe=large?3.8:isReefFish?.92:1.67;
                 auto avoid=[&](P other){
                     const P delta=st.point(local+animal.flee)-other;
                     separation=separation+unit(delta)*satResponse(delta.Length()/safe);
