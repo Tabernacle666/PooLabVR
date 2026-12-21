@@ -48,6 +48,26 @@ int main(int argc,char** argv){
         hands.Update(drive,l,r,0.,.016);
         assert(hands.hover==t);
     }
+    r=C::Grip(C::Handset,drive);
+    r.x-=.108;r.z-=.040;r.y+=.130;r.grip=0.;
+    hands.Update(drive,l,r,0.,.016);
+    assert(hands.hover==C::Handset);
+    r.grip=1.;
+    hands.Update(drive,l,r,0.,.016);
+    const auto oldTurn=hands.turn;
+    l.y+=.04;r.x=-.24;r.y=1.66;r.z=-.238;
+    hands.Update(drive,l,r,0.,.016);
+    assert(hands.held[1]==C::Handset&&hands.turn>oldTurn);
+    assert(!hands.Pedal(.9)&&hands.transmitting);
+    assert(!hands.Pedal(.9,.18)&&hands.transmitting);
+    assert(std::abs(hands.Pedal(.9,.62)-.5)<1.e-5&&hands.transmitting);
+    assert(hands.Pedal(.0,1.)==1.&&!hands.transmitting);
+    assert(!hands.Pedal(.05)&&!hands.transmitting);
+    assert(!hands.Pedal(.8)&&hands.transmitting);
+    hands.Update(drive,l,{},0.,.016);
+    assert(!hands.Pedal(.8)&&!hands.transmitting);
+    hands.Suspend();
+    assert(!hands.Pedal(.9)&&!hands.Pedal(0.)&&hands.Pedal(.74)==.74);
     for(double x:{MacMac::Mud(95.),MacMac::Sand(95.)}){
         const auto at=s.RadialContact(s.body.center+MacMac::At(x,95.)).value();
         auto region=soil.Acquire(at);assert(region);

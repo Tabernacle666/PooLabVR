@@ -8,7 +8,7 @@ namespace OASIS::VehicleLab {
 // glove is an output only. It never becomes the next input sample.
 struct ManualVrGrip {
     struct Hand {double x,y,z,grip;bool tracked;};
-    enum Target {Free,Wheel,Main,Transfer,Brake};
+    enum Target {Free,Wheel,Main,Transfer,Brake,Handset};
 };
 
 // Manual five-speed, reverse top left, two-speed transfer and handbrake.
@@ -75,6 +75,9 @@ struct ManualVrControls : ManualVrGrip {
                 brake.x=std::min(r.x,brake.x+Cab::brakeExtension);
                 if(Distance(r,brake)<.154)hover=Brake;
             }
+            if constexpr(requires{Cab::NearHandset(r);}){
+                if(hover==Free&&Cab::NearHandset(r))hover=Handset;
+            }
         }
         double delta=0.;int count=0;
         for(int i=0;i<2;++i){
@@ -84,7 +87,7 @@ struct ManualVrControls : ManualVrGrip {
             if(held[i]==Free&&h.grip>.26){
                 held[i]=i&&hover!=Free?hover:Wheel;
                 last[i]=a;
-                if(held[i]!=Wheel){
+                if(held[i]!=Wheel&&held[i]!=Handset){
                     start=h;dx=dy=dz=0.;latched=false;
                     gate=held[i]==Main?d.gear:d.range;
                     neutral=gate==0;
@@ -99,7 +102,7 @@ struct ManualVrControls : ManualVrGrip {
                     delta+=shift;++count;
                 }
                 last[i]=a;
-            }else{
+            }else if(held[i]!=Handset){
                 dx=D::Follow(dx,h.x-start.x,dt*18.);
                 dy=D::Follow(dy,h.y-start.y,dt*18.);
                 dz=D::Follow(dz,h.z-start.z,dt*18.);

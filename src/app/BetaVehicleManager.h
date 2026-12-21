@@ -281,7 +281,8 @@ class BetaVehicleManager {
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 auto sound=session_.EngineSound();
                 sound.gain*=gain;
-                audio_->Update(sound);
+                if constexpr(requires{session_.RadioSound();})audio_->Update(sound,session_.RadioSound());
+                else audio_->Update(sound);
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
         }

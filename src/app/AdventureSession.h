@@ -1,12 +1,14 @@
 #pragma once
 #include "AdventureControls.h"
 #include "VehicleFourTraxSession.h"
+#include "AdventureHandset.h"
 namespace OASIS::VehicleLab {
 class AdventureSession final {
     using D=AdventureDrive;
     using C=AdventureControls;
     D d;
     C controls;
+    AdventureHandset mic;
     VehicleInteraction rider;
     RiderCamera camera;
     PlanetSurface surface{};
@@ -133,6 +135,24 @@ class AdventureSession final {
             const double w=(9.-i)/45.;
             Tilt("Whip"+std::to_string(i),d.bend*w,0.,d.sideBend*w);
         }
+        // Read the rendered nine-link whip back in frame space, including
+        // free oscillation after the input impulse has gone away.
+        XMFLOAT3 end{0,.174f,0};
+        for(int i=8;i>=0;--i)end=TransformPoint(end,Matrix(Part("Whip"+std::to_string(i)).pose));
+        mic.Antenna(end,float(dt));
+        if(mic.Step(controls,float(dt))){
+            const auto p=mic.pose.p;
+            Part("Handset").pose.p={p.x,p.y,-p.z};
+            Rotate("Handset",Matrix(mic.pose));
+            mic.Wire([&](int i,XMFLOAT3 at,FXMMATRIX rotation,XMFLOAT3 scale){
+                const auto name="Coil"+std::to_string(i);
+                auto& part=Part(name);
+                part.pose.p={at.x,at.y,-at.z};
+                part.scale=scale;
+                Rotate(name,rotation);
+            });
+        }
+        Part("Press").pose.p.x=-.039f+.004f*mic.button;
         // Lever travel is constrained to each linkage. Cross the neutral
         // rail before moving to another slot, even on a very fast gesture.
         const int lane=C::Lane(d.gear);
@@ -147,14 +167,15 @@ class AdventureSession final {
         Tilt(sticks[1],controls.tz/.186,0.,-controls.tx/.186);
         Tilt(sticks[2],-.50*controls.lift);
         const auto h=controls.held[1]==C::Free?controls.hover:controls.held[1];
-        highlight=h>=C::Main?Id(sticks[int(h)-int(C::Main)]):Invalid;
+        highlight=controls.hover==C::Handset&&controls.held[1]==C::Free?Id("Handset"):
+            h>=C::Main&&h<=C::Brake?Id(sticks[int(h)-int(C::Main)]):Invalid;
     }
     void Hands(FrameInput& f){
         const auto& a=StandardVrActions();
         const auto toHand=XMMatrixInverse(nullptr,Seat());
         for(unsigned i=0;i<2;i++){
             const auto held=controls.held[i];
-            if(held==C::Free)continue;
+            if(held==C::Free||held==C::Handset)continue;
             auto& pose=f.State(a.handPose).pose[i].pose;
             XMFLOAT3 local{};
             if(held==C::Wheel){
@@ -200,7 +221,7 @@ public:
         const auto ground=surface.RadialContact(surface.body.center+p.radial);
         if(!ground)return false;
         const bool spare=d.spare;
-        d={};d.spare=spare;controls={};region.reset();last=0;++relocation;
+        d={};d.spare=spare;controls.Suspend();mic={};region.reset();last=0;++relocation;
         origin=*ground;up=surface.body.Up(origin);
         north=heading=KenogamiSurvey::BankRight(p.right,up)*cos(p.yaw)+p.right*sin(p.yaw);
         east=KenogamiSurvey::BankRight(up,heading);
@@ -235,7 +256,7 @@ public:
     bool Running()const{return rider.Running();}
     bool Mounted()const{return rider.Occupied();}
     bool Seated()const{return rider.Seated();}
-    void LeaveSeat(){controls={};rider.StartParked();last=0;d.speed=0.;d.park=true;}
+    void LeaveSeat(){controls.Suspend();mic.sound.mode=CbTarget::Off;rider.StartParked();last=0;d.speed=0.;d.park=true;}
     static constexpr bool SupportsHandLamp=false;
     bool HandLampActive()const{return false;}
     void ToggleHandLamp(){}
@@ -250,7 +271,7 @@ public:
     }
     TrackingMapping Mapping(){
         return {this,nullptr,[](void* ptr,TrackingEvent e){
-            auto& self=*static_cast<AdventureSession*>(ptr);self.last=0;self.controls={};self.camera.ResetTracking(e);
+            auto& self=*static_cast<AdventureSession*>(ptr);self.last=0;self.controls.Suspend();self.mic.sound.mode=CbTarget::Off;self.camera.ResetTracking(e);
         }};
     }
     void Tick(FrameInput& f,const Pose* raw,XMFLOAT4X4& out,const XMFLOAT4X4* walking){
@@ -278,15 +299,20 @@ public:
                 return C::Hand{p.x,p.y,p.z,f.Analog(a.grab,id),h.tracked};
             };
             controls.Update(d,hand(0),hand(1),f.Vector(a.move).x,dt);
+            const double gas=controls.Pedal(f.Analog(a.secondary,1),f.Vector(a.move).y);
+            if(controls.held[1]==C::Handset){
+                mic.hand=FromMatrix(Matrix(f.PoseState(a.handPose,1).pose)*Seat());
+                mic.head=FromMatrix(Matrix(*raw)*Seat());
+            }
             braking=f.Analog(a.primary,0);
             const int count=std::max(1,int(std::ceil(dt*120.)));
             for(int k=0;k<count&&dt>0.;++k){
                 SelectGround();if(!region)break;
-                d.Step(*region,f.Analog(a.secondary,1),braking,controls.turn,dt/count);
+                d.Step(*region,gas,braking,controls.turn,dt/count);
                 origin=region->Position({d.x,d.z},d.height);
                 heading=east*sin(d.yaw)+north*cos(d.yaw);
             }
-        }else controls={};
+        }else controls.Suspend();
         Animate(dt);
         if(Seated())Hands(f);
         View(f,Mounted()?Seat():camera.Local(1.65f,0)*XMMatrixTranslation(-1.54f,0,-.24f),out);
@@ -294,6 +320,7 @@ public:
         f.trackingRevision=camera.Revision();
     }
     static constexpr EngineModel SoundModel=EngineModel::Tdi2495;
+    CbTarget RadioSound()const{return mic.sound;}
     EngineTelemetry EngineSound()const{
         const double t=std::clamp((d.rpm-790.)/1080.,0.,1.);
         const double idle=1.-t*t*(3.-2.*t);

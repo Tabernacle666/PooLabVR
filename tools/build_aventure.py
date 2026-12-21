@@ -847,10 +847,34 @@ for i in range(2):
     legend(white,cb+x*X-.035*Y-.014*Z,'AM' if i==0 else 'FM',.005)
 cyl(turned,(.166,.995,.207),Z,.01,.024,16)
 use('Frame')
-pad(vinyl,(.545,1.081,.186),(.074,.111,.045))
-for j in range(7):box(dark,(.545,1.071+.008*j,.162),(.052,.004,.005))
-box(black,(.506,1.085,.186),(.01,.052,.033))
-pipe(lug,[(.166+t*.38,.997-.171*sin(pi*t)+.009*sin(54*pi*t),.204+.009*cos(54*pi*t)) for t in np.linspace(0,1,300)],.0031,6)
+# Steel clip, chassis jack and a flexible strain relief at either end.
+dock=V([.211,1.166,.198])
+box(housing,dock+.081*Z,(.027,.018,.112))
+pad(iron,dock+.031*Z,(.052,.082,.008),.006)
+for side in [-1,1]:
+    fastener(dock+.032*side*Y+.026*Z,-Z,.003)
+    box(turned,dock+.024*side*X+.021*Z,(.005,.034,.019))
+node('Handset',dock)
+pad(vinyl,dock,(.073,.117,.045),.014)
+pad(lug,dock+.002*Z,(.074,.115,.007),.003)
+pad(black,dock+.019*Y-.022*Z,(.062,.059,.006),.003)
+for j in range(-3,4):
+    box(satin,dock+(.018+.007*j)*Y-.025*Z,(.053-.002*j*j,.003,.003))
+for j in range(3):
+    box(satin,dock-(.032+j*.006)*Y-.022*Z,(.038-.005*j,.002,.003))
+cyl(black,dock-.068*Y,Y,.008,.024,14)
+for j in range(4):ring(lug,dock-(.062+.005*j)*Y,Y,.008,.0016,12)
+button=dock-.039*X+.006*Y
+node('Press',button,'Handset')
+pad(black,button,(.012,.052,.032),.005)
+for j in range(-3,4):box(vinyl,button-.006*X+j*.005*Y,(.002,.002,.025))
+# Each turn starts and ends on the local Z axis, even under axial stretch.
+for j in range(22):
+    socket=V([.166,1.009,.185])
+    node('Coil%d'%j,socket)
+    pipe(lug,[socket+V([.008*(cos(tau*t)-1),.008*sin(tau*t),.04*t])
+              for t in np.linspace(0,1,15)],.00265,6)
+use('Frame')
 whip=V([.76,1.306,-1.674])
 cyl(black,whip,Y,.033,.094)
 for i in range(7):ring(steel,whip+Y*(.054+i*.008),Y,.014,.003,20)

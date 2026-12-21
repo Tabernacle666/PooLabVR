@@ -1,4 +1,5 @@
 #include "VehicleEngineAudio.h"
+#include "CbRadioDsp.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -30,7 +31,7 @@ std::uint16_t EncodeUnit(float value) {
 }
 
 struct Buffer {
-    std::array<std::int16_t, BlockFrames> samples{};
+    std::array<std::int16_t, BlockFrames*2> samples{};
     std::atomic<bool> inUse{};
 };
 
@@ -68,10 +69,10 @@ struct AudioDevice {
         if (SUCCEEDED(com)) CoUninitialize();
     }
 
-    bool Open(VoiceCallback& callback) {
+    bool Open(VoiceCallback& callback, WORD channels) {
         constexpr unsigned rate = VehicleEngineDsp::SampleRate;
-        constexpr unsigned frameBytes = sizeof(std::int16_t);
-        const WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, rate, rate * frameBytes, frameBytes, 16, 0};
+        const WORD frameBytes = WORD(sizeof(std::int16_t)*channels);
+        const WAVEFORMATEX format{WAVE_FORMAT_PCM, channels, rate, rate * frameBytes, frameBytes, 16, 0};
         return SUCCEEDED(com) &&
                SUCCEEDED(XAudio2Create(&engine)) &&
                SUCCEEDED(engine->CreateMasteringVoice(&output)) &&
@@ -83,6 +84,7 @@ struct AudioDevice {
 
 struct VehicleEngineAudio::Stream {
     std::atomic<AudioTarget> target{};
+    std::atomic<std::uint64_t> radio{};
     std::atomic<float> gain{1.f};
     std::atomic<bool> misfire{};
     std::atomic<float> jetWet{},roadHz{},roadGrip{};
@@ -115,7 +117,10 @@ struct VehicleEngineAudio::Stream {
         std::array<Buffer, BufferCount> buffers;
         VoiceCallback callback(wake);
         AudioDevice device;
-        if (!device.Open(callback)) {
+        const WORD channels=model==EngineModel::Tdi2495?2:1;
+        static_assert(CbRadioDsp::rate==VehicleEngineDsp::SampleRate);
+        CbRadioDsp cb(static_cast<unsigned>(GetTickCount64()));
+        if (!device.Open(callback,channels)) {
             status.store(Status::Unavailable, std::memory_order_relaxed);
             return;
         }
@@ -135,10 +140,12 @@ struct VehicleEngineAudio::Stream {
             const auto commands = target.load(std::memory_order_relaxed);
             dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed),jetWet.load(std::memory_order_relaxed),
                 roadHz.load(std::memory_order_relaxed),roadGrip.load(std::memory_order_relaxed)});
-            for (std::size_t i = 0; i < samples.size(); ++i)
+            if(channels==2)
+                cb.Mix(CbTarget::Unpack(radio.load(std::memory_order_relaxed)),samples,slot.samples);
+            else for (std::size_t i = 0; i < samples.size(); ++i)
                 slot.samples[i] = static_cast<std::int16_t>(samples[i] * 32767.f);
             XAUDIO2_BUFFER buffer{};
-            buffer.AudioBytes = static_cast<UINT32>(sizeof(slot.samples));
+            buffer.AudioBytes = static_cast<UINT32>(BlockFrames*channels*sizeof(std::int16_t));
             buffer.pAudioData = reinterpret_cast<const BYTE*>(slot.samples.data());
             buffer.pContext = &slot;
             slot.inUse.store(true, std::memory_order_relaxed);
@@ -157,7 +164,8 @@ struct VehicleEngineAudio::Stream {
 VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_unique<Stream>(model)) {}
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
-void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
+void VehicleEngineAudio::Update(EngineTelemetry telemetry,CbTarget cb) noexcept {
+    stream_->radio.store(cb.Pack(),std::memory_order_relaxed);
     stream_->roadHz.store(telemetry.roadHz,std::memory_order_relaxed);
     stream_->roadGrip.store(telemetry.roadGrip,std::memory_order_relaxed);
     stream_->jetWet.store(telemetry.jetWet,std::memory_order_relaxed);

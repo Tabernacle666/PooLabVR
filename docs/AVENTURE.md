@@ -26,7 +26,24 @@ Tenir le volant avec un ou deux grips. Relâcher à droite pour approcher un lev
 - Sur le petit levier, pousser pour les courtes, tirer pour les longues, relâcher au centre pour le neutre. Changer de gamme à moins de 5 km/h. Un geste latéral à gauche verrouille le différentiel central, à droite le libère.
 - Lever le frein à main ou le repousser, ou utiliser X. On peut le saisir à tâtons. Sa zone de prise se prolonge de 24 cm vers le passager. Les deux sélecteurs gardent leur priorité si on les approche directement.
 - Le clavier V reste disponible. En vue extérieure, la caméra suit le cap et les contrôleurs restent repérés par rapport au siège.
-- Les témoins P, L, D et R indiquent respectivement le frein à main, les courtes, le blocage central et la marche arrière. La charge provient du moteur. La tension est une estimation visuelle. Le CB est réglé visuellement sur 19 et ses boutons ne commandent encore aucune fonction.
+- Les témoins P, L, D et R indiquent respectivement le frein à main, les courtes, le blocage central et la marche arrière. La charge provient du moteur. La tension est une estimation visuelle.
+
+### Canal 19
+
+Garder la main gauche au volant. Approcher la droite par le haut du poste jusqu’au surlignage du combiné. Les deux leviers et le frein à main restent prioritaires à leur hauteur.
+
+| Geste à droite | Effet |
+|---|---|
+| Serrer le grip | Le combiné rejoint la paume. Ses 22 spires se déploient. |
+| Garder le grip et presser la gâchette | Le bouton latéral s’enfonce. Les chiffres s’interrompent et le souffle d’émission prend la place. |
+| Relâcher la gâchette seule | Retour à l’écoute. Une voix anglaise énonce deux à cinq chiffres aléatoires. Entre les groupes, il reste deux à cinq secondes de friture. |
+| Lâcher le grip | Le son s’éteint et le combiné revient sur son clip suivant une courbe de 0,21 à 0,50 s. |
+
+Avec la main gauche au volant et la droite sur le combiné, pousser le stick gauche vers l’avant pour accélérer. Ses premiers 24 % de course absorbent la dérive. Au centre, le véhicule continue sur son élan. La gâchette gauche freine toujours. Si la gâchette est encore pressée au raccrochage, la relâcher avant de réaccélérer.
+
+La position de la grille par rapport au casque règle le délai, le niveau et le filtrage de chaque oreille. La vitesse du bout du fouet, mesurée après l’animation de ses neuf segments dans le repère du châssis, module le ronflement à 50 Hz, ses harmoniques et les crépitements. Le CB simule une émission locale sans capturer le micro ni transmettre sur le réseau. Les trois molettes de façade restent fixes.
+
+Les dix chiffres proviennent de la synthèse Flite SLT. Ils sont intégrés à la compilation. Seule leur régénération par `tools/build_cb_digits.py` demande FFmpeg avec libflite et NumPy. Le test autonome `tools/test_cb.cpp` accepte en argument un fichier de sortie PCM stéréo signé 16 bits à 48 kHz.
 
 ### Référence de conduite manuelle sans G27
 
@@ -49,9 +66,11 @@ Les vues ci-dessous sont des rendus de contrôle du GLB livré, sous éclairage 
 ![Cadrans depuis le siège](aventure/90instruments.jpg)
 ![Détail du poste CB](aventure/90radio.jpg)
 
+![Combiné à hauteur de l’oreille droite du conducteur](aventure/90ecoute.jpg)
+
 Les tubes de pont passent de 98 à 72 mm de diamètre. Le disque avant modélisé mesure 298 × 14 mm. Ce sont des cotes de construction de l’asset. Les arbres suivent la suspension et tournent selon la moyenne des demi-arbres et le rapport de pont. Les supports du diesel transmettent un léger mouvement au capot, sans secouer la caméra.
 
-Le GLB complet compte 330 738 triangles contre 432 368 précédemment. Dans la configuration de départ, 293 712 triangles sont soumis avant la sélection du rendu. Les groupes de la bâche, de la roue de secours et des témoins éteints sont absents de cette soumission. Ces comptes ne prédisent pas le temps GPU.
+Le GLB complet compte 332 946 triangles contre 432 368 précédemment. Dans la configuration de départ, 295 920 triangles sont soumis avant la sélection du rendu. Les groupes de la bâche, de la roue de secours et des témoins éteints sont absents de cette soumission. Ces comptes ne prédisent pas le temps GPU.
 
 Le MatterGun projette directement sur le sol technique. La position du canon utilise la précision de la main en coordonnées planétaires. La visée du projectile et la rémanence du laser sont retirées pendant son utilisation. Pour les ombres sur les véhicules, les rayons solaires démarrent à 2–12 mm selon la taille du pixel au lieu de 58 mm. Le partage des échantillons compare les positions dans le repère local du lancer de rayons.
 
