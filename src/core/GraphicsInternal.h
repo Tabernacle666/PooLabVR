@@ -373,7 +373,9 @@ struct Graphics::Impl : GpuDomainServices {
         bool calibrationValid{};
     };
     struct TimerSample {
-        bool pending{},basaltTiming{};
+        bool pending{},basaltTiming{},smokeTiming{};
+        unsigned smokeJobs{},smokeSolarJobs{},smokeReused{},smokeBuilt{},smokeBytes{},smokeCellShift{};
+        float smokeDistance{},smokeIndexMs{};
         uint32_t basaltPhase{};
         uint32_t slot{};
         std::array<uint32_t,GraphQueueCount> counts{};

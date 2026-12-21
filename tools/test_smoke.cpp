@@ -81,17 +81,23 @@ int main(){
     for(const auto& p:f.live)if(p.alpha>0)s.kernels.push_back(kernel(p));
     RayIndex index;
     const Vec sun{0,75000,66000};
-    const auto solarLens=solar(sun,s);
+    const auto referenceSun=solar(sun,s);
     unsigned probes=0,blocked=0,partial=0;
     // Compare exact all-particle and indexed ray integrals, including
     // stereo parallax, a near-plane crossing and rays starting inside.
-    for(Vec eye:{Vec{-.032f,1.67f,-4},Vec{.032f,1.67f,-4},Vec{-1,1.65f,0},s.kernels[0].p}){
+    for(Vec eye:{Vec{-.032f,1.67f,-4},Vec{.032f,1.67f,-4},Vec{-1,1.65f,0},s.kernels[0].p,Vec{0,1.65f,-100}}){
         index.begin(2,{1600,1600,800,1.1f},0.);
         const Projection lens{{.5f,0,0},{0,-.5f,0},{0,0,1},eye};
         Projection eyes[2]={lens,lens};
         eyes[1].origin.x+=.064f;
         eyes[1].horizontal.z+=.03f;
+        const auto solarLens=solar(sun,s,eyes,2,800,index.error,index.Side*index.bins);
         index.select(s,eyes,&solarLens);
+        if(eye.z==-100){
+            assert(index.compact&&index.jobs==0&&index.maskWords==0);
+            assert(solarLens.horizontal.squared()<referenceSun.horizontal.squared());
+            std::printf("100m jobs=%u index_bytes=%zu\n",index.jobs,index.words.size()*4);
+        }else assert(!index.compact&&index.jobs>0);
         index.makeMasks();
         for(unsigned observer=0;observer<3;++observer){
             const bool mode=observer==2;
@@ -154,6 +160,31 @@ int main(){
         }
         views[0].origin.x=0;
         for(auto& k:fixed.kernels)k.alpha=.25f;
+    }
+    // A visible shadow must survive a turn away from the emitters.
+    RayIndex motion;
+    for(unsigned tick=0;tick<6;++tick){
+        for(auto& v:views)v.origin={tick==4?50.f:0.f,1.65f,-100};
+        motion.begin(2,{1600,1600,800,1.1f},tick/72.);
+        const auto sunView=solar(sun,s,views,2,800,motion.error,motion.Side*motion.bins);
+        motion.select(s,views,&sunView);
+        assert(motion.compact&&!motion.jobs&&!motion.planes[2].visible.empty());
+        if(tick==2)assert(motion.reused>0);
+        if(tick==4){
+            assert(motion.planes[0].visible.x<.4f);
+            for(auto& v:views)v.origin.x=200;
+            motion.begin(2,{1600,1600,800,1.1f},tick/72.);
+            motion.select(s,views,&sunView);
+            assert(motion.planes[0].visible.empty()&&!motion.planes[2].visible.empty());
+        }
+        for(unsigned id=0;id<s.kernels.size();id+=23){
+            const auto& k=s.kernels[id];
+            const float w=1+sunView.depth.dot(k.p);
+            bool seen=false;
+            motion.visit(2,.5f+sunView.horizontal.dot(k.p)/w,.5f+sunView.vertical.dot(k.p)/w,
+                [&](unsigned other){seen|=id==other;return true;});
+            assert(seen);
+        }
     }
     f.sources.clear();
     for(int i=0;i<72*30;++i)f.step(1.f/72);

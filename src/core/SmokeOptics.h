@@ -72,14 +72,33 @@ struct Projection {
     }
 };
 inline Vec cross(Vec a,Vec b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
-inline Projection solar(Vec light,const Snapshot& s){
+// A single light-space footprint for every receiver. Even a grazing or
+// off-camera receiver follows the same exact ray. This changes only the
+// number of bins covered by the support, never its optical weight.
+inline Projection solar(Vec light,const Snapshot& s,const Projection* eyes=nullptr,
+                        unsigned views=0,float focal=0,float error=1.1f,unsigned resolution=0){
     const auto n=light.unit();
     const auto h=cross(n,std::abs(n.z)<.9f?Vec{0,0,1}:Vec{0,1,0}).unit(),v=cross(n,h);
-    float x=.1f,y=.1f;
+    float x=.1f,y=.1f,reach=0.f;
     for(const auto& k:s.kernels){
         const float r=k.extent();
         x=std::max(x,std::abs(k.p.dot(h))+r);
         y=std::max(y,std::abs(k.p.dot(v))+r);
+        reach=std::max(reach,std::sqrt(k.p.squared())+r);
+    }
+    if(views&&resolution&&focal>0){
+        // Use the closest distance to the shadow volume, not distance to
+        // its emitter. A viewer inside the shadow still needs full precision.
+        float distance=1.e30f;
+        for(unsigned j=0;j<views;++j){
+            const Vec eye=eyes[j].origin;
+            const float along=std::min(0.f,eye.dot(n));
+            const float widening=1.f-along/std::sqrt(light.squared());
+            distance=std::min(distance,std::sqrt((eye-n*along).squared())-reach*widening);
+        }
+        const float halfSpan=.5f*resolution*error*distance/focal;
+        x=std::max(x,halfSpan);
+        y=std::max(y,halfSpan);
     }
     return {h*(.498f/x),v*(.498f/y),light*(-1.f/light.squared()),{},1.f};
 }
@@ -131,7 +150,7 @@ struct RayIndex {
     };
     std::array<Plane,MaxEyes+1> planes;
     std::array<Family,MaxEyes/2+1> families;
-    std::array<std::vector<Sample>,MaxEyes+1> history;
+    std::vector<Sample> history;
     std::vector<unsigned> words;
     unsigned bins{},shift{},views{},shared{},built{},reused{},maskWords{},rectStart{},particles{},jobStart{},jobs{};
     double now{};
@@ -143,34 +162,58 @@ struct RayIndex {
         // The MG2 error controls the granularity of shared visibility work.
         // Even below that error all optical contributions survive.
         const auto resolution=std::bit_ceil(std::clamp(unsigned(std::ceil(pixels/(Side*error))),4u,MaxBins));
-        if(bins!=resolution){bins=resolution;shift=std::countr_zero(bins);for(auto& h:history)h.clear();}
+        if(bins!=resolution){bins=resolution;shift=std::countr_zero(bins);history.clear();}
         for(auto& p:planes)p.visible={};
         for(unsigned j=0;j<=(views+1)/2;++j){
             auto& f=families[j];f.entries.clear();f.cursor.assign(Count,0);
         }
         rectStart=3*Count*((views+1)/2+1);
     }
-    Span project(unsigned observer,unsigned id,unsigned key,Rect r,float alpha){
+    struct Lens {
+        Projection p;
+        float nx,ny,nw;
+        void set(const Projection& v){
+            p=v;nx=std::sqrt(p.horizontal.squared());ny=std::sqrt(p.vertical.squared());
+            nw=std::sqrt(p.depth.squared());
+        }
+        // Prove containment of today's whole support before doing any
+        // direction-dependent ellipsoid projections. One shared bounding
+        // sphere for all observers. Reuse is independent of slot identity.
+        bool contains(const Kernel& k,float radius,Rect r)const{
+            const Vec v=k.p-p.origin;
+            const float w=p.depth.dot(v)+p.bias,dw=radius*nw;
+            if(w<=dw)return false;
+            const float x=p.horizontal.dot(v),y=p.vertical.dot(v);
+            const float a=r.x-.5f,b=r.y-.5f,c=r.u-.5f,d=r.v-.5f;
+            const float dx=radius*nx+.000021f*w,dy=radius*ny+.000021f*w;
+            return x-a*w>=dx+std::abs(a)*dw&&c*w-x>=dx+std::abs(c)*dw&&
+                   y-b*w>=dy+std::abs(b)*dw&&d*w-y>=dy+std::abs(d)*dw;
+        }
+    };
+    std::array<Lens,MaxEyes+1> observers;
+    void project(unsigned observer,unsigned id,unsigned key,const Kernel& k,
+                 const Projection::Support& support,float radius,float excess){
         auto* dst=words.data()+rectStart+2*(observer*particles+id);
-        if(r.empty()){dst[0]=UINT32_MAX;dst[1]=0;return {};}
-        planes[observer].visible.include(r);
-        auto& h=history[observer][key];
-        // MT2 local demand. The last quantized support is a certificate, not
-        // an estimate. Even a slot reused after compaction must pass containment.
-        const double age=now-h.time;
-        if(age>=0.&&age+1.e-9<1./24.&&h.time>=0.&&!(h.lo>>31)){
-            const auto b=h.box;
-            const float drift=std::max({std::abs(r.x-b.x),std::abs(r.y-b.y),
-                std::abs(r.u-b.u),std::abs(r.v-b.v),std::abs(alpha-h.alpha)*std::max(r.u-r.x,r.v-r.y)});
-            const float scale=float(Side*bins);
-            if(drift*pixels<=error&&r.x*scale>=float(h.lo&65535u)&&r.y*scale>=float((h.lo>>16)&32767u)
-                &&r.u*scale<float((h.hi&65535u)+1)&&r.v*scale<float((h.hi>>16)+1)){
-                // Containment inside a fine span preserves accumulation order.
+        const auto& lens=observers[observer];
+        // A circumscribed sphere can be much larger than a resolved
+        // elongated support. Avoid touching history if the extra width
+        // already exceeds the MG2 budget in this observer's projection.
+        const float depth=lens.p.depth.dot(k.p-lens.p.origin)+lens.p.bias;
+        const bool eligible=excess*std::max(lens.nx,lens.ny)*pixels<=error*depth;
+        if(eligible){
+            const auto& h=history[key+observer];
+            const double age=now-h.time;
+            if(age>=0.&&age+1.e-9<1./24.&&h.time>=0.&&
+               std::abs(k.alpha-h.alpha)*std::max(h.box.u-h.box.x,h.box.v-h.box.y)*pixels<=error&&
+               lens.contains(k,radius,h.box)){
+                planes[observer].visible.include(h.box);
                 dst[0]=h.lo;dst[1]=h.hi;++reused;
-                return {(h.lo&65535u)>>shift,h.lo>>(16+shift),
-                        (h.hi&65535u)>>shift,h.hi>>(16+shift),Side};
+                return;
             }
         }
+        Rect r=lens.p.bounds(k,support);
+        if(r.empty()){dst[0]=UINT32_MAX;dst[1]=0;return;}
+        const unsigned scale=Side*bins;
         ++built;
         auto quantize=[&](unsigned side){
             const unsigned n=side*bins;
@@ -180,27 +223,113 @@ struct RayIndex {
             return Span{x>>shift,y>>shift,u>>shift,v>>shift,side};
         };
         auto b=quantize(Side);
-        if((b.u-b.x+1)*(b.v-b.y+1)>144)b=quantize(Wide);
-        h={now,r,alpha,dst[0],dst[1]};
-        return b;
+        planes[observer].visible.include(r);
+        if((b.u-b.x+1)*(b.v-b.y+1)>144){
+            quantize(Wide);hasWide=true;return;
+        }
+        if(!eligible)return;
+        // A certificate spans only the lookup cells already occupied. Its
+        // lifetime ends immediately on an exit, even mid-tick. The current
+        // kernel still supplies every optical coefficient on every frame.
+        const unsigned pad=compact?0x00030003u:0;
+        const unsigned lo=dst[0]&~pad,hi=dst[1]|pad;
+        const float inv=1.f/float(scale);
+        const Rect box{float(lo&65535u)*inv,float((lo>>16)&32767u)*inv,
+                       float((hi&65535u)+1)*inv,float((hi>>16)+1)*inv};
+        history[key+observer]={now,box,k.alpha,lo,hi};
+    }
+    // Rebase the existing index around its occupied rectangle. Use a
+    // direct ID stream when a small projected footprint fits in a page.
+    // No particle is discarded, merged or enlarged by this address change.
+    struct Crop {unsigned x{},y{},w{},h{},start{};};
+    std::array<Crop,MaxEyes/2+1> crops;
+    unsigned compact{},solarJobs{};
+    bool hasWide{};
+    unsigned choosePacking(unsigned pairs){
+        if(hasWide||!particles)return 0;
+        unsigned widest=0;
+        for(unsigned j=0;j<=pairs;++j){
+            auto& c=crops[j];c={};
+            const unsigned first=std::min(j*2,views);
+            Rect b=planes[first].visible;
+            if(first+1<views)b.include(planes[first+1].visible);
+            if(b.empty())continue;
+            const unsigned n=Side*bins;
+            c.x=unsigned(b.x*n)&~3u;c.y=unsigned(b.y*n)&~3u;
+            c.w=std::min(n,1+unsigned(b.u*n))-c.x;
+            c.h=std::min(n,1+unsigned(b.v*n))-c.y;
+            widest=std::max({widest,c.w,c.h});
+        }
+        // Limit the extra broad-phase tests to a small footprint. The
+        // exact per-ray product below does not depend on bin resolution.
+        if(!widest||widest>Side*4)return 0;
+        return 2;
+    }
+    Span span(unsigned observer,unsigned i,const Crop& c)const{
+        const unsigned p=rectStart+2*(observer*particles+i);
+        const auto lo=words[p],hi=words[p+1];
+        if(lo==UINT32_MAX)return {};
+        if(compact)return {((lo&65535u)-c.x)>>compact,((lo>>16)-c.y)>>compact,
+                           ((hi&65535u)-c.x)>>compact,((hi>>16)-c.y)>>compact,Side};
+        return {(lo&65535u)>>shift,((lo>>16)&32767u)>>shift,
+                (hi&65535u)>>shift,(hi>>16)>>shift,(lo>>31)?Wide:Side};
+    }
+    void directLists(unsigned pairs){
+        unsigned end=(pairs+1)*4;
+        for(unsigned j=0;j<=pairs;++j){
+            auto& c=crops[j];
+            const unsigned mask=(1u<<compact)-1;
+            c.w=(c.w+mask)>>compact;c.h=(c.h+mask)>>compact;
+            c.start=end;
+            words[j*4]=c.x;words[j*4+1]=c.y;words[j*4+2]=c.w;words[j*4+3]=end;
+            end+=c.w*c.h+1;
+        }
+        for(unsigned j=0;j<=pairs;++j){
+            const auto c=crops[j];
+            auto& f=families[j];
+            unsigned pos=c.start;
+            for(unsigned y=0;y<c.h;++y)for(unsigned x=0;x<c.w;++x){
+                auto& cursor=f.cursor[y*Side+x];
+                words[pos++]=end;
+                const auto count=cursor;cursor=end;end+=count;
+            }
+            words[pos]=end;
+        }
+        words.resize(end);
+        for(unsigned j=0;j<=pairs;++j){
+            auto& f=families[j];
+            for(const auto& entry:f.entries)
+                entry.span.each([&](unsigned t){words[f.cursor[t]++]=entry.id;});
+        }
     }
     void select(const Snapshot& s,const Projection* lenses,const Projection* light){
-        particles=unsigned(s.kernels.size());
+        hasWide=false;particles=unsigned(s.kernels.size());
         words.resize(rectStart+2*(views+1)*particles);
         const unsigned slots=std::bit_ceil(std::max(1u,particles));
-        for(unsigned j=0;j<=views;++j)history[j].resize(slots);
+        history.resize(std::size_t(slots)*(views+1));
         const unsigned pairs=(views+1)/2;
+        for(unsigned j=0;j<views;++j)observers[j].set(lenses[j]);
+        if(light)observers[views].set(*light);
         for(unsigned i=0;i<particles;++i){
             const auto& k=s.kernels[i];
             const Projection::Support support(k);
-            const auto key=(s.keys.empty()?i:s.keys[i])&(slots-1);
-            for(unsigned j=0;j<views;j+=2){
-                auto a=project(j,i,key,lenses[j].bounds(k,support),k.alpha);
-                auto b=j+1<views?project(j+1,i,key,lenses[j+1].bounds(k,support),k.alpha):Span{};
+            const float radius=std::sqrt(support.elongation),excess=radius-std::sqrt(support.r2);
+            const auto key=((s.keys.empty()?i:s.keys[i])&(slots-1))*(views+1);
+            for(unsigned j=0;j<views;++j)project(j,i,key,k,support,radius,excess);
+            if(light)project(views,i,key,k,support,radius,excess);
+        }
+        jobStart=solarJobs=0;
+        compact=choosePacking(pairs);
+        for(unsigned j=0;j<views;j+=2){
+            const auto& c=crops[j/2];
+            for(unsigned i=0;i<particles;++i){
+                const auto a=span(j,i,c),b=j+1<views?span(j+1,i,c):Span{};
                 shared+=families[j/2].unite(a,b,i);
             }
-            if(light)families[pairs].insert(project(views,i,key,light->bounds(k,support),k.alpha),i);
         }
+        if(light)for(unsigned i=0;i<particles;++i)
+            families[pairs].insert(span(views,i,crops[pairs]),i);
+        if(compact){directLists(pairs);return;}
         unsigned end=unsigned(words.size());
         for(unsigned j=0;j<=pairs;++j){
             auto& family=families[j];
@@ -210,6 +339,7 @@ struct RayIndex {
                 words[page]=end;words[page+1]=count;words[page+2]=maskWords;
                 const unsigned blocks=(count+Block-1)/Block;
                 jobs+=blocks;
+                if(j==pairs)solarJobs+=blocks;
                 maskWords+=blocks*2*bins*eyes;
                 family.cursor[t]=end;end+=count;
             }
@@ -258,6 +388,17 @@ struct RayIndex {
     template<class Test> void visit(unsigned eye,float u,float v,Test test)const{
         const auto family=eye==views?(views+1)/2:eye/2;
         const auto eyes=family*2+1<views?2u:1u;
+        if(compact){
+            if(planes[eye].visible.empty())return;
+            const unsigned x=std::min(Side*bins-1,unsigned(std::clamp(u,0.f,1.f)*(Side*bins)));
+            const unsigned y=std::min(Side*bins-1,unsigned(std::clamp(v,0.f,1.f)*(Side*bins)));
+            if(u<planes[eye].visible.x||u>planes[eye].visible.u||v<planes[eye].visible.y||v>planes[eye].visible.v)return;
+            const auto* c=words.data()+4*family;
+            const unsigned at=c[3]+((y-c[1])>>compact)*c[2]+((x-c[0])>>compact);
+            for(unsigned i=words[at];i<words[at+1];++i)
+                if(!test(words[i]))return;
+            return;
+        }
         for(unsigned side:{Side,Wide}){
             const auto x=std::min(side*bins-1,unsigned(std::clamp(u,0.f,1.f)*float(side*bins)));
             const auto y=std::min(side*bins-1,unsigned(std::clamp(v,0.f,1.f)*float(side*bins)));

@@ -41,7 +41,8 @@ float Halton(uint32_t index,uint32_t base){
         const bool basaltTiming=cutDustOnly&&(frameNumber%36u==0u||
             (outputFrame.laserCut&&frameNumber%6u==0u)||(cutLampStrokeOpen&&!outputFrame.laserHeld)||
             cutLampSnapshotPending||cutLampRetirementPending);
-        const bool measureRender=developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||basaltTiming;
+        const bool smokeTiming=outputFrame.input.smoke&&gpuTimestampTiming&&frameNumber%37u==0u;
+        const bool measureRender=smokeTiming||developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||basaltTiming;
         // CPU clocks remain active; no query heaps, EndQuery, ResolveQueryData
         // or timing-tail command lists when the timestamp experiment is off.
         const bool measureGpu=measureRender&&gpuTimestampTiming;
@@ -1014,6 +1015,7 @@ float Halton(uint32_t index,uint32_t base){
         const bool presentReflections=passPlan.reflections&&!mergeReflections;
         // CPU history is common to successive XR poses. GPU pages are private
         // to a retired frame slot and uploaded through the graph's copy pass.
+        const auto smokeStart=smokeTiming?QpcCounter():0;
         bool smokeActive=false;
         if(xr.input.smoke&&coreSceneWork){
             const auto& in=xr.input;
@@ -1047,24 +1049,24 @@ float Halton(uint32_t index,uint32_t base){
                     flames.include(lens.bounds({{p.x,p.y+.44f,p.z},1.f/(.66f*.66f),{},1.f}));
                 c.flameBounds[view]={flames.x,flames.y,flames.u,flames.v};
             }
+            index.begin(xr.viewCount,{float(width),float(height),focal,atmosphere.mg2PixelError},
+                        in.worldTime>=0.?in.worldTime:in.time);
             const auto light=rotate(WorldPoint{sceneSun.x,sceneSun.y,sceneSun.z}-in.smokeOrigin);
             const bool sunlight=solarLightActive&&light.squared()>1.f&&!snapshot.kernels.empty();
             if(sunlight){
-                solarLens=Smoke::solar(light,snapshot);
+                solarLens=Smoke::solar(light,snapshot,lenses,index.views,focal,index.error,index.Side*index.bins);
                 c.smokeSun[0]=pack(solarLens.horizontal);
                 c.smokeSun[1]=pack(solarLens.vertical);
                 c.smokeSun[2]=pack(solarLens.depth);
                 c.smokeSun[3]=pack(light);
                 c.smokeSun[3].w=1.f;
             }
-            index.begin(xr.viewCount,{float(width),float(height),focal,atmosphere.mg2PixelError},
-                        in.worldTime>=0.?in.worldTime:in.time);
             index.select(snapshot,lenses,sunlight?&solarLens:nullptr);
             for(unsigned view=0;view<=xr.viewCount;++view){
                 const auto box=index.planes[view].visible;
                 (view==xr.viewCount?c.smokeSun[4]:c.smokeBounds[view])={box.x,box.y,box.u,box.v};
             }
-            smokeActive=index.maskWords!=0;
+            smokeActive=index.compact||index.maskWords!=0;
             if(smokeActive){
                 const auto prepareSmoke=[&](unsigned slot,const void* data,uint32_t count,uint32_t bytes){
                     if(count>f.smokeCapacity[slot]){
@@ -1087,11 +1089,13 @@ float Halton(uint32_t index,uint32_t base){
                 static_assert(sizeof(Smoke::Kernel)==32);
                 c.smokeInfo={prepareSmoke(0,snapshot.kernels.data(),index.particles,32u),
                              prepareSmoke(1,index.words.data(),uint32_t(index.words.size()),4u),
-                             prepareSmoke(2,nullptr,index.maskWords,4u),Physical(f.smokeUAV)};
+                             index.compact?Physical(f.smokeSRV[1]):prepareSmoke(2,nullptr,index.maskWords,4u),
+                             index.compact?0u:Physical(f.smokeUAV)};
                 c.smokeLayout={index.particles,index.views,index.bins,index.rectStart};
-                c.smokeJobs={index.jobStart,index.jobs,0,0};
+                c.smokeJobs={index.jobStart,index.jobs,unsigned(index.compact),0};
             }
         }
+        const float smokeIndexMs=smokeTiming?float(1000.*QpcSeconds(QpcCounter()-smokeStart)):0.f;
         const bool drawSoilSpray=coreSceneWork&&!soilSpray.empty();
         if(drawSoilSpray){
             if(soilSpray.size()>UINT32_MAX/64u)Fail("Soil spray draw address space");
@@ -1488,6 +1492,20 @@ float Halton(uint32_t index,uint32_t base){
                 D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(compute.serial)frameGraph.ExternalWait(node,compute.fence.Get(),compute.serial);
         }
+        GpuBatchTimer timer{};
+        // Preserve the diagnostic pass IDs when their execution queue changes.
+        auto timeGpuPass=[&](ID3D12GraphicsCommandList7* list,GraphQueue executionQueue,DirectGpuPass pass,bool end=false){
+            const auto bit=DirectGpuPassBit(pass),mask=timer.PassMask(executionQueue);
+            if(!(mask&bit))return;
+            const auto queue=QI(executionQueue);
+            const auto offset=GpuBatchTimer::DirectPassQueries(mask&(bit-1u));
+            const auto query=timer.slot*GpuBatchTimer::QueriesPerSlot+2u*timer.counts[queue]+offset+uint32_t(end);
+            list->EndQuery(timer.queries[queue],D3D12_QUERY_TYPE_TIMESTAMP,query);
+        };
+        auto timeDirectPass=[&](ID3D12GraphicsCommandList7* list,DirectGpuPass pass,bool end=false){
+            timeGpuPass(list,GraphQueue::Direct,pass,end);
+        };
+
         uint32_t coreColorNode=UINT32_MAX,smokeNode=UINT32_MAX;
         if(coreSceneWork){
             auto uploadNode=frameGraph.AddPass("Upload",GraphQueue::Copy,10,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
@@ -1525,12 +1543,17 @@ float Halton(uint32_t index,uint32_t base){
                     useBuffer(uploadNode,f.smokeDevice[i].Get(),GraphMode::Write,
                         D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST,
                         D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);
+                smokeNode=uploadNode;
+            }
+            if(smokeActive&&!smokeIndex.compact){
                 smokeNode=frameGraph.AddPass("Smoke.Visibility",GraphQueue::Direct,57,
                     [&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
                         Bind(l,f,false);
+                        timeDirectPass(l,DirectGpuPass::SmokeVisibility);
                         l->SetPipelineState(smokeVisibilityPSO.Get());
                         const unsigned jobs=smokeIndex.jobs;
                         l->Dispatch(std::min(65535u,jobs),(jobs+65534u)/65535u,1);
+                        timeDirectPass(l,DirectGpuPass::SmokeVisibility,true);
                     });
                 frameGraph.Dependency(uploadNode,smokeNode);
                 useBuffer(smokeNode,f.smokeDevice[1].Get(),GraphMode::Read,
@@ -1546,8 +1569,8 @@ float Halton(uint32_t index,uint32_t base){
         const auto useSmoke=[&](uint32_t node){
             if(!smokeActive)return;
             frameGraph.Dependency(smokeNode,node);
-            for(auto& resource:f.smokeDevice)
-                useBuffer(node,resource.Get(),GraphMode::Read,
+            for(unsigned i=0;i<(smokeIndex.compact?2u:3u);++i)
+                useBuffer(node,f.smokeDevice[i].Get(),GraphMode::Read,
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
         };
@@ -1568,7 +1591,6 @@ float Halton(uint32_t index,uint32_t base){
         GpuFrameContext domainContext{&frameResources,xr.input.frameId,renderWidth,renderHeight,xr.viewCount,frameAddress,&publicationCatalog,frameSlot,uint32_t(frames.size()),f.simulationTime};
 
 
-        GpuBatchTimer timer{};
         const bool sampleForestRay=passPlan.rayWork&&rayFrame.forestProofSlot!=Invalid;
         if(sampleForestRay&&!f.forestRayProofReadback)
             f.forestRayProofReadback=Host(sizeof(D3D12_RAYTRACING_INSTANCE_DESC)+sizeof(UINT64),D3D12_HEAP_TYPE_READBACK);
@@ -1597,19 +1619,6 @@ float Halton(uint32_t index,uint32_t base){
         }
         const uint32_t ptlasOpCount=ptlasWriteCount+ptlasUpdateCount;
         const auto tlasPass=updateTlas?DirectGpuPass::TlasUpdate:DirectGpuPass::TlasBuild;
-        // Preserve the diagnostic pass IDs when their execution queue changes.
-        auto timeGpuPass=[&](ID3D12GraphicsCommandList7* list,GraphQueue executionQueue,DirectGpuPass pass,bool end=false){
-            const auto bit=DirectGpuPassBit(pass),mask=timer.PassMask(executionQueue);
-            if(!(mask&bit))return;
-            const auto queue=QI(executionQueue);
-            const auto offset=GpuBatchTimer::DirectPassQueries(mask&(bit-1u));
-            const auto query=timer.slot*GpuBatchTimer::QueriesPerSlot+2u*timer.counts[queue]+offset+uint32_t(end);
-            list->EndQuery(timer.queries[queue],D3D12_QUERY_TYPE_TIMESTAMP,query);
-        };
-        auto timeDirectPass=[&](ID3D12GraphicsCommandList7* list,DirectGpuPass pass,bool end=false){
-            timeGpuPass(list,GraphQueue::Direct,pass,end);
-        };
-
         if(coreSceneWork&&!f.deformationWork.Empty()){
             auto deformNode=frameGraph.AddPass("Deform",GraphQueue::Compute,15,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
                 Bind(l,f,false);l->SetComputeRoot32BitConstants(1,4,params,0);
@@ -3762,6 +3771,12 @@ float Halton(uint32_t index,uint32_t base){
                         if(mergeReflections)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::ReflectionComposite);
                     }
                 }
+                if(smokeTiming&&smokeActive){
+                    timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Present)|
+                        DirectGpuPassBit(DirectGpuPass::Opaque)|DirectGpuPassBit(DirectGpuPass::OpaqueTail);
+                    if(!tileBatchDispatch.empty())timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::OpaqueResident);
+                    if(!smokeIndex.compact)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::SmokeVisibility);
+                }
                 if(basaltTiming){
                     timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Present);
                     if(cutStageNode!=UINT32_MAX)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::CutLocal);
@@ -3939,6 +3954,15 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
             sample.diagnosticFrame=(dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||EmptyCostEnabled())?xr.input.frameId:0;
             sample.dlssBatch=dlssBatch;
             sample.directPassMask=timer.directPassMask;sample.computePassMask=timer.computePassMask;
+            sample.smokeTiming=smokeTiming&&smokeActive;
+            if(sample.smokeTiming){
+                sample.smokeDistance=std::sqrt(smokeIndex.observers[0].p.origin.squared());
+                sample.smokeIndexMs=smokeIndexMs;
+                sample.smokeJobs=smokeIndex.jobs;sample.smokeSolarJobs=smokeIndex.solarJobs;
+                sample.smokeReused=smokeIndex.reused;sample.smokeBuilt=smokeIndex.built;
+                sample.smokeBytes=unsigned(smokeIndex.words.size()*4+smokeIndex.particles*sizeof(Smoke::Kernel));
+                sample.smokeCellShift=smokeIndex.compact;
+            }
             sample.basaltTiming=basaltTiming;
             sample.basaltPhase=(xr.laserHeld?1u:0u)|(cutWorkSubmitted?2u:0u)|(cutLampRetired?4u:0u)|(solarSamplesActive?8u:0u);
             sample.dlssScale=useDlss?float(renderWidth)/float(width):0.f;

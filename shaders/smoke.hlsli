@@ -26,9 +26,17 @@ float3 SmokeVector(float3 d){
 bool SmokeCovered(float2 uv,float4 box){
     return all(uv>=box.xy)&&all(uv<=box.zw);
 }
+float SmokeHit(SmokeKernel k,float3 o,float3 d,float limit){
+    float3 v=k.positionInvR2.xyz-o,a=k.axisAlpha.xyz;
+    float da=dot(d,a);
+    float inv=rcp(1.f-da*da);
+    float t=(dot(d,v)-da*dot(v,a))*inv;
+    float3 mRay=v-d*t;
+    float q=max(0.f,dot(mRay,mRay)-dot(mRay,a)*dot(mRay,a))*k.positionInvR2.w;
+    return SmokeChord(t,q,inv/k.positionInvR2.w,k.axisAlpha.w,limit);
+}
 float SmokeTransmission(float3 o,float3 d,float limit,float2 uv,uint observer){
     StructuredBuffer<uint> pages=ResourceDescriptorHeap[smokeInfo.y];
-    StructuredBuffer<uint> masks=ResourceDescriptorHeap[smokeInfo.z];
     StructuredBuffer<SmokeKernel> particles=ResourceDescriptorHeap[smokeInfo.x];
     uint views=smokeLayout.y,bins=smokeLayout.z;
     uint family=observer==views?(views+1u)/2u:observer/2u;
@@ -36,6 +44,19 @@ float SmokeTransmission(float3 o,float3 d,float limit,float2 uv,uint observer){
     uint base=family*(128u*128u+16u*16u);
     uint2 cell=min((uint2)(saturate(uv)*(128u*bins)),128u*bins-1u);
     float trans=1.f;
+    // Direct and masked pages share the same ray integrator.
+    [branch]if(smokeJobs.z!=0u){
+        uint a=4u*family;
+        uint2 groupCell=(cell-uint2(pages[a],pages[a+1u]))>>smokeJobs.z;
+        uint at=pages[a+3u]+groupCell.y*pages[a+2u]+groupCell.x;
+        uint stop=pages[at+1u];
+        [loop]for(uint j=pages[at];j<stop;++j){
+            trans*=SmokeHit(particles[pages[j]],o,d,limit);
+            if(trans==0.f)return 0.f;
+        }
+        return trans;
+    }
+    StructuredBuffer<uint> masks=ResourceDescriptorHeap[smokeInfo.z];
     [loop]for(uint level=0u;level<2u;++level){
         uint side=level==0u?128u:16u;
         uint2 tile=cell>>firstbitlow(bins);
@@ -51,13 +72,7 @@ float SmokeTransmission(float3 o,float3 d,float limit,float2 uv,uint observer){
                 uint id=pages[first+i+firstbitlow(bits)];
                 bits&=bits-1u;
                 SmokeKernel k=particles[id];
-                float3 v=k.positionInvR2.xyz-o,a=k.axisAlpha.xyz;
-                float da=dot(d,a);
-                float inv=rcp(1.f-da*da);
-                float t=(dot(d,v)-da*dot(v,a))*inv;
-                float3 mRay=v-d*t;
-                float q=max(0.f,dot(mRay,mRay)-dot(mRay,a)*dot(mRay,a))*k.positionInvR2.w;
-                trans*=SmokeChord(t,q,inv/k.positionInvR2.w,k.axisAlpha.w,limit);
+                trans*=SmokeHit(k,o,d,limit);
                 if(trans==0.f)return 0.f;
             }
         }
