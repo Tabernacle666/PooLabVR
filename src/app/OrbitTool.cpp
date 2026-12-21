@@ -723,7 +723,11 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
        !(click&&display_.locked!=OrbitControl::None)){
         HapticEvent(HapticAction::ToolCycle);
-        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&!soilProjectorSnow_){
+        if(objectCount_){
+            objectIndex_=(objectIndex_+1)%(objectCount_+2);
+            rightTool_=objectIndex_>=objectCount_?RightHandTool::Scoria:RightHandTool::Empty;
+            soilProjectorSnow_=objectIndex_==objectCount_+1;
+        }else if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&!soilProjectorSnow_){
             soilProjectorSnow_=true; // Same geometry, second material.
         }else{
             rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:

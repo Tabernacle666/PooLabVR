@@ -32,6 +32,7 @@
 #include "OfficePcRuntime.h"
 #include "BetaResidentLamp.h"
 #include "BetaMugGun.h"
+#include "ObjectLab.h"
 #include "WorldRegistry.h"
 #include "DesktopInput.h"
 #include "DesktopOutput.h"
@@ -2276,7 +2277,8 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
+        const auto look=Objects94::enabled?Objects94::Site({}).z*4.-up*.38:
+            KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
             KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*1.5-up*.48:
             KenogamiSurvey::Across()*3.5-up*1.05;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
@@ -2448,7 +2450,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review&&!planetBenchmark){
+    if(betaMode&&!mg2Review&&!planetBenchmark&&!Objects94::enabled){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
@@ -2476,9 +2478,20 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     SurfaceSupply::Opening opening;
     EarthApproach approach{};
     std::optional<BetaMugGun> mugGun;
+    std::optional<Objects94::Session> objects;
     auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
     const bool planetaryProjector=betaMode&&EarthFreeRoam()&&!automated&&!mg2Review&&!planetBenchmark;
     if(soilProjector||planetaryProjector)orbit.EnableSoilProjector();
+    if(Objects94::enabled&&planetaryProjector){
+        const auto& body=building->Territory().Body();
+        const auto floor=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(body.center+Objects94::Site::Spawn());
+        if(!floor)Fail("Objets 1994: missing strand");
+        building->InstallLabFloor(*floor);
+        objects.emplace(scene,world,*floor);
+        contributions=objects->Bind(contributions);
+        orbit.EnableObjects(Objects94::Count);
+        DiagnosticLine("objets94=maison plage=technique inventaire=A action=RT aide=XInput\r\n");
+    }
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
@@ -2982,6 +2995,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             hapticToolEvents();hapticRuntime.Tick(xr);
             frame.orbit=orbit.Display();
             if(vehicles)vehicles->UpdateAudio(false);
+            if(objects)objects->Suspend();
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,false);
             if(frame.render&&graphics.Prepare(frame.input)){
                 xr.LocateLate(frame);
@@ -3017,6 +3031,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(tubeNow!=hapticTube)hapticRuntime.Emit(tubeNow?HA::PortalEnter:HA::PortalExit,HandCount);
         hapticTube=tubeNow;
         if(frame.input.organicTubeMode==2u){
+            if(objects)objects->Suspend();
             hapticStateValid=false;
             if(feedback)organicMembraneHands.Update(frame,atmosphere.organicRippleDuration,*feedback,xr,false);
             handleMenu(frame.input);
@@ -3256,6 +3271,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
+        if(objects){
+            const bool use=liveInput&&frame.headValid&&!frame.earthInHand&&!aboard&&!groundVehicle&&!climbing&&!officePc&&
+                frame.orbit.locked==OrbitControl::None;
+            if(objects->Tick(frame.input,orbit.ObjectIndex(),use))hap(HA::HeldImpact,1u,.52f);
+            frame.shotHands[1].fired=false;
+        }
         TrackRightTool(frame,actions,!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
@@ -4072,6 +4093,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     PlanetBenchmarkEmpty=PlanetComposition==ReceptionComposition::Empty;
     ReceptionResidentRadius=PlanetBenchmarkKm>0.?PlanetBenchmarkKm*1000.:1000.;
     // Keep existing benchmark/bake recipes bit-for-bit isolated from free roam.
+    Objects94::enabled=false;
     ActiveEarthRoadMask.reset();
     ActiveEarthMatter.reset();
     ActiveEarthAtlas.reset();
@@ -4079,9 +4101,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
-        KenoMode=KenoPass::Works; // Default beta scene, including direct launcher starts.
+        KenoMode=KenoPass::Beach; // No river or vehicle stock in the object lab.
         wchar_t keno[16]{};
         const auto len=GetEnvironmentVariableW(L"OASIS_KENO",keno,16u);
+        Objects94::enabled=!len||(len<16&&!_wcsicmp(keno,L"objets"));
         if(len>0&&len<16){
             if(!_wcsicmp(keno,L"chantier"))KenoMode=KenoPass::Works;
             else if(!_wcsicmp(keno,L"plage"))KenoMode=KenoPass::Beach;

@@ -91,7 +91,7 @@ void StandardVrInput::PrepareArrival(){
     if(!arrival)arrival=EarthArrival::Plan(body,*ActiveEarthAtlas,head,{f.x,f.y,f.z},
         [this](WorldPoint p){return EarthFloor(p);},
         [this](WorldPoint p,double r){return vehicles_&&vehicles_->ArrivalClear(*building_,p,r);});
-    if(!arrival||!vehicles_->AwaitArrival(body,*arrival)){
+    if(!arrival||!vehicles_||!vehicles_->AwaitArrival(body,*arrival)){
         earthFlight_.CancelArrival();
         DiagnosticLine("earth_arrival=unavailable\r\n");
         return;

@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthSoilAdmission.h"
+#include "ObjectLabSite.h"
 #include "BuildingSession.h"
 #include "PermanentTerrain.h"
 #include "PlanetReception.h"
@@ -35,6 +36,7 @@ class BuildingCampus {
     PermanentTerrain terrain_;
     std::optional<XMFLOAT3> fixedTerrainCenter_;
     std::array<XMFLOAT4,7> masterClearances_{};
+    std::optional<Objects94::Site> labSite_;
     BuildingSession* laserOwner_{};
     uint64_t laserSource_{};
     XMFLOAT3 laserPosition_{};
@@ -323,7 +325,7 @@ public:
         if(EarthFreeRoam()){
             const auto& body=Territory().Body();
             const auto p=body.center+(KenoMode==KenoPass::Beach?
-                (offset==0.f?KenogamiLaunch::Beach():KenogamiLaunch::Quad()):
+                (Objects94::enabled?Objects94::Site::Spawn():offset==0.f?KenogamiLaunch::Beach():KenogamiLaunch::Quad()):
                 (offset==0.f?KenogamiSurvey::Player():KenogamiSurvey::Quad()));
             const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
             if(!contact||ActiveEarthAtlas->At(p-body.center).Water())Fail("TERRE Kenogami spawn not on land");
@@ -673,6 +675,7 @@ public:
         const auto up=Territory().Body().Up(head);
         return {float(up.x),float(up.y),float(up.z)};
     }
+    void InstallLabFloor(WorldPoint floor){labSite_.emplace(floor);}
     WorldPoint MoveTrackedBody(WorldPoint head,XMFLOAT3 artificial,double elapsed,bool gravity,
                                FXMMATRIX turn,float clearance=1.65f){
         const auto toFloat=[](WorldPoint p){return XMFLOAT3{float(p.x),float(p.y),float(p.z)};};
@@ -693,8 +696,9 @@ public:
         const auto proposed=head+toWorld(TransformDirection(lever,turn));
         const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
         if(!gravity)surfaceWalk_={};
-        const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
+        auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
             OceanGeography::Coast,OceanGeography::Depth,LocalMatterFloor(proposed)):proposed;
+        if(Objects94::enabled&&gravity&&labSite_)corrected=Objects94::Walk(before,corrected,*labSite_,clearance);
         outerReference_=corrected;
         vrBodyReference_=toFloat(corrected);
         walking_=nullptr;
