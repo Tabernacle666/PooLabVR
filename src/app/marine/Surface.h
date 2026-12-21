@@ -20,6 +20,12 @@ inline V pigment(Finish m,double u,double v){
         base=mix(base,{207,214,203},belly*smooth(v*3));
         if(fleck>.84&&cloud>.58)base=mix(base,{211,219,209},.49);
     }
+    if(m==Finish::MantleRed||m==Finish::Web||m==Finish::Cuttle){
+        double spots=smooth((field(109)+.28*field(39)-.83)*9.);
+        base=mix(base,{60,11,21},spots*.63);
+        base=mix(base,{247,174,128},smooth((cloud-.63)*9.)*.42);
+    }
+    if(m==Finish::Hide)base=mix(base,{100,121,131},smooth((cloud-.61)*10.)*.28);
     if(m==Finish::Rust||m==Finish::Steel||m==Finish::Enamel||m==Finish::Cobalt){
         double patina=smooth((cloud+.19*fleck-(m==Finish::Rust?.45:.77))*14);
         base=mix(base,{132,56,23},patina);

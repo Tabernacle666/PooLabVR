@@ -39,7 +39,7 @@ struct XRFrame {
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};
     std::array<RelativePoint,HandCount> gloveLow{};
-    std::array<XMFLOAT4,6> marineFx{}; // four surface disturbances, lamp origin and direction
+    std::array<XMFLOAT4,11> marineFx{}; // palms, torch, wake and sediment sources
     RightHandTool rightTool{RightHandTool::Empty};
     SoilProjectorMode soilProjectorMode{SoilProjectorMode::None};
     std::optional<Pose> toolExit;

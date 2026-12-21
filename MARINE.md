@@ -1,6 +1,6 @@
-# Marine · première validation dans OASIS
+# Marine · la baie des Fidji
 
-Base de travail `team/moteur` au commit `55f7b235`. Dans le lanceur d’intégration, choisir **team/marine** en VR solo puis Pull, Compiler et Jouer. La commande de cette branche est `run.bat`. Le départ de Kénogami reste disponible avec `run.bat chantier`.
+Dans le lanceur d’intégration, choisir **team/marine** en VR solo puis Pull, Compiler et Jouer. La commande de cette branche est `run.bat`. Le départ de Kénogami reste disponible avec `run.bat chantier`.
 
 ## Parcours en SPX
 
@@ -11,10 +11,16 @@ Les pancartes sont lisibles à l’aller et au retour. Elles sont décalées sur
 | Pancarte | Distance du bord | Profondeur locale | À chercher |
 | --- | ---: | ---: | --- |
 | Récif | 10 m | 1,8 m | Corail, laminaire, crabe et coquillage sous le sable |
-| 300 M | 150 m | 30 m | Chalutier, pieuvre, méduse, baleine, requin et thon |
-| 10 900 M | 320 m | 70 m | Avion bleu et blanc, hélices et algues dans le fuselage |
+| 300 M | 150 m | 30 m | Chalutier, pieuvre, méduse, baleine de 60 m, requins et thons |
+| 10 900 M | 320 m | 70 m | Avion bleu et blanc, boue et neige marine |
 
 Les trois sites occupent la même baie. Les deux grandes profondeurs désignent les expériences. Le relief est comprimé pour l’essai. Seules des cellules océaniques de l’atlas reçoivent un profil de fond. Le sable reste celui de `EarthMatter` et `SoilPatch`.
+
+## Plongée dans la fosse
+
+Allumer la lampe avec **A** depuis la main libre avant de suivre le câble de la pancarte. À 52 m de profondeur locale, la lumière ambiante s’éteint complètement. La lampe éclaire les surfaces et la neige en suspension. Son faisceau décroît entre 12 et 18 m. Balayer le fond avec la main libre pour soulever la vase.
+
+Pour trouver le calmar, sortir du fuselage, repérer le nez vitré et continuer dans son axe vers la côte. Monter à environ 5 m au-dessus du fond et avancer lentement. Sa zone se trouve à environ 35 m du nez. Il peut s’approcher et suit le regard du plongeur. À bord de l’avion, il reste hors du faisceau.
 
 ## Commandes de la visite
 
@@ -25,13 +31,13 @@ Les trois sites occupent la même baie. Les deux grandes profondeurs désignent 
 - **Grip** pour prendre un objet ou se tirer contre le corail ou une épave. Avec une main libre, maintenir la gâchette dans le sable à gauche de la conserve pour dégager la coquille. Agiter la main près des algues et des tentacules.
 - **Réapparition** dans le menu ramène le joueur en forêt et la SPX à la plage.
 
-## Portée du premier essai
+## Peuplement et rendu
 
-La vue utilise la profondeur de scène et la position de chaque œil. Le cône de la lampe s’applique aux surfaces visibles dans la passe de présentation, sans ombres portées propres. Les anneaux des mains modifient les reflets et la réfraction en surface.
+Les emplacements du récif, des laminaires, des bancs de poissons et des requins dépendent des coordonnées et de la profondeur du fond. La densité augmente entre le chalutier et la fosse. Le couvert végétal disparaît progressivement avant la boue. Une grille de sondage de 100 m sur l’atlas des Fidji donne environ 435 km² de fond propice au récif. Vingt-cinq pages de 14 m de côté suivent le joueur, soit 70 × 70 m chargés à la fois. Les épaves et les grands animaux gardent leur propre position.
 
-La géométrie est produite en mètres à l’ouverture de la session. Les modèles animés alimentent les maillages, os et poids natifs de `SceneAnimation` et `DeformMain`. La baleine dispose d’une peau détaillée et d’une version distante sur le même squelette. La sélection et la visibilité des polypes utilisent `Mg2Refine` avec la focale et le seuil du moteur. Les prises et le contact de la tête utilisent les triangles rigides du corail et des épaves.
+Les instances d’un même type partagent leurs surfaces et leur squelette. La colonie complète comprend 860 polypes. Tous les maillages sont soumis à MG2 sans choix préalable de version distante. Le contact avec les coraux utilise les triangles des branches. Dans cette branche, les conifères sont retirés après les décisions d’espacement et aucun arbre ne les remplace.
 
-Il s’agit d’un spécimen par type. Les trajectoires sont locales, avec réaction au joueur. Le son de la baleine est synthétisé. Le peuplement massif, les migrations et le raccord hydraulique généralisé restent à faire. Le contrôle sur casque doit encore confirmer la transition, la stabilité des mains, les mouvements et le coût GPU.
+Le calcul de cadence dans `marine/Shelf.h` applique les critères MT2 aux mouvements et aux grains. Il prend en compte la focale, le seuil du moteur, le champ de vision, la vitesse apparente et le contact. Chaque instance peut demander la mise à jour de sa peau commune. Le mouvement reste calé sur le temps de la session, avec un minimum de 24 échantillons par seconde lorsque le débit le permet. Les sols gardent la cadence du moteur. Les remous, la neige, les nuages de vase et la lampe sont évalués dans les shaders à chaque image. La lampe ne projette pas d’ombre propre. Les pancartes sont exclues des ombres et des réflexions par lancer de rayons.
 
 ## Tests reproductibles hors casque
 
@@ -42,4 +48,4 @@ g++ -std=c++20 -O2 tests/MarineGeometry.cpp -o marine-geometry
 ./marine-geometry
 ```
 
-Avec les données planétaires, passer à `marine-terrain` le répertoire contenant `world.geo` et `crust.bin`. Le test simule la SPX sur une coupe du fond avec la dynamique native à 120 Hz. Il ajoute les 145 contacts du trajet, huit contrôles de recette de sable et la comparaison de 1 209 points terrestres avec Marine désactivée. Le deuxième test vérifie les indices, normales, poids, poses, ancrages et contacts des épaves. Ces tests ne lancent ni Windows, ni OpenXR, ni DX12.
+Avec les données planétaires, passer à `marine-terrain` le répertoire contenant `world.geo` et `crust.bin`. Le test simule la SPX sur une coupe du fond avec la dynamique native à 120 Hz. Il vérifie la continuité du rivage, huit recettes de sable, la boue, 1 209 points terrestres, les cadences de simulation et la répartition des espèces. Le deuxième test vérifie les indices, normales, poids, poses, ancrages, contacts des épaves, dimensions de la baleine et du calmar et la rotation des crochets. Ces tests ne lancent ni Windows, ni OpenXR, ni DX12.

@@ -19,6 +19,42 @@ inline void eye(Form& f,V c,double r,double side,Blend w){
     f.pod(M::Pupil,c+X*(side*r*.53),{r*.25,r*.39,r*.67},w,24);
     f.pod(M::Nacre,c+V{side*.73,.18,.23}*r,{r*.06,r*.11,r*.12},w,12);
 }
+// Recessed wet cornea framed by two unequal, tapering lids. The iris
+// filaments follow the pupil, instead of a painted specular highlight.
+inline void orbit(Form& f,V c,double r,double side,Blend w,M tissue){
+    const bool whale=tissue==M::Hide,fish=tissue==M::Slate;
+    const V out=X*side;
+    const M iris=whale?M::WhaleIris:fish?M::SharkIris:M::Iris;
+    const auto lens=c+out*(.28*r);
+    f.ell(M::Lip,c,out*(.36*r),Y*(.92*r),Z*(1.32*r),w,56);
+    f.ell(iris,lens,out*(.4*r),Y*(.68*r),Z*(.75*r),w,72);
+    const double py=whale?.49:fish?.45:.24,pz=whale?.5:fish?.145:.6;
+    f.ell(M::Glass,lens+out*(.3*r),out*(.146*r),Y*(r*py),Z*(r*pz),w,64);
+    for(int i=0;i<78;i++){
+        double a=tau*i/78.;
+        const auto path=[&](double t){
+            double b=a+.043*std::sin(t*3.+i),k=.23+.7*t;
+            return lens+(out*(.402*std::sqrt(1.-k*k))+ring(Y*.68,Z*.75,b)*k)*r;
+        };
+        f.sweep(i%3?iris:M::Lip,9,5,path,[&](double t){return r*(.002+.009*std::sin(pi*t));},[&](double,V){return w;});
+    }
+    // Continuous folded skin from the corneal margin into the cheek.
+    // The upper arch overlaps the eye and the lower lid is shallower.
+    for(double s:{-1.,1.}){
+        f.loft(tissue,144,94,[&](double u,double a){
+            double t=2*u-1.,h=std::pow(std::max(0.,1.-t*t),.72);
+            double b=.5+.5*std::sin(a);
+            double line=b*(whale?5.4:3.2)+.11*std::sin(5*t+s)*b;
+            double crease=.062*std::pow(.5+.5*std::cos(tau*line),3.);
+            double outer=whale?2.28:1.67;
+            double reach=(s>0?.53:.45)+b*(outer-.51);
+            double height=(.586-.54*b-.25*b*b-crease)*h;
+            height+=std::cos(a)*(.38+.10*std::sin(u*pi))*h-.14*(1.-h);
+            return c+(Z*(t*(1.06+b*.98))+Y*(s*(reach*h+.025)+.09*t+.016*std::sin(15*u))+
+                      out*(height+.018*std::sin(13*t+b*2.)))*r;
+        },[&](double,V){return w;});
+    }
+}
 inline void humpback(Form& f){
     // Half breadth, half depth and centre of each transverse station (metres).
     static constexpr Section body[]={{-6.35,.008,.012,-.01},{-6.14,.32,.10,0},{-5.7,.225,.19,.01},
@@ -41,7 +77,8 @@ inline void humpback(Form& f){
         double s=std::sin(a),c=std::cos(a);
         double mask=smooth((z-.25)/1.4)*smooth((6.21-z)/.57)*smooth((-s-.12)*4.);
         // Long ventral pleats diverge from the chin towards the throat.
-        double folds=.014*mask*std::pow(.5+.5*std::cos(86*a+3.*c*z),3.);
+        double folds=.023*mask*std::pow(.5+.5*std::cos(86*a+3.*c*z+.37*std::sin(7*a+z)),4.);
+        folds+=.002*mask*std::sin(193*a+z*4.1);
         double scar=.0035*std::sin(z*25+3*c)*std::cos(38*a+z*9)*smooth(b.x*5.);
         double ridge=.105*std::exp(-sq(c*5.))*smooth(s*4.)*std::exp(-sq((z+2.68)/.86));
         double x=b.x*c*(1.+scar)-folds*c;
@@ -49,7 +86,7 @@ inline void humpback(Form& f){
         if(z>3.)y-=.061*smooth((z-3.)*.8)*smooth(s*4.)*sq(std::sin(c*4.));
         return V{x,y,z};
     };
-    f.loft(M::Hide,f.close?824:138,f.close?832:160,
+    f.loft(M::Hide,824,832,
         [&](double t,double a){return profile(-6.35+t*12.61,a);},skin);
     // Swept, scalloped pectorals. The leading-edge tubercles displace the foil itself.
     for(double side:{-1.,1.}){
@@ -63,7 +100,7 @@ inline void humpback(Form& f){
             return arm(u)+V{side*.61*c*chord,b*(.142-.072*u)*taper+.053*c,(chord+rim*taper)*c*.91};
         };
         auto fin=[&](double u,V){return between(base-4,base,u*1.14);};
-        f.loft(M::Belly,f.close?304:54,f.close?196:36,wing,fin);
+        f.loft(M::Belly,304,196,wing,fin);
         for(int j=1;j<12;j++){
             double t=(j*pi-.46*std::sin(j*pi/37.*12.))/37.;
             auto q=wing(t,0);
@@ -71,7 +108,7 @@ inline void humpback(Form& f){
         }
         // Horizontal flukes with a median notch and a flexible trailing edge.
         int tip=f.joint({0,0,-5.69},root,Action::Fluke,1,side);
-        f.loft(M::Ink,f.close?278:52,f.close?174:32,[&](double u,double a){
+        f.loft(M::Ink,278,174,[&](double u,double a){
             double mid=-6.12-.53*u-.38*u*u+.18*std::sin(pi*u);
             double w=(.35+.55*std::sin(pi*u*.92))*std::sqrt(std::max(.0001,1.-u));
             double c=std::cos(a);
@@ -83,13 +120,13 @@ inline void humpback(Form& f){
         f.rim(M::Scar,blow,X*.084,Z*.173,.024);
         f.pod(M::Pupil,blow+Y*.013,{.076,.018,.158});
         V orbital=profile(3.21,side<0?pi+.021:-.021);
-        eye(f,orbital,.092,side,{});
+        orbit(f,orbital,.092,side,{},M::Hide);
         auto mouth=[&](double u){
-            double z=3.27+u*2.985;
-            double a=.28*std::sin(pi*u)-.034+.04*u;
+            double z=3.33+u*2.925;
+            double a=.28*std::sin(pi*u)-.132*std::exp(-8.*u)+.006*u;
             return profile(z,side<0?pi-a:a)+X*(side*.006);
         };
-        f.sweep(M::Lip,126,14,mouth,[](double u){return .033-.021*u;},skin);
+        f.sweep(M::Lip,126,14,mouth,[](double u){return .005+.021*std::sin(std::pow(u,.52)*pi);},skin);
         for(int i=0;i<4;i++){
             auto scratch=[&](double t){
                 double a=.37+i*.039-.33*t;
@@ -112,6 +149,19 @@ inline void humpback(Form& f){
     f.loft(M::Ink,50,34,[](double t,double a){
         return V{.145*(1.-.99*t)*std::cos(a),.79+.583*t,-2.53-.69*t+.814*(1.-.99*std::sqrt(t))*std::sin(a)};
     },skin);
+}
+inline double whaleSpan(const Form& f){
+    double lo=1.e9,hi=-1.e9;
+    for(const auto& [_,surface]:f.surfaces)for(const auto& vertex:surface.v){
+        lo=std::min(lo,vertex.p.z);hi=std::max(hi,vertex.p.z);
+    }
+    return hi-lo;
+}
+inline void leviathan(Form& f){
+    humpback(f);
+    const double scale=60./whaleSpan(f);
+    for(auto& [_,surface]:f.surfaces)for(auto& v:surface.v)v.p=v.p*scale;
+    for(auto& j:f.skeleton)j.pivot=j.pivot*scale;
 }
 enum class Fish {Reef,Tuna,Shark};
 inline void swimmer(Form& f,Fish kind){
@@ -142,7 +192,16 @@ inline void swimmer(Form& f,Fish kind){
     };
     for(double s:{-1.,1.}){
         auto c=profile(.863,s>0?.12:pi-.12);
-        eye(f,c,length*.012*(shark?.91:tuna?1.33:1.85),s,{});
+        if(kind==Fish::Reef)eye(f,c,length*.012*1.85,s,{});
+        else orbit(f,c,length*.012*(shark?.91:1.33),s,{},M::Slate);
+        if(shark){
+            V pit=profile(.956,s>0?-.58:pi+.58);
+            f.pod(M::Lip,pit,{.021,.009,.026},{},24);
+            for(int j=0;j<66;j++){
+                V pore=profile(.77+.195*noise(j+73),s>0?-.82*noise(j+19):pi+.82*noise(j+19));
+                f.pod(M::Ink,pore,{.0017,.0016,.0017},{},8);
+            }
+        }
         for(int j=0;j<(shark?5:1);j++)
             f.sweep(M::Lip,18,7,[&](double u){
                 double a=.41-1.09*u;

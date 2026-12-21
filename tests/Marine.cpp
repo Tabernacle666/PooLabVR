@@ -4,6 +4,7 @@
 #include "../src/core/PlanetSurface.h"
 #include "../src/core/PlanetReception.h"
 #include "../src/app/VehicleInteraction.h"
+#include "../src/app/marine/Shelf.h"
 #include "../src/app/SpxDynamics.h"
 #include <cassert>
 #include <cstdio>
@@ -52,7 +53,36 @@ int main(int argc,char** argv){
         assert(testContact(bay,-3)>0);
         assert(testContact(bay,10)<-1.49);
         testContact(bay,Stops[2]);
-        testContact(bay,Stops[3]);
+        const double floorAtPlane=testContact(bay,Stops[3]);
+        for(double z:{280.,286.,295.}){
+            auto hit=globe.RadialContact(globe.body.center+bay.Radial(1.4,z));
+            assert(hit);
+            double gap=floorAtPlane+5.4-globe.body.Altitude(*hit);
+            std::printf("Den clearance z=%.1f %.2f m\n",z,gap);
+            assert(gap>2.5);
+        }
+        assert(EarthMatter::RecipeAt(bay.Radial(0.,320.),*ActiveEarthAtlas)==Matter::FieldMaterial::PlanetMud);
+        int wetCells=0;
+        // 100 m survey grid. Count only actual charted ocean cells supporting reef life.
+        for(int x=-17500;x<=17500;x+=100)for(int z=50;z<=17500;z+=100){
+            auto p=bay.Radial(x,z);
+            if(!Find(p))continue;
+            const auto g=ActiveEarthAtlas->At(p);
+            if(g.biome==13&&g.waterDepth>1.&&Pelagic::cover(x,z,g.waterDepth)>0.)++wetCells;
+        }
+        std::printf("Shelf sample %.2f km2\n",wetCells*.01);
+        assert(wetCells>20000);
+        for(int z:{14,150,210,320}){
+            int n[5]{};
+            for(int x=-2;x<=2;x++)for(int k=-2;k<=2;k++)for(int i=0;i<Pelagic::PerPage;i++){
+                auto seed=Pelagic::seedHabitat(x,z/14+k,i);
+                auto g=ActiveEarthAtlas->At(bay.Radial(seed.x,seed.z));
+                if(g.biome==13&&Pelagic::colonize(seed,g.waterDepth))n[int(seed.kind)]++;
+            }
+            std::printf("z=%d coral=%d kelp=%d reef=%d tuna=%d sharks=%d\n",z,n[0],n[1],n[2],n[3],n[4]);
+            if(z==210)assert(n[4]>2&&n[2]+n[3]>40);
+            if(z==320)for(int count:n)assert(!count);
+        }
         using namespace VehicleLab;
         SpxDynamics ski;
         ski.z=Berth;ski.y=-.21;
@@ -137,6 +167,34 @@ int main(int argc,char** argv){
     MarineContact::Rake(patch,{0,0},.045);
     assert(std::abs(mass()-before)<1.e-8);
     std::puts("SoilPatch PlanetSand excavation, parcel conservation and edge OK");
+    {
+        Matter::SoilPatch mud(.1,640,.01,640);
+        mud.ConfigureProceduralField([](auto,auto){return Matter::FieldMaterial::PlanetMud;},true);
+        mud.SetPlanetTrace(Matter::FieldMaterial::PlanetMud);
+        assert(MarineContact::Rake(mud,{12,12},.03)>0.);
+        assert(mud.SurfaceDelta({12,12})<0.);
+        std::puts("SoilPatch PlanetMud excavation OK");
+    }
+    {
+        using namespace Pelagic;
+        bool used[PageCount*PageCount]{};
+        for(int x=-7;x<-7+PageCount;x++)for(int z=-4;z<-4+PageCount;z++){
+            int k=pageSlot(x,z);assert(!used[k]);used[k]=true;
+        }
+        Timing closeView,distant,turn;
+        int a=0,b=0,c=0;
+        for(int i=0;i<72;i++){
+            a+=closeView.due(i/72.,1./72.,1.,0.,1050.,1.1,1.,0.,true);
+            b+=distant.due(i/72.,1./72.,100.,.12,1050.,1.1,1.,0.,false);
+            c+=turn.due(i/72.,1./72.,100.,.12,1050.,1.1,1.,.84,false);
+        }
+        assert(a==72&&b==24&&c==72);
+        Timing fractional;
+        int count70=0;
+        for(int i=0;i<700;i++)count70+=fractional.due(i/70.,1./70.,100.,.12,1050.,1.1,-.9,0.,false);
+        assert(count70==240);
+        std::printf("MT2 samples contact=%d distant=%d turning=%d\n",a,b,c);
+    }
     using namespace MarineContact;
     assert(FreeFlight({.11,0,0}).Length()==0);
     assert(std::abs(FreeFlight({0,0,1}).z*3.6-100.)<1.e-8);

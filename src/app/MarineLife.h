@@ -7,6 +7,8 @@
 #include "marine/Upload.h"
 #include "marine/Wayfinding.h"
 #include "marine/ContactMesh.h"
+#include "marine/Shelf.h"
+#include "marine/Colossus.h"
 
 namespace OASIS {
 // A session-owned producer of regular OASIS objects. No swapchain, private
@@ -40,16 +42,16 @@ class MarineLife {
             if(dot(r,r)>22.*22.)continue;
             if(auto hit=hull_[k].contact({dot(r,s.right),dot(r,s.up),dot(r,s.forward)},reach))return s.point(*hit);
         }
-        return {};
+        return colonyContact(p,reach);
     }
-    enum class Life {Still,Marker,Reef,Whale,Shark,Tuna,Octopus,Bell,Frond,Crab,Loose};
-    struct Part {WorldObject object;uint64_t id{};uint32_t detailed{},distant{};};
+    enum class Life {Still,Marker,Coral,Squid,Reef,Whale,Shark,Tuna,Octopus,Bell,Frond,Crab,Loose};
+    struct Part {WorldObject object;uint64_t id{};};
     struct Animal {
         int site;Life kind;P centre;size_t begin,end;uint32_t node;
         std::vector<Pelagic::Joint> skeleton;
         int loose=-1;
         P flee{};
-        double lastPose=-100.;
+        Pelagic::Timing timing{};
     };
     std::vector<SceneNode>& poses_;
     std::vector<Animal> fauna_;
@@ -57,7 +59,7 @@ class MarineLife {
     std::vector<WorldRegistry::Change> changes_;
     struct Loose {P p,v;double radius,buoyancy;int held=-1;bool buried=false;};
     std::vector<Loose> loose_;
-    struct Hand {P last{},point{},anchor{};bool tracked{},closed{};int hold=-1;float buzz{};};
+    struct Hand {P last{},point{},anchor{};bool tracked{},closed{},digging{};int hold=-1;float buzz{};};
     Hand hands_[2]{};
     struct Ripple {P point,velocity;double when=-100.;};
     Ripple ripple_[2]{},cloud_[12]{};
@@ -68,8 +70,10 @@ class MarineLife {
     bool swimming_{};
     P exitFrom_{},exitSide_{};
     double exitTime_=1.;
-    size_t polypStart_{},polypEnd_{},particles_{};
-    bool budsVisible_{};
+    size_t particles_{};
+    P squid_{Pelagic::Den};
+    double squidYaw_{},squidPitch_{};
+    Pelagic::Timing grainTime_{};
     size_t lampStart_{};
     struct Splash {P point{};double when=-100.,strength{};};
     Splash rings_[2][2]{};
@@ -77,15 +81,163 @@ class MarineLife {
     Palm palms_[2]{};
     using Form=Pelagic::Form;
     using Paint=Pelagic::Finish;
+    struct Colony {
+        Pelagic::Habitat seed{};
+        size_t begin{},end{};
+        Station frame{};
+        bool occupied{};
+        P drift{};
+        Pelagic::Timing timing{};
+    };
+    struct Page {int x=1000000,z=1000000;};
+    Page pages_[Pelagic::PageCount*Pelagic::PageCount]{};
+    std::vector<Colony> colonies_;
+    Pelagic::ContactMesh reefShell_;
+    std::optional<P> colonyContact(P p,double reach)const{
+        for(const auto& slot:colonies_){
+            if(!slot.occupied||slot.seed.kind!=Pelagic::Stock::Coral)continue;
+            const auto& s=slot.frame;
+            const auto d=p-s.bottom;
+            const double k=slot.seed.scale;
+            if(dot(d,d)>Pelagic::sq(3.*k+reach))continue;
+            P local{dot(d,s.right)/k,dot(d,s.up)/k,dot(d,s.forward)/k};
+            if(auto h=reefShell_.contact(local,reach/k))return s.point(*h*k);
+        }
+        return {};
+    }
+    static constexpr Life stockLife[]={Life::Coral,Life::Frond,Life::Reef,Life::Tuna,Life::Shark};
+    using SkinRequests=std::array<bool,size_t(Life::Loose)+1>;
+    void stockShelf(){
+        using namespace Pelagic;
+        for(int i=0;i<PageCount*PageCount*PerPage;i++){
+            const auto kind=seedHabitat(0,0,i%PerPage).kind;
+            const auto& model=*std::find_if(fauna_.begin(),fauna_.end(),[&](auto& a){return a.kind==stockLife[int(kind)];});
+            Colony slot{};
+            slot.begin=parts_.size();
+            for(size_t j=model.begin;j<model.end;j++){
+                Part part=parts_[j];part.object.enabled=false;
+                parts_.push_back(part);
+            }
+            slot.end=parts_.size();colonies_.push_back(slot);
+        }
+    }
+    void installPage(int x,int z){
+        using namespace Pelagic;
+        const auto index=pageSlot(x,z);
+        auto& page=pages_[index];
+        if(page.x==x&&page.z==z)return;
+        page={x,z};
+        auto& body=surface_.body;
+        const auto& bay=MarineSurvey::Site();
+        for(int n=0;n<PerPage;n++){
+            auto& slot=colonies_[index*PerPage+n];
+            auto seed=seedHabitat(x,z,n);
+            const auto relative=bay.Radial(seed.x,seed.z);
+            const auto geo=ActiveEarthAtlas->At(relative);
+            const double depth=geo.waterDepth;
+            const bool admitted=depth>0.&&seed.z>=6.&&geo.biome==13&&!geo.Regional()&&
+                std::hypot(seed.x,seed.z)<bay.radius()&&colonize(seed,depth);
+            if(!admitted&&!slot.occupied)continue;
+            slot.occupied=admitted;slot.timing={};slot.drift={};
+            if(admitted){
+                auto& s=slot.frame;
+                s.bottom=Floor(body.center+relative);
+                s.up=body.Up(s.bottom);s.forward=unit(cross(bay.east,s.up));s.right=cross(s.up,s.forward);
+                const double h=-body.Altitude(s.bottom);
+                if(h<1.1)slot.occupied=false;
+                if(seed.kind==Stock::Kelp)seed.scale=std::min(h*.47,2.65*seed.scale);
+                if(seed.kind==Stock::Coral)seed.scale=std::min(h*.42,seed.scale*1.28);
+                if(seed.kind==Stock::Coral||seed.kind==Stock::Kelp){
+                    const double c=std::cos(seed.phase),sn=std::sin(seed.phase);
+                    auto r=s.right*c-s.forward*sn;
+                    s.forward=s.forward*c+s.right*sn;s.right=r;
+                }else{
+                    double altitude=seed.kind==Stock::Reef?.75+seed.depth*std::min(5.,h*.42):
+                        h*(.23+.53*seed.depth);
+                    s.bottom=s.bottom+s.up*std::min(h-.55,altitude);
+                }
+                slot.seed=seed;
+            }
+            for(size_t j=slot.begin;j<slot.end;j++){
+                auto& part=parts_[j];auto& o=part.object;o.enabled=slot.occupied;
+                if(o.enabled){
+                    o.origin=slot.frame.bottom;
+                    o.scale=F(P{1,1,1}*seed.scale);
+                    o.previous=o.current=FromMatrix(slot.frame.axes());
+                }
+                if(!o.enabled||seed.kind==Stock::Coral)changes_.push_back({part.id,o});
+            }
+        }
+    }
+    P lastEye_{},lastLook_{};
+    double cameraSpeed_{},angularSpeed_{},turbulence_{};
+    bool due(Pelagic::Timing& sample,P at,double dt,double speed,double radius,double focal,double error){
+        auto d=at-lastEye_;
+        double range=std::max(.05,d.Length()-radius);
+        return sample.due(clock_,dt,range,speed+cameraSpeed_,focal,error,dot(unit(d),lastLook_),angularSpeed_,range<2.);
+    }
+    void shelf(double dt,double focal,double error,SkinRequests& skins){
+        using namespace Pelagic;
+        if(!ActiveEarthAtlas)return;
+        const auto q=MarineSurvey::Site().Local(lastEye_-surface_.body.center);
+        const int cx=int(std::floor(q.x/PageSize)),cz=int(std::floor(q.z/PageSize));
+        for(int i=-PageCount/2;i<=PageCount/2;i++)for(int j=-PageCount/2;j<=PageCount/2;j++)
+            installPage(cx+i,cz+j);
+        for(auto& slot:colonies_){
+            const auto& seed=slot.seed;
+            if(!slot.occupied||seed.kind==Stock::Coral)continue;
+            const auto& s=slot.frame;
+            const bool blade=seed.kind==Stock::Kelp,shark=seed.kind==Stock::Shark;
+            const double speed=blade?.33:shark?2.7:seed.kind==Stock::Reef?.84:2.1;
+            const double elapsed=std::clamp(clock_-slot.timing.last,.001,.08);
+            if(!due(slot.timing,s.bottom,dt,speed,blade?4.:shark?6.:3.,focal,error))continue;
+            // A visible nearby instance can request its shared skin even
+            // when the reference animal is far away or behind the camera.
+            skins[size_t(stockLife[int(seed.kind)])]=true;
+            P offset{},spin{};
+            if(blade){
+                P flow=wake(s.bottom+s.up*seed.scale)+wake(s.bottom+s.up*(seed.scale*.37))*.7;
+                spin={.08*std::sin(clock_+seed.phase)+.29*dot(flow,s.forward),0,
+                      .12*std::sin(.73*clock_+.2*seed.x+.13*seed.z)-.31*dot(flow,s.right)};
+            }else{
+                const double run=shark?4.35:seed.kind==Stock::Tuna?2.63:.94;
+                // Siblings share the current. Tail phase and avoidance vary per fish.
+                const double a=clock_*speed/run+.16*seed.phase+.033*seed.x+.021*seed.z;
+                P course{std::cos(a),.11*std::cos(1.7*a),-.69*std::sin(a)};
+                offset={run*std::sin(a),.24*std::sin(1.7*a+seed.phase),run*.69*std::cos(a)};
+                auto d=s.point(offset)+slot.drift-lastEye_;
+                auto prev=slot.drift;
+                double avoid=shark?3.7:1.9;
+                slot.drift=MarineContact::Limit(prev*std::exp(-elapsed*1.25)+unit(d)*
+                    ((1.-smooth(d.Length()/avoid))*elapsed*avoid*2.8),avoid);
+                const auto turn=(slot.drift-prev)*(1./elapsed);
+                course=course*speed+P{dot(turn,s.right),dot(turn,s.up),dot(turn,s.forward)};
+                spin={-.082*std::cos(a),std::atan2(course.x,course.z)+.055*std::sin(5.*clock_+seed.phase),.12*std::sin(a)};
+                disturb(d.Length(),shark?2.9:seed.kind==Stock::Tuna?1.75:.64,speed);
+            }
+            const auto rotation=FromMatrix(XMMatrixRotationRollPitchYaw(float(spin.x),float(spin.y),float(spin.z))*s.axes()).q;
+            for(auto j=slot.begin;j<slot.end;j++){
+                auto& part=parts_[j];auto& o=part.object;
+                o.previous=o.current;o.current={F(s.point(offset)+slot.drift-o.origin),rotation};
+                changes_.push_back({part.id,o});
+            }
+        }
+    }
+    void disturb(double distance,double radius,double speed){
+        turbulence_=std::max(turbulence_,Pelagic::sat(speed*.4)*(1.-Pelagic::smooth(distance/radius)));
+    }
     void make(SceneData& scene){
         Pelagic::Upload upload(scene);
         auto place=[&](int site,P point,Life kind,auto recipe,double r=0.,double lift=0.,bool buried=false){
             Form f;recipe(f);
             const auto& st=station_[site];
             if(kind==Life::Still)hull_[site].insert(f,point);
+            if(kind==Life::Coral){
+                hull_[site].insert(f,point);
+                reefShell_.insert(f,{});
+                Pelagic::openPolyps(f);
+            }
             const auto binding=upload.skin(f);
-            Form distant(false);
-            if(kind==Life::Whale)Pelagic::humpback(distant);
             Animal animal{site,kind,point,parts_.size(),0,binding.node,std::move(f.skeleton)};
             if(kind==Life::Loose){
                 animal.loose=int(loose_.size());
@@ -94,38 +246,18 @@ class MarineLife {
             for(auto g:f.anchors)grips_.push_back({st.point(point+g.a),st.point(point+g.b),g.r});
             for(auto& [m,source]:f.surfaces){
                 Part part{};auto& o=part.object;
-                part.detailed=upload.mesh(source,binding);
-                part.distant=kind==Life::Whale?upload.mesh(distant.surfaces.at(m),binding):part.detailed;
-                o.mesh=part.distant;o.material=upload.paint(m);
+                o.mesh=upload.mesh(source,binding);o.material=upload.paint(m);
                 o.origin=st.point(point);o.tileLayer=73;
                 o.current=FromMatrix(st.axes());o.previous=o.current;
                 if(binding.boneCount)o.flags|=DeformedObject;
-                const auto bounds=scene.meshes.ranges[part.detailed].bounds;
+                if(kind==Life::Marker)o.flags|=NoShadow|NoRayTracing;
+                const auto bounds=scene.meshes.ranges[o.mesh].bounds;
                 o.boundRadius=float(P{bounds.x,bounds.y,bounds.z}.Length()+bounds.w)*1.23f;
                 parts_.push_back(part);
             }
             animal.end=parts_.size();fauna_.push_back(std::move(animal));
-            if(!f.buds.empty()){
-                polypStart_=parts_.size();
-                for(int variant=0;variant<3;variant++){
-                    Form bud;Pelagic::polyp(bud,variant);
-                    for(auto& [m,source]:bud.surfaces){
-                        const auto mesh=upload.mesh(source,{}),paint=upload.paint(m);
-                        for(auto& b:f.buds)if(b.form==variant){
-                            const P x=Pelagic::lateral(b.axis);
-                            Part part{};auto& o=part.object;
-                            o.mesh=mesh;o.material=paint;o.tileLayer=74;
-                            o.origin=st.point(point+b.p);
-                            o.scale=F(P{1,1,1}*b.size);o.boundRadius=1.7f;o.enabled=false;
-                            o.current=FromMatrix(basis(x,b.axis,cross(x,b.axis))*st.axes());
-                            o.previous=o.current;parts_.push_back(part);
-                        }
-                    }
-                }
-                polypEnd_=parts_.size();
-            }
         };
-        place(1,{1.05,0,1.15},Life::Still,Pelagic::coral);
+        place(1,{1.05,0,1.15},Life::Coral,Pelagic::coral);
         place(1,{-1.09,0,.95},Life::Frond,[](Form& f){Pelagic::kelp(f,1.58,false);});
         place(1,{-.24,-.132,.42},Life::Loose,Pelagic::shell,.026,-1.7,true);
         place(1,{.27,.02,.38},Life::Loose,[](Form& f){Pelagic::relic(f,false);},.081,-2.8);
@@ -136,17 +268,18 @@ class MarineLife {
         place(2,{1.,-.08,1.64},Life::Still,Pelagic::trawler);
         place(2,{-.38,.014,1.43},Life::Octopus,Pelagic::octopus);
         place(2,{1.06,1.74,2.4},Life::Bell,Pelagic::jelly);
-        place(2,{0,5.48,8.2},Life::Whale,Pelagic::humpback);
+        place(2,{0,15.2,5.},Life::Whale,Pelagic::leviathan);
         place(2,{-3.8,2.22,4.55},Life::Shark,[](Form& f){Pelagic::swimmer(f,Pelagic::Fish::Shark);});
         place(2,{1.,3.27,5.2},Life::Tuna,[](Form& f){Pelagic::swimmer(f,Pelagic::Fish::Tuna);});
         place(3,{0,-.02,0},Life::Still,Pelagic::aircraft);
-        place(3,{.16,.18,5.86},Life::Frond,[](Form& f){Pelagic::kelp(f,4.96,true);});
+        place(3,Pelagic::Den,Life::Squid,Pelagic::colossus);
         place(3,{.34,.014,1.37},Life::Crab,[](Form& f){Pelagic::crab(f,true);});
         for(int i=1;i<=3;i++){
             const double depth=-surface_.body.Altitude(station_[i].bottom);
             place(i,{i==1?3.6:i==2?-6.:7.,depth,0.},Life::Marker,
                   [&](Form& f){Pelagic::marker(f,i,depth);});
         }
+        stockShelf();
         lampStart_=parts_.size();
         place(1,{},Life::Marker,Pelagic::diveLight);
         for(size_t i=lampStart_;i<parts_.size();i++){
@@ -199,7 +332,8 @@ class MarineLife {
         const auto uv=region->Local(h.point);
         if(!region->Owns(uv))return;
         const auto base=region->Position(uv,region->soil.Height(uv));
-        if((h.point-base).Length()>.26)return;
+        const double clearance=dot(h.point-base,region->up);
+        if(clearance>.26||clearance<-.81)return;
         h.point=base+region->up*.028;
         if(MarineContact::Rake(region->patch,region->patch.Key(uv),dt)>.0001&&clock_-lastSand_>.12){
             h.buzz=.26f;lastSand_=clock_;cloud_[cohort_++%12]={h.point,region->up,clock_};
@@ -318,6 +452,7 @@ public:
             const P speed=delta*(1./std::max(.001,dt));
             const bool scoop=(!i||freeRight)&&in.Down(i?a.secondary:a.primary,i);
             h.point=head+D(TransformDirection(Sub(state.pose.p,raw.p),view));
+            h.digging=scoop;
             if(scoop)h.point=h.point-up*.31;
             if(closed&&!h.closed&&(!i||freeRight))grab(h,i);
             if(!closed||(i&&!freeRight))release(h);
@@ -327,6 +462,13 @@ public:
                 h.point=h.anchor;
             }else if(h.hold<0){
                 if(scoop&&dt>0)sift(h,dt);
+                else if(speed.Length()>.21&&body.Altitude(h.point)<bottom+.21&&
+                        clock_-lastSand_>.12&&(!i||freeRight)){
+                    const auto bed=Floor(h.point);
+                    if((h.point-bed).Length()<.24){
+                        lastSand_=clock_;cloud_[cohort_++%12]={bed+up*.02,up,clock_};
+                    }
+                }
             }
             if(speed.Length()>.13&&clock_-ripple_[i].when>.072&&h.hold!=-2)
                 ripple_[i]={h.point,MarineContact::Limit(speed,.75),clock_};
@@ -359,7 +501,11 @@ public:
                 break;
             }
         }
-        const double bed=body.Altitude(Floor(head));
+        const auto floorPoint=Floor(head);
+        const double bed=body.Altitude(floorPoint);
+        if(body.Altitude(head)-bed<.55&&velocity_.Length()>.87&&clock_-lastSand_>.14){
+            lastSand_=clock_;cloud_[cohort_++%12]={floorPoint+up*.02,up,clock_};
+        }
         const double lift=bed+MarineContact::ShoreClearance(bed)-body.Altitude(head);
         if(lift>0.){head=head+up*lift;velocity_=velocity_-up*std::min(0.,dot(velocity_,up));}
         rig.SetWorldHead(head);rig.FollowUp(F(body.Up(head)));
@@ -370,7 +516,7 @@ public:
         if(!swimming_)return;
         for(unsigned i=0;i<2;i++){
             auto& h=hands_[i];
-            if(h.tracked&&f.glovePoses[i]&&(h.hold==-2||f.input.Down(i?StandardVrActions().secondary:StandardVrActions().primary,i))){
+            if(h.tracked&&f.glovePoses[i]&&(h.hold==-2||(h.digging&&f.input.Down(i?StandardVrActions().secondary:StandardVrActions().primary,i)))){
                 const auto p=SplitPosition(h.point);
                 f.glovePoses[i]->p={p.high.x,p.high.y,p.high.z};f.gloveLow[i]=p.low;
             }
@@ -396,19 +542,21 @@ public:
             const auto lo=pose.positionLow;
             return D(pose.pose.p)+P{lo.x,lo.y,lo.z};
         };
-        const bool on=light&&in.focused&&hand.tracked&&aim.tracked;
+        const bool on=light&&in.focused&&(hand.tracked||aim.tracked);
         changes_.clear();
         if(on){
-            const P dir=unit(D(TransformDirection({0,0,1},Matrix(aim.pose))));
-            const P grip=position(hand);
+            const auto axis=aim.tracked?Matrix(aim.pose):XMMatrixRotationRollPitchYaw(1.5707963f,0,0)*Matrix(hand.pose);
+            const auto rotation=FromMatrix(axis).q;
+            const P dir=unit(D(TransformDirection({0,0,1},axis)));
+            const P grip=position(hand.tracked?hand:aim);
             const auto origin=site.Local(grip+dir*.17-body.center);
             fx[4]={float(origin.x),float(origin.y),float(origin.z),1.f};
             fx[5]={float(dot(dir,site.east)),float(dot(dir,site.up)),float(dot(dir,site.north)),0.f};
             for(size_t i=lampStart_;i<particles_;i++){
                 auto& part=parts_[i];auto& o=part.object;
                 o.previous=o.current;
-                if(!o.enabled||(grip-o.origin).Length()>4.){o.origin=grip;o.previous={{},aim.pose.q};}
-                o.enabled=true;o.current={F(grip-o.origin),aim.pose.q};
+                if(!o.enabled||(grip-o.origin).Length()>4.){o.origin=grip;o.previous={{},rotation};}
+                o.enabled=true;o.current={F(grip-o.origin),rotation};
                 changes_.push_back({part.id,o});
             }
         }else for(size_t i=lampStart_;i<particles_;i++){
@@ -416,6 +564,15 @@ public:
             if(part.object.enabled){part.object.enabled=false;changes_.push_back({part.id,part.object});}
         }
         if(!changes_.empty())world.ApplyBatch(changes_,{},{});
+        fx[6]={float(turbulence_),float(clock_),0,0};
+        for(int i=0;i<4;i++){
+            auto& plume=cloud_[(cohort_+11-i)%12];
+            double age=clock_-plume.when;
+            if(age<1.24){
+                auto q=site.Local(plume.point-body.center);
+                fx[7+i]={float(q.x),float(q.y),float(q.z),float(age+.001)};
+            }
+        }
         for(unsigned i=0;i<2;i++){
             auto& palm=palms_[i];
             const auto& grip=in.PoseState(a.handPose,i);
@@ -456,7 +613,15 @@ public:
         if(dt==0)return;
         clock_+=dt;
         const auto& body=surface_.body;
-        changes_.clear();whale_.reset();
+        changes_.clear();
+        const auto look=unit(D(TransformDirection({0,0,1},Matrix(in.head))));
+        cameraSpeed_=lastEye_.Length()>0.?(eye-lastEye_).Length()/dt:0.;
+        angularSpeed_=(look-lastLook_).Length()/dt;
+        lastEye_=eye;lastLook_=look;
+        turbulence_*=std::exp(-4.8*dt);
+        if(swimming_&&cameraSpeed_<60.)disturb(0.,1.,std::max(0.,cameraSpeed_-.55)*.61);
+        SkinRequests skins{};
+        shelf(dt,focal,pixels,skins);
         for(auto& item:loose_){
             if(item.held>=0){
                 const auto next=hands_[item.held].point;
@@ -477,65 +642,121 @@ public:
             if(gap<0){item.p=item.p-up*gap;item.v=(item.v-up*dot(item.v,up))*.72;}
         }
         const double t=clock_;
-        const auto reefRange=(eye-station_[1].point({1.05,.79,1.15})).Length();
-        const bool showBuds=Mg2Refine(.017,std::max(.001,reefRange-1.32),focal,pixels*(budsVisible_?.91:1.));
-        if(showBuds!=budsVisible_){
-            budsVisible_=showBuds;
-            for(size_t i=polypStart_;i<polypEnd_;i++){
-                auto& part=parts_[i];part.object.enabled=showBuds;
-                changes_.push_back({part.id,part.object});
-            }
-        }
         for(auto& animal:fauna_){
-            if(animal.kind==Life::Still||animal.kind==Life::Marker)continue;
+            if(animal.kind==Life::Still||animal.kind==Life::Marker||animal.kind==Life::Coral)continue;
             const auto& st=station_[animal.site];
-            const double range=(eye-st.point(animal.centre)).Length();
-            if(range>72.&&animal.loose<0)continue;
-            if(range>22.&&t-animal.lastPose<1./24.&&animal.loose<0)continue;
-            animal.lastPose=t;
+            const auto kind=animal.kind;
+            const bool mobile=kind==Life::Whale||kind==Life::Squid||kind==Life::Shark||kind==Life::Tuna;
+            const auto radius=kind==Life::Whale?62.:kind==Life::Squid?16.:mobile?7.:2.;
+            const double elapsed=std::clamp(t-animal.timing.last,.001,.08);
+            if(!due(animal.timing,st.point(animal.centre),dt,mobile?3.6:.75,radius,focal,pixels)){
+                if(animal.loose<0&&!skins[size_t(kind)])continue;
+                animal.timing.last=t;
+                animal.timing.credit=0.;
+            }
             P local=animal.centre,spin{};
             const auto toLocal=[&](P v){return P{dot(v,st.right),dot(v,st.up),dot(v,st.forward)};};
             const auto flow=toLocal(wake(st.point(local)+st.up*.51));
             double power=1.;
             switch(animal.kind){
+            case Life::Squid:{
+                const P observer=toLocal(eye-st.bottom);
+                const P goal=Pelagic::stalk(observer,t);
+                squid_=squid_+MarineContact::Limit((goal-squid_)*(1.-std::exp(-1.6*elapsed)),1.32*elapsed);
+                local=squid_;
+                const P sight=unit(observer-local);
+                const double focus=MarineContact::Smooth((25.-(observer-local).Length())/14.);
+                const double yaw=std::atan2(sight.x,sight.z)+.53+.08*std::sin(.33*t);
+                const double error=std::remainder(yaw-squidYaw_,Pelagic::tau);
+                squidYaw_+=std::clamp(error,-elapsed*.64,elapsed*.64);
+                squidPitch_+=(-.55*std::asin(std::clamp(sight.y,-1.,1.))*focus-squidPitch_)*(1.-std::exp(-elapsed*1.1));
+                spin={squidPitch_,squidYaw_,0.};
+                break;}
             case Life::Whale:case Life::Shark:case Life::Tuna:case Life::Reef:{
                 const bool large=animal.kind==Life::Whale,isReefFish=animal.kind==Life::Reef,shark=animal.kind==Life::Shark;
-                const double u=large?9.5:isReefFish?1.03:shark?3.9:5.75;
-                const double v=large?4.1:isReefFish?.51:shark?2.9:2.35;
-                const double d=large?.167:isReefFish?.92:shark?.38:.65;
+                const double u=large?34.:isReefFish?1.03:shark?3.9:5.75;
+                const double v=large?16.:isReefFish?.51:shark?2.9:2.35;
+                const double d=large?.061:isReefFish?.92:shark?.38:.65;
                 double a=d*t+animal.site*2.63+(shark?1.1:0.)+.067*std::sin(d*t*3.);
-                local=local+P{u*std::sin(a),(large?.71:isReefFish?.16:.34)*std::sin(2*a+.4),v*std::cos(a)};
+                local=local+P{u*std::sin(a),(large?1.13:isReefFish?.16:.34)*std::sin(2*a+.4),v*std::cos(a)};
                 P separation{};
-                const double safe=large?3.8:isReefFish?.92:1.67;
+                const double safe=large?9.8:isReefFish?.92:1.67;
                 auto avoid=[&](P other){
-                    const P delta=st.point(local+animal.flee)-other;
+                    P closest=st.point(local+animal.flee);
+                    if(large){
+                        const auto spine=unit(st.right*(u*std::cos(a))-st.forward*(v*std::sin(a)));
+                        closest=closest+spine*std::clamp(dot(other-closest,spine),-24.,26.);
+                    }
+                    const P delta=closest-other;
                     separation=separation+unit(delta)*satResponse(delta.Length()/safe);
                 };
                 avoid(eye);
                 for(auto& h:hands_)if(h.tracked&&swimming_)avoid(h.point);
                 auto prior=animal.flee;
-                animal.flee=MarineContact::Limit(prior*std::exp(-dt*.93)+toLocal(separation)*(dt*safe*1.85),safe*.91);
+                animal.flee=MarineContact::Limit(prior*std::exp(-elapsed*.93)+toLocal(separation)*(elapsed*safe*1.85),safe*.91);
                 animal.flee.y=std::clamp(animal.flee.y,-.24,.39);
                 local=local+animal.flee;
-                auto tangent=P{d*u*std::cos(a),0,-d*v*std::sin(a)}+(animal.flee-prior)*(1./dt);
+                auto tangent=P{d*u*std::cos(a),0,-d*v*std::sin(a)}+(animal.flee-prior)*(1./elapsed);
                 spin={-.077*std::cos(2*a+.4),std::atan2(tangent.x,tangent.z),.117*std::sin(a+.12)};
                 power=std::clamp(.81+.24*std::sin(a*1.73)+animal.flee.Length()*.55,.47,1.42);
                 break;}
+            case Life::Frond:
+                spin={flow.z*.34,0,-flow.x*.34};break;
             case Life::Bell:
                 local=local+P{.39*std::sin(t*.82),.27*std::sin(t*1.43),.23*std::cos(t*.8)};break;
             case Life::Crab:
                 local.x+=.24*std::sin(t*.89);break;
             default:break;
             }
+            if(kind==Life::Crab||kind==Life::Octopus||kind==Life::Bell){
+                const bool benthic=kind!=Life::Bell;
+                const double safe=kind==Life::Crab?.82:1.36;
+                P escape{};
+                auto alarm=[&](P at){
+                    auto v=toLocal(st.point(local+animal.flee)-at);
+                    double proximity=satResponse(v.Length()/safe);
+                    if(benthic)v.y=0.;
+                    escape=escape+unit(v.Length()<.001?P{1,0,0}:v)*proximity;
+                };
+                alarm(eye);
+                for(auto& h:hands_)if(h.tracked&&swimming_)alarm(h.point);
+                animal.flee=MarineContact::Limit(animal.flee*std::exp(-elapsed*.79)+escape*(elapsed*safe*2.3),safe);
+                local=local+animal.flee;
+                if(benthic&&animal.flee.Length()>.001){
+                    const auto from=st.point(animal.centre);
+                    local.y+=dot(Floor(st.point(local))-Floor(from),st.up);
+                }
+            }
             const P target=animal.loose<0?st.point(local):loose_[animal.loose].p;
-            if(animal.kind==Life::Whale)whale_=target;
+            if(kind==Life::Whale)whale_=target;
+            if((mobile||kind==Life::Reef||kind==Life::Bell)&&!animal.skeleton.empty()){
+                const auto& o=parts_[animal.begin].object;
+                double speed=(target-o.Position(o.current)).Length()/elapsed;
+                auto rel=toLocal(eye-target);
+                if(kind==Life::Whale){
+                    const P spine{std::sin(spin.y),0,std::cos(spin.y)};
+                    rel=rel-spine*std::clamp(dot(rel,spine),-25.,27.);
+                }
+                disturb(rel.Length(),kind==Life::Whale?10.:kind==Life::Squid?4.:mobile?2.1:.76,speed);
+            }
             const auto orientation=FromMatrix(XMMatrixRotationRollPitchYaw(float(spin.x),float(spin.y),float(spin.z))*st.axes()).q;
             for(size_t i=1;i<animal.skeleton.size();i++){
                 auto& j=animal.skeleton[i];auto& node=poses_[animal.node+i];
                 auto f=flow;
-                if(j.drive==Pelagic::Action::Kelp||j.drive==Pelagic::Action::Arm)
+                if(j.drive==Pelagic::Action::Kelp)f={}; // palm deflection is per instance
+                if(j.drive==Pelagic::Action::Arm)
                     f=toLocal(wake(target+st.right*j.pivot.x+st.up*j.pivot.y+st.forward*j.pivot.z));
-                const auto angle=Pelagic::drive(j,t,power,f);
+                auto angle=Pelagic::drive(j,kind==Life::Whale?t*.52:t,power,f);
+                if(j.drive==Pelagic::Action::Gaze){
+                    // Undo root yaw/pitch. Each pupil converges on the tracked eye.
+                    const auto v=toLocal(eye-target);
+                    double c=std::cos(spin.y),sn=std::sin(spin.y);
+                    double z=sn*v.x+c*v.z;
+                    const P dest{c*v.x-sn*v.z,v.y*std::cos(spin.x)+z*std::sin(spin.x),
+                                 z*std::cos(spin.x)-v.y*std::sin(spin.x)};
+                    const auto gaze=unit(dest-j.pivot);
+                    angle={-std::asin(std::clamp(gaze.y,-.85,.85)),std::atan2(gaze.x,gaze.z),0.};
+                }
                 XMStoreFloat4(&node.pose.q,XMQuaternionRotationRollPitchYaw(float(-angle.x),float(-angle.y),float(angle.z)));
                 if(j.drive==Pelagic::Action::Bell){
                     float pulse=.091f*float(std::sin(2.25*t));
@@ -544,17 +765,13 @@ public:
             }
             for(size_t i=animal.begin;i<animal.end;i++){
                 auto& part=parts_[i];auto& o=part.object;
-                // Use the native stereo focal/error budget for the coarse skin.
-                const bool full=part.detailed!=part.distant&&Mg2Refine(.019,
-                    std::max(.01,(target-eye).Length()-7.2),focal,pixels*(o.mesh==part.detailed?.9:1.));
-                const auto mesh=full?part.detailed:part.distant;
-                if(o.mesh==mesh&&(target-o.Position(o.current)).Length()<.0002&&
-                    animal.kind!=Life::Shark&&animal.kind!=Life::Whale&&animal.kind!=Life::Tuna&&animal.kind!=Life::Reef)continue;
-                o.previous=o.current;o.current.p=F(target-o.origin);o.current.q=orientation;o.mesh=mesh;
+                if(!mobile&&kind!=Life::Frond&&(target-o.Position(o.current)).Length()<.0002)continue;
+                o.previous=o.current;o.current.p=F(target-o.origin);o.current.q=orientation;
                 changes_.push_back({part.id,o});
             }
         }
         // A comb of decaying cohorts, so a held palm does not reset the cloud.
+        if(due(grainTime_,cloud_[(cohort_+11)%12].point,dt,.43,.7,focal,pixels))
         for(size_t i=particles_;i<parts_.size();i++){
             auto& part=parts_[i];auto& o=part.object;
             const auto seed=unsigned(i-particles_);

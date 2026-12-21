@@ -36,7 +36,7 @@ inline double Rake(Matter::SoilPatch& patch,Matter::SoilCellKey centre,double dt
         Matter::SoilCellKey b{a.x+sign*4,a.y+y};
         if(!patch.InMatterDomain(a)||!patch.InMatterDomain(b))continue;
         const auto m=patch.FieldAt(a);
-        if(m!=Matter::FieldMaterial::PlanetSand&&m!=Matter::FieldMaterial::Scree)continue;
+        if(m!=Matter::FieldMaterial::PlanetSand&&m!=Matter::FieldMaterial::Scree&&m!=Matter::FieldMaterial::PlanetMud)continue;
         auto part=patch.Extract(a,std::max(0.,dt)*.21*(1.-r/6.));
         moved+=part.thicknessM;
         patch.Deposit(b,part);

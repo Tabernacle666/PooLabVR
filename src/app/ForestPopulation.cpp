@@ -24,8 +24,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
        scene.canopy.assemblies[6].variation!=YoungTreeVariant||
        scene.canopy.assemblies[7].variation!=YoungTreeVariant)Fail("Forest biology age recipes");
     std::array<float,ContinentalTreeModels> radius{};
+    std::array<bool,ContinentalTreeModels> skipModel{};
     for(unsigned model=0;model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
+        skipModel[model]=PlanetComposition==ReceptionComposition::Marine&&assembly.species<2u;
         // Actual horizontal crown/root envelope, not a height-inflated sphere.
         for(const auto& p:assembly.placements)for(const auto& end:{p.root,p.tip})
             radius[model]=std::max(radius[model],std::hypot(end.x,end.z)+std::max(p.radius0,p.radius1));
@@ -164,6 +166,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             return stock.Earlier(root,orientation,gap,visit);
         });
         std::erase_if(plants,[&](const Instance& i){
+            // Remove only the conifers that won their original spacing tests.
+            // Vacant slots must never cause promotion of a different candidate.
+            if(skipModel[i.species])return true;
             const int cell=int((i.id-base)/TreeSlotsPerCell);
             return !owns(page.x+cell%PageWidth,page.z+cell/PageWidth);
         });

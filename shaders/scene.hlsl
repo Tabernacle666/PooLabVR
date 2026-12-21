@@ -1432,6 +1432,35 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     [branch]if(IsHelperLane()){
         ColorOut helper;helper.direct=0.f;helper.reflection=0.f;return helper;
     }
+    // Same view-relative metre frame as the river and both XR controllers.
+    // Evaluate the torch against the surface BRDF before any water absorption.
+    float3 torchLight=0.f;
+    float natural=1.f;
+    [branch]if(riverBounds.w<0.f){
+        float3 localHit=riverEye[i.view].xyz+RiverVector(fromEye);
+        natural=smoothstep(-52.f,-32.f,localHit.y);
+        float4 torch=asfloat(riverCells[4]);
+        [branch]if(torch.w>0.f){
+            float3 delta=localHit-torch.xyz;
+            float radius=max(.001f,length(delta));
+            float3 direction=delta/radius;
+            float cosine=dot(direction,asfloat(riverCells[5]).xyz);
+            float cone=.17f*smoothstep(.72f,.94f,cosine)+.83f*smoothstep(.91f,.986f,cosine);
+            float energy=cone*(1.f-smoothstep(12.f,18.f,radius))/(1.f+.23f*radius*radius);
+            [branch]if(energy>.00001f){
+                float3 l=-(direction.x*riverAxes[0].xyz+direction.y*riverAxes[1].xyz+direction.z*riverAxes[2].xyz);
+                float3 tint=float3(1.f,.96f,.87f)*exp(-radius*float3(.066f,.044f,.035f));
+                torchLight=tint*energy*(base*.39f+BRDF(base,max(.11f,roughness),metal,
+                    dot(n,v)<0.f?-n:n,v,l,float3(27.f,27.f,27.f),.044f,1.f));
+            }
+        }
+        // Skip sun, ambient, distant DXR shadows and sky reflections at depth.
+        if(natural<=0.f){
+            ColorOut dark;
+            dark.direct=float4(torchLight,saturate(alpha));dark.reflection=0.f;
+            return dark;
+        }
+    }
     float3 color=base*(.026+.018*saturate(SkyVertical(n)))*occlusion*SkyAmbient()+emission;
     if(barren){
         const bool snow=(EarthPaint(i.uv1.y)>>24)==Earth_Neige;
@@ -1549,6 +1578,8 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             reflection*=weight*detail;
         }
     }
+    color=color*natural+torchLight;
+    reflection*=natural;
     ApplyShuttleCanopyRain(i,color,alpha);
     ColorOut output;output.direct=float4(color,saturate(alpha));output.reflection=float4(reflection,s.extra.y==2?saturate(alpha):(reflective?1:0));return output;
 }

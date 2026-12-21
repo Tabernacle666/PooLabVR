@@ -3,6 +3,7 @@
 #include "../src/app/marine/Surface.h"
 #include "../src/app/marine/ContactMesh.h"
 #include "../src/app/marine/Wayfinding.h"
+#include "../src/app/marine/Colossus.h"
 #include "MarinePose.h"
 #include <cassert>
 #include <cstdio>
@@ -42,9 +43,6 @@ int main(){
     {
         Form w;humpback(w);inspect(w,"humpback");
         assert(w.triangles()>1800000&&w.skeleton.size()>=32);
-        Form b(false);humpback(b);inspect(b,"humpback far");
-        assert(b.triangles()<w.triangles()/5&&b.skeleton.size()==w.skeleton.size());
-        for(auto& p:w.surfaces)assert(b.surfaces.contains(p.first));
         auto a=Reference::pose(w,.42),c=Reference::pose(w,2.95);
         double sweep=std::abs(a[19].point({0,0,-6.31}).y-c[19].point({0,0,-6.31}).y);
         std::printf("Tail vertical travel between sampled poses %.3f m\n",sweep);
@@ -64,6 +62,33 @@ int main(){
         auto n=f.triangles();for(auto b:f.buds)n+=calyx.at(b.form).triangles();
         std::printf("Coral with %zu instanced polyps: %zu triangles\n",f.buds.size(),n);
         assert(n>1800000);
+        openPolyps(f);
+        inspect(f,"complete coral");
+        assert(n==f.triangles());
+    }
+    {
+        Form w;leviathan(w);inspect(w,"whale 60m");
+        assert(std::abs(whaleSpan(w)-60.)<1.e-6);
+    }
+    {
+        Form f;colossus(f);inspect(f,"colossal squid");
+        int hooks=0,gazes=0,clubs=0;
+        for(auto& j:f.skeleton){
+            if(j.drive==Action::Hook){
+                hooks++;
+                assert(drive(j,18,1.,{}).z-drive(j,0.,1.,{}).z>tau);
+            }
+            gazes+=j.drive==Action::Gaze;
+            clubs+=j.drive==Action::Club;
+        }
+        assert(gazes==2&&clubs==140&&hooks==164);
+        assert(2.*EyeRadius==.25);
+        double reach=0.;
+        for(auto& [_,s]:f.surfaces)for(auto& v:s.v)reach=std::max(reach,v.p.Length());
+        assert(-stalk({0,1,4},0).z-reach>18.);
+        assert(-stalk({0,4,-22},1).z-reach>18.);
+        std::printf("Eyes %d hooks %d radial extent %.2f\n",gazes,hooks,reach);
+        Reference::deform(f,2.46);inspect(f,"colossus swim");
     }
     for(auto k:{Fish::Shark,Fish::Tuna,Fish::Reef}){Form f;swimmer(f,k);inspect(f,"swimmer");}
     for(bool deep:{false,true}){

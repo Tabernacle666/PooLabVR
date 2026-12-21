@@ -56,6 +56,22 @@ inline void polyp(Form& f,int form){
         },[](double t){return .086-.07*t;},[](double,V){return Blend{};},.08);
     }
 }
+// Bake one complete colony into one mesh per material. Every patch
+// references those same buffers, including all the small calyces.
+inline void openPolyps(Form& f){
+    std::array<Form,3> buds;
+    for(int i=0;i<3;i++)polyp(buds[i],i);
+    for(const auto& b:f.buds){
+        const auto x=lateral(b.axis),z=cross(x,b.axis);
+        auto map=[&](V p){return x*p.x+b.axis*p.y+z*p.z;};
+        for(auto& [m,s]:buds[b.form].surfaces){
+            auto& dst=f.surfaces[m];
+            const auto base=uint32_t(dst.v.size());
+            for(auto v:s.v){v.p=b.p+map(v.p)*b.size;v.n=map(v.n);dst.v.push_back(v);}
+            for(auto index:s.i)dst.i.push_back(base+index);
+        }
+    }
+}
 inline void kelp(Form& f,double height,bool abyss){
     // Each blade is joined to its own articulated stipe. Roots never move.
     for(int i=0;i<(abyss?13:17);++i){
@@ -68,11 +84,11 @@ inline void kelp(Form& f,double height,bool abyss){
         auto skin=[&](double u,V){auto b=between(parent-7,parent,u*1.1);if(b.a==parent-7)b.a=0;return b;};
         f.sweep(abyss?M::Glow:M::Vein,68,7,stem,[](double t){return .008-.007*t;},skin);
         f.loft(abyss?M::Ice:M::Kelp,116,12,[&](double u,double a){
-            double w=(.054+.024*std::sin(31*u+angle)+.008*std::sin(79*u))*
+            double w=(.065+.021*std::sin(31*u+angle)+.009*std::sin(79*u)+.004*std::sin(159*u+i))*
                 std::pow(std::max(.00001,std::sin(pi*u)),.48)+.002;
             double b=2.6*u+.67*std::sin(7*u+angle);
             return stem(u)+ring(side,out,b)*(w*std::cos(a))+
-                ring(side,out,b+pi*.5)*(.003*std::sin(a)+.022*sq(std::cos(a))*std::sin(u*42));
+                ring(side,out,b+pi*.5)*(.003*std::sin(a)+.023*sq(std::cos(a))*std::sin(u*42+angle)+.006*std::sin(12*std::cos(a)+6*u));
         },skin);
         for(int j=0;j<4;j++){
             double t=.12+j*.123;V c=stem(t);
@@ -89,7 +105,7 @@ inline void octopus(Form& f){
     for(double s:{-1.,1.}){
         V pos{s*.15,.335,-.079};
         f.pod(M::Cuttle,pos,{.087,.081,.095},{head},22);
-        eye(f,pos+X*(s*.058),.05,s,{head});
+        orbit(f,pos+X*(s*.058),.05,s,{head},M::Cuttle);
     }
     for(int i=0;i<8;i++){
         const double a=tau*i/8,l=.66+.27*noise(i+111);

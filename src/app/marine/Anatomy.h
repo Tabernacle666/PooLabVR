@@ -30,7 +30,7 @@ inline V lateral(V d){return norm(cross(d,std::abs(d.y)<.92?Y:Z));}
 inline V ring(V x,V y,double a){return x*std::cos(a)+y*std::sin(a);}
 enum class Finish {Hide,Belly,Lip,Pupil,Iris,Baleen,Barnacle,Coral,Gold,Polyp,Fan,
     Kelp,Vein,Rock,Rust,Brass,Steel,Enamel,Cobalt,Teak,Rubber,Bottle,Shell,Nacre,
-    Cuttle,Pad,Ice,Glow,Silver,Ink,Stripe,Ray,Crab,Silt,Scar,Red,Slate,Thunnus,Count};
+    Cuttle,Pad,Ice,Glow,Silver,Ink,Stripe,Ray,Crab,Silt,Scar,Red,Slate,Thunnus,MantleRed,Web,Glass,Cartilage,WhaleIris,SharkIris,Count};
 struct Pigment {unsigned rgb;float rough,metal=0,light=0;};
 inline constexpr Pigment palette[]={
     {0x304659,.53f},{0xe4e0d3,.55f},{0x181524,.4f},{0x070d13,.14f},{0xc88b43,.2f},{0x857b58,.78f},
@@ -40,10 +40,12 @@ inline constexpr Pigment palette[]={
     {0x0d7052,.13f,.22f},{0xd49165,.51f},{0xffddce,.24f,.25f},{0xb35029,.42f},{0xefad89,.33f},
     {0x64b2d0,.17f,.09f,.16f},{0x45ffd6,.28f,0,1.53f},{0xabc2ca,.33f,.46f},{0x193454,.3f,.16f},
     {0xf48318,.33f,.23f},{0xe5bd32,.32f,.16f},{0xa83622,.57f},{0xc4ac84,.86f},{0x748992,.51f},
-    {0xcb2524,.45f,.16f},{0x607587,.48f},{0x14325c,.29f,.31f}};
+    {0xcb2524,.45f,.16f},{0x607587,.48f},{0x14325c,.29f,.31f},
+    {0x9e1f1a,.29f},{0xd84f34,.36f},{0x060a12,.045f,.16f},{0xf0dfbd,.19f},
+    {0x385471,.18f},{0x9bb4b2,.24f}};
 static_assert(sizeof(palette)/sizeof(Pigment)==size_t(Finish::Count));
 
-enum class Action {Fixed,Spine,Fluke,Flipper,Jaw,Swim,Dart,Fin,Arm,Mantle,Kelp,Bell,Tendril,Leg};
+enum class Action {Fixed,Spine,Fluke,Flipper,Jaw,Swim,Dart,Fin,Arm,Mantle,Kelp,Bell,Tendril,Leg,Hook,Gaze,Club};
 struct Joint {V pivot;int parent;Action drive;double phase,side;};
 struct Blend {int a=0,b=0;double t=0;};
 inline Blend between(int lo,int hi,double f){
@@ -55,12 +57,10 @@ struct Segment {V a,b;double r;};
 struct Bud {V p,axis;double size;int form;};
 struct Form {
     using M=Finish;
-    bool close;
     std::map<M,Surface> surfaces;
     std::vector<Segment> anchors;
     std::vector<Joint> skeleton{{{},-1,Action::Fixed,0,0}};
     std::vector<Bud> buds;
-    explicit Form(bool high=true):close(high){}
     int joint(V p,int parent,Action a,double phase=0,double side=0){
         skeleton.push_back({p,parent,a,phase,side});return int(skeleton.size()-1);
     }
@@ -158,6 +158,8 @@ inline V drive(const Joint& j,double t,double thrust,V flow){
         .065*std::cos(t*1.22+s-f*2.6)-flow.x*.22};
     case Action::Bell:return {0,.12*std::sin(2.25*t),0};
     case Action::Tendril:return {.10*std::cos(1.7*t+s-4*f)+flow.z*.11,0,.13*std::sin(1.7*t+s-4*f)-flow.x*.11};
+    case Action::Hook:return {0,0,f+(.63+.17*std::sin(f))*t+.38*std::sin(2.2*t+s)};
+    case Action::Club:return {.045*std::sin(t*.86+2*s-3*f)+flow.z*.06,.044*std::cos(t*.76+s-3*f)-flow.x*.06,.017*std::sin(t+s)};
     case Action::Leg:return {.22*std::sin(t*7+s),.11*std::sin(t*7+s),0};
     default:return {};
     }
