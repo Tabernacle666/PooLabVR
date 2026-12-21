@@ -1,10 +1,6 @@
 @echo off
 setlocal
-set "OASIS_MARINE="
-if "%~1"=="" set "OASIS_MARINE=1"
-if /i "%~1"=="marine" set "OASIS_MARINE=1"
 set "OASIS_LAUNCH_FIRST=%~1"
-if defined OASIS_MARINE set "OASIS_LAUNCH_FIRST=beta"
 set "OASIS_LAUNCH_SECOND=%~2"
 set "OASIS_LAUNCH_THIRD=%~3"
 set "OASIS_LAUNCH_FOURTH=%~4"
