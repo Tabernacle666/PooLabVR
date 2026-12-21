@@ -26,28 +26,43 @@ float3 SmokeVector(float3 d){
 bool SmokeCovered(float2 uv,float4 box){
     return all(uv>=box.xy)&&all(uv<=box.zw);
 }
-float SmokeTransmission(float3 o,float3 d,float limit,float2 uv,uint base){
-    StructuredBuffer<uint> tiles=ResourceDescriptorHeap[smokeInfo.y];
-    uint side=smokeInfo.z;
-    uint2 cell=min((uint2)(saturate(uv)*side),side-1u);
-    uint fine=base+cell.y*side+cell.x;
-    uint wide=base+side*side+(cell.y/8u)*(side/8u)+cell.x/8u;
-    uint begin=tiles[fine],endFine=tiles[fine+1];
-    uint beginWide=tiles[wide],endWide=tiles[wide+1];
-    if(begin==endFine&&beginWide==endWide)return 1.f;
+float SmokeTransmission(float3 o,float3 d,float limit,float2 uv,uint observer){
+    StructuredBuffer<uint> pages=ResourceDescriptorHeap[smokeInfo.y];
+    StructuredBuffer<uint> masks=ResourceDescriptorHeap[smokeInfo.z];
     StructuredBuffer<SmokeKernel> particles=ResourceDescriptorHeap[smokeInfo.x];
+    uint views=smokeLayout.y,bins=smokeLayout.z;
+    uint family=observer==views?(views+1u)/2u:observer/2u;
+    uint eyes=2u*family+1u<views?2u:1u;
+    uint base=family*(128u*128u+16u*16u);
+    uint2 cell=min((uint2)(saturate(uv)*(128u*bins)),128u*bins-1u);
     float trans=1.f;
-    [loop]for(uint i=begin;i<endFine+(endWide-beginWide);++i){
-        uint index=i<endFine?i:beginWide+(i-endFine);
-        SmokeKernel k=particles[tiles[index]];
-        float3 v=k.positionInvR2.xyz-o,a=k.axisAlpha.xyz;
-        float da=dot(d,a);
-        float inv=rcp(1.f-da*da);
-        float t=(dot(d,v)-da*dot(v,a))*inv;
-        float3 m=v-d*t;
-        float q=max(0.f,dot(m,m)-dot(m,a)*dot(m,a))*k.positionInvR2.w;
-        trans*=SmokeChord(t,q,inv/k.positionInvR2.w,k.axisAlpha.w,limit);
-        if(trans==0.f)return 0.f;
+    [loop]for(uint level=0u;level<2u;++level){
+        uint side=level==0u?128u:16u;
+        uint2 tile=cell>>firstbitlow(bins);
+        uint page=3u*(base+tile.y*side+tile.x);
+        uint first=pages[page],count=pages[page+1u];
+        uint m=pages[page+2u]+(observer&(eyes-1u))*2u*bins;
+        uint2 local=cell&(bins-1u);
+        [loop]for(uint i=0u;i<count;i+=32u){
+            uint bits=masks[m+local.x]&masks[m+bins+local.y];
+            m+=eyes*2u*bins;
+            // Visit surviving IDs in the same order as the unfiltered list.
+            [loop]while(bits!=0u){
+                uint id=pages[first+i+firstbitlow(bits)];
+                bits&=bits-1u;
+                SmokeKernel k=particles[id];
+                float3 v=k.positionInvR2.xyz-o,a=k.axisAlpha.xyz;
+                float da=dot(d,a);
+                float inv=rcp(1.f-da*da);
+                float t=(dot(d,v)-da*dot(v,a))*inv;
+                float3 mRay=v-d*t;
+                float q=max(0.f,dot(mRay,mRay)-dot(mRay,a)*dot(mRay,a))*k.positionInvR2.w;
+                trans*=SmokeChord(t,q,inv/k.positionInvR2.w,k.axisAlpha.w,limit);
+                if(trans==0.f)return 0.f;
+            }
+        }
+        cell>>=3u;
+        base+=128u*128u;
     }
     return trans;
 }
@@ -58,6 +73,6 @@ float SmokeSolar(float3 fromEye,uint view){
     float2 uv=.5f+float2(dot(p,smokeSun[0].xyz),dot(p,smokeSun[1].xyz))/w;
     [branch]if(!SmokeCovered(uv,smokeSun[4]))return 1.f;
     float3 toLight=smokeSun[3].xyz-p;
-    return SmokeTransmission(p,normalize(toLight),length(toLight),uv,smokeInfo.w);
+    return SmokeTransmission(p,normalize(toLight),length(toLight),uv,smokeLayout.y);
 }
 #endif

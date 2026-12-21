@@ -1,3 +1,4 @@
+#include "Mg2ViewMetric.h"
 #include "GraphicsInternal.h"
 #include <numeric>
 #include <string_view>
@@ -1564,8 +1565,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         const auto& fov=xr.fov[eye];
         const float vertical=std::tan(fov.angleUp)-std::tan(fov.angleDown);
         const float horizontal=std::tan(fov.angleRight)-std::tan(fov.angleLeft);
-        focal[eye]=std::max(horizontal>.01f?float(width)/horizontal:float(width)*.5f,
-                            vertical>.01f?float(height)/vertical:float(height)*.5f);
+        focal[eye]=Mg2FocalPixels(float(width),float(height),horizontal,vertical);
     }
     const float lookAhead=float(std::max(cameraDt,double(forestStatus.scheduleLeadMs)*.001));
     std::array<XMFLOAT3,MaxViews> eyeMotion{};

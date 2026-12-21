@@ -86,15 +86,19 @@ int main(){
     // Compare exact all-particle and indexed ray integrals, including
     // stereo parallax, a near-plane crossing and rays starting inside.
     for(Vec eye:{Vec{-.032f,1.67f,-4},Vec{.032f,1.67f,-4},Vec{-1,1.65f,0},s.kernels[0].p}){
-        index.begin(1);
+        index.begin(2,{1600,1600,800,1.1f},0.);
         const Projection lens{{.5f,0,0},{0,-.5f,0},{0,0,1},eye};
-        index.append(s,lens,0);
-        index.append(s,solarLens,index.Count+1);
-        for(int mode=0;mode<2;++mode){
-            const auto& proj=mode?solarLens:lens;
+        Projection eyes[2]={lens,lens};
+        eyes[1].origin.x+=.064f;
+        eyes[1].horizontal.z+=.03f;
+        index.select(s,eyes,&solarLens);
+        index.makeMasks();
+        for(unsigned observer=0;observer<3;++observer){
+            const bool mode=observer==2;
+            const auto& proj=mode?solarLens:eyes[observer];
             for(unsigned j=0;j<s.kernels.size();j+=41){
                 const auto& k=s.kernels[j];
-                Vec o=eye;
+                Vec o=proj.origin;
                 if(mode)o=k.p+(k.p-sun)*(k.p.y/(sun.y-k.p.y));
                 Vec d=(mode?sun-o:k.p-o).unit();
                 Vec p=(mode?o:k.p)-proj.origin;
@@ -112,13 +116,9 @@ int main(){
                 };
                 float exact=1,fast=1;
                 for(const auto& b:s.kernels)exact*=trace(b);
-                const auto base=mode*(index.Count+1);
-                for(unsigned side:{index.Side,index.Wide}){
-                    const unsigned tile=base+(side==index.Wide?index.Side*index.Side:0)
-                         +unsigned(u*side)+side*unsigned(v*side);
-                    for(unsigned i=index.words[tile];i<index.words[tile+1];++i)
-                        fast*=trace(s.kernels[index.words[i]]);
-                }
+                index.visit(observer,u,v,[&](unsigned id){
+                    fast*=trace(s.kernels[id]);return fast!=0;
+                });
                 assert(std::abs(exact-fast)<.00001f);
                 ++probes;
                 if(mode){partial+=exact>0&&exact<1;blocked+=exact==0;}
@@ -127,6 +127,34 @@ int main(){
     }
     std::printf("rays=%u solar_partial=%u solar_blocked=%u\n",probes,partial,blocked);
     assert(probes&&partial&&blocked);
+    // MT2 may reuse a conservative bin, never a particle, opacity or pose.
+    Snapshot fixed;
+    for(unsigned i=0;i<67;++i)fixed.kernels.push_back({{0,0,3},2500,{},.25f});
+    Projection views[4];
+    for(auto& v:views)v={{.5f,0,0},{0,-.5f,0},{0,0,1},{}};
+    views[1].origin.x=20;
+    for(unsigned n:{1u,2u,3u,4u}){
+        RayIndex temporal;
+        for(unsigned tick=0;tick<6;++tick){
+            if(tick==4)views[0].origin.x=1;
+            if(tick==5)for(auto& k:fixed.kernels)k.alpha=1;
+            temporal.begin(n,{800,800,400,1.1f},tick/72.);
+            temporal.select(fixed,views,nullptr);
+            temporal.makeMasks();
+            if(tick==1||tick==2)assert(temporal.reused==67*(n==1?1:n-1));
+            if(tick==3||tick==5)assert(!temporal.reused);
+            for(unsigned j=0;j<n;++j){
+                unsigned seen=0;
+                temporal.visit(j,.5f-views[j].origin.x/6,.5f,[&](unsigned id){
+                    assert(id==seen);++seen;return true;
+                });
+                assert(seen==(j==1?0:67));
+            }
+            if(tick==4)temporal.visit(0,.5f,.5f,[](unsigned){assert(false);return false;});
+        }
+        views[0].origin.x=0;
+        for(auto& k:fixed.kernels)k.alpha=.25f;
+    }
     f.sources.clear();
     for(int i=0;i<72*30;++i)f.step(1.f/72);
     assert(f.live.empty());

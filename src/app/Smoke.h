@@ -18,6 +18,7 @@ struct Particle {
     float mass=1,energy=1,radius=.00025f,alpha{},delay{};
     int into=-1;
     float transfer{};
+    unsigned visibilityKey{};
 #ifdef OASIS_SMOKE_TEST
     unsigned provenance{};
 #endif
@@ -31,7 +32,7 @@ struct Field {
     std::vector<Particle> live;
     std::vector<int> head,next;
     std::vector<unsigned> incoming;
-    uint32_t seed=101;
+    uint32_t seed=101,nextKey{};
     double last=-1.,pending{},emission{};
     float time{};
     float random(){
@@ -98,7 +99,7 @@ struct Field {
                 if(law.extinction*a.mass>=a.radius*a.radius)
                     a.radius=std::sqrt(law.extinction*a.mass/.8f);
                 opacity(a);
-                Particle b=a;
+                Particle b=a;b.visibilityKey=nextKey++;
                 a.v=a.v+dv;b.v=b.v-dv;
                 if(b.alpha>0)live.push_back(b);
                 continue;
@@ -158,7 +159,7 @@ struct Field {
         while(emission>=1.){
             --emission;
             for(std::size_t i=0;i<sources.size();++i){
-                Particle a;
+                Particle a;a.visibilityKey=nextKey++;
                 a.p=sources[i]+Vec{random()*.067f,random()*.018f,random()*.067f};
                 a.v={random()*.35f,1.45f+random()*.32f,random()*.35f};
                 a.mass=law.flux/law.emissionsPerSecond;

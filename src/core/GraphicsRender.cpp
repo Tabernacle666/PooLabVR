@@ -1012,9 +1012,9 @@ float Halton(uint32_t index,uint32_t base){
         const bool mergeReflections=passPlan.reflections&&
             (useFxaa||useDlss||hdrProjectileComposite||!externalDomains.empty());
         const bool presentReflections=passPlan.reflections&&!mergeReflections;
-        // Frame-slot uploads are read directly by the shaders. Reuse the
-        // allocation only after that frame's queues have retired (Prepare).
-        // There is no copy/compute synchronization or resident instance here.
+        // CPU history is common to successive XR poses. GPU pages are private
+        // to a retired frame slot and uploaded through the graph's copy pass.
+        bool smokeActive=false;
         if(xr.input.smoke&&coreSceneWork){
             const auto& in=xr.input;
             const auto& snapshot=*in.smoke;
@@ -1025,9 +1025,10 @@ float Halton(uint32_t index,uint32_t base){
                 return Smoke::Vec{dot(c.smokeAxes[0]),dot(c.smokeAxes[1]),dot(c.smokeAxes[2])};
             };
             const auto pack=[](Smoke::Vec p){return XMFLOAT4{p.x,p.y,p.z,0};};
-            auto& index=f.smokeIndex;
-            index.begin(xr.viewCount);
-            const unsigned stride=Smoke::RayIndex::Count+1;
+            static_assert(MaxViews==Smoke::RayIndex::MaxEyes);
+            auto& index=smokeIndex;
+            Smoke::Projection lenses[MaxViews]{},solarLens{};
+            float focal=0;
             for(uint32_t view=0;view<xr.viewCount;++view){
                 const auto& ep=xr.eyes[view];
                 const auto o=rotate((xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-in.smokeOrigin);
@@ -1036,43 +1037,60 @@ float Halton(uint32_t index,uint32_t base){
                 const auto& m=c.vp[view];
                 const Smoke::Projection lens{rotate({m._11,m._21,m._31})*.5f,
                     rotate({m._12,m._22,m._32})*(-.5f),rotate({m._14,m._24,m._34}),o};
-                const auto box=index.append(snapshot,lens,view*stride);
-                c.smokeBounds[view]={box.x,box.y,box.u,box.v};
+                lenses[view]=lens;
+                const auto& fov=xr.fov[view];
+                focal=std::max(focal,Mg2FocalPixels(float(width),float(height),
+                    std::tan(fov.angleRight)-std::tan(fov.angleLeft),
+                    std::tan(fov.angleUp)-std::tan(fov.angleDown)));
                 Smoke::Rect flames;
                 for(auto p:in.flameSources)
                     flames.include(lens.bounds({{p.x,p.y+.44f,p.z},1.f/(.66f*.66f),{},1.f}));
                 c.flameBounds[view]={flames.x,flames.y,flames.u,flames.v};
             }
             const auto light=rotate(WorldPoint{sceneSun.x,sceneSun.y,sceneSun.z}-in.smokeOrigin);
-            if(solarLightActive&&light.squared()>1.f){
-                const auto solarLens=Smoke::solar(light,snapshot);
+            const bool sunlight=solarLightActive&&light.squared()>1.f&&!snapshot.kernels.empty();
+            if(sunlight){
+                solarLens=Smoke::solar(light,snapshot);
                 c.smokeSun[0]=pack(solarLens.horizontal);
                 c.smokeSun[1]=pack(solarLens.vertical);
                 c.smokeSun[2]=pack(solarLens.depth);
                 c.smokeSun[3]=pack(light);
                 c.smokeSun[3].w=1.f;
-                const auto box=index.append(snapshot,solarLens,xr.viewCount*stride);
-                c.smokeSun[4]={box.x,box.y,box.u,box.v};
             }
-            // Same retired frame-slot lifetime as soil spray. No fixed particle cap.
-            const auto uploadSmoke=[&](unsigned slot,const void* data,uint32_t count,uint32_t bytes){
-                if(!count)return Invalid;
-                if(count>f.smokeCapacity[slot]){
-                    const auto capacity=std::max(count,f.smokeCapacity[slot]*2u);
-                    f.smokeUpload[slot]=Host(UINT64(capacity)*bytes,D3D12_HEAP_TYPE_UPLOAD);
-                    f.smokeSRV[slot]=Srv(f.smokeUpload[slot].Get(),capacity,bytes,f.smokeSRV[slot]);
-                    f.smokeCapacity[slot]=capacity;
-                }
-                void* mapped{};const D3D12_RANGE empty{0,0},written{0,size_t(count)*bytes};
-                Hr(f.smokeUpload[slot]->Map(0,&empty,&mapped),"Smoke upload");
-                std::memcpy(mapped,data,written.End);
-                f.smokeUpload[slot]->Unmap(0,&written);
-                return Physical(f.smokeSRV[slot]);
-            };
-            static_assert(sizeof(Smoke::Kernel)==32);
-            c.smokeInfo={uploadSmoke(0,snapshot.kernels.data(),uint32_t(snapshot.kernels.size()),32u),
-                         uploadSmoke(1,index.words.data(),uint32_t(index.words.size()),4u),
-                         Smoke::RayIndex::Side,xr.viewCount*stride};
+            index.begin(xr.viewCount,{float(width),float(height),focal,atmosphere.mg2PixelError},
+                        in.worldTime>=0.?in.worldTime:in.time);
+            index.select(snapshot,lenses,sunlight?&solarLens:nullptr);
+            for(unsigned view=0;view<=xr.viewCount;++view){
+                const auto box=index.planes[view].visible;
+                (view==xr.viewCount?c.smokeSun[4]:c.smokeBounds[view])={box.x,box.y,box.u,box.v};
+            }
+            smokeActive=index.maskWords!=0;
+            if(smokeActive){
+                const auto prepareSmoke=[&](unsigned slot,const void* data,uint32_t count,uint32_t bytes){
+                    if(count>f.smokeCapacity[slot]){
+                        const auto capacity=std::max(count,f.smokeCapacity[slot]*2u);
+                        auto& resource=f.smokeDevice[slot];
+                        passGraph.Forget(resource.Get());
+                        const auto flags=slot==2?D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS:D3D12_RESOURCE_FLAG_NONE;
+                        resource=Temporary(Buffer(UINT64(capacity)*bytes,flags),D3D12_RESOURCE_STATE_COMMON);
+                        f.smokeSRV[slot]=Srv(resource.Get(),capacity,bytes,f.smokeSRV[slot]);
+                        if(slot==2)f.smokeUAV=UavBuffer(resource.Get(),capacity,bytes,f.smokeUAV);
+                        f.smokeCapacity[slot]=capacity;
+                    }
+                    if(data){
+                        auto& slice=f.smokeStaging[slot];
+                        slice=StageFrameTransfer(f,UINT64(count)*bytes);
+                        std::memcpy(slice.data,data,slice.bytes);
+                    }
+                    return Physical(f.smokeSRV[slot]);
+                };
+                static_assert(sizeof(Smoke::Kernel)==32);
+                c.smokeInfo={prepareSmoke(0,snapshot.kernels.data(),index.particles,32u),
+                             prepareSmoke(1,index.words.data(),uint32_t(index.words.size()),4u),
+                             prepareSmoke(2,nullptr,index.maskWords,4u),Physical(f.smokeUAV)};
+                c.smokeLayout={index.particles,index.views,index.bins,index.rectStart};
+                c.smokeJobs={index.jobStart,index.jobs,0,0};
+            }
         }
         const bool drawSoilSpray=coreSceneWork&&!soilSpray.empty();
         if(drawSoilSpray){
@@ -1470,9 +1488,13 @@ float Halton(uint32_t index,uint32_t base){
                 D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(compute.serial)frameGraph.ExternalWait(node,compute.fence.Get(),compute.serial);
         }
-        uint32_t coreColorNode=UINT32_MAX;
+        uint32_t coreColorNode=UINT32_MAX,smokeNode=UINT32_MAX;
         if(coreSceneWork){
             auto uploadNode=frameGraph.AddPass("Upload",GraphQueue::Copy,10,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                if(smokeActive)for(unsigned i=0;i<2;++i){
+                    const auto& slice=f.smokeStaging[i];
+                    l->CopyBufferRegion(f.smokeDevice[i].Get(),0,slice.resource,slice.offset,slice.bytes);
+                }
                 if(!f.uploadGeneration)Fail("frame upload generation missing");auto uploadResource=f.uploadGeneration->resource.Get();auto copyAnimation=[&](ID3D12Resource* destination,UINT64 offset){l->CopyBufferRegion(destination,0,uploadResource,offset,destination->GetDesc().Width);};copyAnimation(f.motionBuffer.Get(),f.motionOffset);copyAnimation(f.boneBuffer.Get(),f.boneOffset);copyAnimation(f.weightBuffer.Get(),f.weightOffset);if(f.lightCount)l->CopyBufferRegion(f.lights.Get(),0,uploadResource,f.lightsOffset,UINT64(f.lightCount)*sizeof(Light));
                 if(copyStatic){if(!residentStaticInstances)Fail("persistent static scene source missing");for(const auto& range:pendingStatic){UINT64 offset=UINT64(range.first)*sizeof(GpuInstance),bytes=UINT64(range.count)*sizeof(GpuInstance);l->CopyBufferRegion(f.worldInstances.Get(),offset,residentStaticInstances.Get(),offset,bytes);}}if(f.snapshotCount)l->CopyBufferRegion(f.worldInstances.Get(),UINT64(staticCount)*sizeof(GpuInstance),uploadResource,f.objectsOffset,UINT64(f.snapshotCount)*sizeof(GpuInstance));
 
@@ -1498,9 +1520,37 @@ float Halton(uint32_t index,uint32_t base){
                     useBuffer(uploadNode,transfer.buffer.Get(),GraphMode::Write,
                         D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST,
                         D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);
- if(f.lightCount)useBuffer(uploadNode,f.lights.Get(),GraphMode::Write,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);
+            if(smokeActive){
+                for(unsigned i=0;i<2;++i)
+                    useBuffer(uploadNode,f.smokeDevice[i].Get(),GraphMode::Write,
+                        D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST,
+                        D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);
+                smokeNode=frameGraph.AddPass("Smoke.Visibility",GraphQueue::Direct,57,
+                    [&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                        Bind(l,f,false);
+                        l->SetPipelineState(smokeVisibilityPSO.Get());
+                        const unsigned jobs=smokeIndex.jobs;
+                        l->Dispatch(std::min(65535u,jobs),(jobs+65534u)/65535u,1);
+                    });
+                frameGraph.Dependency(uploadNode,smokeNode);
+                useBuffer(smokeNode,f.smokeDevice[1].Get(),GraphMode::Read,
+                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+                useBuffer(smokeNode,f.smokeDevice[2].Get(),GraphMode::Write,
+                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
+                    D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+            }
+            if(f.lightCount)useBuffer(uploadNode,f.lights.Get(),GraphMode::Write,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);
         }
 
+        const auto useSmoke=[&](uint32_t node){
+            if(!smokeActive)return;
+            frameGraph.Dependency(smokeNode,node);
+            for(auto& resource:f.smokeDevice)
+                useBuffer(node,resource.Get(),GraphMode::Read,
+                    D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                    D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
+        };
         frameResources.Clear();auto frameAddress=f.uploadGeneration->resource->GetGPUVirtualAddress()+f.constantsOffset;
         frameResources.Set({GpuFrameResourceId::SceneDepth,depth.resource.Get(),GpuPublishedResourceType::Texture2D,DXGI_FORMAT_R32_FLOAT,depth.layout,depthSRV,{}, {},Dsv(depthDSV),0,0,0,renderWidth,renderHeight,viewCount});
         frameResources.Set({GpuFrameResourceId::DepthResolved,hierarchy.resource.Get(),GpuPublishedResourceType::Texture2D,DXGI_FORMAT_R32_FLOAT,hierarchy.layout,hierarchySRV,{}, {},{},0,0,0,renderWidth,renderHeight,viewCount});
@@ -2466,7 +2516,7 @@ float Halton(uint32_t index,uint32_t base){
                     timeDirectPass(l,DirectGpuPass::Opaque,true);
                     timeDirectPass(l,DirectGpuPass::OpaqueResident);
                 });
-            useVrs(opaqueNode);
+            useVrs(opaqueNode);useSmoke(opaqueNode);
             // Reuse the complete consolidated graphics list, not a list per
             // tile or bucket. The GPU rewrites the indirect arguments/counts
             // each frame; their contents are deliberately not cache keys.
@@ -2541,7 +2591,7 @@ float Halton(uint32_t index,uint32_t base){
                 residentRecordMs=traceMs(recordStart);
             }
             if(prismProfile!=6u&&!residentBuckets.empty()){
-                useVrs(opaqueTileNode);
+                useVrs(opaqueTileNode);useSmoke(opaqueTileNode);
                 useBuffer(opaqueTileNode,f.cpuVisibility.tileBatchMarks.Get(),GraphMode::Read,
                     D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                     D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
@@ -2611,7 +2661,7 @@ float Halton(uint32_t index,uint32_t base){
                     D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_SOURCE,
                     D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_SOURCE);
             }
-            useVrs(opaqueTailNode);
+            useVrs(opaqueTailNode);useSmoke(opaqueTailNode);
             useCutMesh(opaqueTailNode);
             uint32_t clearOptical=Invalid;
             if(opticalSample){
@@ -3542,6 +3592,7 @@ float Halton(uint32_t index,uint32_t base){
                     D3D12_BARRIER_SYNC_VERTEX_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             }
         }
+        useSmoke(presentNode);
         if(coreColorNode!=Invalid)frameGraph.Dependency(coreColorNode,presentNode);
         if(useDlss)frameGraph.Dependency(dlssEvaluationNode,presentNode);
         if(dlssOverlayNode!=Invalid){

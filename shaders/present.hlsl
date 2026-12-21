@@ -29,8 +29,7 @@ float3 SmokeComposite(float3 color,float3 ray,float limit,uint view,float2 uv){
         }
     }
     [branch]if(!SmokeCovered(uv,smokeBounds[view]))return color;
-    const uint side=smokeInfo.z;
-    float transmission=SmokeTransmission(o,d,limit,uv,view*(side*side+(side/8u)*(side/8u)+1u));
+    float transmission=SmokeTransmission(o,d,limit,uv,view);
     float3 ash=lerp(float3(.094f,.091f,.089f),float3(.38f,.39f,.40f),transmission)
         *(.12f+.88f*SkyAmbient());
     return lerp(ash,color,transmission);

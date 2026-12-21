@@ -38,11 +38,13 @@ class BuildingCampus {
         }
         auto snapshot=std::make_shared<Smoke::Snapshot>();
         snapshot->kernels.reserve(smoke_.live.size());
+        snapshot->keys.reserve(smoke_.live.size());
         for(const auto& a:smoke_.live){
             if(a.alpha<=0)continue;
             auto k=Smoke::kernel(a);
             k.p=k.p+a.v*float(smoke_.pending);
             snapshot->kernels.push_back(k);
+            snapshot->keys.push_back(a.visibilityKey);
         }
         input.smoke=std::move(snapshot);
     }
