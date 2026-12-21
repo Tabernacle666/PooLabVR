@@ -142,13 +142,11 @@ struct Touch {
                 int old=b.serial;
                 if(in.focus&&((in.b&&!g.prev.b)||(in.y&&!g.prev.y)))b.cancel();
                 else if(in.focus){
-                    int room=b.room;
                     b.collect(Museum::clock(),cpuMs,gpuMs,portal.load);
-                    if(room==1&&b.room==2)portal.exhibit->generate();
                     b.work(*portal.exhibit);
                 }else b.previous=-1;
                 if(b.serial!=old){portal.report=b.csv;++portal.reportRevision;}
-                if(b.done){portal.exhibit->generate();portal.home();}
+                if(b.done)portal.home();
             }else portal.play(in,g.prev,dt,g.seat.offset);
             g.prev=in;g.last=now;
         }else if(g.ride.active){
@@ -183,7 +181,7 @@ struct Touch {
         if(portal.active()){
             g.scale=1;g.rig={};g.camera={0,.17f,.56f};
             if(portal.mode==Strates::Portal::Home)portal.menu(g.console,in);
-            else if(portal.trial()&&portal.bench.room==1)g.camera={.064f,.16f,-4.53f};
+            else if(portal.trial())g.camera=portal.bench.camera();
             else if(portal.mode==Strates::Portal::Free){
                 g.camera=portal.eye;g.rig=view(portal.yaw);
                 if(portal.toast>0)portal.label(g.console);

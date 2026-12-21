@@ -10,17 +10,17 @@ struct Portal {
     enum Mode {Outside,Home,Free,Trial};
     Mode mode=Outside;
     enum Entry {Strategy,Terra,Museum,Mine,Benchmark,Quit};
-    int selection=Mine,material=4,tool=9;
+    int selection=Mine,material=4,tool=0;
     bool pinned{},nudge{};
     V horizontal{},vertical{};
     std::string report;
     bool stick{},armed{},snapTurn{},changed{},directMuseum{},saveError{};
-    double cooldown{},clock{},toast{};
+    double cooldown{},clock{},toast{},held{};
     float yaw{};
-    V eye{0,.17f,.56f},aim{},direction{};
+    V eye{0,.235f,-4.56f},aim{},direction{};
     Hit hit;
     Edit target{};
-    std::shared_ptr<Matter> mine,exhibit;
+    std::shared_ptr<Matter> mine,exhibit,original;
     Bench bench;
     Load load;
     unsigned clicks{},reportRevision{};
@@ -30,15 +30,17 @@ struct Portal {
     const Matter& world()const{return mode==Free?*mine:*exhibit;}
     void start(){
         exhibit=std::make_shared<Matter>();exhibit->generate();
+        original=exhibit;
         mine=std::make_shared<Matter>(*exhibit);
         home();
     }
-    void home(){mode=Home;stick=true;armed=false;directMuseum=false;hit={};}
+    void home(){exhibit=original;mode=Home;stick=true;armed=false;directMuseum=false;hit={};}
     void enter(int index){
-        selection=index;pinned=false;armed=false;stick=true;hit={};cooldown=0;
+        selection=index;pinned=false;held=0;armed=false;stick=true;hit={};cooldown=0;
         if(index==Mine){mode=Free;toast=2.;}
         else if(index==Benchmark){
-            exhibit->generate();bench.begin();load={};mode=Trial;
+            exhibit=std::make_shared<Matter>(*original);
+            bench.begin();load={};mode=Trial;
         }else{mode=Outside;directMuseum=index==Museum;}
     }
     static constexpr float distance=1.12f,density=872.f;
@@ -72,7 +74,7 @@ struct Portal {
         c.rect(0,0,1080,4,Console::Cyan);
         c.text(22,13,"OASIS",Console::Lit,4);
         c.text(173,18,"/   PORTAIL",Console::Cyan,3);
-        c.text(808,18,"QUEST 3S   09",Console::Gold,3);
+        c.text(808,18,"QUEST 3S   10",Console::Gold,3);
         static constexpr const char* title[]={"STRATEGIE","PLANETE","MUSEE","STRATES","BENCH VOXEL","QUITTER"};
         static constexpr const char* sub[]={"MAREE / ARCADE","TERRA / BIG RED","VISITE VULKAN","LIBRE / 1 MM","RAPPORT USB","SAUVEGARDER"};
         int h=hover(in);
@@ -100,6 +102,7 @@ struct Portal {
         if(mine->clear(eye,.12f))return;
         float best=1.e9f;V safe=eye;
         for(int i=0;i<int(mine->roots.size());++i){
+            if(mine->roots[i]&&mine->roots[i]<Matter::branch)continue;
             V v=meters(Matter::corner(i))+V{.512f,.512f,.512f};
             float d=(v-eye).sq();
             if(d<best&&mine->clear(v,.12f)){best=d;safe=v;}
@@ -132,6 +135,12 @@ struct Portal {
         if(armed){
             if(in.a&&!prev.a){tool=std::max(0,tool-1);toast=1.5;}
             if(in.b&&!prev.b){tool=std::min(10,tool+1);toast=1.5;}
+            if(!in.a&&!in.b)held=0;
+            else if(in.a!=in.b){
+                if(in.a!=prev.a||in.b!=prev.b)held=0;
+                held+=dt;
+                if(held>=.55){tool=in.a?0:10;toast=1.5;}
+            }
             if(in.x&&!prev.x){material=material%6+1;toast=1.5;}
             if(in.bank>.65f&&prev.bank<=.65f&&mine->undo()){recover();changed=true;mine->rebuild();++clicks;}
         }

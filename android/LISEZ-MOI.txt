@@ -1,4 +1,4 @@
-OASIS | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.9.0
+OASIS | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.10.0
 
 Lanceur integration
 Lanceur > Pull | Compile | Restart puis Quest 3S > Déployer par USB.
@@ -7,10 +7,10 @@ Un stick puis A, ou pointe à droite et valide avec RT.
 
 Strates
 Stick gauche pour avancer, stick droit pour monter et pivoter. RT creuse, LT pose.
-A réduit et B agrandit de 1 à 1 024 mm. X change de matière. Poignée gauche pour annuler.
+Départ à 1 mm devant le fossile. A réduit et B agrandit. Maintiens A ou B pour 1 ou 1 024 mm. X change de matière. Poignée gauche pour annuler.
 Maintiens la poignée droite pour fixer la visée et décaler la coupe au stick gauche.
 Y rejoint le portail. Les tunnels se sauvegardent automatiquement.
-Bench voxel lance les trois essais sur une copie. B ou Y interrompt le banc.
+Bench voxel teste relief, grains et tunnel sur une copie. B ou Y interrompt le banc.
 Rebranche et clique sur Rapport voxel pour récupérer .oasis-local/quest3s-strates.csv.
 
 Planète

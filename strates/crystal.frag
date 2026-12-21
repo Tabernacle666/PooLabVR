@@ -6,6 +6,19 @@ layout(location=3) flat in vec3 stone;
 layout(location=4) in vec3 ray;
 layout(location=0) out vec4 pixel;
 layout(std430,binding=0) readonly buffer Display {vec4 row[20];uint pixels[];} board;
+int ridge(int q){return abs((q&127)-64);}
+int mineral(ivec3 p,int type){
+    int x=p.x,y=p.y,z=p.z;
+    int band=(y*3+x+2*z+ridge(x-z)+ridge(y+z)/2+
+              abs(((x*3+y+z)&511)-256)/2+ridge(2*x+3*z)/3)&255;
+    uint h=uint(x)*1597334677u ^ uint(y)*3812015801u ^ uint(z)*2798796415u;
+    h=(h^(h>>16))*2246822519u;
+    if(band<4||(h>>26)==0u)return 6;
+    if(band<11||(h>>26)==1u)return 5;
+    if(band>238)return 4;
+    if(type==8)return 1+((band+ridge(x+y-z))&255)/86;
+    return type-7;
+}
 void main(){
     vec3 n=normalize(normal),v=normalize(ray);
     float d=length(ray),t=board.row[4].z;
@@ -13,11 +26,16 @@ void main(){
     const vec3 minerals[7]=vec3[7](vec3(0),vec3(.006,.015,.038),vec3(.01,.055,.072),
         vec3(.024,.019,.078),vec3(.23,.039,.41),vec3(.006,.42,.37),vec3(.91,.19,.012));
     int m=int(stone.x);
-    vec3 base=minerals[m];
+    bool natural=m>=8;
+    float detail=natural?1.-smoothstep(.65,1.38,d):0.;
+    int parent=natural?m-7:m;
+    if(natural)m=detail>0.?mineral(ivec3(floor(world*1000.-n*.25)),m):parent;
+    vec3 base=mix(minerals[parent],minerals[m],detail);
     vec2 e=min(uv,1.-uv);
     float edge=min(e.x,e.y);
     float pixelWidth=max(.0001,d*.001/stone.y);
     float rim=(1.-smoothstep(.001,.011+pixelWidth,edge))*(1.-smoothstep(.025,.13,pixelWidth));
+    if(natural)rim=0.;
     float wave=dot(world,vec3(1.9,3.4,.76));
     float vein=abs(fract(.2*wave+.24*sin(3.*world.y+world.x)+.085*sin(7.*world.z+world.x*5.))-.5);
     float seam=1.-smoothstep(.0,.013+.002*d,vein);
@@ -27,24 +45,29 @@ void main(){
     float lamp=max(.12,dot(-v,n))/(1.+.096*d*d);
     float fres=1.-abs(dot(v,n));
     float sheen=pow(max(0.,dot(reflect(v,n),normalize(l))),18.);
-    vec3 c=base*(.26+diffuse*.49+lamp*1.4+glow*1.8+stone.z*.36);
+    vec3 c=base*(.26+diffuse*.49+lamp*1.4+glow*1.8+(natural?.16:stone.z*.36));
     c+=opal*(.015+.105*glow)*fres*fres+sun*(.27*sheen+.013*glow);
     c+=base*rim*.41;
     float cuts=smoothstep(0.,.12,edge+pixelWidth*.7);
-    c+=mix(opal,sun,step(.6,stone.z))*seam*(.084+glow*.28);
-    if(m>=4){
+    c+=mix(opal,sun,natural?smoothstep(-.6,.6,sin(wave)):step(.6,stone.z))*seam*(.084+glow*.28);
+    if(parent>=4){
         float light=.84+.16*sin(t*.83+wave);
         c+=base*light*(m==4?.21:.67)+base*(rim+seam)*1.57;
         c+=vec3(.45,.68,.82)*sheen+vec3(.66,.78,.93)*seam*.41;
-        c+=mix(opal,sun,step(5.5,stone.x))*.24*pow(fres,2.);
+        c+=mix(opal,sun,step(5.5,float(parent)))*.24*pow(fres,2.);
     }
-    c*=.56+.44*cuts;
-    // Costly interference is restricted to the explicit material stress trial.
-    int passes=int(board.row[4].y);
-    if(passes>1){
-        vec2 z=uv*2.-1.;
-        for(int j=1;j<passes;j++)z=sin(z.yx*1.67+vec2(.53,.86)*wave+float(j)*.014+t*.24);
-        c+=vec3(.2,.068,.35)*(.5+.5*z.x);
+    if(!natural){
+        c*=mix(.56+.44*cuts,1.,1.-smoothstep(.025,.085,stone.y));
+        c*=.7+.4*max(dot(normalize(vec3(-.8,1.,.4)),n),0.);
+    }
+    else{
+        float stratum=sin(18.*wave+.8*sin(9.*world.x+5.*world.z));
+        c*=.88+.14*stratum;
+        // Inset grain floors receive less light than the lip.
+        vec3 grain=mod(floor(world*1000.-n*.25),32.);
+        float depth=dot(abs(n),min(grain,31.-grain));
+        if(depth==1.)c*=1.-.55*detail;
+        c+=base*(.42*detail+.12)*max(0.,stratum);
     }
     c=mix(c,vec3(.008,.018,.056),smoothstep(5.,23.,d)*.83);
     if(board.row[5].w>0.){

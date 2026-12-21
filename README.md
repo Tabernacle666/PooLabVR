@@ -2,31 +2,43 @@
 
 Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. Le mixeur Android AAudio applique aux sources un décalage entre les oreilles (jusqu’à 0,625 ms à 48 kHz), une différence de niveau et un filtre d’ombre de la tête. L’orientation suit le casque. C’est une approximation binaurale sans HRTF individuelle.
 
-## Portail · 0.9.0
+## Portail · 0.10.0
 
-Dans `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. Débrancher au portail. L’application **OASIS** utilise `com.oasis.hub.quest3s`. La signature de test et les sauvegardes sont indépendantes des éditions antérieures, qui restent installées.
+Dans `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. Débrancher au portail. L’application **OASIS** utilise `com.oasis.hub.quest3s`. La signature est identique à la 0.9.0. Terra 0.8 et les éditions antérieures restent séparées.
 
 Choisir avec un stick puis **A**, ou pointer et presser **RT**. **Stratégie** mène à Marée (Y → Accueil), **Planète** au Big Red de Terra (Y puis B), **Musée** à la visite (B ou Y). **Quitter** enregistre et ferme le programme. Le clic gauche du stick lance le recentrage.
 
 ### Strates · jeu libre
 
-Un filon d’ambre entoure le mur face au départ. Creuser au centre ouvre une galerie vers une deuxième cavité. Le volume mesure 32,768 m de côté. Une racine couvre 1 024 mm, dix subdivisions donnent le millimètre entier. Seules les zones hétérogènes se subdivisent. L’octree décide du contact et conserve le détail. Les faces entre solides sont éliminées avant le rendu. Les deux yeux partagent la sélection MG2 du relief optique des facettes en fonction de leur taille projetée. Les réglages de résolution et d’erreur MG2 de Marée s’appliquent aussi ici.
+L’ammonite en relief devant le joueur est taillée au millimètre. Ses côtes mesurent jusqu’à 31 mm d’épaisseur. Une coupe révèle la matière sous les deux premiers millimètres. Creuser dans la paroi donne accès à la seconde grotte et à une galerie sinueuse. Le volume délimité fait 131,072 m de côté.
+
+Les racines de 1 024 mm indexent la roche. Sa composition dépend des coordonnées entières en millimètres dans les trois axes. Chaque morceau de roche naturelle de 32 mm réutilise six motifs de clivage parmi seize, avec de vraies cavités d’un millimètre de profondeur. La visée, les collisions, la subdivision lors d’une coupe et les maillages des parois utilisent les mêmes masques. La matière intérieure reste définie avant qu’on l’expose. Les blocs ajoutés à la main restent pleins et de la pierre choisie. Le rendu partage les maillages entre les yeux et remplace les reliefs sous le seuil MG2 par des surfaces planes. Les gros volumes homogènes et les espaces vides restent compressés. Le niveau de détail affiché dépend de la vue, de la résolution et du réglage MG2 de Marée.
 
 | Commande | Action |
 | --- | --- |
 | Stick gauche, stick droit | Avancer et glisser, monter et descendre ou pivoter par 30° |
 | Pointer à droite, RT ou LT | Creuser ou déposer. Maintenir pour répéter |
-| A, B | Diviser ou doubler le côté de l’outil entre 1 et 1 024 mm. Départ à 512 mm |
+| A, B | Diviser ou doubler le côté de l’outil entre 1 et 1 024 mm. Départ à 1 mm. Maintenir A pour passer à 1 mm ou B pour passer à 1 024 mm |
 | X | Faire défiler les six pierres |
 | Poignée droite maintenue sur une face | Fixer la visée perpendiculairement. Une impulsion du stick gauche décale la cible de la largeur de l’outil |
 | Poignée gauche | Annuler la dernière modification |
 | Y | Revenir au portail |
 
-Les modifications et leur historique sont conservés dans `files/strates-1.mine`. Écriture en arrière-plan toutes les deux secondes en cas de changement, au retour au portail et à la suspension. Le jeu repart à l’entrée après fermeture de l’application.
+La première ouverture reprend les modifications enregistrées par la 0.9 sur la nouvelle géologie. Le fichier `files/strates-1.mine` reste en place. Les nouvelles sauvegardes utilisent `files/strates-2.mine`. Écriture en arrière-plan toutes les deux secondes en cas de changement, au retour au portail et à la suspension. Le jeu repart à l’entrée après fermeture de l’application.
 
 ### Bench voxel
 
-Le banc utilise sa propre grotte. La vue stéréo est fixe et sans HUD. **B** ou **Y** interrompt le parcours. Les trois épreuves augmentent les facettes instanciées par côté, les modifications de 1 mm par mise à jour, puis les itérations de lumière par fragment. Chaque palier vise 1,15 s de mesure après stabilisation, sans quota d’images. Après 0,48 s, moins de 62 images/s ou plus de 20 % d’intervalles dépassant 18,75 ms déclenchent le passage à la suite. Le banc passe aussi à la suite si un intervalle dépasse 200 ms ou si la géométrie prévue dépasse 3,6 millions de triangles par œil. Ces limites de protection ne constituent pas des mesures de saturation.
+Le banc utilise sa propre grotte. La vue stéréo est fixe et sans HUD. **B** ou **Y** interrompt le parcours. Le fichier `OASIS_STRATES_02` distingue les épreuves suivantes.
+
+| Test | Charge par mise à jour |
+| --- | --- |
+| relief | Seuil de détail de 3 à 0,2 px devant le fossile. La colonne load est en dixièmes de pixel |
+| grain | De 1 à 8 192 adresses distinctes de 1 mm³ par mise à jour, progression continue dans la roche |
+| tunnel | De 1 à 8 192 découpes de 32 mm de côté par mise à jour. Le tunnel de 1 024 × 1 024 mm progresse en roche vierge |
+
+La colonne `edits` compte les modifications effectives. La colonne `removed_mm3` compte les grains solides retirés pendant la fenêtre de mesure. Pour obtenir le débit en m³/s, diviser cette colonne par `seconds`, puis par un milliard. Les périodes de stabilisation sont exclues.
+
+Chaque palier vise 1,15 s de mesure après stabilisation, sans quota d’images. Après 0,48 s, moins de 62 images/s ou plus de 20 % d’intervalles dépassant 18,75 ms déclenchent le passage à la suite. Le banc passe aussi à la suite si un intervalle dépasse 200 ms ou si la géométrie prévue dépasse 3,6 millions de triangles par œil. Ces limites de protection ne constituent pas des mesures de saturation.
 
 Le jeu remplace `files/strates.csv` en arrière-plan à chaque palier. Rebrancher le casque et choisir **Rapport voxel** dans le lanceur. Joindre `.oasis-local/quest3s-strates.csv` à la conversation. Les temps CPU couvrent la préparation et l’enregistrement des commandes, le temps GPU couvre le dessin stéréo si les horodatages sont disponibles. Les triangles par œil sont les triangles soumis. Les verdicts sont `step`, `saturated`, `ceiling`, `guard`, `stall` ou `cancel`. Les débits sont ceux de la boucle OpenXR observée par l’application.
 

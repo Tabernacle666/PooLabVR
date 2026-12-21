@@ -322,7 +322,7 @@ struct Headset final : Stereo::Runtime {
                 bool shadows=false;
                 if(game.portal.active()){
                     terrain.count=0;
-                    game.portal.bench.pixelError=scene.error;
+                    game.portal.bench.pixelError=game.portal.bench.error(scene.error);
                     game.portal.bench.width=rect.width;game.portal.bench.height=rect.height;
                 }else if(game.ride.active){
                     terrain.count=0;

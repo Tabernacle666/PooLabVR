@@ -22,7 +22,8 @@ struct Journal {
     }
     void open(Portal& portal,const std::filesystem::path& root){
         dir=root;portal.start();
-        std::ifstream f(root/"strates-1.mine",std::ios::binary);
+        std::ifstream f(root/"strates-2.mine",std::ios::binary);
+        if(!f)f.open(root/"strates-1.mine",std::ios::binary);
         if(!f)return;
         static_assert(sizeof(Edit)==20);
         Edit e;
@@ -54,7 +55,7 @@ struct Journal {
         pending=std::async(std::launch::async,[root=dir,writeMine=wroteMine,edits=std::move(snapshot),
                            csv=wroteBench?p.report:std::string{}]{
             bool ok=csv.empty()||save(root/"strates.csv",csv.data(),csv.size());
-            if(writeMine)ok=save(root/"strates-1.mine",reinterpret_cast<const char*>(edits.data()),edits.size()*sizeof(Edit))&&ok;
+            if(writeMine)ok=save(root/"strates-2.mine",reinterpret_cast<const char*>(edits.data()),edits.size()*sizeof(Edit))&&ok;
             return ok;
         });
         if(flush&&!pending.get())p.saveError=true;

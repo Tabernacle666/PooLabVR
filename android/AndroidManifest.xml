@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.oasis.hub.quest3s" android:versionCode="9" android:versionName="0.9.0"
+    package="com.oasis.hub.quest3s" android:versionCode="10" android:versionName="0.10.0"
     android:installLocation="auto">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34"/>
     <uses-feature android:name="android.hardware.vr.headtracking" android:version="1" android:required="true"/>
