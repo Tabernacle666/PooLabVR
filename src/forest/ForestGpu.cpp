@@ -1096,7 +1096,11 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     std::memcpy(frame.fogOptics,ray.fogOptics,sizeof(frame.fogOptics));
     std::memcpy(frame.herd,ray.herd,sizeof(frame.herd));
     const bool prairie=frame.herd[2][1]!=0.f;
-    if(prairie)frame.params[3]=1.f;
+    const float stamp=prairie?frame.herd[2][3]:-1.f;
+    const bool windChanged=stamp!=lastPrairie_;
+    if(windChanged)frame.params[3]=1.f;
+    frame.herd[2][2]=windChanged?1.f:0.f;
+    lastPrairie_=stamp;
     frame.flora[2]=std::clamp(frame.flora[2]/std::max(1.f,population_.fernBakedDensity),0.f,1.f);
     const bool masksChanged=frame.flora[2]!=lastFlora_[2]||frame.flora[3]!=lastFlora_[3];
     if(masksChanged)frame.params[3]=1.f;
@@ -1109,7 +1113,7 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
         rewrites+=live?live:PartitionedPopulation::BlockSize;
     }
     work.publication.operationSlots=built_?operations:population_.instances.size();
-    work.publication.writeSlots=(!built_||masksChanged||prairie)?work.publication.operationSlots:rewrites;
+    work.publication.writeSlots=(!built_||masksChanged||windChanged)?work.publication.operationSlots:rewrites;
     std::copy_n(frame.flora,4,lastFlora_.begin());
     lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
     // Same Direct list and submission-owned upload lifetime as the PTLAS.

@@ -3316,11 +3316,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const double surfaceTime=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
             if(bison){
                 const float pulse=bison->Tick(frame.input,viewer,terrainFocalPixels,liveInput,
-                    frame.input.controlContext==ControlContext::Pedestrian&&frame.input.Pressed(actions.gravity,0u));
+                    frame.input.controlContext==ControlContext::Pedestrian&&frame.input.Pressed(actions.gravity,0u),approach);
                 frame.input.herdPaused=bison->Paused();
                 if(pulse>0.f)hap(HA::RoadImpact,both,pulse);
             }
-            surfaceSupply->Advance(graphics,world,viewer,surfaceTime,
+            surfaceSupply->Advance(graphics,world,viewer,bison?frame.input.herdTime:surfaceTime,
                 terrainFocalPixels/atmosphere.mg2PixelError,double(frame.displayPeriod)*1.e-9,approach);
         }
         if(receptionContent&&!exitInitiated){

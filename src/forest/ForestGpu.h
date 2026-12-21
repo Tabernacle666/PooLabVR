@@ -122,6 +122,7 @@ class GpuForest {
     uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};
     uint64_t poseWrites_{},posePartitions_{},poseRecordNs_{};
     uint32_t highWater_{};
+    float lastPrairie_=-1.f;
     float lastError_{};
     std::array<float,4> lastFlora_{};
     bool cutChanged_{};
@@ -154,6 +155,7 @@ public:
     const Catalog& Source()const{return catalog_;}
     const PartitionedPopulation& PopulationData()const{return population_;}
     const Cuts& SharedCuts()const{return cuts_;}
+    WorldPoint BodyCenter()const{return source_->stock.body.center;}
     ID3D12Resource* Tlas()const{return ptlasStorage_.Get();}
     bool Built()const{return built_;}
 };

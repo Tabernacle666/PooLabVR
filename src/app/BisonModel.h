@@ -84,6 +84,44 @@ struct Model {
         auto mix=[&](double x,double y){return std::lerp(x,y,t-i);};
         return {mix(a.x,b.x),mix(a.top,b.top),mix(a.bottom,b.bottom),mix(a.wide,b.wide)};
     }
+    static constexpr Ring skull[]={
+        {1.14,1.75,1.01,.263},{1.29,1.92,.86,.395},{1.44,2.02,.794,.47},
+        {1.61,2.01,.75,.468},{1.73,1.955,.739,.419},{1.86,1.83,.728,.356},
+        {1.938,1.621,.736,.323},{2.013,1.413,.763,.289},{2.113,1.298,.797,.269},
+        {2.183,1.229,.815,.272},{2.259,1.184,.835,.244},{2.31,1.132,.908,.194},
+        {2.33,1.061,.945,.122}};
+    static Ring HeadRing(double t){
+        const auto i=std::clamp(int(t),0,11);const auto a=skull[i],b=skull[i+1];
+        const auto f=t-i;
+        return {std::lerp(a.x,b.x,f),std::lerp(a.top,b.top,f),
+                std::lerp(a.bottom,b.bottom,f),std::lerp(a.wide,b.wide,f)};
+    }
+    static Vec Head(double t,double a){
+        const auto r=HeadRing(t);
+        auto p=Surface(r,a);
+        // Broad nasal pad, angular jaw and recessed eyes.
+        const auto groove=std::exp(-120.*(p.x-1.78)*(p.x-1.78)-170.*(p.y-1.457)*(p.y-1.457));
+        p.z*=1.-.067*groove;
+        if(t>8.)p.z*=1.+.16*std::abs(std::cos(a));
+        return p;
+    }
+    void Skull(unsigned n){
+        const unsigned first=unsigned(vertices.size()),steps=n>20?36:12;
+        for(unsigned j=0;j<=steps;++j){
+            const double t=12.*j/steps;
+            for(unsigned i=0;i<n;++i){
+                const double angle=tau*i/n;
+                const auto p=Head(t,angle);
+                const auto normal=(Head(t,angle+.01)-Head(t,angle-.01)).Cross(
+                    Head(std::min(12.,t+.46),angle)-Head(std::max(0.,t-.46),angle)).Normal();
+                Add(p,normal,t>8.6?Nose:t>6.7?Chest:Forehead);
+            }
+            if(j)Stitch(first+(j-1)*n,n);
+        }
+        for(unsigned i=1;i+1<n;++i){
+            auto k=first+steps*n;Face(k,k+i,k+i+1);
+        }
+    }
     void Body(unsigned tier){
         const unsigned sides=tier==0?44:tier==1?18:tier==2?10:6;
         const unsigned sections=tier==0?42:tier==1?14:tier==2?8:5;
@@ -105,10 +143,8 @@ struct Model {
             const auto last=first+sections*sides;Face(last,last+k,last+k+1);
         }
         const unsigned n=tier==0?28:tier==1?16:tier==2?9:6;
-        Oval({1.53,1.39,0},{.53,.587,.454},n,Forehead);
-        Oval({1.887,1.112,0},{.37,.303,.308},n,Chest);
-        Oval({2.115,1.026,0},{.201,.192,.29},n,Nose);
-        Shaft({1.51,1.,0},{1.58,.48,0},.24,.035,n,Chest);
+        Skull(n);
+        Shaft({1.58,1.,0},{1.53,.48,0},.215,.018,n,Forehead);
         for(double s:{-1.,1.}){
             Vec last{1.45,1.69,.333*s};
             const int steps=tier==0?12:tier==1?6:3;
@@ -119,14 +155,15 @@ struct Model {
                 last=q;
             }
             if(tier>=3)continue;
-            Oval({1.196,1.575,.486*s},{.202,.102,.129},n,Ear);
-            Oval({1.769,1.45,.381*s},{.136,.101,.075},n,Chest);
-            Oval({1.797,1.448,.433*s},{.055,.042,.035},n,Eye);
-            Oval({2.277,1.061,.131*s},{.032,.058,.066},n,Eye);
+            Shaft({1.32,1.61,.378*s},{1.028,1.538,.681*s},.103,.035,n,Ear);
+            Oval({1.784,1.448,.364*s},{.062,.031,.031},n,Eye);
+            Oval({2.302,1.069,.157*s},{.024,.047,.062},n,Eye);
             if(tier<2){
-                Oval({1.822,1.462,.461*s},{.008,.006,.006},10,Glint);
-                Shaft({1.705,1.521,.432*s},{1.897,1.538,.362*s},.054,.038,10,Forehead);
-                Shaft({2.015,.937,.24*s},{2.263,.918,.067*s},.013,.009,8,Eye);
+                Oval({1.791,1.456,.394*s},{.004,.003,.003},8,Glint);
+                Shaft({1.657,1.491,.425*s},{1.88,1.528,.316*s},.055,.024,10,Forehead);
+                Shaft({2.006,.906,.251*s},{2.21,.905,.226*s},.009,.011,8,Eye);
+                Shaft({2.21,.905,.226*s},{2.314,.93,.105*s},.011,.008,8,Eye);
+                Shaft({2.314,.93,.105*s},{2.329,.94,0},.008,.009,8,Eye);
             }
         }
     }
@@ -137,24 +174,29 @@ struct Model {
             double t=Unit(seed+2)*13.9;
             const auto r=Section(t);
             Vec p=Surface(r,a),n=Vec{0,std::cos(a)*.65,std::sin(a)}.Normal();
-            double len=t<5?.042:.14+.17*Unit(seed+6);
+            double len=t<5?.052:.128+.196*Unit(seed+6);
             unsigned col=t<5?Hide:Unit(seed+7)<.22?Flax:Locks;
             if(j%4==0){
-                const double b=Unit(seed+9)*2.-1.;
-                const auto c=std::sqrt(1.-b*b);
-                n={b,c*std::cos(a),c*std::sin(a)};
-                p={1.53+.53*n.x,1.39+.587*n.y,.454*n.z};
-                if(p.x>1.71&&p.y<1.61)continue;
-                len=.093+.1*Unit(seed+10);col=Unit(seed+11)<.5?Forehead:Locks;
+                double ht=.2+Unit(seed+9)*6.52;
+                p=Head(ht,a);
+                n=(Head(ht,a+.01)-Head(ht,a-.01)).Cross(Head(ht+.1,a)-Head(ht-.1,a)).Normal();
+                if(p.x>1.71&&p.y>1.38&&p.y<1.6&&std::abs(p.z)>.26)continue;
+                len=.073+.102*Unit(seed+10);col=Unit(seed+11)<.7?Forehead:Chest;
             }
             if(j%17==0){
-                p={1.54+.207*std::cos(a),.94,.199*std::sin(a)};
-                len=.33+.21*Unit(seed+8);col=Chest;
+                p={1.62+.184*std::cos(a),.91,.17*std::sin(a)};
+                n={std::cos(a),0,std::sin(a)};
+                len=.26+.27*Unit(seed+8);col=Forehead;
             }
             const double w=.004+.017*Unit(seed+12);
-            Vec v={-.27-.32*Unit(seed+13),-1.,.14*std::sin(17*a)};
-            const Vec side=n.Cross(v).Normal()*w;
-            const auto root=p-n*.009,mid=p+(n*.24+v*.39)*len,end=p+(v+n*.16)*len;
+            Vec v={-.06-.51*Unit(seed+13),-.82,.18*std::sin(17*a)};
+            if(p.x>1.16&&p.y>1.6)v.x=.21;
+            if(j%17==0)v.x=-.22+.22*Unit(seed+1);
+            const double radial=v.x*n.x+v.y*n.y+v.z*n.z;
+            if(radial<0.)v=v-n*radial;
+            v=v+n*(.23+.24*Unit(seed+16));
+            const Vec side=v.Cross(n).Normal()*w;
+            const auto root=p-n*.006,mid=p+(n*.20+v*.38)*len,end=p+(v+n*.075)*len;
             const auto k=Add(root-side,n,col);Add(root+side,n,col);
             Add(mid-side*.72,n,col);Add(mid+side*.72,n,col);Add(end,n,col);
             Face(k,k+1,k+2);Face(k+2,k+1,k+3);Face(k+2,k+3,k+4);
@@ -191,8 +233,17 @@ struct Model {
             }
         }
         const auto tail=Vec{-1.82,.98+.22*std::cos(phase*tau),.31*std::sin(phase*tau)};
-        Shaft({-1.39,1.77+Bounce(phase),0},tail,.041,.036,n,Hide);
-        if(tier<2)Shaft(tail,tail+Vec{-.055,-.265,0},.088,.022,n,Chest);
+        const Vec root{-1.39,1.77+Bounce(phase),0};
+        const auto middle=(root+tail)*.5+Vec{-.084,.071,.031};
+        Shaft(root,middle,.048,.035,n,Hide);Shaft(middle,tail,.038,.036,n,Hide);
+        if(tier<2){
+            Oval(tail+Vec{-.039,-.104,0},{.061,.173,.068},n,Chest);
+            for(unsigned j=0;j<(tier==0?88u:12u);++j){
+                const auto a=Unit(j+89)*tau;
+                const Vec o{std::cos(a)*.048,0,std::sin(a)*.057};
+                Shaft(tail+o*.6,tail+o*1.14+Vec{-.12,-.239-.123*Unit(j+35),-.069*std::sin(phase*tau)},.021,.002,3,Chest);
+            }
+        }
     }
     // Instanced distance bank. The support stride and phase match individual limbs.
     void Distant(double phase,bool tiny){

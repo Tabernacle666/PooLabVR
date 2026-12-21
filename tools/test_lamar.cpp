@@ -1,6 +1,9 @@
 #include "../src/app/LamarGround.h"
 #include <cassert>
 #include <iostream>
+#include "../src/app/BisonSound.h"
+#include <set>
+#include <numeric>
 using namespace OASIS;
 int main(int argc,char** argv){
     using namespace Lamar;
@@ -17,6 +20,40 @@ int main(int argc,char** argv){
             }
         });
         assert(count==n);std::cout<<n<<" animals, "<<groups<<" groups\n";
+    }
+    for(double time:{0.,10.,230.,2088.}){
+        std::set<unsigned> reference,local;
+        const auto close=[&](unsigned id,double x,double z,unsigned,double,unsigned){
+            if(std::abs(x)<94.&&std::abs(z-300.)<68.)reference.insert(id);
+        };
+        Blocks(2000000,time,close);
+        LocalBlocks(2000000,time,0.,300.,[&](unsigned id,double x,double z,unsigned,double,unsigned){
+            if(std::abs(x)<94.&&std::abs(z-300.)<68.)local.insert(id);
+        });
+        assert(local==reference);
+    }
+    assert(Rate(0.,1000.)==72.&&Rate(4000.,1000.)==24.);
+    assert(Detail(1.,1000.)==0&&Detail(4000.,1000.)==5);
+    auto check=[](const Model& m){
+        assert(!m.indices.empty()&&m.indices.size()%3==0);
+        for(const auto& v:m.vertices){
+            assert(std::isfinite(v.p.x+v.p.y+v.p.z));
+            assert(std::isfinite(v.n.x+v.n.y+v.n.z)&&v.color<16);
+        }
+        for(auto i:m.indices)assert(i<m.vertices.size());
+    };
+    for(unsigned tier=0;tier<4;++tier){
+        Model m;m.Body(tier);
+        if(tier<3)m.Coat(tier==0?12400:tier==1?1300:160);
+        check(m);
+        for(int j=0;j<72;++j){
+            Model gait;gait.Legs(tier,j/72.);
+            check(gait);
+            if(j==0)std::cout<<"Individual tier "<<tier<<" triangles "<<(m.indices.size()+gait.indices.size())/3<<"\n";
+        }
+    }
+    for(int j=0;j<16;++j)for(bool tiny:{false,true}){
+        Model m;m.Distant(j/16.,tiny);check(m);
     }
     Clock clock;clock.Advance(0,true,false);clock.Advance(.01,true,false);clock.Advance(.02,true,true);
     clock.Advance(200,true,false);clock.Advance(201,true,true);assert(clock.seconds==.01);
@@ -37,6 +74,23 @@ int main(int argc,char** argv){
     auto a=floor(0,hillZ),b=floor(0,0);
     std::cout<<"Eye hill "<<planet.body.Altitude(a)<<" m, leading lane "<<planet.body.Altitude(b)<<" m\n";
     assert(planet.body.Altitude(a)>planet.body.Altitude(b)+5.);
+    auto paths=Paths(a,20.,population,planet.body);
+    auto huge=Paths(a,20.,2000000,planet.body);
+    for(unsigned j=0;j<4;++j){
+        assert(paths[j].emitted>paths[j+4].emitted);
+        assert(paths[j].gain>paths[j+4].gain&&paths[j+4].gain>0.);
+        assert(huge[j].gain<paths[j].gain*1.3);
+    }
+    Pressure pressure;double power=0.;
+    for(int blockIndex=0;blockIndex<50;++blockIndex){
+        const double dt=pressure.Step(paths[0].emitted+blockIndex*1024./48000.,1024,48000.);
+        for(int j=0;j<1024;++j){
+            const double y=pressure.Sample(dt,0,paths[0].presence);
+            assert(std::isfinite(y)&&std::abs(y)<=1.);power+=y*y;
+        }
+    }
+    assert(power>10.);
+    std::cout<<"Direct to echo delay "<<paths[0].emitted-paths[4].emitted<<" s, RMS "<<std::sqrt(power/51200.)<<"\n";
     EarthSoilAdmission soil(atlas,planet);
     auto* r=soil.Admit(b);assert(r);
     const double volume=r->patch.EditedVolumeDelta();
@@ -54,5 +108,12 @@ int main(int argc,char** argv){
     const auto visit=[&]{tracks.Visit(g,soil,eye,1.,1,0,0,animal,.45,[](WorldPoint,double){});};
     visit();assert(tracks.applied>0);
     tracks.Begin();visit();assert(!tracks.applied);
+    Tracks history;history.Begin();history.Wake(g,soil,eye,400.,population);
+    assert(history.applied>0);
+    for(int i=0;i<20&&history.applied;++i){
+        history.Begin();history.Wake(g,soil,eye,400.,population);
+    }
+    assert(!history.applied);
+    std::cout<<"Historical hoof contacts "<<history.struck.size()<<" then stable\n";
     std::cout<<"Soil "<<r->patch.CellSize()<<" m\n";
 }

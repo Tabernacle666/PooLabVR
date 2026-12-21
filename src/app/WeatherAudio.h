@@ -220,7 +220,7 @@ public:
         if(Lamar::population){
             if(enabled&&input.focused&&!input.herdPaused){
                 const auto eye=WorldPoint{head.x,head.y,head.z}+input.headResidual;
-                const auto paths=Lamar::Paths(eye,input.herdTime,Lamar::population);
+                const auto paths=Lamar::Paths(eye,input.herdTime,Lamar::population,building.Territory().Body());
                 for(unsigned j=0;j<paths.size();++j){
                     const auto& p=paths[j];auto& t=snapshot.targets[j];
                     const auto dir=p.direction;

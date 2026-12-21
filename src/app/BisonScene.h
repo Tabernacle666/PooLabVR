@@ -3,12 +3,22 @@
 #include "Assets.h"
 #include "RenderContributions.h"
 #include <cstdio>
+#include <chrono>
 
 namespace OASIS::Lamar {
 // Static mesh/BLAS library, shared across every member. The resident dynamic
 // stream contains poses, never an individual skeleton, collider or hair buffer.
 class Herd {
-    static constexpr unsigned frames=36,groupFrames=16;
+    static constexpr unsigned frames=72,groupFrames=16;
+    // MT2 keeps the moving root continuous. Only the terrain basis and gait
+    // selection are sampled. An offscreen group has no missed ticks to play.
+    struct Batch{
+        double due=-1.,sample=-1.;
+        WorldPoint at{},velocity{};
+        XMFLOAT4 rotation{};
+        unsigned step{};
+    };
+    std::vector<Batch> motion;
     static constexpr unsigned herdId=0x59000000u;
     unsigned coat[4]{},legs[4][frames]{},groups[2][4][groupFrames]{};
     unsigned skin{},dust{},dustMat{},leaf{};
@@ -19,7 +29,17 @@ class Herd {
     double focal=1200.,report=-10.,nextPulse{};
     double nearest=1.e8;
     unsigned impacts{};
-    static XMFLOAT3 Float(WorldPoint v){return {float(v.x),float(v.y),float(v.z)};}
+    EarthApproach view{};
+    // Include both asymmetric eyes and leave a guard for late head rotation.
+    bool Visible(WorldPoint delta,double radius)const{
+        if(!view.Valid())return true;
+        const double z=EarthGeo::Dot(view.forward,delta);
+        if(z< -radius)return false;
+        const double x=EarthGeo::Dot(view.right,delta),y=EarthGeo::Dot(view.up,delta);
+        const double slack=radius*2.7+.24*std::max(0.,z);
+        return x>=view.left*z-slack&&x<=view.rightEdge*z+slack&&
+               y>=view.bottom*z-slack&&y<=view.top*z+slack;
+    }
     static WorldPoint Normal(WorldPoint v){return v*(1./v.Length());}
     static WorldPoint Cross(WorldPoint a,WorldPoint b){
         return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
@@ -74,21 +94,36 @@ class Herd {
         const auto p=input.head.p;
         const auto eye=WorldPoint{p.x,p.y,p.z}+input.headResidual;
         const auto local=v.Local(eye-ground.surface.body.center);
-        const auto direction=TransformDirection({0,0,1},Matrix(input.head));
-        const WorldPoint forward{direction.x,direction.y,direction.z};
+        const double maxExtent=focal*58./1.1+60.;
+        const auto startCpu=std::chrono::steady_clock::now();
         unsigned counts[6]{},submitted=0;
         const auto first=scene.objects.size();
         double time=clock.seconds;
-        const auto& body=ground.surface.body;
+        unsigned refreshed=0;
         if(std::abs(local.y)<30000.)Blocks(population,time,[&](unsigned id,double x,double z,unsigned pattern,double seed,unsigned count){
             const auto dx=x-3.5*spacing-local.x,dz=z+4*breadth-local.z;
             const auto d2=dx*dx+dz*dz;
             // A whole group is rejected only when its complete projected extent is subpixel.
-            if(d2>std::pow(focal*58./1.1+60.,2))return;
+            if(d2>maxExtent*maxExtent)return;
+            // Before accessing a distant terrain tile, use a conservative
+            // elevation slab enclosing this section of the continental atlas.
+            if(d2>16000000.&&!Visible(v.along*dx+v.across*dz+v.up*(2350.-local.y),2450.))return;
+            auto& cache=motion[id/lanes/block*(lanes/block)+(id%lanes)/block];
+            if(d2>1250.*1250.&&cache.sample>=0.&&time<cache.due&&count==64&&!clock.paused){
+                const auto center=cache.at+cache.velocity*(time-cache.sample);
+                const auto d=center-eye;
+                if(!Visible(d,62.))return;
+                const auto tier=Detail((d-v.along*(3.5*spacing)+v.across*(4*breadth)).Length()-31.,focal);
+                if(tier>=4){
+                    Emit(scene,center,cache.rotation,groups[tier-4][pattern][cache.step],herdId+id*2,1);
+                    counts[tier]+=count;submitted+=count;
+                    return;
+                }
+            }
             const auto tile=ground.SampleAt(x-3.5*spacing,unsigned(z/(8*breadth)+.5));
             const auto delta=tile.center-eye;
             const auto dist=delta.Length();
-            if(EarthGeo::Dot(delta,forward)<-34.-dist*.25)return; // wide stereo + late pose guard
+            if(!Visible(delta,36.))return; // wide stereo + late pose guard
             unsigned tier=Detail(std::max(0.,dist-31.),focal);
             const auto q=Rotation(tile.x,tile.z);
             const double cycle=time*speed/stride+seed;
@@ -96,13 +131,18 @@ class Herd {
             if(tier>=4&&count==64){
                 const unsigned bank=tier-4;
                 const unsigned step=unsigned(Frac(cycle)*groupFrames+.5)%groupFrames;
+                const double cadence=Rate(dist,focal);
+                cache={time+1./cadence,time,center,tile.x*speed,q,step};
+                ++refreshed;
                 Emit(scene,center,q,groups[bank][pattern][step],herdId+id*2,1);
-                counts[tier]+=count;
+                counts[tier]+=count;submitted+=count;
             }else for(unsigned i=0;i<count;++i){
                 const auto m=Member(pattern,i);
                 auto at=center+tile.x*m.x+tile.z*m.z;
                 const auto d=(at-eye).Length();
-                if(d<55.){
+                if(!Visible(at-eye,3.3))continue;
+                ++submitted;
+                if(d<17.){
                     at=ground.Floor(x+m.x,z+m.z);
                     if(d<14.&&ActivePlanetSoil)
                         if(auto foot=ActivePlanetSoil->Floor(at))at=*foot;
@@ -110,15 +150,15 @@ class Herd {
                 const auto t=std::min(3u,Detail(d-2.7,focal));
                 const auto key=herdId+2*(id+i/block*lanes+i%block);
                 const double phase=Frac(cycle+m.phase);
-                const auto step=unsigned(phase*frames+.5)%frames;
-                Emit(scene,at+body.Up(at)*(Bounce(phase)*m.scale),q,coat[t],key,float(m.scale));
+                const unsigned phases=t==0?frames:frames/2;
+                const auto step=unsigned(phase*phases+.5)%phases;
+                Emit(scene,at+v.up*(Bounce(phase)*m.scale),q,coat[t],key,float(m.scale));
                 Emit(scene,at,q,legs[t][step],key+1,float(m.scale));++counts[t];
             }
-            submitted+=count;
             if(dist>1200.)return;
             const double dry=Dry(x,z);
             const unsigned key=0x5a000000u+id*4;
-            auto up=body.Up(center);
+            auto up=ground.surface.body.Up(center);
             if(dry>.56){
                 const unsigned n=dist<130.?3:1;
                 for(unsigned j=0;j<n;++j){
@@ -141,22 +181,30 @@ class Herd {
         });
         scene.count=unsigned(scene.objects.size());
         if(input.time-report>2.){
+            const auto cpu=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startCpu).count();
             char line[380];
-            std::snprintf(line,sizeof(line),"lamar population=%u submitted=%u poses=%zu tiers=%u/%u/%u/%u/%u/%u focal=%.1f target_px=1.1 time=%.3f paused=%d impacts=%u nearest=%.2f\r\n",
+            std::snprintf(line,sizeof(line),"lamar population=%u submitted=%u poses=%zu tiers=%u/%u/%u/%u/%u/%u focal=%.1f target_px=1.1 time=%.3f paused=%d impacts=%u nearest=%.2f draw_cpu_ms=%.3f mt2_refreshed=%u\r\n",
                 population,submitted,scene.objects.size()-first,counts[0],counts[1],counts[2],counts[3],counts[4],counts[5],
-                focal,time,int(clock.paused),impacts,nearest);
+                focal,time,int(clock.paused),impacts,nearest,cpu,refreshed);
             DiagnosticLine(line);report=input.time;
         }
     }
 public:
     Herd(SceneData& scene,const Planet& planet):ground{PlanetSurface{planet,TerritorialCatalog::Side*.5}}{
+        motion.resize((population/(block*lanes)+1)*(lanes/block));
+        // Fill terrain samples before the first XR image rather than stall on a head turn.
+        Blocks(population,0.,[&](unsigned,double x,double z,unsigned,double,unsigned){
+            const auto strip=unsigned(z/(block*breadth)+.5);
+            for(double d=-32.;d<=80.;d+=16.)ground.SampleAt(x+d,strip);
+        });
         skin=Palette(scene);
         for(unsigned t=0;t<4;++t){
             Model m;m.Body(t);
             if(t<3)m.Coat(t==0?12400:t==1?1300:160);
             coat[t]=Bake(scene,m);
-            for(unsigned j=0;j<frames;++j){
-                Model gait;gait.Legs(t,double(j)/frames);legs[t][j]=Bake(scene,gait);
+            const unsigned phases=t==0?frames:frames/2;
+            for(unsigned j=0;j<phases;++j){
+                Model gait;gait.Legs(t,double(j)/phases);legs[t][j]=Bake(scene,gait);
             }
         }
         for(unsigned t=0;t<2;++t)for(unsigned p=0;p<4;++p)for(unsigned j=0;j<groupFrames;++j){
@@ -196,8 +244,8 @@ public:
         };
         return out;
     }
-    float Tick(FrameInput& frame,WorldPoint eye,double pixels,bool live,bool toggle){
-        focal=pixels;
+    float Tick(FrameInput& frame,WorldPoint eye,double pixels,bool live,bool toggle,const EarthApproach& eyes){
+        view=eyes;focal=pixels;
         clock.Advance(frame.time,live,toggle);
         const double time=clock.seconds;
         frame.herdTime=time;
@@ -205,14 +253,14 @@ public:
         nearest=1.e8;
         tracks.Begin();
         double jolt=0.;
-        if(std::abs(viewer.y)<12000.)Blocks(population,time,[&](unsigned id,double x,double z,unsigned pattern,double seed,unsigned n){
+        if(std::abs(viewer.y)<12000.)LocalBlocks(population,time,viewer.x,viewer.z,[&](unsigned id,double x,double z,unsigned pattern,double seed,unsigned n){
             if(std::abs(viewer.x-x)>95.||std::abs(viewer.z-z)>68.)return;
             for(unsigned i=0;i<n;++i){
                 const auto m=Member(pattern,i);
                 const double dx=x+m.x-viewer.x,dz=z+m.z-viewer.z;
                 const double radius=std::sqrt(dx*dx+dz*dz);
                 if(radius<nearest){
-                    const auto h=ground.surface.body.Altitude(ground.Floor(x+m.x,z+m.z));
+                    const auto h=ActiveEarthAtlas->At(ground.v.Relative(x+m.x,z+m.z)).height;
                     nearest=std::hypot(radius,h+1.-viewer.y);
                 }
                 if(radius>25.||!ActivePlanetSoil||!live)continue;
@@ -222,6 +270,8 @@ public:
                     });
             }
         });
+        if(live&&ActivePlanetSoil&&std::abs(viewer.y)<12000.)
+            tracks.Wake(ground,*ActivePlanetSoil,viewer,time,population);
         tracks.previous=time;impacts+=tracks.applied;
         if(!live||clock.paused||frame.time<nextPulse||nearest>38.)return 0.f;
         nextPulse=frame.time+.071;

@@ -13,6 +13,9 @@ inline constexpr double speed=12., spacing=6.4, breadth=3.1, width=lanes*breadth
 inline constexpr double start=-118., stride=5.72, stance=.205;
 inline constexpr double hillZ=-88.;
 inline constexpr double tau=6.283185307179586;
+inline double Rate(double distance,double focal){
+    return std::clamp(speed*focal/(1.1*std::max(.1,distance)),24.,72.);
+}
 inline double Front(double seconds){return start+speed*seconds;}
 inline double Shift(unsigned strip){
     return 27.*std::sin(.39*strip)+15.*std::sin(1.13*strip)+5.*std::cos(.2*strip);
@@ -51,16 +54,30 @@ struct Clock {
     }
 };
 // Distant herds use contiguous strips. The incomplete group has no phantom members.
+template<class Visit> inline void VisitStrip(unsigned count,double lead,unsigned s,unsigned row,Visit visit){
+    const unsigned id=row*lanes+s*block;
+    const unsigned n=std::min(block,(count-id)/lanes)*block;
+    const unsigned extra=n<block*block?std::min(block,(count-id)%lanes):0u;
+    const auto key=Hash(id+33u);
+    visit(id,lead-row*spacing,s*block*breadth,key%4u,Unit(key+177u),n+extra);
+}
+template<class Visit> inline void LocalBlocks(unsigned count,double seconds,double x,double z,Visit visit){
+    if(z< -96.||z>width+96.)return;
+    const int strip=int(std::floor(z/(block*breadth)));
+    for(int s=std::max(0,strip-4);s<std::min(int(lanes/block),strip+5);++s){
+        const double lead=Front(seconds)+Shift(unsigned(s));
+        if(x>lead+96.||x<lead-(double(count)/lanes+block)*spacing-96.)continue;
+        const int first=std::max(0,int(std::floor((lead-x-96.)/(block*spacing))));
+        for(unsigned row=unsigned(first)*block;row*lanes+s*block<count&&lead-row*spacing>=x-96.;row+=block)
+            VisitStrip(count,lead,unsigned(s),row,visit);
+    }
+}
 template<class Visit> inline void Blocks(unsigned count,double seconds,Visit visit){
     const double front=Front(seconds);
     for(unsigned s=0;s<lanes/block;++s){
         const double lead=front+Shift(s);
         for(unsigned row=0;row*lanes+s*block<count;row+=block){
-            const unsigned id=row*lanes+s*block;
-            const unsigned n=std::min(block,(count-id)/lanes)*block;
-            const unsigned extra=n<block*block?std::min(block,(count-id)%lanes):0u;
-            const auto key=Hash(id+33u);
-            visit(id,lead-row*spacing,s*block*breadth,key%4u,Unit(key+177u),n+extra);
+            VisitStrip(count,lead,s,row,visit);
         }
     }
 }

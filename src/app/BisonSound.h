@@ -7,9 +7,9 @@ namespace OASIS::Lamar {
 // one image source. The direct and reflected paths read the SAME deterministic
 // pressure field at different emission times (including the first wavefront).
 struct Path {WorldPoint direction{};double emitted{};float gain{},presence{};};
-inline std::array<Path,8> Paths(WorldPoint ear,double now,unsigned count){
+inline std::array<Path,8> Paths(WorldPoint ear,double now,unsigned count,const Planet& body){
     LamarValley v;
-    const auto listener=v.Local(ear-Planet{}.center);
+    const auto listener=v.Local(ear-body.center);
     std::array<Path,8> paths{};
     const double front=Front(now);
     const double length=spacing*std::ceil(double(count)/lanes);
@@ -18,7 +18,7 @@ inline std::array<Path,8> Paths(WorldPoint ear,double now,unsigned count){
     const double nearestZ=std::clamp(listener.z,0.,extent);
     const auto site=[&](double x,double z){
         const auto d=v.Relative(x,z);
-        return Planet{}.center+d*(1.+(ActiveEarthAtlas->At(d).height+1.)/Planet::Radius);
+        return body.center+d*(1.+(ActiveEarthAtlas->At(d).height+1.)/Planet::Radius);
     };
     const auto nearPoint=site(nearestX,nearestZ);
     const double distance=(nearPoint-ear).Length();
@@ -37,7 +37,7 @@ inline std::array<Path,8> Paths(WorldPoint ear,double now,unsigned count){
         WorldPoint wall{};
         for(int k=1;k<=12;++k){
             const auto p=site(nearestX+side*320.,(j<2?0.:extent)+(j<2?-1.:1.)*(300.*k));
-            const double slope=(Planet{}.Altitude(p)-Planet{}.Altitude(source))/(k*300.);
+            const double slope=(body.Altitude(p)-body.Altitude(source))/(k*300.);
             if(slope>best){wall=p;best=slope;}
         }
         const double travel=(source-wall).Length()+(wall-ear).Length();
