@@ -1,25 +1,30 @@
-# Marine · essai 1 dans OASIS
+# Marine · première validation dans OASIS
 
-Dans le lanceur intégration, choisir **team/marine** en VR solo, puis Pull, Compiler et Jouer. Dans la copie de cette branche, `run.bat` et `run.bat marine` ouvrent la même session BETA. `run.bat chantier` garde le départ de Kénogami.
+Base de travail `team/moteur` au commit `55f7b235`. Dans le lanceur d’intégration, choisir **team/marine** en VR solo puis Pull, Compiler et Jouer. La commande de cette branche est `run.bat`. Le départ de Kénogami reste disponible avec `run.bat chantier`.
 
-## Parcours au casque
+## Parcours
 
-1. Depuis la clairière de Lord Howe, avancer droit devant sur le sentier. Traverser le sable et continuer dans l’eau. Revenir à pied pour vérifier la sortie. Incliner la tête à la ligne de flottaison pour comparer les yeux.
-2. **A** depuis la forêt rejoint directement le corail. En arrivant à la nage, cette étape est déjà acquise. **B** ramène à l’étape précédente.
-3. Au récif, tirer sur le corail avec le grip. Passer la main dans les laminaires à gauche. Maintenir la gâchette au ras du fond, légèrement à gauche devant soi, pour dégager le coquillage. Le grip saisit aussi la conserve, le galet et le flotteur.
-4. **A** rejoint le chalutier à environ 300 m de profondeur. Chercher la pieuvre et la méduse, regarder plus haut pour la baleine. Les rampes servent de prises.
-5. **A** rejoint la fosse des Mariannes vers 10 900 m. Explorer les couples du fuselage blanc et bleu et les longues frondes qui le traversent. **B** revient au chalutier.
+1. Départ sur une côte boisée des Fidji. Marcher vers la mer sur environ 24 m. Vérifier les mains à l’arrêt, pendant la marche, puis à la limite de flottaison. Le sol existant mène à du sable planétaire de 30 cm.
+2. Avancer jusqu’à flotter. Incliner la tête pour passer une vague à hauteur des yeux. Pousser l’eau vers le haut pour descendre, vers le bas pour remonter. Une main suffit. Le retour lent limite le freinage. Le stick gauche déplace, le droit oriente et change la profondeur. **X** dans l’eau active ou coupe le suivi du mouvement par le regard.
+3. À la ligne d’eau, **A** permet de rejoindre directement le récif. En y allant à la nage, le récif est déjà l’étape active. Saisir le corail à droite avec le grip et tirer. Brasser les laminaires à gauche. Maintenir la gâchette sur le fond à gauche de la conserve pour déplacer le sable et découvrir le coquillage. Le grip permet de ramasser la coquille, la bouteille, la conserve ou le galet.
+4. **A** rejoint le chalutier à environ 300 m. Examiner la pieuvre et la méduse. Lever les yeux pour la baleine, le requin et le thon. Les mouvements des mains agitent les tentacules et les poissons s’écartent. La source sonore suit la baleine.
+5. **A** rejoint la fosse des Mariannes vers 10 900 m. Chercher les hélices, les cylindres des moteurs et les algues qui sortent du fuselage. S’agripper aux couples exposés. **B** revient d’une étape. La réapparition du menu revient en forêt.
 
-Chaque bras propulse en sens inverse du geste. Ramener la main lentement. Pousser vers le bas pour remonter, vers le haut pour plonger. Le gain diminue près du fond. Le stick gauche déplace, le droit tourne et règle la profondeur. **X** dans l’eau bascule le suivi du mouvement par le regard. La commande de réapparition du menu revient à la forêt.
+## Ce que vérifie le premier essai
 
-## Périmètre pour Moteur
+Le trajet des Fidji au chalutier est continu. La fosse est un deuxième site géographique. Les profondeurs et les épaves sont des compositions pour l’essai. Les cellules terrestres de l’atlas restent intactes. Seules des cellules océaniques reçoivent un profil de fond. Le sable est celui de `EarthMatter` et `SoilPatch`. La déformation des colonnes est publiée par le chemin habituel. La vue utilise la profondeur de scène et la position de chaque œil.
 
-La session utilise le point d’entrée OASIS, OpenXR, SolarPassage, le peuplement terrestre, WorldRegistry, la géométrie MG2 et les parcelles SoilPatch existantes. La branche ajoute deux reliefs d’essai à EarthAtlas. Le littoral et le chalutier partagent une pente continue. Les Mariannes constituent un autre site géographique. La bathymétrie est dessinée pour l’essai.
+La géométrie est produite en mètres à l’ouverture de la session. Les modèles animés alimentent les maillages, os et poids natifs de `SceneAnimation` et `DeformMain`. La baleine dispose d’une peau détaillée et d’une version distante sur le même squelette. La sélection et la visibilité des polypes utilisent `Mg2Refine` avec la focale et le seuil du moteur. Les prises et le contact de la tête utilisent les triangles rigides du corail et des épaves.
 
-La surface optique et la nage utilisent le même niveau de vague. Le fond est une matière terrestre exposée au contact sous le volume d’eau. Une rivière hydraulique active conserve la priorité dans le composite. Le raccord hydraulique complet et la navigation en véhicule ne sont pas validés ici.
+Il s’agit d’un spécimen par type. Les trajectoires sont locales, avec réaction au joueur. Le son de la baleine est synthétisé. Ni le peuplement massif et les migrations, ni la navigation en véhicule ou le raccord hydraulique généralisé ne font partie de cet essai. Le contrôle sur casque doit encore confirmer la transition, la stabilité des mains, les mouvements et le coût GPU.
 
-Les modèles sont procéduraux. Les prises fixes couvrent les branches et les armatures, sans collision complète du fuselage ou de la coque. Les mouvements de la faune sont locaux. La densité par biome, les migrations, les performances à grande échelle et la validation en casque restent ouvertes.
+## Tests reproductibles hors casque
 
-## Contrôle hors casque
+```sh
+g++ -std=c++20 -O2 tests/Marine.cpp -o marine-terrain
+./marine-terrain
+g++ -std=c++20 -O2 tests/MarineGeometry.cpp -o marine-geometry
+./marine-geometry
+```
 
-Compiler `g++ -std=c++20 -O2 tests/Marine.cpp -o marine-tests` puis exécuter `./marine-tests`. Ajouter le répertoire de données contenant world.geo et crust.bin comme premier argument pour inclure les contacts radiaux de la planète et les 145 points du parcours. Ces contrôles n’exécutent ni DirectX ni OpenXR.
+Avec les données planétaires, passer à `marine-terrain` le répertoire contenant `world.geo` et `crust.bin`. Le test ajoute les 145 contacts du trajet, huit contrôles de recette de sable et la comparaison de 1 209 points terrestres avec Marine désactivée. Le deuxième test vérifie les indices, normales, poids, poses, ancrages et contacts des épaves. Ces tests ne lancent ni Windows, ni OpenXR, ni DX12.

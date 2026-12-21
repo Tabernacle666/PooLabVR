@@ -889,17 +889,32 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
     const float3 hit=o+d*min(dist,100.f);
     const float sunlight=exp(min(0.f,o.y*.034f))*(.07f+.93f*saturate(nativeSky.w));
     if(metres>.0001f){
-        float3 water=lerp(float3(.0006f,.002f,.006f),float3(.012f,.205f,.253f),sunlight);
-        float3 transmit=exp(-metres*float3(.245f,.094f,.067f));
+        // The coast carries silt. Blue wavelengths penetrate furthest
+        // in clear midwater, while the bottom has no direct sunlight.
+        float shallows=smoothstep(-60.f,-1.f,o.y);
+        float3 water=lerp(float3(.0008f,.004f,.011f),float3(.013f,.224f,.264f),sunlight);
+        const float3 sigma=lerp(float3(.137f,.058f,.043f),float3(.262f,.112f,.081f),shallows);
+        float3 transmit=exp(-metres*sigma);
+        if(wet){
+            float2 p=o.xz+d.xz*min(9.f,metres)*.46f;
+            float shafts=.45f+.29f*sin(dot(p,float2(1.73f,.61f))+.48f*t)+
+                .25f*sin(dot(p,float2(2.84f,-.98f))+.71f*t+sin(1.7f*p.y-t));
+            water*=.88f+.24f*shafts*sunlight+.32f*max(0.f,d.y);
+        }
         if(hit.y<0.f&&hit.y>-36.f&&dist<80.f){
             float2 p=hit.xz*4.2f+hit.y*.65f;
-            float caustic=sin(p.x+sin(p.y+t))+cos(p.y*1.4f+sin(p.x-.8f*t));
-            color*=1.f+1.46f*pow(saturate(1.f-abs(caustic)),6.f)*exp(.095f*hit.y)*sunlight;
+            float2 warped=p+float2(sin(.64f*p.y+.57f*t),cos(.73f*p.x-.41f*t));
+            float caustic=sin(warped.x+sin(warped.y+t))+cos(warped.y*1.4f+sin(warped.x-.8f*t));
+            float folds=sin(dot(warped,float2(.81f,.39f))+.61f*t)+cos(p.y-.37f*t);
+            float net=pow(saturate(1.f-abs(caustic)),6.f)+.65f*pow(saturate(1.f-abs(folds)),9.f);
+            color*=1.f+1.27f*net*exp(.095f*hit.y)*sunlight;
         }
         // Local dive lamp uses the gaze vector and scene depth.
         if(wet&&hit.y<0.f&&dist<30.f){
             float beam=smoothstep(.66f,.97f,dot(ray,ViewRay(float2(.5f,.5f),view)));
-            color=color*(.16f+.84f*sunlight+beam*2.5f/(1.f+.09f*dist*dist));
+            float beamPower=beam*(1.f-sunlight)*4.6f/(1.f+.037f*dist*dist);
+            color=color*(.35f+.65f*sunlight+beamPower);
+            water+=float3(.005f,.023f,.032f)*beamPower;
         }
         color=lerp(water,color,transmit);
         if(crossing<dist){
@@ -909,7 +924,8 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
             float cosine=saturate(abs(dot(n,d)));
             float f=.025f+.975f*pow(1.f-cosine,5.f);
             if(wet)f=max(f,1.f-smoothstep(.63f,.69f,cosine))*exp(-.09f*metres);
-            color=lerp(color,wet?water:float3(.38f,.57f,.74f)*sunlight,f);
+            float3 skyReflect=lerp(float3(.14f,.37f,.53f),float3(.64f,.81f,.89f),pow(1.f-cosine,3.f));
+            color=lerp(color,wet?water:skyReflect*sunlight,f);
         }
     }
     float age=view==0u?riverBounds.x:riverBounds.y;

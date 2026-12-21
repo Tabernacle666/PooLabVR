@@ -3066,7 +3066,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         const bool swimming=marine&&marine->Swimming();
-        if(marine&&!exitInitiated)marine->Tick(world,frame.input);
+        if(marine&&!exitInitiated)marine->Tick(world,frame.input,terrainFocalPixels,atmosphere.mg2PixelError);
         if(vehicles){
             vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input);
             if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),frame.input.targetDisplayTime,
@@ -3489,7 +3489,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // Four real canopy hits initiate the existing wiper animation.
             frame.input.shuttleRainPhase=shuttle.Active()?shuttle.RainPhase():0.f;
             if(!FirstPlanetReception&&!mg2Review&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
-            if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
+            if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated,
+                marine?marine->WhalePosition():std::optional<WorldPoint>{},
+                marine?marine->HandWash():std::array<float,2>{});
             // Ownership starts with the first grip, not with a valid running
             // flight pose. Publish rotor wash only from a seated running craft.
             frame.input.shuttleWashAxis={};
@@ -4105,10 +4107,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         PlanetComposition=MarineSurvey::enabled?ReceptionComposition::Marine:
             KenoMode==KenoPass::Woods?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
-        ReceptionTreeProfile=MarineSurvey::enabled?ReceptionTrees::Low:ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
+        ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
         std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=%u spawn=%s keno_pass=%u spx=%s boost=agl_200m orbit=stereo_90pct\r\n",
-            unsigned(ReceptionHasPlants()),MarineSurvey::enabled?"LordHowe":"Kenogami",unsigned(KenoMode),MarineSurvey::enabled?"off":"hydro");
+            unsigned(ReceptionHasPlants()),MarineSurvey::enabled?"Fiji":"Kenogami",unsigned(KenoMode),MarineSurvey::enabled?"off":"hydro");
         DiagnosticLine(report);
     }
     const bool mg2Review=false;

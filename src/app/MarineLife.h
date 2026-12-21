@@ -2,6 +2,10 @@
 #include "MarineContact.h"
 #include "VrInputMapping.h"
 #include "WorldRegistry.h"
+#include "marine/Reef.h"
+#include "marine/Wrecks.h"
+#include "marine/Upload.h"
+#include "marine/ContactMesh.h"
 
 namespace OASIS {
 // A session-owned producer of regular OASIS objects. No swapchain, private
@@ -27,16 +31,27 @@ class MarineLife {
     Station station_[4]{};
     struct Grip {P a,b;double radius;};
     std::vector<Grip> grips_;
-    enum class Life {Still,Frond,Fish,Tail,Arm,Bell,Whale,Crab,Silt,Loose};
-    struct Part {
-        WorldObject object;
-        uint64_t id{};
-        Life kind{};
-        int station{};
-        P local{};
-        float phase{};
-        XMFLOAT4 rotation{};
+    Pelagic::ContactMesh hull_[4];
+    std::optional<P> surfacePoint(P p,double reach)const{
+        for(int k=1;k<4;k++){
+            const auto& s=station_[k];
+            const auto r=p-s.bottom;
+            if(dot(r,r)>22.*22.)continue;
+            if(auto hit=hull_[k].contact({dot(r,s.right),dot(r,s.up),dot(r,s.forward)},reach))return s.point(*hit);
+        }
+        return {};
+    }
+    enum class Life {Still,Reef,Whale,Shark,Tuna,Octopus,Bell,Frond,Crab,Loose};
+    struct Part {WorldObject object;uint64_t id{};uint32_t detailed{},distant{};};
+    struct Animal {
+        int site;Life kind;P centre;size_t begin,end;uint32_t node;
+        std::vector<Pelagic::Joint> skeleton;
+        int loose=-1;
+        P flee{};
+        double lastPose=-100.;
     };
+    std::vector<SceneNode> poses_;
+    std::vector<Animal> fauna_;
     std::vector<Part> parts_;
     std::vector<WorldRegistry::Change> changes_;
     struct Loose {P p,v;double radius,buoyancy;int held=-1;bool buried=false;};
@@ -44,174 +59,97 @@ class MarineLife {
     struct Hand {P last{},point{},anchor{};bool tracked{},closed{};int hold=-1;float buzz{};};
     Hand hands_[2]{};
     struct Ripple {P point,velocity;double when=-100.;};
-    Ripple ripple_[2]{},silt_{};
+    Ripple ripple_[2]{},cloud_[12]{};
+    unsigned cohort_{};double lastSand_=-100.;
     double clock_{},previousTime_{};
-    P velocity_{},fishOffset_{};
+    P velocity_{};
+    std::optional<P> whale_;
     float pitch_{};
     bool diving_{},swimming_{},assist_=true;
     int stage_{};
-    uint32_t box_{},oval_{},rod_{},shell_{},blade_{};
-    uint32_t rust_,bone_,blue_,dark_,mint_,gold_,red_,leaf_,pearl_,glass_,brass_;
-    // Native indexed meshlets, using the same range finalization as imported assets.
-    enum class Shape {Oval,Rod,Shell,Blade};
-    static uint32_t ShapeMesh(SceneData& scene,Shape shape){
-        auto& m=scene.meshes;
-        MeshRange r{};
-        r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
-        r.firstMeshlet=uint32_t(m.meshlets.size());
-        const int rings=shape==Shape::Rod?3:20,sides=shape==Shape::Shell?96:32;
-        for(int j=0;j<=rings;j++)for(int i=0;i<=sides;i++){
-            float u=float(i)/sides,v=float(j)/rings,phi=u*XM_2PI;
-            float x=std::cos(phi),z=std::sin(phi),s=std::max(0.f,std::sin(v*XM_PI));
-            XMFLOAT3 p{},n{};
-            if(shape==Shape::Rod){
-                float a=j==0||j==3?.0001f:.5f;
-                p={x*a,j<2?-.5f:.5f,z*a};n={x,0,z};
-            }else if(shape==Shape::Blade){
-                float a=.02f+.48f*std::pow(s,.7f);
-                p={x*a+.13f*std::sin(8*v),v-.5f,.034f*z+.21f*std::sin(5*v+z*.31f)};
-                n=Unit({x*.15f,0,z});
-            }else{
-                float a=.5f*s;
-                if(shape==Shape::Shell)a*=.92f+.08f*std::cos(phi*17);
-                n={x*s,-std::cos(v*XM_PI),z*s};p={x*a,n.y*.5f,z*a};
+    size_t polypStart_{},polypEnd_{},particles_{};
+    bool budsVisible_{};
+    using Form=Pelagic::Form;
+    using Paint=Pelagic::Finish;
+    void make(SceneData& scene){
+        Pelagic::Upload upload(scene);
+        auto place=[&](int site,P point,Life kind,auto recipe,double r=0.,double lift=0.,bool buried=false){
+            Form f;recipe(f);
+            const auto& st=station_[site];
+            if(kind==Life::Still)hull_[site].insert(f,point);
+            const auto binding=upload.skin(f);
+            Form distant(false);
+            if(kind==Life::Whale)Pelagic::humpback(distant);
+            Animal animal{site,kind,point,parts_.size(),0,binding.node,std::move(f.skeleton)};
+            if(kind==Life::Loose){
+                animal.loose=int(loose_.size());
+                loose_.push_back({st.point(point),{},r,lift,-1,buried});
             }
-            m.vertices.push_back({p,n,{u,v}});
-            if(i&&j){
-                uint32_t k=uint32_t(m.vertices.size())-1,b=k-uint32_t(sides+1);
-                m.indices.insert(m.indices.end(),{b-1,k-1,k,b-1,k,b});
+            for(auto g:f.anchors)grips_.push_back({st.point(point+g.a),st.point(point+g.b),g.r});
+            for(auto& [m,source]:f.surfaces){
+                Part part{};auto& o=part.object;
+                part.detailed=upload.mesh(source,binding);
+                part.distant=kind==Life::Whale?upload.mesh(distant.surfaces.at(m),binding):part.detailed;
+                o.mesh=part.distant;o.material=upload.paint(m);
+                o.origin=st.point(point);o.tileLayer=73;
+                o.current=FromMatrix(st.axes());o.previous=o.current;
+                if(binding.boneCount)o.flags|=DeformedObject;
+                const auto bounds=scene.meshes.ranges[part.detailed].bounds;
+                o.boundRadius=float(P{bounds.x,bounds.y,bounds.z}.Length()+bounds.w)*1.23f;
+                parts_.push_back(part);
             }
-        }
-        FinishRange(m,r);
-        uint32_t id=uint32_t(m.ranges.size());
-        m.ranges.push_back(r);m.motions.emplace_back();m.deformations.emplace_back();
-        m.skin.resize(m.vertices.size());return id;
-    }
-    void build(SceneData& scene){
-        auto paint=[&](const char* name,XMFLOAT3 rgb,float rough=.64f,float metal=0,float glow=0){
-            AssetMaterial m{};m.colorRoughness={rgb.x,rgb.y,rgb.z,rough};
-            m.emissionMetallic={glow*rgb.x,glow*rgb.y,glow*rgb.z,metal};m.doubleSided=1;
-            auto id=uint32_t(scene.materials.size());scene.materials.push_back(m);
-            scene.materialNames.emplace_back(name);return id;
+            animal.end=parts_.size();fauna_.push_back(std::move(animal));
+            if(!f.buds.empty()){
+                polypStart_=parts_.size();
+                for(int variant=0;variant<3;variant++){
+                    Form bud;Pelagic::polyp(bud,variant);
+                    for(auto& [m,source]:bud.surfaces){
+                        const auto mesh=upload.mesh(source,{}),paint=upload.paint(m);
+                        for(auto& b:f.buds)if(b.form==variant){
+                            const P x=Pelagic::lateral(b.axis);
+                            Part part{};auto& o=part.object;
+                            o.mesh=mesh;o.material=paint;o.tileLayer=74;
+                            o.origin=st.point(point+b.p);
+                            o.scale=F(P{1,1,1}*b.size);o.boundRadius=1.7f;o.enabled=false;
+                            o.current=FromMatrix(basis(x,b.axis,cross(x,b.axis))*st.axes());
+                            o.previous=o.current;parts_.push_back(part);
+                        }
+                    }
+                }
+                polypEnd_=parts_.size();
+            }
         };
-        rust_=paint("Marine / oxydation",{.37f,.069f,.021f},.82f,.49f);
-        bone_=paint("Marine / ivoire",{.89f,.88f,.71f},.42f,.13f);
-        blue_=paint("Marine / email bleu",{.022f,.147f,.62f},.29f,.38f);
-        dark_=paint("Marine / basalte",{.047f,.064f,.088f});
-        mint_=paint("Marine / photophores",{.045f,.82f,.69f},.32f,0,.67f);
-        gold_=paint("Marine / ecailles",{.97f,.39f,.023f},.27f,.18f);
-        red_=paint("Marine / corail vermillon",{.87f,.041f,.018f},.63f,0,.045f);
-        leaf_=paint("Marine / laminaire",{.089f,.39f,.066f},.33f);
-        pearl_=paint("Marine / nacre",{.9f,.63f,.53f},.21f,.28f);
-        glass_=paint("Marine / bouteille verte",{.017f,.25f,.119f},.11f,.19f);
-        brass_=paint("Marine / cuivre",{.59f,.34f,.11f},.34f,.69f);
-        box_=AppendBuildingBox(scene);oval_=ShapeMesh(scene,Shape::Oval);rod_=ShapeMesh(scene,Shape::Rod);
-        shell_=ShapeMesh(scene,Shape::Shell);blade_=ShapeMesh(scene,Shape::Blade);
-    }
-    void add(int k,uint32_t mesh,uint32_t mat,P p,P size,Life kind=Life::Still,float phase=0,P rotation={}){
-        Part part{};part.station=k;part.kind=kind;part.local=p;part.phase=phase;
-        auto& o=part.object;o.mesh=mesh;o.material=mat;o.origin=station_[k].point(p);
-        o.tileLayer=73;o.scale=F(size);o.boundRadius=mesh==box_?.87f:mesh==blade_?1.1f:.72f;
-        o.current=FromMatrix(XMMatrixRotationRollPitchYaw(float(rotation.x),float(rotation.y),float(rotation.z))*station_[k].axes());
-        o.previous=o.current;part.rotation=o.current.q;parts_.push_back(part);
-    }
-    void rail(int k,P a,P b,double radius,uint32_t mat){
-        add(k,rod_,mat,(a+b)*.5,{radius*2,(b-a).Length(),radius*2});
-        auto& part=parts_.back();auto& o=part.object;
-        const P y=unit(b-a),x=unit(cross(y,std::abs(y.z)>.95?P{1,0,0}:P{0,0,1}));
-        o.current=FromMatrix(basis(x,y,cross(x,y))*station_[k].axes());o.previous=o.current;
-        grips_.push_back({station_[k].point(a),station_[k].point(b),radius});
-    }
-    void coral(P a,P direction,double r,int depth,double seed){
-        P b=a+direction;rail(1,a,b,r,red_);
-        if(!depth){add(1,oval_,pearl_,b,{.053,.081,.052});return;}
-        for(int i=-1;i<=1;i++){
-            double f=seed+i*2.39;
-            P d=unit(direction+P{.43*i+.075*std::sin(f),.12,.22*std::cos(f)})*(direction.Length()*.77);
-            coral(b,d,r*.67,depth-1,f*2.13);
+        place(1,{1.05,0,1.15},Life::Still,Pelagic::coral);
+        place(1,{-1.09,0,.95},Life::Frond,[](Form& f){Pelagic::kelp(f,1.58,false);});
+        place(1,{-.24,-.132,.42},Life::Loose,Pelagic::shell,.026,-1.7,true);
+        place(1,{.27,.02,.38},Life::Loose,[](Form& f){Pelagic::relic(f,false);},.081,-2.8);
+        place(1,{-.69,.11,.29},Life::Loose,Pelagic::stone,.142,-4.4);
+        place(1,{.72,.88,1.27},Life::Loose,[](Form& f){Pelagic::relic(f,true);},.129,1.34);
+        place(1,{-.14,.91,1.52},Life::Reef,[](Form& f){Pelagic::swimmer(f,Pelagic::Fish::Reef);});
+        place(1,{-.38,-.02,.17},Life::Crab,[](Form& f){Pelagic::crab(f,false);});
+        place(2,{1.,-.08,1.64},Life::Still,Pelagic::trawler);
+        place(2,{-.38,.014,1.43},Life::Octopus,Pelagic::octopus);
+        place(2,{1.06,1.74,2.4},Life::Bell,Pelagic::jelly);
+        place(2,{0,5.48,8.2},Life::Whale,Pelagic::humpback);
+        place(2,{-3.8,2.22,4.55},Life::Shark,[](Form& f){Pelagic::swimmer(f,Pelagic::Fish::Shark);});
+        place(2,{1.,3.27,5.2},Life::Tuna,[](Form& f){Pelagic::swimmer(f,Pelagic::Fish::Tuna);});
+        place(3,{0,-.02,0},Life::Still,Pelagic::aircraft);
+        place(3,{.16,.18,5.86},Life::Frond,[](Form& f){Pelagic::kelp(f,4.96,true);});
+        place(3,{.34,.014,1.37},Life::Crab,[](Form& f){Pelagic::crab(f,true);});
+        particles_=parts_.size();
+        Form grains;grains.pod(Paint::Silt,{},{.51,.32,.61},{},8);
+        auto mesh=upload.mesh(grains.surfaces.at(Paint::Silt),{});
+        auto paint=upload.paint(Paint::Silt);
+        for(int i=0;i<168;i++){
+            Part p{};auto& o=p.object;
+            o.tileLayer=75;o.mesh=mesh;o.material=paint;o.origin=station_[1].bottom;
+            o.flags=NoShadow|NoRayTracing;o.enabled=false;o.scale={.003f,.003f,.003f};
+            parts_.push_back(p);
         }
+        poses_=scene.nodes;
+        scene.liveNodePoses=&poses_;
     }
-    void object(uint32_t mesh,uint32_t material,P p,P scale,double radius,double lift,bool buried=false){
-        add(1,mesh,material,p,scale,Life::Loose,float(loose_.size()));
-        loose_.push_back({parts_.back().object.origin,{},radius,lift,-1,buried});
-    }
-    void reef(){
-        coral({1.25,-.23,1.1},{0,.56,0},.139,4,1.8);
-        for(int i=0;i<28;i++){
-            const double a=i*2.39,h=.87+.66*std::sin(i*7.71);
-            add(1,blade_,leaf_,{-1.16+.32*std::cos(a),h*.5-.16,.65+.37*std::sin(a)},
-                {.105,h,.17},Life::Frond,float(a));
-        }
-        object(shell_,pearl_,{-.24,-.118,.42},{.153,.046,.14},.025,-1.8,true);
-        object(rod_,rust_,{.27,.022,.38},{.135,.18,.135},.09,-2.8);
-        object(oval_,dark_,{-.66,.095,.35},{.31,.26,.34},.14,-4.4);
-        object(rod_,glass_,{.61,.8,1.45},{.08,.28,.08},.13,1.4);
-        add(1,oval_,gold_,{0,.88,1.85},{.14,.26,.47},Life::Fish);
-        for(double z:{-.1,.09})add(1,oval_,bone_,{0,.88,1.85+z},{.148,.25,.052},Life::Fish);
-        for(double side:{-.054,.054})add(1,oval_,dark_,{side,.91,2.0},{.029,.029,.029},Life::Fish);
-        add(1,blade_,gold_,{0,.88,1.555},{.17,.249,.16},Life::Tail);
-        add(1,oval_,rust_,{-.41,.025,.17},{.17,.087,.13},Life::Crab);
-        for(int i=0;i<8;i++)add(1,oval_,red_,{i%2?-.504:-.316,.012,.11+.038*(i/2)},
-            {.092,.019,.022},Life::Crab,float(i));
-        for(int i=0;i<36;i++)add(1,oval_,bone_,{0,-.6,0},{.01,.009,.012},Life::Silt,float(i));
-    }
-    void wreck(){
-        add(2,box_,rust_,{.55,.13,5.7},{4.4,.39,6.8});
-        for(double x:{-1.64,2.74}){
-            rail(2,{x,1.73,2.3},{x,1.73,9.1},.053,brass_);
-            for(int i=0;i<7;i++){
-                rail(2,{x,.31,2.35+i},{x,1.73,2.35+i},.038,rust_);
-                if(i!=2)add(2,box_,rust_,{x,.69,2.8+i},{.14,.93,.96});
-            }
-        }
-        for(double x:{-.69,1.79})for(double z:{4.7,7.1})rail(2,{x,.21,z},{x,2.86,z},.085,bone_);
-        rail(2,{.6,2.8,6},{1.31,6.4,6},.077,rust_);
-        add(2,box_,bone_,{.55,2.84,5.9},{2.95,.15,2.81});
-        add(2,oval_,red_,{-.32,.65,1.44},{.48,.63,.43});
-        for(double x:{-.42,-.22})add(2,oval_,gold_,{x,.72,1.25},{.104,.087,.069});
-        for(int i=0;i<8;i++)for(int j=0;j<9;j++)
-            add(2,oval_,j%2?rust_:red_,{-.32,.6,1.44},{.16-j*.012,.16-j*.012,.196},Life::Arm,float(i*10+j));
-        add(2,oval_,mint_,{1.25,1.63,2.11},{.56,.25,.56},Life::Bell);
-        for(int i=0;i<9;i++)add(2,blade_,mint_,{1.25+.16*std::sin(i*2.39),1.24,2.11+.16*std::cos(i*2.39)},
-            {.017,.73,.01},Life::Bell,float(i+1));
-        add(2,oval_,dark_,{0,5.3,11},{2.6,2.38,11.9},Life::Whale);
-        add(2,oval_,bone_,{0,4.69,11.9},{2.37,1.26,8.8},Life::Whale);
-        for(double side:{-1.,1.}){
-            add(2,oval_,dark_,{side*1.49,5.21,5.38},{3.55,.21,1.66},Life::Whale,1,{0,side*.34,0});
-            add(2,oval_,dark_,{side*2.15,4.53,12},{3.64,.31,1},Life::Whale,0,{0,-side*.47,side*-.31});
-        }
-    }
-    void aircraft(){
-        for(int i=0;i<4;i++)for(int j=0;j<16;j++){
-            auto ring=[&](double a){return P{std::cos(a),1.04+.91*std::sin(a),4.26+i*1.2};};
-            rail(3,ring(j*XM_PI/8.),ring((j+1)*XM_PI/8.),.044,bone_);
-        }
-        add(3,oval_,bone_,{0,1,3.91},{2.09,1.81,2.55});
-        add(3,oval_,blue_,{0,.79,3.79},{2.17,1.09,2.56});
-        add(3,box_,blue_,{0,.39,6},{1.79,.36,3.96});
-        add(3,box_,bone_,{0,1.92,6.77},{1.05,.084,2.32});
-        for(double side:{-1.,1.}){
-            add(3,box_,bone_,{side*3.37,.72,5.72},{5.47,.265,2.21},Life::Still,0,{0,-side*.12,0});
-            add(3,box_,blue_,{side*5.75,.72,6},{.77,.29,2.25},Life::Still,0,{0,-side*.12,0});
-            add(3,box_,blue_,{side*.93,.88,6},{.11,.62,3.88});
-            P hub{side*2.31,1.05,3.72};
-            add(3,oval_,blue_,hub+P{0,0,.91},{1.19,1.19,2.17});
-            for(int i=0;i<3;i++){
-                double a=i*XM_2PI/3+.24;
-                P v{std::sin(a),std::cos(a),-.17};
-                rail(3,hub,hub+v*1.31,.094,dark_);
-                rail(3,hub+v*1.31,hub+v*1.45,.094,gold_);
-            }
-            add(3,oval_,bone_,hub,{.46,.46,.59});
-        }
-        add(3,oval_,bone_,{0,1.12,8.55},{1.71,1.61,5.49});
-        add(3,box_,blue_,{0,1.25,10.65},{4.61,.15,1.21});
-        add(3,box_,blue_,{0,1.96,10.65},{.14,2.09,1.18});
-        for(int i=0;i<17;i++)add(3,blade_,mint_,{.46*std::sin(i*2.39),2,4.72+.59*std::cos(i*2.39)},
-            {.105,3.8+std::sin(i*2.77),.11},Life::Frond,float(i));
-        for(int j=0;j<9;j++)add(3,shell_,pearl_,{.31+.036*j,.059+.04*std::sin(j*.4),1.49},
-            {.068,.084,.116},Life::Crab,float(j));
-    }
+
     P Floor(P p)const{
         if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(p))return *floor;
         if(auto hit=surface_.RadialContact(p))return *hit;
@@ -228,7 +166,9 @@ class MarineLife {
             if(!o.buried&&o.held<0&&d<best){h.hold=i;best=d;}
         }
         if(h.hold>=0)loose_[h.hold].held=side;
-        else for(const auto& g:grips_){
+        else if(const auto q=surfacePoint(h.point,.23)){
+            h.hold=-2;h.anchor=*q;
+        }else for(const auto& g:grips_){
             P q=MarineContact::Nearest(h.point,g.a,g.b);
             double d=(h.point-q).Length()-g.radius;
             if(d<best){best=d;h.hold=-2;h.anchor=q+unit(h.point-q)*g.radius;}
@@ -244,8 +184,8 @@ class MarineLife {
         const auto base=region->Position(uv,region->soil.Height(uv));
         if((h.point-base).Length()>.26)return;
         h.point=base+region->up*.028;
-        if(MarineContact::Rake(region->patch,region->patch.Key(uv),dt)>.0001&&clock_-silt_.when>.12){
-            h.buzz=.26f;silt_={h.point,region->up,clock_};
+        if(MarineContact::Rake(region->patch,region->patch.Key(uv),dt)>.0001&&clock_-lastSand_>.12){
+            h.buzz=.26f;lastSand_=clock_;cloud_[cohort_++%12]={h.point,region->up,clock_};
             ActivePlanetSoil->Ring(*region,uv,.22);
         }
     }
@@ -285,8 +225,7 @@ public:
             st.up=body.Up(q);st.right=chart.east;st.forward=cross(st.right,st.up);
             st.bottom=Floor(q);
         }
-        silt_.point=station_[1].bottom;
-        build(scene);reef();wreck();aircraft();
+        make(scene);
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
         std::vector<WorldObject> objects;
         for(auto& part:parts_)objects.push_back(part.object);
@@ -294,8 +233,18 @@ public:
         for(size_t i=0;i<ids.size();++i)parts_[i].id=ids[i];
     }
     bool Swimming()const{return swimming_;}
+    std::optional<P> WhalePosition()const{return whale_;}
+    std::array<float,2> HandWash()const{
+        std::array<float,2> out{};
+        for(int i=0;i<2;i++)if(swimming_&&hands_[i].tracked){
+            const auto& w=ripple_[i];
+            out[i]=float(w.velocity.Length()*std::exp(-6.*(clock_-w.when)));
+        }
+        return out;
+    }
     void Reset(){
         for(auto& h:hands_){release(h);h={};}
+        for(auto& w:ripple_)w={};
         velocity_={};diving_=swimming_=false;pitch_=0;
     }
     bool Control(FrameInput& in,const Pose& raw,const Pose& previous,SolarPassage& rig,
@@ -305,9 +254,16 @@ public:
         P head=rig.WorldHead();
         const auto* site=MarineSurvey::Find(head-body.center);
         if(!site&&!start){Reset();stage_=0;return false;}
+        // Leave all pedestrian controls, tools and hand poses to the base
+        // session until the foot of the body is actually over the sea.
+        if(!start&&!swimming_&&(body.Altitude(head)>1.7||body.Altitude(Floor(head))>=0.))return false;
         const bool next=in.Pressed(a.vehicleRearBrake,1),back=in.Pressed(a.shuttle,1);
-        if(start||next||back){
-            arrive(rig,raw,start?0:stage_+(next?1:-1));
+        if(start){
+            arrive(rig,raw,0);
+            return true;
+        }
+        if(next||back){
+            arrive(rig,raw,stage_+(next?1:-1));
             in.State(a.equipRightTool).pressed[1]=false;
             in.State(a.shuttle).pressed[1]=false;
             in.State(a.vehicleRearBrake).pressed[1]=false;
@@ -361,7 +317,7 @@ public:
             if(!closed)release(h);
             h.closed=closed;
             if(h.hold==-2){
-                pull=pull-delta*TreeClimbing::TractionGain();++pinned;
+                pull=pull-delta*2.5;++pinned;
                 h.point=h.anchor;
             }else if(h.hold<0){
                 if(scoop&&dt>0)sift(h,dt);
@@ -383,6 +339,11 @@ public:
         if(!diving_){
             head=head+up*(.038+.34*wave-body.Altitude(head));
             velocity_=velocity_-up*dot(velocity_,up);
+        }
+        if(auto hit=surfacePoint(head,.166)){
+            const auto normal=unit(head-*hit);
+            head=*hit+normal*.166;
+            velocity_=velocity_-normal*std::min(0.,dot(normal,velocity_));
         }
         const double gap=body.Altitude(head)-body.Altitude(Floor(head));
         if(gap<.33){head=head+up*(.33-gap);velocity_=velocity_-up*std::min(0.,dot(velocity_,up));}
@@ -412,7 +373,7 @@ public:
         }
         f.rightTool=RightHandTool::Empty;
     }
-    void Tick(WorldRegistry& world,const FrameInput& in){
+    void Tick(WorldRegistry& world,const FrameInput& in,double focal,double pixels){
         const double now=in.worldTime>=0.?in.worldTime:in.time;
         const double dt=std::clamp(now-previousTime_,0.,.05);
         previousTime_=now;
@@ -420,7 +381,7 @@ public:
         if(dt==0)return;
         clock_+=dt;
         const auto& body=surface_.body;
-        changes_.clear();
+        changes_.clear();whale_.reset();
         for(auto& item:loose_){
             if(item.held>=0){
                 const auto next=hands_[item.held].point;
@@ -440,79 +401,113 @@ public:
             const double gap=dot(item.p-bed,up)-item.radius;
             if(gap<0){item.p=item.p-up*gap;item.v=(item.v-up*dot(item.v,up))*.72;}
         }
-        const double t=std::fmod(now,120.*std::numbers::pi);
-        const P fishBase{1.16*std::sin(t*.7),.13*std::sin(t*1.3),.45*std::cos(t*.7)};
-        P flee{};
-        for(const auto& h:hands_)if(swimming_&&h.tracked){
-            const P diff=station_[1].point(P{0,.88,1.85}+fishBase+fishOffset_)-h.point;
-            flee=flee+unit(diff)*std::max(0.,1.-diff.Length());
+        const double t=clock_;
+        const auto reefRange=(eye-station_[1].point({1.05,.79,1.15})).Length();
+        const bool showBuds=Mg2Refine(.017,std::max(.001,reefRange-1.32),focal,pixels*(budsVisible_?.91:1.));
+        if(showBuds!=budsVisible_){
+            budsVisible_=showBuds;
+            for(size_t i=polypStart_;i<polypEnd_;i++){
+                auto& part=parts_[i];part.object.enabled=showBuds;
+                changes_.push_back({part.id,part.object});
+            }
         }
-        fishOffset_=MarineContact::Limit(fishOffset_*std::exp(-2.*dt)+P{dot(flee,station_[1].right),0,dot(flee,station_[1].forward)}*(dt*5),.62);
-        for(auto& part:parts_){
-            if(part.kind==Life::Still)continue;
-            auto& o=part.object;const auto& s=station_[part.station];
-            if((eye-s.bottom).Length()>64.&&part.kind!=Life::Loose&&part.kind!=Life::Silt)continue;
-            P local=part.local,spin{};double a=part.phase;
-            switch(part.kind){
-            case Life::Frond:{
-                auto w=wake(s.point(local));
-                spin={.12*std::sin(t*1.51+a)+dot(w,s.forward),a,.18*std::sin(t*1.2+a)-dot(w,s.right)};
-                const double half=.5*o.scale.y;
-                local=local+P{-half*std::sin(spin.z),-.5*half*(spin.x*spin.x+spin.z*spin.z),half*std::sin(spin.x)};
-                break;}
-            case Life::Fish:case Life::Tail:{
-                const double yaw=std::atan2(1.16*std::cos(t*.7),-.45*std::sin(t*.7));
-                const P center{0,.88,1.85};
-                local=center+fishBase+fishOffset_+D(TransformDirection(F(local-center),XMMatrixRotationY(float(yaw))));
-                spin.y=yaw+(part.kind==Life::Tail?.63*std::sin(11*t):0.);
-                break;}
-            case Life::Arm:{
-                const double u=(int(a)%10+1)/9.,angle=std::floor(a/10.)*.785398+.27*std::sin(t+u*4);
-                const auto bend=wake(s.point(local));
-                local=local+P{std::sin(angle)*u*.82,-.47*u+.062*std::sin(5*u+t),std::cos(angle)*u*.82}
-                    +P{dot(bend,s.right),.28*std::abs(dot(bend,s.up)),dot(bend,s.forward)}*(u*.22);
+        for(auto& animal:fauna_){
+            if(animal.kind==Life::Still)continue;
+            const auto& st=station_[animal.site];
+            const double range=(eye-st.point(animal.centre)).Length();
+            if(range>72.&&animal.loose<0)continue;
+            if(range>22.&&t-animal.lastPose<1./24.&&animal.loose<0)continue;
+            animal.lastPose=t;
+            P local=animal.centre,spin{};
+            const auto toLocal=[&](P v){return P{dot(v,st.right),dot(v,st.up),dot(v,st.forward)};};
+            const auto flow=toLocal(wake(st.point(local)+st.up*.51));
+            double power=1.;
+            switch(animal.kind){
+            case Life::Whale:case Life::Shark:case Life::Tuna:case Life::Reef:{
+                const bool large=animal.kind==Life::Whale,small=animal.kind==Life::Reef,shark=animal.kind==Life::Shark;
+                const double u=large?9.5:small?1.03:shark?3.9:5.75;
+                const double v=large?4.1:small?.51:shark?2.9:2.35;
+                const double d=large?.167:small?.92:shark?.38:.65;
+                double a=d*t+animal.site*2.63+(shark?1.1:0.)+.067*std::sin(d*t*3.);
+                local=local+P{u*std::sin(a),(large?.71:small?.16:.34)*std::sin(2*a+.4),v*std::cos(a)};
+                P separation{};
+                const double safe=large?3.8:small?.92:1.67;
+                auto avoid=[&](P other){
+                    const P delta=st.point(local+animal.flee)-other;
+                    separation=separation+unit(delta)*satResponse(delta.Length()/safe);
+                };
+                avoid(eye);
+                for(auto& h:hands_)if(h.tracked&&swimming_)avoid(h.point);
+                auto prior=animal.flee;
+                animal.flee=MarineContact::Limit(prior*std::exp(-dt*.93)+toLocal(separation)*(dt*safe*1.85),safe*.91);
+                animal.flee.y=std::clamp(animal.flee.y,-.24,.39);
+                local=local+animal.flee;
+                auto tangent=P{d*u*std::cos(a),0,-d*v*std::sin(a)}+(animal.flee-prior)*(1./dt);
+                spin={-.077*std::cos(2*a+.4),std::atan2(tangent.x,tangent.z),.117*std::sin(a+.12)};
+                power=std::clamp(.81+.24*std::sin(a*1.73)+animal.flee.Length()*.55,.47,1.42);
                 break;}
             case Life::Bell:
-                local=local+P{.29*std::sin(t*.7),.2*std::sin(t*1.53),.17*std::cos(t*.78)};
-                if(a)spin.z=.18*std::sin(t*2+a);else o.scale.x=o.scale.z=.55f+.063f*float(std::sin(t*3));
-                break;
-            case Life::Whale:{
-                const P center{0,5.3,11};
-                const double heading=t*.15+XM_PIDIV2;
-                local=center+P{11*std::sin(t*.15),.49*std::sin(t*.55)+a*.63*std::sin(1.1*t),4*std::cos(t*.15)}
-                    +D(TransformDirection(F(local-center),XMMatrixRotationY(float(heading))));
-                spin.y=heading;break;}
+                local=local+P{.39*std::sin(t*.82),.27*std::sin(t*1.43),.23*std::cos(t*.8)};break;
             case Life::Crab:
-                local.x+=.29*std::sin(t*.85)+.013*std::sin(t*8+a);break;
-            case Life::Silt:{
-                const double age=clock_-silt_.when;
-                if(age>1.65&&!o.enabled)continue;
-                o.enabled=age<=1.65;
-                if(o.enabled&&(silt_.point-o.origin).Length()>32.){
-                    o.origin=silt_.point;
-                    o.current.p={};
-                }
-                double radius=.032+age*.17;
-                local=age>1.65?P{0,-1,0}:P{radius*std::sin(a*2.4)+age*.083,age*(.13+.09*std::sin(a*7))-.079*age*age,radius*std::cos(a*2.4)};
-                o.scale.x=o.scale.y=o.scale.z=float(std::max(.002,.021*(1-age/1.65)));
-                break;}
+                local.x+=.24*std::sin(t*.89);break;
             default:break;
             }
-            const auto target=part.kind==Life::Loose?loose_[size_t(a)].p:
-                part.kind==Life::Silt?(o.enabled?silt_.point+unit(cross(silt_.velocity,s.forward))*local.x+
-                    silt_.velocity*local.y+unit(cross(s.right,silt_.velocity))*local.z:o.origin):s.point(local);
-            const auto diff=target-o.origin;
-            if(part.kind==Life::Loose&&(target-o.Position(o.current)).Length()<.0005)continue;
-            o.previous=o.current;o.current.p=F(diff);
-            if(part.kind!=Life::Loose){
-                const auto initial=XMMatrixRotationQuaternion(XMLoadFloat4(&part.rotation));
-                const auto turn=XMMatrixRotationRollPitchYaw(float(spin.x),float(spin.y),float(spin.z));
-                const auto localAxes=s.axes();
-                o.current.q=FromMatrix(initial*XMMatrixTranspose(localAxes)*turn*localAxes).q;
+            const P target=animal.loose<0?st.point(local):loose_[animal.loose].p;
+            if(animal.kind==Life::Whale)whale_=target;
+            const auto orientation=FromMatrix(XMMatrixRotationRollPitchYaw(float(spin.x),float(spin.y),float(spin.z))*st.axes()).q;
+            for(size_t i=1;i<animal.skeleton.size();i++){
+                auto& j=animal.skeleton[i];auto& node=poses_[animal.node+i];
+                auto f=flow;
+                if(j.drive==Pelagic::Action::Kelp||j.drive==Pelagic::Action::Arm)
+                    f=toLocal(wake(target+st.right*j.pivot.x+st.up*j.pivot.y+st.forward*j.pivot.z));
+                const auto angle=Pelagic::drive(j,t,power,f);
+                XMStoreFloat4(&node.pose.q,XMQuaternionRotationRollPitchYaw(float(-angle.x),float(-angle.y),float(angle.z)));
+                if(j.drive==Pelagic::Action::Bell){
+                    float pulse=.091f*float(std::sin(2.25*t));
+                    node.scale={1.f+pulse,1.f-pulse*1.3f,1.f+pulse};
+                }
+            }
+            for(size_t i=animal.begin;i<animal.end;i++){
+                auto& part=parts_[i];auto& o=part.object;
+                // Use the native stereo focal/error budget for the coarse skin.
+                const bool full=part.detailed!=part.distant&&Mg2Refine(.019,
+                    std::max(.01,(target-eye).Length()-7.2),focal,pixels*(o.mesh==part.detailed?.9:1.));
+                const auto mesh=full?part.detailed:part.distant;
+                if(o.mesh==mesh&&(target-o.Position(o.current)).Length()<.0002&&
+                    animal.kind!=Life::Shark&&animal.kind!=Life::Whale&&animal.kind!=Life::Tuna&&animal.kind!=Life::Reef)continue;
+                o.previous=o.current;o.current.p=F(target-o.origin);o.current.q=orientation;o.mesh=mesh;
+                changes_.push_back({part.id,o});
+            }
+        }
+        // A comb of decaying cohorts, so a held palm does not reset the cloud.
+        for(size_t i=particles_;i<parts_.size();i++){
+            auto& part=parts_[i];auto& o=part.object;
+            const auto seed=unsigned(i-particles_);
+            const auto& grain=cloud_[seed%12];
+            const double age=clock_-grain.when;
+            if(age>1.72){
+                if(!o.enabled)continue;
+                o.enabled=false;
+            }else{
+                const P n=grain.velocity;
+                const auto x=Pelagic::lateral(n),z=cross(x,n);
+                const double phase=Pelagic::noise(seed+127);
+                const double u=age+.34*phase;
+                const double a=seed*2.39996+u*.83;
+                const double r=(.087+.15*u)*std::sqrt(Pelagic::noise(seed+66));
+                const P offset=x*(r*std::sin(a)+u*.054)+n*(.018+u*(.08+.19*phase)-.089*u*u)+z*(r*std::cos(a));
+                if(!o.enabled||(grain.point-o.origin).Length()>1.){
+                    o.origin=grain.point;o.current.p=F(offset);
+                }
+                o.enabled=true;o.previous=o.current;o.current.p=F(grain.point-o.origin+offset);
+                float scale=float(.00018+(.0017+.003*phase)*satResponse(age/1.72));
+                o.scale={scale,scale,scale};
             }
             changes_.push_back({part.id,o});
         }
         if(!changes_.empty())world.ApplyBatch(changes_,{},{});
     }
+private:
+    static double satResponse(double u){return 1.-Pelagic::smooth(u);}
 };
 }

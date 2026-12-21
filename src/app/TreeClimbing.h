@@ -423,7 +423,6 @@ class TreeClimbing {
         lastHead_=TransformPoint(raw.p,rig);lastRaw_=raw;
     }
 public:
-    static constexpr float TractionGain(){return Gain;}
     enum class Result {None,Climbing,Falling,Landed};
     void Bind(const SceneData& scene,const WorldRegistry& world){
         scene_=&scene;world_=&world;wood_.clear();wood_.reserve(scene.canopy.assemblies.size());
