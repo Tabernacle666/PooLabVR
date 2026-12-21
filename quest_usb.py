@@ -19,7 +19,8 @@ APK = 'android/test/OASIS-Quest3S.apk'
 PACKAGE = 'com.oasis.maree.quest3s'
 NACRE = 'com.oasis.nacre.quest3s'
 TERRA = 'com.oasis.terra.quest3s'
-EDITIONS = (TERRA, NACRE, PACKAGE)
+HUB = 'com.oasis.hub.quest3s'
+EDITIONS = (HUB, TERRA, NACRE, PACKAGE)
 TOOLS = 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip'
 USB_HINT = ('Branche ton Quest 3S, quitte Quest Link et garde le casque éveillé. '
             'Accepte le débogage USB dans le casque, puis clique sur OK.')
@@ -178,6 +179,40 @@ class Deployment:
         if re.sub('[ _]', '', model.lower()) not in ('quest3s', 'metaquest3s') and code.lower() != 'panther':
             self.serial = None
             raise Retry(f'Appareil détecté · {model}. Branche ton Quest 3S puis clique sur OK.')
+
+    def strata(self):
+        if not self.adb:
+            self.adb = find_adb()
+        self.connect()
+        self.stage('Lecture du benchmark voxel…')
+        try:
+            text = self.call('shell', 'run-as', HUB, 'cat', 'files/strates.csv')
+        except Retry as error:
+            if any(term in str(error).lower() for term in ('unknown package', 'no such file', 'not installed')):
+                raise Retry('Lance Bench voxel depuis le portail OASIS puis clique sur OK.') from error
+            raise
+        rows = text.splitlines()
+        header = ('test,level,load,seconds,frames,fps,late,worst_ms,cpu_ms,gpu_ms,'
+                  'faces,triangles_per_eye,draws,edits,width,height,mg2_px,exit')
+        sample = re.compile(r'(facets|edits|light),[0-9],[0-9]+,[0-9]+\.[0-9]+,[0-9]+,[0-9.]+,'
+                            r'[0-9]+,[0-9.]+,[0-9.]+,[0-9.]*,(?:[0-9]+,){6}'
+                            r'[0-9]+\.[0-9],(step|saturated|stall|guard|ceiling|cancel)')
+        if (len(text) > 12000 or not 3 <= len(rows) <= 32
+                or not re.fullmatch(r'OASIS_STRATES_01,[0-9]{1,10},72,1mm', rows[0])
+                or rows[1] != header or not all(sample.fullmatch(row) for row in rows[2:])):
+            raise RuntimeError('Rapport voxel non reconnu. Copie locale conservée.')
+        path = journal().with_name('quest3s-strates.csv')
+        tmp = path.with_suffix('.tmp')
+        try:
+            tmp.write_text(text.rstrip() + '\n', encoding='ascii')
+            tmp.replace(path)
+        except PermissionError as error:
+            raise Retry('Ferme le rapport voxel puis clique sur OK.') from error
+        saturated = sum(line.endswith(',saturated') for line in rows[2:])
+        complete = rows[-1].startswith('light,') and not rows[-1].endswith((',step', ',cancel'))
+        result = f'Strates · {saturated}/3 saturés' + ('' if complete else ' · partiel')
+        log(f'{result} · {path.name}\n{text}')
+        return result
 
     def report(self):
         """Only read the last atomically published CSV. Do not touch the running game."""

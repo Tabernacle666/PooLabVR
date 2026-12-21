@@ -83,6 +83,7 @@ class Launcher:
         tk.Label(vr_header, text='VR SOLO', bg=INK, fg=MINT,
                  font=('Segoe UI', 12, 'bold')).pack(side='left')
         self.button(vr_header, 'usb-log', 'Journal USB', 9).pack(side='right', padx=4)
+        self.button(vr_header, 'voxel', 'Rapport voxel', 9).pack(side='right', padx=4)
         self.button(vr_header, 'museum', 'Rapport musée', 9).pack(side='right', padx=4)
         self.grid = tk.Frame(self.body, bg=INK)
         self.grid.pack(fill='both', expand=True)
@@ -169,7 +170,7 @@ class Launcher:
         self.buttons['next'].config(text=f'{self.page+1} / {self.last+1}   ›')
         if self.last:
             self.visible.extend(['prev', 'next'])
-        self.visible.extend(['update', 'refresh', 'quit', 'usb-log', 'museum'])
+        self.visible.extend(['update', 'refresh', 'quit', 'usb-log', 'museum', 'voxel'])
         if self.cursor not in self.visible:
             self.cursor = 'solo'
         for key in self.visible + ['prev', 'next']:
@@ -180,7 +181,7 @@ class Launcher:
                 state = self.states.get(branch)
                 disabled = (not state or self.scanning or branch in self.busy
                             or (self.active is not None and state.action == 'Jouer'))
-            elif key in ('quest', 'museum'):
+            elif key in ('quest', 'museum', 'voxel'):
                 disabled = self.active is not None or self.scanning
             elif key == 'fairlady':
                 disabled = self.active is not None
@@ -276,7 +277,7 @@ class Launcher:
             self.status.config(text='Quest 3S · ' + label)
 
         job = quest.Deployment(lambda label: self.events.put((stage, label)))
-        operation = job.report if report else job.run
+        operation = job.strata if report == 'voxel' else job.report if report else job.run
 
         def finish(f):
             error = f.exception()
@@ -303,7 +304,8 @@ class Launcher:
                     self.status.config(text='Quest 3S · ' + str(error)[-140:])
                     messagebox.showerror('OASIS · Quest 3S', str(error), parent=self.root)
             elif report:
-                self.status.config(text=f'Musée · {f.result()} · .oasis-local/quest3s-musee.csv')
+                name = 'strates' if report == 'voxel' else 'musee'
+                self.status.config(text=f'{f.result()} · .oasis-local/quest3s-{name}.csv')
                 try:
                     os.startfile(str(quest.journal().parent))
                 except OSError:
@@ -311,7 +313,7 @@ class Launcher:
             else:
                 self.quest_sent = job.target
                 self.quest_label = 'Stéréo OK · Redéployer'
-                self.status.config(text='Quest 3S · Première image soumise. Débranche quand la colonie apparaît.')
+                self.status.config(text='Quest 3S · Première image soumise. Débranche quand le portail apparaît.')
             self.draw()
 
         stage('Préparation…')
@@ -323,6 +325,8 @@ class Launcher:
         self.cursor = key
         if key == 'quest':
             return self.deploy_quest()
+        if key == 'voxel':
+            return self.deploy_quest(report='voxel')
         if key == 'museum':
             return self.deploy_quest(report=True)
         if key == 'usb-log':

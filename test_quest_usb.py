@@ -116,6 +116,12 @@ class QuestUSB(unittest.TestCase):
         op = args[3:]
         if op[:2] == ['shell', 'getprop']:
             return reply(self.model if op[2].endswith('model') else self.code)
+        if op == ['shell', 'run-as', quest.HUB, 'cat', 'files/strates.csv']:
+            if getattr(self, 'strata', ''):
+                return reply(self.strata)
+            return reply(err='No such file', code=1)
+        if op == ['shell', 'run-as', quest.HUB, 'cat', 'files/museum.csv']:
+            return reply(err='run-as: unknown package: ' + quest.HUB, code=1)
         if op == ['shell', 'run-as', quest.TERRA, 'cat', 'files/museum.csv']:
             return reply(err='run-as: unknown package: ' + quest.TERRA, code=1)
         if op == ['shell', 'run-as', quest.NACRE, 'cat', 'files/museum.csv']:
@@ -162,6 +168,32 @@ class QuestUSB(unittest.TestCase):
         self.assertEqual(self.job.run(), 'v0.7.0')
         self.assertTrue(any(c[3:] == ['shell', 'pidof', quest.NACRE] for c in self.calls))
         self.assertFalse(any('uninstall' in c for c in self.calls))
+
+    def test_hub_starts_separate_package(self):
+        ws.git(self.root, 'switch', quest.BRANCH)
+        (self.root / 'android/AndroidManifest.xml').write_text(
+            '<manifest package="com.oasis.hub.quest3s" android:versionName="0.9.0"/>')
+        self.commit()
+        ws.git(self.root, 'switch', 'integration')
+        self.expected_package = quest.HUB
+        self.assertEqual(self.job.run(), 'v0.9.0')
+        self.assertTrue(any(c[3:] == ['shell', 'pidof', quest.HUB] for c in self.calls))
+        self.assertFalse(any('uninstall' in c for c in self.calls))
+
+    def test_strata(self):
+        self.usb = 'device'
+        with self.assertRaisesRegex(quest.Retry, 'Bench voxel'):
+            self.job.strata()
+        self.strata = ('OASIS_STRATES_01,1797780000,72,1mm\n'
+                       'test,level,load,seconds,frames,fps,late,worst_ms,cpu_ms,gpu_ms,faces,triangles_per_eye,draws,edits,width,height,mg2_px,exit\n'
+                       'facets,1,2,0.5010,24,47.90,20,26.000,1.030,,20,120,1,0,1680,1760,1.1,saturated')
+        self.assertIn('1/3', self.job.strata())
+        path = quest.journal().with_name('quest3s-strates.csv')
+        self.strata = 'broken'
+        with self.assertRaises(RuntimeError):
+            self.job.strata()
+        self.assertIn('saturated', path.read_text())
+        self.assertFalse(self.installs())
 
     def test_terra_starts_separate_package(self):
         ws.git(self.root, 'switch', quest.BRANCH)
