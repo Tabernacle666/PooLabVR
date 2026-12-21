@@ -7,6 +7,8 @@
 #include <shellapi.h>
 #include <thread>
 
+namespace marine { int expedition(std::atomic<bool>&,std::atomic<bool>&); }
+
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     std::wstring worldPath,diagnosticDirectory;
     bool interactive=false,desktop=false,automatedDlss=false;
@@ -101,7 +103,9 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
     const uint32_t passageOwner=passageCalibration?0u:OASIS::Invalid;
     std::thread render([&]{
         try{
-            result=OASIS::Run(stop,frameSeen,startupProgress,window,worldPath,capturePath,interactive,desktop,
+            if(betaMode && GetEnvironmentVariableW(L"OASIS_MARINE",nullptr,0)>1)
+                result=marine::expedition(stop,frameSeen);
+            else result=OASIS::Run(stop,frameSeen,startupProgress,window,worldPath,capturePath,interactive,desktop,
                 automatedDlss,solarCalibration,shuttleCalibration,passageOwner,building,buildingLoop,mg2);
         }catch(const std::exception& error){
             char line[640];

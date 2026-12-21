@@ -142,7 +142,7 @@ try {
     New-Item -ItemType Directory -Force -Path (Join-Path $repo '.oasis-local') | Out-Null
     if ($Mode -in @('target','beta')) {
         # Free play: no diagnostic directory, automatic capture or session commit.
-        if ($Mode -eq 'beta' -and !$Mg2Review) {
+        if ($Mode -eq 'beta' -and !$Mg2Review -and $env:OASIS_MARINE -ne '1') {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
             if ($PlanetBenchmarkKm -gt 0) {

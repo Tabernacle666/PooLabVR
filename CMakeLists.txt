@@ -217,6 +217,8 @@ function(shader source entry profile)
     set(SHADER_OUTPUTS ${SHADER_OUTPUTS} "${output}" PARENT_SCOPE)
 endfunction()
 
+shader(marine.hlsl MarineVS vs_6_6)
+shader(marine.hlsl MarinePS ps_6_6)
 shader(room_probes.hlsl UpdateRoomProbes cs_6_6)
 shader(mg2_select.hlsl Mg2PrepareMain cs_6_6)
 shader(mg2_select.hlsl Mg2SelectDispatch cs_6_6)
@@ -477,7 +479,7 @@ FetchContent_MakeAvailable(oasis_json)
 target_link_libraries(Core PRIVATE nlohmann_json::nlohmann_json)
 add_executable(OASIS WIN32
     src/core/building/BuildingPlan.cpp src/core/building/BuildingGeometry.cpp src/app/BuildingSession.cpp src/app/ArchitecturalAggregate.cpp
-    src/app/main.cpp src/app/AppSession.cpp src/app/Mg2Catalog.cpp src/app/Mg2Runtime.cpp src/app/OrganicForest.cpp src/app/ForestPopulation.cpp src/app/VrInputMapping.cpp src/app/OrbitTool.cpp src/app/Feedback.cpp src/app/FeedbackProfiles.cpp src/app/MaterialProfiles.cpp src/app/AudioClip.cpp  
+    src/app/main.cpp src/app/marine/Expedition.cpp src/app/AppSession.cpp src/app/Mg2Catalog.cpp src/app/Mg2Runtime.cpp src/app/OrganicForest.cpp src/app/ForestPopulation.cpp src/app/VrInputMapping.cpp src/app/OrbitTool.cpp src/app/Feedback.cpp src/app/FeedbackProfiles.cpp src/app/MaterialProfiles.cpp src/app/AudioClip.cpp
     src/app/VehicleEngineDsp.cpp src/app/VehicleEngineAudio.cpp
     src/app/ShuttlePilot.cpp src/app/ShuttleVisuals.cpp src/app/ShuttleWake.cpp src/app/ShuttleAudio.cpp src/core/shuttle/PropulsionVaisseau.cpp
     src/app/DesktopInput.h src/app/DesktopOutput.h)
