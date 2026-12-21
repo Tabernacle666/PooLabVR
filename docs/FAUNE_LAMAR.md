@@ -12,7 +12,7 @@ Cette branche démarre sur une colline dans le secteur de Lamar, Yellowstone (44
 
 En mode piéton, **X** sur le contrôleur gauche fige et relance la course, les particules du troupeau, le vent de la prairie, les contacts et le son du troupeau. La tête et le déplacement restent libres. Le clic du stick droit bascule la gravité. La navigation et les grips reprennent les commandes du moteur. Le chantier, les véhicules et leurs commandes restent disponibles dans les modes d’origine.
 
-Le premier rang passe au niveau de la butte après une dizaine de secondes. Le cortège continue environ quatre minutes à 218 000 têtes et environ 35 minutes à deux millions. Observer la lisière dans le sens de la course et traverser en diagonale. Pour voir les empreintes fendues, descendre à quelques mètres du sol et suspendre le galop. Après le passage, le terrain peut encore charger les empreintes correspondant à la nouvelle position de la caméra.
+Le départ est à 60 m de la première file, environ 12 m au-dessus du terrain de cette file. La hauteur d’herbe varie de 1,05 à 1,53 m dans la prairie et diminue sur la butte. Le premier rang passe au niveau de la butte après une dizaine de secondes. Le cortège continue environ quatre minutes à 218 000 têtes et environ 35 minutes à deux millions. Observer la lisière dans le sens de la course et traverser en diagonale. Pour voir les empreintes fendues, descendre à quelques mètres du sol et suspendre le galop. Après le passage, le terrain peut encore charger les empreintes correspondant à la nouvelle position de la caméra.
 
 ## Références et choix
 
@@ -36,4 +36,4 @@ Les lignes `lamar` du journal donnent la population logique, les animaux soumis 
 
 ## Test autonome
 
-Compiler `tools/test_lamar.cpp` en C++20 et lui passer le chemin du répertoire Earth extrait par le build. Il vérifie le comptage, la requête locale contre le parcours exhaustif, la pause, les appuis, les maillages, le relief, la saturation sonore, les délais de retour et la conservation du volume déplacé.
+Compiler `tools/test_lamar.cpp` en C++20 et lui passer le chemin du répertoire Earth extrait par le build. Il vérifie le comptage, la requête locale contre le parcours exhaustif, la pause, les appuis, les maillages, le relief, douze lignes de vue à 1,42 m du sol, la saturation sonore, les délais de retour et la conservation du volume déplacé.

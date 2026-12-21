@@ -216,10 +216,17 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const XMFLOAT3 pos{float(px),float(py),float(pz)};
                 if(!std::isfinite(pos.y)||(!FirstPlanetReception&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
                 EarthCover crop=EarthCover::None;
+                float prairieHeight=.15f;
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     const auto geo=ActiveEarthAtlas->At(relative);
                     if(!geo.Grass())continue;
+                    if(Lamar::population){
+                        static const LamarValley valley;
+                        const auto p=valley.Local(relative);
+                        if(std::abs(p.x)<26000.&&p.z> -750.&&p.z<Lamar::width+700.)
+                            prairieHeight=float(Lamar::PrairieHeight(p.x,p.z,random(seed,91u)));
+                    }
                     if(ReceptionHasCrops()){
                         if(!KenogamiSurvey::InArea(relative)||
                            !KenogamiSurvey::CropHeight(geo.land)||geo.bank> -5.f)continue;
@@ -234,7 +241,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 // This is a world-space habitat field, not a camera distance fade.
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float height=Lamar::population?1.05f+.48f*random(seed,91u):crop!=EarthCover::None?KenogamiSurvey::CropHeight(crop):FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                const float height=Lamar::population?prairieHeight:crop!=EarthCover::None?KenogamiSurvey::CropHeight(crop):FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
                 if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;

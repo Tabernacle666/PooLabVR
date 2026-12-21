@@ -11,7 +11,14 @@ inline constexpr double latitude=44.910, longitude=-110.220;
 inline constexpr unsigned lanes=512, block=8;
 inline constexpr double speed=12., spacing=6.4, breadth=3.1, width=lanes*breadth;
 inline constexpr double start=-118., stride=5.72, stance=.205;
-inline constexpr double hillZ=-88.;
+// The native 50 m terrain lattice places the visible crest 28 m forward
+// of the analytic summit. Keep the observer on the valley side of this crest.
+inline constexpr double knollZ=-88.,hillZ=-60.;
+inline double PrairieHeight(double x,double z,double random){
+    const double tall=1.05+.48*random;
+    const double t=std::clamp(std::max(std::abs(x)/136.,(z-hillZ-17.)/46.),0.,1.);
+    return std::lerp(.16+.1*random,tall,t*t*(3.-2.*t));
+}
 inline constexpr double tau=6.283185307179586;
 inline double Rate(double distance,double focal){
     return std::clamp(speed*focal/(1.1*std::max(.1,distance)),24.,72.);
@@ -85,7 +92,7 @@ inline double Dry(double x,double z){
     return std::clamp(.48+.38*std::sin(.037*x+.021*z)+.28*std::cos(.067*z-.019*x),0.,1.);
 }
 inline double Knoll(double x,double z){
-    const double r=x*x/(110.*110.)+(z-hillZ)*(z-hillZ)/(74.*74.);
+    const double r=x*x/(110.*110.)+(z-knollZ)*(z-knollZ)/(74.*74.);
     const double t=std::max(0.,1.-r);
     return 24.*t*t;
 }

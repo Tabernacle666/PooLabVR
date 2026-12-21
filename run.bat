@@ -18,10 +18,15 @@ for /L %%N in (1,1,10) do if "%~2"=="%%N" (
     set "OASIS_LAUNCH_SECOND="
     goto launch
 )
+goto invalid
 :herd
 if not "%~3"=="" goto invalid
 set "OASIS_BISONS=218000"
 if not "%~2"=="" set "OASIS_BISONS=%~2"
+for /f "eol=0 delims=0123456789" %%N in ("%OASIS_BISONS%") do goto invalid
+if "%OASIS_BISONS:~0,1%"=="0" goto invalid
+if not "%OASIS_BISONS:~7%"=="" goto invalid
+if %OASIS_BISONS% GTR 2000000 goto invalid
 set "OASIS_LAUNCH_FIRST="
 set "OASIS_LAUNCH_SECOND="
 goto launch

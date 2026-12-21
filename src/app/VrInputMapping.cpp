@@ -641,7 +641,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         climbing_.ReleaseForRespawn();
         shuttleSeatTransition_=shuttleReturn_=shuttleCancel_=false;
         tubeInside_=tubeExitPending_=false;
-        betaPosture_=0;betaPostureOffset_=0.f;buildingGravity_=true;
+        betaPosture_=0;betaPostureOffset_=0.f;buildingGravity_=!Lamar::population;
         if(building_)building_->ResetVrBody();
         if(orbit_){orbit_->Suspend();orbit_->SetOrganicContext(false);}
         SetInitialPose(*respawnPending_);respawnPending_.reset();

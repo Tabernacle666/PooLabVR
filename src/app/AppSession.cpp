@@ -4095,9 +4095,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         wchar_t herd[24]{};
         const auto requested=GetEnvironmentVariableW(L"OASIS_BISONS",herd,24u);
         if(requested){
+            if(requested>=24)Fail("Bisons: 1..2000000");
             wchar_t* end=nullptr;
             const auto count=std::wcstoul(herd,&end,10);
-            if(requested>=24||!count||count>2000000||*end)Fail("Bisons: 1..2000000");
+            if(!count||count>2000000||*end)Fail("Bisons: 1..2000000");
             Lamar::population=unsigned(count);
         }
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));

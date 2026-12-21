@@ -74,6 +74,23 @@ int main(int argc,char** argv){
     auto a=floor(0,hillZ),b=floor(0,0);
     std::cout<<"Eye hill "<<planet.body.Altitude(a)<<" m, leading lane "<<planet.body.Altitude(b)<<" m\n";
     assert(planet.body.Altitude(a)>planet.body.Altitude(b)+5.);
+    // Check line of sight on the actual triangulated ground. Sampling the
+    // analytic height alone would allow the starting eye behind the crest.
+    const auto camera=a+planet.body.Up(a)*1.42;
+    double clearance=1000.;
+    for(double x:{-115.,-30.,0.})for(double z:{1.5,35.,150.,350.}){
+        const auto target=floor(x,z)+v.up*1.88;
+        const double len=(target-camera).Length();
+        for(double d=1.;d<len-2.;d+=1.){
+            const auto p=camera+(target-camera)*(d/len);
+            const auto q=v.Local(p-planet.body.center);
+            const auto bed=floor(q.x,q.z);
+            const auto grass=atlas.At(p-planet.body.center).Grass()?PrairieHeight(q.x,q.z,1.):0.;
+            clearance=std::min(clearance,q.y-planet.body.Altitude(bed)-grass);
+        }
+    }
+    std::cout<<"Valley clearance "<<clearance<<" m"<<std::endl;
+    assert(clearance>0.);
     auto paths=Paths(a,20.,population,planet.body);
     auto huge=Paths(a,20.,2000000,planet.body);
     for(unsigned j=0;j<4;++j){
