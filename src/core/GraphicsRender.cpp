@@ -172,6 +172,12 @@ float Halton(uint32_t index,uint32_t base){
             const auto east=EarthGeo::LongitudeEast(EarthGeo::Geographic(skyUp).lon);
             const WorldPoint north{east.y*skyUp.z-east.z*skyUp.y,east.z*skyUp.x-east.x*skyUp.z,east.x*skyUp.y-east.y*skyUp.x};
             auto local=BetaSunPosition({},lightTime);
+            // At validation noon use the local meridian, so the sun remains
+            // above the horizon when flying to a different part of Earth.
+            if(xr.input.smokeAxes[1].w>0.f&&atmosphere.skyMode==1.f){
+                const float s=BetaSunDistance/std::sqrt(1.f+.88f*.88f);
+                local={0.f,s,.88f*s};
+            }
             // Barren-biome artistic daylight: retain night/twilight and azimuth,
             // soften high noon into oblique, readable light without changing relief.
             if(xr.input.earthBarrenKind&&local.y>BetaSunDistance*.42f){
@@ -722,6 +728,33 @@ float Halton(uint32_t index,uint32_t base){
             const auto phases=uint32_t(std::ceil(8.f/(scale*scale)));
             const auto sample=uint32_t(frameNumber%phases)+1u;
             c.dlssJitter={Halton(sample,2)-.5f,Halton(sample,3)-.5f,0.f,0.f};
+        }
+        if(xr.input.smokeAxes[1].w>0.f){
+            const auto& in=xr.input;
+            std::copy(in.smokeAxes.begin(),in.smokeAxes.end(),c.smokeAxes);
+            std::copy(in.flameSources.begin(),in.flameSources.end(),c.flameSources);
+            c.smokeAxes[0].w=float(in.smokeCount);
+            c.smokeAxes[1].w=1.f;
+            for(uint32_t view=0;view<xr.viewCount;++view){
+                const auto& ep=xr.eyes[view];
+                const auto d=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-in.smokeOrigin;
+                const auto axis=[&](XMFLOAT4 v){return float(d.x*v.x+d.y*v.y+d.z*v.z);};
+                c.smokeEye[view]={axis(c.smokeAxes[0]),axis(c.smokeAxes[1]),axis(c.smokeAxes[2]),0.f};
+            }
+            std::copy_n(in.smokeBalls.begin(),in.smokeCount,c.smokeBalls);
+            std::memcpy(c.smokeAlpha,in.smokeAlpha.data(),in.smokeCount*sizeof(float));
+            // Exact support bounds for the whole set and runs of eight.
+            for(uint32_t group=0;group<1u+(in.smokeCount+7u)/8u;++group){
+                const auto start=group?(group-1u)*8u:0u;
+                const auto end=group?std::min(in.smokeCount,start+8u):in.smokeCount;
+                XMFLOAT4 lo{1.e20f,1.e20f,1.e20f,0},hi{-1.e20f,-1.e20f,-1.e20f,0};
+                for(auto i=start;i<end;++i){
+                    const auto b=in.smokeBalls[i];
+                    lo.x=std::min(lo.x,b.x-b.w);lo.y=std::min(lo.y,b.y-b.w);lo.z=std::min(lo.z,b.z-b.w);
+                    hi.x=std::max(hi.x,b.x+b.w);hi.y=std::max(hi.y,b.y+b.w);hi.z=std::max(hi.z,b.z+b.w);
+                }
+                c.smokeBounds[2*group]=lo;c.smokeBounds[2*group+1]=hi;
+            }
         }
         std::copy(xr.input.trenchAxes.begin(),xr.input.trenchAxes.end(),c.trenchAxes);
         std::copy(xr.input.trenchRipples.begin(),xr.input.trenchRipples.end(),c.trenchRipples);

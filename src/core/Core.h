@@ -118,6 +118,12 @@ struct FrameInput {
     XMFLOAT3 earthGustDirection{};
     bool earthSurface{},earthBareTerrain{}; // planetary local sky and clear barren-biome validation
     float forestGroundY{};
+    WorldPoint smokeOrigin{};
+    std::array<XMFLOAT4,3> smokeAxes{};
+    std::array<XMFLOAT4,2> flameSources{};
+    std::array<XMFLOAT4,256> smokeBalls{};
+    std::array<float,256> smokeAlpha{};
+    uint32_t smokeCount{};
     WorldPoint trenchOrigin{};
     std::array<XMFLOAT4,3> trenchAxes{};
     std::array<XMFLOAT4,8> trenchRipples{};

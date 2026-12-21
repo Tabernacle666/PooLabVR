@@ -7,9 +7,11 @@ namespace OASIS::Yard {
 using namespace Matter;
 // Merge exactly four by four ownership tiles on the +Y face. The surrounding
 // 14 m of island soil keep the working area clear of all transport boundaries.
-// The prepared yard now occupies 111 groups. Keep 17 more for edits
+// The prepared yard now occupies 120 groups. Keep 17 more for edits
 // and reserve a successor page for each additional visible group.
-inline constexpr unsigned ExtraGroups=48;
+inline constexpr unsigned ExtraGroups=57;
+inline constexpr double FireX=-13.,FireZ=-22.,SandHeight=.14;
+inline constexpr double SandX=-10.,SandZ=-26.,SandHalf=6.;
 constexpr double Span=128.,Mid=Span/2.,HalfPad=50.;
 inline WorldPoint Centre(){
     static const WorldPoint centre=[]{
@@ -68,6 +70,7 @@ inline bool StockGroup(double x,double z){
         const double dz=std::max(0.,std::abs(z-pile.z)-2.);
         return dx*dx+dz*dz<pile.radius*pile.radius;
     };
+    if(std::max(std::abs(x-SandX),std::abs(z-SandZ))<SandHalf)return true;
     if(YardTrench::Apron(x+Mid,z+Mid)<3.5)return true;
     if(covers(Backfill)||covers(Quarry)||(std::abs(x-6.)<=4.5&&std::abs(z+30.6)<=4.4))return true;
     for(const auto& pile:Stocks)if(covers(pile))return true;
@@ -76,6 +79,17 @@ inline bool StockGroup(double x,double z){
 inline void Install(SoilPatch& patch){
     patch.EnableHandlingYard();
     const double step=patch.CellSize();
+    // A removable sand layer on the apron, with a stable sloping lip.
+    const auto lo=patch.Key({Mid+SandX-SandHalf,Mid+SandZ-SandHalf});
+    const auto hi=patch.Key({Mid+SandX+SandHalf,Mid+SandZ+SandHalf});
+    for(auto y=lo.y;y<hi.y;++y)for(auto x=lo.x;x<hi.x;++x){
+        const double edge=SandHalf-std::max(std::abs((x+.5)*step-Mid-SandX),std::abs((y+.5)*step-Mid-SandZ));
+        SoilColumn sand{};
+        sand.thicknessM=std::min(SandHeight,edge*.65);
+        sand.history=BedHistory(Bed::Sand);
+        sand.layered=true;
+        patch.PlaceStock({x,y},sand);
+    }
     // Leave the twelve labelled ATV specimens unchanged.
     for(int y=310;y<358;++y)for(int x=675;x<725;++x){
         SoilColumn earth=patch.Read({x,y});

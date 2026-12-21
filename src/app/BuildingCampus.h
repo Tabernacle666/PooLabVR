@@ -1,5 +1,6 @@
 #pragma once
 #include "HandlingYard.h"
+#include "Smoke.h"
 #include "EarthSoilAdmission.h"
 #include "BuildingSession.h"
 #include "PermanentTerrain.h"
@@ -15,6 +16,36 @@
 
 namespace OASIS {
 class BuildingCampus {
+    Smoke::Field smoke_;
+    void SmokeFrame(FrameInput& input,const EarthSoilAdmission::Region& r){
+        const Matter::Tangent2 mid{Yard::Mid+Yard::FireX,Yard::Mid+Yard::FireZ};
+        const double base=r.Ground(mid)+Yard::SandHeight;
+        input.smokeOrigin=r.Position(mid,base);
+        const auto axis=[](WorldPoint v){return XMFLOAT4{float(v.x),float(v.y),float(v.z),0.f};};
+        input.smokeAxes={axis(r.east),axis(r.up),axis(r.north)};
+        input.smokeAxes[1].w=1.f;
+        if(smoke_.sources.empty()){
+            for(float x:{-1.f,1.f}){
+                const float y=float(r.Ground({mid.x+x,mid.y})+Yard::SandHeight-base);
+                smoke_.sources.push_back({x,y+.37f,0.f});
+            }
+        }
+        const double now=input.worldTime>=0.?input.worldTime:input.time;
+        smoke_.advance(now);
+        for(size_t i=0;i<smoke_.sources.size();++i){
+            const auto p=smoke_.sources[i];
+            input.flameSources[i]={p.x,p.y-.37f,p.z,float(std::fmod(now,1024.))};
+        }
+        // Sort a copy for ray rejection. Never reorder the simulation.
+        auto sorted=smoke_.live;
+        std::sort(sorted.begin(),sorted.end(),[](const auto& a,const auto& b){return a.p.x+a.p.y<b.p.x+b.p.y;});
+        if(sorted.size()>input.smokeBalls.size())Fail("Smoke frame capacity exceeded");
+        for(const auto& a:sorted){
+            const auto i=input.smokeCount++;
+            input.smokeBalls[i]={a.p.x,a.p.y,a.p.z,a.radius};
+            input.smokeAlpha[i]=a.alpha;
+        }
+    }
     std::array<std::unique_ptr<BuildingSession>,5> letters_;
     WorldRegistry* world_{};
     bool benchCampusEnabled_{true};
@@ -480,6 +511,10 @@ public:
         input.forestExterior=false;
         input.forestFogExtension={};
         input.radialAir={};
+        input.smokeCount=0;
+        input.smokeAxes={};
+        if(squareFog&&EarthFreeRoam()&&ActivePlanetSoil)
+            if(const auto* yard=ActivePlanetSoil->YardRegion())SmokeFrame(input,*yard);
         input.trenchAxes={};
         input.earthSurface=input.earthBareTerrain=false;
         input.earthBarrenKind=0;

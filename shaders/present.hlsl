@@ -1,9 +1,36 @@
 #include "common.hlsli"
+#include "smoke.hlsli"
 #include "membrane_shared.hlsli"
 #include "debris_layout.hlsli"
 #include "projectile_overlay.hlsli"
 #include "phosphor_glyphs.hlsli"
 #include "forest_fog.hlsli"
+// Emissive decorative tongues only. No heat is inferred from the image.
+float3 SmokeComposite(float3 color,float3 ray,float limit,uint view){
+    float3 o=smokeEye[view].xyz,d=SmokeVector(ray);
+    [unroll]for(uint k=0;k<2;++k){
+        float4 source=flameSources[k];
+        float3 local=o-source.xyz;
+        float along=clamp(-dot(local,d),0.f,limit);
+        float3 closest=local+d*along;
+        if(dot(closest,closest)>1.44f)continue;
+        [unroll]for(uint j=0;j<5;++j){
+            float phase=source.w*(8.f+j)+4.8f*k+2.4f*j;
+            float h=.22f+.085f*sin(phase)+.06f*cos(phase*1.61f);
+            float3 center=float3(.16f*sin(2.4f*j)+.035f*sin(phase),.15f+h,.13f*cos(2.4f*j));
+            float3 scale=rcp(float3(.105f,h,.105f));
+            float3 v=(local-center)*scale,w=d*scale;
+            float t=clamp(-dot(v,w)/dot(w,w),0.f,limit);
+            float3 radial=v+t*w;
+            float glow=saturate(1.f-dot(radial,radial));
+            color+=float3(4.f,1.2f*glow,.09f)*glow;
+        }
+    }
+    float transmission=SmokeTransmission(o,d,limit);
+    float3 ash=float3(.165f,.157f,.15f)*(.12f+.88f*SkyAmbient());
+    return lerp(ash,color,transmission);
+}
+
 struct Out {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint view:TEXCOORD1;};
 Out Fullscreen(uint id:SV_VertexID,uint view:SV_ViewID){Out o;o.uv=float2((id<<1)&2,id&2);o.position=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);o.view=view;return o;}
 float3 ACES(float3 x){return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));}
@@ -1063,6 +1090,7 @@ Present Tonemap(Out i){
         color=lerp(color,air,haze);
     }
     [branch]if(trenchAxes[1].w>0.f)color=TrenchComposite(color,ViewRay(uv,i.view),distance,i.view);
+    [branch]if(smokeAxes[1].w>0.f)color=SmokeComposite(color,ViewRay(uv,i.view),distance,i.view);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

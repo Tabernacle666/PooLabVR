@@ -240,6 +240,8 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4X4 eyeInverse[MaxViews];
     XMUINT4 mobileLamps;XMFLOAT4 roadLamp;
     XMUINT4 earthMap;XMFLOAT4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
+    XMFLOAT4 smokeEye[MaxViews],smokeAxes[3],flameSources[2];
+    XMFLOAT4 smokeBalls[256],smokeAlpha[64],smokeBounds[66];
     XMFLOAT4 trenchEye[MaxViews],trenchAxes[3],trenchRipples[8];
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);

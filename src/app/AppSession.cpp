@@ -2682,7 +2682,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     double weatherIntensityClock=0.;
     double skyClock=0.,previousSkySource=-1.;
     if(betaNight)atmosphere.skyMode=3.f;
-    else if(betaSun)atmosphere.skyMode=1.f;
+    else if(betaSun||(planetaryProjector&&atmosphere.skyMode==0.f))atmosphere.skyMode=1.f;
     float previousSkyHour=atmosphere.skyHour;
     float previousSkyMode=atmosphere.skyMode;
     double cycleSkyClock=0.;

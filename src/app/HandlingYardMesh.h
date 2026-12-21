@@ -58,6 +58,62 @@ inline const char* Glyph(char c){
     }
 }
 template<class Emit> void Signs(const PlanetSurface& surface,Emit emit){
+    // Use the same anchored geometry feed and material IDs as the yard signs.
+    const auto cross=[](WorldPoint a,WorldPoint b){
+        return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
+    };
+    const auto face=[&](WorldPoint a,WorldPoint b,WorldPoint c,WorldPoint outward,float paint){
+        auto n=cross(b-a,c-a);
+        if(EarthGeo::Dot(n,outward)<0.){std::swap(b,c);n=n*(-1.);}
+        emit(a,b,c,n*(1./n.Length()),paint);
+    };
+    const auto solid=[&](WorldPoint center,WorldPoint u,WorldPoint v,WorldPoint w,int sides,float coat,float ends){
+        auto rim=[&](int i){
+            const double angle=6.283185307179586*i/sides;
+            return u*std::cos(angle)+v*std::sin(angle);
+        };
+        for(int i=0;i<sides;++i){
+            const auto a=rim(i),b=rim(i+1);
+            face(center+a-w,center+b-w,center+b+w,a+b,coat);
+            face(center+a-w,center+b+w,center+a+w,a+b,coat);
+            face(center+w,center+a+w,center+b+w,w,ends);
+            face(center-w,center+a-w,center+b-w,w*(-1.),ends);
+        }
+    };
+    const auto e=East(),u=Up(),n=North();
+    for(double x:{-1.,1.}){
+        const auto g=surface.RadialContact(surface.body.center+Point(FireX+x,FireZ));
+        if(!g)continue;
+        const auto origin=*g+u*SandHeight;
+        for(int j=0;j<13;++j){
+            const double a=6.283185307179586*j/13.;
+            const auto radial=e*std::cos(a)+n*std::sin(a);
+            const auto tangent=n*std::cos(a)-e*std::sin(a);
+            const auto p=origin+radial*(.57+.022*std::sin(5.*j))+u*.054;
+            solid(p,radial*.122,tangent*.136,u*(.092+.024*std::cos(4.*j))+radial*.03,6,19.f,19.f);
+        }
+        for(int j=0;j<3;++j){
+            const double a=.31+2.094*j;
+            const auto axis=e*std::cos(a)+n*std::sin(a);
+            const auto side=n*std::cos(a)-e*std::sin(a);
+            solid(origin+side*.104+u*(.076+.071*j),side*.071,u*.071,axis*.37+u*.036,8,21.f,20.f);
+        }
+    }
+    // Open waiting shelter on the spawn side of the sand.
+    if(const auto g=surface.RadialContact(surface.body.center+Point(-7.,-34.))){
+        const auto box=[&](double x,double y,double z,double dx,double dy,double dz,float paint){
+            solid(*g+e*x+u*y+n*z,e*dx+n*dz,n*dz-e*dx,u*dy,4,paint,paint);
+        };
+        for(double side:{-1.,1.}){
+            for(double z:{-.65,.65})box(side*1.46,1.1,z,.045,1.22,.045,19.f);
+            box(side*1.46,.52,0.,.04,.51,.65,23.f);
+            box(side*.93,.18,-.32,.05,.31,.18,19.f);
+        }
+        box(0.,.47,-.32,1.25,.045,.22,21.f);
+        box(0.,.79,-.57,1.25,.17,.035,21.f);
+        box(0.,2.33,0.,1.62,.09,.83,23.f);
+        box(0.,2.31,.84,1.6,.04,.012,24.f);
+    }
     constexpr Stock marker{YardTrench::X-Mid+5.8,-YardTrench::HalfLength,0.,0.,"EAU 2 M",Bed::Asphalt};
     for(size_t i=0;i<=std::size(Stocks);++i){
         const bool trench=i==std::size(Stocks);
