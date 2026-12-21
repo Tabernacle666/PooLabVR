@@ -36,12 +36,12 @@ struct Save {
         return !ec;
     }
     void open(Ride& r,const fs::path& root){
-        dir=root/"nacre-v1";
+        dir=root/"terra-v1";
         std::error_code ec;
         fs::create_directories(dir,ec);
         if(ec){r.saveError=true;return;}
         State s{};
-        if(read(dir/"ride",s)&&std::abs(s.x)<=1e7&&std::abs(s.z)<=1e7&&
+        if(read(dir/"ride",s)&&s.x>=-Terra::R&&s.x<=5*Terra::stride+Terra::R&&std::abs(s.z)<=Terra::R&&
            std::abs(s.yaw)<=3.142&&std::isfinite(s.phase)){
             r.red.x=s.x;r.red.z=s.z;r.red.yaw=s.yaw;r.phase=s.phase;r.cockpit=s.cockpit==1;
             for(int i=0;i<Ride::Count;i++)r.value[i]=std::clamp(s.settings[i],Ride::dial[i].low,Ride::dial[i].high);

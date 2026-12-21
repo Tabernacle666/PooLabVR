@@ -1,10 +1,41 @@
-# OASIS Nacre · Quest 3S autonome
+# OASIS Terra · Quest 3S autonome
 
 Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. Le mixeur Android AAudio applique aux sources un décalage entre les oreilles (jusqu’à 0,625 ms à 48 kHz), une différence de niveau et un filtre d’ombre de la tête. L’orientation suit le casque. C’est une approximation binaurale sans HRTF individuelle.
 
-## Nacre et le Big Red · 0.7.0
+## Terra · 0.8.0
 
-Dans `integration`, faire **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. Garder le casque éveillé jusqu’à l’apparition du Big Red. Nacre peut ensuite rouler sans le câble. Son identifiant `com.oasis.nacre.quest3s` et sa signature sont distincts de ceux de Marée 0.6. Les deux applications peuvent cohabiter. Chacune conserve ses propres données.
+Dans `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. Débrancher quand le Big Red apparaît au lac. Terra utilise `com.oasis.terra.quest3s` et une nouvelle signature de développement. Nacre et Marée gardent leurs données dans leurs propres applications. Terra démarre avec une sauvegarde indépendante.
+
+| Commande Touch | Effet |
+| --- | --- |
+| RT, LT, stick gauche | Accélérer, freiner puis reculer, tourner |
+| A, stick droit, B, X | Changer de caméra, pivoter, réaligner, regarder derrière |
+| Clic du stick gauche | Recentrage après trois secondes |
+| Poignée droite ou gauche | Monter vers l’orbite ou redescendre. Relâcher pour garder l’altitude |
+| En vol, stick gauche et stick droit | Déplacer le point de survol sur le globe et orienter la vue |
+| En vol, B | Revenir au lac de départ avec les traces intactes |
+| Y | Suspendre la conduite pour modifier le rendu. Haut et bas choisissent le réglage, gauche et droite changent la valeur. Y reprend |
+| Dans le menu, X ou B | Revenir aux réglages visuels initiaux ou accéder à Marée et au musée |
+
+Les 17 réglages comprennent la finition nacrée du Big Red, la taille de l’herbe et du feuillu, la brise et les 13 réglages de Nacre. Mettre le revêtement à zéro pour retrouver la peinture d’origine. À zéro, herbe et feuillus quittent le rendu. Les poignées déplacent le véhicule et la vue ensemble. Au sol, relâcher les gâchettes pour réarmer l’accélérateur.
+
+### Globe de validation
+
+Le rayon de 1 024 m donne 13,18 km² et un tour de 6,43 km. La simulation emploie des doubles et transporte le cap sur la sphère. Six faces servent à adresser le sol indépendamment du point de vue. Le relief suit une fonction tridimensionnelle commune à la physique et à Vulkan. Six couronnes concentriques autour du joueur ont chacune leurs coupes MG2. Leurs frontières partagées sont verrouillées. L’erreur en pixels et la focale stéréo pilotent aussi les coupes des plantes et des quatre groupes du véhicule. Le ciel conserve le panorama de Nacre près du sol.
+
+Les pneus marquent les berges, soulèvent des bourrelets et couchent l’herbe. Les cellules de 4 cm en coordonnées de face enregistrent la hauteur en millimètres. Les tuiles modifiées, les réglages et la position sont sauvegardés dans `files/terra-v1` environ toutes les deux secondes et lors d’une suspension normale. La reprise se fait à la surface, à l’arrêt. Les tuiles sont relues au lancement et résident en mémoire, avec un coût qui croît selon la surface modifiée.
+
+Le lac utilise un niveau d’eau et des ondes, avec résistance et flottaison simplifiées. Les pneus ne creusent plus sous plus de 26 cm d’eau. Les arbres sont décoratifs. La simulation hydraulique de Kénogami et les collisions avec les troncs restent hors de cette version. La cadence et la durée de préparation doivent être vérifiées sur le Quest.
+
+Contrôle hors casque dans le dossier du projet après création du dossier build
+
+```sh
+g++ -std=c++20 -O2 -pthread tests/nacre.cpp -o build/nacre && build/nacre
+```
+
+## Historique de Nacre · 0.7.0
+
+Le tableau suivant concerne la lagune initiale.
 
 | Commande Touch | Sur la membrane |
 | --- | --- |
@@ -63,7 +94,7 @@ Le rapport rassemble les paliers en mémoire dans un tableau fixe. Un travailleu
 
 ## Installation USB sous Windows avec le déployeur séparé
 
-Suivre le [guide de configuration](android/LISEZ-MOI.txt). Quitter Quest Link en gardant le câble branché et lancer **deploy.bat** depuis le dossier extrait. Le lanceur Windows embarque [l’APK signé de test](android/test/OASIS-Quest3S.apk), installe par USB et vérifie la première soumission stéréo OpenXR. Débrancher quand le Big Red apparaît. La sauvegarde reste dans les fichiers privés de l’application `com.oasis.nacre.quest3s`.
+Suivre le [guide de configuration](android/LISEZ-MOI.txt). Quitter Quest Link en gardant le câble branché et lancer **deploy.bat** depuis le dossier de la branche. Le lanceur Windows embarque [l’APK signé de test](android/test/OASIS-Quest3S.apk), installe par USB et vérifie la première soumission stéréo OpenXR. Débrancher quand le Big Red apparaît. La sauvegarde reste dans les fichiers privés de l’application `com.oasis.terra.quest3s`.
 
 Avec un lanceur OASIS configuré sur cette branche, **Compiler** appelle `build.bat` pour fabriquer le déployeur Windows `build/bin/Release/OASIS.exe` avec l’APK fourni. **Jouer** appelle `run.bat` pour installer et démarrer sur le casque. Les erreurs sont consignées dans `%LOCALAPPDATA%\OASIS\Quest3S\quest3s.log`.
 
@@ -93,7 +124,7 @@ Cette version reprend les changements d’interface de `team/torque` au commit `
 
 Installer Python 3, Git, CMake 3.24+, Ninja, un JDK 17 et le SDK Android avec plateforme 35, Build Tools 35.0.0 et NDK 27.3.13750724. Définir `ANDROID_HOME`. Lancer `build.bat source` puis `run.bat` ou directement `deploy.bat source`. Sous Linux, `python3 android/package.py` génère `build/OASIS-Quest3S.apk`. Les shaders sont inclus. Pour publier une révision, remplacer explicitement le fichier de test après compilation.
 
-La clé de développement locale est conservée dans `~/.android/oasis-nacre-test.p12` ou à l’emplacement `OASIS_DEBUG_KEY`. Elle est distincte de celle du paquet fourni. Pour mettre à jour une installation en préservant la sauvegarde, conserver la même clé. Aucune désinstallation automatique.
+La clé de développement locale est conservée dans `~/.android/oasis-terra-test.p12` ou à l’emplacement `OASIS_DEBUG_KEY`. Elle est distincte de celle du paquet fourni. Pour mettre à jour une installation en préservant la sauvegarde, conserver la même clé. Aucune désinstallation automatique.
 
 ## Référence PC sur la branche team/vulkan
 

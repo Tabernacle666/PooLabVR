@@ -35,6 +35,10 @@ void Build(Catalog& data,Mesh source,uint32_t species){
     config.simplify_dilate_borders=false;
     config.simplify_preserve_folds=true;
     clodMesh mesh{};mesh.indices=source.indices.data();mesh.index_count=source.indices.size();
+    if(!source.boundary.empty()){
+        Check(source.boundary.size()==source.vertices.size(),"mg2 boundary size");
+        mesh.vertex_lock=source.boundary.data();
+    }
     mesh.vertex_count=source.vertices.size();mesh.vertex_positions=source.vertices.front().position;mesh.vertex_positions_stride=sizeof(Vertex);
     mesh.vertex_attributes=source.vertices.front().normal;mesh.vertex_attributes_stride=sizeof(Vertex);
 

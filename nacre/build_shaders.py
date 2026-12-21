@@ -6,7 +6,7 @@ import struct
 
 root = Path(__file__).resolve().parent
 with tempfile.TemporaryDirectory() as tmp:
-    for name in ['lagoon.vert','lagoon.frag','red.vert','dusk.frag']:
+    for name in ['lagoon.vert','lagoon.frag','red.vert','dusk.frag','planet.vert','sprout.vert']:
         dest = Path(tmp)/'shader.spv'
         subprocess.run(['glslc','--target-env=vulkan1.1','-O',str(root/name),'-o',str(dest)],check=True)
         subprocess.run(['spirv-val','--target-env','vulkan1.1',str(dest)],check=True)

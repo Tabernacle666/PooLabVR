@@ -43,7 +43,7 @@ struct Live : Stereo {
     void prepare(const Pack& pack,const std::vector<VkImage>& images,VkFormat format){
         targets(images,format);
         upload(pack,true);
-        console=buffer(sizeof(Console)+std::max(GroundShade::capacity,size_t(Nacre::Surface::storage)),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);
+        console=buffer(sizeof(Console)+std::max(GroundShade::capacity,size_t(Nacre::Surface::storage)+Lagoon::poseBytes),VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,true);
         ground=buffer(indices.size-tail,VK_BUFFER_USAGE_TRANSFER_SRC_BIT,true);
         VkDescriptorSetLayoutBinding binding{};
         binding.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
@@ -224,7 +224,7 @@ struct Live : Stereo {
         const auto count=frame.ground.size()*sizeof(uint32_t);
         if(bytes>poses.size||count>ground.size) throw std::runtime_error("MG2 frame buffer overflow");
         if(bytes) std::memcpy(poses.map,frame.instances.data(),bytes);
-        if(game.ride.active) lagoon.update(game,console.map);
+        if(game.ride.active) lagoon.update(game,console.map,eyes);
         else if(game.museum.active) prepareGallery(game.museum);
         else {
         auto* dst=static_cast<uint8_t*>(console.map);

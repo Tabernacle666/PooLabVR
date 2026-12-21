@@ -1,4 +1,5 @@
 #pragma once
+#include "Terra.h"
 #include <array>
 #include <cmath>
 #include <algorithm>
@@ -35,6 +36,8 @@ struct Surface {
     static int tile(int i){return i>=0?i/side:(i+1)/side-1;}
     static int offset(int x,int z){return (z&63)*side+(x&63);}
     int sample(int x,int z) const {
+        auto a=Terra::fold(x*pitch,z*pitch);
+        x=int(std::lround(a.x/pitch));z=int(std::lround(a.z/pitch));
         auto it=tiles.find({tile(x),tile(z)});
         return it==tiles.end()?0:it->second[offset(x,z)];
     }
@@ -44,20 +47,25 @@ struct Surface {
         for(int u=-1;u<=1;++u)for(int v=-1;v<=1;++v)sum+=sample(i+u,j+v);
         return sum*(.001f/9);
     }
-    void stamp(double x,double z,double angle,double phase,bool rear){
+    void stamp(double x,double z,double angle,double phase,bool rear,const Terra& chart){
         const double c=std::cos(angle),s=std::sin(angle);
         const double width=rear?.135:.112;
         int i=cell(x),j=cell(z);
-        for(int y=j-5;y<=j+5;++y)for(int k=i-5;k<=i+5;++k){
-            double dx=k*pitch-x,dz=y*pitch-z;
+        double inv=1./(chart.xx*chart.zz-chart.xz*chart.zx);
+        int extent=int(std::ceil((width+.065)*std::max(std::hypot(chart.xx,chart.xz),std::hypot(chart.zz,chart.zx))/pitch));
+        for(int y=j-extent;y<=j+extent;++y)for(int k=i-extent;k<=i+extent;++k){
+            double du=k*pitch-x,dv=y*pitch-z;
+            double dx=(chart.zz*du-chart.xz*dv)*inv,dz=(chart.xx*dv-chart.zx*du)*inv;
             double across=std::abs(c*dx+s*dz),along=s*dx-c*dz;
             if(std::abs(along)>.047||across>=width+.056)continue;
             double edge=across-width;
             double lug=std::abs(std::remainder(phase+along-across*.64,.172));
             int mm=edge<0 ? -int((rear?36:27)+33*std::clamp((.052-lug)*40.,0.,1.))
                           : int(24*(1.-std::abs(edge-.028)/.028));
-            Key key{tile(k),tile(y)};
-            auto& h=tiles[key][offset(k,y)];
+            auto a=Terra::fold(k*pitch,y*pitch);
+            int tx=int(std::lround(a.x/pitch)),tz=int(std::lround(a.z/pitch));
+            Key key{tile(tx),tile(tz)};
+            auto& h=tiles[key][offset(tx,tz)];
             // Ridged material never fills a neighbouring rut and stationary
             // wheels cannot excavate the ground by repeating a frame.
             if((mm<0&&mm<h)||(mm>0&&h>=0&&mm>h)){
@@ -75,6 +83,12 @@ struct Surface {
             for(int y=0;y<16;y++)std::memcpy(farField+(j*16+y)*farSpan+i*16,t->second.data()+y*16,16);
         }
         for(int j=0;j<span;j+=side)for(int i=0;i<span;i+=side){
+            double u=(left+i)*pitch-Terra::stride*Terra::face((left+i)*pitch),v=(top+j)*pitch;
+            if(u<=-Terra::R||v<=-Terra::R||u+side*pitch>=Terra::R||v+side*pitch>=Terra::R){
+                for(int y=0;y<side;y++)for(int x=0;x<side;x++)
+                    p[(j+y)*span+i+x]=int8_t(sample(left+i+x,top+j+y));
+                continue;
+            }
             auto t=tiles.find({tile(left+i),tile(top+j)});
             for(int y=0;y<side;y++){
                 auto row=p+(j+y)*span+i;

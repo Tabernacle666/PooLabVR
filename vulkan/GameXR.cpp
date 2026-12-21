@@ -397,7 +397,7 @@ int main(int argc,char** argv){
 #ifdef __ANDROID__
         game->ride.active=true;
         journal.open(game->ride,root);
-        QUEST_LOG("Nacre ATC250ES / MG2 / %zu tiles",game->ride.ground.tiles.size());
+        QUEST_LOG("Terra ATC250ES / MG2 / %zu tiles",game->ride.ground.tiles.size());
         auto vehicle=std::async(std::launch::async,[manager=mobile.activity->assetManager]{
             std::unique_ptr<AAsset,decltype(&AAsset_close)> source(
                 AAssetManager_open(manager,"red.mesh",AASSET_MODE_BUFFER),AAsset_close);
@@ -436,7 +436,7 @@ int main(int argc,char** argv){
         Sound sound;
 #ifdef __ANDROID__
         headset.gpu.lagoon.load(headset.gpu,vehicle.get(),headset.gpu.atlas);
-        QUEST_LOG("Nacre ready / Big Red / three contacts");
+        QUEST_LOG("Terra ready / Big Red / six MG2 rings / living shore");
         headset.gpu.audioReady=sound.open(mobile.activity->assetManager,headset.gpu.choir);
 #else
         sound.open();

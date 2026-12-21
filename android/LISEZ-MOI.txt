@@ -1,14 +1,17 @@
-OASIS Nacre | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.7.0
+OASIS Terra | Quest 3S | Vulkan + OpenXR + MG2 | Test 0.8.0
 
 Lanceur integration
 Lanceur > Pull | Compile | Restart puis Quest 3S > Déployer par USB.
-Attends de voir le Big Red puis débranche le câble. Nacre cohabite avec Marée.
+Attends de voir le Big Red puis débranche le câble. Terra conserve les autres éditions installées.
 RT accélère, LT freine et recule après l’arrêt. Stick gauche pour tourner.
 A change de vue, stick droit pour pivoter, B réaligne et X regarde derrière.
+Poignée droite pour monter, gauche pour descendre. Relâche pour rester en vol.
+Stick gauche pour survoler la planète, stick droit pour tourner. En vol, B revient au lac.
 Y ouvre les réglages. Un stick choisit verticalement et règle horizontalement.
 X restaure les réglages. Y reprend la conduite après relâchement des gâchettes.
+Les 17 paramètres incluent la finition du Big Red, les herbes, les feuillus et la brise.
 Le sol, la position et les réglages se sauvegardent dans le casque.
-Dans le menu Nacre, B rejoint Marée. Relance Nacre pour retrouver le Big Red.
+Dans le menu Terra, B rejoint Marée. Relance Terra pour retrouver le Big Red.
 
 Dans Marée
 Musée Vulkan / Bench lance la visite sans HUD ni texte. X coupe la voix, B ou Y sort.
@@ -62,7 +65,7 @@ Première installation
    L'autorisation de transfert de fichiers seule ne suffit pas.
    Le lanceur installe l'APK et démarre le jeu. Attends de voir le Big Red
    dans le casque avant de débrancher. L'initialisation peut prendre du temps.
-   Pour rejouer, cherche OASIS Nacre dans Bibliothèque > Sources inconnues.
+   Pour rejouer, cherche OASIS Terra dans Bibliothèque > Sources inconnues.
 
 Regarde droit devant pendant le décompte. Clic du stick gauche pour recentrer.
 Dans Marée, X démarre la simulation. Y ouvre le menu. Y > Quitter enregistre sur le casque.

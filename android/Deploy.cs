@@ -8,7 +8,7 @@ using System.Reflection;
 using System.Threading;
 
 public static class QuestDeploy {
-    const string Package = "com.oasis.nacre.quest3s";
+    const string Package = "com.oasis.terra.quest3s";
     const string PlatformTools = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip";
     static string adb;
     static string log;
@@ -82,7 +82,7 @@ public static class QuestDeploy {
         log=Path.Combine(cache,"quest3s.log");
         File.WriteAllText(log,"OASIS Quest 3S "+DateTime.Now+Environment.NewLine);
         try {
-            Say("OASIS Nacre / Vulkan / Quest 3S");
+            Say("OASIS Terra / Vulkan / Quest 3S");
             string apk=Path.Combine(cache,"OASIS-Quest3S.apk");
             using(var asset=Assembly.GetExecutingAssembly().GetManifestResourceStream("OASIS.apk"))
             using(var file=File.Create(apk)) asset.CopyTo(file);
@@ -93,7 +93,7 @@ public static class QuestDeploy {
             Say(result);
             if(!result.Contains("Success")) throw new Exception("Installation non confirmee. Aucune desinstallation automatique.");
             Say(Call("shell am start -W -n "+Package+"/android.app.NativeActivity",true));
-            Say("Garde le casque eveille pendant la preparation de Nacre.");
+            Say("Garde le casque eveille pendant la preparation de Terra.");
             string pid="", last="";
             for(int i=0;i<90;i++){
                 Thread.Sleep(1000);

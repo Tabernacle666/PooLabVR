@@ -26,7 +26,7 @@ void main(){
     }
     p=turn(board.row[8],p);p.y+=board.row[9].x;
     normal=turn(board.row[8],normal);
-    world=vec4(p,0);paint=color;
+    world=vec4(p,position.y+.057*sin(9.*position.z+3.*position.x));paint=color;
     ray=p-cam.eyes[gl_ViewIndex].origin.xyz;
     gl_Position=projectPoint(p);
 }
