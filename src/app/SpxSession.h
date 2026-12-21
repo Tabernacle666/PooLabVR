@@ -67,7 +67,8 @@ public:
     }
     void BindSurface(Planet body,double half){road.surface={body,half};}
     void Relocate(float,float,float){
-        const auto berth=KenogamiLaunch::Berth(),course=KenogamiLaunch::Course();
+        const auto berth=MarineSurvey::enabled?MarineSurvey::Site().Radial(0.,MarineSurvey::Berth):KenogamiLaunch::Berth();
+        const auto course=MarineSurvey::enabled?MarineSurvey::Site().north:KenogamiLaunch::Course();
         const auto& body=road.surface.body;
         road.up=body.Up(body.center+berth);
         road.right=EarthGeo::LongitudeEast(EarthGeo::Geographic(berth).lon);

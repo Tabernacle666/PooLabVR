@@ -2,6 +2,7 @@
 #include "../src/app/marine/Wrecks.h"
 #include "../src/app/marine/Surface.h"
 #include "../src/app/marine/ContactMesh.h"
+#include "../src/app/marine/Wayfinding.h"
 #include "MarinePose.h"
 #include <cassert>
 #include <cstdio>
@@ -29,6 +30,15 @@ void inspect(const Form& f,const char* name){
     std::printf("%-15s %8zu triangles, %3zu nodes, %7zu blended, %zu grips\n",name,f.triangles(),f.skeleton.size(),blends,f.anchors.size());
 }
 int main(){
+    for(int i=1;i<=3;i++){
+        Form sign;marker(sign,i,i==1?1.8:i==2?30.:70.);
+        inspect(sign,"marker");
+        assert(sign.surfaces.count(Finish::Glow)&&sign.surfaces.count(Finish::Enamel));
+    }
+    {
+        Form lamp;diveLight(lamp);inspect(lamp,"dive lamp");
+        assert(lamp.surfaces.at(Finish::Glow).v.front().p.z>.16);
+    }
     {
         Form w;humpback(w);inspect(w,"humpback");
         assert(w.triangles()>1800000&&w.skeleton.size()>=32);

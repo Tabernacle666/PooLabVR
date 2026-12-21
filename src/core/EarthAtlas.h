@@ -107,16 +107,15 @@ struct EarthSample {
     bool Grass()const{return Bed()==EarthBed::Herbe||Bed()==EarthBed::Mousse;}
 };
 // An authored survey on Earth, in the same altitude datum as Kenogami.
-// Outside the two survey footprints the source atlas remains authoritative.
+// Outside the survey footprint the source atlas remains authoritative.
 namespace MarineSurvey {
 inline bool enabled=false;
 struct Chart {
     EarthGeo::Coord centre;
     WorldPoint up,east,north;
-    bool hadal;
-    explicit Chart(EarthGeo::Coord c,bool trench):centre(c),up(EarthGeo::Direction(c.lat,c.lon)),
+    explicit Chart(EarthGeo::Coord c):centre(c),up(EarthGeo::Direction(c.lat,c.lon)),
         east(EarthGeo::LongitudeEast(c.lon)),north{east.y*up.z-east.z*up.y,
-        east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x},hadal(trench){}
+        east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x}{}
     WorldPoint Radial(double x,double z)const{
         auto p=up*Planet::Radius+east*x+north*z;
         return p*(Planet::Radius/p.Length());
@@ -125,46 +124,44 @@ struct Chart {
         auto q=relative*(Planet::Radius/relative.Length());
         return {EarthGeo::Dot(q,east),relative.Length()-Planet::Radius,EarthGeo::Dot(q,north)};
     }
-    double Elevation(double x,double z)const{
-        if(hadal)return -10901.55+std::min(1200.,.00012*(x*x+z*z));
-        // Linear through the beach, so the 50 m ground triangles and
-        // centimetric contact model have the same grade across the tideline.
+    // Compressed dive profile. Flat landings span the native 50 m triangles.
+    double Elevation(double,double z)const{
         if(z< -11.)return 1.98;
-        if(z<=100.)return -.18*z;
-        if(z<900.)return -18.-(z-100.)*((283.55-std::min(18.,.00014*(40000.+x*x)))/800.);
-        return -301.55+std::min(18.,.00014*((z-1100.)*(z-1100.)+x*x));
+        if(z<=50.)return -.18*z;
+        if(z<100.)return -9.-.42*(z-50.);
+        if(z<=205.)return -30.;
+        if(z<270.)return -30.-40.*(z-205.)/65.;
+        return -70.;
     }
-    double radius()const{return hadal?30000.:2300.;}
+    double radius()const{return 2300.;}
 };
-inline const Chart& Site(bool deep=false){
-    static const Chart coast({-17.3499010746,178.07471},false),trench({11.35,142.20},true);
-    return deep?trench:coast;
+inline constexpr double Stops[]={-24.,10.,150.,320.};
+inline constexpr double Berth=4.;
+inline const Chart& Site(){
+    static const Chart coast({-17.3499010746,178.07471});
+    return coast;
 }
 inline const Chart* Find(WorldPoint relative){
     if(!enabled)return nullptr;
+    const auto& site=Site();
     auto radial=relative*(Planet::Radius/relative.Length());
-    for(bool deep:{false,true}){
-        const auto& site=Site(deep);
-        if((radial-site.up*Planet::Radius).Length()<site.radius())return &site;
-    }
-    return nullptr;
+    return (radial-site.up*Planet::Radius).Length()<site.radius()?&site:nullptr;
 }
 inline bool Survey(EarthGeo::Coord c,EarthSample& sample){
     if(!enabled||sample.biome!=0||sample.riverAxis)return false;
-    const bool deep=c.lat>0;
-    const auto& site=Site(deep);
+    const auto& site=Site();
     if(std::abs(c.lat-site.centre.lat)>.31||std::abs(c.lon-site.centre.lon)>.36)return false;
     auto p=site.Local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
     double distance=std::hypot(p.x,p.z);
-    if(distance>=site.radius()||(!deep&&p.z< -11.01))return false;
-    double blend=std::clamp((site.radius()-distance)/(site.radius()-(deep?2500.:1450.)),0.,1.);
+    if(distance>=site.radius()||p.z< -11.01)return false;
+    double blend=std::clamp((site.radius()-distance)/(site.radius()-1450.),0.,1.);
     blend=blend*blend*(3.-2.*blend);
     double h=std::lerp(double(sample.height),site.Elevation(p.x,p.z),blend);
     // Keep native terrestrial cells untouched. On the first ocean cells,
     // resolve the seabed with the stock PlanetSand recipe (biome 13).
     // Dune weight fades out at the coast as in the world atlas.
     sample={13,float(h),0.f};
-    if(deep)sample.facies=EarthFacies::Scree;
+    if(p.z>=250.)sample.facies=EarthFacies::Scree;
     sample.waterDepth=float(std::max(0.,-h));
     return true;
 }
@@ -310,7 +307,7 @@ public:
         fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
     double MaximumHeight()const{return std::max(maxHeight_,montreal_.MaximumHeight());}
-    uint64_t Fingerprint()const{return MarineSurvey::enabled?fingerprint_^0x4d4152494e450002ull:fingerprint_;}
+    uint64_t Fingerprint()const{return MarineSurvey::enabled?fingerprint_^0x4d4152494e450003ull:fingerprint_;}
     template<class Visit> void MeasuredLandRuns(Visit visit)const{montreal_.LandRuns(visit);}
     uint8_t MontrealZone(WorldPoint relative)const{
         if(relative.y<=0.||std::abs(relative.x)>31000.||std::abs(relative.z)>27000.)return 0;

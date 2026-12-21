@@ -868,6 +868,20 @@ float3 RiverComposite(float3 color,float3 ray,float reach,uint view){
 float MarineWave(float2 p,float t){
     return .095f*sin(p.y*1.6f+p.x*.55f+t*1.7f)+.055f*sin(p.x*2.3f-t*2.1f);
 }
+// Outward travelling wave packets in metres. These six constants overlay
+// the river grid only when its spacing is negative (open sea).
+float2 PalmSlope(float2 p){
+    float2 slope=0.f;
+    [unroll]for(uint i=0;i<4;i++){
+        float4 pulse=asfloat(riverCells[i]);
+        if(pulse.w<=0.f)continue;
+        float2 delta=p-pulse.xy;
+        float r=length(delta),front=r-1.14f*pulse.z;
+        float envelope=saturate(1.f-abs(front)*3.1f)*saturate(1.f-pulse.z/1.5f);
+        slope+=delta/max(.04f,r)*(.31f*pulse.w*envelope*cos(front*38.f));
+    }
+    return slope;
+}
 float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
     const float3 o=riverEye[view].xyz,d=RiverVector(ray);
     const float t=riverEye[view].w;
@@ -888,6 +902,16 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
     float metres=wet?crossing:dist-crossing;
     const float3 hit=o+d*min(dist,100.f);
     const float sunlight=exp(min(0.f,o.y*.034f))*(.07f+.93f*saturate(nativeSky.w));
+    float4 lamp=asfloat(riverCells[4]);
+    float beamPower=0.f;
+    [branch]if(lamp.w>0.f&&dist<32.f){
+        const float3 toHit=hit-lamp.xyz;
+        const float radius=max(.001f,length(toHit));
+        const float axial=dot(toHit,asfloat(riverCells[5]).xyz)/radius;
+        const float cone=.23f*smoothstep(.76f,.91f,axial)+.77f*smoothstep(.91f,.991f,axial);
+        beamPower=cone*(1.f-smoothstep(22.f,31.f,radius))/(1.f+.039f*radius*radius);
+        color+=float3(1.f,.94f,.79f)*(color*4.9f+.025f)*beamPower;
+    }
     if(metres>.0001f){
         // The coast carries silt. Blue wavelengths penetrate furthest
         // in clear midwater, while the bottom has no direct sunlight.
@@ -895,6 +919,26 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
         float3 water=lerp(float3(.0008f,.004f,.011f),float3(.013f,.224f,.264f),sunlight);
         const float3 sigma=lerp(float3(.137f,.058f,.043f),float3(.262f,.112f,.081f),shallows);
         float3 transmit=exp(-metres*sigma);
+        // Refract the bed through the passing wave. Reject samples that
+        // would pull the dry glove or deck across the waterline.
+        [branch]if(!wet&&crossing<dist&&dist<16.f&&metres>.07f){
+            float2 p=o.xz+d.xz*crossing;
+            float a=cos(p.y*1.6f+p.x*.55f+t*1.7f);
+            float2 slope=float2(.052f*a+.126f*cos(p.x*2.3f-t*2.1f),.152f*a)+PalmSlope(p);
+            float2 dims=float2(outputDimensions.xy);
+            float2 offset=slope*dims*.013f*saturate(metres*1.7f);
+            float2 pixel=uv*dims;
+            float z=PresentSceneDepth(PresentSourceCoord(PresentSourcePixel(pixel)),view);
+            float3 base=color;
+            [unroll]for(int j=-1;j<=1;j+=2){
+                float2 shifted=clamp(pixel+offset+j*float2(-offset.y,offset.x)*.41f,.5f,dims-.5f);
+                float2 source=PresentSourcePixel(shifted);
+                uint2 xy=PresentSourceCoord(source);
+                float depth=PresentSceneDepth(xy,view);
+                if(depth>0.f&&abs(depth-z)<z*.11f)
+                    color+=.34f*(PresentSceneColor(shifted,source,xy,view,true)-base);
+            }
+        }
         if(wet){
             float2 p=o.xz+d.xz*min(9.f,metres)*.46f;
             float shafts=.45f+.29f*sin(dot(p,float2(1.73f,.61f))+.48f*t)+
@@ -909,18 +953,16 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
             float net=pow(saturate(1.f-abs(caustic)),6.f)+.65f*pow(saturate(1.f-abs(folds)),9.f);
             color*=1.f+1.27f*net*exp(.095f*hit.y)*sunlight;
         }
-        // Local dive lamp uses the gaze vector and scene depth.
-        if(wet&&hit.y<0.f&&dist<30.f){
-            float beam=smoothstep(.66f,.97f,dot(ray,ViewRay(float2(.5f,.5f),view)));
-            float beamPower=beam*(1.f-sunlight)*4.6f/(1.f+.037f*dist*dist);
-            color=color*(.35f+.65f*sunlight+beamPower);
-            water+=float3(.005f,.023f,.032f)*beamPower;
+        if(wet&&hit.y<0.f){
+            color*=.35f+.65f*sunlight;
+            water+=float3(.007f,.026f,.035f)*beamPower;
         }
         color=lerp(water,color,transmit);
         if(crossing<dist){
             float2 p=o.xz+d.xz*crossing;
             float a=cos(p.y*1.6f+p.x*.55f+t*1.7f);
-            float3 n=normalize(float3(-.052f*a-.126f*cos(p.x*2.3f-t*2.1f),1.f,-.152f*a));
+            float2 slope=float2(.052f*a+.126f*cos(p.x*2.3f-t*2.1f),.152f*a)+PalmSlope(p);
+            float3 n=normalize(float3(-slope.x,1.f,-slope.y));
             float cosine=saturate(abs(dot(n,d)));
             float f=.025f+.975f*pow(1.f-cosine,5.f);
             if(wet)f=max(f,1.f-smoothstep(.63f,.69f,cosine))*exp(-.09f*metres);

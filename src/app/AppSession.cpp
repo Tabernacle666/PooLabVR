@@ -2449,13 +2449,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             shuttle.SetParkingPosition(Add(*parking,{0.f,.925f,0.f}));
         }
     }
-    std::optional<MarineLife> marine;
-    if(MarineSurvey::enabled){
-        marine.emplace(scene,world,building->Territory().Body());
-        mappings.BindMarine(*marine);
-    }
     std::optional<BetaVehicleManager> vehicles;
-    if(betaMode&&!mg2Review&&!planetBenchmark&&!MarineSurvey::enabled){
+    if(betaMode&&!mg2Review&&!planetBenchmark){
         vehicles.emplace(scene,*building,*terrFlora,BetaSpawn(*building),shuttle.ParkingPosition(),betaNight,false);
         if(!FirstPlanetReception&&!building->MudExperiment())InstallBetaRockstar(scene,world,*building,*terrFlora,vehicles->BigRedSpawnSite());
         if(persistVehicles){
@@ -2474,11 +2469,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!persistVehicles)DiagnosticLine("vehicle_poses=read_failed_original_preserved\r\n");
         }
         mappings.SetVehicles(&*vehicles);
-        orbit.BindBigRed(vehicles->BigRedSettings());
+        if(!MarineSurvey::enabled)orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
     }
+    std::optional<MarineLife> marine;
+    if(MarineSurvey::enabled&&vehicles){
+        marine.emplace(scene,world,building->Territory().Body(),vehicles->LivePoses());
+        mappings.BindMarine(*marine);
+    }
     std::optional<VehicleGrassContact> vehicleGrass;
-    if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
+    if(vehicles&&!marine&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<SurfaceSupply> surfaceSupply;
     SurfaceSupply::Opening opening;
     EarthApproach approach{};
@@ -2486,6 +2486,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
     const bool planetaryProjector=betaMode&&EarthFreeRoam()&&!automated&&!mg2Review&&!planetBenchmark;
     if(soilProjector||planetaryProjector)orbit.EnableSoilProjector();
+    if(marine)orbit.EnableMarineTools();
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
     if(betaMode&&!mg2Review&&!PlanetBenchmarkEmpty){
@@ -3140,7 +3141,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         frame.orbit=orbit.Display();
         if(buildingTour)frame.orbit.buildingPage=true;
-        if(!aboard&&!groundVehicle){
+        if(!aboard&&(!groundVehicle||marine)){
             for(uint32_t hand=0;hand<HandCount;++hand){
                 const auto& grip=frame.input.PoseState(actions.handPose,hand);
                 frame.glovePoses[hand]=VrGlovePose(grip,hand);
@@ -3264,9 +3265,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
-        if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
+        if(officePc||(groundVehicle&&!marine)||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         if(swimming)marine->Gloves(frame,xr);
-        TrackRightTool(frame,actions,!swimming&&!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(marine&&!exitInitiated)marine->Effects(frame,world,orbit.DiveLamp(),vehicles->SpxSeated());
+        TrackRightTool(frame,actions,!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
             if(equipped)frame.soilProjectorMode=orbit.SoilProjectorSnow()?SoilProjectorMode::Snow:SoilProjectorMode::Mud;

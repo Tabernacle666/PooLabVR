@@ -329,14 +329,16 @@ class BetaVehicleManager {
     }
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
-        :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
-        if(EarthFreeRoam()&&KenoMode==KenoPass::Works){
-            slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",0u,bigRedTuning_,night));
-        }else if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
-            bigRedTuning_=VehicleLab::FactoryFourTrax;
-            slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
-        }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
-        if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
+        :flora_(flora),bigRedSpawn_(MarineSurvey::enabled?player.p:Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
+        if(!MarineSurvey::enabled){
+            if(EarthFreeRoam()&&KenoMode==KenoPass::Works){
+                slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",0u,bigRedTuning_,night));
+            }else if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
+                bigRedTuning_=VehicleLab::FactoryFourTrax;
+                slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
+            }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
+            if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
+        }
         if(EarthFreeRoam()){
             slots_.push_back(std::make_unique<Model<VehicleLab::SpxSession>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",7u,bigRedTuning_,night));
             spx_=slots_.back().get();
@@ -384,18 +386,20 @@ public:
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
-            if(spx_){spx_->ResetParking();spx_->Publish(poses_);}
+            if(spx_&&spx_!=slots_.front().get()){spx_->ResetParking();spx_->Publish(poses_);}
             slots_.front()->ResetParking();
             slots_.front()->Publish(poses_);
             earthResetCycle_=0;
         }
         releaseBeforeBoard_=true;
     }
+    std::vector<SceneNode>& LivePoses(){return poses_;}
+    bool SpxSeated()const{return rider_&&rider_==spx_&&rider_->Seated();}
     bool Mounted()const{return rider_!=nullptr;}
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
     void EarthResetCycle(){
         if(!rider_)return;
-        if(KenoMode==KenoPass::Works||!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
+        if(MarineSurvey::enabled||KenoMode==KenoPass::Works||!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
             ResetCurrentVehicle();
         }else{
             constexpr EarthGeo::Coord sites[]={{-85.,40.},{24.,15.},{45.505,-73.587}};

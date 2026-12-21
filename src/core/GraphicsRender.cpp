@@ -747,6 +747,8 @@ float Halton(uint32_t index,uint32_t base){
             const Planet body{};
             if(const auto* site=MarineSurvey::Find(xr.worldEyes[0]-body.center)){
                 const auto axis=[](WorldPoint v){return XMFLOAT4{float(v.x),float(v.y),float(v.z),0};};
+                static_assert(sizeof(xr.marineFx)<=sizeof(c.riverCells));
+                std::memcpy(c.riverCells,xr.marineFx.data(),sizeof(xr.marineFx));
                 c.riverAxes[0]=axis(site->east);
                 c.riverAxes[1]=axis(body.Up(xr.worldEyes[0]));
                 c.riverAxes[2]=axis(site->north);

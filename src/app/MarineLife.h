@@ -5,6 +5,7 @@
 #include "marine/Reef.h"
 #include "marine/Wrecks.h"
 #include "marine/Upload.h"
+#include "marine/Wayfinding.h"
 #include "marine/ContactMesh.h"
 
 namespace OASIS {
@@ -41,7 +42,7 @@ class MarineLife {
         }
         return {};
     }
-    enum class Life {Still,Reef,Whale,Shark,Tuna,Octopus,Bell,Frond,Crab,Loose};
+    enum class Life {Still,Marker,Reef,Whale,Shark,Tuna,Octopus,Bell,Frond,Crab,Loose};
     struct Part {WorldObject object;uint64_t id{};uint32_t detailed{},distant{};};
     struct Animal {
         int site;Life kind;P centre;size_t begin,end;uint32_t node;
@@ -50,7 +51,7 @@ class MarineLife {
         P flee{};
         double lastPose=-100.;
     };
-    std::vector<SceneNode> poses_;
+    std::vector<SceneNode>& poses_;
     std::vector<Animal> fauna_;
     std::vector<Part> parts_;
     std::vector<WorldRegistry::Change> changes_;
@@ -64,11 +65,16 @@ class MarineLife {
     double clock_{},previousTime_{};
     P velocity_{};
     std::optional<P> whale_;
-    float pitch_{};
-    bool diving_{},swimming_{},assist_=true;
-    int stage_{};
+    bool swimming_{};
+    P exitFrom_{},exitSide_{};
+    double exitTime_=1.;
     size_t polypStart_{},polypEnd_{},particles_{};
     bool budsVisible_{};
+    size_t lampStart_{};
+    struct Splash {P point{};double when=-100.,strength{};};
+    Splash rings_[2][2]{};
+    struct Palm {P point{};double last=-100.;int slot{};};
+    Palm palms_[2]{};
     using Form=Pelagic::Form;
     using Paint=Pelagic::Finish;
     void make(SceneData& scene){
@@ -136,6 +142,17 @@ class MarineLife {
         place(3,{0,-.02,0},Life::Still,Pelagic::aircraft);
         place(3,{.16,.18,5.86},Life::Frond,[](Form& f){Pelagic::kelp(f,4.96,true);});
         place(3,{.34,.014,1.37},Life::Crab,[](Form& f){Pelagic::crab(f,true);});
+        for(int i=1;i<=3;i++){
+            const double depth=-surface_.body.Altitude(station_[i].bottom);
+            place(i,{i==1?3.6:i==2?-6.:7.,depth,0.},Life::Marker,
+                  [&](Form& f){Pelagic::marker(f,i,depth);});
+        }
+        lampStart_=parts_.size();
+        place(1,{},Life::Marker,Pelagic::diveLight);
+        for(size_t i=lampStart_;i<parts_.size();i++){
+            parts_[i].object.enabled=false;
+            parts_[i].object.flags|=NoShadow;
+        }
         particles_=parts_.size();
         Form grains;grains.pod(Paint::Silt,{},{.51,.32,.61},{},8);
         auto mesh=upload.mesh(grains.surfaces.at(Paint::Silt),{});
@@ -146,7 +163,7 @@ class MarineLife {
             o.flags=NoShadow|NoRayTracing;o.enabled=false;o.scale={.003f,.003f,.003f};
             parts_.push_back(p);
         }
-        poses_=scene.nodes;
+        poses_.insert(poses_.end(),scene.nodes.begin()+poses_.size(),scene.nodes.end());
         scene.liveNodePoses=&poses_;
     }
 
@@ -195,15 +212,6 @@ class MarineLife {
         auto axes=XMMatrixRotationY(-std::atan2(forward.x,forward.z))*st.axes();
         rig.SetTrackingToFrame(axes,raw);
     }
-    void arrive(SolarPassage& rig,const Pose& raw,int n){
-        stage_=std::clamp(n,0,3);
-        Reset();
-        bearing(rig,raw,stage_);
-        const auto& st=station_[stage_];
-        const double clearance=stage_==0?1.65:stage_==1?.69:1.55;
-        rig.SetWorldHead(Floor(st.bottom)+st.up*clearance);
-        diving_=swimming_=stage_!=0;
-    }
     P wake(P p)const{
         P response{};
         for(const auto& w:ripple_){
@@ -216,12 +224,12 @@ class MarineLife {
         return MarineContact::Limit(response,1.);
     }
 public:
-    MarineLife(SceneData& scene,WorldRegistry& world,const Planet& body)
-        :surface_{body,TerritorialCatalog::Side*.5,ReceptionResidentRadius}{
+    MarineLife(SceneData& scene,WorldRegistry& world,const Planet& body,std::vector<SceneNode>& poses)
+        :surface_{body,TerritorialCatalog::Side*.5,ReceptionResidentRadius},poses_(poses){
         for(int i=0;i<4;i++){
             auto& st=station_[i];
-            const auto& chart=MarineSurvey::Site(i==3);
-            P q=body.center+chart.Radial(0,i==0?-24.:i==1?10.:i==2?1100.:0.);
+            const auto& chart=MarineSurvey::Site();
+            P q=body.center+chart.Radial(0,MarineSurvey::Stops[i]);
             st.up=body.Up(q);st.right=chart.east;st.forward=cross(st.right,st.up);
             st.bottom=Floor(q);
         }
@@ -245,61 +253,59 @@ public:
     void Reset(){
         for(auto& h:hands_){release(h);h={};}
         for(auto& w:ripple_)w={};
-        velocity_={};diving_=swimming_=false;pitch_=0;
+        velocity_={};swimming_=false;exitTime_=1.;
+    }
+    bool Exiting()const{return exitTime_<1.;}
+    void BeginExit(SolarPassage& rig,P head){
+        Reset();
+        const P up=surface_.body.Up(head);
+        rig.FollowUp(F(up));
+        exitFrom_=head;
+        exitSide_=unit(D(TransformDirection({1,0,0},rig.RigRotation())));
+        exitTime_=0.;swimming_=true;
+        rig.SetWorldHead(head);
     }
     bool Control(FrameInput& in,const Pose& raw,const Pose& previous,SolarPassage& rig,
-                 XMFLOAT4X4& tracking,double elapsed,bool continuous,bool start=false){
+                 XMFLOAT4X4& tracking,double elapsed,bool continuous,bool start=false,bool freeRight=true){
         const auto& a=StandardVrActions();
         const auto& body=surface_.body;
+        if(start){
+            Reset();bearing(rig,raw,0);
+            rig.SetWorldHead(Floor(station_[0].bottom)+station_[0].up*1.65);
+            return true;
+        }
         P head=rig.WorldHead();
         const auto* site=MarineSurvey::Find(head-body.center);
-        if(!site&&!start){Reset();stage_=0;return false;}
-        // Leave all pedestrian controls, tools and hand poses to the base
-        // session until the foot of the body is actually over the sea.
-        if(!start&&!swimming_&&(body.Altitude(head)>1.7||body.Altitude(Floor(head))>=0.))return false;
-        const bool next=in.Pressed(a.vehicleRearBrake,1),back=in.Pressed(a.shuttle,1);
-        if(start){
-            arrive(rig,raw,0);
-            return true;
-        }
-        if(next||back){
-            arrive(rig,raw,stage_+(next?1:-1));
-            in.State(a.equipRightTool).pressed[1]=false;
-            in.State(a.shuttle).pressed[1]=false;
-            in.State(a.vehicleRearBrake).pressed[1]=false;
-            rig.Publish(raw,in,tracking);
-            return true;
-        }
-        if(body.Altitude(head)>.35&&!swimming_)return false;
+        if(!site){Reset();return false;}
+        if(!swimming_&&body.Altitude(head)>.35)return false;
         const P up=body.Up(head);
+        const double dt=continuous?std::clamp(elapsed,0.,.05):0.;
+        if(Exiting()){
+            exitTime_=std::min(1.,exitTime_+dt/.72);
+            const auto vertical=body.Up(exitFrom_);
+            head=MarineContact::ExitArc(exitFrom_,exitSide_,vertical,body.Altitude(exitFrom_),exitTime_);
+            head=head+vertical*std::max(0.,body.Altitude(Floor(head))+.33-body.Altitude(head));
+            rig.SetWorldHead(head);rig.Publish(raw,in,tracking);
+            return true;
+        }
         const double bottom=body.Altitude(Floor(head));
-        if(bottom>(swimming_?-1.28:-1.49)){
-            if(swimming_){
-                const auto was=head;
-                Reset();stage_=0;rig.SetWorldHead(was+up*(bottom+1.65-body.Altitude(was)));
-                rig.Publish(raw,in,tracking);return true;
-            }
-            return false;
+        if(!swimming_&&bottom> -1.49)return false;
+        if(swimming_&&bottom>-.12){
+            Reset();rig.SetWorldHead(head+up*(bottom+1.65-body.Altitude(head)));
+            rig.Publish(raw,in,tracking);return true;
         }
         swimming_=true;
-        if(!site->hadal&&stage_==0)stage_=1;
-        const double dt=continuous?std::clamp(elapsed,0.,.05):0.;
         if(!continuous){velocity_={};for(auto& h:hands_){release(h);h={};}}
-
-        if(in.Pressed(a.gravity,0))assist_=!assist_;
         if(in.Pressed(a.recenter,0)){
-            bearing(rig,raw,stage_);rig.SetWorldHead(head);pitch_=0;velocity_={};
+            bearing(rig,raw,0);rig.SetWorldHead(head);velocity_={};
         }
-        const auto direction=TransformDirection({0,0,1},Matrix(raw));
-        float heading=std::atan2(direction.x,direction.z);
-        auto turn=in.Vector(a.turn),move=in.Vector(a.move);
+        const auto turn=in.Vector(a.turn),move=in.Vector(a.move);
         rig.RebaseHeading(float(dt)*1.35f*turn.x);
-        const auto view=rig.ViewRotation(pitch_,heading);
-        const auto horizontal=[&](P p){return unit(p-up*dot(p,up));};
-        auto forward=horizontal(D(TransformDirection(direction,rig.RigRotation())));
-        const auto right=cross(up,forward);
-        const double clearance=body.Altitude(head)-bottom;
-        P thrust{},pull{};int pinned=0;
+        const auto view=rig.RigRotation();
+        const auto gaze=Matrix(raw)*view;
+        const P forward=D(TransformDirection({0,0,1},gaze));
+        const P right=D(TransformDirection({1,0,0},gaze));
+        P pull{};int pinned=0;
         if(continuous)head=head+D(TransformDirection(Sub(raw.p,previous.p),view));
         for(int i=0;i<2;i++){
             auto& h=hands_[i];const auto& state=in.PoseState(a.handPose,i);
@@ -310,53 +316,54 @@ public:
             if(!h.tracked||delta.Length()>.22||dt<=0.)delta={};
             h.last=current;h.tracked=true;
             const P speed=delta*(1./std::max(.001,dt));
-            const bool scoop=in.Down(i?a.secondary:a.primary,i);
+            const bool scoop=(!i||freeRight)&&in.Down(i?a.secondary:a.primary,i);
             h.point=head+D(TransformDirection(Sub(state.pose.p,raw.p),view));
             if(scoop)h.point=h.point-up*.31;
-            if(closed&&!h.closed)grab(h,i);
-            if(!closed)release(h);
+            if(closed&&!h.closed&&(!i||freeRight))grab(h,i);
+            if(!closed||(i&&!freeRight))release(h);
             h.closed=closed;
             if(h.hold==-2){
                 pull=pull-delta*2.5;++pinned;
                 h.point=h.anchor;
             }else if(h.hold<0){
                 if(scoop&&dt>0)sift(h,dt);
-                else if(body.Altitude(h.point)<.08)thrust=thrust+MarineContact::Stroke(speed,clearance);
             }
             if(speed.Length()>.13&&clock_-ripple_[i].when>.072&&h.hold!=-2)
                 ripple_[i]={h.point,MarineContact::Limit(speed,.75),clock_};
         }
         const auto q=site->Local(head-body.center);
         const double wave=MarineSurvey::Wave(q.x,q.z,std::fmod(in.worldTime>=0.?in.worldTime:in.time,20.*std::numbers::pi));
-        if(turn.y<-.18f||dot(thrust,up)<-.41||pinned)diving_=true;
+        const P before=head;
         if(pinned){
-            head=head+pull*(1./pinned);velocity_=MarineContact::Limit(pull*(1./std::max(.001,dt*pinned)),1.7);
+            head=head+pull*(1./pinned);velocity_={};
         }else{
-            velocity_=MarineContact::Limit((velocity_+thrust*dt)*std::exp(-1.48*dt),6.8);
-            head=head+(velocity_+(forward*move.y+right*move.x)*1.84+up*(turn.y*2.2))*dt;
+            const auto target=MarineContact::FreeFlight(forward*move.y+right*move.x)+
+                              up*(std::abs(turn.y)>.12f?turn.y*3.:0.);
+            velocity_=velocity_+(target-velocity_)*(1.-std::exp(-(target.Length()<velocity_.Length()?23.:7.)*dt));
+            head=head+velocity_*dt;
         }
-        if(diving_&&body.Altitude(head)>.065&&turn.y>=0&&!pinned)diving_=false;
-        if(!diving_){
-            head=head+up*(.038+.34*wave-body.Altitude(head));
-            velocity_=velocity_-up*dot(velocity_,up);
+        const double ceiling=.038+.34*wave;
+        if(body.Altitude(head)>ceiling){
+            head=head+up*(ceiling-body.Altitude(head));
+            velocity_=velocity_-up*std::max(0.,dot(velocity_,up));
         }
-        if(auto hit=surfacePoint(head,.166)){
-            const auto normal=unit(head-*hit);
-            head=*hit+normal*.166;
-            velocity_=velocity_-normal*std::min(0.,dot(normal,velocity_));
+        // Do not skip thin wreck plating on a fast approach.
+        const auto travel=head-before;
+        const int steps=std::max(1,int(std::ceil(travel.Length()/.125)));
+        for(int i=1;i<=steps;i++){
+            const auto probe=before+travel*(double(i)/steps);
+            if(auto hit=surfacePoint(probe,.166)){
+                const auto normal=unit(probe-*hit);
+                head=*hit+normal*.166;
+                velocity_=velocity_-normal*std::min(0.,dot(normal,velocity_));
+                break;
+            }
         }
-        const double gap=body.Altitude(head)-body.Altitude(Floor(head));
-        if(gap<.33){head=head+up*(.33-gap);velocity_=velocity_-up*std::min(0.,dot(velocity_,up));}
-        const double speed=velocity_.Length();
-        const bool follow=assist_&&diving_&&!pinned&&speed>.33;
-        const double pitch=follow?-std::asin(std::clamp(dot(velocity_,up)/speed,-.98,.98))*.76:0.;
-        pitch_+=float(std::clamp(pitch-pitch_,-dt*1.25,dt*1.25));
-        if(follow&&std::abs(turn.x)<.1f&&std::abs(dot(velocity_,up))<speed*.86){
-            double error=std::atan2(dot(velocity_,right),dot(velocity_,forward));
-            rig.RebaseHeading(float(dt*std::clamp(error,-.78,.78)));
-        }
+        const double bed=body.Altitude(Floor(head));
+        const double lift=bed+MarineContact::ShoreClearance(bed)-body.Altitude(head);
+        if(lift>0.){head=head+up*lift;velocity_=velocity_-up*std::min(0.,dot(velocity_,up));}
         rig.SetWorldHead(head);rig.FollowUp(F(body.Up(head)));
-        rig.Publish(raw,in,tracking,0,pitch_,heading);
+        rig.Publish(raw,in,tracking);
         return true;
     }
     void Gloves(XRFrame& f,XR& xr){
@@ -371,7 +378,75 @@ public:
                 xr.Haptic({i,h.buzz,.043f,f.input.frameId,StandardVrActions().feedback});h.buzz=0;
             }
         }
-        f.rightTool=RightHandTool::Empty;
+    }
+    // A single packet in chart coordinates for both eyes. Hand positions here
+    // have already passed through the vehicle or pedestrian tracking transform.
+    void Effects(XRFrame& frame,WorldRegistry& world,bool light,bool seated){
+        auto& in=frame.input;
+        const auto& a=StandardVrActions();
+        const auto& body=surface_.body;
+        const auto& site=MarineSurvey::Site();
+        const P head=D(in.head.p)+in.headResidual;
+        const double phase=std::fmod(in.worldTime>=0.?in.worldTime:in.time,20.*std::numbers::pi);
+        auto& fx=frame.marineFx;
+        fx={};
+        const auto& aim=in.PoseState(a.aimPose,1);
+        const auto& hand=in.PoseState(a.handPose,1);
+        const auto position=[](const auto& pose){
+            const auto lo=pose.positionLow;
+            return D(pose.pose.p)+P{lo.x,lo.y,lo.z};
+        };
+        const bool on=light&&in.focused&&hand.tracked&&aim.tracked;
+        changes_.clear();
+        if(on){
+            const P dir=unit(D(TransformDirection({0,0,1},Matrix(aim.pose))));
+            const P grip=position(hand);
+            const auto origin=site.Local(grip+dir*.17-body.center);
+            fx[4]={float(origin.x),float(origin.y),float(origin.z),1.f};
+            fx[5]={float(dot(dir,site.east)),float(dot(dir,site.up)),float(dot(dir,site.north)),0.f};
+            for(size_t i=lampStart_;i<particles_;i++){
+                auto& part=parts_[i];auto& o=part.object;
+                o.previous=o.current;
+                if(!o.enabled||(grip-o.origin).Length()>4.){o.origin=grip;o.previous={{},aim.pose.q};}
+                o.enabled=true;o.current={F(grip-o.origin),aim.pose.q};
+                changes_.push_back({part.id,o});
+            }
+        }else for(size_t i=lampStart_;i<particles_;i++){
+            auto& part=parts_[i];
+            if(part.object.enabled){part.object.enabled=false;changes_.push_back({part.id,part.object});}
+        }
+        if(!changes_.empty())world.ApplyBatch(changes_,{},{});
+        for(unsigned i=0;i<2;i++){
+            auto& palm=palms_[i];
+            const auto& grip=in.PoseState(a.handPose,i);
+            if(in.focused&&grip.tracked&&frame.glovePoses[i]&&
+               (!i||(!light&&frame.rightTool==RightHandTool::Empty))){
+                P p=position(grip);
+                const auto up=body.Up(head);
+                // Seated reach assistance, progressive only below the chest.
+                const double extra=seated?.38*MarineContact::Smooth((dot(head-p,up)-.32)/.34):0.;
+                if(extra>0.){
+                    const auto split=SplitPosition(p-up*extra);
+                    frame.glovePoses[i]->p={split.high.x,split.high.y,split.high.z};
+                    frame.gloveLow[i]=split.low;
+                }
+                p=p-up*(extra+.085);
+                const auto q=site.Local(p-body.center);
+                const double dt=clock_-palm.last;
+                const double speed=dt>0&&dt<.12?(p-palm.point).Length()/dt:0.;
+                if(std::abs(q.y-MarineSurvey::Wave(q.x,q.z,phase))<.125&&speed>.075&&
+                   clock_-rings_[i][palm.slot].when>.29){
+                    palm.slot^=1;
+                    rings_[i][palm.slot]={q,clock_,std::clamp(speed*.82,.23,1.)};
+                }
+                palm.point=p;palm.last=clock_;
+            }else palm.last=-100.;
+            for(unsigned j=0;j<2;j++){
+                const auto& r=rings_[i][j];
+                const auto age=clock_-r.when;
+                if(age<1.5)fx[2*i+j]={float(r.point.x),float(r.point.z),float(age),float(r.strength)};
+            }
+        }
     }
     void Tick(WorldRegistry& world,const FrameInput& in,double focal,double pixels){
         const double now=in.worldTime>=0.?in.worldTime:in.time;
@@ -412,7 +487,7 @@ public:
             }
         }
         for(auto& animal:fauna_){
-            if(animal.kind==Life::Still)continue;
+            if(animal.kind==Life::Still||animal.kind==Life::Marker)continue;
             const auto& st=station_[animal.site];
             const double range=(eye-st.point(animal.centre)).Length();
             if(range>72.&&animal.loose<0)continue;

@@ -6,10 +6,19 @@ namespace OASIS::MarineContact {
 inline double Dot(WorldPoint a,WorldPoint b){return EarthGeo::Dot(a,b);}
 inline WorldPoint Limit(WorldPoint a,double cap){return a*(cap/std::max(cap,a.Length()));}
 inline double Smooth(double x){x=std::clamp(x,0.,1.);return x*x*(3.-2.*x);}
-inline WorldPoint Stroke(WorldPoint handVelocity,double clearance){
-    // Slow recovery and small tracking jitter cost no momentum. No minimum span.
-    const double gain=1.+11.*Smooth((clearance-.38)/1.65);
-    return Limit(handVelocity,2.2)*(-gain*1.25*Smooth((handVelocity.Length()-.14)/.65));
+inline WorldPoint FreeFlight(WorldPoint stick){
+    const double length=stick.Length();
+    if(length<=.12)return {};
+    const double u=std::min(1.,(length-.12)/.88);
+    // Same 10 to 100 km/h range as Earth free flight, on one stick.
+    return stick*((10./3.6)*u*(1.+9.*u*u*u)/length);
+}
+inline double ShoreClearance(double bed){
+    return .33+1.32*Smooth((bed+.62)/.50);
+}
+inline WorldPoint ExitArc(WorldPoint start,WorldPoint side,WorldPoint up,double height,double fraction){
+    const double u=Smooth(fraction);
+    return start+side*(1.32*u)+up*(1.32*u*(1.-u)-(height+.44)*u*u);
 }
 inline WorldPoint Nearest(WorldPoint p,WorldPoint a,WorldPoint b){
     const auto axis=b-a;

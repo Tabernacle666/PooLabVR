@@ -3,12 +3,14 @@
 #include "../src/app/EarthMatter.h"
 #include "../src/core/PlanetSurface.h"
 #include "../src/core/PlanetReception.h"
+#include "../src/app/VehicleInteraction.h"
+#include "../src/app/SpxDynamics.h"
 #include <cassert>
 #include <cstdio>
 using namespace OASIS;
 using namespace OASIS::MarineSurvey;
 int main(int argc,char** argv){
-    const auto& bay=Site();const auto& trench=Site(true);
+    const auto& bay=Site();
     EarthSample virgin{0,0.f};
     assert(!Survey(bay.centre,virgin)&&virgin.Water());
     enabled=true;PlanetComposition=ReceptionComposition::Marine;
@@ -30,8 +32,8 @@ int main(int argc,char** argv){
     assert(!Survey(bay.centre,land)&&land.biome==1&&land.height==2.f);
     assert(column(bay,-3).Bed()==EarthBed::Sable);
     assert(column(bay,10).Bed()==EarthBed::Sable);
-    assert(std::abs(column(bay,1100).height+301.55)<.001);
-    assert(std::abs(column(trench,0).height+10901.55)<.001);
+    assert(std::abs(column(bay,Stops[2]).height+30.)<.001);
+    assert(std::abs(column(bay,Stops[3]).height+70.)<.001);
     if(argc>1){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
         auto testContact=[&](const Chart& chart,double z){
@@ -49,13 +51,41 @@ int main(int argc,char** argv){
         assert(testContact(bay,-24)>1.);
         assert(testContact(bay,-3)>0);
         assert(testContact(bay,10)<-1.49);
-        testContact(bay,1100);
-        testContact(trench,0);
+        testContact(bay,Stops[2]);
+        testContact(bay,Stops[3]);
+        using namespace VehicleLab;
+        SpxDynamics ski;
+        ski.z=Berth;ski.y=-.21;
+        // Cache a cross section of real displaced triangles along the course.
+        std::array<double,350> bed{};
+        for(int i=0;i<350;i++){
+            auto p=bay.Radial(0,i);
+            const auto hit=globe.RadialContact(globe.body.center+p);
+            assert(hit);
+            bed[i]=globe.body.Altitude(*hit);
+            if(i>=3)assert(ActiveEarthAtlas->At(p).waterDepth>0&&bed[i]<-.3);
+        }
+        auto read=[&](double,double z){
+            assert(z>=0.&&z<349.);
+            const int i=int(z);
+            const double h=std::lerp(bed[i],bed[i+1],z-i);
+            return SpxDynamics::Sample{h,std::max(0.,-h)};
+        };
+        int next=1;
+        for(int tick=0;tick<120*60&&next<=3;tick++){
+            ski.Step(read,true,{0.,0.,1.,0.});
+            assert(std::abs(ski.y)<1.5);
+            if(ski.z>=Stops[next]){
+                std::printf("SPX z=%.1f at %.2fs, %.2f m/s\n",ski.z,tick*SpxDynamics::tick,ski.Speed());
+                next++;
+            }
+        }
+        assert(next==4);
         assert(ActiveEarthAtlas->MayContainVegetation(bay.Radial(6,-24),20));
         assert(ActiveEarthAtlas->At(bay.Radial(6,-24)).TreeWeight()>0.f);
         assert(ActiveEarthAtlas->At(bay.Radial(0,-24)).TreeWeight()>0.f);
         assert(ActiveEarthAtlas->At(bay.Radial(0,10)).TreeWeight()==0.f);
-        for(double z:{-6.,-3.,0.,1.,3.,10.,14.,1100.}){
+        for(double z:{-6.,-3.,0.,1.,3.,10.,14.,150.}){
             auto q=bay.Radial(0,z);
             const auto recipe=EarthMatter::RecipeAt(q,*ActiveEarthAtlas);
             assert(recipe==Matter::FieldMaterial::PlanetSand);
@@ -108,14 +138,30 @@ int main(int argc,char** argv){
     assert(std::abs(mass()-before)<1.e-8);
     std::puts("SoilPatch PlanetSand excavation, parcel conservation and edge OK");
     using namespace MarineContact;
-    assert(Stroke({.1,0,0},2).Length()==0);
-    assert(Stroke({0,-1,0},2).y>10*Stroke({0,-1,0},.33).y);
-    assert(Stroke({0,1,0},2).y<0);
+    assert(FreeFlight({.11,0,0}).Length()==0);
+    assert(std::abs(FreeFlight({0,0,1}).z*3.6-100.)<1.e-8);
+    assert(ShoreClearance(-.72)==.33&&std::abs(ShoreClearance(-.12)-1.65)<1.e-7);
+    assert(FreeFlight({0,0,-.5}).z<0);
+    for(int i=1;i<=100;i++)assert(FreeFlight({0,i*.01,0}).y>=FreeFlight({0,(i-1)*.01,0}).y);
+    VehicleInteraction rider;
+    using E=VehicleInteraction::Event;
+    rider.StartParked();
+    auto drive=[&](float grip,bool b,int64_t t){return rider.Update(true,true,grip,0,b,t);};
+    drive(0,false,1);assert(drive(1,false,2)==E::Board&&rider.Seated());
+    drive(0,false,3);assert(rider.Seated());
+    drive(0,true,4);assert(drive(0,false,100)==E::Feature&&rider.Seated());
+    drive(0,true,101);assert(drive(0,true,100+rider.ExitHoldNs())==E::None);
+    assert(drive(0,true,101+rider.ExitHoldNs())==E::Leave&&!rider.Seated());
+    WorldPoint seat{0,1.074,0};
+    auto path=[&](double t){return ExitArc(seat,{1,0,0},{0,1,0},seat.y,t);};
+    assert((path(0)-seat).Length()==0.&&path(.25).y>seat.y&&path(1).y<-.4);
+    assert((seat-WorldPoint{path(1).x,0,0}).Length()<rider.ApproachMeters);
+    drive(0,false,2000000000);assert(drive(1,false,2000000001)==E::Board&&rider.Seated());
     assert((Nearest({3,1,0},{0,0,0},{0,2,0})-WorldPoint{0,1,0}).Length()<1.e-8);
     double t=1.2,z=8.,level=Wave(0,z,t);
     auto left=bay.Radial(-.03,z)*(1.+(level-.02)/Planet::Radius);
     auto right=bay.Radial(.03,z)*(1.+(level+.02)/Planet::Radius);
     auto submerged=[&](WorldPoint p){auto q=bay.Local(p);return q.y<Wave(q.x,q.z,t);};
     assert(submerged(left)&&!submerged(right));
-    std::puts("One hand stroke, bottom gain, grip projection and split-eye immersion OK");
+    std::puts("Free flight, grip release, B, exit arc, reboarding, grip projection and split-eye immersion OK");
 }
