@@ -108,8 +108,9 @@ class Herd {
             // Before accessing a distant terrain tile, use a conservative
             // elevation slab enclosing this section of the continental atlas.
             if(d2>16000000.&&!Visible(v.along*dx+v.across*dz+v.up*(2350.-local.y),2450.))return;
-            auto& cache=motion[id/lanes/block*(lanes/block)+(id%lanes)/block];
-            if(d2>1250.*1250.&&cache.sample>=0.&&time<cache.due&&count==64&&!clock.paused){
+            // Match the strip-major traversal so consecutive groups share cache lines.
+            auto& cache=motion[(id%lanes)/block*(population/(block*lanes)+1)+id/(block*lanes)];
+            if(d2>1250.*1250.&&cache.sample>=0.&&time<cache.due&&count==64&&(!clock.paused||cache.sample==time)){
                 const auto center=cache.at+cache.velocity*(time-cache.sample);
                 const auto d=center-eye;
                 if(!Visible(d,62.))return;
@@ -132,7 +133,11 @@ class Herd {
                 const unsigned bank=tier-4;
                 const unsigned step=unsigned(Frac(cycle)*groupFrames+.5)%groupFrames;
                 const double cadence=Rate(dist,focal);
-                cache={time+1./cadence,time,center,tile.x*speed,q,step};
+                // Stagger strips on the same clock. Scheduling from the previous
+                // render frame would re-synchronize all 31k groups after a hitch.
+                const double offset=Unit(id%lanes+792u);
+                const double due=(std::floor(time*cadence+offset)+1.-offset)/cadence;
+                cache={due,time,center,tile.x*speed,q,step};
                 ++refreshed;
                 Emit(scene,center,q,groups[bank][pattern][step],herdId+id*2,1);
                 counts[tier]+=count;submitted+=count;

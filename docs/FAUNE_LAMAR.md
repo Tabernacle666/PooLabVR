@@ -24,7 +24,7 @@ Les 12 m/s (43,2 km/h), 5,72 m par cycle et 20,5 % de temps d’appui par pied s
 
 ## Ce que mesure le prototype
 
-Les identités déterministes persistent lorsque la caméra tourne. La trajectoire est analytique et les 512 couloirs avancent ensemble. Les membres sont regroupés par blocs de 8 × 8. Il n’y a ni évitement individuel, ni collision entre bisons. À distance, les blocs entiers partagent géométrie et poses. MT2 espace les échantillons distants et extrapole la translation. Le calcul hors champ des empreintes repose sur la trajectoire.
+Les identités déterministes persistent lorsque la caméra tourne. La trajectoire est analytique et les 512 couloirs avancent ensemble. Les membres sont regroupés par blocs de 8 × 8. Il n’y a ni évitement individuel, ni collision entre bisons. À distance, les blocs entiers partagent géométrie et poses. MT2 décale les mises à jour distantes par bandes sur une horloge commune et extrapole la translation entre deux calculs. Le calcul hors champ des empreintes repose sur la trajectoire.
 
 La sélection utilise la focale stéréo, le test `Mg2Refine` et la cible 1,1 pixel. Les erreurs des sources sont des estimations. La peau ne passe pas par le découpage automatique en clusters de la forêt. Le seuil doit encore être contrôlé dans les deux yeux, particulièrement sur les cornes, les sabots, les mèches et la transition vers les groupes distants.
 
