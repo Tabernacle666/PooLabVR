@@ -149,6 +149,10 @@ try {
                 Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_SPX_GLB -ErrorAction SilentlyContinue
             } else {
                 if ($env:OASIS_EARTH_LEGACY -ne '1' -and (!$env:OASIS_KENO -or $env:OASIS_KENO -eq 'chantier')) {
+                    $stage = & py -3 (Join-Path $PSScriptRoot 'StageAtelier.py') (Join-Path $repo 'build\atelier')
+                    if ($LASTEXITCODE -ne 0 -or !$stage) { throw 'Atelier 1994 - préparation GLB' }
+                    $env:OASIS_ATELIER = ($stage | Select-Object -Last 1).Trim()
+                    if (!(Test-Path (Join-Path $env:OASIS_ATELIER 'fittings.glb'))) { throw 'Atelier incomplet' }
                     $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
                     Remove-Item Env:OASIS_FOURTRAX_GLB -ErrorAction SilentlyContinue
                 } else {

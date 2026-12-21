@@ -209,6 +209,40 @@ class TreeClimbing {
         }
         return found;
     }
+public:
+    // Same transported ring triangles as the climbing grips. Subtract the
+    // double precision plant origin BEFORE converting a contact to float.
+    bool Bark(const BuildingCampus& campus,WorldPoint from,WorldPoint direction,double& distance,
+              WorldPoint& normal,uint32_t& id)const{
+        if(!scene_||!scene_->forestPopulation)return false;
+        const auto& population=*scene_->forestPopulation;
+        const auto cell=campus.Territory().LocatePlant({float(from.x),float(from.y),float(from.z)},true);
+        if(!cell)return false;
+        bool hit=false;
+        for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
+            for(const auto& plant:Forest::ContinentalCellInstances(population,{cell->x+i,cell->z+j,cell->face})){
+                const auto delta=from-population.Position(plant);
+                if(delta.Length()>distance+4.||plant.species>=wood_.size()||plant.scale<=0.f)continue;
+                const auto rotation=Matrix(Forest::ContinentalPose(population,plant));
+                const auto inv=XMMatrixTranspose(rotation);
+                const auto o=Scale(TransformDirection({float(delta.x),float(delta.y),float(delta.z)},inv),1.f/plant.scale);
+                const auto d=TransformDirection({float(direction.x),float(direction.y),float(direction.z)},inv);
+                for(const auto& section:wood_[plant.species]){
+                    const auto& p=scene_->canopy.assemblies[plant.species].placements[section.placement];
+                    if(scene_->canopy.parts[p.part].kind!=CanopyPartKind::Trunk)continue;
+                    if(Length(Sub(p.root,o))>distance/plant.scale+Length(Sub(p.tip,p.root))+std::max(p.radius0,p.radius1))continue;
+                    XMFLOAT3 point{},n{};
+                    if(!Surface(p,section,o,d,point,n))continue;
+                    const double t=Length(Sub(point,o))*plant.scale;
+                    if(t>=distance)continue;
+                    const auto w=TransformDirection(n,rotation);
+                    distance=t;normal={-w.x,-w.y,-w.z};id=plant.id;hit=true;
+                }
+            }
+        }
+        return hit;
+    }
+private:
     XMFLOAT3 ShoulderPoint()const{return Add(body_,{0.f,-Shoulder,0.f});}
     XMFLOAT3 VirtualHand(const Pose& raw,const Pose& hand,bool amplify)const{
         const auto rig=ViewRig(raw);

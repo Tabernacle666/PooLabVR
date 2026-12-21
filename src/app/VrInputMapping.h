@@ -34,6 +34,7 @@ class StandardVrInput {
     int64_t buildingTime_{};
     ShuttlePilot* shuttle_{};
     BetaVehicleManager* vehicles_{};
+    unsigned claimedHands_{};
     bool vehicleInteractionBlocked_{};
     struct PcSeat {
         std::optional<OfficePcStation> station;
@@ -113,6 +114,7 @@ public:
     bool OrganicInside()const noexcept{return tubeInside_;}
     void ExitOrganicTube()noexcept{tubeExitPending_=tubeInside_;}
     void SetBetaPosture(bool enabled)noexcept{betaPostureEnabled_=enabled;}
+    const TreeClimbing& TreeContacts()const{return climbing_;}
     void BindClimbing(const SceneData& scene,const WorldRegistry& world){climbing_.Bind(scene,world);}
     bool ClimbingOwnsFrame()const noexcept{return climbingOwnsFrame_;}
     std::array<uint32_t,2> ForestSpomTargets()const{return climbing_.ForestSpomTargets();}
@@ -155,6 +157,7 @@ public:
     void SetOrbitTool(OrbitTool* orbit)noexcept{orbit_=orbit;}
     void SetShuttlePilot(ShuttlePilot* pilot) noexcept {shuttle_=pilot;}
     void SetVehicles(BetaVehicleManager* vehicles) noexcept {vehicles_=vehicles;}
+    void SetHandClaims(unsigned claims){claimedHands_=claims;}
     void SetVehicleInteractionBlocked(bool blocked) noexcept {vehicleInteractionBlocked_=blocked;}
     bool LocomotionEnabled()const noexcept{return locomotionEnabled_;}
     bool HeightAdjustEnabled()const noexcept{return heightAdjustEnabled_;}

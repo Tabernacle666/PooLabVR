@@ -25,6 +25,7 @@ class BuildingCampus {
     // V03: nominal eye-height point of the simulated collision body, not the HMD.
     std::optional<XMFLOAT3> vrBodyReference_;
     std::optional<WorldPoint> outerReference_;
+    std::function<WorldPoint(WorldPoint,WorldPoint)> fixtureContact_;
     SurfaceWalk surfaceWalk_{};
     std::array<uint64_t,5> revisions_{};
     uint64_t revision_{1};
@@ -673,6 +674,7 @@ public:
         const auto up=Territory().Body().Up(head);
         return {float(up.x),float(up.y),float(up.z)};
     }
+    void SetFixtureContact(std::function<WorldPoint(WorldPoint,WorldPoint)> fn){fixtureContact_=std::move(fn);}
     WorldPoint MoveTrackedBody(WorldPoint head,XMFLOAT3 artificial,double elapsed,bool gravity,
                                FXMMATRIX turn,float clearance=1.65f){
         const auto toFloat=[](WorldPoint p){return XMFLOAT3{float(p.x),float(p.y),float(p.z)};};
@@ -693,8 +695,9 @@ public:
         const auto proposed=head+toWorld(TransformDirection(lever,turn));
         const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
         if(!gravity)surfaceWalk_={};
-        const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
+        auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
             OceanGeography::Coast,OceanGeography::Depth,LocalMatterFloor(proposed)):proposed;
+        if(gravity&&fixtureContact_)corrected=fixtureContact_(before,corrected);
         outerReference_=corrected;
         vrBodyReference_=toFloat(corrected);
         walking_=nullptr;

@@ -281,9 +281,27 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     auto bake=FirstPlanetReception?WorldPlantBake::Open(stock,territory,sites->clearances,
         radius,coverRadius,understory,atmosphere):nullptr;
     if(PlanetBakeOnly&&!bake)Fail("World bake directory unavailable");
-    result.prepare=[recipe,bake](PlantPage& page,uint32_t base){
+    // Plant after loading the base page so the shared planet bake is unchanged.
+    std::optional<TerritorialCatalog::Cell> planted;
+    WorldPoint tree{};
+    if(WorkshopEnabled){
+        tree=KenogamiSurvey::LotPoint(5.,-2.,-.04)+stock.body.center;
+        planted=territory.LocatePlant({float(tree.x),float(tree.y),float(tree.z)},true);
+    }
+    result.prepare=[recipe,bake,planted,tree,stock](PlantPage& page,uint32_t base){
         if(bake)bake->Prepare(page,base,recipe);
         else recipe(page,base);
+        if(planted&&stock.Owner(planted->x,planted->z,planted->face)==page.key){
+            const auto offset=RelativeTo(tree,page.origin);
+            const auto up=stock.body.Up(tree);
+            const auto id=base+TreeSlotsPerCell*LocalCell(planted->x,planted->z);
+            auto at=std::lower_bound(page.plants.begin(),page.plants.end(),id,
+                [](const Instance& i,uint32_t k){return i.id<k;});
+            Instance maple{offset.x,offset.z,1.12f,.8f,5u,id,0u,0u,offset.y};
+            maple.pitch=float(std::asin(std::clamp(up.z,-1.,1.)));maple.roll=float(std::atan2(-up.x,up.y));
+            if(at==page.plants.end()||at->id!=id)page.plants.insert(at,maple);
+            else *at=maple;
+        }
     };
     result.stock=stock;
     result.residentRadius=FirstPlanetReception?ReceptionResidentRadius:0.;

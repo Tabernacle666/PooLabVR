@@ -490,7 +490,7 @@ class SurfaceSupply {
                         EarthSample{leaf->biome,0.f,1.f,leaf->facies};
                     if(!leaf->mixedBank)sample.land=leaf->land;
                     const auto cover=leaf->cover[cell];
-                    const float biome=leaf->riverBed&&cover==6u?19.f:
+                    const float biome=cover==9u?58.f:leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
                         leaf->riverBed&&cover==5u?20.f:EarthDetailClass(sample,cover);
                     AppendVertex(surface,batch,a.point,biome,a.normal);
@@ -642,18 +642,45 @@ class SurfaceSupply {
         bool pending{},valid{};
     } water_;
     std::vector<Page> visibleWater_;
-    void ReplaceWater(Graphics& graphics,WorldRegistry& world){
+    WaterCut film_;
+    std::vector<Page> visibleFilm_;
+    uint64_t filmRevision_{};
+    double nextFilm_{};
+    void ReplaceWater(Graphics& graphics,WorldRegistry& world,WaterCut& cut,std::vector<Page>& visible){
         std::vector<uint64_t> removed;
         std::vector<WorldObject> added;
-        for(const auto& old:visibleWater_)removed.push_back(old.route);
-        for(const auto& page:water_.pages)added.push_back(Object(page));
+        for(const auto& old:visible)removed.push_back(old.route);
+        for(const auto& page:cut.pages)added.push_back(Object(page));
         if(!removed.empty()||!added.empty()){
             const auto ids=world.ApplyBatch({},removed,added,{},{},true);
-            for(size_t i=0;i<ids.size();++i)water_.pages[i].route=ids[i];
+            for(size_t i=0;i<ids.size();++i)cut.pages[i].route=ids[i];
         }
-        for(const auto& old:visibleWater_)graphics.ReleaseRuntimeMesh(old.mesh);
-        visibleWater_.clear();visibleWater_.swap(water_.pages);
-        water_.pending=false;
+        for(const auto& old:visible)graphics.ReleaseRuntimeMesh(old.mesh);
+        visible.clear();visible.swap(cut.pages);
+        cut.pending=false;
+    }
+    // Independent pages so pouring a glass never invalidates the whole river.
+    void UpdateFilm(Graphics& graphics,WorldRegistry& world){
+        if(!technical_)return;
+        auto& batch=film_.batch;
+        if(film_.pending&&batch.vertices.empty()){
+            for(const auto& page:film_.pages)if(!graphics.RuntimeMeshReady(page.mesh))return;
+            ReplaceWater(graphics,world,film_,visibleFilm_);
+        }
+        if(!film_.pending){
+            if(filmRevision_==technical_->FilmRevision()||soilTime_<nextFilm_)return;
+            nextFilm_=soilTime_+1./24.;
+            filmRevision_=technical_->FilmRevision();film_.pending=true;
+            batch=Batch{};
+            technical_->WetCells([&](WorldPoint a,WorldPoint b,WorldPoint c,WorldPoint d,WorldPoint up,double depth){
+                if(batch.vertices.empty())batch.anchor=a;
+                for(auto p:{a,b,c,a,c,d})AppendVertex(surface_,batch,p,17.25f,up,float(depth/.28));
+            });
+        }
+        while(!batch.vertices.empty()){
+            if(!UploadPart(graphics,batch,film_.pages))return;
+            film_.pages.back().radius=batch.radius;
+        }
     }
     void UpdateRiverMesh(Graphics& graphics,WorldRegistry& world,bool bootstrap){
         const auto* region=technical_?technical_->Flowing():nullptr;
@@ -663,12 +690,12 @@ class SurfaceSupply {
             for(const auto& part:water_.pages)if(!graphics.RuntimeMeshReady(part.mesh))return;
             for(const auto& part:water_.pages)graphics.ReleaseRuntimeMesh(part.mesh);
             water_.pages.clear();
-            ReplaceWater(graphics,world);water_=WaterCut{};
+            ReplaceWater(graphics,world,water_,visibleWater_);water_=WaterCut{};
             return;
         }
         if(water_.pending&&water_.batch.vertices.empty()){
             for(const auto& part:water_.pages)if(!graphics.RuntimeMeshReady(part.mesh))return;
-            ReplaceWater(graphics,world);
+            ReplaceWater(graphics,world,water_,visibleWater_);
         }
         if(!water_.pending){
             // The existing packed hydraulic representation is millimetric.
@@ -704,7 +731,7 @@ class SurfaceSupply {
             water_.pages.back().radius=water_.batch.radius;
             if(bootstrap)graphics.WaitBootstrapFrame();
         }
-        if(bootstrap)ReplaceWater(graphics,world);
+        if(bootstrap)ReplaceWater(graphics,world,water_,visibleWater_);
     }
     void PublishReady(Graphics& graphics,WorldRegistry& world){
         std::vector<WorldObject> added;
@@ -1065,6 +1092,7 @@ public:
                 if(!UploadPart(graphics,batch,pages_[batch.key]))break;
                 if(batch.vertices.empty())ready_.pop_back();
             }
+            UpdateFilm(graphics,world);
             if(KenoMode==KenoPass::Works)UpdateRiverMesh(graphics,world,false);
             if(!localOnly)SelectTerrain(graphics,world,viewer,projection);
             const auto submitted=batchRecording_?graphics.EndRuntimeMeshBatch():0;

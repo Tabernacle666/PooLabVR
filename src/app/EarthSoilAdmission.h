@@ -233,7 +233,13 @@ public:
                 const auto index=z*RecipeSide+x;
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
                 const double d=works?margin(p):INFINITY;
-                if(d< -1.42){recipes_[index]=Matter::FieldMaterial::Gravel;continue;}
+                if(d< -1.42){
+                    const auto v=p-works->center;
+                    const bool apron=WorkshopEnabled&&std::abs(Dot(v,works->along)-6.)<3.5&&
+                        std::abs(Dot(v,works->across)+22.)<3.;
+                    recipes_[index]=apron?Matter::FieldMaterial::Asphalt:Matter::FieldMaterial::Gravel;
+                    continue;
+                }
                 if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
                 if(d<=1.42){
                     if(banks_.empty())banks_.resize(recipes_.size());
@@ -414,6 +420,7 @@ public:
             // Only marsh levelling uses the publication clock. Contact,
             // ejection and parcel flight still use their real physical step.
             if(dt<=0.)return;
+            patch.SettleWater(dt,[&](CellKey k){return soil.Height({(k.x+.5)*Cell,(k.y+.5)*Cell});});
             const bool wasSettling=passiveStep_;
             passiveStep_=(river||(patch.IslandTrace()&&patch.WheelSettlement()))&&
                 (mobility.ActiveCells()||patch.PendingMobility()||!mobility.Parcels().empty());
@@ -501,7 +508,7 @@ public:
             drive.tirePrint.Finish();
         }
         const auto& Leaves()const{return leaves_;}
-        bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}
+        bool Virgin()const{return patch.Film().empty()&&patch.Edits().empty()&&mobility.MobileVolume()==0.;}
     };
 private:
     std::map<Key,std::shared_ptr<Region>> regions_;
@@ -555,7 +562,7 @@ private:
         samples_={};nextProbe_=0;
     }
     bool Idle(const std::shared_ptr<Region>& r)const{
-        return r.get()!=active_&&r.use_count()==1&&r->mobility.Parcels().empty()&&
+        return !r->patch.FlowingFilm()&&r.get()!=active_&&r.use_count()==1&&r->mobility.Parcels().empty()&&
                !r->mobility.ActiveCells()&&!r->patch.PendingMobility();
     }
     void Prune(){
@@ -802,6 +809,29 @@ public:
         auto* region=Admit(point);
         return region?regions_.at(region->key):nullptr;
     }
+    bool ExposedAsphalt(WorldPoint point)const{
+        const auto i=regions_.find(Locate(point-surface_.body.center));
+        if(i==regions_.end())return false;
+        auto& r=*i->second;
+        return r.patch.SurfaceKind(r.patch.Key(r.Local(point)))==9u;
+    }
+    double ExchangeWater(WorldPoint point,double volume){
+        auto* r=Ensure(Locate(point-surface_.body.center));
+        working_.insert(r->key);
+        const auto result=r->patch.ExchangeWater(r->patch.Key(r->Local(point)),volume);
+        if(result!=0.)++filmRevision_;
+        return result;
+    }
+    uint64_t FilmRevision()const{return filmRevision_;}
+    template<class Emit> void WetCells(Emit emit)const{
+        for(const auto& [key,r]:regions_)for(const auto& [k,depth]:r->patch.Film()){
+            if(depth<.00025)continue;
+            const Matter::Tangent2 p{(k.x+.5)*Cell,(k.y+.5)*Cell};
+            const double h=r->soil.Height(p)+depth+.001;
+            const auto vertex=[&](int x,int y){return r->Position({(k.x+x)*Cell,(k.y+y)*Cell},h);};
+            emit(vertex(0,0),vertex(1,0),vertex(1,1),vertex(0,1),r->up,depth);
+        }
+    }
     // CAPACITES spray packets, with positions in the permanent Earth frame.
     struct Wake {
         WorldPoint at,up;
@@ -809,6 +839,7 @@ public:
         uint32_t seed,effect;
     };
 private:
+    uint64_t filmRevision_{};
     std::vector<Wake> wakes_;
     uint32_t seed_{};
     void WheelWater(Region& region,double dt){
@@ -850,7 +881,9 @@ public:
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
+            const auto rev=region->patch.WaterRevision();
             region->Tick(dt);
+            if(rev!=region->patch.WaterRevision())++filmRevision_;
             WheelWater(*region,dt);
             stats_.passiveCells+=region->mobility.LastWork();
             stats_.snowTransfers+=region->mobility.LastSnowTransfers();

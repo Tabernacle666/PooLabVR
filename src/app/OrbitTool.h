@@ -155,6 +155,7 @@ public:
     void Suspend(){Drop();display_.hover=OrbitControl::None;display_.pointer.reset();}
     bool Apply(Graphics&,AtmosphereSettings&);
     void RecordFrame(Graphics&,const XRFrame&,float renderCpuMs,uint64_t residentCount);
+    void EmptyHand(){rightTool_=RightHandTool::Empty;}
     void EnableSoilProjector(){soilProjectorEnabled_=true;soilProjectorSnow_=false;rightTool_=RightHandTool::Scoria;}
     bool SoilProjectorSnow()const{return soilProjectorSnow_;}
     RightHandTool EquippedTool()const{return rightTool_;}

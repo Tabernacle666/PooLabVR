@@ -511,7 +511,69 @@ public:
         const double cover=std::clamp(depthM/treadDepthM,0.,1.);
         return IceBaseFriction+.48*cover*cover;
     }
+private:
+    std::map<SoilCellKey,double> film_;
+    std::set<SoilCellKey> flowingCells_;
+    double waterClock_{};
+    uint64_t waterRevision_{},waterBed_{};
+    void WakeWater(SoilCellKey k){
+        flowingCells_.insert(k);
+        for(auto d:directions_)if(film_.contains({k.x+d.x,k.y+d.y}))flowingCells_.insert({k.x+d.x,k.y+d.y});
+    }
+    static constexpr SoilCellKey directions_[]={{-1,0},{1,0},{0,-1},{0,1}};
+public:
+    const auto& Film()const{return film_;}
+    bool FlowingFilm()const{return !flowingCells_.empty();}
+    uint64_t WaterRevision()const{return waterRevision_;}
+    double FilmDepth(SoilCellKey k)const{
+        const auto i=film_.find(k);return i==film_.end()?0.:i->second;
+    }
+    // Cubic metres in/out. The film is additional to the river and to the
+    // native saturated bed. A withdrawal can never mine those reservoirs.
+    double ExchangeWater(SoilCellKey k,double volume){
+        if(!InMatterDomain(k)||!std::isfinite(volume)||volume==0.)return 0.;
+        const double old=FilmDepth(k),area=cellM_*cellM_;
+        const double depth=std::max(0.,old+volume/area);
+        if(depth==old)return 0.;
+        if(depth>0.)film_[k]=depth;else film_.erase(k);
+        WakeWater(k);++waterRevision_;
+        return (depth-old)*area;
+    }
+    template<class Ground> void SettleWater(double dt,Ground ground){
+        if(film_.empty()){flowingCells_.clear();return;}
+        if(waterBed_!=SurfaceRevision()){
+            waterBed_=SurfaceRevision();
+            for(auto& [k,h]:film_)flowingCells_.insert(k);
+            ++waterRevision_;
+        }
+        if(!FlowingFilm())return;
+        waterClock_+=dt;
+        if(waterClock_<1./24.)return;
+        waterClock_=std::fmod(waterClock_,1./24.);
+        std::map<SoilCellKey,double> change;
+        for(const auto k:flowingCells_){
+            const double h=FilmDepth(k);
+            if(h<=.00045)continue;
+            const double head=ground(k)+h;
+            for(auto d:directions_){
+                const SoilCellKey q{k.x+d.x,k.y+d.y};
+                if(!InMatterDomain(q))continue;
+                const double drop=head-ground(q)-FilmDepth(q);
+                if(drop<.00035)continue;
+                const double flow=std::min(.125*drop,.25*(h-.0004));
+                change[k]-=flow;change[q]+=flow;
+            }
+        }
+        flowingCells_.clear();
+        for(const auto& [k,v]:change)if(v!=0.){
+            film_[k]+=v;WakeWater(k);
+        }
+        if(!change.empty())++waterRevision_;
+    }
     double WaterDepth(SoilCellKey k)const{
+        return NativeDepth(k)+(film_.empty()?0.:FilmDepth(k));
+    }
+    double NativeDepth(SoilCellKey k)const{
         if(river_)if(const double depth=river_(k,false);depth>=0.)return depth;
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;

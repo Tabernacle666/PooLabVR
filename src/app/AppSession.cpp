@@ -18,6 +18,7 @@
 #include "OrbitTool.h"
 #include "BuildingTour.h"
 #include "BookSession.h"
+#include "WorkshopSession.h"
 #include "Mg2Catalog.h"
 #include "BuildingCampus.h"
 #include "ArchitecturalAggregate.h"
@@ -2277,7 +2278,7 @@ Pose BetaSpawn(const BuildingCampus& building){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
         const auto look=KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
-            KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*1.5-up*.48:
+            KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*(WorkshopEnabled?-.7:1.5)-up*.48:
             KenogamiSurvey::Across()*3.5-up*1.05;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
         return SolarLookAt(eye,Add(eye,{float(look.x),float(look.y),float(look.z)}));
@@ -2299,6 +2300,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                  bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,OrbitProfile& profile,MaterialProfiles& materialProfiles,
                  const ShuttleAssets* shuttleAssets,BuildingCampus* building,bool buildingLoop,bool buildingPilot,TerrBenchFlora* terrFlora){
     StandardVrInput mappings;
+    std::optional<Interaction::WorkshopSession> workshop;
     ShuttlePilot shuttle;
     shuttle.SetMaterialProfiles(materialProfiles);
     std::optional<ShuttleAssets::Contribution> shuttleContribution;
@@ -2496,6 +2498,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 constexpr uint32_t cutPages=(EarthMaterialCut::PeakTriangles+4095u)/4096u;
                 if(vehicles&&!automated&&EarthFreeRoam()&&KenoMode==KenoPass::Works)
                     opening=SurfaceSupply::PrepareWorks({building->Territory().Body(),TerritorialCatalog::Side*.5,ReceptionResidentRadius});
+                if(WorkshopEnabled&&!automated){
+                    std::wstring folder(GetEnvironmentVariableW(L"OASIS_ATELIER",nullptr,0),L'\0');
+                    folder.resize(GetEnvironmentVariableW(L"OASIS_ATELIER",folder.data(),DWORD(folder.size())));
+                    workshop.emplace(scene,world,*building,mappings.TreeContacts(),std::filesystem::path(folder));
+                    orbit.EmptyHand();
+                    contributions=workshop->Bind(contributions);
+                }
                 ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,
                     EarthFreeRoam()?2u*cutPages:0u,opening.groups);
             }
@@ -3159,6 +3168,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             mappings.SetVehicleInteractionBlocked(book->Held());
             if(book->Held())frame.rightTool=RightHandTool::Empty;
         }
+        if(workshop){
+            const auto occupied=workshop->Tick(frame,liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&
+                !frame.earthInHand&&frame.headValid&&(!book||!book->Held()));
+            mappings.SetHandClaims(occupied);
+            mappings.SetVehicleInteractionBlocked(occupied!=0||(book&&book->Held()));
+        }
         const bool ignition=shuttle.ConsumeIgnition();
         const bool fresh=hapticStateValid&&liveInput&&frame.input.time>hapticTime&&frame.input.time-hapticTime<.2;
         const double hdt=fresh?frame.input.time-hapticTime:.014;
@@ -3229,6 +3244,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const bool lamp=vehicles&&vehicles->HandLampActive();
             if(fresh&&lamp!=hapticHandLamp)hap(lamp?HA::LampDetach:HA::LampAttach,1u);hapticHandLamp=lamp;
             const bool held=book&&book->Held();
+            if(workshop)for(unsigned i=0;i<2;++i){
+                if(workshop->grabbed&(1u<<i))hap(HA::Grab,i,.62f);
+                if(workshop->released&(1u<<i))hap(HA::Release,i,.4f);
+                switch(workshop->feedback[i]){
+                case Interaction::Result::Score:hap(HA::SurfaceSlide,i,.28f);break;
+                case Interaction::Result::Break:hap(HA::GlassBreak,i);break;
+                case Interaction::Result::Sever:hap(HA::CutComplete,i,.7f);break;
+                default:break;
+                }
+            }
             if(held&&!hapticBook)hap(HA::BookGrab,0u);
             if(book&&book->HapticPageSerial()!=hapticPage)hap(HA::BookPage,1u);
             hapticBook=held;hapticPage=book?book->HapticPageSerial():0;
@@ -3637,7 +3662,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Render);
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)cutTrace.Collect(graphics);
                 const auto orbitRenderStart=orbitTelemetry?QpcCounter():0;
-                graphics.SetForestSpomTargets(mappings.ForestSpomTargets());
+                auto barkTargets=mappings.ForestSpomTargets();
+                if(workshop)barkTargets=workshop->BarkTargets(barkTargets);
+                graphics.SetForestSpomTargets(barkTargets);
                 graphics.Render(frame);
                 if(orbitRenderStart)orbitRenderCpuMs=float(1000.*QpcSeconds(QpcCounter()-orbitRenderStart));
                 if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){
@@ -4043,6 +4070,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
+    WorkshopEnabled=false;
     KenoMode=KenoPass::Beach;
     FirstPlanetReception=betaMode;
     PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
@@ -4093,6 +4121,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             else if(!_wcsicmp(keno,L"champs"))KenoMode=KenoPass::Crops;
             else if(!_wcsicmp(keno,L"boise"))KenoMode=KenoPass::Woods;
         }
+        WorkshopEnabled=KenoMode==KenoPass::Works&&PlanetBenchmarkKm<=0.&&GetEnvironmentVariableW(L"OASIS_ATELIER",nullptr,0)>1;
         PlanetComposition=(KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;

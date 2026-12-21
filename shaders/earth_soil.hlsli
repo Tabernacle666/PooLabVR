@@ -18,6 +18,7 @@ uint EarthPaint(float biome){
         case 23:return 0x02CBAA78u; // packed strand
         case 24:return 0x018A8379u; // scree
         case 25:return 0x01696865u; // exposed rock
+        case 58:return 0x01434749u; // exposed asphalt
         case 26:return 0x05724F35u; // Montreal
         default:return 0x00659B56u;
     }
@@ -59,6 +60,11 @@ float EarthPeriodicPigment(float2 p,int mask){
 }
 float3 EarthBarrenColor(float biome,float2 uv,out float rough){
     rough=.97f;
+    if(round(biome)==58.f){
+        float grit=EarthPigment(uv*242.f);
+        rough=.71f+.14f*grit;
+        return float3(.051f,.056f,.059f)*(.72f+.52f*grit+.16f*EarthPigment(uv*3.f));
+    }
     if(round(biome)==26.f){
         // EarthMatter::MarshWeight, in metres. Both native and deformed
         // triangles see one continuous field, including reflected hits.

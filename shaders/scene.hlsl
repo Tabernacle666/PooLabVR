@@ -1168,6 +1168,33 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     // MG2 workstation CRT-era ambient screensaver. Original procedural
     // visual, exclusively on monitor screen material (not the plastic bezel).
+    // Only the phosphor mesh receives the signal. 3 x 5 glyphs, top row first.
+    [branch]if(s.extra.w==42u||s.extra.w==43u){
+        const float2 uv=saturate(i.uv);
+        const float2 cell=floor(uv*float2(384.f,288.f));
+        float3 signal;
+        if(s.extra.w==42u){
+            const float3 seed=frac(float3(cell,floor(timing.z*30.f))*.1031f);
+            const float3 noise=seed+dot(seed,seed.yzx+33.33f);
+            signal=frac((noise.x+noise.y)*noise.z).xxx*.67f;
+        }else{
+            uint bar=min(7u,uint(uv.x*8.f));
+            signal=float3((bar&2u)==0u?1.f:0.f,(bar&4u)==0u?1.f:0.f,(bar&1u)==0u?1.f:0.f)*.74f+.009f;
+            if(abs(uv.y-.5f)<.109f&&abs(uv.x-.5f)<.356f){
+                static const uint letters[8]={31183u,29842u,11245u,24573u,27502u,0u,27566u,23186u};
+                const int2 pixel=int2(floor((uv-.5f)*float2(48.f,36.f)+float2(15.5f,2.5f)));
+                signal=.006f;
+                if(all(pixel>=0)&&pixel.x<31&&pixel.y<5&&pixel.x%4<3){
+                    uint bit=uint(14-pixel.y*3-pixel.x%4);
+                    if(((letters[uint(pixel.x)/4u]>>bit)&1u)!=0u)signal=.94f;
+                }
+            }
+        }
+        ColorOut video;
+        video.direct=float4(signal*(.91f+.09f*cos(uv.y*1809.56f)),1.f);
+        video.reflection=0.f;
+        return video;
+    }
     if(s.extra.w==10u){
         const float2 uv=saturate(i.uv);
         const float t=timing.z;

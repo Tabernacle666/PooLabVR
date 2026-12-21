@@ -1,6 +1,143 @@
 {
   "schema_version": 1,
   "sources": {
+    "CRT14_Vista_Ivoire.glb": {
+      "slots": {
+        "ABS_beige": "polymer.abs_matte",
+        "Caoutchouc_alimentation": "polymer.rubber",
+        "Gaine_gris_souris_clavier_video": "polymer.insulated_cable",
+        "ABS_ivoire": "polymer.abs_matte",
+        "Joints_ombre": "polymer.rubber",
+        "Aeration_interieur": "polymer.abs_matte",
+        "Encre_legendes": "coating.ink",
+        "Papier_etiquette": "cellulose.printed_paper",
+        "Acier_connecteurs": "metal.steel_raw",
+        "CRT_SCREEN": "electronic.crt_phosphor",
+        "VGA_bleu": "polymer.pvc",
+        "ABS_gris_chaud": "polymer.abs_matte",
+        "Voyant_vert": "electronic.led_lens"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "cabanon.glb": {
+      "slots": {
+        "Bardeau 0": "masonry.asphalt",
+        "Bardeau 1": "masonry.asphalt",
+        "Bardeau 2": "masonry.asphalt",
+        "Bardeau 3": "masonry.asphalt",
+        "Bardeau 4": "masonry.asphalt",
+        "Peinture ivoire": "wood.painted_satin",
+        "Fer foncé": "metal.steel_raw",
+        "Peinture grise 1": "wood.painted_satin",
+        "Peinture grise 2": "wood.painted_satin",
+        "Peinture grise 3": "wood.painted_satin",
+        "Peinture grise 4": "wood.painted_satin",
+        "Peinture grise 0": "wood.painted_satin",
+        "Sapin et contreplaqué": "wood.plywood",
+        "Verre": "glass.clear"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "fittings.glb": {
+      "slots": {
+        "Inox poli": "metal.stainless_polished",
+        "Inox brosse": "metal.stainless_brushed",
+        "Cuivre": "metal.copper",
+        "Bakelite": "polymer.resin",
+        "Ivoire": "wood.laminate_matte",
+        "Email bleu": "polymer.pvc",
+        "Rouge": "polymer.pvc",
+        "Laiton": "metal.brass",
+        "Cedre": "wood.solid_raw",
+        "Sequoia": "wood.oiled",
+        "Vert foret": "metal.steel_painted",
+        "Source": "liquid.water",
+        "Verre coupe": "glass.clear",
+        "Fil du verre": "glass.clear",
+        "Lampe": "electronic.emissive_diffuser",
+        "Pates": "ground.organic_litter",
+        "Porcelaine": "ceramic.porcelain_glazed",
+        "Graphite": "mineral.rock_generic",
+        "Bleu RF": "polymer.pvc",
+        "Braise": "electronic.emissive_indicator",
+        "Planche": "wood.solid_raw",
+        "Terre": "ground.soil_damp"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "fourche.glb": {
+      "slots": {
+        "Peinture rouge": "wood.painted_satin",
+        "Fer foncé": "metal.steel_raw",
+        "Sapin et contreplaqué": "wood.plywood"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "hache.glb": {
+      "slots": {
+        "Sapin et contreplaqué": "wood.plywood",
+        "Acier": "metal.steel_raw",
+        "Fer foncé": "metal.steel_raw"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "pelle.glb": {
+      "slots": {
+        "Sapin et contreplaqué": "wood.plywood",
+        "Acier": "metal.steel_raw",
+        "Fer foncé": "metal.steel_raw"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "raccords.glb": {
+      "slots": {
+        "Laiton": "metal.brass"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "seau.glb": {
+      "slots": {
+        "Polyéthylène écru": "polymer.pvc",
+        "Acier": "metal.steel_raw",
+        "Caoutchouc vert": "polymer.rubber",
+        "Eau": "liquid.water"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "tuyau.glb": {
+      "slots": {
+        "Caoutchouc vert": "polymer.rubber",
+        "Laiton": "metal.brass",
+        "Fer foncé": "metal.steel_raw",
+        "Peinture rouge": "wood.painted_satin"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "window.glb": {
+      "slots": {
+        "boiserie_ivoire_satin": "wood.painted_satin",
+        "chassis_blanc_casse": "wood.painted_satin",
+        "intercalaire_aluminium": "metal.aluminum_raw",
+        "joint_etanche": "polymer.rubber",
+        "verre_clair_alpha": "glass.clear",
+        "laiton_brosse": "metal.brass"
+      },
+      "basis": "source_metadata_and_authored_finish"
+    },
+    "kitchen.glb": {
+      "slots": {
+        "plastic_dark": "polymer.abs_matte",
+        "steel_painted": "metal.steel_painted",
+        "steel_brushed": "metal.steel_brushed",
+        "wood_oiled": "wood.oiled",
+        "wood_light": "wood.veneer",
+        "chrome": "metal.chrome",
+        "stone": "mineral.granite"
+      },
+      "basis": "source_metadata_and_authored_finish",
+      "variation": "fixed_unless_declared_in_future_state_contract",
+      "binary_verification": "primitive_bindings_checked"
+    },
     "acoustic_panel01.glb": {
       "slots": {
         "steel_painted": "metal.steel_painted",

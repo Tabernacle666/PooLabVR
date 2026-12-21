@@ -175,8 +175,8 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
             XMStoreFloat3(&right,XMVector3Cross(XMLoadFloat3(&up),XMLoadFloat3(&forward)));
         }
         const auto move=solarEntryBrake_?XMFLOAT2{}:input.Vector(StandardVrActions().move);
-        const float grip=std::clamp(input.Analog(StandardVrActions().grab,0u),0.f,1.f);
-        const float fastGrip=std::clamp(input.Analog(StandardVrActions().grab,1u),0.f,1.f);
+        const float grip=(claimedHands_&1u)?0.f:std::clamp(input.Analog(StandardVrActions().grab,0u),0.f,1.f);
+        const float fastGrip=(claimedHands_&2u)?0.f:std::clamp(input.Analog(StandardVrActions().grab,1u),0.f,1.f);
         if(earthFloor){
             const auto head=solarPassage_.WorldHead();
             const auto& body=building_->Territory().Body();
