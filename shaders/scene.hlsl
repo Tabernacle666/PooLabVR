@@ -1216,7 +1216,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // Only dry, detailed triangles can carry a tread contact. Restore
     // their authored coast and biome before evaluating the normal ground path.
     const float2 printUV=i.uv1;
-    const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -511.5f;
+    const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -1279.5f;
     if(printed)i.uv1=float2(-100.f,round(printUV.y));
     // Only suppress the static hydrographic interface inside the live
     // control volume. There is always a real, depth-writing bed below it.

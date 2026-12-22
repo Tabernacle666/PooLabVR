@@ -26,6 +26,7 @@ public:
         int16_t side{},arc{}; // tenths of a millimetre from the cell centre
         int8_t fx{},fy{};
         uint8_t code{}; // quarter mm + 64 rear. Codes 129..255 carry industrial tread
+        bool operator==(const Mark&)const=default;
         Point Encode(double x,double y)const{
             // Dry Earth detail has constant coast -100 and integral biome.
             // Keep the sign and the rounded biome. Decode before hydro shading.
@@ -79,7 +80,8 @@ public:
         if(old)leaf.print=old->print;
         std::shared_ptr<Page> edit;
         const auto write=[&](int i,Mark mark){
-            if(!mark.code&&!(edit?(*edit)[i].code:leaf.print&&(*leaf.print)[i].code))return;
+            const auto previous=edit?(*edit)[i]:leaf.print?(*leaf.print)[i]:Mark{};
+            if(mark==previous)return;
             if(!edit)edit=leaf.print?std::make_shared<Page>(*leaf.print):std::make_shared<Page>();
             (*edit)[i]=mark;
         };

@@ -42,6 +42,7 @@ template<TourRig Kind> class CanadaSession {
     PlanetRoad road{};
     CanadaDrive d{};
     TouringTyre wheels[4]{};
+    uint32_t grassRelocation_{};
     VehicleInteraction rider;
     RiderCamera camera;
     SpxDynamics spx{};
@@ -276,6 +277,7 @@ public:
         d={};d.gt=gt;d.bus=bus;d.shortFrame=truck;d.frost=Kind==TourRig::Frost;d.rpm=gt?550.:bus?700.:820.;last=0;timeLeft=0;
         rig.Reset();physical=parking=high=false;
         opened=glass=warning=raised=wipers=lit=false;door=window=hood=arm=wipe=0.;
+        ++grassRelocation_;
         for(auto& w:wheels)w={};
         Locate({x,road.surface.body.TangentHeight(x,z),z});
         if constexpr(gt)driver.Reset(road);
@@ -481,7 +483,7 @@ public:
             const auto v=TransformDirection({float((i%2?.5:-.5)*d.Track(i<2)),0,float(i<2?d.Front():d.Rear())},rot);
             const auto p=RoadOrigin()+WorldPoint{v.x,v.y,v.z};
             const XMFLOAT3 center{float(p.x),float(p.y),float(p.z)};
-            out[i]={center,gt?float(i<2?(d.rally?.1125:.1225):(d.rally?.1375:.1575)):truck?(i<2?.1285f:.29208f):bus?.18f:.088f,true,dir,0,p-WorldPoint{center.x,center.y,center.z}};
+            out[i]={center,gt?float(i<2?(d.rally?.1125:.1225):(d.rally?.1375:.1575)):truck?(i<2?.1285f:.29208f):bus?.18f:.088f,true,dir,grassRelocation_,p-WorldPoint{center.x,center.y,center.z}};
         }
         return out;
     }

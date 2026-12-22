@@ -200,6 +200,7 @@ public:
                 dirty[{x,y}].contact=true; // Tyre contact is independent of height and cover changes.
             };
             drive.tirePrint.ContactPages(touch);
+            municipalPrint.ContactPages(touch);
             if(trike)trike->tirePrint.ContactPages(touch);
             for(const auto& [k,d]:dirty){
                 const auto it=leaves_.find(k);
@@ -231,9 +232,8 @@ public:
                 }
                 if(!changed&&!d.contact)continue;
                 if(!old)FillLeaf(k,next);
-                if(next.substrate!=Matter::FieldMaterial::PlanetMarsh)
-                    drive.tirePrint.Apply(next,old,&d.covers);
-                municipalPrint.Apply(next,next.substrate==Matter::FieldMaterial::PlanetMarsh?old:nullptr,&d.covers);
+                drive.tirePrint.Apply(next,old,&d.covers);
+                municipalPrint.Apply(next,static_cast<const Leaf*>(nullptr),&d.covers);
                 if(trike)trike->tirePrint.Apply(next,static_cast<const Leaf*>(nullptr),&d.covers);
                 if(!changed&&(!next.print||(old&&next.print==old->print)))continue;
                 auto leaf=std::make_shared<const Leaf>(std::move(next));
@@ -268,6 +268,9 @@ public:
                 mobility.SetBackground(this,&Background);
             }
             return *trike;
+        }
+        bool MovingPrints()const{
+            return drive.tirePrint.Moving()||municipalPrint.Moving()||(trike&&trike->tirePrint.Moving());
         }
         void FinishPrints(){
             drive.tirePrint.Finish();municipalPrint.Finish();
@@ -594,7 +597,7 @@ public:
             riverLeaves.clear();
             const bool leaving=held_&&!held;
             held_=held;
-            const bool printing=timed_&&(drive.tirePrint.Moving()||(trike&&trike->tirePrint.Moving()));
+            const bool printing=MovingPrints();
             const bool fresh=printing||seenRevision_!=patch.SurfaceRevision();
             seenRevision_=patch.SurfaceRevision();
             if(fresh)++stats.changedFrames;
@@ -649,7 +652,9 @@ public:
             }
         }
         void Snapshot(LeafList* changes=nullptr){
-            if(timed_){SnapshotTrace(changes);FinishPrints();return;}
+            if(timed_||MovingPrints()){
+                SnapshotTrace(changes);FinishPrints();return;
+            }
             for(auto k:soil.AffectedPages(patch.TakeSurfaceChanges(),2)){
                 if(k.x<0||k.y<0||k.x>=cells_/N||k.y>=cells_/N)continue;
                 auto l=std::make_shared<Leaf>();
@@ -662,10 +667,8 @@ public:
                     if(error<.001f)continue;
                 }
                 const auto previous=leaves_.find(k);
-                if(l->substrate!=Matter::FieldMaterial::PlanetMarsh)
-                    drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
-                municipalPrint.Apply(*l,l->substrate==Matter::FieldMaterial::PlanetMarsh&&previous!=leaves_.end()?
-                    previous->second.get():nullptr);
+                drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
+                municipalPrint.Apply(*l,static_cast<const Leaf*>(nullptr));
                 if(trike)trike->tirePrint.Apply(*l,static_cast<const Leaf*>(nullptr));
                 leaves_[k]=std::move(l);
                 if(changes)changes->push_back(leaves_.at(k));
@@ -755,7 +758,7 @@ private:
         samples_={};nextProbe_=0;
     }
     bool Idle(const std::shared_ptr<Region>& r)const{
-        return r.get()!=active_&&r.use_count()==1&&r->mobility.Parcels().empty()&&
+        return r.get()!=active_&&r.use_count()==1&&!r->MovingPrints()&&r->mobility.Parcels().empty()&&
                !r->mobility.ActiveCells()&&!r->patch.PendingMobility()&&!r->patch.FlowingFilm();
     }
     void Prune(){

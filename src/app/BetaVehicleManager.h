@@ -233,7 +233,9 @@ class BetaVehicleManager {
         }
         std::array<VehicleLab::GrassWheel,4> GrassWheels()const override{
             std::array<VehicleLab::GrassWheel,4> out{};const auto wheels=session_.GrassWheels();
-            std::copy(wheels.begin(),wheels.end(),out.begin());return out;
+            std::copy(wheels.begin(),wheels.end(),out.begin());
+            for(auto& wheel:out)wheel.vehicle=identity_;
+            return out;
         }
         bool Mounted()const override{return session_.Mounted();}
         void LeaveSeat()override{session_.LeaveSeat();}

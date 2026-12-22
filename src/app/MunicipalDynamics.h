@@ -216,6 +216,10 @@ struct MunicipalDynamics : TractorChassis {
                 // StepSoilWheel already subtracts the depression in the bed.
                 ground[i]-=std::min(contact.sinkageM,tyre.radius*.58);
             }else wheels[i].contacts.clear();
+            const double slip=std::hypot(velocity.x-dx*peripheral,velocity.y-dz*peripheral);
+            constexpr unsigned wheelOrder[]{0,3,1,2};
+            region.municipalPrint.Observe(wheelOrder[i],p,{dx,dz},-spin[i]-.5*std::numbers::pi,
+                tyre.radius,length,contact.sinkageM,slip,std::abs(rolling),contact.mudLoadN>0.);
             if(mobile)spin[i]-=peripheral*dt/(tyre.radius-deflection[i]);
             if(region.patch.WaterDepth(key)>.03)grip*=.74;
             limit[i]=n*grip;

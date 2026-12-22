@@ -612,7 +612,7 @@ class SurfaceSupply {
                             const auto n=ReliefNormal(surface,x,y,z);
                             for(auto p:{x,y,z})AppendVertex(surface,batch,p,kind,n,paved?std::optional<float>(-100.f):std::nullopt);
                         }
-                        if(!leaf->print||cover>=9u)return;
+                        if(!leaf->print||cover>9u)return;
                         const auto& mark=(*leaf->print)[cell];
                         if(!mark.code)return;
                         auto* v=batch.vertices.data()+batch.vertices.size()-3;
