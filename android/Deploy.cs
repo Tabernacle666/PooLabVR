@@ -8,7 +8,7 @@ using System.Reflection;
 using System.Threading;
 
 public static class QuestDeploy {
-    const string Package = "com.oasis.hub.quest3s";
+    const string Package = "com.oasis.arcade.quest3s";
     const string PlatformTools = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip";
     static string adb;
     static string log;

@@ -2,13 +2,16 @@
 
 Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. Le mixeur Android AAudio applique aux sources un décalage entre les oreilles (jusqu’à 0,625 ms à 48 kHz), une différence de niveau et un filtre d’ombre de la tête. L’orientation suit le casque. C’est une approximation binaurale sans HRTF individuelle.
 
-## [Rubin · Quest 3S · 120 Hz](rubin/README.md)
+## OASIS Arcade · 0.11.0
 
-Dans le lanceur à jour, choisir **Rubin · Quest 3S → Déployer par USB** pour installer le contre-la-montre de 12 km à côté du portail. Le bouton **Rapport Rubin** récupère les mesures du tour adaptatif à caméra verrouillée. Le bouton Quest 3S habituel conserve le portail et ses réglages à 72 Hz.
+Dans le lanceur, choisir **Lanceur · Pull | Compile | Restart** puis **VR Solo → Quest 3S → Déployer par USB**. Une seule application réunit les neuf boutons. Le déploiement Rubin séparé reste réservé au banc d’essai.
 
-## Portail · 0.10.0
+- **Rubin** lance la course de 12 km. A bascule le régulateur.
+- **Clockwork** ouvre la salle mécanique du musée. Le grip droit y mène aussi pendant la visite.
+- **Mood** utilise RT pour capturer et A pour sauter.
+- Dans ces trois activités, X change la palette et B ou Y revient au portail. Le casque reçoit une demande de 120 Hz.
 
-Dans `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. Débrancher au portail. L’application **OASIS** utilise `com.oasis.hub.quest3s`. La signature est identique à la 0.9.0. Terra 0.8 et les éditions antérieures restent séparées.
+La version 0.11 lance `com.oasis.arcade.quest3s`. L'ancien portail conserve ses données séparées. Pour les mises à jour, utiliser la même clé de test privée via `OASIS_DEBUG_KEY` ou `~/.android/oasis-arcade-test.p12`. Empreinte SHA-256 du certificat attendu, `a21709f83688c47bbf8831296c9c79422ac004f122075753cba6be6de36a2578`.
 
 Choisir avec un stick puis **A**, ou pointer et presser **RT**. **Stratégie** mène à Marée (Y → Accueil), **Planète** au Big Red de Terra (Y puis B), **Musée** à la visite (B ou Y). **Quitter** enregistre et ferme le programme. Le clic gauche du stick lance le recentrage.
 
