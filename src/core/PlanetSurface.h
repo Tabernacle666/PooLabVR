@@ -133,6 +133,16 @@ struct PlanetSurface {
     using CoastField=float(*)(WorldPoint);
     std::optional<WorldPoint> RadialContact(WorldPoint p,CoastField coast=nullptr,float* shore=nullptr,WorldPoint* normal=nullptr)const{
         const auto u=body.Up(p),q=body.center+u*Planet::Radius;
+        if(Canada::touring){
+            const auto s=Canada::At(u);
+            if(Canada::Formed(s)){
+                const bool road=Canada::OnRoadLevel(s,body.Altitude(p));
+                const double h=road?s.height:Canada::Terrain(s).surface;
+                if(normal)*normal=u;
+                if(coast&&shore)*shore=road||(s.Paved()&&!s.Layered())?-100.f:coast(q-body.center);
+                return q+u*h;
+            }
+        }
         const auto key=GpuTileKey::At(q-Origin(),Step);
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
         const auto cross=[](WorldPoint a,WorldPoint b){

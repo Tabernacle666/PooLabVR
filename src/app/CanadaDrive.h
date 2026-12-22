@@ -14,18 +14,22 @@ struct TouringTyre {
     double Step(EarthSoilAdmission* soil,WorldPoint at,WorldPoint forward,double normal,
                 double width,double radius,double speed,double roll,double phase,unsigned index,double dt){
         if(!soil)return 0.;
-        if(!region||!region->Owns(region->Local(at))){
-            region=soil->AcquireGround(at);state.contacts.clear();
+        const auto site=Canada::touring?Canada::At(at-soil->Body().center):Canada::Site{};
+        const bool road=Canada::OnRoadLevel(site,soil->Body().Altitude(at));
+        if(!region||road!=(region->key.layer==BridgeTrial::Layer::Route)||!region->Owns(region->Local(at))){
+            region=site.Layered()?soil->Acquire(at):soil->AcquireGround(at);state.contacts.clear();
         }
         sink=drag=0.;grip=1.;
         if(!region||normal<=0.)return 0.;
         auto& r=*region;
         const auto p=r.Local(at);
         const auto c=r.patch.Read(r.patch.Key(p));
-        if(c.thicknessM<=0.){
+        if(c.thicknessM<=0.||r.patch.Sealed(r.patch.Key(p))){
             const double fx=EarthGeo::Dot(forward,r.east),fz=EarthGeo::Dot(forward,r.north);
             r.drive.tirePrint.Observe(index,p,{fx,fz},phase,radius,std::clamp(normal/(width*230000.),.13,radius*.70),
                 0.,std::abs(speed-roll),std::abs(speed),true,width);
+            if(Canada::Formed(site)&&r.patch.HasEditedColumn(r.patch.Key(p)))
+                return r.soil.Height(p)-(road?site.height:Canada::Terrain(site).surface);
             return 0.;
         }
         const auto m=r.patch.BearingMaterial(c,Matter::ReceptionMud);
@@ -39,7 +43,8 @@ struct TouringTyre {
         drag=normal*std::min(.86,sink/(2.*length));
         r.drive.tirePrint.Observe(index,p,{fx,fz},phase,radius,length,sink,std::abs(speed-roll),
             std::abs(speed),normal>0.,width);
-        return r.soil.Height(p)-r.Ground(p)-sink;
+        const double base=Canada::Formed(site)?(road?site.height:Canada::Terrain(site).surface):r.Ground(p);
+        return r.soil.Height(p)-base-sink;
     }
 };
 struct CanadaDrive {
@@ -253,6 +258,10 @@ struct CanadaDrive {
 inline SpxDynamics::Sample SeaBed(WorldPoint relative){
     const auto geo=ActiveEarthAtlas->At(relative);
     const auto site=Canada::At(relative);
+    if(site.bridge&&Canada::touring){
+        const auto bed=Canada::Terrain(site).surface;
+        return {bed,geo.Water()||MarineSurvey::seabed(geo)?std::max(0.,geo.WaterLevel()-bed):0.};
+    }
     if(site.Paved())return {site.height,0.};
     if(geo.Lake()||MarineSurvey::seabed(geo)){
         const double bed=Canada::Grade(relative,geo.height,MarineSurvey::seabed(geo));
@@ -262,3 +271,4 @@ inline SpxDynamics::Sample SeaBed(WorldPoint relative){
     return {std::max(0.,double(geo.height)),0.};
 }
 }
+

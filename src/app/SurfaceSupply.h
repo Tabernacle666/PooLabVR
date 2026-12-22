@@ -10,6 +10,7 @@
 #include "EarthSoilAdmission.h"
 #include "EarthSoilMesh.h"
 #include "TunnelShell.h"
+#include "RouteWorks.h"
 #include "Road94.h"
 #include "Departure94.h"
 #include "Graphics.h"
@@ -153,7 +154,7 @@ class SurfaceSupply {
                 // The bed and deck replace native terrain. Evicting one half
                 // would expose the original ground through the excavation.
                 const auto pinned=[](const auto& item){
-                    return std::get<0>(item.first.second).layer!=BridgeTrial::Layer::Planet;
+                    return !BridgeTrial::Geographic(std::get<0>(item.first.second).layer);
                 };
                 if(pinned(a)!=pinned(b))return !pinned(a);
                 if(a.second.lastChange!=b.second.lastChange)return a.second.lastChange<b.second.lastChange;
@@ -343,7 +344,24 @@ class SurfaceSupply {
     static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
         const auto draw=[&](WorldPoint a,WorldPoint b,WorldPoint c,float paint){
             const float biome=paint?paint:EarthFreeRoam()?EarthTerrainClass((a+b+c)*(1./3.)-surface.body.center):1.f;
-            const auto n=EarthFreeRoam()?ReliefNormal(surface,a,b,c):WorldPoint{};
+            auto n=EarthFreeRoam()?ReliefNormal(surface,a,b,c):WorldPoint{};
+            if(Canada::touring){
+                const auto e=b-a,f=c-a;
+                const WorldPoint v{e.y*f.z-e.z*f.y,e.z*f.x-e.x*f.z,e.x*f.y-e.y*f.x};
+                if(v.Length()<1.e-10)return;
+                if(biome==80.f||biome==19.f||paint){
+                    n=Canada::UnitVector(v);
+                    if(EarthGeo::Dot(n,a-surface.body.center)<0.)n=n*(-1.);
+                }
+                if(biome==80.f){
+                    for(auto q:{a,b,c}){
+                        const auto s=Canada::At(q-surface.body.center);
+                        const std::array<float,2> uv{float(s.station/2.1),float(surface.body.Altitude(q)/2.1)};
+                        AppendVertex(surface,batch,q,biome,n,-100.f,&uv);
+                    }
+                    return;
+                }
+            }
             for(auto point:{a,b,c})AppendVertex(surface,batch,point,biome,n,paint?std::optional<float>{-100.f}:std::nullopt);
         };
         if(EarthFreeRoam())Yard::Surface(surface.body,x,y,z,draw);
@@ -449,7 +467,8 @@ class SurfaceSupply {
     }
     // Fixtures have a single owner on the unwarped native lattice. They
     // follow page streaming and survive edits to the supporting soil.
-    static void RoadFixture(const PlanetSurface& surface,Batch& batch,size_t i,const Canada::Board* board){
+    static void RoadFixture(const PlanetSurface& surface,Batch& batch,size_t i,const Canada::Board* board,
+                            const std::vector<EarthSoilCut>* roadCuts=nullptr){
         const auto& path=Canada::Spine();
         const auto& k=path[i];
         const auto base=[&](WorldPoint p){
@@ -482,16 +501,7 @@ class SurfaceSupply {
                 [&](WorldPoint a,WorldPoint b,WorldPoint c,float mat){face(point(a),point(b),point(c),mat);});
             return;
         }
-        const auto& next=path[i+1];
-        const auto a=base(k.p),b=base(next.p);
-        const auto sideB=Canada::Across(axis(i+1),next.p);
-        const auto point=[&](WorldPoint v){
-            const double t=v.x*.5;
-            return a+(b-a)*t+up*v.y+(side+(sideB-side)*t)*(v.z*1.25);
-        };
-        BridgeTrial::Lining(0.,[&](WorldPoint A,WorldPoint B,WorldPoint C,WorldPoint D,float mat){
-            face(point(A),point(B),point(C),mat);face(point(A),point(C),point(D),mat);
-        });
+        RouteWorks::Build(surface,i,face,roadCuts);
     }
     static bool SameBorder(const Leaf& a,const Leaf& b){
         for(int i=0;i<=20;++i)
@@ -522,7 +532,7 @@ class SurfaceSupply {
             else if(old->second!=l)change(*l,false,SameBorder(*old->second,*l));
         }
         for(const auto& [id,l]:previous.leaves)if(!leaves.contains(id))change(*l,true,false);
-        std::vector<EarthSoilCut> cuts;
+        std::vector<EarthSoilCut> cuts,roadCuts;
         std::map<GpuTileKey,std::vector<size_t>> localCuts;
         std::map<LeafId,std::vector<LeafPtr>> groups;
         std::set<BridgeTrial::Layer> trialCuts;
@@ -530,7 +540,11 @@ class SurfaceSupply {
             if(changedGroups.contains(Group(*l))&&GpuTileKey::At(l->Mid()-surface.Origin(),PlanetSurface::Page)==key)
                 groups[Group(*l)].push_back(l);
             if(changedCells.empty())continue;
-            if(l->region.layer!=BridgeTrial::Layer::Planet){
+            if(l->region.layer==BridgeTrial::Layer::Route){
+                roadCuts.emplace_back(l);
+                continue;
+            }
+            if(!BridgeTrial::Geographic(l->region.layer)){
                 if(trialCuts.insert(l->region.layer).second){
                     for(const auto& k:changedCells)localCuts[k].push_back(cuts.size());
                     cuts.emplace_back(l);
@@ -603,13 +617,13 @@ class SurfaceSupply {
                     fixtures.emplace(GpuTileKey::At(p,PlanetSurface::Step),std::pair{i,board});
             };
             for(const auto& board:Canada::network.boards)own(board.index,&board);
-            for(const size_t i:Canada::network.bores)own(i,nullptr);
+            for(const size_t i:Canada::network.works)own(i,nullptr);
         }
         const auto renderCell=[&](GpuTileKey cell,Cell& data){
             batch.vertices.clear();batch.radius=0;
             for(const auto& t:data.source)triangle(cell,t.a,t.b,t.c);
             const auto [begin,end]=fixtures.equal_range(cell);
-            for(auto it=begin;it!=end;++it)RoadFixture(surface,batch,it->second.first,it->second.second);
+            for(auto it=begin;it!=end;++it)RoadFixture(surface,batch,it->second.first,it->second.second,&roadCuts);
             data.geometry=std::move(batch.vertices);data.radius=batch.radius;
         };
         if(initial){
@@ -683,11 +697,22 @@ class SurfaceSupply {
                     const auto cover=leaf->cover[cell];
                     const auto relative=(a.point+b.point+c.point)*(1./3.)-surface.body.center;
                     const bool loose=cover!=9u&&(relative-Yard::Centre()).Length()<80.;
-                    const bool trial=leaf->region.layer!=BridgeTrial::Layer::Planet;
+                    const bool trial=!BridgeTrial::Geographic(leaf->region.layer);
                     float biome=trial?(cover==4u?26.f:cover==6u?70.f:cover==3u?68.f:
                         cover==5u?20.f:cover==7u?71.f:EarthDetailClass(sample,cover)):loose?EarthDetailClass(sample,cover):leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
                         leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass(relative,EarthDetailClass(sample,cover));
+                    if(Canada::touring){
+                        const auto site=Canada::At(relative);
+                        if(leaf->region.layer==BridgeTrial::Layer::Route){
+                            if(!site.Layered())return;
+                            biome=cover==9u?67.f:EarthDetailClass(sample,cover);
+                        }else if(Canada::Formed(site)){
+                            if(cover==6u)biome=19.f;
+                            else if(cover==7u)biome=21.f;
+                            else if(cover==3u&&Canada::Terrain(site).rock)biome=80.f;
+                        }
+                    }
                     if(Canada::touring&&biome==67.f){
                         const auto lane=Canada::At(relative);
                         if(lane.Paved()){

@@ -3682,7 +3682,23 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const float horizontal=std::cos(bigRedOrbitPitch);
                 const float orbitHeading=-float(look.yaw);
                 const auto ray=right*(horizontal*std::sin(orbitHeading))+up*std::sin(bigRedOrbitPitch)-forward*(horizontal*std::cos(orbitHeading));
-                if(vehicles->OnTunnelRoad()){
+                if(Canada::touring){
+                    const auto& body=building->Territory().Body();
+                    const auto pivot=*observationFocus-up*.65;
+                    const auto start=Canada::At(pivot-body.center);
+                    if((start.flags&Canada::Tunnel)&&Canada::OnRoadLevel(start,body.Altitude(pivot))){
+                        // Follow bends and the actual bore width. Never constrain
+                        // a second observer moving on the terrain above it.
+                        for(double t=.35;t<distance;t+=.15){
+                            const auto q=pivot+ray*t;
+                            const auto site=Canada::At(q-body.center);
+                            if(!(site.flags&Canada::Tunnel))break;
+                            const double z=(site.Distance()+.26)/site.width;
+                            const double y=std::max(0.,body.Altitude(q)-site.height-BridgeTrial::Spring)/(BridgeTrial::ArchRise-.28);
+                            if(z*z+y*y>=1.){distance=std::max(.3,t-.15);break;}
+                        }
+                    }
+                }else if(vehicles->OnTunnelRoad()){
                     const auto& body=building->Territory().Body();
                     const BridgeTrial::Frame tunnel(body,BridgeTrial::Layer::Tunnel);
                     distance=BridgeTrial::OrbitRange(tunnel.Local(*observationFocus-body.center),

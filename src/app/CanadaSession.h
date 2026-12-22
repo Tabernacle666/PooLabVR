@@ -228,7 +228,8 @@ template<TourRig Kind> class CanadaSession {
             const double v=d.speed-turn*x;
             const double load=d.Mass()*9.81*(gt?(i<2?.24:.26):truck?(i<2?.29:.21):i<2?(bus?.19:.30):(bus?.31:.20));
             constexpr unsigned order[]{0,3,1,2};
-            relief[i]=wheels[i].Step(ActivePlanetSoil,hub,forward,load,gt?(i<2?(d.rally?.225:.245):(d.rally?.275:.315)):truck?(i<2?.257:.58416):bus?(i<2?.27:.52):.175,
+            const auto contact=Canada::touring?hub+road.up*road.support.height:hub;
+            relief[i]=wheels[i].Step(ActivePlanetSoil,contact,forward,load,gt?(i<2?(d.rally?.225:.245):(d.rally?.275:.315)):truck?(i<2?.257:.58416):bus?(i<2?.27:.52):.175,
                 d.Radius(),v,v*(1.-d.brake*.35)+(i>=2?d.slipSpeed:0.),-d.spin[i],order[i],dt);
             if constexpr(truck){
                 // Road.Sample gives the original atlas grade. Apply the cut

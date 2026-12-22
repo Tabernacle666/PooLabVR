@@ -35,6 +35,9 @@ struct Knot {
     double station{},height{};
     bool water{};
     unsigned flags{},number{},lanes{};
+    // Unmodified CDEM centre, left and right probes. NRN flags belong
+    // to the outgoing edge. Keep the two portal stations on every edge.
+    double raw{},left{},right{},start{},finish{},spanWidth{};
 };
 struct Board {
     size_t index;
@@ -58,7 +61,7 @@ struct Network {
     std::vector<Board> boards;
     std::vector<Destination> destinations;
     Village village{};
-    std::vector<size_t> bores;
+    std::vector<size_t> works,ends;
     std::vector<double> branchStations;
     std::vector<std::pair<double,double>> crossings;
     std::unordered_map<int64_t,std::vector<Span>> grid;
@@ -173,18 +176,19 @@ struct Network {
         };
         char magic[8];uint32_t n,count;
         read(magic);read(n);read(count);
-        if(std::string_view(magic,8)!="OASNRN05"||n<2||n>2000000||count>100000)
+        if(std::string_view(magic,8)!="OASNRN06"||n<2||n>2000000||count>100000)
             throw std::runtime_error("Invalid NRN header");
         main.reserve(n);
-        struct Vertex {int32_t lon,lat;uint16_t number;uint8_t flags,lanes;float h;};
-        static_assert(sizeof(Vertex)==16);
+        struct Vertex {int32_t lon,lat;uint16_t number;uint8_t flags,lanes;float h,left,right;};
+        static_assert(sizeof(Vertex)==24);
         for(size_t i=0;i<n;++i){
             Vertex v;read(v);
             const auto p=Position(v.lon,v.lat);
             const double d=i?(main.back().p-p).Length():0.;
-            if((i&&d<.001)||d>24.5||!std::isfinite(v.h))throw std::runtime_error("NRN discontinuity");
+            if((i&&d<.001)||d>24.5||!std::isfinite(v.h)||!std::isfinite(v.left)||!std::isfinite(v.right))throw std::runtime_error("NRN discontinuity");
             const double h=v.h< -200.?ActiveEarthAtlas->At(p).height:v.h;
-            main.push_back({p,i?main.back().station+d:0.,h,(v.flags&(Bridge|Ferry))!=0,v.flags,v.number,v.lanes});
+            main.push_back({p,i?main.back().station+d:0.,h,(v.flags&(Bridge|Ferry))!=0,v.flags,v.number,v.lanes,
+                h,v.left< -200.?h:v.left,v.right< -200.?h:v.right});
         }
         for(size_t i=0;i+1<n;){
             const unsigned kind=main[i].flags&(Bridge|Tunnel|Ferry);
@@ -192,7 +196,18 @@ struct Network {
             const auto start=i;
             while(i+1<n&&(main[i].flags&(Bridge|Tunnel|Ferry))==kind)++i;
             const auto& a=main[start];const auto& b=main[i];
-            if(kind==Tunnel)for(size_t k=start;k<i;++k)bores.push_back(k);
+            if(kind==Tunnel||kind==Bridge){
+                if(ends.empty()||ends.back()!=start)ends.push_back(start);
+                ends.push_back(i);
+                double width=halfWidth;
+                for(size_t j=start;j<i;++j)if(main[j].flags&Motorway)
+                    width=std::max(width,std::clamp(1.8*main[j].lanes+1.,halfWidth,9.));
+                for(size_t j=start;j<i;++j){
+                    auto& k=main[j];
+                    k.start=a.station;k.finish=b.station;k.spanWidth=width;
+                    works.push_back(j);
+                }
+            }
             if(kind==Ferry){
                 crossings.emplace_back(a.station,b.station);
                 const auto sign=std::lower_bound(main.begin(),main.end(),a.station-180.,
@@ -272,7 +287,11 @@ struct Site {
     double lateral=1.e10,station{},height{},west{},end{};
     const Layby* layby{};
     Bay bay{};
-    double width=halfWidth;
+    size_t edge{};
+    double width=halfWidth,raw{},left{},right{},start{},finish{};
+    bool Structure()const{return finish>start;}
+    bool Layered()const{return Structure()&&Distance()<=width;}
+    double EndDistance()const{return std::max(0.,std::min(station-start,finish-station));}
     unsigned flags{};
     bool bridge{},dock{},island{},parking{},inTown{};
     bool Snow()const{return height>=snowLine&&Distance()<=250.&&end<=0.&&!bridge;}
@@ -355,18 +374,23 @@ inline Site At(WorldPoint relative){
             const double along=std::lerp(a.station,b.station,u);
             hit.end=span.branch?-1.e6:std::max(-along,along-path.back().station);
             hit.height=std::lerp(a.height,b.height,t);
+            hit.edge=j;
+            hit.raw=std::lerp(a.raw,b.raw,t);
+            hit.left=std::lerp(a.left,b.left,t);hit.right=std::lerp(a.right,b.right,t);
+            hit.start=a.start;hit.finish=a.finish;
             hit.flags=a.flags;
             hit.width=span.branch?2.8:(a.flags&Motorway)?std::clamp(1.8*a.lanes+1.,5.5,9.):halfWidth;
+            if(a.spanWidth>0.)hit.width=a.spanWidth;
             hit.bridge=(a.flags&Bridge)!=0;
             hit.dock=!span.branch&&hit.end> -12.&&j+2==path.size();
         }
     }
-    if(branch.Distance()<s.Distance()&&s.Distance()>s.width){
+    if(branch.Distance()<s.Distance()&&s.Distance()>s.width&&(!s.Structure()||s.Distance()>s.width+15.)){
         const double blend=std::clamp((s.Distance()-55.)/140.,0.,1.);
         const auto h=std::lerp(s.height,branch.height,blend);
         s.lateral=branch.lateral;s.width=branch.width;s.height=h;
         if(s.station==0.)s.station=branch.station;
-        s.end=branch.end;s.flags=Ramp;s.bridge=s.dock=false;
+        s.end=branch.end;s.flags=Ramp;s.bridge=s.dock=false;s.start=s.finish=0.;
         return s;
     }
     if(touring&&s.station<230.&&s.end<15.&&s.Distance()<50.){
@@ -384,6 +408,68 @@ inline Site At(WorldPoint relative){
         }
     }
     return s;
+}
+// The same section drives terrain vertices, the soil column recipe,
+// wheel contact and the second road layer. Elevations are absolute metres.
+struct Section {
+    double surface{},gravel{};
+    bool rock{};
+};
+inline double Smooth(double t){
+    t=std::clamp(t,0.,1.);return t*t*(3.-2.*t);
+}
+inline bool Formed(const Site& s){
+    return touring&&s.Distance()<48.&&s.end<=0.&&!(s.flags&Ferry);
+}
+inline double Survey(const Site& s){
+    return std::lerp(s.raw,s.lateral>=0.?s.left:s.right,std::min(1.,s.Distance()/32.));
+}
+inline Section Formation(const Site& s){
+    const double d=s.Distance(),out=std::max(0.,d-s.width);
+    const double h=s.height;
+    if(s.inTown||s.layby||(s.flags&Ramp))return {h};
+    const double raw=Survey(s);
+    // Leave the surveyed profile wherever it clears the shoulder.
+    // Cut the uphill face at 3.85:1 and let loose aggregate run out
+    // to its toe on the downhill side (same batters as the workshop).
+    const double bank=std::max(0.,out-1.6);
+    const double top=std::clamp(raw,h-.56*bank,h+3.85*bank);
+    const double fade=1.-Smooth((d-32.)/16.);
+    const double level=std::lerp(raw,top,fade);
+    const double fill=std::max(0.,top-raw)*fade;
+    return {level,fill,bank>0.&&raw-top>.025&&fade>.01};
+}
+inline Section Terrain(const Site& s){
+    auto f=Formation(s);
+    if(!s.Structure())return f;
+    const double out=std::max(0.,s.Distance()-s.width);
+    // Continuous transverse access below the deck and over the bore.
+    // Where DEM resolution misses a crossing reserve the trial clearance.
+    const double fade=1.-Smooth((out-1.)/13.);
+    const double span=s.bridge?std::min(s.height-5.,Survey(s)):
+        s.height+8.6+std::max(0.,Survey(s)-s.height-8.6)*Smooth(s.EndDistance()/16.);
+    if(fade>0.)return {std::lerp(f.surface,span,fade),0.,false};
+    return f;
+}
+inline bool OnRoadLevel(const Site& s,double altitude){
+    return s.Layered()&&(s.bridge?altitude>=s.height-1.45:altitude<Terrain(s).surface-1.6);
+}
+inline WorldPoint Axis(size_t i){
+    const auto& path=Spine();
+    return UnitVector(path[std::min(i+1,path.size()-1)].p-path[i?i-1:0].p);
+}
+inline WorldPoint NormalAt(size_t i){
+    const auto& p=Spine()[i].p;
+    return Across(Across(p,Axis(i)),p);
+}
+// A rigid chassis straddles both sides of a portal. Start its road
+// chart on the level approach, before the front axle reaches the lip.
+inline bool Approach(const Site& s){
+    if(!touring||!s.Paved()||s.Structure()||(s.flags&Ramp))return false;
+    const auto& ends=network.ends;
+    const auto it=std::lower_bound(ends.begin(),ends.end(),s.station-2.5,
+        [](size_t i,double station){return Spine()[i].station<station;});
+    return it!=ends.end()&&Spine()[*it].station<s.station+2.5;
 }
 inline WorldPoint Dock(){return Spine().back().p;}
 // The raster has a 13 m vertical discontinuity at the landing. Give this
@@ -408,6 +494,10 @@ inline double Grade(WorldPoint p,double h,bool seabed=false){
             return std::lerp(s.height,h,t*t*(3.-2.*t));
         }
         return h;
+    }
+    if(touring&&!s.layby&&!s.inTown&&!(s.flags&Ramp)){
+        const double t=Smooth(std::max((s.Distance()-32.)/90.,(s.end-16.)/90.));
+        return std::lerp(Survey(s),h,t);
     }
     const double t=std::clamp(std::max((s.Distance()-76.)/109.,(s.end-76.)/109.),0.,1.);
     return std::lerp(s.height,h,t*t*(3.-2.*t));

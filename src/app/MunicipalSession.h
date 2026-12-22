@@ -151,9 +151,9 @@ private:
         Ram(8,d.Swing(d.D().Arm(-.465,-.208,d.stick)),d.Swing(d.E().Arm(-.33,-.141,d.curl)));
     }
     void SelectGround(){
-        if(!ActivePlanetSoil||(region&&region->Owns(region->Local(origin))))return;
+        if(!ActivePlanetSoil||(region&&ActivePlanetSoil->Supports(*region,origin)))return;
         const bool first=!region;
-        auto next=ActivePlanetSoil->Acquire(origin,region?region->key.layer:BridgeTrial::Layer::Planet);
+        auto next=ActivePlanetSoil->AcquireChassis(origin,region?region->key.layer:BridgeTrial::Layer::Planet);
         if(!next){d.speed=0.;region.reset();return;}
         region=std::move(next);
         east=region->east;north=region->north;up=region->up;
@@ -170,7 +170,7 @@ private:
             d.Step(*region,command,dt/count,ActivePlanetSoil);
             origin=region->Position({d.x,d.z},d.height);
             heading=east*sin(d.yaw)+north*cos(d.yaw);
-            if(!region->Owns({d.x,d.z})){
+            if(!ActivePlanetSoil->Supports(*region,origin)){
                 SelectGround();
                 if(!region)break;
             }

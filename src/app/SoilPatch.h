@@ -194,6 +194,9 @@ private:
     std::function<double(SoilCellKey)> traffic_;
     std::function<double(SoilCellKey,bool)> river_;
     std::function<double(SoilCellKey)> standingWater_;
+    // Procedural equivalent of SeedStock. Never allocate an edited column
+    // or a mobility job for undisturbed fill. The callback takes metres.
+    std::function<double(Tangent2)> gravelStock_;
     void ConditionBed(SoilCellKey k,SoilColumn& c)const{
         if(traffic_&&c.rooted&&c.cover==SoilCover::Grass){
             const double fracture=ContactRoot(c.cover).fractureJm2;
@@ -269,6 +272,13 @@ private:
             c.thicknessM=(m==FieldMaterial::GrassFatal||m==FieldMaterial::GrassSand||m==FieldMaterial::GrassMud?BedDepth(bed):.15)+c.coverM;
             if(m==FieldMaterial::SnowGrass){c.looseM=c.overburdenM=.25;c.looseHistory.snowFraction=1.;c.thicknessM+=.25;}
             break;
+        }
+        if(gravelStock_&&(m==FieldMaterial::Dry||m==FieldMaterial::Asphalt)){
+            const double depth=gravelStock_({(k.x+.5)*cellM_,(k.y+.5)*cellM_});
+            if(depth>0.){
+                c.thicknessM=.15;c.history=BedHistory(Bed::Dry);
+                AddTo(c,{depth,BedHistory(Bed::Gravel)});
+            }
         }
         return c;
     }
@@ -352,6 +362,7 @@ private:
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     unsigned SurfaceKindOf(SoilCellKey key,const SoilColumn& c)const{
+        if(Sealed(key))return 9u;
         if(c.thicknessM<=0.)return (HasField()?IsAsphalt(key):(IsPool(key)||IsAsphalt(key)))?9u:3u;
         const auto& h=ActiveHistory(c);
         if(h.snowFraction>=.5)return 8u;
@@ -466,6 +477,10 @@ public:
         if(fieldProvider_)return fieldProvider_(x,z);
         return (*fieldMap_)[size_t(z*fieldWidth_+x)];
     }
+    void BindGravelStock(std::function<double(Tangent2)> stock){gravelStock_=std::move(stock);}
+    bool Sealed(SoilCellKey k)const{
+        return gravelStock_&&IsAsphalt(k)&&!HasEditedColumn(k);
+    }
     void SetTraffic(std::function<double(SoilCellKey)> f){traffic_=std::move(f);}
     void SetMarshDepth(std::function<double(SoilCellKey)> f){marshDepth_=std::move(f);}
     void BindStandingWater(std::function<double(SoilCellKey)> depth){standingWater_=std::move(depth);}
@@ -491,7 +506,13 @@ public:
         // A river chart already supplies the physical bed and both banks.
         // Do not lower them again by the atlas water film.
         if(river_&&river_(Key({x,z}),false)>=0.)return 0.;
-        if(nativeRelief_)return FieldAt(Key({x,z}))==FieldMaterial::Water?-EarthFilmDepth():0.;
+        if(nativeRelief_){
+            if(gravelStock_){
+                const auto fill=gravelStock_({x,z});
+                if(fill>0.)return fill;
+            }
+            return FieldAt(Key({x,z}))==FieldMaterial::Water?-EarthFilmDepth():0.;
+        }
         x/=FieldTileM;z/=FieldTileM;
         const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
         const double u=x-ix,v=z-iz,a=FieldCorner(ix,iz),d=FieldCorner(ix+1,iz+1);
@@ -661,7 +682,7 @@ public:
         SoilContactState& contact, double normalN, double areaM2,
         Tangent2 slipMps, double dt) {
         const auto c = Read(key);
-        if (c.thicknessM <= 0. || normalN <= 0. || areaM2 <= 0.) {
+        if (c.thicknessM <= 0. || Sealed(key) || normalN <= 0. || areaM2 <= 0.) {
             contact = {}; return {};
         }
         auto& column = Edit(key);

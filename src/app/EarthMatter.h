@@ -81,6 +81,16 @@ public:
         default:break;
         }
         const auto road=Canada::At(relative);
+        if(Canada::Formed(road)){
+            if(road.Structure()&&road.Distance()<road.width+15.){
+                if(road.bridge)return geo.Water()||MarineSurvey::seabed(geo)?Recipe(geo):Material::PlanetMud;
+                return Recipe(geo);
+            }
+            if(road.Paved())return Material::Asphalt;
+            const auto section=Canada::Terrain(road);
+            if(section.rock)return Material::Outcrop;
+            if(section.gravel>0.)return Material::Dry;
+        }
         if(road.Paved()||road.bay==Canada::Bay::Clear)return Material::Asphalt;
         if(road.bay==Canada::Bay::Rock)return Material::Outcrop;
         if(road.bay==Canada::Bay::Gravel)return Material::Scree;
@@ -176,6 +186,14 @@ inline float EarthSurfaceClass(WorldPoint relative,float native){
     const auto paved=Pavement::At(body.center+relative,body);
     if(paved!=Pavement::Bed::Native)return 40.f+float(paved);
     const auto road=Canada::At(relative);
+    if(Canada::Formed(road)){
+        if(road.Structure()&&road.Distance()<road.width+15.)return native;
+        if(!road.Paved()){
+            const auto section=Canada::Terrain(road);
+            if(section.rock)return 80.f;
+            if(section.gravel>0.)return 19.f;
+        }
+    }
     if(road.Paved()||road.bay==Canada::Bay::Clear)return 67.f;
     if(road.Snow())return 22.f;
     if(road.Verge()){

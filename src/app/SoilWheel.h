@@ -80,7 +80,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
     Tangent2 exitSum{};
     for(const auto& [key,area]:areas) {
         const auto soil=patch.Read(key);
-        if(soil.thicknessM<=0.){
+        if(soil.thicknessM<=0.||patch.Sealed(key)){
             if(patch.SlipperyBase(key))result.slipperyFirmLoadN+=pressure*area;
             continue;
         }

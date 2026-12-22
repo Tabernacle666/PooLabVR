@@ -27,12 +27,12 @@ class FourTraxSession final {
     }
     void SelectPlanetSoil(){
         if(!road_||!ActivePlanetSoil)return;
-        if(planetSoil_&&planetSoil_->Owns(planetSoil_->Local(road_->origin)))return;
+        if(planetSoil_&&ActivePlanetSoil->Supports(*planetSoil_,Canada::touring?RootPosition():road_->origin))return;
         const auto rel=road_->origin-road_->surface.body.center;
         const bool technical=EarthMatter::Technical(rel,*ActiveEarthAtlas);
         const auto p=technical?road_->surface.RadialContact(road_->origin).value_or(road_->Position()):road_->Position();
         const auto fromLayer=planetSoil_?planetSoil_->key.layer:BridgeTrial::Layer::Planet;
-        auto next=technical?ActivePlanetSoil->Acquire(BridgeTrial::enabled?RootPosition():p,fromLayer):nullptr;
+        auto next=technical?ActivePlanetSoil->AcquireChassis(BridgeTrial::enabled||Canada::touring?RootPosition():p,fromLayer):nullptr;
         if(next==planetSoil_)return;
         const double from=planetSoil_?planetYaw_:vehicle_.yaw;
         const double to=next?ChartYaw(*next):vehicle_.yaw;

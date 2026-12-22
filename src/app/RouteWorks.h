@@ -1,0 +1,118 @@
+#pragma once
+#include "EarthSoilMesh.h"
+#include "TunnelShell.h"
+
+namespace OASIS::RouteWorks {
+// The NRN stations delimit the structure, including very short crossings.
+// Shared transverse planes keep the two sides of every joint coincident.
+template<class Emit> void Build(const PlanetSurface& surface,size_t i,Emit face,
+                                const std::vector<EarthSoilCut>* overlays=nullptr){
+    const auto& path=Canada::Spine();
+    const auto& a=path[i];const auto& b=path[i+1];
+    const double w=a.spanWidth,length=b.station-a.station;
+    const bool first=a.station==a.start,last=b.station==a.finish;
+    const auto s0=Canada::Across(Canada::Axis(i),a.p),s1=Canada::Across(Canada::Axis(i+1),b.p);
+    const auto point=[&](double x,double y,double z){
+        const double t=x/length;
+        const auto p=a.p+(b.p-a.p)*t+(s0+(s1-s0)*t)*z;
+        return surface.body.center+Canada::UnitVector(p)*(Planet::Radius+std::lerp(a.height,b.height,t)+y);
+    };
+    const auto quad=[&](WorldPoint p,WorldPoint q,WorldPoint r,WorldPoint s,float mat){
+        face(p,q,r,mat);face(p,r,s,mat);
+    };
+    // Only contact leaves on this pavement replace its top. Excavating
+    // below the span or driving on the hill can never punch through it.
+    const auto pavement=[&](WorldPoint p,WorldPoint q,WorldPoint r,float paint){
+        if(!overlays||overlays->empty()){face(p,q,r,paint);return;}
+        struct Piece {WorldPoint p,q,r;size_t index;};
+        std::vector<Piece> stack{{p,q,r,0}};
+        while(!stack.empty()){
+            const auto v=stack.back();stack.pop_back();
+            if(v.index==overlays->size()){face(v.p,v.q,v.r,paint);continue;}
+            (*overlays)[v.index].Outside(v.p,v.q,v.r,[&](WorldPoint l,WorldPoint m,WorldPoint n){
+                stack.push_back({l,m,n,v.index+1});
+            });
+        }
+    };
+    const double edges[]{-w,-w+.85,-w+1.02,-.085,.085,w-1.02,w-.85,w};
+    for(int j=0;j<7;++j){
+        const float mat=j==3?((a.flags&Canada::Motorway)?74.f:73.f):j%2?74.f:67.f;
+        const auto l=point(0,0,edges[j]),r=point(0,0,edges[j+1]);
+        const auto m=point(length,0,edges[j]),n=point(length,0,edges[j+1]);
+        pavement(l,r,n,mat);pavement(l,n,m,mat);
+    }
+    if(a.flags&Canada::Bridge){
+        const auto slab=[&](double x,double to,double top,double bottom){
+            const auto l=point(x,bottom,-w),r=point(x,bottom,w);
+            const auto m=point(to,bottom,-w),n=point(to,bottom,w);
+            const auto L=point(x,top,-w),R=point(x,top,w);
+            const auto M=point(to,top,-w),N=point(to,top,w);
+            quad(l,m,n,r,68);quad(l,L,M,m,68);quad(n,N,R,r,68);
+            if(top<0.){quad(l,r,R,L,68);quad(n,m,M,N,68);}
+        };
+        slab(0.,length,0.,-.5);
+        // Four-metre pitch is continuous over NRN edge boundaries.
+        constexpr double pitch=BridgeTrial::Module;
+        const double offset=a.station-a.start;
+        for(double x=pitch*std::floor(offset/pitch)-offset;x<length;x+=pitch)
+            if(x+.22>0.)slab(std::max(0.,x),std::min(length,x+.22),-.5,-.76);
+        if(first)slab(0.,std::min(length,1.),-.5,-1.70);
+        if(last)slab(std::max(0.,length-1.),length,-.5,-1.70);
+        for(double z:{-w,w}){
+            const double edge=std::copysign(w-.24,z);
+            for(double y:{.28,.54}){
+                const auto p=point(0,y,edge),q=point(length,y,edge);
+                const auto r=point(length,y+.18,z),s=point(0,y+.18,z);
+                quad(p,q,r,s,78);quad(s,r,q,p,78);
+            }
+            for(double x=std::ceil(offset/pitch)*pitch-offset;x<length;x+=pitch){
+                const double e=std::min(length,x+.14);
+                const auto p=point(x,0,z),q=point(e,0,z),r=point(e,.74,z),s=point(x,.74,z);
+                quad(p,q,r,s,78);quad(s,r,q,p,78);
+            }
+        }
+    }else{
+        // The workshop portal and interior are swept at the measured grade.
+        // Two real terminal sections are needed even for a single-edge bore.
+        const int count=std::max(first&&last?2:1,int(std::ceil(length/4.)));
+        for(int j=0;j<count;++j){
+            const bool entry=first&&j==0,exit=last&&j==count-1;
+            const double x=entry?-BridgeTrial::Portal:exit?BridgeTrial::Portal-2.:0.;
+            const double step=length/count;
+            const auto transform=[&](WorldPoint p){
+                const double t=p.x-x;
+                const double along=t<0.?t:t>2.?length+t-2.:(j+.5*t)*step;
+                return point(along,p.y,p.z*(w/BridgeTrial::BoreRadius));
+            };
+            BridgeTrial::Lining(x,[&](WorldPoint p,WorldPoint q,WorldPoint r,WorldPoint s,float mat){
+                quad(transform(p),transform(q),transform(r),transform(s),mat);
+            },false);
+        }
+    }
+    // Abutments and portal wings close the exact jump between the
+    // ordinary cut/fill section outside and the natural level inside.
+    const auto end=[&](double x,const Canada::Knot& k){
+        Canada::Site s{};
+        s.raw=k.raw;s.left=k.left;s.right=k.right;s.height=k.height;s.width=w;
+        s.bridge=(a.flags&Canada::Bridge)!=0;s.start=a.start;s.finish=a.finish;s.station=k.station;
+        const auto wall=[&](double z){
+            s.lateral=z;
+            const auto bottom=Canada::Terrain(s).surface-k.height,top=Canada::Formation(s).surface-k.height;
+            return std::pair{point(x,bottom,z),point(x,top,z)};
+        };
+        for(double side:{-1.,1.}){
+            double z=s.bridge?0.:w;
+            auto prev=wall(side*z);
+            while(z<w+14.){
+                z=std::min(z+.5,w+14.);
+                const auto next=wall(side*z);
+                quad(prev.first,prev.second,next.second,next.first,68);
+                quad(next.first,next.second,prev.second,prev.first,68);
+                prev=next;
+            }
+        }
+    };
+    if(first)end(0.,a);
+    if(last)end(length,b);
+}
+}

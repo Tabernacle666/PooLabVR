@@ -4,7 +4,10 @@
 namespace OASIS::BridgeTrial {
 // A local metric chart in the existing urban block. All distances in metres.
 // Each pair of levels shares its metric frame, but never its soil columns.
-enum class Layer : unsigned char { Planet, Cut, Deck, Tunnel, Hill, WestCut, Fill, EastCut };
+enum class Layer : unsigned char { Planet, Cut, Deck, Tunnel, Hill, WestCut, Fill, EastCut, Route };
+// The itinerant deck/bore uses the same cube address as the native terrain.
+// Only the stationary laboratory has a special local frame.
+constexpr bool Geographic(Layer l){return l==Layer::Planet||l==Layer::Route;}
 inline bool enabled=false;
 constexpr int Module=4,Modules=6;
 constexpr double HalfSpan=Module*Modules*.5,HalfWidth=4.,HalfLength=28.,Depth=5.;

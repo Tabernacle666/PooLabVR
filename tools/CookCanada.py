@@ -243,12 +243,22 @@ class Network:
         if len(set(self.edges[abs(i)].province for i in route))!=len(PROVINCES):
             raise ValueError('NRN incomplete itinerary')
         ramps=list(self.branches(route,anchors))
-        coords=[p for p,_ in points]
+        # Survey both flanks on the normal to the routed centreline.
+        # These are heights before grading. Keep them even inside a bore.
+        coords=[]
+        for i,((x,y),_) in enumerate(points):
+            a=points[max(0,i-1)][0]
+            b=points[min(len(points)-1,i+1)][0]
+            cosine=math.cos(math.radians(y/UNIT))
+            east,north=(b[0]-a[0])*cosine,b[1]-a[1]
+            scale=32.*UNIT/(111194.927*max(math.hypot(east,north),1.e-8))
+            dx,dy=round(-north*scale/cosine),round(east*scale)
+            coords.extend(((x,y),(x+dx,y+dy),(x-dx,y-dy)))
         for _,xy,_ in ramps: coords.extend(xy)
         elevations=iter(CanadaElevation.profile(folder/'elevation',coords))
-        out.write(struct.pack('<8sII',b'OASNRN05',len(points),len(ramps)))
+        out.write(struct.pack('<8sII',b'OASNRN06',len(points),len(ramps)))
         for (x,y),e in points:
-            out.write(struct.pack('<iiHBBf',x,y,e.number,e.flags,e.lanes,next(elevations)))
+            out.write(struct.pack('<iiHBBfff',x,y,e.number,e.flags,e.lanes,next(elevations),next(elevations),next(elevations)))
         for owner,xy,e in ramps:
             out.write(struct.pack('<II8s',owner,len(xy),e.exitno))
             for p in xy: out.write(struct.pack('<iif',*p,next(elevations)))

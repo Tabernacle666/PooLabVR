@@ -109,7 +109,7 @@ struct Gt94Driver {
         d.yaw=std::atan2(EarthGeo::Dot(lane.forward,road.right),EarthGeo::Dot(lane.forward,road.forward));
         // Same support triangles as manual steering, including the first
         // contact after rescue and the opposite ferry landing.
-        road.Sample(d.yaw,{float(d.Front()),float(d.Rear()),float(d.Track(true)),float(d.Track(false))},nullptr,nullptr);
+        road.Sample(d.yaw,{float(d.Front()),float(d.Rear()),float(d.Track(true)),float(d.Track(false))},nullptr,nullptr,true);
         remaining=path.back().station-station;onRoute=true;
     }
     bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d,const G27::Controls& rig,bool back,double dt){

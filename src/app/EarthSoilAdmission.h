@@ -247,8 +247,8 @@ public:
         Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true,
                std::shared_ptr<const Sweni::Support> support={})
             :atlas_(atlas),surface_(surface),key(k),
-             up(k.layer==BridgeTrial::Layer::Planet?Direction(k):BridgeTrial::Frame(surface.body,k.layer).up),
-             east(k.layer==BridgeTrial::Layer::Planet?Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up)):
+             up(BridgeTrial::Geographic(k.layer)?Direction(k):BridgeTrial::Frame(surface.body,k.layer).up),
+             east(BridgeTrial::Geographic(k.layer)?Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up)):
                   BridgeTrial::Frame(surface.body,k.layer).east),
              north(Cross(east,up)),anchor(surface.body.center+up*Planet::Radius){
             if(support&&SweniFrame().contains(anchor-surface.body.center))support_=std::move(support);
@@ -269,7 +269,11 @@ public:
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto sample=atlas_.At(p);
                 const auto index=z*RecipeSide+x;
-                if(k.layer!=BridgeTrial::Layer::Planet){
+                if(k.layer==BridgeTrial::Layer::Route){
+                    recipes_[index]=Matter::FieldMaterial::Asphalt;
+                    continue;
+                }
+                if(!BridgeTrial::Geographic(k.layer)){
                     using M=Matter::FieldMaterial;
                     const double dx=std::abs((x+.5)*2.-Side*.5),dz=std::abs((z+.5)*2.-Side*.5);
                     if(BridgeTrial::Road(k.layer)){
@@ -325,6 +329,20 @@ public:
                 if(std::abs(z)<5.&&layer!=BridgeTrial::Layer::Fill)return M::Gravel;
                 return M::Dry;
             };
+            if(Canada::touring&&k.layer==BridgeTrial::Layer::Planet&&
+               Canada::At(anchor-surface.body.center).Distance()<105.){
+                auto prior=std::move(detail);
+                detail=[this,prior=std::move(prior)](CellKey c){
+                    const auto r=Radial({(c.x+.5)*Cell,(c.y+.5)*Cell});
+                    if(Canada::Formed(Canada::At(r)))return EarthMatter::RecipeAt(r,atlas_);
+                    if(prior)return prior(c);
+                    return recipes_[size_t(c.y/N)*RecipeSide+size_t(c.x/N)];
+                };
+                patch.BindGravelStock([this](Matter::Tangent2 p){
+                    const auto s=Canada::At(Radial(p));
+                    return Canada::Formed(s)?Canada::Terrain(s).gravel:0.;
+                });
+            }
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
@@ -341,7 +359,8 @@ public:
                 const auto rel=Radial(point);
                 const auto geo=atlas_.At(rel);
                 if(!geo.Lake()&&!MarineSurvey::seabed(geo))return -1.;
-                if(Canada::At(rel).Paved())return 0.;
+                const auto road=Canada::At(rel);
+                if(road.Paved()&&!road.bridge)return 0.;
                 return std::max(0.,geo.WaterLevel()-Ground(point)-patch.SurfaceDelta(cell));
             });
             if(SweniFrame().contains(anchor-surface.body.center)){
@@ -396,6 +415,10 @@ public:
         bool Owns(Matter::Tangent2 p)const{
             if(p.x<0.||p.x>=Side||p.y<0.||p.y>=Side)return false;
             const auto r=Radial(p);
+            if(key.layer==BridgeTrial::Layer::Route){
+                auto owner=Locate(r);owner.layer=key.layer;
+                return owner==key&&Canada::At(r).Layered();
+            }
             if(BridgeTrial::Road(key.layer))
                 return BridgeTrial::RoadAt(BridgeTrial::Frame(surface_.body).Local(r))==key.layer;
             if(key.layer!=BridgeTrial::Layer::Planet)
@@ -415,6 +438,14 @@ public:
         double Ground(Matter::Tangent2 p)const{
             if(river&&river->flow.Works()&&river->Margin(river->Coordinates(p))<=-6.)
                 return river->Ground(p,0.);
+            if(Canada::touring&&BridgeTrial::Geographic(key.layer)){
+                const auto site=Canada::At(Radial(p));
+                if(Canada::Formed(site)){
+                    if(key.layer==BridgeTrial::Layer::Route)return site.height;
+                    const auto f=Canada::Terrain(site);
+                    return f.surface-f.gravel;
+                }
+            }
             const double h=NativeGround(p);
             if(BridgeTrial::Road(key.layer))
                 return h+BridgeTrial::Profile(BridgeTrial::Station(key.layer,p.x-Side*.5),p.y-Side*.5).ground;
@@ -614,7 +645,7 @@ public:
             if(trike)trike->tirePrint.ContactPages(touch);
             for(auto k:dirty){
                 if(k.x<0||k.y<0||k.x>=Cells/N||k.y>=Cells/N)continue;
-                if(key.layer!=BridgeTrial::Layer::Planet&&!Owns({k.x*2.+1.,k.y*2.+1.}))continue;
+                if(!BridgeTrial::Geographic(key.layer)&&!Owns({k.x*2.+1.,k.y*2.+1.}))continue;
                 auto l=std::make_shared<Leaf>();
                 FillLeaf(k,*l);
                 // Same one-millimetre publication tolerance as CAPACITES.
@@ -655,7 +686,7 @@ public:
                 if(Owns({x*2.+1.,y*2.+1.}))riverLeaves.insert({x,y});
         }
         const auto& Leaves()const{return leaves_;}
-        bool Virgin()const{return key.layer==BridgeTrial::Layer::Planet&&patch.Edits().empty()&&mobility.MobileVolume()==0.;}
+        bool Virgin()const{return BridgeTrial::Geographic(key.layer)&&patch.Edits().empty()&&mobility.MobileVolume()==0.;}
     };
 private:
     std::map<Key,std::shared_ptr<Region>> regions_;
@@ -687,6 +718,12 @@ private:
     std::array<std::shared_ptr<Region>,3> road_{};
     Key SupportKey(WorldPoint world,BridgeTrial::Layer previous=BridgeTrial::Layer::Planet)const{
         const auto rel=world-surface_.body.center;
+        if(Canada::touring){
+            auto k=Locate(rel);
+            const auto site=Canada::At(rel);
+            if(Canada::OnRoadLevel(site,surface_.body.Altitude(world)))k.layer=BridgeTrial::Layer::Route;
+            return k;
+        }
         if(road_[0]&&rel.y>0.){
             const auto layer=BridgeTrial::RoadAt(BridgeTrial::Frame(surface_.body).Local(rel));
             if(BridgeTrial::Road(layer))return road_[int(layer)-int(BridgeTrial::Layer::WestCut)]->key;
@@ -780,6 +817,7 @@ public:
         :atlas_(atlas),surface_(surface),enableTiming_(enableTiming){
         if(Sweni::visit)support_=std::make_shared<Sweni::Support>(surface_);
     }
+    const Planet& Body()const{return surface_.body;}
     void InstallYard(){
         if(BridgeTrial::enabled){
             const auto install=[&](BridgeTrial::Layer layer){
@@ -1030,7 +1068,32 @@ public:
         active_->FillLeaf(key,*leaf);
         return leaf;
     }
+    std::shared_ptr<Region> AcquireChassis(WorldPoint p,BridgeTrial::Layer previous){
+        const auto rel=p-surface_.body.center;
+        if(Canada::touring&&Canada::Approach(Canada::At(rel))){
+            auto k=Locate(rel);k.layer=BridgeTrial::Layer::Route;
+            Ensure(k);working_.insert(k);
+            return regions_.at(k);
+        }
+        return Acquire(p,previous);
+    }
+    bool Supports(const Region& region,WorldPoint p)const{
+        if(Canada::touring){
+            const auto rel=p-surface_.body.center;
+            auto k=SupportKey(p);
+            if(Canada::Approach(Canada::At(rel)))k.layer=BridgeTrial::Layer::Route;
+            return k==region.key;
+        }
+        return region.Owns(region.Local(p));
+    }
     std::shared_ptr<Region> AcquireGround(WorldPoint tangent){
+        if(Canada::touring){
+            const auto s=Canada::At(tangent-surface_.body.center);
+            if(Canada::Formed(s)){
+                const double level=s.Layered()?s.height:Canada::Terrain(s).surface;
+                return Acquire(surface_.body.center+surface_.body.Up(tangent)*(Planet::Radius+level));
+            }
+        }
         const auto ground=surface_.RadialContact(tangent);
         return ground?Acquire(*ground):nullptr;
     }
