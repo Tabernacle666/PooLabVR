@@ -231,11 +231,10 @@ public:
                 }
                 if(!changed&&!d.contact)continue;
                 if(!old)FillLeaf(k,next);
-                if(next.substrate!=Matter::FieldMaterial::PlanetMarsh){
+                if(next.substrate!=Matter::FieldMaterial::PlanetMarsh)
                     drive.tirePrint.Apply(next,old,&d.covers);
-                    if(trike)trike->tirePrint.Apply(next,static_cast<const Leaf*>(nullptr),&d.covers);
-                }
                 municipalPrint.Apply(next,next.substrate==Matter::FieldMaterial::PlanetMarsh?old:nullptr,&d.covers);
+                if(trike)trike->tirePrint.Apply(next,static_cast<const Leaf*>(nullptr),&d.covers);
                 if(!changed&&(!next.print||(old&&next.print==old->print)))continue;
                 auto leaf=std::make_shared<const Leaf>(std::move(next));
                 leaves_[k]=leaf;
@@ -663,12 +662,11 @@ public:
                     if(error<.001f)continue;
                 }
                 const auto previous=leaves_.find(k);
-                if(l->substrate!=Matter::FieldMaterial::PlanetMarsh){
+                if(l->substrate!=Matter::FieldMaterial::PlanetMarsh)
                     drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
-                    if(trike)trike->tirePrint.Apply(*l,static_cast<const Leaf*>(nullptr));
-                }
                 municipalPrint.Apply(*l,l->substrate==Matter::FieldMaterial::PlanetMarsh&&previous!=leaves_.end()?
                     previous->second.get():nullptr);
+                if(trike)trike->tirePrint.Apply(*l,static_cast<const Leaf*>(nullptr));
                 leaves_[k]=std::move(l);
                 if(changes)changes->push_back(leaves_.at(k));
             }
@@ -685,7 +683,7 @@ public:
                 }
         }
         const auto& Leaves()const{return leaves_;}
-        bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}
+        bool Virgin()const{return leaves_.empty()&&patch.Edits().empty()&&mobility.MobileVolume()==0.;}
     };
 private:
     std::map<Key,std::shared_ptr<Region>> regions_;
