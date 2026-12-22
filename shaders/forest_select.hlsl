@@ -203,8 +203,12 @@ void RequestMerged(Instance i,uint model,float poseEnvelope,uint affectedBase,ui
     const uint part=ForestPartitionId(i);
     uint base=0;
     if(affectedBase!=Invalid)base=GrassBase(partitions[part].hi.w);
-    for(uint g=0;g<counts.y;++g){
-        Geometry geo=geos[g];if(geo.a.x!=model)continue;
+    // Catalogue geometry is grouped by model. A new species must not
+    // increase the traversal cost of every unrelated plant.
+    const uint first=blasCache[model*2u+1u].w;
+    const uint endGeometry=model+1u<counts.w?blasCache[(model+1u)*2u+1u].w:counts.y;
+    for(uint g=first;g<endGeometry;++g){
+        Geometry geo=geos[g];
         uint node=geo.b.x,end=node+geo.b.z;
         while(node<end){
             Node n=nodes[node];

@@ -329,8 +329,28 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     auto maxBlas=QueryCluster(device_,BlasInput(maxRefs));
     refs_=Buffer(device_,uint64_t(maxRefs)*8,Dst);
     blasScratch_=scratch(maxBlas.scratchDataSizeInBytes);blasAddresses_=zero(uint64_t(nv)*8);blasSizes_=zero(uint64_t(nv)*4);
-    grassOverrides_=zero(uint64_t(ni)*16);
-    grassDemand_=zero((uint64_t(ni)+1)*4);
+    // The override is indexed by plant slot, but its nonzero entries exist
+    // only for edited grass. Keep the address stable across population growth.
+    // Tier 2 NULL tiles read as zero; never write into an unmapped tile.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS tiled{};
+    Hr(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS,&tiled,sizeof(tiled)),"forest tiled resource options");
+    Check(tiled.TiledResourcesTier>=D3D12_TILED_RESOURCES_TIER_2,"forest override requires tier 2");
+    constexpr uint64_t overrideSlots=uint64_t(PartitionedPopulation::MaxBlocks)*PartitionedPopulation::BlockSize;
+    D3D12_RESOURCE_DESC overrides{};
+    overrides.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;overrides.Width=overrideSlots*16;
+    overrides.Height=1;overrides.DepthOrArraySize=1;overrides.MipLevels=1;
+    overrides.SampleDesc.Count=1;overrides.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    overrides.Flags=D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    Hr(device_->CreateReservedResource(&overrides,Uav,nullptr,IID_PPV_ARGS(&grassOverrides_)),"forest sparse grass overrides");
+    // Feedback addresses compact edit rows, not plant slots. Map only the
+    // row prefix actually used, with a stable resource for parallel recording.
+    constexpr uint64_t tileBytes=D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
+    grassDemandArena_.Init(device_,(overrideSlots+1)*4,Uav,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+    grassDemand_=grassDemandArena_.Resource();
+    grassDemandArena_.EnsureBytes(device_,queue,4);
+    State(l,grassDemand_.Get(),Uav,Dst);
+    Copy(device_,l,out,grassDemand_.Get(),0,nullptr,size_t(tileBytes));
+    State(l,grassDemand_.Get(),Dst,Uav);
     // Virtual address space only. Map physical tiles for contacted rows.
     const uint64_t grassCapacity=std::min<uint64_t>(0x1000000u,UINT32_MAX/GrassAffectedStride());
     const uint64_t affectedWords=std::max<uint64_t>(1,grassCapacity*GrassAffectedStride());
@@ -610,6 +630,15 @@ void GpuForest::RecordGrassBatch(ID3D12GraphicsCommandList4* l,Publication& p,st
     }
 }
 void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,Publication& p,uint64_t serial){
+    constexpr uint64_t tileBytes=D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
+    const auto previousDemandBytes=grassDemandArena_.BackedBytes();
+    grassDemandArena_.EnsureBytes(device_,queue,(uint64_t(grassStands_.size())+1)*4);
+    if(grassDemandArena_.BackedBytes()>previousDemandBytes){
+        State(l,grassDemand_.Get(),Uav,Dst);
+        Copy(device_,l,p,grassDemand_.Get(),previousDemandBytes,nullptr,
+            size_t(grassDemandArena_.BackedBytes()-previousDemandBytes));
+        State(l,grassDemand_.Get(),Dst,Uav);
+    }
     if(dirtyGrass_.empty()){grassFree_.clear();return;}
     const uint64_t strideBytes=uint64_t(GrassAffectedStride())*4;
     grassAffectedArena_.EnsureBytes(device_,queue,uint64_t(grassStands_.size())*strideBytes);
@@ -699,6 +728,28 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
     if(!metadata.empty()){
         auto up=Upload(device_,metadata.data(),metadata.size()*sizeof(Meta));
         State(l,grassOverrides_.Get(),Uav,Dst);
+        // Map and initialize a tile only before its first nonzero edit.
+        // Existing tiles remain untouched except for their exact edited row.
+        for(const auto& row:metadata){
+            const uint32_t tile=uint32_t(uint64_t(row.slot)*16/tileBytes);
+            if(grassOverrideTiles_.contains(tile))continue;
+            D3D12_HEAP_DESC heap{};heap.SizeInBytes=tileBytes;
+            heap.Properties.Type=D3D12_HEAP_TYPE_DEFAULT;
+            heap.Properties.CreationNodeMask=heap.Properties.VisibleNodeMask=1;
+            heap.Alignment=D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
+            heap.Flags=D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS;
+            ComPtr<ID3D12Heap> backing;
+            Hr(device_->CreateHeap(&heap,IID_PPV_ARGS(&backing)),"forest grass override tile");
+            auto [it,inserted]=grassOverrideTiles_.emplace(tile,std::move(backing));
+            Check(inserted,"forest grass override tile ownership");
+            const D3D12_TILED_RESOURCE_COORDINATE at{tile,0,0,0};
+            const D3D12_TILE_REGION_SIZE region{1,FALSE,0,0,0};
+            const D3D12_TILE_RANGE_FLAGS flag=D3D12_TILE_RANGE_FLAG_NONE;
+            const UINT offset=0,count=1;
+            queue->UpdateTileMappings(grassOverrides_.Get(),1,&at,&region,it->second.Get(),1,
+                &flag,&offset,&count,D3D12_TILE_MAPPING_FLAG_NONE);
+            Copy(device_,l,p,grassOverrides_.Get(),uint64_t(tile)*tileBytes,nullptr,size_t(tileBytes));
+        }
         for(size_t j=0;j<metadata.size();++j)
             l->CopyBufferRegion(grassOverrides_.Get(),uint64_t(metadata[j].slot)*16,up.Get(),j*sizeof(Meta)+offsetof(Meta,address),16);
         State(l,grassOverrides_.Get(),Dst,Uav);p.uploads.push_back(std::move(up));
@@ -961,13 +1012,12 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
         buffer=Buffer(device_,bytes,state,D3D12_HEAP_TYPE_DEFAULT,writable);
     };
     const uint64_t n=population_.instances.size();
-    pub.previousInstances=instances_;pub.previousPartitions=partitions_;pub.previousOverrides=grassOverrides_;
+    pub.previousInstances=instances_;pub.previousPartitions=partitions_;
     replace(instances_,n*sizeof(Instance),Dst,false);
     replace(partitions_,population_.partitions.size()*sizeof(Partition),Dst);
     // The new stride is the new partition capacity. The mandatory initial
     // PTLAS selection below repopulates every cache row before it is read.
     replace(mergedDemand_,uint64_t(population_.blocks)*((uint64_t(catalog_.groups.size())+31u)/32u)*4,Uav);
-    replace(grassOverrides_,n*16,Dst);replace(grassDemand_,(n+1)*4,Uav);
     replace(blocks_,uint64_t(population_.blocks)*16,Uav);
     replace(assignments_,n*4,Uav);replace(previous_,n*8,Uav);
     replace(ptlasStorage_,ptlas_.requirements.resultDataMaxSizeInBytes,As);
@@ -978,7 +1028,7 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
 void GpuForest::PublishPages(ID3D12GraphicsCommandList4* l,Publication& pub){
     auto& changed=population_.changed;
     if(changed.empty())return;
-    const bool grown=bool(pub.previousOverrides);
+    const bool grown=bool(pub.previousInstances);
     constexpr uint64_t count=PartitionedPopulation::BlockSize;
     uint32_t retained=population_.blocks;
     if(grown){
@@ -996,11 +1046,11 @@ void GpuForest::PublishPages(ID3D12GraphicsCommandList4* l,Publication& pub){
         retained=uint32_t(pub.previousPartitions->GetDesc().Width/sizeof(Partition));
         extend(pub.previousInstances.Get(),instances_.Get(),Read,population_.instances.data(),count*sizeof(Instance));
         extend(pub.previousPartitions.Get(),partitions_.Get(),Uav,population_.partitions.data(),sizeof(Partition));
-        extend(pub.previousOverrides.Get(),grassOverrides_.Get(),Uav,static_cast<const uint8_t*>(nullptr),count*16);
     }else{
         State(l,instances_.Get(),Read,Dst);State(l,partitions_.Get(),Uav,Dst);
-        State(l,grassOverrides_.Get(),Uav,Dst);State(l,previous_.Get(),Uav,Dst);
+        State(l,previous_.Get(),Uav,Dst);
     }
+    State(l,grassOverrides_.Get(),Uav,Dst);
     auto zero=Upload(device_,nullptr,count*16);
     for(size_t j=0;j<changed.size();){
         const auto first=changed[j++];
@@ -1015,7 +1065,11 @@ void GpuForest::PublishPages(ID3D12GraphicsCommandList4* l,Publication& pub){
         for(auto part=first;part<end;++part){
             const uint64_t offset=part*count;
             if(!grown)l->CopyBufferRegion(previous_.Get(),offset*8,zero.Get(),0,count*8);
-            l->CopyBufferRegion(grassOverrides_.Get(),offset*16,zero.Get(),0,count*16);
+            constexpr uint64_t tileBytes=D3D12_TILED_RESOURCE_TILE_SIZE_IN_BYTES;
+            static_assert(tileBytes%(count*16)==0);
+            // Recycled partitions clear only tiles that actually had edits.
+            if(grassOverrideTiles_.contains(uint32_t(offset*16/tileBytes)))
+                l->CopyBufferRegion(grassOverrides_.Get(),offset*16,zero.Get(),0,count*16);
         }
     }
     pub.uploads.push_back(std::move(zero));

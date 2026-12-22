@@ -12,7 +12,7 @@
 namespace OASIS::Forest {
 struct Model {
     std::array<float,4> sphere{};
-    uint32_t first{},count{},mergedIndex=Invalid;
+    uint32_t first{},count{},mergedIndex=Invalid,firstGeometry{};
     std::vector<uint32_t> groups;
     Bounds bounds;
 };
