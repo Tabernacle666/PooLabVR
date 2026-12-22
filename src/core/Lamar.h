@@ -2,6 +2,7 @@
 #include "WorldCoordinates.h"
 #include "PrairieWear.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 
@@ -33,20 +34,50 @@ inline unsigned Hash(unsigned k){
 }
 inline double Unit(unsigned k){return (Hash(k)&65535u)/65536.;}
 struct Animal {double x,z,scale,phase;};
+inline constexpr unsigned patterns=4;
 inline Animal Member(unsigned pattern,unsigned i){
-    const unsigned seed=pattern*4951u+i*71u;
-    // Give each file its own longitudinal phase across every block seam.
-    // The jitter leaves clearance for the next bull on the same path.
-    return {-double(i/block)*spacing+PrairieStagger(float(i%block))+(Unit(seed+1)-.5)*2.32,
-            (i%block+.5)*breadth+(Unit(seed+2)-.5)*1.60,.89+.20*Unit(seed+3),Unit(seed+4)};
+    // Offline-style packing of the shared formations. Resolve the borders
+    // against every possible neighbour, including the maximum surge between
+    // adjacent blocks. No pair search at simulation or rendering time.
+    static const auto packs=[]{
+        std::array<std::array<Animal,block*block>,patterns> all{};
+        for(unsigned p=0;p<patterns;++p)for(unsigned k=0;k<block*block;++k){
+            const unsigned seed=p*4951u+k*71u;
+            all[p][k]={PrairieStagger(float(k%block))-double(k/block)*spacing,
+                (k%block+.5)*breadth,.89+.20*Unit(seed+3),Unit(seed+4)};
+        }
+        for(unsigned p=0;p<patterns;++p)for(unsigned j=0;j<block*block;++j){
+            const unsigned k=(j*37+p*11)%(block*block),seed=Hash(p*1439u+k);
+            auto& m=all[p][k];
+            const auto clear=[&](double x,double z){
+                if(z<1.1||z>block*breadth-1.1)return false;
+                for(unsigned q=0;q<patterns;++q)for(const auto& other:all[q]){
+                    const double dz=std::abs(other.z-z)/2.2;
+                    if(dz>=1.)continue;
+                    const double gap=4.55*std::sqrt(1.-dz*dz);
+                    const double dx=std::abs(x-other.x);
+                    if(q==p && &m!=&other && dx<gap)return false;
+                    if(std::abs(dx-block*spacing)<gap+.8)return false;
+                }
+                return true;
+            };
+            for(unsigned n=0;n<32;++n){
+                const double x=m.x+(Unit(seed+2*n)-.5)*9.;
+                const double z=m.z+(Unit(seed+2*n+1)-.5)*5.4;
+                if(clear(x,z)){m.x=x;m.z=z;break;}
+            }
+        }
+        return all;
+    }();
+    return packs[pattern][i];
 }
 // A common curved migration path with an individual lateral meander.
 // Use the same position at the instant of a hoof strike, even on replay.
 inline double Across(double x,double z,double phase){
-    return z+PrairieWave(float(x))+.21*std::sin(.14*x+phase*tau);
+    return z+PrairieWave(float(x))+.26*std::sin(.23*x+phase*tau);
 }
 inline double Slope(double x,double phase){
-    return PrairieSlope(float(x))+.0294*std::cos(.14*x+phase*tau);
+    return PrairieSlope(float(x))+.0598*std::cos(.23*x+phase*tau);
 }
 inline double Frac(double x){return x-std::floor(x);}
 inline double Lead(unsigned leg){return (leg<2?.52:0.)+(leg%2?.14:0.);}
@@ -77,7 +108,7 @@ template<class Visit> inline void VisitStrip(unsigned count,double lead,unsigned
     const unsigned n=std::min(block,(count-id)/lanes)*block;
     const unsigned extra=n<block*block?std::min(block,(count-id)%lanes):0u;
     const auto key=Hash(id+33u);
-    visit(id,lead-row*spacing+PrairieSurge(float(s),float(row)),s*block*breadth,key%4u,Unit(key+177u),n+extra);
+    visit(id,lead-row*spacing+PrairieSurge(float(s),float(row)),s*block*breadth,key%patterns,Unit(key+177u),n+extra);
 }
 template<class Visit> inline void LocalBlocks(unsigned count,double seconds,double x,double z,Visit visit){
     if(z< -110.||z>width+110.)return;

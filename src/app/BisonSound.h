@@ -53,7 +53,7 @@ inline std::array<Path,8> Paths(WorldPoint ear,double now,unsigned count,const P
     // hears the same foot, mass, stagger, and impact time as the soil solver.
     if(distance<55.)LocalBlocks(count,now,listener.x,listener.z,
         [&](unsigned id,double x,double z,unsigned pattern,double seed,unsigned n){
-        if(x<listener.x-24.||x>listener.x+69.||z<listener.z-61.||z>listener.z+36.)return;
+        if(x<listener.x-24.||x>listener.x+24.+(block-1)*spacing+15.||z<listener.z-61.||z>listener.z+36.)return;
         for(unsigned i=0;i<n;++i){
             const auto m=Member(pattern,i);
             const auto lateral=Across(x+m.x,z+m.z,seed+m.phase);

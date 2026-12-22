@@ -1,4 +1,4 @@
-# Faune terrestre · Lamar
+# Faune terrestre · Sweni et Lamar
 
 Par défaut, le départ se fait à Sweni en vol libre, face au lion. Depuis la clairière, une pression sur **B** (manette droite) lance le voyage de six secondes. La caméra s’élève et pivote vers le sol pendant 1,1 s. Elle suit le relief à 100 m pendant 3,4 s. Les 1,5 s finales la descendent sur la colline et relèvent progressivement le regard vers le troupeau. Le suivi de tête et le vol libre reprennent en arrivant. La perte du suivi ou du focus suspend le trajet. La commande de réapparition du menu ramène au départ de la session.
 
@@ -25,13 +25,21 @@ Le départ est à 60 m de la première file, environ 12 m au-dessus du terrain d
 
 Les 12 m/s (43,2 km/h), 5,72 m par cycle et 20,5 % de temps d’appui par pied sont des réglages d’animation. La charge est calculée à partir de 1 200 kg multipliés par le cube de l’échelle individuelle. Une telle durée à vitesse constante représente une épreuve de charge. Aucune mesure biologique d’endurance n’est revendiquée.
 
-## Ce que mesure le prototype
+## Sweni
 
-Les identités déterministes persistent lorsque la caméra tourne. La trajectoire est analytique et les 512 couloirs avancent ensemble. Les membres sont regroupés par blocs de 8 × 8. Il n’y a ni évitement individuel, ni collision entre bisons. À distance, les blocs entiers partagent géométrie et poses. MT2 décale les mises à jour distantes par bandes sur une horloge commune et extrapole la translation entre deux calculs. Le calcul hors champ des empreintes repose sur la trajectoire.
+Le lion conserve son arbre. Les 19 lionnes démarrent dans des secteurs différents puis patrouillent librement dans un carré de 500 × 500 m centré sur la clairière. Le bassin et les arbres dévient leur marche. Les éléphants, les rhinocéros et les hippopotames gardent leurs trajets et leurs rythmes.
+
+Les requêtes de hauteur des animaux et du sol technique partagent un index des triangles de la planète. À la rive, les matériaux des cellules de 10 cm sont résolus à la demande. Chaque animal conserve ses os et ses sommets animés. Les individus d’une même espèce partagent le maillage source, les poids de peau et les indices de chaque coupe. La sélection dépend de l’erreur projetée de chaque animal. Un animal hors champ peut encore projeter une ombre ou laisser une trace.
+
+Le journal `sweni` indique la population, les animaux soumis, les poses recalculées, les triangles soumis et la cible en pixels. Pour contrôler les performances, relever aussi le temps CPU et GPU dans le casque en approchant de la rive boueuse, en tournant la tête et en mettant les animaux en pause.
+
+## Lamar
+
+Les identités déterministes persistent lorsque la caméra tourne. Le front ondule et la densité varie le long du parcours. Les formations partagées de 8 × 8 sont préparées une fois avec des écarts irréguliers, en vérifiant l’espace entre voisins jusque sur leurs bords. Les trajectoires courbes et les écarts de chaque animal servent aussi aux contacts et aux attaques sonores. Il n’y a ni évitement individuel, ni collision entre bisons. À distance, les blocs entiers partagent géométrie et poses. MT2 décale les mises à jour distantes par bandes sur une horloge commune et extrapole la translation entre deux calculs. Le calcul hors champ des empreintes repose sur la trajectoire.
 
 La sélection utilise la focale stéréo, le test `Mg2Refine` et la cible 1,1 pixel. Les erreurs des sources sont des estimations. La peau ne passe pas par le découpage automatique en clusters de la forêt. Le seuil doit encore être contrôlé dans les deux yeux, particulièrement sur les cornes, les sabots, les mèches et la transition vers les groupes distants.
 
-Le sol technique reçoit les deux onglons d’un appui proche et redistribue la terre sur les côtés. Les contacts matérialisés sont dédoublonnés par animal, pied et cycle. À l’arrivée tardive, les dernières rangées reconstruisent une partie des traces. Le calcul ne rejoue pas tous les appuis antérieurs. La prairie se couche par parcelles de 10 m. Les feuilles sont des particules de lisière. La poussière dépend du champ de sécheresse.
+Le sol technique reçoit les deux onglons d’un appui proche et redistribue la terre sur les côtés. Les contacts matérialisés sont dédoublonnés par animal, pied et cycle. La prairie calcule le trafic cumulé à chaque emplacement à partir du temps de migration. Les brins se couchent rapidement. Le travail transmis aux racines croît avec les passages et varie selon la sécheresse et la densité locale. Lorsque les racines cèdent, le sol expose sa couche de boue. À l’arrivée tardive, la dernière foulée de chaque file reconstitue les empreintes proches. La pause et les relectures du même emplacement ne rajoutent aucun passage. Les feuilles sont des particules de lisière. La poussière dépend du champ de sécheresse.
 
 Le moteur audio synthétise quatre secteurs et quatre retours retardés selon le relief de l’atlas. Le casque reçoit le mixage HRTF de Windows lorsqu’il est disponible et un panoramique stéréo sinon. L’énergie croît de façon logarithmique puis sature. À moins de 20 m, chaque secteur conserve jusqu’à six attaques de sabot datées par la même foulée que le sol. Les vibrations proches utilisent le profil de choc routier existant.
 
@@ -39,4 +47,4 @@ Les lignes `lamar` du journal donnent la population logique, les animaux soumis 
 
 ## Test autonome
 
-Compiler `tools/test_lamar.cpp` en C++20 et lui passer le chemin du répertoire Earth extrait par le build. Il vérifie le comptage, la requête locale contre le parcours exhaustif, la pause, les appuis, les maillages, le relief, douze lignes de vue à 1,42 m du sol, la saturation sonore, les délais de retour et la conservation du volume déplacé.
+Compiler `tools/test_lamar.cpp` en C++20 et lui passer le chemin du répertoire Earth extrait par le build. Il vérifie le comptage, la requête locale contre le parcours exhaustif, la pause, les appuis, les maillages, le relief, douze lignes de vue à 1,42 m du sol, la saturation sonore, les délais de retour, la conservation du volume déplacé, les intervalles entre bisons et l’usure après 1, 100, 425 et 1 000 passages. Les tests `tools/test_sweni_site.cpp`, `tools/test_sweni_life.cpp` et `tools/test_fauna_flight.cpp` couvrent le relief, les comportements et le trajet entre les deux sites.

@@ -17,7 +17,9 @@ class Wildlife {
     struct Output {std::array<unsigned,3> mesh{};unsigned first{},binding{};double due=-1.;};
     struct State {
         WorldPoint anchor{};
-        double elevation{},groundAt=-1.;
+        P terrainPosition{};
+        double elevation{};
+        bool located{};
         std::array<bool,4> stance{};
         bool primed{};
     };
@@ -84,7 +86,7 @@ class Wildlife {
         if(auto contact=terrain.RadialContact(q))return *contact;
         return terrain.Warp(q);
     }
-    void pose(Animal& a,Output& slot,double distance,bool projected,double elevation){
+    void pose(Animal& a,Output& slot,double distance,bool projected){
         const auto& f=SweniFrame();auto& cache=state[a.id];
         const auto form=a.form();
         const double now=clock.seconds;
@@ -93,21 +95,21 @@ class Wildlife {
         const double motion=a.velocity+form.height*a.scale*(.18+a.look+.45*a.sip);
         const double rate=projected?std::max(24.,pixels*motion/(pixelError*std::max(.01,distance))):24.;
         const bool update=now>=slot.due||(!clock.paused&&slot.due-now>1./rate);
-        if(update||cache.groundAt<0.){
-            cache.elevation=elevation;
-            cache.groundAt=now;
-        }
         auto action=a.action(observed,observedAltitude-cache.elevation);
         const double level=cache.elevation+action.breath*(stage-cache.elevation-a.scale*Form::hippoWaterline);
         action.water=(stage-level)/a.scale;
         cache.anchor=terrain.body.center+f.at(a.p)*(1.+level/Planet::Radius);
         if(!update)return;
-        if(distance<17.&&a.sink<.01)for(unsigned i=0;i<4;++i){
-            auto p=form.limb(i)[3];
-            auto q=a.p+(a.heading*p.x+a.heading.side()*p.z)*a.scale;
-            auto hit=ground(q);
-            if(ActivePlanetSoil)if(auto h=ActivePlanetSoil->Floor(hit))hit=*h;
-            action.floors[i]=std::clamp((terrain.body.Altitude(hit)-level)/a.scale,-.23,.23);
+        // The leg solver can correct up to 23 cm per unit of body scale.
+        // Sample the four supports when that correction can be seen.
+        if(projected&&a.sink<.01&&Mg2Refine(.23*a.scale,distance,pixels,pixelError)){
+            for(unsigned i=0;i<4;++i){
+                auto p=form.limb(i)[3];
+                auto q=a.p+(a.heading*p.x+a.heading.side()*p.z)*a.scale;
+                auto hit=ground(q);
+                if(ActivePlanetSoil)if(auto h=ActivePlanetSoil->Floor(hit))hit=*h;
+                action.floors[i]=std::clamp((terrain.body.Altitude(hit)-level)/a.scale,-.23,.23);
+            }
         }
         Skeleton rig;rig.pose(form,action);
         for(unsigned j=0;j<JointCount;++j){
@@ -156,15 +158,19 @@ class Wildlife {
             const double distance=delta.Length();
             // Conservative stereo and light tests. Keep the caster even
             // behind the head when its shadow can enter either eye.
-            const double elevation=terrain.body.Altitude(ground(a.p));
-            const double extent=radius+std::abs(elevation-stage);
+            auto& cache=state[a.id];
+            if(!cache.located||cache.terrainPosition.x!=a.p.x||cache.terrainPosition.z!=a.p.z){
+                cache.elevation=terrain.body.Altitude(ground(a.p));
+                cache.terrainPosition=a.p;cache.located=true;
+            }
+            const double extent=radius+std::abs(cache.elevation-stage);
             const bool direct=inView(delta,extent);
             const double reach=extent/std::max(.001,std::abs(EarthGeo::Dot(light,f.up)));
             const bool shadow=!direct&&inView(delta-light*reach,extent+reach);
             auto& out=slots[a.id];
             if(!direct&&!shadow&&distance>28.){out.due=-1.;state[a.id].primed=false;continue;}
             const double depth=std::max(0.,distance-extent);
-            pose(a,out,depth,direct||shadow,elevation);
+            pose(a,out,depth,direct||shadow);
             if(!direct&&!shadow)continue;
             // Independent geometric error for each projected envelope.
             // No per-species quota or sorting by distance to other animals.

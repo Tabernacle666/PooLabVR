@@ -14,12 +14,32 @@ int main(int argc,char** argv){
             for(unsigned i=0;i<size;++i){
                 const auto key=id+i/block*lanes+i%block;
                 assert(key<n&&!seen[key]++);++count;
-                const auto m=Member(pattern,i);assert(std::abs(m.x+double(i/block)*spacing-PrairieStagger(float(i%block)))<=1.16);
+                const auto m=Member(pattern,i);assert(std::abs(m.x+double(i/block)*spacing-PrairieStagger(float(i%block)))<=4.5);
                 for(unsigned leg=0;leg<4;++leg)
                     assert(std::abs(FootX(leg,m.scale,0.)-FootX(leg,m.scale,stance)-stride*stance)<1.e-8);
             }
         });
         assert(count==n);std::cout<<n<<" animals, "<<groups<<" groups\n";
+    }
+    // A regular rank repeats at 6.4 m. Measure its first harmonic in each
+    // formation and verify body clearance across every possible seam.
+    for(unsigned p=0;p<patterns;++p){
+        double real=0.,imaginary=0.;
+        for(unsigned i=0;i<block*block;++i){
+            const auto a=Member(p,i);
+            real+=std::cos(tau*a.x/spacing);imaginary+=std::sin(tau*a.x/spacing);
+            assert(a.z>=1.1&&a.z<=block*breadth-1.1);
+            for(unsigned q=0;q<patterns;++q)for(unsigned j=0;j<block*block;++j){
+                const auto b=Member(q,j);
+                const double dx=std::abs(a.x-b.x),dz=(a.z-b.z)/2.2;
+                if(p==q&&i!=j)assert(std::hypot(dx/4.55,dz)>=1.);
+                const double margin=std::max(0.,std::abs(dx-block*spacing)-.8);
+                assert(std::hypot(margin/4.55,dz)>=1.);
+            }
+        }
+        const auto alignment=std::hypot(real,imaginary)/(block*block);
+        std::cout<<"Rank harmonic "<<p<<" = "<<alignment<<std::endl;
+        assert(alignment<.3);
     }
     for(double time:{0.,10.,230.,2088.}){
         std::set<unsigned> reference,local;

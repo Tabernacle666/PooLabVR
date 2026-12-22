@@ -20,7 +20,7 @@ class Herd {
     };
     std::vector<Batch> motion;
     static constexpr unsigned herdId=0x59000000u;
-    unsigned coat[4]{},legs[4][frames]{},groups[2][4][groupFrames]{};
+    unsigned coat[4]{},legs[4][frames]{},groups[2][patterns][groupFrames]{};
     unsigned skin{},dust{},dustMat{},leaf{};
     RenderContributions base{};
     Ground ground;
@@ -221,7 +221,7 @@ public:
                 Model gait;gait.Legs(t,double(j)/phases);legs[t][j]=Bake(scene,gait);
             }
         }
-        for(unsigned t=0;t<2;++t)for(unsigned p=0;p<4;++p)for(unsigned j=0;j<groupFrames;++j){
+        for(unsigned t=0;t<2;++t)for(unsigned p=0;p<patterns;++p)for(unsigned j=0;j<groupFrames;++j){
             Model m;
             for(unsigned k=0;k<64;++k){
                 const auto a=Member(p,k);

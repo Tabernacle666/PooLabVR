@@ -74,7 +74,7 @@ struct Tracks {
             const double lead=Front(time)+Shift(s);
             for(unsigned lane=0;lane<block;++lane){
                 const unsigned column=s*block+lane;
-                if(column>=count||std::abs((column+.5)*breadth-rawZ)>11.)continue;
+                if(column>=count||std::abs((column+.5)*breadth-rawZ)>13.)continue;
                 const auto last=(count-1-column)/lanes;
                 // The moving population writes live contacts. On return, its
                 // integrated history plus the final animal's four footfalls
