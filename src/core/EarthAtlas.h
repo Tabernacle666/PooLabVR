@@ -157,7 +157,6 @@ struct EarthSample {
             (land==EarthCover::None&&!Regional()&&(biome==7||biome==9||biome==10||biome==12));
     }
 };
-#include "MacMac.inl"
 class EarthAtlas {
     friend struct EarthCartography;
     friend struct EarthMaterialCut;
@@ -435,7 +434,6 @@ public:
 private:
     EarthSample Base(EarthGeo::Coord c,bool resolveRiver)const{
         auto s=world_.At(c,resolveRiver);
-        if(MacMac::Near(c))return MacMac::Sample(c,s);
         if(Sweni::NearSweni(c.lat,c.lon)){
             const auto a=SweniFrame().local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
             if(std::hypot(a.x,a.z+35.)<260.){
@@ -550,7 +548,6 @@ public:
         // Longitude span has its maximum at the most poleward edge.
         const double polar=std::min(90.,std::abs(c.lat)+dlat);
         const double dlon=polar>=89.5?180.:std::min(180.,dlat/std::cos(polar*EarthGeo::Rad));
-        if(std::abs(c.lat-MacMac::Lat)<=dlat+.004&&std::abs(c.lon-MacMac::Lon)<=dlon+.004)return true;
         if(c.lat+dlat>=Kenogami::South&&c.lat-dlat<=Kenogami::North&&
            c.lon+dlon>=Kenogami::West&&c.lon-dlon<=Kenogami::East)return true;
         const auto intersects=[&](const Grid& g){

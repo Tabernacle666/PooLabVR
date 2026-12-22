@@ -343,7 +343,7 @@ public:
     uint64_t EndRuntimeMeshBatch();
     uint64_t CompletedRuntimeMeshBatch()const;
     bool HasDedicatedRuntimeMeshQueue()const;
-    std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex> triangles,bool crossing=false);
+    std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex> triangles);
     bool RuntimeMeshReady(uint32_t mesh);
     // The caller must first retire every live route using this page.
     void ReleaseRuntimeMesh(uint32_t mesh);

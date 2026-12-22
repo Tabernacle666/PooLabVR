@@ -1,6 +1,5 @@
 #include "VehicleEngineAudio.h"
 #include "VehicleCabin.h"
-#include "CbRadioDsp.h"
 #include <mutex>
 #include "../../tools/gt94/V8.h"
 
@@ -86,7 +85,6 @@ struct AudioDevice {
 } // namespace
 
 struct VehicleEngineAudio::Stream {
-    std::atomic<uint64_t> radio{};
     std::mutex state;
     EngineTelemetry target{};
     std::atomic<AudioTarget> blower{},rotor{};
@@ -132,7 +130,6 @@ struct VehicleEngineAudio::Stream {
         if(model==EngineModel::PomonaV8)v8=std::make_unique<GT94::V8>();
         else dsp=std::make_unique<VehicleEngineDsp>(EngineProfile(model));
         static_assert(GT94::V8::rate==VehicleEngineDsp::SampleRate);
-        CbRadioDsp cb(static_cast<unsigned>(GetTickCount64()));
         VehicleCabin cabin(model);
         EngineTelemetry motor{};
         std::array<EngineStems,BlockFrames> stems{};
@@ -176,8 +173,7 @@ struct VehicleEngineAudio::Stream {
                     --tailBlocks;
                 }
             }
-            if(model==EngineModel::Tdi2495)cb.Mix(CbTarget::Unpack(radio.load(std::memory_order_relaxed)),samples,slot.samples);
-            else for(std::size_t i=0;i<samples.size();++i){
+            for(std::size_t i=0;i<samples.size();++i){
                 const auto pair=cabin.Tick(motor,samples[i],stems[i]);
                 for(unsigned ch=0;ch<2;++ch)
                     slot.samples[2*i+ch]=static_cast<std::int16_t>(pair[ch]*32767.f);
@@ -202,8 +198,7 @@ struct VehicleEngineAudio::Stream {
 VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_unique<Stream>(model)) {}
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
-void VehicleEngineAudio::Update(EngineTelemetry telemetry,CbTarget cb) noexcept {
-    stream_->radio.store(cb.Pack(),std::memory_order_relaxed);
+void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
     telemetry.gain=std::clamp(telemetry.gain,0.f,5.f);
     std::lock_guard lock(stream_->state);
     stream_->target=telemetry;

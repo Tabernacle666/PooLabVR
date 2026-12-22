@@ -60,6 +60,7 @@ class SurfaceSupply {
         Clock::time_point requested;
         float radius=float(std::sqrt(3.)*PlanetSurface::Page*.5);
         Section section{};
+        bool catalogued{};
     };
     struct Product {
         GpuTileKey key{};
@@ -638,55 +639,58 @@ class SurfaceSupply {
 
         return result;
     }
-    // Keep survey samples in system memory. Only the sample under the
-    // travelling camera needs geometry and acceleration structures on GPU.
-    std::vector<Batch> crossing_;
-    Page overhead_{};
+    // Catalogue pages have the same sections and local origins as Build().
+    // A physical edit replaces only the sections it actually cuts.
+    std::map<GpuTileKey,std::vector<Page>> catalogue_;
+    std::vector<Page> crossing_;
     unsigned displayed_{};
     void RegisterTerrain(SceneData& scene){
-        if(!Sweni::visit)return;
-        crossing_.resize(FaunaFlight::Stops*FaunaFlight::count+1);
-        uint32_t peak=0;
-        {
+        auto& m=scene.meshes;
+        const bool solids=!scene.triangleSolids.empty();
+        size_t triangles=0;
+        auto registerBatch=[&](const Batch& b)->Page{
+            MeshRange range{};
+            range.firstVertex=uint32_t(m.vertices.size());
+            range.firstIndex=uint32_t(m.indices.size());
+            range.firstMeshlet=uint32_t(m.meshlets.size());
+            for(const auto& v:b.vertices){
+                m.indices.push_back(uint32_t(m.vertices.size()));
+                m.vertices.push_back(v);
+            }
+            FinishRange(m,range);
+            const auto mesh=uint32_t(m.ranges.size());
+            m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
+            if(solids)scene.triangleSolids.insert(scene.triangleSolids.end(),range.indexCount/3,Invalid);
+            scene.mg2ForestParts.push_back({mesh,material_});
+            triangles+=range.indexCount/3;
+            return {mesh,0,b.anchor,{},b.radius,b.section,true};
+        };
+        auto keys=surface_.MeasuredPages();
+        if(Sweni::visit){
+            // The viewer covers tens of kilometres per frame. Bake the native
+            // downward cuts once, sharing the exact same radial samples as XR.
+            // The reverse trip reads the same numbered pages in reverse.
+            crossing_.resize(FaunaFlight::Stops*FaunaFlight::count+1);
             for(unsigned leg:FaunaFlight::order){
                 const auto endpoint=surface_.body.center+FaunaFlight::Point(FaunaFlight::Next(leg),surface_.body);
-                const auto contact=surface_.RadialContact(endpoint);
-                if(!contact)Fail("Planet tour landing outside terrain");
-                const auto site=ActiveEarthAtlas->At(*contact-surface_.body.center);
-                if((site.Water()||site.NativeWater())&&!FaunaFlight::DryDeck(FaunaFlight::Next(leg),endpoint-surface_.body.center,site.height))
-                    Fail("Planet tour requires dry foot support");
                 if(!FaunaFlight::Local(leg,surface_.body))for(unsigned j=1;j<=FaunaFlight::count;++j){
                     const auto eye=FaunaFlight::Sample(surface_,j,leg);
                     PlanetCut request{};
                     request.surface=surface_.body.Surface(eye);
                     request.reach=680.;request.projection=3072.;
-                    auto cut=BuildCut(surface_,eye,std::move(request),1000000u,localMatter_);
+                    const auto cut=BuildCut(surface_,eye,std::move(request),1000000u,localMatter_);
                     if(cut.batches.size()!=1||cut.batches[0].vertices.empty())Fail("Missing planet tour surface");
-                    peak=std::max(peak,uint32_t(cut.batches[0].vertices.size()/3));
-                    crossing_[FaunaFlight::Encode(leg,j)]=std::move(cut.batches[0]);
+                    crossing_[FaunaFlight::Encode(leg,j)]=registerBatch(cut.batches[0]);
                 }
+                for(auto key:surface_.Request(endpoint,450.))keys.insert(key);
             }
         }
-        // Reuse the normal native page retirement fences. Keep enough slots
-        // through the last reader of the previous route, including reversals.
-        auto& m=scene.meshes;
-        if(scene.runtimeMeshPages.back().mesh+1!=m.ranges.size())Fail("Noncontiguous runtime mesh pages");
-        for(unsigned i=0;peak&&i<12;++i){
-            MeshRange r{};
-            r.firstVertex=uint32_t(m.vertices.size());
-            r.firstIndex=uint32_t(m.indices.size());
-            r.firstMeshlet=uint32_t(m.meshlets.size());
-            scene.runtimeMeshPages.push_back({uint32_t(m.ranges.size()),uint32_t(m.remap.size()),
-                uint32_t(m.triangles.size()),peak,true});
-            m.vertices.resize(m.vertices.size()+3u*peak);
-            m.indices.resize(m.indices.size()+3u*peak);
-            m.remap.resize(m.remap.size()+3u*peak);
-            m.triangles.resize(m.triangles.size()+peak);
-            m.meshlets.resize(m.meshlets.size()+(peak+20u)/21u);
-            m.ranges.push_back(r);m.deformations.emplace_back();m.motions.emplace_back();
+        for(auto key:keys){
+            auto product=Build(surface_,key,localMatter_);
+            for(const auto& b:product.batches)
+                if(!b.vertices.empty())catalogue_[key].push_back(registerBatch(b));
         }
-        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(m.indices.size()/3u,Invalid);
-        // Streaming slots are rigid. The deformation shader only
+        // The appended catalogue is rigid. The deformation shader only
         // reads influences for ranges with bones, using their original indices.
         // Keep aliases intact and do not manufacture skin for terrain pages.
         size_t end=1;
@@ -696,7 +700,11 @@ class SurfaceSupply {
         }
         if(end>m.skin.size()&&end>1)Fail("Missing bone weights in the terrain scene");
         m.skin.resize(end);
-
+        pages_=catalogue_;
+        char line[192];
+        std::snprintf(line,sizeof(line),"mg2_terrain catalogue_pages=%zu source_triangles=%zu step_m=%.0f\r\n",
+            catalogue_.size(),triangles,PlanetSurface::Step);
+        DiagnosticLine(line);
     }
     struct PlanetCut {
         WorldPoint surface{};
@@ -791,7 +799,7 @@ class SurfaceSupply {
     }
     bool CompleteFine(Graphics& graphics,GpuTileKey key,const std::vector<Page>& parts)const{
         if(std::any_of(ready_.begin(),ready_.end(),[&](const Batch& b){return b.key==key;}))return false;
-        return std::all_of(parts.begin(),parts.end(),[&](const Page& p){return graphics.RuntimeMeshReady(p.mesh);});
+        return std::all_of(parts.begin(),parts.end(),[&](const Page& p){return p.catalogued||graphics.RuntimeMeshReady(p.mesh);});
     }
     bool UploadPart(Graphics& graphics,Batch& batch,std::vector<Page>& parts){
         const size_t count=std::min(batch.vertices.size(),size_t(capacity_)*3u);
@@ -911,7 +919,7 @@ class SurfaceSupply {
         for(auto& [key,parts]:pages_){
             // Only a published parent can overlap this page. A flight to a
             // disjoint region need not wait for a new horizon to finish.
-            if(!active_.fine.contains(key)&&
+            if(!catalogue_.contains(key)&&!active_.fine.contains(key)&&
                active_.IntersectsPage(surface_.Lower(key)))continue;
             if(!CompleteFine(graphics,key,parts))continue;
             for(auto& part:parts)if(!part.route){
@@ -924,14 +932,14 @@ class SurfaceSupply {
         const auto ids=world.ApplyBatch({},{},added,{},{},true);
         for(size_t i=0;i<reveal.size();++i){
             reveal[i]->route=ids.at(i);
-            latency_=std::chrono::duration<double>(Clock::now()-reveal[i]->requested).count();
+            if(!reveal[i]->catalogued)latency_=std::chrono::duration<double>(Clock::now()-reveal[i]->requested).count();
         }
     }
     void FinishReplacement(Graphics& graphics,WorldRegistry& world){
         if(edits_.empty())return;
         const auto ready=[&](const Edit& e){
             return e.batch.vertices.empty()&&std::all_of(e.parts.begin(),e.parts.end(),
-                [&](const Page& p){return graphics.RuntimeMeshReady(p.mesh);});
+                [&](const Page& p){return p.catalogued||graphics.RuntimeMeshReady(p.mesh);});
         };
         // An unchanged perimeter can meet the old neighbours exactly.
         // New holes, their fills and changed seams switch in one transaction.
@@ -948,7 +956,7 @@ class SurfaceSupply {
             const bool visible=std::any_of(current.begin(),current.end(),[](const Page& p){return p.route!=0;});
             for(const auto& p:current)if(p.section==e.batch.section){
                 if(p.route)removed.push_back(p.route);
-                obsolete.push_back(p.mesh);
+                if(!p.catalogued)obsolete.push_back(p.mesh);
             }
             if(visible)for(auto& p:e.parts){added.push_back(Object(p));reveal.push_back(&p);}
             publish.push_back(&e);
@@ -973,6 +981,22 @@ class SurfaceSupply {
         if(preparing_.valid()){
             if(!edits_.empty()||preparing_.wait_for(seconds(0))!=std::future_status::ready)return;
             for(auto& product:preparing_.get()){
+                if(catalogue_.contains(product.key)&&product.terrain.leaves.empty()){
+                    // Restore the original MG2 sections atomically with removal
+                    // of the last live cuts. Never release immutable GPU meshes.
+                    std::vector<Section> restored;
+                    for(const auto& p:pages_.at(product.key))if(!p.catalogued){
+                        if(std::find(restored.begin(),restored.end(),p.section)!=restored.end())continue;
+                        restored.push_back(p.section);
+                        Batch b;b.key=product.key;b.section=p.section;
+                        Edit e{std::move(b),{}};
+                        for(auto original:catalogue_.at(product.key))
+                            if(original.section==p.section)e.parts.push_back(original);
+                        edits_.push_back(std::move(e));
+                    }
+                    terrain_.erase(product.key);
+                    continue;
+                }
                 terrain_[product.key]=std::move(product.terrain);
                 for(const auto& p:pages_.at(product.key))
                     if(std::none_of(product.batches.begin(),product.batches.end(),
@@ -987,8 +1011,10 @@ class SurfaceSupply {
         struct Request {GpuTileKey key;Leaves leaves;Terrain state;};
         std::vector<Request> requests;
         const Leaves empty;
+        for(const auto& [key,leaves]:targets_)
+            if(catalogue_.contains(key)&&!leaves.empty())terrain_.try_emplace(key);
         for(const auto& [key,state]:terrain_){
-            if(!demand_.contains(key)||!pages_.contains(key))continue;
+            if((!demand_.contains(key)&&!catalogue_.contains(key))||!pages_.contains(key))continue;
             const auto it=targets_.find(key);
             const auto& leaves=it==targets_.end()?empty:it->second;
             if(state.leaves==leaves||!CompleteFine(graphics,key,pages_.at(key)))continue;
@@ -1069,7 +1095,7 @@ class SurfaceSupply {
         const auto drift=(point-active_.surface).Length();
         const double page=PlanetSurface::Page;
         std::set<GpuTileKey> complete;
-        for(const auto& [key,parts]:pages_)if(demand_.contains(key)&&CompleteFine(graphics,key,parts))
+        for(const auto& [key,parts]:pages_)if((demand_.contains(key)||catalogue_.contains(key))&&CompleteFine(graphics,key,parts))
             complete.insert(key);
         if(active_.fine==complete&&chord+drift<=active_.reach&&active_.reach-chord<=2.*page&&
             projection<=active_.projection)return;
@@ -1141,6 +1167,7 @@ public:
             UpdateTechnical(viewer,0.,projection,true,{},{});
         }
         for(const auto key:starting){
+            if(catalogue_.contains(key)){demand_.insert(key);continue;}
             auto product=Build(surface_,key,localMatter_,(works||workshop)?targets_[key]:Leaves{});
             if(technical_)terrain_[key]=std::move(product.terrain);
             auto& parts=pages_[key];
@@ -1161,21 +1188,12 @@ public:
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view,unsigned station=0,WorldPoint destination={}){
         using namespace std::chrono;
         if(station!=displayed_){
-            Page next{};
             std::vector<uint64_t> removed;
             std::vector<WorldObject> added;
-            if(displayed_)removed.push_back(overhead_.route);
-            if(station){
-                const auto& b=crossing_.at(station);
-                const auto mesh=graphics.CreateRuntimeMesh(b.vertices,true);
-                if(!mesh)Fail("Travel page retirement stalled");
-                next={*mesh,0,b.anchor,{},b.radius,b.section};
-                added.push_back(Object(next));
-            }
+            if(displayed_)removed.push_back(crossing_[displayed_].route);
+            if(station)added.push_back(Object(crossing_[station]));
             const auto ids=world.ApplyBatch({},removed,added,{},{},true);
-            if(displayed_)graphics.ReleaseRuntimeMesh(overhead_.mesh);
-            if(station)next.route=ids.front();
-            overhead_=next;
+            if(station)crossing_[station].route=ids.front();
             displayed_=station;
         }
         // The normal editable ground supply has the entire crossing to prepare
@@ -1223,7 +1241,7 @@ public:
             active_.reach+surface_.HorizonChord(viewer);
         for(auto it=pages_.begin();it!=pages_.end();){
             const auto key=it->first;
-            if(demand_.contains(key)||(overlap&&active_.fine.contains(key))||preparingKeys_.contains(key)||
+            if(catalogue_.contains(key)||demand_.contains(key)||(overlap&&active_.fine.contains(key))||preparingKeys_.contains(key)||
                std::any_of(edits_.begin(),edits_.end(),[&](const Edit& e){return e.batch.key==key;})||
                std::any_of(it->second.begin(),it->second.end(),[&](const Page& part){return !graphics.RuntimeMeshReady(part.mesh);})){
                 ++it;continue;

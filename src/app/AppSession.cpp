@@ -2313,7 +2313,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=Yard::startHere?Yard::North()-up*.10:Sweni::startHere?SweniFrame().direction(Sweni::Population::shade()-Sweni::lookout)-up*1.18:Lamar::startHere?LamarValley{}.across-LamarValley{}.along*.31-up*.14:KenoMode==KenoPass::Adventure?MacMac::Right()*2.+KenogamiSurvey::BankRight(MacMac::Right(),up)*1.4-up*.68:
+        const auto look=Yard::startHere?Yard::North()-up*.10:Sweni::startHere?SweniFrame().direction(Sweni::Population::shade()-Sweni::lookout)-up*1.18:Lamar::startHere?LamarValley{}.across-LamarValley{}.along*.31-up*.14:
             MontrealParking::startHere?FaunaFlight::Facing(FaunaFlight::Garage,building.Territory().Body()).forward-up*.14:
             KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
             KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*1.5-up*.48:
@@ -2853,14 +2853,23 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     }
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=attente_image\r\n");FlushDiagnostic();
-    int64_t menuClick=0;bool finishCapture=false,exitInitiated=false;
+    int64_t menuClick=0,menuHeld=0;bool finishCapture=false,exitInitiated=false;
     auto handleMenu=[&](const FrameInput& input){
-        if(!input.Pressed(StandardVrActions().quit,0))return;
+        const auto key=StandardVrActions().quit;
+        if(!input.focused||!input.Down(key,0)){menuHeld=0;return;}
         const int64_t now=QpcCounter();
-        if(menuClick&&now-menuClick<=2*QpcFrequency()){
-            stop.store(true,std::memory_order_relaxed);if(rtxVerbose)DiagnosticLine("rtx_stop_request source=vr_menu\r\n");menuClick=0;
-        }else{
-            menuClick=now;
+        if(input.Pressed(key,0)){
+            if(menuClick&&now-menuClick<=2*QpcFrequency()){
+                stop.store(true,std::memory_order_relaxed);
+                menuClick=menuHeld=0;return;
+            }
+            menuClick=menuHeld=now;
+        }
+        if((vehicles&&vehicles->Mounted())||input.faunaTravel||shuttle.Active()){
+            menuHeld=0;return;
+        }
+        if(menuHeld&&now-menuHeld>=QpcFrequency()){
+            menuClick=menuHeld=0;
             if(betaSpawn)mappings.RequestRespawn(*betaSpawn);
             else if(mappings.OrganicInside())mappings.ExitOrganicTube();
         }
@@ -2931,7 +2940,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     bool homeFallbackHeld=(GetAsyncKeyState(VK_HOME)&0x8000)!=0;
     // CAPACITES: observation camera for the Big Red soil experiment. The
     // rider's actual tracking/hand rig remains first-person for interaction.
-    bool bigRedThirdPerson=true,wasDriving90=false;
+    bool bigRedThirdPerson=true;
     std::optional<std::array<float,3>> beforeGT;
     bool bigRedViewFallbackHeld=(GetAsyncKeyState('V')&0x8000)!=0;
     float bigRedOrbitYaw=0.f,bigRedOrbitPitch=.38f;
@@ -3129,9 +3138,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool aboard=shuttle.Active();
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
         // R3 selects the camera for every seated driver. F8 owns the XR diagnostic.
-        const bool driving90=groundVehicle&&vehicles->DrivingAdventure();
-        if(driving90&&!wasDriving90)bigRedThirdPerson=false;
-        wasDriving90=driving90;
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         const bool swimming=marine&&marine->Swimming();
@@ -3212,11 +3218,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         frame.orbit=orbit.Display();
         if(buildingTour)frame.orbit.buildingPage=true;
-        if(driving90&&vehicles->FreeLeftHand()&&frame.input.focused){
-            const auto& left=frame.input.PoseState(actions.handPose,0);
-            frame.glovePoses[0]=VrGlovePose(left,0);
-            frame.gloveLow[0]=left.positionLow;
-        }
         if(!aboard&&(!groundVehicle||(marine&&vehicles->SpxSeated()))){
             for(uint32_t hand=0;hand<HandCount;++hand){
                 const auto& grip=frame.input.PoseState(actions.handPose,hand);
@@ -3756,12 +3757,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
-                auto stick=(driving90||vehicles->RiderTour())?frame.input.Vector(actions.turn):
-                    EarthFreeRoam()?vehicles->ObservationStick(frame.input):XMFLOAT2{};
-                if(vehicles->RiderFourTrax()){
-                    const auto look=frame.input.Vector(actions.turn);
-                    if(std::abs(look.x)>.2f||std::abs(look.y)>.2f)stick=look;
-                }
+                const auto stick=vehicles->ObservationStick(frame.input);
                 const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
                 bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
                     step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);
@@ -3770,10 +3766,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const auto up=EarthFreeRoam()?building->Territory().Body().Up(*observationFocus):WorldPoint{0,1,0};
                 const auto cross=[](WorldPoint a,WorldPoint b){return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};};
                 auto right=EarthFreeRoam()?EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon):WorldPoint{1,0,0};
-                if(driving90)right=vehicles->AdventureRight();
                 right=right*(1./right.Length());
                 const auto forward=cross(right,up);
-                const float distance=driving90?5.4f:vehicles->RiderTruck()?9.f:4.5f;
+                const float distance=vehicles->RiderTruck()?9.f:4.5f;
                 const float horizontal=distance*std::cos(bigRedOrbitPitch);
                 float orbitHeading=bigRedOrbitYaw;
                 if(vehicles->RiderTruck()||vehicles->RiderGT()){
@@ -3781,7 +3776,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     orbitHeading-=float(std::atan2(EarthGeo::Dot(heading,right),EarthGeo::Dot(heading,forward)));
                 }
                 const auto offset=right*(horizontal*std::sin(orbitHeading))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(orbitHeading));
-                const auto center=driving90?*observationFocus+right*.392+forward*.239-up*.70:*observationFocus-up*.65;
+                const auto center=*observationFocus-up*.65;
                 const auto eye=center+offset;
                 const auto view=XMMatrixLookAtLH(XMVectorZero(),
                     XMVectorSet(float(-offset.x),float(-offset.y),float(-offset.z),1.f),
@@ -4323,20 +4318,19 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         MontrealParking::startHere=!len&&!Yard::startHere&&!Sweni::startHere&&!Lamar::startHere;
         if(len>0&&len<16){
             if(!_wcsicmp(keno,L"chantier"))KenoMode=KenoPass::Works;
-            else if(!_wcsicmp(keno,L"aventure"))KenoMode=KenoPass::Adventure;
             else if(!_wcsicmp(keno,L"plage"))KenoMode=KenoPass::Beach;
             else if(!_wcsicmp(keno,L"riviere"))KenoMode=KenoPass::River;
             else if(!_wcsicmp(keno,L"bassin"))KenoMode=KenoPass::Basin;
             else if(!_wcsicmp(keno,L"champs"))KenoMode=KenoPass::Crops;
             else if(!_wcsicmp(keno,L"boise"))KenoMode=KenoPass::Woods;
         }
-        PlanetComposition=(KenoMode==KenoPass::Adventure||KenoMode==KenoPass::Beach||KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
+        PlanetComposition=(KenoMode==KenoPass::Beach||KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
 
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
         std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes water_depth=atlas arrival_s=3 plants=%u spawn=%s keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
-            unsigned(ReceptionHasPlants()),Yard::startHere?"Forges":Sweni::startHere?"Sweni":Lamar::startHere?"Lamar":MontrealParking::startHere?"Montreal":KenoMode==KenoPass::Adventure?"Mac-Mac":"Kenogami",unsigned(KenoMode));
+            unsigned(ReceptionHasPlants()),Yard::startHere?"Forges":Sweni::startHere?"Sweni":Lamar::startHere?"Lamar":MontrealParking::startHere?"Montreal":"Kenogami",unsigned(KenoMode));
         DiagnosticLine(report);
     }
     const bool mg2Review=false;

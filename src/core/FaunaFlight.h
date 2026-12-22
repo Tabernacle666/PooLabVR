@@ -10,12 +10,10 @@ namespace OASIS {
 // Shared by the XR pose and the terrain catalogue. Station zero uses normal
 // local streaming, including both vertical legs. Never integrate speed in km/s.
 struct FaunaFlight {
-    // Time and spatial sampling are independent. Both directions use the
-    // same catalogue, even when the creator retimes the tour at launch.
-    static constexpr double defaultSpeed=.75, duration=6./defaultSpeed, height=100., eye=1.72;
-    static constexpr double lift=duration*11./60.,approach=duration*.75;
+    static constexpr double defaultSpeed=.75;
     static inline double speed=defaultSpeed;
-    static constexpr unsigned count=408; // 90 distinct samples/s at default speed
+    static constexpr double lift=1.1, approach=4.5, duration=6., height=100., eye=1.72;
+    static constexpr unsigned count=408; // 120 samples/s on the intercontinental leg
     struct Frame { WorldPoint up,forward,right; };
     static WorldPoint Unit(WorldPoint v){return v*(1./v.Length());}
     static Frame Level(WorldPoint up,WorldPoint facing){
@@ -27,9 +25,9 @@ struct FaunaFlight {
         const LamarValley v;
         return Level(Unit(Hill()),v.across-v.along*.31);
     }
-    enum Stop : unsigned { SweniBank,LamarHill,Fiji,Boulevard,MacMacFalls,Garage,Beach,Works,Forges,Quay,NoStop };
-    // Quebec sites, then west through Lamar and the Pacific. Sweni closes the loop.
-    static constexpr std::array order{Garage,Boulevard,Forges,Works,Beach,LamarHill,Quay,Fiji,SweniBank};
+    enum Stop : unsigned { SweniBank,LamarHill,Fiji,Boulevard,Garage,Beach,Works,Forges,Quay,NoStop };
+    // Follow the Canadian sites west. Keep the original Sweni to Lamar flight.
+    static constexpr std::array order{Garage,Boulevard,Forges,Works,Beach,Quay,Fiji,SweniBank,LamarHill};
     static constexpr unsigned Stops=unsigned(order.size());
     static constexpr unsigned Index(unsigned stop){
         for(unsigned i=0;i<Stops;++i)if(order[i]==stop)return i;
@@ -44,11 +42,6 @@ struct FaunaFlight {
         const auto axis=Unit(road.back().p-road[road.size()-2].p);
         return Unit(road.back().p-axis*8.)*Planet::Radius;
     }
-    static bool DryDeck(unsigned stop,WorldPoint radial,double level){
-        if(stop!=Quay)return false;
-        const auto s=Canada::At(radial);
-        return Canada::Deck(s)&&s.height>level;
-    }
     static WorldPoint Point(unsigned stop,const Planet& body){
         switch(stop){
         case Quay:return Pier();
@@ -57,7 +50,6 @@ struct FaunaFlight {
         case SweniBank:return SweniFrame().at(Sweni::lookout);
         case LamarHill:return Hill();
         case Fiji:return MarineSurvey::Chart({-17.3499010746,178.07471}).Radial(0.,-24.);
-        case MacMacFalls:return MacMac::Player();
         case Boulevard:{
             const auto x=ReceptionGrid::Anchor(body.center.x),z=ReceptionGrid::Anchor(body.center.z)+20.;
             return WorldPoint{x,body.TangentHeight(x,z),z}-body.center;
@@ -75,14 +67,13 @@ struct FaunaFlight {
         case SweniBank:return Level(up,SweniFrame().direction(Sweni::LionRest()-Sweni::lookout));
         case LamarHill:return Arrival();
         case Fiji:return Level(up,MarineSurvey::Chart({-17.3499010746,178.07471}).north);
-        case MacMacFalls:return Level(up,MacMac::Park()-MacMac::Player());
         case Boulevard:return Level(up,{0.,0.,-1.});
         case Garage:return Level(up,MontrealParking::Point(-3.,-38.)-Point(Garage,body));
         default:return Level(up,KenogamiLaunch::Berth()-KenogamiLaunch::Beach());
         }
     }
     static unsigned Nearest(WorldPoint relative,const Planet& body){
-        double distance=2.*Planet::Radius+relative.Length();
+        double distance=5000.;
         unsigned stop=NoStop;
         for(unsigned i:order){
             const double d=(Point(i,body)-relative).Length();
@@ -139,7 +130,7 @@ struct FaunaFlight {
     }
     bool active{},continuous{};
     double elapsed{};
-    int64_t last{},ticks{},span{};
+    int64_t last{},ticks{},travelTime{},span{};
     bool Begin(unsigned from,Direction direction,int64_t now){
         if(active||Index(from)==Stops||direction==Direction::None)return false;
         backwards=direction==Direction::Previous;
@@ -148,28 +139,33 @@ struct FaunaFlight {
         return true;
     }
     void Start(int64_t now){
-        active=continuous=true;returning=false;elapsed=0.;ticks=0;last=now;
+        active=continuous=true;returning=false;elapsed=0.;travelTime=ticks=0;last=now;
         span=std::llround(6.e9/speed);
     }
     void Advance(int64_t now,bool live,Direction command=Direction::None){
         if(!active)return;
         if(live&&continuous&&now>last){
             const auto step=std::min(now-last,span);
-            ticks=returning?std::max<int64_t>(0,ticks-step):std::min(span,ticks+step);
+            travelTime=returning?std::max<int64_t>(0,travelTime-step):travelTime+std::min(step,span-travelTime);
         }
         if(live&&continuous&&command!=Direction::None)
             returning=(command==Direction::Previous)!=backwards;
         continuous=live;last=now;
-        elapsed=duration*(double(ticks)/double(span));
-        if(returning?ticks==0:ticks==span)active=false;
+        // Scale the input clock only, leaving the team's six-second animation
+        // and its integer station boundaries in the original time domain.
+        ticks=std::llround((double(travelTime)/double(span))*6.e9);
+        elapsed=std::min(duration,double(ticks)/1.e9);
+        if(returning?travelTime==0:travelTime==span)active=false;
     }
     unsigned Station()const{
         if(elapsed<lift||elapsed>=approach)return 0;
-        const unsigned j=1+std::min(count-1,unsigned((elapsed-lift)*count/(approach-lift)));
+        // The runtime may round a 120 Hz boundary down to the prior ns.
+        const auto offset=ticks-int64_t(lift*1.e9);
+        const auto j=std::min(count,1u+unsigned((offset+1)*count/int64_t((approach-lift)*1.e9)));
         return backwards?count+1-j:j;
     }
     double Rise()const{return Ease(elapsed/lift);}
     double Descent()const{return Ease((elapsed-approach)/(duration-approach));}
-    double Release()const{return Ease((elapsed-approach-.4)/(duration-approach-.4));}
+    double Release()const{return Ease((elapsed-approach-.3)/(duration-approach-.3));}
 };
 }

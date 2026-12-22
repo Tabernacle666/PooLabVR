@@ -109,7 +109,7 @@ struct TerrainTileSpan {
 };
 static_assert(sizeof(TerrainTileSpan)==64);
 // Fixed-capacity native geometry pages, reserved before Configure; no live routes yet.
-struct RuntimeMeshPage {uint32_t mesh{},firstRemap{},firstTriangle{},triangleCapacity{};bool crossing{};};
+struct RuntimeMeshPage {uint32_t mesh{},firstRemap{},firstTriangle{},triangleCapacity{};};
 namespace Forest {struct Population;}
 struct ForestUnderstorySource {
     std::array<uint32_t,2> meshes{Invalid,Invalid},materials{Invalid,Invalid};

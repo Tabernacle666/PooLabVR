@@ -445,11 +445,10 @@ private:
         // Shared edges make the same decision in both neighbouring cells.
         const bool lakes=side==Step&&EarthFreeRoam()&&KenogamiHasWorks()&&
             Distance2(center-body.center-KenogamiSurvey::Works().center)<320.*320.;
-        const bool falls=side==Step&&EarthFreeRoam()&&Distance2(center-body.center-MacMac::Lip())<345.*345.;
         const bool sweni=side==Step&&EarthFreeRoam()&&SweniFrame().contains(center-body.center)&&
             SweniFrame().local(center-body.center).norm()<180.;
         for(unsigned j=2;j<n;++j){
-            if(lakes||sweni||falls){
+            if(lakes||sweni){
                 const auto refine=[&](auto&& self,WorldPoint a,WorldPoint b,WorldPoint c,int depth)->void{
                     // Midpoints and terrain warping only move radially. A ray
                     // outside the parent's cone cannot intersect a child.
@@ -463,17 +462,14 @@ private:
                         if(det>0.?(s< -eps||t< -eps||s+t>det+eps):
                                   (s>eps||t>eps||s+t<det-eps))return;
                     }
-                    if(depth==(sweni?5:falls?4:3)){emit(a,b,c);return;}
+                    if(depth==(sweni?5:3)){emit(a,b,c);return;}
                     const WorldPoint v[]{a,b,c};
                     WorldPoint m[3];
                     unsigned mask=0;
                     for(int k=0;k<3;++k){
                         const auto mid=(v[k]+v[(k+1)%3])*.5;
                         bool split=false;
-                        if(falls){
-                            const double reach=250.-depth*25.;
-                            split=Distance2(mid-body.center-MacMac::Lip())<reach*reach;
-                        }else if(sweni){
+                        if(sweni){
                             const auto q=SweniFrame().local(mid-body.center);
                             const double guard=11.+38./double(1u<<depth);
                             split=std::abs(q.x)<52.+guard&&std::abs(q.z)<22.+guard;

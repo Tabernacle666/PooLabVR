@@ -118,8 +118,13 @@ struct Gt94Driver {
         const bool click=rig.Edge(G27::OK)&&!hat&&console.selected!=GT94::Rescue;
         const bool blockStick=hat||click||rig.rescue;
         const bool wasOpen=console.mapOpen;
+        // An A press during braking cannot confirm a CRT action. Keep the
+        // physical latch until release so it cannot fire as the brake lifts.
+        const bool braking=f.Analog(a.primary,0)>.05f||rig.input.brake>.05;
+        const bool confirm=f.Down(a.vehicleRearBrake,1)||click||rig.rescue;
+        if(braking){console.held=confirm;console.state[GT94::Drive]=0;}
         const bool rescue=console.Input(blockStick?float(rig.dx):v.x,blockStick?float(rig.dy):v.y,
-            f.Down(a.vehicleRearBrake,1)||click||rig.rescue,back||rig.Edge(G27::Ignition));
+            confirm,back||rig.Edge(G27::Ignition))&&std::abs(d.speed)<.2;
         if(console.mapOpen&&!wasOpen){
             nav.group=GT94::Navigator::Follow;nav.index=0;nav.width=0.;
         }

@@ -1,10 +1,9 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('aventure','f190','gt94','berco48','spx','bike','bigred','fourtrax','municipal','truck','lamp','hydrant','shelter','shed','street','book','rockstar','regard','regard-cadre','library','bench','mailbox','bin')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('f190','gt94','berco48','spx','bike','bigred','fourtrax','municipal','truck','lamp','hydrant','shelter','shed','street','book','rockstar','regard','regard-cadre','library','bench','mailbox','bin')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $package = switch ($Vehicle) {
-    'aventure' { @{Archive='Aventure90';Model='Aventure90.glb'} }
     'municipal' { @{Archive='Municipal-1992.zip';Model='municipal.glb'} }
     'spx' { @{Archive='PATCH-015-spx-1994.zip';Model='spx.glb'} }
     'street' { @{Archive='PATCH-020-rue-1994.zip';Model='voirie-surfaces.glb'} }
@@ -40,7 +39,7 @@ if (($tracked | Where-Object { $_.StartsWith('S ') }) -or !(Test-Path -LiteralPa
     if ($LASTEXITCODE -ne 0 -or !$archive) { throw "Cannot materialize runtime package: $relative" }
     $archive = $archive.Trim()
 }
-$hashSource = if ($Vehicle -in @('truck','book','aventure','f190')) { Join-Path $archive 'archive.json' } else { $archive }
+$hashSource = if ($Vehicle -in @('truck','book','f190')) { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @($package.Model)
@@ -74,7 +73,7 @@ if (!(Test-Path -LiteralPath $destination -PathType Container)) {
         if ($Vehicle -eq 'f190') {
             & py -3 (Join-Path $PSScriptRoot 'StageF190.py') $archive $temporary
             if ($LASTEXITCODE -ne 0) { throw "Extraction F190 impossible : $archive" }
-        } elseif ($Vehicle -in @('truck','book','aventure')) {
+        } elseif ($Vehicle -in @('truck','book')) {
             $unpacked = Join-Path $temporary 'unpacked'
             & py -3 (Join-Path $archive 'Reconstituer.py') --destination $unpacked | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }

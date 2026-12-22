@@ -379,10 +379,6 @@ public:
                     return p.norm()<80.?Sweni::mud(p):.60;
                 });
             }
-            if((anchor-surface.body.center-MacMac::Lip()).Length()<410.)
-                patch.SetFieldDepth([this](Matter::SoilCellKey k,Matter::FieldMaterial m,double h){
-                    return EarthMatter::Depth(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}),m,h);
-                });
             if(Pavement::Near(surface.body,anchor,extent_*.71)){
                 patch.SetCellField([this](Matter::SoilCellKey k,Matter::FieldMaterial base)noexcept{
                     const auto p=Radial({(k.x+.5)*Cell,(k.y+.5)*Cell});

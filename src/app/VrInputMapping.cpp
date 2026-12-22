@@ -132,17 +132,11 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         position=FaunaFlight::Sample(surface,station,flight.leg);
         view=FaunaDown(FaunaFlight::Course(station,flight.leg,body));
     }else if(flight.elapsed<FaunaFlight::lift){
-        // Join the fixed arc from the actual walking position. Use the same
-        // curve in reverse, even after the user wandered away from the stop.
-        const auto arc=body.center+FaunaFlight::Point(flight.Origin(),body);
-        const double rise=flight.Rise();
-        const auto up=body.Up(departureHead_+(arc-departureHead_)*FaunaFlight::Ease(2.*rise-1.));
-        const auto ground=body.center+up*Planet::Radius;
-        const auto start=body.Altitude(departureHead_);
-        const auto altitude=std::lerp(start,EarthFloor(ground)+FaunaFlight::height,rise);
-        position=ground+up*altitude;
+        const auto up=body.Up(departureHead_);
+        const double climb=EarthFloor(departureHead_)+FaunaFlight::height-body.Altitude(departureHead_);
+        position=departureHead_+up*(climb*flight.Rise());
         const auto down=FaunaDown(FaunaFlight::Level(up,FaunaFlight::Course(flight.First(),flight.leg,body).forward));
-        const auto original=flight.returning?Blend(departureView_,FromMatrix(Matrix(head)*Matrix(departureRig_)),float(1.-rise)):departureView_;
+        const auto original=flight.returning?Blend(departureView_,FromMatrix(Matrix(head)*Matrix(departureRig_)),float(1.-flight.Rise())):departureView_;
         view=Blend(original,down,float(flight.Rise()));
     }else{
         const auto stop=flight.End();
@@ -154,7 +148,7 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         // Capture neutral yaw once. Ramp in real tracking, including physical
         // pitch and roll, so the first live frame uses the identical level rig.
         if(!approachingStop_){arrivalRig_=FromMatrix(FaunaRig(head,frame));approachingStop_=true;}
-        view=Blend(FaunaDown(FaunaFlight::Course(flight.Last(),flight.leg,body)),FromMatrix(Matrix(head)*Matrix(arrivalRig_)),float(flight.Release()));
+        view=Blend(FaunaDown(flight.backwards?FaunaFlight::Course(flight.Last(),flight.leg,body):frame),FromMatrix(Matrix(head)*Matrix(arrivalRig_)),float(flight.Release()));
     }
     if(flight.active)solarPassage_.Scripted(view,head,input,false);
     else{

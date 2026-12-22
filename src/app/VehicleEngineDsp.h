@@ -6,7 +6,7 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390, Rotax657, Turbo3900, Civic1500, FordDiesel66, PomonaV8, Tdi2495 };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, GX390, Rotax657, Turbo3900, Civic1500, FordDiesel66, PomonaV8 };
 
 struct EngineTelemetry {
     float rpm{};
@@ -29,7 +29,6 @@ struct EngineTelemetry {
     std::array<float,8> mix{1,1,1,1,1,1,1,1};
     float airGps{},fuelGps{},manifoldBar{-.6f},exhaustBar{},intakeK{298},exhaustK{650};
     float compressorKgS{},tipMach{},surgeMargin{1},chokeMargin{1};
-    float roadHz{},roadGrip{};
     unsigned cabin{}; // automatic, machinery, car, luxury
 };
 
@@ -95,7 +94,7 @@ struct EngineSoundProfile {
     bool auxiliary{};
     bool waterJet{};
     float cycleDegrees{720.f};
-    bool diesel{},directDiesel{};
+    bool diesel{};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -144,7 +143,6 @@ private:
     float gearHit_{},gearPhase_{},stoneHit_{},stonePhase_{};
     unsigned lastStone_{};
     bool toolRunning_{};
-    float roadPhase_{},roadHz_{},pavement_{},rubber_{},bass_{},presence_{},air_{};
     float jetWet_{},jetLow_{},jetHigh_{};
     float gxGain_{1.f},gxBody_{};
     float fanRpm_{},fanPhase_{},bladeLoad_{},airSlow_{},airFast_{},knock_{};

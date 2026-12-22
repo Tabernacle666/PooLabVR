@@ -21,15 +21,6 @@ constexpr float ForceReference = 22000.f;
 
 // SPX 5871. Two alternating firings per crank revolution. Expansion pipe,
 // water box, outlet and block response are acoustic estimates.
-constexpr EngineSoundProfile Tdi2495{
-    {4,{1,3,4,2},{.07f,-.17f,.13f,-.09f},{.155f,.017f,.046f,.213f},
-     2.495f,.09047f,24.f,133.f,358.f,106.f,.48f,246.f,88},
-    {.57f,.051f,.0054f,.24f,.061f,.62f},
-    {.19f,.039f,.0026f,.13f,.058f,.52f},
-    .77f,.058f,{.52f,.164f,.61f},.37f,.054f,{.29f,.129f,.55f},
-    .83f,.058f,688.f,.145f,3.65f,.63f,41.f,4350.f,false,false,720.f,false,true
-};
-
 constexpr EngineSoundProfile Rotax657{
     {2,{1,2},{},{0.f,.025f},.650f,.078f,37.f,89.f,116.f,390.f,.21f,42.f,48},
     {.154f,.038f,.0031f,.070f,.051f,.55f},
@@ -179,7 +170,6 @@ float Unit(float value) {
 const EngineSoundProfile& EngineProfile(EngineModel model) {
     switch (model) {
         case EngineModel::PomonaV8:throw std::invalid_argument("Use GT94::V8 for the Fairlady signal path");
-        case EngineModel::Tdi2495:return Tdi2495;
         case EngineModel::Rotax657: return Rotax657;
         case EngineModel::GX390: return GX390;
         case EngineModel::XL500R: return XL500R;
@@ -263,15 +253,6 @@ VehicleEngineDsp::VehicleEngineDsp(const EngineSoundProfile& profile)
     : profile_(profile),
       pressure_(BuildCycle(profile.engine, 720.f/profile.cycleDegrees)),
       intakePulse_(BuildCycle(profile.engine, 1.35f*(720.f/profile.cycleDegrees))) {
-    if(profile.directDiesel){
-        auto di=profile.engine;
-        for(int h=1;h<=di.harmonicCount;++h){
-            const float w=TwoPi*float(h)*di.combustionDegrees/720.f;
-            di.harmonicAmplitude[h-1]=std::exp(-.5f*w*w*.22f*.22f)+.48f*std::exp(-.5f*w*w*.62f*.62f);
-            di.harmonicPhaseDegrees[h-1]=-.12f*float(h)*180.f/Pi;
-        }
-        pressure_=BuildCycle(di,1.f);
-    }
     block_.Configure(profile.engine.blockFrequencyHz, profile.engine.blockDamping);
     plenum_.Configure(Helmholtz(profile.intake, AirSpeed), .2f + .12f * profile.intake.wallLoss);
     const float exhaustSpeed = std::sqrt(1.4f * 287.05f * profile.exhaustTemperatureK);
@@ -335,7 +316,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         firePhase[sequence] = float(sequence) * inverseCount + engine.ignitionTrimDegrees[cylinder] / degrees;
     }
 
-    if(!p.directDiesel&&previousThrottle_>.45f&&throttle<.12f&&rpm_>.94f*p.redlineRpm)
+    if(previousThrottle_>.45f&&throttle<.12f&&rpm_>.94f*p.redlineRpm)
         afterfireWindow_=.30f;
     previousThrottle_=throttle;
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
@@ -500,29 +481,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
             implement+=gearHit_*(std::sin(gearPhase_)+.35f*std::sin(gearPhase_*3.62f));
             gearHit_*=.99875f;
         }
-        float mix = engineVoice + implement;
-        if(p.directDiesel){
-            // Separate block, induction and pipe before the master. Reduce
-            // the boxy mid band without dulling injection transients.
-            bass_+=.048f*(tail-bass_);
-            presence_+=.19f*(tail-presence_);
-            airSeed_=airSeed_*1664525u+1013904223u;
-            const float noise=float(airSeed_>>8u)*(2.f/16777216.f)-1.f;
-            air_+=.077f*(noise-air_);
-            mix=blockAir+intakeAir+tail-.58f*(presence_-bass_)+.031f*air_*charge_*throttle_;
-            // Impacts of the 36 three-stage bars per revolution. Independent
-            // of the crankshaft, including freewheeling and neutral.
-            roadHz_=Approach(roadHz_,target.roadHz,smooth);
-            pavement_=Approach(pavement_,target.roadGrip,smooth);
-            roadPhase_=Wrap(roadPhase_+roadHz_/(3.f*SampleRate));
-            const float bar=3.f*roadPhase_;
-            const float u=bar-std::floor(bar);
-            const float amp=bar<1.f?1.f:bar<2.f?.70f:.51f;
-            const float hit=amp*(1.f-u)*(1.f-u)*(1.f-u)*(1.f+.24f*noise);
-            rubber_+=.16f*(hit-rubber_);
-            mix+=pavement_*Unit(roadHz_/190.f)*(.29f*rubber_+.039f*air_);
-        }
-
+        const float mix = engineVoice + implement;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;
         previous_ = mix;

@@ -1301,13 +1301,13 @@ uint64_t Graphics::Impl::SubmitRuntimeMesh(Commands& commands){
     residency.Submitted(direct.serial);
     return fence;
 }
-std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex> input,bool crossing){
+std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex> input){
     if(!sceneLoaded||input.empty()||input.size()%3u)return {};
     if(!runtimeMeshBatchOpen)CollectRuntimeMeshes();
     for(const auto& v:input)if(!std::isfinite(v.position.x)||!std::isfinite(v.position.y)||!std::isfinite(v.position.z))return {};
     size_t slot=runtimeMeshPages.size();
     for(size_t i=0;i<runtimeMeshPages.size();++i){
-        if(runtimeMeshPages[i].crossing!=crossing||runtimeMeshUploads[i].fence||input.size()/3u>runtimeMeshPages[i].triangleCapacity)continue;
+        if(runtimeMeshUploads[i].fence||input.size()/3u>runtimeMeshPages[i].triangleCapacity)continue;
         if(slot==runtimeMeshPages.size()||runtimeMeshPages[i].triangleCapacity<runtimeMeshPages[slot].triangleCapacity)slot=i;
     }
     if(slot==runtimeMeshPages.size())return {};
@@ -1425,12 +1425,6 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
                  D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
                  D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
         upload.fence=SubmitRuntimeMesh(upload.commands);
-        // The flight camera and this cut refer to the same sample. Order
-        // consumers on the GPU only. Ordinary soil still publishes by polling.
-        if(crossing){
-            if(AsyncRuntimeMeshes())direct.Wait(runtimeMeshQueue,upload.fence);
-            if(compute.queue)compute.Wait(RuntimeMeshProducer(),upload.fence);
-        }
     }
     std::copy(input.begin(),input.end(),meshes.vertices.begin()+r.firstVertex);
     if(!reuseTopology){
@@ -1517,7 +1511,7 @@ uint64_t Graphics::CompletedRuntimeMeshBatch()const{
     return value==UINT64_MAX?0:value;
 }
 bool Graphics::HasDedicatedRuntimeMeshQueue()const{return impl_->AsyncRuntimeMeshes();}
-std::optional<uint32_t> Graphics::CreateRuntimeMesh(std::span<const Vertex> v,bool crossing){return impl_->CreateRuntimeMesh(v,crossing);}
+std::optional<uint32_t> Graphics::CreateRuntimeMesh(std::span<const Vertex> v){return impl_->CreateRuntimeMesh(v);}
 bool Graphics::RuntimeMeshReady(uint32_t mesh){return impl_->RuntimeMeshReady(mesh);}
 void Graphics::ReleaseRuntimeMesh(uint32_t mesh){impl_->ReleaseRuntimeMesh(mesh);}
 bool Graphics::TrimRuntimeMeshWork(){

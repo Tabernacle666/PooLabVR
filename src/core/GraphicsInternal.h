@@ -1301,7 +1301,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void EndRuntimeMeshBatch();
     const RuntimeMeshPage* RuntimePage(uint32_t mesh)const;
     void AllocateRuntimeBlas();
-    std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex>,bool crossing);
+    std::optional<uint32_t> CreateRuntimeMesh(std::span<const Vertex>);
     bool RuntimeMeshReady(uint32_t);
     void ReleaseRuntimeMesh(uint32_t);
     void CollectRuntimeMeshes();

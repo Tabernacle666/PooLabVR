@@ -4,7 +4,6 @@
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
 #include "MunicipalSession.h"
-#include "AdventureSession.h"
 #include "PlanetOcclusion.h"
 #include "VehicleBikeSession.h"
 #include "SpxSession.h"
@@ -77,7 +76,6 @@ class BetaVehicleManager {
         virtual void UpdateAudio(bool,float,bool,WorldPoint,const AtmosphereSettings*)=0;
         virtual bool Blowing()const{return false;}
         virtual void ResetParking()=0;
-        virtual bool LeftHandFree()const{return false;}
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
     static SceneData Load(const wchar_t* env,std::vector<uint32_t>* instances=nullptr){
@@ -204,7 +202,7 @@ class BetaVehicleManager {
             }
             if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>){
                 if(EarthFreeRoam()&&identity_!=11u){
-                    const bool beach=KenoMode==KenoPass::Beach||KenoMode==KenoPass::Adventure;
+                    const bool beach=KenoMode==KenoPass::Beach;
                     const auto q=beach?KenogamiLaunch::Quad():
                         KenoMode==KenoPass::Works?KenogamiSurvey::Works().FourTrax():KenogamiSurvey::Quad();
                     const auto axis=beach?EarthGeo::LongitudeEast(EarthGeo::Geographic(q).lon):
@@ -346,10 +344,6 @@ class BetaVehicleManager {
             if constexpr(requires{session_.RoadLamp();})if(session_.RoadLamp()==Invalid)render.roadOrigin=lampOrigin;
             render.count=uint32_t(render.objects.size());
         }
-        bool LeftHandFree()const override{
-            if constexpr(requires{session_.LeftHandFree();})return session_.LeftHandFree();
-            return false;
-        }
         VehicleLab::BigRedTelemetry BigRedState()const override{
             if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
             else return {};
@@ -388,8 +382,7 @@ class BetaVehicleManager {
                     t.contact=footprint>0.f?supported/footprint:0.f;
                 }
                 t.gain*=gain;
-                if constexpr(requires{session_.RadioSound();})audio_->Update(t,session_.RadioSound());
-                else audio_->Update(t);
+                audio_->Update(t);
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
             if constexpr(requires{session_.BlowerSound();})
@@ -422,7 +415,6 @@ class BetaVehicleManager {
     std::vector<float> weights_;
     Slot* rider_{};
     Model<VehicleLab::SpxSession>* spx_{};
-    Slot* adventure_{};
     Slot* municipal_{};
     Slot* quarry_{};
     Slot* boulevard_{};
@@ -505,11 +497,7 @@ public:
         if(EarthFreeRoam()){
             slots_.push_back(std::make_unique<Model<VehicleLab::SpxSession>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",7u,bigRedTuning_,night));
             spx_=static_cast<Model<VehicleLab::SpxSession>*>(slots_.back().get());
-            if(KenoMode==KenoPass::Adventure){
-                slots_.push_back(std::make_unique<Model<VehicleLab::AdventureSession>>(scene,building,bigRedSpawn_,L"OASIS_90_GLB",9u,bigRedTuning_,night));
-                adventure_=slots_.back().get();
-            }
-            if(KenoMode==KenoPass::Beach||KenoMode==KenoPass::Adventure){
+            if(KenoMode==KenoPass::Beach){
                 slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night));
                 municipal_=slots_.back().get();
             }else if(KenoMode==KenoPass::Works){
@@ -579,7 +567,6 @@ public:
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
-            if(adventure_&&KenoMode==KenoPass::Adventure){adventure_->ResetParking();adventure_->Publish(poses_);}
             if(workQuad_){workQuad_->ResetParking();workQuad_->Publish(poses_);}
             if(spx_){spx_->ResetParking();spx_->Publish(poses_);}
             slots_.front()->ResetParking();
@@ -592,11 +579,6 @@ public:
     bool Mounted()const{return rider_!=nullptr;}
     bool Blowing()const{return rider_&&rider_->Blowing();}
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
-    bool FreeLeftHand()const{return rider_&&rider_->LeftHandFree();}
-    WorldPoint AdventureRight()const{return adventure_->Parking().right;}
-    bool DrivingAdventure()const{
-        return rider_&&rider_==adventure_&&rider_->Seated();
-    }
     std::optional<WorldPoint> BigRedObservationFocus()const{
         if(!rider_||!rider_->Seated())return std::nullopt;
         return rider_->SeatPosition();
@@ -605,7 +587,11 @@ public:
     void ExternalView(bool enabled){externalView_=enabled;}
     XMFLOAT2 ObservationStick(const FrameInput& input)const{
         if(Hydraulic(rider_))return orbitStick_;
-        return input.Vector(StandardVrActions().move);
+        const auto& a=StandardVrActions();
+        // On the handlebars the right stick shifts gears. The left stick
+        // always belongs to body movement. A released bar frees camera orbit.
+        if(!RiderTour()&&(input.Down(a.grab,0)||input.Down(a.grab,1)))return {};
+        return input.Vector(a.turn);
     }
     bool RiderBike()const{return slots_.size()>1&&slots_[1].get()!=spx_&&rider_==slots_[1].get();}
     bool RiderFourTrax()const{return (fourTrax_&&rider_==quad_)||(rider_&&rider_->Identity()==11u);}
@@ -659,13 +645,6 @@ public:
                 }
             }
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
-            if(target==adventure_){
-                if(target->Seated())frame.State(a.handPose)=vehicleFrame.State(a.handPose);
-                else if(!was){
-                    frame.State(a.equipRightTool).pressed[1]=false;
-                    frame.State(a.gravity).pressed[0]=false;
-                }
-            }
             if(target->Seated()||(was&&seated&&!target->Mounted()))
                 frame.trackingResidual=vehicleFrame.trackingResidual;
             if(target->Mounted()){

@@ -98,10 +98,6 @@ public:
         }
     };
     std::shared_ptr<Passage> passage=std::make_shared<Passage>();
-    static double Depth(WorldPoint p,Material m,double fallback){
-        if((p-MacMac::Lip()).Length()>320.)return fallback;
-        return m==Material::PlanetMarsh?1.:.76;
-    }
     static Material Street(WorldPoint point,const Planet& body,Material base){
         switch(Pavement::At(point,body)){
         case Pavement::Bed::Gravel:return Material::Gravel;
@@ -144,9 +140,6 @@ public:
                 patch->SetTraffic([face,traffic=passage](Matter::SoilCellKey k){
                     return traffic->Work(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius));
                 });
-            if(Locate(MacMac::Lip()).face==face)patch->SetFieldDepth([face](Matter::SoilCellKey k,Material m,double h){
-                return Depth(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius),m,h);
-            });
             pages_[face]=std::move(patch);
         }
     }
