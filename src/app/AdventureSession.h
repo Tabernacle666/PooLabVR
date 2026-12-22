@@ -55,6 +55,86 @@ class AdventureSession final {
         f.trackingResidual=eye-WorldPoint{out._41,out._42,out._43};
     }
     static constexpr const char* sticks[]{"Stick0","Stick1","Brake"};
+    // Pin locations in metres. Moving links are authored down +Z. A zero
+    // nominal length denotes a rigid sleeve or piston with a moving overlap.
+    void Span(std::string_view name,XMFLOAT3 a,XMFLOAT3 b,float nominal=0.f,float spin=0.f,bool sleeve=false){
+        auto& part=Part(name);
+        const auto span=Sub(b,a);
+        const auto direction=Unit(span);
+        const auto z=XMLoadFloat3(&direction);
+        const auto ref=std::abs(direction.y)>.90f?XMVectorSet(0,0,1,0):XMVectorSet(0,1,0,0);
+        const auto x=XMVector3Normalize(XMVector3Cross(ref,z));
+        const auto axes=XMMATRIX(x,XMVector3Cross(z,x),z,XMVectorSet(0,0,0,1));
+        const auto pivot=sleeve?b:a;
+        part.pose.p={pivot.x,pivot.y,-pivot.z};
+        if(nominal>0.f)part.scale.z=Length(span)/nominal;
+        Rotate(name,XMMatrixRotationZ(spin)*axes);
+    }
+    void Suspension(){
+        // Link pivots are local to the live front axle.
+        XMFLOAT3 clamp{};
+        for(int i=0;i<2;++i){
+            const double arm=i?.187:-.206;
+            const auto name="Link"+std::to_string(i);
+            const double lx=arm*sin(d.angle[0]),rx=arm*sin(d.angle[1]);
+            const double lz=arm*cos(d.angle[0]),rz=arm*cos(d.angle[1]);
+            auto& link=Part(name);
+            link.pose.p.x=float((lx+rx)*.5);
+            link.pose.p.z=float(-(lz+rz)*.5);
+            link.scale.x=float(std::hypot(1.246+rx-lx,rz-lz)/1.246);
+            Tilt(name,0.,atan2(lz-rz,1.246+rx-lx));
+            if(i){
+                clamp=TransformPoint({.17f*link.scale.x,.075f,-.045f},Matrix(link.pose));
+                clamp.z=-clamp.z;
+            }
+        }
+        for(int j=0;j<2;++j){
+            const auto axle="Axle"+std::to_string(j);
+            const float h=float((d.travel[j*2]+d.travel[j*2+1])*.5);
+            const float roll=float(asin((d.travel[j*2+1]-d.travel[j*2])/D::track));
+            const auto tilt=XMMatrixRotationZ(roll);
+            const float z=j?-1.18f:1.18f,in=j?1.f:-1.f;
+            // The radius arms swing about the frame. Constrain the front
+            // axle laterally to the Panhard arc in the same frame.
+            const float dz=in*(.91f-std::sqrt(.91f*.91f+.109f*.109f-(.109f-h)*(.109f-h)));
+            XMFLOAT3 centre{0,.423f+h,z+dz};
+            auto point=[&](float x,float y,float offset=0.f){
+                return Add(centre,TransformDirection({x,y,offset},tilt));
+            };
+            if(!j){
+                const XMFLOAT3 fixed{-.486f,.593f,z+.171f};
+                auto delta=Sub(point(.49f,.053f,.171f),fixed);
+                centre.x=std::sqrt(.976f*.976f+.117f*.117f-delta.y*delta.y-dz*dz)-delta.x;
+                Span("Panhard",fixed,point(.49f,.053f,.171f),.983f);
+                const auto mount=point(-.457f,.034f,.232f);
+                const auto rod=point(clamp.x,clamp.y,clamp.z);
+                Span("SteerBody",mount,rod);
+                Span("SteerPin",mount,rod,0,0,true);
+            }
+            Part(axle).pose.p={centre.x,centre.y,-centre.z};
+            Rotate(axle,tilt);
+            for(int k=0;k<2;++k){
+                const int i=2*j+k;
+                const float side=k?1.f:-1.f;
+                const auto suffix=std::to_string(i);
+                const auto steering=XMMatrixRotationY(float(d.angle[i]));
+                const auto swivel=point(.623f*side,0);
+                const auto hub=Add(swivel,TransformDirection({.153f*side,0,0},steering*tilt));
+                Part("Hub"+suffix).pose.p={hub.x,hub.y,-hub.z};
+                Rotate("Hub"+suffix,steering*tilt);
+                Tilt("Wheel"+suffix,-d.spin[i]);
+                const auto seat=point(.516f*side,0);
+                const XMFLOAT3 top{.516f*side,.833f,z};
+                Span("Spring"+suffix,seat,{top.x,.733f,z},.31f);
+                Span("Piston"+suffix,seat,top);
+                Span("Damper"+suffix,seat,top,0,0,true);
+                Span("Radius"+suffix,point(.48f*side,-.022f),{.407f*side,.532f,z+in*.91f},.91f);
+                if(j)Span("Wish"+std::to_string(k),point(0,.13f),{.34f*side,.703f,z+.67f},.766f);
+            }
+            Span("Shaft"+std::to_string(j),point(.20f,0,.275f*in),{.20f,.552f,j?-.251f:.119f},
+                std::hypot(j?.654f:.786f,.129f),float(d.propAngle[j]*in));
+        }
+    }
     void Animate(double dt){
         const auto advance=[dt](double a,bool on,double duration){return std::clamp(a+(on?dt:-dt)/duration,0.,1.);};
         // Interlock in both directions: fold cloth first, lower the glass
@@ -71,49 +151,7 @@ class AdventureSession final {
         Tilt("Screen",1.583-1.79*glass);
         for(auto w:{"Wiper0","Wiper1"})Tilt(w,0.,0.,-.96*(1.-cos(wipe)));
         Part("Hood").scale={1.f,float(.002+.998*std::min(1.,canvas*2.4)),float(.002+.998*canvas)};
-        for(int i=0;i<4;++i){
-            const auto suffix=std::to_string(i);
-            auto& hub=Part("Hub"+suffix);
-            hub.pose.p.y=float(.423+d.travel[i]);
-            if(i<2){
-                // Steering around the swivel, not through the rim centre.
-                const double side=i?1.:-1.;
-                hub.pose.p.x=float(side*(.623+.153*cos(d.angle[i])));
-                hub.pose.p.z=float(-D::Axle(i)+side*.153*sin(d.angle[i]));
-            }
-            Tilt("Hub"+suffix,0.,d.angle[i]);
-            Tilt("Wheel"+suffix,-d.spin[i]);
-            Part("Spring"+suffix).pose.p.y=hub.pose.p.y;
-            Part("Spring"+suffix).scale.y=float(1.-d.travel[i]/.31);
-        }
-        for(int i=0;i<2;++i){
-            const double arm=i?.187:-.206;
-            const auto name="Link"+std::to_string(i);
-            const double lx=arm*sin(d.angle[0]),rx=arm*sin(d.angle[1]);
-            const double lz=arm*cos(d.angle[0]),rz=arm*cos(d.angle[1]);
-            auto& link=Part(name);
-            link.pose.p.x=float((lx+rx)*.5);
-            link.pose.p.z=float(-(lz+rz)*.5);
-            link.scale.x=float(std::hypot(1.246+rx-lx,rz-lz)/1.246);
-            Tilt(name,0.,atan2(lz-rz,1.246+rx-lx));
-        }
-        for(int j=0;j<2;++j){
-            const auto a="Axle"+std::to_string(j),s="Shaft"+std::to_string(j);
-            const double h=(d.travel[j*2]+d.travel[j*2+1])*.5;
-            const double roll=atan((d.travel[j*2+1]-d.travel[j*2])/D::track);
-            Part(a).pose.p.y=float(.423+h);
-            Tilt(a,0.,0.,roll);
-            // Joint at the offset pinion follows axle roll. The transfer
-            // output stays on the frame. Only the sliding shaft changes length.
-            auto& shaft=Part(s);
-            const double x=.20*cos(roll),y=.423+h+.20*sin(roll);
-            shaft.pose.p.x=float(x);shaft.pose.p.y=float(y);
-            const double dx=.20-x,dy=.552-y,dz=j?.654:-.786;
-            const double run=std::hypot(dx,dz);
-            shaft.scale.z=float(std::hypot(run,dy)/std::hypot(dz,.129));
-            Rotate(s,XMMatrixRotationZ(float(d.propAngle[j]*(j?1.:-1.)))*
-                XMMatrixRotationX(float(-atan2(dy,run)))*XMMatrixRotationY(float(atan2(dx,dz))));
-        }
+        Suspension();
         // Soft mounts admit a small torque reaction. Keep it off the camera,
         // wheel and lever frames. Attenuate firing pulses above Nyquist.
         const double hz=d.rpm/30.;
@@ -200,6 +238,22 @@ public:
     AdventureSession(SceneData& scene,XMFLOAT4,bool,const void*,std::optional<float>(*)(const void*,XMFLOAT3))
         :nodes(scene.nodes){
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names.emplace(scene.nodeNames[i],i);
+        for(size_t i=0;i<scene.materialNames.size();++i){
+            const auto& name=scene.materialNames[i];
+            auto& finish=scene.materials[i];
+            // A single 6 mm polished fastener can otherwise request
+            // scene reflection history for the entire stereo frame.
+            if(name=="Nickel"||name=="Lens"||name=="Turn")finish.opticalPolicy.x=.25f;
+            if(name=="Ivory"||name=="Fold"){
+                finish.unlit=20u; // lit enamel with metric rest coordinates
+                finish.colorRoughness.w=name=="Ivory"?.29f:.42f;
+                finish.opticalPolicy.x=.25f; // broad sky/ground lobe, no per-pixel scene ray
+            }
+            if(name=="Signal cover"||name=="Stop cover"||name=="Fluted"||name=="Laminated"){
+                finish.unlit=21u; // tinted dielectric over the actual reflector
+                finish.opticalPolicy.x=0.f;
+            }
+        }
         root=Id("Frame");scene.liveNodePoses=&nodes;
         for(int i=0;i<4;++i)tell[i]=Id("Tell"+std::to_string(i));
         hoodNode=Id("Hood");spareMount=Id("Hub4");spareWheel=Id("Wheel4");
@@ -255,6 +309,7 @@ public:
     void Start(){}
     bool Running()const{return rider.Running();}
     bool Mounted()const{return rider.Occupied();}
+    bool LeftHandFree()const{return controls.held[0]==C::Free;}
     bool Seated()const{return rider.Seated();}
     void LeaveSeat(){controls.Suspend();mic.sound.mode=CbTarget::Off;rider.StartParked();last=0;d.speed=0.;d.park=true;}
     static constexpr bool SupportsHandLamp=false;

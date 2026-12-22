@@ -38,6 +38,9 @@ inline RootMatRecipe RootRecipe(SoilCover c){
 // cohesive earth, not a second root mat; retain more effective stress
 // during rapid shear instead of treating the bed as nearly liquefied.
 inline constexpr SoilMaterial ReceptionMud{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13,0.,1600.,.55,.30};
+// Saturated, deep cohesive trail. Intact bearing, remoulded bearing and
+// drainage are gameplay calibration in SI, not field measurements.
+inline constexpr SoilMaterial TrailMarsh{1900.,840.,.36,.235,221000.,54000.,1.,122000.,.16,0.,1630.,.29,.26};
 // The original, creator-validated swamp recipe stays unchanged.
 inline constexpr SoilMaterial ForgivingMud{2400.,1500.,.58,.54,900000.,300000.,1.,120000.,.22,0.,1600.,.70,.55};
 // The mineral recipe travels with the material, including clods and deposits.

@@ -91,6 +91,26 @@ int main(int argc,char** argv){
         assert(region->patch.FieldAt(key)==(marsh?Matter::FieldMaterial::PlanetMarsh:Matter::FieldMaterial::PlanetSand));
         assert(std::abs(region->patch.Read(key).thicknessM-(marsh?1.:.76))<1.e-6);
     }
+    // Fresh soil for each attempt on the same uphill line, locked low first.
+    auto climb=[&](double throttle){
+        EarthSoilAdmission fresh(*ActiveEarthAtlas,s);
+        const auto at=s.RadialContact(s.body.center+MacMac::At(MacMac::Mud(117.),117.)).value();
+        auto bed=fresh.Acquire(at);assert(bed);
+        D trial;trial.range=-1;trial.locked=true;
+        trial.Locate(*bed,at,KenogamiSurvey::BankRight(MacMac::Right(),s.body.Up(at)),true);
+        const auto start=trial.Point(0,0);
+        double spin=0.;
+        for(int i=0;i<240;i++){
+            trial.Step(*bed,throttle,0.,0.,1./120.);
+            bed->Tick(1./120.);
+            spin+=trial.slip;
+        }
+        const double distance=std::hypot(trial.x-start.x,trial.z-start.y);
+        std::cout<<"Marsh low 1, "<<throttle<<" | "<<distance<<" m, mean slip "<<spin/240.<<" m/s\n";
+        return std::pair{distance,spin};
+    };
+    const auto crawl=climb(.43),dig=climb(1.);
+    assert(crawl.first>.2&&crawl.first>dig.first*2.&&dig.second>crawl.second);
     const auto p=s.RadialContact(s.body.center+MacMac::Park()).value();
     auto region=soil.Acquire(p);
     drive={};

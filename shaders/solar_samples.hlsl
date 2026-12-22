@@ -136,7 +136,7 @@ bool SolarCompatible(SolarReceiver a,SolarReceiver b){
     // A single rig material can span several different panels. Compare
     // precise ray-space positions before sharing a visibility witness.
     const float3 delta=SolarRig(a.receiver)?a.tracePoint-b.tracePoint:a.p-b.p;
-    const float tolerance=2.f*SolarBias(a.receiver,footprint);
+    const float tolerance=SolarRig(a.receiver)?min(.002f,.37f*footprint):2.f*SolarBias(a.receiver,footprint);
     const float limit=3.f*footprint+tolerance;
     return dot(delta,delta)<=limit*limit&&
         abs(dot(delta,a.n))<=tolerance+.05f*footprint&&
@@ -227,7 +227,10 @@ float3 SolarPreviousWorld(uint2 pixel,float depth,uint view){
 // Clear rays still traverse the entire interval; no stale light leaks.
 bool SolarTemporalHint(SolarReceiver r,uint view,out float3 delta,out float previousT){
     delta=0.f;previousT=0.f;
-    if(solarHistoryInfo.z==0u)return false;
+    // The history only stores absolute world positions. Moving vehicle
+    // panels have no valid previous transform here. Skip the speculative
+    // short-interval query and its second traversal on a miss.
+    if(solarHistoryInfo.z==0u||SolarRig(r.receiver))return false;
     const uint phase=OpticalHash(asuint(int3(floor(r.p/max(r.footprint,0.116504854f)))))&3u;
     if(phase==(solarHistoryInfo.w&3u))return false; // periodic independent refresh
     const float4 projected=mul(float4(r.p,1),solarPreviousVP[view]);
@@ -304,9 +307,23 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
     const uint sample=OpticalSampleIndex(float2(id.xy)+.5f,id.z);
     if(inside)r=SolarReadReceiver(depth,id.xy,id.z,sample);
     const bool low=reflectionSettings.w==3.f;
-    // One central witness per aligned 4x4 block; MEDIUM retains 2x2.
     const uint first4=(lane&~27u)+9u;
     const bool anchor=low?lane==first4:(id.x&1u)==(id.y&1u);
+    // Left eye has completed, including any residual ray generation.
+    // Reproject in metres relative to the eye, never via a rounded ECEF
+    // point. Require two opaque, coplanar witnesses on this exact rig part.
+    [branch]if(view==1u&&anchor&&r.valid&&SolarRig(r.receiver)&&eyeLow[0].w!=0.f){
+        precise float3 left=(traceBase.xyz-eye[0].xyz)+(r.tracePoint-eyeLow[0].xyz);
+        const float4 projected=mul(float4(left,0.f),vp[0]);
+        if(projected.w>0.f){
+            const float2 xy=(projected.xy/projected.w*float2(.5f,-.5f)+.5f)*float2(Width,Height);
+            if(all(xy>=0.f)&&all(xy<float2(Width,Height))){
+                float sampleValue;
+                if(SolarSpatialWitness(output,r,(uint2(xy)>>1u)*2u,sampleValue))r.value=sampleValue;
+            }
+        }
+    }
+    // Non-anchors share only after the ordinary in-eye surface checks.
     if(r.valid&&anchor&&r.value<0.f){
         OpticalCount(sample,25u);r.value=SolarTraceReceiver(r,id.z,sample);
     }
@@ -324,7 +341,7 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
             const float3 delta=SolarRig(r.receiver)?r.tracePoint-a.tracePoint:r.p-a.p;
             canReuseShadow=a.valid&&a.receiver==r.receiver&&(a.value==0.f||a.value==1.f)&&
                 dot(r.n,a.n)>.999f&&length(delta)<=4.f*width&&
-                abs(dot(delta,r.n))<=2.f*SolarBias(r.receiver,width)+.05f*width&&
+                abs(dot(delta,r.n))<=(SolarRig(r.receiver)?min(.002f,.42f*width):2.f*SolarBias(r.receiver,width)+.05f*width)&&
                 max(r.footprint,a.footprint)<=2.f*min(r.footprint,a.footprint)&&
                 dot(SolarDirection(r.p),SolarDirection(a.p))>.99999f;
         }else canReuseShadow=a.value==b.value&&(a.value==0.f||a.value==1.f)&&

@@ -6,6 +6,12 @@ Le point de repère est la chute Mac-Mac, Mpumalanga, Afrique du Sud, 25,00052°
 
 Le 90 pointe vers le sud. La piste de boue fatale commence environ 5 m devant lui et monte vers la chute. La parallèle de sable est à gauche, à une trentaine de mètres par la bande de terre. Les deux communiquent en haut. Les profondeurs initiales sont de 1 m et 76 cm. La recette géographique est indépendante du départ et reste dans l'atlas. Les ornières suivent la durée de vie habituelle de la session.
 
+### Sortir de la boue
+
+Pour repartir en pente dans la boue fraîche, essayer la première courte avec le différentiel central bloqué. Monter progressivement vers 40 % de gâchette. Les crampons qui patinent remanient la boue, la pression de l’eau réduit la prise et le pneu enfoncé doit pousser le bourrelet devant lui. Le sol garde donc la trace des tentatives.
+
+Le test portable compare deux départs arrêtés sur une même pente à 117 m dans le repère local, avec un sol neuf à chaque essai. En deux secondes, le 90 se déplace de 42,6 cm à 43 % de gaz et de 4,6 cm à fond. Ces valeurs décrivent ce réglage du jeu.
+
 ## Commandes Quest
 
 À proximité du siège gauche, serrer progressivement une poignée pour embarquer. B maintenu pour descendre. Chaque embarquement commence en première personne. Le moteur tourne déjà. Première longue engagée. Gâchette droite pour les gaz, gauche pour le frein. L'embrayage accompagne le changement de vitesse et le démarrage.
@@ -20,7 +26,7 @@ Le 90 pointe vers le sud. La piste de boue fatale commence environ 5 m devant lu
 | Stick droit en vue extérieure | — | Tourner autour du 90 et régler la hauteur |
 | Clic du stick gauche | Recentrage habituel | Replacer le 90 |
 
-Tenir le volant avec un ou deux grips. Relâcher à droite pour approcher un levier. La prise surlignée guide le gant. Les changements de prise préservent l'angle du volant. Le stick gauche offre une direction de secours.
+Tenir le volant avec un ou deux grips. Relâcher à gauche pour retrouver le gant suivi et son outil de poignet. Relâcher à droite pour approcher un levier. La prise surlignée guide le gant. Les changements de prise préservent l'angle du volant. Le stick gauche offre une direction de secours.
 
 - Le grand levier suit un H. Vers l'avant, R tout à gauche puis 1, 3 et 5. Vers l'arrière, 2 et 4. Traverser le point mort pour changer de couloir. Lâcher le grip pour valider la fin du geste.
 - Sur le petit levier, pousser pour les courtes, tirer pour les longues, relâcher au centre pour le neutre. Changer de gamme à moins de 5 km/h. Un geste latéral à gauche verrouille le différentiel central, à droite le libère.
@@ -62,6 +68,7 @@ Les vues ci-dessous sont des rendus de contrôle du GLB livré, sous éclairage 
 
 ![Face avant](aventure/90avant.jpg)
 ![Pont avant et direction](aventure/90pont.jpg)
+![Croisement de ponts aux butées opposées](aventure/90flex.jpg)
 ![Trois quarts arrière](aventure/90arriere.jpg)
 ![Cadrans depuis le siège](aventure/90instruments.jpg)
 ![Détail du poste CB](aventure/90radio.jpg)
@@ -70,9 +77,15 @@ Les vues ci-dessous sont des rendus de contrôle du GLB livré, sous éclairage 
 
 Les tubes de pont passent de 98 à 72 mm de diamètre. Le disque avant modélisé mesure 298 × 14 mm. Ce sont des cotes de construction de l’asset. Les arbres suivent la suspension et tournent selon la moyenne des demi-arbres et le rapport de pont. Les supports du diesel transmettent un léger mouvement au capot, sans secouer la caméra.
 
-Le GLB complet compte 332 946 triangles contre 432 368 précédemment. Dans la configuration de départ, 295 920 triangles sont soumis avant la sélection du rendu. Les groupes de la bâche, de la roue de secours et des témoins éteints sont absents de cette soumission. Ces comptes ne prédisent pas le temps GPU.
+Les vues ci-dessus sont des rendus d’atelier. En croisement de ponts, la barre Panhard guide le déplacement latéral avant. Les tirants et le triangle arrière relient leurs ancrages de châssis aux ponts. Le ressort change de longueur, la tige glisse dans le corps rigide de l’amortisseur. La cinématique ajuste légèrement la longueur des bras entre pivots. Un futur solveur physique devra imposer les longueurs et les efforts aux articulations.
+
+Le GLB complet compte 346 014 triangles. Dans la configuration de départ, 308 988 triangles sont soumis avant la sélection du rendu. Les groupes de la bâche, de la roue de secours et des témoins éteints sont absents de cette soumission. Ces comptes ne prédisent pas le temps GPU.
 
 Le MatterGun projette directement sur le sol technique. La position du canon utilise la précision de la main en coordonnées planétaires. La visée du projectile et la rémanence du laser sont retirées pendant son utilisation. Pour les ombres sur les véhicules, les rayons solaires démarrent à 2–12 mm selon la taille du pixel au lieu de 58 mm. Le partage des échantillons compare les positions dans le repère local du lancer de rayons.
+
+L’œil droit peut reprendre une ombre du véhicule si deux échantillons de l’œil gauche concordent en position, en normale et en visibilité. En cas de doute, le calcul repart du point courant. Les véhicules n’utilisent plus la recherche anticipée d’un ancien obstacle dans l’image précédente.
+
+Les cabochons teintés laissent voir le réflecteur et l’ampoule. Le relief de la peinture et sa rugosité varient sur les panneaux. Les reflets du ciel et du sol sont approximés. Les rétroviseurs ont été retirés pour éviter les rayons de réflexion de la scène. Le coût réel reste à mesurer dans le casque.
 
 ## Fabrication
 

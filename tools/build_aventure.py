@@ -46,7 +46,8 @@ iron=paint('Cast','514f4b',.56,.28)
 housing=paint('Baked enamel','414444',.37)
 turned=paint('Machined','a3a09a',.4,.85)
 satin=paint('Trim','37393b',.46)
-mirror=paint('Silvering','e3e6e1',.07,1.)
+ruby=paint('Stop cover','e32913',.19,0.,.58)
+amber=paint('Signal cover','ff9a1a',.19,0.,.52)
 lens=paint('Amber glass','ff9b29',.24,0.,1.,.72)
 dark=paint('Void','101113',.94)
 rub=paint('Sidewall','302e2d',.79)
@@ -56,7 +57,7 @@ vinyl=paint('Vinyl','373738',.62)
 canvas=paint('Duck','af9064',.92)
 cord=paint('Binding','d0b68d',.81)
 glass=paint('Laminated','90b4bc',.1,.1,.145)
-lamp=paint('Fluted','dedace',.14,.47)
+lamp=paint('Fluted','e1e5dc',.14,0.,.23)
 red=paint('Lens','bb2615',.25,.2,1,.16)
 orange=paint('Turn','f88615',.25,.31,1,.21)
 white=paint('Scale','eee7cf',.45,0,1,.12)
@@ -140,6 +141,13 @@ def marker(p,axis,m):
     p=V(p)
     cyl(lug,p,axis,.0395,.016,32)
     ring(turned,p+axis*.009,axis,.035,.0016,32)
+    # An aluminised reflector, socket, bulb and optical ribs behind the cover.
+    lathe(turned,p,axis,[(.009,.006),(.010,.019),(.014,.027),(.02,.032)],28)
+    cyl(iron,p+.011*axis,axis,.007,.009,12)
+    cyl(white,p+.018*axis,axis,.005,.008,12)
+    for j in range(20):
+        ray=rotate(X,Y,tau*j/20)
+        rod(m,p+.012*axis+.011*ray,p+.020*axis+.030*ray,.0011,5)
     lathe(m,p,axis,[(.008,.034),(.022,.034),(.028,.031),(.03,.026),(.032,.017),(.033,.0001)],36)
     for r in (.009,.016,.024,.03):
         ring(m,p+(.034-r*.17)*axis,axis,r,.0012,32)
@@ -261,13 +269,23 @@ for i in range(5):
         cyl(iron,p-.133*a,a,.066,.069)
         cyl(iron,p-.119*a,a,.137,.006,40)
     use('Frame')
-    # Spring and telescoping damper endpoints ride on the axle.
+    # Moving lengths use local +Z. Only the spring stretches. The
+    # polished rod slides inside a rigid barrel attached at the top eye.
     q=p-.26*a
     node('Spring%d'%i,q)
-    pipe(iron,[q+.094*rotate(X,Z,t)+Y*(.31*t/(tau*7)) for t in np.linspace(0,tau*7,113)],.010,7)
-    cyl(housing,q,Y,.108,.013)
-    cyl(steel,q+.16*Y,Y,.014,.32)
-    cyl(iron,q+.226*Y,Y,.034,.18)
+    pipe(iron,[q+.091*rotate(X,Y,t)+Z*(.31*t/(tau*7)) for t in np.linspace(0,tau*7,113)],.009,7)
+    node('Piston%d'%i,q)
+    cyl(turned,q+.157*Z,Z,.010,.284,16)
+    node('Damper%d'%i,q+.410*Y)
+    cyl(housing,q+.410*Y-.161*Z,Z,.028,.282,20)
+    for t in (.037,.276,.297):ring(iron,q+.410*Y-t*Z,Z,.028,.0027,16)
+    cyl(lug,q+.410*Y-.299*Z,Z,.021,.012,16)
+    use('Frame')
+    top=q+.410*Y
+    for sign in (-1,1):
+        rod(iron,top+.029*sign*X,q+.106*sign*X+.324*Y,.012)
+    cyl(lug,top,X,.022,.058,16)
+    fastener(top+.038*a,a,.010)
 for i in range(2):
     z=1.18*(-1)**i
     off=.20
@@ -306,9 +324,20 @@ for i in range(2):
         b=p+x*.48-Y*.022
         for d in [-1,1]:
             box(iron,b+d*.03*X,(.009,.108,.165))
-        rod(housing,b,p+x*.407+Y*.131+inn*.91,.022,14)
+        seat=p+.516*x
+        cyl(housing,seat,Y,.105,.015,22)
+        ring(iron,seat+.008*Y,Y,.099,.005,22)
+        cyl(lug,seat,X,.021,.073,16)
         cyl(lug,b,X,.036,.069,16)
         fastener(b+.038*x,x,.012)
+        root=p+x*.407+Y*.109+inn*.91
+        use('Frame')
+        box(iron,root+.031*Y,(.061,.094,.076))
+        cyl(lug,root,X,.034,.091,18)
+        fastener(root+.049*x,x,.013)
+        node('Radius%d'%(2*i+int(s>0)),b)
+        lathe(housing,b,Z,[(.01,.026),(.14,.029),(.36,.022),(.84,.019),(.91,.027)],14)
+        use('Axle%d'%i)
     if not i:
         # Track rod behind, drag link and Panhard rod ahead of the banjo.
         for idx,(arm,drop) in enumerate([(-.206,.108),(.187,.041)]):
@@ -323,12 +352,14 @@ for i in range(2):
         rod(housing,clamp,clamp+.075*Y+.045*Z,.012,10)
         cyl(lug,clamp+.075*Y+.045*Z,Z,.019,.032,14)
         fastener(clamp+.075*Y+.063*Z,Z,.009)
-        rod(turned,clamp+.075*Y+.045*Z,clamp-.399*X+.075*Y+.045*Z,.008,12)
+
         use('Axle0')
         left=p-X*.486+.171*Z+.17*Y
         right=p+X*.49+.171*Z+.053*Y
-        rod(iron,left,right,.016)
-        for at,base in [(left,p-X*.386+.181*Z+.301*Y),(right,p+X*.488)]:
+        node('Panhard',left)
+        cyl(iron,left+.4915*Z,Z,.016,.983,16)
+        for key,at,base in [('Frame',left,p-X*.386+.181*Z+.301*Y),('Axle0',right,p+X*.488)]:
+            use(key)
             cyl(lug,at,Z,.033,.051,16)
             for step in (-.028,.028):rod(housing,at+step*Z,base+step*Z,.019,10)
             fastener(at+.036*Z,Z,.012)
@@ -336,10 +367,22 @@ for i in range(2):
         rod(iron,p-X*.455,mount,.017,12)
         cyl(lug,mount,Z,.025,.039,16)
         fastener(mount+.028*Z,Z,.009)
-        rod(housing,mount+.017*X,mount+.353*X,.023,20)
-        for offset in (.031,.345):ring(iron,mount+offset*X,X,.023,.002,20)
+        node('SteerBody',mount)
+        cyl(housing,mount+.186*Z,Z,.023,.337,20)
+        for offset in (.031,.345):ring(iron,mount+offset*Z,Z,.023,.002,20)
+        node('SteerPin',clamp+.075*Y+.045*Z)
+        cyl(turned,p+.17*X+.034*Y+.232*Z-.178*Z,Z,.008,.356,12)
     else:
-        for s in (-1,1):rod(iron,p+Y*.13,p+X*s*.34+Z*.67+Y*.28,.022)
+        crown=p+Y*.13
+        cyl(lug,crown,Y,.045,.048,16)
+        for s in (-1,1):
+            mount=p+X*s*.34+Z*.67+Y*.28
+            use('Frame')
+            rod(iron,mount,mount+X*s*.04-Y*.096,.022)
+            cyl(lug,mount,X,.034,.084,16)
+            fastener(mount+.047*s*X,s*X,.012)
+            node('Wish%d'%int(s>0),crown)
+            cyl(iron,crown+.383*Z,Z,.022,.766,14)
     # Shaft is authored along +Z. Runtime aligns and telescopes it between
     # both joint centres even when the axle articulates.
     start=q+.275*inn
@@ -474,7 +517,7 @@ for s in [-1,1]:
         box(dark,neck+.048*X,(.003,.003,.011))
     box(edge,(s*.819,1.255,1.157),(.006,.005,1.199))
     box(lug,(s*.822,1.236,1.38),(.01,.042,.075))
-    pad(orange,(s*.831,1.236,1.38),(.013,.032,.067),.005)
+    pad(amber,(s*.831,1.236,1.38),(.013,.032,.067),.005)
     for z in np.linspace(-1.76,-.559,17):fastener((s*.825,1.238,z),s*X,.0037)
     for z in (-1.694,-1.37,-1.022,-.664):
         rod(iron,(s*.835,1.172,z),(s*.851,1.201,z),.005)
@@ -489,6 +532,9 @@ for s in [-1,1]:
     cyl(dark,p+.007*Z,Z,.105,.013,48)
     lathe(black,p,Z,[(.005,.108),(.01,.107),(.024,.099),(.027,.091),(.021,.088)],56)
     ring(nickel,p+.025*Z,Z,.09,.0028,56)
+    lathe(turned,p,Z,[(.014,.003),(.016,.037),(.022,.073),(.026,.087)],48)
+    cyl(iron,p+.019*Z,Z,.013,.011,16)
+    cyl(white,p+.029*Z,Z,.008,.011,18)
     # Crown and fine fluting follow the lens instead of floating in front.
     def depth(x,y):return .048-.022*(x*x+y*y)/.088**2
     lathe(lamp,p,Z,[(depth(r,0),r) for r in np.linspace(.088,.0001,11)],56)
@@ -499,14 +545,15 @@ for s in [-1,1]:
     for r in (.036,.058,.08):
         ring(turned,p+Z*(depth(r,0)+.0002),Z,r,.00062,56)
     for r in (.026,.083):ring(lamp,p+depth(r,0)*Z+Z*.0004,Z,r,.001,44)
-    for h,m in [(1.164,lamp),(1.003,orange)]:marker([s*.77,h,1.824],Z,m)
+    for h,m in [(1.164,lamp),(1.003,amber)]:marker([s*.77,h,1.824],Z,m)
     pad(cream,(s*.674,.711,1.775),(.289,.091,.043),.009)
     box(cream,(s*.697,.91,-1.791),(.25,.699,.035))
-    for h,m in [(1.192,orange),(1.063,red)]:marker([s*.74,h,-1.817],-Z,m)
+    for h,m in [(1.192,amber),(1.063,ruby)]:marker([s*.74,h,-1.817],-Z,m)
     pad(lug,(s*.726,.835,-1.817),(.138,.083,.021),.009)
-    pad(lamp if s>0 else red,(s*.726,.835,-1.837),(.128,.075,.026),.008)
+    pad(turned,(s*.726,.835,-1.831),(.118,.065,.005),.002)
+    pad(lamp if s>0 else ruby,(s*.726,.835,-1.837),(.128,.075,.026),.008)
     for dx in np.linspace(-.055,.055,12):
-        box(lamp if s>0 else red,(s*.726+dx,.835,-1.851),(.002,.061,.002))
+        box(lamp if s>0 else ruby,(s*.726+dx,.835,-1.851),(.002,.061,.002))
     for dx in (-.055,.055):fastener((s*.726+dx,.835,-1.852),-Z,.003)
     for z in (-1.75,.612):
         box(lug,(s*.711,.412,z),(.326,.385,.016))
@@ -522,7 +569,13 @@ box(cream,(0,.814,-1.132),(1.052,.048,1.307))
 for x in np.linspace(-.462,.462,13):box(edge,(x,.844,-1.138),(.019,.012,1.223))
 box(cream,(0,1.016,-.527),(1.613,.463,.041))
 box(steel,(0,1.253,-.531),(1.628,.04,.05))
-box(cream,(0,1.024,-1.792),(1.174,.465,.044))
+pad(cream,(0,1.024,-1.792),(1.156,.465,.044),.007)
+for y in (.883,1.182):
+    pad(edge,(0,y,-1.816),(.838,.008,.007),.003)
+    pad(cream,(0,y+.004,-1.818),(.823,.007,.006),.002)
+for x in (-.572,.572):
+    box(lug,(x,1.024,-1.812),(.006,.415,.009))
+    for y in (.907,1.017,1.13):fastener((x*.962,y,-1.816),-Z,.0038)
 for y in (.833,1.242):box(steel,(0,y,-1.823),(1.215,.043,.027))
 for s in (-1,1):
     box(cream,(s*.473,1.018,-1.82),(.062,.38,.025))
@@ -586,7 +639,7 @@ for s in (-1,1):
         box(iron,(s*.665,1.325,.759+j*.019),(.138,.007,.006))
     use('Bonnet')
 use('Frame')
-# Footwell, two-part doors, exposed hinges, mirror stalks.
+# Footwell, two-part doors, exposed hinges.
 box(iron,(0,.687,.025),(1.56,.05,1.15))
 box(cream,(0,1.068,.535),(1.612,.721,.059))
 pad(cream,(0,1.367,.539),(1.64,.171,.114))
@@ -610,9 +663,6 @@ for s in (-1,1):
     for dz in (-.053,.053):
         box(satin,(s*.844,1.136,-.374+dz),(.02,.019,.018))
     rod(iron,(s*.848,1.136,-.425),(s*.848,1.136,-.318),.012)
-    pipe(black,[(s*.846,1.169,.508),(s*.928,1.244,.55),(s*.991,1.491,.541)],.014)
-    pad(black,(s*.991,1.509,.552),(.158,.232,.055))
-    pad(mirror,(s*.991,1.509,.522),(.143,.215,.012))
     # Pull loop and the inner latch behind it.
     pipe(satin,[(s*.746,1.028,.218),(s*.703,1.081,.14),(s*.703,1.081,-.073),(s*.746,1.028,-.129)],.012)
     box(black,(s*.748,1.172,-.32),(.015,.051,.106))
@@ -890,7 +940,7 @@ def attr(a):
     a=a.astype('<f4' if xyz else '<u4')
     index=len(g['accessors'])
     g['accessors'].append(dict(bufferView=index,componentType=5126 if xyz else 5125,
-            count=len(a),type='VEC3' if xyz else 'SCALAR',min=np.atleast_1d(a.min(0)).tolist(),max=np.atleast_1d(a.max(0)).tolist()))
+            count=len(a),type=('VEC3' if a.shape[1]==3 else 'VEC2') if xyz else 'SCALAR',min=np.atleast_1d(a.min(0)).tolist(),max=np.atleast_1d(a.max(0)).tolist()))
     g['bufferViews'].append(dict(buffer=0,byteOffset=len(data),byteLength=a.nbytes))
     data.extend(a.tobytes())
     return index
@@ -915,7 +965,13 @@ for name,groups in mesh.items():
         n/=np.linalg.norm(n,axis=1)[:,None]
         assert np.isfinite(v).all() and np.isfinite(n).all()
         total+=len(f)
-        prim.append(dict(attributes=dict(POSITION=attr(v),NORMAL=attr(n)),indices=attr(f.flatten()),material=material))
+        attributes=dict(POSITION=attr(v),NORMAL=attr(n))
+        if material in (cream,edge):
+            # Rest-space coordinates in metres. Dirt stays on moving panels.
+            rest=v*[1,1,-1]+piv[name]
+            attributes['TEXCOORD_0']=attr(rest[:,[0,2]])
+            attributes['TEXCOORD_1']=attr(rest[:,[1,0]])
+        prim.append(dict(attributes=attributes,indices=attr(f.flatten()),material=material))
 # Never ship an unclassified finish: the importer otherwise drops its
 # optical identity while still loading a seemingly valid GLB.
 root=Path(__file__).resolve().parents[1]

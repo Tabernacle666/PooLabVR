@@ -69,6 +69,7 @@ class BetaVehicleManager {
         virtual bool AwaitRider(const VehicleLab::RoadPose&)=0;
         virtual void UpdateAudio(bool,float)=0;
         virtual void ResetParking()=0;
+        virtual bool LeftHandFree()const{return false;}
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
     static SceneData Load(const wchar_t* env){
@@ -268,6 +269,10 @@ class BetaVehicleManager {
             if constexpr(requires{session_.AppendMicroLights(render,world_);})session_.AppendMicroLights(render,world_);
             render.count=uint32_t(render.objects.size());
         }
+        bool LeftHandFree()const override{
+            if constexpr(requires{session_.LeftHandFree();})return session_.LeftHandFree();
+            return false;
+        }
         VehicleLab::BigRedTelemetry BigRedState()const override{
             if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
             else return {};
@@ -414,6 +419,7 @@ public:
         }
         if(EarthFreeRoam()&&rider_==slots_.front().get())earthResetCycle_=(earthResetCycle_+1)%4;
     }
+    bool FreeLeftHand()const{return rider_&&rider_->LeftHandFree();}
     bool DrivingAdventure()const{
         return KenoMode==KenoPass::Adventure&&rider_&&rider_==slots_.front().get()&&rider_->Seated();
     }

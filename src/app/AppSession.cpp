@@ -3162,6 +3162,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         frame.orbit=orbit.Display();
         if(buildingTour)frame.orbit.buildingPage=true;
+        if(driving90&&vehicles->FreeLeftHand()&&frame.input.focused){
+            const auto& left=frame.input.PoseState(actions.handPose,0);
+            frame.glovePoses[0]=VrGlovePose(left,0);
+            frame.gloveLow[0]=left.positionLow;
+        }
         if(!aboard&&!groundVehicle){
             for(uint32_t hand=0;hand<HandCount;++hand){
                 const auto& grip=frame.input.PoseState(actions.handPose,hand);

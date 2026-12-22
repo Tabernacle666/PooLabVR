@@ -93,7 +93,8 @@ struct AdventureDrive {
             const bool marsh=kind==Matter::FieldMaterial::PlanetMarsh,sand=kind==Matter::FieldMaterial::PlanetSand;
             if(!marsh&&!sand&&col.thicknessM<.17)hard+=.25;
             if(col.thicknessM>.001){
-                const auto material=r.patch.BearingMaterial(col,Matter::ReceptionMud);
+                const auto& bed=marsh?Matter::TrailMarsh:Matter::ReceptionMud;
+                const auto material=r.patch.BearingMaterial(col,bed);
                 const auto& history=Matter::SoilPatch::ActiveHistory(col);
                 const auto bearing=Matter::SolveSoilBearing(material,history,normal,radius,section,chord);
                 const double length=std::clamp(bearing.contactLengthM,chord,radius*1.34);
@@ -102,12 +103,33 @@ struct AdventureDrive {
                 const Matter::TreadFrame tread{900u+unsigned(i),p,velocity,ground[i]+radiusNow,heave,
                     atan2(dz,dx),radius,section,.01905,2.*pi*radius/36.,spin[i],belt/radiusNow,length*.5};
                 r.mobility.AdvanceTread(tread);
-                const auto hit=Matter::StepSoilWheel(r.patch,Matter::ReceptionMud,tyre[i],p,
+                const auto hit=Matter::StepSoilWheel(r.patch,bed,tyre[i],p,
                     tread.heading,length,section,.046,normal,velocity,belt,dt,&r.mobility,&tread,slope);
-                const double sink=std::clamp(hit.sinkageM,0.,.265);
+                const double sink=std::clamp(hit.sinkageM,0.,marsh?std::min(.375,col.thicknessM):.265);
                 ground[i]-=sink;
-                grip[i]=normal*std::clamp(material.peakFrictionTan*(1.-history.excessPressureRatio),.15,.91);
-                drag+=normal*(sink*.49+(marsh?.044:sand?.027:.002));
+                if(marsh){
+                    // Bearing set is already in Height. Both set and fresh
+                    // penetration still push a bow of mud ahead of the tyre.
+                    const double buried=std::min({radius,col.thicknessM+col.bearingSetM,sink+col.bearingSetM});
+                    const double intact=std::exp(-history.plasticTravelM/material.remouldingLengthM);
+                    const double effective=normal*(1.-history.excessPressureRatio);
+                    const double cohesion=std::lerp(material.residualCohesionPa,material.peakCohesionPa,intact);
+                    const double friction=std::lerp(material.residualFrictionTan,material.peakFrictionTan,intact);
+                    // Static grip exists at zero slip. After yield blend into
+                    // the shear reaction actually carried by the loaded lugs.
+                    const double limit=effective*friction+cohesion*length*section;
+                    const double measured=std::abs(hit.forceN.x*dx+hit.forceN.y*dz);
+                    const double yielded=std::clamp(slip/(.6+v),0.,1.)*(1.-intact);
+                    grip[i]=std::lerp(limit,std::min(limit,measured),yielded);
+                    const double face=section*buried;
+                    const double pressure=cohesion+material.bulkDensityKgM3*(g*buried+.36*v*v);
+                    const double plough=face*pressure;
+                    const double suction=normal*(.034+.195*buried/radius+.11*history.excessPressureRatio);
+                    drag+=plough+suction;
+                }else{
+                    grip[i]=normal*std::clamp(material.peakFrictionTan*(1.-history.excessPressureRatio),.15,.91);
+                    drag+=normal*(sink*.49+(sand?.027:.002));
+                }
             }else tyre[i].contacts.clear();
             grip[i]*=1.-.37*flooded;
         }

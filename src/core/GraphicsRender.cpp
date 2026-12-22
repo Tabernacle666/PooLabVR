@@ -2614,8 +2614,12 @@ float Halton(uint32_t index,uint32_t base){
                 }
                 l->SetComputeRoot32BitConstant(1,0u,4u);
             };
-            // Identical policy per eye; no cross-eye visibility witnesses.
-            for(uint32_t eye=0u;eye<viewCount;++eye)dispatchEye(eye);
+            // The second eye may validate opaque vehicle receivers in
+            // slice zero. Ray generation already ends with this barrier.
+            for(uint32_t eye=0u;eye<viewCount;++eye){
+                if(eye==1u&&!solarRayGenActive)solarOutputBarrier();
+                dispatchEye(eye);
+            }
             l->SetComputeRoot32BitConstant(1,0u,1u);
             timeDirectPass(l,DirectGpuPass::SolarVisibility,true);
                     });

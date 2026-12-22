@@ -74,7 +74,14 @@ float3 EarthBarrenColor(float biome,float2 uv,out float rough){
     if(round(biome)==23.f)rough=.60f;
     if(round(biome)==25.f)rough=.79f;
     if(kind==Earth_BoueAmusante)rough=.67f;
-    if(kind==Earth_BoueFatale)rough=.29f;
+    if(kind==Earth_BoueFatale){
+        // Ochre banks and damp clay share the same metre-locked pigment
+        // in primary and reflected hits. Even wet soil retains a broad lobe.
+        const float clay=EarthPigment(uv*.71f+11.3f);
+        const float wet=smoothstep(.24f,.79f,.64f*clay+.36f*EarthPigment(uv*.14f));
+        rough=lerp(.77f,.51f,wet);
+        return EarthTint(paint)*lerp(float3(1.47f,1.17f,.91f),float3(.64f,.56f,.51f),wet);
+    }
     const float pigment=.7f*EarthPigment(uv*.028f)+.3f*EarthPigment(uv*.17f);
     return EarthTint(paint)*lerp(.81f,1.19f,pigment);
 }
