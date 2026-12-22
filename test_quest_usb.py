@@ -116,6 +116,8 @@ class QuestUSB(unittest.TestCase):
         op = args[3:]
         if op[:2] == ['shell', 'getprop']:
             return reply(self.model if op[2].endswith('model') else self.code)
+        if op == ['shell', 'run-as', quest.RUBIN, 'cat', 'files/rubin.csv']:
+            return reply(self.race_csv) if self.race_csv else reply(err='No such file', code=1)
         if op == ['shell', 'run-as', quest.HUB, 'cat', 'files/strates.csv']:
             if getattr(self, 'strata', ''):
                 return reply(self.strata)
@@ -157,6 +159,41 @@ class QuestUSB(unittest.TestCase):
 
     def installs(self):
         return sum(c[3:4] == ['install'] for c in self.calls)
+
+    def test_rubin_separate_usb_deployment(self):
+        ws.git(self.root, 'switch', quest.BRANCH)
+        (self.root / 'rubin').mkdir()
+        (self.root / 'rubin/AndroidManifest.xml').write_text(
+            '<manifest package="com.oasis.rubin.quest3s" android:versionName="1.0.0"/>')
+        (self.root / quest.RUBIN_APK).write_bytes(self.binary)
+        (self.root / quest.APK).write_bytes(b'unrelated')
+        self.commit()
+        ws.git(self.root, 'switch', 'integration')
+        self.expected_package = quest.RUBIN
+        job = quest.Deployment(self.progress.append, rubin=True)
+        self.assertEqual(job.run(), 'v1.0.0')
+        self.assertEqual(job.apk.name, 'Rubin.apk')
+        self.assertEqual(self.installs(), 1)
+        self.assertFalse(any('uninstall' in args for args in self.calls))
+
+    def test_rubin_read_without_reinstall(self):
+        self.race_csv = ''
+        with self.assertRaises(quest.Retry):
+            self.job.race_report()
+        self.race_csv = ('RUBIN_01,1797770000,120,19\n'
+                         'step,scale,sky,layers,width,height,min_hz,max_hz,frames,seconds,fps,late,'
+                         'p95_ms,p99_ms,worst_ms,cpu95_ms,gpu95_ms,triangles_eye,verdict\n'
+                         '1,70,0,1,1176,1232,120.000,120.000,300,2.500,120.000,0,8.340,8.425,8.500,0.890,3.100,9000,ok\n'
+                         '2,70,0,3,1176,1232,90.000,90.000,300,3.333,90.000,0,11.200,11.500,11.700,1.020,,10100,rate')
+        self.assertIn('1/19', self.job.race_report())
+        path = quest.journal().with_name('quest3s-rubin.csv')
+        self.assertEqual(path.read_text().strip(), self.race_csv)
+        previous = path.read_bytes()
+        self.race_csv += ',corrupted'
+        with self.assertRaises(RuntimeError):
+            self.job.race_report()
+        self.assertEqual(path.read_bytes(), previous)
+        self.assertEqual(self.installs(), 0)
 
     def test_nacre_starts_separate_package(self):
         ws.git(self.root, 'switch', quest.BRANCH)

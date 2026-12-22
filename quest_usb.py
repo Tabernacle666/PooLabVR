@@ -20,6 +20,8 @@ PACKAGE = 'com.oasis.maree.quest3s'
 NACRE = 'com.oasis.nacre.quest3s'
 TERRA = 'com.oasis.terra.quest3s'
 HUB = 'com.oasis.hub.quest3s'
+RUBIN = 'com.oasis.rubin.quest3s'
+RUBIN_APK = 'android/test/Rubin.apk'
 EDITIONS = (HUB, TERRA, NACRE, PACKAGE)
 TOOLS = 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip'
 USB_HINT = ('Branche ton Quest 3S, quitte Quest Link et garde le casque éveillé. '
@@ -41,15 +43,20 @@ def log(message):
         print(datetime.now().isoformat(timespec='seconds'), message, file=stream)
 
 
-def revision(target):
-    manifest = ws.git(ws.ROOT, 'show', target + ':android/AndroidManifest.xml')
+def manifest_at(target, rubin):
+    folder = 'rubin' if rubin else 'android'
+    return ws.git(ws.ROOT, 'show', f'{target}:{folder}/AndroidManifest.xml')
+
+
+def revision(target, rubin=False):
+    manifest = manifest_at(target, rubin)
     version = re.search(r'android:versionName="([0-9.]+)"', manifest)
     return 'v' + version[1] if version else target[:7]
 
 
-def extract_apk(target):
+def extract_apk(target, source=APK):
     # Git's text-mode helpers would corrupt a binary on Windows.
-    blob = ws.git(ws.ROOT, 'rev-parse', '--verify', target + ':' + APK)
+    blob = ws.git(ws.ROOT, 'rev-parse', '--verify', target + ':' + source)
     result = subprocess.run(['git', 'cat-file', 'blob', blob], cwd=ws.ROOT, env=ws.ENV,
                             creationflags=ws.FLAGS, capture_output=True, timeout=45)
     data = result.stdout
@@ -57,7 +64,7 @@ def extract_apk(target):
         raise RuntimeError('APK absent ou illisible sur la révision ' + target[:8])
     dest = journal().parent / 'quest3s'
     dest.mkdir(parents=True, exist_ok=True)
-    apk = dest / 'OASIS-Quest3S.apk'
+    apk = dest / Path(source).name
     temp = apk.with_suffix('.tmp')
     temp.write_bytes(data)
     try:
@@ -99,7 +106,8 @@ def find_adb():
 
 
 class Deployment:
-    def __init__(self, progress):
+    def __init__(self, progress, rubin=False):
+        self.rubin = rubin
         self.progress = progress
         self.target = self.apk = self.adb = self.serial = None
         self.warned = self.installed = self.started = False
@@ -126,7 +134,7 @@ class Deployment:
             log('Échec Git · ' + str(error))
             try:
                 cached = ws.git(ws.ROOT, 'rev-parse', '--verify', REF)
-                version = revision(cached)
+                version = revision(cached, self.rubin)
             except RuntimeError:
                 raise Retry('Git inaccessible. Vérifie le réseau puis clique sur OK pour réessayer.') from error
             self.target = cached
@@ -179,6 +187,47 @@ class Deployment:
         if re.sub('[ _]', '', model.lower()) not in ('quest3s', 'metaquest3s') and code.lower() != 'panther':
             self.serial = None
             raise Retry(f'Appareil détecté · {model}. Branche ton Quest 3S puis clique sur OK.')
+
+    def race_report(self):
+        if not self.adb:
+            self.adb = find_adb()
+        self.connect()
+        self.stage('Lecture du benchmark Rubin…')
+        try:
+            text = self.call('shell', 'run-as', RUBIN, 'cat', 'files/rubin.csv')
+        except Retry as error:
+            if any(t in str(error).lower() for t in ('unknown package', 'no such file', 'not installed')):
+                raise Retry('Lance Benchmark dans Rubin puis clique sur OK après le premier palier.') from error
+            raise
+        rows = text.splitlines()
+        header = ('step,scale,sky,layers,width,height,min_hz,max_hz,frames,seconds,fps,late,'
+                  'p95_ms,p99_ms,worst_ms,cpu95_ms,gpu95_ms,triangles_eye,verdict')
+        decimal = r'[0-9]+[.][0-9]{3}'
+        sample = re.compile(r'[0-9]+,(70|85|100),[012],[13],[0-9]+,[0-9]+,'
+                            + f'{decimal},{decimal},[0-9]+,{decimal},{decimal},[0-9]+,'
+                            + f'{decimal},{decimal},{decimal},{decimal},(?:{decimal})?,'
+                            + r'[0-9]+,(ok|rate|slow|cancel)')
+        if (len(text) > 12000 or not 3 <= len(rows) <= 21
+                or not re.fullmatch(r'RUBIN_01,[0-9]{1,10},120,19', rows[0]) or rows[1] != header
+                or any(not sample.fullmatch(row) or not row.startswith(str(i) + ',')
+                       or (row.endswith(',cancel') and i != len(rows)-2)
+                       for i, row in enumerate(rows[2:], 1))):
+            raise RuntimeError('Rapport Rubin non reconnu. Copie locale conservée.')
+        path = journal().with_name('quest3s-rubin.csv')
+        tmp = path.with_suffix('.tmp')
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(text.rstrip() + chr(10), encoding='ascii')
+            tmp.replace(path)
+        except PermissionError as error:
+            raise Retry('Ferme le rapport Rubin puis clique sur OK.') from error
+        passed = sum(row.endswith(',ok') for row in rows)
+        partial = len(rows) < 21 or rows[-1].endswith(',cancel')
+        result = f'Rubin · {passed}/19 à 120 Hz' + (' · partiel' if partial else '')
+        if any(row.endswith(',rate') for row in rows):
+            result += ' · fréquence à vérifier'
+        log(result + chr(10) + text)
+        return result
 
     def strata(self):
         if not self.adb:
@@ -323,14 +372,14 @@ class Deployment:
             if not self.target:
                 self.fetch()
             if not self.apk:
-                self.version = revision(self.target)
-                manifest = ws.git(ws.ROOT, 'show', self.target + ':android/AndroidManifest.xml')
+                self.version = revision(self.target, self.rubin)
+                manifest = manifest_at(self.target, self.rubin)
                 name = re.search(r'\bpackage="([^"]+)"', manifest)
                 self.package = name[1] if name else PACKAGE
-                if self.package not in EDITIONS:
+                if self.package not in ((RUBIN,) if self.rubin else EDITIONS):
                     raise RuntimeError("Édition Quest inconnue. Actualise le lanceur avant installation.")
                 log('Application · ' + self.package)
-                self.apk = extract_apk(self.target)
+                self.apk = extract_apk(self.target, RUBIN_APK if self.rubin else APK)
             if not self.adb:
                 self.stage('Préparation ADB…')
                 self.adb = find_adb()

@@ -84,6 +84,7 @@ class Launcher:
                  font=('Segoe UI', 12, 'bold')).pack(side='left')
         self.button(vr_header, 'usb-log', 'Journal USB', 9).pack(side='right', padx=4)
         self.button(vr_header, 'voxel', 'Rapport voxel', 9).pack(side='right', padx=4)
+        self.button(vr_header, 'race-report', 'Rapport Rubin', 9).pack(side='right', padx=4)
         self.button(vr_header, 'museum', 'Rapport musée', 9).pack(side='right', padx=4)
         self.grid = tk.Frame(self.body, bg=INK)
         self.grid.pack(fill='both', expand=True)
@@ -145,8 +146,8 @@ class Launcher:
         profiles = ('Complet', 'Sans immeuble', 'Sans arbres', 'Sans végétation', 'Terrain et véhicules')
         self.settings.config(text=f'X   {mats[self.material]}       Y   {profiles[self.profile]}       •       Start en jeu pour changer de mode')
         vr = sorted(((k, v) for k, v in self.states.items() if k not in (ws.FLAT, quest.BRANCH)), key=ws.order)
-        # The USB action stays in the first slot on every page.
-        n = self.rows*3-1
+        # The two USB actions stay in the first slots on every page.
+        n = self.rows*3-2
         self.last = max(0, (len(vr)-1)//n)
         self.page = min(self.page, self.last)
         for key, button in self.buttons.items():
@@ -160,7 +161,12 @@ class Launcher:
         self.buttons['quest'].config(text=f'QUEST 3S{version}\n{usb}')
         self.buttons['quest'].grid(row=0, column=0, sticky='nsew', padx=4, pady=3)
         self.visible.append('quest')
-        for i, (key, _) in enumerate(vr[self.page*n:(self.page+1)*n], 1):
+        if 'rubin' not in self.buttons:
+            self.button(self.grid, 'rubin', '')
+        self.buttons['rubin'].config(text='RUBIN  ·  QUEST 3S' + chr(10) + self.busy.get('rubin', 'Déployer par USB'))
+        self.buttons['rubin'].grid(row=0, column=1, sticky='nsew', padx=4, pady=3)
+        self.visible.append('rubin')
+        for i, (key, _) in enumerate(vr[self.page*n:(self.page+1)*n], 2):
             if key not in self.buttons:
                 self.button(self.grid, key, '')
             b = self.buttons[key]
@@ -170,7 +176,7 @@ class Launcher:
         self.buttons['next'].config(text=f'{self.page+1} / {self.last+1}   ›')
         if self.last:
             self.visible.extend(['prev', 'next'])
-        self.visible.extend(['update', 'refresh', 'quit', 'usb-log', 'museum', 'voxel'])
+        self.visible.extend(['update', 'refresh', 'quit', 'usb-log', 'museum', 'voxel', 'race-report'])
         if self.cursor not in self.visible:
             self.cursor = 'solo'
         for key in self.visible + ['prev', 'next']:
@@ -181,7 +187,7 @@ class Launcher:
                 state = self.states.get(branch)
                 disabled = (not state or self.scanning or branch in self.busy
                             or (self.active is not None and state.action == 'Jouer'))
-            elif key in ('quest', 'museum', 'voxel'):
+            elif key in ('quest', 'rubin', 'museum', 'voxel', 'race-report'):
                 disabled = self.active is not None or self.scanning
             elif key == 'fairlady':
                 disabled = self.active is not None
@@ -189,7 +195,7 @@ class Launcher:
                 disabled = not self.last
             elif key in ('update', 'refresh'):
                 disabled = self.scanning or bool(self.busy)
-            accent = '#145650' if key == 'quest' else PANEL
+            accent = '#145650' if key == 'quest' else '#692446' if key == 'rubin' else PANEL
             self.buttons[key].config(bg=GOLD if selected else accent, fg=INK if selected else PAPER,
                                      state='disabled' if disabled or 'update' in self.busy else 'normal')
 
@@ -269,19 +275,19 @@ class Launcher:
         stage('Pull')
         self.submit(lambda: ws.update_launcher(lambda name: self.events.put((stage, name))), done)
 
-    def deploy_quest(self, report=False):
-        self.active = 'quest'
+    def deploy_quest(self, report=False, rubin=False):
+        self.active = slot = 'rubin' if rubin else 'quest'
 
         def stage(label):
-            self.progress('quest', label)
+            self.progress(slot, label)
             self.status.config(text='Quest 3S · ' + label)
 
-        job = quest.Deployment(lambda label: self.events.put((stage, label)))
-        operation = job.strata if report == 'voxel' else job.report if report else job.run
+        job = quest.Deployment(lambda label: self.events.put((stage, label)), rubin=rubin)
+        operation = {'voxel': job.strata, 'rubin': job.race_report, True: job.report, False: job.run}[report]
 
         def finish(f):
             error = f.exception()
-            if job.version:
+            if job.version and not rubin:
                 self.quest_version, self.quest_target = job.version, job.target
             if isinstance(error, quest.Retry):
                 stage('En attente · OK pour reprendre')
@@ -289,10 +295,10 @@ class Launcher:
                     stage('Reprise…')
                     self.submit(operation, finish)
                     return
-            self.busy.pop('quest', None)
+            self.busy.pop(slot, None)
             self.active = None
             if error:
-                if not report:
+                if not report and not rubin:
                     self.quest_label = 'Réessayer par USB'
                 if isinstance(error, quest.Retry):
                     self.status.config(text='Opération USB arrêtée · Journal USB disponible')
@@ -304,12 +310,14 @@ class Launcher:
                     self.status.config(text='Quest 3S · ' + str(error)[-140:])
                     messagebox.showerror('OASIS · Quest 3S', str(error), parent=self.root)
             elif report:
-                name = 'strates' if report == 'voxel' else 'musee'
+                name = {'voxel': 'strates', 'rubin': 'rubin', True: 'musee'}[report]
                 self.status.config(text=f'{f.result()} · .oasis-local/quest3s-{name}.csv')
                 try:
                     os.startfile(str(quest.journal().parent))
                 except OSError:
                     pass
+            elif rubin:
+                self.status.config(text='Rubin · Première image soumise. Débranche quand le menu apparaît.')
             else:
                 self.quest_sent = job.target
                 self.quest_label = 'Stéréo OK · Redéployer'
@@ -325,6 +333,10 @@ class Launcher:
         self.cursor = key
         if key == 'quest':
             return self.deploy_quest()
+        if key == 'rubin':
+            return self.deploy_quest(rubin=True)
+        if key == 'race-report':
+            return self.deploy_quest(report='rubin', rubin=True)
         if key == 'voxel':
             return self.deploy_quest(report='voxel')
         if key == 'museum':
