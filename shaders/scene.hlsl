@@ -278,7 +278,15 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
         // Match the depth prepass even when color also uses the rest position.
         precise float4 clipPosition=CameraClip(v,inst,view,world);
         verts[vertex].position=clipPosition;
+        // On moving rigs interpolate the same local triangle that was
+        // projected by CameraClip. Never interpolate absolute planet metres
+        // or recover the contact from a neighbouring depth sample.
         verts[vertex].world=world;
+        if(SolarRig(inst.id)&&eyeLow[view].w!=0.f){
+            precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)+(inst.positionLow.xyz-eyeLow[view].xyz);
+            precise float3 relative=anchor+Rotate(v.position*inst.scale.xyz,inst.rotation);
+            verts[vertex].world=relative;
+        }
         verts[vertex].normal=normalize(Rotate(v.normal/
             (sign(inst.scale.xyz)*max(abs(inst.scale.xyz),.000001)),
             inst.rotation));
@@ -640,6 +648,9 @@ float CameraCoverageAlpha(Surface surface,float2 uv,float2 uv1){
 }
 #if OASIS_MATERIAL_MASK == 64
 uint2 SolarPublishReceiver(DepthOut i,bool front,Surface surface,bool opaqueSeed){
+    // Moving vehicle parts cast into the common TLAS as usual. Resolve
+    // their own light once, in the colour pass with the actual triangle.
+    if(SolarRig(i.receiver))return uint2(1u,0u);
     // H1 keeps solar visibility in the geometric-normal domain. Opaque
     // PBR architecture can now use the same result even with normal maps
     // and procedural relief; the actual BRDF remains in the color shader.
@@ -740,6 +751,10 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
         return 1.f;
     }
     if(sun&&(reflectionSettings.w==0.f||reflectionSettings.w==3.f)&&!useCut&&opaqueReceiver&&view<ViewCount){
+        if(SolarRig(receiver)){
+            ray.Origin=tracePoint+visibilityNormal*bias;
+            return AdaptiveSolarVisibility(ray,receiver,receiverMaterial,visibilityNormal,footprint,screen,view,opticalSample);
+        }
         float sampled;
         if(SolarResolvedVisibility(screen,view,receiverDepth,visibilityNormal,receiver,opticalSample,sampled))
             return sampled;
@@ -1050,8 +1065,10 @@ void ShadeFourTrax(float2 localUV,float3 fromEye,float footprint,inout float3 ba
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     
     StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;
-    const float3 fromEye=eyeLow[i.view].w!=0.f?
-        EyeVector(i.position.xy/float2(Width,Height),i.position.z,i.view):i.world-eye[i.view].xyz;
+    const bool localRig=SolarRig(i.receiver)&&eyeLow[i.view].w!=0.f;
+    const float3 fromEye=localRig?i.world:(eyeLow[i.view].w!=0.f?
+        EyeVector(i.position.xy/float2(Width,Height),i.position.z,i.view):i.world-eye[i.view].xyz);
+    if(localRig)i.world=eye[i.view].xyz+(eyeLow[i.view].xyz+fromEye);
     float3 v=normalize(-fromEye);
     const uint prism=solarCacheInfo.w;
     // Thin instrument and vehicle glazing. The bulb and bowl are real
@@ -1346,7 +1363,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(!barren)n=MappedSurfaceNormal(s,n,fromEye,surfaceUV,i.uv1);
 #endif
     if(!barren&&s.procedural.y>0){
-        float3 q=i.world*s.procedural.y*6.2831853;float footprint=max(length(ddx(q)),length(ddy(q)));float filtered=exp(-footprint*footprint*.08);
+        float3 q=(localRig?float3(i.uv,i.uv1.x):i.world)*s.procedural.y*6.2831853;float footprint=max(length(ddx(q)),length(ddy(q)));float filtered=exp(-footprint*footprint*.08);
         float3 gradient=float3(cos(q.x)*sin(q.z*.79),cos(q.y*.83)*sin(q.x*.71),cos(q.z*.79)*sin(q.y*.83));
         n=normalize(n+(gradient-n*dot(gradient,n))*s.procedural.x*filtered);
         base*=1+.035*filtered*sin(q.x)*sin(q.y*.83)*sin(q.z*.79);
@@ -1369,7 +1386,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
 #endif
     if(!barren&&s.parameters.w>0){
-        float variation=UrbanMacro(i.world)*s.parameters.w;
+        float variation=UrbanMacro(localRig?float3(i.uv,i.uv1.x):i.world)*s.parameters.w;
         base*=1.+variation;
         roughness=saturate(roughness*(1.-variation*.45));
     }
@@ -1502,12 +1519,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         float hemisphere=.27+.49*saturate(SkyVertical(n));
         color+=base*occlusion*hemisphere*float3(.32,.39,.52)*SkyAmbient();
     }
-    // Warm soil bounce below, diffuse skylight above. Use planetary up
-    // instead of assuming global +Y points out of the ground in Africa.
-    if(SolarRig(i.receiver)){
-        float hemi=saturate(.5f+.5f*SkyVertical(n));
-        color+=base*occlusion*lerp(float3(.093f,.058f,.033f),float3(.11f,.142f,.18f),hemi)*SkyAmbient();
-    }
     const float specularScale=BarkSpecularScale(s)*(clayBed&&hydroSample.x<=.001f?.43f:1.f);
     const uint opticalSample=OpticalSampleIndex(i.position.xy,i.view);
     float4 roomRadiance=0.f;
@@ -1590,9 +1601,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 environment=indoors?roomRadiance.rgb:
             lerp(float3(.018f,.021f,.025f),float3(.035f,.049f,.075f),
                  smoothstep(-.55f,.55f,mirrorDirection.y))*SkyAmbient();
-        const float3 bodyEnv=lerp(float3(.135f,.083f,.047f),float3(.34f,.48f,.65f),
-            smoothstep(-.27f,.48f,SkyVertical(mirrorDirection)))*SkyAmbient();
-        const float3 opticalEnvironment=SolarRig(i.receiver)?bodyEnv:s.extra.w==17u?
+        const float3 opticalEnvironment=s.extra.w==17u?
             lerp(float3(.020f,.034f,.046f),float3(.16f,.23f,.34f),
                  smoothstep(-.1f,.8f,mirrorDirection.y))*SkyAmbient():environment;
         color+=opticalEnvironment*weight*(1.f-detail);

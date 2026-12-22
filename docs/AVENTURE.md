@@ -67,6 +67,10 @@ Les vues ci-dessous sont des rendus de contrôle du GLB livré, sous éclairage 
 | [Instruments](https://images.squarespace-cdn.com/content/v1/63ea226842278239f56bec0f/e419479c-3914-4c52-a468-f84666f4650c/IMG_1170.jpg) | Grand compteur à droite et petits cadrans à gauche sous visière. Le choix des jauges, des témoins et du CB est propre à OASIS. |
 
 ![Face avant](aventure/90avant.jpg)
+Les quatre vues mécaniques utilisent les poses du jeu et des couleurs de contrôle. Les ressorts et la barre Panhard sont orange, les amortisseurs turquoise et les tirants bleus. Ces couleurs servent uniquement à la documentation.
+
+![Coupelles et amortisseur en croisement de ponts](aventure/90ressort.jpg)
+![Triangle et rotule au-dessus du pont arrière](aventure/90triangle.jpg)
 ![Pont avant et direction](aventure/90pont.jpg)
 ![Croisement de ponts aux butées opposées](aventure/90flex.jpg)
 ![Trois quarts arrière](aventure/90arriere.jpg)
@@ -77,13 +81,21 @@ Les vues ci-dessous sont des rendus de contrôle du GLB livré, sous éclairage 
 
 Les tubes de pont passent de 98 à 72 mm de diamètre. Le disque avant modélisé mesure 298 × 14 mm. Ce sont des cotes de construction de l’asset. Les arbres suivent la suspension et tournent selon la moyenne des demi-arbres et le rapport de pont. Les supports du diesel transmettent un léger mouvement au capot, sans secouer la caméra.
 
-Les vues ci-dessus sont des rendus d’atelier. En croisement de ponts, la barre Panhard guide le déplacement latéral avant. Les tirants et le triangle arrière relient leurs ancrages de châssis aux ponts. Le ressort change de longueur, la tige glisse dans le corps rigide de l’amortisseur. La cinématique ajuste légèrement la longueur des bras entre pivots. Un futur solveur physique devra imposer les longueurs et les efforts aux articulations.
+### Cinématique des ponts
 
-Le GLB complet compte 346 014 triangles. Dans la configuration de départ, 308 988 triangles sont soumis avant la sélection du rendu. Les groupes de la bâche, de la roue de secours et des témoins éteints sont absents de cette soumission. Ces comptes ne prédisent pas le temps GPU.
+Le 90 modifié utilise trois tirants avant et une barre Panhard. Ce montage hors route est un choix pour le jeu. Les déplacements des roues imposent la hauteur et le roulis de chaque pont. Quatre contraintes de longueur déterminent son déport, son mouvement longitudinal, son lacet et l’inclinaison du pignon. Le triangle arrière est une pièce rigide articulée sur deux bagues coaxiales et une rotule de pont.
 
-Le MatterGun projette directement sur le sol technique. La position du canon utilise la précision de la main en coordonnées planétaires. La visée du projectile et la rémanence du laser sont retirées pendant son utilisation. Pour les ombres sur les véhicules, les rayons solaires démarrent à 2–12 mm selon la taille du pixel au lieu de 58 mm. Le partage des échantillons compare les positions dans le repère local du lancer de rayons.
+La fusée intérieure donne le braquage. La barre d’accouplement fixe celui de l’autre roue. Le bras du boîtier de direction pivote pour maintenir la longueur de la bielle. Le sol et les roues visibles utilisent les mêmes angles. Seuls les ressorts changent d’échelle dans la suspension. Les amortisseurs et les arbres coulissent en deux parties. La simulation ne calcule pas encore les efforts individuels dans les pivots.
 
-L’œil droit peut reprendre une ombre du véhicule si deux échantillons de l’œil gauche concordent en position, en normale et en visibilité. En cas de doute, le calcul repart du point courant. Les véhicules n’utilisent plus la recherche anticipée d’un ancien obstacle dans l’image précédente.
+Le contrôle de géométrie a porté sur 15 poses, en combinant les deux butées de direction et le centre avec le repos, la compression, la détente et les deux croisements. Les spires s’appuient sur les isolateurs de coupelle. Les passages intérieurs des ailes et le plancher de benne dégagent les ressorts. Les butées verticales sont à +97 et −155 mm.
+
+Le GLB complet compte 362 166 triangles. Dans la configuration de départ, 325 140 triangles sont soumis avant la sélection du rendu. Les groupes de la bâche, de la roue de secours et des témoins éteints sont absents de cette soumission. Ces comptes ne prédisent pas le temps GPU.
+
+Le MatterGun projette directement sur le sol technique. La position du canon utilise la précision de la main en coordonnées planétaires. La visée du projectile et la rémanence du laser sont retirées pendant son utilisation.
+
+### Ombres
+
+Pour le 90, le shader interpole la position du triangle par rapport à l’œil. Les rayons solaires partent de cette surface pendant la passe couleur. Le véhicule continue à projeter des ombres dans la scène. Chaque œil évalue ses propres échantillons. Le décor utilise le pré-calcul de team/moteur. Le supplément d’éclairage sous la caisse a été retiré. Le résultat en mouvement et le temps GPU restent à vérifier en VR.
 
 Les cabochons teintés laissent voir le réflecteur et l’ampoule. Le relief de la peinture et sa rugosité varient sur les panneaux. Les reflets du ciel et du sol sont approximés. Les rétroviseurs ont été retirés pour éviter les rayons de réflexion de la scène. Le coût réel reste à mesurer dans le casque.
 
@@ -91,4 +103,4 @@ Les cabochons teintés laissent voir le réflecteur et l’ampoule. Le relief de
 
 Le volant est à gauche pour permettre le changement de rapport de la main droite. Le modèle sans marques utilise un empattement de 2 360 mm et les rapports LT77 et LT230 du [catalogue 1991](https://autocatalogarchive.com/wp-content/uploads/2017/05/Land-Rover-Defender-1991-UK.pdf). Les pneus reprennent la géométrie nominale du [Bogger B-150](https://www.intercotire.com/tire/bogger) de 35,3 po, avec une sculpture directionnelle originale à trois longueurs, jantes noires 15 × 8,5 et rehausse de 50,8 mm. La sculpture, les réglages des ressorts et la synthèse sonore sont des choix de modélisation. Les butées limitent la compression, sans découpe de la carrosserie.
 
-Le paquet livré suffit au jeu. Pour régénérer les volumes, lancer `python tools/build_aventure.py` avec NumPy. Le contrôle portable `tools/test_aventure.cpp` prend en argument le dossier earth préparé. Il vérifie les deux sols, la direction à une main, les deux leviers, la prise déportée du frein et la mise en mouvement. La compilation Windows et la sensation au casque restent à vérifier sur la machine cible.
+Le paquet livré suffit au jeu. Pour régénérer les volumes, lancer `python tools/build_aventure.py` avec NumPy. Le contrôle portable `tools/test_aventure.cpp` prend en argument le dossier earth préparé. Il vérifie les longueurs des liaisons sur 361 combinaisons de débattement par pont, les deux sols, la direction à une main, les deux leviers, la prise déportée du frein et la mise en mouvement. La compilation Windows et la sensation au casque restent à vérifier sur la machine cible.

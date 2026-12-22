@@ -133,13 +133,10 @@ SolarReceiver SolarReadReceiver(Texture2DArray<float> depth,uint2 pixel,uint vie
 bool SolarCompatible(SolarReceiver a,SolarReceiver b){
     if(!a.valid||!b.valid||a.receiver!=b.receiver||dot(a.n,b.n)<.999f)return false;
     const float footprint=max(a.footprint,b.footprint);
-    // A single rig material can span several different panels. Compare
-    // precise ray-space positions before sharing a visibility witness.
-    const float3 delta=SolarRig(a.receiver)?a.tracePoint-b.tracePoint:a.p-b.p;
-    const float tolerance=SolarRig(a.receiver)?min(.002f,.37f*footprint):2.f*SolarBias(a.receiver,footprint);
-    const float limit=3.f*footprint+tolerance;
+    const float3 delta=a.p-b.p;
+    const float limit=3.f*footprint+0.116504854f;
     return dot(delta,delta)<=limit*limit&&
-        abs(dot(delta,a.n))<=tolerance+.05f*footprint&&
+        abs(dot(delta,a.n))<=0.116504854f+.05f*footprint&&
         dot(SolarDirection(a.p),SolarDirection(b.p))>.99999f;
 }
 // A shared light-space table, independent of the projected screen coordinates.
@@ -227,10 +224,7 @@ float3 SolarPreviousWorld(uint2 pixel,float depth,uint view){
 // Clear rays still traverse the entire interval; no stale light leaks.
 bool SolarTemporalHint(SolarReceiver r,uint view,out float3 delta,out float previousT){
     delta=0.f;previousT=0.f;
-    // The history only stores absolute world positions. Moving vehicle
-    // panels have no valid previous transform here. Skip the speculative
-    // short-interval query and its second traversal on a miss.
-    if(solarHistoryInfo.z==0u||SolarRig(r.receiver))return false;
+    if(solarHistoryInfo.z==0u)return false;
     const uint phase=OpticalHash(asuint(int3(floor(r.p/max(r.footprint,0.116504854f)))))&3u;
     if(phase==(solarHistoryInfo.w&3u))return false; // periodic independent refresh
     const float4 projected=mul(float4(r.p,1),solarPreviousVP[view]);
@@ -258,15 +252,14 @@ float SolarTraceReceiver(inout SolarReceiver r,uint view,uint sample){
     // object crosses the reorder point, and compute shaders see no intrinsic.
     if(param2==2u)dx::MaybeReorderThread(hasHint?1u:0u,1u);
 #endif
-    const float bias=SolarBias(r.receiver,r.footprint);
-    RayDesc ray;ray.Origin=r.p+r.n*bias;ray.Direction=SolarDirection(r.p);
-    ray.TMin=bias;ray.TMax=SolarTraceLimit(ray.Origin,ray.Direction);
-    ray.Origin=r.tracePoint+r.n*bias;
+    RayDesc ray;ray.Origin=r.p+r.n*0.0582524271f;ray.Direction=SolarDirection(r.p);
+    ray.TMin=0.0582524271f;ray.TMax=SolarTraceLimit(ray.Origin,ray.Direction);
+    ray.Origin=r.tracePoint+r.n*0.0582524271f;
     if(hasHint){
         const float oldT=previousT+dot(delta,ray.Direction);
         const float margin=max(0.349514563f,4.f*r.footprint);
         RayDesc local=ray;
-        local.TMin=max(ray.TMin,oldT-margin);
+        local.TMin=max(0.0582524271f,oldT-margin);
         local.TMax=min(ray.TMax,oldT+margin);
         if(!(local.TMax<=local.TMin)){
             float hit;
@@ -288,10 +281,8 @@ groupshared uint solarGroupOwner[64];
 SolarReceiver SolarGroupReceiver(uint lane){
     SolarReceiver r=(SolarReceiver)0;
     const float4 p=solarGroupPosition[lane],n=solarGroupNormal[lane];
+    r.p=p.xyz;r.footprint=p.w;r.n=n.xyz;r.value=n.w;
     r.receiver=solarGroupOwner[lane];
-    r.tracePoint=p.xyz;
-    r.p=SolarRig(r.receiver)?p.xyz+traceBase.xyz:p.xyz;
-    r.footprint=p.w;r.n=n.xyz;r.value=n.w;
     r.valid=r.value>=0.f;return r;
 }
 [numthreads(8,8,1)]
@@ -307,27 +298,13 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
     const uint sample=OpticalSampleIndex(float2(id.xy)+.5f,id.z);
     if(inside)r=SolarReadReceiver(depth,id.xy,id.z,sample);
     const bool low=reflectionSettings.w==3.f;
+    // One central witness per aligned 4x4 block; MEDIUM retains 2x2.
     const uint first4=(lane&~27u)+9u;
     const bool anchor=low?lane==first4:(id.x&1u)==(id.y&1u);
-    // Left eye has completed, including any residual ray generation.
-    // Reproject in metres relative to the eye, never via a rounded ECEF
-    // point. Require two opaque, coplanar witnesses on this exact rig part.
-    [branch]if(view==1u&&anchor&&r.valid&&SolarRig(r.receiver)&&eyeLow[0].w!=0.f){
-        precise float3 left=(traceBase.xyz-eye[0].xyz)+(r.tracePoint-eyeLow[0].xyz);
-        const float4 projected=mul(float4(left,0.f),vp[0]);
-        if(projected.w>0.f){
-            const float2 xy=(projected.xy/projected.w*float2(.5f,-.5f)+.5f)*float2(Width,Height);
-            if(all(xy>=0.f)&&all(xy<float2(Width,Height))){
-                float sampleValue;
-                if(SolarSpatialWitness(output,r,(uint2(xy)>>1u)*2u,sampleValue))r.value=sampleValue;
-            }
-        }
-    }
-    // Non-anchors share only after the ordinary in-eye surface checks.
     if(r.valid&&anchor&&r.value<0.f){
         OpticalCount(sample,25u);r.value=SolarTraceReceiver(r,id.z,sample);
     }
-    solarGroupPosition[lane]=float4(SolarRig(r.receiver)?r.tracePoint:r.p,r.footprint);
+    solarGroupPosition[lane]=float4(r.p,r.footprint);
     solarGroupNormal[lane]=float4(r.n,r.valid?r.value:-1.f);
     solarGroupOwner[lane]=r.receiver;
     GroupMemoryBarrierWithGroupSync();
@@ -338,10 +315,10 @@ void SolarSamplesMain(uint3 group:SV_GroupID,uint3 thread:SV_GroupThreadID,uint 
         bool canReuseShadow=false;
         if(low){
             const float width=max(r.footprint,a.footprint);
-            const float3 delta=SolarRig(r.receiver)?r.tracePoint-a.tracePoint:r.p-a.p;
+            const float3 delta=r.p-a.p;
             canReuseShadow=a.valid&&a.receiver==r.receiver&&(a.value==0.f||a.value==1.f)&&
                 dot(r.n,a.n)>.999f&&length(delta)<=4.f*width&&
-                abs(dot(delta,r.n))<=(SolarRig(r.receiver)?min(.002f,.42f*width):2.f*SolarBias(r.receiver,width)+.05f*width)&&
+                abs(dot(delta,r.n))<=.116504854f+.05f*width&&
                 max(r.footprint,a.footprint)<=2.f*min(r.footprint,a.footprint)&&
                 dot(SolarDirection(r.p),SolarDirection(a.p))>.99999f;
         }else canReuseShadow=a.value==b.value&&(a.value==0.f||a.value==1.f)&&

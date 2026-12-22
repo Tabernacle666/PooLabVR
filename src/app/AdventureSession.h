@@ -2,6 +2,7 @@
 #include "AdventureControls.h"
 #include "VehicleFourTraxSession.h"
 #include "AdventureHandset.h"
+#include "AdventureAxle.h"
 namespace OASIS::VehicleLab {
 class AdventureSession final {
     using D=AdventureDrive;
@@ -55,84 +56,77 @@ class AdventureSession final {
         f.trackingResidual=eye-WorldPoint{out._41,out._42,out._43};
     }
     static constexpr const char* sticks[]{"Stick0","Stick1","Brake"};
-    // Pin locations in metres. Moving links are authored down +Z. A zero
-    // nominal length denotes a rigid sleeve or piston with a moving overlap.
-    void Span(std::string_view name,XMFLOAT3 a,XMFLOAT3 b,float nominal=0.f,float spin=0.f,bool sleeve=false){
-        auto& part=Part(name);
-        const auto span=Sub(b,a);
-        const auto direction=Unit(span);
+    // All rods are built down local +Z. The hinge reference is projected
+    // into the joint plane so that the eye cannot flip about the rod.
+    void Span(std::string_view name,XMFLOAT3 a,XMFLOAT3 b,XMFLOAT3 pin={1,0,0},float spin=0.f,bool sleeve=false){
+        const auto direction=Unit(Sub(b,a));
         const auto z=XMLoadFloat3(&direction);
-        const auto ref=std::abs(direction.y)>.90f?XMVectorSet(0,0,1,0):XMVectorSet(0,1,0,0);
-        const auto x=XMVector3Normalize(XMVector3Cross(ref,z));
-        const auto axes=XMMATRIX(x,XMVector3Cross(z,x),z,XMVectorSet(0,0,0,1));
+        const auto y=XMVector3Normalize(XMVector3Cross(z,XMLoadFloat3(&pin)));
+        const auto axes=XMMATRIX(XMVector3Cross(y,z),y,z,XMVectorSet(0,0,0,1));
         const auto pivot=sleeve?b:a;
-        part.pose.p={pivot.x,pivot.y,-pivot.z};
-        if(nominal>0.f)part.scale.z=Length(span)/nominal;
+        Part(name).pose.p={pivot.x,pivot.y,-pivot.z};
         Rotate(name,XMMatrixRotationZ(spin)*axes);
     }
     void Suspension(){
-        // Link pivots are local to the live front axle.
-        XMFLOAT3 clamp{};
-        for(int i=0;i<2;++i){
-            const double arm=i?.187:-.206;
-            const auto name="Link"+std::to_string(i);
-            const double lx=arm*sin(d.angle[0]),rx=arm*sin(d.angle[1]);
-            const double lz=arm*cos(d.angle[0]),rz=arm*cos(d.angle[1]);
-            auto& link=Part(name);
-            link.pose.p.x=float((lx+rx)*.5);
-            link.pose.p.z=float(-(lz+rz)*.5);
-            link.scale.x=float(std::hypot(1.246+rx-lx,rz-lz)/1.246);
-            Tilt(name,0.,atan2(lz-rz,1.246+rx-lx));
-            if(i){
-                clamp=TransformPoint({.17f*link.scale.x,.075f,-.045f},Matrix(link.pose));
-                clamp.z=-clamp.z;
-            }
-        }
+        using A=AdventureAxle;
+        using V=A::V;
+        auto v=[](V p){return XMFLOAT3{float(p.x),float(p.y),float(p.z)};};
+        const auto& steer=d.angle;
         for(int j=0;j<2;++j){
+            const auto a=A::solve(j!=0,d.travel[2*j],d.travel[2*j+1]);
+            const V base{0,.423,j?-1.18:1.18};
+            auto fixed=[&](V p){return v(base+p);};
+            auto point=[&](V p){return fixed(a.at(p));};
+            auto axis=[](V p){return XMVectorSet(float(p.x),float(p.y),float(p.z),0);};
+            const auto tilt=XMMATRIX(axis(a.x),axis(a.y),axis(a.z),XMVectorSet(0,0,0,1));
             const auto axle="Axle"+std::to_string(j);
-            const float h=float((d.travel[j*2]+d.travel[j*2+1])*.5);
-            const float roll=float(asin((d.travel[j*2+1]-d.travel[j*2])/D::track));
-            const auto tilt=XMMatrixRotationZ(roll);
-            const float z=j?-1.18f:1.18f,in=j?1.f:-1.f;
-            // The radius arms swing about the frame. Constrain the front
-            // axle laterally to the Panhard arc in the same frame.
-            const float dz=in*(.91f-std::sqrt(.91f*.91f+.109f*.109f-(.109f-h)*(.109f-h)));
-            XMFLOAT3 centre{0,.423f+h,z+dz};
-            auto point=[&](float x,float y,float offset=0.f){
-                return Add(centre,TransformDirection({x,y,offset},tilt));
-            };
-            if(!j){
-                const XMFLOAT3 fixed{-.486f,.593f,z+.171f};
-                auto delta=Sub(point(.49f,.053f,.171f),fixed);
-                centre.x=std::sqrt(.976f*.976f+.117f*.117f-delta.y*delta.y-dz*dz)-delta.x;
-                Span("Panhard",fixed,point(.49f,.053f,.171f),.983f);
-                const auto mount=point(-.457f,.034f,.232f);
-                const auto rod=point(clamp.x,clamp.y,clamp.z);
-                Span("SteerBody",mount,rod);
-                Span("SteerPin",mount,rod,0,0,true);
-            }
+            const auto centre=point({});
             Part(axle).pose.p={centre.x,centre.y,-centre.z};
             Rotate(axle,tilt);
+            auto link=[&](std::string_view name,A::Bar bar,XMFLOAT3 pin={1,0,0}){
+                Span(name,point(bar.local),fixed(bar.fixed),pin);
+            };
+            if(!j){
+                link("Panhard",A::panhard(),{0,0,1});
+                link("Upper",A::upper());
+                Span("Link0",point(A::arm(-1,steer[0])),point(A::arm(1,steer[1])),{0,1,0});
+                const V ball=a.at(A::arm(1,steer[1],true)),drop=a.pitman(ball);
+                Span("Pitman",fixed(A::boxAxis),fixed(drop),{0,1,0});
+                Span("Link1",fixed(drop),fixed(ball),{0,1,0});
+                const auto clamp=TransformPoint({-.080f,.074f,-.166f},Matrix(Part("Link1").pose));
+                const auto mount=point({.344,-.122,.387});
+                const XMFLOAT3 end{clamp.x,clamp.y,-clamp.z};
+                Span("SteerBody",mount,end,{0,0,1});
+                Span("SteerPin",mount,end,{0,0,1},0,true);
+            }else{
+                // One triangle rotates about the common line of the two
+                // chassis bushes. Its apex seats on the ball above the axle.
+                Span("Wish",fixed({0,.28,.67}),point(A::wish(1).local));
+            }
             for(int k=0;k<2;++k){
                 const int i=2*j+k;
-                const float side=k?1.f:-1.f;
+                const double side=k?1.:-1.;
                 const auto suffix=std::to_string(i);
-                const auto steering=XMMatrixRotationY(float(d.angle[i]));
-                const auto swivel=point(.623f*side,0);
-                const auto hub=Add(swivel,TransformDirection({.153f*side,0,0},steering*tilt));
+                const auto steering=XMMatrixRotationY(float(j?0.:steer[k]));
+                const auto hub=Add(point(A::swivel(side)),TransformDirection({float(.153*side),0,0},steering*tilt));
                 Part("Hub"+suffix).pose.p={hub.x,hub.y,-hub.z};
                 Rotate("Hub"+suffix,steering*tilt);
                 Tilt("Wheel"+suffix,-d.spin[i]);
-                const auto seat=point(.516f*side,0);
-                const XMFLOAT3 top{.516f*side,.833f,z};
-                Span("Spring"+suffix,seat,{top.x,.733f,z},.31f);
-                Span("Piston"+suffix,seat,top);
-                Span("Damper"+suffix,seat,top,0,0,true);
-                Span("Radius"+suffix,point(.48f*side,-.022f),{.407f*side,.532f,z+in*.91f},.91f);
-                if(j)Span("Wish"+std::to_string(k),point(0,.13f),{.34f*side,.703f,z+.67f},.766f);
+                const auto seat=point(A::cup(side)),top=fixed(A::tower(side)),eye=fixed(A::shock(side));
+                Span("Spring"+suffix,seat,top);
+                Span("Foot"+suffix,seat,top);
+                Span("Cap"+suffix,seat,top,{1,0,0},0,true);
+                Part("Spring"+suffix).scale.z=Length(Sub(top,seat))/.314f;
+                Span("Piston"+suffix,seat,eye);
+                Span("Damper"+suffix,seat,eye,{1,0,0},0,true);
+                link("Radius"+suffix,A::lower(side,j!=0));
             }
-            Span("Shaft"+std::to_string(j),point(.20f,0,.275f*in),{.20f,.552f,j?-.251f:.119f},
-                std::hypot(j?.654f:.786f,.129f),float(d.propAngle[j]*in));
+            const double in=j?1.:-1.;
+            const auto joint=point({.20,0,.275*in});
+            const XMFLOAT3 flange{.20f,.552f,j?-.251f:.119f};
+            const auto spin=float(d.propAngle[j]*in);
+            Span("Shaft"+std::to_string(j),joint,flange,{1,0,0},spin);
+            Span("Slip"+std::to_string(j),joint,flange,{1,0,0},spin,true);
         }
     }
     void Animate(double dt){

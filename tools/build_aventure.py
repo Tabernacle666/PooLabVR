@@ -244,11 +244,11 @@ for i in range(5):
     if i<2:
         c=p-.085*a-.121*Z
         for side in (-1,1):
-            pad(iron,c+.023*a*side,(.03,.106,.056),.008)
+            pad(iron,c+.022*a*side,(.024,.097,.069),.008)
             for dy in (-.027,.027):
                 cyl(housing,c+.036*a*side+dy*Y,a,.024,.014,12)
-        for dy in (-.039,.039):
-            box(iron,c+dy*Y-.032*Z,(.066,.022,.015))
+        for dy in (-.028,.028):
+            box(iron,c+dy*Y-.034*Z,(.065,.014,.010))
             fastener(c-.044*a+dy*Y,-a,.006)
         pipe(lug,[c-.042*a,c-.077*a+.042*Y,c-.111*a+.138*Y,c-.156*a+.14*Y],.004,7)
         # Spherical swivel and gaiter, kingpin seats and steering arms.
@@ -260,32 +260,53 @@ for i in range(5):
             top=swivel+.015*a+sign*.071*Y
             cyl(iron,top,Y,.031,.013,12)
             for z in (-.019,.019):fastener(top+sign*.006*Y+Z*z,sign*Y,.006)
-        for arm,drop in ((-.206,.108),(.187,.041)):
-            joint=swivel+Z*arm-Y*drop
-            rod(housing,swivel-.034*Y,joint,.014)
-            cyl(lug,joint,Y,.022,.03,14)
-            fastener(joint+.016*Y,Y,.009)
+        for front in ([False,True] if s==1 else [False]):
+            joint=swivel-a*(.047 if front else .077)+Z*(.271 if front else -.211)-Y*(.031 if front else .155)
+            elbow=joint+Y*.036
+            rod(housing,swivel-.034*Y,elbow,.014)
+            cyl(iron,elbow,Y,.021,.021,14)
+            cyl(lug,joint+.018*Y,Y,.015,.017,14)
+            fastener(elbow+.013*Y,Y,.008)
     else:
-        cyl(iron,p-.133*a,a,.066,.069)
-        cyl(iron,p-.119*a,a,.137,.006,40)
-    use('Frame')
-    # Moving lengths use local +Z. Only the spring stretches. The
-    # polished rod slides inside a rigid barrel attached at the top eye.
-    q=p-.26*a
+        cyl(iron,p-.144*a,a,.057,.046)
+        cyl(iron,p-.123*a,a,.136,.005,40)
+    # The spring rests on separate annular cups. The tower and its spring
+    # seat are open all the way through for the moving damper.
+    q=p-.351*a+.077*Y
+    # Swivelling seats carry both isolators without scaling either cup.
+    for end in (0,1):
+        face=q+end*.314*Y
+        node(('Cap' if end else 'Foot')+str(i),face)
+        inward=Z*(1-2*end)
+        bore=.040 if end else .016
+        lathe(housing,face,inward,[(-.009,bore),(-.009,.070),(.001,.070),(.001,bore),(-.009,bore)],24)
+        lathe(lug,face,inward,[(0,.045),(0,.068),(.012,.068),(.012,.045),(0,.045)],24)
     node('Spring%d'%i,q)
-    pipe(iron,[q+.091*rotate(X,Y,t)+Z*(.31*t/(tau*7)) for t in np.linspace(0,tau*7,113)],.009,7)
+    turns=7
+    points=[]
+    for t in np.linspace(0,turns,141):
+        rise=.015+.284*np.clip((t-.55)/(turns-1.1),0,1)
+        points.append(q+.057*rotate(X,Y,t*tau)+Z*rise)
+    pipe(iron,points,.008,8)
     node('Piston%d'%i,q)
-    cyl(turned,q+.157*Z,Z,.010,.284,16)
-    node('Damper%d'%i,q+.410*Y)
-    cyl(housing,q+.410*Y-.161*Z,Z,.028,.282,20)
-    for t in (.037,.276,.297):ring(iron,q+.410*Y-t*Z,Z,.028,.0027,16)
-    cyl(lug,q+.410*Y-.299*Z,Z,.021,.012,16)
+    cyl(turned,q+.159*Z,Z,.009,.300,14)
+    cyl(iron,q+.012*Z,Z,.015,.013,16)
+    top=q+.437*Y
+    node('Damper%d'%i,top)
+    lathe(housing,top,Z,[(-.315,.010),(-.315,.022),(-.310,.024),(-.038,.024),(-.019,.013)],18)
+    for t in (.04,.293,.308):ring(iron,top-t*Z,Z,.024,.002,18)
+    ring(lug,top-.314*Z,Z,.013,.003,16)
+    cyl(iron,top-.015*Z,Z,.011,.021,12)
     use('Frame')
-    top=q+.410*Y
     for sign in (-1,1):
-        rod(iron,top+.029*sign*X,q+.106*sign*X+.324*Y,.012)
-    cyl(lug,top,X,.022,.058,16)
-    fastener(top+.038*a,a,.010)
+        rod(iron,top+.039*sign*X,q+.066*sign*X+.342*Y,.009)
+    cyl(lug,top,X,.019,.082,16)
+    fastener(top+.046*a,a,.010)
+    seat=q+.314*Y
+    lathe(housing,seat,Y,[(.010,.044),(.010,.071),(.030,.071),(.030,.044),(.010,.044)],28)
+    ring(lug,seat+.010*Y,Y,.055,.005,28)
+    for side in (-1,1):
+        rod(iron,seat-.052*a+side*.04*Z+.022*Y,seat-.127*a+.022*Y+side*.07*Z,.013)
 for i in range(2):
     z=1.18*(-1)**i
     off=.20
@@ -321,113 +342,147 @@ for i in range(2):
         for dx,r in [(.565,.046),(.576,.057),(.587,.048)]:
             cyl(iron,p+dx*x,X,r,.011,20)
         for j in range(6):fastener(p+.568*x+.045*rotate(Y,Z,tau*j/6),-x,.006)
-        b=p+x*.48-Y*.022
-        for d in [-1,1]:
-            box(iron,b+d*.03*X,(.009,.108,.165))
-        seat=p+.516*x
-        cyl(housing,seat,Y,.105,.015,22)
-        ring(iron,seat+.008*Y,Y,.099,.005,22)
-        cyl(lug,seat,X,.021,.073,16)
-        cyl(lug,b,X,.036,.069,16)
-        fastener(b+.038*x,x,.012)
-        root=p+x*.407+Y*.109+inn*.91
-        use('Frame')
-        box(iron,root+.031*Y,(.061,.094,.076))
-        cyl(lug,root,X,.034,.091,18)
-        fastener(root+.049*x,x,.013)
-        node('Radius%d'%(2*i+int(s>0)),b)
-        lathe(housing,b,Z,[(.01,.026),(.14,.029),(.36,.022),(.84,.019),(.91,.027)],14)
-        use('Axle%d'%i)
+        seat=p+x*.425+.077*Y
+        cyl(housing,seat-.022*Y,Y,.059,.010,24)
+        ring(lug,seat-.014*Y,Y,.037,.006,28)
+        cyl(lug,seat,Y,.018,.021,14)
+        for side in (-1,1):
+            box(iron,seat+side*.038*X-.040*Y,(.010,.033,.058))
+    # The clevis is carried by the supporting body. The rotating bar
+    # carries an open forged eye with a rubber bush around its through-pin.
+    def clevis(key,c,base,pin=X):
+        use(key)
+        for sign in (-1,1):
+            u=c+pin*.027*sign
+            cyl(iron,u,pin,.024,.006,14)
+            rod(iron,u+pin*.005*sign,base+pin*.005*sign+pin*.027*sign,.007,9)
+        cyl(turned,c,pin,.009,.073,12)
+        fastener(c+.036*pin,pin,.013)
+        fastener(c-.036*pin,-pin,.012)
+    def eye(q):
+        lathe(iron,q,X,[(-.018,.019),(-.018,.028),(.018,.028),(.018,.019),(-.018,.019)],16)
+        lathe(lug,q,X,[(-.019,.014),(-.019,.020),(.019,.020),(.019,.014),(-.019,.014)],14)
+    def link(name,lo,hi,r=.016):
+        node(name,lo)
+        far=lo+np.linalg.norm(hi-lo)*Z
+        rod(housing,lo+.021*Z,far-.021*Z,r,14)
+        for q in [lo,far]:eye(q)
+    for s in [-1,1]:
+        station=.401 if i else .373
+        b=p+X*s*station-Y*.071
+        root=p+X*s*.316+Y*.109+inn*.91
+        clevis('Axle%d'%i,b,p+station*s*X)
+        clevis('Frame',root,root+.105*Y)
+        box(iron,root+.097*Y-.015*s*X,(.105,.028,.054))
+        link('Radius%d'%(2*i+int(s>0)),b,root,.019)
     if not i:
-        # Track rod behind, drag link and Panhard rod ahead of the banjo.
-        for idx,(arm,drop) in enumerate([(-.206,.108),(.187,.041)]):
-            origin=p+arm*Z-drop*Y
-            node('Link%d'%idx,origin,'Axle0')
-            rod(housing,origin-.623*X,origin+.623*X,.013,14)
-            for x in (-.54,.54):cyl(turned,origin+x*X,X,.017,.046,8)
-        # Panhard clevises and the steering damper. The rod follows the
-        # moving link clamp, sliding through a chassis-side outer sleeve.
-        clamp=origin+.17*X
-        cyl(iron,clamp,X,.021,.052,16)
-        rod(housing,clamp,clamp+.075*Y+.045*Z,.012,10)
-        cyl(lug,clamp+.075*Y+.045*Z,Z,.019,.032,14)
-        fastener(clamp+.075*Y+.063*Z,Z,.009)
-
+        b=p-X*.184+Y*.108
+        root=p-X*.176+Y*.166-Z*.687
+        clevis('Axle0',b,p-.184*X)
+        clevis('Frame',root,root+.067*Y)
+        box(iron,root-.053*X+.070*Y,(.184,.025,.046))
+        link('Upper',b,root)
+        left=p-X*.335+.174*Z+.211*Y
+        right=p+X*.388+.174*Z+.069*Y
+        clevis('Frame',left,p-X*.296+.174*Z+.334*Y,Z)
+        clevis('Axle0',right,right-.071*Y,Z)
+        rod(iron,right-.071*Y,p+.388*X,.016)
+        link('Panhard',right,left)
+        # One track rod between swivel arms. The drag link runs from
+        # the sector shaft on the left rail to the right swivel only.
+        axis=p-.284*X+.082*Y+.489*Z
+        drop=axis-.185*Z
+        use('Frame')
+        cyl(iron,axis+.076*Y,Y,.049,.100,18)
+        rod(iron,axis+.114*Y,axis+.173*Y,.035,14)
+        cyl(turned,axis+.015*Y,Y,.015,.063,14)
+        node('Pitman',axis)
+        cyl(iron,axis,X,.029,.03,16)
+        rod(housing,axis,axis+.185*Z,.017)
+        cyl(iron,axis+.185*Z,X,.023,.027,14)
+        for idx,(lo,hi) in enumerate([(p-.546*X-.155*Y-.211*Z,p+.546*X-.155*Y-.211*Z),
+                                     (drop,p+.576*X-.031*Y+.271*Z)]):
+            node('Link%d'%idx,lo)
+            far=lo+Z*np.linalg.norm(hi-lo)
+            rod(housing,lo,far,.012,12)
+            for end,sign in [(lo,1),(far,-1)]:
+                cyl(turned,end+sign*.074*Z,Z,.016,.041,8)
+                cyl(iron,end,X,.019,.024,14)
+                cyl(turned,end+.016*X,X,.009,.041,10)
+        clamp=drop+Z*.166
+        cyl(iron,clamp,Z,.019,.043,16)
+        rod(housing,clamp,clamp-.080*X+.074*Y,.012)
+        cyl(lug,clamp-.080*X+.074*Y,Y,.017,.033,14)
         use('Axle0')
-        left=p-X*.486+.171*Z+.17*Y
-        right=p+X*.49+.171*Z+.053*Y
-        node('Panhard',left)
-        cyl(iron,left+.4915*Z,Z,.016,.983,16)
-        for key,at,base in [('Frame',left,p-X*.386+.181*Z+.301*Y),('Axle0',right,p+X*.488)]:
-            use(key)
-            cyl(lug,at,Z,.033,.051,16)
-            for step in (-.028,.028):rod(housing,at+step*Z,base+step*Z,.019,10)
-            fastener(at+.036*Z,Z,.012)
-        mount=p-X*.457+.232*Z+.034*Y
-        rod(iron,p-X*.455,mount,.017,12)
-        cyl(lug,mount,Z,.025,.039,16)
-        fastener(mount+.028*Z,Z,.009)
+        mount=p+X*.344+.387*Z-.122*Y
+        pipe(iron,[p+.344*X,p+.344*X-.166*Y+.094*Z,p+.344*X-.166*Y+.332*Z,mount],.012,10)
+        cyl(lug,mount,Z,.019,.037,16)
+        fastener(mount+.022*Z,Z,.009)
         node('SteerBody',mount)
-        cyl(housing,mount+.186*Z,Z,.023,.337,20)
-        for offset in (.031,.345):ring(iron,mount+offset*Z,Z,.023,.002,20)
-        node('SteerPin',clamp+.075*Y+.045*Z)
-        cyl(turned,p+.17*X+.034*Y+.232*Z-.178*Z,Z,.008,.356,12)
+        lathe(housing,mount,Z,[(.012,.009),(.017,.018),(.312,.018),(.312,.0085),(.017,.0085)],16)
+        for d in (.031,.291):ring(iron,mount+d*Z,Z,.018,.002,16)
+        node('SteerPin',clamp)
+        cyl(turned,clamp-.150*Z,Z,.007,.300,12)
     else:
-        crown=p+Y*.13
-        cyl(lug,crown,Y,.045,.048,16)
+        crown=p+Y*.164
+        use('Axle1')
+        for s in (-1,1):rod(iron,p+X*s*.052,crown-.025*Y,.022)
+        cyl(turned,crown-.02*Y,Y,.017,.045,16)
+        cyl(lug,crown-.019*Y,Y,.031,.015,16)
+        centre=p+Z*.67+Y*.28
         for s in (-1,1):
-            mount=p+X*s*.34+Z*.67+Y*.28
-            use('Frame')
-            rod(iron,mount,mount+X*s*.04-Y*.096,.022)
-            cyl(lug,mount,X,.034,.084,16)
-            fastener(mount+.047*s*X,s*X,.012)
-            node('Wish%d'%int(s>0),crown)
-            cyl(iron,crown+.383*Z,Z,.022,.766,14)
-    # Shaft is authored along +Z. Runtime aligns and telescopes it between
-    # both joint centres even when the axle articulates.
+            mount=centre+X*s*.186
+            clevis('Frame',mount,mount+.074*Y)
+        node('Wish',centre)
+        apex=centre+Z*np.hypot(.67,.116)
+        for s in (-1,1):
+            eye(centre+X*s*.186)
+            rod(iron,centre+X*s*.186+.019*Z,apex,.020,14)
+        cyl(housing,apex,Y,.042,.05,18)
+        fastener(apex-.031*Y,-Y,.012)
+    # Sliding splines take up plunge between two fixed yokes.
     start=q+.275*inn
     end=V([.20,.552,.119 if not i else -.251])
     length=np.linalg.norm(end-start)
-    node('Shaft%d'%i,start)
-    rod(housing,start+.048*Z,start+(length-.05)*Z,.029,18)
-    cyl(iron,start+.156*Z,Z,.035,.128,20)
-    for a in [.091,.099,.214,.227]:ring(lug,start+a*Z,Z,.034,.003,20)
-    for origin,axis in [(start,Z),(start+length*Z,-Z)]:
-        cyl(iron,origin-axis*.041,axis,.054,.012,24)
-        for j in range(4):fastener(origin-axis*.033+.044*rotate(X,Y,pi*.25+j*pi*.5),axis,.006)
+    for joint,sign in [(start,1),(end,-1)]:
+        node(('Shaft' if sign>0 else 'Slip')+str(i),joint)
+        axis=sign*Z
+        if sign>0:
+            rod(housing,joint+.039*Z,joint+(.54*length)*Z,.031,18)
+            for d in (.091,.54*length-.02):ring(lug,joint+d*Z,Z,.031,.003,20)
+        else:rod(turned,joint-.039*Z,joint-(.64*length)*Z,.021,16)
+        cyl(iron,joint-axis*.034,axis,.050,.010,24)
+        for j in range(4):fastener(joint-axis*.029+.042*rotate(X,Y,pi*.25+j*pi*.5),axis,.006)
         for arm,d in [(X,axis),(Y,-axis)]:
-            cyl(turned,origin,arm,.012,.088,12)
+            cyl(turned,joint,arm,.012,.088,12)
             for sign in (-1,1):
-                ear=origin+.032*sign*arm
+                ear=joint+.032*sign*arm
                 cyl(iron,ear,arm,.019,.014,14)
-                rod(iron,ear,origin+.038*d+.017*sign*arm,.012,9)
+                rod(iron,ear,joint+.038*d+.017*sign*arm,.012,9)
 use('Frame')
 for s in [-1,1]:
-    rail=[(-1.815,.695),(-1.42,.77),(-.927,.77),(-.65,.59),(.69,.59),(.992,.767),(1.50,.767),(1.803,.617)]
+    rail=[(-1.815,.695),(-1.42,.77),(-.927,.77),(-.65,.644),(.69,.644),(.992,.767),(1.50,.767),(1.803,.617)]
     for (z,y),(zz,yy) in zip(rail,rail[1:]):
         d=unit(V([0,yy-y,zz-z]))
-        box(iron,(s*.378,(y+yy)/2,(z+zz)/2),(.09,.144,sqrt((y-yy)**2+(zz-z)**2)+.012),(X,np.cross(d,X),d))
-    for z in (-1.18,1.18):
-        box(housing,(s*.463,.757,z),(.245,.069,.212))
-        cyl(housing,(s*.516,.736,z),Y,.105,.019,28)
-        for dz in (-.079,.079):fastener((s*.584,.733,z+dz),-Y,.008)
+        box(iron,(s*.288,(y+yy)/2,(z+zz)/2),(.076,.132,sqrt((y-yy)**2+(zz-z)**2)+.012),(X,np.cross(d,X),d))
     box(iron,(s*.62,.625,-.063),(.37,.189,1.049))
-for z in (-1.805,-.79,.105,.65,1.69):
-    box(iron,(0,.683 if z in (-.79,.65) else .619,z),(.91,.092,.071))
+box(iron,(0,.777,-.51),(.62,.045,.067))
+for z in (-1.805,.105,.76,1.69):
+    box(iron,(0,.775 if z==.76 else .715,z),(.644,.062,.058))
 # Transfer case, ribbed alloy gearbox, engine and indirect plumbing.
-cyl(iron,(.04,.62,.22),Z,.154,.72)
-for j in range(11):ring(steel,(.04,.62,.09+.044*j),Z,.151,.005)
-pad(iron,(.09,.61,-.052),(.37,.34,.26))
+cyl(iron,(-.006,.647,.22),Z,.126,.72)
+for j in range(11):ring(steel,(-.006,.647,.09+.044*j),Z,.13,.005)
+pad(iron,(.09,.628,-.049),(.36,.326,.245))
 # Twin chassis outriggers, elastomer mounts and the turbo diesel on its own axis.
 for side in (-1,1):
-    pad(iron,(side*.303,.784,1.106),(.168,.047,.138),.006)
+    pad(iron,(side*.267,.784,1.106),(.121,.047,.138),.006)
     cyl(lug,(side*.265,.829,1.106),Y,.048,.056,16)
     fastener((side*.265,.869,1.106),Y,.012)
     box(turned,(side*.225,.856,1.106),(.117,.018,.094))
-cyl(iron,(.20,.552,-.203),Z,.119,.092,28)
-cyl(iron,(.20,.552,.073),Z,.057,.079,24)
+cyl(iron,(.20,.552,-.18),Z,.098,.061,28)
+cyl(iron,(.20,.552,.052),Z,.057,.055,24)
 node('Diesel',(0,.832,1.09))
-pad(iron,(0,.872,1.086),(.416,.526,.73))
+pad(iron,(0,.933,1.086),(.416,.407,.73))
 pad(steel,(0,1.176,1.085),(.288,.117,.687))
 pad(black,(0,1.238,1.086),(.216,.046,.585))
 cyl(black,(.06,1.278,1.27),Y,.035,.031)
@@ -445,10 +500,10 @@ for z in (.811,1.367):
     for dx in (-.09,.09):fastener((dx,1.26,z),Y)
 pipe(lug,[(.032,1.083,1.44),(.06,1.226,1.469),(.25,1.225,1.523),(.271,1.205,1.558)],.026)
 # Fan belt, timing cover and pressed oil pan.
-pad(housing,(0,.646,1.141),(.34,.177,.553),.033)
-box(iron,(0,.726,1.14),(.372,.017,.58))
-for x in (-.172,.172):
-    for z in np.linspace(.902,1.382,6):fastener((x,.716,z),-Y,.006)
+pad(housing,(-.014,.704,1.141),(.302,.066,.553),.033)
+box(iron,(0,.736,1.14),(.372,.017,.58))
+for x in (-.146,.146):
+    for z in np.linspace(.902,1.382,6):fastener((x,.726,z),-Y,.006)
 pipe(lug,[(-.11,.884,1.508),(.079,.824,1.508),(.221,1.088,1.508),(.184,1.132,1.508),(-.15,1.179,1.508),(-.19,1.116,1.508),(-.11,.884,1.508)],.009)
 use('Frame')
 pad(black,(0,.994,1.583),(.929,.597,.081))
@@ -466,8 +521,8 @@ for x,y,r in [(0,.9,.113),(.172,1.075,.056),(-.136,1.116,.06)]:
     cyl(iron,(x,y,1.482),Z,r,.051)
     ring(lug,(x,y,1.501),Z,r,.009)
 use('Frame')
-pipe(iron,[(-.32,1.,1.03),(-.275,.562,.64),(-.252,.452,.29),(-.25,.462,-.76),(-.266,.697,-1.18),(-.24,.51,-1.703),(-.49,.50,-1.883)],.032)
-cyl(iron,(-.25,.47,-.59),Z,.078,.529)
+pipe(iron,[(-.32,1.,1.03),(-.386,.655,.662),(-.431,.445,.29),(-.455,.439,-.79),(-.465,.592,-.99),(-.253,.665,-1.14),(-.24,.51,-1.703),(-.49,.50,-1.883)],.032)
+cyl(iron,(-.448,.442,-.396),Z,.049,.346)
 # Aluminium wings, open wheel wells and rubber eyebrow mouldings.
 def arch(s,z,lo,hi,top):
     r=.546
@@ -482,7 +537,12 @@ def arch(s,z,lo,hi,top):
     # Returns and liners, including the rear bulkhead of the wheel well.
     for (a,h),(b,k) in zip(pts,pts[1:]):
         quad(iron,(s*.796,h,a),(s*.796,k,b),(s*.495,k,b),(s*.495,h,a))
-        quad(dark,(s*.494,h,a),(s*.494,k,b),(s*.494,.654,b),(s*.494,.654,a))
+        # The wheelhouse rises over the shock tower. Keep the inner
+        # return above the complete swept volume, including axle roll.
+        floorA=min(h,.985)
+        floorB=min(k,.985)
+        if h>floorA or k>floorB:
+            quad(dark,(s*.494,h,a),(s*.494,k,b),(s*.494,floorB,b),(s*.494,floorA,a))
     rows=[]
     for j,(a,h) in enumerate(pts):
         t=max(0,min(pi,(j-1)*pi/36))
@@ -493,13 +553,13 @@ for s in [-1,1]:
     arch(s,-1.18,-1.809,-.504,1.259)
     pad(cream,(s*.677,1.288,1.165),(.289,.049,1.252))
     pad(cream,(s*.674,1.016,1.776),(.29,.539,.042),.018)
-    box(cream,(s*.648,1.102,-1.16),(.328,.026,1.21))
+    box(cream,(s*.571,1.102,-1.16),(.482,.026,1.21))
     for w in (.544,.599,.654,.709,.764):box(edge,(s*w,1.116,-1.16),(.01,.005,1.191))
-    box(cream,(s*.491,.958,-1.16),(.019,.309,1.21))
+    box(cream,(s*.331,.958,-1.16),(.017,.309,1.21))
     box(steel,(s*.805,1.267,-1.156),(.047,.026,1.306))
     box(edge,(s*.812,1.235,-1.156),(.018,.012,1.299))
     # Return on the rear side and the two end caps of the inner wheel box.
-    for z in (-1.762,-.56):box(cream,(s*.656,.957,z),(.298,.31,.01))
+    for z in (-1.762,-.56):box(cream,(s*.573,.957,z),(.464,.31,.01))
     for z in (-1.614,-.731):
         box(steel,(s*.804,1.277,z),(.04,.006,.07))
         cyl(dark,(s*.804,1.281,z),Y,.013,.002,16)
@@ -555,7 +615,7 @@ for s in [-1,1]:
     for dx in np.linspace(-.055,.055,12):
         box(lamp if s>0 else ruby,(s*.726+dx,.835,-1.851),(.002,.061,.002))
     for dx in (-.055,.055):fastener((s*.726+dx,.835,-1.852),-Z,.003)
-    for z in (-1.75,.612):
+    for z in (-1.75,.562):
         box(lug,(s*.711,.412,z),(.326,.385,.016))
     box(black,(s*.77,.571,-.014),(.077,.077,1.079))
     box(edge,(s*.825,.683,0),(.003,.004,.983))
@@ -565,8 +625,8 @@ for s in [-1,1]:
         box(steel,(s*.82,1.032,z),(.013,.475,.035))
         for y in (.88,1.09,1.239):fastener((s*.83,y,z),s*X,.005)
 # Rear body, ribbed bed, hinged tailgate.
-box(cream,(0,.814,-1.132),(1.052,.048,1.307))
-for x in np.linspace(-.462,.462,13):box(edge,(x,.844,-1.138),(.019,.012,1.223))
+box(cream,(0,.814,-1.132),(.664,.048,1.307))
+for x in np.linspace(-.30,.30,9):box(edge,(x,.844,-1.138),(.019,.012,1.223))
 box(cream,(0,1.016,-.527),(1.613,.463,.041))
 box(steel,(0,1.253,-.531),(1.628,.04,.05))
 pad(cream,(0,1.024,-1.792),(1.156,.465,.044),.007)
@@ -640,7 +700,12 @@ for s in (-1,1):
     use('Bonnet')
 use('Frame')
 # Footwell, two-part doors, exposed hinges.
-box(iron,(0,.687,.025),(1.56,.05,1.15))
+# Pressed transmission tunnel clears the swivelling front stay
+# and the rear upper crossmember through the full stroke.
+for s in (-1,1):
+    box(iron,(s*.555,.687,.070),(.45,.05,1.06))
+    box(iron,(s*.329,.758,.070),(.012,.151,1.06))
+box(iron,(0,.832,.025),(.67,.018,1.15))
 box(cream,(0,1.068,.535),(1.612,.721,.059))
 pad(cream,(0,1.367,.539),(1.64,.171,.114))
 pad(lug,(0,.821,.18),(.359,.307,.763))
@@ -669,7 +734,7 @@ for s in (-1,1):
     rod(turned,(s*.74,1.174,-.355),(s*.722,1.177,-.28),.007)
     # Twin padded seats with seam piping and sliders.
     x=s*.392
-    pad(iron,(x,.793,-.24),(.537,.173,.506))
+    pad(iron,(x,.793,-.224),(.537,.173,.474))
     pad(vinyl,(x,.919,-.205),(.5,.122,.512),.057)
     back=unit(Y-.12*Z);normal=np.cross(X,back)
     pad(vinyl,(x,1.185,-.427),(.5,.544,.103),.05,(X,back,normal))

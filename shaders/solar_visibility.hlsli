@@ -159,6 +159,8 @@ float AdaptiveSolarVisibility(RayDesc ray,uint receiver,uint material,float3 nor
     const float lastWidth=WaveReadLaneAt(footprint,last);
     const bool compatible=receiver==firstReceiver&&receiver==lastReceiver&&
         material==firstMaterial&&material==lastMaterial&&
+        (!SolarRig(receiver)||(abs(dot(normal,ray.Origin-firstOrigin))<.00075f&&
+                               abs(dot(normal,ray.Origin-lastOrigin))<.00075f))&&
         dot(normal,firstNormal)>.999f&&dot(normal,lastNormal)>.999f&&
         length(ray.Origin-firstOrigin)<=3.f*max(footprint,firstWidth)&&
         length(ray.Origin-lastOrigin)<=3.f*max(footprint,lastWidth)&&

@@ -3,8 +3,39 @@
 #include <cassert>
 #include <iostream>
 using namespace OASIS;
+// Sweep both axles independently from rebound to the compression stops.
+// The pin error is in metres, before conversion to float render poses.
+static void AxleClosure(){
+    using A=VehicleLab::AdventureAxle;
+    double worst=0.;
+    auto check=[&](double error){assert(std::isfinite(error));worst=std::max(worst,std::abs(error));};
+    for(int l=0;l<=18;++l)for(int r=0;r<=18;++r)for(bool rear:{false,true}){
+        const double left=-.155+.014*l,right=-.155+.014*r;
+        const auto axle=A::solve(rear,left,right);
+        for(auto link:{A::lower(-1,rear),A::lower(1,rear),
+                       rear?A::wish(-1):A::upper(),rear?A::wish(1):A::panhard()})
+            check((axle.at(link.local)-link.fixed).Length()-link.length());
+        for(int side:{-1,1}){
+            check(axle.at({side*.776,0,0}).y-(side<0?left:right));
+            const double length=(axle.at(A::cup(side))-A::shock(side)).Length();
+            assert(length>.330&&length<.610);
+        }
+        if(rear)continue;
+        for(int k=-10;k<=10;++k){
+            const auto steer=A::steer(.0455*k);
+            const auto joint=axle.at(A::arm(1,steer[1],true));
+            const auto pitman=axle.pitman(joint);
+            check((joint-pitman).Length()-A::dragLength());
+            check((pitman-A::boxAxis).Length()-A::dropRadius);
+            check((A::arm(1,steer[1])-A::arm(-1,steer[0])).Length()-A::tieLength);
+        }
+    }
+    std::cout<<"Link closure | max error "<<worst<<" m\n";
+    assert(worst<.000001);
+}
 int main(int argc,char** argv){
     if(argc!=2)return 1;
+    AxleClosure();
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
     KenoMode=KenoPass::Adventure;
     PlanetSurface s{Planet{},5000.};

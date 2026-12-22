@@ -1,6 +1,7 @@
 #pragma once
 #include "EarthSoilAdmission.h"
 #include "SoilWheel.h"
+#include "AdventureAxle.h"
 
 namespace OASIS::VehicleLab {
 struct AdventureDrive {
@@ -48,6 +49,7 @@ struct AdventureDrive {
         steer=Follow(steer,.399*turn,dt*13.);
         // Steering stops constrain the inside tyre. Roll about the rear axle.
         const double curvature=tan(steer)/base;
+        const auto swivel=AdventureAxle::steer(atan2(base*curvature,1.-.5*track*std::abs(curvature)));
         const double lateral=std::clamp(speed*speed*curvature,-6.,6.);
         const double yawRate=speed*curvature;
         shift=std::max(0.,shift-dt);
@@ -79,7 +81,7 @@ struct AdventureDrive {
             ground[i]=r.soil.Height(p)+.025-compression[i];
             const double chord=2.*sqrt(compression[i]*(radius+radiusNow));
             const double path=1.-side*curvature;
-            angle[i]=i<2?atan2(base*curvature,path):0.;
+            angle[i]=i<2?swivel[i]:0.;
             const double heading=yaw+angle[i],dx=sin(heading),dz=cos(heading);
             const double rolling=speed*path/cos(angle[i]);
             const double belt=rolling+(reduction<0.?-slip:slip);
