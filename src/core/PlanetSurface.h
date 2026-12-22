@@ -36,7 +36,7 @@ struct PlanetSurface {
         if(!EarthFreeRoam())return p;
         const auto relative=p-body.center;
         const auto sample=ActiveEarthAtlas->At(relative);
-        double height=ActiveEarthAtlas->TerrainHeight(relative,sample.height)-(sample.Marine()?sample.Depth():0.);
+        double height=ActiveEarthAtlas->TerrainHeight(relative,sample.height)-(sample.NativeWater()?sample.Depth():0.);
         if(KenogamiHasWorks()&&sample.Regional()){
             const auto& site=KenogamiSurvey::Works();
             const auto delta=relative-site.center;

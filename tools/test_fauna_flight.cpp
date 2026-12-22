@@ -45,7 +45,7 @@ int main(int argc,char** argv){
     const PlanetSurface s{Planet{},5000.};
     auto prev=Flight::Course(0);
     assert((prev.up*Planet::Radius-SweniFrame().at(Sweni::lookout)).Length()<.00001);
-    double length=0.,worst=0.;unsigned total=0,miss=0;
+    double length=0.,worst=0.;unsigned total=0,miss=0,marine=0;
     for(unsigned j=1;j<=Flight::count+1;++j){
         const auto frame=Flight::Course(j);
         assert((cross(frame.right,frame.forward)+frame.up).Length()<1.e-10);
@@ -55,18 +55,51 @@ int main(int argc,char** argv){
         if(j>Flight::count)break;
         const auto eye=Flight::Sample(s,j);
         const auto ground=s.RadialContact(eye);
-        assert(ground&&std::abs((eye-*ground).Length()-100.)<1.e-6);
+        assert(ground);
+        const auto geo=ActiveEarthAtlas->At(eye-s.body.center);
+        const double top=geo.Marine()?geo.height:s.body.Altitude(*ground);
+        assert(std::abs(s.body.Altitude(eye)-top-100.)<1.e-6);
+        assert(EarthGeo::Dot(eye-*ground,frame.up)>99.);
+        unsigned source=0;
         EarthMaterialCut cut{*ActiveEarthAtlas,s.body.center,eye,3072.};
         const auto r=frame.right*1.2,b=frame.forward*1.2,d=frame.up*(-1.);
         const WorldPoint rays[]={d,d+r+b,d+r-b,d-r+b,d-r-b};
         double hits[]={1.e9,1.e9,1.e9,1.e9,1.e9};
         s.Select(eye,680.,3072.,{},[&](WorldPoint a,WorldPoint p,WorldPoint c){
             cut.Visit(s.Warp(a),s.Warp(p),s.Warp(c),[&](WorldPoint x,WorldPoint y,WorldPoint z){
-                ++total;
+                ++total;++source;
                 for(unsigned k=0;k<5;++k)
                     hits[k]=std::min(hits[k],hit(rays[k],x-eye,y-eye,z-eye));
             });
         });
+        assert(source>0);
+        if(geo.Marine()){
+            ++marine;
+            // The surface is rendered by MarineComposite. Intersect its
+            // moving waterline independently of the camera sampler and keep
+            // any foreground triangles. Repeat from each eye, including
+            // the four oblique corner rays.
+            const double phase=Flight::lift+(Flight::approach-Flight::lift)*j/Flight::count;
+            for(double offset:{-.032,0.,.032}){
+                const auto origin=eye-s.body.center+frame.right*offset;
+                const auto* chart=MarineSurvey::Find(origin);
+                assert(chart);
+                for(unsigned k=0;k<5;++k){
+                    auto above=[&](double t){
+                        auto q=chart->Local(origin+rays[k]*t);
+                        return q.y-MarineSurvey::Wave(q.x,q.z,phase);
+                    };
+                    double lo=0.,hi=200.;
+                    assert(above(lo)>0.&&above(hi)<0.);
+                    for(unsigned n=0;n<30;++n){
+                        double mid=(lo+hi)*.5;
+                        if(above(mid)>0.)lo=mid;else hi=mid;
+                    }
+                    assert(std::abs(hi-100.)<1.);
+                    if(!offset)hits[k]=std::min(hits[k],hi);
+                }
+            }
+        }
         for(auto t:hits)if(t>1.e8){++miss;std::cerr<<"miss "<<j<<"\n";}
         worst=std::max(worst,std::abs(hits[0]-100.));
     }
@@ -77,5 +110,7 @@ int main(int argc,char** argv){
     assert(hill&&!ActiveEarthAtlas->At(*hill-s.body.center).Water());
     std::cout<<"6 s, arc "<<length/1000.<<" km, triangles "<<total<<", ray misses "<<miss
         <<", largest centre error "<<worst<<" m, arrival altitude "<<s.body.Altitude(*hill)+Flight::eye<<std::endl;
+    std::cout<<"Ocean views "<<marine<<std::endl;
+    assert(marine>0&&marine<Flight::count);
     assert(!miss&&worst<1.);
 }

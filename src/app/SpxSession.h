@@ -1,5 +1,5 @@
 #pragma once
-#include "SpxWater.h"
+#include "SpxBerth.h"
 #include "PlanetRoad.h"
 #include "EarthSoilAdmission.h"
 #include "VehicleEngineDsp.h"
@@ -20,7 +20,11 @@ class SpxSession final {
     RiderCamera camera;
     SpxDynamics spx{};
     double timeLeft{},wake{};
-    bool slow{};
+    bool slow{},used{};
+    SpxSearch search;
+    struct Parking {WorldPoint origin,right;SpxDynamics state;bool slow;};
+    std::vector<Parking> parked;
+    WorldPoint lastLookup{};
     int64_t last{};
     void Rotate(std::string_view name,double pitch,double yaw=0,double roll=0){
         const auto it=ids.find(name);if(it==ids.end())return;
@@ -67,7 +71,12 @@ public:
     }
     void BindSurface(Planet body,double half){road.surface={body,half};}
     void Relocate(float,float,float){
-        const auto berth=KenogamiLaunch::Berth(),course=KenogamiLaunch::Course();
+        // An explicit menu reset returns the fleet to its launch state.
+        parked.clear();lastLookup={};search.Reset();
+        Moor(KenogamiLaunch::Berth(),KenogamiLaunch::Course());
+    }
+    void Moor(WorldPoint berth,WorldPoint course){
+        used=false;
         const auto& body=road.surface.body;
         road.up=body.Up(body.center+berth);
         road.right=EarthGeo::LongitudeEast(EarthGeo::Geographic(berth).lon);
@@ -78,6 +87,39 @@ public:
         spx.yaw=std::atan2(EarthGeo::Dot(course,road.right),EarthGeo::Dot(course,road.forward));
         if(!Mounted())rider.StartParked();
         Animate();
+    }
+    // Reuse the loaded rig. Only boats actually driven need saved state.
+    void Approach(WorldPoint head){
+        if(Mounted()||(head-RoadOrigin()).Length()<=SpxBerth::retain)return;
+        const auto& body=road.surface.body;
+        const auto relative=head-body.center;
+        auto save=[&]{
+            if(used)parked.push_back({road.origin,road.right,spx,slow});
+            search.Reset();lastLookup={};
+        };
+        if((relative-lastLookup).Length()>=4.){
+            lastLookup=relative;
+            for(auto it=parked.begin();it!=parked.end();++it){
+                const auto point=it->origin+body.Up(it->origin)*it->state.y;
+                if((head-point).Length()>SpxBerth::reach)continue;
+                const auto saved=*it;
+                parked.erase(it);save();
+                road.up=body.Up(saved.origin);road.right=saved.right;road.Locate(saved.origin);
+                spx=saved.state;used=true;slow=saved.slow;wake=timeLeft=0.;last=0;
+                rider.StartParked();Animate();return;
+            }
+            const auto home=KenogamiLaunch::Berth();
+            if((body.Surface(head)-body.center-home).Length()<=SpxBerth::reach){
+                const auto p=body.center+home;
+                const auto w=SpxColumn(road.surface,p);
+                if((head-p-body.Up(p)*(w.bed+w.depth)).Length()<=SpxBerth::reach){
+                    save();Moor(home,KenogamiLaunch::Course());return;
+                }
+            }
+        }
+        if(auto berth=search.Next(road.surface,head)){
+            save();Moor(berth->radial,berth->course);
+        }
     }
     void Start(){rider.StartParked();}
     WorldPoint RoadOrigin()const{return road.origin+road.up*spx.y;}
@@ -121,7 +163,7 @@ public:
         const auto& a=StandardVrActions();
         const bool active=f.focused&&raw;
         const auto event=rider.Update(active,walking!=nullptr,f.Analog(a.grab,0),f.Analog(a.grab,1),f.Down(a.shuttle,1),f.targetDisplayTime);
-        if(event==VehicleInteraction::Event::Board&&raw)camera.Anchor(*raw);
+        if(event==VehicleInteraction::Event::Board&&raw){used=true;camera.Anchor(*raw);}
         camera.UpdateAnchor(raw,false);
         const double dt=active&&last?std::clamp(double(f.targetDisplayTime-last)*1.e-9,0.,.08):0.;
         last=active?f.targetDisplayTime:0;

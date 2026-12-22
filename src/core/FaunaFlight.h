@@ -36,6 +36,12 @@ struct FaunaFlight {
     template<class Surface> static WorldPoint Sample(const Surface& surface,unsigned station){
         const auto up=Course(station).up;
         const auto p=surface.body.center+up*Planet::Radius;
+        // Same physical reference as EarthFloor in free flight. The ocean
+        // triangles carry the bottom. Their waterline is a separate surface.
+        if(EarthFreeRoam()){
+            const auto geo=ActiveEarthAtlas->At(p-surface.body.center);
+            if(geo.NativeWater())return p+up*(double(geo.height)+height);
+        }
         const auto ground=surface.RadialContact(p);
         return (ground?*ground:surface.Warp(p))+up*height;
     }

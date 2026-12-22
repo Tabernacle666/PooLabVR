@@ -2452,11 +2452,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
     }
     std::optional<Sweni::Wildlife> wildlife;
-    if(betaMode&&Sweni::visit){
-        atmosphere.mg2PixelError=1.1f;
-        wildlife.emplace(scene,building->Territory().Body());
-        contributions=wildlife->Bind(contributions);
-    }
     Lamar::Clock faunaSoil;
     std::optional<Lamar::Herd> bison;
     if(betaMode&&Lamar::population){
@@ -2486,6 +2481,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
+    }
+    if(vehicles&&Sweni::visit){
+        atmosphere.mg2PixelError=1.1f;
+        wildlife.emplace(scene,building->Territory().Body(),vehicles->LivePoses());
+        contributions=wildlife->Bind(contributions);
     }
     std::optional<MarineLife> marine;
     if(EarthFreeRoam()&&vehicles&&!automated){

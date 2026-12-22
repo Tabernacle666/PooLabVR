@@ -249,7 +249,7 @@ public:
                 if(sample.Depth()>0.f){
                     if(depths_.empty())depths_.resize(recipes_.size());
                     depths_[index]=sample.Depth();
-                    if(sample.Marine()){
+                    if(sample.NativeWater()){
                         if(marine_.empty())marine_.resize(recipes_.size());
                         marine_[index]=1;
                     }
@@ -292,7 +292,7 @@ public:
             // the water column for all contact queries without subtracting twice.
             if(!marine_.empty())patch.BindNativeBed([this](CellKey k){
                 if(k.x<0||k.y<0||k.x>=Cells||k.y>=Cells)
-                    return atlas_.At(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})).Marine();
+                    return atlas_.At(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})).NativeWater();
                 return marine_[size_t(k.y/N)*RecipeSide+size_t(k.x/N)]!=0;
             });
             if(!depths_.empty()||!bankDepth_.empty())patch.BindDepth([this](CellKey k){

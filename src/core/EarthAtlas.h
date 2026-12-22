@@ -100,6 +100,7 @@ struct EarthSample {
     WaterBody body{};
     WaterBed bottom{};
     EarthBed drowned=EarthBed::Eau;
+    bool wetBed{}; // Separate free surface above an existing terrestrial bed.
     bool Regional()const{return bank!=100.f;}
     EarthBed Bed()const{
         if(land!=EarthCover::None){
@@ -117,11 +118,12 @@ struct EarthSample {
         default:return EarthBiomes[biome].bed;
         }
     }
-    bool Water()const{return Bed()==EarthBed::Eau;}
+    bool Water()const{return wetBed||Bed()==EarthBed::Eau;}
+    bool NativeWater()const{return wetBed||Marine();}
     bool Marine()const{return (body==WaterBody::Ocean||body==WaterBody::Sea)&&Water()&&waterDepth>0.f;}
     float Depth()const{return waterDepth>0.f?waterDepth:Water()?EarthFilmDepth():0.f;}
     EarthBed Substrate()const{
-        if(!Water())return Bed();
+        if(wetBed||!Water())return Bed();
         switch(bottom){
         case WaterBed::Sand:return EarthBed::Sable;
         case WaterBed::Mud:return EarthBed::BoueAmusante;
@@ -135,7 +137,7 @@ struct EarthSample {
     bool Ice()const{return Bed()==EarthBed::Neige;}
     bool Tropical()const{return biome==1;}
     float TreeWeight()const{
-        if(facies!=EarthFacies::Native)return 0.f;
+        if(wetBed||facies!=EarthFacies::Native)return 0.f;
         if(land==EarthCover::Woodland)return 1.f;
         if(land==EarthCover::WoodEdge)return .38f;
         if(land!=EarthCover::None||Regional())return 0.f;
@@ -347,6 +349,7 @@ public:
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=Base(c,resolveRiver);
+        if(s.wetBed)return s;
         const auto obs=surveys_.At(c.lat,c.lon);
         if(obs.body==WaterBody::None&&!s.Water())return s;
         // Never flood surveyed land or overwrite an active river axis.
@@ -400,9 +403,13 @@ private:
                 // Water has its own free surface. Keep the substrate physically
                 // addressable and keep the dry bank out of the ocean shader.
                 if(d> -1.6){
-                    if(a.x< -7.)s.land=EarthCover::QuarrySand;
+                    if(a.x< -7.){s.land=EarthCover::None;s.biome=13;s.duneWeight=0.f;}
                     else if(a.x<12.)s.land=EarthCover::PeatCap;
                     else {s.land=EarthCover::None;s.biome=14;}
+                    if(d>0.){
+                        s.wetBed=true;s.body=WaterBody::Wetland;
+                        s.waterDepth=float(Sweni::depth(a));s.height=float(Sweni::stage);
+                    }
                 }else s.land=Sweni::edge(a)?EarthCover::WoodEdge:EarthCover::FieldDry;
                 return s;
             }

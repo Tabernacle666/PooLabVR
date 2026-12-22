@@ -69,7 +69,7 @@ namespace OASIS {
         }
         f.uploadGeneration=upload;f.base=UINT64(&f-frames.data())*upload->chunk;auto* mapped=upload->mapped;
         f.bump=0;f.simulationTime=sceneTimeOriginValid?snapshot.time-sceneTimeOrigin:0;
-        animation.SelectResidentRigs(tileCatalog?&tileCatalog->ResidentDeformableMeshes():nullptr);
+        animation.SelectResidentRigs(tileCatalog?&tileCatalog->ResidentDeformableMeshes():nullptr,snapshot);
         animation.Evaluate(f.simulationTime);
         // Keep the original shader indices. Gaps cost address space but no
         // memcpy, DMA or matrix evaluation, even when other rigs follow.

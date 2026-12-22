@@ -105,7 +105,7 @@ public:
                 return RecipeAt(d,atlas);
             },true);
             patch->BindNativeBed([&atlas,face](Matter::SoilCellKey k){
-                return atlas.At(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius)).Marine();
+                return atlas.At(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius)).NativeWater();
             });
             patch->BindDepth([&atlas,face](Matter::SoilCellKey k){
                 return atlas.At(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius)).Depth();

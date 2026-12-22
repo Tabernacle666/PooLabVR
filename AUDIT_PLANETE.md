@@ -1,6 +1,6 @@
 # OASIS · État de la planète au 22 décembre 2026
 
-**Intégration suspendue.** Ce commit de travail descend de `408821f`. Il n'est pas une version de jeu validée. La branche `main` est restée sur `e331e8a`. Les tests des branches donnent des références pour la suite. Ils ne prouvent ni la cohabitation des sept visites ni le maintien de 72 Hz.
+**Candidat de travail après le raccord du survol.** Le trajet Sweni → Lamar passe avec le fond marin. La généralisation des lacs sans sondage reste en attente. Le candidat descend de `408821f` via `6db58c9`. La branche `main` est restée sur `e331e8a`. Les sept visites ne cohabitent pas encore et la tenue de 72 Hz reste à mesurer.
 
 ## Ce qui a avancé
 
@@ -9,19 +9,26 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 | Équipe et tête vérifiée | Évolution depuis le premier inventaire du 21 décembre au soir | État dans le candidat |
 |---|---|---|
 | Moteur `09a0056` | Poussée godet plein, attelage sur place, FourTrax de chantier, retrait des conifères | Repris avec l'hydraulique du candidat. Tests plage, rivière et poussée réussis. Seule équipe ayant avancé depuis `408821f`. |
-| Faune `73b53f3`, `fd76474` | Espacement des bisons, usure cumulée du sol, rive de Sweni, dispersion des lionnes | Raccord partiel. Tests locaux des deux lieux réussis. Vol et poses à reprendre. |
+| Faune `73b53f3`, `fd76474` | Espacement des bisons, usure cumulée du sol, rive de Sweni, dispersion des lionnes | Deux lieux et survol raccordés. Tests de sol, de comportement, de trajectoire et de mise au repos réussis. Rendu à vérifier en casque. |
 | Marine `cd8b6af`, `9cea0d6` | Océan géographique, sommeil des squelettes, dégagement de la baleine | Déjà dans `408821f`. Géométrie et répartition vérifiées. Visite guidée des Fidji à raccorder. |
 | Aventure `2310aa6`, `58b71fb` | Articulations du 90, ressorts, ponts, boue et optiques | Branche seule. Fermeture des articulations, conduite et radio testées séparément. Coût VR à mesurer. |
-| Capacités `62542ac` | Propagation entre branches d'un feuillu, braises, extinction, cendres | Branche seule. La délocalisation `c0a7c65` part de `182a03b`, avant la combustion. Les deux versions passent leurs propres tests. |
+| Capacités `62542ac` | Propagation entre branches d'un feuillu, braises, extinction, cendres | Le [chantier déplacé avec combustion](https://github.com/Tabernacle666/PooLabVR/commit/66c509e7692c33df8dabd6c8fbbc25b8e266c484) reprend les six fichiers de déplacement de `c0a7c65` sur `62542ac`. Les tests de combustion, de fumée et de chantier passent sur ce même arbre Git. Ce montage séparé conserve le vieux catalogue. Seuls les comportements compatibles pourront rejoindre la planète. |
 | Urbanisme `5a1f2b4` | Aucun changement dans cet intervalle | Services et piscine validés séparément. Les rues, les bâtiments et le bassin complet restent à raccorder. |
-| Véhicules `721cb8f` | Aucun changement dans cet intervalle | Essai de traversée réussi sur la branche. La route et ses véhicules restent à raccorder. FL Studio exclu. |
+| Véhicules `721cb8f` | Aucun changement dans cet intervalle | Essai routier réussi sur la branche. Sélection de rive et traversée maritime testées sur le candidat. La route, son quai et son parc automobile restent à raccorder. FL Studio exclu. |
 
-## Raccords qui bloquent les visites
+## Raccords vérifiés sur le candidat commun
 
-1. **Survol de l'océan.** Sur la branche Faune, le trajet Sweni → Lamar couvre 15 934 km en six secondes, avec 0,485 m d'erreur maximale au centre. La trajectoire suit les triangles du terrain. Depuis l'intégration marine, ces triangles représentent le fond. Sur 408 positions intermédiaires, 126 sont marines, 103 immergées et la plus profonde descend à 5 348,740 m sous la surface. Le test d'origine échoue à 2,050 m pour une limite de 1 m. Conserver les 100 m de survol au-dessus de la surface visible, vérifier la caméra **et** le rendu des deux yeux, puis l'arrivée à pied. Conserver le seuil du test.
-2. **Animation commune.** `SweniScene.h` publie ses poses dans son propre vecteur. `BetaVehicleManager.h` puis `MarineLife.h` installent un autre vecteur dans `scene.liveNodePoses`. La simulation peut donc avancer sans transmettre le mouvement des animaux au rendu. Publier dans un stockage commun avec des plages stables. Vérifier simultanément une articulation d'éléphant, un véhicule et un squelette marin, puis les transitions de sommeil.
-3. **Eau à Sweni.** Au point central contrôlé, le plan d'eau recouvre le fond de 25 cm. L'atlas et la SPX lisent tous les deux 0 cm. `SweniPool.h` découpe l'eau sur le vrai terrain, mais le sol de la berge est aussi étiqueté sable de carrière. Partager le niveau et la profondeur sans perdre le fond terrestre ni provoquer une apparition de pépine sur la rive.
-4. **Boucle de voyage.** Il existe une liaison Sweni → Lamar. Elle préconstruit 408 coupes de terrain. Ne pas multiplier ces coupes par toutes les paires de lieux. Séparer le choix de destination, le déplacement, la préparation de l'arrivée et la reprise des commandes. Préserver l'heure, le temps, les interactions et le point d'approche de chaque visite. Garder la plage ouest à pied au lancement et tester le retour libre dans chaque sens.
+1. **Survol de l'océan.** Dans `6db58c9`, 103 positions sur 408 étaient immergées, jusqu'à 5 348,740 m sous l'eau. Le vol suit maintenant la même surface que le vol libre. Sur les 15 934 km en six secondes, 126 positions sont marines et aucune n'est immergée. Le test lance des rayons sur les triangles du terrain et vérifie la houle depuis le centre et deux origines espacées de 64 mm. Aucun rayon manqué. Écart maximal au centre de 0,485 m pour un seuil inchangé de 1 m. Cible de 100 m et arrivée à pied à Lamar conservées. Il s'agit d'un calcul géométrique, sans images du casque.
+2. **Animation commune.** Les véhicules, Sweni et les animaux marins publient dans le même tableau de poses. Les trois maillages d'un individu de Sweni partagent son squelette. L'évaluation et le transfert omettent les plages sans soumission, en gardant les ombres soumises. Le test de sélection utilise 75 squelettes directs, deux sur tuiles et un intervalle réservé à un véhicule. Il couvre les changements de coupe, le repos complet et le réveil. Vérifier encore les articulations visibles et la continuité temporelle sur GPU.
+3. **Eau à Sweni.** Au centre, la surface, l'atlas et la SPX donnent tous 25 cm contre 0 auparavant pour les deux dernières lectures. Profondeur maximale du maillage de 1,48 m. Sur trois points, la coque lit la hauteur de la surface au-dessus des triangles à 1 mm près. Les trois sols restent déformables. La rive ouest a perdu le code de carrière et la mare est exclue des mises à l'eau.
+4. **Motomarine.** Le sélecteur utilise la colonne physique du jeu. Depuis une rive sèche, il teste les dégagements de la coque de Véhicules, puis cherche un axe de départ dégagé sur 100 m. Ce dernier contrôle échantillonne l'atlas tous les 4 m. Il reste à vérifier les obstacles plus fins. Un rayon par mise à jour, 24 directions au maximum par recherche, reprise après 4 m et maintien de l'engin dans les 115 m. Sur la plage de Kénogami le test indépendant retrouve deux fois un point à 5,04 m avec 1,02 m d'eau. En jeu le point d'amarrage d'origine reste prioritaire. La session réutilise le modèle chargé et conserve les états des engins conduits jusqu'à la réinitialisation explicite. Tester en casque le retour à plusieurs embarcations.
+5. **Détroit de Géorgie.** Avec le départ de Véhicules et le fond du candidat, la coque trouve 76,484 m d'eau au départ. À 120 pas de physique par seconde, le même trajet rectiligne vers l'ouest mène à l'échouage après 54 300,469 m, contre environ 54 327 m sur la branche. Dix secondes plus tard, vitesse et poussée nulles. Ce contrôle isole la propulsion et l'échouage. Il ne valide ni l'accès au quai routier ni la conduite en casque.
+
+## Raccords encore ouverts
+
+1. **Lacs sans sondage.** La branche Véhicules fournit généralement 12 m à toute eau, ce qui contredit le fond commun. Cette valeur reste exclue du candidat. Sans profondeur suffisante, aucune apparition. Le choix d'une estimation depuis la rive et le relief doit s'appliquer aussi au sol, à la navigation et à la visibilité sous l'eau.
+2. **Chantier des Forges.** Le montage séparé garde douze piles sur 10 000 m² et le test de gravier et de sable conserve le volume. La combustion reste liée aux deux arbres. Vérifier les coordonnées des foyers et leurs effets dans le même environnement graphique que le reste de la planète.
+3. **Boucle de voyage.** Il existe une liaison Sweni → Lamar. Elle préconstruit 408 coupes de terrain. Ne pas multiplier ces coupes par toutes les paires de lieux. Séparer le choix de destination, le déplacement, la préparation de l'arrivée et la reprise des commandes. Préserver l'heure, le temps, les interactions et le point d'approche de chaque visite. Garder la plage ouest à pied au lancement et tester le retour libre dans chaque sens.
 
 ## Raccords visuels et géographiques
 
@@ -49,18 +56,19 @@ Pour situer les hypothèses, voir le [zonage écologique de la FAO](https://www.
 | Bisons | 218 000 animaux répartis en 3 456 groupes. Le découpage, le cadencement et l'usure historique sont réutilisables. Couloirs, vitesse, foulée, contacts et silhouette appartiennent encore à Lamar. | Tester une autre morphologie en conservant l'identité des individus et les traces après un aller-retour. Examiner les six niveaux de détail choisis avant MG2. |
 | Poissons | 25 pages de 28 candidats. Poses partagées, dérive, trajectoires périodiques et évitement du joueur. Aucun alignement, espacement ou regroupement par voisins. | Comparer les transitions de page et le coût de voisinages locaux. Une trajectoire corrélée ne démontre pas un banc émergent. |
 | Baleine | La géométrie source compte 1 980 544 triangles. Le test d'opacité est conservateur par objet et l'enveloppe verticale tient compte des os. Un bout de queue visible peut maintenir le squelette actif. | Mesurer les sommets déformés, les mises à jour des structures de rayons, les ombres et les triangles réellement soumis pour la queue seule puis le corps entier. Le compte source n'est pas le coût de rendu. |
-| Apparitions | La route de 4 827 km place 261 dépôts et 32 arrêts de neige sur son tracé. Le sélecteur de SPX vérifie la coque, mais `CanadaDrive.h` attribue habituellement 12 m à toute eau. | Indexer des sites géographiques stables. Pour la pépine, demander un dépôt exploitable et un accès sec. Pour la SPX, vérifier profondeur, étendue navigable et berge. Éviter les doublons à l'aller-retour et préserver tout engin utilisé. |
+| Apparitions | La route de 4 827 km place 261 dépôts et 32 arrêts de neige sur son tracé. Le candidat sonde la rive avec la coque commune. Il manque une couverture globale des carrières. La grille mondiale grossière ne rencontre aucun code de carrière. | Indexer des sites géographiques stables. Pour la pépine, demander un dépôt exploitable et un accès sec. Pour la SPX, vérifier profondeur, étendue navigable et berge. Éviter les doublons à l'aller-retour et préserver tout engin utilisé. |
 | Résidence et MT2 | Les animaux quittent le travail actif hors zone. Les géométries de référence, les poses précalculées et les coupes du trajet sont encore construites au démarrage. Les poids d'animation restent copiés en bloc. | Mesurer le coût de base et les pics CPU, GPU, VRAM, transferts, temps de simulation, ombres et cadence lors des visites et retours. Vérifier que l'état persiste quand le rendu dort. |
 
 ## Reproduire les contrôles
 
-Avec l'atlas du dépôt décompressé, lancer depuis la racine en définissant `ATLAS`. Les deux commandes finales reproduisent les échecs de survol dans ce candidat.
+Avec l'atlas du dépôt décompressé, lancer depuis la racine en définissant `ATLAS`. Le contrôle des squelettes utilise des plages synthétiques. Les contrôles du survol, de l'eau et de la traversée emploient l'atlas décompressé.
 
 ```sh
-for t in earth_flora earth_crust earth_material_cut kenogami_trip kenogami_works kenogami_river marine_planet marine_geometry earth_arrival sweni_site sweni_life lamar fauna_flight
+for t in earth_flora earth_crust earth_material_cut kenogami_trip kenogami_works kenogami_river marine_planet marine_geometry earth_arrival sweni_site sweni_life lamar fauna_flight resident_rigs spx_berth
 do
   g++ -std=c++20 -O2 -Isrc/app -Isrc/core "tools/test_$t.cpp" -o "/tmp/test_$t" && "/tmp/test_$t" "$ATLAS"
 done
+g++ -std=c++20 -O3 -Isrc/app -Isrc/core tools/audit_spx_strait.cpp -o /tmp/audit_strait && /tmp/audit_strait "$ATLAS"
 g++ -std=c++20 -O2 -Isrc/app -Isrc/core tools/audit_planet.cpp -o /tmp/audit_planet && /tmp/audit_planet "$ATLAS"
 ```
 

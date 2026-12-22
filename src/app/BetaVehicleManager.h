@@ -137,6 +137,7 @@ class BetaVehicleManager {
             parts_=std::move(source_.objects);motions_=std::move(source_.meshes.motions);
             source_.meshes={};source_.textures={};source_.materials={};source_.samplers={};
         }
+        void ApproachShore(WorldPoint head){session_.Approach(head);}
         void ResetParking()override{
             if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>){
                 if(EarthFreeRoam()){
@@ -290,7 +291,7 @@ class BetaVehicleManager {
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
-    Slot* spx_{};
+    Model<VehicleLab::SpxSession>* spx_{};
     Slot* municipal_{};
     Slot* workQuad_{};
     VehicleLab::BigRedTuning workQuadTuning_{VehicleLab::FactoryFourTrax};
@@ -344,7 +345,7 @@ public:
         if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         if(EarthFreeRoam()){
             slots_.push_back(std::make_unique<Model<VehicleLab::SpxSession>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",7u,bigRedTuning_,night));
-            spx_=slots_.back().get();
+            spx_=static_cast<Model<VehicleLab::SpxSession>*>(slots_.back().get());
             if(KenoMode==KenoPass::Beach){
                 slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night));
                 municipal_=slots_.back().get();
@@ -441,10 +442,13 @@ public:
         const bool bPressed=b&&!bHeld_;
         bHeld_=b;
         if(frame.Analog(a.grab,0)<.05f&&frame.Analog(a.grab,1)<.05f)releaseBeforeBoard_=false;
+        if(spx_&&raw&&frame.focused&&allowBoard&&rider_&&rider_!=spx_)
+            spx_->ApproachShore(rider_->SeatPosition());
         Slot* closest=nullptr;
         if(raw&&frame.focused&&allowBoard&&!rider_){
             const auto dHead=TransformDirection(raw->p,walk);
             const auto head=walkingOrigin+WorldPoint{dHead.x,dHead.y,dHead.z};
+            if(spx_)spx_->ApproachShore(head);
             double distance=VehicleInteraction::ApproachMeters;
             for(const auto& slot:slots_){
                 const double d=(head-slot->SeatPosition()).Length();
