@@ -15,7 +15,18 @@ int main(int argc,char** argv){
     earth.OpenYard();
     const auto g=EarthGeo::Geographic(Yard::Centre());
     std::cout.precision(10);
-    std::cout<<"St Laurent "<<g.lat<<", "<<g.lon<<std::endl;
+    std::cout<<"Sable des Forges "<<g.lat<<", "<<g.lon<<std::endl;
+    const auto target=EarthGeo::Direction(46.396292,-72.692589)*Planet::Radius;
+    assert((target-Yard::Centre()).Length()<23.);
+    const auto montreal=EarthGeo::Direction(45.51349729,-73.56981404)*Planet::Radius;
+    assert(earth.Locate(montreal)!=earth.YardKey()&&!Yard::Overlaps(montreal,Yard::Mid));
+    for(int z=-50;z<=50;++z)for(int x=-50;x<=50;++x){
+        const auto p=Yard::Point(x,z);
+        assert(!ActiveEarthAtlas->At(p).Water()&&earth.Locate(p)==earth.YardKey());
+        assert(EarthMatter::Technical(p,*ActiveEarthAtlas));
+        assert(Yard::Overlaps(p,Yard::HalfPad+.01));
+    }
+    assert(!Yard::Overlaps(Yard::Point(51.,0.),Yard::HalfPad));
     const auto centre=surface.body.center+Yard::Centre();
     auto home=surface.RadialContact(surface.body.center+Yard::Point(0.,-38.));
     assert(home);

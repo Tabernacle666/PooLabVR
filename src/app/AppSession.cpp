@@ -4100,7 +4100,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         ReceptionTreeProfile=ReceptionTrees::Med;
-        DiagnosticLine("terre1 atlas=real free_roam=1 spawn=Montreal boost=1,10,100\r\n");
+        DiagnosticLine("terre1 atlas=real free_roam=1 spawn=Trois-Rivieres/Sable-des-Forges boost=1,10,100\r\n");
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;

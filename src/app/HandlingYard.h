@@ -13,9 +13,11 @@ inline constexpr unsigned ExtraGroups=57;
 inline constexpr double FireX=-13.,FireZ=-22.,SandHeight=.14;
 inline constexpr double SandX=-10.,SandZ=-26.,SandHalf=6.;
 constexpr double Span=128.,Mid=Span/2.,HalfPad=50.;
+// Trois-Rivieres, Sable des Forges, lots 11-15. Quebec register
+// 90551128 (9730_fiche.pdf, p. 44). Snap only the shared physical chart.
 inline WorldPoint Centre(){
     static const WorldPoint centre=[]{
-        const auto d=EarthGeo::Direction(45.51345,-73.5700);
+        const auto d=EarthGeo::Direction(46.396292,-72.692589);
         const auto snap=[&](double v){
             return std::round((Planet::Radius*v/d.y+Planet::Radius)/32.)*32.-Planet::Radius;
         };
@@ -36,6 +38,14 @@ inline WorldPoint North(){
 inline WorldPoint Point(double x,double z){
     const auto p=Centre()+East()*x+North()*z;
     return p*(Planet::Radius/p.Length());
+}
+// Planet-centred position, projected into the same tangent frame as the pad.
+inline bool Overlaps(WorldPoint p,double halfSize){
+    static const WorldPoint up=Up(),east=East(),north=North();
+    const double h=EarthGeo::Dot(p,up);
+    if(h<=0.)return false;
+    const double limit=h*(halfSize/Planet::Radius);
+    return std::abs(EarthGeo::Dot(p,east))<=limit&&std::abs(EarthGeo::Dot(p,north))<=limit;
 }
 inline bool Paved(double x,double z){return std::max(std::abs(x-Mid),std::abs(z-Mid))<HalfPad;}
 struct Stock {

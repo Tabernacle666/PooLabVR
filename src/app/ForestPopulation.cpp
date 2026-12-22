@@ -1,4 +1,5 @@
 #include "ForestPopulation.h"
+#include "HandlingYard.h"
 #include "../forest/PlantStock.h"
 #include "BotanicalVariation.h"
 #include "OrganicForest.h"
@@ -33,6 +34,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const PlantStock stock{territory.Body(),domain.left,domain.front,TerritorialTileMeters};
     const auto allows=[sites](XMFLOAT3 p,float extent,int face){
         if(!std::isfinite(p.y))return false;
+        if(EarthFreeRoam()){
+            const auto relative=PlantStock::Global(WorldPoint{p.x,p.y,p.z}-sites->terrain.Catalogue().Body().center,face);
+            if(Yard::Overlaps(relative,Yard::HalfPad+extent))return false;
+        }
         return face||!sites->terrain.Catalogue().Contains(p.x,p.z)||
             BuildingCampus::PlantSites::Allows(sites->terrain,sites->clearances,p,extent);
     };
@@ -214,7 +219,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(!std::isfinite(pos.y)||(!FirstPlanetReception&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
-                    if(!ActiveEarthAtlas->At(relative).Grass())continue;
+                    if(Yard::Overlaps(relative,Yard::HalfPad+coverRadius[6])||!ActiveEarthAtlas->At(relative).Grass())continue;
                 }else if(FirstPlanetReception){
                     const auto world=stock.body.center+PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+5.)continue;

@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilPatch.h"
+#include "HandlingYard.h"
 #include "../core/EarthAtlas.h"
 #include "../core/EarthRoadMask.h"
 #include <array>
@@ -78,7 +79,7 @@ public:
     static bool Technical(WorldPoint relative,const EarthAtlas& atlas){
         if(atlas.MontrealIsland(relative))return true;
         const auto g=atlas.At(relative);
-        return !g.Water()&&(g.Desert()||g.Ice()||g.biome==11);
+        return !g.Water()&&(Yard::Overlaps(relative,Yard::Mid)||g.Desert()||g.Ice()||g.biome==11);
     }
     const Matter::SoilPatch& Patch(unsigned face)const{return *pages_.at(face);}
     Matter::SoilPatch& Patch(unsigned face){return *pages_.at(face);}
