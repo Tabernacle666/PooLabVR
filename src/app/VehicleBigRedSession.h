@@ -445,6 +445,8 @@ public:
     uint32_t RoadLamp()const{return handLamp_?Invalid:headlampNode_;}
     uint32_t RoadRoot()const{return root_;}
     WorldPoint RoadOrigin()const{return RootPosition();}
+    const RiderCamera& ViewAnchor()const{return camera_;}
+    double ViewSpeed()const{return vehicle_.speed;}
     WorldPoint WorldSeat()const{
         const auto d=TransformDirection({0.f,1.32f,-.26f},RootRotation());
         return RootPosition()+WorldPoint{d.x,d.y,d.z};

@@ -849,6 +849,15 @@ void GpuForest::CollectFeedback(FrameWork& f){
     const uint32_t failure=data[1]|data[5];
     highWater_=data[2];
     if(failure){f.feedback->Unmap(0,nullptr);Fail("Continental forest GPU allocator or selection overflow");}
+    // Multiple in-flight readbacks can arrive while PrepareFrame skips an
+    // empty forest during travel. They all describe the old resident table.
+    // Preserve the pending uploads until BeginFrame publishes them. The
+    // first sample from the new table will supply fresh demand.
+    if(residency_.Dirty()){
+        D3D12_RANGE none{};
+        f.feedback->Unmap(0,&none);
+        return;
+    }
     const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+8+ModelSlots,ng},{data+8+ModelSlots+ng,ng},hitCut_,grassGroupUse_);
     if(f.grassFeedbackCount){
         const auto& model=cuts_.models[OASIS_FOREST_GRASS_MODEL];

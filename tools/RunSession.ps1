@@ -152,7 +152,7 @@ try {
                 $env:OASIS_FOURTRAX_GLB = $fourtrax.Model
                 $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
                 if ($env:OASIS_EARTH_LEGACY -ne '1') {
-                    foreach ($kind in @('bike','bigred','spx','gt94','f190')) {
+                    foreach ($kind in @('bike','bigred','spx','gt94')) {
                         $asset = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $kind
                         [Environment]::SetEnvironmentVariable(('OASIS_'+$kind.ToUpperInvariant()+'_GLB'), $asset.Model, 'Process')
                     }

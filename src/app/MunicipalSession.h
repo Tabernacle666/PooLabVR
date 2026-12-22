@@ -267,6 +267,8 @@ public:
         world=world*XMMatrixTranslation(-low.x,-low.y,-low.z)*XMMatrixTranspose(Orientation())*Axes(parkRight,surface.body.Up(home),parkForward);
         anchor=depot;return true;
     }
+    const RiderCamera& ViewAnchor()const{return camera;}
+    double ViewSpeed()const{return d.speed;}
     WorldPoint WorldSeat()const{return origin+up*1.76-heading*.592;}
     XMFLOAT3 SeatPosition()const{auto p=WorldSeat();return {float(p.x),float(p.y),float(p.z)};}
     std::array<GrassWheel,4> GrassWheels()const{
@@ -330,8 +332,7 @@ public:
             Simulate({driving&&!tools&&!cab?controls.steering:double(l.x),l.y,r.x,r.y,
                 f.Analog(a.secondary,1),f.Analog(a.primary,0),change,tools,cab},dt);
         }else controls.Reset();
-        const auto look=XMMatrixRotationRollPitchYaw(float(controls.pitch),float(controls.yaw),0.f);
-        const auto local=Mounted()?camera.Local(0,0)*look*XMMatrixTranslation(0,2.27f,0)*Seat():camera.Local(1.58f,0)*XMMatrixTranslation(-1.58f,0,-.54f);
+        const auto local=Mounted()?camera.Local(0,0)*XMMatrixTranslation(0,2.27f,0)*Seat():camera.Local(1.58f,0)*XMMatrixTranslation(-1.58f,0,-.54f);
         View(f,local,out);
         if(raw)f.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&out));
         f.trackingRevision=camera.Revision();

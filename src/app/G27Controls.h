@@ -16,6 +16,7 @@ struct Report {
     int x{},y{}; // hat
     double steer{},gas{},brake{},clutch{};
     bool pad{};
+    double lookX{},lookY{};
     int Gate()const{
         const unsigned mask=(buttons>>First)&127u;
         if(!mask||(mask&(mask-1)))return 0;
@@ -91,7 +92,7 @@ struct Controls {
         if(!old.x&&!old.y){dx=r.x;dy=r.y;}
         if(!armed&&r.gas==0.&&(r.Gate()==0||(touring&&parkedGate&&r.Gate()>0)))armed=true;
         if(touring&&parkedGate&&!r.Gate())parkedGate=false;
-        if(armed&&(r.gas>0.||r.brake>0.||std::abs(r.steer-old.steer)>.002||((!touring||manual)&&r.clutch>.08)||
+        if(armed&&(r.gas>0.||r.brake>0.||(std::abs(r.steer-old.steer)>.002||std::abs(r.steer)>.05)||((!touring||manual)&&r.clutch>.08)||
                    (r.Gate()&&!parkedGate)||Edge(Up)||Edge(Down)||Edge(Auto)))driving=true;
         startStop=Long(Ignition,!mapOpen&&stopped&&r.gas==0.,dt,ignition,.85);
         rescue=Long(OK,sos&&stopped&&!dx&&!dy&&r.gas==0.,dt,confirm,1.5);

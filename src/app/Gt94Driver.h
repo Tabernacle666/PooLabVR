@@ -29,7 +29,7 @@ struct Gt94Driver {
         mapPanel=pane({.254f,.174f,1.f},{.068f,.628f,-.246f},0x47543940u);
         mapIcon=pane({.052f,.055f,1.f},{.161f,.584f,-.246f},0x47543948u);
     }
-    double station{},remaining{},factor=1.,lookYaw{},lookPitch{},wheel{},lift{};
+    double station{},remaining{},factor=1.,wheel{},lift{};
     bool exterior=true,onRoute{};
     unsigned held{};
     double previousAngle{};
@@ -60,10 +60,10 @@ struct Gt94Driver {
     }
     void ClearControls(){
         console.state[GT94::Drive]=0;
-        held=0;wheel=lookYaw=lookPitch=0.;factor=1.;
+        held=0;wheel=0.;factor=1.;
     }
     void Reset(const PlanetRoad& road){
-        held=0;wheel=lookYaw=lookPitch=lift=0.;
+        held=0;wheel=lift=0.;
         nav={};console={};console.state[GT94::Lights]=1;
         trip={};factor=1.;
         const auto loc=Canada::At(road.origin-road.surface.body.center);
@@ -76,7 +76,9 @@ struct Gt94Driver {
         XMFLOAT3 p[2]{};
         for(unsigned i=0;i<2;++i){
             const auto& pose=f.PoseState(a.handPose,i);
-            if(!pose.tracked||f.Analog(a.grab,i)<.28f)continue;
+            if(f.Analog(a.grab,i)<((held&(1u<<i))?.10f:.28f))continue;
+            // A missing pose is not a released grip. Re-anchor on reacquisition.
+            if(!pose.tracked){held=0;return;}
             grip|=1u<<i;
             p[i]=TransformPoint(pose.pose.p,camera.Local(0,0));
         }
@@ -89,12 +91,6 @@ struct Gt94Driver {
             wheel=std::clamp(wheel+std::remainder(angle-previousAngle,2.*std::numbers::pi)/1.18,-1.,1.);
         if(!grip)wheel*=std::exp(-dt*5.);
         held=grip;previousAngle=angle;
-        if(!exterior){
-            const auto v=f.Vector(a.turn);
-            const auto axis=[](float x){return std::abs(x)>.21f?x:0.f;};
-            lookYaw=std::remainder(lookYaw+1.6*dt*axis(v.x),2.*std::numbers::pi);
-            lookPitch=std::clamp(lookPitch-1.25*dt*axis(v.y),-1.15,1.15);
-        }
     }
     void Place(PlanetRoad& road,CanadaDrive& d){
         const auto& path=Canada::Spine();
@@ -139,7 +135,7 @@ struct Gt94Driver {
             station=rescue?GT94::NearestStation(Canada::Spine(),p):loc.station;
             if(rescue){
                 const bool rally=d.rally;
-                d={};d.gt=true;d.rally=rally;d.rpm=550.;trip={};lookYaw=lookPitch=0.;
+                d={};d.gt=true;d.rally=rally;d.rpm=550.;trip={};
             }
             wheel=0.;held=0;factor=1.;
             Place(road,d);

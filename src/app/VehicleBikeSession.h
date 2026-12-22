@@ -380,6 +380,8 @@ public:
         if(road_)return road_->Position();
         return {bike_.x,Contact().height,bike_.z};
     }
+    const RiderCamera& ViewAnchor()const{return camera_;}
+    double ViewSpeed()const{return bike_.speed;}
     WorldPoint WorldSeat()const{
         const auto v=TransformPoint({0,1.51f,-.24f},BikeLocal());
         return RoadOrigin()+WorldPoint{v.x,v.y,v.z};

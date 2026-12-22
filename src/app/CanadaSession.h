@@ -231,9 +231,9 @@ public:
     WorldPoint Heading()const{return road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);}
     GT94::Navigator& Navigation() requires(gt){return driver.nav;}
     const GT94::Console& Dashboard()const{return driver.console;}
+    XMFLOAT2 PadLook()const{return {float(rig.input.lookX),float(rig.input.lookY)};}
     void WheelView(bool& exterior)const{rig.View(exterior,d.speed,true);}
     void Exterior(bool external){
-        if(driver.exterior!=external)driver.lookYaw=driver.lookPitch=0.;
         driver.exterior=external;
     }
     bool VisiblePart(unsigned node)const requires(gt){
@@ -288,6 +288,8 @@ public:
     WorldPoint RoadOrigin()const{return boat?road.origin+road.up*spx.y:road.Position();}
     uint32_t RoadRoot()const{return root;}
     uint32_t RoadLamp()const{return Invalid;}
+    const RiderCamera& ViewAnchor()const{return camera;}
+    double ViewSpeed()const{return boat?spx.Speed():d.speed*driver.factor;}
     WorldPoint WorldSeat()const{
         const auto p=TransformDirection(Driver(),Rotation());
         return RoadOrigin()+WorldPoint{p.x,p.y,p.z};
@@ -367,13 +369,15 @@ public:
         if(event==VehicleInteraction::Event::Leave){if constexpr(gt||truck)driver.ClearControls();d.speed=0.;spx.vx=spx.vz=0.;}
         if constexpr(gt||truck){
             if(!active||!Seated()){
-                if(rig.driving)driver.ClearControls();
+                if(!Seated())driver.ClearControls();
                 rig.Reset();physical=false;
             }
             else{
                 const auto previousDevice=rig.input.device;
                 rig.Update(G27::Read(),dt,d.speed,d.gear,gt?6:4,gt&&driver.console.selected==GT94::Rescue,gt&&driver.console.mapOpen,gt);
-                if(previousDevice&&previousDevice!=rig.input.device){driver.ClearControls();parking=false;}
+                // A background USB probe can outlast the report timeout.
+                // Never zero the Quest wheel when an unrelated device disappears.
+                if(previousDevice&&previousDevice!=rig.input.device)parking=false;
                 if(!rig.input.device)parking=false;
                 if(rig.startStop&&event!=VehicleInteraction::Event::Start){
                     rider.ToggleIgnition();
@@ -394,9 +398,9 @@ public:
         if(active&&Seated()){
             const auto input=f.Vector(a.move);
             double gas=f.Analog(a.secondary,1),reverse=f.Analog(a.primary,0);
-            physical=rig.driving&&!rig.input.pad;
-            const bool pad=rig.driving&&rig.input.pad&&gas<.05&&reverse<.05&&
-                std::max(f.Analog(a.grab,0),f.Analog(a.grab,1))<.1f;
+            const bool gripping=std::max(f.Analog(a.grab,0),f.Analog(a.grab,1))>=.10f;
+            physical=rig.driving&&!rig.input.pad&&!gripping;
+            const bool pad=rig.driving&&rig.input.pad&&gas<.05&&reverse<.05&&!gripping;
             if(physical||pad){gas=rig.input.gas;reverse=rig.input.brake;}
             if constexpr(gt){
                 driver.Hands(f,camera,dt);
@@ -457,10 +461,6 @@ public:
         auto head=Driver();
         if(!Mounted())head=boat?XMFLOAT3{0,1.60f,-1.95f}:XMFLOAT3{bus?-1.63f:-1.18f,1.60f,head.z};
         auto m=camera.Local(head.y,head.z)*XMMatrixTranslation(head.x,0,0)*Rotation();
-        if constexpr(gt||truck)if(Mounted()&&!driver.exterior){
-            m=camera.Local(0,0)*XMMatrixRotationRollPitchYaw(float(driver.lookPitch),float(driver.lookYaw),0)*
-              XMMatrixTranslation(head.x,head.y,head.z)*Rotation();
-        }
         const auto p=TransformPoint({0,0,0},m);
         const auto eye=RoadOrigin()+WorldPoint{p.x,p.y,p.z};
         m.r[3]=XMVectorSet(float(eye.x),float(eye.y),float(eye.z),1.f);

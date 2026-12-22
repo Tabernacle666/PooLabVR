@@ -1,5 +1,6 @@
 #pragma once
 #include "TerrBench.h"
+#include "VehicleLook.h"
 #include "EarthArrival.h"
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
@@ -56,6 +57,8 @@ class BetaVehicleManager {
         virtual VehicleLab::RoadPose Parking()const=0;
         virtual bool RestoreParking(const VehicleLab::RoadPose&)=0;
         virtual uint32_t Identity()const=0;
+        virtual const VehicleLab::RiderCamera& ViewAnchor()const=0;
+        virtual double ViewSpeed()const=0;
         virtual WorldPoint SeatPosition()const=0;
         virtual std::array<VehicleLab::GrassWheel,4> GrassWheels()const=0;
         virtual bool Mounted()const=0;
@@ -176,6 +179,8 @@ class BetaVehicleManager {
             return false;
         }
         uint32_t Identity()const override{return identity_;}
+        const VehicleLab::RiderCamera& ViewAnchor()const override{return session_.ViewAnchor();}
+        double ViewSpeed()const override{return session_.ViewSpeed();}
         WorldPoint SeatPosition()const override{
             if constexpr(requires{session_.WorldSeat();})return session_.WorldSeat();
             const auto p=session_.SeatPosition();
@@ -383,6 +388,46 @@ class BetaVehicleManager {
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
+    VehicleLab::VehicleLook look_{};
+    VehicleLab::SeatAdjustment seat_{};
+    int64_t lastView_{};
+    bool auxiliary_{},stickUsed_{},waitNeutral_{},exterior_=true;
+    void UpdateView(FrameInput& frame,XMFLOAT4X4& out,double dt){
+        // Strip only the anchor, preserving lean, suspension and the tracked HMD.
+        // Keep Earth-scale translation in double precision throughout.
+        const auto local=rider_->ViewAnchor().Local(0,0);
+        auto rig=XMLoadFloat4x4(&out);
+        rig.r[3]=XMVectorSet(0,0,0,1);
+        const auto basis=XMMatrixInverse(nullptr,local)*rig;
+        const auto front=TransformDirection({0,0,1},basis);
+        const WorldPoint nose{front.x,front.y,front.z};
+        const auto delta=rider_->SeatPosition()-centre_;
+        const auto up=EarthFreeRoam()?delta*(1./std::max(1.,delta.Length())):WorldPoint{0,1,0};
+        const auto east=EarthFreeRoam()?EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon):WorldPoint{1,0,0};
+        const WorldPoint north{east.y*up.z-east.z*up.y,east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x};
+        const auto bearing=std::atan2(EarthGeo::Dot(nose,east),EarthGeo::Dot(nose,north));
+        const auto slope=std::asin(std::clamp(double(EarthGeo::Dot(nose,up)),-1.,1.));
+        auto stick=(auxiliary_||waitNeutral_)?XMFLOAT2{}:frame.Vector(StandardVrActions().turn);
+        if(auto* car=RiderGT();car&&std::hypot(stick.x,stick.y)<.2f)stick=car->PadLook();
+        const auto key=[](int k){return int((GetAsyncKeyState(k)&0x8000)!=0);};
+        look_.Step(dt,bearing,slope,rider_->ViewSpeed(),stick.x+key(VK_RIGHT)-key(VK_LEFT),
+                   stick.y+key(VK_UP)-key(VK_DOWN));
+        if(exterior_)return;
+        // Orient the virtual anchor toward the world horizon. Real head motion
+        // still composes on top. The seat translation follows the chassis.
+        const auto axis=[](WorldPoint v){return XMVectorSet(float(v.x),float(v.y),float(v.z),0);};
+        const XMMATRIX level(axis(east),axis(up),axis(north),XMVectorSet(0,0,0,1));
+        const auto turn=XMMatrixRotationRollPitchYaw(float(-look_.pitch),float(look_.yaw),0)*level;
+        const auto shift=XMMatrixTranslation(0,float(seat_.height),float(seat_.forward));
+        auto view=local*turn;
+        view.r[3]=XMVectorAdd(view.r[3],XMVectorSetW((shift*basis).r[3],0.f));
+        const auto offset=view.r[3];
+        const auto exact=WorldPoint{out._41,out._42,out._43}+frame.trackingResidual+
+            WorldPoint{XMVectorGetX(offset),XMVectorGetY(offset),XMVectorGetZ(offset)};
+        XMStoreFloat4x4(&out,view);
+        out._41=float(exact.x);out._42=float(exact.y);out._43=float(exact.z);
+        frame.trackingResidual=exact-WorldPoint{out._41,out._42,out._43};
+    }
     Slot* spx_{};
     Slot* workQuad_{};
     VehicleLab::BigRedTuning workQuadTuning_{VehicleLab::FactoryFourTrax};
@@ -447,11 +492,6 @@ public:
                 auto gt=std::make_unique<Model<Pomona>>(scene,building,bay(-3),L"OASIS_GT94_GLB",4u,bigRedTuning_,night);
                 pomona_=gt.get();slots_.push_back(std::move(gt));
                 DiagnosticLine("GT94 ready: Montreal bay -3, -38\r\n");
-            }
-            if(GetEnvironmentVariableW(L"OASIS_F190_GLB",nullptr,0)){
-                auto truck=std::make_unique<Model<ShortFrame>>(scene,building,bay(10,-37),L"OASIS_F190_GLB",5u,bigRedTuning_,night);
-                shortFrame_=truck.get();slots_.push_back(std::move(truck));
-                DiagnosticLine("F190 ready: Montreal bay 10, -37\r\n");
             }
             slots_.push_back(std::make_unique<Model<SpxSession>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",8u,bigRedTuning_,night));
             spx_=slots_.back().get();
@@ -537,12 +577,16 @@ public:
     Pomona* RiderGT()const{return pomona_&&rider_==pomona_?&pomona_->Vehicle():nullptr;}
     ShortFrame* RiderTruck()const{return shortFrame_&&rider_==shortFrame_?&shortFrame_->Vehicle():nullptr;}
     void WheelView(bool& exterior)const{
+        if(!exterior_)exterior=false;
         if(auto* car=RiderGT())car->WheelView(exterior);
         else if(auto* truck=RiderTruck())truck->WheelView(exterior);
     }
     bool RiderTour()const{return RiderTruck()||(watercraft_&&rider_==watercraft_)||RiderGT()!=nullptr;}
     bool RiderBike()const{return !RiderMunicipal()&&slots_.size()>1&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
+    void SetExterior(bool value){exterior_=value;}
+    const VehicleLab::VehicleLook& Look()const{return look_;}
+    void LoadSeat(const std::filesystem::path& path){seat_.Load(path);}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();
         const auto walk=XMLoadFloat4x4(&walking);
@@ -575,12 +619,42 @@ public:
 
             const bool was=target->Mounted(),seated=target->Seated();
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
+            const double viewDt=lastView_?std::clamp(double(frame.targetDisplayTime-lastView_)*1.e-9,0.,.15):0.;
+            const bool active=seated&&raw&&frame.focused;
+            const bool modifier=active&&frame.Down(a.recenter,0);
+            const bool adjust=modifier&&RiderGT()&&std::abs(target->ViewSpeed())<.12;
+            if(adjust){
+                exterior_=false;
+                const auto move=frame.Vector(a.move);
+                seat_.Move(viewDt,move.y,move.x);
+                vehicleFrame.State(a.move).vector={};
+            }else if(seat_.dirty&&!seat_.Save()){
+                DiagnosticLine("vehicle_seat=save_failed\r\n");
+                seat_.dirty=false;
+            }
+            // L3 + right stick operates gears/implements. A tap still calibrates.
+            const bool tools=active&&!RiderTour();
+            const auto right=frame.Vector(a.turn);
+            const bool deflected=std::hypot(right.x,right.y)>.18f;
+            if(tools){
+                vehicleFrame.State(a.recenter).pressed[0]=auxiliary_&&!modifier&&!stickUsed_;
+                if(modifier&&deflected)stickUsed_=true;
+                if(!modifier)stickUsed_=false;
+            }
+            waitNeutral_=tools&&!modifier&&deflected&&(auxiliary_||waitNeutral_);
+            auxiliary_=tools&&modifier;
+            if(!auxiliary_)vehicleFrame.State(a.turn).vector={};
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
             if(target->Seated()||(was&&seated&&!target->Mounted()))
                 frame.trackingResidual=vehicleFrame.trackingResidual;
             if(target->Mounted()){
                 if(!was){boardFrom_=walking;boardOrigin_=walkingOrigin;}
                 rider_=target;owns=true;
+                if(!seated){look_={};stickUsed_=waitNeutral_=false;}
+                if(target->Seated()&&raw&&frame.focused){
+                    UpdateView(frame,out,seated?viewDt:0.);
+                    lastView_=frame.targetDisplayTime;
+                }else lastView_=0;
                 if(!target->Seated()){
                     const auto from=FromMatrix(XMLoadFloat4x4(&boardFrom_));
                     const auto to=FromMatrix(XMLoadFloat4x4(&out));

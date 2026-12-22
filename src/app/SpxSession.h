@@ -84,6 +84,8 @@ public:
     WorldPoint RoadOrigin()const{return road.origin+road.up*spx.y;}
     uint32_t RoadRoot()const{return root;}
     uint32_t RoadLamp()const{return Invalid;}
+    const RiderCamera& ViewAnchor()const{return camera;}
+    double ViewSpeed()const{return spx.Speed();}
     WorldPoint WorldSeat()const{
         const auto p=TransformDirection(Driver(),Rotation());
         return RoadOrigin()+WorldPoint{p.x,p.y,p.z};

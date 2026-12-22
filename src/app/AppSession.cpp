@@ -2484,6 +2484,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }else if(ec)persistVehicles=false;
             if(!persistVehicles)DiagnosticLine("vehicle_poses=read_failed_original_preserved\r\n");
         }
+        if(!automated)vehicles->LoadSeat(profileFolder/"vehicle-seat.ini");
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
@@ -2909,7 +2910,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     bool bigRedThirdPerson=true;
     std::optional<std::array<float,3>> beforeGT;
     bool bigRedViewFallbackHeld=(GetAsyncKeyState('V')&0x8000)!=0;
-    float bigRedOrbitYaw=0.f,bigRedOrbitPitch=.38f;
     bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
     vehicleResetPresses.exchange(0u,std::memory_order_relaxed);
     bool vehicleResetFallbackHeld=(GetAsyncKeyState('X')&0x8000)!=0;
@@ -3662,19 +3662,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // R3 shares the pedestrian noclip binding. Only a seated rider gets this view.
             if((viewPresses&1u)||frame.input.Pressed(actions.noclip,1u))bigRedThirdPerson=!bigRedThirdPerson;
             else vehicles->WheelView(bigRedThirdPerson);
+            vehicles->SetExterior(bigRedThirdPerson);
             if(auto* gt=vehicles->RiderGT())gt->Exterior(bigRedThirdPerson);
             if(auto* truck=vehicles->RiderTruck())truck->Exterior(bigRedThirdPerson);
             if(bigRedThirdPerson){
-                const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
-                const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
-                // The left stick stays with steering and body lean. The
-                // right stick stays with gears or implements when assigned.
-                const auto stick=vehicles->RiderTour()?frame.input.Vector(actions.turn):XMFLOAT2{};
-                const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
-                bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
-                    step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);
-                bigRedOrbitPitch=std::clamp(bigRedOrbitPitch+
-                    step*(float(int(held(VK_UP))-int(held(VK_DOWN)))+axis(stick.y)),.05f,1.35f);
+                const auto& look=vehicles->Look();
+                const float bigRedOrbitPitch=look.Elevation();
                 const auto up=EarthFreeRoam()?building->Territory().Body().Up(*observationFocus):WorldPoint{0,1,0};
                 const auto cross=[](WorldPoint a,WorldPoint b){return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};};
                 auto right=EarthFreeRoam()?EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon):WorldPoint{1,0,0};
@@ -3682,11 +3675,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const auto forward=cross(right,up);
                 const float distance=vehicles->RiderTruck()?9.f:4.5f;
                 const float horizontal=distance*std::cos(bigRedOrbitPitch);
-                float orbitHeading=bigRedOrbitYaw;
-                if(vehicles->RiderTruck()||vehicles->RiderGT()){
-                    const auto heading=vehicles->RiderTruck()?vehicles->RiderTruck()->Heading():vehicles->RiderGT()->Heading();
-                    orbitHeading-=float(std::atan2(EarthGeo::Dot(heading,right),EarthGeo::Dot(heading,forward)));
-                }
+                const float orbitHeading=-float(look.yaw);
                 const auto offset=right*(horizontal*std::sin(orbitHeading))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(orbitHeading));
                 const auto eye=*observationFocus-up*.65+offset;
                 const auto view=XMMatrixLookAtLH(XMVectorZero(),

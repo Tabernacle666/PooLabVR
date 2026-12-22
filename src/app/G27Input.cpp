@@ -59,6 +59,7 @@ struct Reader {
         if(index==XUSER_MAX_COUNT)return {};
         const auto& p=state.Gamepad;
         Report r{};r.pad=true;r.device=index+1;
+        r.lookX=Axis(p.sThumbRX/32768.,.20);r.lookY=Axis(p.sThumbRY/32768.,.20);
         r.steer=Axis(p.sThumbLX/32768.,.24);
         r.gas=Axis(p.bRightTrigger/255.,.12);r.brake=Axis(p.bLeftTrigger/255.,.12);
         const auto b=p.wButtons;
@@ -85,12 +86,18 @@ struct Reader {
             if(now-requested>180){
                 Close(wheel);Sleep(45);continue;
             }
+            Report r{};
+            // Defer slow DirectInput discovery while driving with a pad.
+            if(!wheel&&pad<XUSER_MAX_COUNT){
+                r=Pad(pad,padRetry,now);
+                if(r.device&&(r.steer!=0.||r.gas!=0.||r.brake!=0.||r.lookX!=0.||r.lookY!=0.))
+                    retry=now+500;
+            }
             if(!wheel&&now>=retry){
                 retry=now+1500;
                 wheel=Open(api,window);
                 if(wheel){++generation;OutputDebugStringW(L"OASIS G27 connected\n");}
             }
-            Report r{};
             if(wheel){
                 DIJOYSTATE2 state{};
                 if(FAILED(wheel->Poll())||FAILED(wheel->GetDeviceState(sizeof state,&state))){
@@ -103,7 +110,7 @@ struct Reader {
                         1.-state.lY/65535.,1.-state.lRz/65535.,1.-state.rglSlider[0]/65535.);
                 }
             }
-            if(!wheel)r=Pad(pad,padRetry,now);
+            if(!wheel&&!r.device)r=Pad(pad,padRetry,now);
             {
                 std::lock_guard lock(mutex);
                 latest=r;stamp=GetTickCount64();
