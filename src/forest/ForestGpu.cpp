@@ -277,7 +277,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
             const auto& page=entry.second;
             blocks+=(page.plants.size()+PartitionedPopulation::BlockSize-1)/PartitionedPopulation::BlockSize;
             for(const auto& plant:page.plants){
-                if(plant.species<8u)++trees;else if(plant.species==14u)++grass;else ++other;
+                if(plant.species<OASIS_TREE_MODELS)++trees;else if(plant.species==OASIS_GRASS_MODEL)++grass;else ++other;
             }
         }
         char line[512];
@@ -374,7 +374,7 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
     };
     for(auto i:changed)invalidate(i,false);
     if(!grassStands_.empty()){
-        const auto merged=cuts_.models[14].mergedIndex;
+        const auto merged=cuts_.models[OASIS_GRASS_MODEL].mergedIndex;
         const bool mergedChanged=std::find(changed.begin(),changed.end(),merged)!=changed.end();
         if(mergedChanged)for(auto row:mergedGrass_)QueueGrass(row,true);
         // Pending transfers are recorded before PublishGrass on this list.
@@ -473,7 +473,7 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
     // model including nonuniform grass height. Only this partition grows.
     // It is safe to keep the union for the duration of the session.
     const auto& bounds=cuts_.models[instance.species].bounds;
-    const float sy=instance.species==14u?GrassHeight(instance.attribute):instance.scale;
+    const float sy=instance.species==OASIS_GRASS_MODEL?GrassHeight(instance.attribute):instance.scale;
     float radius2=0.f;
     for(unsigned d=0;d<3;++d){
         const float scale=d==1?sy:instance.scale;
@@ -492,9 +492,9 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
 uint32_t GpuForest::RegisterGrassStand(uint32_t id){
     if(const auto it=grassRows_.find(id);it!=grassRows_.end())return it->second;
     const auto* it=source_->Find(id);
-    if(!it||it->species!=14u)return Invalid;
+    if(!it||it->species!=OASIS_GRASS_MODEL)return Invalid;
     const auto slot=population_.SortedIndex(*it);if(slot==Invalid)return Invalid;
-    const auto& model=cuts_.models[14];
+    const auto& model=cuts_.models[OASIS_GRASS_MODEL];
     const uint32_t row=freeGrassRows_.empty()?uint32_t(grassStands_.size()):freeGrassRows_.back();
     if(!freeGrassRows_.empty())freeGrassRows_.pop_back();
     GrassStand stand{};stand.id=id;stand.slot=slot;stand.desired=model.mergedIndex==Invalid?model.first+model.count-1:model.mergedIndex;
@@ -525,7 +525,7 @@ bool GpuForest::CrushGrass(uint32_t id,std::span<const Grass::Contact> contacts)
     auto& state=source_->crushedGrass[source_->handles.Address(id).value()];
     // While a new merged cut is loading, the published one may be older
     // than the shared owner mask. Never reject a pose on that stale basis.
-    const bool uncertain=stand.current==cuts_.models[14].mergedIndex&&waitingGrass_.contains(row);
+    const bool uncertain=stand.current==cuts_.models[OASIS_GRASS_MODEL].mergedIndex&&waitingGrass_.contains(row);
     bool changed=false;
     for(auto [tuft,direction]:contacts){
         if(!state.try_emplace(tuft,direction).second)continue;
@@ -629,7 +629,7 @@ void GpuForest::PublishGrass(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList
         for(size_t j=0;j<changedRows.size();++j)l->CopyBufferRegion(affected,uint64_t(changedRows[j])*strideBytes,upload.Get(),j*strideBytes,strideBytes);
         State(l,affected,Dst,Read);p.uploads.push_back(std::move(upload));
     }
-    const auto& model=cuts_.models[14];const auto& table=residency_.Table();
+    const auto& model=cuts_.models[OASIS_GRASS_MODEL];const auto& table=residency_.Table();
     struct Recipe {std::vector<uint32_t> refs,groups;};
     const auto recipe=[&](uint32_t variant,const Grass::Directions& state){
         Recipe out;
@@ -851,7 +851,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
     if(failure){f.feedback->Unmap(0,nullptr);Fail("Continental forest GPU allocator or selection overflow");}
     const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+8+ModelSlots,ng},{data+8+ModelSlots+ng,ng},hitCut_,grassGroupUse_);
     if(f.grassFeedbackCount){
-        const auto& model=cuts_.models[14];
+        const auto& model=cuts_.models[OASIS_GRASS_MODEL];
         void* raw{};D3D12_RANGE read{0,(SIZE_T(f.grassFeedbackCount)+1)*4};
         Hr(f.grassFeedback->Map(0,&read,&raw),"grass CLOD demand feedback");
         // A sticky serial survives skipped or out-of-order feedback. Read
@@ -893,7 +893,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
 void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayFrame& ray){
     const auto remove=[&](GpuTileKey,const PlantPage& page){
         if(!grassRows_.empty())for(const auto& plant:page.plants){
-            if(plant.species!=14u)continue;
+            if(plant.species!=OASIS_GRASS_MODEL)continue;
             const auto at=grassRows_.find(plant.id);
             if(at==grassRows_.end())continue;
             auto& stand=grassStands_[at->second];
@@ -934,7 +934,7 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
     double reach=0;
     for(size_t i=0;i<cuts_.models.size();++i){
         const auto& sphere=cuts_.models[i].sphere;
-        const double scale=i<2?2.7:i<8?1.15*1.5:i<11?2.:i<14?1.333*3.:1.68;
+        const double scale=i<OASIS_TREE_MODELS?1.15*1.5:i<OASIS_TREE_MODELS+3u?2.:i<OASIS_GRASS_MODEL?1.333*3.:1.68;
         reach=std::max(reach,scale*(std::hypot(double(sphere[0]),double(sphere[1]),double(sphere[2]))+sphere[3]));
     }
     PlantView view(ray.vp);

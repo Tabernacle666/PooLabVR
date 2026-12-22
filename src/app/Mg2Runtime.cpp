@@ -98,7 +98,7 @@ bool Mg2Catalog::PrepareForest(const BuildingSiteTerrain& terrain,std::span<cons
             const size_t species=BotanicalVariation::TreeSpecies(hash(seed^0x611u));
             const float baseline=units*(.83f+.38f*hash(seed^0x21au));
             const float scale=baseline;
-            const float crown=(species==2u?3.6f:3.3f)*scale;
+            const float crown=(species==2u?3.6f:envelopes.at(species).radius)*scale;
             constexpr float foundationMargin=.65f*units;
             const bool foundation=std::any_of(sites.begin(),sites.end(),[&](const auto& site){
                 const float sx=std::clamp(px,site.origin.x,site.origin.x+site.width);
@@ -110,13 +110,13 @@ bool Mg2Catalog::PrepareForest(const BuildingSiteTerrain& terrain,std::span<cons
             const auto local=Sub(root,SpectacleCenter);
             const float horizontal=std::hypot(local.x,local.z)+crown;
             const float vertical=std::max(std::abs(local.y),
-                                          std::abs(local.y+(species==1u?12.6f:11.8f)*scale));
+                                          std::abs(local.y+(species<2u?envelopes.at(species).high:11.8f)*scale));
             // Retain the authored island silhouette only on the original campus.
             if(legacy&&std::hypot(horizontal,vertical)>SpectacleRadius-1.60194175f)continue;
             const float halfYaw=XM_PI*hash(seed^0x816u);
-            const float requested=BotanicalVariation::Tree(hash(seed^0x21au));
-            const unsigned variant=BotanicalVariation::TreeForm(cell,variantsPerSpecies,requested);
-            const auto& envelope=envelopes.at(size_t(variant)*3u+species);
+            const float requested=species<2u?baseline/units:BotanicalVariation::Tree(hash(seed^0x21au));
+            const unsigned variant=species<2u?0u:BotanicalVariation::TreeForm(cell,variantsPerSpecies,requested);
+            const auto& envelope=envelopes.at(species+variant);
             const auto fits=[&](float s){
                 const float radius=envelope.radius*s;
                 const bool overlaps=std::any_of(sites.begin(),sites.end(),[&](const auto& site){

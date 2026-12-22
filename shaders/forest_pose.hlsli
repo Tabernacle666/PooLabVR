@@ -1,11 +1,12 @@
 #ifndef OASIS_FOREST_POSE_HLSLI
 #define OASIS_FOREST_POSE_HLSLI
+#include "../src/forest/ForestModels.inc"
 // ForestData.h, 44 bytes. Height and tilt never alias a partition or plant attribute.
 struct Instance {float4 transform;uint4 data;float y,pitch,roll;};
 uint ForestPartitionId(Instance i){return i.data.z;}
 float3 ForestAnchor(Instance i){return float3(i.transform.x,i.y,i.transform.y);}
 float3 ForestScale(Instance i){
-    return float3(i.transform.z,i.data.x==14u?asfloat(i.data.w&0x7fffffffu):i.transform.z,i.transform.z);
+    return float3(i.transform.z,i.data.x==OASIS_GRASS_MODEL?asfloat(i.data.w&0x7fffffffu):i.transform.z,i.transform.z);
 }
 float3 ForestRotateY(float3 p,float a){
     float c=cos(a),s=sin(a);return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);

@@ -3,12 +3,13 @@
 #include <bit>
 #include <type_traits>
 #include <cmath>
+#include "ForestModels.inc"
 
 namespace OASIS::Forest {
 // Little-endian binary payload, shared with the future Vulkan storage buffers.
 // No pointers or host-dependent size_t. Each group has an independently
 // addressable, contiguous cluster range, suitable for residency by group.
-inline constexpr uint32_t Magic=0x444c4346u,Version=10,Invalid=0xffffffffu;
+inline constexpr uint32_t Magic=0x444c4346u,Version=11,Invalid=0xffffffffu;
 struct Header {
     uint32_t magic=Magic,version=Version,geometryCount{},groupCount{},clusterCount{},nodeCount{},vertexCount{},indexCount{},instanceCount{},speciesCount{},textureSize{},mipCount{},textureLayers{},reserved[3]{};
 };

@@ -106,7 +106,7 @@ template<class Models> inline void PartitionedPopulation::Add(const PlantPage& p
         p.lo[3]=float(p.range[2]);
         i=plant;i.partition=parts.back();
         const auto& b=models[i.species].bounds;
-        const float vertical=i.species==14u?GrassHeight(i.attribute):i.scale;
+        const float vertical=i.species==OASIS_GRASS_MODEL?GrassHeight(i.attribute):i.scale;
         Validate(std::isfinite(vertical)&&vertical>0.f,"forest vertical scale");
         // Same column transform as ForestRotation and the explicit tracing AABB.
         const float cy=std::cos(i.yaw),sy=std::sin(i.yaw),cp=std::cos(i.pitch),sp=std::sin(i.pitch);

@@ -1026,7 +1026,7 @@ FernCoverSources BuildFernCoverSources(SceneData& scene){
     return result;
 }
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
-    std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u));
+    std::vector<OrganicTreeEnvelope> result(TreeRecipeCount(variantsPerSpecies,includeBushy));
     BotanicalBake::Stats stats;
     auto prepare=[&](unsigned s,unsigned v,size_t index){
         const auto recipe=LoadRecipe(s,v,stats);
@@ -1043,29 +1043,25 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
         }
         out.radius+=.25f;out.low-=.10f;out.high+=.15f;
     };
-    for(unsigned v=0;v<variantsPerSpecies;++v)for(unsigned s=0;s<3u;++s)prepare(s,v,size_t(v)*3u+s);
-    if(includeBushy)for(size_t i=0;i<ContinentalExtraRecipes.size();++i){
-        const auto& recipe=ContinentalExtraRecipes[i];prepare(recipe[0],recipe[1],size_t(variantsPerSpecies)*3u+i);
+    for(unsigned i=0;i<result.size();++i){
+        const auto [species,variation]=TreeRecipe(i,includeBushy);
+        prepare(species,variation,i);
     }
     return result;
 }
 std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
     if(!variantsPerSpecies||variantsPerSpecies>UINT32_MAX/3u||(includeBushy&&variantsPerSpecies!=1u))Fail("Invalid botanical variant count");
-    const auto count=size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u);
+    const auto count=TreeRecipeCount(variantsPerSpecies,includeBushy);
     std::vector<OrganicTreeSource> result(count);
     auto& library=scene.canopy;
     library=CanopyLibrary{};
     library.assemblies.reserve(count);
     const auto started=GetTickCount64();
     BotanicalBake::Stats recipes,meshes,atlases;
-    for(uint32_t variation=0;variation<variantsPerSpecies;++variation)
-        for(uint32_t species=0;species<3u;++species){
-            library.species[species].assemblies.push_back(uint32_t(library.assemblies.size()));
-            library.assemblies.push_back(ImportRecipe(library,LoadRecipe(species,variation,recipes)));
-        }
-    if(includeBushy)for(const auto& recipe:ContinentalExtraRecipes){
-        library.species[recipe[0]].assemblies.push_back(uint32_t(library.assemblies.size()));
-        library.assemblies.push_back(ImportRecipe(library,LoadRecipe(recipe[0],recipe[1],recipes)));
+    for(unsigned i=0;i<count;++i){
+        const auto [species,variation]=TreeRecipe(i,includeBushy);
+        library.species[species].assemblies.push_back(i);
+        library.assemblies.push_back(ImportRecipe(library,LoadRecipe(species,variation,recipes)));
     }
     const std::array<XMFLOAT3,3> crowns{{
         {.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}
@@ -1074,16 +1070,16 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
     const auto sampler=uint32_t(scene.samplers.size());scene.samplers.push_back(sampling);
     SamplerData barkSampling{};barkSampling.minFilter=SamplerData::Anisotropic4;
     const auto barkSampler=uint32_t(scene.samplers.size());scene.samplers.push_back(barkSampling);
-    PhotoMaps maturePhoto{},coniferPhoto{},juvenilePhoto{};
+    PhotoMaps maturePhoto{},juvenilePhoto{};
     if(includeBushy){
         maturePhoto=AppendForestPhoto(scene,L"mature");
-        coniferPhoto=AppendForestPhoto(scene,L"conifer");
         juvenilePhoto=AppendForestPhoto(scene,L"juvenile");
         // Preserve the original diffuse, normal and roughness textures. The
         // displacement product is linear R16 and is bound only by SPOM.
-        const PhotoMaps photos[]{maturePhoto,coniferPhoto,juvenilePhoto};
-        const wchar_t* heightNames[]{L"mature-height.img",L"conifer-height.img",L"juvenile-height.img"};
+        const PhotoMaps photos[]{maturePhoto,{},juvenilePhoto};
+        const wchar_t* heightNames[]{L"mature-height.img",nullptr,L"juvenile-height.img"};
         for(unsigned i=0;i<3u;++i){
+            if(!heightNames[i])continue;
             auto height=LoadTexture(AssetPath(L"forest-materials/")+heightNames[i],TextureUse::Height);
             if(!height.width||!height.height||!height.mips||height.format!=DXGI_FORMAT_R16_UNORM)
                 Fail("Forest SPOM displacement texture contract");
@@ -1144,22 +1140,24 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
             BotanicalBake::Save(geometryKey,geometry,meshes);
         }
         uint32_t bark{},foliage{};
-        if(!assembly.variation){
+        if(i==species){
             bark=AppendMaterial(scene,"OrganicForest bark","plant.bark",{1.f,1.f,1.f},.94f);
             // Independent texture products; existing geometry/recipe revisions
             // remain valid. All variants share the species' two bark maps.
             if(includeBushy){
-                BindForestPhoto(scene.materials[bark],species<2u?coniferPhoto:maturePhoto,barkSampler);
+                BindForestPhoto(scene.materials[bark],species<2u?juvenilePhoto:maturePhoto,barkSampler);
                 scene.materials[bark].normalScale=1.65f;
             }
             else for(unsigned channel=0;channel<2u;++channel){
                 const bool normal=channel==1u;
-                const auto key=BotanicalBake::BarkKey(species,normal);
+                const auto key=species<2u?
+                    BotanicalBake::Key(L"botanical-atlases","juvenile-bark-v1/"+std::to_string(species)+(normal?"/normal":"/albedo")):
+                    BotanicalBake::BarkKey(species,normal);
                 const auto format=normal?DXGI_FORMAT_R8G8B8A8_UNORM:DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
                 TextureData map;
                 if(!BotanicalBake::Load(key,map,atlases,[&](const auto& t){return BotanicalBake::Valid(t,format)&&t.normal==normal&&
                     t.width==BotanicalBake::BarkResolution&&t.height==BotanicalBake::BarkResolution&&t.mips==12u;})){
-                    map=BarkAtlas(species,normal);
+                    map=BarkAtlas(species,normal,species<2u);
                     BotanicalBake::Save(key,map,atlases);
                 }
                 auto& wood=scene.materials[bark];
