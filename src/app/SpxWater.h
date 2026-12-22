@@ -5,7 +5,7 @@
 #include "OceanDepth.h"
 
 namespace OASIS::VehicleLab {
-// Depth is independent of the wheel film. The hull sits on the very same
+// Use the same surveyed depth as the soil. The hull sits on the very same
 // displaced triangles as the beach, even near a steep shore.
 inline SpxDynamics::Sample SpxColumn(const PlanetSurface& surface,WorldPoint p){
     if(ActivePlanetSoil)if(const auto* region=ActivePlanetSoil->Flowing()){
@@ -21,7 +21,7 @@ inline SpxDynamics::Sample SpxColumn(const PlanetSurface& surface,WorldPoint p){
         }
     }
     const auto geo=ActiveEarthAtlas->At(p-surface.body.center);
-    const double depth=geo.Regional()?geo.waterDepth:(geo.Water()?EarthFilmDepth():0.f);
+    const double depth=geo.Depth();
     const auto hit=surface.RadialContact(p);
     const double top=hit?surface.body.Altitude(*hit):geo.height;
     return {top-depth,depth};

@@ -18,6 +18,7 @@ struct OceanGeography {
         // bank slope. The stream bed can be steeper than the lake bed.
         if(geo.Regional())return geo.Water()?geo.waterDepth/.28f:geo.bank;
         if(!geo.Water())return -100.f;
+        if(geo.waterDepth>0.f)return 100.f+geo.waterDepth;
         if(geo.biome!=0)return 100.f;
         return 100.f+ActiveEarthAtlas->OceanDepthAt(EarthGeo::Geographic(relative)).value_or(0.f);
     }

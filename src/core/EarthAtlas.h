@@ -2,6 +2,8 @@
 #include "WorldCoordinates.h"
 #include "EarthBiomes.h"
 #include "EarthEnvironment.h"
+#include "WaterSurvey.h"
+#include "OceanDepth.h"
 #include "Kenogami.h"
 #include "MontrealDetail.h"
 #include <algorithm>
@@ -73,6 +75,9 @@ struct EarthSample {
     // pre-existing global coast encoding outside regional hydrography.
     float bank=100.f,waterDepth=0.f;
     EarthCover land=EarthCover::None;
+    WaterBody body{};
+    WaterBed bottom{};
+    EarthBed drowned=EarthBed::Eau;
     bool Regional()const{return bank!=100.f;}
     EarthBed Bed()const{
         if(land!=EarthCover::None){
@@ -91,6 +96,18 @@ struct EarthSample {
         }
     }
     bool Water()const{return Bed()==EarthBed::Eau;}
+    float Depth()const{return waterDepth>0.f?waterDepth:Water()?EarthFilmDepth():0.f;}
+    EarthBed Substrate()const{
+        if(!Water())return Bed();
+        switch(bottom){
+        case WaterBed::Sand:return EarthBed::Sable;
+        case WaterBed::Mud:return EarthBed::BoueAmusante;
+        case WaterBed::Gravel:return EarthBed::Scree;
+        case WaterBed::Rock:return EarthBed::Outcrop;
+        case WaterBed::Peat:return EarthBed::Mousse;
+        default:return drowned;
+        }
+    }
     bool Desert()const{return land==EarthCover::None&&Bed()==EarthBed::Sable;}
     bool Ice()const{return Bed()==EarthBed::Neige;}
     bool Tropical()const{return biome==1;}
@@ -170,6 +187,7 @@ class EarthAtlas {
     EarthEnvironmentGrid environment_;
     MontrealDetail montreal_;
     Kenogami lakes_;
+    WaterSurvey surveys_;
     void LoadCrust(const std::filesystem::path& path){
         std::ifstream in(path,std::ios::binary);
         char magic[8]{};in.read(magic,8);
@@ -236,6 +254,7 @@ public:
     explicit EarthAtlas(const std::filesystem::path& dir):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
         Fingerprint(world_);
         lakes_.Load(dir,fingerprint_);
+        surveys_.Load(dir/"water",fingerprint_);
         LoadCrust(dir/"crust.bin");
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
@@ -265,6 +284,39 @@ public:
     }
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
+        auto s=Base(c,resolveRiver);
+        const auto obs=surveys_.At(c.lat,c.lon);
+        if(obs.body==WaterBody::None&&!s.Water())return s;
+        // Never flood surveyed land or overwrite an active river axis.
+        const bool mapped=s.Regional()||s.riverAxis||s.biome==EarthSample::MontrealMud||s.Ice();
+        if(mapped&&!s.Water())return s;
+        s.body=s.riverAxis?WaterBody::River:s.biome==0?WaterBody::Ocean:
+            s.Regional()?WaterBody::Lake:WaterBody::Open;
+        if(obs.body!=WaterBody::None&&!s.riverAxis){
+            if(obs.body!=WaterBody::Open)s.body=obs.body;
+            if(!s.Water()){
+                if(s.body==WaterBody::Wetland&&obs.depth==0.f)return s;
+                s.drowned=s.Bed();
+                s.land=EarthCover::None;s.facies=EarthFacies::Native;s.duneWeight=0.f;
+                s.biome=s.body==WaterBody::Ocean?0:16;
+            }
+            if(obs.depth>0.f)s.waterDepth=obs.depth;
+            if(obs.bed!=WaterBed::Native)s.bottom=obs.bed;
+        }
+        if(s.bottom==WaterBed::Native){
+            if(s.body==WaterBody::Ocean||s.body==WaterBody::Sea||s.body==WaterBody::DeepLake)
+                s.bottom=WaterBed::Mud;
+            else if(s.body==WaterBody::River||s.body==WaterBody::Wetland||s.body==WaterBody::Lake){
+                if(s.drowned==EarthBed::Eau)s.drowned=world_.At(c,false).Bed();
+                // Missing terrestrial support below a mapped channel uses
+                // the same alluvial recipe as a live river reach.
+                if(s.drowned==EarthBed::Eau)s.drowned=EarthBed::BoueAmusante;
+            }
+        }
+        return s;
+    }
+private:
+    EarthSample Base(EarthGeo::Coord c,bool resolveRiver)const{
         auto s=world_.At(c,resolveRiver);
         if(Kenogami::Inside(c.lat,c.lon)){
             const auto col=lakes_.Query(c.lat,c.lon);
@@ -323,6 +375,7 @@ public:
         if(c.lat>=PolarIceLatitude&&s.biome==0)return {15,.25f}; // static polar sea-ice baseline, not a measured ice map
         return s;
     }
+public:
     const Kenogami& Hydrography()const{return lakes_;}
     EarthEnvironment EnvironmentAt(EarthGeo::Coord c)const{
         const auto s=At(c);

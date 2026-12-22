@@ -17,7 +17,7 @@ int main(int argc,char** argv){
     auto field=[&](WorldPoint radial,Matter::FieldMaterial expected){
         float bank=0.f;
         const auto contact=surface.RadialContact(surface.body.center+radial,OceanGeography::Coast,&bank);
-        assert(contact&&((bank>0.)==(expected==Matter::FieldMaterial::Water)));
+        assert(contact&&((bank>0.)==atlas.At(radial).Water()));
         auto* region=soil.Admit(*contact);
         assert(region);
         const auto k=region->patch.Key(region->Local(*contact));
@@ -37,7 +37,9 @@ int main(int argc,char** argv){
         assert(sand.history.sandFraction==.78&&std::abs(sand.thicknessM-.12)<.00001);
     }
     const auto launch=surface.body.center+K::Berth();
-    field(K::Berth(),Matter::FieldMaterial::Water);
+    const auto lakeSample=atlas.At(K::Berth());
+    assert(lakeSample.Water()&&lakeSample.body==WaterBody::Lake&&lakeSample.Substrate()!=EarthBed::Eau);
+    field(K::Berth(),EarthMatter::Recipe(lakeSample));
     auto* shore=soil.Admit(launch+surface.body.Up(launch)*161.);
     assert(shore);
     unsigned land=0,lake=0;
@@ -47,7 +49,10 @@ int main(int argc,char** argv){
         const auto centre=shore->Radial({(cell.x+.5)*.1,(cell.y+.5)*.1});
         const auto expected=atlas.At(centre);
         assert(shore->patch.FieldAt(cell)==EarthMatter::Recipe(expected));
-        if(expected.Water())++lake;else ++land;
+        if(expected.Water()){
+            assert(std::abs(shore->patch.WaterDepth(cell)-expected.Depth())<.15);
+            ++lake;
+        }else ++land;
     }
     assert(land>40&&lake>40);
     const auto water=SpxColumn(surface,launch);

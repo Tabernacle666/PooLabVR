@@ -99,9 +99,12 @@ public:
         std::shared_ptr<std::vector<GroundTriangle>> ground_=std::make_shared<std::vector<GroundTriangle>>();
         static constexpr size_t RecipeSide=size_t(Side/2.);
         std::array<Matter::FieldMaterial,RecipeSide*RecipeSide> recipes_{};
+        std::vector<float> depths_;
+        std::vector<float> lakeNodes_;
         using CellKey=Matter::SoilCellKey;
         static constexpr int N=20;
         static_assert(RecipeSide*N==Cells);
+        std::map<size_t,std::array<float,N*N>> bankDepth_;
         // Only mixed recipes need per-cell material. Resolve these before
         // publication so contact queries never allocate or touch the atlas.
         using Bank=std::array<Matter::FieldMaterial,N*N>;
@@ -110,6 +113,7 @@ public:
             if(banks_.empty())banks_.resize(recipes_.size());
             auto& bank=banks_[index];
             bank=std::make_unique<Bank>();
+            auto& depths=bankDepth_[index];
             // A signed distance larger than the half-diagonal proves all
             // cell centres in this block are on the same side of the bank.
             for(int j=0;j<N;j+=5)for(int i=0;i<N;i+=5){
@@ -120,6 +124,7 @@ public:
                 for(int v=0;v<5;++v)for(int u=0;u<5;++u){
                     const auto geo=std::abs(mid.bank)>.30?mid:sample(u,v);
                     (*bank)[(j+v)*N+i+u]=EarthMatter::Recipe(geo);
+                    depths[(j+v)*N+i+u]=geo.Depth();
                 }
             }
         }
@@ -234,6 +239,18 @@ public:
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
                 const double d=works?margin(p):INFINITY;
                 if(d< -1.42){recipes_[index]=Matter::FieldMaterial::Gravel;continue;}
+                if(sample.Depth()>0.f){
+                    if(depths_.empty())depths_.resize(recipes_.size());
+                    depths_[index]=sample.Depth();
+                    if(sample.Regional()&&lakeNodes_.empty()){
+                        // Interpolate the metric profile between adjoining recipes.
+                        // Mixed banks below still resolve individual 10 cm columns.
+                        constexpr size_t W=RecipeSide+1;
+                        lakeNodes_.resize(W*W);
+                        for(size_t j=0;j<W;++j)for(size_t i=0;i<W;++i)
+                            lakeNodes_[j*W+i]=atlas_.At(Radial({2.*i,2.*j})).Depth();
+                    }
+                }
                 if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
                 if(d<=1.42){
                     if(banks_.empty())banks_.resize(recipes_.size());
@@ -253,13 +270,28 @@ public:
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
+            if(!depths_.empty()||!bankDepth_.empty())patch.BindDepth([this](CellKey k){
+                if(k.x<0||k.y<0||k.x>=Cells||k.y>=Cells)
+                    return atlas_.At(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})).Depth();
+                const auto i=size_t(k.y/N)*RecipeSide+size_t(k.x/N);
+                if(!bankDepth_.empty())if(auto it=bankDepth_.find(i);it!=bankDepth_.end())
+                    return it->second[(k.y%N)*N+k.x%N];
+                if(depths_.empty()||depths_[i]==0.f)return 0.f;
+                if(lakeNodes_.empty())return depths_[i];
+                constexpr size_t W=RecipeSide+1;
+                const auto n=size_t(k.y/N)*W+size_t(k.x/N);
+                const auto u=float((k.x%N+.5)/N),v=float((k.y%N+.5)/N);
+                const float h=std::lerp(std::lerp(lakeNodes_[n],lakeNodes_[n+1],u),
+                    std::lerp(lakeNodes_[n+W],lakeNodes_[n+W+1],u),v);
+                return h>0.f?h:depths_[i];
+            });
             const auto kind=recipes_.front();
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
             // One chart can straddle both muds and the firm shoreline.
             // Wet and dry columns may share the same physical chart.
             using Material=Matter::FieldMaterial;
-            const bool island=enableTiming&&!timed_&&
+            const bool island=depths_.empty()&&bankDepth_.empty()&&enableTiming&&!timed_&&
                 std::any_of(recipes_.begin(),recipes_.end(),Matter::IslandMud)&&
                 std::all_of(recipes_.begin(),recipes_.end(),[](auto r){
                     return Matter::IslandMud(r)||r==Material::Water;
@@ -463,7 +495,7 @@ public:
             const double h=soil.GridHeight(v);
             // The native mesh is the air/water interface. Keep the lowered
             // hard floor in the contact solver only, including at tile seams.
-            if(patch.FieldAt(v)==Matter::FieldMaterial::Water)return std::max(0.,h);
+            if(patch.WaterSurface(v))return std::max(0.,h);
             // The opaque slurry masks the submerged rut. Keep the displaced
             // banks and the true bed under the wheels. Test the four touching
             // columns so adjacent meshes agree even at a material boundary.
@@ -799,8 +831,8 @@ public:
         const auto& edits=active_->Leaves();
         if(auto i=edits.find(key);i!=edits.end())return i->second;
         // The water interface is already drawn by the native terrain.
-        // Its rigid submerged support never needs a moving 2 m cut.
-        if(active_->patch.FieldAt(cell)==Matter::FieldMaterial::Water)return {};
+        // Its submerged support never needs a moving 2 m cut.
+        if(active_->patch.WaterSurface(cell))return {};
         if(previous&&previous->region==active_->key&&previous->key==key)return previous;
         auto leaf=std::make_shared<Leaf>();
         active_->FillLeaf(key,*leaf);

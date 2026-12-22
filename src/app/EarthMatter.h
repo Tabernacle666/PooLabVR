@@ -32,7 +32,7 @@ public:
         return {2*a+unsigned(k<0),{index(Coord(p,(a+1)%3)*scale),index(Coord(p,(a+2)%3)*scale)}};
     }
     static Material Recipe(EarthSample geo){
-        switch(geo.Bed()){
+        switch(geo.Substrate()){
         case EarthBed::Strand:return Material::Strand;
         case EarthBed::Scree:return Material::Scree;
         case EarthBed::Outcrop:return Material::Outcrop;
@@ -82,6 +82,9 @@ public:
                 const auto d=Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius);
                 return RecipeAt(d,atlas);
             },true);
+            patch->BindDepth([&atlas,face](Matter::SoilCellKey k){
+                return atlas.At(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius)).Depth();
+            });
             pages_[face]=std::move(patch);
         }
     }

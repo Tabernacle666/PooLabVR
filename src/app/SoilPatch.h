@@ -457,6 +457,14 @@ public:
         if(fieldProvider_)return fieldProvider_(x,z);
         return (*fieldMap_)[size_t(z*fieldWidth_+x)];
     }
+private:
+    std::function<float(SoilCellKey)> depth_;
+public:
+    void BindDepth(std::function<float(SoilCellKey)> f){depth_=std::move(f);}
+    bool WaterSurface(SoilCellKey k)const{
+        if(river_&&river_(k,false)>=0.)return false;
+        return depth_?depth_(k)>0.f:FieldAt(k)==FieldMaterial::Water;
+    }
     void BindRiver(std::function<double(SoilCellKey,bool)> sample){river_=std::move(sample);}
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{
         if(river_&&river_(k,true)>=0.)return FieldMaterial::PlanetMud;
@@ -479,6 +487,7 @@ public:
         // A river chart already supplies the physical bed and both banks.
         // Do not lower them again by the atlas water film.
         if(river_&&river_(Key({x,z}),false)>=0.)return 0.;
+        if(nativeRelief_&&depth_)return -depth_(Key({x,z}));
         if(nativeRelief_)return FieldAt(Key({x,z}))==FieldMaterial::Water?-EarthFilmDepth():0.;
         x/=FieldTileM;z/=FieldTileM;
         const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
@@ -587,10 +596,11 @@ public:
     }
     double NativeDepth(SoilCellKey k)const{
         if(river_)if(const double depth=river_(k,false);depth>=0.)return depth;
+        if(depth_){const auto h=depth_(k);return h>0.?std::max(0.,h-SurfaceRelief(k)):0.;}
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
-    bool IsPool(SoilCellKey k)const{if(HasField())return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
+    bool IsPool(SoilCellKey k)const{if(depth_)return WaterDepth(k)>0.;if(HasField())return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
     bool IsAsphalt(SoilCellKey k)const{if(HasField())return FieldAt(k)==FieldMaterial::Asphalt;const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
     bool FlatReceptionBase(SoilCellKey k)const{return (expanded_||forgivingField_)&&InMatterDomain(k);}
     bool LocalReception()const noexcept{return expanded_||forgivingField_;}
