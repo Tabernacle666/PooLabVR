@@ -230,6 +230,10 @@ public:
     static constexpr bool SupportsHandLamp=false;
     WorldPoint Heading()const{return road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);}
     GT94::Navigator& Navigation() requires(gt){return driver.nav;}
+    void SeatOffsets(double z,double h) requires(gt){
+        driver.console.forwardCm=int(std::lround(z*100.));
+        driver.console.heightCm=int(std::lround(h*100.));
+    }
     const GT94::Console& Dashboard()const{return driver.console;}
     XMFLOAT2 PadLook()const{return {float(rig.input.lookX),float(rig.input.lookY)};}
     void WheelView(bool& exterior)const{rig.View(exterior,d.speed,true);}
@@ -374,7 +378,7 @@ public:
             }
             else{
                 const auto previousDevice=rig.input.device;
-                rig.Update(G27::Read(),dt,d.speed,d.gear,gt?6:4,gt&&driver.console.selected==GT94::Rescue,gt&&driver.console.mapOpen,gt);
+                rig.Update(G27::Read(),dt,d.speed,d.gear,gt?6:4,gt&&driver.console.selected==GT94::Rescue,gt&&driver.console.PanelOpen(),gt);
                 // A background USB probe can outlast the report timeout.
                 // Never zero the Quest wheel when an unrelated device disappears.
                 if(previousDevice&&previousDevice!=rig.input.device)parking=false;
@@ -398,14 +402,15 @@ public:
         if(active&&Seated()){
             const auto input=f.Vector(a.move);
             double gas=f.Analog(a.secondary,1),reverse=f.Analog(a.primary,0);
-            const bool gripping=std::max(f.Analog(a.grab,0),f.Analog(a.grab,1))>=.10f;
+            const bool gripping=std::max(f.Analog(a.grab,0),f.Analog(a.grab,1))>=.10f||
+                (gt&&driver.releaseTime>0.);
             physical=rig.driving&&!rig.input.pad&&!gripping;
             const bool pad=rig.driving&&rig.input.pad&&gas<.05&&reverse<.05&&!gripping;
             if(physical||pad){gas=rig.input.gas;reverse=rig.input.brake;}
             if constexpr(gt){
                 driver.Hands(f,camera,dt);
                 if(physical||pad)driver.wheel=rig.Steering();
-                if(driver.Input(f,road,d,rig,event==VehicleInteraction::Event::Feature)){
+                if(driver.Input(f,road,d,rig,event==VehicleInteraction::Event::Feature,dt)){
                     for(auto& tyre:wheels)tyre={};
                     timeLeft=0.;
                 }
@@ -449,10 +454,10 @@ public:
                     nextDriveLog=1.;
                     char line[360];
                     std::snprintf(line,sizeof line,
-                        "GT94 source=%s mode=%s gate=%d gear=%d kmh=%.1f rpm=%.0f gas=%.3f brake=%.3f clutchPedal=%.3f lock=%.2f torqueNm=%.1f boostBar=%.2f grade=%.3f soilN=%.0f grip=%.2f\r\n",
+                        "GT94 source=%s mode=%s gate=%d gear=%d kmh=%.1f rpm=%.0f gas=%.3f brake=%.3f clutchPedal=%.3f lock=%.2f torqueNm=%.1f boostBar=%.2f grade=%.3f soilN=%.0f grip=%.2f wheel=%.3f steer_rad=%.3f hands=%u\r\n",
                         driver.console.state[GT94::Drive]?"crt":physical?"g27":pad?"pad":"quest",
                         rig.manual?"H":rig.hold>0.?"paddle":"auto",rig.input.Gate(),d.gear,d.speed*3.6,d.rpm,
-                        d.throttle,d.brake,rig.input.clutch,d.lock,d.torqueNm,d.boost,-std::tan(road.support.pitch),d.drag,d.adhesion);
+                        d.throttle,d.brake,rig.input.clutch,d.lock,d.torqueNm,d.boost,-std::tan(road.support.pitch),d.drag,d.adhesion,driver.wheel,d.steer,driver.held);
                     DiagnosticLine(line);
                 }
             }

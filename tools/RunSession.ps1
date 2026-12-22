@@ -145,17 +145,12 @@ try {
         if ($Mode -eq 'beta' -and !$Mg2Review) {
             # Only integrated runtime assets are staged; laboratory vehicles stay out.
             Remove-Item Env:OASIS_FABLES_ASSET, Env:OASIS_BIKE_GLB, Env:OASIS_ROCKSTAR_GLB -ErrorAction SilentlyContinue
-            if ($PlanetBenchmarkKm -gt 0) {
-                Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_BERCO48_GLB -ErrorAction SilentlyContinue
-            } else {
-                $fourtrax = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax
-                $env:OASIS_FOURTRAX_GLB = $fourtrax.Model
-                $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
-                if ($env:OASIS_EARTH_LEGACY -ne '1') {
-                    foreach ($kind in @('bike','bigred','spx','gt94')) {
-                        $asset = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $kind
-                        [Environment]::SetEnvironmentVariable(('OASIS_'+$kind.ToUpperInvariant()+'_GLB'), $asset.Model, 'Process')
-                    }
+            Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_BERCO48_GLB, Env:OASIS_MUNICIPAL_GLB, Env:OASIS_SPX_GLB, Env:OASIS_F190_GLB, Env:OASIS_GT94_GLB -ErrorAction SilentlyContinue
+            if ($PlanetBenchmarkKm -le 0) {
+                if ($env:OASIS_EARTH_LEGACY -eq '1') {
+                    $env:OASIS_FOURTRAX_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax).Model
+                } else {
+                    $env:OASIS_GT94_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle gt94).Model
                 }
             }
             if (($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -eq '1') -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {

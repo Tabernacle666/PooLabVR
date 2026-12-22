@@ -94,6 +94,20 @@ struct Navigator {
     void Text(unsigned row,const char* text){
         for(unsigned i=0;i<16&&text[i];++i)screen[44+row*4+i/4]|=uint32_t(text[i])<<(8*(i%4));
     }
+    void DrawOptions(const Console& c){
+        screen={};
+        screen[42]=512u|unsigned(c.option);
+        char line[24];
+        std::snprintf(line,sizeof(line),"SIEGE  %3d CM",c.forwardCm);
+        Text(0,line);
+        std::snprintf(line,sizeof(line),"TETE   %3d CM",c.heightCm);
+        Text(1,line);
+        Text(2,"CARTE");
+        Text(3,"RETOUR");
+        Text(4,c.option==Console::SeatDepth?"RECUL    AVANCE":
+               c.option==Console::EyeHeight?"BAS        HAUT":
+               c.option==Console::Navigation?"A  OUVRIR":"A  FERMER");
+    }
     void Draw(const RoadView& v,Console& console,double dt){
         Select(console.mapX,console.mapY,v);
         console.mapX=console.mapY=0;

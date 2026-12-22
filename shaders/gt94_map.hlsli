@@ -17,15 +17,12 @@ float3 Gt94Map(float2 uv,bool icon){
     const float3 black=float3(.014f,.006f,.003f);
     if(icon){
         float2 p=uv*float2(52,55);
-        float x=clamp(p.x,7.f,45.f);
-        float fold=abs(x-26.f)-9.5f;
-        float2 q=float2(p.x,p.y+fold*.39f);
-        float v=GtBox(q-float2(26,22),float2(19,14));
-        v=max(v,GtStroke(p,float2(20,10),float2(20,37),.7f));
-        v=max(v,GtStroke(p,float2(32,7),float2(32,34),.7f));
-        v=max(v,GtStroke(p,float2(10,29),float2(28,16),1.1f));
-        v=max(v,GtStroke(p,float2(28,16),float2(42,22),1.1f));
-        return black+amber*max(v,Word(p,float2(9,43),uint4(0x0050414du,0,0,0),2.f));
+        // OPTIONS / SIEGE / CARTE
+        float v=Word(p,float2(2,5),uint4(0x4954504fu,0x00534e4fu,0,0),1.16f);
+        if(abs(p.y-17.f)<.6f)v=.65f;
+        v+=Word(p,float2(5,23),uint4(0x47454953u,0x45u,0,0),1.46f);
+        v+=Word(p,float2(5,39),uint4(0x54524143u,0x45u,0,0),1.46f);
+        return black+amber*v;
     }
     const float2 p=uv*float2(192,128);
     const uint4 meta=gt94Map[10];
@@ -33,6 +30,21 @@ float3 Gt94Map(float2 uv,bool icon){
     const bool follow=(meta.z&255u)==0u;
     const float scan=.89f+.11f*cos(3.14159265f*p.y);
     float v=0.f;
+    [branch]if((meta.z&512u)!=0u){
+        // Four large amber rows and a contextual legend on the existing CRT.
+        const uint row=min(3u,(uint)(p.y/25.f));
+        const bool selected=row==(meta.z&3u);
+        if(p.y<100.f){
+            const float top=25.f*float(row);
+            const float ink=Word(p,float2(11,top+5),gt94Map[11u+row],2.2f);
+            const bool bar=selected&&p.x>3.f&&p.x<189.f&&p.y>top+1.f&&p.y<top+24.f;
+            v=bar?1.15f*(1.f-ink):ink*.92f;
+        }else{
+            v=Word(p,float2(8,107),gt94Map[15],2.f);
+            if(p.y<101.f)v=.6f;
+        }
+        return black+amber*(v*scan);
+    }
     [branch]if(p.y<18.f){
         v=Word(p,float2(5,3),gt94Map[11],1.6f);
         v+=Word(p,float2(101,3),gt94Map[14],1.55f);

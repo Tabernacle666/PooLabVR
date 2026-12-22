@@ -230,7 +230,7 @@ void StandardVrInput::PrepareArrival(){
     if(ActivePlanetSoil)ActivePlanetSoil->Admit(arrival->site);
     building_->ResetVrBody();
     earthFlight_.BeginLanding(body,head,arrival->site);
-    DiagnosticLine("earth_arrival=begin seconds=3 vehicle=fourtrax idle=1\r\n");
+    DiagnosticLine("earth_arrival=begin seconds=3 vehicle=none\r\n");
 }
 
 void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){

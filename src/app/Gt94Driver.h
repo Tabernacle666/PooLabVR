@@ -32,7 +32,7 @@ struct Gt94Driver {
     double station{},remaining{},factor=1.,wheel{},lift{};
     bool exterior=true,onRoute{};
     unsigned held{};
-    double previousAngle{};
+    double previousAngle{},releaseTime{};
     std::vector<bool> visible;
     std::array<unsigned,84> segments{};
     std::array<unsigned,16> dots{};
@@ -60,11 +60,11 @@ struct Gt94Driver {
     }
     void ClearControls(){
         console.state[GT94::Drive]=0;
-        held=0;wheel=0.;factor=1.;
+        held=0;wheel=releaseTime=0.;factor=1.;
     }
     void Reset(const PlanetRoad& road){
-        held=0;wheel=lift=0.;
-        nav={};console={};console.state[GT94::Lights]=1;
+        held=0;wheel=lift=releaseTime=0.;
+        nav={};console={};console.selected=GT94::MapTile;console.state[GT94::Lights]=1;
         trip={};factor=1.;
         const auto loc=Canada::At(road.origin-road.surface.body.center);
         station=loc.station;onRoute=loc.Distance()<250.;
@@ -89,7 +89,11 @@ struct Gt94Driver {
         else if(grip)angle=(grip==1?1.:-1.)*p[grip==1?0:1].y/.17;
         if(grip&&held==grip)
             wheel=std::clamp(wheel+std::remainder(angle-previousAngle,2.*std::numbers::pi)/1.18,-1.,1.);
-        if(!grip)wheel*=std::exp(-dt*5.);
+        // On some frames both the grip axis and pose disappear together.
+        // Re-anchor the hand on its return without snapping the rack to zero.
+        if(grip)releaseTime=.12;
+        else if(releaseTime>0.)releaseTime=std::max(0.,releaseTime-dt);
+        else wheel*=std::exp(-dt*5.);
         held=grip;previousAngle=angle;
     }
     void Place(PlanetRoad& road,CanadaDrive& d){
@@ -106,7 +110,7 @@ struct Gt94Driver {
         road.support.pitch=float(-std::atan2(rise,ahead-behind));road.support.roll=0.f;
         remaining=path.back().station-station;onRoute=true;
     }
-    bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d,const G27::Controls& rig,bool back){
+    bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d,const G27::Controls& rig,bool back,double dt){
         const auto& a=StandardVrActions();
         auto v=f.Vector(a.move);
         const int previous=console.state[GT94::Drive];
@@ -117,7 +121,7 @@ struct Gt94Driver {
         const bool confirm=f.Down(a.vehicleRearBrake,1)&&
             (console.selected!=GT94::Rescue||std::abs(d.speed)<.2);
         const bool rescue=console.Input(blockStick?float(rig.dx):v.x,blockStick?float(rig.dy):v.y,
-            confirm||click||rig.rescue,back||rig.Edge(G27::Ignition));
+            confirm||click||rig.rescue,back||rig.Edge(G27::Ignition),dt);
         if(console.mapOpen&&!wasOpen){
             nav.group=GT94::Navigator::Follow;nav.index=0;nav.width=0.;
         }
@@ -176,7 +180,7 @@ struct Gt94Driver {
         lift+=std::clamp(double(state[GT94::Lights]>=2)-lift,-dt*3.,dt*3.);
         XMStoreFloat4(&nodes[lids].pose.q,XMQuaternionRotationRollPitchYaw(float((lift-1.)*.61),0,0));
         visible[bulbs]=lift>.96;
-        const bool open=console.mapOpen;
+        const bool open=console.PanelOpen();
         visible[mapPanel]=open;
         visible[mapIcon]=visible[cursor]=visible[artwork]=!open;
         for(unsigned i=0;i<7;++i)for(int j=0;j<5;++j)if(states[i][j])visible[states[i][j]]=!open&&state[i]==j;
@@ -203,7 +207,8 @@ struct Gt94Driver {
         const auto forward=road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);
         const auto right=road.right*std::cos(d.yaw)-road.forward*std::sin(d.yaw);
         const GT94::RoadView view{road.origin-road.surface.body.center,forward,right,station,std::abs(d.speed)*factor,onRoute};
-        if(open)nav.Draw(view,console,dt);
+        if(console.optionsOpen)nav.DrawOptions(console);
+        else if(console.mapOpen)nav.Draw(view,console,dt);
         const double range=view.ClusterRange();
         for(unsigned i=0;i<dots.size();++i){
             const double s=station+range*i/16.;

@@ -21,15 +21,49 @@ struct Console {
     bool neutral=true,held=false;
     bool mapOpen{},details{};
     int mapX{},mapY{};
+    // Bottom right CRT tile. Every command is sequential, including repeat.
+    enum Option { SeatDepth, EyeHeight, Navigation, Return, OptionCount };
+    bool optionsOpen{};
+    int option=SeatDepth,forwardCm{},heightCm{},repeatDirection{};
+    double repeatTime{};
+    bool PanelOpen()const{return mapOpen||optionsOpen;}
+    void Options(double x,double y,bool edge,bool back,double dt){
+        if(back||edge){
+            mapOpen=!back&&option==Navigation;
+            optionsOpen=false;neutral=false;repeatDirection=0;
+            return;
+        }
+        const double magnitude=std::max(std::abs(x),std::abs(y));
+        if(magnitude<.32){neutral=true;repeatDirection=0;return;}
+        const bool horizontal=std::abs(x)>std::abs(y);
+        const int direction=x>0?1:-1;
+        if(neutral&&magnitude>.55){
+            neutral=false;
+            if(!horizontal){
+                option=(option+(y>0?-1:1)+OptionCount)%OptionCount;
+                return;
+            }
+            repeatDirection=direction;
+            repeatTime=.47;
+        }else{
+            if(!horizontal||direction!=repeatDirection||magnitude<.45){repeatDirection=0;return;}
+            repeatTime-=dt;
+            if(repeatTime>0.)return;
+            repeatTime=.105;
+        }
+        if(option==SeatDepth)forwardCm=std::clamp(forwardCm+direction,-30,30);
+        if(option==EyeHeight)heightCm=std::clamp(heightCm+direction,-25,25);
+    }
     Opening Glass()const{return static_cast<Opening>(state[Windows]);}
     bool SidesOpen()const{return Glass()==Opening::Side||Glass()==Opening::All;}
     bool RoofOpen()const{return Glass()==Opening::TTop||Glass()==Opening::All;}
     // x,y: left stick. aDown: physical A, sampled once per input frame.
     // Only a rising A edge activates a tile. A true return is a rescue request.
-    bool Input(double x,double y,bool aDown,bool back=false) {
+    bool Input(double x,double y,bool aDown,bool back=false,double dt=0.) {
         mapX=mapY=0;
         const bool edge=aDown&&!held;
         held=aDown;
+        if(optionsOpen){Options(x,y,edge,back,dt);return false;}
         if(mapOpen&&back){mapOpen=details=false;neutral=false;return false;}
         const double magnitude=std::max(std::abs(x),std::abs(y));
         if(magnitude<.32)neutral=true;
@@ -50,7 +84,7 @@ struct Console {
         if(!edge)return false;
         if(selected==MapTile){
             if(mapOpen)details=!details;
-            else mapOpen=true;
+            else{optionsOpen=true;option=SeatDepth;neutral=false;repeatDirection=0;}
             return false;
         }
         if(selected==Rescue){state[Drive]=0;return true;}

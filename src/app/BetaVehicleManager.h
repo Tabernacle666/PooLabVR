@@ -225,7 +225,7 @@ class BetaVehicleManager {
                     render.tyreHeat[identity_]=warmth_.Update(render.time,session_.TyreWork(),session_.Seated());
             }
             if constexpr(requires{session_.Navigation();}){
-                if(session_.Dashboard().mapOpen)render.gt94Map=session_.Navigation().screen;
+                if(session_.Dashboard().PanelOpen())render.gt94Map=session_.Navigation().screen;
             }
             const auto lampOrigin=render.roadOrigin;
             const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
@@ -391,7 +391,7 @@ class BetaVehicleManager {
     VehicleLab::VehicleLook look_{};
     VehicleLab::SeatAdjustment seat_{};
     int64_t lastView_{};
-    bool auxiliary_{},stickUsed_{},waitNeutral_{},exterior_=true;
+    bool exterior_=true,optionsLast_{};
     void UpdateView(FrameInput& frame,XMFLOAT4X4& out,double dt){
         // Strip only the anchor, preserving lean, suspension and the tracked HMD.
         // Keep Earth-scale translation in double precision throughout.
@@ -407,7 +407,7 @@ class BetaVehicleManager {
         const WorldPoint north{east.y*up.z-east.z*up.y,east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x};
         const auto bearing=std::atan2(EarthGeo::Dot(nose,east),EarthGeo::Dot(nose,north));
         const auto slope=std::asin(std::clamp(double(EarthGeo::Dot(nose,up)),-1.,1.));
-        auto stick=(auxiliary_||waitNeutral_)?XMFLOAT2{}:frame.Vector(StandardVrActions().turn);
+        auto stick=frame.Vector(StandardVrActions().turn);
         if(auto* car=RiderGT();car&&std::hypot(stick.x,stick.y)<.2f)stick=car->PadLook();
         const auto key=[](int k){return int((GetAsyncKeyState(k)&0x8000)!=0);};
         look_.Step(dt,bearing,slope,rider_->ViewSpeed(),stick.x+key(VK_RIGHT)-key(VK_LEFT),
@@ -472,40 +472,22 @@ class BetaVehicleManager {
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
         :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
-        if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
-            fourTrax_=true;
-            bigRedTuning_=VehicleLab::FactoryFourTrax;
-            auto quad=std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night);
-            quad_=quad.get();slots_.push_back(std::move(quad));
-        }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
-        if(EarthFreeRoam())centre_=building.Territory().Body().center;
-        if(EarthFreeRoam()&&GetEnvironmentVariableW(L"OASIS_SPX_GLB",nullptr,0)){
-            using namespace VehicleLab;
-            auto bay=[&](double x,double z=-38.){
-                const auto& body=building.Territory().Body();
-                const auto p=body.center+Yard::Point(x,z);
-                return XMFLOAT3{float(p.x),float(p.y),float(p.z)};
-            };
-            slots_.push_back(std::make_unique<Model<BikeSession>>(scene,building,bay(6),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
-            slots_.push_back(std::make_unique<Model<BigRedSession>>(scene,building,bay(-6),L"OASIS_BIGRED_GLB",3u,FactoryBigRed,night));
-            if(GetEnvironmentVariableW(L"OASIS_GT94_GLB",nullptr,0)){
-                auto gt=std::make_unique<Model<Pomona>>(scene,building,bay(-3),L"OASIS_GT94_GLB",4u,bigRedTuning_,night);
-                pomona_=gt.get();slots_.push_back(std::move(gt));
-                DiagnosticLine("GT94 ready: Montreal bay -3, -38\r\n");
-            }
-            slots_.push_back(std::make_unique<Model<SpxSession>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",8u,bigRedTuning_,night));
-            spx_=slots_.back().get();
-            if(fourTrax_){
-                slots_.push_back(std::make_unique<Model<FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",9u,workQuadTuning_,night));
-                workQuad_=slots_.back().get();
-            }
-            auto craft=std::make_unique<Model<Watercraft>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",7u,bigRedTuning_,night);
-            watercraft_=craft.get();craft->visible=false;slots_.push_back(std::move(craft));
-        }else if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
-        if(EarthFreeRoam()&&GetEnvironmentVariableW(L"OASIS_MUNICIPAL_GLB",nullptr,0)){
-            auto machine=std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,
-                L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night);
-            machine->visible=true;municipal_=machine.get();slots_.push_back(std::move(machine));
+        if(EarthFreeRoam()){
+            centre_=building.Territory().Body().center;
+            const auto p=centre_+Yard::Point(-3.,-38.);
+            const XMFLOAT3 bay{float(p.x),float(p.y),float(p.z)};
+            auto gt=std::make_unique<Model<Pomona>>(scene,building,bay,L"OASIS_GT94_GLB",4u,bigRedTuning_,night);
+            pomona_=gt.get();slots_.push_back(std::move(gt));
+            DiagnosticLine("GT94 ready: Montreal bay -3, -38\r\n");
+        }else{
+            // Legacy non-planet laboratory keeps its own controls and assets.
+            if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
+                fourTrax_=true;
+                bigRedTuning_=VehicleLab::FactoryFourTrax;
+                auto quad=std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night);
+                quad_=quad.get();slots_.push_back(std::move(quad));
+            }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
+            if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         }
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
@@ -517,6 +499,7 @@ public:
     }
     bool AwaitArrival(const Planet& body,const EarthArrival& arrival){
         if(rider_||slots_.empty())return false;
+        if(pomona_)return true; // On foot. Keep the GT at its actual parking position.
         switch(arrival.vehicle){
         case ArrivalVehicle::FourTrax:{
             const VehicleLab::RoadPose pose{body.Up(arrival.parking)*Planet::Radius,arrival.right,0.};
@@ -620,38 +603,24 @@ public:
             const bool was=target->Mounted(),seated=target->Seated();
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
             const double viewDt=lastView_?std::clamp(double(frame.targetDisplayTime-lastView_)*1.e-9,0.,.15):0.;
-            const bool active=seated&&raw&&frame.focused;
-            const bool modifier=active&&frame.Down(a.recenter,0);
-            const bool adjust=modifier&&RiderGT()&&std::abs(target->ViewSpeed())<.12;
-            if(adjust){
-                exterior_=false;
-                const auto move=frame.Vector(a.move);
-                seat_.Move(viewDt,move.y,move.x);
-                vehicleFrame.State(a.move).vector={};
-            }else if(seat_.dirty&&!seat_.Save()){
-                DiagnosticLine("vehicle_seat=save_failed\r\n");
-                seat_.dirty=false;
-            }
-            // L3 + right stick operates gears/implements. A tap still calibrates.
-            const bool tools=active&&!RiderTour();
-            const auto right=frame.Vector(a.turn);
-            const bool deflected=std::hypot(right.x,right.y)>.18f;
-            if(tools){
-                vehicleFrame.State(a.recenter).pressed[0]=auxiliary_&&!modifier&&!stickUsed_;
-                if(modifier&&deflected)stickUsed_=true;
-                if(!modifier)stickUsed_=false;
-            }
-            waitNeutral_=tools&&!modifier&&deflected&&(auxiliary_||waitNeutral_);
-            auxiliary_=tools&&modifier;
-            if(!auxiliary_)vehicleFrame.State(a.turn).vector={};
+            // The physical driver sees the original controls. No camera modifier.
+            auto* car=RiderGT();
+            if(car)car->SeatOffsets(seat_.forward,seat_.height);
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
+            if(car){
+                const auto& crt=car->Dashboard();
+                if(crt.optionsOpen&&!optionsLast_)exterior_=false;
+                optionsLast_=crt.optionsOpen;
+                if(seat_.Set(crt.forwardCm,crt.heightCm)&&!seat_.Save())
+                    DiagnosticLine("vehicle_seat=save_failed\r\n");
+            }else optionsLast_=false;
             if(target->Seated()||(was&&seated&&!target->Mounted()))
                 frame.trackingResidual=vehicleFrame.trackingResidual;
             if(target->Mounted()){
                 if(!was){boardFrom_=walking;boardOrigin_=walkingOrigin;}
                 rider_=target;owns=true;
-                if(!seated){look_={};stickUsed_=waitNeutral_=false;}
-                if(target->Seated()&&raw&&frame.focused){
+                if(!seated)look_={};
+                if(RiderGT()&&target->Seated()&&raw&&frame.focused){
                     UpdateView(frame,out,seated?viewDt:0.);
                     lastView_=frame.targetDisplayTime;
                 }else lastView_=0;

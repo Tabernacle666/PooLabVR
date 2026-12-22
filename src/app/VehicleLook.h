@@ -39,13 +39,11 @@ struct SeatAdjustment {
             forward=z;height=h;
         }
     }
-    void Move(double dt,double z,double h){
-        const auto move=[&](double& value,double axis,double limit){
-            if(std::abs(axis)<=.25)return;
-            value=std::clamp(value+.12*dt*axis,-limit,limit);
-            dirty=true;
-        };
-        move(forward,z,.30);move(height,h,.25);
+    bool Set(int z,int h){
+        if(std::lround(forward*100)==z&&std::lround(height*100)==h)return false;
+        forward=z/100.;height=h/100.;
+        dirty=true;
+        return true;
     }
     bool Save(){
         if(!dirty||file.empty())return true;
