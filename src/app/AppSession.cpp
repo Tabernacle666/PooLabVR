@@ -2280,7 +2280,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=Yard::North()-up*.12;
+        const auto look=(BridgeTrial::enabled?BridgeTrial::Frame(building.Territory().Body()).north:Yard::North())-up*.12;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
         return SolarLookAt(eye,Add(eye,{float(look.x),float(look.y),float(look.z)}));
     }
@@ -3673,7 +3673,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 auto right=EarthFreeRoam()?EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon):WorldPoint{1,0,0};
                 right=right*(1./right.Length());
                 const auto forward=cross(right,up);
-                const float distance=vehicles->RiderTruck()?9.f:4.5f;
+                const float distance=(vehicles->RiderTruck()||vehicles->RiderMunicipal())?9.f:4.5f;
                 const float horizontal=distance*std::cos(bigRedOrbitPitch);
                 const float orbitHeading=-float(look.yaw);
                 const auto offset=right*(horizontal*std::sin(orbitHeading))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(orbitHeading));
@@ -4152,6 +4152,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
     Lamar::population=0;Sweni::visit=false;
     MarineSurvey::enabled=false;
+    BridgeTrial::enabled=false;
     KenoMode=KenoPass::Beach;
     FirstPlanetReception=betaMode;
     PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
@@ -4216,6 +4217,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         }
         PlanetComposition=(KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
+        BridgeTrial::enabled=UrbanReception()&&KenoMode==KenoPass::Works;
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
@@ -4426,6 +4428,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
                 }
             }
             else building->Install(*campusScene,world,mg2Review?nullptr:(worktop?&*worktop:nullptr),pbr?&*pbr:nullptr,mg2Review);
+            if(BridgeTrial::enabled)building->InstallBridgeHamlet(world);
             if(betaMode&&!mg2Review&&!FirstPlanetReception&&!building->MudExperiment())building->InstallGhostAssets(*campusScene);
             if(mg2Catalog&&LaunchSessionMode()==SessionMode::Chokepoint)
                 for(const auto& letter:building->Letters())letter->WriteLeanInventory(*mg2Catalog);

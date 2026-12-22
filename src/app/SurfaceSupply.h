@@ -147,6 +147,12 @@ class SurfaceSupply {
             if(!pressureCenter_)pressureCenter_=eye;
             // Evict visual copies only. Fresh contacts outrank old work.
             const auto older=[](const auto& a,const auto& b){
+                // The bed and deck replace native terrain. Evicting one half
+                // would expose the original ground through the excavation.
+                const auto pinned=[](const auto& item){
+                    return std::get<0>(item.first.second).layer!=BridgeTrial::Layer::Planet;
+                };
+                if(pinned(a)!=pinned(b))return !pinned(a);
                 if(a.second.lastChange!=b.second.lastChange)return a.second.lastChange<b.second.lastChange;
                 return a.second.distance>b.second.distance;
             };
@@ -339,6 +345,41 @@ class SurfaceSupply {
         if(EarthFreeRoam())Yard::Surface(surface.body,x,y,z,draw);
         else draw(x,y,z,0.f);
     }
+    // The plate has no second top face. The normal 10 cm soil mesh above
+    // the backing carries gravel and is replaced by the usual edit publisher.
+    static void DeckBacking(const PlanetSurface& surface,Batch& batch,const Leaf& leaf){
+        using namespace BridgeTrial;
+        const double x=leaf.key.x*2.-EarthSoilAdmission::Side*.5;
+        const double z=leaf.key.y*2.-EarthSoilAdmission::Side*.5;
+        if(x< -HalfSpan||x>=HalfSpan)return;
+        const auto point=[&](double dx,double dz,double offset){
+            const Matter::Tangent2 uv{x+dx+EarthSoilAdmission::Side*.5,z+dz+EarthSoilAdmission::Side*.5};
+            const auto at=leaf.Position(uv,0.);
+            const auto grade=surface.RadialContact(at).value_or(at);
+            return grade+surface.body.Up(grade)*offset;
+        };
+        const auto face=[&](WorldPoint a,WorldPoint b,WorldPoint c,WorldPoint d){
+            const auto u=b-a,v=c-a;
+            const auto normal=BridgeTrial::Unit({u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x});
+            for(auto p:{a,b,c,a,c,d})AppendVertex(surface,batch,p,68.f,normal,-100.f);
+        };
+        const auto a=point(0,0,-.50),b=point(2,0,-.50),c=point(2,2,-.50),d=point(0,2,-.50);
+        face(a,b,c,d);
+        if(z==-HalfWidth)face(a,point(0,0,0),point(2,0,0),b);
+        if(z+2.==HalfWidth)face(d,c,point(2,2,0),point(0,2,0));
+        // One transverse rib per module. The two identical end shoes sit
+        // on the solid, sloping faces of the excavation.
+        const auto rib=[&](double l,double r,double bottom){
+            const auto u=point(l,0,bottom),v=point(r,0,bottom),w=point(r,2,bottom),t=point(l,2,bottom);
+            const auto U=point(l,0,-.50),V=point(r,0,-.50),W=point(r,2,-.50),T=point(l,2,-.50);
+            face(u,v,w,t);face(u,t,T,U);face(v,V,W,w);
+            if(z==-HalfWidth)face(u,U,V,v);
+            if(z+2.==HalfWidth)face(t,w,W,T);
+        };
+        if(x==-HalfSpan)rib(1.,2.,-1.70);
+        else if(x+2.==HalfSpan)rib(0.,1.,-1.70);
+        else if((int(x+HalfSpan)%Module)==0)rib(0.,.22,-.76);
+    }
     static bool SameBorder(const Leaf& a,const Leaf& b){
         for(int i=0;i<=20;++i)
             for(int j:{i,420+i,i*21,i*21+20})
@@ -371,10 +412,18 @@ class SurfaceSupply {
         std::vector<EarthSoilCut> cuts;
         std::map<GpuTileKey,std::vector<size_t>> localCuts;
         std::map<LeafId,std::vector<LeafPtr>> groups;
+        std::set<BridgeTrial::Layer> trialCuts;
         for(const auto& [id,l]:leaves){
             if(changedGroups.contains(Group(*l))&&GpuTileKey::At(l->Mid()-surface.Origin(),PlanetSurface::Page)==key)
                 groups[Group(*l)].push_back(l);
             if(changedCells.empty())continue;
+            if(l->region.layer!=BridgeTrial::Layer::Planet){
+                if(trialCuts.insert(l->region.layer).second){
+                    for(const auto& k:changedCells)localCuts[k].push_back(cuts.size());
+                    cuts.emplace_back(l);
+                }
+                continue;
+            }
             const auto cell=GpuTileKey::At(l->Mid()-surface.Origin(),PlanetSurface::Step);
             const size_t i=cuts.size();cuts.emplace_back(l);
             for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x){
@@ -485,6 +534,7 @@ class SurfaceSupply {
             batch.section.detail=group;batch.independent=independent;
             const auto& members=groups[group];
             for(const auto& leaf:members){
+                if(leaf->region.layer==BridgeTrial::Layer::Deck)DeckBacking(surface,batch,*leaf);
                 EarthSoilCut::Neighbours tiles{};
                 for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
                     if(!x&&!y)continue;
@@ -499,7 +549,9 @@ class SurfaceSupply {
                     const auto cover=leaf->cover[cell];
                     const auto relative=(a.point+b.point+c.point)*(1./3.)-surface.body.center;
                     const bool loose=cover!=9u&&(relative-Yard::Centre()).Length()<80.;
-                    const float biome=loose?EarthDetailClass(sample,cover):leaf->riverBed&&cover==6u?19.f:
+                    const bool trial=leaf->region.layer!=BridgeTrial::Layer::Planet;
+                    const float biome=trial?(cover==4u?26.f:cover==6u?70.f:cover==3u?68.f:
+                        cover==7u?71.f:EarthDetailClass(sample,cover)):loose?EarthDetailClass(sample,cover):leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
                         leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass(relative,EarthDetailClass(sample,cover));
                     AppendVertex(surface,batch,a.point,biome,a.normal);
@@ -571,7 +623,12 @@ class SurfaceSupply {
             }
             for(auto key:surface_.Request(surface_.body.center+FaunaFlight::Hill(),450.))keys.insert(key);
         }
+        // Prime the occupied pages with both layers in one publication.
+        // The uncut catalogue would otherwise hide the quad until the first edit.
+        const auto site=surface_.body.center+BridgeTrial::Frame(surface_.body).Point(0.,0.);
+        const auto trialPages=surface_.Request(site,48.);
         for(auto key:keys){
+            if(BridgeTrial::enabled&&std::find(trialPages.begin(),trialPages.end(),key)!=trialPages.end())continue;
             auto product=Build(surface_,key,localMatter_);
             for(const auto& b:product.batches)
                 if(!b.vertices.empty())catalogue_[key].push_back(registerBatch(b));
@@ -979,13 +1036,14 @@ public:
     static Opening PrepareYard(PlanetSurface surface){
         auto ground=std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface,TimingEnabled());
         ground->InstallYard();
-        const auto spawn=surface.body.center+Yard::Point(0.,-43.);
+        const auto spawn=surface.body.center+(BridgeTrial::enabled?
+            BridgeTrial::Frame(surface.body).Point(0.,BridgeTrial::EyeZ):Yard::Point(0.,-43.));
         ground->Admit(surface.RadialContact(spawn).value_or(spawn));
         std::set<std::pair<GpuTileKey,LeafId>> groups;
         for(const auto& leaf:ground->SnapshotChanges())
             groups.emplace(GpuTileKey::At(leaf->Mid()-surface.Origin(),PlanetSurface::Page),Group(*leaf));
         // One additional group per owner for a new contact on the perimeter.
-        const auto count=uint32_t(groups.size()+ground->ResidentRegions()+2u);
+        const auto count=uint32_t(groups.size()+ground->ResidentRegions()+(BridgeTrial::enabled?12u:2u));
         return {std::move(ground),count};
     }
     SurfaceSupply(SceneData& scene,const Planet& body,double half,std::vector<BuildingFootprint> matter,Opening opening):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},localMatter_(matter){
@@ -1010,7 +1068,7 @@ public:
     void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double projection){
         started_=Clock::now();
         PublishReady(graphics,world);
-        const bool openingDetail=technical_&&(technical_->Flowing()||(viewer-surface_.body.center-Yard::Centre()).Length()<100.);
+        const bool openingDetail=technical_&&(BridgeTrial::enabled||technical_->Flowing()||(viewer-surface_.body.center-Yard::Centre()).Length()<100.);
         const auto starting=surface_.Request(viewer,openingDetail?2.*EarthSoilAdmission::Side:0.);
         if(openingDetail){
             demand_.insert(starting.begin(),starting.end());

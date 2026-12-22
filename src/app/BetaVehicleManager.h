@@ -156,6 +156,19 @@ class BetaVehicleManager {
         }
         Session& Vehicle(){return session_;}
         void ResetParking()override{
+            if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>||
+                         std::is_same_v<Session,VehicleLab::MunicipalSession>){
+                if(BridgeTrial::enabled){
+                    const BridgeTrial::Frame chart(building_->Territory().Body());
+                    constexpr bool quad=std::is_same_v<Session,VehicleLab::FourTraxSession>;
+                    const auto q=chart.Point(0.,quad?BridgeTrial::QuadZ:0.);
+                    const auto right=KenogamiSurvey::BankRight(q,quad?chart.north:chart.east);
+                    const VehicleLab::RoadPose place{q,right,0.};
+                    if(!(session_.Mounted()?session_.RestoreParking(place):session_.AwaitRider(place)))
+                        Fail("Bridge trial parking");
+                    return;
+                }
+            }
             if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>){
                 if(EarthFreeRoam()){
                     const auto q=identity_==0u?Yard::Point(0.,-38.):KenoMode==KenoPass::Beach?KenogamiLaunch::Quad():
@@ -358,7 +371,7 @@ class BetaVehicleManager {
     Canada::Roadside services_;
     WorldPoint centre_{};
     void RoadsideEquipment(WorldPoint eye){
-        if(!EarthFreeRoam()||(!watercraft_&&!municipal_&&!quad_))return;
+        if(BridgeTrial::enabled||!EarthFreeRoam()||(!watercraft_&&!municipal_&&!quad_))return;
         const auto p=eye-centre_;
         if(!(p.Length()>1.))return;
         const auto old=services_;
@@ -407,12 +420,14 @@ class BetaVehicleManager {
         const WorldPoint north{east.y*up.z-east.z*up.y,east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x};
         const auto bearing=std::atan2(EarthGeo::Dot(nose,east),EarthGeo::Dot(nose,north));
         const auto slope=std::asin(std::clamp(double(EarthGeo::Dot(nose,up)),-1.,1.));
+        // Leave the implement controls entirely to the loader.
+        if(BridgeTrial::enabled&&RiderMunicipal()){look_.yaw=bearing;return;}
         auto stick=frame.Vector(StandardVrActions().turn);
         if(auto* car=RiderGT();car&&std::hypot(stick.x,stick.y)<.2f)stick=car->PadLook();
         const auto key=[](int k){return int((GetAsyncKeyState(k)&0x8000)!=0);};
         look_.Step(dt,bearing,slope,rider_->ViewSpeed(),stick.x+key(VK_RIGHT)-key(VK_LEFT),
                    stick.y+key(VK_UP)-key(VK_DOWN));
-        if(exterior_)return;
+        if(exterior_||BridgeTrial::enabled)return;
         // Orient the virtual anchor toward the world horizon. Real head motion
         // still composes on top. The seat translation follows the chassis.
         const auto axis=[](WorldPoint v){return XMVectorSet(float(v.x),float(v.y),float(v.z),0);};
@@ -472,7 +487,15 @@ class BetaVehicleManager {
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
         :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
-        if(EarthFreeRoam()){
+        if(BridgeTrial::enabled){
+            centre_=building.Territory().Body().center;
+            fourTrax_=true;
+            bigRedTuning_=VehicleLab::FactoryFourTrax;
+            auto quad=std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night);
+            quad_=quad.get();slots_.push_back(std::move(quad));
+            auto machine=std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night);
+            municipal_=machine.get();slots_.push_back(std::move(machine));
+        }else if(EarthFreeRoam()){
             centre_=building.Territory().Body().center;
             const auto p=centre_+Yard::Point(-3.,-38.);
             const XMFLOAT3 bay{float(p.x),float(p.y),float(p.z)};
@@ -530,12 +553,13 @@ public:
     }
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
-    VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2||slots_[1].get()==spx_?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
+    VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2||slots_[1].get()==spx_||slots_[1].get()==municipal_?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     void ReleaseForRespawn(){
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
+            if(BridgeTrial::enabled&&municipal_){municipal_->ResetParking();municipal_->Publish(poses_);}
             if(workQuad_){workQuad_->ResetParking();workQuad_->Publish(poses_);}
             if(spx_){spx_->ResetParking();spx_->Publish(poses_);}
             services_.blower=nullptr;
@@ -620,7 +644,7 @@ public:
                 if(!was){boardFrom_=walking;boardOrigin_=walkingOrigin;}
                 rider_=target;owns=true;
                 if(!seated)look_={};
-                if(RiderGT()&&target->Seated()&&raw&&frame.focused){
+                if((RiderGT()||BridgeTrial::enabled)&&target->Seated()&&raw&&frame.focused){
                     UpdateView(frame,out,seated?viewDt:0.);
                     lastView_=frame.targetDisplayTime;
                 }else lastView_=0;

@@ -1,6 +1,7 @@
 #pragma once
 #include "EarthMatter.h"
 #include "HandlingYard.h"
+#include "BridgeTrial.h"
 #include "SweniSupport.h"
 #include <bitset>
 #include "RiverChart.h"
@@ -30,6 +31,7 @@ public:
     struct Key {
         int face{};
         int64_t u{},v{};
+        BridgeTrial::Layer layer{};
         auto operator<=>(const Key&)const=default;
     };
 private:
@@ -244,8 +246,10 @@ public:
         VehicleLab::AtcSoilDrive drive{patch,Matter::ReceptionMud,0.,0.,0.};
         Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true,
                std::shared_ptr<const Sweni::Support> support={})
-            :atlas_(atlas),surface_(surface),key(k),up(Direction(k)),
-             east(Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up))),
+            :atlas_(atlas),surface_(surface),key(k),
+             up(k.layer==BridgeTrial::Layer::Planet?Direction(k):BridgeTrial::Frame(surface.body).up),
+             east(k.layer==BridgeTrial::Layer::Planet?Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up)):
+                  BridgeTrial::Frame(surface.body).east),
              north(Cross(east,up)),anchor(surface.body.center+up*Planet::Radius){
             if(support&&SweniFrame().contains(anchor-surface.body.center))support_=std::move(support);
             patch.LimitTransportToHalo(0);
@@ -265,6 +269,13 @@ public:
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto sample=atlas_.At(p);
                 const auto index=z*RecipeSide+x;
+                if(k.layer!=BridgeTrial::Layer::Planet){
+                    using M=Matter::FieldMaterial;
+                    const double dx=std::abs((x+.5)*2.-Side*.5),dz=std::abs((z+.5)*2.-Side*.5);
+                    recipes_[index]=k.layer==BridgeTrial::Layer::Deck?M::Gravel:
+                        dx<6.&&dz<22.?M::PlanetMud:dz<BridgeTrial::HalfWidth?M::Outcrop:M::Dry;
+                    continue;
+                }
                 standingWater|=sample.Lake()||MarineSurvey::seabed(sample)||(sample.Regional()&&std::abs(sample.bank)<1.5f);
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
                 const double d=works?margin(p):INFINITY;
@@ -357,12 +368,20 @@ public:
         bool Owns(Matter::Tangent2 p)const{
             if(p.x<0.||p.x>=Side||p.y<0.||p.y>=Side)return false;
             const auto r=Radial(p);
+            if(key.layer!=BridgeTrial::Layer::Planet)
+                return BridgeTrial::Contains(key.layer,{p.x-Side*.5,p.y-Side*.5});
+            if(BridgeTrial::enabled){
+                const BridgeTrial::Frame chart(surface_.body);
+                if(chart.Nearby(r)&&!BridgeTrial::Contains(key.layer,chart.Local(r)))return false;
+            }
             return Locate(r)==key&&EarthMatter::Technical(r,atlas_);
         }
         double Ground(Matter::Tangent2 p)const{
             if(river&&river->flow.Works()&&river->Margin(river->Coordinates(p))<=-6.)
                 return river->Ground(p,0.);
             const double h=NativeGround(p);
+            if(key.layer==BridgeTrial::Layer::Cut)
+                return h-BridgeTrial::Drop({p.x-Side*.5,p.y-Side*.5});
             return river?river->Ground(p,h):h;
         }
         double NativeGround(Matter::Tangent2 p)const{
@@ -555,6 +574,7 @@ public:
             if(trike)trike->tirePrint.ContactPages(touch);
             for(auto k:dirty){
                 if(k.x<0||k.y<0||k.x>=Cells/N||k.y>=Cells/N)continue;
+                if(key.layer!=BridgeTrial::Layer::Planet&&!Owns({k.x*2.+1.,k.y*2.+1.}))continue;
                 auto l=std::make_shared<Leaf>();
                 FillLeaf(k,*l);
                 // Same one-millimetre publication tolerance as CAPACITES.
@@ -574,6 +594,10 @@ public:
                 if(changes)changes->push_back(leaves_.at(k));
             }
             FinishPrints();
+        }
+        void SeedSurface(){
+            for(int y=0;y<Cells/N;++y)for(int x=0;x<Cells/N;++x)
+                if(Owns({x*2.+1.,y*2.+1.}))riverLeaves.insert({x,y});
         }
         const auto& Leaves()const{return leaves_;}
         bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}
@@ -604,6 +628,19 @@ private:
     std::shared_ptr<const Sweni::Support> support_;
     std::shared_ptr<EarthMatter::Passage> traffic_=ActiveEarthMatter?ActiveEarthMatter->passage:
         std::make_shared<EarthMatter::Passage>();
+    std::shared_ptr<Region> cut_,deck_;
+    Key SupportKey(WorldPoint world,BridgeTrial::Layer previous=BridgeTrial::Layer::Planet)const{
+        const auto rel=world-surface_.body.center;
+        if(cut_&&BridgeTrial::Frame(surface_.body).Nearby(rel)){
+            const auto p=cut_->Local(world);
+            const BridgeTrial::UV uv{p.x-Side*.5,p.y-Side*.5};
+            if(BridgeTrial::InCut(uv)||BridgeTrial::OnDeck(uv)){
+                const double clearance=surface_.body.Altitude(world)-deck_->NativeGround(p);
+                return BridgeTrial::Resolve(uv,clearance,previous)==BridgeTrial::Layer::Deck?deck_->key:cut_->key;
+            }
+        }
+        return Locate(rel);
+    }
     Region* Ensure(Key k){
         auto it=regions_.find(k);
         if(it==regions_.end()){
@@ -675,6 +712,18 @@ public:
         if(Sweni::visit)support_=std::make_shared<Sweni::Support>(surface_);
     }
     void InstallYard(){
+        if(BridgeTrial::enabled){
+            auto key=Locate(BridgeTrial::Frame(surface_.body).up*Planet::Radius);
+            const auto install=[&](BridgeTrial::Layer layer){
+                key.layer=layer;
+                Ensure(key)->SeedSurface();
+                working_.insert(key);
+                return regions_.at(key);
+            };
+            cut_=install(BridgeTrial::Layer::Cut);
+            deck_=install(BridgeTrial::Layer::Deck);
+            return;
+        }
         for(const auto& stock:Yard::Stocks)InstallStock(stock);
         InstallStock(Yard::Quarry);InstallStock(Yard::Backfill);
     }
@@ -832,16 +881,16 @@ private:
         flow.inflowScale=basin_.Scale(lastSite_->axis,true);
         flow.Advance(dt,dryingRate);
     }
-    Region* Activate(WorldPoint point,double height){
+    Region* Activate(WorldPoint point,double height,BridgeTrial::Layer previous=BridgeTrial::Layer::Planet){
         active_=nullptr;
         const auto rel=point-surface_.body.center;
         if(std::isfinite(height)&&EarthMatter::Technical(rel,atlas_)){
-            const auto key=Locate(rel);
+            const auto key=SupportKey(point,previous);
             if(Prepared(key)&&!working_.contains(key))++reused_;
             active_=Ensure(key);
             working_.insert(key);
         }
-        if(!landing_&&KenoMode!=KenoPass::Beach)SelectRiver(point,height);
+        if(!landing_&&KenoMode!=KenoPass::Beach&&(!active_||active_->key.layer==BridgeTrial::Layer::Planet))SelectRiver(point,height);
         Prune();return active_;
     }
 public:
@@ -859,7 +908,7 @@ public:
         // Acquire() can also have selected a different chart for a vehicle.
         const auto rel=viewer-surface_.body.center;
         const bool valid=rel.Length()>0.&&EarthMatter::Technical(rel,atlas_);
-        if(opticsChanged||!lastProbe_||delta>=2.||valid!=bool(active_)||(valid&&active_&&Locate(rel)!=active_->key)){
+        if(opticsChanged||!lastProbe_||delta>=2.||valid!=bool(active_)||(valid&&active_&&SupportKey(viewer)!=active_->key)){
             lastProbe_=viewer;
             clearance_=Clearance(viewer);
             Activate(viewer,clearance_);
@@ -911,8 +960,8 @@ public:
         const auto ground=surface_.RadialContact(tangent);
         return ground?Acquire(*ground):nullptr;
     }
-    std::shared_ptr<Region> Acquire(WorldPoint point){
-        auto* region=Admit(point);
+    std::shared_ptr<Region> Acquire(WorldPoint point,BridgeTrial::Layer previous=BridgeTrial::Layer::Planet){
+        auto* region=Activate(point,Clearance(point),previous);
         return region?regions_.at(region->key):nullptr;
     }
     // CAPACITES spray packets, with positions in the permanent Earth frame.
@@ -1074,7 +1123,7 @@ public:
     std::optional<WorldPoint> Floor(WorldPoint world)const{
         const auto rel=world-surface_.body.center;
         if(!EarthMatter::Technical(rel,atlas_))return {};
-        const auto it=regions_.find(Locate(rel));if(it==regions_.end())return {};
+        const auto it=regions_.find(SupportKey(world));if(it==regions_.end())return {};
         const auto& r=*it->second;const auto p=r.Local(world);
         if(!r.Owns(p))return {};
         return r.Position(p,r.soil.Height(p));

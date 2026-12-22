@@ -1,6 +1,7 @@
 #include "ForestPopulation.h"
 #include "KenogamiSurvey.h"
 #include "CanadaRoute.h"
+#include "BridgeTrial.h"
 #include "UrbanPavement.h"
 #include "../forest/PlantStock.h"
 #include "BotanicalVariation.h"
@@ -76,6 +77,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 geo=ActiveEarthAtlas->At(relative);
                 keno=ReceptionHasCrops()&&KenogamiSurvey::InArea(relative);
                 if(keno&&(!KenogamiSurvey::Wooded(geo)||(relative-KenogamiSurvey::Centre()).Length()<12.))continue;
+                if(BridgeTrial::ClearPlant(stock.body,relative))continue;
                 corridor=Canada::At(relative);
                 if(corridor.Paved()||corridor.bay!=Canada::Bay::None||
                    Pavement::At(relative+stock.body.center,stock.body)!=Pavement::Bed::Native)continue;
@@ -248,6 +250,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     const auto geo=ActiveEarthAtlas->At(relative);
+                    if(BridgeTrial::ClearPlant(stock.body,relative))continue;
                     const auto site=Canada::At(relative);
                     if(!geo.Grass()||site.Paved()||site.bay!=Canada::Bay::None||site.Snow()||site.Distance()<11.)continue;
                     if(site.Verge()&&site.Habitat()==Canada::Zone::Muskeg)continue;

@@ -360,6 +360,15 @@ public:
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
         if(EarthFreeRoam()){
             const auto& body=Territory().Body();
+            if(BridgeTrial::enabled){
+                const auto z=BridgeTrial::EyeZ+offset;
+                const auto p=body.center+BridgeTrial::Frame(body).Point(0.,z);
+                const auto grade=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
+                if(!grade)Fail("Bridge trial missing native grade");
+                auto ground=*grade-body.Up(p)*BridgeTrial::Drop({0.,z});
+                if(ActivePlanetSoil)ground=ActivePlanetSoil->Floor(ground).value_or(ground);
+                return {float(ground.x),float(ground.y),float(ground.z)};
+            }
             const auto p=body.center+Yard::Point(0.,-43.+offset);
             const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
             if(!contact||(!Canada::At(p-body.center).Paved()&&ActiveEarthAtlas->At(p-body.center).Water()))Fail("TERRE Montreal spawn not on land");
@@ -460,6 +469,26 @@ public:
         revisions_.push_back(entry->PublicationRevision());
         letters_.push_back(std::move(entry));++revision_;
         UpdateLights();
+    }
+    void InstallBridgeHamlet(WorldRegistry& world){
+        const auto& body=Territory().Body();
+        const float x=float(ReceptionGrid::Anchor(body.center.x)),z=float(ReceptionGrid::Anchor(body.center.z));
+        // Existing urban catalogue, no writes to the creator's placement list.
+        const auto place=[&](unsigned recipe,unsigned id,float dx,float dz,float yaw){
+            const auto& def=Buildings::Urban::Get(recipe);
+            XMFLOAT3 p{x+dx,0,z+dz};
+            float y=-std::numeric_limits<float>::max();
+            for(auto c:UrbanCorners(p,yaw,def.width,def.depth)){
+                const auto q=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact({c.x,body.center.y+Planet::Radius,c.z});
+                if(!q)return;
+                y=std::max(y,float(q->y));
+            }
+            p.y=y;
+            PublishUrbanPlacement(world,{recipe,0x72000u+id,p,yaw});
+        };
+        place(1,1,53,108,0);place(2,2,68,108,0);
+        place(18,3,92,108,0);place(3,4,108,108,0);
+        place(9,5,59,45,XM_PI);place(1,6,120,45,XM_PI);
     }
     void RestoreUrbanBuildings(WorldRegistry& world){
         if(UrbanReception()&&urbanSaveValid_)for(auto p:urbanPlacements_){

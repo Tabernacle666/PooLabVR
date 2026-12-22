@@ -153,11 +153,12 @@ private:
     void SelectGround(){
         if(!ActivePlanetSoil||(region&&region->Owns(region->Local(origin))))return;
         const bool first=!region;
-        auto next=ActivePlanetSoil->Acquire(origin);
+        auto next=ActivePlanetSoil->Acquire(origin,region?region->key.layer:BridgeTrial::Layer::Planet);
         if(!next){d.speed=0.;region.reset();return;}
         region=std::move(next);
         east=region->east;north=region->north;up=region->up;
-        d.Locate(*region,origin,heading,home,parkForward,first);
+        const auto base=BridgeTrial::enabled?depot-parkRight*D::RackRight:home;
+        d.Locate(*region,origin,heading,base,parkForward,first);
         origin=region->Position({d.x,d.z},d.height);
     }
     void Simulate(MunicipalCommand command,double dt){
@@ -242,6 +243,11 @@ public:
         east=parkRight=KenogamiSurvey::BankRight(up,heading);
         // Keep the unattached implements off the reversing lane.
         depot=surface.RadialContact(home+parkRight*D::RackRight).value_or(home+parkRight*D::RackRight);
+        if(BridgeTrial::enabled){
+            // Park unused implements on the bank instead of in the quad lane.
+            const auto rack=surface.body.center+BridgeTrial::Frame(surface.body).Point(-21.,-8.);
+            depot=surface.RadialContact(rack).value_or(rack);
+        }
         SelectGround();
         if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(depot))depot=*floor;
         Animate();

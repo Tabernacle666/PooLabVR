@@ -31,7 +31,8 @@ class FourTraxSession final {
         const auto rel=road_->origin-road_->surface.body.center;
         const bool technical=EarthMatter::Technical(rel,*ActiveEarthAtlas);
         const auto p=technical?road_->surface.RadialContact(road_->origin).value_or(road_->Position()):road_->Position();
-        auto next=technical?ActivePlanetSoil->Acquire(p):nullptr;
+        const auto fromLayer=planetSoil_?planetSoil_->key.layer:BridgeTrial::Layer::Planet;
+        auto next=technical?ActivePlanetSoil->Acquire(BridgeTrial::enabled?RootPosition():p,fromLayer):nullptr;
         if(next==planetSoil_)return;
         const double from=planetSoil_?planetYaw_:vehicle_.yaw;
         const double to=next?ChartYaw(*next):vehicle_.yaw;
@@ -118,13 +119,20 @@ class FourTraxSession final {
     void Apply(const ATC::Inputs&,double frontRadians,double,AtcGear previous,double rearRadians=0.){
         if(road_){
             road_->Sample(vehicle_.yaw,footprint,groundContext_,ground_);
+            if(BridgeTrial::enabled&&!vehicle_.Drive().HasBodyPose()){
+                const BridgeTrial::Frame chart(road_->surface.body);
+                const auto uv=chart.Local(road_->origin-road_->surface.body.center);
+                if(BridgeTrial::InCut(uv)&&!BridgeTrial::OnDeck(uv))
+                    road_->support.height-=float(BridgeTrial::Drop(uv));
+            }
             // The level work apron replaces the atlas slope before boarding.
             if(KenoMode==KenoPass::Works&&ActivePlanetSoil&&!vehicle_.Drive().HasBodyPose()){
                 const auto& road=*road_;
-                if(auto floor=ActivePlanetSoil->Floor(road.origin)){
+                const auto probe=BridgeTrial::enabled?road.Position():road.origin;
+                if(auto floor=ActivePlanetSoil->Floor(probe)){
                     const auto sample=[&](XMFLOAT3 p)->std::optional<float>{
                         const auto at=road.origin+road.right*p.x+road.forward*p.z;
-                        const auto h=ActivePlanetSoil->Floor(at).value_or(*floor);
+                        const auto h=ActivePlanetSoil->Floor(at+(probe-road.origin)).value_or(*floor);
                         return float(PlanetRoad::Dot3(h-at,road.up));
                     };
                     road_->support=VehicleStreetContact::Sample(0.f,0.,0.,vehicle_.yaw,footprint,&sample,
@@ -238,13 +246,30 @@ class FourTraxSession final {
             if(seated&&vehicle_.bladeAttached&&frame.Pressed(actions.gravity,0))vehicle_.ToggleBlade(frame.Analog(actions.primary,0)>.75f);
             const bool handsOn=seated&&(leftGrip||rightGrip);
             const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
-            const int step=shift_.Update(frame.Vector(actions.turn).x,handsOn);
+            const int step=BridgeTrial::enabled?0:shift_.Update(frame.Vector(actions.turn).x,handsOn);
             const bool rear=seated&&frame.Down(actions.vehicleRearBrake,1);
             const double front=seated?frame.Analog(actions.primary,0):0.;
             command_={-gestures.steering,
                       throttle_.Update(frame.Analog(actions.secondary,1),handsOn&&vehicle_.engineRunning&&right.tracked),
                       front,rear?1.:0.,
                       AtcShift(command_.gear,step,vehicle_.speed)};
+            if(BridgeTrial::enabled&&handsOn){
+                // Use both existing triggers. Brake to walking speed before
+                // reversing, and keep the shift stick out of the drive path.
+                const bool backing=front>.10&&command_.throttle<.05;
+                if(backing&&vehicle_.speed<.15){
+                    command_.gear=AtcGear::Reverse;command_.throttle=front;command_.front=0.;
+                }else if(command_.throttle>.05){
+                    if(vehicle_.speed<-.15){command_.front=command_.throttle;command_.throttle=0.;}
+                    else{
+                        const double v=vehicle_.speed;
+                        const auto gear=vehicle_.gear;
+                        const int g=std::clamp(int(gear),int(AtcGear::SuperLow),int(AtcGear::Fourth));
+                        constexpr double up[]{0,0,3.1,5.6,8.5,11.5,1.e9};
+                        command_.gear=AtcGear(v>up[g]?g+1:v<up[g-1]*.72?g-1:g);
+                    }
+                }
+            }
         }
         accumulated_+=((rider_.Seated()&&rider_.Running())||demo_)?dt:0.;
         double frontRadians=0.,rearRadians=0.;
@@ -302,7 +327,7 @@ public:
         if(scene.nodeNames.size()!=poses_.size())Fail("TRX300FW rig names");
         for(uint32_t i=0;i<scene.nodeNames.size();++i)names_.emplace(scene.nodeNames[i],i);
         root_=Node("TRX_ROOT");
-        vehicle_.SetBlade(EarthFreeRoam()&&KenoMode!=KenoPass::Beach);
+        vehicle_.SetBlade(!BridgeTrial::enabled&&EarthFreeRoam()&&KenoMode!=KenoPass::Beach);
         const auto mount=Node("TRX_PLOW_MOUNT"),cable=Node("TRX_WINCH_CABLE");
         if(!vehicle_.bladeAttached)std::erase_if(scene.objects,[&](const auto& part){
             auto node=scene.meshes.motions.at(part.mesh).node;

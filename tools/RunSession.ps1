@@ -149,6 +149,9 @@ try {
             if ($PlanetBenchmarkKm -le 0) {
                 if ($env:OASIS_EARTH_LEGACY -eq '1') {
                     $env:OASIS_FOURTRAX_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax).Model
+                } elseif (!$env:OASIS_KENO -or $env:OASIS_KENO -ieq 'chantier') {
+                    $env:OASIS_FOURTRAX_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax).Model
+                    $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
                 } else {
                     $env:OASIS_GT94_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle gt94).Model
                 }
