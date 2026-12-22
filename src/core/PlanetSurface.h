@@ -37,7 +37,7 @@ struct PlanetSurface {
         const auto relative=p-body.center;
         const auto sample=ActiveEarthAtlas->At(relative);
         double height=ActiveEarthAtlas->TerrainHeight(relative,sample.height);
-        if(KenoMode==KenoPass::Works&&sample.Regional()){
+        if(KenogamiHasWorks()&&sample.Regional()){
             const auto& site=KenogamiSurvey::Works();
             const auto delta=relative-site.center;
             if(Distance2(delta)<215.*215.){
@@ -407,7 +407,7 @@ private:
             std::abs(lo.x-body.center.x-4900.)<2300.&&std::abs(lo.z-body.center.z+550.)<2300.;
         // Shoreline detail in native, contact and ray triangles alike.
         // Shared edges make the same decision in both neighbouring cells.
-        const bool lakes=side==Step&&EarthFreeRoam()&&KenoMode==KenoPass::Works&&
+        const bool lakes=side==Step&&EarthFreeRoam()&&KenogamiHasWorks()&&
             Distance2(center-body.center-KenogamiSurvey::Works().center)<320.*320.;
         for(unsigned j=2;j<n;++j){
             if(lakes){

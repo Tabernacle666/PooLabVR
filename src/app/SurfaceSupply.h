@@ -916,7 +916,7 @@ public:
     }
     static Opening PrepareWorks(PlanetSurface surface){
         auto ground=std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface,TimingEnabled());
-        const auto spawn=surface.body.center+KenogamiSurvey::Quad();
+        const auto spawn=surface.body.center+KenogamiSurvey::Works().Machine();
         ground->Admit(surface.RadialContact(spawn).value_or(spawn));
         std::set<std::pair<GpuTileKey,LeafId>> groups;
         for(const auto& leaf:ground->SnapshotChanges())
@@ -1065,7 +1065,7 @@ public:
                 if(!UploadPart(graphics,batch,pages_[batch.key]))break;
                 if(batch.vertices.empty())ready_.pop_back();
             }
-            if(KenoMode==KenoPass::Works)UpdateRiverMesh(graphics,world,false);
+            if(KenogamiHasWorks())UpdateRiverMesh(graphics,world,false);
             if(!localOnly)SelectTerrain(graphics,world,viewer,projection);
             const auto submitted=batchRecording_?graphics.EndRuntimeMeshBatch():0;
             batchOpen_=batchRecording_=false;

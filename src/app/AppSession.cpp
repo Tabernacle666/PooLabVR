@@ -2494,7 +2494,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 // 3072. Keep both the published and incoming cuts in flight.
                 // This allocation does not enter the MG2 refinement decision.
                 constexpr uint32_t cutPages=(EarthMaterialCut::PeakTriangles+4095u)/4096u;
-                if(vehicles&&!automated&&EarthFreeRoam()&&KenoMode==KenoPass::Works)
+                if(vehicles&&!automated&&EarthFreeRoam()&&KenogamiHasWorks())
                     opening=SurfaceSupply::PrepareWorks({building->Territory().Body(),TerritorialCatalog::Side*.5,ReceptionResidentRadius});
                 ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,
                     EarthFreeRoam()?2u*cutPages:0u,opening.groups);
@@ -2511,7 +2511,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             std::vector<BuildingFootprint> localMatter;
             for(const auto* mud:building->MudSites())localMatter.push_back(mud->Bounds());
             surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter,std::move(opening));
-            if(vehicles&&KenoMode==KenoPass::Works)vehicles->ReleaseForRespawn();
+            if(vehicles&&EarthFreeRoam()&&KenogamiHasWorks()){
+                vehicles->PrepareWorksParking();
+                if(KenoMode==KenoPass::Beach)
+                    ActivePlanetSoil->Admit(building->Territory().Body().center+KenogamiLaunch::Beach());
+            }
         }
     }
     const bool fixedDiagnosticFraming=automated&&logo;

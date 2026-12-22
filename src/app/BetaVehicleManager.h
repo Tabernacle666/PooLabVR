@@ -290,6 +290,7 @@ class BetaVehicleManager {
     std::vector<float> weights_;
     Slot* rider_{};
     Slot* spx_{};
+    Slot* municipal_{};
     unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
@@ -332,6 +333,7 @@ public:
         :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
         if(EarthFreeRoam()&&KenoMode==KenoPass::Works){
             slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",0u,bigRedTuning_,night));
+            municipal_=slots_.back().get();
         }else if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
             bigRedTuning_=VehicleLab::FactoryFourTrax;
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
@@ -340,6 +342,10 @@ public:
         if(EarthFreeRoam()){
             slots_.push_back(std::make_unique<Model<VehicleLab::SpxSession>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",7u,bigRedTuning_,night));
             spx_=slots_.back().get();
+            if(KenoMode==KenoPass::Beach){
+                slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night));
+                municipal_=slots_.back().get();
+            }
         }
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
@@ -351,16 +357,13 @@ public:
     }
     bool AwaitArrival(const Planet& body,const EarthArrival& arrival){
         if(rider_||slots_.empty())return false;
-        switch(arrival.vehicle){
-        case ArrivalVehicle::FourTrax:{
-            const VehicleLab::RoadPose pose{body.Up(arrival.parking)*Planet::Radius,arrival.right,0.};
-            if(!slots_.front()->AwaitRider(pose))return false;
-            slots_.front()->Publish(poses_);
-            releaseBeforeBoard_=true;
-            earthResetCycle_=0;
-            return true;
-        }}
-        return false;
+        auto* slot=arrival.vehicle==ArrivalVehicle::Municipal?municipal_:slots_.front().get();
+        const VehicleLab::RoadPose pose{body.Up(arrival.parking)*Planet::Radius,arrival.right,0.};
+        if(!slot||!slot->AwaitRider(pose))return false;
+        slot->Publish(poses_);
+        releaseBeforeBoard_=true;
+        earthResetCycle_=0;
+        return true;
     }
     VehicleLab::RoadPose BigRedParking()const{return slots_.front()->Parking();}
     bool RestoreBigRed(const VehicleLab::RoadPose& p){
@@ -380,6 +383,14 @@ public:
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
     VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2||slots_[1].get()==spx_?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
+    // Bind the parked rig to the admitted gravel apron once. The distant
+    // beach and the unfinished native terrain have different support heights.
+    void PrepareWorksParking(){
+        if(!municipal_)return;
+        municipal_->ResetParking();
+        municipal_->Publish(poses_);
+        releaseBeforeBoard_=true;
+    }
     void ReleaseForRespawn(){
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
@@ -492,8 +503,8 @@ public:
             auto& self=*static_cast<BetaVehicleManager*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,frame,time);
             // Rig anchors are per object. Leave the shared headlight origin with the quad.
-            if(self.spx_)self.spx_->Append(render);
-            for(const auto& slot:self.slots_)if(slot.get()!=self.spx_)slot->Append(render);
+            for(const auto& slot:self.slots_)if(slot.get()!=self.slots_.front().get())slot->Append(render);
+            if(!self.slots_.empty())self.slots_.front()->Append(render);
             for(auto* mud:self.mudSites_)mud->AppendClods(render);
         };
         base.lightContext=[](void* p,SceneLight& light,double time){

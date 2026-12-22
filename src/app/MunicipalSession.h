@@ -17,23 +17,10 @@ class MunicipalSession {
     std::array<std::array<uint32_t,10>,9> lines{};
     uint32_t root{},frontFill{},rearFill{},firstMaterial{};
     using Mix=Matter::SoilHistory;
-    static std::array<float,3> MatterColor(const Mix& h){
-        const double mud=std::max(0.,1.-h.snowFraction-h.grassFraction-h.mossFraction-
-                                        h.sandFraction-h.dryEarthFraction-h.gravelFraction);
-        const auto channel=[&](double snow,double grass,double moss,double sand,
-                               double earth,double gravel,double dark,double light){
-            const double fun=std::min(mud,h.forgivingMudFraction);
-            return float(snow*h.snowFraction+grass*h.grassFraction+moss*h.mossFraction+
-                sand*h.sandFraction+earth*h.dryEarthFraction+gravel*h.gravelFraction+dark*(mud-fun)+light*fun);
-        };
-        return {channel(.87,.19,.12,.56,.27,.32,.145,.205),
-                channel(.91,.31,.51,.40,.17,.31,.085,.137),
-                channel(.94,.065,.045,.23,.085,.30,.045,.078)};
-    }
     static constexpr Mix palette[]{
         {},{.forgivingMudFraction=1.},{.grassFraction=1.},{.mossFraction=1.},
         {.sandFraction=1.},{.gravelFraction=1.},{.dryEarthFraction=1.},
-        {.snowFraction=1.}
+        {.snowFraction=1.},{.waterFraction=1.}
     };
     PlanetSurface surface{};
     WorldPoint origin{},depot{},home{},heading{},east{},up{},north{},parkForward{},parkRight{};
@@ -188,7 +175,7 @@ public:
         frontFill=Id("FrontFill_mesh");rearFill=Id("RearFill_mesh");
         firstMaterial=uint32_t(scene.materials.size());
         for(const auto& mix:palette){
-            const auto rgb=MatterColor(mix);
+            const auto rgb=Matter::MatterColor(mix);
             AssetMaterial m{};
             m.colorRoughness={rgb[0],rgb[1],rgb[2],.88f};
             scene.materials.push_back(m);
@@ -207,10 +194,10 @@ public:
         if(node!=frontFill&&node!=rearFill)return fallback;
         const auto& load=node==frontFill?d.front:d.rear;
         if(load.volume<=0.)return fallback;
-        const auto target=MatterColor(load.mix);
+        const auto target=Matter::MatterColor(load.mix);
         float best=4.f;
         for(unsigned i=0;i<std::size(palette);++i){
-            const auto rgb=MatterColor(palette[i]);
+            const auto rgb=Matter::MatterColor(palette[i]);
             float error=0;
             for(int j=0;j<3;++j)error+=(rgb[j]-target[j])*(rgb[j]-target[j]);
             if(error<best){best=error;fallback=firstMaterial+i;}
@@ -248,7 +235,7 @@ public:
     }
     void Relocate(float,float,float){
         const auto& w=KenogamiSurvey::Works();
-        const auto q=surface.body.Up(surface.body.center+KenogamiSurvey::Quad());
+        const auto q=surface.body.Up(surface.body.center+w.Machine());
         const RoadPose site{q*Planet::Radius,KenogamiSurvey::BankRight(q,w.Forward()),0.};
         if(!(Mounted()?RestoreParking(site):AwaitRider(site)))Fail("Municipal launch");
     }

@@ -1,6 +1,8 @@
 # Kénogami sur la branche moteur
 
-Le lanceur et `run.bat` déposent le joueur à pied sur le sable de la plage ouest. Le FourTrax attend à terre et la SPX à l’eau.
+Le lanceur et `run.bat` déposent le joueur à pied sur le sable de la plage ouest. Le FourTrax attend à terre et la SPX à l’eau. Dans la même session, la Municipale V2 attend au chantier entre les deux lacs. Le raccourci `run.bat chantier` ouvre directement le stationnement.
+
+En vol, une cible sur la terre ferme reste prioritaire. Sur le lac près du départ, la plage ouest sert de point de retour. Ailleurs, la recherche de terrain sec autour d’une cible immergée est limitée à 2 km. Si elle échoue, le vol continue.
 
 ## Chantier entre deux lacs avec `run.bat chantier`
 

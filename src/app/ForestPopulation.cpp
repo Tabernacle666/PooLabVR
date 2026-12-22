@@ -77,7 +77,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                    !KenogamiSurvey::InArea(relative)||
                    (relative-KenogamiSurvey::Centre()).Length()<12.))continue;
                 if(geo.TreeWeight()<=0.f)continue;
-                if(KenoMode==KenoPass::Works&&KenogamiSurvey::Works().Clearance(relative,2.5))continue;
+                if(KenogamiHasWorks()&&KenogamiSurvey::Works().Clearance(relative,2.5))continue;
                 if(geo.Tropical())d=std::max(d,.75f); // existing HIGH recipe
                 d*=geo.TreeWeight();                   // MED remains the normal dense forest
                 if(geo.biome==6||geo.biome==11){
@@ -99,7 +99,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             // In the mixed Lac Saint-Jean woodland retain pockets of hardwoods
             // among spruce and fir. Density still comes from surveyed cover.
             float conifers=geo.ConiferShare();
-            if(EarthFreeRoam()&&KenoMode==KenoPass::Works)
+            if(EarthFreeRoam()&&KenogamiHasWorks())
                 conifers=std::clamp(.3f*conifers+.18f+.5f*grove,.28f,.91f);
             const float fir=EarthFreeRoam()?conifers*.5f:atmosphere.firShare;
             const float spruce=EarthFreeRoam()?conifers*.5f:atmosphere.spruceShare;
@@ -228,7 +228,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     if(!geo.Grass())continue;
                     if(ReceptionHasCrops()){
                         if(!KenogamiSurvey::InArea(relative)||geo.bank> -5.f)continue;
-                        if(KenoMode==KenoPass::Works){
+                        if(KenogamiHasWorks()){
                             if(KenogamiSurvey::Works().Clearance(relative,1.))continue;
                             if(!KenogamiSurvey::CropHeight(geo.land)&&!KenogamiSurvey::Meadow(geo))continue;
                         }else if(!KenogamiSurvey::CropHeight(geo.land))continue;

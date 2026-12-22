@@ -4,7 +4,7 @@
 
 namespace OASIS {
 // Vehicle policy is independent of the descent and the VR seat controller.
-enum class ArrivalVehicle { FourTrax };
+enum class ArrivalVehicle { FourTrax, Municipal };
 struct EarthArrival {
     WorldPoint site,parking,right;
     ArrivalVehicle vehicle;

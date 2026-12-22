@@ -226,7 +226,7 @@ public:
             });
             // The gravel belongs to this location, even while another reach
             // is simulated. Only boundary recipes need 10 cm classification.
-            const auto* works=KenoMode==KenoPass::Works?&KenogamiSurvey::Works():nullptr;
+            const auto* works=KenogamiHasWorks()?&KenogamiSurvey::Works():nullptr;
             if(works&&(anchor-surface.body.center-works->center).Length()>100.)works=nullptr;
             const auto margin=[&](WorldPoint r){
                 const auto v=r-works->center;
@@ -667,7 +667,7 @@ private:
             return;
         }
         const auto p=Unit(point-surface_.body.center)*Planet::Radius;
-        if(KenoMode==KenoPass::Works){
+        if(KenogamiHasWorks()){
             const auto& w=KenogamiSurvey::Works();
             const auto v=p-w.center;
             const RiverReach::Point here{Dot(v,w.along),Dot(v,w.across)};
@@ -682,6 +682,12 @@ private:
                 if(!flowing_||lastSite_!=&*it)BindRiver(*it);
                 return;
             }
+        }
+        // The beach reception owns the surveyed work site. The generic
+        // pilot (with its own stockpile) belongs to the river tests.
+        if(KenoMode==KenoPass::Beach){
+            if(flowing_)ReleaseRiver();
+            return;
         }
         if(lastSite_){
             const auto delta=p-lastSite_->center;
@@ -772,7 +778,7 @@ private:
             active_=Ensure(key);
             working_.insert(key);
         }
-        if(!landing_&&KenoMode!=KenoPass::Beach)SelectRiver(point,height);
+        if(!landing_)SelectRiver(point,height);
         Prune();return active_;
     }
 public:
@@ -965,15 +971,18 @@ public:
     // Prefer the surveyed river bank when a live reach owns the target.
     std::optional<EarthArrival> RiverArrival(WorldPoint target){
         const auto& body=surface_.body;
-        if(KenoMode==KenoPass::Beach||!Activate(body.Surface(target),0.)||!flowing_)return {};
+        if(!Activate(body.Surface(target),0.)||!flowing_)return {};
         const auto& c=*flowing_->river;
-        if((surface_.body.Surface(target)-flowing_->Position(c.center,0.)).Length()>Side||
-           !c.Touches(flowing_->Local(target),2.))return {};
+        if((body.Surface(target)-flowing_->Position(c.center,0.)).Length()>Side)return {};
         if(c.flow.Works()){
-            const auto site=Floor(body.center+KenogamiSurvey::Player()),machine=Floor(body.center+KenogamiSurvey::Quad());
+            const auto& w=KenogamiSurvey::Works();
+            const auto at=c.Coordinates(flowing_->Local(target));
+            if(!c.Touches(flowing_->Local(target),2.)&&RiverChart::Lot(at)>0.)return {};
+            const auto site=Floor(body.center+w.Driver()),machine=Floor(body.center+w.Machine());
             if(!site||!machine||!LocallyDry(*site)||!LocallyDry(*machine))return {};
-            return EarthArrival{*site,*machine,KenogamiSurvey::Works().Right(),ArrivalVehicle::FourTrax};
+            return EarthArrival{*site,*machine,w.Right(),ArrivalVehicle::Municipal};
         }
+        if(!c.Touches(flowing_->Local(target),2.))return {};
         const auto at=[&](double along){
             return Floor(flowing_->Position(c.Local({along,KenogamiSurvey::Parking}),0.));
         };
