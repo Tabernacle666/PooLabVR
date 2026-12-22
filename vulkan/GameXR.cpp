@@ -29,7 +29,7 @@ struct Headset final : Stereo::Runtime {
 #ifdef __ANDROID__
     Quest* mobile{};
     bool refresh{};
-    bool firstImage=true;
+    bool firstImage=true,fastRoom=false;
 #endif
 #ifdef OASIS_RUBIN
     RubinRenderer gpu;
@@ -276,7 +276,7 @@ struct Headset final : Stereo::Runtime {
 #else
                 if(refresh){
                     auto request=proc<PFN_xrRequestDisplayRefreshRateFB>("xrRequestDisplayRefreshRateFB");
-                    auto status=request(session,72.f);
+                    fastRoom=false;auto status=request(session,72.f);
                     QUEST_LOG("Request 72 Hz result %d",int(status));
                 }
 #endif
@@ -366,6 +366,14 @@ struct Headset final : Stereo::Runtime {
                 touch.update(scene,session,local,end.displayTime,focused,renderEyes,gpu.gpuMs,cpuMs);
                 Eyes eyes{};
                 auto& game=*scene.game;
+#ifdef __ANDROID__
+                if(refresh&&fastRoom!=bool(game.portal.room)){
+                    fastRoom=bool(game.portal.room);
+                    auto changeRate=proc<PFN_xrRequestDisplayRefreshRateFB>("xrRequestDisplayRefreshRateFB");
+                    auto result=changeRate(session,fastRoom?120.f:72.f);
+                    QUEST_LOG("Portal refresh result %d",int(result));
+                }
+#endif
                 const auto rect=gpu.extentFor(game);
                 auto& m=game.museum;
                 scene.error=game.setting(Geometry)*.1f;

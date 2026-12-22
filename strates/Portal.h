@@ -2,14 +2,16 @@
 #include "../maree/Console.h"
 #include "Bench.h"
 #include <memory>
+#include "../museum/Clockwork.h"
 
 namespace OASIS::Strates {
 using Maree::Console;
 using Maree::Input;
 struct Portal {
-    enum Mode {Outside,Home,Free,Trial};
+    enum Mode {Outside,Home,Free,Trial,Arcade};
     Mode mode=Outside;
-    enum Entry {Strategy,Terra,Museum,Mine,Benchmark,Quit};
+    enum Entry {Strategy,Terra,Museum,Mine,Benchmark,Quit,Racing,Clock,Mood};
+    std::shared_ptr<Clockwork::Room> room;
     int selection=Mine,material=4,tool=0;
     bool pinned{},nudge{};
     V horizontal{},vertical{};
@@ -34,10 +36,11 @@ struct Portal {
         mine=std::make_shared<Matter>(*exhibit);
         home();
     }
-    void home(){exhibit=original;mode=Home;stick=true;armed=false;directMuseum=false;hit={};}
+    void home(){room.reset();exhibit=original;mode=Home;stick=true;armed=false;directMuseum=false;hit={};}
     void enter(int index){
         selection=index;pinned=false;held=0;armed=false;stick=true;hit={};cooldown=0;
-        if(index==Mine){mode=Free;toast=2.;}
+        if(index>=Racing){room=std::make_shared<Clockwork::Room>(index==Racing,index==Mood);mode=Arcade;}
+        else if(index==Mine){mode=Free;toast=2.;}
         else if(index==Benchmark){
             exhibit=std::make_shared<Matter>(*original);
             bench.begin();load={};mode=Trial;
@@ -50,8 +53,8 @@ struct Portal {
         if(t<0)return -1;
         V p=in.aim+in.dir*t;
         float x=p.x*density+540,y=126-p.y*density;
-        if(x<12||x>=1068||y<48||y>=190)return -1;
-        return int((x-12)/352)+3*int((y-48)/71);
+        if(x<12||x>=1068||y<48||y>=210)return -1;
+        return int((x-12)/352)+3*int((y-48)/54);
     }
     int choose(const Input& in,const Input& prev){
         if(!in.focus){armed=false;return -1;}
@@ -62,7 +65,7 @@ struct Portal {
         else if(!stick&&std::max(std::abs(x),std::abs(y))>.55f){
             stick=true;
             if(std::abs(x)>std::abs(y))selection=selection/3*3+(selection%3+(x>0?1:2))%3;
-            else selection=(selection+3)%6;
+            else selection=(selection+(y>0?6:3))%9;
         }
         if(armed&&in.trigger&&!prev.trigger&&hover(in)>=0)return hover(in);
         if(armed&&in.a&&!prev.a)return selection;
@@ -75,26 +78,26 @@ struct Portal {
         c.text(22,13,"OASIS",Console::Lit,4);
         c.text(173,18,"/   PORTAIL",Console::Cyan,3);
         c.text(808,18,"QUEST 3S   10",Console::Gold,3);
-        static constexpr const char* title[]={"STRATEGIE","PLANETE","MUSEE","STRATES","BENCH VOXEL","QUITTER"};
-        static constexpr const char* sub[]={"MAREE / ARCADE","TERRA / BIG RED","VISITE VULKAN","LIBRE / 1 MM","RAPPORT USB","SAUVEGARDER"};
+        static constexpr const char* title[]={"STRATEGIE","PLANETE","MUSEE","STRATES","BENCH VOXEL","QUITTER","RUBIN","CLOCKWORK","MOOD"};
+        static constexpr const char* sub[]={"MAREE / ARCADE","TERRA / BIG RED","VISITE VULKAN","LIBRE / 1 MM","RAPPORT USB","SAUVEGARDER","COURSE / 12 KM","MUSEE / ORANGE","GET THE HELL IN"};
         int h=hover(in);
-        for(int i=0;i<6;i++){
-            int x=14+i%3*352,y=48+i/3*71;
+        for(int i=0;i<9;i++){
+            int x=14+i%3*352,y=48+i/3*54;
             auto ink=i==selection?Console::Gold:i==h?Console::Cyan:Console::Line;
-            c.rect(x,y,346,65,ink);c.rect(x+3,y+3,340,59,i==selection?0xff493529:0xff0b2636);
-            c.rect(x+11,y+12,4,41,ink);
-            c.center(x+173,y+21,title[i],Console::Lit,3);
-            c.center(x+173,y+48,sub[i],i==selection?Console::Gold:Console::Cyan,2);
+            c.rect(x,y,346,50,ink);c.rect(x+3,y+3,340,44,i==selection?0xff493529:0xff0b2636);
+            c.rect(x+11,y+8,4,34,ink);
+            c.center(x+173,y+16,title[i],Console::Lit,3);
+            c.center(x+173,y+36,sub[i],i==selection?Console::Gold:Console::Cyan,2);
         }
-        if(saveError)c.center(540,218,"ERREUR / SAUVEGARDE",Console::Red,3);
-        else c.center(540,218,"STICK + A    /    POINTER + RT    /    Y POUR REVENIR",Console::Lit,2);
+        if(saveError)c.center(540,229,"ERREUR / SAUVEGARDE",Console::Red,3);
+        else c.center(540,229,"STICK + A    /    POINTER + RT    /    Y POUR REVENIR",Console::Lit,2);
     }
     static constexpr const char* names[]={"AIR","BASALTE","SCHISTE","INDIGO","AMETHYSTE","OPALE","AMBRE"};
     void label(Console& c)const{
         c.pixels.fill(0);
         c.rect(122,154,836,93,Console::Dark);
         c.center(540,177,std::to_string(1<<tool)+" MM    "+names[material]+"    A -   B +   X MATIERE",Console::Gold,3);
-        c.center(540,218,"RT CREUSER   LT POSER   GRIP G ANNULER   D PRECISION   Y ACCUEIL",Console::Cyan);
+        c.center(540,229,"RT CREUSER   LT POSER   GRIP G ANNULER   D PRECISION   Y ACCUEIL",Console::Cyan);
     }
     // An undo can restore rock where the player now stands. Find the nearest
     // clear block centre, also used if a loaded game covered the entry point.

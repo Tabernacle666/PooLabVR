@@ -1,5 +1,7 @@
 #pragma once
 #include "Stereo.h"
+#include "../rubin/rubin_vert.inc"
+#include "../rubin/rubin_frag.inc"
 #include "Atlas.h"
 #include "../strates/Raster.h"
 #include "Forest.h"
@@ -28,6 +30,29 @@ struct Live : Stereo {
     Atlas atlas;
     Lagoon lagoon;
     Quarry quarry;
+    VkPipeline arcade{};
+    Buffer toys{};
+    uint32_t toyCount{};
+    void prepareArcade(Clockwork::Room& room){
+        using Point=Rubin::Geometry::Point;
+        if(!toys.handle)toys=buffer((Clockwork::Room::capacity+3)*sizeof(Point),VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,true);
+        room.build();
+        auto& data=room.mesh.mesh;
+        Point sky[]={{{-1,-1,0}},{{3,-1,0}},{{-1,3,0}}};
+        std::memcpy(toys.map,sky,sizeof sky);
+        std::memcpy(static_cast<Point*>(toys.map)+3,data.data(),data.size()*sizeof(Point));
+        toyCount=uint32_t(data.size()+3);
+        Console::Row rows[20]{};
+        auto col=room.color();
+        rows[4]={col,room.t};
+        rows[5]={room.race?Maree::V{.08f,.65f,1}:col*.46f,room.race?1.f:0.f};
+        if(room.race){
+            auto& s=room.race->ship;
+            rows[6]={room.mesh.origin.f,s.boost};
+            rows[8]={{s.scrape,s.x,float(s.s)},s.roll};
+        }
+        std::memcpy(console.map,rows,sizeof rows);
+    }
     bool dirtyAtlas{};
     Forest forest;
     VkPipeline canopy{},calibration{};
@@ -71,6 +96,7 @@ struct Live : Stereo {
         write.dstSet=board; write.descriptorCount=1; write.descriptorType=binding.descriptorType;
         write.pBufferInfo=&data;
         vkUpdateDescriptorSets(device,1,&write,0,nullptr);
+        shaders(set,rubin_vert,sizeof rubin_vert,rubin_frag,sizeof rubin_frag,false,1);arcade=pipeline;
         shaders(set,live_vert,sizeof(live_vert),live_frag,sizeof(live_frag));
         world=pipeline;
         shaders(set,panel_vert,sizeof(panel_vert),panel_frag,sizeof(panel_frag),true);
@@ -227,7 +253,8 @@ struct Live : Stereo {
         if(bytes>poses.size||count>ground.size) throw std::runtime_error("MG2 frame buffer overflow");
         if(bytes) std::memcpy(poses.map,frame.instances.data(),bytes);
         if(game.portal.active()){
-            quarry.prepare(*this,console,board,game,eyes,lagoon);
+            if(game.portal.room)prepareArcade(*game.portal.room);
+            else quarry.prepare(*this,console,board,game,eyes,lagoon);
             copied=UINT64_MAX;lagoon.revision=0;shade.level=0;
         }else if(game.ride.active) lagoon.update(game,console.map,eyes);
         else if(game.museum.active) prepareGallery(game.museum);
@@ -274,7 +301,12 @@ struct Live : Stereo {
         vkCmdBindDescriptorSets(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,layout,0,1,&board,0,nullptr);
         for(unsigned i=0;i<2;++i)
             vkCmdPushConstants(cmd,layout,VK_SHADER_STAGE_VERTEX_BIT,64*i,64,&eyes.eye[i]);
-        if(game.portal.active())quarry.draw(cmd,game.portal,lagoon,overlay);
+        if(game.portal.room){
+            VkDeviceSize zero=0;
+            vkCmdBindVertexBuffers(cmd,0,1,&toys.handle,&zero);
+            vkCmdBindPipeline(cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,arcade);
+            vkCmdDraw(cmd,toyCount,1,0,0);
+        }else if(game.portal.active())quarry.draw(cmd,game.portal,lagoon,overlay);
         else if(game.ride.active)lagoon.draw(cmd,game,eyes,overlay);
         else if(game.museum.active)drawGallery(game.museum);
         else {

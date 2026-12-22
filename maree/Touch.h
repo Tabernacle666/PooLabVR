@@ -144,6 +144,9 @@ struct Touch {
                     }else if(button==Strates::Portal::Museum)g.museum.begin();
                     else if(button==Strates::Portal::Quit)g.quit=true;
                 }
+            }else if(portal.room){
+                if(in.focus&&((in.y&&!g.prev.y)||(in.b&&!g.prev.b)))portal.home();
+                else portal.room->tick(in,g.prev,dt);
             }else if(portal.trial()){
                 auto& b=portal.bench;
                 int old=b.serial;
@@ -172,9 +175,11 @@ struct Touch {
             g.last=now;g.prev=in;
         }else if(g.museum.active){
             g.last=double(time)*1.e-9;
-            g.museum.advance(Museum::clock(),in,g.prev,gpuMs,cpuMs);
+            if(in.focus&&portal.directMuseum&&in.grip>.8f&&g.prev.grip<=.8f){
+                g.museum.stop();portal.enter(Strates::Portal::Clock);
+            }else g.museum.advance(Museum::clock(),in,g.prev,gpuMs,cpuMs);
             g.prev=in;
-            if(!g.museum.active){
+            if(!g.museum.active&&!portal.room){
                 if(portal.directMuseum)portal.home();
                 else g.openSheet(g.museum.arcade?ArcadeMenu:MainMenu);
                 g.cameraPose(in);
@@ -188,6 +193,7 @@ struct Touch {
         if(portal.active()){
             g.scale=1;g.rig={};g.camera={0,.17f,.56f};
             if(portal.mode==Strates::Portal::Home)portal.menu(g.console,in);
+            else if(portal.room){g.camera=portal.room->eye;g.rig=portal.room->mesh.rig;}
             else if(portal.trial())g.camera=portal.bench.camera();
             else if(portal.mode==Strates::Portal::Free){
                 g.camera=portal.eye;g.rig=view(portal.yaw);
