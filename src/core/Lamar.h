@@ -9,6 +9,7 @@
 namespace OASIS::Lamar {
 // Immutable from the start of atlas construction until the end of the session.
 inline unsigned population=0;
+inline bool startHere=false;
 inline constexpr double latitude=44.910, longitude=-110.220;
 inline constexpr unsigned lanes=512, block=8;
 inline constexpr double speed=12., spacing=6.4, breadth=3.1, width=lanes*breadth;

@@ -91,37 +91,30 @@ public:
         }
         cx_=fixedCenter?fixedCenter->x:(lx+rx)*.5f;cz_=fixedCenter?fixedCenter->z:(lz+rz)*.5f;
         if(lx<=cx_-Half||rx>=cx_+Half||lz<=cz_-Half||rz>=cz_+Half)Fail("TERR-01 footprint exceeds continent");
-        uint32_t material=Invalid;
-        y_=-std::numeric_limits<float>::max();
-        for(const auto& o:scene.objects){
-            if(o.material>=scene.materialNames.size()||scene.materialNames[o.material]!="Island soil")continue;
-            if(material==Invalid)material=o.material;
-            const auto& r=scene.meshes.ranges.at(o.mesh);
-            for(uint32_t i=r.firstIndex;i<r.firstIndex+r.indexCount;++i){
-                const auto p=scene.meshes.vertices.at(scene.meshes.indices.at(i)).position;
-                const auto world=TransformPoint({p.x*o.scale.x,p.y*o.scale.y,p.z*o.scale.z},Matrix(o.current));
-                y_=std::max(y_,world.y);
+        // Survey zero in the original metric frame. No mesh or material
+        // import is required to establish the planet's vertical origin.
+        y_=.582524271f;
+        if(!FirstPlanetReception){
+            uint32_t material=Invalid;
+            y_=-std::numeric_limits<float>::max();
+            for(const auto& o:scene.objects){
+                if(o.material>=scene.materialNames.size()||scene.materialNames[o.material]!="Island soil")continue;
+                if(material==Invalid)material=o.material;
+                const auto& r=scene.meshes.ranges.at(o.mesh);
+                for(uint32_t i=r.firstIndex;i<r.firstIndex+r.indexCount;++i){
+                    const auto p=scene.meshes.vertices.at(scene.meshes.indices.at(i)).position;
+                    const auto world=TransformPoint({p.x*o.scale.x,p.y*o.scale.y,p.z*o.scale.z},Matrix(o.current));
+                    y_=std::max(y_,world.y);
+                }
             }
+            if(material==Invalid||y_==-std::numeric_limits<float>::max()||!std::isfinite(y_))Fail("TERR-01 missing soil datum");
         }
-        if(material==Invalid||y_==-std::numeric_limits<float>::max()||!std::isfinite(y_))Fail("TERR-01 missing soil datum");
-        // Keep only the soil material and its referenced textures; no legacy
-        // river, vegetation, ship or original logo geometry reaches Configure.
+        // Keep the survey datum and a material slot. The imported island
+        // and its texture handles never enter the planet's scene.
         SceneData clean;
         clean.assetDegraded=scene.assetDegraded;
         clean.samplers=scene.samplers;
-        auto soil=scene.materials.at(material);
-        std::map<uint32_t,uint32_t> textures;
-        auto retain=[&](uint32_t& id){
-            if(id==Invalid)return;
-            const auto original=id;
-            const auto found=textures.find(original);
-            if(found!=textures.end()){id=found->second;return;}
-            id=uint32_t(clean.textures.size());
-            clean.textures.push_back(std::move(scene.textures.at(original)));
-            textures.emplace(original,id);
-        };
-        retain(soil.albedo);retain(soil.normal);retain(soil.metalRough);
-        retain(soil.emissive);retain(soil.occlusion);retain(soil.roughnessOverride);
+        AssetMaterial soil{};
         clean.materials.push_back(soil);clean.materialNames.emplace_back("Island soil");
         scene=std::move(clean);
         catalogue_.Set(cx_,cz_,y_,[&](double x,double z){
@@ -212,7 +205,6 @@ public:
         const auto mat=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(mat==scene.materialNames.end())Fail("TERR-01 soil material missing");
         const auto domain=catalogue_.Domain();
-        // Ground037 captures a real 2.1 m square; keep all three maps on the same metric UVs.
         constexpr float soilUv=1.f/2.1f;
         auto& m=scene.meshes;MeshRange range{};
         range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());

@@ -1,7 +1,8 @@
 #pragma once
 #include "SoilPatch.h"
+#include "../core/UrbanPavement.h"
+#include "HandlingYard.h"
 #include "../core/EarthAtlas.h"
-#include "../core/EarthRoadMask.h"
 #include <array>
 #include <memory>
 namespace OASIS {
@@ -32,7 +33,7 @@ public:
         return {2*a+unsigned(k<0),{index(Coord(p,(a+1)%3)*scale),index(Coord(p,(a+2)%3)*scale)}};
     }
     static Material Recipe(EarthSample geo){
-        switch(geo.Bed()){
+        switch(geo.Substrate()){
         case EarthBed::Strand:return Material::Strand;
         case EarthBed::Scree:return Material::Scree;
         case EarthBed::Outcrop:return Material::Outcrop;
@@ -97,6 +98,26 @@ public:
         }
     };
     std::shared_ptr<Passage> passage=std::make_shared<Passage>();
+    static double Depth(WorldPoint p,Material m,double fallback){
+        if((p-MacMac::Lip()).Length()>320.)return fallback;
+        return m==Material::PlanetMarsh?1.:.76;
+    }
+    static Material Street(WorldPoint point,const Planet& body,Material base){
+        switch(Pavement::At(point,body)){
+        case Pavement::Bed::Gravel:return Material::Gravel;
+        case Pavement::Bed::Grass:return Material::Grass;
+        case Pavement::Bed::Earth:return Material::Dry;
+        case Pavement::Bed::Asphalt:return Material::Asphalt;
+        case Pavement::Bed::Curb:case Pavement::Bed::Concrete:return Material::Concrete;
+        default:return base;
+        }
+    }
+    void SetDistrict(Planet body){
+        pages_[2]->SetCellField([body](Matter::SoilCellKey k,Material base)noexcept{
+            const auto d=Direction(2,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius);
+            return Street(body.center+d,body,base);
+        });
+    }
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
             auto patch=std::make_unique<Matter::SoilPatch>(Cell,Width,.01,Width);
@@ -104,6 +125,12 @@ public:
                 const auto d=Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius);
                 return RecipeAt(d,atlas);
             },true);
+            patch->BindNativeBed([&atlas,face](Matter::SoilCellKey k){
+                return atlas.At(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius)).NativeWater();
+            });
+            patch->BindDepth([&atlas,face](Matter::SoilCellKey k){
+                return atlas.At(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius)).Depth();
+            });
             if(Axis(SweniFrame().up)==face/2u)
                 patch->SetMarshDepth([face](Matter::SoilCellKey k){
                     const auto r=Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius);
@@ -117,6 +144,9 @@ public:
                 patch->SetTraffic([face,traffic=passage](Matter::SoilCellKey k){
                     return traffic->Work(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius));
                 });
+            if(Locate(MacMac::Lip()).face==face)patch->SetFieldDepth([face](Matter::SoilCellKey k,Material m,double h){
+                return Depth(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius),m,h);
+            });
             pages_[face]=std::move(patch);
         }
     }
@@ -130,7 +160,7 @@ public:
     Matter::SoilColumn Column(WorldPoint p)const{const auto a=Locate(p);return Patch(a.face).Read(a.cell);}
 };
 inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
-// Ground037 repeats every 2.1 m. Keep the fractional part in double until
+// Keep the fractional part of the pigment coordinates in double until
 // subtracting the same whole repeats for the entire batch. Taking fract()
 // per vertex would alias every triangle spanning more than one repeat.
 inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float biome){
@@ -149,6 +179,15 @@ inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float bi
 // Each virgin cell retains the atlas ID. A different exposed layer may
 // override it after excavation or deposition. Water never reveals the bed.
 inline float EarthClass(EarthSample geo){
+    if(geo.Marine()||geo.Lake()){
+        switch(geo.bottom){
+        case WaterBed::Rock:return 25.f;
+        case WaterBed::Gravel:return 24.f;
+        case WaterBed::Peat:return 7.f;
+        case WaterBed::Sand:return 14.f;
+        default:return 10.f;
+        }
+    }
     if(geo.land!=EarthCover::None)return 26.f+float(geo.land);
     if(geo.facies!=EarthFacies::Native)return 22.f+float(geo.facies);
     return geo.biome==EarthSample::MontrealMud?26.f:float(geo.biome)+1.f;
@@ -158,6 +197,7 @@ inline float EarthDetailClass(EarthSample geo,unsigned cover){
     const auto native=EarthClass(geo);
     if(geo.Water())return native;
     switch(cover){
+    case 10:return 25.f; // exposed mineral base below the excavated foundation
     case 1:case 2:return native; // rooted cover
     case 3:return geo.facies!=EarthFacies::Native?25.f:native;
     case 5:return geo.Bed()==EarthBed::Sable||geo.facies==EarthFacies::Strand?native:20.f;

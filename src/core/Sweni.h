@@ -7,7 +7,7 @@
 namespace OASIS::Sweni {
 // Public observation point on the lower Sweni. Local distances are in metres,
 // east and north in the tangent plane, on the existing Earth reference frame.
-inline bool visit=false;
+inline bool visit=false,startHere=false;
 constexpr double latitude=-(24.+28./60.+25./3600.),longitude=31.+58./60.+23./3600.;
 constexpr double stage=193.87;
 struct P {
@@ -54,13 +54,13 @@ struct Grove {P p;unsigned model;float size;};
 // The game, the forest recipe and avoidance queries use the same anchors.
 inline const auto& trees(){
     static const auto data=[]{
-        std::vector<Grove> v{{tree,5u,1.32f}};
+        std::vector<Grove> v{{tree,3u,1.32f}};
         for(unsigned i=1;i<620;++i){
             const P q{-239.+478.*unit(i*21),-258.+442.*unit(i*21+1)};
             if(!edge(q)||std::hypot(q.x,q.z+35.)>245.)continue;
             if(std::abs(q.x)<40.&&q.z>14.&&q.z<93.)continue;
             const float scale=float(.62+.54*unit(i*21+3));
-            const auto model=unit(i*21+2)<.35?4u:unit(i*21+4)<.76?2u:3u;
+            const auto model=unit(i*21+2)<.35?2u:unit(i*21+4)<.76?0u:1u;
             bool ok=true;
             for(auto& t:v)if((t.p-q).norm()<8.+3.*scale){ok=false;break;}
             if(ok)v.push_back({q,model,scale});

@@ -1,7 +1,7 @@
 #pragma once
 #include "../core/EnvironmentClocks.h"
 #include "RiverLink.h"
-#include "TraceCadence.h"
+#include "HydraulicGrid.h"
 #include <optional>
 #include <algorithm>
 #include <array>
@@ -16,15 +16,12 @@ namespace OASIS {
 class RiverReach {
 public:
     static constexpr int Length=64, Width=40, Count=Length*Width;
-    static constexpr double Dx=.25, Area=Dx*Dx, Half=Length*Dx/2, Bank=Width*Dx/2, Dt=1./TraceCadence::Rate;
-    struct Column {
-        double floor{},water{},moisture{};
-        double Level()const{return floor+water;}
-    };
+    static constexpr double Dx=.25, Area=Dx*Dx, Half=Length*Dx/2, Bank=Width*Dx/2, Dt=Hydraulic::Dt;
+    using Column=Hydraulic::Column;
     struct Point { double s,n; };
     struct Budget {
-        double initial{},inlet{},outlet{},storage{},seconds{};
-        double Error()const{return initial+inlet-outlet-storage;}
+        double initial{},inlet{},outlet{},storage{},seconds{},tools{};
+        double Error()const{return initial+inlet+tools-outlet-storage;}
     };
     static constexpr Point Center(int i){
         return {Dx*(i%Length+.5)-Half,Dx*(i/Length+.5)-Bank};
@@ -99,7 +96,16 @@ public:
     }
     const Column& At(Point p)const{return cells_[MetricIndex(p)];}
     const auto& Cells()const{return cells_;}
-    Budget Balance()const{return {initial_,in_,out_,storage_,double(steps_)*Dt};}
+    Budget Balance()const{return {initial_,in_,out_,storage_,double(steps_)*Dt,tools_};}
+    // Signed m³, separate from the through-flow sent downstream.
+    double ExchangeWater(Point p,double volume){
+        if(!Contains(p)||!std::isfinite(volume))return 0.;
+        auto& c=cells_[MetricIndex(p)];
+        const double change=std::max(-c.water*area,volume);
+        c.water=std::max(0.,c.water+change/area);
+        storage_+=change;tools_+=change;
+        return change;
+    }
     void Connect(double upstreamArea,double downstreamArea,double head,double length,double station){
         if(station>extent&&length-station>extent&&upstreamArea>0.&&downstreamArea>0.&&head>0.)
             link_.emplace(upstreamArea,downstreamArea,head,station-extent,length-station-extent,Velocity(),Discharge());
@@ -157,25 +163,10 @@ public:
 private:
     std::array<Column,Count> cells_{};
     std::optional<RiverLink> link_;
-    double pending_{},feed_{},storage_{},initial_{},in_{},out_{};
+    double pending_{},feed_{},storage_{},initial_{},in_{},out_{},tools_{};
     uint64_t steps_{},revision_=std::numeric_limits<uint64_t>::max();
     double Velocity()const{return std::sqrt(2.*9.81*grade*dx);}
     void Step(double dryingRate){
-        // Explicit diffusive wave. Each face is visited once. Transfer is
-        // antisymmetric, limited by the higher bed and the donor's inventory.
-        // Alternating the order avoids a preferred lateral spill direction.
-        static constexpr double sub=Dt/4.;
-        const auto exchange=[](Column& a,Column& b,double step){
-            if(a.water==0.&&b.water==0.)return;
-            const double dh=a.Level()-b.Level();
-            auto& src=dh>0.?a:b;
-            auto& dst=dh>0.?b:a;
-            const double head=std::abs(dh);
-            const double depth=std::min(src.water,src.Level()-std::max(src.floor,dst.floor));
-            if(depth<=0.)return;
-            const double move=std::min({depth,.47*head,depth*(sub/step)*std::sqrt(19.62*head)});
-            src.water-=move;dst.water+=move;
-        };
         phase=std::fmod(phase+Dt*std::sqrt(inflowScale),12.566370614359172);
         const double supply=(link_?link_->Supply(Dt):Discharge()*Dt)*inflowScale;
         for(int z=0;z<Width;++z){
@@ -184,11 +175,7 @@ private:
             const double dh=std::max(0.,-grade*p.s-Bed(p))*supply/(feed_*area);
             inlet.water+=dh;in_+=dh*area;
         }
-        for(int pass=0;pass<4;++pass)for(int k=0;k<Count;++k){
-            const int i=(pass&1)?Count-1-k:k;
-            if(i%Length+1<Length)exchange(cells_[i],cells_[i+1],dx);
-            if(i+Length<Count)exchange(cells_[i],cells_[i+Length],dn);
-        }
+        Hydraulic::Step(cells_.data(),Length,Width,dx,dn);
         // Free outfall to the receiving water body. Never remove water to
         // enforce a target height in the interior, including after an edit.
         const double prior=out_;

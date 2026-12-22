@@ -262,7 +262,7 @@ public:
         // A Sweni session reserves both catalogues. Start Lamar's clock only
         // when the observer actually reaches the valley, even hours later.
         const auto relative=eye-ground.surface.body.center;
-        frame.lamarActive=!Sweni::visit||(!frame.faunaStation&&(relative-ground.v.up*Planet::Radius).Length()<60000.);
+        frame.lamarActive=(!frame.faunaStation&&(relative-ground.v.up*Planet::Radius).Length()<60000.);
         if(!frame.lamarActive){clock.last=-1.;return 0.f;}
         view=eyes;focal=pixels;pixelError=error;
         clock.Advance(frame.time,live,toggle);

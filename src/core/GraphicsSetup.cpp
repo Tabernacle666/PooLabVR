@@ -327,6 +327,7 @@ void DiagnosticLine(const char*) noexcept;
 #else
          cs(L"SolarSamplesMain",solarSamplesPSO);
 #endif
+         cs(L"SmokeVisibilityMain",smokeVisibilityPSO);
          cs(L"SolarTileResetMain",solarTileResetPSO);
          cs(L"SolarTileCompactMain",solarTileCompactPSO);
          cs(L"SolarTileFinalizeMain",solarTileFinalizePSO);
@@ -756,12 +757,17 @@ void DiagnosticLine(const char*) noexcept;
         release(roomProbesSRV);release(roomProbesUAV);
         resetResource(roomProbes);
         roomProbeCapacity=0;
+        smokeIndex={};
         roomProbeSlots.clear();roomProbeSurfaceRevision.clear();roomProbeCells.clear();
         roomProbeCursor=0;roomProbeNextCellScan=roomProbeLastSchedule=-1.;roomProbeCredits=0.;
         roomProbeWideRevision=roomProbeAllCellsRevision=roomProbeNonresidentRevision=0;
         for(auto& f:frames){
             release(f.ptlasCentersSRV);f.ptlasCenters.Reset();f.ptlasOrigins.clear();
             release(f.soilSpraySRV);f.soilSprayUpload.Reset();f.soilSprayCapacity=0;
+            release(f.smokeUAV);
+            for(unsigned i=0;i<3;++i){
+                release(f.smokeSRV[i]);resetResource(f.smokeDevice[i]);f.smokeCapacity[i]=0;
+            }
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;
             release(f.opticalStatsUAV);resetResource(f.opticalStats);f.opticalStatsReadback.Reset();
             f.opticalSampleFence=f.opticalSampleFrame=0;
@@ -1117,6 +1123,8 @@ void DiagnosticLine(const char*) noexcept;
             forestFogTexture=assets.forestFogTexture;forestFogBounds=assets.forestFogBounds;forestFogHeight=assets.forestFogHeight;
         }
         surfaceData.reserve(assets.materials.size());for(const auto& material:assets.materials){Surface s{};s.opticalPolicy=material.opticalPolicy;s.opticalLayers=material.opticalLayers;s.colorRoughness=material.colorRoughness;s.emissionMetallic=material.emissionMetallic;s.albedo=material.albedo==Invalid?Invalid:textureDescriptors[material.albedo];s.normal=material.normal==Invalid?Invalid:textureDescriptors[material.normal];s.metalRough=material.metalRough==Invalid?Invalid:textureDescriptors[material.metalRough];s.emissive=material.emissive==Invalid?Invalid:textureDescriptors[material.emissive];s.parameters={material.normalScale,material.heightUvScale.x,material.heightUvScale.y,material.macroVariation};s.extra={material.occlusion==Invalid?Invalid:textureDescriptors[material.occlusion],material.alphaMode,material.doubleSided,material.unlit};
+            // Live garage finish roles are independent of unlit and texture slots.
+            if(!s.extra.w&&material.viewRole>=32u&&material.viewRole<=45u)s.extra.w=material.viewRole;
             // Tag only ordinary outdoor botanical materials, without altering existing special classes.
             const auto physicalId=[](std::string_view name){uint64_t h=14695981039346656037ull;for(unsigned char c:name){h^=c;h*=1099511628211ull;}return h;};
             if(s.extra.w==0u){
@@ -1293,13 +1301,13 @@ uint64_t Graphics::Impl::SubmitRuntimeMesh(Commands& commands){
     residency.Submitted(direct.serial);
     return fence;
 }
-std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex> input){
+std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex> input,bool crossing){
     if(!sceneLoaded||input.empty()||input.size()%3u)return {};
     if(!runtimeMeshBatchOpen)CollectRuntimeMeshes();
     for(const auto& v:input)if(!std::isfinite(v.position.x)||!std::isfinite(v.position.y)||!std::isfinite(v.position.z))return {};
     size_t slot=runtimeMeshPages.size();
     for(size_t i=0;i<runtimeMeshPages.size();++i){
-        if(runtimeMeshUploads[i].fence||input.size()/3u>runtimeMeshPages[i].triangleCapacity)continue;
+        if(runtimeMeshPages[i].crossing!=crossing||runtimeMeshUploads[i].fence||input.size()/3u>runtimeMeshPages[i].triangleCapacity)continue;
         if(slot==runtimeMeshPages.size()||runtimeMeshPages[i].triangleCapacity<runtimeMeshPages[slot].triangleCapacity)slot=i;
     }
     if(slot==runtimeMeshPages.size())return {};
@@ -1417,6 +1425,12 @@ std::optional<uint32_t> Graphics::Impl::CreateRuntimeMesh(std::span<const Vertex
                  D3D12_BARRIER_SYNC_ALL,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_WRITE,
                  D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);
         upload.fence=SubmitRuntimeMesh(upload.commands);
+        // The flight camera and this cut refer to the same sample. Order
+        // consumers on the GPU only. Ordinary soil still publishes by polling.
+        if(crossing){
+            if(AsyncRuntimeMeshes())direct.Wait(runtimeMeshQueue,upload.fence);
+            if(compute.queue)compute.Wait(RuntimeMeshProducer(),upload.fence);
+        }
     }
     std::copy(input.begin(),input.end(),meshes.vertices.begin()+r.firstVertex);
     if(!reuseTopology){
@@ -1503,7 +1517,7 @@ uint64_t Graphics::CompletedRuntimeMeshBatch()const{
     return value==UINT64_MAX?0:value;
 }
 bool Graphics::HasDedicatedRuntimeMeshQueue()const{return impl_->AsyncRuntimeMeshes();}
-std::optional<uint32_t> Graphics::CreateRuntimeMesh(std::span<const Vertex> v){return impl_->CreateRuntimeMesh(v);}
+std::optional<uint32_t> Graphics::CreateRuntimeMesh(std::span<const Vertex> v,bool crossing){return impl_->CreateRuntimeMesh(v,crossing);}
 bool Graphics::RuntimeMeshReady(uint32_t mesh){return impl_->RuntimeMeshReady(mesh);}
 void Graphics::ReleaseRuntimeMesh(uint32_t mesh){impl_->ReleaseRuntimeMesh(mesh);}
 bool Graphics::TrimRuntimeMeshWork(){

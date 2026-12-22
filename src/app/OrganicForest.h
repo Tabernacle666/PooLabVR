@@ -1,5 +1,6 @@
 #pragma once
 #include "Assets.h"
+#include "../forest/ForestModels.h"
 #include "WorldRegistry.h"
 #include <array>
 #include <vector>
@@ -11,13 +12,12 @@ struct OrganicTreeEnvelope { float radius{},low{},high{}; };
 inline constexpr uint32_t BushyBroadleafVariant=0x42555348u;
 inline constexpr uint32_t YoungTreeVariant=0x594f554eu;
 inline constexpr uint32_t VeteranBroadleafVariant=0x56455445u;
-// Slots: adult conifers, established broadleaf, mature bushy, young broadleaf,
-// veteran broadleaf, young conifers.
-inline constexpr unsigned ContinentalTreeModels=8u;
-inline constexpr std::array<std::array<uint32_t,2>,5> ContinentalExtraRecipes{{
-    {2u,BushyBroadleafVariant},{2u,YoungTreeVariant},{2u,VeteranBroadleafVariant},
-    {0u,YoungTreeVariant},{1u,YoungTreeVariant}
-}};
+// Botanical species 2, four dense continental model IDs.
+inline constexpr std::array<uint32_t,4> ContinentalRecipes{
+    0u,BushyBroadleafVariant,YoungTreeVariant,VeteranBroadleafVariant
+};
+inline constexpr unsigned ContinentalTreeModels=unsigned(ContinentalRecipes.size());
+static_assert(ContinentalTreeModels==OASIS_FOREST_TREE_MODELS);
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool betaPalette=false,bool includeBushy=false);
 // CPU interaction uses the exact authored ring frames, not the render LOD.
 struct ClimbWoodSection {

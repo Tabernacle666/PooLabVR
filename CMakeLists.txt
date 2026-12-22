@@ -160,10 +160,7 @@ function(shader source entry profile)
         set(output "${SHADER_DIR}/${entry}_M${ARGV3}.cso")
         set(material_define "-DOASIS_MATERIAL_MASK=${ARGV3}")
     endif()
-    set(shader_deps shaders/common.hlsli shaders/impact_shared.hlsli src/core/GpuInstanceVisual.h)
-    if(source STREQUAL "forest_ptlas.hlsl" OR source STREQUAL "scene.hlsl")
-        list(APPEND shader_deps src/core/PrairieWear.h)
-    endif()
+    set(shader_deps shaders/smoke.hlsli shaders/common.hlsli shaders/impact_shared.hlsli src/core/GpuInstanceVisual.h src/core/MarineLight.inc)
     if(source STREQUAL "mg2_select.hlsl")
         list(APPEND shader_deps src/core/Mg2Error.h)
     endif()
@@ -174,13 +171,13 @@ function(shader source entry profile)
         list(APPEND shader_deps shaders/forest_fog.hlsli)
     endif()
     if(source MATCHES "^(forest_ray|forest_ray_spom)[.]hlsl$")
-        list(APPEND shader_deps src/core/EarthCover.inc)
+        list(APPEND shader_deps src/core/EarthCover.inc src/core/EarthBiomes.inc)
     endif()
     if(source STREQUAL "forest_ray_spom.hlsl")
         list(APPEND shader_deps shaders/forest_ray.hlsl)
     endif()
     if(source MATCHES "^forest_(ptlas|select|ray|ray_spom)[.]hlsl$")
-        list(APPEND shader_deps shaders/forest_pose.hlsli)
+        list(APPEND shader_deps shaders/forest_pose.hlsli src/forest/ForestModels.h)
     endif()
     if(source STREQUAL "organic_tube.hlsl")
         list(APPEND shader_deps shaders/organic_tube_v18_2.hlsli)
@@ -208,7 +205,7 @@ function(shader source entry profile)
     if(source STREQUAL "scene.hlsl")
         list(APPEND shader_deps src/core/OceanDepth.h src/core/EarthBiomes.inc src/core/EarthCover.inc shaders/earth_soil.hlsli shaders/reflection_hit.hlsli shaders/solar_visibility.hlsli shaders/matrix_core.hlsli shaders/phosphor_glyphs.hlsli shaders/weather.hlsli)
         if(ARGC GREATER 3 AND ARGV3 STREQUAL "32")
-            list(APPEND shader_deps shaders/shuttle_crt.hlsli shaders/phosphor_glyphs.hlsli)
+            list(APPEND shader_deps shaders/shuttle_crt.hlsli shaders/gt94_map.hlsli shaders/phosphor_glyphs.hlsli)
         endif()
     elseif(source STREQUAL "phosphor_orbit.hlsl")
         list(APPEND shader_deps shaders/phosphor_glyphs.hlsli shaders/organic_tube_v18_2.hlsli)
@@ -253,6 +250,7 @@ if(OASIS_MG2_PREVIEW)
 else()
     set(OASIS_SOLAR_PROFILE cs_6_9)
 endif()
+shader(smoke_visibility.hlsl SmokeVisibilityMain cs_6_6)
 shader(solar_samples.hlsl SolarTileResetMain ${OASIS_SOLAR_PROFILE})
 shader(solar_samples.hlsl SolarTileCompactMain ${OASIS_SOLAR_PROFILE})
 shader(solar_samples.hlsl SolarTileFinalizeMain ${OASIS_SOLAR_PROFILE})
@@ -378,6 +376,7 @@ set(OASIS_PIPELINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuMemory.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuMemory.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/RuntimeConfig.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/MarineLight.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuPublication.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
 file(GLOB_RECURSE OASIS_PIPELINE_SHADER_SOURCES CONFIGURE_DEPENDS
@@ -481,11 +480,11 @@ target_link_libraries(Core PRIVATE nlohmann_json::nlohmann_json)
 add_executable(OASIS WIN32
     src/core/building/BuildingPlan.cpp src/core/building/BuildingGeometry.cpp src/app/BuildingSession.cpp src/app/ArchitecturalAggregate.cpp
     src/app/main.cpp src/app/AppSession.cpp src/app/Mg2Catalog.cpp src/app/Mg2Runtime.cpp src/app/OrganicForest.cpp src/app/ForestPopulation.cpp src/app/VrInputMapping.cpp src/app/OrbitTool.cpp src/app/Feedback.cpp src/app/FeedbackProfiles.cpp src/app/MaterialProfiles.cpp src/app/AudioClip.cpp  
-    src/app/VehicleEngineDsp.cpp src/app/VehicleEngineAudio.cpp
+    src/app/VehicleEngineDsp.cpp src/app/VehicleEngineAudio.cpp src/app/G27Input.cpp
     src/app/ShuttlePilot.cpp src/app/ShuttleVisuals.cpp src/app/ShuttleWake.cpp src/app/ShuttleAudio.cpp src/core/shuttle/PropulsionVaisseau.cpp
     src/app/DesktopInput.h src/app/DesktopOutput.h)
 target_include_directories(OASIS PRIVATE "${DXC_INCLUDE}" src/app)
-target_link_libraries(OASIS PRIVATE Core xinput9_1_0 xaudio2 nlohmann_json::nlohmann_json meshoptimizer)
+target_link_libraries(OASIS PRIVATE Core dinput8 dxguid xinput9_1_0 xaudio2 nlohmann_json::nlohmann_json meshoptimizer)
 add_dependencies(OASIS OASISShaders)
 target_link_options(OASIS PRIVATE /LTCG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
 set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:OASIS>")
@@ -512,6 +511,7 @@ set(OASIS_RUNTIME_STAGE_COMMANDS
         "-DCACHE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/forest-photos-v2"
         "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/forest-materials"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_forest_materials.cmake"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/urban1994" "$<TARGET_FILE_DIR:OASIS>/urban1994"
     COMMAND ${CMAKE_COMMAND}
         "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets/earth"
         "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/earth"

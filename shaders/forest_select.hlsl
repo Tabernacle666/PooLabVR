@@ -10,8 +10,8 @@ struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 #include "forest_pose.hlsli"
 #include "forest_fog.hlsli"
 static const uint ModelSlots=32;
-static const uint TreeModels=8;
-static const uint GrassModel=14;
+static const uint TreeModels=OASIS_FOREST_TREE_MODELS;
+static const uint GrassModel=OASIS_FOREST_GRASS_MODEL;
 struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;float4 classifiedEyes[2];};
 cbuffer ForestFrame : register(b0){
     row_major float4x4 vp[2];
@@ -248,7 +248,7 @@ void ClassifyBlas(uint id,Instance i,uint bands){
     uint model=i.data.x;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
-    if(i.data.y==0u){instanceBlas[id]=range.x|0x80000000u;return;}
+    if(i.data.y==0u||(model<TreeModels&&i.data.w==0xffffffffu)){instanceBlas[id]=range.x|0x80000000u;return;}
     // All botanical instances are independent of viewer distance.
     // Fern/fruit density remains an explicit population control; projected
     // error alone determines the CLOD cut of the admitted vegetation.

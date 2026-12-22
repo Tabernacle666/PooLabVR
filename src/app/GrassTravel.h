@@ -26,6 +26,10 @@ private:
         const auto p=w.Position();
         return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);
     }
+    static bool SameWheel(const Wheel& a,const Wheel& b){
+        if constexpr(requires{a.vehicle;})if(a.vehicle!=b.vehicle)return false;
+        return a.relocation==b.relocation;
+    }
     static bool Moved(WorldPoint d){return d.x!=0.||d.y!=0.||d.z!=0.;}
     void Extend(std::size_t i,WorldPoint a,WorldPoint b){
         auto& path=paths_[i];
@@ -44,7 +48,7 @@ public:
         for(std::size_t i=0;i<N;++i){
             auto& b=next[i];const auto& a=last_[i];
             b.touching=Valid(b);
-            if(!a.touching||!b.touching||a.relocation!=b.relocation||a.halfWidth!=b.halfWidth)
+            if(!a.touching||!b.touching||!SameWheel(a,b)||a.halfWidth!=b.halfWidth)
                 boundary|=a.touching||b.touching;
             else motion|=Moved(b.Position()-a.Position());
         }
@@ -57,7 +61,7 @@ public:
         for(std::size_t i=0;i<N;++i){
             const auto& a=last_[i];const auto& b=next[i];
             if(!b.touching)continue;
-            if(!a.touching||a.relocation!=b.relocation)Extend(i,b.Position(),b.Position());
+            if(!a.touching||!SameWheel(a,b))Extend(i,b.Position(),b.Position());
             else if(Moved(b.Position()-a.Position())||a.halfWidth!=b.halfWidth)
                 Extend(i,a.Position(),b.Position());
         }

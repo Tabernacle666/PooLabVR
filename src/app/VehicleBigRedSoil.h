@@ -131,6 +131,11 @@ public:
     struct WetContact {Matter::Tangent2 point;double speed,depth;};
     std::array<WetContact,4> wetContacts{};
     double wakeClock{};
+    // Calibratable trapped-air and sealed volumes, SI. The chassis still
+    // uses its own mass, angular inertia and suspension while off the bottom.
+    double airPocket{1.},intakeWet{},buoyancyN{};
+    bool Starved()const{return intakeWet>.42;}
+
     std::array<double,4> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
     explicit AtcSoilDrive(AtcSoilSetup s):setup(s){}
     void SetRoadPlane(double height,double pitch,double roll,double yaw,double waterDepth){
@@ -218,6 +223,31 @@ public:
             const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_;
             return std::pair{std::min(movable,std::clamp(surface-lip-lift,0.,.438)),surface-movable-lip};
         };
+        // The stock includes intact sod. Only the moving edge can shear a
+        // mat. Charge the fracture work to the cutting force and commit it
+        // once in the transfer pass, never during the resistance query.
+        double sodForce=0.;
+        if(travel>0.){
+            const double half=width*.5;
+            const auto lo=patch_->Key({edge.x+std::min(0.,sn*travel)-std::abs(cs)*half,
+                                       edge.y+std::min(0.,cs*travel)-std::abs(sn)*half});
+            const auto hi=patch_->Key({edge.x+std::max(0.,sn*travel)+std::abs(cs)*half,
+                                       edge.y+std::max(0.,cs*travel)+std::abs(sn)*half});
+            for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x){
+                const Matter::Tangent2 p{(x+.5)*cell,(y+.5)*cell};
+                const double dx=p.x-edge.x,dz=p.y-edge.y,along=dx*sn+dz*cs,side=dx*cs-dz*sn;
+                if(along<0.||along>=travel||side< -half||side>=half)continue;
+                const Matter::SoilCellKey k{x,y};
+                if(!patch_->InMatterDomain(k))continue;
+                const auto c=patch_->Read(k);
+                if(!patch_->RootSupports(c))continue;
+                const double lip=BodyHeight()+edgeHeight+edgeFore*pitch_+side*roll_;
+                if(base(p)+patch_->SurfaceDelta(k)<=lip)continue;
+                const double work=patch_->ContactRoot(c.cover).fractureJm2;
+                sodForce+=work*cell*cell/travel;
+                if(transfer)patch_->WorkRootFace(k,work);
+            }
+        }
         const int count=std::max(1,int(std::ceil(2.*width/cell)));
         plowFloatM=0.;
         for(int j=0;j<count;++j){
@@ -226,7 +256,7 @@ public:
             const auto at=patch_->ResolveTool(patch_->Key(p));
             if(at.patch)plowFloatM=std::max(plowFloatM,cutAt(at,p,side,0.).second);
         }
-        double force=0.;
+        double force=sodForce;
         for(int j=0;j<count;++j){
             const double side=width*((j+.5)/count-.5);
             const Matter::Tangent2 p{edge.x+cs*side,edge.y-sn*side};
@@ -323,7 +353,7 @@ public:
         .5*setup.pitchInertia*pitchRate_*pitchRate_+.5*setup.rollInertia*rollRate_*rollRate_+setup.massKg*setup.gravity*heave_;}
     std::array<double,4> supportHeightM{},supportSlope{},supportForceN{};
     double undersideLoadN{},undersideGapM{};
-    void ClearContacts(){wetContacts={};wakeClock=0.;tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
+    void ClearContacts(){airPocket=1.;intakeWet=buoyancyN=0.;wetContacts={};wakeClock=0.;tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
 
     // Only soil contact keys and tread registrations belong to a region.
     // Keep the body in its vertical datum and rotate tire strain into the new axes.
@@ -388,6 +418,10 @@ public:
             heaveRate_=pitchRate_=rollRate_=0.;supported_=true;
         }
         double vertical=-s.massKg*s.gravity,pitchMoment=0.,rollMoment=0.;
+        buoyancyN=0.;
+        double flooded=0.;
+        bool intakeUnder=false;
+
         for(unsigned i=0;i<WheelCount();++i){
             const auto& f=footprints[i];
             const double wx=vx+m.yawRate*f.offset.y+s.centerOfMassHeightM*(sinY*pitchRate_+cosY*rollRate_);
@@ -433,9 +467,9 @@ public:
                     f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
                 r=Matter::StepSoilWheel(*patch_,material_,wheel_[i],center,f.heading,
                     contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope);
-                if(s.fourWheel)tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
+                tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
                     Radius(i),contactLength,r.sinkageM,std::abs(along-peripheral)+std::abs(across),
-                    std::abs(along),r.mudLoadN>0.);
+                    std::abs(along),normalLoad>0.);
                 // Compaction work per unit of travel.
                 rolling+=r.mudLoadN*r.sinkageM/((patch_->BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
             }
@@ -475,6 +509,31 @@ public:
             if(Front(i))frontTorque+=torque;else rearTorque+=torque;
             wetContacts[i]={};
             const double water=patch_?patch_->WaterDepth(key):0.;
+            if(patch_&&water>0.&&patch_->InTrench(key)){
+                const double bottom=heave_+fore*pitch_+side*roll_;
+                const double depth=(groundHeight_?Background(this,center):0.)+patch_->Trench().level-bottom;
+                if(depth<=0.)continue;
+                const double radius=Radius(i);
+                const double immersion=std::clamp(depth/(2.*radius),0.,1.);
+                const double fill=immersion*immersion*(3.-2.*immersion);
+                const double body=std::clamp((depth-.19)/.52,0.,1.);
+                const double speed=std::hypot(wx,wz);
+                const double fraction=staticLoad/(s.massKg*s.gravity);
+                flooded+=fraction*body;
+                if(Front(i)&&depth>(s.fourWheel?.90:.81))intakeUnder=true;
+                const double tyre=.77*std::numbers::pi*radius*radius*f.width*fill;
+                const double chassis=fraction*body*((s.fourWheel?.087:.062)+(s.fourWheel?.21:.155)*airPocket);
+                const double lift=1000.*s.gravity*(tyre+chassis);
+                buoyancyN+=lift;
+                const double plane=std::min(.28*staticLoad,21.*speed*speed*fill)*std::clamp((1.-depth)/.60,0.,1.);
+                const double force=lift+plane-(630.+180.*std::abs(wy))*wy*fill;
+                vertical+=force;pitchMoment+=fore*force;rollMoment+=side*force;
+                const double drag=std::min(.22*s.massKg/dt,500.*speed*(f.width*2.*radius*immersion+.075*body));
+                fx-=drag*wx;fz-=drag*wz;
+                moment+=drag*(f.offset.x*wz-f.offset.y*wx);
+                wetContacts[i]={center,std::max(speed,std::abs(peripheral)),depth};
+                continue;
+            }
             if(water>0.){
                 const double immersion=std::clamp(water,0.,2.*Radius(i));
                 const double speed=std::hypot(wx,wz);
@@ -484,6 +543,9 @@ public:
                 moment+=f.offset.y*(-drag*wx)-f.offset.x*(-drag*wz);
             }
         }
+        if(flooded>0.)airPocket*=std::exp(-flooded*dt/1.65);
+        else airPocket=std::min(1.,airPocket+dt*.6);
+        intakeWet=std::clamp(intakeWet+(intakeUnder?dt:-3.*dt),0.,.65);
         // A low rear-centre housing can bear on the ridge between the
         // two ruts. The load goes through the same soil law, not an on/off
         // stuck flag. Use a non-rotating contact to oppose relative motion.

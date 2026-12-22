@@ -1,3 +1,5 @@
+#include "building/UrbanThumbnail.h"
+#include <cstring>
 #include "OrbitTool.h"
 #include "RiverReach.h"
 #include "BuildingSession.h"
@@ -237,6 +239,21 @@ constexpr std::array<Setting,OrbitFeatureCount> Settings{{
     {"fauna_cycle",0.f,4.f,.05f,nullptr,&AtmosphereSettings::faunaCycle,true},
     {"flora_cycle",0.f,4.f,.05f,nullptr,&AtmosphereSettings::floraCycle,true},
     {"season_cycle",0.f,4.f,.05f,nullptr,&AtmosphereSettings::seasonCycle,true},
+    {"vehicle_coat",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::vehicleCoat,true},
+    {"vehicle_sky",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::vehicleSky,true},
+    {"wheel_shine",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::wheelShine,true},
+    {"tyre_sheen",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::tyreSheen,true},
+    {"test_clouds",0.f,1.f,1.0f,nullptr,&AtmosphereSettings::testClouds,true},
+    {"cloud_cover",0.f,1.f,0.05f,nullptr,&AtmosphereSettings::cloudCover,true},
+    {"mix_block",0.f,2.f,.05f,nullptr,&AtmosphereSettings::mixBlock,true},
+    {"mix_intake",0.f,2.f,.05f,nullptr,&AtmosphereSettings::mixIntake,true},
+    {"mix_turbo",0.f,2.f,.05f,nullptr,&AtmosphereSettings::mixTurbo,true},
+    {"mix_tail",0.f,2.f,.05f,nullptr,&AtmosphereSettings::mixTail,true},
+    {"mix_box",0.f,2.f,.05f,nullptr,&AtmosphereSettings::mixBox,true},
+    {"mix_tyres",0.f,2.f,.05f,nullptr,&AtmosphereSettings::mixTyres,true},
+    {"mix_wind",0.f,2.f,.05f,nullptr,&AtmosphereSettings::mixWind,true},
+    {"mix_body",0.f,2.f,.05f,nullptr,&AtmosphereSettings::mixBody,true},
+    {"mix_cabin",0.f,3.f,1.f,nullptr,&AtmosphereSettings::mixCabin,true},
 }};
 constexpr MembraneSettings FactoryFilm{};
 const AtmosphereSettings FactoryAtmosphere{};
@@ -246,7 +263,7 @@ const VehicleLab::BigRedTuning& VehicleFactory(OrbitFeature f){return IsBikeTool
 bool IsShuttleTool(OrbitFeature f){return (f>=OrbitFeature::ShuttleJetMin&&f<=OrbitFeature::ShuttleFactory)||(f>=OrbitFeature::ShipAngleL&&f<=OrbitFeature::ShipFlames)||(f>=OrbitFeature::ShipAirImpurity&&f<=OrbitFeature::ShipCondensationRate);}
 unsigned ShuttleIndex(OrbitFeature f){if(f>=OrbitFeature::ShipAirImpurity&&f<=OrbitFeature::ShipCondensationRate)return 38u+uint32_t(f)-uint32_t(OrbitFeature::ShipAirImpurity);return f>=OrbitFeature::ShipAngleL?31u+uint32_t(f)-uint32_t(OrbitFeature::ShipAngleL):uint32_t(f)-uint32_t(OrbitFeature::ShuttleJetMin);}
 bool IsPortalFilm(OrbitFeature f){return f>=OrbitFeature::PortalOpacity&&f<=OrbitFeature::PortalTintB;}
-bool RawPortalValue(OrbitFeature f){return f==OrbitFeature::PortalRefraction||f==OrbitFeature::PortalPattern||f==OrbitFeature::PortalRippleDuration;}
+bool RawPortalValue(OrbitFeature f){return f==OrbitFeature::MixCabin||f==OrbitFeature::PortalRefraction||f==OrbitFeature::PortalPattern||f==OrbitFeature::PortalRippleDuration;}
 bool IsMicroChoice(OrbitFeature feature){return feature>=OrbitFeature::MicroFireflyMode&&feature<=OrbitFeature::MicroOtherMode;}
 uint32_t MicroChoiceIndex(OrbitFeature feature){return uint32_t(feature)-uint32_t(OrbitFeature::MicroFireflyMode);}
 float MicroFactory(OrbitFeature feature){return feature==OrbitFeature::MicroOtherMode?0.f:2.f;}
@@ -692,6 +709,43 @@ void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
     if(control==OrbitControl::Color)colorReturn_=time+ColorReturnTime;
 }
 
+void OrbitTool::CycleRightHand(){
+    HapticEvent(HapticAction::ToolCycle);
+    if(marineTools_&&!diveLamp_&&rightTool_==RightHandTool::Empty){
+        diveLamp_=true;
+    }else{
+        diveLamp_=false;
+        const auto last=urbanEnabled_?SoilProjectorMode::Wall:SoilProjectorMode::Snow;
+        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&projector_<last){
+            projector_=SoilProjectorMode(unsigned(projector_)+1u);
+        }else{
+            rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
+                rightTool_==RightHandTool::Scoria?(urbanEnabled_?RightHandTool::Urban:RightHandTool::Empty):
+                rightTool_==RightHandTool::Urban?RightHandTool::Empty:RightHandTool::Basalt;
+            urbanNeutral_=false;urbanDirection_=0;
+            projector_=SoilProjectorMode::Mud;
+        }
+    }
+    Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
+}
+void OrbitTool::EnableUrbanTool(bool enable){
+    urbanEnabled_=enable;
+    if(enable){urbanNeutral_=false;RefreshUrban();}
+}
+void OrbitTool::RefreshUrban(){
+    using namespace Buildings::Urban;
+    const auto& r=Get(urbanRecipe_);
+    const auto thumb=MakeThumbnail(urbanRecipe_);
+    static_assert(sizeof(thumb)==sizeof(display_.urbanPixels));
+    std::memcpy(display_.urbanPixels.data(),thumb.data(),sizeof(thumb));
+    display_.urbanMeta={urbanRecipe_,uint32_t(Count),0,0};
+    char size[32],area[32],height[32];
+    std::snprintf(size,sizeof(size),"%.0f X %.0f M",r.width,r.depth);
+    std::snprintf(height,sizeof(height),"H %.1f M",r.floorHeight*r.floors);
+    std::snprintf(area,sizeof(area),"%.0f M2",r.width*r.depth);
+    display_.urbanText={PackOrbitText(r.name),PackOrbitText(r.category),PackOrbitText(size),
+        PackOrbitText(height),PackOrbitText(area)};
+}
 bool OrbitTool::ReadInput(const FrameInput& input){
     steps_=0;
     display_.colorTravel=.13f*std::clamp(float((colorReturn_-input.time)/ColorReturnTime),0.f,1.f);
@@ -702,7 +756,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     const auto& turn=input.State(actions.turn);
     const auto stick=turn.vector[Right];
     const bool neutral=turn.active[Right]&&std::hypot(stick.x,stick.y)<=Neutral;
-    const bool canPoint=input.focused&&right.tracked&&(organicInside_||rightTool_==RightHandTool::Empty)&&left;
+    const bool canPoint=!diveLamp_&&input.focused&&right.tracked&&(organicInside_||rightTool_==RightHandTool::Empty)&&left;
     const auto grab=actions.grab;
     if(canPoint)UpdatePointer(right,PhosphorOrbitModel(*left));
     else{
@@ -720,18 +774,33 @@ bool OrbitTool::ReadInput(const FrameInput& input){
         }
     }
     // A held Orbit control owns the click before equip / noclip can see it.
-    if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
+    if(!organicInside_&&input.focused&&input.Pressed(marineTools_?actions.vehicleRearBrake:actions.equipRightTool,Right)&&
        !(click&&display_.locked!=OrbitControl::None)){
-        HapticEvent(HapticAction::ToolCycle);
-        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&!soilProjectorSnow_){
-            soilProjectorSnow_=true; // Same geometry, second material.
-        }else{
-            rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
-                rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
-            soilProjectorSnow_=false;
-        }
-        Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
+        CycleRightHand();
     }
+    if(urbanEnabled_&&rightTool_==RightHandTool::Urban&&!organicInside_){
+        display_.urbanPage=true;
+        if(!input.focused||!turn.active[Right]){urbanDirection_=0;urbanNeutral_=false;return true;}
+        if(neutral){urbanDirection_=0;urbanNeutral_=true;return true;}
+        // Direct detents; dead zone + neutral latch prevent a drifting stick
+        // from selecting a different recipe on equip. Vertical jumps one category.
+        const int direction=std::abs(stick.x)>=std::abs(stick.y)?
+            (stick.x>.62f?1:stick.x<-.62f?-1:0):(stick.y>.68f?16:stick.y<-.68f?-16:0);
+        if(urbanNeutral_&&direction!=0){
+            const bool fresh=direction!=urbanDirection_;
+            if(fresh||input.time>=urbanRepeat_){
+                if(fresh)urbanHeldSince_=input.time;
+                urbanDirection_=direction;
+                const double hold=input.time-urbanHeldSince_;
+                const int count=int(Buildings::Urban::Count);
+                urbanRecipe_=uint32_t((int(urbanRecipe_)-1+direction+count)%count+1);
+                RefreshUrban();HapticEvent(HapticAction::ToolAdjust);
+                urbanRepeat_=input.time+(fresh?.45:hold>1.4?.10:.22);
+            }
+        }
+        return true;
+    }
+    display_.urbanPage=false;
     if(display_.locked!=OrbitControl::None){
         // Stick click never navigates ORBIT, but is still consumed here
         // so it cannot leak into noclip or weapon equip.
@@ -766,7 +835,7 @@ void OrbitTool::ReadPauseInput(const FrameInput& input){
         else{display_.locked=OrbitControl::Set;steps_=1;HapticEvent(HapticAction::ToolSet);}
         ResetDirection();pauseArmed_=false;pauseControl_=OrbitControl::None;return;
     }
-    if(input.Pressed(a.capture,0u)){
+    if(input.Pressed(a.primary,0u)){ // Y remains capture, including in pause.
         if(shell_.Level()==3){display_.locked=OrbitControl::Set;steps_=-1;}
         ResetDirection();pauseArmed_=false;pauseControl_=OrbitControl::None;return;
     }
@@ -1446,6 +1515,11 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
         display_.shellInfo[3]=PackOrbitText(std::string(names[std::min(shell_.View(),5u)])+" "+fmt(display_.value,0)+" M");
     }else if(feature==OrbitFeature::DryCycle){
         display_.shellInfo[3]=PackOrbitText(DryDuration(atmosphere.dryCycle));
+    }else if(feature==OrbitFeature::MixCabin){
+        constexpr const char* names[]{"AUTO","MACHINE","VOITURE","LUXE"};
+        display_.shellInfo[3]=PackOrbitText(names[std::clamp(int(display_.value),0,3)]);
+    }else if(feature==OrbitFeature::TestClouds){
+        display_.shellInfo[3]=PackOrbitText(display_.value>50.f?"ON":"OFF");
     }else if(feature==OrbitFeature::Mg2PixelError){
         display_.shellInfo[3]=PackOrbitText(fmt(display_.value,1)+" PX");
     }else if(IsShuttleTool(feature)&&shuttle_){
@@ -1504,6 +1578,7 @@ void OrbitTool::RefreshPause(const DlssScaleControl& dlss,const RenderingOptions
         else if(f==OrbitFeature::FogDensity)value=atmosphere.density;
         if(!value)continue;
         if(f==OrbitFeature::DryCycle){display_.pauseValues[i]=PackOrbitText(DryDuration(*value));continue;}
+        if(f==OrbitFeature::TestClouds){display_.pauseValues[i]=PackOrbitText(*value>.5f?"ON":"OFF");continue;}
         const bool percent=std::string_view(e->unit)=="%";
         const bool scaled=percent&&(def.exterior||def.member||f==OrbitFeature::DlssScale);
         const float step=def.step*(scaled?100.f:1.f);
@@ -1626,7 +1701,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                             auto& other=rain?atmosphere.weatherSnow:atmosphere.weatherRain;
                             other=0.f;profile_.Remember(rain?OrbitFeature::WeatherSnow:OrbitFeature::WeatherRain,other,true);
                         }
-                        if(feature!=OrbitFeature::SoilCohesion)graphics.SetAtmosphere(atmosphere);
+                        if(feature!=OrbitFeature::SoilCohesion&&feature<OrbitFeature::MixBlock)graphics.SetAtmosphere(atmosphere);
                     }
                 }else{
                     const float signedNext=!setting.appearance&&std::signbit(live)?-next:next;
@@ -1747,7 +1822,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
                         live=FactoryAtmosphere.*exterior;
                         profile_.Remember(feature,live);
                         saved=profile_.Set(feature,std::nullopt);
-                        if(feature!=OrbitFeature::SoilCohesion)graphics.SetAtmosphere(atmosphere);
+                        if(feature!=OrbitFeature::SoilCohesion&&feature<OrbitFeature::MixBlock)graphics.SetAtmosphere(atmosphere);
                     }else{
                         profile_.Remember(feature,live);saved=profile_.Set(feature,live);
                         if(live>0.f&&(feature==OrbitFeature::WeatherRain||feature==OrbitFeature::WeatherSnow)){

@@ -26,7 +26,9 @@ class OrbitTool;
 class BuildingCampus;
 class ShuttlePilot;
 class BetaVehicleManager;
+class MarineLife;
 class StandardVrInput {
+    MarineLife* marine_{};
     LocomotionSettings locomotion_;
     OrbitTool* orbit_{};
     BuildingCampus* building_{};
@@ -75,9 +77,10 @@ class StandardVrInput {
     SolarPassage solarPassage_;
     EarthFlight earthFlight_{PedestrianEyeHeight};
     FaunaFlight faunaFlight_;
-    Pose departureView_{},arrivalRig_{};
+    Pose departureView_{},departureRig_{},arrivalRig_{};
+    bool travelRelease_{};
     WorldPoint departureHead_{};
-    bool approachingLamar_{};
+    bool approachingStop_{};
     bool FaunaFrame(FrameInput&,const Pose*,XMFLOAT4X4&);
     double EarthFloor(WorldPoint point)const;
     bool landingRelease_{};
@@ -119,6 +122,7 @@ public:
     bool OrganicInside()const noexcept{return tubeInside_;}
     void ExitOrganicTube()noexcept{tubeExitPending_=tubeInside_;}
     void SetBetaPosture(bool enabled)noexcept{betaPostureEnabled_=enabled;}
+    void BindMarine(MarineLife& sea){marine_=&sea;}
     void BindClimbing(const SceneData& scene,const WorldRegistry& world){climbing_.Bind(scene,world);}
     bool ClimbingOwnsFrame()const noexcept{return climbingOwnsFrame_;}
     std::array<uint32_t,2> ForestSpomTargets()const{return climbing_.ForestSpomTargets();}
@@ -135,7 +139,7 @@ public:
     void RequestRespawn(const Pose& pose)noexcept{respawnPending_=pose;}
     void SetInitialPose(const Pose& pose)noexcept{
         earthFlight_.Reset();
-        faunaFlight_={};
+        faunaFlight_={};travelRelease_=false;
         initialPose_=pose;initialPosePending_=anchorPending_=true;
     }
     void EnableSessionTour(double duration) noexcept {sessionTour_=true;sessionTourDuration_=duration;}
