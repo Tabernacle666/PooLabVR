@@ -639,17 +639,24 @@ class SurfaceSupply {
         if(Sweni::visit){
             // The viewer covers tens of kilometres per frame. Bake the native
             // downward cuts once, sharing the exact same radial samples as XR.
-            crossing_.resize(FaunaFlight::count+1);
-            for(unsigned j=1;j<=FaunaFlight::count;++j){
-                const auto eye=FaunaFlight::Sample(surface_,j);
-                PlanetCut request{};
-                request.surface=surface_.body.Surface(eye);
-                request.reach=680.;request.projection=3072.;
-                const auto cut=BuildCut(surface_,eye,std::move(request),1000000u,localMatter_);
-                if(cut.batches.size()!=1||cut.batches[0].vertices.empty())Fail("Missing Sweni-Lamar surface");
-                crossing_[j]=registerBatch(cut.batches[0]);
+            // Only the seven directed legs, never the Cartesian product of stops.
+            crossing_.resize(FaunaFlight::Stops*FaunaFlight::count+1);
+            for(unsigned leg=0;leg<FaunaFlight::Stops;++leg){
+                const auto endpoint=surface_.body.center+FaunaFlight::Point(FaunaFlight::Next(leg),surface_.body);
+                const auto contact=surface_.RadialContact(endpoint);
+                if(!contact||ActiveEarthAtlas->At(*contact-surface_.body.center).Water())
+                    Fail("Planet tour requires a dry landing");
+                for(unsigned j=1;j<=FaunaFlight::count;++j){
+                    const auto eye=FaunaFlight::Sample(surface_,j,leg);
+                    PlanetCut request{};
+                    request.surface=surface_.body.Surface(eye);
+                    request.reach=680.;request.projection=3072.;
+                    const auto cut=BuildCut(surface_,eye,std::move(request),1000000u,localMatter_);
+                    if(cut.batches.size()!=1||cut.batches[0].vertices.empty())Fail("Missing planet tour surface");
+                    crossing_[FaunaFlight::Encode(leg,j)]=registerBatch(cut.batches[0]);
+                }
+                for(auto key:surface_.Request(endpoint,450.))keys.insert(key);
             }
-            for(auto key:surface_.Request(surface_.body.center+FaunaFlight::Hill(),450.))keys.insert(key);
         }
         for(auto key:keys){
             auto product=Build(surface_,key,localMatter_);
@@ -1150,8 +1157,8 @@ public:
             displayed_=station;
         }
         // The normal editable ground supply has the entire crossing to prepare
-        // the hill. Do not issue speculative soil requests over the ocean.
-        if(station)viewer=FaunaFlight::Sample(surface_,FaunaFlight::count+1);
+        // the destination. Do not issue speculative soil requests over the ocean.
+        if(station)viewer=FaunaFlight::Sample(surface_,FaunaFlight::count+1,FaunaFlight::Leg(station));
         AdvanceTimer timer{*this,Clock::now()};
         const auto dt=time-previousTime_;
         const auto displacement=viewer-previous_;

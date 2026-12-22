@@ -1322,7 +1322,10 @@ float Halton(uint32_t index,uint32_t base){
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
             WorldPoint destination{};
-            if(xr.input.faunaStation)destination=continentalForest->BodyCenter()+FaunaFlight::Hill();
+            if(xr.input.faunaStation){
+                const Planet body{continentalForest->BodyCenter()};
+                destination=body.center+FaunaFlight::Point(FaunaFlight::Next(FaunaFlight::Leg(xr.input.faunaStation)),body);
+            }
             drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player,
                 xr.input.faunaStation?&destination:nullptr);
         }

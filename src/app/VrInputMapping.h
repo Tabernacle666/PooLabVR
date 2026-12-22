@@ -79,7 +79,7 @@ class StandardVrInput {
     FaunaFlight faunaFlight_;
     Pose departureView_{},arrivalRig_{};
     WorldPoint departureHead_{};
-    bool approachingLamar_{};
+    bool approachingStop_{};
     bool FaunaFrame(FrameInput&,const Pose*,XMFLOAT4X4&);
     double EarthFloor(WorldPoint point)const;
     bool landingRelease_{};

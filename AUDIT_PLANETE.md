@@ -1,6 +1,6 @@
 # OASIS · État de la planète au 22 décembre 2026
 
-**Candidat commun du 22 décembre.** La plage ouest de Kénogami reste le départ à pied. Les vérifications ci-dessous portent sur le code et les données terrestres. Il reste à réunir les sept visites et à mesurer les temps en casque.
+**Candidat commun du 22 décembre.** La plage ouest de Kénogami reste le départ à pied. Les vérifications ci-dessous portent sur le code et les données terrestres. La boucle des sept visites est en essai. Trois points de survol sortent de la tolérance. La cadence en casque reste à mesurer.
 
 ## Ce qui a avancé
 
@@ -10,7 +10,7 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 |---|---|---|
 | Moteur `09a0056` | Poussée godet plein, attelage sur place, FourTrax de chantier, retrait des conifères | Repris avec l'hydraulique du candidat. Tests plage, rivière et poussée réussis. Seule équipe ayant avancé depuis `408821f`. |
 | Faune `73b53f3`, `fd76474` | Espacement des bisons, usure cumulée du sol, rive de Sweni, dispersion des lionnes | Deux lieux et survol raccordés. Tests de sol, de comportement, de trajectoire et de mise au repos réussis. Rendu à vérifier en casque. |
-| Marine `cd8b6af`, `9cea0d6` | Océan géographique, sommeil des squelettes, dégagement de la baleine | Déjà dans `408821f`. Géométrie et répartition vérifiées. Visite guidée des Fidji à raccorder. |
+| Marine `cd8b6af`, `9cea0d6` | Océan géographique, sommeil des squelettes, dégagement de la baleine | Déjà dans `408821f`. Géométrie et répartition vérifiées. Arrivée sèche aux Fidji dans la boucle en essai. |
 | Aventure `2310aa6` | Articulations du 90, ressorts, ponts, boue et optiques | Mac-Mac et radio intégrés dans `9365fb3`. Conduite, articulations et CB testées. Temps en casque à mesurer. |
 | Capacités `62542ac` | Propagation entre branches d'un feuillu, braises, extinction, cendres | Le [chantier déplacé avec combustion](https://github.com/Tabernacle666/PooLabVR/commit/66c509e7692c33df8dabd6c8fbbc25b8e266c484) reprend les six fichiers de déplacement de `c0a7c65` sur `62542ac`. Les tests de combustion, de fumée et de chantier passent sur ce même arbre Git. Ce montage séparé conserve le vieux catalogue. Seuls les comportements compatibles pourront rejoindre la planète. |
 | Urbanisme `5a1f2b4` | Piscine, bras et caméra indépendants | Bloc de Montréal relié à la route. Terrassement, piscine et mobilier vérifiés par calcul. Inspection des bâtiments, du réseau électrique et des commandes en casque à faire. |
@@ -36,7 +36,17 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 
 1. **Ponts et terre ferme.** Inspecter la chaussée depuis la voiture et la coque. La longueur et la hauteur des ouvrages résultent du tracé de jeu et du relief de l’atlas. Le contrôle de hauteur ne prouve ni la navigabilité de chaque passe ni la qualité visuelle des structures.
 2. **Chantier des Forges.** Le montage séparé garde douze piles sur 10 000 m² et le test de gravier et de sable conserve le volume. La combustion reste liée aux deux arbres. Vérifier les coordonnées des foyers et leurs effets dans le même environnement graphique que le reste de la planète.
-3. **Boucle de voyage.** Il existe une liaison Sweni → Lamar. Elle préconstruit 408 coupes de terrain. Ne pas multiplier ces coupes par toutes les paires de lieux. Séparer le choix de destination, le déplacement, la préparation de l'arrivée et la reprise des commandes. Préserver l'heure, le temps, les interactions et le point d'approche de chaque visite. Garder la plage ouest à pied au lancement et tester le retour libre dans chaque sens.
+3. **Boucle en essai.** Départ à pied sur la plage ouest de Kénogami. B à proximité d’une étape reprend la commande de Faune. Le circuit passe par Sweni, Lamar, les Fidji, le boulevard de Montréal, Mac-Mac et le stationnement de la traversée canadienne, puis rejoint la plage. Le volant, la nage et l’embarquement restent hors de la commande de visite. Le parcours reprend les six secondes de Faune et laisse le joueur explorer entre les vols. Vérifier les commandes, la lumière, la météo et les retours en casque.
+4. **Écart de survol.** Sur 2 856 positions, les sept arrivées sont sèches et le point de vue suit la référence physique à 100 m. Trois rayons centraux dépassent le mètre de tolérance entre la surface de contact et la coupe de rendu. Le test de Sweni vers Lamar passe toujours avec 0,485 m d’écart maximal. Le test étendu échoue sur ces trois points.
+
+| Trajet | Échantillon | Latitude | Longitude | Distance à la coupe de rendu |
+|---|---:|---:|---:|---:|
+| Boulevard vers Mac-Mac | 403 | −24,524767 | 30,200107 | 102,215 m |
+| Mac-Mac vers le stationnement | 6 | −24,524848 | 30,200526 | 102,396 m |
+| Mac-Mac vers le stationnement | 77 | −14,618638 | 18,724525 | 101,497 m |
+
+**Mémoire du trajet.** Le test CPU des sept arcs dénombre 3 216 235 triangles avant ajout des tabliers et découpe des emprises. Au format actuel du catalogue, cela représente environ 368 Mio de sommets et 589 Mio de données de squelette pour des surfaces rigides, hors indices. Ce calcul ne mesure pas la résidence GPU. Examiner la copie intégrale des poids dans GraphicsSetup et le partage des coupes avant la réception.
+
 
 ## Raccords visuels et géographiques
 
@@ -73,6 +83,8 @@ Avec l'atlas du dépôt décompressé, lancer depuis la racine en définissant `
 
 ```sh
 python tools/g27/test.py
+# Reproduction du blocage, code de sortie 1 pour trois écarts
+g++ -std=c++20 -O2 -Isrc/app -Isrc/core tools/test_planet_tour.cpp -o /tmp/test_planet_tour && /tmp/test_planet_tour "$ATLAS"
 for t in montreal_parking bridge_ends urban_pool urban_pavement urban_services lake_depth planet_sites aventure earth_flora earth_crust earth_material_cut kenogami_trip kenogami_works kenogami_river marine_planet marine_geometry earth_arrival sweni_site sweni_life lamar fauna_flight resident_rigs spx_berth
 do
   g++ -std=c++20 -O2 -Isrc/app -Isrc/core "tools/test_$t.cpp" -o "/tmp/test_$t" && "/tmp/test_$t" "$ATLAS"

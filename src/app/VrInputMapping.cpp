@@ -91,10 +91,12 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         if(!raw||!input.focused||!input.Pressed(controls.shuttle,1u)||!anchored_||anchorPending_||
            initialPosePending_||EarthInHand()||climbing_.Active()||pc_.station||
            (orbit_&&orbit_->Display().locked!=OrbitControl::None)||
-           !SweniFrame().contains(solarPassage_.WorldHead()-body.center,5000.))return false;
+           (marine_&&(marine_->Exiting()||marine_->Swimming())))return false;
+        flight.leg=FaunaFlight::Nearest(solarPassage_.WorldHead()-body.center,body);
+        if(flight.leg==FaunaFlight::Stops)return false;
         departureHead_=solarPassage_.WorldHead()+body.Up(solarPassage_.WorldHead())*betaPostureOffset_;
         departureView_=FromMatrix(Matrix(*raw)*solarPassage_.ViewRotation(earthFlight_.ViewPitch(),earthFlight_.Heading()));
-        flight.Start(input.targetDisplayTime);approachingLamar_=false;
+        flight.Start(input.targetDisplayTime);approachingStop_=false;
         buildingGravity_=false;betaPosture_=0;betaPostureOffset_=0.f;
         earthFlight_.Reset();building_->ResetVrBody();climbing_.ClearPreview();
         if(orbit_)orbit_->Suspend();
@@ -108,27 +110,29 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     input.controlContext=ControlContext::Diagnostic;
     input.crossingCount=0;input.shuttleCondensationCount=0;
     input.faunaTravel=flight.active;
-    input.faunaStation=flight.Station();
+    const auto station=flight.Station();
+    input.faunaStation=FaunaFlight::Encode(flight.leg,station);
     WorldPoint position;
     Pose view;
     if(input.faunaStation){
         const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
-        position=FaunaFlight::Sample(surface,input.faunaStation);
-        view=FaunaDown(FaunaFlight::Course(input.faunaStation));
+        position=FaunaFlight::Sample(surface,station,flight.leg);
+        view=FaunaDown(FaunaFlight::Course(station,flight.leg,body));
     }else if(flight.elapsed<FaunaFlight::lift){
         const auto up=body.Up(departureHead_);
         const double climb=EarthFloor(departureHead_)+FaunaFlight::height-body.Altitude(departureHead_);
         position=departureHead_+up*(climb*flight.Rise());
-        const auto down=FaunaDown(FaunaFlight::Level(up,FaunaFlight::Course(0).forward));
+        const auto down=FaunaDown(FaunaFlight::Level(up,FaunaFlight::Course(0,flight.leg,body).forward));
         view=Blend(departureView_,down,float(flight.Rise()));
     }else{
-        const auto frame=FaunaFlight::Arrival();
-        const auto hill=body.center+FaunaFlight::Hill();
+        const auto stop=FaunaFlight::Next(flight.leg);
+        const auto frame=FaunaFlight::Facing(stop,body);
+        const auto destination=body.center+FaunaFlight::Point(stop,body);
         const double above=std::lerp(FaunaFlight::height,FaunaFlight::eye,flight.Descent());
-        position=hill+frame.up*(EarthFloor(hill)+above);
+        position=destination+frame.up*(EarthFloor(destination)+above);
         // Capture neutral yaw once. Ramp in real tracking, including physical
         // pitch and roll, so the first live frame uses the identical level rig.
-        if(!approachingLamar_){arrivalRig_=FromMatrix(FaunaRig(head,frame));approachingLamar_=true;}
+        if(!approachingStop_){arrivalRig_=FromMatrix(FaunaRig(head,frame));approachingStop_=true;}
         view=Blend(FaunaDown(frame),FromMatrix(Matrix(head)*Matrix(arrivalRig_)),float(flight.Release()));
     }
     if(flight.active)solarPassage_.Scripted(view,head,input,false);
