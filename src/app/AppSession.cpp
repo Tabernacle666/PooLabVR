@@ -2280,7 +2280,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=(BridgeTrial::enabled?BridgeTrial::Frame(building.Territory().Body(),BridgeTrial::Layer::WestCut).east:Yard::North())-up*.12;
+        const auto look=(Canada::touring?Canada::Heading():BridgeTrial::enabled?BridgeTrial::Frame(building.Territory().Body(),BridgeTrial::Layer::WestCut).east:Yard::North())-up*.12;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
         return SolarLookAt(eye,Add(eye,{float(look.x),float(look.y),float(look.z)}));
     }
@@ -4211,7 +4211,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             Lamar::population=unsigned(count);
         }
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
-        KenoMode=KenoPass::Works; // Default beta scene, including direct launcher starts.
+        KenoMode=KenoPass::Woods;
         wchar_t keno[16]{};
         const auto len=GetEnvironmentVariableW(L"OASIS_KENO",keno,16u);
         if(len>0&&len<16){
@@ -4225,12 +4225,16 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         }
         PlanetComposition=(KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
+        Canada::touring=!len||(len<16&&!_wcsicmp(keno,L"route"));
+        if(Canada::touring)PlanetComposition=ReceptionComposition::RoadTrip;
+        Canada::network={};
+        Canada::network.Load(std::filesystem::path(AssetPath(L"route.nrn")));
         BridgeTrial::enabled=UrbanReception()&&KenoMode==KenoPass::Works;
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
         std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=%u spawn=%s keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
-            unsigned(ReceptionHasPlants()),"Montreal",unsigned(KenoMode));
+            unsigned(ReceptionHasPlants()),Canada::touring?"Sept-Iles":"Montreal",unsigned(KenoMode));
         DiagnosticLine(report);
     }
     const bool mg2Review=false;

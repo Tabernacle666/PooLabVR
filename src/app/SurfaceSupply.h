@@ -446,6 +446,47 @@ class SurfaceSupply {
             face(a,b,c,17.25f);face(a,c,d,17.25f);
         }
     }
+    // Fixtures have a single owner on the unwarped native lattice. They
+    // follow page streaming and survive edits to the supporting soil.
+    static void RoadFixture(const PlanetSurface& surface,Batch& batch,size_t i,const Canada::Board* board){
+        const auto& path=Canada::Spine();
+        const auto& k=path[i];
+        const auto base=[&](WorldPoint p){
+            const auto q=surface.body.center+p;
+            return surface.RadialContact(q).value_or(q);
+        };
+        const auto axis=[&](size_t j){
+            return Canada::UnitVector(path[std::min(j+1,path.size()-1)].p-path[j?j-1:0].p);
+        };
+        const auto face=[&](WorldPoint a,WorldPoint b,WorldPoint c,float material){
+            const auto u=b-a,v=c-a;
+            const WorldPoint n{u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x};
+            if(n.Length()<1.e-10)return;
+            const auto normal=Canada::UnitVector(n);
+            for(auto p:{a,b,c})AppendVertex(surface,batch,p,material,normal,-100.f);
+        };
+        const auto along=axis(i),up=Canada::UnitVector(k.p),side=Canada::Across(along,up);
+        if(board){
+            const auto plate=board->kind==Canada::Board::Guide?Road94::Plate::Destination:
+                board->kind==Canada::Board::Freeway?Road94::Plate::Autoroute:Road94::Plate::Route;
+            const auto width=Canada::At(k.p).width;
+            const auto origin=base(k.p-side*(width+2.2));
+            const auto point=[&](WorldPoint v){return origin+along*v.x+up*v.y+side*v.z;};
+            Road94::Board({0.,0.,plate,board->legend,EarthGeo::Geographic(k.p).lon> -74.39},
+                [&](WorldPoint a,WorldPoint b,WorldPoint c,float mat){face(point(a),point(b),point(c),mat);});
+            return;
+        }
+        const auto& next=path[i+1];
+        const auto a=base(k.p),b=base(next.p);
+        const auto sideB=Canada::Across(axis(i+1),next.p);
+        const auto point=[&](WorldPoint v){
+            const double t=v.x*.5;
+            return a+(b-a)*t+up*v.y+(side+(sideB-side)*t)*(v.z*1.25);
+        };
+        BridgeTrial::Lining(0.,[&](WorldPoint A,WorldPoint B,WorldPoint C,WorldPoint D,float mat){
+            face(point(A),point(B),point(C),mat);face(point(A),point(C),point(D),mat);
+        });
+    }
     static bool SameBorder(const Leaf& a,const Leaf& b){
         for(int i=0;i<=20;++i)
             for(int j:{i,420+i,i*21,i*21+20})
@@ -548,9 +589,21 @@ class SurfaceSupply {
         // Group complete 50 m cells in stable native ranges. Generate the
         // lattice once. Later cut changes re-evaluate only indexed neighbours.
         std::map<size_t,std::shared_ptr<Block>> modified;
+        std::multimap<GpuTileKey,std::pair<size_t,const Canada::Board*>> fixtures;
+        if(Canada::touring){
+            const auto own=[&](size_t i,const Canada::Board* board){
+                const auto p=surface.body.center+Canada::Spine()[i].p-surface.Origin();
+                if(GpuTileKey::At(p,PlanetSurface::Page)==key)
+                    fixtures.emplace(GpuTileKey::At(p,PlanetSurface::Step),std::pair{i,board});
+            };
+            for(const auto& board:Canada::network.boards)own(board.index,&board);
+            for(const size_t i:Canada::network.bores)own(i,nullptr);
+        }
         const auto renderCell=[&](GpuTileKey cell,Cell& data){
             batch.vertices.clear();batch.radius=0;
             for(const auto& t:data.source)triangle(cell,t.a,t.b,t.c);
+            const auto [begin,end]=fixtures.equal_range(cell);
+            for(auto it=begin;it!=end;++it)RoadFixture(surface,batch,it->second.first,it->second.second);
             data.geometry=std::move(batch.vertices);data.radius=batch.radius;
         };
         if(initial){
@@ -622,6 +675,13 @@ class SurfaceSupply {
                         cover==5u?20.f:cover==7u?71.f:EarthDetailClass(sample,cover)):loose?EarthDetailClass(sample,cover):leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
                         leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass(relative,EarthDetailClass(sample,cover));
+                    if(Canada::touring&&biome==67.f){
+                        const auto lane=Canada::At(relative);
+                        if(lane.Paved()){
+                            if(lane.Distance()<.085&&!(lane.flags&Canada::Ramp))biome=lane.flags&Canada::Motorway?74.f:73.f;
+                            else if(std::abs(lane.Distance()-lane.width+.935)<.085)biome=74.f;
+                        }
+                    }
                     if(BridgeTrial::Road(leaf->region.layer)){
                         const double z=std::abs(leaf->key.y*2.+(cell/20+.5)*.1-EarthSoilAdmission::Side*.5);
                         if(cover==9u)biome=z>.10&&z<.20?73.f:z>3.4&&z<3.55?74.f:67.f;
@@ -1122,8 +1182,8 @@ public:
     }
     static Opening PrepareYard(PlanetSurface surface){
         auto ground=std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface,TimingEnabled());
-        ground->InstallYard();
-        const auto spawn=surface.body.center+(BridgeTrial::enabled?
+        if(!Canada::touring)ground->InstallYard();
+        const auto spawn=surface.body.center+(Canada::touring?Canada::Spawn():BridgeTrial::enabled?
             BridgeTrial::Frame(surface.body,BridgeTrial::Layer::WestCut).Point(
                 BridgeTrial::LocalX(BridgeTrial::Layer::WestCut,BridgeTrial::DriverS),BridgeTrial::DriverZ):Yard::Point(0.,-43.));
         ground->Admit(surface.RadialContact(spawn).value_or(spawn));
@@ -1156,7 +1216,7 @@ public:
     void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double projection){
         started_=Clock::now();
         PublishReady(graphics,world);
-        const bool openingDetail=technical_&&(BridgeTrial::enabled||technical_->Flowing()||(viewer-surface_.body.center-Yard::Centre()).Length()<100.);
+        const bool openingDetail=technical_&&(Canada::touring||BridgeTrial::enabled||technical_->Flowing()||(viewer-surface_.body.center-Yard::Centre()).Length()<100.);
         const auto starting=surface_.Request(viewer,openingDetail?
             (BridgeTrial::enabled?BridgeTrial::Length+8.:2.*EarthSoilAdmission::Side):0.);
         if(openingDetail){

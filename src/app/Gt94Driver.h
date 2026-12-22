@@ -99,15 +99,17 @@ struct Gt94Driver {
     void Place(PlanetRoad& road,CanadaDrive& d){
         const auto& path=Canada::Spine();
         station=std::clamp(station,0.,path.back().station);
+        // Ferry service is a transfer between the official terminals.
+        // Never generate an asphalt deck over a FERRYSEG.
+        for(const auto& [start,end]:Canada::network.crossings)
+            if(station>=start-4.&&station<end)station=std::min(path.back().station,end+8.);
         const auto lane=GT94::RightLane(path,station);
         const auto& body=road.surface.body;
         road.Locate(body.Surface(body.center+lane.position));
         d.yaw=std::atan2(EarthGeo::Dot(lane.forward,road.right),EarthGeo::Dot(lane.forward,road.forward));
-        road.support.height=float(lane.position.Length()-Planet::Radius);
-        const double ahead=std::min(path.back().station,station+3.);
-        const double behind=std::max(0.,station-3.);
-        const double rise=GT94::RightLane(path,ahead).position.Length()-GT94::RightLane(path,behind).position.Length();
-        road.support.pitch=float(-std::atan2(rise,ahead-behind));road.support.roll=0.f;
+        // Same support triangles as manual steering, including the first
+        // contact after rescue and the opposite ferry landing.
+        road.Sample(d.yaw,{float(d.Front()),float(d.Rear()),float(d.Track(true)),float(d.Track(false))},nullptr,nullptr);
         remaining=path.back().station-station;onRoute=true;
     }
     bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d,const G27::Controls& rig,bool back,double dt){
@@ -160,12 +162,17 @@ struct Gt94Driver {
         if(remaining<=.01){console.state[GT94::Drive]=0;d.speed=0.;factor=1.;}
         return true;
     }
-    void ManualTrip(const PlanetRoad& road,double dt){
+    void ManualTrip(PlanetRoad& road,CanadaDrive& d,double dt){
         const auto loc=Canada::At(road.origin-road.surface.body.center);
         const bool closeToRoute=loc.Distance()<250.;
         if(closeToRoute){
             trip.Sample(onRoute?loc.station-station:0.,dt);
+            const bool westbound=onRoute&&loc.station>station&&loc.Distance()<6.&&d.speed>0.;
             station=loc.station;remaining=Canada::Spine().back().station-station;
+            if(westbound)for(const auto& [start,end]:Canada::network.crossings){
+                if(station<start-4.||station>=end)continue;
+                Place(road,d);d.speed=0.;d.steer=0.;wheel=0.;break;
+            }
         }
         onRoute=closeToRoute;
     }

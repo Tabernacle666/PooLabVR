@@ -504,11 +504,11 @@ public:
             shortFrame_=truck.get();slots_.push_back(std::move(truck));
         }else if(EarthFreeRoam()){
             centre_=building.Territory().Body().center;
-            const auto p=centre_+Yard::Point(-3.,-38.);
+            const auto p=centre_+(Canada::touring?Canada::Spawn():Yard::Point(-3.,-38.));
             const XMFLOAT3 bay{float(p.x),float(p.y),float(p.z)};
             auto gt=std::make_unique<Model<Pomona>>(scene,building,bay,L"OASIS_GT94_GLB",4u,bigRedTuning_,night);
             pomona_=gt.get();slots_.push_back(std::move(gt));
-            DiagnosticLine("GT94 ready: Montreal bay -3, -38\r\n");
+            DiagnosticLine("GT94 ready: Canada\r\n");
         }else{
             // Legacy non-planet laboratory keeps its own controls and assets.
             if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){

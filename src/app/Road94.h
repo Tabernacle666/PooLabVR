@@ -8,7 +8,7 @@ namespace OASIS::Road94 {
 // The ink material alone has a retroreflective lobe in scene.hlsl.
 constexpr float Red=75,Green=76,Ink=77,Steel=78,Blue=79,White=74;
 enum class Plate { Stop,Route,Autoroute,Destination };
-struct Sign {double station,z;Plate plate;std::string_view legend;};
+struct Sign {double station,z;Plate plate;std::string_view legend;bool quebec=true;};
 constexpr Sign Signs[]{
     {25.,-4.95,Plate::Route,"155"},
     {51.,-4.95,Plate::Stop,"ARRET"},
@@ -80,7 +80,7 @@ template<class Emit> void Board(const Sign& sign,Emit emit){
         const auto C=p(a+z+.48*x,b-x+.48*z,-.009),D=p(u+z-.48*x,v-x-.48*z,-.009);
         tri(A,B,C,mat);tri(A,C,D,mat);
     };
-    if(!stop&&!guide)for(int i=-1;i<=1;++i){
+    if(!stop&&!guide&&sign.quebec)for(int i=-1;i<=1;++i){
         const double u=i*.202;
         // White fleurs-de-lis are ordinary paint, as are the outlines.
         stroke(u,.165,u,.31,.022,White);
@@ -95,7 +95,7 @@ template<class Emit> void Board(const Sign& sign,Emit emit){
     if(sign.legend.empty())return;
     const double advance=(2.*w-(guide?.23:stop?.17:.14))/double(sign.legend.size());
     const double height=std::min(guide?.36:stop?.23:.32,advance*1.52);
-    const double baseline=guide?-.5*height:stop?-.125:-.31;
+    const double baseline=guide||(!stop&&!sign.quebec)?-.5*height:stop?-.125:-.31;
     for(size_t i=0;i<sign.legend.size();++i){
         const double center=(double(i)+.5-.5*double(sign.legend.size()))*advance;
         const auto line=Strokes(sign.legend[i]);

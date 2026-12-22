@@ -370,7 +370,7 @@ public:
                 if(ActivePlanetSoil)ground=ActivePlanetSoil->Floor(ground).value_or(ground);
                 return {float(ground.x),float(ground.y),float(ground.z)};
             }
-            const auto p=body.center+Yard::Point(0.,-43.+offset);
+            const auto p=body.center+(Canada::touring?Canada::Spawn(offset-1.4,1.05):Yard::Point(0.,-43.+offset));
             const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
             if(!contact||(!Canada::At(p-body.center).Paved()&&ActiveEarthAtlas->At(p-body.center).Water()))Fail("TERRE Montreal spawn not on land");
             if(KenoMode!=KenoPass::Beach&&ActivePlanetSoil){

@@ -11,18 +11,19 @@ inline bool FirstPlanetReception=false;
 inline double PlanetBenchmarkKm=0.;
 inline bool PlanetBakeOnly=false;
 inline bool PlanetBenchmarkEmpty=false;
-enum class ReceptionComposition {Full,Empty,Ground,Grass,Trees,Lightpole,Offices,Fields,Woods};
+enum class ReceptionComposition {Full,Empty,Ground,Grass,Trees,Lightpole,Offices,Fields,Woods,RoadTrip};
 inline ReceptionComposition PlanetComposition=ReceptionComposition::Full;
 inline bool PlanetShortBenchmark=false;
-inline bool ReceptionHasCrops(){return PlanetComposition==ReceptionComposition::Fields||PlanetComposition==ReceptionComposition::Woods;}
+inline bool ReceptionHasCrops(){return PlanetComposition==ReceptionComposition::RoadTrip||PlanetComposition==ReceptionComposition::Fields||PlanetComposition==ReceptionComposition::Woods;}
 inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground||ReceptionHasCrops();}
 inline bool ReceptionHasGrass(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass||ReceptionHasCrops();}
-inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees||PlanetComposition==ReceptionComposition::Woods;}
+inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::RoadTrip||PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees||PlanetComposition==ReceptionComposition::Woods;}
 inline bool ReceptionHasPlants(){return ReceptionHasGrass()||ReceptionHasTrees();}
 inline bool ReceptionHasLamps(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Lightpole||PlanetComposition==ReceptionComposition::Woods;}
 inline bool ReceptionHasOffices(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Offices||PlanetComposition==ReceptionComposition::Woods;}
 inline const char* ReceptionCompositionName(){
     switch(PlanetComposition){
+    case ReceptionComposition::RoadTrip:return "nrn";
     case ReceptionComposition::Fields:return "keno_fields";
     case ReceptionComposition::Woods:return "keno_woods";
     case ReceptionComposition::Empty:return "empty";

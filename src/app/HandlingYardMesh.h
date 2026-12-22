@@ -5,15 +5,34 @@
 namespace OASIS::Yard {
 // Cut the lane bands out of each resident support triangle. Clipping the
 // original triangle avoids floating pavement and duplicate depth surfaces.
-template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,WorldPoint c,Emit emit){
+template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,WorldPoint c,Emit emit,int depth=0){
     const auto roadSite=Canada::At((a+b+c)*(1./3.)-center);
     if(roadSite.end>100.||roadSite.Distance()>(roadSite.layby?162.:106.)){emit(a,b,c,0.f);return;}
+    // The native support is 50 m. Refine only the paint where the field
+    // bends, changes carriageway or meets a ramp inside a single triangle.
+    // Midpoints remain on the original support plane.
+    if(depth<4&&Canada::touring){
+        const auto m=(a+b+c)*(1./3.);
+        const double reach=std::max({(a-m).Length(),(b-m).Length(),(c-m).Length()});
+        if(roadSite.Distance()<=reach+10.&&reach>3.){
+            const auto A=Canada::At(a-center),B=Canada::At(b-center),C=Canada::At(c-center);
+            if(std::abs((A.lateral+B.lateral+C.lateral)/3.-roadSite.lateral)>.16||
+               A.flags!=B.flags||B.flags!=C.flags||A.flags!=roadSite.flags||reach>19.){
+                const auto ab=(a+b)*.5,bc=(b+c)*.5,ca=(c+a)*.5;
+                Highway(center,a,ab,ca,emit,depth+1);Highway(center,ab,b,bc,emit,depth+1);
+                Highway(center,ca,bc,c,emit,depth+1);Highway(center,ab,bc,ca,emit,depth+1);
+                return;
+            }
+        }
+    }
+    if(roadSite.flags&Canada::Ferry){emit(a,b,c,0.f);return;}
     struct V {WorldPoint p;double x,along;};
     std::array<V,16> q{},next{},left{};
     int count=0;
     for(auto p:{a,b,c}){
         const auto s=Canada::At(p-center);
-        q[count++]={p,s.lateral,-s.end};
+        const double lateral=std::copysign(std::max(0.,s.Distance()-s.width+roadSite.width),s.lateral);
+        q[count++]={p,lateral,-s.end};
     }
     const auto fan=[&](const auto& points,int n,float color){
         for(int i=2;i<n;++i)emit(points[0].p,points[i-1].p,points[i].p,color);
@@ -36,7 +55,7 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
             u=v;
         }
         fan(left,l,color);
-        if(hits==2&&roadSite.bridge&&!roadSite.dock&&std::abs(x)==Canada::halfWidth){
+        if(hits==2&&roadSite.bridge&&!roadSite.dock&&std::abs(x)==roadSite.width){
             const auto a0=cut[0],b0=cut[1],up=(a0-center)*(1./Planet::Radius);
             const auto a1=a0+up*.68,b1=b0+up*.68;
             emit(a0,b0,a1,19.f);emit(a1,b0,b1,19.f);
@@ -45,11 +64,14 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
         count=n;q=next;
     };
     if(roadSite.end>-100.)clip(0.,0.f,true);
-    clip(-5.5,0.f);
-    if(roadSite.dock){clip(5.5,19.f);fan(q,count,0.f);return;}
-    clip(-4.65,67.f);clip(-4.48,74.f);
-    clip(-.085,67.f);clip(.085,73.f);clip(4.48,67.f);
-    clip(4.65,74.f);clip(5.5,67.f);
+    const double edge=roadSite.width;
+    clip(-edge,0.f);
+    if(roadSite.dock){clip(edge,19.f);fan(q,count,0.f);return;}
+    clip(-edge+.85,67.f);clip(-edge+1.02,74.f);
+    if(!(roadSite.flags&Canada::Ramp)){
+        clip(-.085,67.f);clip(.085,roadSite.flags&Canada::Motorway?74.f:73.f);
+    }
+    clip(edge-1.02,67.f);clip(edge-.85,74.f);clip(edge,67.f);
     const auto* lot=roadSite.layby;
     if(!lot||!count){fan(q,count,0.f);return;}
     // Split the remaining roadside polygon in the parking area's own frame.
@@ -104,6 +126,7 @@ template<class Emit> void Surface(const Planet& body,WorldPoint a,WorldPoint b,W
         if(bed==Pavement::Bed::Native)Paint(body.center,x,y,z,road);
         else emit(x,y,z,40.f+float(bed));
     };
-    if(!Pavement::Partition(body,a,b,c,urban))Paint(body.center,a,b,c,road);
+    if(Canada::touring)Highway(body.center,a,b,c,emit);
+    else if(!Pavement::Partition(body,a,b,c,urban))Paint(body.center,a,b,c,road);
 }
 }

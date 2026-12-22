@@ -22,20 +22,20 @@ struct Navigator {
     struct Catalog {
         std::array<std::vector<Landmark>,Groups> list;
         Catalog(){
-            // Labels reference the existing itinerary knots, in travel order.
             const auto& road=Canada::Spine();
-            auto city=[&](double west,const char* name){
-                const auto index=size_t(std::lround((west-Canada::stops[0].west)/Canada::step));
-                const auto& k=road.at(index);
-                list[Cities].push_back({name,k.p,k.station});
+            // Named destinations are projected onto the final routed geometry.
+            const auto city=[&](double west,double lat,const char* name){
+                const auto target=EarthGeo::Direction(lat,-west)*Planet::Radius;
+                const auto station=NearestStation(road,target);
+                list[Cities].push_back({name,RightLane(road,station,0.).position,station});
             };
-            city(66.382,"SEPT-ILES");city(68.16,"BAIE-COMEAU");
-            city(71.21,"QUEBEC");city(72.54,"TROIS-RIVIERES");city(73.57,"MONTREAL");
-            city(75.70,"OTTAWA");city(79.46,"NORTH BAY");city(81.0,"SUDBURY");
-            city(84.32,"SAULT STE MARIE");city(89.25,"THUNDER BAY");city(94.49,"KENORA");
-            city(97.14,"WINNIPEG");city(99.95,"BRANDON");city(104.62,"REGINA");
-            city(110.68,"MEDICINE HAT");city(114.07,"CALGARY");city(115.57,"BANFF");
-            city(118.20,"REVELSTOKE");city(120.33,"KAMLOOPS");city(123.12,"VANCOUVER");
+            city(66.382,50.219,"SEPT-ILES");city(68.16,49.22,"BAIE-COMEAU");
+            city(71.21,46.82,"QUEBEC");city(72.54,46.35,"TROIS-RIVIERES");city(73.57,45.51,"MONTREAL");
+            city(75.70,45.425,"OTTAWA");city(79.46,46.31,"NORTH BAY");city(81.0,46.49,"SUDBURY");
+            city(84.32,46.52,"SAULT STE MARIE");city(89.25,48.41,"THUNDER BAY");city(94.49,49.76,"KENORA");
+            city(97.14,49.89,"WINNIPEG");city(99.95,49.85,"BRANDON");city(104.62,50.45,"REGINA");
+            city(110.68,50.04,"MEDICINE HAT");city(114.07,51.05,"CALGARY");city(115.57,51.18,"BANFF");
+            city(118.20,51.0,"REVELSTOKE");city(120.33,50.68,"KAMLOOPS");city(123.12,49.28,"VANCOUVER");
             for(const auto& l:Canada::Laybys())
                 list[l.winter?Snow:Depots].push_back({l.winter?"HALTE BERCOMAC":"DEPOT GRANULATS",l.Stand(),l.station});
             list[Cities].push_back({"QUAI PACIFIQUE",Canada::Dock(),road.back().station});

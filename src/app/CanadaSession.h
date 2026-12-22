@@ -205,7 +205,7 @@ template<TourRig Kind> class CanadaSession {
         const double sn=std::sin(d.yaw),cs=std::cos(d.yaw);
         const double turn=d.speed*std::tan(d.steer)/(d.Front()-d.Rear());
         road.Move((sn*d.speed-cs*turn*d.Rear())*dt,(cs*d.speed+sn*turn*d.Rear())*dt);
-        if constexpr(gt)driver.ManualTrip(road,dt);
+        if constexpr(gt)driver.ManualTrip(road,d,dt);
         road.Sample(d.yaw,{float(d.Front()),float(d.Rear()),float(d.Track(true)),float(d.Track(false))},nullptr,nullptr);
         d.drag=0.;d.adhesion=0.;
         double relief[4]{};
@@ -294,7 +294,14 @@ public:
         opened=glass=warning=raised=wipers=lit=false;door=window=hood=arm=wipe=0.;
         for(auto& w:wheels)w={};
         Locate({x,road.surface.body.TangentHeight(x,z),z});
-        if constexpr(gt)driver.Reset(road);
+        if constexpr(gt){
+            if(Canada::touring){
+                Locate(road.surface.body.center+Canada::Spawn());
+                const auto direction=Canada::Heading();
+                d.yaw=std::atan2(EarthGeo::Dot(direction,road.right),EarthGeo::Dot(direction,road.forward));
+            }
+            driver.Reset(road);
+        }
         if constexpr(truck)driver.ClearControls();
         Animate(0.);
     }

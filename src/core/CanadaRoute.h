@@ -2,27 +2,13 @@
 #include "EarthAtlas.h"
 #include <algorithm>
 #include <vector>
+#include <string>
+#include <unordered_map>
 
 namespace OASIS::Canada {
 // Preserve the original grading in the legacy laboratory tests.
 inline bool laboratoryFixture=false;
-// A scenic itinerary, not a navigation database. West longitude increases
-// monotonically, so a query needs no global closest-segment search.
-struct Stop {double west,lat;};
-inline constexpr Stop stops[]{
-    {66.382,50.219},{66.80,50.02},{67.38,49.63},{68.16,49.22},{69.20,48.69},
-    {69.72,48.14},{70.15,47.67},{71.21,46.82},{72.54,46.35},{73.25,45.72},
-    {73.55,45.51349729},{73.59,45.51349729},{73.94,45.425},{74.68,45.39},
-    {75.70,45.425},{76.67,45.76},{77.12,45.82},{78.10,46.21},{79.46,46.31},
-    {81.0,46.49},{82.65,46.20},{84.32,46.52},{84.84,47.49},{85.15,48.31},
-    {86.35,48.77},{87.11,48.82},{88.26,49.01},{89.25,48.41},{90.5,48.98},
-    {92.84,49.78},{94.49,49.76},{97.14,49.89},{99.95,49.85},{102.49,50.05},
-    {104.62,50.45},{105.55,50.39},{107.8,50.29},{110.68,50.04},{112.68,50.56},
-    {114.07,51.05},{115.57,51.18},{116.18,51.42},{116.96,51.30},{117.50,51.30},
-    {118.20,51.0},{119.29,50.70},{120.33,50.68},{120.80,50.11},{121.44,49.39},
-    {122.31,49.05},{122.82,49.18},{123.12,49.22},{123.202,49.22}
-};
-inline constexpr double halfWidth=5.5,degree=Planet::Radius*EarthGeo::Rad,step=.002;
+inline constexpr double halfWidth=5.5,degree=Planet::Radius*EarthGeo::Rad;
 inline constexpr double snowLine=1400.,activation=100.;
 inline WorldPoint UnitVector(WorldPoint v){return v*(1./v.Length());}
 inline WorldPoint Across(WorldPoint d,WorldPoint up){
@@ -42,16 +28,184 @@ struct Layby {
         return x<0.?Bay::Gravel:Bay::Sand;
     }
 };
+enum Feature : unsigned { Bridge=1, Tunnel=2, Ferry=4, Ramp=8, Motorway=16 };
+struct Knot {
+    WorldPoint p;
+    double station{},height{};
+    bool water{};
+    unsigned flags{},number{},lanes{};
+};
+struct Board {
+    size_t index;
+    std::string legend;
+    enum Kind {Shield,Freeway,Guide} kind;
+};
+struct Span {size_t first,last;double radius;bool branch;};
+struct Network {
+    std::vector<Knot> main,branches;
+    std::vector<Board> boards;
+    std::vector<size_t> bores;
+    std::vector<double> branchStations;
+    std::vector<std::pair<double,double>> crossings;
+    std::unordered_map<int64_t,std::vector<Span>> grid;
+    static int64_t Key(int x,int y){return int64_t(x)*100000+y;}
+    // Blocks own consecutive edges, not longitude intervals. A single lookup
+    // covers the 250 m habitat band even on a switchback or N/S stretch.
+    void Index(size_t first,size_t last,bool branch){
+        const auto& path=branch?branches:main;
+        while(first<last){
+            size_t end=first+1;
+            while(end<last&&path[end+1].station-path[first].station<=155.)++end;
+            const double radius=path[end].station-path[first].station;
+            auto c=EarthGeo::Geographic(path[first].p);
+            const double dy=(radius+265.)/degree,dx=dy/.57;
+            for(int x=int(std::floor((c.lon-dx)*300));x<=int(std::floor((c.lon+dx)*300));++x)
+                for(int y=int(std::floor((c.lat-dy)*300));y<=int(std::floor((c.lat+dy)*300));++y)
+                    grid[Key(x,y)].push_back({first,end,radius,branch});
+            first=end;
+        }
+    }
+    static WorldPoint Position(int32_t x,int32_t y){
+        if(x< -1250000000||x> -650000000||y<440000000||y>540000000)
+            throw std::runtime_error("NRN coordinate outside corridor");
+        return EarthGeo::Direction(double(y)*1.e-7,double(x)*1.e-7)*Planet::Radius;
+    }
+    // Symmetric envelopes share the adjustment between high and low
+    // terrain. Both envelopes are Lipschitz at the requested road grade.
+    static void GradePath(std::vector<Knot>& path){
+        std::vector<double> hi,lo;
+        hi.reserve(path.size());lo.reserve(path.size());
+        for(const auto& k:path){hi.push_back(k.height);lo.push_back(k.height);}
+        const auto limit=[&](size_t i,size_t j){
+            const double rise=.06*std::abs(path[i].station-path[j].station);
+            hi[i]=std::max(hi[i],hi[j]-rise);lo[i]=std::min(lo[i],lo[j]+rise);
+        };
+        for(size_t i=1;i<path.size();++i)limit(i,i-1);
+        for(size_t i=path.size()-1;i>0;--i)limit(i-1,i);
+        for(size_t i=0;i<path.size();++i)path[i].height=.5*(hi[i]+lo[i]);
+        // Distance-weighted smoothing preserves the slope bound on
+        // irregularly spaced vertices. Never smooth latitude or longitude.
+        for(int pass=0;pass<4;++pass){
+            double prev=path.front().height;
+            for(size_t i=1;i+1<path.size();++i){
+                const double t=(path[i].station-path[i-1].station)/(path[i+1].station-path[i-1].station);
+                const double h=path[i].height;
+                path[i].height=.5*(h+std::lerp(prev,path[i+1].height,t));prev=h;
+            }
+        }
+    }
+    void Load(const std::filesystem::path& file){
+        std::ifstream in(file,std::ios::binary);
+        auto read=[&](auto& record){
+            if(!in.read(reinterpret_cast<char*>(&record),sizeof(record)))
+                throw std::runtime_error("Missing or incomplete route.nrn - run Build.ps1");
+        };
+        char magic[8];uint32_t n,count;
+        read(magic);read(n);read(count);
+        if(std::string_view(magic,8)!="OASNRN05"||n<2||n>2000000||count>100000)
+            throw std::runtime_error("Invalid NRN header");
+        main.reserve(n);
+        struct Vertex {int32_t lon,lat;uint16_t number;uint8_t flags,lanes;float h;};
+        static_assert(sizeof(Vertex)==16);
+        for(size_t i=0;i<n;++i){
+            Vertex v;read(v);
+            const auto p=Position(v.lon,v.lat);
+            const double d=i?(main.back().p-p).Length():0.;
+            if((i&&d<.001)||d>24.5||!std::isfinite(v.h))throw std::runtime_error("NRN discontinuity");
+            const double h=v.h< -200.?ActiveEarthAtlas->At(p).height:v.h;
+            main.push_back({p,i?main.back().station+d:0.,h,(v.flags&(Bridge|Ferry))!=0,v.flags,v.number,v.lanes});
+        }
+        for(size_t i=0;i+1<n;){
+            const unsigned kind=main[i].flags&(Bridge|Tunnel|Ferry);
+            if(!kind){++i;continue;}
+            const auto start=i;
+            while(i+1<n&&(main[i].flags&(Bridge|Tunnel|Ferry))==kind)++i;
+            const auto& a=main[start];const auto& b=main[i];
+            if(kind==Tunnel)for(size_t k=start;k<i;++k)bores.push_back(k);
+            if(kind==Ferry){
+                crossings.emplace_back(a.station,b.station);
+                const auto sign=std::lower_bound(main.begin(),main.end(),a.station-180.,
+                    [](const Knot& k,double station){return k.station<station;});
+                boards.push_back({size_t(sign-main.begin()),"TRAVERSE",Board::Guide});
+            }
+            for(size_t j=start+1;j<i;++j)
+                main[j].height=std::lerp(a.height,b.height,(main[j].station-a.station)/(b.station-a.station));
+        }
+        GradePath(main);
+        Index(0,n-1,false);
+        unsigned number=0;
+        double last=-30000.;
+        for(size_t i=1;i<n;++i){
+            const auto& k=main[i];
+            if(!k.number||k.station<55.||k.flags&(Bridge|Ferry|Ramp|Tunnel))continue;
+            if(k.station-last<(k.number==number?20000.:350.))continue;
+            boards.push_back({i,std::to_string(k.number),k.flags&Motorway?Board::Freeway:Board::Shield});
+            number=k.number;last=k.station;
+        }
+        for(uint32_t j=0;j<count;++j){
+            uint32_t owner,length;char label[8];
+            read(owner);read(length);read(label);
+            if(owner>=n||length<2||length>100000)throw std::runtime_error("Invalid NRN ramp");
+            const size_t first=branches.size();
+            const auto& origin=main[owner];
+            double station=0.;
+            for(uint32_t i=0;i<length;++i){
+                int32_t x,y;float h;read(x);read(y);read(h);
+                const auto p=Position(x,y);
+                if(i)station+=(p-branches.back().p).Length();
+                if(!std::isfinite(h)||station>1001.)throw std::runtime_error("Invalid NRN ramp length");
+                branchStations.push_back(origin.station);
+                branches.push_back({p,station,h< -200.?origin.height:h,false,Ramp,0,1});
+            }
+            Index(first,branches.size()-1,true);
+            if((branches[first].p-origin.p).Length()<.1&&label[0]){
+                const auto it=std::lower_bound(main.begin(),main.end(),origin.station-160.,
+                    [](const Knot& k,double s){return k.station<s;});
+                const std::string tag(label,std::find(label,label+8,'\0'));
+                boards.push_back({size_t(it-main.begin()),"SORTIE "+tag,Board::Guide});
+            }
+        }
+        std::sort(boards.begin(),boards.end(),[](const auto& a,const auto& b){return a.index<b.index;});
+        size_t keep=0;
+        for(size_t i=0;i<boards.size();++i){
+            if(keep&&main[boards[i].index].station-main[boards[keep-1].index].station<35.)continue;
+            if(keep!=i)boards[keep]=std::move(boards[i]);
+            ++keep;
+        }
+        boards.resize(keep);
+        if(main.back().station<1000.||main.size()<4)throw std::runtime_error("Incomplete NRN itinerary");
+        if(in.peek()!=std::char_traits<char>::eof())throw std::runtime_error("Trailing NRN data");
+    }
+};
+inline Network network;
+inline bool touring=false;
+inline const std::vector<Knot>& Spine(){return network.main;}
+inline size_t Departure(){
+    const auto& path=Spine();
+    const auto it=std::lower_bound(path.begin(),path.end(),30.,
+        [](const Knot& k,double s){return k.station<s;});
+    return std::min(size_t(it-path.begin()),path.size()-2);
+}
+inline WorldPoint Heading(){
+    const size_t i=Departure();
+    return UnitVector(Spine()[i+1].p-Spine()[i].p);
+}
+inline WorldPoint Spawn(double forward=0.,double right=2.75){
+    const auto p=Spine()[Departure()].p,d=Heading();
+    return UnitVector(p+d*forward-Across(d,p)*right)*Planet::Radius;
+}
 enum class Zone { Forest, Prairie, Muskeg, Giant, Island };
 struct Site {
     double lateral=1.e10,station{},height{},west{},end{};
     const Layby* layby{};
     Bay bay{};
+    double width=halfWidth;
+    unsigned flags{};
     bool bridge{},dock{},island{},parking{};
     bool Snow()const{return height>=snowLine&&Distance()<=250.&&end<=0.&&!bridge;}
     double Distance()const{return std::abs(lateral);}
-    bool Paved()const{return parking||(end<=1.e-6&&Distance()<=halfWidth);}
-    bool Verge()const{return end<=0.&&!parking&&Distance()>halfWidth&&Distance()<=halfWidth+100.;}
+    bool Paved()const{return parking||(!(flags&Ferry)&&end<=1.e-6&&Distance()<=width);}
+    bool Verge()const{return end<=0.&&!parking&&!(flags&Ferry)&&Distance()>width&&Distance()<=halfWidth+100.;}
     Zone Habitat()const{
         if(island)return Zone::Island;
         if(west>122.55)return Zone::Giant;
@@ -60,55 +214,6 @@ struct Site {
         return Zone::Forest;
     }
 };
-struct Knot {WorldPoint p;double station,height;bool water;};
-inline double Latitude(double west){
-    const auto it=std::upper_bound(std::begin(stops)+1,std::end(stops)-1,west,
-        [](double w,const Stop& s){return w<s.west;});
-    const auto& a=it[-1];const auto& b=*it;
-    const auto slope=[](Stop l,Stop m,Stop r){
-        const double u=(m.lat-l.lat)/(m.west-l.west),v=(r.lat-m.lat)/(r.west-m.west);
-        return u*v<=0.?0.:2.*u*v/(u+v);
-    };
-    const double w=b.west-a.west,t=std::clamp((west-a.west)/w,0.,1.);
-    const double u=&a==stops?0.:slope(it[-2],a,b);
-    const double v=it==std::end(stops)-1?0.:slope(a,b,it[1]);
-    return std::lerp(a.lat,b.lat,t*t*(3.-2.*t))+w*t*(1.-t)*(u*(1.-t)-v*t);
-}
-inline const std::vector<Knot>& Spine(){
-    static const auto path=[]{
-        std::vector<Knot> out;
-        const int n=int(std::round((std::end(stops)[-1].west-stops[0].west)/step));
-        for(int i=0;i<=n;++i){
-            const double w=stops[0].west+i*step;
-            const EarthGeo::Coord c{Latitude(w),-w};
-            const auto p=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
-            const auto geo=ActiveEarthAtlas->At(c);
-            out.push_back({p,i?out.back().station+(out.back().p-p).Length():0.,
-                (geo.Water()||MarineSurvey::seabed(geo))?geo.WaterLevel()+4.5:std::max(2.,double(geo.height)),geo.Water()||MarineSurvey::seabed(geo)});
-        }
-        // Drape long crossings between banks. Respect a 6 percent approach
-        // in both directions, including at atlas resolution transitions.
-        for(int i=1;i<n;++i)if(out[i].water){
-            const int start=i-1;
-            while(i<n&&out[i].water)++i;
-            for(int j=start+1;j<i;++j)out[j].height=std::lerp(out[start].height,out[i].height,
-                (out[j].station-out[start].station)/(out[i].station-out[start].station));
-        }
-        out.back().height=1.05;
-        for(int i=n-1;i>=0;--i)out[i].height=std::min(out[i].height,out[i+1].height+.06*(out[i+1].station-out[i].station));
-        for(int i=1;i<=n;++i)out[i].height=std::min(out[i].height,out[i-1].height+.06*(out[i].station-out[i-1].station));
-        for(int pass=0;pass<3;++pass){
-            auto last=out[0].height;
-            for(int i=1;i<n;++i){
-                auto& h=out[i].height;
-                const double before=h;
-                h=(last+2.*h+out[i+1].height)*.25;last=before;
-            }
-        }
-        return out;
-    }();
-    return path;
-}
 // Build a sparse index off the road profile. Neither arrival order nor
 // frame timing changes the locations or the physical surface of a depot.
 inline const std::vector<Layby>& Laybys(){
@@ -118,7 +223,7 @@ inline const std::vector<Layby>& Laybys(){
         for(size_t i=1;i+1<path.size();++i){
             const auto& k=path[i];const auto& a=path[i-1];const auto& b=path[i+1];
             const bool winter=k.height>=snowLine;
-            if(k.water||a.water||b.water||k.station<3000.||path.back().station-k.station<3000.)continue;
+            if((k.flags&(Tunnel|Ramp|Motorway))||k.water||a.water||b.water||k.station<3000.||path.back().station-k.station<3000.)continue;
             if(!result.empty()&&k.station-result.back().station<(winter?4000.:16000.))continue;
             if(std::abs(a.height-k.height)>.022*(k.station-a.station)||
                std::abs(b.height-k.height)>.022*(b.station-k.station))continue;
@@ -139,39 +244,59 @@ inline const std::vector<Layby>& Laybys(){
 }
 inline Site At(WorldPoint relative){
     Site s;
-    if(laboratoryFixture||!EarthFreeRoam())return s;
+    if(laboratoryFixture||!EarthFreeRoam()||Spine().empty())return s;
     const auto c=EarthGeo::Geographic(relative);
     const double w=-c.lon;s.west=w;
     if(w>123.80&&w<128.7&&c.lat>48.28&&c.lat<50.86){
-        // Rotated island footprint avoids repainting the mainland and strait.
         const double v=c.lat-49.22-.48*(w-124.);
         s.island=std::abs(v)<.92&&w<127.98;
         return s;
     }
-    if(w<66.377||w>123.205||c.lat<45.3||c.lat>51.6||std::abs(c.lat-Latitude(w))>.035)return s;
-    const auto& road=Spine();
+    if(w<65.||w>125.||c.lat<44.||c.lat>54.)return s;
+    const auto found=network.grid.find(Network::Key(int(std::floor(c.lon*300)),int(std::floor(c.lat*300))));
+    if(found==network.grid.end())return s;
     const auto pos=relative*(Planet::Radius/relative.Length());
-    const int last=int(road.size())-2,i=std::clamp(int((w-stops[0].west)/step),0,last);
-    double best=1.e12;
-    for(int j=std::max(0,i-3);j<=std::min(last,i+3);++j){
-        const auto& a=road[j];const auto& b=road[j+1];
-        const auto d=b.p-a.p,r=pos-a.p;
-        const double u=EarthGeo::Dot(d,r)/EarthGeo::Dot(d,d);
-        const double t=std::clamp(u,0.,1.);
-        const auto offset=r-d*t;
-        const double dist=EarthGeo::Dot(offset,offset);
-        if(dist>=best)continue;
-        best=dist;
-        const WorldPoint side{d.y*a.p.z-d.z*a.p.y,d.z*a.p.x-d.x*a.p.z,d.x*a.p.y-d.y*a.p.x};
-        s.lateral=EarthGeo::Dot(side,r)/side.Length();
-        s.end=std::max(-a.station-u*(b.station-a.station),a.station+u*(b.station-a.station)-road.back().station);
-        s.station=std::lerp(a.station,b.station,t);
-        s.height=std::lerp(a.height,b.height,t);
-        s.dock=j==last&&t>.50;
-        s.bridge=a.water||b.water||s.dock;
-
+    double best[2]{260.*260.,260.*260.};
+    Site branch;
+    for(const auto& span:found->second){
+        const auto& path=span.branch?network.branches:network.main;
+        auto& limit=best[span.branch];
+        const auto delta=pos-path[span.first].p;
+        const double radius=std::sqrt(limit)+span.radius;
+        if(EarthGeo::Dot(delta,delta)>radius*radius)continue;
+        for(size_t j=span.first;j<span.last;++j){
+            const auto& a=path[j];const auto& b=path[j+1];
+            const auto d=b.p-a.p,r=pos-a.p;
+            const double dd=EarthGeo::Dot(d,d);
+            if(dd<1.e-8)continue;
+            const double u=EarthGeo::Dot(d,r)/dd;
+            const double t=std::clamp(u,0.,1.);
+            const auto offset=r-d*t;
+            const double dist=EarthGeo::Dot(offset,offset);
+            if(dist>=limit)continue;
+            limit=dist;
+            auto& hit=span.branch?branch:s;
+            const WorldPoint side{d.y*a.p.z-d.z*a.p.y,d.z*a.p.x-d.x*a.p.z,d.x*a.p.y-d.y*a.p.x};
+            hit.lateral=std::copysign(std::sqrt(dist),EarthGeo::Dot(side,r));
+            hit.station=span.branch?network.branchStations[j]:std::lerp(a.station,b.station,t);
+            const double along=std::lerp(a.station,b.station,u);
+            hit.end=span.branch?-1.e6:std::max(-along,along-path.back().station);
+            hit.height=std::lerp(a.height,b.height,t);
+            hit.flags=a.flags;
+            hit.width=span.branch?2.8:(a.flags&Motorway)?std::clamp(1.8*a.lanes+1.,5.5,9.):halfWidth;
+            hit.bridge=(a.flags&Bridge)!=0;
+            hit.dock=!span.branch&&hit.end> -12.&&j+2==path.size();
+        }
     }
-    if(s.Distance()<200.){
+    if(branch.Distance()<s.Distance()&&s.Distance()>s.width){
+        const double blend=std::clamp((s.Distance()-55.)/140.,0.,1.);
+        const auto h=std::lerp(s.height,branch.height,blend);
+        s.lateral=branch.lateral;s.width=branch.width;s.height=h;
+        if(s.station==0.)s.station=branch.station;
+        s.end=branch.end;s.flags=Ramp;s.bridge=s.dock=false;
+        return s;
+    }
+    if(s.Distance()<200.&&!(s.flags&(Ferry|Tunnel))){
         const auto& stopsHere=Laybys();
         const auto it=std::lower_bound(stopsHere.begin(),stopsHere.end(),s.station-180.,
             [](const Layby& l,double t){return l.station<t;});
@@ -181,7 +306,6 @@ inline Site At(WorldPoint relative){
             s.bay=it->Cover(EarthGeo::Dot(r,it->along),EarthGeo::Dot(r,it->side));
         }
     }
-    s.parking=std::abs(w-73.56981404)*degree*.70074<50.&&std::abs(c.lat-45.51349729)*degree<50.;
     return s;
 }
 inline WorldPoint Dock(){return Spine().back().p;}
@@ -199,7 +323,16 @@ inline double Grade(WorldPoint p,double h,bool seabed=false){
     auto s=At(p);
     if(s.island&&std::abs(s.west-123.95)<.007)return Landing(p,h,seabed);
     if(s.Distance()>=185.)return h;
-    const double t=std::clamp(std::max((s.Distance()-76.)/109.,s.end/68.),0.,1.);
+    if(s.flags&Ferry){
+        // A native 50 m triangle can straddle the slipway. Carry the
+        // approach through that triangle and taper under water, no paint.
+        for(const auto& [start,end]:network.crossings)if(s.station>=start&&s.station<=end){
+            const double t=std::clamp((std::min(s.station-start,end-s.station)-80.)/80.,0.,1.);
+            return std::lerp(s.height,h,t*t*(3.-2.*t));
+        }
+        return h;
+    }
+    const double t=std::clamp(std::max((s.Distance()-76.)/109.,(s.end-76.)/109.),0.,1.);
     return std::lerp(s.height,h,t*t*(3.-2.*t));
 }
 }
