@@ -3,34 +3,34 @@ param([Parameter(Mandatory=$true)][ValidateSet('f190','gt94','civic','frost','sp
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
-$package = switch ($Vehicle) {
-    'municipal' { @{Archive='Municipal-1992.zip';Model='municipal.glb'} }
-    'spx' { @{Archive='PATCH-015-spx-1994.zip';Model='spx.glb'} }
-    'street' { @{Archive='PATCH-020-rue-1994.zip';Model='voirie-surfaces.glb'} }
-    'lamp' { @{Archive='PATCH-003-lampadaire.zip';Model='lampadaire_ambre01.glb'} }
-    'hydrant' { @{Archive='PATCH-002-borne-fontaine.zip';Model='borne_fontaine_rouge01.glb'} }
-    'regard' { @{Archive='PATCH-007-regards.zip';Model='tampon_plein.glb'} }
-    'regard-cadre' { @{Archive='PATCH-007-regards.zip';Model='cadre_commun_810.glb'} }
-    'library' { @{Archive='PATCH-011-bibliotheque.zip';Model='kit/bibliotheque_clairsemee.gltf'} }
-    'bench' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/banc_parc_fer_forge_patine.gltf'} }
-    'mailbox' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/boite_postale_communautaire_patine.gltf'} }
-    'bin' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/corbeille_verte_cerceaux_patine.gltf'} }
-    'shelter' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/abribus_montreal_patine.gltf'} }
-    'shed' { @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'} }
-    'f190' { @{Archive='PATCH-026-F-Series-1994';Model='F190.glb'} }
-    'gt94' { @{Archive='GT94.zip';Model='GT94.glb'} }
-    'civic' { @{Archive='PATCH-017-civic-cx-1994.zip';Model='civic-cx-1994.glb'} }
-    'frost' { @{Archive='PATCH-018-civic-cx-1994-frost-white.tar.xz';Model='civic-cx-1994-frost-white.glb'} }
-    'spx' { @{Archive='PATCH-015-spx-1994.zip';Model='spx.glb'} }
-    'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
-    'municipal' { @{Archive='Municipal-1992.zip';Model='municipal.glb'} }
-    'berco48' { @{Archive='BERCO-48-GX390.zip';Model='berco48.glb'} }
-    'fourtrax' { @{Archive='PATCH-026-trx300fw-1994.zip';Model='trx300fw-1994.glb';Rig='trx300fw-1994-rig.json'} }
-    'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
-    'book' { @{Archive='PATCH-021-fables-1668';Model='Fables-1668.glb'} }
-    'rockstar' { @{Archive='PATCH-022-rockstar-1994.zip';Model='rockstar-1994.glb'} }
-    'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }
+# Each vehicle resolves to one package. Duplicate keys are rejected by PowerShell.
+$packages = @{
+    'municipal' = @{Archive='Municipal-1992.zip';Model='municipal.glb'}
+    'spx' = @{Archive='PATCH-015-spx-1994.zip';Model='spx.glb'}
+    'street' = @{Archive='PATCH-020-rue-1994.zip';Model='voirie-surfaces.glb'}
+    'lamp' = @{Archive='PATCH-003-lampadaire.zip';Model='lampadaire_ambre01.glb'}
+    'hydrant' = @{Archive='PATCH-002-borne-fontaine.zip';Model='borne_fontaine_rouge01.glb'}
+    'regard' = @{Archive='PATCH-007-regards.zip';Model='tampon_plein.glb'}
+    'regard-cadre' = @{Archive='PATCH-007-regards.zip';Model='cadre_commun_810.glb'}
+    'library' = @{Archive='PATCH-011-bibliotheque.zip';Model='kit/bibliotheque_clairsemee.gltf'}
+    'bench' = @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/banc_parc_fer_forge_patine.gltf'}
+    'mailbox' = @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/boite_postale_communautaire_patine.gltf'}
+    'bin' = @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/corbeille_verte_cerceaux_patine.gltf'}
+    'shelter' = @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/abribus_montreal_patine.gltf'}
+    'shed' = @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'}
+    'f190' = @{Archive='PATCH-026-F-Series-1994';Model='F190.glb'}
+    'gt94' = @{Archive='GT94.zip';Model='GT94.glb'}
+    'civic' = @{Archive='PATCH-017-civic-cx-1994.zip';Model='civic-cx-1994.glb'}
+    'frost' = @{Archive='PATCH-018-civic-cx-1994-frost-white.tar.xz';Model='civic-cx-1994-frost-white.glb'}
+    'bike' = @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'}
+    'berco48' = @{Archive='BERCO-48-GX390.zip';Model='berco48.glb'}
+    'fourtrax' = @{Archive='PATCH-026-trx300fw-1994.zip';Model='trx300fw-1994.glb';Rig='trx300fw-1994-rig.json'}
+    'bigred' = @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'}
+    'book' = @{Archive='PATCH-021-fables-1668';Model='Fables-1668.glb'}
+    'rockstar' = @{Archive='PATCH-022-rockstar-1994.zip';Model='rockstar-1994.glb'}
+    'truck' = @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'}
 }
+$package = $packages[$Vehicle]
 $relative = 'patches/' + $package.Archive
 $archive = Join-Path $repo $relative
 # Keep sparse inputs out of the worktree. Use a verified binary export in
