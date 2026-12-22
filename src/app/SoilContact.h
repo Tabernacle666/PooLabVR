@@ -33,23 +33,23 @@ struct SoilHistory {
     double grassFraction{},mossFraction{},forgivingMudFraction{};
     double sandFraction{},gravelFraction{},dryEarthFraction{},snowFraction{};
     // Liquid travels in the same packets. It separates from the solids on landing.
-    double waterFraction{};
+    double waterFraction{},ashFraction{};
     SoilHistory Solids()const{
         const double dry=1.-waterFraction;
         if(dry<=1.e-10)return {};
         auto h=*this;
         h.grassFraction/=dry;h.mossFraction/=dry;h.forgivingMudFraction/=dry;
         h.sandFraction/=dry;h.gravelFraction/=dry;h.dryEarthFraction/=dry;h.snowFraction/=dry;
-        h.waterFraction=0.;return h;
+        h.ashFraction/=dry;h.waterFraction=0.;return h;
     }
 };
 inline std::array<float,3> MatterColor(const SoilHistory& h){
-    const double mud=std::max(0.,1.-h.waterFraction-h.snowFraction-h.grassFraction-h.mossFraction-
+    const double mud=std::max(0.,1.-h.waterFraction-h.ashFraction-h.snowFraction-h.grassFraction-h.mossFraction-
                                     h.sandFraction-h.dryEarthFraction-h.gravelFraction);
     const auto channel=[&](double water,double snow,double grass,double moss,double sand,
                            double earth,double gravel,double dark,double light){
         const double fun=std::min(mud,h.forgivingMudFraction);
-        return float(water*h.waterFraction+snow*h.snowFraction+grass*h.grassFraction+moss*h.mossFraction+
+        return float(.21*h.ashFraction+water*h.waterFraction+snow*h.snowFraction+grass*h.grassFraction+moss*h.mossFraction+
             sand*h.sandFraction+earth*h.dryEarthFraction+gravel*h.gravelFraction+dark*(mud-fun)+light*fun);
     };
     return {channel(.36,.87,.19,.12,.56,.27,.32,.145,.205),
@@ -76,7 +76,7 @@ inline SoilHistory MixSoilHistory(SoilHistory a,double va,SoilHistory b,double v
         std::lerp(a.forgivingMudFraction,b.forgivingMudFraction,f),
         std::lerp(a.sandFraction,b.sandFraction,f),std::lerp(a.gravelFraction,b.gravelFraction,f),
         std::lerp(a.dryEarthFraction,b.dryEarthFraction,f),std::lerp(a.snowFraction,b.snowFraction,f),
-        std::lerp(a.waterFraction,b.waterFraction,f)};
+        std::lerp(a.waterFraction,b.waterFraction,f),std::lerp(a.ashFraction,b.ashFraction,f)};
 }
 // Transient elastic displacement of a contact with this material element.
 // The caller must reset it when the element leaves the contact patch.

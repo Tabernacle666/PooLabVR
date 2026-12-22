@@ -233,7 +233,7 @@ void ClassifyBlas(uint id,Instance i,uint bands){
     uint model=i.data.x;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
-    if(i.data.y==0u){instanceBlas[id]=range.x|0x80000000u;return;}
+    if(i.data.y==0u||(model<TreeModels&&i.data.w==0xffffffffu)){instanceBlas[id]=range.x|0x80000000u;return;}
     // All botanical instances are independent of viewer distance.
     // Fern/fruit density remains an explicit population control; projected
     // error alone determines the CLOD cut of the admitted vegetation.

@@ -9,22 +9,29 @@
 float3 SmokeComposite(float3 color,float3 ray,float limit,uint view,float2 uv){
     float3 o=smokeEye[view].xyz,d=SmokeVector(ray);
     [branch]if(SmokeCovered(uv,flameBounds[view])){
-        [unroll]for(uint k=0;k<2;++k){
+        [loop]for(uint k=0;k<8;++k){
             float4 source=flameSources[k];
+            if(k>=2&&source.w<=0)continue;
+            float power=k<2?1:source.w;
             float3 local=o-source.xyz;
             float along=clamp(-dot(local,d),0.f,limit);
             float3 closest=local+d*along;
             if(dot(closest,closest)>1.44f)continue;
             [unroll]for(uint j=0;j<5;++j){
-                float phase=source.w*(8.f+j)+4.8f*k+2.4f*j;
+                float phase=flameSources[0].w*(8.f+j)+4.8f*k+2.4f*j;
                 float h=.22f+.085f*sin(phase)+.06f*cos(phase*1.61f);
                 float3 center=float3(.16f*sin(2.4f*j)+.035f*sin(phase),.15f+h,.13f*cos(2.4f*j));
-                float3 scale=rcp(float3(.105f,h,.105f));
+                if(k>=2){
+                    h*=power;
+                    center.y-=.22f*(2-power);
+                    center.x+=.045*sin(phase*.72);
+                }
+                float3 scale=rcp(float3(.105f,max(.005,h),.105f));
                 float3 v=(local-center)*scale,w=d*scale;
                 float t=clamp(-dot(v,w)/dot(w,w),0.f,limit);
                 float3 radial=v+t*w;
                 float glow=saturate(1.f-dot(radial,radial));
-                color+=float3(4.f,1.2f*glow,.09f)*glow;
+                color+=float3(4.f,1.2f*glow,.09f)*glow*power;
             }
         }
     }

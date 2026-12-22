@@ -31,6 +31,14 @@ class BuildingCampus {
             }
         }
         const double now=input.worldTime>=0.?input.worldTime:input.time;
+        smoke_.law.wind=input.fireWind?Smoke::Parameters{}.wind:Smoke::Vec{};
+        for(size_t i=0;i<smoke_.vents.size();++i){
+            const auto& p=input.flameSources[i+2];
+            auto& vent=smoke_.vents[i];
+            vent.point={p.x,p.y+.13f,p.z};
+            vent.rate=p.w*smoke_.law.emissionsPerSecond*.08f;
+            if(p.w<=0)vent.carry=0;
+        }
         smoke_.advance(now);
         for(size_t i=0;i<smoke_.sources.size();++i){
             const auto p=smoke_.sources[i];

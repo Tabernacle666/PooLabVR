@@ -470,7 +470,7 @@ class SurfaceSupply {
                 }
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
-                    constexpr float classes[]{21,18,2,19,21,20,19,21,22,23};
+                    constexpr float classes[]{21,18,2,19,21,20,19,21,22,23,27};
                     const auto code=leaf->cover[cell];
                     const auto cover=Leaf::BedKind(code);
                     const float film=Leaf::FilmM(code);

@@ -22,6 +22,7 @@
 #include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
 #include "ForestPopulation.h"
+#include "FireTrial.h"
 #include "SurfaceSupply.h"
 #include "EarthRoadMask.h"
 #include "ReceptionContent.h"
@@ -2862,6 +2863,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     } spectatorScope{window};
     spectatorRequested.store(0u,std::memory_order_relaxed);
     spectatorSession.store(!fixedDiagnosticFraming&&!benchTest&&!automated,std::memory_order_release);
+    Combustion::Trial fireTrial;
+    bool fireKey=false,windKey=false;
     bool homeFallbackHeld=(GetAsyncKeyState(VK_HOME)&0x8000)!=0;
     // CAPACITES: observation camera for the Big Red soil experiment. The
     // rider's actual tracking/hand rig remains first-person for interaction.
@@ -3440,6 +3443,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,mg2.floraRevision,
                 mg2.meshes!=0u&&renderState.dxrEnabled);
             orbit.SetFloraStatus(terrFlora->FloraStatus(),terrFlora->ConsumeAppliedMark());
+        }
+        if(betaMode&&EarthFreeRoam()&&scene.forestPopulation){
+            const bool manual=canShovel&&!shovel.Equipped();
+            const bool basalt=manual&&frame.rightTool==RightHandTool::Basalt;
+            const bool ignite=manual&&(GetAsyncKeyState('I')&0x8000)!=0;
+            const bool wind=manual&&(GetAsyncKeyState('K')&0x8000)!=0;
+            const auto* laserTip=basalt&&frame.laserHeld&&frame.toolExit?&*frame.toolExit:nullptr;
+            const bool toggleWind=(wind&&!windKey)||(basalt&&frame.input.Pressed(actions.primary,0u));
+            if(fireTrial.update(scene,frame.input,laserTip,BetaBasaltReachMeters,ignite&&!fireKey,toggleWind))
+                hap(HA::Basalt,1u);
+            fireKey=ignite;windKey=wind;
         }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(betaMode){

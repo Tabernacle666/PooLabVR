@@ -31,6 +31,7 @@
 #include <limits>
 
 namespace OASIS {
+namespace Forest {struct TreeFire;}
 using namespace DirectX;
 inline constexpr uint32_t MaxLights=RuntimeConfig::MaxLights;
 constexpr float PhysicsDt=1.0f/240.0f,NearZ=0.04f,FarZ=100.0f;
@@ -120,9 +121,11 @@ struct FrameInput {
     XMFLOAT3 earthGustDirection{};
     bool earthSurface{},earthBareTerrain{}; // planetary local sky and clear barren-biome validation
     float forestGroundY{};
+    std::shared_ptr<const Forest::TreeFire> treeFire;
     WorldPoint smokeOrigin{};
     std::array<XMFLOAT4,3> smokeAxes{};
-    std::array<XMFLOAT4,2> flameSources{};
+    bool fireWind=true;
+    std::array<XMFLOAT4,8> flameSources{};
     std::shared_ptr<const Smoke::Snapshot> smoke;
     WorldPoint trenchOrigin{};
     std::array<XMFLOAT4,3> trenchAxes{};

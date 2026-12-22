@@ -48,17 +48,18 @@ inline constexpr SoilMaterial ForgivingMud{2400.,1500.,.58,.54,900000.,300000.,1
 inline constexpr SoilMaterial DrySand{0.,0.,.72,.66,190000.,145000.,1.,140000.,.08,0.,1550.,0.,1.};
 inline constexpr SoilMaterial Gravel{800.,300.,.88,.81,9500000.,6500000.,1.,400000.,.12,0.,1700.,0.,1.};
 inline constexpr SoilMaterial DryEarth{4500.,2200.,.70,.59,1800000.,900000.,1.,260000.,.20,0.,1550.,0.,1.};
+inline constexpr SoilMaterial WoodAsh{90.,25.,.60,.49,42000.,21000.,1.,32000.,.04,0.,320.,0.,1.};
 inline constexpr SoilMaterial PowderSnow{350.,100.,.34,.29,85000.,45000.,1.,70000.,.06,0.,180.,0.,1.};
 inline SoilMaterial MaterialForHistory(SoilMaterial base,const SoilHistory& h){
     const double s=std::clamp(h.sandFraction,0.,1.),g=std::clamp(h.gravelFraction,0.,1.),
         e=std::clamp(h.dryEarthFraction,0.,1.),n=std::clamp(h.snowFraction,0.,1.);
-    const double total=s+g+e+n;
+    const double ash=std::clamp(h.ashFraction,0.,1.),total=s+g+e+n+ash;
     if(total>0.){
         const double mud=std::max(0.,1.-total),norm=mud+total;
         const auto blend=[&](double SoilMaterial::*member){
             const double fun=std::clamp(h.forgivingMudFraction/std::max(mud,1.e-12),0.,1.);
             return (mud*std::lerp(base.*member,ForgivingMud.*member,fun)+s*(DrySand.*member)+
-                g*(Gravel.*member)+e*(DryEarth.*member)+n*(PowderSnow.*member))/norm;};
+                g*(Gravel.*member)+e*(DryEarth.*member)+n*(PowderSnow.*member)+ash*(WoodAsh.*member))/norm;};
         return {blend(&SoilMaterial::peakCohesionPa),blend(&SoilMaterial::residualCohesionPa),
             blend(&SoilMaterial::peakFrictionTan),blend(&SoilMaterial::residualFrictionTan),
             blend(&SoilMaterial::intactBearingPa),blend(&SoilMaterial::remouldedBearingPa),
@@ -452,6 +453,7 @@ class SoilPatch {
     unsigned SurfaceKindOf(SoilCellKey key,const SoilColumn& c)const{
         if(c.thicknessM<=0.)return (HasField()?IsAsphalt(key):(IsPool(key)||IsAsphalt(key)))?9u:3u;
         const auto& h=ActiveHistory(c);
+        if(handlingYard_&&h.ashFraction>=.5)return 10u;
         if(h.snowFraction>=.5)return 8u;
         if(handlingYard_&&h.grassFraction>=.5)return 1u;
         if(h.mossFraction>=.5)return 2u;
@@ -479,7 +481,7 @@ class SoilPatch {
             a.excessPressureRatio<b.excessPressureRatio||
             a.forgivingMudFraction!=b.forgivingMudFraction||a.sandFraction!=b.sandFraction||
             a.gravelFraction!=b.gravelFraction||a.dryEarthFraction!=b.dryEarthFraction||
-            a.snowFraction!=b.snowFraction;
+            a.snowFraction!=b.snowFraction||a.ashFraction!=b.ashFraction;
         if(relief||before.rooted!=after.rooted||Movable(before)!=Movable(after)||
             before.looseM!=after.looseM||before.coverM!=after.coverM||strengthChanged)
             mobilityChanges_.insert(key);

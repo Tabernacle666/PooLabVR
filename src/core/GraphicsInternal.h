@@ -241,7 +241,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4X4 eyeInverse[MaxViews];
     XMUINT4 mobileLamps;XMFLOAT4 roadLamp;
     XMUINT4 earthMap;XMFLOAT4 earthOrigin[MaxViews],earthEast,earthUp,earthNorth;
-    XMFLOAT4 smokeEye[MaxViews],smokeAxes[3],flameSources[2];
+    XMFLOAT4 smokeEye[MaxViews],smokeAxes[3],flameSources[8];
     XMFLOAT4 smokeBounds[MaxViews],flameBounds[MaxViews],smokeSun[5];
     XMUINT4 smokeInfo,smokeLayout,smokeJobs;
     XMFLOAT4 trenchEye[MaxViews],trenchAxes[3],trenchRipples[8];

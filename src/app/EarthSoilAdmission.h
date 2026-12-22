@@ -88,12 +88,19 @@ public:
         // Above that, retain the exposed substrate and a shallow optical depth.
         std::array<uint8_t,400> cover{};
         static uint8_t EncodeCover(unsigned bed,double depth){
+            // 250..255 were unused. Keep all existing wet bed codes intact.
+            if(bed==10)return uint8_t(250+(depth<=.0005?0:std::min(5.,1.+std::sqrt(depth/.03))));
             if(depth<=.0005)return uint8_t(bed);
             const auto band=unsigned(std::min(24.,1.+std::sqrt(depth/.002)));
             return uint8_t(bed+10*band);
         }
-        static unsigned BedKind(unsigned code){return code%10;}
+        static unsigned BedKind(unsigned code){return code>=250?10:code%10;}
         static float FilmM(unsigned code){
+            if(code>=250){
+                if(code==250)return 0.f;
+                const float d=float(code-251)+.5f;
+                return .03f*d*d;
+            }
             const auto band=code/10;
             if(!band)return 0.f;
             const float q=float(band)-.5f;
@@ -533,6 +540,25 @@ public:
     struct Ripple {double x{},z{},age{},amplitude{};};
     std::array<Ripple,8> ripples{};
     unsigned nextRipple{};
+    void DepositAsh(Matter::Tangent2 center,double volume){
+        auto it=regions_.find(YardKey());
+        if(it==regions_.end()||volume<=0.)return;
+        auto& patch=it->second->patch;
+        const double radius=std::cbrt(3.*volume/(.5*std::numbers::pi));
+        const auto lo=patch.Key({center.x-radius,center.y-radius});
+        const auto hi=patch.Key({center.x+radius,center.y+radius});
+        const auto weight=[&](int64_t x,int64_t y){
+            const double d=std::hypot((x+.5)*Cell-center.x,(y+.5)*Cell-center.y);
+            return std::max(0.,1.-d/radius)*(.75+.5*Matter::FieldNoise(x,y,2.,71));
+        };
+        double sum=0.;
+        for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x)sum+=weight(x,y);
+        if(sum<=0.)return;
+        Matter::SoilHistory ash{};ash.ashFraction=1.;
+        for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x)
+            patch.Deposit({x,y},{volume*weight(x,y)/(sum*Cell*Cell),ash});
+        working_.insert(YardKey());
+    }
     const Region* YardRegion()const{
         const auto it=regions_.find(YardKey());
         return it==regions_.end()?nullptr:it->second.get();

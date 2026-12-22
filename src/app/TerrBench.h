@@ -226,6 +226,7 @@ public:
                 if(building.AllowsTree(pos,full)&&std::hypot(pos.x-site.x,pos.z-site.z)<clearance+full)return false;
             }else if(continental_){
                 for(const auto& tree:ContinentalPlants(c)){
+                    if(tree.scale<=0.f)continue;
                     const auto& model=trees_[ContinentalSpecies(tree)];
                     const int bin=int(std::ceil(4.f*height/tree.scale));
                     const float lower=bin>=int(model.lowRadius.size())?model.radius*tree.scale:
@@ -261,6 +262,7 @@ public:
         }
         if(!fruit_&&continental_){
             for(const auto& tree:ContinentalPlants(c)){
+                if(tree.scale<=0.f)continue;
                 const Pose pose=Forest::ContinentalPose(*continental_,tree);
                 for(const auto point:trees_[ContinentalSpecies(tree)].barkContact)
                     visit(Transform(Scale(point,tree.scale),pose));
@@ -292,6 +294,7 @@ public:
             const auto plants=ContinentalPlants(c);
             if(ordinal>=plants.size())return {};
             const auto* plant=&plants[ordinal];
+            if(plant->scale<=0.f)return {};
             const auto point=continental_->Position(*plant);
             XMFLOAT3 pos{float(point.x),float(point.y),float(point.z)};
             if(fruit_){

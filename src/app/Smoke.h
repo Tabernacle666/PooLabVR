@@ -29,6 +29,8 @@ inline Kernel kernel(const Particle& a){
 struct Field {
     Parameters law;
     std::vector<Vec> sources;
+    struct Vent {Vec point;float rate{};double carry{};};
+    std::array<Vent,6> vents{};
     std::vector<Particle> live;
     std::vector<int> head,next;
     std::vector<unsigned> incoming;
@@ -155,6 +157,23 @@ struct Field {
             opacity(a);
         }
         contacts(dt);
+        for(auto& v:vents)if(v.rate>0){
+            // A section contributes a fraction of one stream. The particles
+            // then share every contact, solar and stereo path with the yard.
+            v.carry+=dt*v.rate;
+            while(v.carry>=1.){
+                --v.carry;
+                Particle a;a.visibilityKey=nextKey++;
+                a.p=v.point+Vec{random()*.055f,random()*.018f,random()*.055f};
+                a.v={random()*.35f,1.45f+random()*.32f,random()*.35f};
+                a.mass=law.flux/law.emissionsPerSecond;
+                a.energy=a.mass*(1.f+random()*.24f);
+                const float age=float(v.carry/v.rate);
+                a.p=a.p+a.v*age;
+                a.radius=std::sqrt(law.initialRadius*law.initialRadius+2.f*age*law.diffusivity);
+                opacity(a);live.push_back(a);
+            }
+        }
         emission+=dt*law.emissionsPerSecond;
         while(emission>=1.){
             --emission;

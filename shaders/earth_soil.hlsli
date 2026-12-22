@@ -2,7 +2,7 @@
 #define OASIS_EARTH_SOIL_HLSLI
 bool EarthBarren(float biome){
     const uint b=(uint)round(biome);
-    return b==14u||b==16u||b==19u||b==20u||b==21u||b==22u||b==23u||b==26u;
+    return b==14u||b==16u||b==19u||b==20u||b==21u||b==22u||b==23u||b==26u||b==27u;
 }
 // Broad, continuous pigment. Use low-frequency world UVs rather than
 // magnifying the photograph of grass or hashing individual far-world pixels.
@@ -23,6 +23,10 @@ float EarthPeriodicPigment(float2 p,int mask){
 }
 float3 EarthBarrenColor(float biome,float2 uv,out float rough){
     rough=.97f;
+    if(round(biome)==27.f){
+        float flakes=EarthPigment(uv*8.f),soot=EarthPigment(uv*3.1f);
+        return lerp(float3(.029,.025,.022),float3(.46,.44,.41),saturate(.93*flakes+.46*soot-.21));
+    }
     if(round(biome)==26.f){
         // EarthMatter::MarshWeight, in metres. Both native and deformed
         // triangles see one continuous field, including reflected hits.

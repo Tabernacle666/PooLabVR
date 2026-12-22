@@ -1045,8 +1045,10 @@ float Halton(uint32_t index,uint32_t base){
                     std::tan(fov.angleRight)-std::tan(fov.angleLeft),
                     std::tan(fov.angleUp)-std::tan(fov.angleDown)));
                 Smoke::Rect flames;
-                for(auto p:in.flameSources)
-                    flames.include(lens.bounds({{p.x,p.y+.44f,p.z},1.f/(.66f*.66f),{},1.f}));
+                for(size_t k=0;k<in.flameSources.size();++k){
+                    const auto& p=in.flameSources[k];
+                    if(k<2||p.w>0.f)flames.include(lens.bounds({{p.x,p.y+.44f,p.z},1.f/(.66f*.66f),{},1.f}));
+                }
                 c.flameBounds[view]={flames.x,flames.y,flames.u,flames.v};
             }
             index.begin(xr.viewCount,{float(width),float(height),focal,atmosphere.mg2PixelError},
@@ -1314,7 +1316,7 @@ float Halton(uint32_t index,uint32_t base){
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
-            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player);
+            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player,xr.input.treeFire.get());
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){
