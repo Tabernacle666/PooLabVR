@@ -4,6 +4,8 @@
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
 #include "MunicipalSession.h"
+#include "AdventureSession.h"
+#include "PlanetOcclusion.h"
 #include "VehicleBikeSession.h"
 #include "SpxSession.h"
 #include <type_traits>
@@ -68,6 +70,7 @@ class BetaVehicleManager {
         virtual bool AwaitRider(const VehicleLab::RoadPose&)=0;
         virtual void UpdateAudio(bool,float)=0;
         virtual void ResetParking()=0;
+        virtual bool LeftHandFree()const{return false;}
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
     static SceneData Load(const wchar_t* env){
@@ -141,11 +144,12 @@ class BetaVehicleManager {
         void ResetParking()override{
             if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>){
                 if(EarthFreeRoam()){
-                    const auto q=KenoMode==KenoPass::Beach?KenogamiLaunch::Quad():
+                    const bool beach=KenoMode==KenoPass::Beach||KenoMode==KenoPass::Adventure;
+                    const auto q=beach?KenogamiLaunch::Quad():
                         KenoMode==KenoPass::Works?KenogamiSurvey::Works().FourTrax():KenogamiSurvey::Quad();
-                    const auto axis=KenoMode==KenoPass::Beach?EarthGeo::LongitudeEast(EarthGeo::Geographic(q).lon):
+                    const auto axis=beach?EarthGeo::LongitudeEast(EarthGeo::Geographic(q).lon):
                         KenogamiSurvey::BankRight(q,KenogamiSurvey::Across());
-                    const VehicleLab::RoadPose launch{q,axis,KenoMode==KenoPass::Beach?KenogamiLaunch::QuadYaw:0.f};
+                    const VehicleLab::RoadPose launch{q,axis,beach?KenogamiLaunch::QuadYaw:0.f};
                     if(!(session_.Mounted()?session_.RestoreParking(launch):session_.AwaitRider(launch)))
                         Fail("TERRE FourTrax launch");
                     return;
@@ -221,7 +225,10 @@ class BetaVehicleManager {
                 XMStoreFloat4x4(&world_[index],world);
             }
             const auto first=render.objects.size();
-            render.objects.insert(render.objects.end(),parts_.begin(),parts_.end());
+            if constexpr(requires{session_.VisiblePart(uint32_t{});}){
+                for(const auto& part:parts_)
+                    if(session_.VisiblePart(motions_.at(part.mesh).node))render.objects.push_back(part);
+            }else render.objects.insert(render.objects.end(),parts_.begin(),parts_.end());
             session_.AppendPilotLamps(render);
             for(size_t i=first;i<render.objects.size();++i){
                 auto& object=render.objects[i];
@@ -266,6 +273,10 @@ class BetaVehicleManager {
             if constexpr(requires{session_.AppendMicroLights(render,world_);})session_.AppendMicroLights(render,world_);
             render.count=uint32_t(render.objects.size());
         }
+        bool LeftHandFree()const override{
+            if constexpr(requires{session_.LeftHandFree();})return session_.LeftHandFree();
+            return false;
+        }
         VehicleLab::BigRedTelemetry BigRedState()const override{
             if constexpr(requires{session_.Telemetry();})return session_.Telemetry();
             else return {};
@@ -279,12 +290,14 @@ class BetaVehicleManager {
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 auto sound=session_.EngineSound();
                 sound.gain*=gain;
-                audio_->Update(sound);
+                if constexpr(requires{session_.RadioSound();})audio_->Update(sound,session_.RadioSound());
+                else audio_->Update(sound);
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
         }
     };
     const TerrBenchFlora& flora_;
+    WorldPoint planetCenter_{};
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
     XMFLOAT3 bigRedSpawn_;
     std::vector<std::unique_ptr<Slot>> slots_;
@@ -292,6 +305,7 @@ class BetaVehicleManager {
     std::vector<float> weights_;
     Slot* rider_{};
     Model<VehicleLab::SpxSession>* spx_{};
+    Slot* adventure_{};
     Slot* municipal_{};
     Slot* workQuad_{};
     VehicleLab::BigRedTuning workQuadTuning_{VehicleLab::FactoryFourTrax};
@@ -334,7 +348,7 @@ class BetaVehicleManager {
     }
 public:
     BetaVehicleManager(SceneData& scene,const BuildingCampus& building,const TerrBenchFlora& flora,const Pose& player,XMFLOAT3 ship,bool night=false,bool includeBike=true)
-        :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
+        :flora_(flora),planetCenter_(building.Territory().Body().center),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
         if(EarthFreeRoam()&&KenoMode==KenoPass::Works){
             slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",0u,bigRedTuning_,night));
             municipal_=slots_.back().get();
@@ -346,7 +360,9 @@ public:
         if(EarthFreeRoam()){
             slots_.push_back(std::make_unique<Model<VehicleLab::SpxSession>>(scene,building,bigRedSpawn_,L"OASIS_SPX_GLB",7u,bigRedTuning_,night));
             spx_=static_cast<Model<VehicleLab::SpxSession>*>(slots_.back().get());
-            if(KenoMode==KenoPass::Beach){
+            slots_.push_back(std::make_unique<Model<VehicleLab::AdventureSession>>(scene,building,bigRedSpawn_,L"OASIS_90_GLB",9u,bigRedTuning_,night));
+            adventure_=slots_.back().get();
+            if(KenoMode==KenoPass::Beach||KenoMode==KenoPass::Adventure){
                 slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night));
                 municipal_=slots_.back().get();
             }else if(KenoMode==KenoPass::Works){
@@ -381,7 +397,7 @@ public:
     XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
     // Actual separate wheel footprints: front and two rear ATC; front and rear moto.
     std::array<VehicleLab::GrassWheel,5> GrassWheelContacts()const{
-        const auto atc=(workQuad_&&rider_==workQuad_?workQuad_:slots_[0].get())->GrassWheels();
+        const auto atc=(rider_?rider_:slots_[0].get())->GrassWheels();
         const auto bike=slots_.size()>1?slots_[1]->GrassWheels():std::array<VehicleLab::GrassWheel,4>{};
         if(atc[3].touching)return {atc[0],atc[1],atc[2],atc[3],{}};
         return {atc[0],atc[1],atc[2],bike[0],bike[1]};
@@ -402,6 +418,7 @@ public:
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
+            if(adventure_&&KenoMode==KenoPass::Adventure){adventure_->ResetParking();adventure_->Publish(poses_);}
             if(workQuad_){workQuad_->ResetParking();workQuad_->Publish(poses_);}
             if(spx_){spx_->ResetParking();spx_->Publish(poses_);}
             slots_.front()->ResetParking();
@@ -416,7 +433,7 @@ public:
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
     void EarthResetCycle(){
         if(!rider_)return;
-        if(KenoMode==KenoPass::Works||!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
+        if(KenoMode==KenoPass::Adventure||KenoMode==KenoPass::Works||!EarthFreeRoam()||rider_!=slots_.front().get()||earthResetCycle_==0){
             ResetCurrentVehicle();
         }else{
             constexpr EarthGeo::Coord sites[]={{-85.,40.},{24.,15.},{45.505,-73.587}};
@@ -427,6 +444,11 @@ public:
             rider_->Publish(poses_);
         }
         if(EarthFreeRoam()&&rider_==slots_.front().get())earthResetCycle_=(earthResetCycle_+1)%4;
+    }
+    bool FreeLeftHand()const{return rider_&&rider_->LeftHandFree();}
+    WorldPoint AdventureRight()const{return adventure_->Parking().right;}
+    bool DrivingAdventure()const{
+        return rider_&&rider_==adventure_&&rider_->Seated();
     }
     std::optional<WorldPoint> BigRedObservationFocus()const{
         if(!rider_||!rider_->Seated())return std::nullopt;
@@ -466,6 +488,13 @@ public:
             const bool was=target->Mounted(),seated=target->Seated();
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
+            if(target==adventure_){
+                if(target->Seated())frame.State(a.handPose)=vehicleFrame.State(a.handPose);
+                else if(!was){
+                    frame.State(a.equipRightTool).pressed[1]=false;
+                    frame.State(a.gravity).pressed[0]=false;
+                }
+            }
             if(target->Seated()||(was&&seated&&!target->Mounted()))
                 frame.trackingResidual=vehicleFrame.trackingResidual;
             if(target->Mounted()){
@@ -516,8 +545,14 @@ public:
             auto& self=*static_cast<BetaVehicleManager*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,frame,time);
             // Rig anchors are per object. Leave the shared headlight origin with the quad.
-            for(const auto& slot:self.slots_)if(slot.get()!=self.slots_.front().get())slot->Append(render);
-            if(!self.slots_.empty())self.slots_.front()->Append(render);
+            const auto headPosition=frame.head.p;
+            const auto eye=WorldPoint{headPosition.x,headPosition.y,headPosition.z}+frame.headResidual-self.planetCenter_;
+            auto append=[&](const auto& slot){
+                if(EarthFreeRoam()&&!slot->Mounted()&&PlanetOccludes(eye,slot->SeatPosition()-self.planetCenter_))return;
+                slot->Append(render);
+            };
+            for(const auto& slot:self.slots_)if(slot.get()!=self.slots_.front().get())append(slot);
+            if(!self.slots_.empty())append(self.slots_.front());
             for(auto* mud:self.mudSites_)mud->AppendClods(render);
         };
         base.lightContext=[](void* p,SceneLight& light,double time){

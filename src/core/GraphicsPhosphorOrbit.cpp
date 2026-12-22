@@ -255,7 +255,9 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         const auto& modelPose=xr.toolExit?*xr.toolExit:*right;
         const auto p=modelPose.p;
         if(result.rightTool==RightHandTool::Scoria)constants.gpuTiming.y=float(xr.soilProjectorMode);
-        result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?WorldPoint{p.x,p.y,p.z}:gloveOrigin(1));
+        const auto lo=xr.toolExitLow;
+        const auto exitOrigin=WorldPoint{p.x,p.y,p.z}+WorldPoint{lo.x,lo.y,lo.z};
+        result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?exitOrigin:gloveOrigin(1));
         constants.gpuTiming.y=0.f;
     }
     if((!left||xr.earthInHand)&&spectator.mode!=2u)return result;

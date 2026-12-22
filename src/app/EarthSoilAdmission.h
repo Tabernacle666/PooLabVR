@@ -318,6 +318,10 @@ public:
                     return p.norm()<80.?Sweni::mud(p):.60;
                 });
             }
+            if((anchor-surface.body.center-MacMac::Lip()).Length()<410.)
+                patch.SetFieldDepth([this](Matter::SoilCellKey k,Matter::FieldMaterial m,double h){
+                    return EarthMatter::Depth(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}),m,h);
+                });
             const auto kind=recipes_.front();
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});

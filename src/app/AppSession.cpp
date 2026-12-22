@@ -1392,6 +1392,31 @@ void TrackRightTool(XRFrame& frame,const VrInputActions& actions,bool liveInput,
     auto gripAligned=aim.tracked?aim.pose:
         FromMatrix(XMMatrixRotationX(XM_PIDIV2)*Matrix(grip.pose));
     gripAligned.p=grip.pose.p;
+    // Project the barrel in grip space. At planetary coordinates subtracting
+    // two rounded world poses can lose the whole length of the tool.
+    if(!basalt&&EarthFreeRoam()){
+        const auto world=[](const PoseActionState& s){
+            const auto p=s.pose.p;const auto lo=s.positionLow;
+            return WorldPoint{p.x,p.y,p.z}+WorldPoint{lo.x,lo.y,lo.z};
+        };
+        const auto base=world(grip);
+        auto offset=TransformDirection(opticFromGrip,Matrix(gripAligned));
+        if(aim.tracked){
+            const auto diff=RelativeTo(world(aim),base);
+            const XMFLOAT3 localAim{diff.x,diff.y,diff.z};
+            const auto axis=Unit(TransformDirection({0.f,0.f,1.f},Matrix(aim.pose)));
+            offset=Add(localAim,Scale(axis,std::max(0.f,Dot(Sub(offset,localAim),axis))));
+        }
+        const auto exit=SplitPosition(base+WorldPoint{offset.x,offset.y,offset.z});
+        frame.toolExit=Pose{{exit.high.x,exit.high.y,exit.high.z},gripAligned.q};
+        frame.toolExitLow=exit.low;
+        if(liveInput&&aim.tracked){
+            auto& shot=frame.shotHands[right];
+            shot.aim=aim;shot.aim.pose=*frame.toolExit;shot.aim.positionLow=exit.low;
+            shot.fired=!frame.input.Pressed(actions.equipRightTool,right)&&frame.input.Pressed(actions.secondary,right);
+        }
+        return;
+    }
     const auto restExit=Transform(opticFromGrip,gripAligned);
     if(!aim.tracked){
         frame.toolExit=Pose{restExit,gripAligned.q};
@@ -1442,6 +1467,10 @@ struct BasaltStroke {
     }
 
     void Prepare(XRFrame& frame,bool betaMode){
+        if(frame.soilProjectorMode!=SoilProjectorMode::None){
+            previous.reset();next=count=0;
+            return;
+        }
         if(frame.input.trackingRevision!=trackingRevision){
             previous.reset();
             next=count=0;
@@ -2279,7 +2308,8 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=Sweni::startHere?SweniFrame().direction(Sweni::Population::shade()-Sweni::lookout)-up*1.18:Lamar::startHere?LamarValley{}.across-LamarValley{}.along*.31-up*.14:KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
+        const auto look=Sweni::startHere?SweniFrame().direction(Sweni::Population::shade()-Sweni::lookout)-up*1.18:Lamar::startHere?LamarValley{}.across-LamarValley{}.along*.31-up*.14:KenoMode==KenoPass::Adventure?MacMac::Right()*2.+KenogamiSurvey::BankRight(MacMac::Right(),up)*1.4-up*.68:
+            KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
             KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*1.5-up*.48:
             KenogamiSurvey::Across()*3.5-up*1.05;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
@@ -2887,7 +2917,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     bool homeFallbackHeld=(GetAsyncKeyState(VK_HOME)&0x8000)!=0;
     // CAPACITES: observation camera for the Big Red soil experiment. The
     // rider's actual tracking/hand rig remains first-person for interaction.
-    bool bigRedThirdPerson=true;
+    bool bigRedThirdPerson=true,wasDriving90=false;
     bool bigRedViewFallbackHeld=(GetAsyncKeyState('V')&0x8000)!=0;
     float bigRedOrbitYaw=0.f,bigRedOrbitPitch=.38f;
     bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
@@ -3079,9 +3109,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         const bool aboard=shuttle.Active();
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
-        // Right stick click has no ground-vehicle action. Outside the seat
-        // it retains its existing pedestrian noclip / shuttle bindings.
-        frame.toggleCompositionDepth=groundVehicle&&frame.input.focused&&!exitInitiated&&frame.input.Pressed(actions.noclip,1u);
+        // The 90 owns R3 while seated. Keep composition depth unchanged.
+        const bool driving90=groundVehicle&&vehicles->DrivingAdventure();
+        if(driving90&&!wasDriving90)bigRedThirdPerson=false;
+        wasDriving90=driving90;
+        frame.toggleCompositionDepth=groundVehicle&&!driving90&&frame.input.focused&&!exitInitiated&&frame.input.Pressed(actions.noclip,1u);
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         const bool swimming=marine&&marine->Swimming();
@@ -3162,6 +3194,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         frame.orbit=orbit.Display();
         if(buildingTour)frame.orbit.buildingPage=true;
+        if(driving90&&vehicles->FreeLeftHand()&&frame.input.focused){
+            const auto& left=frame.input.PoseState(actions.handPose,0);
+            frame.glovePoses[0]=VrGlovePose(left,0);
+            frame.gloveLow[0]=left.positionLow;
+        }
         if(!aboard&&(!groundVehicle||(marine&&vehicles->SpxSeated()))){
             for(uint32_t hand=0;hand<HandCount;++hand){
                 const auto& grip=frame.input.PoseState(actions.handPose,hand);
@@ -3314,7 +3351,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     const bool snow=frame.soilProjectorMode==SoilProjectorMode::Snow;
                     if(planetaryProjector&&ActivePlanetSoil){
                         const auto p=frame.toolExit->p;
-                        const auto origin=WorldPoint{p.x,p.y,p.z}+frame.input.headResidual;
+                        const auto low=frame.toolExitLow;
+                        const auto origin=WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z};
                         const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(*frame.toolExit)));
                         supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},snow);
                     }else if(auto* target=building->MudAt(frame.toolExit->p))supplied=target->ProjectMatter(*frame.toolExit,snow);
@@ -3324,7 +3362,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
             // Never send this source through the spectacle projectile/crater
             // machinery. The destination is the real SoilPatch exclusively.
-            if(equipped)shot.fired=false;
+            // A tracked aim alone schedules Projectile.Laser, even at rest.
+            if(equipped)shot={};
         }
         if(frame.input.faunaTravel)frame.glovePoses={};
         if(mg2Review||frame.input.faunaTravel){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
@@ -3601,11 +3640,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto observationFocus=groundVehicle&&vehicles&&!automated&&!exitInitiated
             ?vehicles->BigRedObservationFocus():std::optional<WorldPoint>{};
         if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
-            if(viewPresses&1u)bigRedThirdPerson=!bigRedThirdPerson;
+            if((viewPresses&1u)||(driving90&&frame.input.Pressed(actions.noclip,1u)))
+                bigRedThirdPerson=!bigRedThirdPerson;
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
-                const auto stick=EarthFreeRoam()?frame.input.Vector(actions.move):XMFLOAT2{};
+                const auto stick=driving90?frame.input.Vector(actions.turn):
+                    EarthFreeRoam()?frame.input.Vector(actions.move):XMFLOAT2{};
                 const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
                 bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
                     step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);
@@ -3614,12 +3655,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 const auto up=EarthFreeRoam()?building->Territory().Body().Up(*observationFocus):WorldPoint{0,1,0};
                 const auto cross=[](WorldPoint a,WorldPoint b){return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};};
                 auto right=EarthFreeRoam()?EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon):WorldPoint{1,0,0};
+                if(driving90)right=vehicles->AdventureRight();
                 right=right*(1./right.Length());
                 const auto forward=cross(right,up);
-                constexpr float distance=4.5f;
+                const float distance=driving90?5.4f:4.5f;
                 const float horizontal=distance*std::cos(bigRedOrbitPitch);
                 const auto offset=right*(horizontal*std::sin(bigRedOrbitYaw))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(bigRedOrbitYaw));
-                const auto eye=*observationFocus-up*.65+offset;
+                const auto center=driving90?*observationFocus+right*.392+forward*.239-up*.70:*observationFocus-up*.65;
+                const auto eye=center+offset;
                 const auto view=XMMatrixLookAtLH(XMVectorZero(),
                     XMVectorSet(float(-offset.x),float(-offset.y),float(-offset.z),1.f),
                     XMVectorSet(float(up.x),float(up.y),float(up.z),0.f));
@@ -4151,19 +4194,20 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         const auto len=GetEnvironmentVariableW(L"OASIS_KENO",keno,16u);
         if(len>0&&len<16){
             if(!_wcsicmp(keno,L"chantier"))KenoMode=KenoPass::Works;
+            else if(!_wcsicmp(keno,L"aventure"))KenoMode=KenoPass::Adventure;
             else if(!_wcsicmp(keno,L"plage"))KenoMode=KenoPass::Beach;
             else if(!_wcsicmp(keno,L"riviere"))KenoMode=KenoPass::River;
             else if(!_wcsicmp(keno,L"bassin"))KenoMode=KenoPass::Basin;
             else if(!_wcsicmp(keno,L"champs"))KenoMode=KenoPass::Crops;
             else if(!_wcsicmp(keno,L"boise"))KenoMode=KenoPass::Woods;
         }
-        PlanetComposition=(KenoMode==KenoPass::Beach||KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
+        PlanetComposition=(KenoMode==KenoPass::Adventure||KenoMode==KenoPass::Beach||KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
 
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
         std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes water_depth=atlas arrival_s=3 plants=%u spawn=%s keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
-            unsigned(ReceptionHasPlants()),Sweni::startHere?"Sweni":Lamar::startHere?"Lamar":"Kenogami",unsigned(KenoMode));
+            unsigned(ReceptionHasPlants()),Sweni::startHere?"Sweni":Lamar::startHere?"Lamar":KenoMode==KenoPass::Adventure?"Mac-Mac":"Kenogami",unsigned(KenoMode));
         DiagnosticLine(report);
     }
     const bool mg2Review=false;

@@ -77,6 +77,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     const auto climate=ActiveEarthAtlas->Climate(coord);
                     if(climate==4||climate==5||climate>=29)continue;
                 }
+                if(MacMac::Near(coord)&&(relative-MacMac::Lip()).Length()<=315.){
+                    if(geo.land!=EarthCover::WoodEdge)continue;
+                    d=std::max(.62f,d);geoScale=.87f;
+                }
                 if(geo.Regional()&&ReceptionHasCrops()&&(!KenogamiSurvey::Wooded(geo)||
                    (relative-KenogamiSurvey::Centre()).Length()<12.))continue;
                 if(geo.TreeWeight()<=0.f)continue;
@@ -244,6 +248,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     const auto coord=EarthGeo::Geographic(relative);
                     const auto geo=ActiveEarthAtlas->At(coord);
                     if(!geo.Grass())continue;
+                    if(MacMac::Near(coord)&&(relative-MacMac::Lip()).Length()<=315.){
+                        dryField=true;prairieHeight=std::lerp(.84f,1.62f,random(seed,0x41465249u));
+                    }
                     if(Lamar::population&&geo.land==EarthCover::Open){
                         static const LamarValley valley;
                         const auto p=valley.Local(relative);

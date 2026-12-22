@@ -83,7 +83,7 @@ function Test-OasisLauncher {
 try {
     if ($SelfTest) {Test-OasisLauncher;exit 0}
     if (!$Build -and !$env:OASIS_LAUNCH_FIRST) { $env:OASIS_KENO = 'plage' }
-    if (!$Build -and $env:OASIS_LAUNCH_FIRST -iin @('chantier','plage','riviere','bassin','champs','boise')) {
+    if (!$Build -and $env:OASIS_LAUNCH_FIRST -iin @('aventure','chantier','plage','riviere','bassin','champs','boise')) {
         $env:OASIS_KENO = $env:OASIS_LAUNCH_FIRST
         $env:OASIS_LAUNCH_FIRST = $null
     }

@@ -280,7 +280,15 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
         // Match the depth prepass even when color also uses the rest position.
         precise float4 clipPosition=CameraClip(v,inst,view,world);
         verts[vertex].position=clipPosition;
+        // On moving rigs interpolate the same local triangle that was
+        // projected by CameraClip. Never interpolate absolute planet metres
+        // or recover the contact from a neighbouring depth sample.
         verts[vertex].world=world;
+        if(SolarRig(inst.id)&&eyeLow[view].w!=0.f){
+            precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)+(inst.positionLow.xyz-eyeLow[view].xyz);
+            precise float3 relative=anchor+Rotate(v.position*inst.scale.xyz,inst.rotation);
+            verts[vertex].world=relative;
+        }
         verts[vertex].normal=normalize(Rotate(v.normal/
             (sign(inst.scale.xyz)*max(abs(inst.scale.xyz),.000001)),
             inst.rotation));
@@ -642,6 +650,9 @@ float CameraCoverageAlpha(Surface surface,float2 uv,float2 uv1){
 }
 #if OASIS_MATERIAL_MASK == 64
 uint2 SolarPublishReceiver(DepthOut i,bool front,Surface surface,bool opaqueSeed){
+    // Moving vehicle parts cast into the common TLAS as usual. Resolve
+    // their own light once, in the colour pass with the actual triangle.
+    if(SolarRig(i.receiver))return uint2(1u,0u);
     // H1 keeps solar visibility in the geometric-normal domain. Opaque
     // PBR architecture can now use the same result even with normal maps
     // and procedural relief; the actual BRDF remains in the color shader.
@@ -718,7 +729,8 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
     const float staticVisibility=slot>=0?StaticShadow(p+n*0.0582524271f,light,(uint)slot):1.f;
     if(staticVisibility<=0.f)return 0.f;
     if((Quality==0&&index>=4)||RayInstanceCount==0)return staticVisibility;
-    RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];RayDesc ray;ray.Origin=p+visibilityNormal*0.0582524271f;ray.Direction=normalize(direction);ray.TMin=0.0582524271f;ray.TMax=max(0.0873786407f,distance-0.291262136f);
+    const float bias=geometricSun?SolarBias(receiver,footprint):.0582524271f;
+    RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];RayDesc ray;ray.Origin=p+visibilityNormal*bias;ray.Direction=normalize(direction);ray.TMin=bias;ray.TMax=max(0.0873786407f,distance-0.291262136f);
     if(solarSun.w>0.f&&sphereScene.z==0u){
         // Only the active body's geometry occupies this canonical space.
         const float3 local=ray.Origin-atmosphereSphere.xyz;
@@ -741,6 +753,10 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
         return 1.f;
     }
     if(sun&&(reflectionSettings.w==0.f||reflectionSettings.w==3.f)&&!useCut&&opaqueReceiver&&view<ViewCount){
+        if(SolarRig(receiver)){
+            ray.Origin=tracePoint+visibilityNormal*bias;
+            return AdaptiveSolarVisibility(ray,receiver,receiverMaterial,visibilityNormal,footprint,screen,view,opticalSample);
+        }
         float sampled;
         if(SolarResolvedVisibility(screen,view,receiverDepth,visibilityNormal,receiver,opticalSample,sampled))
             return sampled;
@@ -749,13 +765,13 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
             OpticalCount(opticalSample,31u);
         // A missing receiver is handled by the pre-existing material wave
         // sharing path. Exact mode and live cut tracing remain untouched.
-        ray.Origin=tracePoint+visibilityNormal*0.0582524271f;
+        ray.Origin=tracePoint+visibilityNormal*bias;
         return AdaptiveSolarVisibility(ray,receiver,receiverMaterial,visibilityNormal,
             footprint,screen,view,opticalSample);
     }
     if(sun)OpticalCount(opticalSample,2u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    RayDesc localTrace=ray;localTrace.Origin=tracePoint+visibilityNormal*0.0582524271f;
+    RayDesc localTrace=ray;localTrace.Origin=tracePoint+visibilityNormal*bias;
     q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){
@@ -1051,10 +1067,28 @@ void ShadeFourTrax(float2 localUV,float3 fromEye,float footprint,inout float3 ba
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     
     StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;
-    const float3 fromEye=eyeLow[i.view].w!=0.f?
-        EyeVector(i.position.xy/float2(Width,Height),i.position.z,i.view):i.world-eye[i.view].xyz;
+    const bool localRig=SolarRig(i.receiver)&&eyeLow[i.view].w!=0.f;
+    const float3 fromEye=localRig?i.world:(eyeLow[i.view].w!=0.f?
+        EyeVector(i.position.xy/float2(Width,Height),i.position.z,i.view):i.world-eye[i.view].xyz);
+    if(localRig)i.world=eye[i.view].xyz+(eyeLow[i.view].xyz+fromEye);
     float3 v=normalize(-fromEye);
     const uint prism=solarCacheInfo.w;
+    // Thin instrument and vehicle glazing. The bulb and bowl are real
+    // opaque geometry behind this pass. No secondary sun/reflection rays.
+    [branch]if(s.extra.w==21u&&prism==0u){
+        const float edge=1.f-saturate(abs(dot(n,v)));
+        const float fresnel=.041f+.959f*edge*edge*edge*edge*edge;
+        const float3 reflected=reflect(-v,n);
+        const float sky=smoothstep(-.32f,.54f,SkyVertical(reflected));
+        float3 env=lerp(float3(.097f,.069f,.046f),float3(.38f,.55f,.73f),sky)*SkyAmbient();
+        const float sun=saturate(dot(reflected,SolarDirection(i.world)));
+        if(HasGlobalSun)env+=globalSun.colorPower.rgb*(1.7f*pow(sun,128.f)*SkyAmbient());
+        const float opacity=alpha+(1.f-alpha)*fresnel;
+        ColorOut cover;
+        cover.direct=float4((env*fresnel+base*(opacity-fresnel)*SkyAmbient())/max(opacity,.001f),opacity);
+        cover.reflection=float4(0,0,0,opacity);
+        return cover;
+    }
     // The particle material is already unlit and untextured. Preserve its
     // exact existing color/alpha/reflection output without derivatives,
     // material optics, light-list traversal or PBR work.
@@ -1122,6 +1156,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     const bool hydro=s.extra.w==17u||earthSoil;
     float2 hydroSample=0.f;
     float soilRoughness=.97f;
+    const bool clayBed=earthSoil&&(EarthPaint(i.uv1.y)>>24)==Earth_BoueFatale;
     if(hydro){
         // Exterior soil carries signed coast in metres. Do not stretch
         // the campus texture's outermost texels across the planet.
@@ -1308,6 +1343,16 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float fine=EarthPeriodicPigment(p*32.f,8191);
         const float mediumWeight=1.f-smoothstep(.035f,.20f,footprint);
         const float fineWeight=1.f-smoothstep(.008f,.028f,footprint);
+        if(clayBed&&hydroSample.x<=.001f){
+            const float clods=(med-.5f)*mediumWeight;
+            const float grain=(fine-.5f)*fineWeight;
+            base*=1.f+.46f*clods+.26f*grain;
+            soilRoughness=clamp(soilRoughness+.20f*clods+.12f*grain,.48f,.84f);
+            // Filter the two existing scales by footprint. Perturb shading
+            // only, leaving the solar receiver on the geometric surface.
+            float3 tangentNoise=float3(clods,grain,grain-clods);
+            n=normalize(n+.19f*(tangentNoise-n*dot(tangentNoise,n)));
+        }
         base*=1.f+(med-.5f)*mediumWeight*(snow?.10f:.19f)+(fine-.5f)*fineWeight*(snow?.07f:.12f);
     }
     if(receptionSoil){
@@ -1338,7 +1383,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(!barren)n=MappedSurfaceNormal(s,n,fromEye,surfaceUV,i.uv1);
 #endif
     if(!barren&&s.procedural.y>0){
-        float3 q=i.world*s.procedural.y*6.2831853;float footprint=max(length(ddx(q)),length(ddy(q)));float filtered=exp(-footprint*footprint*.08);
+        float3 q=(localRig?float3(i.uv,i.uv1.x):i.world)*s.procedural.y*6.2831853;float footprint=max(length(ddx(q)),length(ddy(q)));float filtered=exp(-footprint*footprint*.08);
         float3 gradient=float3(cos(q.x)*sin(q.z*.79),cos(q.y*.83)*sin(q.x*.71),cos(q.z*.79)*sin(q.y*.83));
         n=normalize(n+(gradient-n*dot(gradient,n))*s.procedural.x*filtered);
         base*=1+.035*filtered*sin(q.x)*sin(q.y*.83)*sin(q.z*.79);
@@ -1361,7 +1406,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
 #endif
     if(!barren&&s.parameters.w>0){
-        float variation=UrbanMacro(i.world)*s.parameters.w;
+        float variation=UrbanMacro(localRig?float3(i.uv,i.uv1.x):i.world)*s.parameters.w;
         base*=1.+variation;
         roughness=saturate(roughness*(1.-variation*.45));
     }
@@ -1371,6 +1416,16 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(!hydro)emission*=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rgb;
 #endif
     roughness=max(s.opticalPolicy.z,AuthorRoughness(s,roughness,surfaceUV,false));
+    [branch]if(s.extra.w==20u){
+        // Rest metres, attached to the pressed sheet even when it moves.
+        const float height=i.uv1.x;
+        const float2 panel=i.uv+float2(.57f,-.83f)*height;
+        const float mottle=EarthPigment(panel*6.5f);
+        const float grain=(EarthPigment(panel*72.f)-.5f)*(1.f-smoothstep(.003f,.016f,pixelWidth));
+        const float dirt=1.f-smoothstep(.47f,1.11f,height+.16f*(mottle-.5f)+.06f*grain);
+        base*=lerp(1.f.xxx,float3(.67f,.54f,.40f),dirt*(.42f+.42f*mottle));
+        roughness=clamp(roughness+.18f*dirt+.045f*grain+.055f*(mottle-.5f),.22f,.68f);
+    }
     // Morning moisture changes the existing material response.
     [branch]if(forestAtmosphere.y>0.f&&(s.extra.w==12u||s.extra.w==13u||s.extra.w==14u||s.extra.w==15u)){
         const float3 p=i.world;
@@ -1516,7 +1571,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         float hemisphere=.27+.49*saturate(SkyVertical(n));
         color+=base*occlusion*hemisphere*float3(.32,.39,.52)*SkyAmbient();
     }
-    const float specularScale=BarkSpecularScale(s);
+    const float specularScale=BarkSpecularScale(s)*(clayBed&&hydroSample.x<=.001f?.43f:1.f);
     const uint opticalSample=OpticalSampleIndex(i.position.xy,i.view);
     float4 roomRadiance=0.f;
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];

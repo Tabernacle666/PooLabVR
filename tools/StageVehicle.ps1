@@ -1,9 +1,10 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('spx','municipal','bike','bigred','fourtrax','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('aventure','spx','municipal','bike','bigred','fourtrax','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $package = switch ($Vehicle) {
+    'aventure' { @{Archive='Aventure90';Model='Aventure90.glb'} }
     'municipal' { @{Archive='Municipal-1992.zip';Model='municipal.glb'} }
     'spx' { @{Archive='PATCH-015-spx-1994.zip';Model='spx.glb'} }
     'street' { @{Archive='PATCH-020-rue-1994.zip';Model='voirie-surfaces.glb'} }
@@ -30,7 +31,7 @@ if (($tracked | Where-Object { $_.StartsWith('S ') }) -or !(Test-Path -LiteralPa
     if ($LASTEXITCODE -ne 0 -or !$archive) { throw "Cannot materialize runtime package: $relative" }
     $archive = $archive.Trim()
 }
-$hashSource = if ($Vehicle -in @('truck','book')) { Join-Path $archive 'archive.json' } else { $archive }
+$hashSource = if ($Vehicle -in @('truck','book','aventure')) { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @($package.Model)
@@ -50,7 +51,7 @@ if (!(Test-Path -LiteralPath $destination -PathType Container)) {
     $temporary = Join-Path $cache ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temporary -Force | Out-Null
     try {
-        if ($Vehicle -in @('truck','book')) {
+        if ($Vehicle -in @('truck','book','aventure')) {
             $unpacked = Join-Path $temporary 'unpacked'
             & py -3 (Join-Path $archive 'Reconstituer.py') --destination $unpacked | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }

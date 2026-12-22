@@ -149,7 +149,7 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
 double StandardVrInput::EarthFloor(WorldPoint point)const{
     const auto& body=building_->Territory().Body();
     const auto geo=ActiveEarthAtlas->At(point-body.center);
-    if(geo.NativeWater())return geo.height; // flight follows the waterline
+    if(geo.NativeWater()||geo.inferredLake)return geo.height; // flight follows the waterline
     if(const auto floor=building_->LocalMatterFloor(point))return body.Altitude(*floor);
     const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
     if(const auto ground=surface.RadialContact(point))return body.Altitude(*ground);

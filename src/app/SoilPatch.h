@@ -39,6 +39,9 @@ inline RootMatRecipe RootRecipe(SoilCover c){
 // cohesive earth, not a second root mat; retain more effective stress
 // during rapid shear instead of treating the bed as nearly liquefied.
 inline constexpr SoilMaterial ReceptionMud{1500.,800.,.55,.48,450000.,90000.,1.,120000.,.13,0.,1600.,.55,.30};
+// Saturated, deep cohesive trail. Intact bearing, remoulded bearing and
+// drainage are gameplay calibration in SI, not field measurements.
+inline constexpr SoilMaterial TrailMarsh{1900.,840.,.36,.235,221000.,54000.,1.,122000.,.16,0.,1630.,.29,.26};
 // The original, creator-validated swamp recipe stays unchanged.
 inline constexpr SoilMaterial ForgivingMud{2400.,1500.,.58,.54,900000.,300000.,1.,120000.,.22,0.,1600.,.70,.55};
 // The mineral recipe travels with the material, including clods and deposits.
@@ -188,6 +191,7 @@ private:
     std::shared_ptr<const std::vector<FieldMaterial>> fieldMap_;
     std::function<FieldMaterial(int64_t,int64_t)> fieldProvider_;
     std::function<FieldMaterial(SoilCellKey)> cellProvider_;
+    std::function<double(SoilCellKey,FieldMaterial,double)> depthProvider_;
     // Negative values leave the original field recipe untouched.
     std::function<double(SoilCellKey)> marshDepth_;
     // Cumulative root work, expressed as a fraction of the fracture energy.
@@ -251,8 +255,12 @@ private:
         // Three 10 cm cells over rigid support. Once exposed, the base
         // uses ordinary firm tyre friction without a second mobile layer.
         case FieldMaterial::PlanetMud:c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
-        case FieldMaterial::PlanetMarsh:c.thicknessM=marshDepth_?marshDepth_(k):.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
-        case FieldMaterial::PlanetSand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
+        case FieldMaterial::PlanetMarsh:{
+            const double h=marshDepth_?marshDepth_(k):.60;
+            c.thicknessM=depthProvider_?depthProvider_(k,m,h):h;
+            c.history=BedHistory(Bed::Fatal);c.layered=false;break;
+        }
+        case FieldMaterial::PlanetSand:c.thicknessM=depthProvider_?depthProvider_(k,m,.30):.30;c.history=BedHistory(Bed::Sand);break;
         case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.60;c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
         case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
@@ -439,6 +447,7 @@ public:
     // An implicit geographical field uses exactly the same physical columns
     // as the km² workshop, without allocating a 2 m raster for the entire face.
     // Configure before mutation. Its provider must be immutable and noexcept.
+    void SetFieldDepth(std::function<double(SoilCellKey,FieldMaterial,double)> f){depthProvider_=std::move(f);}
     void ConfigureProceduralField(std::function<FieldMaterial(int64_t,int64_t)> provider,
                                   bool nativeRelief=false,
                                   std::function<FieldMaterial(SoilCellKey)> detail={}){
