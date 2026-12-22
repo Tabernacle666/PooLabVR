@@ -46,8 +46,8 @@ struct MunicipalDynamics : TractorChassis {
             if(v<=0.)return;
             mix=Matter::MixSoilHistory(mix,volume,h,v);
             volume+=v;
-            const double density=Matter::MaterialForHistory(Matter::ReceptionMud,h).bulkDensityKgM3;
-            mass+=v*density;
+            const double density=Matter::MaterialForHistory(Matter::ReceptionMud,h.Solids()).bulkDensityKgM3;
+            mass+=v*std::lerp(density,1000.,h.waterFraction);
         }
     };
     Payload front{},rear{},pads[2]{};
@@ -326,11 +326,23 @@ struct MunicipalDynamics : TractorChassis {
             // Use the donor column, not a smoothed vertex shared with
             // neighbours. Otherwise a narrow cut can mine below the teeth.
             const double buried=r.Ground(p)+patch.SurfaceDelta(k)-heightAtTip;
-            const double submerged=Immersion(r,edge);
+            const double submerged=patch.WaterDepth(k)+std::min(0.,buried);
             if(submerged>0.){
                 if(world&&splashDelay[back]<=0.){
                     world->Ring(r,p,std::clamp(.28+stroke/dt*.26,.28,1.25));
                     splashDelay[back]=.11;
+                }
+                // Water can enter an open lip while the bucket moves.
+                // Teeth contacting the bed displace liquid to make room for solids.
+                if(payload&&buried<=0.){
+                    const double flow=width/n*std::min(.50,submerged)*
+                        std::min(stroke+.32*dt,dt*2.4);
+                    const double request=std::min({flow,capacity-payload->volume,(kg-payload->mass)/1000.});
+                    if(request>0.){
+                        const double water=patch.TakeWater(k,request/area);
+                        Matter::SoilHistory liquid{};liquid.waterFraction=1.;
+                        payload->Load({water,liquid},area);
+                    }
                 }
             }
             if(buried<=0.)continue;
@@ -344,6 +356,15 @@ struct MunicipalDynamics : TractorChassis {
                 Matter::SoilPatch::ActiveDepth(material)});
             double taken=0.;
             if(payload){
+                const double liquid=payload->volume*payload->mix.waterFraction;
+                const double replace=std::min(liquid,std::max(0.,payload->volume+cut*area-capacity));
+                if(replace>0.){
+                    Matter::SoilHistory water{};water.waterFraction=1.;
+                    patch.Deposit(k,{replace/area,water});
+                    const double solids=payload->volume-liquid;
+                    payload->mix=Matter::MixSoilHistory(payload->mix.Solids(),solids,water,liquid-replace);
+                    payload->volume-=replace;payload->mass-=replace*1000.;
+                }
                 const double room=std::min({cut,(capacity-payload->volume)/area,(kg-payload->mass)/(area*2150.)});
                 if(room>0.){
                     const auto parcel=patch.Extract(k,room);

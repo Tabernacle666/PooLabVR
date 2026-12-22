@@ -343,7 +343,7 @@ public:
         }
         void ReleaseRiver(){
             QueueBanks();
-            patch.BindRiver({});
+            patch.BindRiver({});patch.BindWater({});
             patch.BindNeighbour({});
             river.reset();
             timed_=beforeRiverTiming_;
@@ -352,6 +352,11 @@ public:
             const auto location=Local(surface_.body.center+site.center);
             const double a=Dot(site.along,east),b=Dot(site.along,north),len=std::hypot(a,b);
             river=std::make_unique<RiverChart>(location,Matter::Tangent2{a/len,b/len},site);
+            patch.BindWater([this](CellKey k,double volume)->std::optional<double>{
+                const auto p=river->Coordinates({(k.x+.5)*Cell,(k.y+.5)*Cell});
+                if(!river->flow.Contains(p))return {};
+                return river->flow.ExchangeWater(p,volume);
+            });
             patch.BindRiver([this](CellKey k,bool moisture){
                 return river->Sample({(k.x+.5)*Cell,(k.y+.5)*Cell},moisture);
             });
@@ -414,6 +419,9 @@ public:
             // Only marsh levelling uses the publication clock. Contact,
             // ejection and parcel flight still use their real physical step.
             if(dt<=0.)return;
+            patch.SettleWater(dt,[this](CellKey k){
+                return Ground({(k.x+.5)*Cell,(k.y+.5)*Cell})+patch.SurfaceDelta(k);
+            });
             const bool wasSettling=passiveStep_;
             passiveStep_=(river||(patch.IslandTrace()&&patch.WheelSettlement()))&&
                 (mobility.ActiveCells()||patch.PendingMobility()||!mobility.Parcels().empty());

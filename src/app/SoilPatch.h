@@ -2,6 +2,7 @@
 #include "SoilContact.h"
 #include "../core/OceanDepth.h"
 #include <compare>
+#include <optional>
 #include <array>
 #include <cstdint>
 #include <map>
@@ -511,7 +512,80 @@ public:
         const double cover=std::clamp(depthM/treadDepthM,0.,1.);
         return IceBaseFriction+.48*cover*cover;
     }
+private:
+    std::map<SoilCellKey,double> film_;
+    std::set<SoilCellKey> flowingCells_;
+    double waterClock_{};
+    uint64_t waterRevision_{},waterBed_{};
+    void WakeWater(SoilCellKey k){
+        flowingCells_.insert(k);
+        for(auto d:directions_)if(film_.contains({k.x+d.x,k.y+d.y}))flowingCells_.insert({k.x+d.x,k.y+d.y});
+    }
+    static constexpr SoilCellKey directions_[]={{-1,0},{1,0},{0,-1},{0,1}};
+public:
+    const auto& Film()const{return film_;}
+    bool FlowingFilm()const{return !flowingCells_.empty();}
+    uint64_t WaterRevision()const{return waterRevision_;}
+    double FilmDepth(SoilCellKey k)const{
+        const auto i=film_.find(k);return i==film_.end()?0.:i->second;
+    }
+    // The local reservoir has exclusive ownership. Outside it the mobile
+    // film from Objets can receive spills without mining the static atlas.
+    using Exchange=std::function<std::optional<double>(SoilCellKey,double)>;
+    void BindWater(Exchange f){exchange_=std::move(f);}
+private:
+    Exchange exchange_;
+public:
+    double ExchangeWater(SoilCellKey k,double volume){
+        if(!InMatterDomain(k)||!std::isfinite(volume)||volume==0.)return 0.;
+        if(exchange_)if(auto actual=exchange_(k,volume))return *actual;
+        const double old=FilmDepth(k),area=cellM_*cellM_;
+        const double depth=std::max(0.,old+volume/area);
+        if(depth==old)return 0.;
+        if(depth>0.)film_[k]=depth;else film_.erase(k);
+        WakeWater(k);++waterRevision_;
+        return (depth-old)*area;
+    }
+    double TakeWater(SoilCellKey k,double depth){
+        if(!(depth>0.))return 0.;
+        return -ExchangeWater(k,-std::min(depth,WaterDepth(k))*cellM_*cellM_)/(cellM_*cellM_);
+    }
+    template<class Ground> void SettleWater(double dt,Ground ground){
+        if(film_.empty()){flowingCells_.clear();return;}
+        if(waterBed_!=SurfaceRevision()){
+            waterBed_=SurfaceRevision();
+            for(auto& [k,h]:film_)flowingCells_.insert(k);
+            ++waterRevision_;
+        }
+        if(!FlowingFilm())return;
+        waterClock_+=dt;
+        if(waterClock_<1./24.)return;
+        waterClock_=std::fmod(waterClock_,1./24.);
+        std::map<SoilCellKey,double> change;
+        for(const auto k:flowingCells_){
+            const double h=FilmDepth(k);
+            if(h<=.00045)continue;
+            const double head=ground(k)+h;
+            for(auto d:directions_){
+                const SoilCellKey q{k.x+d.x,k.y+d.y};
+                if(!InMatterDomain(q))continue;
+                const double drop=head-ground(q)-FilmDepth(q);
+                if(drop<.00035)continue;
+                const double flow=std::min(.125*drop,.25*(h-.0004));
+                change[k]-=flow;change[q]+=flow;
+            }
+        }
+        flowingCells_.clear();
+        for(const auto& [k,v]:change)if(v!=0.){
+            if(v>0.&&exchange_&&exchange_(k,v*cellM_*cellM_))continue;
+            film_[k]+=v;WakeWater(k);
+        }
+        if(!change.empty())++waterRevision_;
+    }
     double WaterDepth(SoilCellKey k)const{
+        return NativeDepth(k)+(film_.empty()?0.:FilmDepth(k));
+    }
+    double NativeDepth(SoilCellKey k)const{
         if(river_)if(const double depth=river_(k,false);depth>=0.)return depth;
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
@@ -715,6 +789,13 @@ public:
     }
     void Deposit(SoilCellKey k,SoilColumn parcel) {
         if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
+        if(parcel.history.waterFraction>0.){
+            const double liquid=parcel.thicknessM*std::min(1.,parcel.history.waterFraction);
+            ExchangeWater(k,liquid*cellM_*cellM_);
+            parcel.thicknessM-=liquid;
+            if(parcel.thicknessM<=0.)return;
+            parcel.history=parcel.history.Solids();
+        }
         auto& c=Edit(k);const auto before=c;
         DrainSoilHistory(parcel.history,timeS_);AddTo(c,parcel);NotifyChange(k,before,c);
     }

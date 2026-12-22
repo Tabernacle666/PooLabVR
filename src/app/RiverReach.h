@@ -20,8 +20,8 @@ public:
     using Column=Hydraulic::Column;
     struct Point { double s,n; };
     struct Budget {
-        double initial{},inlet{},outlet{},storage{},seconds{};
-        double Error()const{return initial+inlet-outlet-storage;}
+        double initial{},inlet{},outlet{},storage{},seconds{},tools{};
+        double Error()const{return initial+inlet+tools-outlet-storage;}
     };
     static constexpr Point Center(int i){
         return {Dx*(i%Length+.5)-Half,Dx*(i/Length+.5)-Bank};
@@ -96,7 +96,16 @@ public:
     }
     const Column& At(Point p)const{return cells_[MetricIndex(p)];}
     const auto& Cells()const{return cells_;}
-    Budget Balance()const{return {initial_,in_,out_,storage_,double(steps_)*Dt};}
+    Budget Balance()const{return {initial_,in_,out_,storage_,double(steps_)*Dt,tools_};}
+    // Signed m³, separate from the through-flow sent downstream.
+    double ExchangeWater(Point p,double volume){
+        if(!Contains(p)||!std::isfinite(volume))return 0.;
+        auto& c=cells_[MetricIndex(p)];
+        const double change=std::max(-c.water*area,volume);
+        c.water=std::max(0.,c.water+change/area);
+        storage_+=change;tools_+=change;
+        return change;
+    }
     void Connect(double upstreamArea,double downstreamArea,double head,double length,double station){
         if(station>extent&&length-station>extent&&upstreamArea>0.&&downstreamArea>0.&&head>0.)
             link_.emplace(upstreamArea,downstreamArea,head,station-extent,length-station-extent,Velocity(),Discharge());
@@ -154,7 +163,7 @@ public:
 private:
     std::array<Column,Count> cells_{};
     std::optional<RiverLink> link_;
-    double pending_{},feed_{},storage_{},initial_{},in_{},out_{};
+    double pending_{},feed_{},storage_{},initial_{},in_{},out_{},tools_{};
     uint64_t steps_{},revision_=std::numeric_limits<uint64_t>::max();
     double Velocity()const{return std::sqrt(2.*9.81*grade*dx);}
     void Step(double dryingRate){
