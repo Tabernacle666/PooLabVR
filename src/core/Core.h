@@ -117,7 +117,7 @@ struct FrameInput {
     bool pauseFrame{}; // menu owns this input frame, even on the closing gesture
     double faunaTime{-1.},floraTime{};
     double herdTime{};bool herdPaused{},lamarActive{};
-    unsigned faunaStation{};bool faunaTravel{};
+    unsigned faunaStation{};bool faunaTravel{};WorldPoint faunaDestination{};
     float cropDormancy{};
     double worldTime{-1.}; // virtual simulation clock; XR timestamps remain real
     uint32_t organicTubeMode{}; // 0 off, 1 aperture, 2 interior

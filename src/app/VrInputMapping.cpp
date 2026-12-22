@@ -87,16 +87,21 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     const auto& controls=StandardVrActions();
     const auto& body=building_->Territory().Body();
     auto& flight=faunaFlight_;
+    const auto command=FaunaFlight::Command(flight.active,input.Down(controls.primary,0),
+        input.Pressed(controls.shuttle,1),input.Pressed(controls.vehicleRearBrake,1));
     if(!flight.active){
-        if(!raw||!input.focused||!input.Pressed(controls.shuttle,1u)||!anchored_||anchorPending_||
+        if(command==FaunaFlight::Direction::None||!raw||!input.focused||!anchored_||anchorPending_||
+           !buildingGravity_||earthFlight_.Landing()||vehicleInteractionBlocked_||shuttleSeatTransition_||shuttleReturn_||
+           (vehicles_&&vehicles_->HandLampActive())||
            initialPosePending_||EarthInHand()||climbing_.Active()||pc_.station||
            (orbit_&&orbit_->Display().locked!=OrbitControl::None)||
            (marine_&&(marine_->Exiting()||marine_->Swimming())))return false;
-        flight.leg=FaunaFlight::Nearest(solarPassage_.WorldHead()-body.center,body);
-        if(flight.leg==FaunaFlight::Stops)return false;
+        const auto from=FaunaFlight::Nearest(solarPassage_.WorldHead()-body.center,body);
+        if(!flight.Begin(from,command,input.targetDisplayTime))return false;
+        departureRig_=FromMatrix(solarPassage_.ViewRotation(0.f,0.f));
         departureHead_=solarPassage_.WorldHead()+body.Up(solarPassage_.WorldHead())*betaPostureOffset_;
         departureView_=FromMatrix(Matrix(*raw)*solarPassage_.ViewRotation(earthFlight_.ViewPitch(),earthFlight_.Heading()));
-        flight.Start(input.targetDisplayTime);approachingStop_=false;
+        approachingStop_=false;
         buildingGravity_=false;betaPosture_=0;betaPostureOffset_=0.f;
         earthFlight_.Reset();building_->ResetVrBody();climbing_.ClearPreview();
         if(orbit_)orbit_->Suspend();
@@ -105,39 +110,56 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     }
     const bool live=raw&&input.focused;
     const auto& head=live?*raw:lastSolarRaw_;
-    flight.Advance(input.targetDisplayTime,live);
+    flight.Advance(input.targetDisplayTime,live,command);
+    // Own both aliases for A while travelling. Leave capture and both sticks alone.
+    for(auto id:{controls.shuttle,controls.vehicleRearBrake,controls.equipRightTool,controls.primary}){
+        auto& action=input.State(id);action.down={};action.pressed={};action.scalar={};
+    }
     input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
     input.controlContext=ControlContext::Diagnostic;
     input.crossingCount=0;input.shuttleCondensationCount=0;
     input.faunaTravel=flight.active;
     const auto station=flight.Station();
-    input.faunaStation=FaunaFlight::Encode(flight.leg,station);
+    input.faunaStation=station&&!FaunaFlight::Local(flight.leg,body)?FaunaFlight::Encode(flight.leg,station):0u;
+    if(input.faunaStation){
+        const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
+        input.faunaDestination=flight.returning?departureHead_:FaunaFlight::Sample(surface,flight.Last(),flight.leg);
+    }
     WorldPoint position;
     Pose view;
-    if(input.faunaStation){
+    if(station){
         const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
         position=FaunaFlight::Sample(surface,station,flight.leg);
         view=FaunaDown(FaunaFlight::Course(station,flight.leg,body));
     }else if(flight.elapsed<FaunaFlight::lift){
-        const auto up=body.Up(departureHead_);
-        const double climb=EarthFloor(departureHead_)+FaunaFlight::height-body.Altitude(departureHead_);
-        position=departureHead_+up*(climb*flight.Rise());
-        const auto down=FaunaDown(FaunaFlight::Level(up,FaunaFlight::Course(0,flight.leg,body).forward));
-        view=Blend(departureView_,down,float(flight.Rise()));
+        // Join the fixed arc from the actual walking position. Use the same
+        // curve in reverse, even after the user wandered away from the stop.
+        const auto arc=body.center+FaunaFlight::Point(flight.Origin(),body);
+        const double rise=flight.Rise();
+        const auto up=body.Up(departureHead_+(arc-departureHead_)*FaunaFlight::Ease(2.*rise-1.));
+        const auto ground=body.center+up*Planet::Radius;
+        const auto start=body.Altitude(departureHead_);
+        const auto altitude=std::lerp(start,EarthFloor(ground)+FaunaFlight::height,rise);
+        position=ground+up*altitude;
+        const auto down=FaunaDown(FaunaFlight::Level(up,FaunaFlight::Course(flight.First(),flight.leg,body).forward));
+        const auto original=flight.returning?Blend(departureView_,FromMatrix(Matrix(head)*Matrix(departureRig_)),float(1.-rise)):departureView_;
+        view=Blend(original,down,float(flight.Rise()));
     }else{
-        const auto stop=FaunaFlight::Next(flight.leg);
+        const auto stop=flight.End();
         const auto frame=FaunaFlight::Facing(stop,body);
         const auto destination=body.center+FaunaFlight::Point(stop,body);
         const double above=std::lerp(FaunaFlight::height,FaunaFlight::eye,flight.Descent());
-        position=destination+frame.up*(EarthFloor(destination)+above);
+        const auto floor=stop==FaunaFlight::Quay?Canada::At(destination-body.center).height:EarthFloor(destination);
+        position=destination+frame.up*(floor+above);
         // Capture neutral yaw once. Ramp in real tracking, including physical
         // pitch and roll, so the first live frame uses the identical level rig.
         if(!approachingStop_){arrivalRig_=FromMatrix(FaunaRig(head,frame));approachingStop_=true;}
-        view=Blend(FaunaDown(frame),FromMatrix(Matrix(head)*Matrix(arrivalRig_)),float(flight.Release()));
+        view=Blend(FaunaDown(FaunaFlight::Course(flight.Last(),flight.leg,body)),FromMatrix(Matrix(head)*Matrix(arrivalRig_)),float(flight.Release()));
     }
     if(flight.active)solarPassage_.Scripted(view,head,input,false);
     else{
-        solarPassage_.SetTrackingToFrame(Matrix(arrivalRig_),head);
+        solarPassage_.SetTrackingToFrame(Matrix(flight.returning?departureRig_:arrivalRig_),head);
+        travelRelease_=true;
         building_->ResetVrBody();buildingGravity_=true;landingRelease_=true;
         ++trackingRevision_;
     }
@@ -709,6 +731,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     climbingOwnsFrame_=false;climbingLanded_=false;
     climbing_.BeginCameraFrame();
     if(orbit_&&orbit_->PauseOpen()){
+        faunaFlight_.continuous=false;
         orbit_->ReadPauseInput(input);
         PauseFrame(input,raw,trackingToWorld);
         return false;
@@ -725,7 +748,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         if(neutral&&released)pauseResumeGuard_=false;
         else{
             for(const auto id:{a.turn,a.shuttle,a.vehicleRearBrake,a.equipRightTool,a.noclip,
-                               a.gravity,a.capture,a.next,a.quit,a.grab,a.primary,a.secondary}){
+                               a.gravity,a.quit,a.grab,a.primary,a.secondary}){
                 auto& state=input.State(id);state.vector={};state.scalar={};state.down={};state.pressed={};
             }
         }
@@ -778,6 +801,15 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     // Both hands are still in tracking space here. Resolve the grab before
     // locomotion can use this frame's thumbstick for turning or stance.
     const auto& controls=StandardVrActions();
+    if(travelRelease_){
+        // A held button must not become a tool, lamp or boarding action at touchdown.
+        const bool held=input.Down(controls.shuttle,1)||input.Down(controls.vehicleRearBrake,1)||
+            input.Down(controls.primary,0)||input.Down(controls.grab,0)||input.Down(controls.grab,1);
+        if(!held)travelRelease_=false;
+        else for(auto id:{controls.shuttle,controls.vehicleRearBrake,controls.equipRightTool,controls.primary,controls.grab}){
+            auto& action=input.State(id);action.down={};action.pressed={};action.scalar={};
+        }
+    }
     bool aboard=false,boardShuttle=false;
     if(Sweni::visit&&betaPostureEnabled_&&solarSystem_&&building_&&(!shuttle_||!shuttle_->Active())&&(!vehicles_||!vehicles_->Mounted())&&
        EarthFreeRoam()&&FaunaFrame(input,raw,trackingToWorld))return false;

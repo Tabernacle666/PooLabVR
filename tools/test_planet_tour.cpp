@@ -32,10 +32,16 @@ int main(int argc,char** argv){
         assert(g);
         const auto geo=ActiveEarthAtlas->At(*g-body.center);
         std::cout<<"Stop "<<leg<<" altitude "<<body.Altitude(*g)<<" water "<<geo.Water()<<std::endl;
-        assert(!geo.Water()&&!geo.NativeWater());
+        if(leg==Tour::Quay){
+            assert(Tour::DryDeck(leg,p,geo.height)&&Canada::At(p).height-geo.height>=1.);
+        }else assert(!geo.Water()&&!geo.NativeWater());
+        assert(Tour::Previous(Tour::Next(leg))==leg);
+        assert(Tour::Next(Tour::Previous(leg))==leg);
         assert(Tour::Nearest(*g-body.center,body)==leg);
         if(leg==Tour::Garage||leg==Tour::Boulevard)assert(Pavement::At(*g,body)==Pavement::Bed::Asphalt);
-        assert(!(visited&(1u<<leg)));visited|=1u<<leg;
+        assert(!(visited&(1u<<Tour::Index(leg))));visited|=1u<<Tour::Index(leg);
+        std::cout<<"route "<<leg<<" to "<<Tour::Next(leg)<<" local "<<Tour::Local(leg,body)<<" km "<<
+            Planet::Radius*std::acos(EarthGeo::Dot(Tour::Unit(p),Tour::Unit(Tour::Point(Tour::Next(leg),body))))/1000.<<std::endl;
         const auto last=Tour::Course(Tour::count+1,leg,body);
         const auto arrival=Tour::Facing(Tour::Next(leg),body);
         assert((last.up-arrival.up).Length()<1.e-10&&(last.forward-arrival.forward).Length()<1.e-9);

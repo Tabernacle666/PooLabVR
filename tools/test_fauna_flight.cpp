@@ -19,26 +19,70 @@ static double hit(WorldPoint d,WorldPoint a,WorldPoint b,WorldPoint c){
     return u>=-1.e-7&&v>=-1.e-7&&u+v<=1.0000001&&t>0.?t:1.e9;
 }
 int main(int argc,char** argv){
-    for(int hz:{60,72,80,90,120}){
-        Flight f;
-        constexpr int64_t start=7810000000000LL;
-        f.Start(start);
-        unsigned last=0,n=0;
-        for(int i=0;i<=hz*6;++i){
-            f.Advance(start+int64_t(i)*1000000000/hz,true);
-            assert(f.active==(i<hz*6));
-            if(const auto j=f.Station()){
-                assert(j>last&&j<=Flight::count&&f.Rise()==1.&&f.Descent()==0.&&f.Release()==0.);
-                last=j;++n;
+    using D=Flight::Direction;
+    static_assert(Flight::duration==8.);
+    assert(Flight::Command(false,false,true,false)==D::None);
+    assert(Flight::Command(false,true,true,false)==D::Next);
+    assert(Flight::Command(false,true,false,true)==D::Previous);
+    assert(Flight::Command(true,false,false,true)==D::Previous);
+    assert(Flight::Command(true,false,true,true)==D::None);
+    assert(Flight::Index(Flight::MacMacFalls)==Flight::Stops);
+    for(unsigned from:Flight::order)for(auto d:{D::Next,D::Previous}){
+        const auto opposite=d==D::Next?D::Previous:D::Next;
+        const auto end=d==D::Next?Flight::Next(from):Flight::Previous(from);
+        for(int hz:{60,72,80,90,120}){
+            Flight f;
+            constexpr int64_t start=7810000000000LL;
+            assert(f.Begin(from,d,start));
+            assert(f.End()==end&&f.Origin()==from);
+            unsigned last=f.First(),n=0;
+            for(int i=0;i<=hz*8;++i){
+                const auto now=start+int64_t(i)*1000000000/hz;
+                // Repeated presses cannot speed up the flight or queue a transfer.
+                assert(!f.Begin(end,d,now));
+                f.Advance(now,true,d);
+                assert(f.active==(i<hz*8)&&f.Target()==end);
+                if(const auto j=f.Station()){
+                    assert((d==D::Next?j>=last:j<=last)&&j<=Flight::count);
+                    assert(f.Rise()==1.&&f.Descent()==0.&&f.Release()==0.);
+                    assert(Flight::Leg(Flight::Encode(f.leg,j))==f.leg);
+                    last=j;++n;
+                }
             }
+            assert(std::abs(double(n)/hz-(Flight::approach-Flight::lift))<.02);
+            assert(f.elapsed==8.&&f.Descent()==1.&&f.Release()==1.);
         }
-        assert(std::abs(double(n)/hz-3.4)<.02&&f.elapsed==6.&&f.Descent()==1.&&f.Release()==1.);
+        for(int64_t at:{500000000LL,4000000000LL,7500000000LL}){
+            Flight f;
+            f.Begin(from,d,0);
+            f.Advance(at/2,true);
+            const auto probe=f.Station();
+            f.Advance(at,true);
+            const auto before=f.Station();
+            f.Advance(at,true,opposite);
+            assert(f.Target()==from&&f.Station()==before&&f.active);
+            f.Advance(at+at/2,true,opposite);
+            assert(f.Station()==probe&&f.ticks==at/2);
+            f.Advance(2*at,true);
+            assert(!f.active&&!f.Station()&&f.ticks==0&&f.Target()==from);
+        }
+        Flight out,back;
+        out.Begin(from,d,0);back.Begin(end,opposite,0);
+        assert(out.leg==back.leg);
+        out.Advance(4000000000LL,true,opposite);
+        out.Advance(4500000000LL,true,d);
+        assert(out.Target()==end&&out.ticks==3500000000LL);
+        out.Advance(9000000000LL,true);assert(!out.active&&out.Target()==end);
     }
-    Flight f;f.Start(0);f.Advance(1500000000,true);
+    Flight::speed=1.;
+    Flight reference;reference.Start(0);reference.Advance(6000000000LL,true);
+    assert(!reference.active);
+    Flight::speed=Flight::defaultSpeed;
+    Flight f;f.Start(0);f.Advance(2000000000,true);
     const auto prior=f.Station();
-    f.Advance(1800000000,false);f.Advance(60000000000LL,true);
+    f.Advance(2200000000LL,false);f.Advance(60000000000LL,true);
     assert(f.Station()==prior&&prior);
-    f.Advance(64500000000LL,true);assert(!f.active);
+    f.Advance(66000000000LL,true);assert(!f.active);
     assert(argc==2);
     Sweni::visit=true;Lamar::population=218000;
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
@@ -108,7 +152,7 @@ int main(int argc,char** argv){
     assert((prev.up*Planet::Radius-Flight::Hill()).Length()<1.e-5);
     const auto hill=s.RadialContact(s.body.center+Flight::Hill());
     assert(hill&&!ActiveEarthAtlas->At(*hill-s.body.center).Water());
-    std::cout<<"6 s, arc "<<length/1000.<<" km, triangles "<<total<<", ray misses "<<miss
+    std::cout<<"8 s, arc "<<length/1000.<<" km, triangles "<<total<<", ray misses "<<miss
         <<", largest centre error "<<worst<<" m, arrival altitude "<<s.body.Altitude(*hill)+Flight::eye<<std::endl;
     std::cout<<"Ocean views "<<marine<<std::endl;
     assert(marine>0&&marine<Flight::count);

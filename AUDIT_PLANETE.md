@@ -1,10 +1,30 @@
 # OASIS · État de la planète au 22 décembre 2026
 
-**Candidat commun du 22 décembre.** La plage ouest de Kénogami reste le départ à pied. Les vérifications ci-dessous portent sur le code et les données terrestres. La boucle des sept visites est en essai. Les sept vols passent le contrôle de hauteur. La cadence en casque reste à mesurer.
+**Intégration du 22 décembre.** Sept équipes, neuf étapes guidées et un départ à pied sur la plage ouest du lac Kénogami. Les contrôles automatisés portent sur les données et le code. Restent la compilation native Windows, la mesure à 72 Hz et les visites en casque avant diffusion aux équipes.
+
+## Décider d’un raccord
+
+1. Préserver ce que le joueur vient vivre au lieu, notamment les gestes, la lumière, la météo et les interactions. Garder les coordonnées et les sources quand elles existent.
+2. Si deux systèmes décrivent le même phénomène, corriger la source commune et confronter les résultats en visite libre et guidée. Distinguer le lit, le niveau de l’eau et un ouvrage porteur.
+3. Pour un conflit local, choisir le plus petit déplacement crédible sous 500 m. Vérifier la pente, le drainage, les espèces admissibles, le dégagement et l’accès à pied. Mesurer le déplacement depuis le lieu d’origine, sans cumuler les corrections.
+4. Si un chantier de fond reste nécessaire, conserver le lieu sur la planète et l’omettre de la liste de visite. Contrôler chaque nouvel arc avant de le proposer. Un cas non renseigné garde son statut d’estimation.
+
+## Visite guidée et retour libre
+
+La boucle va de la plage ouest de Kénogami à Sweni, Lamar, la baie des Fidji, le quai de Vancouver, le stationnement de Montréal, le chantier hydraulique du Kénogami, le boulevard de Montréal et la sablière des Forges à Trois-Rivières. Elle revient ensuite sur la plage. Mac-Mac et son Defender 90 restent accessibles en libre avec le départ `OASIS_KENO=aventure`. La cadence du 90 reste à régler. Le raccourci `OASIS_FORGES=1` place le joueur à pied dans la sablière.
+
+| Situation | Commandes |
+|---|---|
+| À pied à moins de 5 km d’une étape | Maintenir la gâchette gauche et appuyer sur B pour la suivante ou A pour la précédente. Le départ utilise l’étape active la plus proche. |
+| En vol | A vers le précédent, B vers le suivant. Appuyer dans le sens opposé fait demi-tour sur le même arc, y compris en montée et en descente. Répéter le sens courant laisse l’horloge inchangée. Aucun trajet en attente. |
+| Dans la pépine ou un autre véhicule, en nage, en escalade et dans les menus | Le trajet ne démarre pas. Les commandes de caméra et des outils restent locales. Aux Forges, B seul à pied reste disponible pour la pelle. |
+| Capture | Y à gauche reste réservé à la capture, y compris en vol et en pause. Dans les réglages en pause, la gâchette gauche remplace Y pour diminuer une valeur. |
+
+La vitesse est relative aux six secondes de référence. Au démarrage, `OASIS_TOUR_SPEED=0.75` donne huit secondes et `1` rétablit six secondes. Sur Sweni–Lamar, cela donne environ 1 992 km/s en moyenne sur la séquence de huit secondes pour 15 934 km. La vitesse horizontale varie selon la distance et la phase. Le survol central dure environ 4,53 s à 100 m. Les réglages de cadence et la table `FaunaFlight::order` sont indépendants. L’aller et le retour partagent les mêmes coupes. Une perte de suivi ou une pause suspend l’horloge.
 
 ## Ce qui a avancé
 
-Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Kénogami, Montréal et la traversée du Canada. La sablière des Forges est le chantier distinct de Capacités à Trois-Rivières. La vie marine doit être accessible dans tous les milieux compatibles. Le terrain de démonstration des Fidji et ses panneaux restent exclus.
+Les sept équipes ont fourni les expériences ci-dessous. La vie marine se répartit selon le milieu. La baie des Fidji offre un accès depuis la rive, sans terrain de démonstration ni panneaux.
 
 | Équipe et tête vérifiée | Évolution depuis le premier inventaire du 21 décembre au soir | État dans le candidat |
 |---|---|---|
@@ -12,13 +32,13 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 | Faune `73b53f3`, `fd76474` | Espacement des bisons, usure cumulée du sol, rive de Sweni, dispersion des lionnes | Deux lieux et survol raccordés. Tests de sol, de comportement, de trajectoire et de mise au repos réussis. Rendu à vérifier en casque. |
 | Marine `cd8b6af`, `9cea0d6` | Océan géographique, sommeil des squelettes, dégagement de la baleine | Déjà dans `408821f`. Géométrie et répartition vérifiées. Arrivée sèche aux Fidji dans la boucle en essai. |
 | Aventure `2310aa6` | Articulations du 90, ressorts, ponts, boue et optiques | Mac-Mac et radio intégrés dans `9365fb3`. Conduite, articulations et CB testées. Temps en casque à mesurer. |
-| Capacités `62542ac` | Propagation entre branches d'un feuillu, braises, extinction, cendres | Le [chantier déplacé avec combustion](https://github.com/Tabernacle666/PooLabVR/commit/66c509e7692c33df8dabd6c8fbbc25b8e266c484) reprend les six fichiers de déplacement de `c0a7c65` sur `62542ac`. Les tests de combustion, de fumée et de chantier passent sur ce même arbre Git. Ce montage séparé conserve le vieux catalogue. Seuls les comportements compatibles pourront rejoindre la planète. |
+| Capacités `62542ac` | Propagation dans les branches, braises, extinction, cendres | Les Forges et le feu ont rejoint le sol commun dans `7b8276c`. La pépine réemploie la géométrie municipale. Aucun ancien catalogue de conifères ni panneau d’essai importé. |
 | Urbanisme `5a1f2b4` | Piscine, bras et caméra indépendants | Bloc de Montréal relié à la route. Terrassement, piscine et mobilier vérifiés par calcul. Inspection des bâtiments, du réseau électrique et des commandes en casque à faire. |
 | Véhicules `721cb8f` | Tracé canadien | Profil et chaussée raccordés. Essais de rive et de traversée maritime sur le fond commun. GT94, F190, Big Red, FourTrax et XL500R au stationnement de Montréal. Desserte des dépôts et arrêts de neige à raccorder. FL Studio exclu. |
 
 ## Raccords vérifiés sur le candidat commun
 
-1. **Survol de l'océan.** Dans `6db58c9`, 103 positions sur 408 étaient immergées, jusqu'à 5 348,740 m sous l'eau. Le vol suit maintenant la même surface que le vol libre. Sur les 15 934 km en six secondes, 126 positions sont marines et aucune n'est immergée. Le test lance des rayons sur les triangles du terrain et vérifie la houle depuis le centre et deux origines espacées de 64 mm. Aucun rayon manqué. Écart maximal au centre de 0,485 m pour un seuil inchangé de 1 m. Cible de 100 m et arrivée à pied à Lamar conservées. Il s'agit d'un calcul géométrique, sans images du casque.
+1. **Survol de l'océan.** Dans `6db58c9`, 103 positions sur 408 étaient immergées, jusqu'à 5 348,740 m sous l'eau. Le vol suit maintenant la même surface que le vol libre. Sur les 15 934 km en huit secondes, 126 positions sont marines et aucune n'est immergée. Le test lance des rayons sur les triangles du terrain et vérifie la houle depuis le centre et deux origines espacées de 64 mm. Aucun rayon manqué. Écart maximal au centre de 0,147 m pour un seuil inchangé de 1 m. Cible de 100 m et arrivée à pied à Lamar conservées. Il s'agit d'un calcul géométrique, sans images du casque.
 2. **Animation commune.** Les véhicules, Sweni et les animaux marins publient dans le même tableau de poses. Les trois maillages d'un individu de Sweni partagent son squelette. L'évaluation et le transfert omettent les plages sans soumission, en gardant les ombres soumises. Le test de sélection utilise 75 squelettes directs, deux sur tuiles et un intervalle réservé à un véhicule. Il couvre les changements de coupe, le repos complet et le réveil. Vérifier encore les articulations visibles et la continuité temporelle sur GPU.
 3. **Eau à Sweni.** Au centre, la surface, l'atlas et la SPX donnent tous 25 cm contre 0 auparavant pour les deux dernières lectures. Profondeur maximale du maillage de 1,48 m. Sur trois points, la coque lit la hauteur de la surface au-dessus des triangles à 1 mm près. Les trois sols restent déformables. La rive ouest a perdu le code de carrière et la mare est exclue des mises à l'eau.
 4. **Motomarine.** Le sélecteur utilise la colonne physique du jeu. Depuis une rive sèche, il teste les dégagements de la coque de Véhicules, puis cherche un axe de départ dégagé sur 100 m. Ce dernier contrôle échantillonne l'atlas tous les 4 m. Il reste à vérifier les obstacles plus fins. Un rayon par mise à jour, 24 directions au maximum par recherche, reprise après 4 m et maintien de l'engin dans les 115 m. Sur la plage de Kénogami le test indépendant retrouve deux fois un point à 5,04 m avec 1,02 m d'eau. En jeu le point d'amarrage d'origine reste prioritaire. La session réutilise le modèle chargé et conserve les états des engins conduits jusqu'à la réinitialisation explicite. Tester en casque le retour à plusieurs embarcations.
@@ -35,11 +55,11 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 ## Raccords encore ouverts
 
 1. **Ponts et terre ferme.** Inspecter la chaussée depuis la voiture et la coque. La longueur et la hauteur des ouvrages résultent du tracé de jeu et du relief de l’atlas. Le contrôle de hauteur ne prouve ni la navigabilité de chaque passe ni la qualité visuelle des structures.
-2. **Chantier des Forges.** Le montage séparé garde douze piles sur 10 000 m² et le test de gravier et de sable conserve le volume. La combustion reste liée aux deux arbres. Vérifier les coordonnées des foyers et leurs effets dans le même environnement graphique que le reste de la planète.
-3. **Boucle en essai.** Départ à pied sur la plage ouest de Kénogami. B à proximité d’une étape reprend la commande de Faune. Le circuit passe par Sweni, Lamar, les Fidji, le boulevard de Montréal, Mac-Mac et le stationnement de la traversée canadienne, puis rejoint la plage. Le volant, la nage et l’embarquement restent hors de la commande de visite. Le parcours reprend les six secondes de Faune et laisse le joueur explorer entre les vols. Vérifier les commandes, la lumière, la météo et les retours en casque.
-4. **Survol.** Les sept arrivées sont sèches. Sur 2 856 positions, la caméra suit la référence physique à 100 m. Pour les trois écarts trouvés autour de Mac-Mac, MG2 évaluait la distance jusqu’à la sphère de référence. Il évalue désormais la visibilité d’un mètre d’écart à l’altitude locale et conserve la résolution du sol physique sous la caméra. L’écart des rayons centraux sur terre est inférieur au millimètre. Le contrôle indépendant Sweni vers Lamar donne 0,1443 m au maximum en incluant les vagues.
+2. **Chantier des Forges.** Douze piles sur 10 000 m², deux foyers et deux feuillus. Le test dénombre 431 portions de sol et 344 800 triangles de détail. Le bilan des 200 m³ de la tranchée tient après prélèvement, transport et remblayage. Les essais des deux godets, des deux lames, de la pelle et de la suspension de la combustion du VTT réussissent. Vérifier en casque les foyers, les projections, la fumée, les outils et la reprise au retour.
+3. **Commandes du circuit.** Le test de l’horloge couvre les deux sens à 60, 72, 80, 90 et 120 Hz, les pressions répétées, les demi-tours à 0,5 s, 4 s et 7,5 s et la reprise après perte du suivi. Les entrées physiques, la lumière et la météo restent à vérifier en casque.
+4. **Survol.** Huit arrivées sur terre et une sur le tablier sec du quai, 3 672 positions échantillonnées à 100 m du sol ou de l’eau. Le calcul de distance MG2 utilise le relief local. L’écart des rayons centraux sur terre est inférieur au millimètre. Le test stéréo Sweni–Lamar donne 0,147 m au maximum en incluant les vagues.
 
-**Mémoire du trajet.** Le test CPU des sept arcs dénombre 3 403 243 triangles avant ajout des tabliers et découpe des emprises. Le catalogue de terrain rigide cesse de réserver 64 octets de poids de squelette par sommet, soit environ 623 Mio pour ces coupes seules. Ce calcul ne mesure pas la résidence GPU. Les sommets, indices et maillages des sept liaisons restent à mesurer en jeu.
+**Mémoire du trajet.** Le premier ordre testé rapprochait les deux étapes du Kénogami puis les deux de Montréal. Il demandait 18 124 926 triangles dans le test géométrique. Le nouvel ordre en demande 5 642 482, soit 68,9 % de moins sur les mêmes neuf lieux, avant ajout des tabliers et découpe des emprises. Les pages rigides du terrain ne réservent plus de poids de squelette. Ces mesures CPU ne donnent ni la mémoire résidente ni la cadence GPU.
 
 ## Raccords visuels et géographiques
 
@@ -68,7 +88,7 @@ Pour situer les hypothèses, voir le [zonage écologique de la FAO](https://www.
 | Poissons | 25 pages de 28 candidats. Poses partagées, dérive, trajectoires périodiques et évitement du joueur. Aucun alignement, espacement ou regroupement par voisins. | Comparer les transitions de page et le coût de voisinages locaux. Une trajectoire corrélée ne démontre pas un banc émergent. |
 | Baleine | La géométrie source compte 1 980 544 triangles. Le test d'opacité est conservateur par objet et l'enveloppe verticale tient compte des os. Un bout de queue visible peut maintenir le squelette actif. | Mesurer les sommets déformés, les mises à jour des structures de rayons, les ombres et les triangles réellement soumis pour la queue seule puis le corps entier. Le compte source n'est pas le coût de rendu. |
 | Apparitions | La route de 4 827 km place 256 dépôts et 31 arrêts de neige sur son tracé. Le candidat sonde la rive avec la coque commune. Il manque une couverture globale des carrières. La grille mondiale grossière ne rencontre aucun code de carrière. | Indexer des sites géographiques stables. Pour la pépine, demander un dépôt exploitable et un accès sec. Pour la SPX, vérifier profondeur, étendue navigable et berge. Éviter les doublons à l'aller-retour et préserver tout engin utilisé. |
-| Résidence et MT2 | Les animaux quittent le travail actif hors zone. Les géométries de référence, les poses précalculées et les coupes du trajet sont encore construites au démarrage. Les poids d'animation restent copiés en bloc. | Mesurer le coût de base et les pics CPU, GPU, VRAM, transferts, temps de simulation, ombres et cadence lors des visites et retours. Vérifier que l'état persiste quand le rendu dort. |
+| Résidence et MT2 | Les animaux quittent le travail actif hors zone. Les géométries de référence, les poses précalculées et les coupes du trajet sont encore construites au démarrage. La préparation initiale des coupes reste à chronométrer. | Mesurer le coût de base et les pics CPU, GPU, VRAM, transferts, temps de simulation, ombres et cadence lors des visites et retours. Vérifier que l'état persiste quand le rendu dort. |
 
 ## Reproduire les contrôles
 
@@ -78,7 +98,7 @@ Avec l'atlas du dépôt décompressé, lancer depuis la racine en définissant `
 python tools/g27/test.py
 # Survol, arrivée et concordance entre le relief et les contacts
 g++ -std=c++20 -O2 -Isrc/app -Isrc/core tools/test_planet_tour.cpp -o /tmp/test_planet_tour && /tmp/test_planet_tour "$ATLAS"
-for t in montreal_parking bridge_ends urban_pool urban_pavement urban_services lake_depth planet_sites aventure earth_flora earth_crust earth_material_cut kenogami_trip kenogami_works kenogami_river marine_planet marine_geometry earth_arrival sweni_site sweni_life lamar fauna_flight resident_rigs spx_berth
+for t in handling_yard yard_trench tree_combustion smoke montreal_parking bridge_ends urban_pool urban_pavement urban_services lake_depth planet_sites aventure earth_flora earth_crust earth_material_cut kenogami_trip kenogami_works kenogami_river marine_planet marine_geometry earth_arrival sweni_site sweni_life lamar fauna_flight resident_rigs spx_berth
 do
   g++ -std=c++20 -O2 -Isrc/app -Isrc/core "tools/test_$t.cpp" -o "/tmp/test_$t" && "/tmp/test_$t" "$ATLAS"
 done

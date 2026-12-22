@@ -2926,7 +2926,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     spectatorSession.store(!fixedDiagnosticFraming&&!benchTest&&!automated,std::memory_order_release);
     HandlingShovel shovel;
     Combustion::Trial fireTrial;
-    bool fireKey=false,windKey=false;
+    bool fireKey=false,windKey=false,windTrigger=false;
     bool homeFallbackHeld=(GetAsyncKeyState(VK_HOME)&0x8000)!=0;
     // CAPACITES: observation camera for the Big Red soil experiment. The
     // rider's actual tracking/hand rig remains first-person for interaction.
@@ -3053,11 +3053,15 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             frame.orbit=orbit.Display();
             if(vehicles)vehicles->UpdateAudio(false);
             if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,false);
+            if(!exitInitiated&&current.focused&&current.Pressed(StandardVrActions().capture,0))liveCapture.Queue();
+            liveCapture.Poll();
             if(frame.render&&graphics.Prepare(frame.input)){
                 xr.LocateLate(frame);
                 if(!frame.tracked)frame.presentationFailure=XRFrameFailure::Tracking;
                 if(frame.tracked&&xr.AcquireSwapchains(frame)){
+                    liveCapture.Prepare(graphics);
                     const auto renderStart=QpcCounter();graphics.Render(frame);
+                    liveCapture.Submitted(graphics);
                     orbitRenderCpuMs=float(1000.*QpcSeconds(QpcCounter()-renderStart));
                 }
             }else if(frame.render)frame.presentationFailure=XRFrameFailure::Prepare;
@@ -3468,7 +3472,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // regions. X still freezes the physics of the occupied region.
             if(wildlife)faunaSoil.Advance(surfaceTime,liveInput&&!frame.input.herdPaused,false);
             surfaceSupply->Advance(graphics,world,viewer,wildlife?faunaSoil.seconds:bison?frame.input.herdTime:surfaceTime,
-                terrainFocalPixels/atmosphere.mg2PixelError,double(frame.displayPeriod)*1.e-9,approach,frame.input.faunaStation);
+                terrainFocalPixels/atmosphere.mg2PixelError,double(frame.displayPeriod)*1.e-9,approach,frame.input.faunaStation,frame.input.faunaDestination);
         }
         if(receptionContent&&!exitInitiated){
             const auto p=frame.input.head.p;
@@ -3578,7 +3582,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const bool ignite=manual&&(GetAsyncKeyState('I')&0x8000)!=0;
             const bool wind=manual&&(GetAsyncKeyState('K')&0x8000)!=0;
             const auto* laserTip=basalt&&frame.laserHeld&&frame.toolExit?&*frame.toolExit:nullptr;
-            const bool toggleWind=(wind&&!windKey)||(basalt&&frame.input.Pressed(actions.primary,0u));
+            // A tour chord consumes the trigger before it can change the wind.
+            if(!basalt)windTrigger=false;
+            else if(frame.input.Pressed(actions.primary,0u))windTrigger=true;
+            const bool released=windTrigger&&!frame.input.Down(actions.primary,0u);
+            const bool toggleWind=(wind&&!windKey)||released;
+            if(released)windTrigger=false;
             if(fireTrial.update(scene,frame.input,laserTip,BetaBasaltReachMeters,ignite&&!fireKey,toggleWind))
                 hap(HA::Basalt,1u);
             fireKey=ignite;windKey=wind;
@@ -4289,6 +4298,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         wchar_t herd[24]{};
         const auto requested=GetEnvironmentVariableW(L"OASIS_BISONS",herd,24u);
         Lamar::startHere=!Sweni::startHere&&requested;
+        FaunaFlight::speed=FaunaFlight::defaultSpeed;
+        wchar_t rate[32]{};
+        const auto lenRate=GetEnvironmentVariableW(L"OASIS_TOUR_SPEED",rate,32u);
+        if(lenRate>0&&lenRate<32){
+            wchar_t* end=nullptr;
+            const auto value=std::wcstod(rate,&end);
+            if(*end==0&&std::isfinite(value)&&value>0.&&6.e9/value<9.e18&&6.e9/value>=1.)FaunaFlight::speed=value;
+        }
         Sweni::visit=true;
         Lamar::population=218000u;
         if(Lamar::startHere){

@@ -1420,13 +1420,8 @@ float Halton(uint32_t index,uint32_t base){
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
-            WorldPoint destination{};
-            if(xr.input.faunaStation){
-                const Planet body{continentalForest->BodyCenter()};
-                destination=body.center+FaunaFlight::Point(FaunaFlight::Next(FaunaFlight::Leg(xr.input.faunaStation)),body);
-            }
             drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player,
-                xr.input.faunaStation?&destination:nullptr,xr.input.treeFire.get());
+                xr.input.faunaStation?&xr.input.faunaDestination:nullptr,xr.input.treeFire.get());
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){

@@ -77,7 +77,8 @@ class StandardVrInput {
     SolarPassage solarPassage_;
     EarthFlight earthFlight_{PedestrianEyeHeight};
     FaunaFlight faunaFlight_;
-    Pose departureView_{},arrivalRig_{};
+    Pose departureView_{},departureRig_{},arrivalRig_{};
+    bool travelRelease_{};
     WorldPoint departureHead_{};
     bool approachingStop_{};
     bool FaunaFrame(FrameInput&,const Pose*,XMFLOAT4X4&);
@@ -138,7 +139,7 @@ public:
     void RequestRespawn(const Pose& pose)noexcept{respawnPending_=pose;}
     void SetInitialPose(const Pose& pose)noexcept{
         earthFlight_.Reset();
-        faunaFlight_={};
+        faunaFlight_={};travelRelease_=false;
         initialPose_=pose;initialPosePending_=anchorPending_=true;
     }
     void EnableSessionTour(double duration) noexcept {sessionTour_=true;sessionTourDuration_=duration;}

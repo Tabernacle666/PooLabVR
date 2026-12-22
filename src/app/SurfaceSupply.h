@@ -671,12 +671,14 @@ class SurfaceSupply {
             // downward cuts once, sharing the exact same radial samples as XR.
             // Only the seven directed legs, never the Cartesian product of stops.
             crossing_.resize(FaunaFlight::Stops*FaunaFlight::count+1);
-            for(unsigned leg=0;leg<FaunaFlight::Stops;++leg){
+            for(unsigned leg:FaunaFlight::order){
                 const auto endpoint=surface_.body.center+FaunaFlight::Point(FaunaFlight::Next(leg),surface_.body);
                 const auto contact=surface_.RadialContact(endpoint);
-                if(!contact||ActiveEarthAtlas->At(*contact-surface_.body.center).Water())
-                    Fail("Planet tour requires a dry landing");
-                for(unsigned j=1;j<=FaunaFlight::count;++j){
+                if(!contact)Fail("Planet tour landing outside terrain");
+                const auto site=ActiveEarthAtlas->At(*contact-surface_.body.center);
+                if((site.Water()||site.NativeWater())&&!FaunaFlight::DryDeck(FaunaFlight::Next(leg),endpoint-surface_.body.center,site.height))
+                    Fail("Planet tour requires dry foot support");
+                if(!FaunaFlight::Local(leg,surface_.body))for(unsigned j=1;j<=FaunaFlight::count;++j){
                     const auto eye=FaunaFlight::Sample(surface_,j,leg);
                     PlanetCut request{};
                     request.surface=surface_.body.Surface(eye);
@@ -1188,7 +1190,7 @@ public:
         if(technical_&&KenoMode!=KenoPass::Works)UpdateSweni(graphics,world,viewer,true);
         if(technical_)SelectTerrain(graphics,world,viewer,projection,true);
     }
-    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view,unsigned station=0){
+    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view,unsigned station=0,WorldPoint destination={}){
         using namespace std::chrono;
         if(station!=displayed_){
             std::vector<uint64_t> removed;
@@ -1201,7 +1203,7 @@ public:
         }
         // The normal editable ground supply has the entire crossing to prepare
         // the destination. Do not issue speculative soil requests over the ocean.
-        if(station)viewer=FaunaFlight::Sample(surface_,FaunaFlight::count+1,FaunaFlight::Leg(station));
+        if(station)viewer=destination;
         AdvanceTimer timer{*this,Clock::now()};
         const auto dt=time-previousTime_;
         const auto displacement=viewer-previous_;

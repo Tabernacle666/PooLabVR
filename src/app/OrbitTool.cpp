@@ -835,7 +835,7 @@ void OrbitTool::ReadPauseInput(const FrameInput& input){
         else{display_.locked=OrbitControl::Set;steps_=1;HapticEvent(HapticAction::ToolSet);}
         ResetDirection();pauseArmed_=false;pauseControl_=OrbitControl::None;return;
     }
-    if(input.Pressed(a.capture,0u)){
+    if(input.Pressed(a.primary,0u)){ // Y remains capture, including in pause.
         if(shell_.Level()==3){display_.locked=OrbitControl::Set;steps_=-1;}
         ResetDirection();pauseArmed_=false;pauseControl_=OrbitControl::None;return;
     }
