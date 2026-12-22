@@ -10,7 +10,7 @@ namespace OASIS::Forest {
 namespace {
 void Check(bool condition,const char* why){if(!condition)throw std::runtime_error(why);}
 void IndexGrassOwners(Variant& cut,const Catalog& catalog){
-    if(cut.species==14u&&catalog.grassInteractiveFirst!=Invalid)
+    if(cut.species==OASIS_FOREST_GRASS_MODEL&&catalog.grassInteractiveFirst!=Invalid)
         cut.grassOwners=std::make_shared<const Grass::Crushed>(
             Grass::CutOwners(cut.clusters,catalog.grassRecipes,catalog.grassSourceFirst));
 }

@@ -18,11 +18,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     Population result;
     result.treesPerCell=TreeSlotsPerCell; // candidate capacity, never a compulsory occupancy
     if(scene.canopy.assemblies.size()!=ContinentalTreeModels)Fail("Forest biology model order");
-    if(scene.canopy.assemblies[3].variation!=BushyBroadleafVariant||
-       scene.canopy.assemblies[4].variation!=YoungTreeVariant||
-       scene.canopy.assemblies[5].variation!=VeteranBroadleafVariant||
-       scene.canopy.assemblies[6].variation!=YoungTreeVariant||
-       scene.canopy.assemblies[7].variation!=YoungTreeVariant)Fail("Forest biology age recipes");
+    for(size_t i=0;i<ContinentalRecipes.size();++i)
+        if(scene.canopy.assemblies[i].species!=2u||scene.canopy.assemblies[i].variation!=ContinentalRecipes[i])
+            Fail("Forest broadleaf recipe order");
     std::array<float,ContinentalTreeModels> radius{};
     for(unsigned model=0;model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
@@ -59,7 +57,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         const auto relative=PlantStock::Global(WorldPoint{pos.x,pos.y,pos.z}-stock.body.center,face);
         return OceanGeography::Coast(relative)>0.f?VisualHydrography::Lake:VisualHydrography::Forest;
     };
-    const auto isYoung=[](unsigned model){return model==4u||model>=6u;};
+    const auto isYoung=[](unsigned model){return model==2u;};
     const auto candidates=[=,&territory](int x,int z,int face,WorldPoint anchor,bool shore,auto emit){
         const TerritorialCatalog::Cell cell{x,z,face};
         for(unsigned ordinal=0;ordinal<TreeSlotsPerCell;++ordinal){
@@ -94,26 +92,15 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             // Eight young candidate slots vs two established-tree slots:
             // fourfold regeneration opportunity, strongest in dense groves.
             const float chance=young?std::clamp(d*(.5f+.5f*d)*(.65f+.7f*grove),0.f,1.f):std::min(1.f,1.12f*d);
-            if(random(seed,0x44454e53u)>=chance)continue;
-            const float roll=random(seed,0x53504543u);
-            // In the mixed Lac Saint-Jean woodland retain pockets of hardwoods
-            // among spruce and fir. Density still comes from surveyed cover.
-            float conifers=geo.ConiferShare();
+            // Only sample hardwood density. No species lottery and no
+            // replacement trees for the missing fraction of a woodland.
+            float share=EarthFreeRoam()?geo.HardwoodShare():std::clamp(1.f-atmosphere.firShare-atmosphere.spruceShare,0.f,1.f);
             if(EarthFreeRoam()&&KenoMode==KenoPass::Works)
-                conifers=std::clamp(.3f*conifers+.18f+.5f*grove,.28f,.91f);
-            const float fir=EarthFreeRoam()?conifers*.5f:atmosphere.firShare;
-            const float spruce=EarthFreeRoam()?conifers*.5f:atmosphere.spruceShare;
-            unsigned species=roll<fir?0u:roll<fir+spruce?1u:2u;
+                share=std::clamp(.52f+.30f*share-.50f*grove,.09f,.72f);
+            if(random(seed,0x44454e53u)>=chance*share)continue;
             const float growth=BotanicalVariation::Plant(random(seed,0x414745u),atmosphere.treeMin,atmosphere.treeMax);
-            // Rare conifers are emergent adults, not saplings hidden among
-            // the deciduous canopy. Preserve the species roll and candidate IDs.
-            const bool conifer=species<2u;
-            unsigned model=species;
-            if(!conifer)model=young?4u:growth<.80f?2u:growth<1.25f?3u:5u;
-            const bool youngTree=isYoung(model);
-            const float sizeRoll=random(seed,0x53495a45u);
-            const float scale=(conifer?std::lerp(2.1f,2.7f,sizeRoll):std::lerp(.85f,1.15f,sizeRoll))*
-                (hydro&&youngTree?1.5f:1.f)*geoScale;
+            const unsigned model=young?2u:growth<.80f?0u:growth<1.25f?1u:3u;
+            const float scale=std::lerp(.85f,1.15f,random(seed,0x53495a45u))*(hydro&&young?1.5f:1.f)*geoScale;
             if(FirstPlanetReception&&!EarthFreeRoam()){
                 const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
                 if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[model]*scale)continue;
@@ -154,10 +141,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const auto root=territory.PlantPosition(cell,0x504c414eu);
                 if(!std::isfinite(root.y))continue;
                 const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
-                if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[5])continue;
+                if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[3])continue;
                 const auto offset=RelativeTo(root,anchor);
                 const auto id=base+TreeSlotsPerCell*LocalCell(x,z);
-                plants.push_back({offset.x,offset.z,1.f,float(ReceptionGrid::Unit(x,z,666u)*XM_2PI),5u,id,0u,0u,offset.y});
+                plants.push_back({offset.x,offset.z,1.f,float(ReceptionGrid::Unit(x,z,666u)*XM_2PI),3u,id,0u,0u,offset.y});
             }
         }else if(!FirstPlanetReception||ReceptionTreeProfile!=ReceptionTrees::None)PopulateTrees(page,[&](int x,int z,int orientation,auto emit){
             const auto owner=stock.Owner(x,z,orientation);

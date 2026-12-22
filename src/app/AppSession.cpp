@@ -3217,6 +3217,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     if(acceleration>2.5f)hap(HA::VehicleAccel,both,std::clamp(acceleration/9.f,.1f,1.f));
                     if(acceleration< -2.5f&&s.brake>.2f)hap(HA::VehicleBrake,both,std::clamp(-acceleration/9.f,.1f,1.f));
                     // A bite through the loader lever, then the full bucket through the chassis.
+                    if(s.plowMounted!=hapticRider.plowMounted)hap(HA::ToolSnap,both);
                     if(s.bucketFill>=.05f&&hapticRider.bucketFill<.05f)hap(HA::ToolPush,1u,.76f);
                     if(s.bucketFill>=.97f&&hapticRider.bucketFill<.97f)hap(HA::ToolLimit,both,.85f);
                     if(s.missed&&!hapticRider.missed)hap(HA::Misfire,both);

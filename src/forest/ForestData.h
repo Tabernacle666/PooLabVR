@@ -1,4 +1,5 @@
 #pragma once
+#include "ForestModels.h"
 #include <cstdint>
 #include <bit>
 #include <type_traits>

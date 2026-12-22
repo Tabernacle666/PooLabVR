@@ -66,7 +66,7 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(valid){
         uint selected=instanceBlas[id];enabled=(selected&0x80000000u)==0;
         blas=blasAddresses[selected&0x7fffffffu];
-        if(instances[id].data.x==14u){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
+        if(instances[id].data.x==OASIS_FOREST_GRASS_MODEL){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
         // AS addresses are aligned; low bit records the previous instance mask.
         tagged=uint2(blas.x|(enabled?1u:0u),blas.y);
     }

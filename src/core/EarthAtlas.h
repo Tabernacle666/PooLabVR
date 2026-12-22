@@ -103,7 +103,7 @@ struct EarthSample {
         case 7:return .28f;case 8:return .12f;case 9:return .18f;case 10:return .08f;
         case 11:return .04f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
     }
-    float ConiferShare()const{return biome==5||biome==6||biome==11?.99f:biome==3?.9f:biome==1?.005f:.35f;}
+    float HardwoodShare()const{return biome==5||biome==6||biome==11?.01f:biome==3?.1f:biome==1?.995f:.65f;}
     bool Grass()const{return Bed()==EarthBed::Herbe||Bed()==EarthBed::Mousse;}
 };
 class EarthAtlas {

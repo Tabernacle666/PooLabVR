@@ -4,7 +4,7 @@ Le bouton habituel du lanceur ouvre le chantier entre deux lacs avec `run.bat`.
 
 ## Chantier entre deux lacs
 
-Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralenti, sur un stationnement de gravelle nivelé de 42 × 32 m. Depuis le siège, la rivière coule de gauche à droite, du lac amont vers le lac aval. Le tas de sable est à gauche, un peu en arrière. Il contient environ 195,5 m³ et atteint presque 3 m. Le godet avant porte jusqu’à 0,89 m³ selon la charge. Le sable est déjà au repos, et la première coupe réveille les colonnes touchées. Replacer la machine ne recharge pas le tas.
+Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralenti, sur un stationnement de gravelle nivelé de 42 × 32 m. Depuis le siège, la rivière coule de gauche à droite, du lac amont vers le lac aval. Le tas de sable est à gauche, un peu en arrière. Il contient environ 195,5 m³ et atteint presque 3 m. La gratte se trouve à 8 m à droite de la pépine. Le FourTrax équipé de sa lame est stationné à 16 m à droite et 6,5 m en retrait. Le godet avant porte jusqu’à 0,89 m³ selon la charge. Le sable est déjà au repos, et la première coupe réveille les colonnes touchées. Replacer la machine ne recharge pas le tas.
 
 | Commande VR | Action |
 | --- | --- |
@@ -18,21 +18,29 @@ Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralen
 | Stick gauche, siège avant | Regarder à gauche ou à droite et en hauteur. Retour au centre au relâchement. La lame arrière attelée garde son axe vertical |
 | Stick droit vers soi ou vers l’avant | Lever ou baisser le chargeur |
 | Stick droit vers la gauche ou la droite | Retenir le sable ou vider le godet |
+| X à l’arrêt près de la gratte ou au départ, siège avant | Échanger le godet et la gratte. Le godet garde sa charge. Une vibration confirme la prise |
+| X et stick gauche vers le bas au même endroit | Atteler ou dételer la lame arrière si le godet arrière est vide |
+| X et stick gauche vers la gauche ou la droite | Verrouiller ou libérer le différentiel avant ou arrière |
+| X seul loin du support et du départ | Verrouiller ou libérer le différentiel central |
 | B bref à l’arrêt | Pivoter vers le bras arrière et déployer les stabilisateurs, ou revenir à l’avant |
 | En position arrière, stick gauche | Pivoter et déployer le balancier |
 | En position arrière, stick droit | Lever la flèche et basculer le godet |
 | B maintenu | Descendre |
 | Clic du stick gauche en cabine | Replacer la machine au stationnement |
 
-Pour une première passe, reculer dans la partie libre du stationnement, s’aligner sur le bout du tas, entrer doucement godet bas, le refermer puis lever en reculant. Choisir la section à barrer et faire plusieurs voyages. Les roues et les godets interagissent avec les colonnes de sol de 10 cm. Les dépôts, les coupes et le débit sont conservés pendant la session selon les règles du bassin.
+Pour pousser en une passe, reculer derrière le flanc du tas le plus proche de la pépine et viser la rivière. Baisser le godet à plat jusqu’au sol, relâcher le stick droit et maintenir la gâchette droite. Le godet suit la gravelle, se remplit de sable puis pousse le surplus devant lui. Tirer le stick droit vers soi pour lever le chargeur. Pour creuser la gravelle, incliner les dents vers le bas.
+
+La pépine démarre en 4×4, différentiel central verrouillé, différentiels avant et arrière ouverts. Les roues peuvent patiner et travailler le sol. Sur le FourTrax, X commande la lame.
+
+Les roues et les godets interagissent avec les colonnes de sol de 10 cm. Les dépôts, les coupes et le débit sont conservés pendant la session selon les règles du bassin.
 
 Le premier contact significatif du godet avec le sable se ressent à droite. Une deuxième impulsion dans les deux mains indique que le godet est presque plein.
 
 Le chenal suit le tracé du tronçon GRHQ 122 entre les deux lacs sur 87,70 m. Les cotes de l’atlas donnent 122,70 m à gauche et 117,90 m à droite. Le profil du lit, les variations autour de 8 m de largeur et la profondeur centrale d’environ 44 cm sont des estimations de jeu. Le stationnement et le dépôt de sable sont des aménagements de jeu.
 
-La grille d’eau de 64 × 40 cellules couvre la liaison et ses berges. Le réseau régional règle l’apport. Le maillage humide du chantier partage le matériau et les reflets des lacs. Les rides et l’écume suivent le sens du tronçon et s’atténuent quand la surface devient horizontale. La forêt mixte, les herbes et les cultures utilisent le couvert régional, avec une réserve dégagée pour la machinerie.
+La grille d’eau de 64 × 40 cellules couvre la liaison et ses berges. Le réseau régional règle l’apport. Le maillage humide du chantier partage le matériau et les reflets des lacs. Les rides et l’écume suivent le sens du tronçon et s’atténuent quand la surface devient horizontale. Les feuillus, les herbes et les cultures utilisent le couvert régional, avec une réserve dégagée pour la machinerie. Le catalogue continental charge quatre variantes de feuillus. Les conifères adultes et jeunes sont exclus dès la génération, sans plantation de remplacement.
 
-Le test CPU conduit la pépine du stationnement au tas et transporte la charge jusqu’au chenal sans la repositionner. Un essai distinct dépose un barrage complet directement sur les colonnes. Le test vérifie aussi les commandes du volant, les deux lignes de vue sur le terrain, les raccords du maillage humide, le bilan d’eau et le retour au chantier après un vol.
+Le test CPU conduit la pépine du stationnement au tas et transporte la charge jusqu’au chenal sans la repositionner. Une autre passe vérifie la poussée du sable jusque dans le lit, godet plein, sans lever ni vider. Un essai distinct dépose un barrage complet directement sur les colonnes. Le test vérifie aussi les commandes du volant, les deux lignes de vue sur le terrain, les raccords du maillage humide, le bilan d’eau et le retour au chantier après un vol.
 
 ```sh
 c++ -std=c++20 -O2 -Isrc/core -Isrc/app -Isrc/forest tools/test_kenogami_works.cpp src/app/VehicleEngineDsp.cpp -o works-test

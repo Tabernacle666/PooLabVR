@@ -39,6 +39,10 @@ struct KenogamiSurvey {
                    (std::abs(s)<27.+buffer&&std::abs(n+26.)<22.+buffer);
         }
         WorldPoint At(double s,double n)const{return center+along*s+across*n;}
+        WorldPoint FourTrax()const{
+            const auto p=At(13.,-19.);
+            return p*(Planet::Radius/p.Length());
+        }
         WorldPoint Forward()const{return across;}
         WorldPoint Right()const{return along;}
     };

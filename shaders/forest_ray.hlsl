@@ -296,8 +296,8 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));
     // The formerly empty cells carry a separate stable botanical ID range.
     // Darker, waxy short grass: appearance only, no additional ray or terrain pass.
-    const bool lowGrass=i.data.x==14u&&(i.data.w&0x80000000u)!=0u;
-    if(shade&&i.data.x==14u&&fogOptics.w>=0.f){
+    const bool lowGrass=i.data.x==OASIS_FOREST_GRASS_MODEL&&(i.data.w&0x80000000u)!=0u;
+    if(shade&&i.data.x==OASIS_FOREST_GRASS_MODEL&&fogOptics.w>=0.f){
         uint rgb=0;
         switch(i.data.w&31u){
 #define COVER(id,name,color,bed) case id: rgb=color; break;
