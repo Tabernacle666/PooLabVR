@@ -4082,7 +4082,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
-        KenoMode=KenoPass::Works; // Default beta scene, including direct launcher starts.
+        KenoMode=KenoPass::Beach; // Same on-foot start for the launcher and the executable.
         wchar_t keno[16]{};
         const auto len=GetEnvironmentVariableW(L"OASIS_KENO",keno,16u);
         if(len>0&&len<16){
@@ -4093,11 +4093,11 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             else if(!_wcsicmp(keno,L"champs"))KenoMode=KenoPass::Crops;
             else if(!_wcsicmp(keno,L"boise"))KenoMode=KenoPass::Woods;
         }
-        PlanetComposition=(KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
+        PlanetComposition=(KenoMode==KenoPass::Beach||KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
-        std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes wheel_film_cm=14 arrival_s=3 plants=%u spawn=Kenogami keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
+        std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes water_depth=atlas arrival_s=3 plants=%u spawn=Kenogami keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
             unsigned(ReceptionHasPlants()),unsigned(KenoMode));
         DiagnosticLine(report);
     }

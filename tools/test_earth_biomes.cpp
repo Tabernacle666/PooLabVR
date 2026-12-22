@@ -23,7 +23,7 @@ int main(int argc,char** argv){
         const auto kind=r->patch.SurfaceKind(key);
         assert(r->patch.FieldAt(key)==EarthMatter::Recipe(geo));
         assert(EarthDetailClass(geo,kind)==EarthTerrainClass(p));
-        assert((EarthMatter::Recipe(geo)==Matter::FieldMaterial::Water)==geo.Water());
+        assert(r->patch.WaterSurface(key)==geo.Water());
         if(geo.Water()){
             assert(!soil.ContactLeaf(g+body.Up(g)*1.5,1500.));
             assert(!r->patch.IsAsphalt(key)&&r->patch.WaterDepth(key)>.13);

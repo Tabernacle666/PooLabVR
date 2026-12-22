@@ -1,8 +1,8 @@
 # Kénogami sur la branche moteur
 
-Le bouton habituel du lanceur ouvre le chantier entre deux lacs avec `run.bat`.
+Le lanceur et `run.bat` déposent le joueur à pied sur le sable de la plage ouest. Le FourTrax attend à terre et la SPX à l’eau.
 
-## Chantier entre deux lacs
+## Chantier entre deux lacs avec `run.bat chantier`
 
 Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralenti, sur un stationnement de gravelle nivelé de 42 × 32 m. Depuis le siège, la rivière coule de gauche à droite, du lac amont vers le lac aval. Le tas de sable est à gauche, un peu en arrière. Il contient environ 195,5 m³ et atteint presque 3 m. Le godet avant porte jusqu’à 0,89 m³ selon la charge. Le sable est déjà au repos, et la première coupe réveille les colonnes touchées. Replacer la machine ne recharge pas le tas.
 
@@ -39,7 +39,7 @@ c++ -std=c++20 -O2 -Isrc/core -Isrc/app -Isrc/forest tools/test_kenogami_works.c
 ./works-test earth-test
 ```
 
-## Départ optionnel à la plage avec `run.bat plage`
+## Départ à la plage avec `run.bat` ou `run.bat plage`
 
 Le repère de jeu est à 48,36047° N et 71,55620° O. Il se trouve sur la rive nord du secteur ouest, hors du triangle de 100,68 km² Chambord – lac Gamelin – cap à l’Aigle. Le triangle délimite le relevé des zones humides et des petits cours d’eau. L’emprise du relief et des surfaces hydrographiques est plus grande pour laisser naviguer sur le réservoir. Le repère et les profondeurs sont des choix de jeu. Cette carte ne convient pas à la navigation réelle.
 
@@ -96,7 +96,7 @@ La palette partagée est dans `src/core/EarthCover.inc`. Les entrées sont indé
 
 L'eau, la grève, les milieux humides potentiels, la piste et les couloirs techniques conservent la priorité. L'export de contrôle les numérote de 23 à 27 dans cet ordre. AQréseau réserve 10 m de chaque côté des nationales et 6 m ailleurs. Ces largeurs de travail sur 64,81 km d'axes dans le triangle seront à remplacer par les emprises réelles d'urbanisme. Les cultures passent ensuite, avant la classification des autres surfaces.
 
-Les seuls candidats aux arbres dans le secteur combinent couvert arboré WorldCover, NDVI supérieur à 0,48, moyenne RVB inférieure à 86 et au moins trois cellules candidates sur neuf, cellule centrale comprise. La lisière correspond au premier rang de cellules après exclusion des routes et champs. Le masque est une hypothèse à contrôler, particulièrement près des coupes, des courtes haies et des chalets. Les modes chantier et boisé activent le peuplement. En comptant les centres des cellules après arbitrage moteur et en normalisant à la surface du triangle, on trouve 61,30 km² de boisés et 2,96 km² de lisières. Ensemble, en connexité par côtés, 91 fragments atteignent 0,5 ha. Le plus grand couvre 11,30 km². La résolution de la grille peut scinder ou relier des îlots réels.
+Les seuls candidats aux arbres dans le secteur combinent couvert arboré WorldCover, NDVI supérieur à 0,48, moyenne RVB inférieure à 86 et au moins trois cellules candidates sur neuf, cellule centrale comprise. La lisière correspond au premier rang de cellules après exclusion des routes et champs. Le masque est une hypothèse à contrôler, particulièrement près des coupes, des courtes haies et des chalets. Les modes plage, chantier et boisé activent le peuplement. En comptant les centres des cellules après arbitrage moteur et en normalisant à la surface du triangle, on trouve 61,30 km² de boisés et 2,96 km² de lisières. Ensemble, en connexité par côtés, 91 fragments atteignent 0,5 ha. Le plus grand couvre 11,30 km². La résolution de la grille peut scinder ou relier des îlots réels.
 
 ### Repères confirmés sur le terrain
 
@@ -150,12 +150,12 @@ Le bouton habituel du lanceur suffit. Le choix de la végétation se fait avant 
 
 | Commande | Contenu de la session |
 | --- | --- |
-| `run.bat` ou `run.bat chantier` | Municipale automatique, stationnement, sable, deux lacs, boisés et cultures |
+| `run.bat chantier` | Municipale automatique, stationnement, sable, deux lacs, boisés et cultures |
 | `run.bat bassin` | Départ à 48,364646° N, 71,795138° O, FourTrax avec lame relevée, moteur au ralenti, terre devant le quad, sans végétation |
 | `run.bat riviere` | Pilote historique au lac Moïse avec deux réserves finies |
 | `run.bat champs` | Même essai avec les hautes herbes selon les cultures et pâturages cartographiés |
 | `run.bat boise` | Champs et arbres dans les boisés et lisières identifiés |
-| `run.bat plage` | Ancien départ avec SPX et FourTrax sans lame, hors essai hydraulique |
+| `run.bat` ou `run.bat plage` | Plage ouest, FourTrax sans lame et SPX |
 
 ### Essayer la lame et le MatterGun avec `run.bat bassin`
 

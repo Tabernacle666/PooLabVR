@@ -954,8 +954,15 @@ public:
         if(!r.Owns(p))return {};
         return r.Position(p,r.soil.Height(p));
     }
-    // Try the river before the ordinary same-biome parking search. That
-    // search cannot fit two axles in a narrow band of surveyed water.
+    // The atlas cannot see a flood, a spill or a newly impounded channel.
+    bool LocallyDry(WorldPoint point)const{
+        const auto it=regions_.find(Locate(point-surface_.body.center));
+        if(it==regions_.end())return true;
+        const auto& r=*it->second;
+        const auto k=r.patch.Key(r.Local(point));
+        return r.patch.WaterDepth(k)<=0.;
+    }
+    // Prefer the surveyed river bank when a live reach owns the target.
     std::optional<EarthArrival> RiverArrival(WorldPoint target){
         const auto& body=surface_.body;
         if(KenoMode==KenoPass::Beach||!Activate(body.Surface(target),0.)||!flowing_)return {};
@@ -964,14 +971,14 @@ public:
            !c.Touches(flowing_->Local(target),2.))return {};
         if(c.flow.Works()){
             const auto site=Floor(body.center+KenogamiSurvey::Player()),machine=Floor(body.center+KenogamiSurvey::Quad());
-            if(!site||!machine)return {};
+            if(!site||!machine||!LocallyDry(*site)||!LocallyDry(*machine))return {};
             return EarthArrival{*site,*machine,KenogamiSurvey::Works().Right(),ArrivalVehicle::FourTrax};
         }
         const auto at=[&](double along){
             return Floor(flowing_->Position(c.Local({along,KenogamiSurvey::Parking}),0.));
         };
         const auto site=at(-KenogamiSurvey::Offset),quad=at(0.);
-        if(!site||!quad)return {};
+        if(!site||!quad||!LocallyDry(*site)||!LocallyDry(*quad))return {};
         const auto forward=flowing_->north*c.along.x-flowing_->east*c.along.y;
         return EarthArrival{*site,*quad,KenogamiSurvey::BankRight(body.Up(*quad),forward),ArrivalVehicle::FourTrax};
     }

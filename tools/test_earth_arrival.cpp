@@ -42,6 +42,7 @@ int main(int argc,char** argv){
         const auto plan=EarthArrival::Plan(body,atlas,p,north,ground,clear);
         assert(plan&&plan->vehicle==ArrivalVehicle::FourTrax);
         assert(clear(plan->site,.55)&&clear(plan->parking,1.35));
+        assert(!atlas.At(plan->site-body.center).Water()&&!atlas.At(plan->parking-body.center).Water());
         assert(woods||(body.Surface(plan->site)-target).Length()<1.e-5);
         assert(std::abs(EarthGeo::Dot(body.Up(plan->parking),plan->right))<1.e-7);
         assert(soil.Admit(plan->site));
@@ -73,6 +74,13 @@ int main(int argc,char** argv){
         const auto rel=EarthGeo::Direction(lat+.23,lon+.37)*Planet::Radius;
         const auto id=atlas.At(rel).biome;
         if(id>=visited.size()||visited[id])continue;
+        if(atlas.At(rel).Water()){
+            const auto plan=EarthArrival::Plan(body,atlas,body.center+rel,EarthGeo::LongitudeEast(lon+.37),
+                ground,[](WorldPoint,double){return true;});
+            assert(!plan||(!atlas.At(plan->site-body.center).Water()&&!atlas.At(plan->parking-body.center).Water()));
+            visited[id]=true;
+            continue;
+        }
         const auto parked=land(lat+.23,lon+.37,72);
         assert(atlas.At(parked-body.center).biome==id);
         visited[id]=true;
@@ -90,19 +98,24 @@ int main(int argc,char** argv){
         const auto target=body.center+EarthGeo::Direction(0,lon)*Planet::Radius;
         const auto plan=EarthArrival::Plan(body,atlas,target,EarthGeo::LongitudeEast(lon),ground,
                                          [](WorldPoint,double){return true;});
-        assert(plan&&atlas.At(plan->parking-body.center).Water()==ocean(lon));
+        assert(plan&&!atlas.At(plan->parking-body.center).Water()&&!atlas.At(plan->site-body.center).Water());
         assert((plan->parking-plan->site).Length()<1.4);
     }
     land(45.5,-73.6,72);
     land(-3.,-63.,90,true);
     land(90.,0.,120);
-    const auto wet=land(0.,-140.,72);
+    // Beyond the coast search, no submerged landing. Exercise the wet
+    // tyres separately by driving into water without using the flight path.
+    const auto wet=body.center+EarthGeo::Direction(0.,-140.)*Planet::Radius;
+    assert(!EarthArrival::Plan(body,atlas,wet,EarthGeo::LongitudeEast(-140.),ground,
+                             [](WorldPoint,double){return true;}));
     auto region=soil.Acquire(wet);
     assert(region);
     auto& drive=region->drive;
     const auto pos=region->Local(wet);
     const auto key=region->patch.Key(pos);
-    assert(region->patch.Read(key).thicknessM==0.);
+    assert(region->patch.FieldAt(key)==Matter::FieldMaterial::PlanetMud);
+    assert(std::abs(region->patch.Read(key).thicknessM-.12)<1.e-6);
     assert(std::abs(region->patch.WaterDepth(key)-.14)<1.e-6);
     assert(!soil.ContactLeaf(wet+body.Up(wet)*1.52,1200.));
     drive.setup=FourTraxSoilSetup();
@@ -119,7 +132,8 @@ int main(int argc,char** argv){
     }
     std::cout<<"17 biomes, coast, mountain, Montreal, woods, pole, ocean, wet tires="<<tires<<" ripples="<<rings<<" splashes="<<sprays<<std::endl;
     assert(tires==4&&rings>=4&&sprays>=4);
-    assert(soil.SnapshotChanges().empty()&&region->Leaves().empty());
-    assert(!soil.ContactLeaf(wet+body.Up(wet)*1.52,1200.));
+    // The submerged mud may now deform. Its surface remains covered.
+    for(const auto& leaf:soil.SnapshotChanges())for(auto h:leaf->height)assert(std::isfinite(h));
+    assert(region->patch.WaterDepth(key)>0.);
     soil.Tick(2.);assert(soil.Wakes().empty());
 }
