@@ -15,6 +15,15 @@ redémarre. Les copies Flat et VR restent inchangées.
 Le bouton est grisé pendant une tâche ou une partie. En cas d’erreur,
 le lanceur reste ouvert et affiche la cause.
 
+## 90's simulator · Jaquettes DVD
+
+Le bouton **90's simulator · Jaquettes DVD** ouvre le dossier **90s-simulator-assets**
+à côté de la copie OASIS-INTEGRATION. Au premier clic, il y copie les SVG
+vectoriels modifiables (jaquette extérieure/intérieure, disque, feuillet quatre pages)
+et le guide d'impression. Les clics suivants ajoutent uniquement les fichiers
+manquants ; jamais de remplacement des retouches. Les sources de référence
+sont dans `packaging/90s-simulator` sur integration. Aucun moteur n'est lancé.
+
 ## MAIN · OASIS
 
 Dans **VR Solo**, **MAIN · OASIS** reste en haut à droite de chaque page, à côté de Quest 3S et Rubin. Depuis Solo à la manette, appuyer deux fois sur Droite puis sur Bas. Appuyer sur A ou cliquer pour effectuer l’action indiquée. Après chaque opération, le bouton passe à la suivante jusqu’à **Jouer**.

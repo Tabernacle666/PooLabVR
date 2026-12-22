@@ -81,6 +81,7 @@ class Launcher:
             self.button(row, key, key.upper(), 15).pack(side='left', expand=True, fill='both', padx=4)
         self.button(row, 'fairlady', 'FAIRLADY', 15).pack(side='left', expand=True, fill='both', padx=4)
         self.settings = self.label('', 10)
+        self.button(self.body, 'packaging', "90's simulator · Jaquettes DVD", 10).pack(anchor='w', pady=(0, 3))
         vr_header = tk.Frame(self.body, bg=INK)
         vr_header.pack(fill='x', pady=3)
         tk.Label(vr_header, text='VR SOLO', bg=INK, fg=MINT,
@@ -186,7 +187,7 @@ class Launcher:
         self.buttons['next'].config(text=f'{self.page+1} / {self.last+1}   ›')
         if self.last:
             self.visible.extend(['prev', 'next'])
-        self.visible.extend(['update', 'refresh', 'quit', 'usb-log', 'museum', 'voxel', 'race-report'])
+        self.visible.extend(['update', 'refresh', 'quit', 'usb-log', 'museum', 'voxel', 'race-report', 'packaging'])
         if self.cursor not in self.visible:
             self.cursor = 'solo'
         for key in self.visible + ['prev', 'next']:
@@ -351,6 +352,16 @@ class Launcher:
             return self.deploy_quest(report='voxel')
         if key == 'museum':
             return self.deploy_quest(report=True)
+        if key == 'packaging':
+            try:
+                folder = ws.prepare_packaging()
+                os.startfile(str(folder))
+                self.status.config(text=f"90's simulator · {folder}")
+            except (OSError, RuntimeError) as error:
+                self.status.config(text=str(error)[-170:])
+                messagebox.showerror("90's simulator", str(error), parent=self.root)
+            self.draw()
+            return
         if key == 'usb-log':
             try:
                 if quest.journal().is_file():

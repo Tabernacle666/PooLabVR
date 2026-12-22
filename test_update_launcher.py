@@ -84,7 +84,7 @@ class UpdateLauncher(unittest.TestCase):
         view.states = {ws.MAIN: state, ws.FLAT: state, **teams}
         view.buttons = {key: Mock() for key in ('update', 'fairlady', 'solo', 'split',
                         'quest', 'rubin', 'prev', 'next', 'refresh', 'quit', 'usb-log',
-                        'museum', 'voxel', 'race-report', *view.states)}
+                        'museum', 'voxel', 'race-report', 'packaging', *view.states)}
         view.flat, view.settings = Mock(), Mock()
         view.busy, view.cursor, view.active, view.scanning = {}, 'solo', None, False
         view.material = view.profile = view.page = view.lag = 0
@@ -103,6 +103,38 @@ class UpdateLauncher(unittest.TestCase):
             view.cursor = 'fairlady'
             view.move(3)
             self.assertEqual(view.cursor, 'main')
+
+    def test_packaging_seeds_only_missing_files(self):
+        source = self.root / 'packaging' / '90s-simulator'
+        source.mkdir(parents=True)
+        (source / '01-jaquette.svg').write_text('<svg/>', encoding='utf-8')
+        (source / 'LISEZ-MOI.md').write_text('guide', encoding='utf-8')
+        folder = ws.prepare_packaging()
+        self.assertEqual(folder, self.root.parent / '90s-simulator-assets')
+        self.assertEqual((folder / '01-jaquette.svg').read_text(), '<svg/>')
+        (folder / '01-jaquette.svg').write_text('mes retouches')
+        (source / '01-jaquette.svg').write_text('nouvelle maquette')
+        (source / '02-dvd.svg').write_text('nouveau DVD')
+        self.assertEqual(ws.prepare_packaging(), folder)
+        self.assertEqual((folder / '01-jaquette.svg').read_text(), 'mes retouches')
+        self.assertEqual((folder / '02-dvd.svg').read_text(), 'nouveau DVD')
+
+    def test_packaging_missing_sources_does_not_create_folder(self):
+        with self.assertRaisesRegex(RuntimeError, 'sources'):
+            ws.prepare_packaging()
+        self.assertFalse((self.root.parent / '90s-simulator-assets').exists())
+
+    def test_packaging_button_opens_local_folder_without_launching_game(self):
+        view = launcher.Launcher.__new__(launcher.Launcher)
+        view.buttons = {'packaging': {'state': 'normal'}}
+        view.status, view.draw = Mock(), Mock()
+        folder = self.root.parent / '90s-simulator-assets'
+        with patch.object(ws, 'prepare_packaging', return_value=folder) as prepare, \
+             patch.object(launcher.os, 'startfile', create=True) as open_folder:
+            view.invoke('packaging')
+            prepare.assert_called_once_with()
+            open_folder.assert_called_once_with(str(folder))
+        self.assertEqual(view.cursor, 'packaging')
 
     def test_invalid_update_preserves_checkout(self):
         self.commit('if broken')

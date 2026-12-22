@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import py_compile
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,25 @@ def check(folder, branch):
         raise RuntimeError(f'{folder} ne contient pas {branch}')
     if git(folder, 'status', '--porcelain', '-uno'):
         raise RuntimeError(f'Modifications locales dans {folder}')
+
+
+def prepare_packaging():
+    """Seed an editable atelier outside Git; preserve every existing file."""
+    source = ROOT / 'packaging' / '90s-simulator'
+    files = sorted(source.glob('*.svg')) + [source / 'LISEZ-MOI.md']
+    if len(files) < 2 or not all(path.is_file() for path in files):
+        raise RuntimeError('Les sources 90\'s simulator manquent · actualiser le lanceur.')
+    destination = ROOT.parent / '90s-simulator-assets'
+    destination.mkdir(parents=True, exist_ok=True)
+    for path in files:
+        target = destination / path.name
+        # Exclusive creation makes repeated clicks and simultaneous launchers safe.
+        try:
+            with path.open('rb') as original, target.open('xb') as local:
+                shutil.copyfileobj(original, local)
+        except FileExistsError:
+            continue
+    return destination
 
 
 def launcher_lag():
