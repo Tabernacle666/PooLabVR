@@ -17,6 +17,8 @@ struct SpxBerth {
     static WorldPoint Across(WorldPoint a,WorldPoint b){
         return Unit({a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x});
     }
+    // Keep the mooring dimensions shared with the seated camera and hull.
+    static constexpr double immersion=.21,seatHeight=1.284,seatOffset=-.128;
     bool Fits(const PlanetSurface& surface,WorldPoint head)const{
         const auto& body=surface.body;
         if(!Open(ActiveEarthAtlas->At(radial)))return false;
@@ -31,6 +33,23 @@ struct SpxBerth {
         for(double z=4.;z<=reach;z+=4.)
             if(!Open(ActiveEarthAtlas->At(radial+course*z)))return false;
         return true;
+    }
+    static std::optional<SpxBerth> Dockside(const PlanetSurface& surface,WorldPoint head){
+        const auto rel=head-surface.body.center;
+        const auto site=Canada::At(rel);
+        if(!Canada::Deck(site)||site.end< -reach||surface.body.Altitude(head)<site.height)return {};
+        const auto& path=Canada::Spine();
+        const auto tip=path.back().p;
+        if((rel-tip).Length()>reach)return {};
+        const auto out=Unit(tip-path[path.size()-2].p);
+        const auto side=Across(out,tip);
+        // 18 cm of water between the 54 cm half-beam and the quay.
+        for(double sign:{1.,-1.}){
+            const auto p=Unit(tip-out*3.+side*(sign*(Canada::halfWidth+.72)))*Planet::Radius;
+            const SpxBerth b{p,Unit(out-Unit(p)*EarthGeo::Dot(out,Unit(p)))};
+            if(b.Fits(surface,head))return b;
+        }
+        return {};
     }
 };
 // Spread the route team's 24 directions over successive simulation ticks.
@@ -47,7 +66,8 @@ public:
             start=delta;ray=24;
             p=B::Unit(delta)*Planet::Radius;
             const auto ground=ActiveEarthAtlas->At(p);
-            if(ground.Water()||std::abs(surface.body.Altitude(head)-ground.height)>B::reach)return {};
+            if(ground.Water())return B::Dockside(surface,head);
+            if(std::abs(surface.body.Altitude(head)-ground.height)>B::reach)return {};
             east=EarthGeo::LongitudeEast(EarthGeo::Geographic(p).lon);
             north=B::Across(east,p);ray=0;
         }

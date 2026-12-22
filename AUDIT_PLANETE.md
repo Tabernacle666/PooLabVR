@@ -14,7 +14,7 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 | Aventure `2310aa6` | Articulations du 90, ressorts, ponts, boue et optiques | Mac-Mac et radio intégrés dans `9365fb3`. Conduite, articulations et CB testées. Temps en casque à mesurer. |
 | Capacités `62542ac` | Propagation entre branches d'un feuillu, braises, extinction, cendres | Le [chantier déplacé avec combustion](https://github.com/Tabernacle666/PooLabVR/commit/66c509e7692c33df8dabd6c8fbbc25b8e266c484) reprend les six fichiers de déplacement de `c0a7c65` sur `62542ac`. Les tests de combustion, de fumée et de chantier passent sur ce même arbre Git. Ce montage séparé conserve le vieux catalogue. Seuls les comportements compatibles pourront rejoindre la planète. |
 | Urbanisme `5a1f2b4` | Piscine, bras et caméra indépendants | Bloc de Montréal relié à la route. Terrassement, piscine et mobilier vérifiés par calcul. Inspection des bâtiments, du réseau électrique et des commandes en casque à faire. |
-| Véhicules `721cb8f` | Tracé canadien | Profil et chaussée raccordés. Essais de rive et de traversée maritime sur le fond commun. Quai, desserte des dépôts et parc automobile à vérifier. FL Studio exclu. |
+| Véhicules `721cb8f` | Tracé canadien | Profil et chaussée raccordés. Essais de rive et de traversée maritime sur le fond commun. Desserte des dépôts et parc automobile à vérifier. FL Studio exclu. |
 
 ## Raccords vérifiés sur le candidat commun
 
@@ -25,8 +25,10 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 5. **Détroit de Géorgie.** Avec le départ de Véhicules et le fond du candidat, la coque trouve 76,484 m d'eau au départ. À 120 pas de physique par seconde, le même trajet rectiligne vers l'ouest mène à l'échouage après 54 300,469 m, contre environ 54 327 m sur la branche. Dix secondes plus tard, vitesse et poussée nulles. Ce contrôle isole la propulsion et l'échouage. Il ne valide ni l'accès au quai routier ni la conduite en casque.
 6. **Lacs non sondés.** Le profil de rive et le relief fournissent une estimation commune au terrain, à la motomarine et aux dépôts. Sur 51 rives sèches, les profondeurs calculées à 100 m vont de 11,05 à 22,03 m. Quatre mises à l’eau sur quatre et un dépôt de 20 cm ont été vérifiés. Les profils locaux conservent la priorité.
 7. **Montréal.** La bretelle de 370,34 m rejoint le boulevard sur le sol existant. Aucune interruption sur 441 points, contrôle des colonnes tous les dix points et pente maximale de 1,37 %. Les 140 lampadaires, poteaux et bornes examinés laissent la chaussée libre. La pépine utilise le même modèle que le chantier du lac. Le mobilier est ancré au relevé municipal indépendamment du lieu de départ.
-8. **Canada.** Les 4 827,25 km suivent la ligne de Véhicules. Les approches sèches regroupent les 80 franchissements initiaux en 73 ensembles de tabliers couvrant 471,79 km. Les 145 extrémités côté terre ont un écart maximal de 4 mm sur l’axe du maillage fin. Le dernier ouvrage arrive à l’eau. Pente de calcul maximale de 6 %. Les 3 851 points mouillés à 40 m de part et d’autre conservent le fond. Sur l’axe, la hauteur libre échantillonnée tous les 5 m va de 3,29 à 361,29 m. Le cas haut correspond à la rive à 373 m près de 47,211° N et 70,652° O. Inspection du raccord latéral, des supports et du quai encore requise.
+8. **Canada.** Les 4 827,25 km suivent la ligne de Véhicules. Les approches sèches regroupent les 80 franchissements initiaux en 73 ensembles de tabliers couvrant 471,79 km. Les 145 extrémités côté terre ont un écart maximal de 4 mm sur l’axe du maillage fin. Le dernier ouvrage arrive à l’eau. Pente de calcul maximale de 6 %. Les 3 853 points mouillés à 40 m de part et d’autre conservent le fond. Sur l’axe hors descente du quai, la hauteur libre échantillonnée tous les 5 m va de 3,29 à 361,29 m. Le cas haut correspond à la rive à 373 m près de 47,211° N et 70,652° O. Inspection des supports et des raccords latéraux encore requise.
 9. **Interaction entre sols.** Le dépôt sur une dalle reste meuble. La berge garde sa règle de mélange. Les deux poussées du FourTrax à Kénogami rendent les mêmes gains de 0,3346 et 0,1911 m³ dans le chenal qu’avant Urbanisme. Le premier essai donne un débit aval de 72,16 % du débit initial.
+
+10. **Quai de Vancouver.** La rampe descend à 2,589 % vers les 12 derniers mètres à 1,05 m au-dessus de l’eau. Recherche depuis le tablier, SPX à 72 cm du bord et nez vers le large. À 20 cm du bord, la prise du siège réussit à 1,761 m avec la limite habituelle de 1,80 m. Le test de propulsion couvre les 100 premiers mètres et vérifie le dégagement de la coque. Le fond reste à 76,484 m sous l’eau. La validation du geste en casque reste à faire.
 
 ## Raccords encore ouverts
 
@@ -72,7 +74,7 @@ for t in bridge_ends urban_pool urban_pavement urban_services lake_depth planet_
 do
   g++ -std=c++20 -O2 -Isrc/app -Isrc/core "tools/test_$t.cpp" -o "/tmp/test_$t" && "/tmp/test_$t" "$ATLAS"
 done
-for t in montreal canada_water
+for t in montreal canada_water dock
 do
   g++ -std=c++20 -O2 -Isrc/app -Isrc/core "tools/audit_$t.cpp" -o "/tmp/audit_$t" && "/tmp/audit_$t" "$ATLAS"
 done

@@ -156,6 +156,21 @@ inline const std::vector<Knot>& Spine(){
             const auto& a=out[i-1];const auto& b=out[i+1];
             out[i].height=std::lerp(a.height,b.height,(out[i].station-a.station)/(b.station-a.station));
         }
+        // The terminal is a berth, not a through span. Keep the surveyed
+        // horizontal alignment and a level boarding edge for the last 12 m.
+        // Inserting a section only at the very end keeps the longitude
+        // index of every earlier segment intact.
+        const auto end=out.back();
+        const auto prev=out[n-1];
+        const double run=end.station-prev.station;
+        if(end.water&&prev.span&&run>12.){
+            const auto level=double(ActiveEarthAtlas->At(end.p).height)+1.05;
+            const double slope=(prev.height-level)/(run-12.);
+            if(std::abs(slope)>.06)throw std::runtime_error("Canada dock approach exceeds road grade");
+            out.back().height=level;
+            const auto at=UnitVector(end.p+(prev.p-end.p)*(12./run))*Planet::Radius;
+            out.insert(out.end()-1,Knot{at,end.station-12.,level,true,true});
+        }
         return out;
     }();
     return path;
@@ -218,7 +233,7 @@ inline Site At(WorldPoint relative){
         s.end=std::max(-a.station-u*(b.station-a.station),a.station+u*(b.station-a.station)-road.back().station);
         s.station=std::lerp(a.station,b.station,t);
         s.height=std::lerp(a.height,b.height,t);
-        s.dock=j==last&&t>.50;
+        s.dock=j==last&&u>=0.&&u<=1.;
         s.bridge=a.span;
         s.toBank=std::min(j&&!road[j-1].span?s.station-a.station:1.e6,
                           j<last&&!b.span?b.station-s.station:1.e6);
@@ -269,5 +284,10 @@ template<class Emit> void Mesh(size_t i,Emit emit){
     quad(halfWidth,0.,halfWidth,-girder,61);
     quad(halfWidth,-girder,-halfWidth,-girder,61);
     quad(-halfWidth,-girder,-halfWidth,0.,61);
+    if(i+2==path.size()){
+        const auto a=Edge(path,i+1,-halfWidth),b=Edge(path,i+1,halfWidth);
+        const auto c=Edge(path,i+1,halfWidth,-girder),d=Edge(path,i+1,-halfWidth,-girder);
+        emit(a,b,c,61u);emit(a,c,d,61u);
+    }
 }
 }

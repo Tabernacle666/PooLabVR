@@ -35,7 +35,7 @@ class SpxSession final {
     XMMATRIX Rotation()const{
         return XMMatrixRotationRollPitchYaw(float(-spx.pitch),float(spx.yaw),float(spx.roll))*road.Basis();
     }
-    static XMFLOAT3 Driver(){return {0,1.284f,-.128f};}
+    static XMFLOAT3 Driver(){return {0,float(SpxBerth::seatHeight),float(SpxBerth::seatOffset)};}
     void Animate(){
         const auto q=FromMatrix(Rotation()).q;
         nodes[root].pose.q={-q.x,-q.y,q.z,q.w};
@@ -83,7 +83,7 @@ public:
         road.Locate(body.center+berth);
         slow=false;spx={};wake=timeLeft=0.;last=0;
         const auto water=SpxColumn(road.surface,road.origin);
-        spx.y=water.bed+water.depth-.21;
+        spx.y=water.bed+water.depth-SpxBerth::immersion;
         spx.yaw=std::atan2(EarthGeo::Dot(course,road.right),EarthGeo::Dot(course,road.forward));
         if(!Mounted())rider.StartParked();
         Animate();

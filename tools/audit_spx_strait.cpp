@@ -1,6 +1,6 @@
 // g++ -std=c++20 -O2 -Isrc/app -Isrc/core tools/audit_spx_strait.cpp
 // Compare the propulsion and landing assertions of team/vehicules test_canada
-// with the planet's own water column. No dock grading or artificial beach.
+// using the playable side berth and the unmodified ocean floor.
 #include "SpxBerth.h"
 #include <cstdio>
 using namespace OASIS;
@@ -9,14 +9,16 @@ int main(int argc,char** argv){
     if(argc!=2)return 2;
     ActiveEarthAtlas=std::make_unique<const EarthAtlas>(argv[1]);
     const PlanetSurface surface{Planet{},5000.};
-    const auto dock=EarthGeo::Direction(49.22,-123.202)*Planet::Radius;
-    const auto east=EarthGeo::LongitudeEast(-123.202);
-    const auto start=surface.body.center+dock-east*1.45;
+    const auto dock=Canada::Dock();
+    auto berth=SpxBerth::Dockside(surface,surface.body.center+dock+EarthGeo::LongitudeEast(-123.202)*3.+Canada::UnitVector(dock)*2.);
+    if(!berth)return 4;
+    const auto east=berth->course*(-1.);
+    const auto start=surface.body.center+berth->radial;
     auto read=[&](double x,double){return SpxColumn(surface,start+east*x);};
     SpxDynamics boat;
     const auto water=read(0.,0.);
     if(water.depth<=1.)return 3;
-    boat.y=water.bed+water.depth-.21;boat.yaw=-.5*std::numbers::pi;
+    boat.y=water.bed+water.depth-SpxBerth::immersion;boat.yaw=-.5*std::numbers::pi;
     for(int i=0;i<120*6000&&read(boat.x,0.).depth>0.;++i)
         boat.Step(read,true,{0.,0.,1.});
     const double distance=-boat.x;
