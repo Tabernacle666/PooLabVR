@@ -67,6 +67,9 @@ inline bool Near(const Planet& body,P p,double margin){
     const auto q=p-Origin(body);
     const auto road=Canada::At(p-body.center);
     if(road.Distance()<=Canada::halfWidth+margin||road.parking)return true;
+    if(std::abs(road.west-73.56981404)<.01){
+        if(Canada::Parking(p-body.center,margin))return true;
+    }
     if(MontrealExit::District(p-body.center,margin)&&MontrealExit::Exit(body).Contains(q,margin))return true;
     if(!UrbanReception()||p.y<=body.center.y||q.x<Low-margin||q.x>High+margin||
        q.z<Low-margin||q.z>High+margin)return false;
@@ -224,8 +227,18 @@ template<class Emit> bool Partition(const Planet& body,P a,P b,P c,Emit emit){
         }
         fan(p,Bed::Native);
     };
+    const auto range=std::max({(a-body.center-center).Length(),(b-body.center-center).Length(),(c-body.center-center).Length()});
+    const bool lot=std::abs(road.west-73.56981404)<.004&&
+        Canada::Parking(center,range+1.);
     const auto streets=[&](Poly p){
         if(p.empty())return;
+        if(lot){
+            for(auto axis:{Canada::ParkingX,Canada::ParkingZ}){
+                for(double sign:{-1.,1.})
+                    fan(Slice(p,[&](P v){return Canada::parkingHalf+sign*axis(v-body.center);}),Bed::Native);
+            }
+            fan(p,Bed::Asphalt);return;
+        }
         if(!district){fan(p,Bed::Native);return;}
         outside(Slice(p,[&](P v){return v.z-o.z+H;}));
         auto lower=Slice(p,[&](P v){return v.z-o.z-B*.5;});
@@ -235,8 +248,8 @@ template<class Emit> bool Partition(const Planet& body,P a,P b,P c,Emit emit){
             if(!PartitionGrid(body,u,v,w,emit))emit(u,v,w,Bed::Native);
         }
     };
-    const auto range=std::max({(a-body.center-center).Length(),(b-body.center-center).Length(),(c-body.center-center).Length()});
     if(road.Distance()>Canada::halfWidth+range+1.){
+        if(lot){streets({a,b,c});return true;}
         if(!district)return false;
         if(center.z+body.center.z-o.z>range-H&&center.x+body.center.x-o.x<B+H-range)
             return PartitionGrid(body,a,b,c,emit);

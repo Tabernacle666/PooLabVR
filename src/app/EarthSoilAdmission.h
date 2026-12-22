@@ -159,6 +159,7 @@ public:
         // A column controls its material and four grid vertices. A vertex
         // on an edge belongs to both leaves, a corner to all four.
         struct Dirty {
+            bool contact{};
             std::array<uint32_t,N+1> heights{};
             std::array<uint32_t,N> covers{};
             void Mark(int x,int y){
@@ -176,6 +177,14 @@ public:
                     for(auto x=std::max<int64_t>(0,cell.x-1)/N;x<Cells/N&&x<=(cell.x+1)/N;++x)
                         dirty[{x,y}].Mark(int(cell.x-x*N),int(cell.y-y*N));
             }
+            const auto touch=[&](int x,int y){
+                if(x<0||y<0||x>=Cells/N||y>=Cells/N)return;
+                if(patch.IsAsphalt({x*N+N/2,y*N+N/2})||patch.IsAsphalt({x*N,y*N})||
+                   patch.IsAsphalt({x*N+N-1,y*N+N-1})||patch.IsAsphalt({x*N+N-1,y*N})||
+                   patch.IsAsphalt({x*N,y*N+N-1}))dirty[{x,y}].contact=true;
+            };
+            drive.tirePrint.ContactPages(touch);
+            if(trike)trike->tirePrint.ContactPages(touch);
             for(const auto& [k,d]:dirty){
                 const auto it=leaves_.find(k);
                 const auto* old=it==leaves_.end()?nullptr:it->second.get();
@@ -204,10 +213,14 @@ public:
                     next.cover[y*N+x]=kind;
                     next.touched[y]|=1u<<x;
                 }
-                if(!changed)continue;
+                if(!changed&&!d.contact)continue;
                 if(!old)FillLeaf(k,next);
-                if(next.substrate!=Matter::FieldMaterial::PlanetMarsh)drive.tirePrint.Apply(next,old,&d.covers);
+                if(next.substrate!=Matter::FieldMaterial::PlanetMarsh){
+                    drive.tirePrint.Apply(next,old,&d.covers);
+                    if(trike)trike->tirePrint.Apply(next,static_cast<const Leaf*>(nullptr),&d.covers);
+                }
                 municipalPrint.Apply(next,next.substrate==Matter::FieldMaterial::PlanetMarsh?old:nullptr,&d.covers);
+                if(!changed&&(!next.print||(old&&next.print==old->print)))continue;
                 auto leaf=std::make_shared<const Leaf>(std::move(next));
                 leaves_[k]=leaf;
                 if(changes)changes->push_back(std::move(leaf));
@@ -227,6 +240,24 @@ public:
         Matter::SoilPatch patch{Cell,Cells,.01,Cells};
         Matter::SoilSurface soil{patch,20};
         Matter::SoilMobility mobility{patch,Matter::ReceptionMud};
+        // Each chassis owns its suspension, wheel contacts and tread IDs.
+        // The patch and its mobile parcels remain common to both drivers.
+        std::unique_ptr<VehicleLab::AtcSoilDrive> trike;
+        VehicleLab::AtcSoilDrive& TrikeDrive(){
+            if(!trike){
+                trike=std::make_unique<VehicleLab::AtcSoilDrive>(patch,Matter::ReceptionMud,0.,0.,0.);
+                trike->BindMobility(mobility);
+                trike->SetGroundQuery(this,[](const void* r,double x,double z,double){
+                    return static_cast<const Region*>(r)->Support({x,z});
+                },true);
+                mobility.SetBackground(this,&Background);
+            }
+            return *trike;
+        }
+        void FinishPrints(){
+            drive.tirePrint.Finish();municipalPrint.Finish();
+            if(trike)trike->tirePrint.Finish();
+        }
         FourTraxPrint municipalPrint{true};
         VehicleLab::AtcSoilDrive drive{patch,Matter::ReceptionMud,0.,0.,0.};
         Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true,
@@ -534,10 +565,11 @@ public:
             riverLeaves.clear();
             const bool leaving=held_&&!held;
             held_=held;
-            const bool fresh=seenRevision_!=patch.SurfaceRevision();
+            const bool printing=timed_&&(drive.tirePrint.Moving()||(trike&&trike->tirePrint.Moving()));
+            const bool fresh=printing||seenRevision_!=patch.SurfaceRevision();
             seenRevision_=patch.SurfaceRevision();
             if(fresh)++stats.changedFrames;
-            if(!patch.PendingSurface()){changing_=false;drive.tirePrint.Finish();municipalPrint.Finish();return;}
+            if(!printing&&!patch.PendingSurface()){changing_=false;FinishPrints();return;}
             // Finalize any unsampled tail on the first quiet frame or departure.
             // Until then the patch retains a union of keys, never old meshes.
             const bool take=(!timed_&&!river)||leaving||!fresh||
@@ -583,7 +615,7 @@ public:
             }
         }
         void Snapshot(LeafList* changes=nullptr){
-            if(timed_){SnapshotTrace(changes);drive.tirePrint.Finish();municipalPrint.Finish();return;}
+            if(timed_){SnapshotTrace(changes);FinishPrints();return;}
             for(auto k:soil.AffectedPages(patch.TakeSurfaceChanges(),2)){
                 if(k.x<0||k.y<0||k.x>=Cells/N||k.y>=Cells/N)continue;
                 auto l=std::make_shared<Leaf>();
@@ -596,14 +628,16 @@ public:
                     if(error<.001f)continue;
                 }
                 const auto previous=leaves_.find(k);
-                if(l->substrate!=Matter::FieldMaterial::PlanetMarsh)
+                if(l->substrate!=Matter::FieldMaterial::PlanetMarsh){
                     drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
+                    if(trike)trike->tirePrint.Apply(*l,static_cast<const Leaf*>(nullptr));
+                }
                 municipalPrint.Apply(*l,l->substrate==Matter::FieldMaterial::PlanetMarsh&&previous!=leaves_.end()?
                     previous->second.get():nullptr);
                 leaves_[k]=std::move(l);
                 if(changes)changes->push_back(leaves_.at(k));
             }
-            drive.tirePrint.Finish();municipalPrint.Finish();
+            FinishPrints();
         }
         void ExposeBasin(LeafList& changes){
             auto& b=*patch.Basin();

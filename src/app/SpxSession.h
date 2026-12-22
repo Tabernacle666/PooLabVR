@@ -147,8 +147,8 @@ public:
     }
     std::array<GrassWheel,4> GrassWheels()const{return {};}
     EngineTelemetry EngineSound()const{
-        return {float(spx.rpm),float(spx.throttle),float(spx.throttle*(.24+.76*spx.pump)),
-                1.f,false,float(spx.pump)};
+        EngineTelemetry t{float(spx.rpm),float(spx.throttle),float(spx.throttle*(.24+.76*spx.pump))};
+        t.jetWet=float(spx.pump);return t;
     }
     void IdleInteraction(const FrameInput& f){
         const auto& a=StandardVrActions();

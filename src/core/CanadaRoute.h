@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthAtlas.h"
+#include "MontrealParking.h"
 #include <algorithm>
 #include <vector>
 
@@ -201,6 +202,12 @@ inline const std::vector<Layby>& Laybys(){
     }();
     return sites;
 }
+inline constexpr double parkingHalf=50.;
+inline double ParkingX(WorldPoint r){return EarthGeo::Dot(r-MontrealParking::Centre(),MontrealParking::East());}
+inline double ParkingZ(WorldPoint r){return EarthGeo::Dot(r-MontrealParking::Centre(),MontrealParking::North());}
+inline bool Parking(WorldPoint r,double margin=0.){
+    return std::max(std::abs(ParkingX(r)),std::abs(ParkingZ(r)))<parkingHalf+margin;
+}
 inline Site At(WorldPoint relative){
     Site s;
     if(laboratoryFixture||!EarthFreeRoam())return s;
@@ -249,7 +256,7 @@ inline Site At(WorldPoint relative){
             s.bay=it->Cover(EarthGeo::Dot(r,it->along),EarthGeo::Dot(r,it->side));
         }
     }
-    s.parking=std::abs(w-73.56981404)*degree*.70074<50.&&std::abs(c.lat-45.51349729)*degree<50.;
+    s.parking=std::abs(w-73.56981404)<.004&&Parking(relative);;
     return s;
 }
 inline WorldPoint Dock(){return Spine().back().p;}

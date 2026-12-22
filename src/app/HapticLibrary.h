@@ -11,7 +11,7 @@
 
 namespace OASIS {
 enum class HapticAction : unsigned {
-    CaptureSaved, SurfaceEnter, SurfaceSlide, SurfaceExit, ShuttleBoot, ShuttleIgnition, RotorReverse, ShuttleJet, ShuttleFan, DustGlass, DustHull, MenuDetent, ToolPush, ToolClick, ToolLevel, ToolSelect, ToolAdjust, ToolSnap, ToolLimit, ToolSet, ToolAux, ToolSaved, ToolDenied, Grab, Release, ToolCycle, Recenter, GravityOn, GravityOff, Posture, Noclip, BranchGrab, BranchRelease, Landing, Walk, Turn, LightSwitch, DoorHandle, DoorOpen, DoorClose, DoorLock, LiftCall, LiftFloor, LiftStop, Key, BookGrab, BookPage, ShipBoard, ShipOff, ShipGrip, ShipRelease, ThrustDelta, ShipAccel, ShipTurn, AirBrake, ShipAssist, TravelOn, TravelOff, SeekTravel, ShipLight, ShipLeave, VehicleBoard, VehicleIgnition, VehicleStart, VehicleStop, VehicleStall, VehicleRestart, GearUp, GearDown, GearNeutral, GearReverse, ClutchIn, ClutchDrop, VehicleAccel, VehicleBrake, WheelLift, WheelLand, Misfire, Redline, RoadImpact, EngineSteady, VehicleLight, LampDetach, LampAttach, VehicleLeave, Basalt, Scoria, LaserEnter, LaserCutting, LaserExit, CutComplete, Fragment, Projectile, Mug, FragmentGrab, GlassBreak, HeldImpact, MembraneEnter, MembraneContact, MembraneExit, PortalEnter, PortalExit, RainHand, Wind, Thunder, Insects, Count
+    CaptureSaved, SurfaceEnter, SurfaceSlide, SurfaceExit, ShuttleBoot, ShuttleIgnition, RotorReverse, ShuttleJet, ShuttleFan, DustGlass, DustHull, MenuDetent, ToolPush, ToolClick, ToolLevel, ToolSelect, ToolAdjust, ToolSnap, ToolLimit, ToolSet, ToolAux, ToolSaved, ToolDenied, Grab, Release, ToolCycle, Recenter, GravityOn, GravityOff, Posture, Noclip, BranchGrab, BranchRelease, Landing, Walk, Turn, LightSwitch, DoorHandle, DoorOpen, DoorClose, DoorLock, LiftCall, LiftFloor, LiftStop, Key, BookGrab, BookPage, ShipBoard, ShipOff, ShipGrip, ShipRelease, ThrustDelta, ShipAccel, ShipTurn, AirBrake, ShipAssist, TravelOn, TravelOff, SeekTravel, ShipLight, ShipLeave, VehicleBoard, VehicleIgnition, VehicleStart, VehicleStop, VehicleStall, VehicleRestart, GearUp, GearDown, GearNeutral, GearReverse, ClutchIn, ClutchDrop, VehicleAccel, VehicleBrake, WheelLift, WheelLand, Misfire, Redline, RoadImpact, EngineSteady, VehicleLight, LampDetach, LampAttach, VehicleLeave, Basalt, Scoria, LaserEnter, LaserCutting, LaserExit, CutComplete, Fragment, Projectile, Mug, FragmentGrab, GlassBreak, HeldImpact, MembraneEnter, MembraneContact, MembraneExit, PortalEnter, PortalExit, RainHand, Wind, Thunder, Insects, BercoRumble, Count
 };
 struct HapticActionInfo {const char* key;const char* label;int preset,gain;};
 inline constexpr std::array<HapticActionInfo,unsigned(HapticAction::Count)> HapticActions{{
@@ -120,7 +120,8 @@ inline constexpr std::array<HapticActionInfo,unsigned(HapticAction::Count)> Hapt
     {"world.rain_hand","RAIN HAND",1,0},
     {"world.wind","WIND",0,0},
     {"world.thunder","THUNDER",4,0},
-    {"world.insects","INSECTS",0,0}
+    {"world.insects","INSECTS",0,0},
+    {"vehicle.berco","BERCO RUMBLE",4,14}
 }};
 struct HapticSegment {
     // wave, start Hz, end Hz, ms, attack, decay, sustain %, release, relative gain

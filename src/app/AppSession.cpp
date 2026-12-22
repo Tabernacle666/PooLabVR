@@ -2891,7 +2891,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const HA wired[]={HA::CaptureSaved,HA::SurfaceEnter,HA::SurfaceSlide,HA::SurfaceExit,HA::ShuttleBoot,HA::ShuttleIgnition,HA::RotorReverse,HA::ShuttleJet,HA::ShuttleFan,HA::DustGlass,HA::DustHull,HA::MenuDetent,
         HA::ToolPush,HA::ToolClick,HA::ToolLevel,HA::ToolSelect,HA::ToolAdjust,HA::ToolSnap,HA::ToolLimit,HA::ToolSet,HA::ToolAux,HA::ToolCycle,HA::Recenter,HA::GravityOn,HA::GravityOff,HA::Posture,HA::Noclip,HA::BranchGrab,HA::BranchRelease,HA::Landing,HA::Walk,HA::Turn,HA::BookGrab,HA::BookPage,
         HA::ShipBoard,HA::ShipOff,HA::ShipGrip,HA::ShipRelease,HA::ThrustDelta,HA::ShipAccel,HA::ShipTurn,HA::AirBrake,HA::ShipAssist,HA::TravelOn,HA::TravelOff,HA::SeekTravel,HA::ShipLight,HA::ShipLeave,
-        HA::VehicleBoard,HA::VehicleIgnition,HA::VehicleStart,HA::VehicleStop,HA::VehicleStall,HA::VehicleRestart,HA::GearUp,HA::GearDown,HA::GearNeutral,HA::GearReverse,HA::ClutchIn,HA::ClutchDrop,HA::VehicleAccel,HA::VehicleBrake,HA::WheelLift,HA::WheelLand,HA::Misfire,HA::Redline,HA::EngineSteady,HA::VehicleLight,HA::LampDetach,HA::LampAttach,HA::VehicleLeave,
+        HA::VehicleBoard,HA::VehicleIgnition,HA::VehicleStart,HA::VehicleStop,HA::VehicleStall,HA::VehicleRestart,HA::GearUp,HA::GearDown,HA::GearNeutral,HA::GearReverse,HA::ClutchIn,HA::ClutchDrop,HA::VehicleAccel,HA::VehicleBrake,HA::WheelLift,HA::WheelLand,HA::Misfire,HA::Redline,HA::EngineSteady,HA::BercoRumble,HA::VehicleLight,HA::LampDetach,HA::LampAttach,HA::VehicleLeave,
         HA::Basalt,HA::Scoria,HA::LaserEnter,HA::LaserCutting,HA::LaserExit,HA::CutComplete,HA::Fragment,HA::Projectile,HA::Mug,HA::PortalEnter,HA::PortalExit};
     for(auto a:wired)orbit.Haptics().MarkConnected(unsigned(a));
     auto hapticToolEvents=[&](){const int probe=orbit.ConsumeHapticProbe();if(probe)hapticRuntime.Probe(xr,probe);const auto events=orbit.TakeHapticEvents();for(unsigned i=0;i<events.size();++i)if(events[i])hapticRuntime.Emit(HA(i),1u);int hand=0;const int preset=orbit.ConsumeHapticPreview(hand);if(preset)hapticRuntime.Preview(preset,hand);};
@@ -2924,6 +2924,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     // CAPACITES: observation camera for the Big Red soil experiment. The
     // rider's actual tracking/hand rig remains first-person for interaction.
     bool bigRedThirdPerson=true,wasDriving90=false;
+    std::optional<std::array<float,3>> beforeGT;
     bool bigRedViewFallbackHeld=(GetAsyncKeyState('V')&0x8000)!=0;
     float bigRedOrbitYaw=0.f,bigRedOrbitPitch=.38f;
     bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
@@ -3128,7 +3129,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             orbit.SetMarineTools(marine->Active());
         }
         if(vehicles){
-            vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input);
+            vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input,bigRedThirdPerson,&atmosphere);
             if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),frame.input.targetDisplayTime,
                 [&](uint32_t id,auto contacts){return graphics.CrushContinentalGrass(id,contacts);});
         }
@@ -3280,7 +3281,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(fresh&&hapticVehicle){
                     if(s.seated&&!hapticRider.seated)hap(HA::VehicleIgnition,both);
                     if(s.running!=hapticRider.running)hap(s.running?(hapticRider.seated?HA::VehicleRestart:HA::VehicleStart):HA::VehicleStall,both);
-                    if(s.gear!=hapticRider.gear)hap(s.gear==1?HA::GearNeutral:!bike&&s.gear==0?HA::GearReverse:s.gear>hapticRider.gear?HA::GearUp:HA::GearDown,both);
+                    if(s.gear!=hapticRider.gear)hap(s.gear==1?HA::GearNeutral:!bike&&s.gear==0?HA::GearReverse:s.gear>hapticRider.gear?HA::GearUp:HA::GearDown,both,vehicles->RiderFourTrax()?.56f:1.f);
                     if(s.light!=hapticRider.light)hap(HA::VehicleLight,1u);
                     if(bike){if(s.clutch>.65f&&hapticRider.clutch<=.65f)hap(HA::ClutchIn,0u);
                         if(hapticRider.clutch-s.clutch>.25f&&s.clutch<.3f&&s.gear!=1)hap(HA::ClutchDrop,both,std::clamp(hapticRider.clutch-s.clutch,0.f,1.f));
@@ -3298,6 +3299,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     if(s.rpm>7600&&hapticRider.rpm<=7600)hap(HA::Redline,both);
                 }
                 if(s.running)hap(HA::EngineSteady,both,std::clamp(s.rpm/7800.f,0.f,1.f));
+                if(s.seated&&vehicles->Blowing())hap(HA::BercoRumble,both,.76f);
                 hapticRider=s;
             }else hapticRider={};
             hapticVehicle=groundVehicle;
@@ -3367,7 +3369,13 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                             supplied=ActivePlanetSoil->UsePoolTool(origin,{dir.x,dir.y,dir.z},tool);
                             if(mode==SoilProjectorMode::Wall&&supplied)matterTriggerArmed=false;
                         }else supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},snow);
-                    }else if(auto* target=building->MudAt(frame.toolExit->p))supplied=target->ProjectMatter(*frame.toolExit,snow);
+                    }else if(auto* target=building->MudAt(frame.toolExit->p)){
+                        Matter::SoilHistory material{};
+                        if(snow)material.snowFraction=1.;
+                        else if(frame.soilProjectorMode==SoilProjectorMode::Water)material.waterFraction=1.;
+                        else material.forgivingMudFraction=1.;
+                        supplied=target->ProjectMatter(*frame.toolExit,material);
+                    }
                     if(supplied)hap(HA::Projectile,1u,.4f);
                     nextMatterShot=now+.20;
                 }
@@ -3522,6 +3530,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(betaMode){
+            const auto* gt=vehicles?vehicles->RiderGT():nullptr;
+            const int gtWeather=gt?gt->Dashboard().state[GT94::Weather]:0;
+            if(gt){
+                if(!beforeGT)beforeGT=std::array<float,3>{atmosphere.skyMode,atmosphere.weatherRain,atmosphere.weatherSnow};
+                constexpr float modes[]={0.f,4.f,1.f,2.f,3.f};
+                atmosphere.skyMode=modes[gt->Dashboard().state[GT94::Clock]];
+                atmosphere.weatherSnow=gtWeather==2?1.f:0.f;
+                atmosphere.weatherRain=gtWeather==1||gtWeather==3?1.f:0.f;
+            }else if(beforeGT){
+                atmosphere.skyMode=(*beforeGT)[0];atmosphere.weatherRain=(*beforeGT)[1];atmosphere.weatherSnow=(*beforeGT)[2];
+                beforeGT.reset();
+            }
             // Only the analytic light uses this clock; leave vehicle and world time alone.
             if(frame.input.solarTime>=0.){
                 const double source=frame.input.solarTime,period=BetaSkyPeriod;
@@ -3565,7 +3585,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto eyePoint=frame.input.head.p;
             const float altitude=frame.input.earthSurface?frame.input.radialAir.w:float(building->Territory().Body().Altitude(
                 WorldPoint{eyePoint.x,eyePoint.y,eyePoint.z}+frame.input.headResidual));
-            const bool clear=mg2Review||frame.input.earthBareTerrain;
+            const bool clear=mg2Review||(gt?gtWeather==0:(frame.input.earthBareTerrain));
+            if(gt&&!clear)frame.input.weatherPhysicalIntensity=gtWeather==3?2.f:.9f;
             frame.input.earthGust=0.f;
             if(frame.input.earthBarrenKind&&!mg2Review){
                 const auto g=EarthGust::At(frame.input.weatherTime,frame.input.earthBarrenKind);
@@ -3664,12 +3685,19 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
             if((viewPresses&1u)||(driving90&&frame.input.Pressed(actions.noclip,1u)))
                 bigRedThirdPerson=!bigRedThirdPerson;
+            else vehicles->WheelView(bigRedThirdPerson);
+            if(auto* gt=vehicles->RiderGT())gt->Exterior(bigRedThirdPerson);
+            if(auto* truck=vehicles->RiderTruck())truck->Exterior(bigRedThirdPerson);
             vehicles->ExternalView(bigRedThirdPerson);
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
-                const auto stick=driving90?frame.input.Vector(actions.turn):
+                auto stick=(driving90||vehicles->RiderTour())?frame.input.Vector(actions.turn):
                     EarthFreeRoam()?vehicles->ObservationStick(frame.input):XMFLOAT2{};
+                if(vehicles->RiderFourTrax()){
+                    const auto look=frame.input.Vector(actions.turn);
+                    if(std::abs(look.x)>.2f||std::abs(look.y)>.2f)stick=look;
+                }
                 const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
                 bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
                     step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);
@@ -3681,9 +3709,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 if(driving90)right=vehicles->AdventureRight();
                 right=right*(1./right.Length());
                 const auto forward=cross(right,up);
-                const float distance=driving90?5.4f:4.5f;
+                const float distance=driving90?5.4f:vehicles->RiderTruck()?9.f:4.5f;
                 const float horizontal=distance*std::cos(bigRedOrbitPitch);
-                const auto offset=right*(horizontal*std::sin(bigRedOrbitYaw))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(bigRedOrbitYaw));
+                float orbitHeading=bigRedOrbitYaw;
+                if(vehicles->RiderTruck()||vehicles->RiderGT()){
+                    const auto heading=vehicles->RiderTruck()?vehicles->RiderTruck()->Heading():vehicles->RiderGT()->Heading();
+                    orbitHeading-=float(std::atan2(EarthGeo::Dot(heading,right),EarthGeo::Dot(heading,forward)));
+                }
+                const auto offset=right*(horizontal*std::sin(orbitHeading))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(orbitHeading));
                 const auto center=driving90?*observationFocus+right*.392+forward*.239-up*.70:*observationFocus-up*.65;
                 const auto eye=center+offset;
                 const auto view=XMMatrixLookAtLH(XMVectorZero(),

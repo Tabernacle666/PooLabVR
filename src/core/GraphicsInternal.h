@@ -243,6 +243,8 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 riverEye[MaxViews],riverAxes[3],riverBounds;
     XMUINT4 riverCells[640];
     XMFLOAT4 prairieEye[MaxViews],prairieAlong,prairieAcross;
+    XMFLOAT4 vehicleFinish,vehicleTyres,vehicleWeather;
+    XMUINT4 gt94Map[16];
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);
@@ -772,6 +774,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         std::array<D3D12_GPU_VIRTUAL_ADDRESS,4> urbanFootprint{};
         bool urbanFootprintValid{};
         RightHandTool rightTool{RightHandTool::Empty};
+        bool shovel{},loaded{};
         explicit operator bool()const{return left||right||orbit;}
     };
     struct PhosphorOrbitGpu {

@@ -46,7 +46,7 @@ struct AssetMaterial {
     uint32_t roughnessOverride{Invalid},authoringSlot{Invalid};
     uint64_t physicalMaterialId{};
     uint32_t profileInstalled{};
-    uint32_t viewRole{}; // functional view-model shader role, not physical composition
+    uint32_t viewRole{}; // view model 0..6, live vehicle finish 32..45
     // policy: structured reflection eligibility, dielectric F0, roughness floor, metallic ceiling
     XMFLOAT4 opticalPolicy{0.f,.04f,.04f,1.f};
     // Declared layered/extended properties; individual shader features use explicit support.
@@ -166,7 +166,7 @@ TextureData DecodeTexture(std::span<const std::byte>,TextureUse);
 TextureData TryLoadOverrideTexture(const std::filesystem::path&,TextureUse);
 TextureData LoadTexture(const std::wstring&,TextureUse);
 TextureData LoadPhotographicTexture(const std::wstring&,TextureUse);
-SceneData LoadSceneGLTF(const std::wstring&,bool keepMeshNodeNames=false,bool liveRig=false);
+SceneData LoadSceneGLTF(const std::wstring&,bool keepMeshNodeNames=false,bool liveRig=false,std::vector<uint32_t>* instanceNodes=nullptr);
 SceneData BuildEmergencySite();
 struct LiveRigOffsets {uint32_t mesh{},material{},node{},weight{};};
 LiveRigOffsets AppendLiveRig(SceneData& scene,const SceneData& source);

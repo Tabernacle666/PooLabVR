@@ -155,10 +155,14 @@ try {
                     Remove-Item Env:OASIS_MUNICIPAL_GLB -ErrorAction SilentlyContinue
                 }
                 if ($env:OASIS_EARTH_LEGACY -ne '1') {
+                    foreach ($kind in @('bike','bigred','gt94','f190')) {
+                        $asset = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle $kind
+                        [Environment]::SetEnvironmentVariable(('OASIS_'+$kind.ToUpperInvariant()+'_GLB'), $asset.Model, 'Process')
+                    }
                     $env:OASIS_90_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle aventure).Model
                     $env:OASIS_SPX_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle spx).Model
                 }
-                Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
+                if ($env:OASIS_EARTH_LEGACY -eq '1') { Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue }
             }
             if ($PlanetBenchmarkKm -gt 0 -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp

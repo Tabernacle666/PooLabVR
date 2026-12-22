@@ -45,7 +45,7 @@ class NativeMudTerrain {
     uint32_t forgivingClodMaterial_{Invalid};
     uint32_t mudMaterial_{Invalid},stripMaterial_{Invalid},firmMaterial_{Invalid},clodMesh_{Invalid};
     std::vector<SoilSprayBlock> sprayBlocks_;
-    struct MatterPulse {Pose aim;bool snow;};
+    struct MatterPulse {Pose aim;Matter::SoilHistory history;};
     std::optional<MatterPulse> matterPulse_;
     std::array<uint32_t,2> organicClodMaterials_{Invalid,Invalid};
     // Frame-local instance stream. A flying clod is not a territorial tile.
@@ -172,7 +172,8 @@ class NativeMudTerrain {
                 const uint32_t total=uint32_t(samples);
                 const float radius=float(p.Radius());
                 const float grain=supplied?std::min(.022f,radius/std::cbrt(float(total))):radius/std::cbrt(float(total));
-                const XMFLOAT3 tint=kind==1u?XMFLOAT3{.55f,.40f,.23f}:kind==2u?XMFLOAT3{.87f,.91f,.94f}:
+                const XMFLOAT3 tint=p.history.waterFraction>.5?XMFLOAT3{.33f,.69f,.93f}:
+                    p.history.mossFraction>.5?XMFLOAT3{.12f,.46f,.04f}:kind==1u?XMFLOAT3{.55f,.40f,.23f}:kind==2u?XMFLOAT3{.87f,.91f,.94f}:
                     kind==3u?XMFLOAT3{.27f,.17f,.085f}:p.history.forgivingMudFraction>=.5?
                         XMFLOAT3{.205f,.137f,.078f}:XMFLOAT3{.145f,.085f,.045f};
                 const float floor=float(y_+surface_.Height(p.p));
@@ -898,19 +899,17 @@ public:
     // Aim is already in the permanent metric world frame of the campus.
     // The single pulse is consumed after integrating the preceding interval:
     // a newly launched packet must not age by time before its creation.
-    bool ProjectMatter(Pose aim,bool snow){
+    bool ProjectMatter(Pose aim,Matter::SoilHistory history){
         if(matterPulse_||!std::isfinite(aim.p.x)||!std::isfinite(aim.p.y)||!std::isfinite(aim.p.z)||
            !Intersects(aim.p,0.f)||!patch_.InMatterDomain(patch_.Key({double(aim.p.x)-x_,double(aim.p.z)-z_})))return false;
-        matterPulse_=MatterPulse{aim,snow};return true;
+        matterPulse_=MatterPulse{aim,history};return true;
     }
 private:
     // Four compact bulk packets form one 32-litre pulse. Their real volume
     // reaches the same columns queried by the FourTrax wheels and blade.
-    void EmitMatter(Pose aim,bool snow){
+    void EmitMatter(Pose aim,Matter::SoilHistory history){
         const auto position=aim.p;
         const auto model=Matrix(aim);
-        Matter::SoilHistory history{};
-        if(snow)history.snowFraction=1.;else history.forgivingMudFraction=1.;
         constexpr float speed=10.f;
         constexpr double packetVolume=.008,footprint=.25;
         for(unsigned i=0;i<4;++i){
@@ -1011,7 +1010,7 @@ public:
         const auto viewerPage=PageAt(viewer.x,viewer.z);
         const auto t0=GetTickCount64();
         mobility_.Step(dt);
-        if(matterPulse_){const auto pulse=*matterPulse_;matterPulse_.reset();EmitMatter(pulse.aim,pulse.snow);}
+        if(matterPulse_){const auto pulse=*matterPulse_;matterPulse_.reset();EmitMatter(pulse.aim,pulse.history);}
         const auto t1=GetTickCount64();
         PublishClods(graphics);
         const auto t2=GetTickCount64();
