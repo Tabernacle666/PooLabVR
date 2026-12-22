@@ -3,6 +3,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <locale>
 
 namespace OASIS::VehicleLab {
 struct VehicleLook {
@@ -30,18 +31,29 @@ struct VehicleLook {
 
 struct SeatAdjustment {
     std::filesystem::path file;
-    double forward{},height{};
+    double forward{},height{},lateral{};
+    int tiltDeg{};
     bool dirty{};
-    void Load(const std::filesystem::path& path){
+    void Load(const std::filesystem::path& path,const std::filesystem::path& legacy={}){
         file=path;
-        double z,h;
-        if(std::ifstream(file)>>z>>h && std::abs(z)<=.30 && std::abs(h)<=.25){
-            forward=z;height=h;
-        }
+        std::ifstream in(file);
+        const bool migrate=!in&&!legacy.empty()&&legacy!=path;
+        if(migrate)in.open(legacy);
+        in.imbue(std::locale::classic());
+        double z,h,x=0.;
+        int angle=0;
+        if(!(in>>z>>h)||!std::isfinite(z)||!std::isfinite(h)||std::abs(z)>.30||std::abs(h)>.25)return;
+        if(!(in>>x>>angle)||!std::isfinite(x)||std::abs(x)>.20||angle< -12||angle>12){x=0.;angle=0;}
+        forward=z;height=h;lateral=x;tiltDeg=angle;
+        dirty=migrate;
+        if(dirty)Save();
     }
-    bool Set(int z,int h){
-        if(std::lround(forward*100)==z&&std::lround(height*100)==h)return false;
-        forward=z/100.;height=h/100.;
+    bool Set(int z,int h,int x=0,int angle=0){
+        z=std::clamp(z,-30,30);h=std::clamp(h,-25,25);
+        x=std::clamp(x,-20,20);angle=std::clamp(angle,-12,12);
+        if(std::lround(forward*100)==z&&std::lround(height*100)==h&&
+           std::lround(lateral*100)==x&&tiltDeg==angle)return false;
+        forward=z/100.;height=h/100.;lateral=x/100.;tiltDeg=angle;
         dirty=true;
         return true;
     }
@@ -50,7 +62,8 @@ struct SeatAdjustment {
         std::error_code ec;
         std::filesystem::create_directories(file.parent_path(),ec);
         std::ofstream out(file);
-        out<<forward<<' '<<height<<'\n';
+        out.imbue(std::locale::classic());
+        out<<forward<<' '<<height<<' '<<lateral<<' '<<tiltDeg<<'\n';
         out.close();
         if(!out)return false;
         dirty=false;

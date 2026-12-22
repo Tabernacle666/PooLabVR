@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthAtlas.h"
+#include "CanadaPlaces.h"
 #include <algorithm>
 #include <vector>
 #include <string>
@@ -38,12 +39,25 @@ struct Knot {
 struct Board {
     size_t index;
     std::string legend;
-    enum Kind {Shield,Freeway,Guide} kind;
+    enum Kind {Shield,Freeway,Guide,Services} kind;
+    std::string second{};
+};
+struct Destination {const Place* place;double station;};
+struct Village {
+    WorldPoint p{},along{},side{};
+    static constexpr double forecourt=21.,depth=36.;
+    bool Lot(WorldPoint relative)const{
+        const auto r=relative-p;
+        const double right=-EarthGeo::Dot(r,side);
+        return right>=0.&&right<=depth&&std::abs(EarthGeo::Dot(r,along))<=forecourt;
+    }
 };
 struct Span {size_t first,last;double radius;bool branch;};
 struct Network {
     std::vector<Knot> main,branches;
     std::vector<Board> boards;
+    std::vector<Destination> destinations;
+    Village village{};
     std::vector<size_t> bores;
     std::vector<double> branchStations;
     std::vector<std::pair<double,double>> crossings;
@@ -94,6 +108,63 @@ struct Network {
             }
         }
     }
+    void Guideposts(){
+        for(const auto& place:places){
+            const auto centre=EarthGeo::Direction(place.latitude,-place.west)*Planet::Radius;
+            double best=15000.*15000.,station=-1.;
+            for(size_t i=1;i<main.size();++i){
+                const auto& a=main[i-1];const auto& b=main[i];
+                const auto r=centre-a.p;
+                if(EarthGeo::Dot(r,r)>best+800000.)continue;
+                const auto d=b.p-a.p;
+                const double t=std::clamp(EarthGeo::Dot(r,d)/EarthGeo::Dot(d,d),0.,1.);
+                const auto v=r-d*t;
+                const double dist=EarthGeo::Dot(v,v);
+                if(dist<best){best=dist;station=std::lerp(a.station,b.station,t);}
+            }
+            if(station>=0.)destinations.push_back({&place,station});
+        }
+        std::sort(destinations.begin(),destinations.end(),[](auto a,auto b){return a.station<b.station;});
+        // Queue confirmations downstream of junctions and towns. Keep a
+        // clear interval round regulatory signs, structures and exit warnings.
+        std::vector<double> confirmations{220.};
+        for(auto& b:boards)if(b.legend.starts_with("SORTIE "))confirmations.push_back(main[b.index].station+600.);
+        for(auto& d:destinations)if(d.station>500.)confirmations.push_back(d.station+1500.);
+        std::sort(confirmations.begin(),confirmations.end());
+        std::vector<double> occupied;
+        for(auto& b:boards)occupied.push_back(main[b.index].station);
+        std::sort(occupied.begin(),occupied.end());
+        size_t next=0,city=0,obstruction=0;
+        double last=-30000.;
+        for(size_t i=1;i+1<main.size();++i){
+            const auto& k=main[i];
+            if(k.station<220.||k.station-last<4500.||k.flags&(Bridge|Ferry|Ramp|Tunnel))continue;
+            if(k.station-last<30000.&&(next==confirmations.size()||confirmations[next]>k.station))continue;
+            while(obstruction<occupied.size()&&occupied[obstruction]<k.station-75.)++obstruction;
+            if(obstruction<occupied.size()&&occupied[obstruction]<k.station+75.)continue;
+            while(city<destinations.size()&&destinations[city].station<k.station+1000.)++city;
+            if(city==destinations.size())break;
+            const auto line=[&](size_t j){
+                return std::string(destinations[j].place->name)+" "+std::to_string(
+                    std::lround((destinations[j].station-k.station)/1000.));
+            };
+            size_t far=city+1;
+            while(far<destinations.size()&&!destinations[far].place->major)++far;
+            if(far==destinations.size())far=city+1;
+            boards.push_back({i,line(city),Board::Guide,far<destinations.size()?line(far):""});
+            last=k.station;
+            while(next<confirmations.size()&&confirmations[next]<=last+4500.)++next;
+        }
+        const auto at=[&](double s){
+            return size_t(std::lower_bound(main.begin(),main.end(),s,
+                [](const Knot& k,double t){return k.station<t;})-main.begin());
+        };
+        const size_t i=at(82.);
+        const auto d=UnitVector(main[i+1].p-main[i-1].p);
+        village={main[i].p,d,Across(d,main[i].p)};
+        boards.push_back({at(58.),"SEPT-ILES",Board::Guide});
+        boards.push_back({i,"",Board::Services});
+    }
     void Load(const std::filesystem::path& file){
         std::ifstream in(file,std::ios::binary);
         auto read=[&](auto& record){
@@ -137,7 +208,7 @@ struct Network {
         double last=-30000.;
         for(size_t i=1;i<n;++i){
             const auto& k=main[i];
-            if(!k.number||k.station<55.||k.flags&(Bridge|Ferry|Ramp|Tunnel))continue;
+            if(!k.number||k.station<128.||k.flags&(Bridge|Ferry|Ramp|Tunnel))continue;
             if(k.station-last<(k.number==number?20000.:350.))continue;
             boards.push_back({i,std::to_string(k.number),k.flags&Motorway?Board::Freeway:Board::Shield});
             number=k.number;last=k.station;
@@ -165,15 +236,17 @@ struct Network {
                 boards.push_back({size_t(it-main.begin()),"SORTIE "+tag,Board::Guide});
             }
         }
+        if(main.back().station<1000.||main.size()<4)throw std::runtime_error("Incomplete NRN itinerary");
+        Guideposts();
         std::sort(boards.begin(),boards.end(),[](const auto& a,const auto& b){return a.index<b.index;});
         size_t keep=0;
         for(size_t i=0;i<boards.size();++i){
-            if(keep&&main[boards[i].index].station-main[boards[keep-1].index].station<35.)continue;
+            if(boards[i].kind!=Board::Services&&keep&&boards[keep-1].kind!=Board::Services&&
+               main[boards[i].index].station-main[boards[keep-1].index].station<35.)continue;
             if(keep!=i)boards[keep]=std::move(boards[i]);
             ++keep;
         }
         boards.resize(keep);
-        if(main.back().station<1000.||main.size()<4)throw std::runtime_error("Incomplete NRN itinerary");
         if(in.peek()!=std::char_traits<char>::eof())throw std::runtime_error("Trailing NRN data");
     }
 };
@@ -201,7 +274,7 @@ struct Site {
     Bay bay{};
     double width=halfWidth;
     unsigned flags{};
-    bool bridge{},dock{},island{},parking{};
+    bool bridge{},dock{},island{},parking{},inTown{};
     bool Snow()const{return height>=snowLine&&Distance()<=250.&&end<=0.&&!bridge;}
     double Distance()const{return std::abs(lateral);}
     bool Paved()const{return parking||(!(flags&Ferry)&&end<=1.e-6&&Distance()<=width);}
@@ -295,6 +368,10 @@ inline Site At(WorldPoint relative){
         if(s.station==0.)s.station=branch.station;
         s.end=branch.end;s.flags=Ramp;s.bridge=s.dock=false;
         return s;
+    }
+    if(touring&&s.station<230.&&s.end<15.&&s.Distance()<50.){
+        s.inTown=true;
+        s.parking=network.village.Lot(pos);
     }
     if(s.Distance()<200.&&!(s.flags&(Ferry|Tunnel))){
         const auto& stopsHere=Laybys();

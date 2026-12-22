@@ -33,6 +33,12 @@ uint EarthPaint(float biome){
         case 78:return 0x01989F9Au; // Galvanized steel
         case 79:return 0x01004385u; // Autoroute
         case 80:return 0x01706B65u; // Blasted bedrock
+        case 81:return 0x01263942u; // storefront glass
+        case 82:return 0x013C4145u; // shingles
+        case 83:return 0x01915D4Bu; // brick
+        case 84:return 0x01B69A66u; // window
+        case 85:return 0x01FFC271u; // sodium
+        case 86:return 0x01EFF4DBu; // fluorescent
         default:return 0x00659B56u;
     }
 }
@@ -85,7 +91,7 @@ float3 EarthBarrenColor(float biome,float2 uv,out float rough){
         return lerp(float3(.074f,.072f,.070f),float3(.29f,.253f,.218f),rockBlock)*
             (1.f-.43f*seam-.21f*drill);
     }
-    if(biome>=74.5f&&biome<79.5f){
+    if(biome>=74.5f&&biome<86.5f){
         rough=round(biome)==78.f?.55f:.88f;
         return EarthTint(EarthPaint(biome));
     }

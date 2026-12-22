@@ -12,7 +12,7 @@ using ShaderLoader=std::function<std::vector<std::byte>(const wchar_t*)>;
 struct Publication {
     std::vector<ComPtr<ID3D12Resource>> uploads,retiredBlas,retiredGrass;
     ComPtr<ID3D12Resource> renderCenters,traceTranslations;
-    ComPtr<ID3D12Resource> previousInstances,previousPartitions,previousOverrides;
+    ComPtr<ID3D12Resource> previousInstances,previousPartitions;
     std::vector<uint32_t> retiredBlocks,retiredRows;
     uint32_t translationCount{};
     uint64_t writeSlots{},operationSlots{};
@@ -88,11 +88,19 @@ class GpuForest {
     std::multimap<uint64_t,ComPtr<ID3D12Resource>> grassFree_;
     std::vector<uint32_t> grassGroupUse_;
     ComPtr<ID3D12Resource> grassOverrides_,grassSizes_,grassRefs_,grassScratch_,grassDemand_,grassDestinations_;
-    SparseGpuArena grassAffectedArena_,grassMergedArena_;
+    SparseGpuArena grassAffectedArena_,grassMergedArena_,grassDemandArena_;
+    // Unedited plants have a zero override. Only touched virtual tiles own VRAM.
+    std::map<uint32_t,ComPtr<ID3D12Heap>> grassOverrideTiles_;
     // One sparse row per edited partition, not per instance or world tile.
     std::vector<uint32_t> freeGrassPartitions_;
     uint32_t grassPartitions_{},lastGrassDemand_{};
     uint64_t lastGrassBinding_{};
+    // Interactive groups are an appended palette with no traversal nodes.
+    // Only DAG groups can set a partition bit in ForestSelect.
+    uint32_t TraversedGroups()const{
+        return uint32_t(catalog_.groups.size()-catalog_.grassAuxiliaryOrigins.size());
+    }
+    uint64_t PartitionWords()const{return (uint64_t(TraversedGroups())+31u)/32u;}
     uint64_t GrassMergedStride()const{
         return uint64_t(catalog_.grassSourceGroupCount)+GrassAffectedStride()-1u;
     }

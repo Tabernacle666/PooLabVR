@@ -54,7 +54,37 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
             if(hi<x)left[l++]=v;else next[n++]=v;
             u=v;
         }
-        fan(left,l,color);
+        if(color<0.f){
+            // Longitudinal cuts across the right verge. The apron and
+            // sidewalk share an edge, so no coplanar overlays are needed.
+            const auto strip=[&](double lo,double hi,float mat){
+                auto poly=left,tmp=left;
+                int m=l;
+                for(int plane=0;plane<2&&m;++plane){
+                    const auto dist=[&](const V& v){
+                        const double u=EarthGeo::Dot(v.p-center-Canada::network.village.p,Canada::network.village.along);
+                        return plane==0?u-lo:hi-u;
+                    };
+                    int nout=0;auto prev=poly[m-1];
+                    for(int j=0;j<m;++j){
+                        const auto cur=poly[j];const double a0=dist(prev),a1=dist(cur);
+                        if((a0>=0.)!=(a1>=0.)){
+                            const double t=a0/(a0-a1);
+                            tmp[nout++]={prev.p+(cur.p-prev.p)*t,std::lerp(prev.x,cur.x,t),0.};
+                        }
+                        if(a1>=0.)tmp[nout++]=cur;
+                        prev=cur;
+                    }
+                    m=nout;poly=tmp;
+                }
+                fan(poly,m,mat);
+            };
+            constexpr double span=Canada::Village::forecourt;
+            strip(-span,span,67.f);
+            const float verge=color== -1.f?0.f:68.f;
+            strip(-1000.,-span,verge);
+            strip(span,1000.,verge);
+        }else fan(left,l,color);
         if(hits==2&&roadSite.bridge&&!roadSite.dock&&std::abs(x)==roadSite.width){
             const auto a0=cut[0],b0=cut[1],up=(a0-center)*(1./Planet::Radius);
             const auto a1=a0+up*.68,b1=b0+up*.68;
@@ -65,13 +95,21 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
     };
     if(roadSite.end>-100.)clip(0.,0.f,true);
     const double edge=roadSite.width;
-    clip(-edge,0.f);
+    // Clip the station apron and two sidewalk strips into the same native
+    // triangles as the 138. Leave the access open through the right sidewalk.
+    const bool town=Canada::touring&&roadSite.station<215.&&roadSite.end<20.;
+    if(town){
+        clip(-Canada::Village::depth,0.f);
+        clip(-edge-1.65,-1.f);
+        clip(-edge,-2.f);
+    }else clip(-edge,0.f);
     if(roadSite.dock){clip(edge,19.f);fan(q,count,0.f);return;}
     clip(-edge+.85,67.f);clip(-edge+1.02,74.f);
     if(!(roadSite.flags&Canada::Ramp)){
         clip(-.085,67.f);clip(.085,roadSite.flags&Canada::Motorway?74.f:73.f);
     }
     clip(edge-1.02,67.f);clip(edge-.85,74.f);clip(edge,67.f);
+    if(town)clip(edge+1.65,68.f);
     const auto* lot=roadSite.layby;
     if(!lot||!count){fan(q,count,0.f);return;}
     // Split the remaining roadside polygon in the parking area's own frame.

@@ -2484,7 +2484,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }else if(ec)persistVehicles=false;
             if(!persistVehicles)DiagnosticLine("vehicle_poses=read_failed_original_preserved\r\n");
         }
-        if(!automated)vehicles->LoadSeat(profileFolder/"vehicle-seat.ini");
+        if(!automated)vehicles->LoadSeat((profile.StorageFile().empty()?profileFolder:profile.StorageFile().parent_path())/"vehicle-seat.ini",
+            profileFolder/"vehicle-seat.ini");
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
@@ -2711,7 +2712,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     double skyClock=0.,previousSkySource=-1.;
     if(betaNight)atmosphere.skyMode=3.f;
     else if(betaSun)atmosphere.skyMode=1.f;
-    else if(BridgeTrial::enabled){atmosphere.skyMode=4.f;atmosphere.skyHour=18.25f;}
+    else if(BridgeTrial::enabled||Canada::touring){
+        atmosphere.skyMode=Canada::touring?0.f:4.f;
+        atmosphere.skyHour=18.25f;
+    }
     float previousSkyHour=atmosphere.skyHour;
     float previousSkyMode=atmosphere.skyMode;
     double cycleSkyClock=0.;

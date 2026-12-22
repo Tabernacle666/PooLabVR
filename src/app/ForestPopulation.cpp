@@ -88,7 +88,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(keno&&(!KenogamiSurvey::Wooded(geo)||(relative-KenogamiSurvey::Centre()).Length()<12.))continue;
                 if(BridgeTrial::ClearPlant(stock.body,relative))continue;
                 corridor=Canada::At(relative);
-                if(corridor.Paved()||corridor.bay!=Canada::Bay::None||
+                if(corridor.inTown||corridor.Paved()||corridor.bay!=Canada::Bay::None||
                    Pavement::At(relative+stock.body.center,stock.body)!=Pavement::Bed::Native)continue;
                 if(corridor.Verge()){
                     const auto zone=corridor.Habitat();
@@ -288,7 +288,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     const auto geo=ActiveEarthAtlas->At(relative);
                     if(BridgeTrial::ClearPlant(stock.body,relative))continue;
                     const auto site=Canada::At(relative);
-                    if(!geo.Grass()||site.Paved()||site.bay!=Canada::Bay::None||site.Snow()||site.Distance()<11.)continue;
+                    if(!geo.Grass()||site.inTown||site.Paved()||site.bay!=Canada::Bay::None||site.Snow()||site.Distance()<11.)continue;
                     if(site.Verge()&&site.Habitat()==Canada::Zone::Muskeg)continue;
                     const auto street=Pavement::At(relative+stock.body.center,stock.body);
                     if(street!=Pavement::Bed::Native&&street!=Pavement::Bed::Grass)continue;

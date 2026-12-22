@@ -8,7 +8,7 @@ namespace OASIS::Road94 {
 // The ink material alone has a retroreflective lobe in scene.hlsl.
 constexpr float Red=75,Green=76,Ink=77,Steel=78,Blue=79,White=74;
 enum class Plate { Stop,Route,Autoroute,Destination };
-struct Sign {double station,z;Plate plate;std::string_view legend;bool quebec=true;};
+struct Sign {double station,z;Plate plate;std::string_view legend;bool quebec=true;std::string_view second{};};
 constexpr Sign Signs[]{
     {25.,-4.95,Plate::Route,"155"},
     {51.,-4.95,Plate::Stop,"ARRET"},
@@ -31,12 +31,15 @@ inline std::string_view Strokes(char c){
         "00094958665505 3560","681919080615455461501001","0969 3930","090110506169","093069",
         "0901336169","0960 0069","093569 3530","09690060"
     };
+    if(c=='-')return "1555";
     return c>='0'&&c<='9'?digits[c-'0']:c>='A'&&c<='Z'?letters[c-'A']:"";
 }
 template<class Emit> void Board(const Sign& sign,Emit emit){
     const bool stop=sign.plate==Plate::Stop,guide=sign.plate==Plate::Destination;
-    const double w=guide?1.26:stop?.45:.405,h=guide?.34:stop?.45:.47;
-    const double y=1.94,cut=stop?w*(2.-std::sqrt(2.)):.037;
+    const bool pair=!sign.second.empty();
+    const double w=guide?std::max(1.26,.118*double(std::max(sign.legend.size(),sign.second.size()))+.16):stop?.45:.405;
+    const double h=pair?.65:guide?.34:stop?.45:.47;
+    const double y=pair?2.28:1.94,cut=stop?w*(2.-std::sqrt(2.)):.037;
     const float ground=stop?Red:sign.plate==Plate::Autoroute?Blue:Green;
     // Local X points along traffic. Horizontal reading direction is -Z.
     const auto p=[&](double u,double v,double x){return WorldPoint{sign.station+x,y+v,sign.z-u};};
@@ -48,7 +51,7 @@ template<class Emit> void Board(const Sign& sign,Emit emit){
         tri(p(u,v,x),p(a,v,x),p(a,b,x),mat);tri(p(u,v,x),p(a,b,x),p(u,b,x),mat);
     };
     for(int side=guide?-1:0;side<=(guide?1:0);side+=2){
-        const double u=.77*side;
+        const double u=.61*w*side;
         for(int j=0;j<6;++j){
             const auto point=[&](int n,double height){
                 const double a=n*1.0471975511966;
@@ -93,12 +96,16 @@ template<class Emit> void Board(const Sign& sign,Emit emit){
         rect(u-.045,.195,u+.045,.21,-.010,White);
     }
     if(sign.legend.empty())return;
-    const double advance=(2.*w-(guide?.23:stop?.17:.14))/double(sign.legend.size());
-    const double height=std::min(guide?.36:stop?.23:.32,advance*1.52);
-    const double baseline=guide||(!stop&&!sign.quebec)?-.5*height:stop?-.125:-.31;
-    for(size_t i=0;i<sign.legend.size();++i){
-        const double center=(double(i)+.5-.5*double(sign.legend.size()))*advance;
-        const auto line=Strokes(sign.legend[i]);
+    const auto row=[&](std::string_view text,double centreY){
+      const double advance=(2.*w-(guide?.23:stop?.17:.14))/double(std::max(sign.legend.size(),sign.second.size()));
+      const double height=std::min(guide?.36:stop?.23:.32,advance*1.52);
+      const double baseline=guide||(!stop&&!sign.quebec)?centreY-.5*height:stop?-.125:-.31;
+      const auto gap=text.rfind(' ');
+      for(size_t i=0;i<text.size();++i){
+        const double cell=pair&&gap!=std::string_view::npos&&i>gap?
+            double(std::max(sign.legend.size(),sign.second.size())-text.size()+i):double(i);
+        const double center=(cell+.5-.5*double(std::max(sign.legend.size(),sign.second.size())))*advance;
+        const auto line=Strokes(text[i]);
         bool drawing=false;double u=0,v=0;
         for(size_t n=0;n<line.size();){
             if(line[n]==' '){drawing=false;++n;continue;}
@@ -110,7 +117,10 @@ template<class Emit> void Board(const Sign& sign,Emit emit){
         if(stop&&sign.legend=="ARRET"&&i==3){
             stroke(center-.036,.15,center,.184,.019,Ink);stroke(center,.184,center+.036,.15,.019,Ink);
         }
-    }
+      }
+    };
+    row(sign.legend,pair?.27:0.);
+    if(pair)row(sign.second,-.27);
 }
 // Section of galvanized W-beam facing traffic, with one post every 4 m.
 template<class Emit> void Rail(double s,Emit emit){

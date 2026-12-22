@@ -90,6 +90,17 @@ template<TourRig Kind> class CanadaSession {
         if constexpr(gt){
             driver.Animate(nodes,road,d,dt);
             Rotate("STEERING",0,0,physical?-7.854*rig.input.steer:-1.18*driver.wheel);
+            // Parent space, +Z towards the driver. Rotate the column arm
+            // about its lower joint, then carry the steered hub with it.
+            if(const auto it=ids.find("STEERING");it!=ids.end()){
+                const auto i=it->second;
+                const auto arm=XMVectorSet(0,.16f,.36f,0);
+                const auto joint=XMVectorSubtract(XMLoadFloat3(&original[i].pose.p),arm);
+                const auto tilt=XMQuaternionRotationRollPitchYaw(-float(driver.console.tiltDeg)*XM_PI/180.f,0,0);
+                auto& hub=nodes[i].pose;
+                XMStoreFloat3(&hub.p,XMVectorAdd(joint,XMVector3Rotate(arm,tilt)));
+                XMStoreFloat4(&hub.q,XMQuaternionMultiply(XMLoadFloat4(&hub.q),tilt));
+            }
             display.Show(driver.visible,rig,d.gear,Running()&&rig.input.device&&!rig.input.pad);
             blades.Sweep(nodes,wipe);
             for(const auto& side:blades.parts)for(auto id:side)driver.visible[id]=wipers||wipe>0.||rig.input.device;
@@ -239,9 +250,11 @@ public:
     static constexpr bool SupportsHandLamp=false;
     WorldPoint Heading()const{return road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);}
     GT94::Navigator& Navigation() requires(gt){return driver.nav;}
-    void SeatOffsets(double z,double h) requires(gt){
+    void SeatOffsets(double z,double h,double x,int tiltDeg) requires(gt){
         driver.console.forwardCm=int(std::lround(z*100.));
         driver.console.heightCm=int(std::lround(h*100.));
+        driver.console.lateralCm=int(std::lround(x*100.));
+        driver.console.tiltDeg=tiltDeg;
     }
     const GT94::Console& Dashboard()const{return driver.console;}
     XMFLOAT2 PadLook()const{return {float(rig.input.lookX),float(rig.input.lookY)};}

@@ -21,7 +21,7 @@ cbuffer ForestFrame : register(b0){
     uint4 ptlas; // variant count, first grass group, partitions, serial
     float4 flora; // affected stride, source group count, fern and fruit densities
     uint4 changedFixedFrom[8]; // lowest changed variant+1 per model, zero if unchanged
-    uint4 changedMergedModels; // x: models whose merged cut/address changed
+    uint4 changedMergedModels; // x: changed models, y: groups with traversal nodes
     float4 fogAir,fogOptics; // same spherical extinction as primary rays
     float4 herdX,herdZ,herdClock;
 };
@@ -46,7 +46,7 @@ RWStructuredBuffer<uint> mergedDemand : register(u8); // group-word major, parti
 RWStructuredBuffer<uint> grassMerged : register(u9);
 uint GrassWords(){return asuint(flora.x)-1u;}
 uint GrassBase(float slot){return (uint(slot)-1u)*(GrassWords()+asuint(flora.y));}
-uint DemandWords(){return (counts.z+31u)/32u;}
+uint DemandWords(){return (changedMergedModels.y+31u)/32u;}
 uint DemandIndex(uint partition,uint word){return word*ptlas.z+partition;}
 
 StructuredBuffer<float3> renderCenters:register(t7);
@@ -218,8 +218,12 @@ void RequestMerged(Instance i,uint model,float poseEnvelope,uint affectedBase,ui
     const uint part=ForestPartitionId(i);
     uint base=0;
     if(affectedBase!=Invalid)base=GrassBase(partitions[part].hi.w);
-    for(uint g=0;g<counts.y;++g){
-        Geometry geo=geos[g];if(geo.a.x!=model)continue;
+    // Catalogue geometry is grouped by model. A new species must not
+    // increase the traversal cost of every unrelated plant.
+    const uint first=blasCache[model*2u+1u].w;
+    const uint endGeometry=model+1u<counts.w?blasCache[(model+1u)*2u+1u].w:counts.y;
+    for(uint g=first;g<endGeometry;++g){
+        Geometry geo=geos[g];
         uint node=geo.b.x,end=node+geo.b.z;
         while(node<end){
             Node n=nodes[node];
@@ -373,7 +377,7 @@ void ForestPartitionAggregate(uint3 tid:SV_DispatchThreadID){
 }
 [numthreads(128,1,1)]
 void ForestResolveMergedDemand(uint3 tid:SV_DispatchThreadID){
-    uint g=tid.x;if(g>=counts.z)return;
+    uint g=tid.x;if(g>=changedMergedModels.y)return;
     if((groupDemand[counts.z+g/32u]&(1u<<(g%32u)))!=0)
         InterlockedMax(groupDemand[g],1u);
 }

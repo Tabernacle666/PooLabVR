@@ -11,6 +11,7 @@
 #include "EarthSoilMesh.h"
 #include "TunnelShell.h"
 #include "Road94.h"
+#include "Departure94.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include <future>
@@ -467,12 +468,17 @@ class SurfaceSupply {
         };
         const auto along=axis(i),up=Canada::UnitVector(k.p),side=Canada::Across(along,up);
         if(board){
+            if(board->kind==Canada::Board::Services){
+                Departure94::Build(Canada::network.village,base,face);
+                return;
+            }
             const auto plate=board->kind==Canada::Board::Guide?Road94::Plate::Destination:
                 board->kind==Canada::Board::Freeway?Road94::Plate::Autoroute:Road94::Plate::Route;
             const auto width=Canada::At(k.p).width;
-            const auto origin=base(k.p-side*(width+2.2));
+            const auto span=std::max(board->legend.size(),board->second.size());
+            const auto origin=base(k.p-side*(width+std::max(2.2,1.25+.118*double(span))));
             const auto point=[&](WorldPoint v){return origin+along*v.x+up*v.y+side*v.z;};
-            Road94::Board({0.,0.,plate,board->legend,EarthGeo::Geographic(k.p).lon> -74.39},
+            Road94::Board({0.,0.,plate,board->legend,EarthGeo::Geographic(k.p).lon> -74.39,board->second},
                 [&](WorldPoint a,WorldPoint b,WorldPoint c,float mat){face(point(a),point(b),point(c),mat);});
             return;
         }
@@ -615,11 +621,18 @@ class SurfaceSupply {
                 if(!data)data=std::make_shared<Cell>();
                 data->source.push_back({a,b,c});
             });
+            // The anchor can fall into a cell with no triangle centroid.
+            // Give it an owner even then, including after a detail rebuild.
+            for(const auto& fixture:fixtures){
+                auto& data=cells[fixture.first];
+                if(!data)data=std::make_shared<Cell>();
+            }
             size_t count=0,block=0;
             for(auto& [cell,data]:cells){
-                if(count+data->source.size()>4096u){++block;count=0;}
+                const auto cost=std::max<size_t>(1,data->source.size());
+                if(count+cost>4096u){++block;count=0;}
                 if(!count)modified[block]=std::make_shared<Block>();
-                count+=data->source.size();
+                count+=cost;
                 renderCell(cell,*data);(*index)[cell]=block;
                 modified.at(block)->emplace(cell,std::move(data));
             }

@@ -64,7 +64,7 @@ struct Gt94Driver {
     }
     void Reset(const PlanetRoad& road){
         held=0;wheel=lift=releaseTime=0.;
-        nav={};console={};console.selected=GT94::MapTile;console.state[GT94::Lights]=1;
+        nav={};console={};console.selected=GT94::MapTile;console.state[GT94::Lights]=Canada::touring?2:1;
         trip={};factor=1.;
         const auto loc=Canada::At(road.origin-road.surface.body.center);
         station=loc.station;onRoute=loc.Distance()<250.;

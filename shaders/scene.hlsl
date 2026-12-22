@@ -1600,6 +1600,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             base*=1.f-.19f*sheen;
         }
     }
+    if(earthSoil&&i.uv1.y>=83.5f&&i.uv1.y<86.5f){
+        const float finish=round(i.uv1.y);
+        emission+=finish==85.f?float3(3.f,1.44f,.37f):
+                  finish==86.f?float3(1.6f,1.69f,1.4f):float3(.28f,.166f,.066f);
+    }
     float3 color=base*(.026+.018*saturate(SkyVertical(n)))*occlusion*SkyAmbient()+emission;
     if(barren){
         const bool snow=(EarthPaint(i.uv1.y)>>24)==Earth_Neige;

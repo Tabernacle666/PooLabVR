@@ -20,8 +20,12 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
     Cuts result;
     result.models.resize(catalog.modelCount);
     result.groupGeometry.assign(catalog.groups.size(),Invalid);
+    Check(std::is_sorted(catalog.geometry.begin(),catalog.geometry.end(),
+        [](const Geometry& a,const Geometry& b){return a.species<b.species;}),"forest catalogue model order");
     for(uint32_t species=0;species<catalog.modelCount;++species){
         auto& sp=result.models[species];sp.first=uint32_t(result.variants.size());
+        sp.firstGeometry=uint32_t(std::lower_bound(catalog.geometry.begin(),catalog.geometry.end(),species,
+            [](const Geometry& geo,uint32_t model){return geo.species<model;})-catalog.geometry.begin());
         uint32_t depth=0;bool found=false;
         float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};
         for(const auto& geo:catalog.geometry)if(geo.species==species&&geo.pad[1]==0){
@@ -99,7 +103,7 @@ std::vector<std::array<uint32_t,4>> Cuts::Metadata()const{
     for(size_t i=0;i<models.size();++i){
         const auto& m=models[i];
         for(int d=0;d<4;++d)words[2*i][d]=std::bit_cast<uint32_t>(m.sphere[d]);
-        words[2*i+1]={m.first,m.count,m.mergedIndex,0};
+        words[2*i+1]={m.first,m.count,m.mergedIndex,m.firstGeometry};
         const size_t bounds=models.size()*2+variants.size()+i*2;
         for(int d=0;d<4;++d){words[bounds][d]=std::bit_cast<uint32_t>(m.bounds.lo[d]);words[bounds+1][d]=std::bit_cast<uint32_t>(m.bounds.hi[d]);}
     }
@@ -181,13 +185,12 @@ HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const 
     residency.CompleteDemand(requests);
     feedback.cutChanged=hitCut!=requests;
     hitCut=requests;
-    // Keep precisely the live/pending interactive references alive. Also
-    // prefetch state alternatives for the source groups MG2 has requested,
-    // so a first tire hit need not start admission from an empty palette.
+    // An upright source does not need its combinatorial crush palette.
+    // PublishGrass holds the selected and pending recipes. CompleteDemand
+    // retains the coarse contact palette even on the first frame of a hit.
     Check(liveInteractiveGroups.empty()||liveInteractiveGroups.size()==requests.size(),"interactive residency demand size");
     for(uint32_t g=0;g<requests.size();++g){
-        const auto source=residency.AuxiliaryOrigin(g);
-        if(source!=Invalid&&hitCut[source])requests[g]=1;
+        if(residency.AuxiliaryOrigin(g)!=Invalid)requests[g]=0;
         if(!liveInteractiveGroups.empty()&&liveInteractiveGroups[g])requests[g]=1;
     }
     residency.CompleteDemand(requests);

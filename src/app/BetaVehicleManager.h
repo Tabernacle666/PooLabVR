@@ -1,6 +1,7 @@
 #pragma once
 #include "TerrBench.h"
 #include "VehicleLook.h"
+#include "Departure94.h"
 #include "EarthArrival.h"
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
@@ -375,6 +376,27 @@ class BetaVehicleManager {
     Model<VehicleLab::FourTraxSession>* quad_{};
     Canada::Roadside services_;
     WorldPoint centre_{};
+    std::vector<SceneLight> departureLights_;
+    void DepartureLights(const PlanetSurface& surface){
+        const auto& v=Canada::network.village;
+        const auto up=Canada::UnitVector(v.p);
+        const auto ground=[&](WorldPoint r){
+            const auto q=centre_+r;
+            return surface.RadialContact(q).value_or(q);
+        };
+        for(const auto& l:Departure94::lamps){
+            const auto foot=Departure94::Foot(v,ground,l.x,l.z);
+            const auto pos=foot+v.side*l.reach+up*(l.height-.23);
+            SceneLight lamp{};
+            lamp.id=0x64199400u+uint32_t(departureLights_.size());
+            lamp.position={float(pos.x),float(pos.y),float(pos.z)};
+            lamp.direction={-float(up.x),-float(up.y),-float(up.z)};
+            lamp.outerCos=.28f;lamp.innerCos=.79f;
+            lamp.color=l.reach?XMFLOAT3{1.f,.52f,.16f}:XMFLOAT3{.87f,.98f,.82f};
+            lamp.power=l.reach?37.f:23.f;lamp.radius=l.reach?17.f:12.f;
+            departureLights_.push_back(lamp);
+        }
+    }
     void RoadsideEquipment(WorldPoint eye){
         if(BridgeTrial::enabled||!EarthFreeRoam()||(!watercraft_&&!municipal_&&!quad_))return;
         const auto p=eye-centre_;
@@ -438,7 +460,7 @@ class BetaVehicleManager {
         const auto axis=[](WorldPoint v){return XMVectorSet(float(v.x),float(v.y),float(v.z),0);};
         const XMMATRIX level(axis(east),axis(up),axis(north),XMVectorSet(0,0,0,1));
         const auto turn=XMMatrixRotationRollPitchYaw(float(-look_.pitch),float(look_.yaw),0)*level;
-        const auto shift=XMMatrixTranslation(0,float(seat_.height),float(seat_.forward));
+        const auto shift=XMMatrixTranslation(float(seat_.lateral),float(seat_.height),float(seat_.forward));
         auto view=local*turn;
         view.r[3]=XMVectorAdd(view.r[3],XMVectorSetW((shift*basis).r[3],0.f));
         const auto offset=view.r[3];
@@ -504,6 +526,7 @@ public:
             shortFrame_=truck.get();slots_.push_back(std::move(truck));
         }else if(EarthFreeRoam()){
             centre_=building.Territory().Body().center;
+            if(Canada::touring)DepartureLights(PlanetSurface{building.Territory().Body(),TerritorialCatalog::Side*.5});
             const auto p=centre_+(Canada::touring?Canada::Spawn():Yard::Point(-3.,-38.));
             const XMFLOAT3 bay{float(p.x),float(p.y),float(p.z)};
             auto gt=std::make_unique<Model<Pomona>>(scene,building,bay,L"OASIS_GT94_GLB",4u,bigRedTuning_,night);
@@ -606,7 +629,10 @@ public:
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     void SetExterior(bool value){exterior_=value;}
     const VehicleLab::VehicleLook& Look()const{return look_;}
-    void LoadSeat(const std::filesystem::path& path){seat_.Load(path);}
+    void LoadSeat(const std::filesystem::path& path,const std::filesystem::path& legacy){
+        seat_.Load(path,legacy);
+        if(pomona_)pomona_->Vehicle().SeatOffsets(seat_.forward,seat_.height,seat_.lateral,seat_.tiltDeg);
+    }
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();
         const auto walk=XMLoadFloat4x4(&walking);
@@ -641,14 +667,14 @@ public:
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
             const double viewDt=lastView_?std::clamp(double(frame.targetDisplayTime-lastView_)*1.e-9,0.,.15):0.;
             // The physical driver sees the original controls. No camera modifier.
-            auto* car=RiderGT();
-            if(car)car->SeatOffsets(seat_.forward,seat_.height);
+            auto* car=pomona_&&target==pomona_?&pomona_->Vehicle():nullptr;
+            if(car)car->SeatOffsets(seat_.forward,seat_.height,seat_.lateral,seat_.tiltDeg);
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
             if(car){
                 const auto& crt=car->Dashboard();
                 if(crt.optionsOpen&&!optionsLast_)exterior_=false;
                 optionsLast_=crt.optionsOpen;
-                if(seat_.Set(crt.forwardCm,crt.heightCm)&&!seat_.Save())
+                if(was&&crt.optionsOpen&&seat_.Set(crt.forwardCm,crt.heightCm,crt.lateralCm,crt.tiltDeg)&&!seat_.Save())
                     DiagnosticLine("vehicle_seat=save_failed\r\n");
             }else optionsLast_=false;
             if(target->Seated()||(was&&seated&&!target->Mounted()))
@@ -707,6 +733,12 @@ public:
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){
             auto& self=*static_cast<BetaVehicleManager*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,frame,time);
+            if(!self.departureLights_.empty()){
+                const auto h=frame.head.p;
+                const auto eye=WorldPoint{h.x,h.y,h.z}+frame.headResidual;
+                if((eye-self.centre_-Canada::network.village.p).Length()<245.)
+                    render.lights.insert(render.lights.end(),self.departureLights_.begin(),self.departureLights_.end());
+            }
             for(const auto& slot:self.slots_)if(slot->visible)slot->Append(render);
             for(auto* mud:self.mudSites_)mud->AppendClods(render);
         };

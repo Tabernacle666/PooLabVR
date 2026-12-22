@@ -22,9 +22,9 @@ struct Console {
     bool mapOpen{},details{};
     int mapX{},mapY{};
     // Bottom right CRT tile. Every command is sequential, including repeat.
-    enum Option { SeatDepth, EyeHeight, Navigation, Return, OptionCount };
+    enum Option { SeatDepth, EyeHeight, EyeSide, ColumnTilt, Navigation, Return, OptionCount };
     bool optionsOpen{};
-    int option=SeatDepth,forwardCm{},heightCm{},repeatDirection{};
+    int option=SeatDepth,forwardCm{},heightCm{},lateralCm{},tiltDeg{},repeatDirection{};
     double repeatTime{};
     bool PanelOpen()const{return mapOpen||optionsOpen;}
     void Options(double x,double y,bool edge,bool back,double dt){
@@ -53,6 +53,8 @@ struct Console {
         }
         if(option==SeatDepth)forwardCm=std::clamp(forwardCm+direction,-30,30);
         if(option==EyeHeight)heightCm=std::clamp(heightCm+direction,-25,25);
+        if(option==EyeSide)lateralCm=std::clamp(lateralCm+direction,-20,20);
+        if(option==ColumnTilt)tiltDeg=std::clamp(tiltDeg+direction,-12,12);
     }
     Opening Glass()const{return static_cast<Opening>(state[Windows]);}
     bool SidesOpen()const{return Glass()==Opening::Side||Glass()==Opening::All;}

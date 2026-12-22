@@ -23,19 +23,8 @@ struct Navigator {
         std::array<std::vector<Landmark>,Groups> list;
         Catalog(){
             const auto& road=Canada::Spine();
-            // Named destinations are projected onto the final routed geometry.
-            const auto city=[&](double west,double lat,const char* name){
-                const auto target=EarthGeo::Direction(lat,-west)*Planet::Radius;
-                const auto station=NearestStation(road,target);
-                list[Cities].push_back({name,RightLane(road,station,0.).position,station});
-            };
-            city(66.382,50.219,"SEPT-ILES");city(68.16,49.22,"BAIE-COMEAU");
-            city(71.21,46.82,"QUEBEC");city(72.54,46.35,"TROIS-RIVIERES");city(73.57,45.51,"MONTREAL");
-            city(75.70,45.425,"OTTAWA");city(79.46,46.31,"NORTH BAY");city(81.0,46.49,"SUDBURY");
-            city(84.32,46.52,"SAULT STE MARIE");city(89.25,48.41,"THUNDER BAY");city(94.49,49.76,"KENORA");
-            city(97.14,49.89,"WINNIPEG");city(99.95,49.85,"BRANDON");city(104.62,50.45,"REGINA");
-            city(110.68,50.04,"MEDICINE HAT");city(114.07,51.05,"CALGARY");city(115.57,51.18,"BANFF");
-            city(118.20,51.0,"REVELSTOKE");city(120.33,50.68,"KAMLOOPS");city(123.12,49.28,"VANCOUVER");
+            for(const auto& city:Canada::network.destinations)
+                list[Cities].push_back({city.place->name,RightLane(road,city.station,0.).position,city.station});
             for(const auto& l:Canada::Laybys())
                 list[l.winter?Snow:Depots].push_back({l.winter?"HALTE BERCOMAC":"DEPOT GRANULATS",l.Stand(),l.station});
             list[Cities].push_back({"QUAI PACIFIQUE",Canada::Dock(),road.back().station});
@@ -96,17 +85,24 @@ struct Navigator {
     }
     void DrawOptions(const Console& c){
         screen={};
-        screen[42]=512u|unsigned(c.option);
-        char line[24];
-        std::snprintf(line,sizeof(line),"SIEGE  %3d CM",c.forwardCm);
-        Text(0,line);
-        std::snprintf(line,sizeof(line),"TETE   %3d CM",c.heightCm);
-        Text(1,line);
-        Text(2,"CARTE");
-        Text(3,"RETOUR");
+        const int first=std::clamp(c.option-2,0,int(Console::OptionCount)-4);
+        screen[42]=512u|unsigned(c.option-first);
+        for(int row=0;row<4;++row){
+            char line[24]{};
+            switch(first+row){
+            case Console::SeatDepth:std::snprintf(line,sizeof(line),"SIEGE   %3d CM",c.forwardCm);break;
+            case Console::EyeHeight:std::snprintf(line,sizeof(line),"HAUTEUR %3d CM",c.heightCm);break;
+            case Console::EyeSide:std::snprintf(line,sizeof(line),"TETE GD %3d CM",c.lateralCm);break;
+            case Console::ColumnTilt:std::snprintf(line,sizeof(line),"VOLANT  %3d DEG",c.tiltDeg);break;
+            case Console::Navigation:Text(row,"CARTE");continue;
+            default:Text(row,"RETOUR");continue;
+            }
+            Text(row,line);
+        }
         Text(4,c.option==Console::SeatDepth?"RECUL    AVANCE":
-               c.option==Console::EyeHeight?"BAS        HAUT":
-               c.option==Console::Navigation?"A  OUVRIR":"A  FERMER");
+               c.option==Console::EyeSide?"GAUCHE   DROITE":
+               c.option==Console::Navigation?"A  OUVRIR":
+               c.option==Console::Return?"A  FERMER":"BAS        HAUT");
     }
     void Draw(const RoadView& v,Console& console,double dt){
         Select(console.mapX,console.mapY,v);
