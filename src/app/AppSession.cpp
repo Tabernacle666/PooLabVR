@@ -10,6 +10,7 @@
 #include "DiskBake.h"
 #include "CampusBake.h"
 #include "ForestFloor.h"
+#include "PhysicalMaterials.h"
 #include "XR.h"
 #include "Graphics.h"
 #include "Jobs.h"
@@ -25,6 +26,8 @@
 #include "ArchitecturalAggregate.h"
 #include "TerrBench.h"
 #include "ForestPopulation.h"
+#include "FireTrial.h"
+#include "HandlingShovel.h"
 #include "SurfaceSupply.h"
 #include "ReceptionContent.h"
 #include "UrbanStudio.h"
@@ -652,7 +655,7 @@ struct SessionTrace {
         const char* phaseNames[]={"approche","interieur","sortie","total"};
         constexpr const char* names[]={"Present","Membrane.Field","Opaque.Tail","Transparent","ResolveColor",
             "ReflectionPost","ReflectionComposite","TLAS.Build","TLAS.Update","Opaque","Opaque.Resident",
-            "CpuScene.Depth","Depth.Remaining","Depth.Cut","Depth.Occluders","Solar.Visibility","Raster.Cull","Raster.DirectTotal","DXR.DynamicBLAS","Cut.LocalBlocks","Cut.LampSnapshot","Debris.Update","Debris.Draw","Review.Shadows","Review.Visibility","Direct.Total","Compute.Total"};
+            "CpuScene.Depth","Depth.Remaining","Depth.Cut","Depth.Occluders","Solar.Visibility","Raster.Cull","Raster.DirectTotal","DXR.DynamicBLAS","Cut.LocalBlocks","Cut.LampSnapshot","Debris.Update","Debris.Draw","Review.Shadows","Review.Visibility","Smoke.Visibility","Direct.Total","Compute.Total"};
         static_assert(std::size(names)==LoopPassCount);
         for(const auto& r:loopRecords){
             if(!r.id)continue;
@@ -2310,7 +2313,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=Sweni::startHere?SweniFrame().direction(Sweni::Population::shade()-Sweni::lookout)-up*1.18:Lamar::startHere?LamarValley{}.across-LamarValley{}.along*.31-up*.14:KenoMode==KenoPass::Adventure?MacMac::Right()*2.+KenogamiSurvey::BankRight(MacMac::Right(),up)*1.4-up*.68:
+        const auto look=Yard::startHere?Yard::North()-up*.10:Sweni::startHere?SweniFrame().direction(Sweni::Population::shade()-Sweni::lookout)-up*1.18:Lamar::startHere?LamarValley{}.across-LamarValley{}.along*.31-up*.14:KenoMode==KenoPass::Adventure?MacMac::Right()*2.+KenogamiSurvey::BankRight(MacMac::Right(),up)*1.4-up*.68:
             KenoMode==KenoPass::Beach?KenogamiLaunch::Radial(0.,0.)-KenogamiLaunch::Beach()-up*.82:
             KenoMode==KenoPass::Works?KenogamiSurvey::Works().Forward()*4.+KenogamiSurvey::Works().Right()*1.5-up*.48:
             KenogamiSurvey::Across()*3.5-up*1.05;
@@ -2554,6 +2557,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 constexpr uint32_t cutPages=(EarthMaterialCut::PeakTriangles+4095u)/4096u;
                 if(vehicles&&!automated&&EarthFreeRoam()&&KenogamiHasWorks())
                     opening=SurfaceSupply::PrepareWorks({building->Territory().Body(),TerritorialCatalog::Side*.5,ReceptionResidentRadius});
+                if(EarthFreeRoam())opening.groups=std::max<uint32_t>(opening.groups,Yard::DetailGroups);
                 ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,
                     EarthFreeRoam()?2u*cutPages:0u,opening.groups);
             }
@@ -2741,7 +2745,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     EnvironmentClocks biology;
     double skyClock=0.,previousSkySource=-1.;
     if(betaNight)atmosphere.skyMode=3.f;
-    else if(betaSun)atmosphere.skyMode=1.f;
+    else if(betaSun||(planetaryProjector&&atmosphere.skyMode==0.f))atmosphere.skyMode=1.f;
     float previousSkyHour=atmosphere.skyHour;
     float previousSkyMode=atmosphere.skyMode;
     double cycleSkyClock=0.;
@@ -2920,6 +2924,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     } spectatorScope{window};
     spectatorRequested.store(0u,std::memory_order_relaxed);
     spectatorSession.store(!fixedDiagnosticFraming&&!benchTest&&!automated,std::memory_order_release);
+    HandlingShovel shovel;
+    Combustion::Trial fireTrial;
+    bool fireKey=false,windKey=false;
     bool homeFallbackHeld=(GetAsyncKeyState(VK_HOME)&0x8000)!=0;
     // CAPACITES: observation camera for the Big Red soil experiment. The
     // rider's actual tracking/hand rig remains first-person for interaction.
@@ -3338,6 +3345,37 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(officePc||(groundVehicle&&!(marine&&vehicles->SpxSeated()))||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         if(swimming)marine->Gloves(frame,xr);
         if(marine&&!exitInitiated)marine->Effects(frame,world,orbit.DiveLamp(),vehicles->SpxSeated());
+        const auto* yard=ActivePlanetSoil?ActivePlanetSoil->YardRegion():nullptr;
+        const auto hp=frame.input.head.p;
+        const bool atYard=yard&&(WorldPoint{hp.x,hp.y,hp.z}+frame.input.headResidual-yard->anchor).Length()<200.;
+        const bool canShovel=atYard&&!frame.input.faunaTravel&&!frame.earthInHand&&planetaryProjector&&liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&
+            !orbit.PauseOpen()&&(!vehicles||(!vehicles->Mounted()&&!vehicles->HandLampActive()))&&
+            (!book||!book->Held())&&(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid);
+        shovel.Input(canShovel,frame.input.Pressed(actions.shuttle,1u),frame.input.Down(actions.shuttle,1u),
+                     frame.input.targetDisplayTime);
+        if(canShovel&&shovel.Equipped()){
+            frame.rightTool=RightHandTool::Empty;
+            frame.shotHands[1].fired=false;
+            const auto& grip=frame.input.PoseState(actions.handPose,1);
+            const auto& aim=frame.input.PoseState(actions.aimPose,1);
+            if(grip.tracked&&aim.tracked){
+                frame.shovelPose=Pose{grip.pose.p,aim.pose.q};
+                if(ActivePlanetSoil){
+                    const auto p=grip.pose.p;
+                    const auto dir=Unit(TransformDirection({0,0,1.f},Matrix(aim.pose)));
+                    const auto low=grip.positionLow;
+                    const auto hand=WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z};
+                    const WorldPoint forward{dir.x,dir.y,dir.z};
+                    shovel.Stir(*ActivePlanetSoil,hand,forward,frame.input.targetDisplayTime);
+                    if(shovel.Pull(frame.input.Analog(actions.secondary,1u))&&shovel.Use(*ActivePlanetSoil,hand,forward))hap(HA::Projectile,1u,.4f);
+                }
+                frame.shovelLoaded=shovel.Volume()>0.;
+                if(frame.shovelLoaded){
+                    const auto rgb=Matter::MatterColor(shovel.Contents());
+                    frame.shovelColor={rgb[0],rgb[1],rgb[2]};
+                }
+            }
+        }
         TrackRightTool(frame,actions,!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
@@ -3367,6 +3405,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                             const auto tool=mode==SoilProjectorMode::Wall?EarthSoilAdmission::PoolTool::Wall:
                                 mode==SoilProjectorMode::Sand?EarthSoilAdmission::PoolTool::Sand:EarthSoilAdmission::PoolTool::Water;
                             supplied=ActivePlanetSoil->UsePoolTool(origin,{dir.x,dir.y,dir.z},tool);
+                            if(!supplied&&tool!=EarthSoilAdmission::PoolTool::Wall){
+                                Matter::SoilHistory h{};
+                                if(tool==EarthSoilAdmission::PoolTool::Water)h.waterFraction=1.;
+                                else h.sandFraction=1.;
+                                supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},h);
+                            }
                             if(mode==SoilProjectorMode::Wall&&supplied)matterTriggerArmed=false;
                         }else supplied=ActivePlanetSoil->Project(origin,{dir.x,dir.y,dir.z},snow);
                     }else if(auto* target=building->MudAt(frame.toolExit->p)){
@@ -3527,6 +3571,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             terrFlora->UpdateFreeplay(world,*building,frame.input.head.p,mg2.floraRevision,
                 mg2.meshes!=0u&&renderState.dxrEnabled);
             orbit.SetFloraStatus(terrFlora->FloraStatus(),terrFlora->ConsumeAppliedMark());
+        }
+        if(betaMode&&EarthFreeRoam()&&scene.forestPopulation){
+            const bool manual=canShovel&&!shovel.Equipped();
+            const bool basalt=manual&&frame.rightTool==RightHandTool::Basalt;
+            const bool ignite=manual&&(GetAsyncKeyState('I')&0x8000)!=0;
+            const bool wind=manual&&(GetAsyncKeyState('K')&0x8000)!=0;
+            const auto* laserTip=basalt&&frame.laserHeld&&frame.toolExit?&*frame.toolExit:nullptr;
+            const bool toggleWind=(wind&&!windKey)||(basalt&&frame.input.Pressed(actions.primary,0u));
+            if(fireTrial.update(scene,frame.input,laserTip,BetaBasaltReachMeters,ignite&&!fireKey,toggleWind))
+                hap(HA::Basalt,1u);
+            fireKey=ignite;windKey=wind;
         }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(betaMode){
@@ -4191,7 +4246,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         bool solarCalibration,bool shuttleCalibration,uint32_t passageOwner,
         bool buildingPilot,bool buildingLoop,bool mg2){
     const bool betaMode=LaunchSessionMode()==SessionMode::Beta;
-    Lamar::population=0;Sweni::visit=Sweni::startHere=Lamar::startHere=false;
+    Lamar::population=0;Yard::startHere=Sweni::visit=Sweni::startHere=Lamar::startHere=false;
     KenoMode=KenoPass::Beach;
     FirstPlanetReception=betaMode;
     PlanetBenchmarkKm=LaunchPlanetBenchmarkKm();
@@ -4228,6 +4283,8 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     wchar_t legacy[4]{};
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
         wchar_t sweni[4]{};
+        wchar_t forges[4]{};
+        Yard::startHere=GetEnvironmentVariableW(L"OASIS_FORGES",forges,4u)==1u&&forges[0]==L'1';
         Sweni::startHere=GetEnvironmentVariableW(L"OASIS_SWENI",sweni,4u)==1u&&sweni[0]==L'1';
         wchar_t herd[24]{};
         const auto requested=GetEnvironmentVariableW(L"OASIS_BISONS",herd,24u);
@@ -4261,7 +4318,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;
         char report[256];
         std::snprintf(report,sizeof(report),"terre1 atlas=real free_roam=1 soil=all_biomes water_depth=atlas arrival_s=3 plants=%u spawn=%s keno_pass=%u spx=hydro boost=agl_200m orbit=stereo_90pct\r\n",
-            unsigned(ReceptionHasPlants()),Sweni::startHere?"Sweni":Lamar::startHere?"Lamar":KenoMode==KenoPass::Adventure?"Mac-Mac":"Kenogami",unsigned(KenoMode));
+            unsigned(ReceptionHasPlants()),Yard::startHere?"Forges":Sweni::startHere?"Sweni":Lamar::startHere?"Lamar":KenoMode==KenoPass::Adventure?"Mac-Mac":"Kenogami",unsigned(KenoMode));
         DiagnosticLine(report);
     }
     const bool mg2Review=false;
@@ -4456,7 +4513,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             if(betaMode&&ReceptionHasSurface()){
-                InstallForestGroundMaterial(*campusScene);
+                if(!EarthFreeRoam())InstallForestGroundMaterial(*campusScene);
                 if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
                     if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=19u;
             }

@@ -257,6 +257,10 @@ cbuffer Frame:register(b0){
     float4 vehicleTyres;   // TRX, XL, Big Red, GT94
     float4 vehicleWeather; // F190 heat, optional cloud coverage, municipal heat, reserved
     uint4 gt94Map[16];
+    float4 smokeEye[MaxViews],smokeAxes[3],flameSources[8];
+    float4 smokeBounds[MaxViews],flameBounds[MaxViews],smokeSun[5];
+    uint4 smokeInfo,smokeLayout,smokeJobs;
+    float4 trenchEye[MaxViews],trenchAxes[3],trenchRipples[8];
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;

@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthMatter.h"
+#include "HandlingYard.h"
 #include "SweniSupport.h"
 #include <bitset>
 #include "RiverChart.h"
@@ -32,6 +33,15 @@ public:
         int64_t u{},v{};
         auto operator<=>(const Key&)const=default;
     };
+    static Key YardKey(){
+        static const Key yard=[]{
+            const auto p=Yard::Centre();
+            const auto first=[&](double v){return int64_t(std::llround((v*Planet::Radius/p.y+Planet::Radius)/ChartStep))-2;};
+            return Key{2,first(p.z),first(p.x)};
+        }();
+        return yard;
+    }
+    static double Width(Key k){return k==YardKey()?Yard::Span:Side;}
 private:
     const EarthAtlas& atlas_;
     PlanetSurface surface_;
@@ -41,6 +51,7 @@ private:
     static WorldPoint Unit(WorldPoint p){return p*(1./p.Length());}
     static double Dot(WorldPoint a,WorldPoint b){return EarthGeo::Dot(a,b);}
     static WorldPoint Direction(Key k){
+        if(k==YardKey())return Yard::Up();
         WorldPoint p{};const int a=k.face/2;
         Set(p,a,k.face%2?-Planet::Radius:Planet::Radius);
         Set(p,(a+1)%3,(double(k.u)+.5)*ChartStep-Planet::Radius);
@@ -54,7 +65,12 @@ public:
         const double n=Coord(relative,a),s=Planet::Radius/std::abs(n);
         const auto index=[](double x){return std::clamp<int64_t>(int64_t(std::floor((x+Planet::Radius)/ChartStep)),0,
             int64_t(std::ceil(2.*Planet::Radius/ChartStep))-1);};
-        return {2*a+int(n<0.),index(Coord(relative,(a+1)%3)*s),index(Coord(relative,(a+2)%3)*s)};
+        const Key tile{2*a+int(n<0.),index(Coord(relative,(a+1)%3)*s),index(Coord(relative,(a+2)%3)*s)};
+        if(tile.face==2){
+            const auto y=YardKey();
+            if(tile.u>=y.u&&tile.u<y.u+4&&tile.v>=y.v&&tile.v<y.v+4)return y;
+        }
+        return tile;
     }
     struct GroundTriangle {
         Matter::Tangent2 a,b,c;
@@ -89,10 +105,10 @@ public:
         FourTraxPrint::Image print;
         Matter::Tangent2 Local(WorldPoint p)const{
             const auto q=p-center;const double scale=Planet::Radius/Dot(q,up);
-            return {Dot(q,east)*scale+Side*.5,Dot(q,north)*scale+Side*.5};
+            return {Dot(q,east)*scale+Width(region)*.5,Dot(q,north)*scale+Width(region)*.5};
         }
         WorldPoint Radial(Matter::Tangent2 p)const{
-            return Unit(up*Planet::Radius+east*(p.x-Side*.5)+north*(p.y-Side*.5));
+            return Unit(up*Planet::Radius+east*(p.x-Width(region)*.5)+north*(p.y-Width(region)*.5));
         }
         WorldPoint Position(Matter::Tangent2 p,double altitude)const{
             return center+Radial(p)*(Planet::Radius+altitude);
@@ -104,15 +120,17 @@ public:
         PlanetSurface surface_;
         std::shared_ptr<const Sweni::Support> support_;
         std::shared_ptr<std::vector<GroundTriangle>> ground_=std::make_shared<std::vector<GroundTriangle>>();
-        static constexpr size_t RecipeSide=size_t(Side/2.);
-        std::bitset<RecipeSide*RecipeSide> bankCells_;
-        std::array<Matter::FieldMaterial,RecipeSide*RecipeSide> recipes_{};
+        const double extent_;
+        const int64_t cells_;
+        const size_t tiles_;
+        std::bitset<size_t(Yard::Span/2)*size_t(Yard::Span/2)> bankCells_;
+        std::vector<Matter::FieldMaterial> recipes_;
         std::vector<float> depths_;
         bool inferredLake_{};
         std::vector<float> lakeNodes_;
         using CellKey=Matter::SoilCellKey;
         static constexpr int N=20;
-        static_assert(RecipeSide*N==Cells);
+
         std::map<size_t,std::array<float,N*N>> bankDepth_;
         // Only mixed recipes need per-cell material. Resolve these before
         // publication so contact queries never allocate or touch the atlas.
@@ -145,12 +163,12 @@ public:
         // Ownership is immutable. Remember the result of the geographic
         // query only in the 2 m squares visited by physical operations.
         using Ownership=std::array<int8_t,N*N>;
-        std::array<std::unique_ptr<Ownership>,RecipeSide*RecipeSide> ownership_{};
+        std::vector<std::unique_ptr<Ownership>> ownership_;
         bool OwnsCell(CellKey c){
             const auto query=[&]{return Owns({(double(c.x)+.5)*Cell,(double(c.y)+.5)*Cell});};
             if(!timed_&&!patch.HasNeighbour())return query();
-            if(c.x<0||c.y<0||c.x>=Cells||c.y>=Cells)return false;
-            auto& map=ownership_[size_t(c.y/N)*RecipeSide+size_t(c.x/N)];
+            if(c.x<0||c.y<0||c.x>=cells_||c.y>=cells_)return false;
+            auto& map=ownership_[size_t(c.y/N)*tiles_+size_t(c.x/N)];
             if(!map)map=std::make_unique<Ownership>();
             auto& owner=(*map)[size_t(c.y%N)*N+size_t(c.x%N)];
             if(!owner)owner=query()?1:-1;
@@ -173,12 +191,12 @@ public:
         void SnapshotTrace(LeafList* changes){
             std::map<CellKey,Dirty> dirty;
             for(auto cell:patch.TakeSurfaceChanges()){
-                for(auto y=std::max<int64_t>(0,cell.y-1)/N;y<Cells/N&&y<=(cell.y+1)/N;++y)
-                    for(auto x=std::max<int64_t>(0,cell.x-1)/N;x<Cells/N&&x<=(cell.x+1)/N;++x)
+                for(auto y=std::max<int64_t>(0,cell.y-1)/N;y<cells_/N&&y<=(cell.y+1)/N;++y)
+                    for(auto x=std::max<int64_t>(0,cell.x-1)/N;x<cells_/N&&x<=(cell.x+1)/N;++x)
                         dirty[{x,y}].Mark(int(cell.x-x*N),int(cell.y-y*N));
             }
             const auto touch=[&](int x,int y){
-                if(x<0||y<0||x>=Cells/N||y>=Cells/N)return;
+                if(x<0||y<0||x>=cells_/N||y>=cells_/N)return;
                 if(patch.IsAsphalt({x*N+N/2,y*N+N/2})||patch.IsAsphalt({x*N,y*N})||
                    patch.IsAsphalt({x*N+N-1,y*N+N-1})||patch.IsAsphalt({x*N+N-1,y*N})||
                    patch.IsAsphalt({x*N,y*N+N-1}))dirty[{x,y}].contact=true;
@@ -198,7 +216,7 @@ public:
                     const double h=VisibleRelief(v);
                     if(!old){
                         // On these planetary recipes the virgin surface is exactly Ground.
-                        changed|=std::abs(h)>=.001;
+                        changed|=std::abs(h)>=.001||(patch.HandlingYard()&&Matter::YardTrench::Apron(v.x*Cell,v.y*Cell)<1.5);
                     }else{
                         const float value=float(Ground({v.x*Cell,v.y*Cell})+h);
                         changed|=std::abs(value-old->height[i])>=.001f;
@@ -208,7 +226,7 @@ public:
                 for(int y=0;y<N;++y)for(auto mask=d.covers[y];mask;mask&=mask-1){
                     const int x=std::countr_zero(mask);
                     const CellKey cell{k.x*N+x,k.y*N+y};
-                    const uint8_t kind=uint8_t(patch.SurfaceKind(cell));
+                    const uint8_t kind=VisibleCover(cell);
                     changed|=kind!=(old?old->cover[y*N+x]:patch.InitialKind(cell));
                     next.cover[y*N+x]=kind;
                     next.touched[y]|=1u<<x;
@@ -237,7 +255,7 @@ public:
         std::set<CellKey> riverLeaves;
         const Key key;
         const WorldPoint up,east,north,anchor;
-        Matter::SoilPatch patch{Cell,Cells,.01,Cells};
+        Matter::SoilPatch patch{Cell,cells_,.01,cells_};
         Matter::SoilSurface soil{patch,20};
         Matter::SoilMobility mobility{patch,Matter::ReceptionMud};
         // Each chassis owns its suspension, wheel contacts and tread IDs.
@@ -258,12 +276,14 @@ public:
             drive.tirePrint.Finish();municipalPrint.Finish();
             if(trike)trike->tirePrint.Finish();
         }
+        double trenchDatum{};
         FourTraxPrint municipalPrint{true};
         VehicleLab::AtcSoilDrive drive{patch,Matter::ReceptionMud,0.,0.,0.};
         Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true,
                std::shared_ptr<const Sweni::Support> support={})
-            :atlas_(atlas),surface_(surface),key(k),up(Direction(k)),
-             east(Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up))),
+            :atlas_(atlas),surface_(surface),extent_(Width(k)),cells_(int64_t(extent_/Cell)),tiles_(size_t(extent_/2.)),
+             recipes_(tiles_*tiles_),ownership_(tiles_*tiles_),key(k),up(Direction(k)),
+             east(k==YardKey()?Yard::East():Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up))),
              north(Cross(east,up)),anchor(surface.body.center+up*Planet::Radius){
             if(support&&SweniFrame().contains(anchor-surface.body.center))support_=std::move(support);
             patch.LimitTransportToHalo(0);
@@ -278,10 +298,13 @@ public:
                 const auto v=r-works->center;
                 return RiverChart::Lot({Dot(v,works->along),Dot(v,works->across)});
             };
-            for(size_t z=0;z<RecipeSide;++z)for(size_t x=0;x<RecipeSide;++x){
+            for(size_t z=0;z<tiles_;++z)for(size_t x=0;x<tiles_;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto sample=atlas_.At(p);
-                const auto index=z*RecipeSide+x;
+                const auto index=z*tiles_+x;
+                if(k==YardKey()&&Yard::Paved(2.*x+1.,2.*z+1.)){
+                    recipes_[index]=Matter::FieldMaterial::Asphalt;continue;
+                }
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
                 const double d=works?margin(p):INFINITY;
                 if(d< -1.42){recipes_[index]=Matter::FieldMaterial::Gravel;continue;}
@@ -296,7 +319,7 @@ public:
                     if(sample.Regional()&&lakeNodes_.empty()){
                         // Interpolate the metric profile between adjoining recipes.
                         // Mixed banks below still resolve individual 10 cm columns.
-                        constexpr size_t W=RecipeSide+1;
+                        const size_t W=tiles_+1;
                         lakeNodes_.resize(W*W);
                         for(size_t j=0;j<W;++j)for(size_t i=0;i<W;++i)
                             lakeNodes_[j*W+i]=atlas_.At(Radial({2.*i,2.*j})).Depth();
@@ -321,29 +344,29 @@ public:
             }
             std::function<Matter::FieldMaterial(CellKey)> detail;
             if(!banks_.empty()||bankCells_.any())detail=[this](CellKey k)noexcept{
-                const auto i=size_t(k.y/N)*RecipeSide+size_t(k.x/N);
+                const auto i=size_t(k.y/N)*tiles_+size_t(k.x/N);
                 if(bankCells_[i])return EarthMatter::RecipeAt(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}),atlas_);
                 return !banks_.empty()&&banks_[i]?(*banks_[i])[size_t(k.y%N)*N+size_t(k.x%N)]:recipes_[i];
             };
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
-                return recipes_[size_t(z)*RecipeSide+size_t(x)];
+                return recipes_[size_t(z)*tiles_+size_t(x)];
             },true,std::move(detail));
             // Ocean support triangles are already at the bed. Preserve
             // the water column for all contact queries without subtracting twice.
             if(!marine_.empty())patch.BindNativeBed([this](CellKey k){
-                if(k.x<0||k.y<0||k.x>=Cells||k.y>=Cells)
+                if(k.x<0||k.y<0||k.x>=cells_||k.y>=cells_)
                     return atlas_.At(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})).NativeWater();
-                return marine_[size_t(k.y/N)*RecipeSide+size_t(k.x/N)]!=0;
+                return marine_[size_t(k.y/N)*tiles_+size_t(k.x/N)]!=0;
             });
             if(inferredLake_||!depths_.empty()||!bankDepth_.empty())patch.BindDepth([this](CellKey k){
-                if(inferredLake_||k.x<0||k.y<0||k.x>=Cells||k.y>=Cells)
+                if(inferredLake_||k.x<0||k.y<0||k.x>=cells_||k.y>=cells_)
                     return atlas_.At(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})).Depth();
-                const auto i=size_t(k.y/N)*RecipeSide+size_t(k.x/N);
+                const auto i=size_t(k.y/N)*tiles_+size_t(k.x/N);
                 if(!bankDepth_.empty())if(auto it=bankDepth_.find(i);it!=bankDepth_.end())
                     return it->second[(k.y%N)*N+k.x%N];
                 if(depths_.empty()||depths_[i]==0.f)return 0.f;
                 if(lakeNodes_.empty())return depths_[i];
-                constexpr size_t W=RecipeSide+1;
+                const size_t W=tiles_+1;
                 const auto n=size_t(k.y/N)*W+size_t(k.x/N);
                 const auto u=float((k.x%N+.5)/N),v=float((k.y%N+.5)/N);
                 const float h=std::lerp(std::lerp(lakeNodes_[n],lakeNodes_[n+1],u),
@@ -360,7 +383,7 @@ public:
                 patch.SetFieldDepth([this](Matter::SoilCellKey k,Matter::FieldMaterial m,double h){
                     return EarthMatter::Depth(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}),m,h);
                 });
-            if(Pavement::Near(surface.body,anchor,Side*.71)){
+            if(Pavement::Near(surface.body,anchor,extent_*.71)){
                 patch.SetCellField([this](Matter::SoilCellKey k,Matter::FieldMaterial base)noexcept{
                     const auto p=Radial({(k.x+.5)*Cell,(k.y+.5)*Cell});
                     return EarthMatter::Street(surface_.body.center+p,surface_.body,base);
@@ -377,21 +400,25 @@ public:
                 std::all_of(recipes_.begin(),recipes_.end(),[](auto r){
                     return Matter::IslandMud(r)||r==Material::Water;
                 });
-            if(island){
+            if(k==YardKey()){
+                patch.SetPlanetTrace(Material::PlanetMarsh);
+                Yard::Install(patch);
+            }else if(island){
                 const bool marsh=std::find(recipes_.begin(),recipes_.end(),Material::PlanetMarsh)!=recipes_.end();
                 patch.SetPlanetTrace(marsh?Material::PlanetMarsh:Material::PlanetMud);
             }else if(uniformTrace)patch.SetPlanetTrace(kind);
             // Cadence belongs to the changing surface, independently of
             // biome, road overlays and the native settlement model.
             timed_=enableTiming;
-            if(!support_)surface_.LocalTriangles(anchor,Side,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            if(!support_)surface_.LocalTriangles(anchor,extent_,[&](WorldPoint a,WorldPoint b,WorldPoint c){
                 const auto x=Local(a),y=Local(b),z=Local(c);
-                if(std::max({x.x,y.x,z.x})< -4.||std::min({x.x,y.x,z.x})>Side+4.||
-                   std::max({x.y,y.y,z.y})< -4.||std::min({x.y,y.y,z.y})>Side+4.)return;
+                if(std::max({x.x,y.x,z.x})< -4.||std::min({x.x,y.x,z.x})>extent_+4.||
+                   std::max({x.y,y.y,z.y})< -4.||std::min({x.y,y.y,z.y})>extent_+4.)return;
                 const auto n=Cross(b-a,c-a);
                 if(n.Length()<1.e-8)return;
                 ground_->push_back({x,y,z,n,Dot(n,a-surface_.body.center)});
             });
+            if(k==YardKey())trenchDatum=NativeGround({Matter::YardTrench::X,Matter::YardTrench::Z});
             soil.SetBackground(this,&Background);
             drive.BindMobility(mobility);
             drive.SetGroundQuery(this,[](const void* r,double x,double z,double){
@@ -404,19 +431,24 @@ public:
         // Gnomonic tangent chart, locally metric independently of face or
         // latitude. The chart origin is its lower corner, not sea level.
         WorldPoint Radial(Matter::Tangent2 p)const{
-            return Unit(up*Planet::Radius+east*(p.x-Side*.5)+north*(p.y-Side*.5))*Planet::Radius;
+            return Unit(up*Planet::Radius+east*(p.x-extent_*.5)+north*(p.y-extent_*.5))*Planet::Radius;
         }
         Matter::Tangent2 Local(WorldPoint world)const{
             const auto p=world-surface_.body.center;
             const double scale=Planet::Radius/Dot(p,up);
-            return {Dot(p,east)*scale+Side*.5,Dot(p,north)*scale+Side*.5};
+            return {Dot(p,east)*scale+extent_*.5,Dot(p,north)*scale+extent_*.5};
         }
         bool Owns(Matter::Tangent2 p)const{
-            if(p.x<0.||p.x>=Side||p.y<0.||p.y>=Side)return false;
+            if(p.x<0.||p.x>=extent_||p.y<0.||p.y>=extent_)return false;
             const auto r=Radial(p);
             return Locate(r)==key&&EarthMatter::Technical(r,atlas_);
         }
         double Ground(Matter::Tangent2 p)const{
+            if(key==YardKey()){
+                const double d=Matter::YardTrench::Apron(p.x,p.y);
+                if(d<=0.)return trenchDatum;
+                if(d<1.5)return std::lerp(trenchDatum,NativeGround(p),d/1.5);
+            }
             if(river&&river->flow.Works()&&river->Margin(river->Coordinates(p))<=-6.)
                 return river->Ground(p,0.);
             const double h=NativeGround(p);
@@ -446,7 +478,7 @@ public:
         // Queue the old footprint too when another reach takes over the
         // same page. Native terrain and any moved earth are then restored.
         void QueueBanks(){
-            for(int y=0;y<Cells/N;++y)for(int x=0;x<Cells/N;++x){
+            for(int y=0;y<cells_/N;++y)for(int x=0;x<cells_/N;++x){
                 if(river->Margin(river->Coordinates({2.*x+1.,2.*y+1.}))>1.42)continue;
                 // Cull only when all four corners are beyond one ownership
                 // plane. The final triangles are clipped by EarthSoilCut.
@@ -581,12 +613,17 @@ public:
             Snapshot(&changes);
             stats.publishedLeaves+=changes.size()-before;
         }
+        uint8_t VisibleCover(CellKey k)const{
+            if(key==YardKey()&&patch.WashBay(k)&&patch.NativeDepth(k)>.001)return 12u;
+            return uint8_t(patch.SurfaceKind(k));
+        }
         double VisibleRelief(CellKey v)const{
             const double h=soil.GridHeight(v);
+            if(key==YardKey()&&patch.WashBay(v))return std::max(h,patch.WashLevel);
             // The native mesh is the air/water interface. Keep the lowered
             // hard floor in the contact solver only, including at tile seams.
-            if(!marine_.empty()&&v.x>=0&&v.y>=0&&v.x<Cells&&v.y<Cells&&
-               marine_[size_t(v.y/N)*RecipeSide+size_t(v.x/N)])return h;
+            if(!marine_.empty()&&v.x>=0&&v.y>=0&&v.x<cells_&&v.y<cells_&&
+               marine_[size_t(v.y/N)*tiles_+size_t(v.x/N)])return h;
             if(patch.WaterSurface(v))return std::max(0.,h);
             // The opaque slurry masks the submerged rut. Keep the displaced
             // banks and the true bed under the wheels. Test the four touching
@@ -610,14 +647,14 @@ public:
             }
             for(int y=0;y<N;++y)for(int x=0;x<N;++x){
                 const CellKey cell{k.x*N+x,k.y*N+y};
-                l.cover[y*N+x]=uint8_t(patch.SurfaceKind(cell));
+                l.cover[y*N+x]=VisibleCover(cell);
                 if(patch.HasEditedColumn(cell))l.touched[y]|=1u<<x;
             }
         }
         void Snapshot(LeafList* changes=nullptr){
             if(timed_){SnapshotTrace(changes);FinishPrints();return;}
             for(auto k:soil.AffectedPages(patch.TakeSurfaceChanges(),2)){
-                if(k.x<0||k.y<0||k.x>=Cells/N||k.y>=Cells/N)continue;
+                if(k.x<0||k.y<0||k.x>=cells_/N||k.y>=cells_/N)continue;
                 auto l=std::make_shared<Leaf>();
                 FillLeaf(k,*l);
                 // Same one-millimetre publication tolerance as CAPACITES.
@@ -723,7 +760,7 @@ private:
     }
     bool Idle(const std::shared_ptr<Region>& r)const{
         return r.get()!=active_&&r.use_count()==1&&r->mobility.Parcels().empty()&&
-               !r->mobility.ActiveCells()&&!r->patch.PendingMobility();
+               !r->mobility.ActiveCells()&&!r->patch.PendingMobility()&&!r->patch.FlowingFilm();
     }
     void Prune(){
         for(auto i=working_.begin();i!=working_.end();){
@@ -740,6 +777,33 @@ public:
         if(Sweni::visit)support_=std::make_shared<Sweni::Support>(surface_);
     }
     const Sweni::Support* SweniGround()const{return support_.get();}
+    void OpenYard(){Ensure(YardKey())->Snapshot();}
+    struct Ripple {double x{},z{},age{},amplitude{};};
+    std::array<Ripple,8> ripples{};
+    unsigned nextRipple{};
+    void DepositAsh(Matter::Tangent2 center,double volume){
+        auto it=regions_.find(YardKey());
+        if(it==regions_.end()||volume<=0.)return;
+        auto& patch=it->second->patch;
+        const double radius=std::cbrt(3.*volume/(.5*std::numbers::pi));
+        const auto lo=patch.Key({center.x-radius,center.y-radius});
+        const auto hi=patch.Key({center.x+radius,center.y+radius});
+        const auto weight=[&](int64_t x,int64_t y){
+            const double d=std::hypot((x+.5)*Cell-center.x,(y+.5)*Cell-center.y);
+            return std::max(0.,1.-d/radius)*(.75+.5*Matter::FieldNoise(x,y,2.,71));
+        };
+        double sum=0.;
+        for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x)sum+=weight(x,y);
+        if(sum<=0.)return;
+        Matter::SoilHistory ash{};ash.ashFraction=1.;
+        for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x)
+            patch.Deposit({x,y},{volume*weight(x,y)/(sum*Cell*Cell),ash});
+        working_.insert(YardKey());
+    }
+    const Region* YardRegion()const{
+        const auto it=regions_.find(YardKey());
+        return it==regions_.end()?nullptr:it->second.get();
+    }
     TraceStats TakeTraceStats(){return std::exchange(stats_,{});}
     bool TraceTiming()const{return enableTiming_;}
     size_t PreparedRegions()const{
@@ -993,6 +1057,7 @@ private:
         if(drive.wakeClock>0.){drive.wetContacts={};return;}
         for(auto& wet:drive.wetContacts){
             if(wet.depth>.008&&wet.speed>.08){
+                if(region.key==YardKey())Ring(region,wet.point,.38+std::min(.85,wet.speed*.14));
                 const auto k=region.patch.Key(wet.point);
                 const double level=region.Support(wet.point)+region.patch.SurfaceDelta(k)+wet.depth;
                 const auto at=region.Position(wet.point,level+.013);
@@ -1152,6 +1217,16 @@ public:
     }
     void Ring(const Region& region,Matter::Tangent2 point,double radius){
         const auto k=region.patch.Key(point);
+        if(region.patch.InTrench(k)){
+            if(region.patch.WaterDepth(k)<.001)return;
+            const double x=point.x-Matter::YardTrench::X,z=point.y-Matter::YardTrench::Z;
+            const double amp=std::clamp(radius*.032,.005,.046);
+            for(auto& w:ripples)if(w.amplitude>0.&&w.age<.10&&std::hypot(w.x-x,w.z-z)<.62){
+                w.amplitude=std::max(w.amplitude,amp);return;
+            }
+            ripples[nextRipple++%ripples.size()]={x,z,0.,amp};
+            return;
+        }
         const double level=region.Support(point)+region.patch.SurfaceDelta(k)+region.patch.WaterDepth(k);
         const auto at=region.Position(point,level+.013);
         Matter::SoilHistory h{};h.waterFraction=1.;
@@ -1184,6 +1259,7 @@ public:
     }
     const auto& Wakes()const{return wakes_;}
     void Tick(double dt,double elapsed=-1.){
+        for(auto& wave:ripples)if(wave.amplitude>0.&&(wave.age+=dt)>=1.6)wave={};
         StepRiver(dt,elapsed<0.?dt:elapsed);
         std::erase_if(clouds_,[&](Cloud& c){c.age+=dt;return c.age>=c.life;});
         std::erase_if(wakes_,[&](Wake& w){w.age+=dt;return w.age>=w.life;});
@@ -1228,7 +1304,7 @@ public:
     }
     template<class Visit> void VisitLeaves(const std::set<GpuTileKey>& resident,Visit visit)const{
         for(const auto& [key,region]:regions_){
-            const auto keys=surface_.Request(region->anchor,Side);
+            const auto keys=surface_.Request(region->anchor,Width(key));
             if(std::none_of(keys.begin(),keys.end(),[&](auto k){return resident.contains(k);}))continue;
             for(const auto& [cell,leaf]:region->Leaves())visit(leaf);
         }
@@ -1237,7 +1313,7 @@ public:
         std::vector<std::shared_ptr<const Leaf>> out;
         const auto p=surface_.body.Surface(viewer);
         for(auto& [key,region]:regions_){
-            if((region->anchor-p).Length()>reach+Side)continue;
+            if((region->anchor-p).Length()>reach+Width(key))continue;
             region->Tick(0.);region->Snapshot();
             for(auto& [k,l]:region->Leaves())if((l->Mid()-p).Length()<=reach)out.push_back(l);
         }
@@ -1363,11 +1439,14 @@ public:
         b.Tear(n);working_.insert(r.key);return true;
     }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
+        Matter::SoilHistory history{};
+        if(snow)history.snowFraction=1.;else history.forgivingMudFraction=1.;
+        return Project(point,direction,history);
+    }
+    bool Project(WorldPoint point,WorldPoint direction,const Matter::SoilHistory& history){
         auto* region=Admit(point);
         if(!region)return false;
         const auto p=region->Local(point);
-        Matter::SoilHistory history{};
-        if(snow)history.snowFraction=1.;else history.forgivingMudFraction=1.;
         bool supplied=false;
         for(int i=0;i<4;++i)
             supplied|=region->mobility.Supply(p,surface_.body.Altitude(point),

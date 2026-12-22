@@ -7,6 +7,13 @@
 
 namespace OASIS { struct VisualHydrography; }
 namespace OASIS::Forest {
+inline constexpr double BurnX(unsigned i){return Yard::SandX+(i?2.8:-2.8);}
+inline constexpr double BurnZ=Yard::SandZ-2.;
+inline PlantAddress BurnAddress(const PlantStock& stock,unsigned index){
+    const auto root=stock.body.center+Yard::Point(BurnX(index),BurnZ);
+    const int x=int(SectorIndex(root.x-stock.left,stock.step)),z=int(SectorIndex(root.z-stock.front,stock.step));
+    return {stock.Owner(x,z,0).value(),LocalCell(x,z)*TreeSlotsPerCell+index};
+}
 inline uint32_t PlantHandle(const Population& p,TerritorialCatalog::Cell c,uint32_t ordinal){
     const auto key=p.stock.Owner(c.x,c.z,c.face);
     return key?p.handles.Handle({*key,ordinal}):0;

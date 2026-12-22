@@ -42,6 +42,9 @@ struct XRFrame {
     std::array<XMFLOAT4,11> marineFx{}; // palms, torch, wake and sediment sources
     RightHandTool rightTool{RightHandTool::Empty};
     SoilProjectorMode soilProjectorMode{SoilProjectorMode::None};
+    std::optional<Pose> shovelPose;
+    bool shovelLoaded{};
+    XMFLOAT3 shovelColor{};
     std::optional<Pose> toolExit;
     RelativePoint toolExitLow{};
     std::optional<std::array<XMFLOAT3,4>> urbanFootprint;

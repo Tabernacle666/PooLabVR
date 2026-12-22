@@ -2,6 +2,7 @@
 #include "SoilContact.h"
 #include "PoolBasin.h"
 #include "../core/OceanDepth.h"
+#include "YardTrench.h"
 #include <compare>
 #include <optional>
 #include <array>
@@ -52,17 +53,18 @@ inline constexpr SoilMaterial ForgivingMud{2400.,1500.,.58,.54,900000.,300000.,1
 inline constexpr SoilMaterial DrySand{0.,0.,.72,.66,190000.,145000.,1.,140000.,.08,0.,1550.,0.,1.};
 inline constexpr SoilMaterial Gravel{800.,300.,.88,.81,9500000.,6500000.,1.,400000.,.12,0.,1700.,0.,1.};
 inline constexpr SoilMaterial DryEarth{4500.,2200.,.70,.59,1800000.,900000.,1.,260000.,.20,0.,1550.,0.,1.};
+inline constexpr SoilMaterial WoodAsh{90.,25.,.60,.49,42000.,21000.,1.,32000.,.04,0.,320.,0.,1.};
 inline constexpr SoilMaterial PowderSnow{350.,100.,.34,.29,85000.,45000.,1.,70000.,.06,0.,180.,0.,1.};
 inline SoilMaterial MaterialForHistory(SoilMaterial base,const SoilHistory& h){
     const double s=std::clamp(h.sandFraction,0.,1.),g=std::clamp(h.gravelFraction,0.,1.),
         e=std::clamp(h.dryEarthFraction,0.,1.),n=std::clamp(h.snowFraction,0.,1.);
-    const double total=s+g+e+n;
+    const double ash=std::clamp(h.ashFraction,0.,1.),total=s+g+e+n+ash;
     if(total>0.){
         const double mud=std::max(0.,1.-total),norm=mud+total;
         const auto blend=[&](double SoilMaterial::*member){
             const double fun=std::clamp(h.forgivingMudFraction/std::max(mud,1.e-12),0.,1.);
             return (mud*std::lerp(base.*member,ForgivingMud.*member,fun)+s*(DrySand.*member)+
-                g*(Gravel.*member)+e*(DryEarth.*member)+n*(PowderSnow.*member))/norm;};
+                g*(Gravel.*member)+e*(DryEarth.*member)+n*(PowderSnow.*member)+ash*(WoodAsh.*member))/norm;};
         return {blend(&SoilMaterial::peakCohesionPa),blend(&SoilMaterial::residualCohesionPa),
             blend(&SoilMaterial::peakFrictionTan),blend(&SoilMaterial::residualFrictionTan),
             blend(&SoilMaterial::intactBearingPa),blend(&SoilMaterial::remouldedBearingPa),
@@ -231,6 +233,8 @@ private:
     uint64_t surfaceRevision_{};
     std::shared_ptr<PoolBasin> basin_;
     bool nativeRelief_{},settledSnow_{},islandMud_{},wheelSettlement_{};
+    bool handlingYard_{};
+    YardTrench trench_;
     // A physical wake event is distinct from a rendered surface revision.
     std::set<SoilCellKey> mobilityChanges_;
     bool InCore(SoilCellKey k)const{return k.x>=0&&k.y>=0&&k.x<width_&&k.y<height_;}
@@ -245,6 +249,20 @@ private:
     }
     SoilColumn FieldInitial(SoilCellKey k)const{
         SoilColumn c{};if(!InCore(k))return c;
+        // A wet mineral bed can be cut, rutted and buried. Keep the base
+        // cohesive so a virgin bank never avalanches into the trench.
+        if(InTrench(k)){
+            c.thicknessM=1.20;
+            c.history=BedHistory(Bed::Dry);
+            c.layered=true;
+            c.looseM=c.overburdenM=.18;
+            c.looseHistory=BedHistory(Bed::Gravel);
+            return c;
+        }
+        // Removable subgrade under the municipal digging lane (10 cm cells).
+        if(handlingYard_&&k.x>=675&&k.x<725&&k.y>=310&&k.y<358){
+            c.thicknessM=4.60;c.history=BedHistory(Bed::Dry);return c;
+        }
         const auto m=FieldAt(k);
         c.layered=true;
         if(river_&&river_(k,true)>=0.){
@@ -374,6 +392,7 @@ private:
             return c.pavementCutM>=PavementDepth(key)?10u:9u;
         if(c.thicknessM<=0.)return (HasField()?IsAsphalt(key):(IsPool(key)||IsAsphalt(key)))?9u:3u;
         const auto& h=ActiveHistory(c);
+        if(h.ashFraction>=.5)return 11u;
         if(h.snowFraction>=.5)return 8u;
         if(RootSupports(c)&&c.cover!=SoilCover::Bare)return unsigned(c.cover);
         if(h.sandFraction>=.5)return 5u;
@@ -383,6 +402,10 @@ private:
     }
     void NotifyChange(SoilCellKey key,const SoilColumn& before,const SoilColumn& after){
         const bool relief=before.pavementCutM!=after.pavementCutM||before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
+        if(relief&&InTrench(key)){
+            trench_.bed[YardTrench::Index(key.x,key.y)]=SurfaceDelta(key);
+            trench_.dirty=true;
+        }
         if(relief&&basin_&&InsideBasin(key))
             basin_->BedChange((key.x+.5)*cellM_,(key.y+.5)*cellM_,SurfaceRelief(key));
         if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after)){
@@ -400,7 +423,7 @@ private:
             a.excessPressureRatio<b.excessPressureRatio||
             a.forgivingMudFraction!=b.forgivingMudFraction||a.sandFraction!=b.sandFraction||
             a.gravelFraction!=b.gravelFraction||a.dryEarthFraction!=b.dryEarthFraction||
-            a.snowFraction!=b.snowFraction;
+            a.snowFraction!=b.snowFraction||a.ashFraction!=b.ashFraction;
         if(relief||before.rooted!=after.rooted||Movable(before)!=Movable(after)||
             before.looseM!=after.looseM||before.coverM!=after.coverM||strengthChanged)
             mobilityChanges_.insert(key);
@@ -472,6 +495,28 @@ public:
         fieldWidth_=int64_t(std::ceil(width_*cellM_/FieldTileM));
         fieldHeight_=int64_t(std::ceil(height_*cellM_/FieldTileM));
     }
+    bool InTrench(SoilCellKey k)const{return handlingYard_&&YardTrench::Contains(k.x,k.y);}
+    const YardTrench& Trench()const{return trench_;}
+    bool HandlingYard()const{return handlingYard_;}
+    // Shallow drive-through wash bay. Resting water starts 25 mm below the rim.
+    // The solid ramp, tire drag and fill by deposited matter use the same bed.
+    static constexpr double WashLevel=-.025;
+    static bool WashBay(SoilCellKey k){return k.x>=590&&k.x<690&&k.y>=590&&k.y<690;}
+    static double Basin(double x,double z){
+        return -.32*std::clamp((5.-std::max(std::abs(x-64.),std::abs(z-64.)))/2.,0.,1.);
+    }
+    void EnableHandlingYard(){
+        handlingYard_=true;
+        trench_.Install();
+        for(int y=YardTrench::Start-15;y<YardTrench::End+15;++y)
+            for(int x=YardTrench::Left-15;x<YardTrench::Right+15;++x)surfaceChanges_.insert({x,y});
+        for(int y=590;y<690;++y)for(int x=590;x<690;++x)surfaceChanges_.insert({x,y});
+        ++surfaceRevision_;
+    }
+    void PlaceStock(SoilCellKey k,const SoilColumn& c){
+        if(!handlingYard_||!IsAsphalt(k)||!InMatterDomain(k))return;
+        if(edited_.try_emplace(k,c).second){surfaceChanges_.insert(k);++surfaceRevision_;}
+    }
     // Stable, compactable beds share native support. A mud deposit can
     // still flow on ice when the exposed material is predominantly mud.
     void SetPlanetTrace(FieldMaterial kind){
@@ -533,6 +578,7 @@ public:
             unsigned(FieldCorner(x+1,z+1)<0.)*4u|unsigned(FieldCorner(x+1,z)<0.)*8u;
     }
     double FieldHeight(double x,double z)const noexcept{
+        if(handlingYard_)return Basin(x,z)+YardTrench::Bed(x,z);
         if(!HasField())return 0.;
         // A river chart already supplies the physical bed and both banks.
         // Do not lower them again by the atlas water film.
@@ -598,7 +644,12 @@ private:
     static constexpr SoilCellKey directions_[]={{-1,0},{1,0},{0,-1},{0,1}};
 public:
     const auto& Film()const{return film_;}
-    bool FlowingFilm()const{return !flowingCells_.empty();}
+    bool FlowingFilm()const{return !flowingCells_.empty()||trench_.dirty||trench_.spill>1.e-9;}
+    double WaterDeltaM3()const{
+        double v=handlingYard_?trench_.volume-YardTrench::InitialVolume+trench_.spill:0.;
+        for(const auto& [key,h]:film_)v+=h*cellM_*cellM_;
+        return v;
+    }
     uint64_t WaterRevision()const{return waterRevision_;}
     double FilmDepth(SoilCellKey k)const{
         const auto i=film_.find(k);return i==film_.end()?0.:i->second;
@@ -612,6 +663,11 @@ private:
 public:
     double ExchangeWater(SoilCellKey k,double volume){
         if(!InMatterDomain(k)||!std::isfinite(volume)||volume==0.)return 0.;
+        if(InTrench(k)){
+            const double actual=std::max(-trench_.volume,volume);
+            trench_.volume+=actual;trench_.dirty=true;++waterRevision_;
+            return actual;
+        }
         if(exchange_)if(auto actual=exchange_(k,volume))return *actual;
         const double old=FilmDepth(k),area=cellM_*cellM_;
         const double depth=std::max(0.,old+volume/area);
@@ -625,6 +681,21 @@ public:
         return -ExchangeWater(k,-std::min(depth,WaterDepth(k))*cellM_*cellM_)/(cellM_*cellM_);
     }
     template<class Ground> void SettleWater(double dt,Ground ground){
+        if(handlingYard_&&dt>0.){
+            trench_.Balance();
+            if(trench_.spill>1.e-9){
+                // Meter excess into the existing shallow-water solver outside
+                // both lips. Do not turn one bucket into a metre-high spike.
+                const double out=std::min(trench_.spill,dt*2.);
+                constexpr int outlets=24;
+                for(int i=0;i<outlets;++i){
+                    const SoilCellKey k{i%2?YardTrench::Left-2:YardTrench::Right+1,
+                        YardTrench::Start+12+25*(i/2)};
+                    ExchangeWater(k,out/outlets);
+                }
+                trench_.spill-=out;
+            }
+        }
         if(film_.empty()){flowingCells_.clear();return;}
         if(waterBed_!=SurfaceRevision()){
             waterBed_=SurfaceRevision();
@@ -643,7 +714,7 @@ public:
             for(auto d:directions_){
                 const SoilCellKey q{k.x+d.x,k.y+d.y};
                 if(!InMatterDomain(q))continue;
-                const double drop=head-ground(q)-FilmDepth(q);
+                const double drop=head-ground(q)-(InTrench(q)?WaterDepth(q):FilmDepth(q));
                 if(drop<.00035)continue;
                 const double flow=std::min(.125*drop,.25*(h-.0004));
                 change[k]-=flow;change[q]+=flow;
@@ -651,12 +722,14 @@ public:
         }
         flowingCells_.clear();
         for(const auto& [k,v]:change)if(v!=0.){
+            if(v>0.&&InTrench(k)){ExchangeWater(k,v*cellM_*cellM_);continue;}
             if(v>0.&&exchange_&&exchange_(k,v*cellM_*cellM_))continue;
             film_[k]+=v;WakeWater(k);
         }
         if(!change.empty())++waterRevision_;
     }
     double WaterDepth(SoilCellKey k)const{
+        if(InTrench(k))return trench_.volume>0.?std::max(0.,trench_.level-trench_.bed[YardTrench::Index(k.x,k.y)]):0.;
         if(basin_){
             const double a=(k.x+.5)*cellM_,b=(k.y+.5)*cellM_;
             if(std::abs(a-basin_->x)<9.&&std::abs(b-basin_->z)<9.)
@@ -665,12 +738,14 @@ public:
         return NativeDepth(k)+(film_.empty()?0.:FilmDepth(k));
     }
     double NativeDepth(SoilCellKey k)const{
+        if(handlingYard_&&WashBay(k))
+            return std::max(0.,WashLevel-SurfaceDelta(k));
         if(river_)if(const double depth=river_(k,false);depth>=0.)return depth;
         if(depth_){const auto h=depth_(k);return h>0.?std::max(0.,h-SurfaceRelief(k)):0.;}
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
-    bool IsPool(SoilCellKey k)const{if(depth_)return WaterDepth(k)>0.;if(HasField())return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
+    bool IsPool(SoilCellKey k)const{if(handlingYard_||depth_)return WaterDepth(k)>0.;if(HasField())return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
     bool IsAsphalt(SoilCellKey k)const{if(HasField()){const auto m=FieldAt(k);return m==FieldMaterial::Asphalt||m==FieldMaterial::Concrete;}const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
     bool FlatReceptionBase(SoilCellKey k)const{return (expanded_||forgivingField_)&&InMatterDomain(k);}
     bool LocalReception()const noexcept{return expanded_||forgivingField_;}

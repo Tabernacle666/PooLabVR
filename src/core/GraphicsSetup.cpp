@@ -327,6 +327,7 @@ void DiagnosticLine(const char*) noexcept;
 #else
          cs(L"SolarSamplesMain",solarSamplesPSO);
 #endif
+         cs(L"SmokeVisibilityMain",smokeVisibilityPSO);
          cs(L"SolarTileResetMain",solarTileResetPSO);
          cs(L"SolarTileCompactMain",solarTileCompactPSO);
          cs(L"SolarTileFinalizeMain",solarTileFinalizePSO);
@@ -756,12 +757,17 @@ void DiagnosticLine(const char*) noexcept;
         release(roomProbesSRV);release(roomProbesUAV);
         resetResource(roomProbes);
         roomProbeCapacity=0;
+        smokeIndex={};
         roomProbeSlots.clear();roomProbeSurfaceRevision.clear();roomProbeCells.clear();
         roomProbeCursor=0;roomProbeNextCellScan=roomProbeLastSchedule=-1.;roomProbeCredits=0.;
         roomProbeWideRevision=roomProbeAllCellsRevision=roomProbeNonresidentRevision=0;
         for(auto& f:frames){
             release(f.ptlasCentersSRV);f.ptlasCenters.Reset();f.ptlasOrigins.clear();
             release(f.soilSpraySRV);f.soilSprayUpload.Reset();f.soilSprayCapacity=0;
+            release(f.smokeUAV);
+            for(unsigned i=0;i<3;++i){
+                release(f.smokeSRV[i]);resetResource(f.smokeDevice[i]);f.smokeCapacity[i]=0;
+            }
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;
             release(f.opticalStatsUAV);resetResource(f.opticalStats);f.opticalStatsReadback.Reset();
             f.opticalSampleFence=f.opticalSampleFrame=0;

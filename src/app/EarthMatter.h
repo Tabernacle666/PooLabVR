@@ -1,6 +1,7 @@
 #pragma once
 #include "SoilPatch.h"
 #include "../core/UrbanPavement.h"
+#include "HandlingYard.h"
 #include "../core/EarthAtlas.h"
 #include <array>
 #include <memory>

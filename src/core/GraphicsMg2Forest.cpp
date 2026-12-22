@@ -1,3 +1,4 @@
+#include "Mg2ViewMetric.h"
 #include "GraphicsInternal.h"
 #include <numeric>
 #include <string_view>
@@ -765,7 +766,8 @@ void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
 void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& views){
     if(!continentalForest)return;
     if(!continentalRayRoot){
-        std::array<D3D12_ROOT_PARAMETER1,14> params{};
+        std::array<D3D12_ROOT_PARAMETER1,15> params{};
+        params[14].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[14].Descriptor.ShaderRegister=11;
         params[13].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[13].Descriptor.ShaderRegister=10;
         for(uint32_t i=0;i<10;++i){params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[i].Descriptor.ShaderRegister=i;}
         params[10].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;params[10].Descriptor.ShaderRegister=0;
@@ -1564,8 +1566,7 @@ void Graphics::Impl::PrepareForestPages(Frame& f,const XRFrame& xr,const GpuScen
         const auto& fov=xr.fov[eye];
         const float vertical=std::tan(fov.angleUp)-std::tan(fov.angleDown);
         const float horizontal=std::tan(fov.angleRight)-std::tan(fov.angleLeft);
-        focal[eye]=std::max(horizontal>.01f?float(width)/horizontal:float(width)*.5f,
-                            vertical>.01f?float(height)/vertical:float(height)*.5f);
+        focal[eye]=Mg2FocalPixels(float(width),float(height),horizontal,vertical);
     }
     const float lookAhead=float(std::max(cameraDt,double(forestStatus.scheduleLeadMs)*.001));
     std::array<XMFLOAT3,MaxViews> eyeMotion{};

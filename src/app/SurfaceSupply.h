@@ -7,7 +7,7 @@
 #include "EarthMatter.h"
 #include "EarthMaterialCut.h"
 #include "EarthSoilAdmission.h"
-#include "EarthSoilMesh.h"
+#include "HandlingYardMesh.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include <future>
@@ -130,6 +130,7 @@ class SurfaceSupply {
     size_t visibleLeaves_{},detailSlots_{},poolSlots_{};
     struct DetailGroup {
         Leaves leaves;
+        bool stock{};
         uint64_t lastChange{};
         double distance{};
     };
@@ -160,6 +161,8 @@ class SurfaceSupply {
             if(g.leaves.empty()||d<g.distance)g.distance=d;
             g.leaves[{leaf->region,leaf->key.x,leaf->key.y}]=leaf;
             g.lastChange=revision;
+            if(leaf->region==EarthSoilAdmission::YardKey())
+                g.stock=Yard::StockGroup(double(leaf->key.x/2)*4.+2.-Yard::Mid,double(leaf->key.y/2)*4.+2.-Yard::Mid);
         };
         // Rehydrate from physical history on entry. Between transitions only
         // changed leaves enter the working set, regardless of head position.
@@ -176,7 +179,11 @@ class SurfaceSupply {
         if(detail_.size()>detailSlots_){
             if(!pressureCenter_)pressureCenter_=eye;
             // Evict visual copies only. Fresh contacts outrank old work.
-            const auto older=[](const auto& a,const auto& b){
+            const bool inYard=EarthSoilAdmission::Locate(eye-surface_.body.center)==EarthSoilAdmission::YardKey();
+            const auto older=[this,inYard](const auto& a,const auto& b){
+                if(inYard&&a.second.stock!=b.second.stock)return !a.second.stock;
+                if(inYard&&(a.second.lastChange==revision_)!=(b.second.lastChange==revision_))
+                    return a.second.lastChange!=revision_;
                 if(a.second.lastChange!=b.second.lastChange)return a.second.lastChange<b.second.lastChange;
                 return a.second.distance>b.second.distance;
             };
@@ -376,8 +383,17 @@ class SurfaceSupply {
             for(auto p:{a,b,c})AppendVertex(surface,batch,p+surface.body.center,float(material),n,-100.f);
         });
     }
+    template<class Body,class Emit> static bool Partition(const Body& body,WorldPoint a,WorldPoint b,WorldPoint c,Emit emit){
+        if(EarthFreeRoam()&&PlanetSurface::Distance2(a-body.center-Yard::Centre())<250.*250.){
+            Yard::Paint(body.center,a,b,c,[&](auto x,auto y,auto z,bool paved){
+                emit(x,y,z,paved?Pavement::Bed::Asphalt:Pavement::Bed::Native);
+            });
+            return true;
+        }
+        return Pavement::Partition(body,a,b,c,emit);
+    }
     static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
-        if(Pavement::Partition(surface.body,x,y,z,[&](WorldPoint a,WorldPoint b,WorldPoint c,Pavement::Bed bed){
+        if(Partition(surface.body,x,y,z,[&](WorldPoint a,WorldPoint b,WorldPoint c,Pavement::Bed bed){
             const bool hard=bed!=Pavement::Bed::Native;
             const float kind=hard?float(Pavement::Paint(surface.body,(a+b+c)*(1./3.),bed)):EarthTerrainClass((a+b+c)*(1./3.)-surface.body.center);
             const auto n=ReliefNormal(surface,a,b,c);
@@ -541,6 +557,11 @@ class SurfaceSupply {
                 part.radius=std::max(part.radius,data->radius);
                 part.vertices.insert(part.vertices.end(),data->geometry.begin(),data->geometry.end());
             }
+            if(block==0&&EarthFreeRoam()&&GpuTileKey::At(surface.body.center+Yard::Centre()-surface.Origin(),PlanetSurface::Page)==key){
+                Yard::Hearths(surface,[&](auto a,auto b,auto c,auto normal,float paint){
+                    for(auto p:{a,b,c})AppendVertex(surface,part,p,paint,normal);
+                });
+            }
             result.batches.push_back(std::move(part));
         }
         for(const auto& [group,independent]:changedGroups){
@@ -560,7 +581,7 @@ class SurfaceSupply {
                         EarthSample{leaf->biome,0.f,1.f,leaf->facies};
                     if(!leaf->mixedBank)sample.land=leaf->land;
                     const auto cover=leaf->cover[cell];
-                    const float biome=leaf->riverBed&&cover==6u?19.f:
+                    const float biome=cover==12u?17.25f:cover==9u&&leaf->region==EarthSoilAdmission::YardKey()?60.f:cover==11u?70.f:leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
                         leaf->riverBed&&cover==5u?20.f:EarthDetailClass(sample,cover);
                     const auto draw=[&](WorldPoint x,WorldPoint y,WorldPoint z,Pavement::Bed bed,bool original){
@@ -576,6 +597,14 @@ class SurfaceSupply {
                             else if(cover==4u||cover==0u)kind=26.f;
                         }
                         if(original){
+                            if(cover==12u){
+                                const float depth=float((Matter::SoilPatch::WashLevel-Matter::SoilPatch::Basin(
+                                    2.*leaf->key.x+.1*(cell%20+.5),2.*leaf->key.y+.1*(cell/20+.5)))/.28);
+                                AppendVertex(surface,batch,x,kind,a.normal,depth);
+                                AppendVertex(surface,batch,y,kind,b.normal,depth);
+                                AppendVertex(surface,batch,z,kind,c.normal,depth);
+                                return;
+                            }
                             AppendVertex(surface,batch,x,kind,a.normal);
                             AppendVertex(surface,batch,y,kind,b.normal);
                             AppendVertex(surface,batch,z,kind,c.normal);
@@ -596,7 +625,8 @@ class SurfaceSupply {
                         };
                         imprint(v[0],x);imprint(v[1],y);imprint(v[2],z);
                     };
-                    if(!Pavement::Partition(surface.body,a.point,b.point,c.point,
+                    if(leaf->region==EarthSoilAdmission::YardKey())draw(a.point,b.point,c.point,Pavement::Bed::Native,true);
+                    else if(!Partition(surface.body,a.point,b.point,c.point,
                         [&](WorldPoint x,WorldPoint y,WorldPoint z,Pavement::Bed bed){draw(x,y,z,bed,false);}))
                         draw(a.point,b.point,c.point,Pavement::Bed::Native,true);
                 });
@@ -729,7 +759,7 @@ class SurfaceSupply {
             ++result.triangles;
         };
         const auto append=[&](WorldPoint x,WorldPoint y,WorldPoint z){
-            if(!cut||!Pavement::Partition(surface.body,x,y,z,appendOne))
+            if(!cut||!Partition(surface.body,x,y,z,appendOne))
                 appendOne(x,y,z,Pavement::Bed::Native);
         };
         surface.Select(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
@@ -1119,6 +1149,9 @@ public:
             RegisterTerrain(scene);
             technical_=opening.ground?std::move(opening.ground):
                 std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface_,TimingEnabled());
+            // Prepare immutable working ground during loading. Only resident
+            // pages receive its triangles and only ongoing edits request ticks.
+            technical_->OpenYard();
             if(UrbanReception()&&!technical_->InstallPool())Fail("Urban pool requires a level soil chart");
             ActivePlanetSoil=&*technical_;
         }
@@ -1130,14 +1163,15 @@ public:
         started_=Clock::now();
         PublishReady(graphics,world);
         const bool works=technical_&&KenoMode==KenoPass::Works&&technical_->Flowing();
-        const auto starting=surface_.Request(viewer,works?2.*EarthSoilAdmission::Side:0.);
-        if(works){
+        const bool workshop=technical_&&EarthSoilAdmission::Locate(viewer-surface_.body.center)==EarthSoilAdmission::YardKey();
+        const auto starting=surface_.Request(viewer,workshop?Yard::Span:works?2.*EarthSoilAdmission::Side:0.);
+        if(works||workshop){
             demand_.insert(starting.begin(),starting.end());
             UpdateTechnical(viewer,0.,projection,true,{},{});
         }
         for(const auto key:starting){
             if(catalogue_.contains(key)){demand_.insert(key);continue;}
-            auto product=Build(surface_,key,localMatter_,works?targets_[key]:Leaves{});
+            auto product=Build(surface_,key,localMatter_,(works||workshop)?targets_[key]:Leaves{});
             if(technical_)terrain_[key]=std::move(product.terrain);
             auto& parts=pages_[key];
             for(auto& batch:product.batches)while(!batch.vertices.empty()){

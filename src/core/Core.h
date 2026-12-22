@@ -28,9 +28,11 @@
 #include <cwchar>
 #include <thread>
 #include <vector>
+#include <memory>
 #include <limits>
 
 namespace OASIS {
+namespace Forest {struct TreeFire;}
 using namespace DirectX;
 inline constexpr uint32_t MaxLights=RuntimeConfig::MaxLights;
 constexpr float PhysicsDt=1.0f/240.0f,NearZ=0.04f,FarZ=100.0f;
@@ -101,6 +103,7 @@ struct RiverImage {
     XMFLOAT4 bounds{};
     std::array<uint32_t,64*40> cells{};
 };
+namespace Smoke {struct Snapshot;}
 struct FrameInput {
     ControlContext controlContext{ControlContext::Pedestrian};
     OfficePcInput officePc{};
@@ -132,6 +135,15 @@ struct FrameInput {
     float earthAltitude{}; // sea-level altitude for the transition to space
     std::shared_ptr<const RiverImage> river;
     float forestGroundY{};
+    std::shared_ptr<const Forest::TreeFire> treeFire;
+    WorldPoint smokeOrigin{};
+    std::array<XMFLOAT4,3> smokeAxes{};
+    bool fireWind=true;
+    std::array<XMFLOAT4,8> flameSources{};
+    std::shared_ptr<const Smoke::Snapshot> smoke;
+    WorldPoint trenchOrigin{};
+    std::array<XMFLOAT4,3> trenchAxes{};
+    std::array<XMFLOAT4,8> trenchRipples{};
     XMFLOAT4 radialAir{}; // local vertical, altitude relative to exterior soil
     double weatherTime{}; // common BETA weather clock, independent of frame cadence
     float shuttleRainPhase{}; // four impacts, outward wipe, return and bubble decay

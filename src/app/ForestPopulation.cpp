@@ -2,6 +2,7 @@
 #include "ForestPopulation.h"
 #include "EarthFlora.h"
 #include "KenogamiSurvey.h"
+#include "HandlingYard.h"
 #include "../forest/PlantStock.h"
 #include "BotanicalVariation.h"
 #include "OrganicForest.h"
@@ -34,6 +35,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const PlantStock stock{territory.Body(),domain.left,domain.front,TerritorialTileMeters};
     const auto allows=[sites](XMFLOAT3 p,float extent,int face){
         if(!std::isfinite(p.y))return false;
+        if(EarthFreeRoam()){
+            const auto relative=PlantStock::Global(WorldPoint{p.x,p.y,p.z}-sites->terrain.Catalogue().Body().center,face);
+            if(Yard::Overlaps(relative,Yard::HalfPad+extent))return false;
+        }
         if(UrbanReception()&&face==0){
             const auto& body=sites->terrain.Catalogue().Body();
             const auto q=WorldPoint{p.x,p.y,p.z}-Pavement::Origin(body);
@@ -50,6 +55,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
     result.habitat=[](WorldPoint relative,double radius){
+        if(EarthFreeRoam()&&ReceptionHasTrees()&&(relative-Yard::Centre()).Length()<=radius+Yard::Span)return true;
         return EarthFreeRoam()?ActiveEarthAtlas->MayContainVegetation(relative,radius):FirstPlanetReception||OceanGeography::Coast(relative)<=radius;
     };
     const auto habitat=[hydro,stock,domain](XMFLOAT3 pos,int face,bool shore){
@@ -262,6 +268,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 float prairieHeight=.15f;bool dryField=false;GroundFlora wild{};
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
+                    if(Yard::Overlaps(relative,Yard::HalfPad+coverRadius[6]))continue;
                     const auto coord=EarthGeo::Geographic(relative);
                     const auto geo=ActiveEarthAtlas->At(coord);
                     if(!geo.Grass()||Pavement::Near(stock.body,stock.body.center+relative,1.))continue;
@@ -340,9 +347,37 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     auto bake=FirstPlanetReception?WorldPlantBake::Open(stock,territory,sites->clearances,
         radius,coverRadius,understory,atmosphere):nullptr;
     if(PlanetBakeOnly&&!bake)Fail("World bake directory unavailable");
-    result.prepare=[recipe,bake](PlantPage& page,uint32_t base){
+    // Apply yard specimens after reading the immutable world bake. Workers
+    // capture only values. Re-entry uses the same botanical page and ordinal.
+    std::vector<std::pair<PlantAddress,Instance>> yard;
+    if(EarthFreeRoam()&&ReceptionHasTrees()&&!PlanetBakeOnly){
+        const PlanetSurface surface{stock.body,TerritorialCatalog::Side*.5};
+        for(unsigned i=0;i<2;++i){
+            const auto address=BurnAddress(stock,i);
+            const auto radial=Yard::Point(BurnX(i),BurnZ);
+            const auto point=stock.body.center+radial;
+            const auto up=stock.body.Up(point);
+            auto seat=surface.RadialContact(point).value_or(surface.Warp(point))+up*Yard::SandHeight;
+            if(const auto* r=ActivePlanetSoil?ActivePlanetSoil->YardRegion():nullptr){
+                const Matter::Tangent2 q{Yard::Mid+BurnX(i),Yard::Mid+BurnZ};
+                seat=r->Position(q,r->Ground(q)+Yard::SandHeight);
+            }
+            const auto o=RelativeTo(seat,stock.Center(address.page));
+            yard.emplace_back(address,Instance{o.x,o.z,1.f,i?2.4f:0.f,0u,0u,0u,0u,o.y,
+                float(std::asin(up.z)),float(std::atan2(-up.x,up.y))});
+        }
+    }
+    result.prepare=[recipe,bake,yard](PlantPage& page,uint32_t base){
         if(bake)bake->Prepare(page,base,recipe);
         else recipe(page,base);
+        for(const auto& [address,plant]:yard)if(page.key==address.page){
+            auto instance=plant;
+            instance.id=base+address.ordinal;
+            const auto it=std::lower_bound(page.plants.begin(),page.plants.end(),instance.id,
+                [](const Instance& a,uint32_t id){return a.id<id;});
+            if(it!=page.plants.end()&&it->id==instance.id)*it=instance;
+            else page.plants.insert(it,instance);
+        }
     };
     result.stock=stock;
     result.residentRadius=FirstPlanetReception?ReceptionResidentRadius:0.;

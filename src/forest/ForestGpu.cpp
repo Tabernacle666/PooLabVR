@@ -1025,7 +1025,7 @@ void GpuForest::PublishPages(ID3D12GraphicsCommandList4* l,Publication& pub){
     changed.clear();
 }
 
-bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoint player,const WorldPoint* destination){
+bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoint player,const WorldPoint* destination,const TreeFire* fire){
     // Streaming and acceleration can settle at the destination while the
     // rendering origin and the stereo rays stay with the real observer.
     const auto focus=destination?*destination:player;
@@ -1069,6 +1069,41 @@ bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoin
     auto cb=Upload(device_,&frame,sizeof(frame));work.hitConstants=Address(cb.Get());
     work.publication.uploads.push_back(std::move(cb));
     auto rayData=ray;
+    // Resolve after streaming. Recycled handles must never inherit a burn.
+    work.fireCopy.reset();work.fireBuffer.Reset();
+    if(fire){
+        for(unsigned n=0;n<fire->trees.size();++n){
+            const auto& state=fire->trees[n];
+            if(!state.started)continue;
+            const auto id=source_->handles.Handle(state.address);
+            auto page=source_->pages.find(state.address.page);
+            if(!id||page==source_->pages.end())continue;
+            auto& plants=page->second.plants;
+            auto src=std::lower_bound(plants.begin(),plants.end(),id,[](const Instance& i,uint32_t key){return i.id<key;});
+            if(src==plants.end()||src->id!=id)continue;
+            if(src->scale!=state.scale){
+                const auto index=population_.SortedIndex(*src);
+                if(index==Invalid)continue;
+                src->scale=state.scale;
+                auto& gpu=population_.instances[index];
+                gpu.scale=std::max(state.scale,.0001f); // DXR requires an invertible transform even when masked
+                if(state.scale==0.f)gpu.attribute=0xffffffffu;
+                dirtyPoses_.push_back(index);
+            }
+            if(state.scale==0.f||!fire->map)continue;
+            rayData.fireIds[n]=id;rayData.fireIds[n+2]=state.offset;
+            auto& f=rayData.fireState[n];
+            f[0]=state.front;f[1]=state.heat;f[2]=state.clock;f[3]=state.extent;
+        }
+        if(rayData.fireIds[0]||rayData.fireIds[1]){
+            if(fireMap_!=fire->map){
+                fireMap_=fire->map;
+                fireBuffer_=Buffer(device_,fireMap_->size()*sizeof(FireMap::value_type),Dst);
+                work.fireCopy=fireMap_;
+            }
+            work.fireBuffer=fireBuffer_;
+        }else if(!fire->map){fireMap_.reset();fireBuffer_.Reset();}
+    }
     rayData.params[1]=work.publication.lightSpan;
     const auto origin=origins.RayOrigin();
     rayData.traceOrigin[0]=origin.x;rayData.traceOrigin[1]=origin.y;rayData.traceOrigin[2]=origin.z;
@@ -1119,6 +1154,10 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     std::copy_n(frame.flora,4,lastFlora_.begin());
     lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
     // Same Direct list and submission-owned upload lifetime as the PTLAS.
+    if(work.fireCopy){
+        Copy(device_,l,work.publication,work.fireBuffer.Get(),0,work.fireCopy->data(),work.fireCopy->size()*sizeof(FireMap::value_type));
+        State(l,work.fireBuffer.Get(),Dst,Read);
+    }
     PublishPages(l,work.publication);
     PublishPoses(l,work.publication);
     PublishGrass(queue,l,work.publication,work.serial);
@@ -1135,6 +1174,7 @@ void GpuForest::BindRay(ID3D12GraphicsCommandList4* l,FrameWork& work,ID3D12Root
     l->SetGraphicsRootUnorderedAccessView(10,Address(samples_.Get()));
     l->SetGraphicsRootConstantBufferView(11,work.rayConstants);
     l->SetGraphicsRootShaderResourceView(13,Address(work.publication.renderCenters.Get()));
+    l->SetGraphicsRootShaderResourceView(14,work.fireBuffer?Address(work.fireBuffer.Get()):work.rayConstants);
     l->SetGraphicsRootDescriptorTable(12,extension);
     l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }

@@ -1,4 +1,6 @@
 #pragma once
+#include "HandlingYard.h"
+#include "Smoke.h"
 #include "EarthSoilAdmission.h"
 #include "BuildingSession.h"
 #include "UrbanPlacement.h"
@@ -16,6 +18,46 @@
 
 namespace OASIS {
 class BuildingCampus {
+    Smoke::Field smoke_;
+    void SmokeFrame(FrameInput& input,const EarthSoilAdmission::Region& r){
+        const Matter::Tangent2 mid{Yard::Mid+Yard::FireX,Yard::Mid+Yard::FireZ};
+        const double base=r.Ground(mid)+Yard::SandHeight;
+        input.smokeOrigin=r.Position(mid,base);
+        const auto axis=[](WorldPoint v){return XMFLOAT4{float(v.x),float(v.y),float(v.z),0.f};};
+        input.smokeAxes={axis(r.east),axis(r.up),axis(r.north)};
+        input.smokeAxes[1].w=1.f;
+        if(smoke_.sources.empty()){
+            for(float x:{-1.f,1.f}){
+                const float y=float(r.Ground({mid.x+x,mid.y})+Yard::SandHeight-base);
+                smoke_.sources.push_back({x,y+.37f,0.f});
+            }
+        }
+        const double now=input.worldTime>=0.?input.worldTime:input.time;
+        smoke_.law.wind=input.fireWind?Smoke::Parameters{}.wind:Smoke::Vec{};
+        for(size_t i=0;i<smoke_.vents.size();++i){
+            const auto& p=input.flameSources[i+2];
+            auto& vent=smoke_.vents[i];
+            vent.point={p.x,p.y+.13f,p.z};
+            vent.rate=p.w*smoke_.law.emissionsPerSecond*.08f;
+            if(p.w<=0)vent.carry=0;
+        }
+        smoke_.advance(now);
+        for(size_t i=0;i<smoke_.sources.size();++i){
+            const auto p=smoke_.sources[i];
+            input.flameSources[i]={p.x,p.y-.37f,p.z,float(std::fmod(now,1024.))};
+        }
+        auto snapshot=std::make_shared<Smoke::Snapshot>();
+        snapshot->kernels.reserve(smoke_.live.size());
+        snapshot->keys.reserve(smoke_.live.size());
+        for(const auto& a:smoke_.live){
+            if(a.alpha<=0)continue;
+            auto k=Smoke::kernel(a);
+            k.p=k.p+a.v*float(smoke_.pending);
+            snapshot->kernels.push_back(k);
+            snapshot->keys.push_back(a.visibilityKey);
+        }
+        input.smoke=std::move(snapshot);
+    }
     std::vector<std::unique_ptr<BuildingSession>> letters_;
     WorldRegistry* world_{};
     bool benchCampusEnabled_{true};
@@ -360,7 +402,7 @@ public:
     XMFLOAT3 ReceptionSpawn(float offset=0.f)const{
         if(EarthFreeRoam()){
             const auto& body=Territory().Body();
-            const auto p=body.center+(Sweni::startHere?SweniFrame().at(Sweni::lookout+Sweni::P{offset,0.}):Lamar::startHere?LamarValley{}.Relative(offset,Lamar::hillZ):KenoMode==KenoPass::Beach?
+            const auto p=body.center+(Yard::startHere?Yard::Point(offset,-38.):Sweni::startHere?SweniFrame().at(Sweni::lookout+Sweni::P{offset,0.}):Lamar::startHere?LamarValley{}.Relative(offset,Lamar::hillZ):KenoMode==KenoPass::Beach?
                 (offset==0.f?KenogamiLaunch::Beach():KenogamiLaunch::Quad()):
                 (offset==0.f?KenogamiSurvey::Player():KenogamiSurvey::Quad()));
             const auto contact=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
@@ -594,6 +636,14 @@ public:
         input.forestExterior=false;
         input.forestFogExtension={};
         input.radialAir={};
+        input.smoke.reset();
+        input.smokeAxes={};
+        if(squareFog&&EarthFreeRoam()&&ActivePlanetSoil)
+            if(const auto* yard=ActivePlanetSoil->YardRegion()){
+                const auto p=input.head.p;
+                if((WorldPoint{p.x,p.y,p.z}+input.headResidual-yard->anchor).Length()<500.)SmokeFrame(input,*yard);
+            }
+        input.trenchAxes={};
         input.earthSurface=input.earthBareTerrain=false;
         input.earthBarrenKind=0;
         if(UrbanReception())for(const auto& letter:letters_)if(letter->Locate(input.head.p).inside)return;
@@ -630,6 +680,22 @@ public:
                     }
                     input.earthSurface=true;
                     input.earthAltitude=float(height);
+                    if(ActivePlanetSoil)if(const auto* r=ActivePlanetSoil->YardRegion()){
+                        using T=Matter::YardTrench;
+                        const auto& pool=r->patch.Trench();
+                        const auto centre=r->Position({T::X,T::Z},r->trenchDatum+pool.level);
+                        if(pool.volume>1.e-7&&(head-centre).Length()<140.){
+                            const auto axis=[](WorldPoint v,double w){
+                                return XMFLOAT4{float(v.x),float(v.y),float(v.z),float(w)};
+                            };
+                            input.trenchOrigin=centre;
+                            input.trenchAxes={axis(r->east,T::HalfWidth),axis(r->up,1.),axis(r->north,T::HalfLength)};
+                            for(size_t i=0;i<input.trenchRipples.size();++i){
+                                const auto& w=ActivePlanetSoil->ripples[i];
+                                input.trenchRipples[i]={float(w.x),float(w.z),float(w.age),float(w.amplitude)};
+                            }
+                        }
+                    }
                     const auto geo=ActiveEarthAtlas->At(head-body.center);
                     input.earthBareTerrain=geo.Desert()||geo.Ice();
                     input.earthBarrenKind=geo.Ice()?2u:geo.Desert()?1u:0u;

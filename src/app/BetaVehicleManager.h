@@ -185,6 +185,12 @@ class BetaVehicleManager {
         void ApproachShore(WorldPoint head){session_.Approach(head);}
         void ResetParking()override{
             if constexpr(std::is_same_v<Session,VehicleLab::MunicipalSession>){
+                if(identity_==12u){
+                    const VehicleLab::RoadPose launch{Yard::Point(6.,-26.),Yard::East(),0.};
+                    if(!(session_.Mounted()?session_.RestoreParking(launch):session_.AwaitRider(launch)))
+                        Fail("Forges loader parking");
+                    return;
+                }
                 if(identity_==10u){
                     const auto& body=building_->Territory().Body();
                     const auto p=Pavement::Origin(body)+WorldPoint{0.,body.center.y+Planet::Radius,6.};
@@ -315,7 +321,7 @@ class BetaVehicleManager {
                 if constexpr(requires{session_.LoadMaterial(partNode,object.material);})
                     object.material=session_.LoadMaterial(partNode,object.material);
                 object.mesh+=offsets_.mesh;object.material+=offsets_.material;
-                object.id=instanceNodes_.empty()?((sharedRigid_?0x61000000u:0x60000000u)|object.mesh):(0x65000000u|object.id);
+                object.id=instanceNodes_.empty()?((identity_==12u?0x62000000u:sharedRigid_?0x61000000u:0x60000000u)|object.mesh):(0x65000000u|object.id);
                 // Ground vehicles already publish native OASIS world metres.
                 // SolarWorldVisual is reserved for visual-only cosmos contributors.
                 object.flags=(object.flags&~uint32_t(SolarWorldVisual))|DynamicObject;
@@ -416,8 +422,9 @@ class BetaVehicleManager {
     Model<VehicleLab::SpxSession>* spx_{};
     Slot* adventure_{};
     Slot* municipal_{};
+    Slot* quarry_{};
     Slot* boulevard_{};
-    bool Hydraulic(const Slot* s)const{return s&&(s==municipal_||s==boulevard_);}
+    bool Hydraulic(const Slot* s)const{return s&&(s==municipal_||s==quarry_||s==boulevard_);}
     VehicleLab::MunicipalStick hydraulicStick_{};
     bool externalView_{true};
     XMFLOAT2 orbitStick_{};
@@ -506,6 +513,12 @@ public:
                 slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",8u,workQuadTuning_,night));
                 workQuad_=slots_.back().get();
             }
+        }
+        if(municipal_&&EarthFreeRoam()){
+            using Machine=Model<VehicleLab::MunicipalSession>;
+            auto pit=std::make_unique<Machine>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",
+                12u,bigRedTuning_,night,static_cast<Machine*>(municipal_));
+            quarry_=pit.get();slots_.push_back(std::move(pit));
         }
         if(municipal_&&UrbanReception()){
             using Machine=Model<VehicleLab::MunicipalSession>;

@@ -1,5 +1,6 @@
 #pragma once
 #include "Graphics.h"
+#include "SmokeOptics.h"
 #include "Assets.h"
 #include "Mg2Pages.h"
 #include "../forest/ForestGpu.h"
@@ -245,6 +246,10 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 prairieEye[MaxViews],prairieAlong,prairieAcross;
     XMFLOAT4 vehicleFinish,vehicleTyres,vehicleWeather;
     XMUINT4 gt94Map[16];
+    XMFLOAT4 smokeEye[MaxViews],smokeAxes[3],flameSources[8];
+    XMFLOAT4 smokeBounds[MaxViews],flameBounds[MaxViews],smokeSun[5];
+    XMUINT4 smokeInfo,smokeLayout,smokeJobs;
+    XMFLOAT4 trenchEye[MaxViews],trenchAxes[3],trenchRipples[8];
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);
@@ -373,7 +378,9 @@ struct Graphics::Impl : GpuDomainServices {
         bool calibrationValid{};
     };
     struct TimerSample {
-        bool pending{},basaltTiming{};
+        bool pending{},basaltTiming{},smokeTiming{};
+        unsigned smokeJobs{},smokeSolarJobs{},smokeReused{},smokeBuilt{},smokeBytes{},smokeCellShift{};
+        float smokeDistance{},smokeIndexMs{};
         uint32_t basaltPhase{};
         uint32_t slot{};
         std::array<uint32_t,GraphQueueCount> counts{};
@@ -783,7 +790,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         DescriptorHandle vertexSrv,indexSrv,plateSrv,plateUav;
         ComPtr<ID3D12PipelineState> opaquePSO,glassPSO,platePSO;
         uint32_t opaqueIndexCount{},glassIndexCount{};
-        ViewModelRange leftGlove,rightGlove,basalt,scoria,urban,urbanEdge,urbanEdgeDenied;
+        ViewModelRange leftGlove,rightGlove,basalt,scoria,shovel,loadedShovel,urban,urbanEdge,urbanEdgeDenied;
     } phosphorOrbit;
     struct SpectatorGpu {
         ComPtr<IDXGISwapChain3> swapchain;
@@ -1010,7 +1017,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     DescriptorHandle solarSpatialUAV;
     ComPtr<ID3D12Resource> solarTileWork;
     DescriptorHandle solarTileWorkSRV,solarTileWorkUAV;
-    ComPtr<ID3D12PipelineState> solarTileResetPSO,solarTileCompactPSO,solarTileFinalizePSO;
+    Smoke::RayIndex smokeIndex;
+    ComPtr<ID3D12PipelineState> smokeVisibilityPSO,solarTileResetPSO,solarTileCompactPSO,solarTileFinalizePSO;
     ComPtr<ID3D12PipelineState> solarSamplesPSO,solarSpatialClearPSO,solarSpatialBuildPSO;
     bool solarRayGenRequested{}; // SER-01 diagnostic override
     bool serRequested{},serHardware{},solarRayGenAttempted{};
@@ -1033,6 +1041,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     bool cutDiagnosticEnabled{},opticalDiagnosticEnabled{};
     static constexpr uint32_t CutDiagnosticStride=80u;
     struct Frame {
+        ComPtr<ID3D12Resource> smokeDevice[3];
+        DescriptorHandle smokeSRV[3]{},smokeUAV{};
+        uint32_t smokeCapacity[3]{};
         ComPtr<ID3D12Resource> soilSprayUpload;
         DescriptorHandle soilSpraySRV;
         uint32_t soilSprayCapacity{};
@@ -1058,6 +1069,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
             std::byte* data{};
             UINT64 offset{},bytes{};
         };
+        UploadSlice smokeStaging[2]{};
         std::shared_ptr<UploadGeneration> transferUpload;
         std::vector<std::shared_ptr<UploadGeneration>> transferOverflow;
         UINT64 transferBump{};

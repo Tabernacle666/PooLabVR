@@ -1,10 +1,48 @@
 #include "../src/core/MarineLight.inc"
 #include "common.hlsli"
+#include "smoke.hlsli"
 #include "membrane_shared.hlsli"
 #include "debris_layout.hlsli"
 #include "projectile_overlay.hlsli"
 #include "phosphor_glyphs.hlsli"
 #include "forest_fog.hlsli"
+// Emissive decorative tongues only. No heat is inferred from the image.
+float3 SmokeComposite(float3 color,float3 ray,float limit,uint view,float2 uv){
+    float3 o=smokeEye[view].xyz,d=SmokeVector(ray);
+    [branch]if(SmokeCovered(uv,flameBounds[view])){
+        [loop]for(uint k=0;k<8;++k){
+            float4 source=flameSources[k];
+            if(k>=2&&source.w<=0)continue;
+            float power=k<2?1:source.w;
+            float3 local=o-source.xyz;
+            float along=clamp(-dot(local,d),0.f,limit);
+            float3 closest=local+d*along;
+            if(dot(closest,closest)>1.44f)continue;
+            [unroll]for(uint j=0;j<5;++j){
+                float phase=flameSources[0].w*(8.f+j)+4.8f*k+2.4f*j;
+                float h=.22f+.085f*sin(phase)+.06f*cos(phase*1.61f);
+                float3 center=float3(.16f*sin(2.4f*j)+.035f*sin(phase),.15f+h,.13f*cos(2.4f*j));
+                if(k>=2){
+                    h*=power;
+                    center.y-=.22f*(2-power);
+                    center.x+=.045*sin(phase*.72);
+                }
+                float3 scale=rcp(float3(.105f,max(.005,h),.105f));
+                float3 v=(local-center)*scale,w=d*scale;
+                float t=clamp(-dot(v,w)/dot(w,w),0.f,limit);
+                float3 radial=v+t*w;
+                float glow=saturate(1.f-dot(radial,radial));
+                color+=float3(4.f,1.2f*glow,.09f)*glow*power;
+            }
+        }
+    }
+    [branch]if(!SmokeCovered(uv,smokeBounds[view]))return color;
+    float transmission=SmokeTransmission(o,d,limit,uv,view);
+    float3 ash=lerp(float3(.094f,.091f,.089f),float3(.38f,.39f,.40f),transmission)
+        *(.12f+.88f*SkyAmbient());
+    return lerp(ash,color,transmission);
+}
+
 struct Out {float4 position:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint view:TEXCOORD1;};
 Out Fullscreen(uint id:SV_VertexID,uint view:SV_ViewID){Out o;o.uv=float2((id<<1)&2,id&2);o.position=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);o.view=view;return o;}
 float3 ACES(float3 x){return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));}
@@ -1065,6 +1103,72 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
     }
     return color;
 }
+// One finite free surface in the existing stereo resolve, including sky.
+// Scene depth clips the liquid against the published bed, tyres, hands and fill.
+float3 TrenchWave(float2 p){
+    const float t=timing.z;
+    const float2 phase=float2(dot(p,float2(4.1f,2.4f))+t*2.6f,dot(p,float2(-1.8f,6.8f))-t*3.5f);
+    float2 sn,cs;sincos(phase,sn,cs);
+    float h=dot(sn,float2(.004f,.002f));
+    float2 slope=float2(4.1f,2.4f)*(.004f*cs.x)+float2(-1.8f,6.8f)*(.002f*cs.y);
+    [loop]for(uint j=0;j<8;++j){
+        const float4 w=trenchRipples[j];
+        if(w.w<=0.f)continue;
+        const float2 d=p-w.xy;
+        const float r=length(d),x=r-1.75f*w.z;
+        if(abs(x)>.94f)continue;
+        const float amp=w.w*exp(-5.f*x*x-1.65f*w.z)*(1.f-smoothstep(1.2f,1.6f,w.z));
+        float s,c;sincos(17.f*x,s,c);
+        h+=amp*s;
+        slope+=amp*(17.f*c-10.f*x*s)*d/max(.025f,r);
+    }
+    return float3(h,slope);
+}
+float3 TrenchComposite(float3 color,float3 ray,float reach,uint view){
+    const float3 origin=trenchEye[view].xyz;
+    const float3 d=float3(dot(ray,trenchAxes[0].xyz),dot(ray,trenchAxes[1].xyz),dot(ray,trenchAxes[2].xyz));
+    const float2 bounds=float2(trenchAxes[0].w,trenchAxes[2].w);
+    const float2 inv=1.f/float2(abs(d.x)<1.e-7f?1.e-7f:d.x,abs(d.z)<1.e-7f?1.e-7f:d.z);
+    const float2 a=(-bounds-origin.xz)*inv,b=(bounds-origin.xz)*inv;
+    const float2 lo=min(a,b),hi=max(a,b);
+    float enter=max(0.f,max(lo.x,lo.y)),leave=min(reach,min(hi.x,hi.y));
+    if(leave<=enter)return color;
+    float y0=origin.y+enter*d.y,y1=origin.y+leave*d.y;
+    if(min(y0,y1)>.13f||max(y0,y1)<-4.f)return color;
+    // Correct the plane hit for the small local waves. Anchor nearly
+    // horizontal rays at their nearest endpoint instead of dividing by zero.
+    const float dy=abs(d.y)<1.e-6f?1.e-6f:d.y;
+    float hit=clamp(-origin.y/dy,enter,leave);
+    float3 wave=TrenchWave(origin.xz+d.xz*hit);
+    hit=(wave.x-origin.y)/dy;
+    const bool interfaceHit=hit>=enter&&hit<=leave;
+    if(dy>0.f)leave=min(leave,hit);else enter=max(enter,hit);
+    if(leave<=enter)return color;
+    const float path=leave-enter;
+    float3 tr=exp(-path*float3(.62f,.255f,.166f));
+    const float light=.06f+.94f*saturate(nativeSky.w);
+    const float3 scatter=float3(.021f,.151f,.184f)*light;
+    if(dy<0.f&&reach<=leave+.005f){
+        const float2 p=origin.xz+reach*d.xz;
+        const float f=sin(p.x*11.f+sin(p.y*8.f+timing.z))+sin(p.y*13.f+timing.z*1.4f+p.x);
+        color*=1.f+.32f*light*saturate(path*3.f)*pow(saturate(1.f-abs(f)),6.f);
+    }
+    if(interfaceHit){
+        const float3 n=normalize(float3(-wave.y,1.f,-wave.z));
+        const float cosine=saturate(abs(dot(d,n)));
+        const float fresnel=.021f+.979f*pow(1.f-cosine,5.f);
+        if(dy>0.f){
+            // Internal reflection outside the critical cone.
+            color=lerp(color,scatter*1.4f,max(fresnel,1.f-smoothstep(.63f,.69f,cosine)));
+        }else{
+            const float3 skyTint=light*lerp(float3(.50f,.65f,.76f),float3(.10f,.28f,.52f),saturate(reflect(d,n).y));
+            const float highlight=pow(saturate(dot(reflect(d,n),normalize(float3(.36f,.78f,.49f)))),180.f);
+            return lerp(color*tr+scatter*(1.f-tr),skyTint,saturate(fresnel+.042f))+
+                light*(.7f*highlight+.065f*length(wave.yz));
+        }
+    }
+    return color*tr+scatter*(1.f-tr);
+}
 
 Present Tonemap(Out i){
     // SV_Position is in the full swapchain; UV is local to the cropped scene.
@@ -1235,6 +1339,9 @@ Present Tonemap(Out i){
     }
     [branch]if(riverBounds.w>0.f)color=RiverComposite(color,ViewRay(uv,i.view),distance,i.view);
     else if(riverBounds.w<0.f)color=MarineComposite(color,ViewRay(uv,i.view),distance,i.view,uv);
+    [branch]if(trenchAxes[1].w>0.f)color=TrenchComposite(color,ViewRay(uv,i.view),distance,i.view);
+    [branch]if(smokeAxes[1].w>0.f&&(SmokeCovered(uv,smokeBounds[i.view])||SmokeCovered(uv,flameBounds[i.view])))
+        color=SmokeComposite(color,ViewRay(uv,i.view),distance,i.view,uv);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;
