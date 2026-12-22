@@ -8,7 +8,7 @@ Sur `main`, rejoindre la sablière des Forges à Trois-Rivières dans le circuit
 
 Les modes sur écran sont dans [team/multiplayer](https://github.com/Tabernacle666/PooLabVR/blob/team/multiplayer/docs/MULTIPLAYER.md), avec le menu habituel Solo et Split.
 
-En VR, serrer une poignée près de la porte pour monter, puis les deux pour démarrer. Maintenir B pour descendre.
+En VR, serrer une poignée près de la porte pour monter, puis les deux pour démarrer. Maintenir B pour descendre. R3 alterne les vues intérieure et extérieure, comme dans les autres véhicules.
 
 ## Commandes
 

@@ -3127,11 +3127,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         const bool aboard=shuttle.Active();
         const bool groundVehicle=vehicles&&frame.input.controlContext==ControlContext::GroundVehicle;
-        // The 90 owns R3 while seated. Keep composition depth unchanged.
+        // R3 selects the camera for every seated driver. F8 owns the XR diagnostic.
         const bool driving90=groundVehicle&&vehicles->DrivingAdventure();
         if(driving90&&!wasDriving90)bigRedThirdPerson=false;
         wasDriving90=driving90;
-        frame.toggleCompositionDepth=groundVehicle&&!driving90&&frame.input.focused&&!exitInitiated&&frame.input.Pressed(actions.noclip,1u);
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         const bool swimming=marine&&marine->Swimming();
@@ -3747,7 +3746,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const auto observationFocus=groundVehicle&&vehicles&&!automated&&!exitInitiated
             ?vehicles->BigRedObservationFocus():std::optional<WorldPoint>{};
         if(observationFocus&&frame.input.focused&&frame.headValid&&!frame.headLockedDiagnostic&&!captureView){
-            if((viewPresses&1u)||(driving90&&frame.input.Pressed(actions.noclip,1u)))
+            if((viewPresses&1u)||frame.input.Pressed(actions.noclip,1u))
                 bigRedThirdPerson=!bigRedThirdPerson;
             else vehicles->WheelView(bigRedThirdPerson);
             if(auto* gt=vehicles->RiderGT())gt->Exterior(bigRedThirdPerson);

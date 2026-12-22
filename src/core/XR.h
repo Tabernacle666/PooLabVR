@@ -89,7 +89,6 @@ struct XRFrame {
     std::array<XMFLOAT4,HandCount*2u> organicHandPulses{};
     std::array<XMFLOAT4,HandCount> organicStrokeStart{},organicStrokeEnd{};
     bool begun{},render{},ready{},tracked{},submitted{},captureOnly{},headValid{};
-    bool toggleCompositionDepth{}; // live ground-vehicle diagnostic request
     XRFrameFailure presentationFailure{XRFrameFailure::None};
     uint64_t presentationFence{}; // Direct queue completion of this stereo pair (D3D12).
     uint32_t color{},depth{},viewCount{};
