@@ -17,11 +17,14 @@ class MunicipalSession {
     std::array<std::array<uint32_t,10>,9> lines{};
     uint32_t root{},frontFill{},rearFill{},firstMaterial{};
     using Mix=Matter::SoilHistory;
-    static constexpr Mix palette[]{
-        {},{.forgivingMudFraction=1.},{.grassFraction=1.},{.mossFraction=1.},
-        {.sandFraction=1.},{.gravelFraction=1.},{.dryEarthFraction=1.},
-        {.snowFraction=1.},{.waterFraction=1.}
-    };
+    inline static constexpr auto palette=[]{
+        std::array<Mix,9> colors{};
+        colors[1].forgivingMudFraction=1.;colors[2].grassFraction=1.;
+        colors[3].mossFraction=1.;colors[4].sandFraction=1.;
+        colors[5].gravelFraction=1.;colors[6].dryEarthFraction=1.;
+        colors[7].snowFraction=1.;colors[8].waterFraction=1.;
+        return colors;
+    }();
     PlanetSurface surface{};
     WorldPoint origin{},depot{},home{},heading{},east{},up{},north{},parkForward{},parkRight{};
     uint32_t relocation{};
