@@ -4,14 +4,6 @@
 #include <numbers>
 
 namespace OASIS::VehicleLab {
-struct MunicipalStick {
-    bool engaged{},orbit{};
-    bool Route(double x,double y,double left,double right,bool external){
-        if(std::hypot(x,y)<.08){engaged=orbit=false;return false;}
-        if(!engaged){engaged=true;orbit=external&&left>.65&&right<.25;}
-        return orbit;
-    }
-};
 struct MunicipalCommand {
     double lx{},ly{},rx{},ry{},forward{},reverse{};
     bool seat{},coupler{},cab{};
@@ -55,8 +47,8 @@ struct MunicipalDynamics : TractorChassis {
             if(v<=0.)return;
             mix=Matter::MixSoilHistory(mix,volume,h,v);
             volume+=v;
-            const double density=Matter::MaterialForHistory(Matter::ReceptionMud,h.Solids()).bulkDensityKgM3;
-            mass+=v*std::lerp(density,1000.,h.waterFraction);
+            const double density=Matter::MaterialForHistory(Matter::ReceptionMud,h).bulkDensityKgM3;
+            mass+=v*density;
         }
     };
     Payload front{},rear{},pads[2]{};
@@ -216,10 +208,6 @@ struct MunicipalDynamics : TractorChassis {
                 // StepSoilWheel already subtracts the depression in the bed.
                 ground[i]-=std::min(contact.sinkageM,tyre.radius*.58);
             }else wheels[i].contacts.clear();
-            const double slip=std::hypot(velocity.x-dx*peripheral,velocity.y-dz*peripheral);
-            constexpr unsigned wheelOrder[]{0,3,1,2};
-            region.municipalPrint.Observe(wheelOrder[i],p,{dx,dz},-spin[i]-.5*std::numbers::pi,
-                tyre.radius,length,contact.sinkageM,slip,std::abs(rolling),contact.mudLoadN>0.);
             if(mobile)spin[i]-=peripheral*dt/(tyre.radius-deflection[i]);
             if(region.patch.WaterDepth(key)>.03)grip*=.74;
             limit[i]=n*grip;
@@ -366,56 +354,31 @@ struct MunicipalDynamics : TractorChassis {
             const auto k=owner.key;
             // Use the donor column, not a smoothed vertex shared with
             // neighbours. Otherwise a narrow cut can mine below the teeth.
-            const double buried=r.Support(p)+patch.SurfaceDelta(k)-Y(edge);
-            const double submerged=patch.WaterDepth(k)+std::min(0.,buried);
+            const double buried=r.Ground(p)+patch.SurfaceDelta(k)-Y(edge);
+            const double submerged=Immersion(r,edge);
             if(submerged>0.){
                 if(world&&splashDelay[back]<=0.){
                     world->Ring(r,p,std::clamp(.28+stroke/dt*.26,.28,1.25));
                     splashDelay[back]=.11;
                 }
-                // Water can enter an open lip while the bucket moves.
-                // Teeth contacting the bed displace liquid to make room for solids.
-                if(payload&&buried<=0.){
-                    const double flow=width/n*std::min(.50,submerged)*
-                        std::min(stroke+.32*dt,dt*2.4);
-                    const double request=std::min({flow,capacity-payload->volume,(kg-payload->mass)/1000.});
-                    if(request>0.){
-                        const double water=patch.TakeWater(k,request/area);
-                        Matter::SoilHistory liquid{};liquid.waterFraction=1.;
-                        payload->Load({water,liquid},area);
-                    }
-                }
             }
             if(buried<=0.)continue;
             const auto material=patch.Read(k);
-            const bool bonded=material.thicknessM<=0.;
-            const double depth=bonded?patch.RemainingPavement(k,material):Matter::SoilPatch::ActiveDepth(material);
-            if(depth<=0.)continue;
+            if(material.thicknessM<=0.)continue;
             const auto& h=Matter::SoilPatch::ActiveHistory(material);
             // With the cutting edge level, skim compacted gravel. Curl
             // down deliberately to excavate it. Loose stock remains movable.
             if(!back&&(blade||tilt>=0.)&&Matter::SoilPatch::PackedGravel(material))continue;
             const double snow=h.snowFraction;
-            const double resistancePa=bonded?patch.CutPressure(k):std::lerp(h.gravelFraction>.5?165000.:105000.,12000.,snow);
-            work+=resistancePa*std::min(buried,depth)*width/n;
-            // Loader lip vs. narrow backhoe teeth. A plough never fractures pavement.
-            const double pressurePa=force/(width*(back?.012:.020));
-            if(bonded&&(!payload||pressurePa<resistancePa))continue;
-            const double cut=std::min({buried,stroke*(bonded?.55:1.55+3.*snow),force/(width*resistancePa),depth});
+            const double resistancePa=std::lerp(h.gravelFraction>.5?165000.:105000.,12000.,snow);
+            work+=resistancePa*std::min(buried,Matter::SoilPatch::ActiveDepth(material))*width/n;
+            const double exposed=Matter::SoilPatch::ActiveDepth(material);
+            const double cut=std::min({buried,stroke*(1.55+3.*snow),force/(width*resistancePa),exposed});
             double taken=0.;
             if(payload){
-                const double liquid=payload->volume*payload->mix.waterFraction;
-                const double replace=std::min(liquid,std::max(0.,payload->volume+cut*area-capacity));
-                if(replace>0.){
-                    Matter::SoilHistory water{};water.waterFraction=1.;
-                    patch.Deposit(k,{replace/area,water});
-                    const double solids=payload->volume-liquid;
-                    payload->mix=Matter::MixSoilHistory(payload->mix.Solids(),solids,water,liquid-replace);
-                    payload->volume-=replace;payload->mass-=replace*1000.;
-                }
                 const double room=std::min({cut,(capacity-payload->volume)/area,(kg-payload->mass)/(area*2150.)});
                 if(room>0.){
-                    const auto parcel=patch.Excavate(k,room,pressurePa);
+                    const auto parcel=patch.Extract(k,room);
                     payload->Load(parcel,area);
                     taken=parcel.thicknessM;
                     if(sample)bite.Load(parcel,area);
@@ -494,10 +457,8 @@ struct MunicipalDynamics : TractorChassis {
         for(auto& t:biteDelay)t-=dt;
         const double oldLegs=legs;
         const auto before=Edge(),teeth=Teeth();
-        const auto oldEdge=Chart(before),oldTip=Chart(teeth);
-        const auto previous=oldEdge;
+        const auto previous=Chart(before);
         const double oldAngle=yaw+(blade?plowYaw*R:0.);
-        const double edgeHeight=Y(before),tipHeight=Y(teeth);
         shockAge+=dt;shock*=exp(-dt*14.);
         pressure=0.;
         if(c.cab||c.coupler)c.lx=c.ly=c.rx=c.ry=0;
@@ -562,13 +523,9 @@ struct MunicipalDynamics : TractorChassis {
             Axis(4,stick,-c.ly,42,2,103,dt);
             Axis(5,boom,-c.ry,26,-47,69,dt);
             Axis(6,curl,-c.rx,64,-103,62,dt);
-            auto at=Chart(Teeth());
-            auto* owner=world?world->Resolve(r,at):&r;
-            if(!owner){owner=&r;at=Chart(Teeth());}
-            const auto k=owner->patch.Key(at);
-            const auto floor=owner->Support(at)+owner->patch.SurfaceDelta(k);
-            const auto column=owner->patch.Read(k);
-            const double depth=column.thicknessM+std::min(.045,owner->patch.RemainingPavement(k,column));
+            const auto at=Chart(Teeth());
+            const auto floor=r.Ground(at)+r.patch.SurfaceDelta(r.patch.Key(at));
+            const double depth=r.patch.Read(r.patch.Key(at)).thicknessM;
             const auto minimum=std::max(height-ratedReachM,floor-(rear.volume>=.19999?.055:depth+.01));
             if(Y(Teeth())<minimum&&Y(Teeth())<Y(teeth)){
                 boom=oldBoom;stick=oldStick;curl=oldCurl;swing=oldSwing;
@@ -582,12 +539,6 @@ struct MunicipalDynamics : TractorChassis {
         if(legs>0&&legs<1)pressure=.6;
         if(world&&(endStops&3u)&&!blade)Jolt(*world,r,Edge(),front,false);
         if(world&&(endStops&0x78u)&&!box)Jolt(*world,r,Teeth(),rear,true);
-        if(world&&world->PoolSite()){
-            if((digging&&world->StrikePool(r,oldTip,tipHeight,Chart(Teeth()),Y(Teeth())))||
-               (mobile&&world->StrikePool(r,oldEdge,edgeHeight,Chart(Edge()),Y(Edge())))){
-                ++strike;shockAge=0.;shock=.86;
-            }
-        }
         const auto travel=[](Point p){return std::hypot(p.x,p.f,p.h);};
         if(mobile){
             Cut(r,Edge(),blade?2.5:2.08,blade?plowYaw:0.,travel(before-Edge())+std::max(0.,speed)*dt,

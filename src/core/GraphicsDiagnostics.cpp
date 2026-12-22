@@ -238,25 +238,6 @@ namespace OASIS {
                         timings.PassMs(DirectGpuPass::OpaqueTail),timings.PassMs(DirectGpuPass::DepthCut));
                     DiagnosticLine(line);
                 }
-                if(sample.smokeTiming){
-                    // Only the mask dispatch is isolated. Draw and present
-                    // include the rest of the scene and must not be summed
-                    // as the cost of smoke.
-                    char line[512];
-                    std::snprintf(line,sizeof(line),
-                        "smoke_perf frame=%llu distance_m=%.2f cpu_index_ms=%.3f bytes=%u "
-                        "reprojected=%u reused=%u direct_shift=%u jobs=%u solar_jobs=%u "
-                        "gpu_masks_ms=%.4f whole_opaque_ms=%.3f whole_resident_ms=%.3f "
-                        "whole_tail_ms=%.3f whole_present_ms=%.3f whole_direct_ms=%.3f\r\n",
-                        static_cast<unsigned long long>(sample.renderFrame),sample.smokeDistance,
-                        sample.smokeIndexMs,sample.smokeBytes,sample.smokeBuilt,sample.smokeReused,
-                        sample.smokeCellShift,sample.smokeJobs,sample.smokeSolarJobs,
-                        sample.smokeJobs?timings.PassMs(DirectGpuPass::SmokeVisibility):0.f,
-                        timings.PassMs(DirectGpuPass::Opaque),timings.PassMs(DirectGpuPass::OpaqueResident),
-                        timings.PassMs(DirectGpuPass::OpaqueTail),timings.PassMs(DirectGpuPass::Present),
-                        queueMs[QI(GraphQueue::Direct)]);
-                    DiagnosticLine(line);
-                }
                 if(sample.directPassMask&&sphereGpuTimingCount<sphereGpuTimings.size()){
                     timings.frame=sample.diagnosticFrame;
                     timings.directMs=queueMs[QI(GraphQueue::Direct)];

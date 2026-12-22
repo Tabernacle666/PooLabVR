@@ -20,9 +20,6 @@ public:
     // Idling beside a pedestrian does not grant control of the seat.
     void StartParked() noexcept {Clear();running_=true;}
     bool Running() const noexcept {return running_;}
-    void ToggleIgnition() noexcept {
-        if(seated_){running_=!running_;releaseIgnition_=!running_;}
-    }
     float Travel() const noexcept {return travel_;}
     Event Update(bool active,bool nearSeat,float left,float right,bool b,int64_t now) noexcept {
         if(!active){bSince_=0;buttonArmed_=false;return Event::None;}
@@ -50,13 +47,12 @@ public:
             buttonArmed_=true;bSince_=0;
             if(shortPress)return Event::Feature;
         }
-        if(left<.5f||right<.5f)releaseIgnition_=false;
-        if(!releaseIgnition_&&!running_&&left>=.65f&&right>=.65f){running_=true;return Event::Start;}
+        if(!running_&&left>=.65f&&right>=.65f){running_=true;return Event::Start;}
         return Event::None;
     }
 private:
     inline static int exitMilliseconds_=ExitDefaultMs;
-    bool occupied_{},seated_{},running_{},releaseIgnition_{},requireGripRelease_{},buttonArmed_{};
+    bool occupied_{},seated_{},running_{},requireGripRelease_{},buttonArmed_{};
     float travel_{};
     int64_t bSince_{};
     void Clear() noexcept {*this={};requireGripRelease_=true;}

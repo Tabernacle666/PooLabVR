@@ -55,7 +55,7 @@ public:
         DiskBake::Hash hash;
         // Bump this recipe version only when the deterministic recipe semantics
         // change (not on unrelated commits). All variable recipe inputs follow.
-        constexpr char recipe[]="MOTEUR-world-reception-recipe-v4-meadows";
+        constexpr char recipe[]="MOTEUR-world-reception-recipe-v3-broadleaf";
         const auto add=[&](const auto& value){return hash.Add(&value,sizeof(value));};
         if(!hash.Add(recipe,sizeof(recipe))||!add(Format)||!add(stock.body.center.x)||
            !add(stock.body.center.y)||!add(stock.body.center.z)||!add(Planet::Radius)||
@@ -64,8 +64,8 @@ public:
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
         if(EarthFreeRoam()){
-            constexpr char earthRecipe[]="TERRE5-v9-canada-urban-macmac";
-            if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(PlanetComposition)||!add(KenoMode)||!add(Lamar::population)||!add(ActiveEarthAtlas->Fingerprint())||(ActiveEarthRoadMask&&!add(ActiveEarthRoadMask->fingerprint)))return {};
+            constexpr char earthRecipe[]="TERRE5-slope-grass-v6-keno-broadleaf";
+            if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(PlanetComposition)||!add(KenoMode)||!add(ActiveEarthAtlas->Fingerprint())||(ActiveEarthRoadMask&&!add(ActiveEarthRoadMask->fingerprint)))return {};
         }
         if(!ReceptionHasGrass()){constexpr char noGrass[]="no-grass";if(!hash.Add(noGrass,sizeof(noGrass)))return {};}
         for(const auto& c:clearances)if(!add(c.x)||!add(c.y)||!add(c.z)||!add(c.w))return {};

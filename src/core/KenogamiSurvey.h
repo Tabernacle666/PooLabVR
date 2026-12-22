@@ -5,7 +5,6 @@ namespace OASIS {
 // The mode is chosen before creating the session or any terrain/forest jobs.
 enum class KenoPass { Beach, River, Basin, Works, Crops, Woods };
 inline KenoPass KenoMode=KenoPass::Beach;
-inline bool KenogamiHasWorks(){return KenoMode==KenoPass::Works||KenoMode==KenoPass::Beach;}
 struct KenogamiSurvey {
     // GRHQ 10f899aef2ed5894e05358f2298e1981, digitized downstream
     // from lake 10f899b00a655894e05358f2298e1981 to Lac Moise.
@@ -46,8 +45,6 @@ struct KenogamiSurvey {
         }
         WorldPoint Forward()const{return across;}
         WorldPoint Right()const{return along;}
-        WorldPoint Machine()const{return At(-3.,-12.5);}
-        WorldPoint Driver()const{return Machine()-Right()*1.51-Forward()*.59;}
     };
     static const WorkSite& Works(){
         static const auto site=[]{
@@ -90,10 +87,10 @@ struct KenogamiSurvey {
     }
     static constexpr double Parking=-5.8,Offset=1.35;
     static WorldPoint Quad(){
-        if(KenoMode==KenoPass::Works)return Works().Machine();
+        if(KenoMode==KenoPass::Works)return Works().At(-3.,-12.5);
         return (KenoMode==KenoPass::Basin?BasinCentre():Centre())+Across()*Parking;}
     static WorldPoint Player(){
-        if(KenoMode==KenoPass::Works)return Works().Driver();
+        if(KenoMode==KenoPass::Works)return Quad()-Works().Right()*1.51-Works().Forward()*.59;
         return Quad()-LaunchAlong()*Offset;
     }
     static WorldPoint BankRight(WorldPoint radial,WorldPoint forward){

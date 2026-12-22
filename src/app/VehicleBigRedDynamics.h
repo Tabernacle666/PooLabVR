@@ -148,7 +148,7 @@ struct AtcDynamics {
             // dip at closed throttle without changing centrifugal clutch capacity.
             const double dragPeak=neutralTakeUp?8.2*(tune.shiftDip/70.)*std::sqrt(inertia/.065):5.5;
             const double takeUpDrag=lowRange?dragPeak*(1.-shiftClutch)*(1.-Clamp((rpm-tune.idleRpm)/600.,0.,1.)):0.;
-            const bool fires=(!soilDrive||!soilDrive->Starved())&&ignition.Fires(rpm,tune);
+            const bool fires=ignition.Fires(rpm,tune);
             // Intake vacuum falls rapidly as the throttle opens.
             const double closed=1.-Clamp(input.throttle,0.,1.);
             const double pumping=.24*closed*closed*closed;

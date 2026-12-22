@@ -23,7 +23,6 @@ cbuffer ForestFrame : register(b0){
     uint4 changedFixedFrom[8]; // lowest changed variant+1 per model, zero if unchanged
     uint4 changedMergedModels; // x: models whose merged cut/address changed
     float4 fogAir,fogOptics; // same spherical extinction as primary rays
-    float4 herdX,herdZ,herdClock;
 };
 StructuredBuffer<Geometry> geos : register(t0);
 StructuredBuffer<Node> nodes : register(t1);
@@ -104,21 +103,7 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     // the usual geometric movement margin remains in force.
     bool classify=params.z!=0||params.w!=0||(p.state.x&PartitionDirty)!=0||
         moved||publicationChanged||fogChanged;
-    if(!classify){
-        // Wind changes transforms, not the result of the previous MG2 cut.
-        // Send grass blocks to PTLAS without touching demand, CLOD or BLAS.
-        const bool grass=p.demand[GrassModel]!=0u||(p.range.w&(1u<<GrassModel))!=0u||
-                         (p.state.x&PartitionGrassDemand)!=0u;
-        if(herdClock.z!=0.f&&grass&&liveCount!=0u){
-            const uint spans=(slotCount+255u)/256u;
-            uint firstWind;InterlockedAdd(dispatchArgs[0],spans*2u,firstWind);
-            for(uint w=0u;w<spans;++w){
-                uint start=w*256u;
-                activeBlocks[firstWind/2u+w]=uint4(p.range.x+start,min(256u,slotCount-start),id,Invalid);
-            }
-        }
-        return;
-    }
+    if(!classify)return;
     partitions[id].range.z=ptlas.w;
     partitions[id].range.w=0;
     [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
@@ -248,7 +233,7 @@ void ClassifyBlas(uint id,Instance i,uint bands){
     uint model=i.data.x;
     float4 sphere=asfloat(blasCache[model*2]);
     uint4 range=blasCache[model*2+1];
-    if(i.data.y==0u||(model<TreeModels&&i.data.w==0xffffffffu)){instanceBlas[id]=range.x|0x80000000u;return;}
+    if(i.data.y==0u){instanceBlas[id]=range.x|0x80000000u;return;}
     // All botanical instances are independent of viewer distance.
     // Fern/fruit density remains an explicit population control; projected
     // error alone determines the CLOD cut of the admitted vegetation.
@@ -321,7 +306,6 @@ void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     const uint flatGroup=group.x+65528u*group.y;
     if(flatGroup>=dispatchShape[3])return;
     uint4 b=activeBlocks[flatGroup/2u];
-    if(b.w==Invalid)return; // transform-only block, uniform across this group
     uint offset=(flatGroup%2u)*128u+lane;
     if(lane<ModelSlots)localDemand[lane]=0;
     if(lane==0){

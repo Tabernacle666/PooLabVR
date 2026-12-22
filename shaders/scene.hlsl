@@ -1,6 +1,4 @@
-#include "../src/core/MarineLight.inc"
 #include "common.hlsli"
-#include "smoke.hlsli"
 #include "../src/core/OceanDepth.h"
 #include "camera_visibility.hlsli"
 #include "cut_ray.hlsli"
@@ -8,7 +6,6 @@
 #include "weather.hlsli"
 #include "matrix_core.hlsli"
 #include "earth_soil.hlsli"
-#include "../src/core/PrairieWear.h"
 #ifndef OASIS_MATERIAL_MASK
 #define OASIS_MATERIAL_MASK -1
 #endif
@@ -274,22 +271,14 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
         if((inst.flags&2u)!=0u){
             StructuredBuffer<Vertex> deformed=
                 ResourceDescriptorHeap[DynamicVertices];
-            v=deformed[index+SkinOffset(inst.mesh)];
+            v=deformed[index];
         }
         const float3 restWorld=World(v.position,inst);
         const float3 world=CameraMeshWorld(v,inst,view,restWorld);
         // Match the depth prepass even when color also uses the rest position.
         precise float4 clipPosition=CameraClip(v,inst,view,world);
         verts[vertex].position=clipPosition;
-        // On moving rigs interpolate the same local triangle that was
-        // projected by CameraClip. Never interpolate absolute planet metres
-        // or recover the contact from a neighbouring depth sample.
         verts[vertex].world=world;
-        if(SolarRig(inst.id)&&eyeLow[view].w!=0.f){
-            precise float3 anchor=(inst.positionRadius.xyz-eye[view].xyz)+(inst.positionLow.xyz-eyeLow[view].xyz);
-            precise float3 relative=anchor+Rotate(v.position*inst.scale.xyz,inst.rotation);
-            verts[vertex].world=relative;
-        }
         verts[vertex].normal=normalize(Rotate(v.normal/
             (sign(inst.scale.xyz)*max(abs(inst.scale.xyz),.000001)),
             inst.rotation));
@@ -518,7 +507,7 @@ void DepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
         if((inst.flags&2u)!=0u){
             StructuredBuffer<Vertex> deformed=
                 ResourceDescriptorHeap[DynamicVertices];
-            v=deformed[index+SkinOffset(inst.mesh)];
+            v=deformed[index];
         }
         float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
@@ -587,7 +576,7 @@ void DepthSeedMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
         if((inst.flags&2u)!=0u){
             StructuredBuffer<Vertex> deformed=
                 ResourceDescriptorHeap[DynamicVertices];
-            v=deformed[index+SkinOffset(inst.mesh)];
+            v=deformed[index];
         }
         float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
@@ -651,9 +640,6 @@ float CameraCoverageAlpha(Surface surface,float2 uv,float2 uv1){
 }
 #if OASIS_MATERIAL_MASK == 64
 uint2 SolarPublishReceiver(DepthOut i,bool front,Surface surface,bool opaqueSeed){
-    // Moving vehicle parts cast into the common TLAS as usual. Resolve
-    // their own light once, in the colour pass with the actual triangle.
-    if(SolarRig(i.receiver))return uint2(1u,0u);
     // H1 keeps solar visibility in the geometric-normal domain. Opaque
     // PBR architecture can now use the same result even with normal maps
     // and procedural relief; the actual BRDF remains in the color shader.
@@ -730,8 +716,7 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
     const float staticVisibility=slot>=0?StaticShadow(p+n*0.0582524271f,light,(uint)slot):1.f;
     if(staticVisibility<=0.f)return 0.f;
     if((Quality==0&&index>=4)||RayInstanceCount==0)return staticVisibility;
-    const float bias=geometricSun?SolarBias(receiver,footprint):.0582524271f;
-    RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];RayDesc ray;ray.Origin=p+visibilityNormal*bias;ray.Direction=normalize(direction);ray.TMin=bias;ray.TMax=max(0.0873786407f,distance-0.291262136f);
+    RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];RayDesc ray;ray.Origin=p+visibilityNormal*0.0582524271f;ray.Direction=normalize(direction);ray.TMin=0.0582524271f;ray.TMax=max(0.0873786407f,distance-0.291262136f);
     if(solarSun.w>0.f&&sphereScene.z==0u){
         // Only the active body's geometry occupies this canonical space.
         const float3 local=ray.Origin-atmosphereSphere.xyz;
@@ -754,10 +739,6 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
         return 1.f;
     }
     if(sun&&(reflectionSettings.w==0.f||reflectionSettings.w==3.f)&&!useCut&&opaqueReceiver&&view<ViewCount){
-        if(SolarRig(receiver)){
-            ray.Origin=tracePoint+visibilityNormal*bias;
-            return AdaptiveSolarVisibility(ray,receiver,receiverMaterial,visibilityNormal,footprint,screen,view,opticalSample);
-        }
         float sampled;
         if(SolarResolvedVisibility(screen,view,receiverDepth,visibilityNormal,receiver,opticalSample,sampled))
             return sampled;
@@ -766,13 +747,13 @@ float Visibility(float3 p,float3 tracePoint,float3 lightDelta,float3 n,Light lig
             OpticalCount(opticalSample,31u);
         // A missing receiver is handled by the pre-existing material wave
         // sharing path. Exact mode and live cut tracing remain untouched.
-        ray.Origin=tracePoint+visibilityNormal*bias;
+        ray.Origin=tracePoint+visibilityNormal*0.0582524271f;
         return AdaptiveSolarVisibility(ray,receiver,receiverMaterial,visibilityNormal,
             footprint,screen,view,opticalSample);
     }
     if(sun)OpticalCount(opticalSample,2u);
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-    RayDesc localTrace=ray;localTrace.Origin=tracePoint+visibilityNormal*bias;
+    RayDesc localTrace=ray;localTrace.Origin=tracePoint+visibilityNormal*0.0582524271f;
     q.TraceRayInline(scene,RAY_FLAG_NONE,HardwareRayMask(rayMask,useCut)|OASIS_RAY_GHOST_PROXY,localTrace);
     float transmission=1.f;
     while(q.Proceed()){
@@ -849,7 +830,7 @@ float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 
 }
 float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
                   uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
-                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f,float2 coat=float2(0,1)){
+                  float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f){
 
 
     if(light.colorPower.w<=0||all(light.colorPower.rgb==0))return 0;
@@ -891,51 +872,14 @@ float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughn
             falloff*=saturate((dot(-direction,light.directionOuter.xyz)-light.directionOuter.w)/max(.00001,light.parameters.x-light.directionOuter.w));
         if(falloff<=0)return bounce;
     }
-    const float3 incident=light.colorPower.rgb*light.colorPower.w*falloff;
-    float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,incident,dielectricF0,diffuseTransmission,specularScale);
-    // Share the sun visibility test with the underlying paint.
-    [branch]if(coat.x>0.f){
-        const float fc=.04f+.96f*pow(1.f-saturate(dot(v,normalize(v+direction))),5.f);
-        unshadowed=unshadowed*(1.f-coat.x*fc)+coat.x*BRDF(0.f.xxx,coat.y,0.f,n,v,direction,incident,.04f,1.f);
-    }
+    const float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,light.colorPower.rgb*light.colorPower.w*falloff,dielectricF0,diffuseTransmission,specularScale);
     if(all(unshadowed<=0.f))return bounce;
     const float3 lightSideNormal=diffuseTransmission>0.f&&dot(n,direction)<0.f?-n:n;
     float shadow=Visibility(p,TracePoint(fromEye,eyeIndex),delta,lightSideNormal,light,index,opticalSample,receiver,receiverMaterial,receiverNormal,footprint,screen,view,opaqueReceiver,receiverDepth);
-    [branch]if(index==LightCount&&smokeSun[3].w>0.f&&shadow>0.f)
-        shadow*=SmokeSolar(fromEye,eyeIndex);
     return bounce+unshadowed*shadow;
 }
 
 
-// Rigid street meshes use the camera material pass, not the botanical ray PSO.
-// Evaluate metric height in both eyes with a common fade and per-eye view ray.
-float2 PoleSpomUV(Surface s,float2 uv,float3 world,float3 n,float3 view){
-    const float3 center=ViewCount>1u?.5*(eye[0].xyz+eye[1].xyz):eye[0].xyz;
-    const float facing=abs(dot(n,view));
-    float weight=(1.-smoothstep(2.,6.,distance(world,center)))*smoothstep(.06,.22,facing);
-    float3 dp1=ddx(world),dp2=ddy(world);
-    float2 du=ddx(uv),dv=ddy(uv);
-    const float3 area=cross(dp1,dp2);
-    const float area2=dot(area,area);
-    [branch]if(forestGreen.y<=.5||weight<=0.||area2<1e-22||s.metalRough==0xffffffffu)return uv;
-    float3 facet=area*rsqrt(area2);
-    if(dot(facet,n)<0.)facet=-facet;
-    // Rotate the UV differential onto the smooth cylinder normal.
-    float3 k=cross(n,facet);
-    float3 ray=view+cross(k,view)+cross(k,cross(k,view))/(1.+saturate(dot(n,facet)));
-    float2 shift=-(du*dot(cross(dp2,area),ray)+dv*dot(cross(area,dp1),ray))*
-                 (weight*s.parameters.y/(area2*max(.12,facing)));
-    Texture2D<float4> height=ResourceDescriptorHeap[NonUniformResourceIndex(s.metalRough)];
-    SamplerState smp=SamplerDescriptorHeap[NonUniformResourceIndex((uint)s.mapping[2].rotationSet.w)];
-    float prev=height.SampleGrad(smp,uv,du,dv).r-1.;
-    [loop]for(uint j=1u;j<=24u;++j){
-        float depth=float(j)/24.;
-        float error=depth+height.SampleGrad(smp,uv+depth*shift,du,dv).r-1.;
-        if(error>=0.)return uv+shift*(depth-saturate(error/max(error-prev,1.e-6))/24.);
-        prev=error;
-    }
-    return uv+shift;
-}
 float2 UrbanHeightUV(Surface s,float2 uv,float3 world,float3 n,float3 view){
     if(s.extra.w!=2||s.parameters.y<=0||s.metalRough==0xffffffffu)
         return uv;
@@ -972,15 +916,12 @@ float UrbanMacro(float3 p){
 struct ColorOut{float4 direct:SV_Target0;float4 reflection:SV_Target1;};
 #if OASIS_SHUTTLE_CRT
 #include "shuttle_crt.hlsli"
-#include "gt94_map.hlsli"
 [earlydepthstencil]
 ColorOut PixelMain(Out i){
     StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];
     ColorOut screen;
     if(solarCacheInfo.w==5u){screen.direct=float4(.5f,.5f,.5f,1.f);screen.reflection=0.f;return screen;}
-    [branch]if(i.crt==0x47543940u||i.crt==0x47543948u)
-        screen.direct=float4(Gt94Map(float2(i.uv.x,1.f-i.uv.y),i.crt==0x47543948u),1.f);
-    else screen.direct=float4(ShuttleCrt(materials[i.material],i.uv,i.uv1,i.crt),1.f);
+    screen.direct=float4(ShuttleCrt(materials[i.material],i.uv,i.uv1,i.crt),1.f);
     screen.reflection=0.f;
     return screen;
 }
@@ -1067,49 +1008,6 @@ void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
 // each of the five rows. Only the closest row and one period are evaluated.
 float FourTraxDepression(float2 localUV,float footprint){
     const float band=round(-localUV.x);
-    if(band>512.f){
-        const float family=floor((band-256.f)/256.f);
-        const float tag=band-256.f*(1.f+family);
-        const bool rear=tag>64.f;
-        const float inset=(tag-(rear?64.f:0.f))*.25f;
-        const float lateral=abs(localUV.y-round(localUV.y))*1000.f;
-        // The rear bus contact spans both casings, with a clear centre gap.
-        const bool coach=family==3.f,bike=family==1.f;
-        const float x=coach&&rear?abs(lateral-140.f):lateral;
-        const float halfWidth=coach?(rear?116.f:131.f):bike?(rear?65.f:55.f):87.5f;
-        const float pitch=coach?61.f:bike?82.f:32.f;
-        const float phase=(localUV.x+band)*1000.f/pitch+x*(bike?.009f:.005f);
-        const float aa=1.f+footprint*450.f;
-        const float notch=abs(phase-round(phase))*pitch;
-        const float channels=abs(frac(x/(coach?48.f:32.f))-.5f)*(coach?48.f:32.f);
-        const float shoulder=1.f-smoothstep(halfWidth-aa,halfWidth+aa,x);
-        const float bars=smoothstep(-aa,aa,notch-(bike?11.f:coach?4.f:2.f));
-        const float ribs=smoothstep(-aa,aa,channels-(bike?4.f:2.5f));
-        return .001f*shoulder*inset*bars*ribs;
-    }
-    // Municipal R4 bars. Match the two staggered sweeps of the GLB tyre,
-    // including the overlapping tips and the falloff at the shoulder.
-    if(band>384.f){
-        const bool large=band>448.f;
-        const float width=large?497.f:320.f;
-        const float repeatLength=large?199.9195f:166.5044f;
-        const float lateral=(localUV.y-round(localUV.y))*1000.f;
-        const float rolling=(localUV.x+band)*1000.f/repeatLength;
-        const float inset=(band-(large?448.f:384.f))*.25f;
-        const float aa=2.5f+footprint*500.f;
-        float relief=0.f;
-        [unroll]for(int i=0;i<2;++i){
-            const float s=i?1.f:-1.f;
-            const float u=(.46f-s*lateral/width)/.51f;
-            const float phase=rolling-.24f*s-.56f*saturate(u);
-            const float endDistance=max(-u,u-1.f)*.51f*width;
-            const float barDistance=(abs(phase-round(phase))-.186f)*repeatLength;
-            const float shoulder=1.f-saturate(u);
-            const float press=max(0.f,inset-17.f*shoulder*shoulder*shoulder);
-            relief=max(relief,press*(1.f-smoothstep(-aa,aa,max(barDistance,endDistance))));
-        }
-        return relief*.001f;
-    }
     const bool rear=band>320.f;
     const float depth=(band-(rear?320.f:256.f))*.25f;
     const float side=(localUV.y-round(localUV.y))*1000.f;
@@ -1151,28 +1049,10 @@ void ShadeFourTrax(float2 localUV,float3 fromEye,float footprint,inout float3 ba
 ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     
     StructuredBuffer<Surface> materials=ResourceDescriptorHeap[Materials];Surface s=materials[i.material];float3 base=s.colorRoughness.rgb,emission=s.emissionMetallic.rgb;float roughness=s.colorRoughness.a,metal=s.emissionMetallic.a,alpha=s.opacity.x;float3 n=normalize(i.normal);if(s.extra.z&&!front)n=-n;
-    const bool localRig=SolarRig(i.receiver)&&eyeLow[i.view].w!=0.f;
-    const float3 fromEye=localRig?i.world:(eyeLow[i.view].w!=0.f?
-        EyeVector(i.position.xy/float2(Width,Height),i.position.z,i.view):i.world-eye[i.view].xyz);
-    if(localRig)i.world=eye[i.view].xyz+(eyeLow[i.view].xyz+fromEye);
+    const float3 fromEye=eyeLow[i.view].w!=0.f?
+        EyeVector(i.position.xy/float2(Width,Height),i.position.z,i.view):i.world-eye[i.view].xyz;
     float3 v=normalize(-fromEye);
     const uint prism=solarCacheInfo.w;
-    // Thin instrument and vehicle glazing. The bulb and bowl are real
-    // opaque geometry behind this pass. No secondary sun/reflection rays.
-    [branch]if(s.extra.w==21u&&prism==0u){
-        const float edge=1.f-saturate(abs(dot(n,v)));
-        const float fresnel=.041f+.959f*edge*edge*edge*edge*edge;
-        const float3 reflected=reflect(-v,n);
-        const float sky=smoothstep(-.32f,.54f,SkyVertical(reflected));
-        float3 env=lerp(float3(.097f,.069f,.046f),float3(.38f,.55f,.73f),sky)*SkyAmbient();
-        const float sun=saturate(dot(reflected,SolarDirection(i.world)));
-        if(HasGlobalSun)env+=globalSun.colorPower.rgb*(1.7f*pow(sun,128.f)*SkyAmbient());
-        const float opacity=alpha+(1.f-alpha)*fresnel;
-        ColorOut cover;
-        cover.direct=float4((env*fresnel+base*(opacity-fresnel)*SkyAmbient())/max(opacity,.001f),opacity);
-        cover.reflection=float4(0,0,0,opacity);
-        return cover;
-    }
     // The particle material is already unlit and untextured. Preserve its
     // exact existing color/alpha/reflection output without derivatives,
     // material optics, light-list traversal or PBR work.
@@ -1213,10 +1093,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     // Hydro map is immutable and shared by both eyes; no camera-relative biome.
     const bool earthSoil=s.extra.w==19u;
-    // Only dry, detailed triangles can carry a tread contact. Restore
+    // Only dry, detailed triangles can carry a FourTrax contact. Restore
     // their authored coast and biome before evaluating the normal ground path.
     const float2 printUV=i.uv1;
-    const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -1279.5f;
+    const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -384.5f;
     if(printed)i.uv1=float2(-100.f,round(printUV.y));
     // Only suppress the static hydrographic interface inside the live
     // control volume. There is always a real, depth-writing bed below it.
@@ -1235,31 +1115,28 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         }
     }
     const bool barren=earthSoil&&EarthBarren(i.uv1.y);
+    const bool receptionSoil=s.extra.w==18u;
+    if(receptionSoil)s.extra.w=14u;
     const bool hydro=s.extra.w==17u||earthSoil;
     float2 hydroSample=0.f;
     float soilRoughness=.97f;
-    const bool clayBed=earthSoil&&(EarthPaint(i.uv1.y)>>24)==Earth_BoueFatale;
     if(hydro){
         // Exterior soil carries signed coast in metres. Do not stretch
         // the campus texture's outermost texels across the planet.
         if(earthSoil||i.uv1.y>.5f){
             float coast=i.uv1.x;
             float wet=saturate(.5f+coast/max(fwidth(coast),.001f));
-            // In the marine composite these triangles carry the submerged bed.
-            // Freshwater still uses the regular water pass.
-            if(earthSoil&&riverBounds.w<0.f&&coast>=100.f&&round(i.uv1.y)!=17.f)wet=0.f;
             hydroSample=float2(wet,wet*(OceanDepth(coast)/12.f));
         }else if(s.emissive!=0xffffffffu){
             hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
         }
-        // Dry land uses the recipe carried by this triangle.
+        // Continue through the original scanned-soil path on dry pixels.
         s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;
     }
     const float solarFootprint=max(worldDerivatives.x,worldDerivatives.y);
     const float diffuseTransmission=s.extra.z!=0u?saturate(s.opticalLayers.w):0.f;
     const float3 solarNormal=diffuseTransmission>0.f&&HasGlobalSun&&dot(n,SolarDirection(i.world))<0.f?-n:n;
     const float pixelAngle=max(length(ddx(v)),length(ddy(v)));
-    if(s.extra.w==20u)emission*=forestGreen.z;
     float2 surfaceUV=i.uv;
     float occlusion=1.f;
     // PRISM E: retain alpha coverage and normal lighting, skip material detail.
@@ -1389,13 +1266,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(s.extra.w==2u&&s.extra.y==2u&&s.colorRoughness.w<.12)
         surfaceUV+=float2(-.031,.012)*timing.z;
 #if OASIS_MATERIAL_MASK < 0 || (OASIS_MATERIAL_MASK & 4)
-    [branch]if(s.extra.w==21u){
-        // A single chart per pole, phase locked to the 40.2336 m stations.
-        float phase=frac(dot(floor(i.world.xz/40.2336),float2(.381966,.618034)));
-        surfaceUV.x+=phase;
-        base*=lerp(float3(.71,.60,.50),float3(1.11,1.09,1.06),phase);
-        surfaceUV=PoleSpomUV(s,surfaceUV,i.world,n,v);
-    }else surfaceUV=UrbanHeightUV(s,surfaceUV,i.world,n,v);
+    surfaceUV=UrbanHeightUV(s,surfaceUV,i.world,n,v);
 #endif
 #if OASIS_MATERIAL_MASK < 0
     if(!barren&&s.albedo!=0xffffffff){float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
@@ -1405,21 +1276,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
     if(barren)base=EarthBarrenColor(i.uv1.y,i.uv,soilRoughness);
     else if(earthSoil)base=EarthSoilColor(base,i.uv1.y,pixelWidth);
-    // The visible native page and a freshly admitted edited leaf sample
-    // the same root history. Keep the soil's grain and actual hoof relief.
-    float churn=0.f;
-    [branch]if(earthSoil&&prairieAlong.w>0.f&&(round(i.uv1.y)==42.f||round(i.uv1.y)==21.f)){
-        const float4 origin=prairieEye[i.view];
-        const float2 q=origin.xy+origin.z*float2(dot(fromEye,prairieAlong.xyz),dot(fromEye,prairieAcross.xyz));
-        const PrairieState history=PrairieAt(q.x,q.y,prairieAcross.w,prairieAlong.w);
-        churn=history.bare;
-        if(round(i.uv1.y)==21.f&&history.folded>0.f)churn=max(churn,history.folded);
-        const float wet=1.f-PrairieDry(q.x,q.y);
-        const float3 mud=EarthTint(EarthPaint(26.f))*lerp(.85f,.46f,wet);
-        const float grain=clamp(dot(base,float3(.299f,.587f,.114f))*3.f,.63f,1.22f);
-        base=lerp(base*(1.f-.26f*history.folded),mud*grain,churn);
-        churn*=wet;
-    }
     if(earthSoil&&pixelWidth<.20f){
         // World-locked, filtered grain. No geometric displacement, extra
         // texture allocations or high-frequency specular sparkles.
@@ -1432,17 +1288,21 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float fine=EarthPeriodicPigment(p*32.f,8191);
         const float mediumWeight=1.f-smoothstep(.035f,.20f,footprint);
         const float fineWeight=1.f-smoothstep(.008f,.028f,footprint);
-        if(clayBed&&hydroSample.x<=.001f){
-            const float clods=(med-.5f)*mediumWeight;
-            const float grain=(fine-.5f)*fineWeight;
-            base*=1.f+.46f*clods+.26f*grain;
-            soilRoughness=clamp(soilRoughness+.20f*clods+.12f*grain,.48f,.84f);
-            // Filter the two existing scales by footprint. Perturb shading
-            // only, leaving the solar receiver on the geometric surface.
-            float3 tangentNoise=float3(clods,grain,grain-clods);
-            n=normalize(n+.19f*(tangentNoise-n*dot(tangentNoise,n)));
-        }
         base*=1.f+(med-.5f)*mediumWeight*(snow?.10f:.19f)+(fine-.5f)*fineWeight*(snow?.07f:.12f);
+    }
+    if(receptionSoil){
+        const float3 axis=abs(n);
+        const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:
+                          axis.x>=axis.z?i.world.yz:i.world.xy;
+        const float2 d=abs(grid-1000.f*round(grid/1000.f));
+        const float edge=min(d.x,d.y);
+        const float width=max(max(worldDerivatives.x,worldDerivatives.y),.02f);
+        const float road=1.f-smoothstep(5.f-width,5.f+width,edge);
+        const float3 grass=base*float3(.55f,1.08f,.42f);
+        const float grit=.035f*frac(sin(dot(floor(grid*5.f),float2(12.9898f,78.233f)))*43758.5453f);
+        const float3 asphalt=float3(.055f,.06f,.063f)+grit;
+        base=lerp(grass,asphalt,road);
+        roughness=lerp(roughness,.94f,road);
     }
     if(s.extra.y==1u){
         // POM modifies material appearance, not the depth silhouette.
@@ -1458,7 +1318,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(!barren)n=MappedSurfaceNormal(s,n,fromEye,surfaceUV,i.uv1);
 #endif
     if(!barren&&s.procedural.y>0){
-        float3 q=(localRig?float3(i.uv,i.uv1.x):i.world)*s.procedural.y*6.2831853;float footprint=max(length(ddx(q)),length(ddy(q)));float filtered=exp(-footprint*footprint*.08);
+        float3 q=i.world*s.procedural.y*6.2831853;float footprint=max(length(ddx(q)),length(ddy(q)));float filtered=exp(-footprint*footprint*.08);
         float3 gradient=float3(cos(q.x)*sin(q.z*.79),cos(q.y*.83)*sin(q.x*.71),cos(q.z*.79)*sin(q.y*.83));
         n=normalize(n+(gradient-n*dot(gradient,n))*s.procedural.x*filtered);
         base*=1+.035*filtered*sin(q.x)*sin(q.y*.83)*sin(q.z*.79);
@@ -1481,7 +1341,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
 #endif
     if(!barren&&s.parameters.w>0){
-        float variation=UrbanMacro(localRig?float3(i.uv,i.uv1.x):i.world)*s.parameters.w;
+        float variation=UrbanMacro(i.world)*s.parameters.w;
         base*=1.+variation;
         roughness=saturate(roughness*(1.-variation*.45));
     }
@@ -1491,16 +1351,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(!hydro)emission*=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rgb;
 #endif
     roughness=max(s.opticalPolicy.z,AuthorRoughness(s,roughness,surfaceUV,false));
-    [branch]if(s.extra.w==20u){
-        // Rest metres, attached to the pressed sheet even when it moves.
-        const float height=i.uv1.x;
-        const float2 panel=i.uv+float2(.57f,-.83f)*height;
-        const float mottle=EarthPigment(panel*6.5f);
-        const float grain=(EarthPigment(panel*72.f)-.5f)*(1.f-smoothstep(.003f,.016f,pixelWidth));
-        const float dirt=1.f-smoothstep(.47f,1.11f,height+.16f*(mottle-.5f)+.06f*grain);
-        base*=lerp(1.f.xxx,float3(.67f,.54f,.40f),dirt*(.42f+.42f*mottle));
-        roughness=clamp(roughness+.18f*dirt+.045f*grain+.055f*(mottle-.5f),.22f,.68f);
-    }
     // Morning moisture changes the existing material response.
     [branch]if(forestAtmosphere.y>0.f&&(s.extra.w==12u||s.extra.w==13u||s.extra.w==14u||s.extra.w==15u)){
         const float3 p=i.world;
@@ -1521,8 +1371,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     [branch]if(hydro&&hydroSample.x>.001f){
         const float wet=saturate(hydroSample.x);
-        const float opticalDepth=round(i.uv1.y)==67.f?.025f:round(i.uv1.y)==66.f?.72f:i.uv1.x>100.f?i.uv1.x-100.f:
-            i.uv1.x>=0.f&&i.uv1.x<=40.f?i.uv1.x*.28f:EarthFilmDepth();
+        const float opticalDepth=i.uv1.x>=0.f&&i.uv1.x<=40.f?i.uv1.x*.28f:EarthFilmDepth();
         const float depth=earthSoil?opticalDepth:12.f*hydroSample.y/wet;
         // Water surface normals in world metres, with phase/footprint shared
         // between both eyes. Keep long-wave structure and filter tiny ripples.
@@ -1592,68 +1441,12 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     occlusion=surfaceAo;
 #endif
     if(barren&&hydroSample.x<=.001f){roughness=soilRoughness;metal=0.f;occlusion=1.f;}
-    if(churn>0.f)roughness=lerp(roughness,.41f,churn);
     } // Full material path.
     // Last implicit-LOD material sample and all derivatives are above.
     // Helpers have no render-target contribution: no light-list traversal,
     // room probes, BRDF evaluation, optical bookkeeping or environment work.
     [branch]if(IsHelperLane()){
         ColorOut helper;helper.direct=0.f;helper.reflection=0.f;return helper;
-    }
-    // Same view-relative metre frame as the river and both XR controllers.
-    // Evaluate the torch against the surface BRDF before any water absorption.
-    float3 torchLight=0.f;
-    float natural=1.f;
-    [branch]if(riverBounds.w<0.f){
-        float3 localHit=riverEye[i.view].xyz+RiverVector(fromEye);
-        natural=smoothstep(-OASIS_BLACK_DEPTH,-OASIS_LIT_DEPTH,localHit.y);
-        float4 torch=asfloat(riverCells[11u+i.view]);
-        [branch]if(torch.w>0.f){
-            float3 delta=fromEye-torch.xyz;
-            float radius=max(.001f,length(delta));
-            float cone=MarineCone(delta,asfloat(riverCells[5]).xyz,radius);
-            // A little light spills onto the fingers and the front rim.
-            float spill=.035f*(1.f-smoothstep(.06f,.68f,radius));
-            float energy=(cone+spill)*(1.f-smoothstep(12.f,torch.w,radius))/(1.f+.067f*radius*radius);
-            [branch]if(energy>.00001f){
-                float3 l=-delta/radius;
-                float3 tint=float3(1.f,.96f,.87f)*exp(-radius*float3(.038f,.031f,.026f));
-                torchLight=tint*energy*(base*.8f+BRDF(base,max(.11f,roughness),metal,
-                    dot(n,v)<0.f?-n:n,v,l,float3(34.f,34.f,34.f),.044f,1.f));
-            }
-            if(radius<.065f)torchLight+=emission;
-        }
-        // Skip sun, ambient, distant DXR shadows and sky reflections at depth.
-        if(natural<=0.f){
-            ColorOut dark;
-            dark.direct=float4(torchLight,saturate(alpha));dark.reflection=0.f;
-            return dark;
-        }
-    }
-    const uint finish=s.extra.w;
-    const bool vehicle=finish>=32u&&finish<=45u;
-    float2 coat=float2(0.f,1.f);
-    [branch]if(vehicle){
-        if(finish==32u||finish==33u||finish==36u){
-            coat=float2(vehicleFinish.x*s.opticalLayers.x,s.opticalLayers.y);
-            // Painted steel rims retain their enamel under the wheel gloss.
-            if(finish==36u)roughness=lerp(roughness,min(roughness,.23f),vehicleFinish.z);
-            if(finish==32u){
-                // Candy flake base shifts to forest green below the shoulder.
-                const float skyFacing=smoothstep(-.45f,.85f,SkyVertical(n));
-                base*=lerp(1.f.xxx,lerp(float3(.26f,.54f,.72f),float3(1.52f,1.43f,1.f),skyFacing),coat.x);
-                metal=lerp(metal,.32f,coat.x);
-                roughness=lerp(roughness,.32f,coat.x);
-            }
-        }else if(finish==34u||finish==35u){
-            roughness=lerp(roughness,min(roughness,finish==34u?.145f:.26f),vehicleFinish.z);
-        }else if(finish>=40u){
-            const float warmth=finish==40u?vehicleTyres.x:finish==41u?vehicleTyres.y:
-                finish==42u?vehicleWeather.z:finish==43u?vehicleTyres.z:finish==44u?vehicleTyres.w:vehicleWeather.x;
-            const float sheen=vehicleFinish.w*warmth;
-            roughness=lerp(roughness,.37f,sheen);
-            base*=1.f-.19f*sheen;
-        }
     }
     float3 color=base*(.026+.018*saturate(SkyVertical(n)))*occlusion*SkyAmbient()+emission;
     if(barren){
@@ -1671,7 +1464,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         float hemisphere=.27+.49*saturate(SkyVertical(n));
         color+=base*occlusion*hemisphere*float3(.32,.39,.52)*SkyAmbient();
     }
-    const float specularScale=BarkSpecularScale(s)*(clayBed&&hydroSample.x<=.001f?.43f:1.f);
+    const float specularScale=BarkSpecularScale(s);
     const uint opticalSample=OpticalSampleIndex(i.position.xy,i.view);
     float4 roomRadiance=0.f;
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];
@@ -1714,7 +1507,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(HasGlobalSun&&s.extra.w!=1u)
         color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,globalSun,LightCount,
                           s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,
-                          i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z,coat);
+                          i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z);
 
     // Admission and reflected detail are separate. Diffuse materials never
     // request a scene image. Broad finishes use the existing low-frequency
@@ -1756,13 +1549,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         const float3 opticalEnvironment=s.extra.w==17u?
             lerp(float3(.020f,.034f,.046f),float3(.16f,.23f,.34f),
                  smoothstep(-.1f,.8f,mirrorDirection.y))*SkyAmbient():environment;
-        [branch]if(vehicle&&!indoors&&nativeSky.z>0.f){
-            [branch]if(vehicleFinish.y>0.f){
-                const float fc=coat.x*(.04f+.96f*pow(1.f-saturate(dot(n,v)),5.f));
-                const float3 sky=GarageEnvironment(mirrorDirection,lerp(roughness,coat.y,coat.x));
-                color+=sky*(weight*(1.f-fc)+fc)*vehicleFinish.y*occlusion;
-            }
-        }else color+=opticalEnvironment*weight*(1.f-detail);
+        color+=opticalEnvironment*weight*(1.f-detail);
         [branch]if(detail>0.f){
             reflective=true;
             RayDesc ray;
@@ -1778,8 +1565,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             reflection*=weight*detail;
         }
     }
-    color=color*natural+torchLight;
-    reflection*=natural;
     ApplyShuttleCanopyRain(i,color,alpha);
     ColorOut output;output.direct=float4(color,saturate(alpha));output.reflection=float4(reflection,s.extra.y==2?saturate(alpha):(reflective?1:0));return output;
 }

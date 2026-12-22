@@ -1026,7 +1026,7 @@ FernCoverSources BuildFernCoverSources(SceneData& scene){
     return result;
 }
 std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
-    std::vector<OrganicTreeEnvelope> result(includeBushy?ContinentalTreeModels:size_t(variantsPerSpecies));
+    std::vector<OrganicTreeEnvelope> result(includeBushy?ContinentalTreeModels:size_t(variantsPerSpecies)*3u);
     BotanicalBake::Stats stats;
     auto prepare=[&](unsigned s,unsigned v,size_t index){
         const auto recipe=LoadRecipe(s,v,stats);
@@ -1045,12 +1045,12 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
     };
     if(includeBushy){
         for(size_t i=0;i<ContinentalRecipes.size();++i)prepare(2u,ContinentalRecipes[i],i);
-    }else for(unsigned v=0;v<variantsPerSpecies;++v)prepare(2u,v,v);
+    }else for(unsigned v=0;v<variantsPerSpecies;++v)for(unsigned s=0;s<3u;++s)prepare(s,v,size_t(v)*3u+s);
     return result;
 }
 std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned variantsPerSpecies,bool /*legacyPalette*/,bool includeBushy){
     if(!variantsPerSpecies||variantsPerSpecies>UINT32_MAX/3u||(includeBushy&&variantsPerSpecies!=1u))Fail("Invalid botanical variant count");
-    const auto count=includeBushy?ContinentalTreeModels:size_t(variantsPerSpecies);
+    const auto count=includeBushy?ContinentalTreeModels:size_t(variantsPerSpecies)*3u;
     std::vector<OrganicTreeSource> result(count);
     auto& library=scene.canopy;
     library=CanopyLibrary{};
@@ -1064,7 +1064,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
     if(includeBushy){
         for(const auto variation:ContinentalRecipes)append(2u,variation);
     }else for(uint32_t variation=0;variation<variantsPerSpecies;++variation)
-        append(2u,variation);
+        for(uint32_t species=0;species<3u;++species)append(species,variation);
     const std::array<XMFLOAT3,3> crowns{{
         {.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}
     }};

@@ -2,7 +2,6 @@
 #include "WorldCoordinates.h"
 #include "EarthAtlas.h"
 #include "KenogamiSurvey.h"
-#include "MontrealExit.h"
 #include "Mg2Error.h"
 #include <array>
 #include <optional>
@@ -37,8 +36,8 @@ struct PlanetSurface {
         if(!EarthFreeRoam())return p;
         const auto relative=p-body.center;
         const auto sample=ActiveEarthAtlas->At(relative);
-        double height=ActiveEarthAtlas->TerrainHeight(relative,sample.height)-(sample.NativeWater()?sample.Depth():0.);
-        if(KenogamiHasWorks()&&sample.Regional()){
+        double height=ActiveEarthAtlas->TerrainHeight(relative,sample.height);
+        if(KenoMode==KenoPass::Works&&sample.Regional()){
             const auto& site=KenogamiSurvey::Works();
             const auto delta=relative-site.center;
             if(Distance2(delta)<215.*215.){
@@ -51,7 +50,7 @@ struct PlanetSurface {
                     (75.-std::abs(n))/16.,(207.-std::abs(s))/20.,
                     std::max(1.+shore/11.,(15.-mouth)/7.)});
                 const double t=std::clamp(fade,0.,1.);
-                height=std::lerp(height,site.Level(std::copysign(site.half,s))-(sample.Lake()?sample.Depth():0.),t*t*(3.-2.*t));
+                height=std::lerp(height,site.Level(std::copysign(site.half,s)),t*t*(3.-2.*t));
             }
         }
         if(sample.Desert()){
@@ -76,29 +75,6 @@ struct PlanetSurface {
             height+=IceAmplitude*(envelope*(std::sin(phase)+.18*std::sin(2.*phase+.7))
                                +.35*std::sin(cross));
         }
-        if(UrbanReception()&&relative.y>0.){
-            // Grade the pilot block before triangulation. Blend back into
-            // measured relief over two stock cells, keeping radial curvature.
-            constexpr double half=ReceptionGrid::Spacing*.5;
-            const double x=p.x-ReceptionGrid::Anchor(body.center.x)-half;
-            const double z=p.z-ReceptionGrid::Anchor(body.center.z)-half;
-            const double d=std::max(std::abs(x),std::abs(z))-half-60.;
-            if(d<100.){
-                const double t=std::clamp(d*.01,0.,1.);
-                const auto level=ActiveEarthAtlas->At(WorldPoint{0.,Planet::Radius,0.}).height;
-                height=std::lerp(double(level),height,t*t*(3.-2.*t));
-            }
-        }
-        const auto road=Canada::At(relative);
-        if(MontrealExit::District(relative)){
-            // Keep the through grade. The approach eases back onto the
-            // municipal datum before the pool and the west intersection.
-            const double t=std::clamp((road.Distance()-8.)/126.,0.,1.);
-            const double d=std::max(std::abs(relative.x),std::abs(relative.z));
-            const double fade=std::clamp((d-800.)/400.,0.,1.);
-            height=std::lerp(std::lerp(road.height,height,t*t*(3.-2.*t)),
-                             Canada::LandGrade(road,height,sample.Water()),fade);
-        }else height=Canada::LandGrade(road,height,sample.Water());
         return p+body.Up(p)*height;
     }
     static double Distance2(WorldPoint a){return a.x*a.x+a.y*a.y+a.z*a.z;}
@@ -161,7 +137,7 @@ struct PlanetSurface {
             // Narrow regional channels cut across this support triangle.
             if(coast&&shore&&EarthFreeRoam()){
                 const auto c=EarthGeo::Geographic(u);
-                if(Kenogami::Inside(c.lat,c.lon)||ActiveEarthAtlas->At(c).inferredLake){*shore=coast(q-body.center);return;}
+                if(Kenogami::Inside(c.lat,c.lon)){*shore=coast(q-body.center);return;}
             }
             // Interpolate the exact three UV1 samples used by the fine mesh.
             if(coast&&shore)*shore=float((1.-s-t)*coast(a-body.center)+
@@ -171,7 +147,7 @@ struct PlanetSurface {
         for(int x:{0,-1,1})for(int y:{0,-1,1})for(int z:{0,-1,1}){
             const auto lo=Origin()+WorldPoint{double(key.x+x)*Step,double(key.y+y)*Step,double(key.z+z)*Step};
             if(!Intersects(lo,Step))continue;
-            Polygon(lo,hit,Step,&q);
+            Polygon(lo,hit);
             if(result)return result;
         }
         return {};
@@ -257,16 +233,6 @@ struct PlanetSurface {
         const auto lower=[&](Node n){
             return origin+WorldPoint{double(n[0])*Step,double(n[1])*Step,double(n[2])*Step};
         };
-        // The hierarchy is addressed on the reference sphere. At elevation
-        // its distance to the eye can exceed the actual clearance by kilometres.
-        // Keep the physical support cell and its immediate seams at contact
-        // resolution while a metre of error is visible at the local surface.
-        bool contactDetail=false;
-        if(EarthFreeRoam()){
-            const auto geo=ActiveEarthAtlas->At(ground-body.center);
-            const double support=geo.NativeWater()?geo.height-geo.Depth():geo.height;
-            contactDetail=Mg2Refine(1.,std::abs(body.Altitude(viewer)-support),projection,1.);
-        }
         const auto base=GpuTileKey::At(body.center-origin,Page);
         int64_t half=Cells;
         while(double(half)*Step<Planet::Radius+Page)half*=2;
@@ -285,15 +251,13 @@ struct PlanetSurface {
         const auto visit=[&](auto&& self,Node n)->void{
             const double side=double(n[3])*Step;
             const auto lo=lower(n);
-            const double footprint2=Distance2(Nearest(ground,lo,side)-ground);
-            if(footprint2>reach*reach||!Intersects(lo,side))return;
+            if(Distance2(Nearest(ground,lo,side)-ground)>reach*reach||!Intersects(lo,side))return;
             if(n[3]==Cells&&owners.contains(n))return;
             const auto depth=(Nearest(viewer,lo,side)-viewer).Length();
             // Sphere sagitta at the cell diagonal. Also measure actual atlas
             // relief against linear interpolation along the three axes.
             const double sag=3.*side*side/(8.*Planet::Radius);
-            bool refine=(n[3]>Cells&&split.contains(n))||
-                (n[3]>1&&contactDetail&&footprint2<=Step*Step);
+            bool refine=n[3]>Cells&&split.contains(n);
             if(n[3]>1&&!refine){
                 refine=Mg2Refine(sag,depth,projection,1.);
                 if(!refine&&EarthFreeRoam()){
@@ -408,7 +372,7 @@ private:
         }
     }
 
-    template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step,const WorldPoint* radial=nullptr)const{
+    template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step)const{
         constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
         const auto cross=[](WorldPoint a,WorldPoint b){
@@ -443,43 +407,21 @@ private:
             std::abs(lo.x-body.center.x-4900.)<2300.&&std::abs(lo.z-body.center.z+550.)<2300.;
         // Shoreline detail in native, contact and ray triangles alike.
         // Shared edges make the same decision in both neighbouring cells.
-        const bool lakes=side==Step&&EarthFreeRoam()&&KenogamiHasWorks()&&
+        const bool lakes=side==Step&&EarthFreeRoam()&&KenoMode==KenoPass::Works&&
             Distance2(center-body.center-KenogamiSurvey::Works().center)<320.*320.;
-        const bool sweni=side==Step&&EarthFreeRoam()&&SweniFrame().contains(center-body.center)&&
-            SweniFrame().local(center-body.center).norm()<180.;
         for(unsigned j=2;j<n;++j){
-            if(lakes||sweni){
+            if(lakes){
+                const auto& site=KenogamiSurvey::Works();
                 const auto refine=[&](auto&& self,WorldPoint a,WorldPoint b,WorldPoint c,int depth)->void{
-                    // Midpoints and terrain warping only move radially. A ray
-                    // outside the parent's cone cannot intersect a child.
-                    // Keep boundary rays in both branches, in native order.
-                    if(radial){
-                        const auto d=*radial-body.center;
-                        const auto u=b-a,w=c-a,r=*radial-a;
-                        const double det=dot(d,cross(u,w));
-                        const double s=dot(d,cross(r,w)),t=dot(d,cross(u,r));
-                        const double eps=std::abs(det)*1.e-8+4.; // m^3, includes planetary-coordinate rounding
-                        if(det>0.?(s< -eps||t< -eps||s+t>det+eps):
-                                  (s>eps||t>eps||s+t<det-eps))return;
-                    }
-                    if(depth==(sweni?5:3)){emit(a,b,c);return;}
+                    if(depth==3){emit(a,b,c);return;}
                     const WorldPoint v[]{a,b,c};
                     WorldPoint m[3];
                     unsigned mask=0;
                     for(int k=0;k<3;++k){
                         const auto mid=(v[k]+v[(k+1)%3])*.5;
-                        bool split=false;
-                        if(sweni){
-                            const auto q=SweniFrame().local(mid-body.center);
-                            const double guard=11.+38./double(1u<<depth);
-                            split=std::abs(q.x)<52.+guard&&std::abs(q.z)<22.+guard;
-                        }else{
-                            const auto& site=KenogamiSurvey::Works();
-                            const auto delta=mid-body.center-site.center;
-                            const double s=EarthGeo::Dot(delta,site.along),n0=EarthGeo::Dot(delta,site.across);
-                            split=std::abs(s-35.)<175.-depth*12.&&std::abs(n0)<100.-depth*16.;
-                        }
-                        if(split){
+                        const auto delta=mid-body.center-site.center;
+                        const double s=EarthGeo::Dot(delta,site.along),n0=EarthGeo::Dot(delta,site.across);
+                        if(std::abs(s-35.)<175.-depth*12.&&std::abs(n0)<100.-depth*16.){
                             mask|=1u<<k;m[k]=body.Surface(mid);
                         }
                     }

@@ -50,8 +50,6 @@ struct Definition {
     std::array<uint32_t,4> roomWeights{};
     float xScale{1.f};
     char letter{'O'};
-    bool urban{};
-    uint32_t urbanRecipe{}; // zero for the historical OASIS and urban office plans
     float Elevation(int level)const;
     bool HasVoid(int level)const{return voidStart>0&&level>=voidStart&&level<=voidEnd;}
 };

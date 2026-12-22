@@ -349,7 +349,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     samples_=scratch(uint64_t(ng)*4);history_=zero(uint64_t(ng)*32);eligible_=zero(uint64_t(ng)*4);
     allocator_=Pipeline(device_,shader,2,3,true,false,{L"ForestClasAllocate"});
     select_=Pipeline(device_,shader,8,10,false,false,{L"ForestClear",L"ForestPartitionSetup",L"ForestDispatchShape",L"ForestSelect",L"ForestPartitionAggregate",L"ForestResolveMergedDemand"});
-    assign_=Pipeline(device_,shader,8,3,false,true,{L"ForestPtlasReset",L"ForestAssignBlas",L"ForestPtlasFinalize"});
+    assign_=Pipeline(device_,shader,7,3,false,true,{L"ForestPtlasReset",L"ForestAssignBlas",L"ForestPtlasFinalize"});
     hit_=Pipeline(device_,shader,5,3,false,false,{L"ForestHitClear",L"ForestHitPropagate",L"ForestHitResolve"});
     grassGather_=Pipeline(device_,shader,2,1,false,false,{L"ForestBlasGather"});
     D3D12_INDIRECT_ARGUMENT_DESC arg{};arg.Type=D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;
@@ -808,11 +808,11 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     l->SetPipelineState(select_.pso[4].Get());l->Dispatch((frame.ptlas[2]+127)/128,1,1);Order(l);
     l->SetPipelineState(select_.pso[5].Get());l->Dispatch((frame.counts[2]+127)/128,1,1);Order(l);
     State(l,blocks_.Get(),Uav,Read);State(l,assignments_.Get(),Uav,Read);State(l,blasAddresses_.Get(),Uav,Read);
-    Bind(l,assign_,{instances_.Get(),assignments_.Get(),blasAddresses_.Get(),metadata_.Get(),blocks_.Get(),dispatch_.Get(),grassOverrides_.Get(),p.renderCenters.Get()},
+    Bind(l,assign_,{instances_.Get(),assignments_.Get(),blasAddresses_.Get(),metadata_.Get(),blocks_.Get(),dispatch_.Get(),grassOverrides_.Get()},
         {previous_.Get(),ptlasArgs_.Get(),operations_.Get()},address);
     const UINT64 args=Address(ptlasArgs_.Get()),translations=p.traceTranslations?Address(p.traceTranslations.Get()):0;
     const uint32_t words[]{uint32_t(args),uint32_t(args>>32),uint32_t(translations),uint32_t(translations>>32),p.translationCount};
-    l->SetComputeRoot32BitConstants(12,5,words,0);
+    l->SetComputeRoot32BitConstants(11,5,words,0);
     l->SetPipelineState(assign_.pso[0].Get());l->Dispatch(1,1,1);Order(l);
     l->SetPipelineState(assign_.pso[1].Get());l->ExecuteIndirect(dispatchSignature_.Get(),1,dispatch_.Get(),0,nullptr,0);Order(l);
     l->SetPipelineState(assign_.pso[2].Get());l->Dispatch(1,1,1);Order(l);
@@ -1025,22 +1025,19 @@ void GpuForest::PublishPages(ID3D12GraphicsCommandList4* l,Publication& pub){
     changed.clear();
 }
 
-bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoint player,const WorldPoint* destination,const TreeFire* fire){
-    // Streaming and acceleration can settle at the destination while the
-    // rendering origin and the stereo rays stay with the real observer.
-    const auto focus=destination?*destination:player;
-    AdvancePages(work.publication,focus,ray);
+bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoint player){
+    AdvancePages(work.publication,player,ray);
     // A spare partition satisfies the NVAPI capacity contract but is not a
     // forest. Keep streaming, and commit removals once before going idle.
     // A first arrival will rebase and build the PTLAS on that very frame.
     if(!population_.live&&population_.changed.empty())return false;
     WorldFrame origins{player,accelerationOrigin_};
-    const auto delta=RelativeTo(focus,accelerationOrigin_);
+    const auto delta=origins.RayOrigin();
     const float distance=std::max({std::abs(delta.x),std::abs(delta.y),std::abs(delta.z)});
     const float nearPixel=ray.params[3]/std::max(ray.eyes[0][3],ray.eyes[1][3]);
     const bool rebase=!built_||std::nextafter(distance,FLT_MAX)-distance>nearPixel;
     if(rebase||!population_.changed.empty()){
-        if(rebase)accelerationOrigin_=origins.acceleration=focus;
+        if(rebase)accelerationOrigin_=origins.acceleration=player;
         std::vector<PtlasTranslation> shifts(rebase?population_.centers.size():population_.changed.size());
         for(uint32_t j=0;j<shifts.size();++j){
             const auto id=rebase?j:population_.changed[j];
@@ -1069,41 +1066,6 @@ bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoin
     auto cb=Upload(device_,&frame,sizeof(frame));work.hitConstants=Address(cb.Get());
     work.publication.uploads.push_back(std::move(cb));
     auto rayData=ray;
-    // Resolve after streaming. Recycled handles must never inherit a burn.
-    work.fireCopy.reset();work.fireBuffer.Reset();
-    if(fire){
-        for(unsigned n=0;n<fire->trees.size();++n){
-            const auto& state=fire->trees[n];
-            if(!state.started)continue;
-            const auto id=source_->handles.Handle(state.address);
-            auto page=source_->pages.find(state.address.page);
-            if(!id||page==source_->pages.end())continue;
-            auto& plants=page->second.plants;
-            auto src=std::lower_bound(plants.begin(),plants.end(),id,[](const Instance& i,uint32_t key){return i.id<key;});
-            if(src==plants.end()||src->id!=id)continue;
-            if(src->scale!=state.scale){
-                const auto index=population_.SortedIndex(*src);
-                if(index==Invalid)continue;
-                src->scale=state.scale;
-                auto& gpu=population_.instances[index];
-                gpu.scale=std::max(state.scale,.0001f); // DXR requires an invertible transform even when masked
-                if(state.scale==0.f)gpu.attribute=0xffffffffu;
-                dirtyPoses_.push_back(index);
-            }
-            if(state.scale==0.f||!fire->map)continue;
-            rayData.fireIds[n]=id;rayData.fireIds[n+2]=state.offset;
-            auto& f=rayData.fireState[n];
-            f[0]=state.front;f[1]=state.heat;f[2]=state.clock;f[3]=state.extent;
-        }
-        if(rayData.fireIds[0]||rayData.fireIds[1]){
-            if(fireMap_!=fire->map){
-                fireMap_=fire->map;
-                fireBuffer_=Buffer(device_,fireMap_->size()*sizeof(FireMap::value_type),Dst);
-                work.fireCopy=fireMap_;
-            }
-            work.fireBuffer=fireBuffer_;
-        }else if(!fire->map){fireMap_.reset();fireBuffer_.Reset();}
-    }
     rayData.params[1]=work.publication.lightSpan;
     const auto origin=origins.RayOrigin();
     rayData.traceOrigin[0]=origin.x;rayData.traceOrigin[1]=origin.y;rayData.traceOrigin[2]=origin.z;
@@ -1132,12 +1094,6 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     std::memcpy(frame.flora,ray.flora,sizeof(frame.flora));
     std::memcpy(frame.fogAir,ray.fogAir,sizeof(frame.fogAir));
     std::memcpy(frame.fogOptics,ray.fogOptics,sizeof(frame.fogOptics));
-    std::memcpy(frame.herd,ray.herd,sizeof(frame.herd));
-    const bool prairie=frame.herd[2][1]!=0.f;
-    const float stamp=prairie?frame.herd[2][3]:-1.f;
-    const bool windChanged=stamp!=lastPrairie_;
-    frame.herd[2][2]=windChanged?1.f:0.f;
-    lastPrairie_=stamp;
     frame.flora[2]=std::clamp(frame.flora[2]/std::max(1.f,population_.fernBakedDensity),0.f,1.f);
     const bool masksChanged=frame.flora[2]!=lastFlora_[2]||frame.flora[3]!=lastFlora_[3];
     if(masksChanged)frame.params[3]=1.f;
@@ -1150,14 +1106,10 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
         rewrites+=live?live:PartitionedPopulation::BlockSize;
     }
     work.publication.operationSlots=built_?operations:population_.instances.size();
-    work.publication.writeSlots=(!built_||masksChanged||windChanged)?work.publication.operationSlots:rewrites;
+    work.publication.writeSlots=(!built_||masksChanged)?work.publication.operationSlots:rewrites;
     std::copy_n(frame.flora,4,lastFlora_.begin());
     lastError_=frame.params[0];frame.ptlas[3]=ray.dimensions[3];
     // Same Direct list and submission-owned upload lifetime as the PTLAS.
-    if(work.fireCopy){
-        Copy(device_,l,work.publication,work.fireBuffer.Get(),0,work.fireCopy->data(),work.fireCopy->size()*sizeof(FireMap::value_type));
-        State(l,work.fireBuffer.Get(),Dst,Read);
-    }
     PublishPages(l,work.publication);
     PublishPoses(l,work.publication);
     PublishGrass(queue,l,work.publication,work.serial);
@@ -1174,7 +1126,6 @@ void GpuForest::BindRay(ID3D12GraphicsCommandList4* l,FrameWork& work,ID3D12Root
     l->SetGraphicsRootUnorderedAccessView(10,Address(samples_.Get()));
     l->SetGraphicsRootConstantBufferView(11,work.rayConstants);
     l->SetGraphicsRootShaderResourceView(13,Address(work.publication.renderCenters.Get()));
-    l->SetGraphicsRootShaderResourceView(14,work.fireBuffer?Address(work.fireBuffer.Get()):work.rayConstants);
     l->SetGraphicsRootDescriptorTable(12,extension);
     l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }

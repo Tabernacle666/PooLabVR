@@ -66,6 +66,10 @@ class TerrBenchPlantProducer {
     }
     bool Includes(uint32_t seed)const{return density_>=1.f||(density_>0.f&&BotanicalVariation::Random(seed^0x44454e53u)<density_);}
     struct Specimen {XMFLOAT3 pos{};uint32_t seed{},species{};float scale{};};
+    unsigned SpeciesFor(uint32_t seed)const{
+        const float r=BotanicalVariation::Random(seed^0x53504543u);
+        return firShare_>=1.f||r<firShare_?0u:firShare_+spruceShare_>=1.f||r<firShare_+spruceShare_?1u:2u;
+    }
     std::optional<Specimen> TreeAt(const BuildingCampus& building,TerritorialCatalog::Cell c,unsigned ordinal)const{
         if(ordinal>1u)return {};
         const auto& cat=building.Territory();
@@ -74,7 +78,7 @@ class TerrBenchPlantProducer {
             if(density_<=1.f||(density_<2.f&&BotanicalVariation::Random(seed^0x44454e53u)>=density_-1.f))return {};
         }else if(!Includes(seed))return {};
         const auto pos=cat.Position(c,ordinal?0x54455253u:0x54455252u);
-        constexpr unsigned species=0u; // The only non-continental tree is broadleaf.
+        const unsigned species=SpeciesFor(seed);
         const float scale=ScaleFor(seed);
         if(!building.AllowsTree(pos,trees_[species].radius*scale))return {};
         if(ordinal){
@@ -222,7 +226,6 @@ public:
                 if(building.AllowsTree(pos,full)&&std::hypot(pos.x-site.x,pos.z-site.z)<clearance+full)return false;
             }else if(continental_){
                 for(const auto& tree:ContinentalPlants(c)){
-                    if(tree.scale<=0.f)continue;
                     const auto& model=trees_[ContinentalSpecies(tree)];
                     const int bin=int(std::ceil(4.f*height/tree.scale));
                     const float lower=bin>=int(model.lowRadius.size())?model.radius*tree.scale:
@@ -258,7 +261,6 @@ public:
         }
         if(!fruit_&&continental_){
             for(const auto& tree:ContinentalPlants(c)){
-                if(tree.scale<=0.f)continue;
                 const Pose pose=Forest::ContinentalPose(*continental_,tree);
                 for(const auto point:trees_[ContinentalSpecies(tree)].barkContact)
                     visit(Transform(Scale(point,tree.scale),pose));
@@ -290,7 +292,6 @@ public:
             const auto plants=ContinentalPlants(c);
             if(ordinal>=plants.size())return {};
             const auto* plant=&plants[ordinal];
-            if(plant->scale<=0.f)return {};
             const auto point=continental_->Position(*plant);
             XMFLOAT3 pos{float(point.x),float(point.y),float(point.z)};
             if(fruit_){

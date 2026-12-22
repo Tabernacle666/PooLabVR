@@ -1,6 +1,5 @@
 #pragma once
 #include "ForestPtlas.h"
-#include "TreeFire.h"
 #include <functional>
 #include <array>
 #include <memory>
@@ -35,9 +34,8 @@ struct ForestFrame {
     float flora[4]{}; // fern reach, fruit reach, fern density fraction, fruit density
     uint32_t changedFixedFrom[ModelSlots]{},changedMergedModels[4]{};
     float fogAir[4]{},fogOptics[4]{};
-    float herd[3][4]{};
 };
-static_assert(sizeof(ForestFrame)==448);
+static_assert(sizeof(ForestFrame)==400);
 struct ForestRayFrame {
     float vp[2][16]{},inverseVP[2][16]{},eyes[2][4]{};
     uint32_t dimensions[4]{};
@@ -47,11 +45,8 @@ struct ForestRayFrame {
     uint32_t spomNormal[4]{},spomHeight[4]{},spomHero[4]{};
     float spomBlend[4]{};
     float spomMaterial[4]{}; // x: moss relief in metres
-    uint32_t fireIds[4]{}; // two IDs, two offsets into the immutable botanical map
-    float fireState[2][4]{};
-    float herd[3][4]{};
 };
-static_assert(sizeof(ForestRayFrame)==592);
+static_assert(sizeof(ForestRayFrame)==496);
 struct FrameWork {
     Publication publication;
     ComPtr<ID3D12Resource> feedback,grassFeedback;
@@ -59,14 +54,10 @@ struct FrameWork {
     uint64_t serial{};
     bool readbackPending{},publishDue{};
     UINT64 rayConstants{},hitConstants{};
-    ComPtr<ID3D12Resource> fireBuffer;
-    std::shared_ptr<const FireMap> fireCopy;
 };
 class GpuForest {
     ID3D12Device5* device_{};
     Catalog catalog_;
-    std::shared_ptr<const FireMap> fireMap_;
-    ComPtr<ID3D12Resource> fireBuffer_;
     Residency residency_;
     Cuts cuts_;
     PartitionedPopulation population_;
@@ -129,7 +120,6 @@ class GpuForest {
     uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};
     uint64_t poseWrites_{},posePartitions_{},poseRecordNs_{};
     uint32_t highWater_{};
-    float lastPrairie_=-1.f;
     float lastError_{};
     std::array<float,4> lastFlora_{};
     bool cutChanged_{};
@@ -153,7 +143,7 @@ public:
     // Called only when all owning slot queue fences completed.
     void CollectFrame(FrameWork&);
     // Allocate and fill immutable per-frame inputs before parallel graph recording.
-    bool PrepareFrame(FrameWork&,const ForestRayFrame&,WorldPoint player,const WorldPoint* destination=nullptr,const TreeFire* fire=nullptr);
+    bool PrepareFrame(FrameWork&,const ForestRayFrame&,WorldPoint player);
     void BeginFrame(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,FrameWork&,
         const ForestRayFrame&);
     void BindRay(ID3D12GraphicsCommandList4*,FrameWork&,ID3D12RootSignature*,
@@ -162,7 +152,6 @@ public:
     const Catalog& Source()const{return catalog_;}
     const PartitionedPopulation& PopulationData()const{return population_;}
     const Cuts& SharedCuts()const{return cuts_;}
-    WorldPoint BodyCenter()const{return source_->stock.body.center;}
     ID3D12Resource* Tlas()const{return ptlasStorage_.Get();}
     bool Built()const{return built_;}
 };

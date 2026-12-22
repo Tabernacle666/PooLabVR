@@ -2,7 +2,6 @@
 #include "VehicleEngineDsp.h"
 #include "ATC250ES85Rig.h"
 #include "VehicleBigRedDynamics.h"
-#include "EarthSoilAdmission.h"
 #include "VehicleMudCollision.h"
 #include <memory>
 #include "Assets.h"
@@ -37,45 +36,9 @@ class BigRedSession final : private ATC::RigSink {
     std::optional<float>(*ground_)(const void*,XMFLOAT3){};
     uint32_t grassRelocation_{};
     std::optional<PlanetRoad> road_;
-    std::shared_ptr<EarthSoilAdmission::Region> planetSoil_;
-    double planetYaw_{};
-    double ChartYaw(const EarthSoilAdmission::Region& region)const{
-        const auto h=road_->right*std::sin(vehicle_.yaw)+road_->forward*std::cos(vehicle_.yaw);
-        return std::atan2(PlanetRoad::Dot3(h,region.east),PlanetRoad::Dot3(h,region.north));
-    }
-    void SelectPlanetSoil(){
-        if(!road_||!ActivePlanetSoil)return;
-        const auto rel=road_->origin-road_->surface.body.center;
-        const bool deck=Canada::Deck(Canada::At(rel));
-        if(!deck&&planetSoil_&&planetSoil_->Owns(planetSoil_->Local(road_->origin)))return;
-        const bool technical=!deck&&EarthMatter::Technical(rel,*ActiveEarthAtlas);
-        const auto p=technical?road_->surface.RadialContact(road_->origin).value_or(road_->Position()):road_->Position();
-        auto next=technical?ActivePlanetSoil->Acquire(p):nullptr;
-        if(next==planetSoil_)return;
-        if(planetSoil_){
-            if(next)next->TrikeDrive().ContinueFrom(*vehicle_.soilDrive,ChartYaw(*next)-planetYaw_);
-            planetSoil_->mobility.ReleaseTreads();
-            vehicle_.soilDrive->ClearContacts();
-        }
-        vehicle_.soilDrive=next?&next->TrikeDrive():nullptr;
-        planetSoil_=std::move(next);
-    }
-    // Re-express the transported heading and position in the admitted metric
-    // chart for the real tyre/soil solver. Convert back after each physics tick.
-    void EnterChart(){
-        const auto p=planetSoil_->Local(road_->origin);
-        vehicle_.x=p.x;vehicle_.z=p.y;
-        vehicle_.yaw=ChartYaw(*planetSoil_);
-    }
-    void ExitChart(){
-        planetYaw_=vehicle_.yaw;
-        const auto h=planetSoil_->east*std::sin(vehicle_.yaw)+planetSoil_->north*std::cos(vehicle_.yaw);
-        road_->Locate(planetSoil_->Position({vehicle_.x,vehicle_.z},0.));
-        vehicle_.yaw=std::atan2(PlanetRoad::Dot3(h,road_->right),PlanetRoad::Dot3(h,road_->forward));
-    }
     static constexpr VehicleStreetContact::WheelFootprint footprint{.6085f,-.6285f,0.f,.84f};
     VehicleStreetContact Contact() const {
-        if(road_&&(!planetSoil_||!vehicle_.soilDrive->HasBodyPose()))return road_->support;
+        if(road_)return road_->support;
         // The soft-ground solver owns the body pose and vertical inertia.
         // Use the same pose for visual rig, rider, camera and hand space.
         if(vehicle_.soilDrive&&vehicle_.soilDriving&&vehicle_.soilDrive->HasBodyPose())
@@ -105,11 +68,7 @@ class BigRedSession final : private ATC::RigSink {
         const auto p=BodyPosition();return XMMatrixTranslation(p.x,p.y,p.z);
     }
     WorldPoint RootPosition()const{
-        if(road_){
-            if(!planetSoil_||!vehicle_.soilDrive->HasBodyPose())return road_->Position();
-            const auto d=vehicle_.soilDrive->BodyOffset(planetYaw_);
-            return road_->origin+road_->up*vehicle_.soilDrive->BodyWorldHeight()+planetSoil_->east*d.x+planetSoil_->north*d.y;
-        }
+        if(road_)return road_->Position();
         const auto p=BodyPosition();return {p.x,p.y,p.z};
     }
     XMMATRIX RootRotation()const{
@@ -356,11 +315,10 @@ class BigRedSession final : private ATC::RigSink {
         while(accumulated_>=AtcDynamics::Tick&&!Complete()){
             accumulated_-=AtcDynamics::Tick;
             if(demo_)command_=AtcDemo(Elapsed());
-            if(road_&&ActivePlanetSoil){SelectPlanetSoil();if(planetSoil_)EnterChart();}
             const auto previousX=vehicle_.x,previousZ=vehicle_.z;
             const double edge=road_?std::numeric_limits<double>::infinity():terrain_.w-1.5;
             vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge,road_?road_->waterDepth:0.);
-            if(planetSoil_)ExitChart();else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
+            if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
             frontRadians+=vehicle_.frontWheelDelta;
             rearRadians+=vehicle_.rearWheelDelta;
             ++ticks_;
@@ -425,7 +383,6 @@ public:
         soil.SetMudImpactQuery(mudCollision_.get(),&VehicleMudCollision::Query);
         char line[128];std::snprintf(line,sizeof(line),"capacites_mud vehicle_collision_triangles=%zu\r\n",mudCollision_->TriangleCount());DiagnosticLine(line);
     }
-    std::array<double,3> TyreWork()const{return {vehicle_.speed, std::max(command_.front,command_.rear), vehicle_.rearOmega*vehicle_.radius-vehicle_.speed};}
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),headlampOn_,rider_.Seated(),false};}
     void LeaveSeat() {
         rider_={};
@@ -492,7 +449,6 @@ public:
         return true;
     }
     void Relocate(float x,float z,float yaw=0.f) {
-        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();vehicle_.soilDrive->ClearContacts();vehicle_.soilDrive=nullptr;planetSoil_.reset();}
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}
         ++grassRelocation_;
         if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();

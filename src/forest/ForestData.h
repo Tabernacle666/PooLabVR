@@ -38,10 +38,10 @@ struct Vertex {float position[3]{},normal[3]{},uv[2]{};};
 // independently of the botanical handle and the PTLAS instance index.
 inline constexpr uint32_t LowGrassBit=0x80000000u;
 inline constexpr uint32_t GrassAttribute(float height,bool low,uint32_t crop=0u){
-    // In Earth populations the lowest six mantissa bits carry the
-    // survey or biome tint. Below 2 m the error is under 8 micrometres.
+    // In crop-only populations the lowest five mantissa bits carry the
+    // survey ID. The maximum height error below 2 m is 3.7 micrometres.
     const uint32_t bits=std::bit_cast<uint32_t>(height);
-    return (crop?((bits&~63u)|(crop&63u)):bits)|(low?LowGrassBit:0u);
+    return (crop?((bits&~31u)|(crop&31u)):bits)|(low?LowGrassBit:0u);
 }
 inline constexpr float GrassHeight(uint32_t attribute){
     return std::bit_cast<float>(attribute&~LowGrassBit);

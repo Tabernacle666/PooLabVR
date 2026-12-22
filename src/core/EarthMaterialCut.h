@@ -91,16 +91,6 @@ private:
         for(double seam:{-180.,180.})if(b.west<seam&&b.east>seam)return Line{true,seam};
         const double shift=b.west>=180.?360.:b.east<=-180.?-360.:0.;
         b.west-=shift;b.east-=shift;
-        if(!atlas.surveys_.Empty()){
-            const double tol=cellError*depth/(projection*metres);
-            for(bool vertical:{w>=h,w<h}){
-                if(!(vertical?x:y))continue;
-                const double t=atlas.surveys_.Border(vertical,b.west,b.south,b.east,b.north,
-                    vertical?tol/std::max(.000001,std::cos(lat*EarthGeo::Rad)):tol);
-                const double v=vertical?t+shift:t;
-                if(vertical?(b.west+shift<v&&v<b.east+shift):(b.south<v&&v<b.north))return Line{vertical,v};
-            }
-        }
         const auto* grid=&atlas.world_;
         for(const auto& g:atlas.detail_){
             if(&g!=&atlas.detail_.front())break; // only Montreal overrides world classification

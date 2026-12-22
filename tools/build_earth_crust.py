@@ -32,56 +32,6 @@ def burn(name, attr=None, y=0, rows=H, factor=1):
     gdal.RasterizeLayer(image,[1],layer,burn_values=[1],options=options)
     return image.ReadAsArray()
 
-def refine_cover(zones):
-    """Optional georeferenced RGB mosaic, resampled once during the offline bake."""
-    source=src/'satellite.tif'
-    if not source.is_file():
-        return
-    rgb=gdal.Open(str(source))
-    if rgb.RasterCount<3 or any(rgb.GetRasterBand(i).DataType!=gdal.GDT_Byte for i in (1,2,3)):
-        raise ValueError('satellite.tif requires 8-bit RGB bands')
-    tile=gdal.Warp('',rgb,format='VRT',dstSRS='EPSG:4326',outputBounds=(-180,-90,180,90),
-                   width=W,height=H,resampleAlg='average',dstAlpha=True)
-    # Learn colours from this acquisition and the existing ecoregions.
-    # Only move a boundary between neighbouring terrestrial vegetation types.
-    # All water, ice, marsh, mangrove, rock and local survey data keep priority.
-    eligible=np.zeros(256,dtype=bool)
-    eligible[[1,2,3,4,5,6,7,8,10,11,12]]=True
-    hist=np.zeros((256,3,256),dtype=np.int64)
-    def strips():
-        for y in range(0,H,128):
-            n=min(H-y,128)
-            a=tile.ReadAsArray(0,y,W,n,band_list=[1,2,3,tile.RasterCount])
-            valid=(a[3]==255)&eligible[zones[y:y+n]]
-            yield y,n,a[:3],valid
-    for y,n,a,valid in strips():
-        ids=zones[y:y+n][valid].astype(np.int32)*256
-        for k in range(3):
-            hist[:,k]+=np.bincount(ids+a[k][valid],minlength=65536).reshape(256,256)
-    total=hist.sum(axis=2)
-    eligible &= total[:,0]>0
-    median=(2*hist.cumsum(axis=2)>=total[:,:,None]).argmax(axis=2).astype(np.int32)
-    original=zones.copy()
-    for y,n,a,valid in strips():
-        rows=np.clip(np.arange(y-1,y+n+1),0,H-1)
-        halo=original[rows]
-        center=halo[1:-1]
-        edges=(halo[:-2],halo[2:],np.roll(center,1,axis=1),np.roll(center,-1,axis=1))
-        border=np.logical_or.reduce([eligible[e]&(e!=center) for e in edges])
-        mask=valid&eligible[center]&border
-        colors=a[:,mask].T.astype(np.int32)
-        def distance(labels):
-            return np.square(colors-median[labels]).sum(axis=1)
-        best=center[mask]
-        err=distance(best)
-        for neighbor in edges:
-            candidate=neighbor[mask]
-            cost=distance(candidate)
-            use=eligible[candidate]&(cost<err)
-            best[use]=candidate[use]
-            err[use]=cost[use]
-        zones[y:y+n][mask]=best
-
 def surface():
     land=burn('land')|burn('minor_islands')
     lake=burn('lakes')
@@ -112,7 +62,6 @@ def surface():
     lat=90-(np.arange(H)[:,None]+.5)/60
     lon=-180+(np.arange(W)+.5)/60
     b[(b!=0)&(b!=16)&((lat<-60)|(z>4500)|((lat>61)&(lat<84)&(lon>-74)&(lon<-10)&(z>1000)))]=15
-    refine_cover(b)
     # Bathymetric means of wet samples only. Never average the neighbouring mountains in.
     def blocks(v):
         return v.reshape(H//12,12,W//12,12).sum(axis=(1,3),dtype=np.int64)

@@ -49,12 +49,8 @@ struct alignas(256) OrbitConstants {
     XMFLOAT4X4 organicModel;
     XMFLOAT4 organicParams,organicOptics;
     XMFLOAT4 gpuTiming; // x: calibrated GPU frame ms; y: right-hand soil projector mode.
-    XMUINT4 urbanMeta;
-    std::array<XMUINT4,5> urbanText;
-    std::array<XMUINT4,288> urbanPixels;
 };
-static_assert(MaxViews==4&&sizeof(OrbitConstants)%256==0&&sizeof(OrbitConstants)<=10240);
-static_assert(offsetof(OrbitConstants,urbanPixels)==offsetof(OrbitConstants,urbanMeta)+96);
+static_assert(MaxViews==4&&sizeof(OrbitConstants)==4608);
 
 XMFLOAT2 NeedleDirection(float percent){
     constexpr float pi=3.14159265f;
@@ -121,74 +117,6 @@ void Graphics::Impl::ConfigurePhosphorOrbit(){
     append(L"glove_right.glb",phosphorOrbit.rightGlove);
     append(L"basalt_equipped.glb",phosphorOrbit.basalt);
     append(L"scoria_equipped.glb",phosphorOrbit.scoria);
-
-    // Survey/parcel projector: reuse the Scoria grip and covering glove,
-    // but replace the visual silhouette with a wide orange rectangular head.
-    const auto cube=[&](XMFLOAT3 center,XMFLOAT3 extent,XMFLOAT4 color,XMFLOAT4 emission,uint32_t surface){
-        const std::array<XMFLOAT3,8> corners{{
-            {-1,-1,-1},{1,-1,-1},{-1,1,-1},{1,1,-1},
-            {-1,-1,1},{1,-1,1},{-1,1,1},{1,1,1}}};
-        const std::array<std::array<unsigned,4>,6> sides{{{{0,2,3,1}},{{4,5,7,6}},{{0,4,6,2}},{{1,3,7,5}},{{0,1,5,4}},{{2,6,7,3}}}};
-        const std::array<XMFLOAT3,6> normals{{{0,0,-1},{0,0,1},{-1,0,0},{1,0,0},{0,-1,0},{0,1,0}}};
-        for(unsigned i=0;i<6;++i){
-            const auto base=uint32_t(vertices.size());
-            for(auto j:sides[i]){
-                auto p=corners[j];p={center.x+p.x*extent.x*.5f,center.y+p.y*extent.y*.5f,center.z+p.z*extent.z*.5f};
-                vertices.push_back({p,normals[i],{},color,emission,surface,0,{1,.06f,.10f,1}});
-            }
-            indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
-        }
-    };
-    phosphorOrbit.urban.firstIndex=uint32_t(indices.size());
-    const auto scoriaStart=phosphorOrbit.scoria.firstIndex,scoriaCount=phosphorOrbit.scoria.indexCount;
-    // Source range may alias the vector; use a copy before extending it.
-    const std::vector<uint32_t> grip(indices.begin()+scoriaStart,indices.begin()+scoriaStart+scoriaCount);
-    indices.insert(indices.end(),grip.begin(),grip.end());
-    cube({0,.005f,-.065f},{.155f,.103f,.115f},{.86f,.36f,.05f,.58f},{0,0,0,.05f},6);
-    cube({0,.005f,-.008f},{.125f,.076f,.012f},{.06f,.07f,.075f,.5f},{0,0,0,.2f},6);
-    for(float x:{-.049f,.049f})cube({x,.005f,0},{.018f,.058f,.012f},{.16f,.55f,.27f,.3f},{.1f,.46f,.17f,0},6);
-    phosphorOrbit.urban.indexCount=uint32_t(indices.size())-phosphorOrbit.urban.firstIndex;
-    auto edge=[&](ViewModelRange& range,XMFLOAT4 color){
-        range.firstIndex=uint32_t(indices.size());
-        cube({0,0,0},{1,1,1},color,color,7);
-        range.indexCount=uint32_t(indices.size())-range.firstIndex;
-    };
-    edge(phosphorOrbit.urbanEdge,{.10f,.85f,.25f,1.f});
-    edge(phosphorOrbit.urbanEdgeDenied,{.90f,.16f,.04f,1.f});
-
-    // D grip, socket, ash handle and stamped scoop in controller aim space.
-    auto& spade=phosphorOrbit.shovel;
-    spade.firstIndex=uint32_t(indices.size());
-    const auto box=[&](float x,float y,float z,float w,float h,float length,XMFLOAT4 color){
-        const XMFLOAT3 axes[]={{1,0,0},{0,1,0},{0,0,1}};
-        for(int axis=0;axis<3;++axis)for(int sign:{-1,1}){
-            const uint32_t base=uint32_t(vertices.size());
-            const auto n=axes[axis];
-            for(int i=0;i<4;++i){
-                float d[3]{};
-                d[axis]=float(sign);d[(axis+1)%3]=(i==1||i==2)?1.f:-1.f;d[(axis+2)%3]=i>=2?1.f:-1.f;
-                vertices.push_back({{x+w*d[0]*.5f,y+h*d[1]*.5f,z+length*d[2]*.5f},
-                    {n.x*sign,n.y*sign,n.z*sign},{0,0},color,{0,0,0,.24f},0,0,{}});
-            }
-            for(unsigned i:{0u,1u,2u,0u,2u,3u})indices.push_back(base+i);
-        }
-    };
-    const XMFLOAT4 steel{.18f,.22f,.25f,.34f},gripColor{.64f,.055f,.012f,.56f};
-    box(0,0,0,.168f,.035f,.035f,gripColor);
-    for(float x:{-.073f,.073f})box(x,0,.071f,.022f,.027f,.148f,gripColor);
-    box(0,0,.14f,.16f,.032f,.026f,gripColor);
-    box(0,0,.608f,.035f,.035f,.944f,{.44f,.22f,.075f,.52f});
-    box(0,0,1.02f,.052f,.054f,.18f,steel);
-    box(0,-.021f,1.215f,.304f,.009f,.33f,steel);
-    box(0,.022f,1.056f,.30f,.08f,.012f,steel);
-    for(float x:{-.148f,.148f})box(x,.008f,1.195f,.008f,.06f,.286f,steel);
-    box(0,-.016f,1.367f,.305f,.012f,.026f,{.54f,.57f,.60f,.22f});
-    spade.indexCount=uint32_t(indices.size())-spade.firstIndex;
-    const auto scoopStart=vertices.size();
-    box(0,.024f,1.211f,.28f,.077f,.28f,{.19f,.115f,.053f,.96f});
-    box(0,.083f,1.19f,.21f,.042f,.18f,{.24f,.148f,.074f,.95f});
-    for(size_t i=scoopStart;i<vertices.size();++i)vertices[i].surface=6u;
-    phosphorOrbit.loadedShovel={spade.firstIndex,uint32_t(indices.size())-spade.firstIndex};
 
     if(vertices.empty()||indices.empty())return;
     phosphorOrbit.vertices=UploadVector(vertices);
@@ -322,35 +250,13 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         return WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z};
     };
     if(left)result.left=write(modelScale*Matrix(*left),constants,gloveOrigin(0));
-    if(xr.shovelPose){
-        result.shovel=true;result.loaded=xr.shovelLoaded;
-        const auto p=xr.shovelPose->p;
-        constants.gpuTiming={0.f,-1.f-xr.shovelColor.x,xr.shovelColor.y,xr.shovelColor.z};
-        const auto low=xr.gloveLow[1];
-        result.right=write(modelScale*Matrix(*xr.shovelPose),constants,WorldPoint{p.x,p.y,p.z}+WorldPoint{low.x,low.y,low.z});
-        constants.gpuTiming={};
-    }else if(right){
+    if(right){
         result.rightTool=xr.toolExit?xr.rightTool:RightHandTool::Empty;
         const auto& modelPose=xr.toolExit?*xr.toolExit:*right;
         const auto p=modelPose.p;
         if(result.rightTool==RightHandTool::Scoria)constants.gpuTiming.y=float(xr.soilProjectorMode);
-        const auto lo=xr.toolExitLow;
-        const auto exitOrigin=WorldPoint{p.x,p.y,p.z}+WorldPoint{lo.x,lo.y,lo.z};
-        result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?exitOrigin:gloveOrigin(1));
+        result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?WorldPoint{p.x,p.y,p.z}:gloveOrigin(1));
         constants.gpuTiming.y=0.f;
-    }
-    if(xr.urbanFootprint){
-        result.urbanFootprintValid=xr.urbanFootprintValid;
-        for(unsigned i=0;i<4;++i){
-            const auto a=(*xr.urbanFootprint)[i],b=(*xr.urbanFootprint)[(i+1)%4];
-            const auto d=Sub(b,a),p=Scale(Add(a,b),.5f);
-            const float size=Length(d);
-            if(size<.01f)continue;
-            const auto model=XMMatrixScaling(.065f,.035f,size)*
-                XMMatrixRotationRollPitchYaw(-std::atan2(d.y,std::hypot(d.x,d.z)),std::atan2(d.x,d.z),0)*
-                XMMatrixTranslation(p.x,p.y,p.z);
-            result.urbanFootprint[i]=write(model,constants,{p.x,p.y,p.z});
-        }
     }
     if((!left||xr.earthInHand)&&spectator.mode!=2u)return result;
 
@@ -395,7 +301,6 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.shellGpuHistory=display.shellGpuHistory;constants.shellSky=display.shellSky;
     constants.shellVehiclePoints=display.shellVehiclePoints;constants.shellVehicleGraph=display.shellVehicleGraph;
     constants.shellVehicleState=display.shellVehicleState;
-    if(display.urbanPage){constants.urbanMeta=display.urbanMeta;constants.urbanText=display.urbanText;constants.urbanPixels=display.urbanPixels;}
     if(left&&!xr.earthInHand){
         Pose wrist=*left;wrist.p={};
         const auto offset=TransformPoint({0,0,0},PhosphorOrbitModel(wrist,units));
@@ -421,12 +326,9 @@ void Graphics::Impl::DrawVrViewModels(ID3D12GraphicsCommandList7* list,const VrV
         list->DrawInstanced(model.indexCount,1,0,0);
     };
     draw(models.left,phosphorOrbit.leftGlove);
-    const auto& right=models.shovel?(models.loaded?phosphorOrbit.loadedShovel:phosphorOrbit.shovel):
-        models.rightTool==RightHandTool::Basalt?phosphorOrbit.basalt:
-        models.rightTool==RightHandTool::Scoria?phosphorOrbit.scoria:
-        models.rightTool==RightHandTool::Urban?phosphorOrbit.urban:phosphorOrbit.rightGlove;
+    const auto& right=models.rightTool==RightHandTool::Basalt?phosphorOrbit.basalt:
+        models.rightTool==RightHandTool::Scoria?phosphorOrbit.scoria:phosphorOrbit.rightGlove;
     draw(models.right,right);
-    for(auto edge:models.urbanFootprint)draw(edge,models.urbanFootprintValid?phosphorOrbit.urbanEdge:phosphorOrbit.urbanEdgeDenied);
     if(!models.orbit)return;
     draw(models.orbit,{0,phosphorOrbit.opaqueIndexCount});
     list->SetPipelineState(phosphorOrbit.glassPSO.Get());

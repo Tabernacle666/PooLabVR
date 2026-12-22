@@ -23,7 +23,6 @@ namespace OASIS {
         pose(frame.input.head);
         for(auto& glove:frame.glovePoses)if(glove)pose(*glove);
         if(frame.toolExit)pose(*frame.toolExit);
-        if(frame.urbanFootprint)for(auto& p:*frame.urbanFootprint)p=TransformPoint(p,cosmosToBody);
         for(auto& shot:frame.shotHands)if(shot.aim.tracked)pose(shot.aim.pose);
         if(frame.basaltRay)ray(*frame.basaltRay);
         if(frame.previousLaserRay)ray(*frame.previousLaserRay);
