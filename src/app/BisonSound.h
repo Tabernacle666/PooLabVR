@@ -53,17 +53,18 @@ inline std::array<Path,8> Paths(WorldPoint ear,double now,unsigned count,const P
     // hears the same foot, mass, stagger, and impact time as the soil solver.
     if(distance<55.)LocalBlocks(count,now,listener.x,listener.z,
         [&](unsigned id,double x,double z,unsigned pattern,double seed,unsigned n){
-        if(x<listener.x-24.||x>listener.x+69.||z<listener.z-49.||z>listener.z+24.)return;
+        if(x<listener.x-24.||x>listener.x+69.||z<listener.z-61.||z>listener.z+36.)return;
         for(unsigned i=0;i<n;++i){
             const auto m=Member(pattern,i);
-            const double dx=x+m.x-listener.x,dz=z+m.z-listener.z;
+            const auto lateral=Across(x+m.x,z+m.z,seed+m.phase);
+            const double dx=x+m.x-listener.x,dz=lateral-listener.z;
             if(dx*dx+dz*dz>24.*24.)continue;
-            const double dy=listener.y-ActiveEarthAtlas->At(v.Relative(x+m.x,z+m.z)).height;
+            const double dy=listener.y-ActiveEarthAtlas->At(v.Relative(x+m.x,lateral)).height;
             const double cycles=now*speed/stride+seed+m.phase;
             for(unsigned leg=0;leg<4;++leg){
                 const double age=Frac(cycles-Lead(leg))*stride/speed;
                 if(age>now||age>.235)continue;
-                const double a=dx-speed*age+FootX(leg,m.scale,0.),b=dz+FootZ(leg,m.scale);
+                const double a=dx-speed*age+FootX(leg,m.scale,0.),b=Across(listener.x+a,z+m.z,seed+m.phase)+FootZ(leg,m.scale)-listener.z;
                 const double d=std::sqrt(a*a+b*b+dy*dy);
                 if(d>20.||age-d/343.>.17)continue;
                 const unsigned q=unsigned(a>=0.)+2u*unsigned(b>=0.);

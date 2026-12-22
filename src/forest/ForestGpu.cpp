@@ -1101,7 +1101,6 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     const bool prairie=frame.herd[2][1]!=0.f;
     const float stamp=prairie?frame.herd[2][3]:-1.f;
     const bool windChanged=stamp!=lastPrairie_;
-    if(windChanged)frame.params[3]=1.f;
     frame.herd[2][2]=windChanged?1.f:0.f;
     lastPrairie_=stamp;
     frame.flora[2]=std::clamp(frame.flora[2]/std::max(1.f,population_.fernBakedDensity),0.f,1.f);

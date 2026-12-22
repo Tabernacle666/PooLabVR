@@ -48,48 +48,65 @@ struct Ground {
 // paused inspection. Edits belong to SoilPatch and survive flying away.
 struct Tracks {
     std::unordered_set<uint64_t> struck;
-    unsigned budget{},applied{};
+    unsigned applied{};
+    int64_t lastX=INT64_MIN,lastZ=INT64_MIN;
+    bool settled{};
     double previous{};
-    void Begin(){budget=16;applied=0;}
-    // Once the tail has passed, replay its final contacts directly at a
-    // newly visited location. Identical strike IDs prevent double stamping.
+    void Begin(){applied=0;}
+    // The soil already holds the integrated traffic. Only reconstruct the
+    // last visible impressions in a newly resolved footprint neighbourhood.
     void Wake(Ground& g,EarthSoilAdmission& soil,WorldPoint viewer,double time,unsigned count){
-        if(viewer.z< -10.||viewer.z>width+10.)return;
-        const int strip=int(std::floor(viewer.z/(block*breadth)));
-        for(int s=std::max(0,strip-1);s<=std::min(int(lanes/block)-1,strip+1)&&budget;++s){
+        if(!count||viewer.z< -22.||viewer.z>width+22.)return;
+        // Before even the earliest tail reaches this neighbourhood, live
+        // contacts are sufficient. Avoid a redundant terrain ray every frame.
+        const double earliest=Front(time)-double((count-1)/lanes)*spacing;
+        if(earliest+spacing+85.<viewer.x+9.)return;
+        const auto ix=int64_t(std::floor(viewer.x)),iz=int64_t(std::floor(viewer.z));
+        if(settled&&ix==lastX&&iz==lastZ)return;
+        // Do not acknowledge an area while the camera is above inspection height.
+        const auto y=g.surface.body.Altitude(g.Floor(viewer.x,viewer.z));
+        if(std::abs(viewer.y-y)>12.)return;
+        lastX=ix;lastZ=iz;settled=true;
+        const double rawZ=viewer.z-PrairieWave(float(viewer.x));
+        const int strip=int(std::floor(rawZ/(block*breadth)));
+        for(int s=std::max(0,strip-1);s<=std::min(int(lanes/block)-1,strip+1);++s){
             if(unsigned(s)*block>=count)continue;
             const double lead=Front(time)+Shift(s);
-            const auto last=(count-1-s*block)/lanes;
-            if(lead-last*spacing<viewer.x+21.||lead-last*spacing-speed*time>viewer.x+12.)continue;
-            for(unsigned j=0;j<2&&j<=last&&budget;++j){
-                const auto row=last-j;
-                VisitStrip(count,lead,unsigned(s),row-row%block,
-                    [&](unsigned base,double x,double z,unsigned pattern,double seed,unsigned n){
-                    for(unsigned i=row%block*block;i<std::min(n,(row%block+1)*block)&&budget;++i){
-                        const auto m=Member(pattern,i);
-                        if(std::abs(z+m.z-viewer.z)>8.5)continue;
-                        const double age=(x+m.x-viewer.x-7.)/speed;
-                        if(age<0.||age>time)continue;
-                        Visit(g,soil,viewer,time-age,base+i/block*lanes+i%block,
-                            x+m.x-speed*age,z+m.z,m,seed+m.phase,[](WorldPoint,double){});
-                    }
+            for(unsigned lane=0;lane<block;++lane){
+                const unsigned column=s*block+lane;
+                if(column>=count||std::abs((column+.5)*breadth-rawZ)>11.)continue;
+                const auto last=(count-1-column)/lanes;
+                // The moving population writes live contacts. On return, its
+                // integrated history plus the final animal's four footfalls
+                // along each file define the settled surface. No replay queue.
+                VisitStrip(count,lead,unsigned(s),last-last%block,
+                    [&](unsigned base,double x,double z,unsigned pattern,double seed,unsigned){
+                    const unsigned i=last%block*block+lane;
+                    const auto m=Member(pattern,i);
+                    const double tail=x+m.x;
+                    if(tail<viewer.x+10.){settled=false;return;}
+                    if(tail-speed*time>viewer.x+10.)return;
+                    const double age=(tail-viewer.x-10.)/speed;
+                    Visit(g,soil,viewer,time-age,base+i/block*lanes+i%block,
+                        viewer.x+10.,z+m.z,m,seed+m.phase,[](WorldPoint,double){});
                 });
             }
         }
     }
     template<class Impact> void Visit(Ground& g,EarthSoilAdmission& soil,WorldPoint viewer,
             double time,unsigned id,double x,double z,Animal m,double phase,Impact impact){
-        if(!budget)return;
         const double cycles=time*speed/stride+phase;
         for(unsigned leg=0;leg<4;++leg){
             const double step=cycles-Lead(leg);
             const auto last=int64_t(std::floor(step));
-            for(int back=0;back<3&&budget;++back){
-                const auto k=last-back;
+            // Derive the interval from the physical inspection window.
+            const double fore=x+FootX(leg,m.scale,0.)-viewer.x;
+            const auto first=std::min(last,int64_t(std::floor(step-(fore-8.)/stride)));
+            for(auto k=first;k>=0;--k){
                 const double age=(step-double(k))*stride/speed;
-                if(age>time)continue;
+                if(age>time||fore-speed*age< -8.)break;
                 const double a=x-speed*age+FootX(leg,m.scale,0.);
-                const double b=z+FootZ(leg,m.scale);
+                const double b=Across(a,z,phase)+FootZ(leg,m.scale);
                 if(std::abs(viewer.x-a)>8.||std::abs(viewer.z-b)>8.)continue;
                 const uint64_t token=(uint64_t(id)<<34)|(uint64_t(leg)<<32)|uint32_t(k);
                 if(struck.contains(token))continue;
@@ -97,8 +114,11 @@ struct Tracks {
                 if(std::abs(viewer.y-g.surface.body.Altitude(point))>14.)continue;
                 const double mass=1200.*m.scale*m.scale*m.scale;
                 const double load=mass*9.81*(leg<2?.29:.21)/stance;
-                if(soil.Hoof(point,g.v.along,g.v.across,load,stance*stride/speed)){
-                    struck.insert(token);--budget;++applied;
+                const double slope=Slope(a,phase),norm=1./std::hypot(1.,slope);
+                const auto forward=(g.v.along+g.v.across*slope)*norm;
+                const auto side=(g.v.across-g.v.along*slope)*norm;
+                if(soil.Hoof(point,forward,side,load,stance*stride/speed)){
+                    struck.insert(token);++applied;
                     if(time-age>previous)impact(point,load);
                 }
             }

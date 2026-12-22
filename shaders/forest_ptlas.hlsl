@@ -2,6 +2,7 @@
 // NVAPI's 104/16-byte argument and 24-byte operation ABIs checked in C++.
 // Pose edits invalidate only the affected sorted slots; geometry stays shared.
 #include "forest_pose.hlsli"
+#include "../src/core/PrairieWear.h"
 cbuffer ForestFrame:register(b0){
     row_major float4x4 vp[2];float4 eyes[2];uint4 counts;float4 params;uint4 ptlas;
     float4 flora;uint4 changedFixedFrom[8];uint4 changedMergedModels;
@@ -42,17 +43,17 @@ void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
     if(enabled&&herdClock.y!=0.f&&i.data.x==14u){
         float3 p=anchor+renderCenters[ForestPartitionId(i)];
         float x=dot(p,herdX.xyz)+herdX.w,z=dot(p,herdZ.xyz)+herdZ.w;
-        float strip=clamp(floor(z/24.8),0.f,63.f),t=herdClock.w;
-        float start=-118.f+27.f*sin(.39*strip)+15.f*sin(1.13*strip)+5.f*cos(.2*strip);
-        float heads=herdClock.x;
-        float back=start-6.4f*floor(max(0.f,heads-1.f-strip*8.f)/512.f);
-        float edge=3.1f*min(heads,512.f);
-        float crush=smoothstep(-3.f,3.f,z)*(1.f-smoothstep(edge-3.f,edge+3.f,z))*
-            smoothstep(-4.f,4.f,start+12.f*t-x)*smoothstep(-4.f,4.f,x-back);
-        if(herdClock.y>1.f)crush=0.f;
+        const float t=herdClock.w;
+        float flatten=0.f,remain=1.f;
+        if(herdClock.y==1.f){
+            const PrairieState history=PrairieAt(x,z,t,herdClock.x);
+            flatten=history.folded;remain=1.f-history.bare;
+        }
         float gust=.19f+.14f*sin(.094f*x+.056f*z-1.86f*t)+.084f*sin(.29f*z-3.7f*t);
-        float3 tip=float3(m0.y,m1.y,m2.y)*(1.f-.88f*crush)+
-            herdX.xyz*scale.y*lerp(gust,.73f,crush);
+        const float3 flow=herdX.xyz+herdZ.xyz*PrairieSlope(x);
+        float3 tip=float3(m0.y,m1.y,m2.y)*(1.f-.89f*flatten)+
+            (herdX.xyz*gust*(1.f-flatten)+flow*.77f*flatten)*scale.y;
+        tip*=max(.01f,remain);
         m0.y=tip.x;m1.y=tip.y;m2.y=tip.z;
     }
     uint b=slot*26u;
@@ -89,6 +90,14 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
         uint selected=instanceBlas[id];enabled=(selected&0x80000000u)==0;
         blas=blasAddresses[selected&0x7fffffffu];
         if(instances[id].data.x==14u){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
+        if(enabled&&herdClock.y==1.f&&instances[id].data.x==14u){
+            const Instance plant=instances[id];
+            const float3 p=ForestAnchor(plant)+renderCenters[ForestPartitionId(plant)];
+            const float x=dot(p,herdX.xyz)+herdX.w,z=dot(p,herdZ.xyz)+herdZ.w;
+            const PrairieState history=PrairieAt(x,z,herdClock.w,herdClock.x);
+            // A destroyed root is retired once and is not animated again.
+            enabled=history.bare<1.f;
+        }
         // AS addresses are aligned; low bit records the previous instance mask.
         tagged=uint2(blas.x|(enabled?1u:0u),blas.y);
     }

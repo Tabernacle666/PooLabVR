@@ -6,13 +6,15 @@
 #include "RenderContributions.h"
 #include "Assets.h"
 #include "Lamar.h"
+#include "Mg2Error.h"
+#include "SolarSystem.h"
+#include <cstdio>
 
 namespace OASIS::Sweni {
-// The current DXR deformation pass writes one vertex span per distinct pose.
-// Bake a source only once per morphology and resolution. Reassign the output
-// spans by apparent size so the calf uses the same topology as the parent.
+// Mesh topology belongs to the species. All cuts of one animal reference
+// the same skeleton. Only the cut requested by MG2 is deformed and traced.
 class Wildlife {
-    struct Output {unsigned mesh{},first{},owner=Invalid;double due=-1.;};
+    struct Output {std::array<unsigned,3> mesh{};unsigned first{},binding{};double due=-1.;};
     struct State {
         WorldPoint anchor{};
         double elevation{},groundAt=-1.;
@@ -20,11 +22,15 @@ class Wildlife {
         bool primed{};
     };
     PlanetSurface terrain;
-    Support support;
     Population population;
     Lamar::Clock clock;
     RenderContributions base{};
-    std::array<std::vector<Output>,5> slots;
+    std::array<Output,Population::count> slots{};
+    EarthApproach view{};
+    double pixelError=1.1;
+    unsigned submitted{},updated{},triangles{};
+    std::array<std::array<unsigned,3>,5> costs{};
+    double report=-10.;
     std::vector<SceneNode> poses;
     std::array<State,Population::count> state{};
     unsigned material{};
@@ -45,7 +51,7 @@ class Wildlife {
         unsigned id=unsigned(scene.materials.size());scene.materials.push_back(mat);
         scene.materialNames.emplace_back("Sweni / faune");return id;
     }
-    static Output Bake(SceneData& scene,const Skin& m){
+    static unsigned Bake(SceneData& scene,const Skin& m,const Output& out){
         auto& mesh=scene.meshes;
         MeshRange r{};r.firstVertex=unsigned(mesh.vertices.size());
         r.firstMeshlet=unsigned(mesh.meshlets.size());r.firstIndex=unsigned(mesh.indices.size());
@@ -59,28 +65,36 @@ class Wildlife {
         for(auto k:m.indices)mesh.indices.push_back(k+r.firstVertex);
         FinishRange(mesh,r);
         const auto id=unsigned(mesh.ranges.size());mesh.ranges.push_back(r);
-        const auto start=unsigned(scene.nodes.size()),binding=unsigned(scene.bones.size());
+        mesh.deformations.emplace_back();
+        mesh.motions.push_back({out.first,out.binding,JointCount});return id;
+    }
+    static void BindBones(SceneData& scene,Output& out){
+        out.first=unsigned(scene.nodes.size());out.binding=unsigned(scene.bones.size());
         XMFLOAT4X4 identity{};XMStoreFloat4x4(&identity,XMMatrixIdentity());
         for(unsigned j=0;j<JointCount;++j){
             SceneNode n{};n.matrixOnly=1;n.matrix=identity;
-            scene.nodes.push_back(n);scene.nodeOrder.push_back(start+j);
-            scene.bones.push_back({start+j,identity});
+            scene.nodes.push_back(n);scene.nodeOrder.push_back(out.first+j);
+            scene.bones.push_back({out.first+j,identity});
         }
-        mesh.deformations.emplace_back();
-        mesh.motions.push_back({start,binding,JointCount});return {id,start};
     }
     WorldPoint ground(P p)const{
-        return support.ground(terrain,p);
+        if(ActivePlanetSoil)if(const auto* index=ActivePlanetSoil->SweniGround())
+            return index->ground(terrain,p);
+        const auto q=terrain.body.center+SweniFrame().at(p);
+        if(auto contact=terrain.RadialContact(q))return *contact;
+        return terrain.Warp(q);
     }
-    void pose(Animal& a,Output& slot,double distance){
+    void pose(Animal& a,Output& slot,double distance,bool projected,double elevation){
         const auto& f=SweniFrame();auto& cache=state[a.id];
         const auto form=a.form();
         const double now=clock.seconds;
-        const double rate=std::clamp(pixels*a.scale*form.height*.24/std::max(1.,distance),24.,90.);
-        const bool update=slot.owner!=a.id||now>=slot.due;
+        // Observer-relative motion is continuous. Sample only the residual
+        // joint motion, stagger evaluation, and never replay a missed pose.
+        const double motion=a.velocity+form.height*a.scale*(.18+a.look+.45*a.sip);
+        const double rate=projected?std::max(24.,pixels*motion/(pixelError*std::max(.01,distance))):24.;
+        const bool update=now>=slot.due||(!clock.paused&&slot.due-now>1./rate);
         if(update||cache.groundAt<0.){
-            const auto hit=ground(a.p);
-            cache.elevation=terrain.body.Altitude(hit);
+            cache.elevation=elevation;
             cache.groundAt=now;
         }
         auto action=a.action(observed,observedAltitude-cache.elevation);
@@ -104,7 +118,9 @@ class Wildlife {
                 -float(b.z.x),-float(b.z.y),float(b.z.z),0,
                 float(b.p.x),float(b.p.y),-float(b.p.z),1));
         }
-        slot.owner=a.id;slot.due=now+1./rate;
+        ++updated;
+        const double offset=unit(a.id+175);
+        slot.due=(std::floor(now*rate+offset)+1.-offset)/rate;
         if(cache.primed&&distance<28.&&a.velocity>.1&&!clock.paused&&ActivePlanetSoil)
             for(unsigned i=0;i<4;++i)if(!cache.stance[i]&&rig.down[i]){
                 const auto p=rig.soles[i];const auto axis=a.heading,lat=a.heading.side();
@@ -118,49 +134,96 @@ class Wildlife {
             }
         cache.stance=rig.down;cache.primed=true;
     }
-    void draw(RenderScene& scene){
+    bool inView(WorldPoint d,double radius)const{
+        if(!view.Valid())return true;
+        const double z=EarthGeo::Dot(view.forward,d);
+        if(z< -radius)return false;
+        const double x=EarthGeo::Dot(view.right,d),y=EarthGeo::Dot(view.up,d);
+        const double margin=radius*2.6+.18*std::max(0.,z)+.12;
+        return x>=view.left*z-margin&&x<=view.rightEdge*z+margin&&
+               y>=view.bottom*z-margin&&y<=view.top*z+margin;
+    }
+    void draw(RenderScene& scene,const FrameInput& input){
         if(!active)return;
         const auto& f=SweniFrame();
-        for(unsigned i=0;i<5;++i){
-            std::array<std::pair<double,unsigned>,Population::count> priority{};
-            unsigned n=0;
-            for(const auto& a:population.herd)if(unsigned(a.species)==i){
-                double d=std::hypot((a.p-viewer).norm(),altitude-stage);
-                priority[n++]={d/a.scale,a.id};
+        auto sun=BetaSunPosition({},input.skyTime>=0.?input.skyTime:input.solarTime);
+        const auto light=(f.east*sun.x+f.up*sun.y+f.north*sun.z)*(sun.y<0.?-1./BetaSunDistance:1./BetaSunDistance);
+        submitted=updated=triangles=0;
+        for(auto& a:population.herd){
+            const auto form=a.form();
+            const auto delta=f.direction(a.p-viewer)+f.up*(stage-altitude);
+            const double radius=(form.length*.72+form.height*.45)*a.scale;
+            const double distance=delta.Length();
+            // Conservative stereo and light tests. Keep the caster even
+            // behind the head when its shadow can enter either eye.
+            const double elevation=terrain.body.Altitude(ground(a.p));
+            const double extent=radius+std::abs(elevation-stage);
+            const bool direct=inView(delta,extent);
+            const double reach=extent/std::max(.001,std::abs(EarthGeo::Dot(light,f.up)));
+            const bool shadow=!direct&&inView(delta-light*reach,extent+reach);
+            auto& out=slots[a.id];
+            if(!direct&&!shadow&&distance>28.){out.due=-1.;state[a.id].primed=false;continue;}
+            const double depth=std::max(0.,distance-extent);
+            pose(a,out,depth,direct||shadow,elevation);
+            if(!direct&&!shadow)continue;
+            // Independent geometric error for each projected envelope.
+            // No per-species quota or sorting by distance to other animals.
+            const double span=form.height*a.scale;
+            if(!Mg2Refine(radius*2.,depth,pixels,pixelError))continue;
+            unsigned cut=0;
+            for(double residual:{.016,.042}){
+                if(Mg2Refine(residual*span,depth,pixels,pixelError))break;
+                ++cut;
             }
-            std::sort(priority.begin(),priority.begin()+n);
-            for(unsigned rank=0;rank<n;++rank){
-                auto& a=population.herd[priority[rank].second];
-                auto& out=slots[i][rank];pose(a,out,priority[rank].first*a.scale);
-                const auto x=f.direction(a.heading),z=f.direction(a.heading.side()),y=f.up;
-                RenderObject o{};o.mesh=out.mesh;o.id=0x59100000u+a.id;
-                XMStoreFloat4(&o.current.q,XMQuaternionRotationMatrix(XMMatrixSet(
-                    float(x.x),float(x.y),float(x.z),0,float(y.x),float(y.y),float(y.z),0,
-                    float(z.x),float(z.y),float(z.z),0,0,0,0,1)));
-                o.previous=o.current;o.scale={float(a.scale),float(a.scale),float(a.scale)};
-                o.material=material;o.flags=DynamicObject|DeformedObject|NoCollision;
-                scene.AttachOrigin(scene.objects.size(),state[a.id].anchor);scene.objects.push_back(o);
-            }
+            ++submitted;triangles+=costs[unsigned(a.species)][cut];
+            const auto x=f.direction(a.heading),z=f.direction(a.heading.side()),y=f.up;
+            RenderObject o{};o.mesh=out.mesh[cut];o.id=0x59100000u+a.id;
+            XMStoreFloat4(&o.current.q,XMQuaternionRotationMatrix(XMMatrixSet(
+                float(x.x),float(x.y),float(x.z),0,float(y.x),float(y.y),float(y.z),0,
+                float(z.x),float(z.y),float(z.z),0,0,0,0,1)));
+            o.previous=o.current;o.scale={float(a.scale),float(a.scale),float(a.scale)};
+            o.material=material;o.flags=DynamicObject|DeformedObject|NoCollision;
+            scene.AttachOrigin(scene.objects.size(),state[a.id].anchor);scene.objects.push_back(o);
         }
         scene.count=unsigned(scene.objects.size());
+        if(input.time-report>=2.){
+            char line[180];
+            std::snprintf(line,sizeof(line),"sweni population=%u submitted=%u poses=%u triangles=%u target_px=%.2f\r\n",
+                Population::count,submitted,updated,triangles,pixelError);
+            DiagnosticLine(line);report=input.time;
+        }
     }
 public:
-    Wildlife(SceneData& scene,const Planet& body):terrain{body,TerritorialCatalog::Side*.5},support(terrain){
+    Wildlife(SceneData& scene,const Planet& body):terrain{body,TerritorialCatalog::Side*.5}{
         material=Ramp(scene);scene.meshes.skin.resize(scene.meshes.vertices.size());
+        for(auto& out:slots)BindBones(scene,out);
         for(unsigned i=0;i<5;++i){
-            unsigned count=0;
-            for(auto& a:population.herd)count+=unsigned(a.species)==i;
             const auto form=Form::For(Species(i));
-            for(unsigned t=0;t<3&&slots[i].size()<count;++t){
-                const unsigned end=std::min(count,t==0?(form.bull()?3u:2u):t==1?8u:count);
+            for(unsigned t=0;t<3;++t){
                 const Skin skin=Sculpt{form,t}.build();
-                while(slots[i].size()<end)slots[i].push_back(Bake(scene,skin));
+                costs[i][t]=unsigned(skin.indices.size()/3);
+                unsigned source=Invalid;
+                for(const auto& a:population.herd)if(unsigned(a.species)==i){
+                    auto& out=slots[a.id];
+                    if(source==Invalid){
+                        source=out.mesh[t]=Bake(scene,skin,out);
+                        continue;
+                    }
+                    auto& mesh=scene.meshes;
+                    out.mesh[t]=unsigned(mesh.ranges.size());
+                    const auto range=mesh.ranges[source];
+                    mesh.ranges.push_back(range);
+                    mesh.deformations.emplace_back().sourcePlusOne=source+1u;
+                    mesh.motions.push_back({out.first,out.binding,JointCount});
+                }
             }
         }
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
         poses=scene.nodes;scene.liveNodePoses=&poses;
     }
-    void Tick(FrameInput& frame,WorldPoint eye,double focal,bool live,bool toggle){
+    void Tick(FrameInput& frame,WorldPoint eye,double focal,bool live,bool toggle,
+              const EarthApproach& eyes,double error){
+        view=eyes;pixelError=error;
         const auto& f=SweniFrame();
         active=f.contains(eye-terrain.body.center,820.);
         if(!active){clock.last=-1.;return;}
@@ -178,7 +241,7 @@ public:
         out.appendContext=[](void* context,RenderScene& scene,const FrameInput& frame,double t){
             auto& self=*static_cast<Wildlife*>(context);
             if(self.base.appendContext)self.base.appendContext(self.base.context,scene,frame,t);
-            self.draw(scene);
+            self.draw(scene,frame);
         };
         if(old.lightContext)out.lightContext=[](void* context,SceneLight& l,double t){
             auto& b=static_cast<Wildlife*>(context)->base;b.lightContext(b.context,l,t);

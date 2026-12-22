@@ -6,7 +6,7 @@ namespace OASIS::Sweni {
 // maps each ray to one point and each face to one triangle. The height still
 // comes from the original 3D plane. Nothing here enters the render scene.
 class Support {
-    static constexpr int half=45,side=half*2;
+    static constexpr int half=84,side=half*2;
     static constexpr double step=4.;
     struct Face {P a,b,c;double inv;WorldPoint normal;double distance;};
     std::vector<Face> faces;
@@ -16,7 +16,7 @@ class Support {
 public:
     explicit Support(const PlanetSurface& surface){
         const auto& f=SweniFrame();const auto center=surface.body.center;
-        surface.LocalTriangles(center+f.at({}),260.,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+        surface.LocalTriangles(center+f.at({}),480.,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             a=a-center;b=b-center;c=c-center;
             const auto u=f.local(a),v=f.local(b),w=f.local(c);
             const int x0=std::max(0,tile(std::min({u.x,v.x,w.x}))),x1=std::min(side-1,tile(std::max({u.x,v.x,w.x})));

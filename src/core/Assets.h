@@ -13,8 +13,10 @@ class AssetImportError : public std::runtime_error { public: using std::runtime_
 struct Vertex { XMFLOAT3 position,normal; XMFLOAT2 uv,uv1{}; };
 struct Meshlet { uint32_t vertexOffset,triangleOffset,vertexCount,triangleCount; };
 struct MeshRange { uint32_t firstMeshlet{},meshletCount{},firstVertex{},vertexCount{},firstIndex{},indexCount{}; XMFLOAT4 bounds{}; };
-// Indexed by meshlet ID. Bounds are in the same coordinate space as its vertices.
-struct Deformation { XMFLOAT4 axisAmplitude{1,0,0,0}; XMFLOAT4 frequencyPhase{0,0,0,0}; };
+// Per mesh. A zero source owns its vertices. Other bindings reuse that
+// topology and offset only the animated output in the frame buffer.
+struct Deformation { XMFLOAT4 axisAmplitude{1,0,0,0}; XMFLOAT2 frequencyPhase{}; uint32_t outputOffset{},sourcePlusOne{}; };
+static_assert(sizeof(Deformation)==32);
 struct SkinVertex {XMUINT4 joints{},joints1{};XMFLOAT4 weights{1,0,0,0},weights1{};};
 struct MorphVertex {XMFLOAT3 position{},normal{};};
 struct MeshMotion {uint32_t node{Invalid},boneStart{},boneCount{},morphStart{},morphCount{},weightStart{};};

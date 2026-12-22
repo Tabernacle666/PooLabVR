@@ -59,6 +59,27 @@ struct Population {
     std::array<Animal,count> herd{};
     double seconds{};
     static P shade(){return LionRest();}
+    static constexpr double territory=500.;
+    static bool dry(P p){
+        if(bank(p)>-3.)return false;
+        for(const auto& t:trees())if((p-t.p).norm()<2.)return false;
+        return true;
+    }
+    // One irregular stratum per lioness at departure. The strata are not
+    // fences. Patrols can cross the entire range and skirt the water.
+    static P startCat(Animal& a){
+        const unsigned k=a.id-1;
+        for(;;){
+            const auto p=clearing+P{(k%5+a.random())*.2-.5,(k/5+a.random())*.25-.5}*territory;
+            if(dry(p))return p;
+        }
+    }
+    static P patrolCat(Animal& a){
+        for(;;){
+            const auto p=clearing+P{a.random()-.5,a.random()-.5}*territory;
+            if(dry(p))return p;
+        }
+    }
     Population(){
         for(unsigned i=0;i<count;++i){
             auto& a=herd[i];a.id=i;a.seed=hash(1383+i);
@@ -77,8 +98,7 @@ struct Population {
             a.heading={std::cos(theta),std::sin(theta)};
             if(i==0){a.home=shade();a.sleep=1.;a.heading=P{.91,-.46}.unit();}
             else if(f.cat()){
-                a.home=clearing+P{-40.+19.*double((i-1)%5)+6.*r,-38.+24.*double((i-1)/5)+8.*a.random()};
-                if(i==1)a.home={-28.,-74.};
+                a.home=startCat(a);
             }else if(f.hippo()){
                 const double x=16.+(i-firstHippo)*5.31;
                 a.home={x,centre(x)+(i%2?-2.1:2.1)};
@@ -137,7 +157,8 @@ struct Population {
             a.patrol-=dt;
             if(a.patrol<=0.||(a.p-a.target).norm()<1.3){
                 a.patrol=9.+a.random()*17.;
-                if(f.cat())a.target=clearing+P{93.*a.random()-46.5,93.*a.random()-46.5};
+                if(f.cat()&&a.id){a.target=patrolCat(a);a.patrol*=5.;}
+                else if(f.cat())a.target=shade();
                 else if(f.hippo()){
                     const double x=a.home.x+(a.random()-.5)*3.3;
                     a.target={x,centre(x)+(a.random()<.44?18.2:1.9)*(a.id%2?1.:-1.)};
@@ -162,6 +183,11 @@ struct Population {
             if(a.sleep>.02||a.sip>.08)speed=0.;
             if(speed>.01){
                 dir=dir.unit();
+                if(f.cat()&&bank(a.p+dir*5.)>-2.5){
+                    const auto outward=P{a.p.x*.1,a.p.z-centre(a.p.x)}.unit();
+                    const auto tangent=outward.side();
+                    dir=outward*.65+tangent*((dir.x*tangent.x+dir.z*tangent.z)<0.?-1.:1.);
+                }
                 if(!f.hippo())for(const auto& g:trees()){
                     P d=a.p-g.p;
                     const double radius=leader?4.5:f.cat()?1.4:2.32;
@@ -183,8 +209,12 @@ struct Population {
             const auto prev=a.p;
             a.p=a.p+a.heading*(dt*a.velocity);
             if(f.cat()){
-                a.p.x=clearing.x+std::clamp(a.p.x-clearing.x,-50.,50.);
-                a.p.z=clearing.z+std::clamp(a.p.z-clearing.z,-50.,50.);
+                a.p.x=clearing.x+std::clamp(a.p.x-clearing.x,-territory*.5,territory*.5);
+                a.p.z=clearing.z+std::clamp(a.p.z-clearing.z,-territory*.5,territory*.5);
+                if(bank(a.p)>-1.5){
+                    a.p=prev;
+                    if(!a.fleeing)a.patrol=0.;
+                }
             }
             if(f.hippo()){
                 a.sink=smooth((mud(a.p)-.29)/1.40);

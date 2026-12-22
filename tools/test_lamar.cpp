@@ -14,7 +14,7 @@ int main(int argc,char** argv){
             for(unsigned i=0;i<size;++i){
                 const auto key=id+i/block*lanes+i%block;
                 assert(key<n&&!seen[key]++);++count;
-                const auto m=Member(pattern,i);assert(m.x<1.&&m.x> -46.);
+                const auto m=Member(pattern,i);assert(std::abs(m.x+double(i/block)*spacing-PrairieStagger(float(i%block)))<=1.16);
                 for(unsigned leg=0;leg<4;++leg)
                     assert(std::abs(FootX(leg,m.scale,0.)-FootX(leg,m.scale,stance)-stride*stance)<1.e-8);
             }
@@ -32,7 +32,7 @@ int main(int argc,char** argv){
         });
         assert(local==reference);
     }
-    assert(Rate(0.,1000.)==72.&&Rate(4000.,1000.)==24.);
+    assert(Rate(0.,1000.)>72.&&Rate(4000.,1000.)==24.);
     assert(Detail(1.,1000.)==0&&Detail(4000.,1000.)==5);
     auto check=[](const Model& m){
         assert(!m.indices.empty()&&m.indices.size()%3==0);
@@ -124,7 +124,51 @@ int main(int argc,char** argv){
         }
     }
     assert(impacts>0&&closePower>0.);
+    // Full passage folds the canopy early but breaks roots progressively.
+    // Sample the same ground with different traffic, not different frames.
+    float prior=0.f;
+    for(unsigned rows:{1u,100u,425u,1000u}){
+        float bare=0.f;
+        for(int j=0;j<128;++j)for(int i=0;i<128;++i){
+            const float x=i*.31f,z=20.f+j*.3f,heads=float(rows*lanes);
+            auto p=PrairieAt(x,z,800.f,heads);
+            assert(p.passes==float(rows)&&p.folded>0.f);
+            assert(PrairieAt(x,z,0.f,heads).work==0.f);
+            assert(PrairieAt(x,z,805.f,heads).work==p.work);
+            assert(PrairieAt(x+12000.f,z,800.f,heads).work==0.f);
+            bare+=p.bare;
+        }
+        bare/=128.f*128.f;
+        std::cout<<rows<<" passages, exposed fraction "<<bare<<std::endl;
+        assert(rows==1?bare==0.f:bare>prior&&bare<1.f);
+        prior=bare;
+    }
+    ActiveEarthMatter=std::make_unique<EarthMatter>(atlas);
     EarthSoilAdmission soil(atlas,planet);
+    unsigned torn=0,intact=0;
+    soil.Migration(400.,population);
+    for(int j=0;j<80;++j){
+        const auto site=v.Relative(5.+j*.47,25.+j*.37);
+        const auto column=ActiveEarthMatter->Column(site);
+        assert(column.cover==Matter::SoilCover::Grass);
+        if(column.rooted)++intact;
+        else{
+            ++torn;
+            assert(ActiveEarthMatter->SurfaceKind(site)==4u);
+            assert(column.coverWorkJm2==ActiveEarthMatter->Column(site).coverWorkJm2);
+        }
+    }
+    assert(intact&&torn);
+    // A late chart must observe the very same wear law when first resolved.
+    const auto late=floor(10.,38.);
+    auto fresh=soil.Acquire(late);assert(fresh);
+    const auto cell=fresh->patch.Key(fresh->Local(late));
+    const auto radial=fresh->Radial({(cell.x+.5)*.1,(cell.y+.5)*.1});
+    const auto expected=ActiveEarthMatter->passage->Work(radial);
+    const auto read=fresh->patch.Read(cell);
+    assert(read.rooted==(expected<1.)&&read.coverWorkJm2>0.);
+    soil.Migration(400.,population);
+    assert(fresh->patch.Read(cell).coverWorkJm2==read.coverWorkJm2);
     auto* r=soil.Admit(b);assert(r);
     const double volume=r->patch.EditedVolumeDelta();
     assert(soil.Hoof(b,v.along,v.across,16800.,.097));

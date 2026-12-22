@@ -26,7 +26,7 @@ class Herd {
     Ground ground;
     Tracks tracks;
     Clock clock;
-    double focal=1200.,report=-10.,nextPulse{};
+    double focal=1200.,pixelError=1.1,report=-10.,nextPulse{};
     double nearest=1.e8;
     unsigned impacts{};
     EarthApproach view{};
@@ -95,7 +95,7 @@ class Herd {
         const auto p=input.head.p;
         const auto eye=WorldPoint{p.x,p.y,p.z}+input.headResidual;
         const auto local=v.Local(eye-ground.surface.body.center);
-        const double maxExtent=focal*58./1.1+60.;
+        const double maxExtent=focal*86./pixelError+60.;
         const auto startCpu=std::chrono::steady_clock::now();
         unsigned counts[6]{},submitted=0;
         const auto first=scene.objects.size();
@@ -114,8 +114,8 @@ class Herd {
             if(d2>1250.*1250.&&cache.sample>=0.&&time<cache.due&&count==64&&(!clock.paused||cache.sample==time)){
                 const auto center=cache.at+cache.velocity*(time-cache.sample);
                 const auto d=center-eye;
-                if(!Visible(d,62.))return;
-                const auto tier=Detail((d-v.along*(3.5*spacing)+v.across*(4*breadth)).Length()-31.,focal);
+                if(!Visible(d,76.))return;
+                const auto tier=Detail((d-v.along*(3.5*spacing)+v.across*(4*breadth)).Length()-43.,focal,pixelError);
                 if(tier>=4){
                     Emit(scene,center,cache.rotation,groups[tier-4][pattern][cache.step],herdId+id*2,1);
                     counts[tier]+=count;submitted+=count;
@@ -123,43 +123,51 @@ class Herd {
                 }
             }
             const auto tile=ground.SampleAt(x-3.5*spacing,unsigned(z/(8*breadth)+.5));
-            const auto delta=tile.center-eye;
+            const auto mid=x-3.5*spacing;
+            const auto bend=PrairieWave(float(mid));
+            const auto tangent=tile.x+tile.z*PrairieSlope(float(mid));
+            const auto delta=tile.center+tile.z*bend-eye;
             const auto dist=delta.Length();
-            if(!Visible(delta,36.))return; // wide stereo + late pose guard
-            unsigned tier=Detail(std::max(0.,dist-31.),focal);
-            const auto q=Rotation(tile.x,tile.z);
+            if(!Visible(delta,46.))return; // wide stereo + late pose guard
+            unsigned tier=Detail(std::max(0.,dist-43.),focal,pixelError);
+            const auto q=Rotation(tangent,tile.z);
             const double cycle=time*speed/stride+seed;
-            const auto center=tile.center-tile.z*(4*breadth)+tile.x*(3.5*spacing);
+            const auto origin=tile.center-tile.z*(4*breadth)+tile.x*(3.5*spacing);
+            // Rotate the shared distant formation around its centre, not a corner.
+            const auto center=origin+tile.z*(bend+3.5*spacing*PrairieSlope(float(mid)))+
+                tile.x*(4.*breadth*PrairieSlope(float(mid)));
             if(tier>=4&&count==64){
                 const unsigned bank=tier-4;
                 const unsigned step=unsigned(Frac(cycle)*groupFrames+.5)%groupFrames;
-                const double cadence=Rate(dist,focal);
+                const double cadence=Rate(dist,focal,pixelError);
                 // Stagger strips on the same clock. Scheduling from the previous
                 // render frame would re-synchronize all 31k groups after a hitch.
                 const double offset=Unit(id%lanes+792u);
                 const double due=(std::floor(time*cadence+offset)+1.-offset)/cadence;
-                cache={due,time,center,tile.x*speed,q,step};
+                cache={due,time,center,tangent*speed,q,step};
                 ++refreshed;
                 Emit(scene,center,q,groups[bank][pattern][step],herdId+id*2,1);
                 counts[tier]+=count;submitted+=count;
             }else for(unsigned i=0;i<count;++i){
                 const auto m=Member(pattern,i);
-                auto at=center+tile.x*m.x+tile.z*m.z;
+                const double bx=x+m.x,bz=Across(bx,z+m.z,seed+m.phase);
+                auto at=origin+tile.x*m.x+tile.z*(bz-z);
                 const auto d=(at-eye).Length();
                 if(!Visible(at-eye,3.3))continue;
                 ++submitted;
                 if(d<17.){
-                    at=ground.Floor(x+m.x,z+m.z);
+                    at=ground.Floor(bx,bz);
                     if(d<14.&&ActivePlanetSoil)
                         if(auto foot=ActivePlanetSoil->Floor(at))at=*foot;
                 }
-                const auto t=std::min(3u,Detail(d-2.7,focal));
+                const auto t=std::min(3u,Detail(d-2.7,focal,pixelError));
                 const auto key=herdId+2*(id+i/block*lanes+i%block);
                 const double phase=Frac(cycle+m.phase);
                 const unsigned phases=t==0?frames:frames/2;
                 const auto step=unsigned(phase*phases+.5)%phases;
-                Emit(scene,at+v.up*(Bounce(phase)*m.scale),q,coat[t],key,float(m.scale));
-                Emit(scene,at,q,legs[t][step],key+1,float(m.scale));++counts[t];
+                const auto facing=Rotation(tile.x+tile.z*Slope(bx,seed+m.phase),tile.z);
+                Emit(scene,at+v.up*(Bounce(phase)*m.scale),facing,coat[t],key,float(m.scale));
+                Emit(scene,at,facing,legs[t][step],key+1,float(m.scale));++counts[t];
             }
             if(dist>1200.)return;
             const double dry=Dry(x,z);
@@ -189,9 +197,9 @@ class Herd {
         if(input.time-report>2.){
             const auto cpu=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startCpu).count();
             char line[380];
-            std::snprintf(line,sizeof(line),"lamar population=%u submitted=%u poses=%zu tiers=%u/%u/%u/%u/%u/%u focal=%.1f target_px=1.1 time=%.3f paused=%d impacts=%u nearest=%.2f draw_cpu_ms=%.3f mt2_refreshed=%u\r\n",
+            std::snprintf(line,sizeof(line),"lamar population=%u submitted=%u poses=%zu tiers=%u/%u/%u/%u/%u/%u focal=%.1f target_px=%.2f time=%.3f paused=%d impacts=%u nearest=%.2f draw_cpu_ms=%.3f mt2_refreshed=%u\r\n",
                 population,submitted,scene.objects.size()-first,counts[0],counts[1],counts[2],counts[3],counts[4],counts[5],
-                focal,time,int(clock.paused),impacts,nearest,cpu,refreshed);
+                focal,pixelError,time,int(clock.paused),impacts,nearest,cpu,refreshed);
             DiagnosticLine(line);report=input.time;
         }
     }
@@ -250,28 +258,30 @@ public:
         };
         return out;
     }
-    float Tick(FrameInput& frame,WorldPoint eye,double pixels,bool live,bool toggle,const EarthApproach& eyes){
+    float Tick(FrameInput& frame,WorldPoint eye,double pixels,bool live,bool toggle,const EarthApproach& eyes,double error=1.1){
         // A Sweni session reserves both catalogues. Start Lamar's clock only
         // when the observer actually reaches the valley, even hours later.
         const auto relative=eye-ground.surface.body.center;
         frame.lamarActive=!Sweni::visit||(!frame.faunaStation&&(relative-ground.v.up*Planet::Radius).Length()<60000.);
         if(!frame.lamarActive){clock.last=-1.;return 0.f;}
-        view=eyes;focal=pixels;
+        view=eyes;focal=pixels;pixelError=error;
         clock.Advance(frame.time,live,toggle);
         const double time=clock.seconds;
         frame.herdTime=time;frame.herdPaused=clock.paused;
+        if(ActivePlanetSoil)ActivePlanetSoil->Migration(time,population);
         const auto viewer=ground.v.Local(eye-ground.surface.body.center);
         nearest=1.e8;
         tracks.Begin();
         double jolt=0.;
         if(std::abs(viewer.y)<12000.)LocalBlocks(population,time,viewer.x,viewer.z,[&](unsigned id,double x,double z,unsigned pattern,double seed,unsigned n){
-            if(std::abs(viewer.x-x)>95.||std::abs(viewer.z-z)>68.)return;
+            if(std::abs(viewer.x-x)>95.||std::abs(viewer.z-z)>82.)return;
             for(unsigned i=0;i<n;++i){
                 const auto m=Member(pattern,i);
-                const double dx=x+m.x-viewer.x,dz=z+m.z-viewer.z;
+                const double bx=x+m.x,bz=Across(bx,z+m.z,seed+m.phase);
+                const double dx=bx-viewer.x,dz=bz-viewer.z;
                 const double radius=std::sqrt(dx*dx+dz*dz);
                 if(radius<nearest){
-                    const auto h=ActiveEarthAtlas->At(ground.v.Relative(x+m.x,z+m.z)).height;
+                    const auto h=ActiveEarthAtlas->At(ground.v.Relative(bx,bz)).height;
                     nearest=std::hypot(radius,h+1.-viewer.y);
                 }
                 if(radius>25.||!ActivePlanetSoil||!live)continue;

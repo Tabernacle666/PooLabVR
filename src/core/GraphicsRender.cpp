@@ -729,6 +729,19 @@ float Halton(uint32_t index,uint32_t base){
             const auto sample=uint32_t(frameNumber%phases)+1u;
             c.dlssJitter={Halton(sample,2)-.5f,Halton(sample,3)-.5f,0.f,0.f};
         }
+        c.prairieAlong={};c.prairieAcross={};
+        if(xr.input.lamarActive&&continentalForest){
+            const LamarValley valley;
+            const auto center=continentalForest->BodyCenter();
+            c.prairieAlong={float(valley.along.x),float(valley.along.y),float(valley.along.z),float(Lamar::population)};
+            c.prairieAcross={float(valley.across.x),float(valley.across.y),float(valley.across.z),float(xr.input.herdTime)};
+            for(uint32_t view=0;view<xr.viewCount;++view){
+                const auto& ep=xr.eyes[view];
+                const auto point=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-center;
+                const auto q=valley.Local(point);
+                c.prairieEye[view]={float(q.x),float(q.z),float(Planet::Radius/EarthGeo::Dot(point,valley.up)),0.f};
+            }
+        }
         c.riverBounds={};
         if(const auto& image=xr.input.river){
             c.riverBounds=image->bounds;

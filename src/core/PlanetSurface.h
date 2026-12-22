@@ -147,7 +147,7 @@ struct PlanetSurface {
         for(int x:{0,-1,1})for(int y:{0,-1,1})for(int z:{0,-1,1}){
             const auto lo=Origin()+WorldPoint{double(key.x+x)*Step,double(key.y+y)*Step,double(key.z+z)*Step};
             if(!Intersects(lo,Step))continue;
-            Polygon(lo,hit);
+            Polygon(lo,hit,Step,&q);
             if(result)return result;
         }
         return {};
@@ -372,7 +372,7 @@ private:
         }
     }
 
-    template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step)const{
+    template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step,const WorldPoint* radial=nullptr)const{
         constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
         const auto cross=[](WorldPoint a,WorldPoint b){
@@ -414,6 +414,18 @@ private:
         for(unsigned j=2;j<n;++j){
             if(lakes||sweni){
                 const auto refine=[&](auto&& self,WorldPoint a,WorldPoint b,WorldPoint c,int depth)->void{
+                    // Midpoints and terrain warping only move radially. A ray
+                    // outside the parent's cone cannot intersect a child.
+                    // Keep boundary rays in both branches, in native order.
+                    if(radial){
+                        const auto d=*radial-body.center;
+                        const auto u=b-a,w=c-a,r=*radial-a;
+                        const double det=dot(d,cross(u,w));
+                        const double s=dot(d,cross(r,w)),t=dot(d,cross(u,r));
+                        const double eps=std::abs(det)*1.e-8+4.; // m^3, includes planetary-coordinate rounding
+                        if(det>0.?(s< -eps||t< -eps||s+t>det+eps):
+                                  (s>eps||t>eps||s+t<det-eps))return;
+                    }
                     if(depth==(sweni?5:3)){emit(a,b,c);return;}
                     const WorldPoint v[]{a,b,c};
                     WorldPoint m[3];

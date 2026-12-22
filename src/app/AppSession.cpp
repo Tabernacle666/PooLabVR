@@ -3327,10 +3327,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(ActivePlanetSoil)ActivePlanetSoil->dryingRate=atmosphere.dryCycle;
             const double surfaceTime=frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time;
             if(wildlife)wildlife->Tick(frame.input,viewer,terrainFocalPixels,liveInput,
-                frame.input.controlContext==ControlContext::Pedestrian&&frame.input.Pressed(actions.gravity,0u));
+                frame.input.controlContext==ControlContext::Pedestrian&&frame.input.Pressed(actions.gravity,0u),
+                approach,atmosphere.mg2PixelError);
             if(bison){
                 const float pulse=bison->Tick(frame.input,viewer,terrainFocalPixels,liveInput,
-                    frame.input.controlContext==ControlContext::Pedestrian&&frame.input.Pressed(actions.gravity,0u),approach);
+                    frame.input.controlContext==ControlContext::Pedestrian&&frame.input.Pressed(actions.gravity,0u),approach,atmosphere.mg2PixelError);
                 if(pulse>0.f)hap(HA::RoadImpact,both,pulse);
             }
             // Soil time must stay monotonic when the local animal clock changes

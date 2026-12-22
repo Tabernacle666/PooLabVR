@@ -189,8 +189,16 @@ private:
     std::function<FieldMaterial(SoilCellKey)> cellProvider_;
     // Negative values leave the original field recipe untouched.
     std::function<double(SoilCellKey)> marshDepth_;
+    // Cumulative root work, expressed as a fraction of the fracture energy.
+    // The provider integrates traffic in space and time, not per rendered frame.
+    std::function<double(SoilCellKey)> traffic_;
     std::function<double(SoilCellKey,bool)> river_;
     void ConditionBed(SoilCellKey k,SoilColumn& c)const{
+        if(traffic_&&c.rooted&&c.cover==SoilCover::Grass){
+            const double fracture=ContactRoot(c.cover).fractureJm2;
+            c.coverWorkJm2=std::max(c.coverWorkJm2,traffic_(k)*fracture);
+            if(c.coverWorkJm2>=fracture)c.rooted=false;
+        }
         if(!river_||!c.layered||c.thicknessM<=c.looseM)return;
         const double wet=river_(k,true);
         if(wet<0.)return;
@@ -457,6 +465,7 @@ public:
         if(fieldProvider_)return fieldProvider_(x,z);
         return (*fieldMap_)[size_t(z*fieldWidth_+x)];
     }
+    void SetTraffic(std::function<double(SoilCellKey)> f){traffic_=std::move(f);}
     void SetMarshDepth(std::function<double(SoilCellKey)> f){marshDepth_=std::move(f);}
     void BindRiver(std::function<double(SoilCellKey,bool)> sample){river_=std::move(sample);}
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{

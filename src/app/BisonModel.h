@@ -270,12 +270,12 @@ struct Model {
         }
     }
 };
-inline unsigned Detail(double depth,double focal){
+inline unsigned Detail(double depth,double focal,double target=1.1){
     // Estimated displacement of the next coarser source, in metres.
     // These source errors are calibration estimates, not measured Hausdorff bounds.
     unsigned tier=0;
     for(double error:{.042,.115,.24,.51,1.12}){
-        if(Mg2Refine(error,std::max(.01,depth),focal,1.1))break;
+        if(Mg2Refine(error,std::max(.01,depth),focal,target))break;
         ++tier;
     }
     return tier;

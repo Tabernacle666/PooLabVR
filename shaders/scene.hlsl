@@ -6,6 +6,7 @@
 #include "weather.hlsli"
 #include "matrix_core.hlsli"
 #include "earth_soil.hlsli"
+#include "../src/core/PrairieWear.h"
 #ifndef OASIS_MATERIAL_MASK
 #define OASIS_MATERIAL_MASK -1
 #endif
@@ -271,7 +272,7 @@ void MeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_ViewID,
         if((inst.flags&2u)!=0u){
             StructuredBuffer<Vertex> deformed=
                 ResourceDescriptorHeap[DynamicVertices];
-            v=deformed[index];
+            v=deformed[index+SkinOffset(inst.mesh)];
         }
         const float3 restWorld=World(v.position,inst);
         const float3 world=CameraMeshWorld(v,inst,view,restWorld);
@@ -507,7 +508,7 @@ void DepthMeshMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
         if((inst.flags&2u)!=0u){
             StructuredBuffer<Vertex> deformed=
                 ResourceDescriptorHeap[DynamicVertices];
-            v=deformed[index];
+            v=deformed[index+SkinOffset(inst.mesh)];
         }
         float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
@@ -576,7 +577,7 @@ void DepthSeedMain(uint tid:SV_GroupIndex,uint3 group:SV_GroupID,uint view:SV_Vi
         if((inst.flags&2u)!=0u){
             StructuredBuffer<Vertex> deformed=
                 ResourceDescriptorHeap[DynamicVertices];
-            v=deformed[index];
+            v=deformed[index+SkinOffset(inst.mesh)];
         }
         float3 world=CameraMeshWorld(v,inst,view,World(v.position,inst));
 #if !OASIS_SHUTTLE_CRT
@@ -1276,6 +1277,21 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
     if(barren)base=EarthBarrenColor(i.uv1.y,i.uv,soilRoughness);
     else if(earthSoil)base=EarthSoilColor(base,i.uv1.y,pixelWidth);
+    // The visible native page and a freshly admitted edited leaf sample
+    // the same root history. Keep the soil's grain and actual hoof relief.
+    float churn=0.f;
+    [branch]if(earthSoil&&prairieAlong.w>0.f&&(round(i.uv1.y)==42.f||round(i.uv1.y)==21.f)){
+        const float4 origin=prairieEye[i.view];
+        const float2 q=origin.xy+origin.z*float2(dot(fromEye,prairieAlong.xyz),dot(fromEye,prairieAcross.xyz));
+        const PrairieState history=PrairieAt(q.x,q.y,prairieAcross.w,prairieAlong.w);
+        churn=history.bare;
+        if(round(i.uv1.y)==21.f&&history.folded>0.f)churn=max(churn,history.folded);
+        const float wet=1.f-PrairieDry(q.x,q.y);
+        const float3 mud=EarthTint(EarthPaint(26.f))*lerp(.85f,.46f,wet);
+        const float grain=clamp(dot(base,float3(.299f,.587f,.114f))*3.f,.63f,1.22f);
+        base=lerp(base*(1.f-.26f*history.folded),mud*grain,churn);
+        churn*=wet;
+    }
     if(earthSoil&&pixelWidth<.20f){
         // World-locked, filtered grain. No geometric displacement, extra
         // texture allocations or high-frequency specular sparkles.
@@ -1441,6 +1457,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     occlusion=surfaceAo;
 #endif
     if(barren&&hydroSample.x<=.001f){roughness=soilRoughness;metal=0.f;occlusion=1.f;}
+    if(churn>0.f)roughness=lerp(roughness,.41f,churn);
     } // Full material path.
     // Last implicit-LOD material sample and all derivatives are above.
     // Helpers have no render-target contribution: no light-list traversal,

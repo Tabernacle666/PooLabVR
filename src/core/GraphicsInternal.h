@@ -242,6 +242,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 orbitalSky; // x = altitude above reference sphere, y = Earth sky enabled
     XMFLOAT4 riverEye[MaxViews],riverAxes[3],riverBounds;
     XMUINT4 riverCells[640];
+    XMFLOAT4 prairieEye[MaxViews],prairieAlong,prairieAcross;
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);

@@ -64,6 +64,15 @@ int main(){
     for(unsigned tier=0;tier<3;++tier)checkTrunk(tier);
     checkSubmersion();
     Population p;
+    double left=0.,right=0.,south=0.,north=0.;
+    for(unsigned i=1;i<Population::lions;++i){
+        const auto q=p.herd[i].p-clearing;
+        left=std::min(left,q.x);right=std::max(right,q.x);
+        south=std::min(south,q.z);north=std::max(north,q.z);
+        assert(Population::dry(p.herd[i].p));
+    }
+    assert(Population::territory==500.&&right-left>375.&&north-south>375.);
+    std::cout<<"lioness span "<<right-left<<" x "<<north-south<<" m\n";
     for(unsigned i=0;i<5;++i){
         Form f=Form::For(Species(i));
         for(unsigned tier=0;tier<3;++tier){
@@ -112,7 +121,7 @@ int main(){
             p.step(1./24.,{510.,-220.},8.);
             bool e=false,r=false;
             for(auto& a:p.herd){
-                if(a.form().cat())assert(std::abs(a.p.x-clearing.x)<=50.&&std::abs(a.p.z-clearing.z)<=50.);
+                if(a.form().cat())assert(std::abs(a.p.x-clearing.x)<=250.&&std::abs(a.p.z-clearing.z)<=250.&&bank(a.p)<=-1.5);
                 if(a.calf)assert(((p.herd[a.id-1].p+p.herd[a.id+1].p)*.5-a.p).norm()<1.e-8);
                 if(a.sip>.9){drank[a.id]=true;e|=a.form().bull();r|=a.form().rhino();}
             }
