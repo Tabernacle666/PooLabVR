@@ -109,26 +109,35 @@ class UpdateLauncher(unittest.TestCase):
         source.mkdir(parents=True)
         (source / '01-jaquette.svg').write_text('<svg/>', encoding='utf-8')
         (source / 'LISEZ-MOI.md').write_text('guide', encoding='utf-8')
+        (source / 'photos').mkdir()
+        (source / 'photos' / 'scene.jpg').write_bytes(b'original')
+        legacy = self.root.parent / '90s-simulator-assets'
+        legacy.mkdir()
+        (legacy / '01-jaquette.svg').write_text('ancienne maquette')
         folder = ws.prepare_packaging()
-        self.assertEqual(folder, self.root.parent / '90s-simulator-assets')
+        self.assertEqual(folder, self.root.parent / '90s-simulator-assets' / 'edition-photographique')
         self.assertEqual((folder / '01-jaquette.svg').read_text(), '<svg/>')
+        self.assertEqual((folder / 'photos' / 'scene.jpg').read_bytes(), b'original')
+        self.assertEqual((legacy / '01-jaquette.svg').read_text(), 'ancienne maquette')
+        (folder / 'photos' / 'scene.jpg').write_bytes(b'ma photo')
         (folder / '01-jaquette.svg').write_text('mes retouches')
         (source / '01-jaquette.svg').write_text('nouvelle maquette')
         (source / '02-dvd.svg').write_text('nouveau DVD')
         self.assertEqual(ws.prepare_packaging(), folder)
         self.assertEqual((folder / '01-jaquette.svg').read_text(), 'mes retouches')
         self.assertEqual((folder / '02-dvd.svg').read_text(), 'nouveau DVD')
+        self.assertEqual((folder / 'photos' / 'scene.jpg').read_bytes(), b'ma photo')
 
     def test_packaging_missing_sources_does_not_create_folder(self):
         with self.assertRaisesRegex(RuntimeError, 'sources'):
             ws.prepare_packaging()
-        self.assertFalse((self.root.parent / '90s-simulator-assets').exists())
+        self.assertFalse((self.root.parent / '90s-simulator-assets' / 'edition-photographique').exists())
 
     def test_packaging_button_opens_local_folder_without_launching_game(self):
         view = launcher.Launcher.__new__(launcher.Launcher)
         view.buttons = {'packaging': {'state': 'normal'}}
         view.status, view.draw = Mock(), Mock()
-        folder = self.root.parent / '90s-simulator-assets'
+        folder = self.root.parent / '90s-simulator-assets' / 'edition-photographique'
         with patch.object(ws, 'prepare_packaging', return_value=folder) as prepare, \
              patch.object(launcher.os, 'startfile', create=True) as open_folder:
             view.invoke('packaging')

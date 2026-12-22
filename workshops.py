@@ -40,13 +40,16 @@ def check(folder, branch):
 def prepare_packaging():
     """Seed an editable atelier outside Git; preserve every existing file."""
     source = ROOT / 'packaging' / '90s-simulator'
-    files = sorted(source.glob('*.svg')) + [source / 'LISEZ-MOI.md']
+    files = (sorted(source.glob('*.svg')) + [source / 'LISEZ-MOI.md']
+             + sorted((source / 'photos').glob('*.jpg'))
+             + sorted(source.glob('apercu-*.jpg')))
     if len(files) < 2 or not all(path.is_file() for path in files):
         raise RuntimeError('Les sources 90\'s simulator manquent · actualiser le lanceur.')
-    destination = ROOT.parent / '90s-simulator-assets'
+    destination = ROOT.parent / '90s-simulator-assets' / 'edition-photographique'
     destination.mkdir(parents=True, exist_ok=True)
     for path in files:
-        target = destination / path.name
+        target = destination / path.relative_to(source)
+        target.parent.mkdir(parents=True, exist_ok=True)
         # Exclusive creation makes repeated clicks and simultaneous launchers safe.
         try:
             with path.open('rb') as original, target.open('xb') as local:

@@ -17,10 +17,10 @@ le lanceur reste ouvert et affiche la cause.
 
 ## 90's simulator · Jaquettes DVD
 
-Le bouton **90's simulator · Jaquettes DVD** ouvre le dossier **90s-simulator-assets**
+Le bouton **90's simulator · Jaquettes DVD** ouvre le dossier **90s-simulator-assets/edition-photographique**
 à côté de la copie OASIS-INTEGRATION. Au premier clic, il y copie les SVG
-vectoriels modifiables (jaquette extérieure/intérieure, disque, feuillet quatre pages)
-et le guide d'impression. Les clics suivants ajoutent uniquement les fichiers
+modifiables (jaquette extérieure/intérieure, disque, feuillet quatre pages), les photographies
+liées dans `photos/` et le guide d'impression. L'ancien dossier de travail est conservé. Les clics suivants ajoutent uniquement les fichiers
 manquants ; jamais de remplacement des retouches. Les sources de référence
 sont dans `packaging/90s-simulator` sur integration. Aucun moteur n'est lancé.
 
