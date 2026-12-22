@@ -2280,7 +2280,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=(BridgeTrial::enabled?BridgeTrial::Frame(building.Territory().Body()).north:Yard::North())-up*.12;
+        const auto look=(BridgeTrial::enabled?BridgeTrial::Frame(building.Territory().Body(),BridgeTrial::Layer::Hill).north:Yard::North())-up*.12;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
         return SolarLookAt(eye,Add(eye,{float(look.x),float(look.y),float(look.z)}));
     }
@@ -3673,10 +3673,17 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 auto right=EarthFreeRoam()?EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon):WorldPoint{1,0,0};
                 right=right*(1./right.Length());
                 const auto forward=cross(right,up);
-                const float distance=(vehicles->RiderTruck()||vehicles->RiderMunicipal())?9.f:4.5f;
-                const float horizontal=distance*std::cos(bigRedOrbitPitch);
+                double distance=(vehicles->RiderTruck()||vehicles->RiderMunicipal())?9.:4.5;
+                const float horizontal=std::cos(bigRedOrbitPitch);
                 const float orbitHeading=-float(look.yaw);
-                const auto offset=right*(horizontal*std::sin(orbitHeading))+up*(distance*std::sin(bigRedOrbitPitch))-forward*(horizontal*std::cos(orbitHeading));
+                const auto ray=right*(horizontal*std::sin(orbitHeading))+up*std::sin(bigRedOrbitPitch)-forward*(horizontal*std::cos(orbitHeading));
+                if(vehicles->OnTunnelRoad()){
+                    const auto& body=building->Territory().Body();
+                    const BridgeTrial::Frame tunnel(body,BridgeTrial::Layer::Tunnel);
+                    distance=BridgeTrial::OrbitRange(tunnel.Local(*observationFocus-body.center),
+                        {BridgeTrial::Dot(ray,tunnel.east),BridgeTrial::Dot(ray,tunnel.north)},BridgeTrial::Dot(ray,up),distance);
+                }
+                const auto offset=ray*distance;
                 const auto eye=*observationFocus-up*.65+offset;
                 const auto view=XMMatrixLookAtLH(XMVectorZero(),
                     XMVectorSet(float(-offset.x),float(-offset.y),float(-offset.z),1.f),

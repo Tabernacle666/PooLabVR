@@ -45,7 +45,12 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         return stock.Field(p,face,[=](double x,double z){return BotanicalVariation::Field(float(x),float(z),period,salt);});
     };
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
-    result.habitat=[](WorldPoint relative,double radius){
+    const BridgeTrial::Frame hill(stock.body,BridgeTrial::Layer::Hill);
+    const auto hillPage=[hill](WorldPoint p,double reach){
+        return BridgeTrial::enabled&&(p-hill.up*Planet::Radius).Length()<reach+45.;
+    };
+    result.habitat=[hillPage](WorldPoint relative,double radius){
+        if(hillPage(relative,radius))return true;
         return EarthFreeRoam()?ActiveEarthAtlas->MayContainVegetation(relative,radius):FirstPlanetReception||OceanGeography::Coast(relative)<=radius;
     };
     const auto habitat=[hydro,stock,domain](XMFLOAT3 pos,int face,bool shore){
@@ -137,8 +142,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         // A straddling page is always resolved at the individual roots.
         const auto coast=OceanGeography::Coast(page.origin-stock.body.center);
         const double margin=stock.Width()+2.*stock.step;
+        const bool mountain=hillPage(page.origin-stock.body.center,margin);
         if(EarthFreeRoam()){
-            if(!ActiveEarthAtlas->MayContainVegetation(page.origin-stock.body.center,margin))return;
+            if(!mountain&&!ActiveEarthAtlas->MayContainVegetation(page.origin-stock.body.center,margin))return;
         }else if(coast>margin)return;
         const bool shore=EarthFreeRoam()||coast>=-margin;
         const auto face=page.key.layer;
@@ -174,6 +180,26 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const int cell=int((i.id-base)/TreeSlotsPerCell);
             return !owns(page.x+cell%PageWidth,page.z+cell/PageWidth);
         });
+        if(mountain&&!face){
+            // Retain normal page ownership, tree handles, collisions and MG2 assemblies.
+            unsigned j=0;
+            for(const auto& site:BridgeTrial::Grove){
+                const auto root=stock.body.center+hill.Point(site.x,site.z);
+                const int x=int(std::floor((root.x-domain.left)/TerritorialTileMeters));
+                const int z=int(std::floor((root.z-domain.front)/TerritorialTileMeters));
+                const uint32_t seed=PlantSeed(x,z,0x544e4c00u+j++);
+                if(x<page.x||x>=page.x+page.width||z<page.z||z>=page.z+page.depth||!owns(x,z))continue;
+                const auto offset=RelativeTo(root,anchor);
+                const uint32_t first=base+TreeSlotsPerCell*LocalCell(x,z);
+                uint32_t id=first;
+                while(id<first+TreeSlotsPerCell&&std::any_of(plants.begin(),plants.end(),[&](const auto& t){return t.id==id;}))++id;
+                if(id==first+TreeSlotsPerCell)continue;
+                const unsigned model=j%4u;
+                const float scale=.79f+.28f*random(seed,8u);
+                plants.push_back({offset.x,offset.z,scale,XM_2PI*random(seed,3u),model,id,0u,0u,offset.y});
+            }
+            std::sort(plants.begin(),plants.end(),[](const auto& a,const auto& b){return a.id<b.id;});
+        }
         const bool sweniPage=EarthFreeRoam()&&SweniFrame().contains(page.origin-stock.body.center,margin);
         if(sweniPage){
             const auto& grove=Sweni::trees();
@@ -249,6 +275,12 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 float prairieHeight=.15f;bool dryField=false;
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
+                    if(mountain&&!face&&BridgeTrial::Meadow(hill.Local(relative))){
+                        const auto offset=RelativeTo({px,py,pz},anchor);
+                        plants.push_back({offset.x,offset.z,1.f,float(seed&3u)*XM_PIDIV2,
+                            grassModel,id,0u,GrassAttribute(.35f,false,0u),offset.y});
+                        continue;
+                    }
                     const auto geo=ActiveEarthAtlas->At(relative);
                     if(BridgeTrial::ClearPlant(stock.body,relative))continue;
                     const auto site=Canada::At(relative);
@@ -313,6 +345,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 WorldPoint normal=up;
                 if(const auto contact=surface.RadialContact(page.origin+offset,nullptr,nullptr,&normal)){
                     offset=*contact-page.origin;
+                    if(mountain&&!face){
+                        const auto uv=hill.Local(*contact-body.center);
+                        if(BridgeTrial::Inside(BridgeTrial::Layer::Hill,uv))
+                            offset=offset+body.Up(*contact)*BridgeTrial::Rise(uv);
+                    }
                     up=EarthFreeRoam()&&plant.species==ContinentalTreeModels+6u?normal:body.Up(*contact);
                 }
             }
@@ -328,8 +365,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     auto bake=FirstPlanetReception&&!Lamar::population&&!Sweni::visit?WorldPlantBake::Open(stock,territory,sites->clearances,
         radius,coverRadius,understory,atmosphere):nullptr;
     if(PlanetBakeOnly&&!bake)Fail("World bake directory unavailable");
-    result.prepare=[recipe,bake](PlantPage& page,uint32_t base){
-        if(bake)bake->Prepare(page,base,recipe);
+    result.prepare=[recipe,bake,stock,hillPage](PlantPage& page,uint32_t base){
+        // Old cached valley roots cannot be used after raising this mountain.
+        if(bake&&!hillPage(page.origin-stock.body.center,stock.Width()+2.*stock.step))bake->Prepare(page,base,recipe);
         else recipe(page,base);
     };
     result.stock=stock;

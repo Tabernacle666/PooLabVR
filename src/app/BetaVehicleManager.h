@@ -159,7 +159,7 @@ class BetaVehicleManager {
             if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>||
                          std::is_same_v<Session,VehicleLab::MunicipalSession>){
                 if(BridgeTrial::enabled){
-                    const BridgeTrial::Frame chart(building_->Territory().Body());
+                    const BridgeTrial::Frame chart(building_->Territory().Body(),BridgeTrial::Layer::Tunnel);
                     constexpr bool quad=std::is_same_v<Session,VehicleLab::FourTraxSession>;
                     const auto q=chart.Point(0.,quad?BridgeTrial::QuadZ:0.);
                     const auto right=KenogamiSurvey::BankRight(q,quad?chart.north:chart.east);
@@ -420,9 +420,8 @@ class BetaVehicleManager {
         const WorldPoint north{east.y*up.z-east.z*up.y,east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x};
         const auto bearing=std::atan2(EarthGeo::Dot(nose,east),EarthGeo::Dot(nose,north));
         const auto slope=std::asin(std::clamp(double(EarthGeo::Dot(nose,up)),-1.,1.));
-        // Leave the implement controls entirely to the loader.
-        if(BridgeTrial::enabled&&RiderMunicipal()){look_.yaw=bearing;return;}
         auto stick=frame.Vector(StandardVrActions().turn);
+        if(RiderMunicipal())stick=municipal_->Vehicle().OrbitInput(frame);
         if(auto* car=RiderGT();car&&std::hypot(stick.x,stick.y)<.2f)stick=car->PadLook();
         const auto key=[](int k){return int((GetAsyncKeyState(k)&0x8000)!=0);};
         look_.Step(dt,bearing,slope,rider_->ViewSpeed(),stick.x+key(VK_RIGHT)-key(VK_LEFT),
@@ -581,6 +580,10 @@ public:
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
     bool RiderFourTrax()const{return fourTrax_&&rider_&&(rider_==slots_.front().get()||rider_==workQuad_);}
     bool RiderMunicipal()const{return municipal_&&rider_==municipal_;}
+    bool OnTunnelRoad()const{
+        return BridgeTrial::enabled&&((RiderMunicipal()&&municipal_->Vehicle().OnTunnelRoad())||
+            (quad_&&rider_==quad_&&quad_->Vehicle().OnTunnelRoad()));
+    }
     Pomona* RiderGT()const{return pomona_&&rider_==pomona_?&pomona_->Vehicle():nullptr;}
     ShortFrame* RiderTruck()const{return shortFrame_&&rider_==shortFrame_?&shortFrame_->Vehicle():nullptr;}
     void WheelView(bool& exterior)const{

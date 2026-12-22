@@ -18,9 +18,7 @@ struct EarthSoilCut {
         if(p.region.layer!=BridgeTrial::Layer::Planet){
             // One cut per contiguous surface. The detail grid already ends
             // exactly on these boundaries, so it needs no ownership clipping.
-            const bool deck=p.region.layer==BridgeTrial::Layer::Deck;
-            const double w=BridgeTrial::HalfSpan+(deck?BridgeTrial::Apron:0.);
-            const double h=deck?BridgeTrial::HalfWidth:BridgeTrial::HalfLength;
+            const auto [w,h]=BridgeTrial::Bounds(p.region.layer);
             planes[0]=p.up*(w/r)+p.east;planes[1]=p.up*(w/r)-p.east;
             planes[2]=p.up*(h/r)+p.north;planes[3]=p.up*(h/r)-p.north;
             for(int i=4;i<8;++i)planes[i]=p.up;

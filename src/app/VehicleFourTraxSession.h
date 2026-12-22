@@ -124,6 +124,13 @@ class FourTraxSession final {
                 const auto uv=chart.Local(road_->origin-road_->surface.body.center);
                 if(BridgeTrial::InCut(uv)&&!BridgeTrial::OnDeck(uv))
                     road_->support.height-=float(BridgeTrial::Drop(uv));
+                const BridgeTrial::Frame mountain(road_->surface.body,BridgeTrial::Layer::Hill);
+                const auto top=mountain.Local(road_->origin-road_->surface.body.center);
+                // Initial parking is on the roof. A mounted quad coming from
+                // the road keeps the actual layer acquired by its tyres.
+                if(BridgeTrial::Inside(BridgeTrial::Layer::Hill,top)&&
+                    (!planetSoil_||planetSoil_->key.layer==BridgeTrial::Layer::Hill))
+                    road_->support.height+=float(BridgeTrial::Rise(top));
             }
             // The level work apron replaces the atlas slope before boarding.
             if(KenoMode==KenoPass::Works&&ActivePlanetSoil&&!vehicle_.Drive().HasBodyPose()){
@@ -390,7 +397,9 @@ public:
         const auto d=TransformDirection({0.f,1.38f,-.34f},RootRotation());
         return RootPosition()+WorldPoint{d.x,d.y,d.z};
     }
+    bool OnTunnelRoad()const{return planetSoil_&&planetSoil_->key.layer==BridgeTrial::Layer::Tunnel;}
     std::array<GrassWheel,4> GrassWheels()const{
+        if(OnTunnelRoad())return {};
         const auto rotation=RootRotation();
         const auto origin=RootPosition();
         const auto heading=TransformDirection({0.f,0.f,vehicle_.speed<0.?-1.f:1.f},rotation);

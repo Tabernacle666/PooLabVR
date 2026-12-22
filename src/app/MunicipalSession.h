@@ -245,7 +245,7 @@ public:
         depot=surface.RadialContact(home+parkRight*D::RackRight).value_or(home+parkRight*D::RackRight);
         if(BridgeTrial::enabled){
             // Park unused implements on the bank instead of in the quad lane.
-            const auto rack=surface.body.center+BridgeTrial::Frame(surface.body).Point(-21.,-8.);
+            const auto rack=surface.body.center+BridgeTrial::Frame(surface.body,BridgeTrial::Layer::Tunnel).Point(-25.,-10.);
             depot=surface.RadialContact(rack).value_or(rack);
         }
         SelectGround();
@@ -273,12 +273,23 @@ public:
         world=world*XMMatrixTranslation(-low.x,-low.y,-low.z)*XMMatrixTranspose(Orientation())*Axes(parkRight,surface.body.Up(home),parkForward);
         anchor=depot;return true;
     }
+    // The wheel is hand-steered. Only unclaimed axes of the left stick
+    // control the orbit. The right stick always belongs to the hydraulics.
+    XMFLOAT2 OrbitInput(FrameInput& f)const{
+        const auto& a=StandardVrActions();
+        if(d.flipped||d.seat!=0.||f.Down(a.gravity,0)||f.Down(a.vehicleRearBrake,1))return {};
+        auto stick=f.Vector(a.move);
+        if(d.box)stick.y=0.f;
+        return stick;
+    }
+    bool OnTunnelRoad()const{return region&&region->key.layer==BridgeTrial::Layer::Tunnel;}
     const RiderCamera& ViewAnchor()const{return camera;}
     double ViewSpeed()const{return d.speed;}
     WorldPoint WorldSeat()const{return origin+up*1.76-heading*.592;}
     XMFLOAT3 SeatPosition()const{auto p=WorldSeat();return {float(p.x),float(p.y),float(p.z)};}
     std::array<GrassWheel,4> GrassWheels()const{
         std::array<GrassWheel,4> wheels{};
+        if(region&&region->key.layer==BridgeTrial::Layer::Tunnel)return wheels;
         const auto heading=TransformDirection({0,0,d.speed<0.?-1.f:1.f},Orientation());
         for(int i=0;i<4;++i){
             const auto tyre=i<2?D::frontTyre:D::rearTyre;

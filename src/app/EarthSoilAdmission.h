@@ -247,9 +247,9 @@ public:
         Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true,
                std::shared_ptr<const Sweni::Support> support={})
             :atlas_(atlas),surface_(surface),key(k),
-             up(k.layer==BridgeTrial::Layer::Planet?Direction(k):BridgeTrial::Frame(surface.body).up),
+             up(k.layer==BridgeTrial::Layer::Planet?Direction(k):BridgeTrial::Frame(surface.body,k.layer).up),
              east(k.layer==BridgeTrial::Layer::Planet?Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up)):
-                  BridgeTrial::Frame(surface.body).east),
+                  BridgeTrial::Frame(surface.body,k.layer).east),
              north(Cross(east,up)),anchor(surface.body.center+up*Planet::Radius){
             if(support&&SweniFrame().contains(anchor-surface.body.center))support_=std::move(support);
             patch.LimitTransportToHalo(0);
@@ -272,7 +272,11 @@ public:
                 if(k.layer!=BridgeTrial::Layer::Planet){
                     using M=Matter::FieldMaterial;
                     const double dx=std::abs((x+.5)*2.-Side*.5),dz=std::abs((z+.5)*2.-Side*.5);
-                    recipes_[index]=k.layer==BridgeTrial::Layer::Deck?M::Gravel:
+                    if(k.layer==BridgeTrial::Layer::Hill){
+                        recipes_[index]=BridgeTrial::Sand({(x+.5)*2.-Side*.5,(z+.5)*2.-Side*.5})?M::PlanetSand:M::PlanetMud;
+                        continue;
+                    }
+                    recipes_[index]=k.layer==BridgeTrial::Layer::Deck||k.layer==BridgeTrial::Layer::Tunnel?M::Gravel:
                         dx<6.&&dz<22.?M::PlanetMud:dz<BridgeTrial::HalfWidth?M::Outcrop:M::Dry;
                     continue;
                 }
@@ -302,6 +306,10 @@ public:
                 const auto i=size_t(k.y/N)*RecipeSide+size_t(k.x/N);
                 if(bankCells_[i])return EarthMatter::RecipeAt(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}),atlas_);
                 return !banks_.empty()&&banks_[i]?(*banks_[i])[size_t(k.y%N)*N+size_t(k.x%N)]:recipes_[i];
+            };
+            if(k.layer==BridgeTrial::Layer::Hill)detail=[](CellKey cell)noexcept{
+                using M=Matter::FieldMaterial;
+                return BridgeTrial::Sand({(cell.x+.5)*Cell-Side*.5,(cell.y+.5)*Cell-Side*.5})?M::PlanetSand:M::PlanetMud;
             };
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
@@ -373,6 +381,11 @@ public:
             if(BridgeTrial::enabled){
                 const BridgeTrial::Frame chart(surface_.body);
                 if(chart.Nearby(r)&&!BridgeTrial::Contains(key.layer,chart.Local(r)))return false;
+                const BridgeTrial::Frame mountain(surface_.body,BridgeTrial::Layer::Hill);
+                if(mountain.Nearby(r)){
+                    const auto p2=mountain.Local(r);
+                    if(BridgeTrial::Inside(BridgeTrial::Layer::Tunnel,p2)||BridgeTrial::Inside(BridgeTrial::Layer::Hill,p2))return false;
+                }
             }
             return Locate(r)==key&&EarthMatter::Technical(r,atlas_);
         }
@@ -382,6 +395,8 @@ public:
             const double h=NativeGround(p);
             if(key.layer==BridgeTrial::Layer::Cut)
                 return h-BridgeTrial::Drop({p.x-Side*.5,p.y-Side*.5});
+            if(key.layer==BridgeTrial::Layer::Hill)
+                return h+BridgeTrial::Rise({p.x-Side*.5,p.y-Side*.5});
             return river?river->Ground(p,h):h;
         }
         double NativeGround(Matter::Tangent2 p)const{
@@ -628,7 +643,7 @@ private:
     std::shared_ptr<const Sweni::Support> support_;
     std::shared_ptr<EarthMatter::Passage> traffic_=ActiveEarthMatter?ActiveEarthMatter->passage:
         std::make_shared<EarthMatter::Passage>();
-    std::shared_ptr<Region> cut_,deck_;
+    std::shared_ptr<Region> cut_,deck_,tunnel_,hill_;
     Key SupportKey(WorldPoint world,BridgeTrial::Layer previous=BridgeTrial::Layer::Planet)const{
         const auto rel=world-surface_.body.center;
         if(cut_&&BridgeTrial::Frame(surface_.body).Nearby(rel)){
@@ -637,6 +652,14 @@ private:
             if(BridgeTrial::InCut(uv)||BridgeTrial::OnDeck(uv)){
                 const double clearance=surface_.body.Altitude(world)-deck_->NativeGround(p);
                 return BridgeTrial::Resolve(uv,clearance,previous)==BridgeTrial::Layer::Deck?deck_->key:cut_->key;
+            }
+        }
+        if(tunnel_&&BridgeTrial::Frame(surface_.body,BridgeTrial::Layer::Tunnel).Nearby(rel)){
+            const auto p=tunnel_->Local(world);
+            const BridgeTrial::UV uv{p.x-Side*.5,p.y-Side*.5};
+            if(BridgeTrial::Inside(BridgeTrial::Layer::Hill,uv)||BridgeTrial::Inside(BridgeTrial::Layer::Tunnel,uv)){
+                const double height=surface_.body.Altitude(world)-tunnel_->NativeGround(p);
+                return BridgeTrial::TunnelLayer(uv,height,previous)==BridgeTrial::Layer::Hill?hill_->key:tunnel_->key;
             }
         }
         return Locate(rel);
@@ -713,8 +736,8 @@ public:
     }
     void InstallYard(){
         if(BridgeTrial::enabled){
-            auto key=Locate(BridgeTrial::Frame(surface_.body).up*Planet::Radius);
             const auto install=[&](BridgeTrial::Layer layer){
+                auto key=Locate(BridgeTrial::Frame(surface_.body,layer).up*Planet::Radius);
                 key.layer=layer;
                 Ensure(key)->SeedSurface();
                 working_.insert(key);
@@ -722,6 +745,8 @@ public:
             };
             cut_=install(BridgeTrial::Layer::Cut);
             deck_=install(BridgeTrial::Layer::Deck);
+            tunnel_=install(BridgeTrial::Layer::Tunnel);
+            hill_=install(BridgeTrial::Layer::Hill);
             return;
         }
         for(const auto& stock:Yard::Stocks)InstallStock(stock);
