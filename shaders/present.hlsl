@@ -1251,8 +1251,14 @@ Present Tonemap(Out i){
         path.sceneDistance=length(EyeVector(uv,z,i.view));
         color=ApplyDebrisFloor(color,path,i.view);
     }
+    // A segment entirely below the wave trough receives only marine extinction.
+    bool submergedPath=false;
+    [branch]if(riverBounds.w<0.f&&riverEye[i.view].y<-.15f){
+        const float upRay=RiverVector(ViewRay(uv,i.view)).y;
+        submergedPath=riverEye[i.view].y+max(0.f,upRay)*distance<-.15f;
+    }
     // Ecological height haze, three world-space samples in the existing composite.
-    [branch]if(fixedWorld&&forestAtmosphere.x>0.f&&(z>0.f||RadialAtmosphere())){
+    [branch]if(fixedWorld&&!submergedPath&&forestAtmosphere.x>0.f&&(z>0.f||RadialAtmosphere())){
         const float units=1.f;
         const float3 origin=eye[i.view].xyz;
         const float3 segment=z>0.f?EyeVector(uv,z,i.view)/units:normalize(fieldRay);
@@ -1319,7 +1325,7 @@ Present Tonemap(Out i){
 
     color=AviationBeaconComposite(color,i.uv*float2(outputDimensions.xy),i.uv,i.view,z);
     // Existing present pass, analytic rain extinction only in the upper layer.
-    [branch]if(fixedWorld&&weatherDrift.w>0.f&&weatherParams.z>0.f){
+    [branch]if(fixedWorld&&!submergedPath&&weatherDrift.w>0.f&&weatherParams.z>0.f){
         const float storm=weatherDrift.w;
         const float extinction=1.f-exp(-min(max(distance,0.f),240.f)*(.002f*storm+.020f*storm*storm));
         const float3 haze=lerp(float3(.018f,.023f,.032f),float3(.34f,.39f,.45f),saturate(nativeSky.w));
@@ -1327,7 +1333,7 @@ Present Tonemap(Out i){
     }
     // Aerial perspective, not low clouds: clear foreground, progressive
     // separation of distant terrain. No volumetric sampling or terrain edits.
-    [branch]if(fixedWorld&&weatherDrift.w<0.f&&z>0.f&&!sky&&nativeSky.z>0.f){
+    [branch]if(fixedWorld&&!submergedPath&&weatherDrift.w<0.f&&z>0.f&&!sky&&nativeSky.z>0.f){
         const bool snow=weatherDrift.w<-1.5f;
         const float haze=min(.76f,1.f-exp(-max(0.f,distance-65.f)/(snow?6800.f:4800.f)));
         const float3 air=(snow?float3(.43f,.57f,.73f):float3(.62f,.49f,.34f))*SkyAmbient();

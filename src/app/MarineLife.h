@@ -607,6 +607,8 @@ public:
     // have already passed through the vehicle or pedestrian tracking transform.
     void Effects(XRFrame& frame,WorldRegistry& world,bool light,bool seated){
         frame.marineFx={};
+        // Ocean compositing follows the eyes, even outside the fauna activation range.
+        frame.marineFx[6]={0.f,float(clock_),float(Pelagic::DryOpaque),float(Pelagic::WetOpaque)};
         frame.marineEmitter={};
         if(!active_&&!parts_[lampStart_].object.enabled)return;
         auto& in=frame.input;
@@ -646,7 +648,7 @@ public:
         if(!changes_.empty())world.ApplyBatch(changes_,{},{});
         if(!chart||!active_)return;
         const auto& site=*chart;
-        fx[6]={float(turbulence_),float(clock_),float(Pelagic::DryOpaque),float(Pelagic::WetOpaque)};
+        fx[6].x=float(turbulence_);
         for(int i=0;i<4;i++){
             auto& plume=cloud_[(cohort_+11-i)%12];
             double age=clock_-plume.when;
