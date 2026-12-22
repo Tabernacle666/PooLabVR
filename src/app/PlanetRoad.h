@@ -2,6 +2,7 @@
 #include "../core/PlanetSurface.h"
 #include "VehicleStreetContact.h"
 #include "OceanGeography.h"
+#include "PlanetReception.h"
 
 namespace OASIS::VehicleLab {
 // Transport the native tyre model's two metre axes over the same surface
@@ -41,9 +42,12 @@ struct PlanetRoad {
             float shore{};
             const auto contact=surface.RadialContact(p,OceanGeography::Coast,&shore);
             if(!contact)throw std::runtime_error("Planetary wheel outside surface triangles");
-            const double depth=OceanGeography::Depth(shore);
+            // The sidewalk is the local raised support, not a replacement
+            // for the planetary contact or the water model outside this block.
+            const double lift=ReceptionGrid::UrbanWalkLift(*contact,surface.body);
+            const double depth=lift>0.?0.:OceanGeography::Depth(shore);
             waterDepth=std::max(waterDepth,depth);
-            return float(Dot3(*contact-surface.body.Up(*contact)*depth-p,up));
+            return float(Dot3(*contact+surface.body.Up(*contact)*(lift-depth)-p,up));
         };
         support=VehicleStreetContact::Sample(0,0,0,yaw,wheels,&height,
             [](const void* ptr,XMFLOAT3 p)->std::optional<float>{

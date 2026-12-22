@@ -27,7 +27,7 @@ namespace OASIS {
 
     const RenderScene& Graphics::Impl::Visuals(const FrameInput& input){
         auto& r=visualFrame;
-        r.shuttleOrigin={};r.roadOrigin={};r.roadLampNode=Invalid;r.roadLamp={};
+        r.shuttleOrigin={};r.roadOrigin={};r.tyreHeat={};r.roadLampNode=Invalid;r.roadLamp={};
         r.lightbeamOptics={};r.lightbeamAim={};r.lightbeamHeat={};r.microLights.clear();r.objects.clear();r.localOrigins.clear();r.count=0;r.lights=baseLights;r.lightCount=uint32_t(r.lights.size());double displayTime=input.worldTime>=0.?input.worldTime:input.targetDisplayQpc?QpcSeconds(input.targetDisplayQpc):input.time;if(!sceneTimeOriginValid&&displayTime>0){sceneTimeOrigin=displayTime;sceneTimeOriginValid=true;}double sceneTime=sceneTimeOriginValid?displayTime-sceneTimeOrigin:0;r.time=displayTime;r.inputFrameId=input.frameId;r.simulationTick=0;
         r.lights.insert(r.lights.end(),buildingLights.begin(),buildingLights.end());
         r.lightCount=uint32_t(r.lights.size());
@@ -68,7 +68,37 @@ namespace OASIS {
             UINT64 capacity=upload->chunk;while(capacity<uploadRequired)capacity*=2;auto next=NewUploadGeneration(capacity);std::atomic_store_explicit(&uploadGeneration,next,std::memory_order_release);upload=std::move(next);
         }
         f.uploadGeneration=upload;f.base=UINT64(&f-frames.data())*upload->chunk;auto* mapped=upload->mapped;
-        f.bump=0;f.simulationTime=sceneTimeOriginValid?snapshot.time-sceneTimeOrigin:0;animation.Evaluate(f.simulationTime);auto uploadAnimation=[&](const auto& values){using Value=typename std::decay_t<decltype(values)>::value_type;auto offset=Reserve(f,std::max(size_t(1),values.size())*sizeof(Value));if(!values.empty())memcpy(mapped+offset,values.data(),values.size()*sizeof(Value));else memset(mapped+offset,0,sizeof(Value));return offset;};f.motionOffset=uploadAnimation(animation.Motions());f.boneOffset=uploadAnimation(animation.Bones());f.weightOffset=uploadAnimation(animation.Weights());f.constantsOffset=Reserve(f,sizeof(Constants));f.constants=reinterpret_cast<Constants*>(mapped+f.constantsOffset);f.snapshotCount=snapshot.count;f.residentCount=uint32_t(residentCount);
+        f.bump=0;f.simulationTime=sceneTimeOriginValid?snapshot.time-sceneTimeOrigin:0;
+        animation.SelectResidentRigs(tileCatalog?&tileCatalog->ResidentDeformableMeshes():nullptr);
+        animation.Evaluate(f.simulationTime);
+        // Keep the original shader indices. Gaps cost address space but no
+        // memcpy, DMA or matrix evaluation, even when other rigs follow.
+        auto uploadAnimation=[&](const auto& values,auto& copies,bool bones){
+            using Value=typename std::decay_t<decltype(values)>::value_type;
+            auto offset=Reserve(f,std::max(size_t(1),values.size())*sizeof(Value));
+            copies.clear();
+            size_t first=0;
+            auto emit=[&](size_t end){
+                if(first==end)return;
+                UINT64 start=first*sizeof(Value),bytes=(end-first)*sizeof(Value);
+                memcpy(mapped+offset+start,values.data()+first,bytes);
+                copies.push_back({start,bytes});
+            };
+            for(const auto& r:animation.Sleeping()){
+                emit(bones?r.firstBone:r.firstMesh);
+                first=bones?r.firstBone+r.count:r.endMesh;
+            }
+            emit(values.size());
+            return offset;
+        };
+        f.motionOffset=uploadAnimation(animation.Motions(),f.motionCopies,false);
+        f.boneOffset=uploadAnimation(animation.Bones(),f.boneCopies,true);
+        const auto& weights=animation.Weights();
+        f.weightOffset=Reserve(f,std::max(size_t(1),weights.size())*sizeof(float));
+        if(weights.empty())memset(mapped+f.weightOffset,0,sizeof(float));
+        else memcpy(mapped+f.weightOffset,weights.data(),weights.size()*sizeof(float));
+        f.constantsOffset=Reserve(f,sizeof(Constants));f.constants=reinterpret_cast<Constants*>(mapped+f.constantsOffset);
+        f.snapshotCount=snapshot.count;f.residentCount=uint32_t(residentCount);
         f.dynamicCount=f.snapshotCount;
         f.cpuCount=uint32_t(totalCpu);f.instanceCount=f.cpuCount;f.additionalCount=0;
         f.objectsOffset=Reserve(f,std::max(1u,f.snapshotCount)*sizeof(GpuInstance));

@@ -17,6 +17,7 @@ class MunicipalSession {
     std::array<std::array<uint32_t,10>,9> lines{};
     uint32_t root{},frontFill{},rearFill{},firstMaterial{};
     using Mix=Matter::SoilHistory;
+public:
     static std::array<float,3> MatterColor(const Mix& h){
         const double mud=std::max(0.,1.-h.snowFraction-h.grassFraction-h.mossFraction-
                                         h.sandFraction-h.dryEarthFraction-h.gravelFraction);
@@ -30,6 +31,7 @@ class MunicipalSession {
                 channel(.91,.31,.51,.40,.17,.31,.085,.137),
                 channel(.94,.065,.045,.23,.085,.30,.045,.078)};
     }
+private:
     inline static constexpr auto palette=[]{
         std::array<Mix,8> colors{};
         colors[1].forgivingMudFraction=1.;colors[2].grassFraction=1.;

@@ -1,6 +1,8 @@
 #pragma once
 #include "PlanetSurface.h"
+#include "FaunaFlight.h"
 #include "OceanGeography.h"
+#include "SweniPool.h"
 #include "RiverSheet.h"
 #include "EarthMatter.h"
 #include "EarthMaterialCut.h"
@@ -492,7 +494,7 @@ class SurfaceSupply {
                     const auto cover=leaf->cover[cell];
                     const float biome=leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
-                        leaf->riverBed&&cover==5u?20.f:EarthDetailClass(sample,cover);
+                        leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass((a.point+b.point+c.point)*(1./3.)-surface.body.center,EarthDetailClass(sample,cover));
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
                     AppendVertex(surface,batch,c.point,biome,c.normal);
@@ -523,31 +525,49 @@ class SurfaceSupply {
     // Catalogue pages have the same sections and local origins as Build().
     // A physical edit replaces only the sections it actually cuts.
     std::map<GpuTileKey,std::vector<Page>> catalogue_;
+    std::vector<Page> crossing_;
+    unsigned displayed_{};
     void RegisterTerrain(SceneData& scene){
         auto& m=scene.meshes;
         const bool solids=!scene.triangleSolids.empty();
         size_t triangles=0;
-        const auto keys=surface_.MeasuredPages();
+        auto registerBatch=[&](const Batch& b)->Page{
+            MeshRange range{};
+            range.firstVertex=uint32_t(m.vertices.size());
+            range.firstIndex=uint32_t(m.indices.size());
+            range.firstMeshlet=uint32_t(m.meshlets.size());
+            for(const auto& v:b.vertices){
+                m.indices.push_back(uint32_t(m.vertices.size()));
+                m.vertices.push_back(v);
+            }
+            FinishRange(m,range);
+            const auto mesh=uint32_t(m.ranges.size());
+            m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
+            if(solids)scene.triangleSolids.insert(scene.triangleSolids.end(),range.indexCount/3,Invalid);
+            scene.mg2ForestParts.push_back({mesh,material_});
+            triangles+=range.indexCount/3;
+            return {mesh,0,b.anchor,{},b.radius,b.section,true};
+        };
+        auto keys=surface_.MeasuredPages();
+        if(Sweni::visit){
+            // The viewer covers tens of kilometres per frame. Bake the native
+            // downward cuts once, sharing the exact same radial samples as XR.
+            crossing_.resize(FaunaFlight::count+1);
+            for(unsigned j=1;j<=FaunaFlight::count;++j){
+                const auto eye=FaunaFlight::Sample(surface_,j);
+                PlanetCut request{};
+                request.surface=surface_.body.Surface(eye);
+                request.reach=680.;request.projection=3072.;
+                const auto cut=BuildCut(surface_,eye,std::move(request),1000000u,localMatter_);
+                if(cut.batches.size()!=1||cut.batches[0].vertices.empty())Fail("Missing Sweni-Lamar surface");
+                crossing_[j]=registerBatch(cut.batches[0]);
+            }
+            for(auto key:surface_.Request(surface_.body.center+FaunaFlight::Hill(),450.))keys.insert(key);
+        }
         for(auto key:keys){
             auto product=Build(surface_,key,localMatter_);
-            for(const auto& b:product.batches){
-                if(b.vertices.empty())continue;
-                MeshRange range{};
-                range.firstVertex=uint32_t(m.vertices.size());
-                range.firstIndex=uint32_t(m.indices.size());
-                range.firstMeshlet=uint32_t(m.meshlets.size());
-                for(const auto& v:b.vertices){
-                    m.indices.push_back(uint32_t(m.vertices.size()));
-                    m.vertices.push_back(v);
-                }
-                FinishRange(m,range);
-                const auto mesh=uint32_t(m.ranges.size());
-                m.ranges.push_back(range);m.deformations.emplace_back();m.motions.emplace_back();
-                if(solids)scene.triangleSolids.insert(scene.triangleSolids.end(),range.indexCount/3,Invalid);
-                scene.mg2ForestParts.push_back({mesh,material_});
-                catalogue_[key].push_back({mesh,0,b.anchor,{},b.radius,b.section,true});
-                triangles+=range.indexCount/3;
-            }
+            for(const auto& b:product.batches)
+                if(!b.vertices.empty())catalogue_[key].push_back(registerBatch(b));
         }
         m.skin.resize(m.vertices.size());
         pages_=catalogue_;
@@ -587,12 +607,14 @@ class SurfaceSupply {
             if(cut){
                 // Global categorical cuts have one coast code per face.
                 // Regional cuts instead carry signed distance at every vertex.
-                const auto geo=cut->Material((x+y+z)*(1./3.));
+                const auto centre=(x+y+z)*(1./3.);
+                const auto geo=cut->Material(centre);
+                const float biome=EarthSurfaceClass(centre-surface.body.center,EarthClass(geo));
                 const auto normal=ReliefNormal(surface,x,y,z);
                 for(auto p:{x,y,z}){
                     const auto rel=p-surface.body.center;
                     const auto sample=geo.Regional()?ActiveEarthAtlas->At(rel):geo;
-                    AppendVertex(surface,batch,p,EarthClass(geo),normal,OceanGeography::EarthCoast(sample,rel));
+                    AppendVertex(surface,batch,p,biome,normal,biome>=67.f?-100.f:OceanGeography::EarthCoast(sample,rel));
                 }
             }else AppendGround(surface,batch,x,y,z);
             ++result.triangles;
@@ -654,6 +676,35 @@ class SurfaceSupply {
         for(const auto& old:visibleWater_)graphics.ReleaseRuntimeMesh(old.mesh);
         visibleWater_.clear();visibleWater_.swap(water_.pages);
         water_.pending=false;
+    }
+    void UpdateSweni(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,bool bootstrap){
+        const auto& place=SweniFrame();
+        const bool close=place.contains(viewer-surface_.body.center,water_.valid?3000.:2400.);
+        if(water_.pending&&water_.batch.vertices.empty()){
+            for(const auto& p:water_.pages)if(!graphics.RuntimeMeshReady(p.mesh))return;
+            ReplaceWater(graphics,world);
+        }
+        if(!close&&!water_.pending){
+            if(water_.valid){ReplaceWater(graphics,world);water_=WaterCut{};}
+            return;
+        }
+        if(!water_.valid){
+            auto& batch=water_.batch;
+            batch.anchor=surface_.body.center+place.at({});
+            Sweni::Pool(surface_,[&](WorldPoint p,WorldPoint up,double depth){
+                AppendVertex(surface_,batch,p,17.25f,up,float(depth/.28));
+            });
+            water_.valid=water_.pending=true;
+        }
+        while(!water_.batch.vertices.empty()){
+            if(!UploadPart(graphics,water_.batch,water_.pages)){
+                if(bootstrap)Fail("Sweni water pool");
+                return;
+            }
+            water_.pages.back().radius=water_.batch.radius;
+            if(bootstrap)graphics.WaitBootstrapFrame();
+        }
+        if(bootstrap)ReplaceWater(graphics,world);
     }
     void UpdateRiverMesh(Graphics& graphics,WorldRegistry& world,bool bootstrap){
         const auto* region=technical_?technical_->Flowing():nullptr;
@@ -970,10 +1021,23 @@ public:
             if(technical_)demand_.insert(key);
         }
         if(works)UpdateRiverMesh(graphics,world,true);
+        if(technical_&&KenoMode!=KenoPass::Works)UpdateSweni(graphics,world,viewer,true);
         if(technical_)SelectTerrain(graphics,world,viewer,projection,true);
     }
-    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view){
+    void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view,unsigned station=0){
         using namespace std::chrono;
+        if(station!=displayed_){
+            std::vector<uint64_t> removed;
+            std::vector<WorldObject> added;
+            if(displayed_)removed.push_back(crossing_[displayed_].route);
+            if(station)added.push_back(Object(crossing_[station]));
+            const auto ids=world.ApplyBatch({},removed,added,{},{},true);
+            if(station)crossing_[station].route=ids.front();
+            displayed_=station;
+        }
+        // The normal editable ground supply has the entire crossing to prepare
+        // the hill. Do not issue speculative soil requests over the ocean.
+        if(station)viewer=FaunaFlight::Sample(surface_,FaunaFlight::count+1);
         AdvanceTimer timer{*this,Clock::now()};
         const auto dt=time-previousTime_;
         const auto displacement=viewer-previous_;
@@ -1033,7 +1097,7 @@ public:
             }
         }
         // On landing, don't wait for an pending cut before showing local pages.
-        const bool localOnly=bool(technical_)&&surface_.HorizonChord(viewer)<=surface_.fineReach;
+        const bool localOnly=station||(technical_&&surface_.HorizonChord(viewer)<=surface_.fineReach);
         if(localOnly){
             if(staging_){
                 for(const auto& part:staging_->meshes)Retire(graphics,world,part);
@@ -1066,6 +1130,7 @@ public:
                 if(batch.vertices.empty())ready_.pop_back();
             }
             if(KenoMode==KenoPass::Works)UpdateRiverMesh(graphics,world,false);
+            else UpdateSweni(graphics,world,viewer,false);
             if(!localOnly)SelectTerrain(graphics,world,viewer,projection);
             const auto submitted=batchRecording_?graphics.EndRuntimeMeshBatch():0;
             batchOpen_=batchRecording_=false;

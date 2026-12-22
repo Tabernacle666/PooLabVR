@@ -21,9 +21,13 @@ inline SpxDynamics::Sample SpxColumn(const PlanetSurface& surface,WorldPoint p){
         }
     }
     const auto geo=ActiveEarthAtlas->At(p-surface.body.center);
-    const double depth=geo.Regional()?geo.waterDepth:(geo.Water()?EarthFilmDepth():0.f);
     const auto hit=surface.RadialContact(p);
-    const double top=hit?surface.body.Altitude(*hit):geo.height;
+    double top=hit?surface.body.Altitude(*hit):geo.height;
+    if(geo.Lake()||MarineSurvey::seabed(geo)){
+        if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(p))top=surface.body.Altitude(*floor);
+        return {top,std::max(0.,geo.WaterLevel()-top)};
+    }
+    const double depth=geo.Regional()?geo.waterDepth:(geo.Water()?EarthFilmDepth():0.f);
     return {top-depth,depth};
 }
 }

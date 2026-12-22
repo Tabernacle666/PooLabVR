@@ -1,5 +1,7 @@
 #pragma once
 #include "EarthMatter.h"
+#include "SweniSupport.h"
+#include <bitset>
 #include "RiverChart.h"
 #include "RiverBasin.h"
 #include "EarthApproach.h"
@@ -96,8 +98,10 @@ public:
     class Region {
         const EarthAtlas& atlas_;
         PlanetSurface surface_;
+        std::shared_ptr<const Sweni::Support> support_;
         std::shared_ptr<std::vector<GroundTriangle>> ground_=std::make_shared<std::vector<GroundTriangle>>();
         static constexpr size_t RecipeSide=size_t(Side/2.);
+        std::bitset<RecipeSide*RecipeSide> bankCells_;
         std::array<Matter::FieldMaterial,RecipeSide*RecipeSide> recipes_{};
         using CellKey=Matter::SoilCellKey;
         static constexpr int N=20;
@@ -211,10 +215,12 @@ public:
         Matter::SoilSurface soil{patch,20};
         Matter::SoilMobility mobility{patch,Matter::ReceptionMud};
         VehicleLab::AtcSoilDrive drive{patch,Matter::ReceptionMud,0.,0.,0.};
-        Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true)
+        Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true,
+               std::shared_ptr<const Sweni::Support> support={})
             :atlas_(atlas),surface_(surface),key(k),up(Direction(k)),
              east(Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up))),
              north(Cross(east,up)),anchor(surface.body.center+up*Planet::Radius){
+            if(support&&SweniFrame().contains(anchor-surface.body.center))support_=std::move(support);
             patch.LimitTransportToHalo(0);
             patch.SetMatterDomain([this](Matter::SoilCellKey cell)noexcept{
                 return OwnsCell(cell);
@@ -234,7 +240,13 @@ public:
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
                 const double d=works?margin(p):INFINITY;
                 if(d< -1.42){recipes_[index]=Matter::FieldMaterial::Gravel;continue;}
-                if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
+                if(SweniFrame().contains(p)&&SweniFrame().local(p).norm()<75.){
+                    // Flag mixed tiles. Resolve 10 cm samples only on demand.
+                    // A speculative sightline never touches a whole bank.
+                    const auto local=SweniFrame().local(p);
+                    if(std::abs(Sweni::bank(local)+1.6)<4.||std::abs(local.x+7.)<1.6||std::abs(local.x-12.)<1.6)
+                        bankCells_.set(index);
+                }else if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
                 if(d<=1.42){
                     if(banks_.empty())banks_.resize(recipes_.size());
                     auto& bank=banks_[index];
@@ -246,13 +258,20 @@ public:
                 }
             }
             std::function<Matter::FieldMaterial(CellKey)> detail;
-            if(!banks_.empty())detail=[this](CellKey k)noexcept{
+            if(!banks_.empty()||bankCells_.any())detail=[this](CellKey k)noexcept{
                 const auto i=size_t(k.y/N)*RecipeSide+size_t(k.x/N);
+                if(bankCells_[i])return EarthMatter::RecipeAt(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}),atlas_);
                 return !banks_.empty()&&banks_[i]?(*banks_[i])[size_t(k.y%N)*N+size_t(k.x%N)]:recipes_[i];
             };
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
+            if(SweniFrame().contains(anchor-surface.body.center)){
+                patch.SetMarshDepth([this](CellKey k){
+                    const auto p=SweniFrame().local(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}));
+                    return p.norm()<80.?Sweni::mud(p):.60;
+                });
+            }
             const auto kind=recipes_.front();
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
@@ -269,7 +288,7 @@ public:
                 patch.SetPlanetTrace(marsh?Material::PlanetMarsh:Material::PlanetMud);
                 timed_=true;
             }else if(timed_)patch.SetPlanetTrace(kind);
-            surface_.LocalTriangles(anchor,Side,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            if(!support_)surface_.LocalTriangles(anchor,Side,[&](WorldPoint a,WorldPoint b,WorldPoint c){
                 const auto x=Local(a),y=Local(b),z=Local(c);
                 if(std::max({x.x,y.x,z.x})< -4.||std::min({x.x,y.x,z.x})>Side+4.||
                    std::max({x.y,y.y,z.y})< -4.||std::min({x.y,y.y,z.y})>Side+4.)return;
@@ -308,6 +327,7 @@ public:
             return river?river->Ground(p,h):h;
         }
         double NativeGround(Matter::Tangent2 p)const{
+            if(support_)return surface_.body.Altitude(support_->ground(surface_,SweniFrame().local(Radial(p))));
             const auto d=Radial(p)*(1./Planet::Radius);
             for(const auto& tri:*ground_)if(tri.Contains(p)){
                 const double denom=Dot(tri.normal,d);
@@ -526,9 +546,19 @@ private:
     size_t nextProbe_{};
     size_t prepared_{},reused_{};
     bool Prepared(Key k)const{return std::find(ahead_.begin(),ahead_.end(),k)!=ahead_.end();}
+    std::shared_ptr<const Sweni::Support> support_;
+    std::shared_ptr<EarthMatter::Passage> traffic_=ActiveEarthMatter?ActiveEarthMatter->passage:
+        std::make_shared<EarthMatter::Passage>();
     Region* Ensure(Key k){
         auto it=regions_.find(k);
-        if(it==regions_.end())it=regions_.emplace(k,std::make_shared<Region>(k,atlas_,surface_,enableTiming_)).first;
+        if(it==regions_.end()){
+            it=regions_.emplace(k,std::make_shared<Region>(k,atlas_,surface_,enableTiming_,support_)).first;
+            auto* region=it->second.get();
+            if(Lamar::population&&(region->anchor-surface_.body.center-traffic_->valley.up*Planet::Radius).Length()<30000.)
+                region->patch.SetTraffic([region,traffic=traffic_](Matter::SoilCellKey cell){
+                    return traffic->Work(region->Radial({(cell.x+.5)*Cell,(cell.y+.5)*Cell}));
+                });
+        }
         return it->second.get();
     }
     void Target(size_t slot,std::optional<WorldPoint> p){
@@ -569,7 +599,10 @@ private:
     }
 public:
     EarthSoilAdmission(const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true)
-        :atlas_(atlas),surface_(surface),enableTiming_(enableTiming){}
+        :atlas_(atlas),surface_(surface),enableTiming_(enableTiming){
+        if(Sweni::visit)support_=std::make_shared<Sweni::Support>(surface_);
+    }
+    const Sweni::Support* SweniGround()const{return support_.get();}
     TraceStats TakeTraceStats(){return std::exchange(stats_,{});}
     bool TraceTiming()const{return enableTiming_;}
     size_t PreparedRegions()const{
@@ -798,6 +831,10 @@ public:
         active_->FillLeaf(key,*leaf);
         return leaf;
     }
+    std::shared_ptr<Region> AcquireGround(WorldPoint tangent){
+        const auto ground=surface_.RadialContact(tangent);
+        return ground?Acquire(*ground):nullptr;
+    }
     std::shared_ptr<Region> Acquire(WorldPoint point){
         auto* region=Admit(point);
         return region?regions_.at(region->key):nullptr;
@@ -892,6 +929,58 @@ public:
             for(auto& [k,l]:region->Leaves())if((l->Mid()-p).Length()<=reach)out.push_back(l);
         }
         return out;
+    }
+    void Migration(double seconds,unsigned count){
+        traffic_->seconds=std::max(traffic_->seconds,seconds);
+        traffic_->count=count;
+    }
+    // A two-toed contact uses the same pressure, root work and volume transfer
+    // law as the vehicle treads. Never relocate the player's active soil chart.
+    bool Hoof(WorldPoint point,WorldPoint forward,WorldPoint across,double load,double duration){
+        const auto key=Locate(point-surface_.body.center);
+        auto* region=Ensure(key);
+        working_.insert(key);
+        auto& patch=region->patch;
+        bool touched=false;
+        for(double sign:{-1.,1.})for(double longitudinal:{-.052,.052}){
+            const auto p=region->Local(point+across*(sign*.061)+forward*longitudinal);
+            if(!region->Owns(p))continue;
+            const auto k=patch.Key(p);
+            const auto edge=region->Local(point+across*(sign*.182)+forward*longitudinal);
+            if(!region->Owns(edge))continue;
+            const auto dst=patch.Key(edge);
+            if(k==dst)continue;
+            Matter::SoilContactState state{};
+            const auto contact=patch.Contact(Matter::ReceptionMud,k,state,load*.25,.008,
+                {-.24*Dot(forward,region->east),-.24*Dot(forward,region->north)},duration);
+            const double depth=std::clamp(contact.sinkageM*.38,0.,.061);
+            const double remaining=std::max(0.,.095+patch.SurfaceDelta(k));
+            if(depth>0.&&remaining>0.)patch.Transfer({{k,dst,std::min(depth,remaining),true}});
+            touched=true;
+        }
+        return touched;
+    }
+    // One weight-bearing pad or digit. Split the large pads across the
+    // existing ten-centimetre cells and conserve the displaced volume.
+    void Paw(WorldPoint point,WorldPoint forward,WorldPoint across,double load,double width){
+        const auto key=Locate(point-surface_.body.center);
+        auto* region=Ensure(key);working_.insert(key);
+        auto& patch=region->patch;
+        const int n=width>.31?4:width>.155?2:1;
+        double area=std::max(.001,width*width*.785)/(n*n);
+        for(int i=0;i<n;++i)for(int j=0;j<n;++j){
+            double x=((i+.5)/n-.5)*width,z=((j+.5)/n-.5)*width;
+            const auto p=region->Local(point+forward*x+across*z);
+            const auto edge=region->Local(point+forward*x+across*((z<0.?-1.:1.)*(width*.5+.115)));
+            if(!region->Owns(p)||!region->Owns(edge))continue;
+            const auto k=patch.Key(p),dst=patch.Key(edge);if(k==dst)continue;
+            Matter::SoilContactState state{};
+            auto response=patch.Contact(Matter::ReceptionMud,k,state,load/(n*n),area,
+                {-.18*Dot(forward,region->east),-.18*Dot(forward,region->north)},.18);
+            const double depth=std::min(std::clamp(response.sinkageM*.45,0.,.079),
+                std::max(0.,.135+patch.SurfaceDelta(k)));
+            if(depth>0.)patch.Transfer({{k,dst,depth,true}});
+        }
     }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
         auto* region=Admit(point);
