@@ -1,4 +1,5 @@
 #include "ForestPopulation.h"
+#include "EarthFlora.h"
 #include "KenogamiSurvey.h"
 #include "../forest/PlantStock.h"
 #include "BotanicalVariation.h"
@@ -18,11 +19,9 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     Population result;
     result.treesPerCell=TreeSlotsPerCell; // candidate capacity, never a compulsory occupancy
     if(scene.canopy.assemblies.size()!=ContinentalTreeModels)Fail("Forest biology model order");
-    for(unsigned i=0;i<ContinentalTreeModels;++i){
-        const auto& assembly=scene.canopy.assemblies[i];
-        if(assembly.species!=ContinentalRecipes[i][0]||assembly.variation!=ContinentalRecipes[i][1])
-            Fail("Forest biology age recipes");
-    }
+    for(size_t i=0;i<ContinentalRecipes.size();++i)
+        if(scene.canopy.assemblies[i].species!=2u||scene.canopy.assemblies[i].variation!=ContinentalRecipes[i])
+            Fail("Forest broadleaf recipe order");
     std::array<float,ContinentalTreeModels> radius{};
     for(unsigned model=0;model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
@@ -59,7 +58,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         const auto relative=PlantStock::Global(WorldPoint{pos.x,pos.y,pos.z}-stock.body.center,face);
         return OceanGeography::Coast(relative)>0.f?VisualHydrography::Lake:VisualHydrography::Forest;
     };
-    const auto isYoung=YoungModel;
+    const auto isYoung=[](unsigned model){return model==2u;};
     const auto candidates=[=,&territory](int x,int z,int face,WorldPoint anchor,bool shore,auto emit){
         const TerritorialCatalog::Cell cell{x,z,face};
         for(unsigned ordinal=0;ordinal<TreeSlotsPerCell;++ordinal){
@@ -69,14 +68,19 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             // A glade, marsh or lake is not an accepted tree habitat.
             if(!std::isfinite(pos.y)||habitat(pos,face,shore)!=VisualHydrography::Forest)continue;
             float d=densityAt(root,face);
-            EarthSample geo{};float geoScale=1.f;bool localWood=false;
+            EarthSample geo{};float geoScale=1.f;
             if(EarthFreeRoam()){
                 const auto relative=PlantStock::Global(root-stock.body.center,face);
-                geo=ActiveEarthAtlas->At(relative);
-                localWood=KenogamiSurvey::Wooded(geo)&&KenogamiSurvey::InArea(relative);
-                if(ReceptionHasCrops()&&(!localWood||(relative-KenogamiSurvey::Centre()).Length()<12.))continue;
+                const auto coord=EarthGeo::Geographic(relative);
+                geo=ActiveEarthAtlas->At(coord);
+                if(!geo.Regional()&&geo.land==EarthCover::None){
+                    const auto climate=ActiveEarthAtlas->Climate(coord);
+                    if(climate==4||climate==5||climate>=29)continue;
+                }
+                if(geo.Regional()&&ReceptionHasCrops()&&(!KenogamiSurvey::Wooded(geo)||
+                   (relative-KenogamiSurvey::Centre()).Length()<12.))continue;
                 if(geo.TreeWeight()<=0.f)continue;
-                if(KenogamiHasWorks()&&KenogamiSurvey::Works().Clearance(relative,2.5))continue;
+                if(geo.Regional()&&KenogamiHasWorks()&&KenogamiSurvey::Works().Clearance(relative,2.5))continue;
                 if(geo.Tropical())d=std::max(d,.75f); // existing HIGH recipe
                 d*=geo.TreeWeight();                   // MED remains the normal dense forest
                 if(geo.biome==6||geo.biome==11){
@@ -86,29 +90,23 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     geoScale=std::lerp(1.f,.35f,north);
                 }
             }
+            if(EarthFreeRoam()&&SweniFrame().contains(PlantStock::Global(root-stock.body.center,face)))continue;
             if(!EarthFreeRoam()&&FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::High)d=std::max(d,.75f);
-            if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Max)d=1.f;
+            if(FirstPlanetReception&&!EarthFreeRoam()&&ReceptionTreeProfile==ReceptionTrees::Max)d=1.f;
             const bool young=ordinal>=2u;
             const float grove=field(root,face,37.f,0x47524f56u);
             // Eight young candidate slots vs two established-tree slots:
             // fourfold regeneration opportunity, strongest in dense groves.
             const float chance=young?std::clamp(d*(.5f+.5f*d)*(.65f+.7f*grove),0.f,1.f):std::min(1.f,1.12f*d);
-            if(random(seed,0x44454e53u)>=chance)continue;
-            const float roll=random(seed,0x53504543u);
-            // In the mixed Lac Saint-Jean woodland retain pockets of hardwoods
-            // among spruce and fir. Density still comes from surveyed cover.
-            const float conifers=KenogamiSurvey::ForestShare(geo,localWood,grove);
-            const float fir=EarthFreeRoam()?conifers*.5f:atmosphere.firShare;
-            const float spruce=EarthFreeRoam()?conifers*.5f:atmosphere.spruceShare;
-            unsigned species=roll<fir?0u:roll<fir+spruce?1u:2u;
+            // Only sample hardwood density. No species lottery and no
+            // replacement trees for the missing fraction of a woodland.
+            float share=EarthFreeRoam()?geo.HardwoodShare():std::clamp(1.f-atmosphere.firShare-atmosphere.spruceShare,0.f,1.f);
+            if(EarthFreeRoam()&&KenogamiHasWorks()&&geo.Regional())
+                share=std::clamp(.52f+.30f*share-.50f*grove,.09f,.72f);
+            if(random(seed,0x44454e53u)>=chance*share)continue;
             const float growth=BotanicalVariation::Plant(random(seed,0x414745u),atmosphere.treeMin,atmosphere.treeMax);
-            const bool conifer=species<2u;
-            unsigned model=species;
-            if(!conifer)model=young?4u:growth<.80f?2u:growth<1.25f?3u:5u;
-            const bool youngTree=isYoung(model);
-            const float sizeRoll=random(seed,0x53495a45u);
-            const float scale=std::lerp(.85f,1.15f,sizeRoll)*
-                (hydro&&youngTree?1.5f:1.f)*geoScale;
+            const unsigned model=young?2u:growth<.80f?0u:growth<1.25f?1u:3u;
+            const float scale=std::lerp(.85f,1.15f,random(seed,0x53495a45u))*(hydro&&young?1.5f:1.f)*geoScale;
             if(FirstPlanetReception&&!EarthFreeRoam()){
                 const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
                 if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[model]*scale)continue;
@@ -149,10 +147,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const auto root=territory.PlantPosition(cell,0x504c414eu);
                 if(!std::isfinite(root.y))continue;
                 const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
-                if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[5])continue;
+                if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[3])continue;
                 const auto offset=RelativeTo(root,anchor);
                 const auto id=base+TreeSlotsPerCell*LocalCell(x,z);
-                plants.push_back({offset.x,offset.z,1.f,float(ReceptionGrid::Unit(x,z,666u)*XM_2PI),5u,id,0u,0u,offset.y});
+                plants.push_back({offset.x,offset.z,1.f,float(ReceptionGrid::Unit(x,z,666u)*XM_2PI),3u,id,0u,0u,offset.y});
             }
         }else if(!FirstPlanetReception||ReceptionTreeProfile!=ReceptionTrees::None)PopulateTrees(page,[&](int x,int z,int orientation,auto emit){
             const auto owner=stock.Owner(x,z,orientation);
@@ -168,7 +166,26 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             const int cell=int((i.id-base)/TreeSlotsPerCell);
             return !owns(page.x+cell%PageWidth,page.z+cell/PageWidth);
         });
-        if(understory&&!FirstPlanetReception){
+        const bool sweniPage=EarthFreeRoam()&&SweniFrame().contains(page.origin-stock.body.center,margin);
+        if(sweniPage){
+            const auto& grove=Sweni::trees();
+            for(unsigned j=0;j<grove.size();++j){
+                const auto& t=grove[j];
+                const auto root=PlantStock::Local(SweniFrame().at(t.p),face)+stock.body.center;
+                if(root.y<stock.body.center.y)continue;
+                const int x=int(std::floor((root.x-domain.left)/TerritorialTileMeters));
+                const int z=int(std::floor((root.z-domain.front)/TerritorialTileMeters));
+                if(x<page.x||x>=page.x+page.width||z<page.z||z>=page.z+page.depth||!owns(x,z))continue;
+                const auto b=territory.Bounds(TerritorialCatalog::Cell{x,z,face});
+                if(std::abs(stock.body.TangentHeight((b.left+b.right)*.5,(b.front+b.back)*.5)-root.y)>32.)continue;
+                const auto offset=RelativeTo(root,anchor);
+                uint32_t id=base+TreeSlotsPerCell*LocalCell(x,z);
+                while(std::any_of(plants.begin(),plants.end(),[&](auto& i){return i.id==id;}))++id;
+                plants.push_back({offset.x,offset.z,t.size,float(XM_2PI*Sweni::unit(j+14)),t.model,id,0u,0u,offset.y});
+            }
+            std::sort(plants.begin(),plants.end(),[](auto& a,auto& b){return a.id<b.id;});
+        }
+        if(understory&&(!FirstPlanetReception||sweniPage)){
             for(unsigned family=0;family<2u;++family)
                 for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                     if(!owns(x,z))continue;
@@ -179,6 +196,10 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                         const auto root=territory.PlantPosition(cell,(family?0x42555348u:0x46524f54u)^(ordinal+1u)*0x85ebca6bu);
                         const XMFLOAT3 pos{float(root.x),float(root.y),float(root.z)};
                         if(!std::isfinite(pos.y))continue;
+                        if(sweniPage){
+                            const auto q=SweniFrame().local(PlantStock::Global(root-stock.body.center,face));
+                            if(family||!Sweni::edge(q)||Sweni::bank(q)< -27.)continue;
+                        }
                         const auto biome=habitat(pos,face,shore);
                         if(biome>=VisualHydrography::Marsh||(!family&&biome==VisualHydrography::Clearing))continue;
                         const float d=densityAt(root,face);
@@ -202,7 +223,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 }
         }
         if(understory&&(!FirstPlanetReception||ReceptionHasGrass())){
-            constexpr unsigned grassModel=OASIS_GRASS_MODEL;
+            constexpr unsigned grassModel=ContinentalTreeModels+6u;
             // Stand heights and quarter turns depend only on the creation cell.
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                 const TerritorialCatalog::Cell cell{x,z,face};
@@ -217,18 +238,37 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const XMFLOAT3 pos{float(px),float(py),float(pz)};
                 if(!std::isfinite(pos.y)||(!FirstPlanetReception&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
                 EarthCover crop=EarthCover::None;
+                float prairieHeight=.15f;bool dryField=false;GroundFlora wild{};
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
-                    const auto geo=ActiveEarthAtlas->At(relative);
+                    const auto coord=EarthGeo::Geographic(relative);
+                    const auto geo=ActiveEarthAtlas->At(coord);
                     if(!geo.Grass())continue;
-                    if(ReceptionHasCrops()){
-                        if(!KenogamiSurvey::InArea(relative)||geo.bank> -5.f)continue;
+                    if(Lamar::population&&geo.land==EarthCover::Open){
+                        static const LamarValley valley;
+                        const auto p=valley.Local(relative);
+                        if(std::abs(p.x)<26000.&&p.z> -750.&&p.z<Lamar::width+700.){
+                            dryField=true;
+                            prairieHeight=float(Lamar::PrairieHeight(p.x,p.z,random(seed,91u)));
+                        }
+                    }
+                    if(sweniPage&&geo.land==EarthCover::FieldDry){
+                        const auto q=SweniFrame().local(relative);
+                        dryField=std::hypot(q.x,q.z+35.)<260.;
+                        if(dryField)prairieHeight=float(Sweni::grass(q,random(seed,91u)));
+                    }
+                    if(sweniPage&&Sweni::bank(SweniFrame().local(relative))> -2.)continue;
+                    if(!dryField&&!geo.Regional()&&geo.land==EarthCover::None){
+                        wild=NativeFlora(geo,ActiveEarthAtlas->Climate(coord),field({px,py,pz},face,35.f,0x564547u));
+                        if(wild.density<=0.f||random(seed,0x4d454144u)>wild.density)continue;
+                    }else if(geo.Regional()&&ReceptionHasCrops()){
+                        if(geo.bank> -5.f)continue;
                         if(KenogamiHasWorks()){
                             if(KenogamiSurvey::Works().Clearance(relative,1.))continue;
                             if(!KenogamiSurvey::CropHeight(geo.land)&&!KenogamiSurvey::Meadow(geo))continue;
                         }else if(!KenogamiSurvey::CropHeight(geo.land))continue;
                         crop=geo.land;
-                    }
+                    }else crop=geo.land;
                 }else if(FirstPlanetReception){
                     const auto world=stock.body.center+PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+5.)continue;
@@ -239,7 +279,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 constexpr float clearingHeight=1.68f,understoryHeight=.65f;
                 const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
                 const float coverHeight=KenogamiSurvey::CropHeight(crop);
-                const float height=coverHeight>0.f?coverHeight:
+                const float height=dryField?prairieHeight:wild.tint?wild.height:coverHeight>0.f?coverHeight:
                     crop!=EarthCover::None?std::lerp(.22f,.69f,random(seed,0x42414e4bu)):
                     FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
@@ -247,7 +287,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 const auto offset=RelativeTo({px,py,pz},anchor);
                 plants.push_back({offset.x,offset.z,1.f,yaw,
-                    grassModel,id,0u,GrassAttribute(height,low,uint32_t(crop)),offset.y});
+                    grassModel,id,0u,GrassAttribute(height,low,dryField?uint32_t(EarthCover::FieldDry):wild.tint?wild.tint:uint32_t(crop)),offset.y});
             }
         }
         const auto& body=territory.Body();
@@ -261,7 +301,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 WorldPoint normal=up;
                 if(const auto contact=surface.RadialContact(page.origin+offset,nullptr,nullptr,&normal)){
                     offset=*contact-page.origin;
-                    up=EarthFreeRoam()&&plant.species==OASIS_GRASS_MODEL?normal:body.Up(*contact);
+                    up=EarthFreeRoam()&&plant.species==ContinentalTreeModels+6u?normal:body.Up(*contact);
                 }
             }
             plant.x=float(offset.x);plant.y=float(offset.y);plant.z=float(offset.z);

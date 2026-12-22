@@ -523,7 +523,7 @@ void DiagnosticLine(const char*) noexcept;
         };
         std::vector<Job> jobs; jobs.reserve(meshCount);
         for(uint32_t i=0;i<meshCount;++i){
-            if(RuntimePage(i)||blas[i])continue;
+            if(RuntimePage(i)||blas[i]||(i<meshes.deformations.size()&&meshes.deformations[i].sourcePlusOne))continue;
             const auto key=StaticBlasKey(i);
             const auto hit=vramCache.AcquireExisting(key,true);
             if(hit){blas[i]=hit.resource;continue;}
@@ -748,7 +748,8 @@ void DiagnosticLine(const char*) noexcept;
         residentTileGpu.clear();residentInstancePages.clear();retiredResidentSpans.clear();
         releaseCached(residentStaticInstances);sceneCache.Reset();rayScene.Reset();raySlotLeases.clear();raySlotCount=0;staticMaterialBits.clear();staticTransparent.clear();staticDeformedMeshes.clear();staticDeformedRtMeshes.clear();staticReflectionCandidates={};baseLights.clear();baseLightCount=0;
         for(uint32_t i=0;i<blas.size();++i){
-            if(RuntimePage(i)||FindFoliageOmm(i))resetResource(blas[i]);else releaseCached(blas[i]);
+            if(i<meshes.deformations.size()&&meshes.deformations[i].sourcePlusOne)blas[i].Reset();
+            else if(RuntimePage(i)||FindFoliageOmm(i))resetResource(blas[i]);else releaseCached(blas[i]);
         }
         runtimeMeshBatch.clear();runtimeMeshBatchOpen=false;runtimeMeshUploads.clear();runtimeMeshPages.clear();
         blas.clear();foliageOmms.clear();dynamicMeshes.clear();meshDynamicIndex.clear();meshes={};animation=SceneAnimation{};visualFrame={};contributions={};soilSpray.clear();
@@ -974,6 +975,27 @@ void DiagnosticLine(const char*) noexcept;
         for(uint32_t i=0;i<history.size();i++){texture(history[i],DXGI_FORMAT_R16G16B16A16_FLOAT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);texture(historyDepth[i],DXGI_FORMAT_R32_FLOAT,1,viewCount,1,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);historySRV[i]=TextureSrv(history[i].resource.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,historySRV[i],true);historyUAV[i]=TextureUav(history[i].resource.Get(),DXGI_FORMAT_R16G16B16A16_FLOAT,0,historyUAV[i],true);historyDepthSRV[i]=TextureSrv(historyDepth[i].resource.Get(),DXGI_FORMAT_R32_FLOAT,historyDepthSRV[i],true);historyDepthUAV[i]=TextureUav(historyDepth[i].resource.Get(),DXGI_FORMAT_R32_FLOAT,0,historyDepthUAV[i],true);}
         }
         animation.Initialize(assets);meshDynamicIndex.resize(meshes.ranges.size(),Invalid);for(uint32_t i=0;i<meshes.deformations.size();i++)if(meshes.deformations[i].axisAmplitude.w!=0||meshes.motions[i].node!=Invalid){meshDynamicIndex[i]=uint32_t(dynamicMeshes.size());dynamicMeshes.push_back(i);}startup.Reset();
+        // Aliases share immutable vertices, indices, meshlets, skin and bind BLAS.
+        // Give each bone palette independent output, including on a cut change.
+        uint64_t nextVertex=0;
+        for(auto mesh:dynamicMeshes)if(!meshes.deformations[mesh].sourcePlusOne){
+            const auto& r=meshes.ranges[mesh];
+            nextVertex=std::max(nextVertex,uint64_t(r.firstVertex)+r.vertexCount);
+        }
+        for(auto mesh:dynamicMeshes){
+            auto& d=meshes.deformations[mesh];
+            if(!d.sourcePlusOne)continue;
+            const auto source=d.sourcePlusOne-1;
+            if(source>=mesh||meshDynamicIndex[source]==Invalid||meshes.deformations[source].sourcePlusOne)
+                Fail("Invalid skin source");
+            const auto& r=meshes.ranges[mesh];
+            const auto& a=meshes.ranges[source];
+            if(r.firstVertex!=a.firstVertex||r.vertexCount!=a.vertexCount||
+               r.firstIndex!=a.firstIndex||r.indexCount!=a.indexCount||nextVertex+r.vertexCount>=Invalid)
+                Fail("Invalid skin alias range");
+            d.outputOffset=uint32_t(nextVertex-r.firstVertex);
+            nextVertex+=r.vertexCount;
+        }
         // The authored island and the finite set of SF8 reusable source
         // meshes are immutable-size assets. Only their live territorial
         // instances grow; sparse backing adds no scalability benefit here.
@@ -1115,6 +1137,10 @@ void DiagnosticLine(const char*) noexcept;
         ApplySurfaceEdits();
         materialResidencyPages.clear();materialResidencyPages.reserve(surfaceData.size()*2);for(uint32_t material=0;material<surfaceData.size();material++){materialResidencyOffsets[material]=uint32_t(materialResidencyPages.size());const auto& surface=surfaceData[material];const uint32_t descriptors[]={surface.albedo,surface.normal,surface.metalRough,surface.emissive,surface.extra.x,surface.roughnessOverride};for(uint32_t descriptor:descriptors){if(descriptor==Invalid)continue;if(descriptor>=textureResidencyByDescriptor.size()||textureResidencyByDescriptor[descriptor]==Invalid)Fail("material texture residency dependency");uint32_t page=textureResidencyByDescriptor[descriptor];bool duplicate=false;for(uint32_t i=materialResidencyOffsets[material];i<materialResidencyPages.size();i++)if(materialResidencyPages[i]==page){duplicate=true;break;}if(!duplicate)materialResidencyPages.push_back(page);}}materialResidencyOffsets[surfaceData.size()]=uint32_t(materialResidencyPages.size());residencyPageSeen.assign(textures.empty()?0:maxTextureResidency+1,0);requiredResidencyPages.clear();requiredResidencyPages.reserve(textures.size());std::vector<GpuInstance> staticInstances;staticInstances.resize(assets.objects.size());staticMaterialBits.assign(visibleMaterialBits.size(),0);staticTransparent.clear();staticTransparent.reserve(assets.objects.size());staticDeformedMeshes.clear();staticDeformedRtMeshes.clear();staticReflectionCandidates={};std::vector<uint8_t> staticDeformedSeen(dynamicMeshes.size(),0),staticDeformedRtSeen(dynamicMeshes.size(),0);for(uint32_t i=0;i<assets.objects.size();i++){auto object=assets.objects[i];object.id=0x80000000u+i;auto gpu=ConvertObject(object,1.f);staticInstances[i]=gpu;if(gpu.material<surfaceData.size()){staticMaterialBits[gpu.material>>6]|=uint64_t(1)<<(gpu.material&63);for(uint32_t q=0;q<staticReflectionCandidates.size();q++)staticReflectionCandidates[q]|=SurfaceMayReflect(surfaceData[gpu.material],q);}if(gpu.flags&AlphaBlendObject)staticTransparent.push_back(i);if(gpu.flags&DeformedObject){uint32_t dynamicIndex=meshDynamicIndex[gpu.mesh];if(dynamicIndex==Invalid)Fail("DeformedObject references mesh without dynamic deformation capability");if(!staticDeformedSeen[dynamicIndex]){staticDeformedSeen[dynamicIndex]=1;staticDeformedMeshes.push_back(dynamicIndex);}if(!(gpu.flags&NoRayTracing)&&!staticDeformedRtSeen[dynamicIndex]){staticDeformedRtSeen[dynamicIndex]=1;staticDeformedRtMeshes.push_back(dynamicIndex);}}}
         sceneCache.Replace(std::move(staticInstances));rayScene.ReplaceStatic(sceneCache.StaticInstances());if(sceneCache.StaticCount())residentStaticInstances=CachedUploadBuffer(sceneCache.StaticInstances().data(),uint64_t(sceneCache.StaticCount())*sizeof(GpuInstance),CacheStaticInstances,sceneCache.ContentGeneration());materials=UploadVector(surfaceData);dirtySurfaces.clear();materialsSRV=Srv(materials.Get(),uint32_t(surfaceData.size()),sizeof(Surface),materialsSRV);deformations=CachedUploadVector(meshes.deformations,CacheDeformations);deformationsSRV=Srv(deformations.Get(),uint32_t(meshes.deformations.size()),sizeof(Deformation),deformationsSRV);skinVertices=CachedUploadVector(meshes.skin,CacheSkin);skinSRV=Srv(skinVertices.Get(),uint32_t(meshes.skin.size()),sizeof(SkinVertex),skinSRV);if(meshes.morphs.empty()){MorphVertex zero;morphVertices=CachedUploadBuffer(&zero,sizeof(zero),CacheMorphs);}else morphVertices=CachedUploadVector(meshes.morphs,CacheMorphs);morphSRV=Srv(morphVertices.Get(),uint32_t(std::max(size_t(1),meshes.morphs.size())),sizeof(MorphVertex),morphSRV);InitializeCutSource(assets);startup.Submit(direct);WaitStartup(direct);residency.Submitted(direct.serial);uploads.clear();ConfigureForest(assets);ConfigureContinentalForest(assets);PrepareFoliageOmm(assets);AllocateRuntimeBlas();BuildBLAS();
+        for(auto mesh:dynamicMeshes){
+            const auto source=meshes.deformations[mesh].sourcePlusOne;
+            if(source)blas[mesh]=blas[source-1];
+        }
         for(auto& f:frames){
             if(!meshes.ranges.empty()) {
                 DynamicResources(f);

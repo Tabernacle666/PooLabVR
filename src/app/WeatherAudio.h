@@ -1,5 +1,6 @@
 #pragma once
 #include "WeatherField.h"
+#include "BisonSound.h"
 #include "TerrBench.h"
 #include <xaudio2.h>
 #if __has_include(<hrtfapoapi.h>)
@@ -20,7 +21,7 @@ namespace OASIS {
 // resource, no audio per tree. XAPO HRTF uses Windows' native HRIR dataset.
 class WeatherAudio {
     static constexpr unsigned Count=10,Block=1024,Rate=48000;
-    struct Target {XMFLOAT3 direction{0,0,1};float gain{},gust{},brightness{1.f};unsigned kind{};};
+    struct Target {XMFLOAT3 direction{0,0,1};float gain{},gust{},brightness{1.f};unsigned kind{};double emission{},heard{};std::array<Lamar::Strike,6> feet{};};
     struct Snapshot {std::array<Target,Count> targets{};};
     std::mutex mutex_;
     Snapshot pending_{};
@@ -63,7 +64,19 @@ class WeatherAudio {
             rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;
             return float(rng&0xffffffu)*(2.f/16777216.f)-1.f;
         }
+        Lamar::Pressure pressure;
         void Fill(std::array<float,Block>& buffer,const Target& target){
+            if(target.kind>=5u){
+                const auto step=pressure.Step(target.emission,Block,Rate);
+                const auto sector=(target.kind-5u)%4u;
+                pressure.SetFeet(target.feet,target.heard);
+                for(auto& sample:buffer){
+                    gain+=.002f*(target.gain-gain);
+                    sample=gain*pressure.Sample(step,sector,target.brightness);
+                    if(target.kind<9u)sample+=pressure.Close(1./Rate,sector);
+                }
+                return;
+            }
             for(float& sample:buffer){
                 const float white=Noise();
                 low+=.055f*(white-low);slow+=.003f*(white-slow);
@@ -222,7 +235,22 @@ public:
         for(unsigned i=0;i<obstacles.size();++i)obstacles[i]={V4(a.weatherCenters[i]),V4(a.weatherHalves[i])};
         const float rain=input.weatherRainEffective>=0.f?input.weatherRainEffective:a.weatherRain;
         const Weather::Settings settings{radius,std::clamp(input.weatherPhysicalIntensity,0.f,2.f),rain>0.f,a.weatherSnow>0.f};
-        if(enabled&&input.focused&&input.earthBarrenKind){
+        if(input.lamarActive){
+            if(enabled&&input.focused&&!input.herdPaused){
+                const auto eye=WorldPoint{head.x,head.y,head.z}+input.headResidual;
+                const auto paths=Lamar::Paths(eye,input.herdTime,Lamar::population,building.Territory().Body());
+                for(unsigned j=0;j<paths.size();++j){
+                    const auto& p=paths[j];auto& t=snapshot.targets[j];
+                    const auto dir=p.direction;
+                    if(dir.Length()>.001)t.direction=relative({float(dir.x),float(dir.y),float(dir.z)});
+                    t.kind=5u+j;t.gain=p.gain;t.brightness=p.presence;t.emission=p.emitted;
+                    t.feet=p.feet;t.heard=input.herdTime;
+                }
+                snapshot.targets[8].kind=1;snapshot.targets[8].gain=.033f*a.windVolume;
+                snapshot.targets[8].direction={-.8f,.1f,.4f};
+                snapshot.targets[9].gain=.021f*a.windVolume;snapshot.targets[9].direction={.7f,.15f,.2f};
+            }
+        }else if(enabled&&input.focused&&input.earthBarrenKind){
             // No tree emitter traversal in a barren biome. The same rare
             // envelope controls the visible spindrift and the wind voice.
             for(auto& emitter:emitters_)emitter.reset();

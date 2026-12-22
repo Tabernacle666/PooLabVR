@@ -66,10 +66,6 @@ class TerrBenchPlantProducer {
     }
     bool Includes(uint32_t seed)const{return density_>=1.f||(density_>0.f&&BotanicalVariation::Random(seed^0x44454e53u)<density_);}
     struct Specimen {XMFLOAT3 pos{};uint32_t seed{},species{};float scale{};};
-    unsigned SpeciesFor(uint32_t seed)const{
-        const float r=BotanicalVariation::Random(seed^0x53504543u);
-        return firShare_>=1.f||r<firShare_?0u:firShare_+spruceShare_>=1.f||r<firShare_+spruceShare_?1u:2u;
-    }
     std::optional<Specimen> TreeAt(const BuildingCampus& building,TerritorialCatalog::Cell c,unsigned ordinal)const{
         if(ordinal>1u)return {};
         const auto& cat=building.Territory();
@@ -78,7 +74,7 @@ class TerrBenchPlantProducer {
             if(density_<=1.f||(density_<2.f&&BotanicalVariation::Random(seed^0x44454e53u)>=density_-1.f))return {};
         }else if(!Includes(seed))return {};
         const auto pos=cat.Position(c,ordinal?0x54455253u:0x54455252u);
-        const unsigned species=SpeciesFor(seed);
+        constexpr unsigned species=0u; // The only non-continental tree is broadleaf.
         const float scale=ScaleFor(seed);
         if(!building.AllowsTree(pos,trees_[species].radius*scale))return {};
         if(ordinal){

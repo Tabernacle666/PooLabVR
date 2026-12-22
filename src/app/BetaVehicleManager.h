@@ -140,7 +140,8 @@ class BetaVehicleManager {
         void ResetParking()override{
             if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>){
                 if(EarthFreeRoam()){
-                    const auto q=KenoMode==KenoPass::Beach?KenogamiLaunch::Quad():KenogamiSurvey::Quad();
+                    const auto q=KenoMode==KenoPass::Beach?KenogamiLaunch::Quad():
+                        KenoMode==KenoPass::Works?KenogamiSurvey::Works().FourTrax():KenogamiSurvey::Quad();
                     const auto axis=KenoMode==KenoPass::Beach?EarthGeo::LongitudeEast(EarthGeo::Geographic(q).lon):
                         KenogamiSurvey::BankRight(q,KenogamiSurvey::Across());
                     const VehicleLab::RoadPose launch{q,axis,KenoMode==KenoPass::Beach?KenogamiLaunch::QuadYaw:0.f};
@@ -291,6 +292,8 @@ class BetaVehicleManager {
     Slot* rider_{};
     Slot* spx_{};
     Slot* municipal_{};
+    Slot* workQuad_{};
+    VehicleLab::BigRedTuning workQuadTuning_{VehicleLab::FactoryFourTrax};
     unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
@@ -345,6 +348,9 @@ public:
             if(KenoMode==KenoPass::Beach){
                 slots_.push_back(std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night));
                 municipal_=slots_.back().get();
+            }else if(KenoMode==KenoPass::Works){
+                slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",8u,workQuadTuning_,night));
+                workQuad_=slots_.back().get();
             }
         }
         poses_=scene.nodes;weights_=scene.weights;
@@ -374,7 +380,7 @@ public:
     XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
     // Actual separate wheel footprints: front and two rear ATC; front and rear moto.
     std::array<VehicleLab::GrassWheel,5> GrassWheelContacts()const{
-        const auto atc=slots_[0]->GrassWheels();
+        const auto atc=(workQuad_&&rider_==workQuad_?workQuad_:slots_[0].get())->GrassWheels();
         const auto bike=slots_.size()>1?slots_[1]->GrassWheels():std::array<VehicleLab::GrassWheel,4>{};
         if(atc[3].touching)return {atc[0],atc[1],atc[2],atc[3],{}};
         return {atc[0],atc[1],atc[2],bike[0],bike[1]};
@@ -395,6 +401,7 @@ public:
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
+            if(workQuad_){workQuad_->ResetParking();workQuad_->Publish(poses_);}
             if(spx_){spx_->ResetParking();spx_->Publish(poses_);}
             slots_.front()->ResetParking();
             slots_.front()->Publish(poses_);

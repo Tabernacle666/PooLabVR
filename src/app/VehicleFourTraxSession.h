@@ -116,7 +116,22 @@ class FourTraxSession final {
     }
     ATC::Vehicle Feedback()const{ATC::Vehicle v;v.speedKmh=vehicle_.speed*3.6;return v;}
     void Apply(const ATC::Inputs&,double frontRadians,double,AtcGear previous,double rearRadians=0.){
-        if(road_)road_->Sample(vehicle_.yaw,footprint,groundContext_,ground_);
+        if(road_){
+            road_->Sample(vehicle_.yaw,footprint,groundContext_,ground_);
+            // The level work apron replaces the atlas slope before boarding.
+            if(KenoMode==KenoPass::Works&&ActivePlanetSoil&&!vehicle_.Drive().HasBodyPose()){
+                const auto& road=*road_;
+                if(auto floor=ActivePlanetSoil->Floor(road.origin)){
+                    const auto sample=[&](XMFLOAT3 p)->std::optional<float>{
+                        const auto at=road.origin+road.right*p.x+road.forward*p.z;
+                        const auto h=ActivePlanetSoil->Floor(at).value_or(*floor);
+                        return float(PlanetRoad::Dot3(h-at,road.up));
+                    };
+                    road_->support=VehicleStreetContact::Sample(0.f,0.,0.,vehicle_.yaw,footprint,&sample,
+                        [](const void* context,XMFLOAT3 p){return (*static_cast<const decltype(sample)*>(context))(p);});
+                }
+            }
+        }
         auto& root=poses_[root_].pose;
         const auto p=RootPosition();root.p={float(p.x),float(p.y),float(-p.z)};
         const auto q=FromMatrix(RootRotation()).q;root.q={-q.x,-q.y,q.z,q.w};

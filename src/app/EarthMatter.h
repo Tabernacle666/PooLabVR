@@ -69,12 +69,34 @@ public:
         return RecipeAt(relative,atlas.At(relative));
     }
     static Material RecipeAt(WorldPoint relative,EarthSample geo){
+        if(Lamar::population&&geo.land==EarthCover::Open){
+            static const LamarValley valley;
+            if((relative-valley.up*Planet::Radius).Length()<30000.){
+                const auto q=valley.Local(relative);
+                if(std::abs(q.x)<26000.&&q.z> -15.&&q.z<Lamar::width+15.)
+                    return Material::GrassMud;
+            }
+        }
         if(geo.biome==EarthSample::MontrealMud){
             const auto d=relative*(Planet::Radius/relative.Length());
             return MarshWeight(d.x,d.z)>.56?Material::PlanetMarsh:Material::PlanetMud;
         }
         return Recipe(geo);
     }
+    // The chart and the planetary address space share one monotone clock.
+    // A distant tract needs no edited columns, ticking or history replay.
+    struct Passage {
+        LamarValley valley;
+        double seconds{};
+        unsigned count{};
+        double Work(WorldPoint relative)const{
+            if(!count||seconds<=0.)return 0.;
+            const auto q=valley.Local(relative);
+            if(std::abs(q.x)>26000.)return 0.;
+            return Lamar::PrairieAt(float(q.x),float(q.z),float(seconds),float(count)).work;
+        }
+    };
+    std::shared_ptr<Passage> passage=std::make_shared<Passage>();
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
             auto patch=std::make_unique<Matter::SoilPatch>(Cell,Width,.01,Width);
@@ -88,6 +110,19 @@ public:
             patch->BindDepth([&atlas,face](Matter::SoilCellKey k){
                 return atlas.At(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius)).Depth();
             });
+            if(Axis(SweniFrame().up)==face/2u)
+                patch->SetMarshDepth([face](Matter::SoilCellKey k){
+                    const auto r=Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius);
+                    if(SweniFrame().contains(r)){
+                        const auto p=SweniFrame().local(r);
+                        if(p.norm()<80.)return Sweni::mud(p);
+                    }
+                    return .60;
+                });
+            if(Lamar::population&&Locate(passage->valley.up).face==face)
+                patch->SetTraffic([face,traffic=passage](Matter::SoilCellKey k){
+                    return traffic->Work(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius));
+                });
             pages_[face]=std::move(patch);
         }
     }

@@ -2,8 +2,12 @@
 // NVAPI's 104/16-byte argument and 24-byte operation ABIs checked in C++.
 // Pose edits invalidate only the affected sorted slots; geometry stays shared.
 #include "forest_pose.hlsli"
+#include "../src/core/PrairieWear.h"
 cbuffer ForestFrame:register(b0){
     row_major float4x4 vp[2];float4 eyes[2];uint4 counts;float4 params;uint4 ptlas;
+    float4 flora;uint4 changedFixedFrom[8];uint4 changedMergedModels;
+    float4 fogAir,fogOptics;
+    float4 herdX,herdZ,herdClock;
     // counts: instances, geometries, groups, models
     // params: error pixels, argument buffer size in 64 KiB units, initial-build flag, force classification
     // ptlas: variant count, unused, partitions, serial
@@ -16,6 +20,7 @@ StructuredBuffer<uint4> blasCache:register(t3);
 StructuredBuffer<uint4> activeBlocks:register(t4);
 StructuredBuffer<uint> dispatchShape:register(t5);
 StructuredBuffer<uint4> grassOverrides:register(t6);
+StructuredBuffer<float3> renderCenters:register(t7);
 RWStructuredBuffer<uint2> previousBlas:register(u0);
 RWStructuredBuffer<uint> args:register(u1);
 RWStructuredBuffer<uint> op:register(u2); // 24-byte operation, count, actual updates
@@ -32,7 +37,25 @@ void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
     const float3 anchor=ForestAnchor(i);
     const float3 scale=ForestScale(i);
     const float3x3 rot=ForestRotation(i);
-    const float3 m0=rot[0]*scale,m1=rot[1]*scale,m2=rot[2]*scale;
+    float3 m0=rot[0]*scale,m1=rot[1]*scale,m2=rot[2]*scale;
+    // Shear only the vertical column. Every blade stays rooted, including
+    // rotated stands. Use a swept front so a newly streamed stand has history.
+    if(enabled&&herdClock.y!=0.f&&i.data.x==OASIS_FOREST_GRASS_MODEL){
+        float3 p=anchor+renderCenters[ForestPartitionId(i)];
+        float x=dot(p,herdX.xyz)+herdX.w,z=dot(p,herdZ.xyz)+herdZ.w;
+        const float t=herdClock.w;
+        float flatten=0.f,remain=1.f;
+        if(herdClock.y==1.f){
+            const PrairieState history=PrairieAt(x,z,t,herdClock.x);
+            flatten=history.folded;remain=1.f-history.bare;
+        }
+        float gust=.19f+.14f*sin(.094f*x+.056f*z-1.86f*t)+.084f*sin(.29f*z-3.7f*t);
+        const float3 flow=herdX.xyz+herdZ.xyz*PrairieSlope(x);
+        float3 tip=float3(m0.y,m1.y,m2.y)*(1.f-.89f*flatten)+
+            (herdX.xyz*gust*(1.f-flatten)+flow*.77f*flatten)*scale.y;
+        tip*=max(.01f,remain);
+        m0.y=tip.x;m1.y=tip.y;m2.y=tip.z;
+    }
     uint b=slot*26u;
     uint4 r0=asuint(float4(m0,anchor.x));
     uint4 r1=asuint(float4(m1,anchor.y));
@@ -66,7 +89,15 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(valid){
         uint selected=instanceBlas[id];enabled=(selected&0x80000000u)==0;
         blas=blasAddresses[selected&0x7fffffffu];
-        if(instances[id].data.x==OASIS_GRASS_MODEL){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
+        if(instances[id].data.x==OASIS_FOREST_GRASS_MODEL){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
+        if(enabled&&herdClock.y==1.f&&instances[id].data.x==OASIS_FOREST_GRASS_MODEL){
+            const Instance plant=instances[id];
+            const float3 p=ForestAnchor(plant)+renderCenters[ForestPartitionId(plant)];
+            const float x=dot(p,herdX.xyz)+herdX.w,z=dot(p,herdZ.xyz)+herdZ.w;
+            const PrairieState history=PrairieAt(x,z,herdClock.w,herdClock.x);
+            // A destroyed root is retired once and is not animated again.
+            enabled=history.bare<1.f;
+        }
         // AS addresses are aligned; low bit records the previous instance mask.
         tagged=uint2(blas.x|(enabled?1u:0u),blas.y);
     }
@@ -80,6 +111,7 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(valid){
         uint2 previous=previousBlas[id];changed=any(tagged!=previous);
         rewrite=changed&&(all(previous==0u)||((previous.x^tagged.x)&1u)!=0);
+        if(herdClock.z!=0.f&&enabled&&instances[id].data.x==OASIS_FOREST_GRASS_MODEL){changed=true;rewrite=true;}
     }
     uint slot=0;
     if(rewrite)InterlockedAdd(localWrite,1u,slot);

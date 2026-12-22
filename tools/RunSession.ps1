@@ -148,14 +148,11 @@ try {
             if ($PlanetBenchmarkKm -gt 0) {
                 Remove-Item Env:OASIS_BIGRED_GLB, Env:OASIS_FOURTRAX_GLB, Env:OASIS_MUNICIPAL_GLB, Env:OASIS_SPX_GLB -ErrorAction SilentlyContinue
             } else {
-                if ($env:OASIS_EARTH_LEGACY -ne '1' -and $env:OASIS_KENO -eq 'chantier') {
+                $env:OASIS_FOURTRAX_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax).Model
+                if ($env:OASIS_EARTH_LEGACY -ne '1' -and (!$env:OASIS_KENO -or $env:OASIS_KENO -eq 'plage' -or $env:OASIS_KENO -eq 'chantier')) {
                     $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
-                    Remove-Item Env:OASIS_FOURTRAX_GLB -ErrorAction SilentlyContinue
                 } else {
-                    $env:OASIS_FOURTRAX_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax).Model
-                    if ($env:OASIS_EARTH_LEGACY -ne '1' -and (!$env:OASIS_KENO -or $env:OASIS_KENO -eq 'plage')) {
-                        $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
-                    } else {Remove-Item Env:OASIS_MUNICIPAL_GLB -ErrorAction SilentlyContinue}
+                    Remove-Item Env:OASIS_MUNICIPAL_GLB -ErrorAction SilentlyContinue
                 }
                 if ($env:OASIS_EARTH_LEGACY -ne '1') {
                     $env:OASIS_SPX_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle spx).Model

@@ -172,7 +172,7 @@ struct LightBvhNode {
     float3 low;uint lightIndex;
     float3 high;uint reserved;
 };
-struct Deformation {float4 axisAmplitude;float4 frequencyPhase;};
+struct Deformation {float4 axisAmplitude;float2 frequencyPhase;uint outputOffset;uint sourcePlusOne;};
 static const uint SolarPlanetCount=9u;
 cbuffer Frame:register(b0){
     row_major float4x4 vp[MaxViews];
@@ -252,6 +252,7 @@ cbuffer Frame:register(b0){
     float4 orbitalSky; // x = altitude above reference sphere, y = Earth sky enabled
     float4 riverEye[MaxViews],riverAxes[3],riverBounds;
     uint4 riverCells[640];
+    float4 prairieEye[MaxViews],prairieAlong,prairieAcross;
 #ifdef OASIS_DLSS_FRAME
     row_major float4x4 prevDlssVP[2];
     float4 dlssJitter;
@@ -797,6 +798,11 @@ float2 RayOpacity(uint instanceIndex,uint primitive,uint geometry,float2 barycen
 }
 
 
+uint SkinOffset(uint mesh){
+    StructuredBuffer<Deformation> bindings=ResourceDescriptorHeap[Deformations];
+    return bindings[mesh].outputOffset;
+}
+
 uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex a,out Vertex b,out Vertex c,bool relative=false){
     GpuInstance instance=LoadInstanceStable(RenderInstanceForRay(instanceIndex));
     StructuredBuffer<uint> indices=ResourceDescriptorHeap[
@@ -808,7 +814,8 @@ uint LoadRayTriangle(uint instanceIndex,uint primitive,uint geometry,out Vertex 
     uint ia=indices[first],ib=indices[first+1],ic=indices[first+2];
     if(instance.flags&2) {
         StructuredBuffer<Vertex> deformed=ResourceDescriptorHeap[DynamicVertices];
-        a=deformed[ia];b=deformed[ib];c=deformed[ic];
+        const uint offset=SkinOffset(instance.mesh);
+        a=deformed[ia+offset];b=deformed[ib+offset];c=deformed[ic+offset];
     } else {
         a=vertices[ia];b=vertices[ib];c=vertices[ic];
     }

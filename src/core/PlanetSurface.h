@@ -147,7 +147,7 @@ struct PlanetSurface {
         for(int x:{0,-1,1})for(int y:{0,-1,1})for(int z:{0,-1,1}){
             const auto lo=Origin()+WorldPoint{double(key.x+x)*Step,double(key.y+y)*Step,double(key.z+z)*Step};
             if(!Intersects(lo,Step))continue;
-            Polygon(lo,hit);
+            Polygon(lo,hit,Step,&q);
             if(result)return result;
         }
         return {};
@@ -372,7 +372,7 @@ private:
         }
     }
 
-    template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step)const{
+    template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step,const WorldPoint* radial=nullptr)const{
         constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
         const auto cross=[](WorldPoint a,WorldPoint b){
@@ -409,19 +409,41 @@ private:
         // Shared edges make the same decision in both neighbouring cells.
         const bool lakes=side==Step&&EarthFreeRoam()&&KenogamiHasWorks()&&
             Distance2(center-body.center-KenogamiSurvey::Works().center)<320.*320.;
+        const bool sweni=side==Step&&EarthFreeRoam()&&SweniFrame().contains(center-body.center)&&
+            SweniFrame().local(center-body.center).norm()<180.;
         for(unsigned j=2;j<n;++j){
-            if(lakes){
-                const auto& site=KenogamiSurvey::Works();
+            if(lakes||sweni){
                 const auto refine=[&](auto&& self,WorldPoint a,WorldPoint b,WorldPoint c,int depth)->void{
-                    if(depth==3){emit(a,b,c);return;}
+                    // Midpoints and terrain warping only move radially. A ray
+                    // outside the parent's cone cannot intersect a child.
+                    // Keep boundary rays in both branches, in native order.
+                    if(radial){
+                        const auto d=*radial-body.center;
+                        const auto u=b-a,w=c-a,r=*radial-a;
+                        const double det=dot(d,cross(u,w));
+                        const double s=dot(d,cross(r,w)),t=dot(d,cross(u,r));
+                        const double eps=std::abs(det)*1.e-8+4.; // m^3, includes planetary-coordinate rounding
+                        if(det>0.?(s< -eps||t< -eps||s+t>det+eps):
+                                  (s>eps||t>eps||s+t<det-eps))return;
+                    }
+                    if(depth==(sweni?5:3)){emit(a,b,c);return;}
                     const WorldPoint v[]{a,b,c};
                     WorldPoint m[3];
                     unsigned mask=0;
                     for(int k=0;k<3;++k){
                         const auto mid=(v[k]+v[(k+1)%3])*.5;
-                        const auto delta=mid-body.center-site.center;
-                        const double s=EarthGeo::Dot(delta,site.along),n0=EarthGeo::Dot(delta,site.across);
-                        if(std::abs(s-35.)<175.-depth*12.&&std::abs(n0)<100.-depth*16.){
+                        bool split=false;
+                        if(sweni){
+                            const auto q=SweniFrame().local(mid-body.center);
+                            const double guard=11.+38./double(1u<<depth);
+                            split=std::abs(q.x)<52.+guard&&std::abs(q.z)<22.+guard;
+                        }else{
+                            const auto& site=KenogamiSurvey::Works();
+                            const auto delta=mid-body.center-site.center;
+                            const double s=EarthGeo::Dot(delta,site.along),n0=EarthGeo::Dot(delta,site.across);
+                            split=std::abs(s-35.)<175.-depth*12.&&std::abs(n0)<100.-depth*16.;
+                        }
+                        if(split){
                             mask|=1u<<k;m[k]=body.Surface(mid);
                         }
                     }

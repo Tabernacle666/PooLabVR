@@ -24,9 +24,10 @@ struct EarthEnvironment {
         const auto set=[&](F f,A a){flora=f;fauna=a;};
         if(biome==0)return set(F::Marine,A::Marine);
         if(biome==16)return set(F::Aquatic,A::Freshwater);
-        if(biome==15)return set(F::None,A::Polar);
+
         if(soil==EarthFacies::Strand)return set(F::Dune,A::Shore);
         if(soil!=EarthFacies::Native)return set(F::Lichen,A::Mountain);
+        if(biome==15)return set(F::None,A::Polar);
         if(biome==14)return set(F::Mangrove,A::Estuary);
         if(biome==9)return set(F::Reed,A::Wetland);
         if(biome==11||koppen>=29)return set(F::Tundra,A::Polar);

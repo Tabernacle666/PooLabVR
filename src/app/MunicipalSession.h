@@ -115,11 +115,11 @@ class MunicipalSession {
         PosePart("Lever2",18*d.valve[5]);PosePart("Lever3",18*d.valve[6]);
         PosePart("Lever4",18*d.valve[0],0,14*d.valve[1]);
         PosePart("Lift",d.lift);
-        const auto b=d.blade?P{0,2.65,.42}:d.B();
+        const auto b=d.blade?P{0,D::RackForward,.42}:d.B();
         Place("Bucket",b,d.tilt,0,d.blade);
         const double frontFraction=d.front.volume/.89;
         Place("FrontFill",b.Arm(0,-.2985*(1.-frontFraction),d.tilt),d.tilt,0,d.blade,frontFraction);
-        Place("Plow",d.blade?d.B():P{0,2.65,.41},0,d.plowYaw,!d.blade);
+        Place("Plow",d.blade?d.B():P{0,D::RackForward,.41},0,d.plowYaw,!d.blade);
         Place("Grader",{0,-2.39,d.box?d.grader:.42},0,0,!d.box);
         Place("Carrier",D::C,0,0,d.box);
         Place("Swing",D::C,0,d.swing,d.box);
@@ -223,7 +223,7 @@ public:
         north=heading=parkForward=forward*cos(p.yaw)+p.right*sin(p.yaw);
         east=parkRight=KenogamiSurvey::BankRight(up,heading);
         // Keep the unattached implements off the reversing lane.
-        depot=surface.RadialContact(home+parkRight*8.).value_or(home+parkRight*8.);
+        depot=surface.RadialContact(home+parkRight*D::RackRight).value_or(home+parkRight*D::RackRight);
         SelectGround();
         if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(depot))depot=*floor;
         Animate();
@@ -324,7 +324,7 @@ public:
         return {float(d.rpm),load,load,.77f};
     }
     BigRedTelemetry Telemetry()const{
-        return {float(d.rpm),d.speed<-.04?0:d.speed>.04?2:1,Running(),float(d.speed),float(d.pitch),0,0,false,Seated(),false,float(d.front.volume/.89)};
+        return {float(d.rpm),d.speed<-.04?0:d.speed>.04?2:1,Running(),float(d.speed),float(d.pitch),0,0,false,Seated(),false,float(d.front.volume/.89),d.blade};
     }
 };
 }

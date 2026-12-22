@@ -1,6 +1,7 @@
 #include "GraphicsInternal.h"
 #include "Fireflies.h"
 #include "EarthAtlas.h"
+#include "FaunaFlight.h"
 #include "PlanetReception.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
@@ -728,6 +729,19 @@ float Halton(uint32_t index,uint32_t base){
             const auto sample=uint32_t(frameNumber%phases)+1u;
             c.dlssJitter={Halton(sample,2)-.5f,Halton(sample,3)-.5f,0.f,0.f};
         }
+        c.prairieAlong={};c.prairieAcross={};
+        if(xr.input.lamarActive&&continentalForest){
+            const LamarValley valley;
+            const auto center=continentalForest->BodyCenter();
+            c.prairieAlong={float(valley.along.x),float(valley.along.y),float(valley.along.z),float(Lamar::population)};
+            c.prairieAcross={float(valley.across.x),float(valley.across.y),float(valley.across.z),float(xr.input.herdTime)};
+            for(uint32_t view=0;view<xr.viewCount;++view){
+                const auto& ep=xr.eyes[view];
+                const auto point=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-center;
+                const auto q=valley.Local(point);
+                c.prairieEye[view]={float(q.x),float(q.z),float(Planet::Radius/EarthGeo::Dot(point,valley.up)),0.f};
+            }
+        }
         c.riverBounds={};
         if(const auto& image=xr.input.river){
             c.riverBounds=image->bounds;
@@ -1262,6 +1276,28 @@ float Halton(uint32_t index,uint32_t base){
             // survey palette for ordinary grass and all benchmark modes.
             continentalRay.fogOptics[2]=float(std::fmod(xr.input.floraTime,6.283185307179586));
             continentalRay.fogOptics[3]=ReceptionHasCrops()?xr.input.cropDormancy:-1.f;
+            if(SweniFrame().contains(player-continentalForest->BodyCenter(),1200.)){
+                continentalRay.fogOptics[3]=-2.f;
+                const auto local=SweniFrame().local(player-continentalForest->BodyCenter());
+                const auto wind=[](float* v,WorldPoint a,double d){
+                    v[0]=float(a.x);v[1]=float(a.y);v[2]=float(a.z);v[3]=float(d);
+                };
+                wind(continentalRay.herd[0],SweniFrame().east,local.x);
+                wind(continentalRay.herd[1],SweniFrame().north,local.z);
+                wind(continentalRay.herd[2],{0.,2.,0.},std::floor(xr.input.faunaTime*24.)/24.);
+            }else if(xr.input.lamarActive){
+                const LamarValley valley;
+                const auto p=valley.Local(player-continentalForest->BodyCenter());
+                if(std::abs(p.x)<26000.&&std::abs(p.z)<3500.){
+                    const auto axis=[](float* v,WorldPoint a,double d){
+                        v[0]=float(a.x);v[1]=float(a.y);v[2]=float(a.z);v[3]=float(d);
+                    };
+                    axis(continentalRay.herd[0],valley.along,p.x);
+                    axis(continentalRay.herd[1],valley.across,p.z);
+                    axis(continentalRay.herd[2],{double(Lamar::population),1.,0.},
+                         std::floor(xr.input.herdTime*24.)/24.);
+                }
+            }
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
             const auto lightPosition=daylight>0.f?sceneSun:lunarPosition;
@@ -1279,7 +1315,10 @@ float Halton(uint32_t index,uint32_t base){
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
-            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player);
+            WorldPoint destination{};
+            if(xr.input.faunaStation)destination=continentalForest->BodyCenter()+FaunaFlight::Hill();
+            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player,
+                xr.input.faunaStation?&destination:nullptr);
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){

@@ -296,10 +296,18 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));
     // The formerly empty cells carry a separate stable botanical ID range.
     // Darker, waxy short grass: appearance only, no additional ray or terrain pass.
-    const bool lowGrass=i.data.x==OASIS_GRASS_MODEL&&(i.data.w&0x80000000u)!=0u;
-    if(shade&&i.data.x==OASIS_GRASS_MODEL&&fogOptics.w>=0.f){
+    const bool lowGrass=i.data.x==OASIS_FOREST_GRASS_MODEL&&(i.data.w&0x80000000u)!=0u;
+    if(shade&&i.data.x==OASIS_FOREST_GRASS_MODEL&&fogOptics.w< -1.5f&&(i.data.w&63u)==21u){
+        const float luma=dot(texel.rgb,float3(.23,.66,.11));
+        float ripe=saturate(.83f*a.position.y+.22f);
+        texel.rgb=lerp(float3(.24,.15,.047),float3(.78,.54,.19),ripe)*clamp(luma*3.1f,.31,1.36);
+        roughness=.78f;
+    }else if(shade&&i.data.x==OASIS_FOREST_GRASS_MODEL&&fogOptics.w!=-1.f){
         uint rgb=0;
-        switch(i.data.w&31u){
+        switch(i.data.w&63u){
+#define BIOME(id,color,bed) case (32+id): rgb=color; break;
+#include "../src/core/EarthBiomes.inc"
+#undef BIOME
 #define COVER(id,name,color,bed) case id: rgb=color; break;
 #include "../src/core/EarthCover.inc"
 #undef COVER
@@ -309,7 +317,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
         const float3 stem=ForestAnchor(i)+ForestRotate(i,local*ForestScale(i));
         const float gust=sin(dot(stem,float3(.57f,.21f,.31f))-2.f*fogOptics.z);
         const float grain=clamp(3.f*dot(texel.rgb,float3(.25,.65,.10)),.42,1.34);
-        texel.rgb=lerp(tint*tint,float3(.41,.29,.14),fogOptics.w)*grain*(1.f+.085f*gust);
+        texel.rgb=lerp(tint*tint,float3(.41,.29,.14),saturate(fogOptics.w))*grain*(1.f+.085f*gust);
     }else if(lowGrass&&shade){texel.rgb*=float3(.64,.78,.59);roughness=min(roughness,.34);}
     HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;
     result.roughness=roughness;result.transmission=living?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;

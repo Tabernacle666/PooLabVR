@@ -40,6 +40,10 @@ struct KenogamiSurvey {
                    (std::abs(s)<27.+buffer&&std::abs(n+26.)<22.+buffer);
         }
         WorldPoint At(double s,double n)const{return center+along*s+across*n;}
+        WorldPoint FourTrax()const{
+            const auto p=At(13.,-19.);
+            return p*(Planet::Radius/p.Length());
+        }
         WorldPoint Forward()const{return across;}
         WorldPoint Right()const{return along;}
         WorldPoint Machine()const{return At(-3.,-12.5);}
@@ -131,12 +135,6 @@ struct KenogamiSurvey {
         };
         static const auto ab=cross(a,b),bc=cross(b,c),ca=cross(c,a);
         return EarthGeo::Dot(ab,p)<=0.&&EarthGeo::Dot(bc,p)<=0.&&EarthGeo::Dot(ca,p)<=0.;
-    }
-    static float ForestShare(const EarthSample& geo,bool localWood,float grove){
-        const auto share=geo.ConiferShare();
-        if(!localWood||!KenogamiHasWorks())return share;
-        // Keep the local mixed-wood recipe inside the surveyed woodland.
-        return std::clamp(.3f*(share>0.f?share:.35f)+.18f+.5f*grove,.28f,.91f);
     }
     static bool InTriangle(EarthGeo::Coord q){
         return InArea(EarthGeo::Direction(q.lat,q.lon));

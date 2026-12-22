@@ -1,5 +1,7 @@
 #pragma once
 #include "WorldCoordinates.h"
+#include "Sweni.h"
+#include "Lamar.h"
 #include "EarthBiomes.h"
 #include "EarthEnvironment.h"
 #include "WaterSurvey.h"
@@ -41,6 +43,26 @@ struct EarthGeo {
     static WorldPoint Direction(double lat,double lon){
         const auto p=lat*Rad,l=lon*Rad;const WorldPoint e{std::cos(p)*std::cos(l),std::cos(p)*std::sin(l),std::sin(p)};
         return {Dot(e,East()),Dot(e,Up()),Dot(e,North())};
+    }
+};
+inline const Sweni::Frame& SweniFrame(){
+    static const Sweni::Frame f{EarthGeo::Direction(Sweni::latitude,Sweni::longitude),
+        EarthGeo::LongitudeEast(Sweni::longitude),EarthGeo::Direction(Sweni::latitude+90.,Sweni::longitude)};
+    return f;
+}
+struct LamarValley {
+    WorldPoint up=EarthGeo::Direction(Lamar::latitude,Lamar::longitude);
+    WorldPoint east=EarthGeo::LongitudeEast(Lamar::longitude);
+    WorldPoint north{east.y*up.z-east.z*up.y,east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x};
+    // Follow the valley towards the southeast.
+    WorldPoint along=east*.8-north*.6,across=east*.6+north*.8;
+    WorldPoint Relative(double x,double z)const{
+        const auto p=up*Planet::Radius+along*x+across*z;
+        return p*(Planet::Radius/p.Length());
+    }
+    WorldPoint Local(WorldPoint relative)const{
+        const double k=Planet::Radius/std::max(1.,EarthGeo::Dot(relative,up));
+        return {k*EarthGeo::Dot(relative,along),relative.Length()-Planet::Radius,k*EarthGeo::Dot(relative,across)};
     }
 };
 struct KenogamiLaunch {
@@ -118,13 +140,15 @@ struct EarthSample {
         if(land==EarthCover::WoodEdge)return .38f;
         if(land!=EarthCover::None||Regional())return 0.f;
         switch(biome){case 1:case 2:case 3:case 4:case 5:case 6:return 1.f;
-        case 7:return .28f;case 8:return .12f;case 9:return .18f;case 10:return .08f;
-        case 11:return .04f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
+        case 7:return .28f;case 8:return .002f;case 9:return .18f;case 10:return 0.f;
+        case 11:return 0.f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
     }
-    // This catalogue has only juvenile fir and spruce. No generic mix
-    // in savanna, tropical forest, open land or unsurveyed mixed forest.
-    float ConiferShare()const{return (biome==5||biome==6)&&TreeWeight()>0.f?.99f:0.f;}
-    bool Grass()const{return Bed()==EarthBed::Herbe||Bed()==EarthBed::Mousse;}
+    float HardwoodShare()const{return biome==5||biome==6||biome==11?.01f:biome==3?.1f:biome==1?.995f:.65f;}
+    bool Grass()const{
+        if(facies!=EarthFacies::Native||Water())return false;
+        return Bed()==EarthBed::Herbe||Bed()==EarthBed::Mousse||
+            (land==EarthCover::None&&!Regional()&&(biome==7||biome==9||biome==10||biome==12));
+    }
 };
 class EarthAtlas {
     friend struct EarthCartography;
@@ -251,6 +275,27 @@ class EarthAtlas {
         }
         if(g.riverIds.size()!=streams)throw std::runtime_error("TERRE: bad river index");
         maxHeight_=std::max(maxHeight_,double(*std::max_element(g.heights.begin(),g.heights.end())));
+        // The source pack marks every cell over 4500 m as snow, even bare
+        // mountains. Refine only nonpolar uplands, in the grid shared by
+        // MG2, material cuts, soil and vegetation. Preserve mapped ice caps.
+        for(unsigned y=g.h/6;y<g.h-g.h/6;++y)for(unsigned x=0;x<g.w;++x){
+            const auto k=y*g.w+x;
+            if(g.biomes[k]!=15)continue;
+            const auto climate=environment_.climate[(y/5)*4320+x/5];
+            if(!climate||climate==30)continue;
+            // Same 3x3 relief thresholds as the crust compiler. Very rugged
+            // cells can expose rock even when the coarser regolith estimate
+            // describes the valley floor. Talus requires additional evidence.
+            int low=g.heights[k],high=low;
+            for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
+                const int h=g.heights[(y+j)*g.w+(x+g.w+i)%g.w];
+                low=std::min(low,h);high=std::max(high,h);
+            }
+            const unsigned rock=environment_.rock[(y/3)*7200+x/3];
+            const bool shallow=rock&&rock<=93;
+            if(high-low>=900)g.biomes[k]|=96;
+            else if(high-low>=450&&(shallow||(climate>=4&&climate<=7)))g.biomes[k]|=64;
+        }
         world_=std::move(g);
     }
     uint64_t fingerprint_=14695981039346656037ull;
@@ -346,6 +391,35 @@ public:
 private:
     EarthSample Base(EarthGeo::Coord c,bool resolveRiver)const{
         auto s=world_.At(c,resolveRiver);
+        if(Sweni::NearSweni(c.lat,c.lon)){
+            const auto a=SweniFrame().local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
+            if(std::hypot(a.x,a.z+35.)<260.){
+                const double d=Sweni::bank(a);
+                s.height=float(Sweni::elevation(a,s.height));
+                s.biome=7;s.facies=EarthFacies::Native;s.riverAxis=false;
+                // Water has its own free surface. Keep the substrate physically
+                // addressable and keep the dry bank out of the ocean shader.
+                if(d> -1.6){
+                    if(a.x< -7.)s.land=EarthCover::QuarrySand;
+                    else if(a.x<12.)s.land=EarthCover::PeatCap;
+                    else {s.land=EarthCover::None;s.biome=14;}
+                }else s.land=Sweni::edge(a)?EarthCover::WoodEdge:EarthCover::FieldDry;
+                return s;
+            }
+        }
+        if(!s.Water()&&!s.Ice()&&Lamar::population&&std::abs(c.lat-Lamar::latitude)<.25&&std::abs(c.lon-Lamar::longitude)<.39){
+            static const LamarValley valley;
+            const auto p=valley.Local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
+            if(std::abs(p.x)<26000.&&p.z> -750.&&p.z<Lamar::width+700.){
+                // Only the lookout changes the atlas elevation. Keep the actual mountain relief.
+                s.height+=float(Lamar::Knoll(p.x,p.z));
+                s.biome=8;s.facies=EarthFacies::Native;s.riverAxis=false;
+                const double edge=12.+7.*std::sin(p.x*.042);
+                if((p.z< -edge&&std::abs(p.x)>112.)||p.z>Lamar::width+edge)s.land=EarthCover::Woodland;
+                else s.land=Lamar::Dry(p.x,p.z)>.88?EarthCover::Exposed:EarthCover::Open;
+                return s;
+            }
+        }
         if(Kenogami::Inside(c.lat,c.lon)){
             const auto col=lakes_.Query(c.lat,c.lon);
             s.height=float(std::lerp(double(s.height),col.elevation,col.blend));
@@ -405,6 +479,9 @@ private:
     }
 public:
     const Kenogami& Hydrography()const{return lakes_;}
+    uint8_t Climate(EarthGeo::Coord c)const{
+        return environment_.climate[EarthEnvironmentGrid::Cell(12,c.lon+180.,90.-c.lat)];
+    }
     EarthEnvironment EnvironmentAt(EarthGeo::Coord c)const{
         const auto s=At(c);
         return environment_.Query(c.lon+180.,90.-c.lat,s.biome,s.facies,s.riverAxis);
@@ -450,7 +527,9 @@ public:
             c.lon+dlon>=-74.03&&c.lon-dlon<=-73.42)return true;
         return false;
     }
-    bool MayContainVegetation(WorldPoint relative,double radius)const{return MayContainLand(relative,radius,true);}
+    bool MayContainVegetation(WorldPoint relative,double radius)const{
+        return SweniFrame().contains(relative,radius)||MayContainLand(relative,radius,true);
+    }
 };
 inline std::unique_ptr<const EarthAtlas> ActiveEarthAtlas;
 namespace MarineSurvey {

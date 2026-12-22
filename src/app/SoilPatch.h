@@ -189,8 +189,17 @@ private:
     std::function<FieldMaterial(int64_t,int64_t)> fieldProvider_;
     std::function<FieldMaterial(SoilCellKey)> cellProvider_;
     // Negative values leave the original field recipe untouched.
+    std::function<double(SoilCellKey)> marshDepth_;
+    // Cumulative root work, expressed as a fraction of the fracture energy.
+    // The provider integrates traffic in space and time, not per rendered frame.
+    std::function<double(SoilCellKey)> traffic_;
     std::function<double(SoilCellKey,bool)> river_;
     void ConditionBed(SoilCellKey k,SoilColumn& c)const{
+        if(traffic_&&c.rooted&&c.cover==SoilCover::Grass){
+            const double fracture=ContactRoot(c.cover).fractureJm2;
+            c.coverWorkJm2=std::max(c.coverWorkJm2,traffic_(k)*fracture);
+            if(c.coverWorkJm2>=fracture)c.rooted=false;
+        }
         if(!river_||!c.layered||c.thicknessM<=c.looseM)return;
         const double wet=river_(k,true);
         if(wet<0.)return;
@@ -242,7 +251,7 @@ private:
         // Three 10 cm cells over rigid support. Once exposed, the base
         // uses ordinary firm tyre friction without a second mobile layer.
         case FieldMaterial::PlanetMud:c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
-        case FieldMaterial::PlanetMarsh:c.thicknessM=.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
+        case FieldMaterial::PlanetMarsh:c.thicknessM=marshDepth_?marshDepth_(k):.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
         case FieldMaterial::PlanetSand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
         case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.60;c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
@@ -467,6 +476,8 @@ public:
         if(river_&&river_(k,false)>=0.)return false;
         return depth_?depth_(k)>0.f:FieldAt(k)==FieldMaterial::Water;
     }
+    void SetTraffic(std::function<double(SoilCellKey)> f){traffic_=std::move(f);}
+    void SetMarshDepth(std::function<double(SoilCellKey)> f){marshDepth_=std::move(f);}
     void BindRiver(std::function<double(SoilCellKey,bool)> sample){river_=std::move(sample);}
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{
         if(river_&&river_(k,true)>=0.)return FieldMaterial::PlanetMud;
