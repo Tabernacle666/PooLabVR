@@ -4,6 +4,14 @@
 #include <numbers>
 
 namespace OASIS::VehicleLab {
+struct MunicipalStick {
+    bool engaged{},orbit{};
+    bool Route(double x,double y,double left,double right,bool external){
+        if(std::hypot(x,y)<.08){engaged=orbit=false;return false;}
+        if(!engaged){engaged=true;orbit=external&&left>.65&&right<.25;}
+        return orbit;
+    }
+};
 struct MunicipalCommand {
     double lx{},ly{},rx{},ry{},forward{},reverse{};
     bool seat{},coupler{},cab{};
@@ -354,7 +362,7 @@ struct MunicipalDynamics : TractorChassis {
             const auto k=owner.key;
             // Use the donor column, not a smoothed vertex shared with
             // neighbours. Otherwise a narrow cut can mine below the teeth.
-            const double buried=r.Ground(p)+patch.SurfaceDelta(k)-Y(edge);
+            const double buried=r.Support(p)+patch.SurfaceDelta(k)-Y(edge);
             const double submerged=patch.WaterDepth(k)+std::min(0.,buried);
             if(submerged>0.){
                 if(world&&splashDelay[back]<=0.){
@@ -376,16 +384,20 @@ struct MunicipalDynamics : TractorChassis {
             }
             if(buried<=0.)continue;
             const auto material=patch.Read(k);
-            if(material.thicknessM<=0.)continue;
+            const bool bonded=material.thicknessM<=0.;
+            const double depth=bonded?patch.RemainingPavement(k,material):Matter::SoilPatch::ActiveDepth(material);
+            if(depth<=0.)continue;
             const auto& h=Matter::SoilPatch::ActiveHistory(material);
             // With the cutting edge level, skim compacted gravel. Curl
             // down deliberately to excavate it. Loose stock remains movable.
             if(!back&&(blade||tilt>=0.)&&Matter::SoilPatch::PackedGravel(material))continue;
             const double snow=h.snowFraction;
-            const double resistancePa=std::lerp(h.gravelFraction>.5?165000.:105000.,12000.,snow);
-            work+=resistancePa*std::min(buried,Matter::SoilPatch::ActiveDepth(material))*width/n;
-            const double exposed=Matter::SoilPatch::ActiveDepth(material);
-            const double cut=std::min({buried,stroke*(1.55+3.*snow),force/(width*resistancePa),exposed});
+            const double resistancePa=bonded?patch.CutPressure(k):std::lerp(h.gravelFraction>.5?165000.:105000.,12000.,snow);
+            work+=resistancePa*std::min(buried,depth)*width/n;
+            // Loader lip vs. narrow backhoe teeth. A plough never fractures pavement.
+            const double pressurePa=force/(width*(back?.012:.020));
+            if(bonded&&(!payload||pressurePa<resistancePa))continue;
+            const double cut=std::min({buried,stroke*(bonded?.55:1.55+3.*snow),force/(width*resistancePa),depth});
             double taken=0.;
             if(payload){
                 const double liquid=payload->volume*payload->mix.waterFraction;
@@ -399,7 +411,7 @@ struct MunicipalDynamics : TractorChassis {
                 }
                 const double room=std::min({cut,(capacity-payload->volume)/area,(kg-payload->mass)/(area*2150.)});
                 if(room>0.){
-                    const auto parcel=patch.Extract(k,room);
+                    const auto parcel=patch.Excavate(k,room,pressurePa);
                     payload->Load(parcel,area);
                     taken=parcel.thicknessM;
                     if(sample)bite.Load(parcel,area);
@@ -478,8 +490,10 @@ struct MunicipalDynamics : TractorChassis {
         for(auto& t:biteDelay)t-=dt;
         const double oldLegs=legs;
         const auto before=Edge(),teeth=Teeth();
-        const auto previous=Chart(before);
+        const auto oldEdge=Chart(before),oldTip=Chart(teeth);
+        const auto previous=oldEdge;
         const double oldAngle=yaw+(blade?plowYaw*R:0.);
+        const double edgeHeight=Y(before),tipHeight=Y(teeth);
         shockAge+=dt;shock*=exp(-dt*14.);
         pressure=0.;
         if(c.cab||c.coupler)c.lx=c.ly=c.rx=c.ry=0;
@@ -544,9 +558,13 @@ struct MunicipalDynamics : TractorChassis {
             Axis(4,stick,-c.ly,42,2,103,dt);
             Axis(5,boom,-c.ry,26,-47,69,dt);
             Axis(6,curl,-c.rx,64,-103,62,dt);
-            const auto at=Chart(Teeth());
-            const auto floor=r.Ground(at)+r.patch.SurfaceDelta(r.patch.Key(at));
-            const double depth=r.patch.Read(r.patch.Key(at)).thicknessM;
+            auto at=Chart(Teeth());
+            auto* owner=world?world->Resolve(r,at):&r;
+            if(!owner){owner=&r;at=Chart(Teeth());}
+            const auto k=owner->patch.Key(at);
+            const auto floor=owner->Support(at)+owner->patch.SurfaceDelta(k);
+            const auto column=owner->patch.Read(k);
+            const double depth=column.thicknessM+std::min(.045,owner->patch.RemainingPavement(k,column));
             const auto minimum=std::max(height-ratedReachM,floor-(rear.volume>=.19999?.055:depth+.01));
             if(Y(Teeth())<minimum&&Y(Teeth())<Y(teeth)){
                 boom=oldBoom;stick=oldStick;curl=oldCurl;swing=oldSwing;
@@ -560,6 +578,12 @@ struct MunicipalDynamics : TractorChassis {
         if(legs>0&&legs<1)pressure=.6;
         if(world&&(endStops&3u)&&!blade)Jolt(*world,r,Edge(),front,false);
         if(world&&(endStops&0x78u)&&!box)Jolt(*world,r,Teeth(),rear,true);
+        if(world&&world->PoolSite()){
+            if((digging&&world->StrikePool(r,oldTip,tipHeight,Chart(Teeth()),Y(Teeth())))||
+               (mobile&&world->StrikePool(r,oldEdge,edgeHeight,Chart(Edge()),Y(Edge())))){
+                ++strike;shockAge=0.;shock=.86;
+            }
+        }
         const auto travel=[](Point p){return std::hypot(p.x,p.f,p.h);};
         if(mobile){
             Cut(r,Edge(),blade?2.5:2.08,blade?plowYaw:0.,travel(before-Edge())+std::max(0.,speed)*dt,

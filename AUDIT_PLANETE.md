@@ -1,6 +1,6 @@
 # OASIS · État de la planète au 22 décembre 2026
 
-**Candidat de travail après le raccord du survol.** Le trajet Sweni → Lamar passe avec le fond marin. La généralisation des lacs sans sondage reste en attente. Le candidat descend de `408821f` via `6db58c9`. La branche `main` est restée sur `e331e8a`. Les sept visites ne cohabitent pas encore et la tenue de 72 Hz reste à mesurer.
+**Candidat commun du 22 décembre.** La plage ouest de Kénogami reste le départ à pied. Les vérifications ci-dessous portent sur le code et les données terrestres. Il reste à réunir les sept visites et à mesurer les temps en casque.
 
 ## Ce qui a avancé
 
@@ -11,10 +11,10 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 | Moteur `09a0056` | Poussée godet plein, attelage sur place, FourTrax de chantier, retrait des conifères | Repris avec l'hydraulique du candidat. Tests plage, rivière et poussée réussis. Seule équipe ayant avancé depuis `408821f`. |
 | Faune `73b53f3`, `fd76474` | Espacement des bisons, usure cumulée du sol, rive de Sweni, dispersion des lionnes | Deux lieux et survol raccordés. Tests de sol, de comportement, de trajectoire et de mise au repos réussis. Rendu à vérifier en casque. |
 | Marine `cd8b6af`, `9cea0d6` | Océan géographique, sommeil des squelettes, dégagement de la baleine | Déjà dans `408821f`. Géométrie et répartition vérifiées. Visite guidée des Fidji à raccorder. |
-| Aventure `2310aa6`, `58b71fb` | Articulations du 90, ressorts, ponts, boue et optiques | Branche seule. Fermeture des articulations, conduite et radio testées séparément. Coût VR à mesurer. |
+| Aventure `2310aa6` | Articulations du 90, ressorts, ponts, boue et optiques | Mac-Mac et radio intégrés dans `9365fb3`. Conduite, articulations et CB testées. Temps en casque à mesurer. |
 | Capacités `62542ac` | Propagation entre branches d'un feuillu, braises, extinction, cendres | Le [chantier déplacé avec combustion](https://github.com/Tabernacle666/PooLabVR/commit/66c509e7692c33df8dabd6c8fbbc25b8e266c484) reprend les six fichiers de déplacement de `c0a7c65` sur `62542ac`. Les tests de combustion, de fumée et de chantier passent sur ce même arbre Git. Ce montage séparé conserve le vieux catalogue. Seuls les comportements compatibles pourront rejoindre la planète. |
-| Urbanisme `5a1f2b4` | Aucun changement dans cet intervalle | Services et piscine validés séparément. Les rues, les bâtiments et le bassin complet restent à raccorder. |
-| Véhicules `721cb8f` | Aucun changement dans cet intervalle | Essai routier réussi sur la branche. Sélection de rive et traversée maritime testées sur le candidat. La route, son quai et son parc automobile restent à raccorder. FL Studio exclu. |
+| Urbanisme `5a1f2b4` | Piscine, bras et caméra indépendants | Bloc de Montréal relié à la route. Terrassement, piscine et mobilier vérifiés par calcul. Inspection des bâtiments, du réseau électrique et des commandes en casque à faire. |
+| Véhicules `721cb8f` | Tracé canadien | Profil et chaussée raccordés. Essais de rive et de traversée maritime sur le fond commun. Quai, desserte des dépôts et parc automobile à vérifier. FL Studio exclu. |
 
 ## Raccords vérifiés sur le candidat commun
 
@@ -23,10 +23,14 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 3. **Eau à Sweni.** Au centre, la surface, l'atlas et la SPX donnent tous 25 cm contre 0 auparavant pour les deux dernières lectures. Profondeur maximale du maillage de 1,48 m. Sur trois points, la coque lit la hauteur de la surface au-dessus des triangles à 1 mm près. Les trois sols restent déformables. La rive ouest a perdu le code de carrière et la mare est exclue des mises à l'eau.
 4. **Motomarine.** Le sélecteur utilise la colonne physique du jeu. Depuis une rive sèche, il teste les dégagements de la coque de Véhicules, puis cherche un axe de départ dégagé sur 100 m. Ce dernier contrôle échantillonne l'atlas tous les 4 m. Il reste à vérifier les obstacles plus fins. Un rayon par mise à jour, 24 directions au maximum par recherche, reprise après 4 m et maintien de l'engin dans les 115 m. Sur la plage de Kénogami le test indépendant retrouve deux fois un point à 5,04 m avec 1,02 m d'eau. En jeu le point d'amarrage d'origine reste prioritaire. La session réutilise le modèle chargé et conserve les états des engins conduits jusqu'à la réinitialisation explicite. Tester en casque le retour à plusieurs embarcations.
 5. **Détroit de Géorgie.** Avec le départ de Véhicules et le fond du candidat, la coque trouve 76,484 m d'eau au départ. À 120 pas de physique par seconde, le même trajet rectiligne vers l'ouest mène à l'échouage après 54 300,469 m, contre environ 54 327 m sur la branche. Dix secondes plus tard, vitesse et poussée nulles. Ce contrôle isole la propulsion et l'échouage. Il ne valide ni l'accès au quai routier ni la conduite en casque.
+6. **Lacs non sondés.** Le profil de rive et le relief fournissent une estimation commune au terrain, à la motomarine et aux dépôts. Sur 51 rives sèches, les profondeurs calculées à 100 m vont de 11,05 à 22,03 m. Quatre mises à l’eau sur quatre et un dépôt de 20 cm ont été vérifiés. Les profils locaux conservent la priorité.
+7. **Montréal.** La bretelle de 370,34 m rejoint le boulevard sur le sol existant. Aucune interruption sur 441 points, contrôle des colonnes tous les dix points et pente maximale de 1,37 %. Les 140 lampadaires, poteaux et bornes examinés laissent la chaussée libre. La pépine utilise le même modèle que le chantier du lac. Le mobilier est ancré au relevé municipal indépendamment du lieu de départ.
+8. **Canada.** Les 4 827,25 km suivent la ligne de Véhicules. Les approches sèches regroupent les 80 franchissements initiaux en 73 ensembles de tabliers couvrant 471,79 km. Les 145 extrémités côté terre ont un écart maximal de 4 mm sur l’axe du maillage fin. Le dernier ouvrage arrive à l’eau. Pente de calcul maximale de 6 %. Les 3 851 points mouillés à 40 m de part et d’autre conservent le fond. Sur l’axe, la hauteur libre échantillonnée tous les 5 m va de 3,29 à 361,29 m. Le cas haut correspond à la rive à 373 m près de 47,211° N et 70,652° O. Inspection du raccord latéral, des supports et du quai encore requise.
+9. **Interaction entre sols.** Le dépôt sur une dalle reste meuble. La berge garde sa règle de mélange. Les deux poussées du FourTrax à Kénogami rendent les mêmes gains de 0,3346 et 0,1911 m³ dans le chenal qu’avant Urbanisme. Le premier essai donne un débit aval de 72,16 % du débit initial.
 
 ## Raccords encore ouverts
 
-1. **Lacs sans sondage.** La branche Véhicules fournit généralement 12 m à toute eau, ce qui contredit le fond commun. Cette valeur reste exclue du candidat. Sans profondeur suffisante, aucune apparition. Le choix d'une estimation depuis la rive et le relief doit s'appliquer aussi au sol, à la navigation et à la visibilité sous l'eau.
+1. **Ponts et terre ferme.** Inspecter la chaussée depuis la voiture et la coque. La longueur et la hauteur des ouvrages résultent du tracé de jeu et du relief de l’atlas. Le contrôle de hauteur ne prouve ni la navigabilité de chaque passe ni la qualité visuelle des structures.
 2. **Chantier des Forges.** Le montage séparé garde douze piles sur 10 000 m² et le test de gravier et de sable conserve le volume. La combustion reste liée aux deux arbres. Vérifier les coordonnées des foyers et leurs effets dans le même environnement graphique que le reste de la planète.
 3. **Boucle de voyage.** Il existe une liaison Sweni → Lamar. Elle préconstruit 408 coupes de terrain. Ne pas multiplier ces coupes par toutes les paires de lieux. Séparer le choix de destination, le déplacement, la préparation de l'arrivée et la reprise des commandes. Préserver l'heure, le temps, les interactions et le point d'approche de chaque visite. Garder la plage ouest à pied au lancement et tester le retour libre dans chaque sens.
 
@@ -35,7 +39,7 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 - Le mode de départ de Kénogami rejetait les candidats d'herbe et d'arbres hors de son triangle de relevé. Les contrôles locaux sont maintenant limités à la couverture régionale. Les couleurs des cultures relevées gardent leurs identifiants. Les prairies naturelles emploient une plage distincte dans le même attribut de plante. La densité et la hauteur dépendent du biome, du climat et d'un champ spatial stable. Aucune parcelle agricole n'est déduite de la seule couleur.
 - Le catalogue continental ne contient plus que quatre recettes de feuillus. Les anciens modes chargent également des feuillus. Les indices de Sweni et des shaders ont été réaccordés. La taïga peut encore paraître trop vide. Conserver l'absence des conifères et mesurer la couverture du sous-bois.
 - L'atlas compilé attribue la neige à tout terrain au-dessus de 4 500 m. L'estimation de roche et d'éboulis réutilise le relief sur neuf cellules, le climat et la profondeur au roc. Elle exclut les régions polaires et le climat de calotte. Le relief, les couleurs et les densités restent des estimations à l'échelle de l'atlas. Elles ne constituent pas une reconstitution photographique de 1994.
-- À Lamar et Sweni, comparer les contours des prairies aménagées à ceux du biome environnant en passant du sol à l'orbite. À Montréal, rapprocher le masque des chaussées, la route canadienne, les réseaux urbains et les sols déformables. À Mac-Mac, vérifier la transition de la gorge et des pistes avec l'altitude régionale. À Trois-Rivières, le test du chantier relève encore 5 548 triangles de pancartes. Vérifier leur pertinence pour le monde commercial.
+- À Lamar et Sweni, comparer les contours des prairies aménagées à ceux du biome environnant en passant du sol à l'orbite. À Montréal, vérifier de nuit les luminaires et les raccords du réseau en approchant par la bretelle. À Mac-Mac, vérifier la transition de la gorge et des pistes avec l'altitude régionale. À Trois-Rivières, le test du chantier relève encore 5 548 triangles de pancartes. Vérifier leur pertinence pour le monde commercial.
 
 ### Mesures de couverture
 
@@ -44,7 +48,7 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 | Grille mondiale de 64 440 points | 11 783 candidats d'herbe naturelle, dont 1 778 en savane et 104 en prairie inondable | Éligibilité au semis, sans compter les brins effectivement rendus. |
 | Mongolie orientale, 45–48° N et 108–116° E | 68 291 des 68 367 cellules de steppe dépassent 65 % de probabilité de présence pour une valeur médiane du champ spatial. 17 982 cellules désertiques restent sans herbe. | Échantillon de cellules, pas une surface mesurée par satellite. |
 | Andes, 7–23° S et 78–65° O | Dans 32 026 cellules de neige initiales, 31 168 conservent la glace, 435 exposent de la roche et 423 des éboulis. | Estimation de substrat. La vérification visuelle en casque reste à faire. |
-| Eaux intérieures hors axes fluviaux et couverture locale | 0 des 158 points échantillonnés atteignent les 65 cm demandés par Véhicules. | Le film de contact de 14 cm ne décrit pas la profondeur réelle des lacs. La grille ne recense pas les petits plans d'eau. |
+| Eaux intérieures hors axes fluviaux et couverture locale | 158 points sur 158 atteignent 65 cm après estimation, contre zéro avant. | L’espace de manœuvre de la coque doit encore être testé à chaque amarrage. |
 
 Pour situer les hypothèses, voir le [zonage écologique de la FAO](https://www.fao.org/4/ad652e/ad652e20.htm), le [plan de gestion de l'eau de Mongolie](https://faolex.fao.org/docs/pdf/mon169789.pdf#page=27) et les [classes de couverture de MapBiomas Pérou](https://peru.mapbiomas.org/wp-content/uploads/sites/14/2026/02/1-ATBD-General-MapBiomas-Peru-Coleccion-3.0-EN.pdf#page=32). Les seuils du jeu sont des paramètres de simulation. Les sources du relief et du climat sont répertoriées dans [la notice de l'atlas](assets/earth/README.md).
 
@@ -64,9 +68,13 @@ Pour situer les hypothèses, voir le [zonage écologique de la FAO](https://www.
 Avec l'atlas du dépôt décompressé, lancer depuis la racine en définissant `ATLAS`. Le contrôle des squelettes utilise des plages synthétiques. Les contrôles du survol, de l'eau et de la traversée emploient l'atlas décompressé.
 
 ```sh
-for t in earth_flora earth_crust earth_material_cut kenogami_trip kenogami_works kenogami_river marine_planet marine_geometry earth_arrival sweni_site sweni_life lamar fauna_flight resident_rigs spx_berth
+for t in bridge_ends urban_pool urban_pavement urban_services lake_depth planet_sites aventure earth_flora earth_crust earth_material_cut kenogami_trip kenogami_works kenogami_river marine_planet marine_geometry earth_arrival sweni_site sweni_life lamar fauna_flight resident_rigs spx_berth
 do
   g++ -std=c++20 -O2 -Isrc/app -Isrc/core "tools/test_$t.cpp" -o "/tmp/test_$t" && "/tmp/test_$t" "$ATLAS"
+done
+for t in montreal canada_water
+do
+  g++ -std=c++20 -O2 -Isrc/app -Isrc/core "tools/audit_$t.cpp" -o "/tmp/audit_$t" && "/tmp/audit_$t" "$ATLAS"
 done
 g++ -std=c++20 -O3 -Isrc/app -Isrc/core tools/audit_spx_strait.cpp -o /tmp/audit_strait && /tmp/audit_strait "$ATLAS"
 g++ -std=c++20 -O2 -Isrc/app -Isrc/core tools/audit_planet.cpp -o /tmp/audit_planet && /tmp/audit_planet "$ATLAS"

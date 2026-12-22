@@ -2,6 +2,7 @@
 #include "../core/PlanetSurface.h"
 #include "VehicleStreetContact.h"
 #include "OceanGeography.h"
+#include "PlanetReception.h"
 
 namespace OASIS::VehicleLab {
 // Transport the native tyre model's two metre axes over the same surface
@@ -38,12 +39,20 @@ struct PlanetRoad {
                 if(auto y=ground(context,{float(p.x),float(p.y),float(p.z)}))
                     return float((double(*y)-p.y)/up.y);
             }
+            if(EarthFreeRoam()){
+                const auto s=Canada::At(delta);
+                if(Canada::Deck(s))return float(Dot3(surface.body.Surface(p,s.height)-p,up));
+            }
             float shore{};
             const auto contact=surface.RadialContact(p,OceanGeography::Coast,&shore);
             if(!contact)throw std::runtime_error("Planetary wheel outside surface triangles");
-            const double depth=OceanGeography::Depth(shore);
+            // The sidewalk is the local raised support, not a replacement
+            // for the planetary contact or the water model outside this block.
+            const double lift=ReceptionGrid::UrbanWalkLift(*contact,surface.body);
+            const double depth=lift>0.?0.:OceanGeography::Depth(shore);
             waterDepth=std::max(waterDepth,depth);
-            return float(Dot3(*contact-surface.body.Up(*contact)*depth-p,up));
+            const bool bed=EarthFreeRoam()&&depth>0.&&ActiveEarthAtlas->At(delta).NativeWater();
+            return float(Dot3(*contact+surface.body.Up(*contact)*(lift-(bed?0.:depth))-p,up));
         };
         support=VehicleStreetContact::Sample(0,0,0,yaw,wheels,&height,
             [](const void* ptr,XMFLOAT3 p)->std::optional<float>{

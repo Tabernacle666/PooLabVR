@@ -19,6 +19,16 @@ uint EarthPaint(float biome){
         case 24:return 0x018A8379u; // scree
         case 25:return 0x01696865u; // exposed rock
         case 26:return 0x05724F35u; // Montreal
+        case 60:return 0x01484948u; // asphalt
+        case 61:return 0x01AEA99Eu; // sidewalk
+        case 62:return 0x01949088u; // curb
+        case 63:return 0x01898175u; // shoulder aggregate
+        case 64:return 0x0180674Bu; // soil
+        case 65:return 0x00697945u; // rooted verge
+        case 66:return 0x042598BDu; // pool over blue vinyl
+        case 67:return 0x04375B63u; // shallow runoff over soil
+        case 68:return 0x01E6B335u; // centre stripe
+        case 69:return 0x01EBEBE6u; // edge stripe
         default:return 0x00659B56u;
     }
 }
@@ -38,7 +48,7 @@ float3 EarthWaterTint(float biome,float coast){
 }
 bool EarthBarren(float biome){
     const uint kind=EarthPaint(biome)>>24;
-    return kind!=Earth_Herbe&&kind!=Earth_Eau;
+    return kind!=Earth_Eau;
 }
 // Broad, continuous pigment. Use low-frequency world UVs rather than
 // magnifying the photograph of grass or hashing individual far-world pixels.
@@ -71,6 +81,9 @@ float3 EarthBarrenColor(float biome,float2 uv,out float rough){
     }
     const uint paint=EarthPaint(biome);
     const uint kind=paint>>24;
+    if(round(biome)==60.f)rough=.82f;
+    if(round(biome)==61.f)rough=.89f;
+    if(round(biome)==62.f)rough=.77f;
     if(round(biome)==23.f)rough=.60f;
     if(round(biome)==25.f)rough=.79f;
     if(kind==Earth_BoueAmusante)rough=.67f;

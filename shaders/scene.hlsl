@@ -898,6 +898,35 @@ float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughn
 }
 
 
+// Rigid street meshes use the camera material pass, not the botanical ray PSO.
+// Evaluate metric height in both eyes with a common fade and per-eye view ray.
+float2 PoleSpomUV(Surface s,float2 uv,float3 world,float3 n,float3 view){
+    const float3 center=ViewCount>1u?.5*(eye[0].xyz+eye[1].xyz):eye[0].xyz;
+    const float facing=abs(dot(n,view));
+    float weight=(1.-smoothstep(2.,6.,distance(world,center)))*smoothstep(.06,.22,facing);
+    float3 dp1=ddx(world),dp2=ddy(world);
+    float2 du=ddx(uv),dv=ddy(uv);
+    const float3 area=cross(dp1,dp2);
+    const float area2=dot(area,area);
+    [branch]if(forestGreen.y<=.5||weight<=0.||area2<1e-22||s.metalRough==0xffffffffu)return uv;
+    float3 facet=area*rsqrt(area2);
+    if(dot(facet,n)<0.)facet=-facet;
+    // Rotate the UV differential onto the smooth cylinder normal.
+    float3 k=cross(n,facet);
+    float3 ray=view+cross(k,view)+cross(k,cross(k,view))/(1.+saturate(dot(n,facet)));
+    float2 shift=-(du*dot(cross(dp2,area),ray)+dv*dot(cross(area,dp1),ray))*
+                 (weight*s.parameters.y/(area2*max(.12,facing)));
+    Texture2D<float4> height=ResourceDescriptorHeap[NonUniformResourceIndex(s.metalRough)];
+    SamplerState smp=SamplerDescriptorHeap[NonUniformResourceIndex((uint)s.mapping[2].rotationSet.w)];
+    float prev=height.SampleGrad(smp,uv,du,dv).r-1.;
+    [loop]for(uint j=1u;j<=24u;++j){
+        float depth=float(j)/24.;
+        float error=depth+height.SampleGrad(smp,uv+depth*shift,du,dv).r-1.;
+        if(error>=0.)return uv+shift*(depth-saturate(error/max(error-prev,1.e-6))/24.);
+        prev=error;
+    }
+    return uv+shift;
+}
 float2 UrbanHeightUV(Surface s,float2 uv,float3 world,float3 n,float3 view){
     if(s.extra.w!=2||s.parameters.y<=0||s.metalRough==0xffffffffu)
         return uv;
@@ -1026,6 +1055,29 @@ void ApplyShuttleCanopyRain(Out i,inout float3 rgb,inout float alpha){
 // each of the five rows. Only the closest row and one period are evaluated.
 float FourTraxDepression(float2 localUV,float footprint){
     const float band=round(-localUV.x);
+    // Municipal R4 bars. Match the two staggered sweeps of the GLB tyre,
+    // including the overlapping tips and the falloff at the shoulder.
+    if(band>384.f){
+        const bool large=band>448.f;
+        const float width=large?497.f:320.f;
+        const float repeatLength=large?199.9195f:166.5044f;
+        const float lateral=(localUV.y-round(localUV.y))*1000.f;
+        const float rolling=(localUV.x+band)*1000.f/repeatLength;
+        const float inset=(band-(large?448.f:384.f))*.25f;
+        const float aa=2.5f+footprint*500.f;
+        float relief=0.f;
+        [unroll]for(int i=0;i<2;++i){
+            const float s=i?1.f:-1.f;
+            const float u=(.46f-s*lateral/width)/.51f;
+            const float phase=rolling-.24f*s-.56f*saturate(u);
+            const float endDistance=max(-u,u-1.f)*.51f*width;
+            const float barDistance=(abs(phase-round(phase))-.186f)*repeatLength;
+            const float shoulder=1.f-saturate(u);
+            const float press=max(0.f,inset-17.f*shoulder*shoulder*shoulder);
+            relief=max(relief,press*(1.f-smoothstep(-aa,aa,max(barDistance,endDistance))));
+        }
+        return relief*.001f;
+    }
     const bool rear=band>320.f;
     const float depth=(band-(rear?320.f:256.f))*.25f;
     const float side=(localUV.y-round(localUV.y))*1000.f;
@@ -1132,7 +1184,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // Only dry, detailed triangles can carry a FourTrax contact. Restore
     // their authored coast and biome before evaluating the normal ground path.
     const float2 printUV=i.uv1;
-    const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -384.5f;
+    const bool printed=earthSoil&&printUV.y>.5f&&printUV.x< -256.5f&&printUV.x> -511.5f;
     if(printed)i.uv1=float2(-100.f,round(printUV.y));
     // Only suppress the static hydrographic interface inside the live
     // control volume. There is always a real, depth-writing bed below it.
@@ -1151,8 +1203,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         }
     }
     const bool barren=earthSoil&&EarthBarren(i.uv1.y);
-    const bool receptionSoil=s.extra.w==18u;
-    if(receptionSoil)s.extra.w=14u;
     const bool hydro=s.extra.w==17u||earthSoil;
     float2 hydroSample=0.f;
     float soilRoughness=.97f;
@@ -1170,13 +1220,14 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         }else if(s.emissive!=0xffffffffu){
             hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
         }
-        // Continue through the original scanned-soil path on dry pixels.
+        // Dry land uses the recipe carried by this triangle.
         s.extra.w=14u;s.emissive=0xffffffffu;s.opticalPolicy.x=0.f;
     }
     const float solarFootprint=max(worldDerivatives.x,worldDerivatives.y);
     const float diffuseTransmission=s.extra.z!=0u?saturate(s.opticalLayers.w):0.f;
     const float3 solarNormal=diffuseTransmission>0.f&&HasGlobalSun&&dot(n,SolarDirection(i.world))<0.f?-n:n;
     const float pixelAngle=max(length(ddx(v)),length(ddy(v)));
+    if(s.extra.w==20u)emission*=forestGreen.z;
     float2 surfaceUV=i.uv;
     float occlusion=1.f;
     // PRISM E: retain alpha coverage and normal lighting, skip material detail.
@@ -1306,7 +1357,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(s.extra.w==2u&&s.extra.y==2u&&s.colorRoughness.w<.12)
         surfaceUV+=float2(-.031,.012)*timing.z;
 #if OASIS_MATERIAL_MASK < 0 || (OASIS_MATERIAL_MASK & 4)
-    surfaceUV=UrbanHeightUV(s,surfaceUV,i.world,n,v);
+    [branch]if(s.extra.w==21u){
+        // A single chart per pole, phase locked to the 40.2336 m stations.
+        float phase=frac(dot(floor(i.world.xz/40.2336),float2(.381966,.618034)));
+        surfaceUV.x+=phase;
+        base*=lerp(float3(.71,.60,.50),float3(1.11,1.09,1.06),phase);
+        surfaceUV=PoleSpomUV(s,surfaceUV,i.world,n,v);
+    }else surfaceUV=UrbanHeightUV(s,surfaceUV,i.world,n,v);
 #endif
 #if OASIS_MATERIAL_MASK < 0
     if(!barren&&s.albedo!=0xffffffff){float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
@@ -1354,20 +1411,6 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             n=normalize(n+.19f*(tangentNoise-n*dot(tangentNoise,n)));
         }
         base*=1.f+(med-.5f)*mediumWeight*(snow?.10f:.19f)+(fine-.5f)*fineWeight*(snow?.07f:.12f);
-    }
-    if(receptionSoil){
-        const float3 axis=abs(n);
-        const float2 grid=axis.y>=axis.x&&axis.y>=axis.z?i.world.xz:
-                          axis.x>=axis.z?i.world.yz:i.world.xy;
-        const float2 d=abs(grid-1000.f*round(grid/1000.f));
-        const float edge=min(d.x,d.y);
-        const float width=max(max(worldDerivatives.x,worldDerivatives.y),.02f);
-        const float road=1.f-smoothstep(5.f-width,5.f+width,edge);
-        const float3 grass=base*float3(.55f,1.08f,.42f);
-        const float grit=.035f*frac(sin(dot(floor(grid*5.f),float2(12.9898f,78.233f)))*43758.5453f);
-        const float3 asphalt=float3(.055f,.06f,.063f)+grit;
-        base=lerp(grass,asphalt,road);
-        roughness=lerp(roughness,.94f,road);
     }
     if(s.extra.y==1u){
         // POM modifies material appearance, not the depth silhouette.
@@ -1446,7 +1489,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     [branch]if(hydro&&hydroSample.x>.001f){
         const float wet=saturate(hydroSample.x);
-        const float opticalDepth=i.uv1.x>100.f?i.uv1.x-100.f:
+        const float opticalDepth=round(i.uv1.y)==67.f?.025f:round(i.uv1.y)==66.f?.72f:i.uv1.x>100.f?i.uv1.x-100.f:
             i.uv1.x>=0.f&&i.uv1.x<=40.f?i.uv1.x*.28f:EarthFilmDepth();
         const float depth=earthSoil?opticalDepth:12.f*hydroSample.y/wet;
         // Water surface normals in world metres, with phase/footprint shared

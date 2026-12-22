@@ -218,7 +218,7 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 weatherPlayer,weatherParams,weatherDrift;
     XMFLOAT4 weatherCenters[5],weatherHalves[5];
     XMFLOAT4 faunaOptics,faunaFlight;
-    XMFLOAT4 forestGreen; // x = composite crown pigment variation
+    XMFLOAT4 forestGreen; // crown variation, SPOM switch, sodium intensity, reserved
     XMFLOAT4 fireflies[24],fireflyScreenBounds[MaxViews];
     XMUINT4 microInfo; // count, firefly mode, vehicle mode, other mode
     XMFLOAT4 microLow,microHigh,microTuning;
@@ -769,6 +769,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     };
     struct VrViewModelDraws {
         D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{},spectatorOrbit{};
+        std::array<D3D12_GPU_VIRTUAL_ADDRESS,4> urbanFootprint{};
+        bool urbanFootprintValid{};
         RightHandTool rightTool{RightHandTool::Empty};
         explicit operator bool()const{return left||right||orbit;}
     };
@@ -778,7 +780,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         DescriptorHandle vertexSrv,indexSrv,plateSrv,plateUav;
         ComPtr<ID3D12PipelineState> opaquePSO,glassPSO,platePSO;
         uint32_t opaqueIndexCount{},glassIndexCount{};
-        ViewModelRange leftGlove,rightGlove,basalt,scoria;
+        ViewModelRange leftGlove,rightGlove,basalt,scoria,urban,urbanEdge,urbanEdgeDenied;
     } phosphorOrbit;
     struct SpectatorGpu {
         ComPtr<IDXGISwapChain3> swapchain;

@@ -1,3 +1,4 @@
+#include "../core/UrbanPavement.h"
 #include "ForestPopulation.h"
 #include "EarthFlora.h"
 #include "KenogamiSurvey.h"
@@ -33,6 +34,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const PlantStock stock{territory.Body(),domain.left,domain.front,TerritorialTileMeters};
     const auto allows=[sites](XMFLOAT3 p,float extent,int face){
         if(!std::isfinite(p.y))return false;
+        if(UrbanReception()&&face==0){
+            const auto& body=sites->terrain.Catalogue().Body();
+            const auto q=WorldPoint{p.x,p.y,p.z}-Pavement::Origin(body);
+            if(Pavement::Overlaps(q.x-extent,q.z-extent,q.x+extent,q.z+extent))return false;
+        }
         return face||!sites->terrain.Catalogue().Contains(p.x,p.z)||
             BuildingCampus::PlantSites::Allows(sites->terrain,sites->clearances,p,extent);
     };
@@ -72,6 +78,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             if(EarthFreeRoam()){
                 const auto relative=PlantStock::Global(root-stock.body.center,face);
                 const auto coord=EarthGeo::Geographic(relative);
+                if(Pavement::Near(stock.body,stock.body.center+relative,2.5))continue;
                 geo=ActiveEarthAtlas->At(coord);
                 if(!geo.Regional()&&geo.land==EarthCover::None){
                     const auto climate=ActiveEarthAtlas->Climate(coord);
@@ -189,6 +196,16 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             }
             std::sort(plants.begin(),plants.end(),[](auto& a,auto& b){return a.id<b.id;});
         }
+        if(UrbanReception()&&face==0){
+            const auto& body=stock.body;
+            const double x=ReceptionGrid::Anchor(body.center.x),z=ReceptionGrid::Anchor(body.center.z);
+            std::erase_if(plants,[&](const Instance& i){
+                const double px=anchor.x+i.x,pz=anchor.z+i.z;
+                const float extent=radius.at(i.species)*i.scale;
+                if(UrbanServices::Reserved(px-x,pz-z,px-x,pz-z,extent))return true;
+                return std::hypot(px-std::clamp(px,x+225.,x+385.),pz-std::clamp(pz,z+20.,z+385.))<extent;
+            });
+        }
         if(understory&&(!FirstPlanetReception||sweniPage)){
             for(unsigned family=0;family<2u;++family)
                 for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
@@ -247,7 +264,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     const auto coord=EarthGeo::Geographic(relative);
                     const auto geo=ActiveEarthAtlas->At(coord);
-                    if(!geo.Grass())continue;
+                    if(!geo.Grass()||Pavement::Near(stock.body,stock.body.center+relative,1.))continue;
                     if(MacMac::Near(coord)&&(relative-MacMac::Lip()).Length()<=315.){
                         dryField=true;prairieHeight=std::lerp(.84f,1.62f,random(seed,0x41465249u));
                     }
@@ -290,7 +307,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     crop!=EarthCover::None?std::lerp(.22f,.69f,random(seed,0x42414e4bu)):
                     FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
                     forestWeight*forestWeight*(3.f-2.f*forestWeight));
-                if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
+                if((!FirstPlanetReception||UrbanReception())&&!allows(pos,coverRadius[6],face))continue;
                 const float yaw=float(seed&3u)*XM_PIDIV2;
                 const auto offset=RelativeTo({px,py,pz},anchor);
                 plants.push_back({offset.x,offset.z,1.f,yaw,

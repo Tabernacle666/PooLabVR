@@ -41,6 +41,12 @@ uint64_t RoomId(const Definition& d,int level,int slot){
 }
 Use Program(const Definition& d,int floor,int slot,uint32_t variant,bool merged){
     if(floor==-1)return slot==1?Use::Machine:Use::Service;
+    if(d.urban){
+        if(floor==0&&slot==1)return Use::Lobby;
+        if(floor==0&&(slot==7||slot==9))return Use::Lounge; // music and library
+        if(merged)return Use::Meeting;
+        return Use::Office;
+    }
     // Fixed spatial programmes, shared by every OASIS letter.
     if(floor==0){
         if(slot==1)return Use::Lobby;
@@ -106,7 +112,9 @@ std::vector<Room> Rooms(const Definition& d,const Level& level,uint32_t building
             });
             const auto key=uint64_t(level.variant)*0x9e3779b9u+uint64_t(buildingVariant)*0x85ebca6bu;
             const auto roll=Random(d.seed^key^RoomId(d,level.number,slot));
-            const bool merge=i<5&&!VoidSlot(d,level.number,slot+1)&&!nextPinned&&(roll%d.mergeEvery==0||(side==0&&i==2&&level.number==0));
+            const bool authored=d.urban&&level.number==0&&side==1;
+            const bool merge=i<5&&!VoidSlot(d,level.number,slot+1)&&!nextPinned&&
+                (authored?(slot==7||slot==9):(roll%d.mergeEvery==0||(side==0&&i==2&&level.number==0)));
             const int width=merge?2:1;
             const auto use=Program(d,level.number,slot,level.variant+buildingVariant,merge);
             result.push_back({RoomId(d,level.number,slot),
@@ -124,6 +132,8 @@ uint64_t Fingerprint(const Definition& d,bool legacy){
         d.slab,d.plenum});
     if(!legacy)for(const auto& field:Json::array({d.xScale,d.letter,d.seed,d.mergeEvery,d.receptionEvery,d.roomWeights}))
         profile.push_back(field);
+    if(d.urban)profile.push_back("urban-office-v2-music-library");
+    if(d.urbanRecipe)profile.push_back(d.urbanRecipe);
     const auto data=profile.dump();
     for(unsigned char b:data){hash^=b;hash*=1099511628211ull;}
     return hash;
@@ -158,9 +168,10 @@ Definition ReadDefinition(const std::filesystem::path& path){
     if(letter.size()!=1||std::string_view("OASI").find(letter.front())==std::string_view::npos||
        !(d.xScale>=.50f&&d.xScale<=1.f))throw std::runtime_error("Building profile");
     d.letter=letter.front();
+    d.urban=data.value("urban",false);
     // All profiles share the circulation kit and fixed service interfaces.
     if(!d.id||d.id>UINT32_MAX||!std::isfinite(d.origin.x)||!std::isfinite(d.origin.y)||
-       !std::isfinite(d.origin.z)||!(d.height>0.f)||d.floors<17||d.floors>60||
+       !std::isfinite(d.origin.z)||!(d.height>0.f)||d.floors<(d.urban?2:17)||d.floors>(d.urban?8:60)||
        std::abs(d.height/d.floors-100.f/30.f)>.01f||!(d.width>=32.f&&d.width<=36.f)||
        !(d.depth>=14.9f&&d.depth<=16.f)||d.atrium.left<8.5f||d.atrium.right>25.5f||
        std::abs(d.atrium.front)>.001f||std::abs(d.atrium.back-d.depth)>.001f||d.voidStart<0||(d.voidStart==0&&d.voidEnd!=0)||
@@ -179,7 +190,7 @@ Plan Generate(const Definition& d){
     Plan plan;
     for(int i=-1;i<d.floors;++i){
         Level l{i,0,false,{}};
-        l.rooms=Rooms(d,l,0);
+        if(!d.urbanRecipe)l.rooms=Rooms(d,l,0);
         plan.levels.push_back(std::move(l));
     }
     return plan;
@@ -272,7 +283,8 @@ Plan Load(const std::filesystem::path& path,const Definition& d){
             l.rooms.push_back({id,bounds,r.at("variant"),Use(use),r.at("approved")});
             slot+=width;
         }
-        if(slot!=13)throw std::runtime_error("Invalid saved floor");
+        if(!d.urbanRecipe&&slot!=13)throw std::runtime_error("Invalid saved floor");
+        if(d.urbanRecipe&&!l.rooms.empty())throw std::runtime_error("Unexpected recipe rooms");
         result.levels.push_back(std::move(l));
     }
     return result;

@@ -100,7 +100,14 @@ class OrbitTool {
     uint32_t factoryAntialiasing_{};
     bool marineTools_{},diveLamp_{};
     RightHandTool rightTool_{RightHandTool::Basalt};
-    bool soilProjectorEnabled_{},soilProjectorSnow_{};
+    bool urbanEnabled_{},urbanNeutral_{};
+    uint32_t urbanRecipe_{1};
+    int urbanDirection_{};
+    double urbanRepeat_{},urbanHeldSince_{};
+    void RefreshUrban();
+
+    bool soilProjectorEnabled_{};
+    SoilProjectorMode projector_{SoilProjectorMode::Mud};
     enum class Direction : uint8_t { None, Up, Down, Left, Right };
     bool awaitNeutral_{},gestureArmed_{};
     Direction heldDirection_{Direction::None};
@@ -156,15 +163,18 @@ public:
     void Suspend(){Drop();display_.hover=OrbitControl::None;display_.pointer.reset();}
     bool Apply(Graphics&,AtmosphereSettings&);
     void RecordFrame(Graphics&,const XRFrame&,float renderCpuMs,uint64_t residentCount);
-    void MarineHandsFree(){rightTool_=RightHandTool::Empty;diveLamp_=soilProjectorSnow_=false;}
+    void MarineHandsFree(){rightTool_=RightHandTool::Empty;diveLamp_=false;projector_=SoilProjectorMode::Mud;}
     void SetMarineTools(bool active){
         if(marineTools_&&!active)diveLamp_=false;
         marineTools_=active;
     }
     bool DiveLamp()const{return diveLamp_;}
     void CycleRightHand();
-    void EnableSoilProjector(){soilProjectorEnabled_=true;soilProjectorSnow_=false;rightTool_=RightHandTool::Scoria;}
-    bool SoilProjectorSnow()const{return soilProjectorSnow_;}
+    bool SoilProjectorSnow()const{return projector_==SoilProjectorMode::Snow;}
+    void EnableUrbanTool(bool enable);
+    uint32_t UrbanRecipe()const{return urbanRecipe_;}
+    void EnableSoilProjector(){soilProjectorEnabled_=true;projector_=SoilProjectorMode::Mud;if(!urbanEnabled_)rightTool_=RightHandTool::Scoria;}
+    SoilProjectorMode ProjectorMode()const{return projector_;}
     RightHandTool EquippedTool()const{return rightTool_;}
     const OrbitDisplay& Display()const{return display_;}
 };

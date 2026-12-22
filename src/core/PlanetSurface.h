@@ -2,6 +2,7 @@
 #include "WorldCoordinates.h"
 #include "EarthAtlas.h"
 #include "KenogamiSurvey.h"
+#include "MontrealExit.h"
 #include "Mg2Error.h"
 #include <array>
 #include <optional>
@@ -75,6 +76,29 @@ struct PlanetSurface {
             height+=IceAmplitude*(envelope*(std::sin(phase)+.18*std::sin(2.*phase+.7))
                                +.35*std::sin(cross));
         }
+        if(UrbanReception()&&relative.y>0.){
+            // Grade the pilot block before triangulation. Blend back into
+            // measured relief over two stock cells, keeping radial curvature.
+            constexpr double half=ReceptionGrid::Spacing*.5;
+            const double x=p.x-ReceptionGrid::Anchor(body.center.x)-half;
+            const double z=p.z-ReceptionGrid::Anchor(body.center.z)-half;
+            const double d=std::max(std::abs(x),std::abs(z))-half-60.;
+            if(d<100.){
+                const double t=std::clamp(d*.01,0.,1.);
+                const auto level=ActiveEarthAtlas->At(WorldPoint{0.,Planet::Radius,0.}).height;
+                height=std::lerp(double(level),height,t*t*(3.-2.*t));
+            }
+        }
+        const auto road=Canada::At(relative);
+        if(MontrealExit::District(relative)){
+            // Keep the through grade. The approach eases back onto the
+            // municipal datum before the pool and the west intersection.
+            const double t=std::clamp((road.Distance()-8.)/126.,0.,1.);
+            const double d=std::max(std::abs(relative.x),std::abs(relative.z));
+            const double fade=std::clamp((d-800.)/400.,0.,1.);
+            height=std::lerp(std::lerp(road.height,height,t*t*(3.-2.*t)),
+                             Canada::LandGrade(road,height,sample.Water()),fade);
+        }else height=Canada::LandGrade(road,height,sample.Water());
         return p+body.Up(p)*height;
     }
     static double Distance2(WorldPoint a){return a.x*a.x+a.y*a.y+a.z*a.z;}

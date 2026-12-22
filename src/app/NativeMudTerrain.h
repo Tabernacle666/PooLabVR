@@ -4,7 +4,6 @@
 #include "WorldRegistry.h"
 #include "TerritorialCatalog.h"
 #include "SoilSurface.h"
-#include "../core/EarthRoadMask.h"
 #include "VehicleBigRedSoil.h"
 #include <cstdio>
 #include <bit>
@@ -826,8 +825,6 @@ public:
                     using F=Matter::FieldMaterial;
                     const auto wx=ox+(x+.5)*PageM,wz=oz+(z+.5)*PageM;
                     const auto n=Matter::FieldNoise(wx,wz,65.,666u);
-                    if(ActiveEarthRoadMask&&ActiveEarthRoadMask->At(wx,wz))
-                        return n<.35?F::Sand:n<.6?F::Mud:F::Asphalt;
                     if(n>.78)return F::Sand;
                     if(n<.31)return F::Mud;
                     if(earthSite==0)return F::GrassMud;

@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilContact.h"
+#include "PoolBasin.h"
 #include "../core/OceanDepth.h"
 #include <compare>
 #include <optional>
@@ -91,12 +92,12 @@ inline constexpr bool ReceptionForgiving(unsigned band){
 }
 inline constexpr double ReceptionDepthM=2.;
 enum class Bed : unsigned char { Fatal, Forgiving, Dry, Sand, Gravel, Asphalt, Pool };
-enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss, GrassMud, GrassFatal, GrassSand, PlanetSand, PlanetSnow, PlanetMud, PlanetMarsh, Strand, Scree, Outcrop };
+enum class FieldMaterial : uint8_t { Grass, SnowGrass, Mud, Asphalt, Sand, Gravel, Dry, Marsh, Water, Moss, GrassMud, GrassFatal, GrassSand, PlanetSand, PlanetSnow, PlanetMud, PlanetMarsh, Strand, Scree, Outcrop, Concrete };
 inline bool IslandMud(FieldMaterial m){return m==FieldMaterial::PlanetMud||m==FieldMaterial::PlanetMarsh;}
 inline bool FieldWet(FieldMaterial m){return m==FieldMaterial::Marsh||m==FieldMaterial::Water;}
 inline bool FieldGrass(FieldMaterial m){return m==FieldMaterial::Grass||m==FieldMaterial::SnowGrass||m==FieldMaterial::Marsh||m==FieldMaterial::GrassMud||m==FieldMaterial::GrassFatal||m==FieldMaterial::GrassSand;}
 inline unsigned FieldKind(FieldMaterial m){
-    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2,1,1,1,5,8,4,0,5,6,3};return kinds[unsigned(m)];
+    constexpr unsigned kinds[]{1,8,4,9,5,6,7,1,4,2,1,1,1,5,8,4,0,5,6,3,9};return kinds[unsigned(m)];
 }
 inline double FieldNoise(double x,double z,double scale,uint64_t salt){
     x/=scale;z/=scale;
@@ -170,6 +171,9 @@ struct SoilColumn {
     bool layered{};
     double looseM{};
     SoilHistory looseHistory{};
+    // Immutable pavement is implicit. A scar is stored only on edited
+    // columns. Once breached, the existing foundation enters the solver.
+    double pavementCutM{},placedM{};
 };
 struct SoilTransfer {
     SoilCellKey from{}, to{};
@@ -212,6 +216,7 @@ private:
         c.history.dryEarthFraction=1.-wet;
         c.history.forgivingMudFraction=wet;
     }
+    std::function<FieldMaterial(SoilCellKey,FieldMaterial)> cellField_;
     bool HasField()const noexcept{return bool(fieldMap_)||bool(fieldProvider_);}
     int64_t fieldWidth_{},fieldHeight_{};
     static constexpr double FieldTileM=2.;
@@ -219,9 +224,12 @@ private:
     // unbounded; the current CAPACITES site is an open, absorbing boundary.
     std::int64_t transportHalo_{-1};
     std::function<bool(SoilCellKey)> transportDomain_;
+    using BoundaryFlow=std::function<void(SoilCellKey,SoilCellKey,double,const SoilHistory&)>;
+    BoundaryFlow boundaryFlow_;
     std::map<SoilCellKey, SoilColumn> edited_;
     std::set<SoilCellKey> surfaceChanges_;
     uint64_t surfaceRevision_{};
+    std::shared_ptr<PoolBasin> basin_;
     bool nativeRelief_{},settledSnow_{},islandMud_{},wheelSettlement_{};
     // A physical wake event is distinct from a rendered surface revision.
     std::set<SoilCellKey> mobilityChanges_;
@@ -250,8 +258,8 @@ private:
             c.thicknessM=.12;c.history.sandFraction=.78;c.history.dryEarthFraction=.22;break;
         case FieldMaterial::Scree:
             c.thicknessM=.09;c.history.gravelFraction=.85;c.history.sandFraction=.15;break;
-        case FieldMaterial::Asphalt:break;
-        case FieldMaterial::Sand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
+        case FieldMaterial::Concrete:case FieldMaterial::Asphalt:break;
+        case FieldMaterial::Sand:c.thicknessM=InsideBasin(k)?.60:.30;c.history=BedHistory(Bed::Sand);break;
         // Three 10 cm cells over rigid support. Once exposed, the base
         // uses ordinary firm tyre friction without a second mobile layer.
         case FieldMaterial::PlanetMud:c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
@@ -328,6 +336,7 @@ private:
         const double bulk=depth-cap-loose;
         auto coverHistory=CoverHistory(c.cover);coverHistory.forgivingMudFraction=c.history.forgivingMudFraction;
         const auto history=MixSoilHistory(MixSoilHistory(c.history,bulk,coverHistory,cap),bulk+cap,c.looseHistory,loose);
+        c.placedM=std::max(0.,c.placedM-loose);
         c.looseM-=loose;
         if(c.layered&&loose>0.&&c.looseM<=0.)c.looseHistory={};
         c.overburdenM-=top;
@@ -343,6 +352,7 @@ private:
     static void AddTo(SoilColumn& c,SoilColumn parcel){
         if(parcel.thicknessM<=0.)return;
         if(c.layered){
+            c.placedM+=parcel.placedM;
             c.looseHistory=MixSoilHistory(c.looseHistory,c.looseM,parcel.history,parcel.thicknessM);
             c.looseM+=parcel.thicknessM;
         }else c.history=MixSoilHistory(c.history,c.thicknessM-c.coverM,parcel.history,parcel.thicknessM);
@@ -360,6 +370,8 @@ private:
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     unsigned SurfaceKindOf(SoilCellKey key,const SoilColumn& c)const{
+        if(c.thicknessM<=0.&&c.pavementCutM>0.)
+            return c.pavementCutM>=PavementDepth(key)?10u:9u;
         if(c.thicknessM<=0.)return (HasField()?IsAsphalt(key):(IsPool(key)||IsAsphalt(key)))?9u:3u;
         const auto& h=ActiveHistory(c);
         if(h.snowFraction>=.5)return 8u;
@@ -370,7 +382,9 @@ private:
         return h.forgivingMudFraction>=.5?4u:0u;
     }
     void NotifyChange(SoilCellKey key,const SoilColumn& before,const SoilColumn& after){
-        const bool relief=before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
+        const bool relief=before.pavementCutM!=after.pavementCutM||before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
+        if(relief&&basin_&&InsideBasin(key))
+            basin_->BedChange((key.x+.5)*cellM_,(key.y+.5)*cellM_,SurfaceRelief(key));
         if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after)){
             surfaceChanges_.insert(key);
             ++surfaceRevision_;
@@ -378,8 +392,8 @@ private:
         const auto& a=ActiveHistory(before);const auto& b=ActiveHistory(after);
         // Final at contact or landing. A displaced column still changes the
         // height field immediately, but need not wake a passive 3x3 stencil.
-        if(islandMud_&&FieldAt(key)==FieldMaterial::PlanetMud)return;
-        if(SnowAtRest(after)||(settledSnow_&&after.thicknessM<=0.&&a.snowFraction>=.5))return;
+        if(islandMud_&&FieldAt(key)==FieldMaterial::PlanetMud&&before.looseM==0.&&after.looseM==0.)return;
+        if(SnowAtRest(after)&&!HasDeposit(after)&&!HasDeposit(before))return;
         // Drainage is analytic and can only strengthen an otherwise
         // unchanged bank. Timestamps and passive drainage are not wakes.
         const bool strengthChanged=a.plasticTravelM!=b.plasticTravelM||
@@ -475,6 +489,19 @@ public:
         if(fieldProvider_)return fieldProvider_(x,z);
         return (*fieldMap_)[size_t(z*fieldWidth_+x)];
     }
+    // Resolve narrow hard surfaces at the column centre, leaving the 2 m
+    // biome recipe intact on both sides of an edge.
+    void SetCellField(std::function<FieldMaterial(SoilCellKey,FieldMaterial)> resolve){
+        cellField_=std::move(resolve);
+    }
+    void SetBasin(double x,double z,double height){basin_=std::make_shared<PoolBasin>(x,z,height);}
+    PoolBasin* Basin()const{return basin_.get();}
+    bool InsideBasin(SoilCellKey k)const{
+        return basin_&&basin_->Contains((k.x+.5)*cellM_,(k.y+.5)*cellM_);
+    }
+    double FlowCrest(SoilCellKey a,SoilCellKey b)const{
+        return basin_?basin_->Crest((a.x+.5)*cellM_,(a.y+.5)*cellM_,(b.x+.5)*cellM_,(b.y+.5)*cellM_):-1.e9;
+    }
 private:
     std::function<float(SoilCellKey)> depth_;
     std::function<bool(SoilCellKey)> nativeBed_;
@@ -489,11 +516,12 @@ public:
     void SetMarshDepth(std::function<double(SoilCellKey)> f){marshDepth_=std::move(f);}
     void BindRiver(std::function<double(SoilCellKey,bool)> sample){river_=std::move(sample);}
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{
+        if(InsideBasin(k))return FieldMaterial::Sand;
         if(river_&&river_(k,true)>=0.)return FieldMaterial::PlanetMud;
         const auto m=cellProvider_&&InCore(k)?cellProvider_(k):
             FieldTile(int64_t(std::floor((k.x+.5)*cellM_/FieldTileM)),int64_t(std::floor((k.y+.5)*cellM_/FieldTileM)));
         if(m==FieldMaterial::Water&&river_&&river_(k,false)>=0.)return FieldMaterial::Dry;
-        return m;
+        return cellField_&&InCore(k)?cellField_(k,m):m;
     }
     double FieldCorner(int64_t x,int64_t z)const noexcept{
         // The shore is shared by dry and wet neighbours; no vertical crack.
@@ -518,9 +546,23 @@ public:
         if(u<=v)return (1.-v)*a+(v-u)*FieldCorner(ix,iz+1)+u*d;
         return (1.-u)*a+(u-v)*FieldCorner(ix+1,iz)+v*d;
     }
+    // Metres and cutting pressure are gameplay calibration, not a road standard.
+    static constexpr double Foundation=.20;
+    double PavementDepth(SoilCellKey k)const{
+        if(!nativeRelief_||!cellField_)return 0.;
+        const auto m=FieldAt(k);
+        return m==FieldMaterial::Asphalt?.06:m==FieldMaterial::Concrete?.16:0.;
+    }
+    double RemainingPavement(SoilCellKey k,const SoilColumn& c)const{
+        return std::max(0.,PavementDepth(k)-c.pavementCutM);
+    }
+    double ReferenceCut(SoilCellKey k,const SoilColumn& c)const{
+        if(!c.pavementCutM)return 0.;
+        return c.pavementCutM+(c.pavementCutM>=PavementDepth(k)?Foundation:0.);
+    }
     double SurfaceRelief(SoilCellKey k)const{
         const auto it=edited_.find(k);
-        return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k);
+        return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k)-ReferenceCut(k,it->second);
     }
     // The vertex stencil can straddle two owners. Read the other side
     // without duplicating its edits or counting them twice in the water grid.
@@ -615,6 +657,11 @@ public:
         if(!change.empty())++waterRevision_;
     }
     double WaterDepth(SoilCellKey k)const{
+        if(basin_){
+            const double a=(k.x+.5)*cellM_,b=(k.y+.5)*cellM_;
+            if(std::abs(a-basin_->x)<9.&&std::abs(b-basin_->z)<9.)
+                return basin_->Depth(a,b,SurfaceRelief(k));
+        }
         return NativeDepth(k)+(film_.empty()?0.:FilmDepth(k));
     }
     double NativeDepth(SoilCellKey k)const{
@@ -624,7 +671,7 @@ public:
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
     bool IsPool(SoilCellKey k)const{if(depth_)return WaterDepth(k)>0.;if(HasField())return FieldWet(FieldAt(k));const auto* s=Section(k);return s&&s->bed==Bed::Pool;}
-    bool IsAsphalt(SoilCellKey k)const{if(HasField())return FieldAt(k)==FieldMaterial::Asphalt;const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
+    bool IsAsphalt(SoilCellKey k)const{if(HasField()){const auto m=FieldAt(k);return m==FieldMaterial::Asphalt||m==FieldMaterial::Concrete;}const auto* s=Section(k);return s&&s->bed==Bed::Asphalt;}
     bool FlatReceptionBase(SoilCellKey k)const{return (expanded_||forgivingField_)&&InMatterDomain(k);}
     bool LocalReception()const noexcept{return expanded_||forgivingField_;}
     bool MatterBoundary(SoilCellKey k)const noexcept{return !InMatterDomain(k);}
@@ -636,6 +683,9 @@ public:
             if(c.coverM>0.)return c.coverM;
         }
         return c.thicknessM;
+    }
+    static bool HasDeposit(const SoilColumn& c){
+        return c.layered&&c.looseM>1.e-9&&c.placedM>1.e-9;
     }
     static bool PackedGravel(const SoilColumn& c){
         return c.layered&&c.coverM<=0.&&c.looseM<=0.&&c.thicknessM>0.&&c.history.gravelFraction>=.5;
@@ -655,13 +705,14 @@ public:
         const auto column=Read(key);
         if(!PackedGravel(column))return 0.;
         const auto* recipe=Section(key);
-        if(HasField()?FieldAt(key)!=FieldMaterial::Gravel:(!recipe||recipe->bed!=Bed::Gravel))return 0.;
+        if(!column.pavementCutM&&(HasField()?FieldAt(key)!=FieldMaterial::Gravel:(!recipe||recipe->bed!=Bed::Gravel)))return 0.;
         const double lost=std::max(0.,BedDepth(Bed::Gravel)-column.thicknessM);
         return std::max(0.,.15*(2.*GravelGrainRadiusM)-lost);
     }
     void LimitTransportToHalo(std::int64_t cells){transportHalo_=std::max<std::int64_t>(0,cells);}
     // Optional immutable geographical ownership/firm-ground boundary.
     // The CAPACITES laboratory continues to use its rectangular halo.
+    void SetBoundaryFlow(BoundaryFlow send){boundaryFlow_=std::move(send);}
     void SetMatterDomain(std::function<bool(SoilCellKey)> domain){transportDomain_=std::move(domain);}
     void BindNeighbour(std::function<Address(SoilCellKey)> resolve){neighbour_=std::move(resolve);}
     bool HasNeighbour()const{return bool(neighbour_);}
@@ -738,7 +789,7 @@ public:
     }
     double EditedVolumeDelta() const {
         double sum = 0.;
-        for (const auto& [k,c] : edited_) sum += c.thicknessM - InitialDepth(k);
+        for (const auto& [k,c] : edited_) sum += c.thicknessM - InitialDepth(k) - ReferenceCut(k,c);
         return sum * cellM_ * cellM_;
     }
     std::array<double,2> EditedOrganicVolumeDelta()const{
@@ -820,6 +871,29 @@ public:
         surfaceChanges_.insert(k);
         ++surfaceRevision_;
     }
+    // Only powered cutting edges can open bonded pavement. Wheels,
+    // stabilisers, levelling blades and gravity still use Extract/Transfer.
+    // Never cut the second layer in the same bite.
+    SoilColumn Excavate(SoilCellKey k,double depthM,double edgePressurePa){
+        if(!InMatterDomain(k)||!(depthM>0.))return {};
+        const auto before=Read(k);
+        if(before.thicknessM>0.)return Extract(k,depthM);
+        const double remaining=RemainingPavement(k,before);
+        if(remaining<=0.||!(edgePressurePa>=CutPressure(k)))return {};
+        const double taken=std::min(remaining,depthM);
+        auto& c=Edit(k);
+        if(taken>=remaining){
+            c.pavementCutM=PavementDepth(k);
+            c.thicknessM=Foundation;
+            c.history=BedHistory(Bed::Gravel);c.layered=true;
+        }else c.pavementCutM+=taken;
+        NotifyChange(k,before,c);
+        // Fragmented pavement travels as mineral aggregate.
+        return {taken,BedHistory(Bed::Gravel)};
+    }
+    double CutPressure(SoilCellKey k)const{
+        return FieldAt(k)==FieldMaterial::Concrete?1.6e6:8.e5;
+    }
     void Deposit(SoilCellKey k,SoilColumn parcel) {
         if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
         if(parcel.history.waterFraction>0.){
@@ -830,13 +904,18 @@ public:
             parcel.history=parcel.history.Solids();
         }
         auto& c=Edit(k);const auto before=c;
+        // A loose pile on a bonded slab remains separate. Natural soil keeps
+        // its own mixing and settling law, including on a wet bank.
+        if(nativeRelief_&&(IsAsphalt(k)||InsideBasin(k))){
+            c.layered=true;parcel.placedM=parcel.thicknessM;
+        }
         DrainSoilHistory(parcel.history,timeS_);AddTo(c,parcel);NotifyChange(k,before,c);
     }
     // A transaction samples the pre-transfer columns. Competing contacts share
     // the available volume; received soil cannot be excavated again in the
     // same transaction. Uniform bulk density is assumed for this first model.
     void Transfer(const std::vector<SoilTransfer>& moves,bool excavate=false) {
-        struct Source { double requested{},movable{}; SoilHistory sliceHistory{}; };
+        struct Source { double requested{},movable{},placed{}; SoilHistory sliceHistory{}; };
         std::map<SoilCellKey, Source> sources;
         for (const auto& m : moves)
             if (m.from != m.to && m.depthM > 0.&&InMatterDomain(m.from)) sources[m.from].requested += m.depthM;
@@ -845,33 +924,41 @@ public:
         // keeping the original order of destination mixing below.
         for(auto& [key,s]:sources){
             auto source=Read(key);
-            s.movable=excavate?ActiveDepth(source):Movable(source);
+            s.movable=excavate?ActiveDepth(source):Movable(source);s.placed=source.placedM;
             if(s.movable>0.)
                 s.sliceHistory=RemoveFrom(source,std::min(s.movable,s.requested)).history;
         }
-        struct Change { double outgoing{}, bearingOutgoing{}, incoming{}; SoilHistory incomingHistory{}; };
+        struct Change { double outgoing{}, bearingOutgoing{}, incoming{}, placed{}; SoilHistory incomingHistory{}; };
         std::map<SoilCellKey, Change> changes;
         for (const auto& m : moves) {
             if (m.from == m.to || m.depthM <= 0.||!InMatterDomain(m.from)) continue;
             const auto& s=sources.at(m.from);
             const double depth = m.depthM * std::min(1., s.movable / s.requested);
             if (depth <= 0.) continue;
+            if(basin_&&SurfaceDelta(m.from)<=FlowCrest(m.from,m.to))continue;
             auto& from=changes[m.from];from.outgoing+=depth;
             if(m.bearing)from.bearingOutgoing+=depth;
-            // Material leaving the reception site is deliberately not
-            // admitted to the legacy terrain, even through lateral flow.
-            if(!InMatterDomain(m.to))continue;
+            if(!InMatterDomain(m.to)){
+                // Planet charts share transferred material. A bounded lab
+                // without a receiver retains its open boundary condition.
+                if(boundaryFlow_)boundaryFlow_(m.from,m.to,depth,s.sliceHistory);
+                continue;
+            }
             auto& dest=changes[m.to];
             // All competing transfers receive the same composition from the
             // complete top-first outgoing slice of the original column.
             dest.incomingHistory=MixSoilHistory(dest.incomingHistory,dest.incoming,s.sliceHistory,depth);
+            dest.placed+=depth*std::min(1.,s.placed/std::min(s.movable,s.requested));
             dest.incoming+=depth;
         }
         for (const auto& [key,d] : changes) {
             auto& c = Edit(key);
             const auto before=c;
             const double bearing=c.bearingSetM;
-            RemoveFrom(c,d.outgoing);AddTo(c,{d.incoming,d.incomingHistory});
+            RemoveFrom(c,d.outgoing);
+            SoilColumn parcel{d.incoming,d.incomingHistory};
+            if(d.placed>0.){c.layered=true;parcel.placedM=d.placed;}
+            AddTo(c,parcel);
             c.bearingSetM=c.thicknessM>0.?std::min(ActiveDepth(c),std::max(0.,bearing+d.bearingOutgoing-
                 (d.outgoing-d.bearingOutgoing)-d.incoming)):0.;
             NotifyChange(key,before,c);

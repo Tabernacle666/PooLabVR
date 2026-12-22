@@ -1,7 +1,7 @@
 #pragma once
 #include "SoilPatch.h"
+#include "../core/UrbanPavement.h"
 #include "../core/EarthAtlas.h"
-#include "../core/EarthRoadMask.h"
 #include <array>
 #include <memory>
 namespace OASIS {
@@ -101,6 +101,22 @@ public:
         if((p-MacMac::Lip()).Length()>320.)return fallback;
         return m==Material::PlanetMarsh?1.:.76;
     }
+    static Material Street(WorldPoint point,const Planet& body,Material base){
+        switch(Pavement::At(point,body)){
+        case Pavement::Bed::Gravel:return Material::Gravel;
+        case Pavement::Bed::Grass:return Material::Grass;
+        case Pavement::Bed::Earth:return Material::Dry;
+        case Pavement::Bed::Asphalt:return Material::Asphalt;
+        case Pavement::Bed::Curb:case Pavement::Bed::Concrete:return Material::Concrete;
+        default:return base;
+        }
+    }
+    void SetDistrict(Planet body){
+        pages_[2]->SetCellField([body](Matter::SoilCellKey k,Material base)noexcept{
+            const auto d=Direction(2,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius);
+            return Street(body.center+d,body,base);
+        });
+    }
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
             auto patch=std::make_unique<Matter::SoilPatch>(Cell,Width,.01,Width);
@@ -143,7 +159,7 @@ public:
     Matter::SoilColumn Column(WorldPoint p)const{const auto a=Locate(p);return Patch(a.face).Read(a.cell);}
 };
 inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
-// Ground037 repeats every 2.1 m. Keep the fractional part in double until
+// Keep the fractional part of the pigment coordinates in double until
 // subtracting the same whole repeats for the entire batch. Taking fract()
 // per vertex would alias every triangle spanning more than one repeat.
 inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float biome){
@@ -180,6 +196,7 @@ inline float EarthDetailClass(EarthSample geo,unsigned cover){
     const auto native=EarthClass(geo);
     if(geo.Water())return native;
     switch(cover){
+    case 10:return 25.f; // exposed mineral base below the excavated foundation
     case 1:case 2:return native; // rooted cover
     case 3:return geo.facies!=EarthFacies::Native?25.f:native;
     case 5:return geo.Bed()==EarthBed::Sable||geo.facies==EarthFacies::Strand?native:20.f;

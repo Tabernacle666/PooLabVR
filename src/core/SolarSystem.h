@@ -1,6 +1,7 @@
 #pragma once
 #include "SphereGeometry.h"
 #include "OasisMetric.h"
+#include <algorithm>
 
 namespace OASIS {
 
@@ -93,6 +94,11 @@ inline XMFLOAT3 OasisSunPosition(double seconds) noexcept {
 }
 // BETA territorial daylight uses a terrestrial apparent sun; orbital transport is unchanged.
 inline constexpr double BetaSkyPeriod=86400.;
+inline float StreetSodiumIntensity(double skyTime) noexcept {
+    if(skyTime<0.)return 0.f;
+    const double elevation=.8660254*std::cos(SolarTurn*skyTime/BetaSkyPeriod);
+    return float(std::clamp((.035-elevation)/.07,0.,1.));
+}
 inline constexpr float BetaSunDistance=100000.f;
 inline XMFLOAT3 BetaSunPosition(XMFLOAT3 center,double seconds) noexcept {
     const double angle=SolarTurn*std::fmod(seconds,BetaSkyPeriod)/BetaSkyPeriod;

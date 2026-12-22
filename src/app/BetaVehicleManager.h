@@ -92,12 +92,13 @@ class BetaVehicleManager {
         std::vector<uint8_t> roadNodes_;
         std::unique_ptr<VehicleLab::VehicleEngineAudio> audio_;
         uint32_t identity_{};
+        bool sharedRigid_{};
         XMFLOAT3 parking_{};
         float parkingYaw_{};
         const BuildingCampus* building_{};
         NativeMudTerrain* activeSoil_{};
     public:
-        Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false)
+        Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false,const Model* existing=nullptr)
             :source_(Load(env)),session_(source_,EarthFreeRoam()?XMFLOAT4{building.LodExtent().x,building.LodExtent().y,building.LodExtent().z,30000.f}:building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
               identity_(identity),parking_(site),parkingYaw_(building.MudExperiment()?building.MudExperiment()->ParkingYaw():0.f),building_(&building){
@@ -125,12 +126,29 @@ class BetaVehicleManager {
             }
             if constexpr(requires{session_.UseWorldLights(source_);})session_.UseWorldLights(source_);
             const auto first=scene.objects.size(),firstLight=scene.lights.size();
-            offsets_=AppendLiveRig(scene,source_);
+            // A second rigid machine needs its own transform hierarchy
+            // and lights. Its immutable geometry and materials stay shared.
+            sharedRigid_=existing&&!source_.bones.size()&&source_.weights.empty()&&
+                std::none_of(source_.meshes.motions.begin(),source_.meshes.motions.end(),
+                    [](const auto& m){return m.morphCount||m.boneCount;});
+            if(sharedRigid_){
+                offsets_=existing->offsets_;
+                offsets_.node=uint32_t(scene.nodes.size());
+                for(auto n:source_.nodes){
+                    if(n.parent!=Invalid)n.parent+=offsets_.node;
+                    scene.nodes.push_back(n);
+                }
+                for(auto i:source_.nodeOrder)scene.nodeOrder.push_back(i+offsets_.node);
+                for(auto light:source_.lights){
+                    if(light.animationNode!=Invalid)light.animationNode+=offsets_.node;
+                    scene.lights.push_back(light);
+                }
+            }else offsets_=AppendLiveRig(scene,source_);
             scene.objects.resize(first);
             for(size_t i=firstLight;i<scene.lights.size();++i)scene.lights[i].id=0x64000000u+identity_*4096u+uint32_t(i-firstLight);
             const uint32_t morphNode=uint32_t(scene.nodes.size());
             bool localMorph=false;
-            for(size_t i=offsets_.mesh;i<scene.meshes.motions.size();++i){
+            if(!sharedRigid_)for(size_t i=offsets_.mesh;i<scene.meshes.motions.size();++i){
                 auto& motion=scene.meshes.motions[i];
                 if(motion.boneCount)continue;
                 if(motion.morphCount){motion.node=morphNode;localMorph=true;}
@@ -142,6 +160,18 @@ class BetaVehicleManager {
         }
         void ApproachShore(WorldPoint head){session_.Approach(head);}
         void ResetParking()override{
+            if constexpr(std::is_same_v<Session,VehicleLab::MunicipalSession>){
+                if(identity_==10u){
+                    const auto& body=building_->Territory().Body();
+                    const auto p=Pavement::Origin(body)+WorldPoint{0.,body.center.y+Planet::Radius,6.};
+                    const auto up=body.Up(p);
+                    const auto right=Canada::UnitVector(WorldPoint{1.,0.,0.}-up*up.x);
+                    const VehicleLab::RoadPose launch{up*Planet::Radius,right,0.};
+                    if(!(session_.Mounted()?session_.RestoreParking(launch):session_.AwaitRider(launch)))
+                        Fail("Municipal boulevard parking");
+                    return;
+                }
+            }
             if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>){
                 if(EarthFreeRoam()){
                     const bool beach=KenoMode==KenoPass::Beach||KenoMode==KenoPass::Adventure;
@@ -251,7 +281,7 @@ class BetaVehicleManager {
                 if constexpr(requires{session_.LoadMaterial(motion.node,object.material);})
                     object.material=session_.LoadMaterial(motion.node,object.material);
                 object.mesh+=offsets_.mesh;object.material+=offsets_.material;
-                object.id=0x60000000u|object.mesh;
+                object.id=(sharedRigid_?0x61000000u:0x60000000u)|object.mesh;
                 // Ground vehicles already publish native OASIS world metres.
                 // SolarWorldVisual is reserved for visual-only cosmos contributors.
                 object.flags=(object.flags&~uint32_t(SolarWorldVisual))|DynamicObject;
@@ -307,6 +337,11 @@ class BetaVehicleManager {
     Model<VehicleLab::SpxSession>* spx_{};
     Slot* adventure_{};
     Slot* municipal_{};
+    Slot* boulevard_{};
+    bool Hydraulic(const Slot* s)const{return s&&(s==municipal_||s==boulevard_);}
+    VehicleLab::MunicipalStick hydraulicStick_{};
+    bool externalView_{true};
+    XMFLOAT2 orbitStick_{};
     Slot* workQuad_{};
     VehicleLab::BigRedTuning workQuadTuning_{VehicleLab::FactoryFourTrax};
     unsigned earthResetCycle_{};
@@ -369,6 +404,12 @@ public:
                 slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",8u,workQuadTuning_,night));
                 workQuad_=slots_.back().get();
             }
+        }
+        if(municipal_&&UrbanReception()){
+            using Machine=Model<VehicleLab::MunicipalSession>;
+            auto city=std::make_unique<Machine>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",
+                10u,bigRedTuning_,night,static_cast<Machine*>(municipal_));
+            boulevard_=city.get();slots_.push_back(std::move(city));
         }
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
@@ -455,6 +496,11 @@ public:
         return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
+    void ExternalView(bool enabled){externalView_=enabled;}
+    XMFLOAT2 ObservationStick(const FrameInput& input)const{
+        if(Hydraulic(rider_))return orbitStick_;
+        return input.Vector(StandardVrActions().move);
+    }
     bool RiderBike()const{return slots_.size()>1&&slots_[1].get()!=spx_&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
@@ -483,10 +529,19 @@ public:
         }
         Slot* target=rider_?rider_:(!releaseBeforeBoard_?closest:nullptr);
         bool owns=false;
+        orbitStick_={};
+        if(!Hydraulic(rider_))hydraulicStick_={};
         if(target){
             if(target==rider_&&target->Seated()&&frame.Pressed(a.recenter,0))EarthResetCycle();
             const bool was=target->Mounted(),seated=target->Seated();
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
+            if(Hydraulic(target)&&seated){
+                const auto stick=frame.Vector(a.move);
+                if(hydraulicStick_.Route(stick.x,stick.y,frame.Analog(a.grab,0),frame.Analog(a.grab,1),externalView_)){
+                    vehicleFrame.State(a.move).vector={};
+                    if(externalView_)orbitStick_=stick;
+                }
+            }
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
             if(target==adventure_){
                 if(target->Seated())frame.State(a.handPose)=vehicleFrame.State(a.handPose);

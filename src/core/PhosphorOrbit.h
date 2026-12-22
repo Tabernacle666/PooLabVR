@@ -4,6 +4,7 @@
 #include <bitset>
 
 namespace OASIS {
+enum class SoilProjectorMode : uint8_t { None, Mud, Snow, Water, Sand, Wall };
 enum class OrbitControl : uint32_t { None, Select, Adjust, Color, Set, Aux=10 };
 enum class OrbitFeature : uint32_t {
     None, FogDensity, DlssScale, PatternSpeed, Opacity, Deformation,
@@ -33,6 +34,11 @@ inline constexpr std::array<OrbitControlZone,5> OrbitControlZones{{
 }};
 
 struct OrbitDisplay {
+    bool urbanPage{};
+    XMUINT4 urbanMeta{}; // index, count, valid target, unused
+    std::array<XMUINT4,5> urbanText{};
+    std::array<XMUINT4,288> urbanPixels{}; // 96 x 48 RGB332 thumbnail
+
     OrbitFeatureMask features{};
     uint32_t rows{},rowsHigh{},color{};
     OrbitFeature selected{},lastTouched{};

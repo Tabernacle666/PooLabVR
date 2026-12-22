@@ -94,6 +94,37 @@ class SurfaceSupply {
                 {p.low.x,p.low.y,p.low.z,0.f},
                 {w.seed*2654435761u,64u,code,std::bit_cast<uint32_t>(grain)}});
         }
+        technical_->VisitSpray([&](WorldPoint at,WorldPoint v,const Matter::SoilHistory& h,
+                                   double age,double r,uint32_t seed,unsigned effect){
+            const auto pos=SplitPosition(at);
+            const bool ring=effect==3,splash=effect==2,mist=effect==1;
+            const auto total=mist?24u:64u;
+            const auto water=uint32_t(std::lround(std::clamp(h.waterFraction,0.,1.)*total));
+            const auto snow=std::min(total-water,uint32_t(std::lround(std::clamp(h.snowFraction,0.,1.)*total)));
+            const auto dry=total-water-snow;
+            const auto byte=[](double a){return uint32_t(std::clamp(a,0.,1.)*255.+.5);};
+            for(unsigned i=0;i<3;++i){
+                const uint32_t count=i==0?dry:i==1?snow:water;
+                if(!count)continue;
+                auto part=h;
+                if(i==0){
+                    part.waterFraction+=part.snowFraction;
+                    part.snowFraction=0.;part=part.Solids();
+                }else{
+                    part={};if(i==1)part.snowFraction=1.;else part.waterFraction=1.;
+                }
+                const auto rgb=Matter::MatterColor(part);
+                const uint32_t kind=i==2?3u:i==1?2u:
+                    part.sandFraction+part.gravelFraction+part.dryEarthFraction>=.5?1u:0u;
+                const auto code=kind|4u|8u|(effect<<4)|(byte(rgb[0])<<8)|(byte(rgb[1])<<16)|(byte(rgb[2])<<24);
+                const float grain=float(ring?.018:splash?(i==2?.018:.048)*r:
+                    mist?(i==2?.010:r*.39):std::min(i==2?.014:.026,r*.24));
+                waterBlocks_.push_back({{pos.high.x,pos.high.y,pos.high.z,float(r)},
+                    {float(v.x),float(v.y),float(v.z),float(age)},
+                    {pos.low.x,pos.low.y,pos.low.z,0.f},
+                    {seed*2654435761u+i*0x5312au,count,code,std::bit_cast<uint32_t>(grain)}});
+            }
+        });
         if(clear||!waterBlocks_.empty())graphics.SetSoilSpray(waterBlocks_);
     }
     size_t visibleLeaves_{},detailSlots_{},poolSlots_{};
@@ -329,7 +360,29 @@ class SurfaceSupply {
         batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
             {uv[0],uv[1]},{coast?*coast:(EarthFreeRoam()?OceanGeography::EarthCoast(ActiveEarthAtlas->At(rel),rel):OceanGeography::Coast(rel)),biome}});
     }
+    // The owner of a bridge segment is the native page under its middle.
+    // It survives soil edits and switches with that page in PublishCut.
+    static auto BridgePage(const PlanetSurface& surface,size_t i){
+        const auto& path=Canada::Spine();
+        const auto mid=Canada::UnitVector(path[i].p+path[i+1].p)*Planet::Radius;
+        return GpuTileKey::At(mid+surface.body.center-surface.Origin(),PlanetSurface::Page);
+    }
+    static void Span(const PlanetSurface& surface,size_t i,Batch& batch){
+        Canada::Mesh(i,[&](WorldPoint a,WorldPoint b,WorldPoint c,unsigned material){
+            const auto u=b-a,v=c-a;
+            auto n=WorldPoint{u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x};
+            if(n.Length()<1.e-9)return;
+            n=Canada::UnitVector(n);
+            for(auto p:{a,b,c})AppendVertex(surface,batch,p+surface.body.center,float(material),n,-100.f);
+        });
+    }
     static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
+        if(Pavement::Partition(surface.body,x,y,z,[&](WorldPoint a,WorldPoint b,WorldPoint c,Pavement::Bed bed){
+            const bool hard=bed!=Pavement::Bed::Native;
+            const float kind=hard?float(Pavement::Paint(surface.body,(a+b+c)*(1./3.),bed)):EarthTerrainClass((a+b+c)*(1./3.)-surface.body.center);
+            const auto n=ReliefNormal(surface,a,b,c);
+            for(auto p:{a,b,c})AppendVertex(surface,batch,p,kind,n,hard?std::optional<float>(-100.f):std::nullopt);
+        }))return;
         const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
         const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
         for(auto point:{x,y,z})AppendVertex(surface,batch,point,biome,n);
@@ -442,12 +495,27 @@ class SurfaceSupply {
                 if(!data)data=std::make_shared<Cell>();
                 data->source.push_back({a,b,c});
             });
+            // Decks have no soil leaves and never replace the water below.
+            const auto mid=batch.anchor-surface.body.center;
+            if(Canada::At(mid).Distance()<2500.){
+                Batch decks;decks.anchor=batch.anchor;decks.key=key;
+                decks.section.native=std::numeric_limits<size_t>::max();
+                const auto& path=Canada::Spine();
+                const int n=int(path.size())-1;
+                const auto w=-EarthGeo::Geographic(mid).lon;
+                const auto j=int((w-Canada::stops[0].west)/Canada::step);
+                for(int i=std::max(0,j-24);i<std::min(n,j+25);++i)
+                    if(path[i].span&&BridgePage(surface,i)==key)Span(surface,i,decks);
+                if(!decks.vertices.empty())result.batches.push_back(std::move(decks));
+            }
             size_t count=0,block=0;
             for(auto& [cell,data]:cells){
-                if(count+data->source.size()>4096u){++block;count=0;}
-                if(!count)modified[block]=std::make_shared<Block>();
-                count+=data->source.size();
-                renderCell(cell,*data);(*index)[cell]=block;
+                renderCell(cell,*data);
+                const size_t triangles=data->geometry.size()/3;
+                if(count&&count+triangles>4096u){++block;count=0;}
+                if(!modified.contains(block))modified[block]=std::make_shared<Block>();
+                count+=triangles;
+                (*index)[cell]=block;
                 modified.at(block)->emplace(cell,std::move(data));
             }
             state.index=std::move(index);state.blocks.resize(modified.size());
@@ -495,23 +563,42 @@ class SurfaceSupply {
                     const float biome=leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
                         leaf->riverBed&&cover==5u?20.f:EarthDetailClass(sample,cover);
-                    AppendVertex(surface,batch,a.point,biome,a.normal);
-                    AppendVertex(surface,batch,b.point,biome,b.normal);
-                    AppendVertex(surface,batch,c.point,biome,c.normal);
-                    if(!leaf->print)return;
-                    const auto& mark=(*leaf->print)[cell];
-                    if(!mark.code)return;
-                    // Never repurpose the signed coastline on a mixed or wet triangle.
-                    auto* v=batch.vertices.data()+batch.vertices.size()-3;
-                    if(std::max({v[0].uv1.x,v[1].uv1.x,v[2].uv1.x})>=-.16f)return;
-                    const double x=leaf->key.x*2.+(cell%20+.5)*.1;
-                    const double y=leaf->key.y*2.+(cell/20+.5)*.1;
-                    const auto imprint=[&](Vertex& out,WorldPoint p){
-                        const auto q=leaf->Local(p);
-                        const auto uv=mark.Encode(q.x-x,q.y-y);
-                        out.uv1={float(uv.x),biome+float(uv.y)};
+                    const auto draw=[&](WorldPoint x,WorldPoint y,WorldPoint z,Pavement::Bed bed,bool original){
+                        const unsigned cover=leaf->cover[cell];
+                        using Bed=Pavement::Bed;
+                        const bool paved=bed!=Bed::Native;
+                        float kind=biome;
+                        if(paved){
+                            const bool touched=(leaf->touched[cell/20]&(1u<<(cell%20)))!=0;
+                            if(!touched||cover==9u||(bed==Bed::Gravel&&cover==6u)||(bed==Bed::Grass&&cover==1u)||
+                               (bed==Bed::Earth&&cover==7u))kind=float(Pavement::Paint(surface.body,(x+y+z)*(1./3.),bed));
+                            else if(cover==3u||cover==10u)kind=25.f;
+                            else if(cover==4u||cover==0u)kind=26.f;
+                        }
+                        if(original){
+                            AppendVertex(surface,batch,x,kind,a.normal);
+                            AppendVertex(surface,batch,y,kind,b.normal);
+                            AppendVertex(surface,batch,z,kind,c.normal);
+                        }else{
+                            const auto n=ReliefNormal(surface,x,y,z);
+                            for(auto p:{x,y,z})AppendVertex(surface,batch,p,kind,n,paved?std::optional<float>(-100.f):std::nullopt);
+                        }
+                        if(!leaf->print||cover>=9u)return;
+                        const auto& mark=(*leaf->print)[cell];
+                        if(!mark.code)return;
+                        auto* v=batch.vertices.data()+batch.vertices.size()-3;
+                        if(v[0].uv1.x!=-100.f||v[1].uv1.x!=-100.f||v[2].uv1.x!=-100.f)return;
+                        const auto imprint=[&](Vertex& out,WorldPoint p){
+                            const auto q=leaf->Local(p);
+                            const auto uv=mark.Encode(q.x-leaf->key.x*2.-(cell%20+.5)*.1,
+                                                      q.y-leaf->key.y*2.-(cell/20+.5)*.1);
+                            out.uv1={float(uv.x),kind+float(uv.y)};
+                        };
+                        imprint(v[0],x);imprint(v[1],y);imprint(v[2],z);
                     };
-                    imprint(v[0],a.point);imprint(v[1],b.point);imprint(v[2],c.point);
+                    if(!Pavement::Partition(surface.body,a.point,b.point,c.point,
+                        [&](WorldPoint x,WorldPoint y,WorldPoint z,Pavement::Bed bed){draw(x,y,z,bed,false);}))
+                        draw(a.point,b.point,c.point,Pavement::Bed::Native,true);
                 });
             }
             auto& part=result.batches.emplace_back();
@@ -599,7 +686,7 @@ class SurfaceSupply {
         const auto start=Clock::now();
         std::optional<EarthMaterialCut> cut;
         if(EarthFreeRoam())cut.emplace(EarthMaterialCut{*ActiveEarthAtlas,surface.body.center,eye,result.projection});
-        const auto append=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+        const auto appendOne=[&](WorldPoint x,WorldPoint y,WorldPoint z,Pavement::Bed bed){
             if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
                 Batch block;block.anchor=x;result.batches.push_back(std::move(block));
             }
@@ -609,6 +696,8 @@ class SurfaceSupply {
                 // Regional cuts instead carry signed distance at every vertex.
                 const auto geo=cut->Material((x+y+z)*(1./3.));
                 const auto normal=ReliefNormal(surface,x,y,z);
+                bed=Pavement::Paint(surface.body,(x+y+z)*(1./3.),bed);
+                const bool hard=bed!=Pavement::Bed::Native;
                 for(auto p:{x,y,z}){
                     const auto rel=p-surface.body.center;
                     auto sample=geo.Regional()?ActiveEarthAtlas->At(rel):geo;
@@ -618,10 +707,14 @@ class SurfaceSupply {
                         const auto v=ActiveEarthAtlas->At(rel);
                         sample.waterDepth=v.inferredLake?v.Depth():0.f;
                     }
-                    AppendVertex(surface,batch,p,EarthClass(geo),normal,OceanGeography::EarthCoast(sample,rel));
+                    AppendVertex(surface,batch,p,hard?float(bed):EarthClass(geo),normal,hard?-100.f:OceanGeography::EarthCoast(sample,rel));
                 }
             }else AppendGround(surface,batch,x,y,z);
             ++result.triangles;
+        };
+        const auto append=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+            if(!cut||!Pavement::Partition(surface.body,x,y,z,appendOne))
+                appendOne(x,y,z,Pavement::Bed::Native);
         };
         surface.Select(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             for(auto p:{a,b,c})result.extent2=std::max(result.extent2,PlanetSurface::Distance2(p-result.surface));
@@ -631,6 +724,22 @@ class SurfaceSupply {
                 else append(x,y,z);
             });
         });
+        if(cut){
+            const auto& path=Canada::Spine();
+            const auto viewer=result.surface-surface.body.center;
+            const double reach2=(result.reach+PlanetSurface::Page)*(result.reach+PlanetSurface::Page);
+            for(size_t i=0;i+1<path.size();++i){
+                if(!path[i].span||PlanetSurface::Distance2(path[i].p-viewer)>reach2||
+                   result.fine.contains(BridgePage(surface,i)))continue;
+                if(result.batches.empty()||result.batches.back().vertices.size()+60>3ull*capacity){
+                    Batch b;b.anchor=path[i].p+surface.body.center;result.batches.push_back(std::move(b));
+                }
+                auto& batch=result.batches.back();
+                const auto before=batch.vertices.size();
+                Span(surface,i,batch);
+                result.triangles+=(batch.vertices.size()-before)/3;
+            }
+        }
         result.buildMs=std::chrono::duration<double,std::milli>(Clock::now()-start).count();
         return result;
     }
@@ -994,6 +1103,7 @@ public:
             RegisterTerrain(scene);
             technical_=opening.ground?std::move(opening.ground):
                 std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface_,TimingEnabled());
+            if(UrbanReception()&&!technical_->InstallPool())Fail("Urban pool requires a level soil chart");
             ActivePlanetSoil=&*technical_;
         }
     }

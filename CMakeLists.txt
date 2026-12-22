@@ -510,6 +510,7 @@ set(OASIS_RUNTIME_STAGE_COMMANDS
         "-DCACHE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/forest-photos-v2"
         "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/forest-materials"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/tools/stage_forest_materials.cmake"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_SOURCE_DIR}/assets/urban1994" "$<TARGET_FILE_DIR:OASIS>/urban1994"
     COMMAND ${CMAKE_COMMAND}
         "-DSOURCE_ROOT=${CMAKE_CURRENT_SOURCE_DIR}/assets/earth"
         "-DTARGET_ROOT=$<TARGET_FILE_DIR:OASIS>/earth"
