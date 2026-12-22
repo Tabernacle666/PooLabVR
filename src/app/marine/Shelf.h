@@ -20,7 +20,7 @@ struct Timing {
         return true;
     }
 };
-enum class Stock {Coral,Kelp,Reef,Tuna,Shark};
+enum class Stock {Coral,Kelp,Reef,Tuna,Shark,Bottom,Bell};
 struct Habitat {
     Stock kind;
     double x,z,scale,phase,depth;
@@ -28,7 +28,7 @@ struct Habitat {
 };
 // 5 x 5 rolling pages. Integer addresses are stable across any traversal,
 // including reverse travel. A page carries complete instances at every range.
-inline constexpr int PageCount=5,PerPage=24;
+inline constexpr int PageCount=5,PerPage=26;
 inline constexpr double PageSize=14.;
 inline int pageSlot(int x,int z){
     auto wrap=[](int n){return (n%PageCount+PageCount)%PageCount;};
@@ -37,7 +37,7 @@ inline int pageSlot(int x,int z){
 inline Habitat seedHabitat(int x,int z,int index){
     const unsigned seed=unsigned(x)*0xc217a3d3u^unsigned(z)*0x493b829fu^0x9b19c967u;
     const unsigned id=seed+unsigned(index)*1399u;
-    const int band=index<2?0:index<13?1:index<20?2:index<23?3:4;
+    const int band=index<2?0:index<13?1:index<20?2:index<23?3:index<24?4:index<25?5:6;
     const bool schooling=band>=2;
     const double spread=schooling?.26:.89;
     unsigned group=schooling?seed+unsigned(band)*43u:id;
@@ -60,6 +60,7 @@ inline bool colonize(const Habitat& p,double depth){
         // Leave the sand at the launch and the trawler itself accessible.
         if((std::abs(p.x)<3.&&p.z<14.)||(std::abs(p.x-1.)<4.1&&p.z>149.&&p.z<168.))return false;
         return roll<density;
+    case Stock::Bottom:case Stock::Bell:return false;
     case Stock::Shark:return depth>9.&&roll<(channel?.49:.065)*smooth((55.-depth)/11.);
     case Stock::Tuna:return depth>5.&&roll<(channel?.98:.56)*smooth((55.-depth)/10.);
     case Stock::Reef:return roll<(channel?.97:.83)*smooth((54.-depth)/13.);

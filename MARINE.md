@@ -11,16 +11,21 @@ Les pancartes sont lisibles à l’aller et au retour. Elles sont décalées sur
 | Pancarte | Distance du bord | Profondeur locale | À chercher |
 | --- | ---: | ---: | --- |
 | Récif | 10 m | 1,8 m | Corail, laminaire, crabe et coquillage sous le sable |
-| 300 M | 150 m | 30 m | Chalutier, pieuvre, méduse, baleine de 60 m, requins et thons |
+| 300 M | 150 m | 30 m | Chalutier, pieuvre, méduse, requins et thons |
 | 10 900 M | 320 m | 70 m | Avion bleu et blanc, boue et neige marine |
+| Baleine | 645 m | Bouée avec ligne de 21 m | Passage du cétacé à 20 m au large de la bouée |
 
-Les trois sites occupent la même baie. Les deux grandes profondeurs désignent les expériences. Le relief est comprimé pour l’essai. Seules des cellules océaniques de l’atlas reçoivent un profil de fond. Le sable reste celui de `EarthMatter` et `SoilPatch`.
+Les quatre repères occupent la même baie. Les deux grandes profondeurs désignent les expériences. Le relief est comprimé pour l’essai. Seules des cellules océaniques de l’atlas reçoivent un profil de fond. Le sable reste celui de `EarthMatter` et `SoilPatch`.
+
+## Observer la baleine
+
+Continuer sur le même cap pendant 325 m après la pancarte de la fosse. La bouée BALEINE marque un poste d’observation fixe. Descendre au bout de sa ligne et regarder vers le large. La baleine de 60 m passe de gauche à droite à environ 21 m sous la surface, une fois toutes les 4 min 13 s. Son chant donne sa direction sous l’eau. Elle reste en mouvement pendant les passages à terre et ne se téléporte pas à l’arrivée du joueur.
 
 ## Plongée dans la fosse
 
 Allumer la lampe avec **A** depuis la main libre avant de suivre le câble de la pancarte. À 52 m de profondeur locale, la lumière ambiante s’éteint complètement. La lampe éclaire les surfaces et la neige en suspension. Son faisceau décroît entre 12 et 18 m. La lentille et le faisceau doivent être visibles en eau libre. Un changement de suivi ou d’état de la lampe produit une ligne `marine_beam` dans le journal du moteur. Elle indique si la lampe est active, quelles poses sont suivies et la distance entre l’œil et la lentille. Balayer le fond avec la main libre pour soulever la vase.
 
-Pour trouver le calmar, sortir du fuselage, repérer le nez vitré et continuer dans son axe vers la côte. Monter à environ 5 m au-dessus du fond et avancer lentement. Sa zone se trouve à environ 35 m du nez. Il peut s’approcher et suit le regard du plongeur. À bord de l’avion, il reste hors du faisceau.
+Pour trouver le calmar, sortir du fuselage, repérer le nez vitré et continuer dans son axe vers la côte. Monter à environ 5 m au-dessus du fond et avancer lentement. Sa zone se trouve à environ 35 m du nez. Il s’approche de profil et suit le plongeur du regard. Le calmar mesure 14,09 m déployé. Le globe de 25 cm dépasse du repli de la paupière. À bord de l’avion, il reste hors du faisceau.
 
 ## Commandes de la visite
 
@@ -33,7 +38,11 @@ Pour trouver le calmar, sortir du fuselage, repérer le nez vitré et continuer 
 
 ## Peuplement et rendu
 
-Les emplacements du récif, des laminaires, des bancs de poissons et des requins dépendent des coordonnées et de la profondeur du fond. La densité augmente entre le chalutier et la fosse. Le couvert végétal disparaît progressivement avant la boue. Une grille de sondage de 100 m sur l’atlas des Fidji donne environ 435 km² de fond propice au récif. Vingt-cinq pages de 14 m de côté suivent le joueur, soit 70 × 70 m chargés à la fois. Les épaves et les grands animaux gardent leur propre position.
+Les emplacements du récif, des laminaires, des bancs de poissons et des requins dépendent des coordonnées et de la profondeur du fond. La densité augmente entre le chalutier et la fosse. Le couvert végétal disparaît progressivement avant la boue. Une grille de sondage de 100 m sur l’atlas des Fidji donne environ 434 km² de fond propice au récif. Vingt-cinq pages de 14 m de côté suivent le joueur, soit 70 × 70 m chargés à la fois. Les épaves et les grands animaux gardent leur propre position.
+
+Hors du parcours, la branche marine utilise le masque océanique et les relevés régionaux de profondeur de l’atlas. La profondeur est comprimée au-delà de 35 m et le relief local est procédural. En l’absence de relevé, la même fonction spatiale dessine des hauts-fonds et des bassins. Le peuplement utilise des rangées géographiques avec bouclage à 180°. La latitude, la profondeur et les variations locales répartissent récifs, laminaires, bancs et requins. Des crabes habitent le fond profond et des méduses occupent la colonne d’eau. Les couloirs des baleines ne sont admis qu’après sondage de la trajectoire et de ses marges.
+
+À terre, le registre retire les habitants en une transition puis saute le parcours des pages, l’animation et les déformations. Les plages d’os inactives sont exclues des calculs de matrices et des copies vers le GPU. Les panneaux restent visibles dans la baie. Le contrôle d’entrée dans l’eau, le catalogue initial des modèles et les allocations de la scène restent présents. La simulation reprend à l’heure courante au bord de l’eau.
 
 Les instances d’un même type partagent leurs surfaces et leur squelette. Le corail complet avec ses 860 polypes, les épaves et les surfaces rigides des animaux utilisent les pages MG2. Les parties qui se déforment utilisent les os du moteur. Les contacts restent calculés sur les branches et les épaves.
 

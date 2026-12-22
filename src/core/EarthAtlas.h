@@ -134,7 +134,10 @@ struct Chart {
         double trench=fade((z-205.)/65.)*fade((275.-std::abs(x))/190.)*fade((940.-z)/450.);
         double shoals=fade((std::hypot(x,z)-300.)/650.)*
             (12.+4.*std::sin(.012*x+.018*z)+3.*std::sin(.032*z-.005*x));
-        return std::lerp(-30.+shoals,-70.,trench);
+        // Open a broad outer basin beyond the plane, with a sloping sill.
+        const double outer=fade((z-480.)/130.)*fade((1290.-z)/175.)*
+            fade((575.-std::abs(x))/235.);
+        return std::lerp(std::lerp(-30.+shoals,-70.,trench),-84.+.31*shoals,outer);
     }
     double radius()const{return 17500.;}
 };
@@ -144,7 +147,7 @@ inline const Chart& Site(){
     static const Chart coast({-17.3499010746,178.07471});
     return coast;
 }
-inline const Chart* Find(WorldPoint relative){
+inline const Chart* Bay(WorldPoint relative){
     if(!enabled)return nullptr;
     const auto& site=Site();
     auto radial=relative*(Planet::Radius/relative.Length());
@@ -167,6 +170,23 @@ inline bool Survey(EarthGeo::Coord c,EarthSample& sample){
     if(h< -48.)sample.biome=9; // native PlanetMud
     sample.waterDepth=float(std::max(0.,-h));
     return true;
+}
+inline bool seabed(const EarthSample& s){
+    return enabled&&!s.Regional()&&s.waterDepth>0.f&&(s.biome==13||s.biome==9)&&s.duneWeight==0.f;
+}
+// Preserve the atlas coastline. The measured field gives the regional scale,
+// not a precision sounding. Local relief is continuous across the date line.
+inline EarthSample offshore(EarthGeo::Coord c,EarthSample s,std::optional<float> metres){
+    if(!enabled||s.biome!=0||s.riverAxis||s.Regional())return s;
+    const auto p=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
+    const double banks=std::sin(.00036*p.x+.00043*p.z)+.58*std::cos(.00083*p.y-.00031*p.x);
+    const double relief=2.3*std::sin(.0061*p.y+.0043*p.z)+1.6*std::cos(.0081*p.x-.003*p.z);
+    const double depth=metres.value_or(float(110.+60.*banks));
+    const double base=depth<35.?depth:35.+22.*std::log1p((depth-35.)/22.);
+    const double h=std::max(2.,base+std::min(1.,base/40.)*(11.*banks+relief));
+    s={uint8_t(h>48.?9:13),float(-h),0.f};
+    s.waterDepth=float(h);
+    return s;
 }
 inline double Wave(double x,double z,double time){
     return .095*std::sin(z*1.6+x*.55+time*1.7)+.055*std::sin(x*2.3-time*2.1);
@@ -310,7 +330,7 @@ public:
         fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
     double MaximumHeight()const{return std::max(maxHeight_,montreal_.MaximumHeight());}
-    uint64_t Fingerprint()const{return MarineSurvey::enabled?fingerprint_^0x4d4152494e450005ull:fingerprint_;}
+    uint64_t Fingerprint()const{return MarineSurvey::enabled?fingerprint_^0x4d4152494e450006ull:fingerprint_;}
     template<class Visit> void MeasuredLandRuns(Visit visit)const{montreal_.LandRuns(visit);}
     uint8_t MontrealZone(WorldPoint relative)const{
         if(relative.y<=0.||std::abs(relative.x)>31000.||std::abs(relative.z)>27000.)return 0;
@@ -334,6 +354,10 @@ public:
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=world_.At(c,resolveRiver);
         if(MarineSurvey::Survey(c,s))return s;
+        auto resolveOcean=[&](EarthSample a){
+            if(!MarineSurvey::enabled||a.biome!=0||a.riverAxis||a.Regional())return a;
+            return MarineSurvey::offshore(c,a,OceanDepthAt(c));
+        };
         if(Kenogami::Inside(c.lat,c.lon)){
             const auto col=lakes_.Query(c.lat,c.lon);
             s.height=float(std::lerp(double(s.height),col.elevation,col.blend));
@@ -363,7 +387,7 @@ public:
                     const double edge=std::min({c.lon-g.west,g.east-c.lon,c.lat-g.south,g.north-c.lat});
                     s.height=std::lerp(s.height,d.height,float(std::clamp(edge/.1,0.,1.)));
                 }
-                return s;
+                return resolveOcean(s);
             }
             // Blend relief at the geographic overlay boundary, not at a
             // residency/LOD boundary. Classification is always categorical.
@@ -386,15 +410,15 @@ public:
                     d.height=float(std::lerp(double(d.height),value,zone>=1u&&zone<=4u?1.:f));
                 }
             }
-            return d;
+            return resolveOcean(d);
         }
         if(c.lat>=PolarIceLatitude&&s.biome==0)return {15,.25f}; // static polar sea-ice baseline, not a measured ice map
-        return s;
+        return resolveOcean(s);
     }
     const Kenogami& Hydrography()const{return lakes_;}
     EarthEnvironment EnvironmentAt(EarthGeo::Coord c)const{
         const auto s=At(c);
-        return environment_.Query(c.lon+180.,90.-c.lat,s.biome,s.facies,s.riverAxis);
+        return environment_.Query(c.lon+180.,90.-c.lat,MarineSurvey::seabed(s)?0:s.biome,s.facies,s.riverAxis);
     }
     std::optional<float> OceanDepthAt(EarthGeo::Coord c)const{
         return environment_.Depth(c.lon+180.,90.-c.lat);
@@ -440,5 +464,20 @@ public:
     bool MayContainVegetation(WorldPoint relative,double radius)const{return MayContainLand(relative,radius,true);}
 };
 inline std::unique_ptr<const EarthAtlas> ActiveEarthAtlas;
+namespace MarineSurvey {
+// Tangent frame for optics and controls only. Population addresses are
+// geodetic and never depend on the viewer or this frame's origin.
+inline const Chart* Find(WorldPoint relative){
+    if(!enabled||relative.Length()<1.)return nullptr;
+    if(auto bay=Bay(relative))return bay;
+    if(!ActiveEarthAtlas)return nullptr;
+    auto c=EarthGeo::Geographic(relative);
+    if(!seabed(ActiveEarthAtlas->At(c)))return nullptr;
+    static thread_local Chart chart({0.,0.});
+    const EarthGeo::Coord origin{std::round(c.lat*10.)*.1,std::round(c.lon*10.)*.1};
+    if(chart.centre.lat!=origin.lat||chart.centre.lon!=origin.lon)chart=Chart(origin);
+    return &chart;
+}
+}
 inline bool EarthFreeRoam(){return bool(ActiveEarthAtlas);}
 }

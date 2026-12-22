@@ -31,8 +31,42 @@ void inspect(const Form& f,const char* name){
     for(auto g:f.anchors)assert((g.a-g.b).Length()>0.&&g.r>0);
     std::printf("%-15s %8zu triangles, %3zu nodes, %7zu blended, %zu grips\n",name,f.triangles(),f.skeleton.size(),blends,f.anchors.size());
 }
+// Orthographic probe of the exposed pupil, along the actual approach.
+// A nominal globe diameter alone says nothing about the occluding eyelid.
+static void squidSilhouette(const Form& f){
+    V toward{-std::sin(FacingAngle),0,std::cos(FacingAngle)};
+    V across=norm(cross(Y,toward));
+    V centre=eyeCentre(-1.);
+    double lo=100.,hi=-100.,left=100.,right=-100.;
+    for(const auto& [_,s]:f.surfaces)for(const auto& v:s.v){
+        lo=std::min(lo,v.p.z);hi=std::max(hi,v.p.z);
+        left=std::min(left,dot(across,v.p));right=std::max(right,dot(across,v.p));
+    }
+    int visible=0;
+    for(int i=-124;i<=124;i+=4){
+        V origin=centre+across*(.001*i);
+        double front=-100.;
+        Finish paint=Finish::MantleRed;
+        for(auto& [m,s]:f.surfaces)for(size_t j=0;j<s.i.size();j+=3){
+            auto p=s.v[s.i[j]].p;
+            auto e=s.v[s.i[j+1]].p-p,b=s.v[s.i[j+2]].p-p;
+            auto h=cross(toward,b);
+            double det=dot(e,h);
+            if(std::abs(det)<1.e-13)continue;
+            auto d=origin-p;
+            double u=dot(d,h)/det;if(u<0.||u>1.)continue;
+            auto k=cross(d,e);
+            double v=dot(toward,k)/det;if(v<0.||u+v>1.)continue;
+            double t=dot(b,k)/det;
+            if(t>front){front=t;paint=m;}
+        }
+        visible+=paint==Finish::Glass||paint==Finish::WhaleIris;
+    }
+    std::printf("Squid axial %.2f m, approach %.2f m, eye %d/63 samples exposed\n",hi-lo,right-left,visible);
+    assert(hi-lo>12.&&right-left>10.&&visible>=60);
+}
 int main(){
-    for(int i=1;i<=3;i++){
+    for(int i=1;i<=4;i++){
         Form sign;marker(sign,i,i==1?1.8:i==2?30.:70.);
         inspect(sign,"marker");
         assert(sign.surfaces.count(Finish::Glow)&&sign.surfaces.count(Finish::Enamel));
@@ -105,7 +139,9 @@ int main(){
         assert(-stalk({0,1,4},0).z-reach>TorchReach);
         assert(-stalk({0,4,-22},1).z-reach>18.);
         std::printf("Eyes %d hooks %d radial extent %.2f\n",gazes,hooks,reach);
+        squidSilhouette(f);
         Reference::deform(f,2.46);inspect(f,"colossus swim");
+        squidSilhouette(f);
     }
     for(auto k:{Fish::Shark,Fish::Tuna,Fish::Reef}){
         Form f;swimmer(f,k);inspect(f,"swimmer");

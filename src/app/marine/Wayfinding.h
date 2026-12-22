@@ -7,6 +7,8 @@ namespace OASIS::Pelagic {
 inline std::array<int,7> glyph(char c){
     switch(c){
     case 'A':return {14,17,17,31,17,17,17};
+    case 'B':return {30,17,17,30,17,17,30};
+    case 'L':return {16,16,16,16,16,16,31};
     case 'C':return {15,16,16,16,16,16,15};
     case 'E':return {31,16,16,30,16,16,31};
     case 'F':return {31,16,16,30,16,16,16};
@@ -46,7 +48,7 @@ inline void marker(Form& f,int stop,double depth){
     };
     f.plank(M::Ink,Y*(3.1*k),X*(4.48*k),Y*(1.54*k),Z*.08);
     line("ICI EXPERIENCE",3.96,.094,M::Enamel);
-    line(stop==1?"RECIF":stop==2?"300 M":"10 900 M",2.69,.165,M::Glow);
+    line(stop==1?"RECIF":stop==2?"300 M":stop==3?"10 900 M":"BALEINE",2.69,.165,M::Glow);
     for(double side:{-1.,1.}){
         f.plank(M::Gold,Y*((3.1+side*1.51)*k),X*(4.39*k),Y*(.04*k),Z*.091);
         auto p=X*(side*2.91*k);

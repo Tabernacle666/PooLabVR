@@ -4,7 +4,7 @@
 #include "../src/core/PlanetSurface.h"
 #include "../src/core/PlanetReception.h"
 #include "../src/app/VehicleInteraction.h"
-#include "../src/app/marine/Shelf.h"
+#include "../src/app/marine/Ocean.h"
 #include "../src/app/SpxDynamics.h"
 #include <cassert>
 #include <cstdio>
@@ -35,6 +35,16 @@ int main(int argc,char** argv){
     assert(column(bay,10).Bed()==EarthBed::Sable);
     assert(std::abs(column(bay,Stops[2]).height+30.)<.001);
     assert(std::abs(column(bay,Stops[3]).height+70.)<.001);
+    Pelagic::OceanGrid grid;
+    for(double lat:{-88.,-15.,0.,52.,81.}){
+        int row=grid.row(lat);
+        assert(grid.wrap(grid.column(-180.,row),row)==grid.wrap(grid.column(180.,row),row));
+        auto a=grid.point(-1,row),b=grid.point(grid.columns(row)-1,row);
+        assert(a.lon==b.lon&&a.lat==b.lat);
+    }
+    assert(offshore({0,0},{16,0.f},300.f).biome==16);
+    assert(offshore({0,0},land,300.f).height==land.height);
+    assert(seabed(offshore({0,0},{},{})));
     if(argc>1){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
         auto testContact=[&](const Chart& chart,double z){
@@ -62,6 +72,25 @@ int main(int argc,char** argv){
             assert(gap>2.5);
         }
         assert(EarthMatter::RecipeAt(bay.Radial(0.,320.),*ActiveEarthAtlas)==Matter::FieldMaterial::PlanetMud);
+        const Chart basin(EarthGeo::Geographic(bay.Radial(0,Pelagic::BasinZ)));
+        assert(Pelagic::navigable(basin,*ActiveEarthAtlas));
+        double clearance=1.e6;
+        for(int i=0;i<360;++i){
+            auto p=Pelagic::migration(i*Pelagic::tau*Pelagic::TrackRadius/(360.*4.6),0.);
+            auto hit=globe.RadialContact(globe.body.center+basin.Radial(p.x,p.z));
+            assert(hit);
+            clearance=std::min(clearance,p.y-globe.body.Altitude(*hit));
+            assert(p.y<-15.&&clearance>25.);
+        }
+        std::printf("Whale track minimum centre to bed %.2f m\n",clearance);
+        for(EarthGeo::Coord c: {EarthGeo::Coord{10.,-152.},{-25.,90.},{25.,-40.}}){
+            auto p=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
+            auto s=ActiveEarthAtlas->At(p);
+            assert(Find(p)&&seabed(s)&&s.waterDepth>50.f);
+            assert(ActiveEarthAtlas->EnvironmentAt(c).fauna==FaunaGuild::Marine);
+            auto hit=globe.RadialContact(globe.body.center+p);
+            assert(hit&&std::abs(globe.body.Altitude(*hit)+s.waterDepth)<1.);
+        }
         int wetCells=0;
         // 100 m survey grid. Count only actual charted ocean cells supporting reef life.
         for(int x=-17500;x<=17500;x+=100)for(int z=50;z<=17500;z+=100){
@@ -73,7 +102,7 @@ int main(int argc,char** argv){
         std::printf("Shelf sample %.2f km2\n",wetCells*.01);
         assert(wetCells>20000);
         for(int z:{14,150,210,320}){
-            int n[5]{};
+            int n[7]{};
             for(int x=-2;x<=2;x++)for(int k=-2;k<=2;k++)for(int i=0;i<Pelagic::PerPage;i++){
                 auto seed=Pelagic::seedHabitat(x,z/14+k,i);
                 auto g=ActiveEarthAtlas->At(bay.Radial(seed.x,seed.z));
