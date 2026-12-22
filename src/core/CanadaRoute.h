@@ -151,10 +151,10 @@ struct Network {
                 return std::string(destinations[j].place->name)+" "+std::to_string(
                     std::lround((destinations[j].station-k.station)/1000.));
             };
-            size_t far=city+1;
-            while(far<destinations.size()&&!destinations[far].place->major)++far;
-            if(far==destinations.size())far=city+1;
-            boards.push_back({i,line(city),Board::Guide,far<destinations.size()?line(far):""});
+            size_t nextMajorCity=city+1;
+            while(nextMajorCity<destinations.size()&&!destinations[nextMajorCity].place->major)++nextMajorCity;
+            if(nextMajorCity==destinations.size())nextMajorCity=city+1;
+            boards.push_back({i,line(city),Board::Guide,nextMajorCity<destinations.size()?line(nextMajorCity):""});
             last=k.station;
             while(next<confirmations.size()&&confirmations[next]<=last+4500.)++next;
         }
