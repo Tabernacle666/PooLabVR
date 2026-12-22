@@ -4531,7 +4531,14 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             if(betaMode&&ReceptionHasSurface()){
                 if(!EarthFreeRoam())InstallForestGroundMaterial(*campusScene);
                 if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
-                    if(campusScene->materialNames[i]=="Island soil")campusScene->materials[i].unlit=19u;
+                    if(campusScene->materialNames[i]=="Island soil"){
+                        auto& material=campusScene->materials[i];
+                        if(EarthFreeRoam()){
+                            material=AssetMaterial{};
+                            ApplyPhysicalMaterial(material,"ground.soil_dry");
+                        }
+                        material.unlit=EarthFreeRoam()?19u:18u;
+                    }
             }
             if(betaMode&&!mg2Review&&worktop&&mg2Catalog){
                 try{mg2Catalog->InstallOfficePc(*campusScene,*worktop,std::filesystem::path(AssetPath(L"office1994")));}
