@@ -31,7 +31,7 @@ Le portail OASIS réunit Stratégie, Planète, Musée, Strates et Bench voxel. L
 
 **Rubin · Quest 3S → Déployer par USB** installe le jeu de course dans son propre paquet Android. Débrancher au menu Rubin. Choisir Piloter ou Benchmark avec un stick et A. B ou Y interrompt le test à vue verrouillée. Le jeu demande 120 Hz et indique la fréquence lue sur le casque.
 
-**Rapport Rubin** récupère le CSV des 19 paliers dans `.oasis-local/quest3s-rubin.csv`. Le lanceur indique le nombre de paliers réussis à 120 Hz et signale les rapports partiels ou les fréquences hors cible. Le test dure environ 62 secondes si la cadence tient.
+**Rapport Rubin** récupère les mesures de Rubin 1.1 dans `.oasis-local/quest3s-rubin.csv`. Un seul tour continu de 12 km alterne les combinaisons par secteurs de 500 m. La charge monte séparément pour chaque profil. Compter environ 40 secondes si la cadence tient, davantage en cas de saturation. Le lanceur indique le premier secteur saturé, les rapports partiels et les fréquences hors cible. Mettre à jour le lanceur et Rubin avant de lancer le test.
 
 **Rapport voxel** récupère le dernier essai de **Bench voxel** par ADB dans `.oasis-local/quest3s-strates.csv`, puis ouvre le dossier. Le lecteur accepte les rapports de la 0.9 et de la 0.10. La 0.10 mesure le relief, la découpe au grain et le forage en volume, avec la quantité de matière effectivement retirée en mm³. Le rapport peut être partiel si le banc a été interrompu. Le bouton fonctionne sans réinstallation ni accès MTP. Joindre ce CSV à la conversation pour analyse.
 

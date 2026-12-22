@@ -200,19 +200,34 @@ class Deployment:
                 raise Retry('Lance Benchmark dans Rubin puis clique sur OK après le premier palier.') from error
             raise
         rows = text.splitlines()
-        header = ('step,scale,sky,layers,width,height,min_hz,max_hz,frames,seconds,fps,late,'
-                  'p95_ms,p99_ms,worst_ms,cpu95_ms,gpu95_ms,triangles_eye,verdict')
-        decimal = r'[0-9]+[.][0-9]{3}'
-        sample = re.compile(r'[0-9]+,(70|85|100),[012],[13],[0-9]+,[0-9]+,'
-                            + f'{decimal},{decimal},[0-9]+,{decimal},{decimal},[0-9]+,'
-                            + f'{decimal},{decimal},{decimal},{decimal},(?:{decimal})?,'
-                            + r'[0-9]+,(ok|rate|slow|cancel)')
-        if (len(text) > 12000 or not 3 <= len(rows) <= 21
-                or not re.fullmatch(r'RUBIN_01,[0-9]{1,10},120,19', rows[0]) or rows[1] != header
-                or any(not sample.fullmatch(row) or not row.startswith(str(i) + ',')
-                       or (row.endswith(',cancel') and i != len(rows)-2)
-                       for i, row in enumerate(rows[2:], 1))):
-            raise RuntimeError('Rapport Rubin non reconnu. Copie locale conservée.')
+        header = ('sector,start_m,end_m,profile,level,scale,sky,layers,fx_taps,width,height,min_hz,max_hz,frames,'
+                  'seconds,fps,late,p95_ms,p99_ms,worst_ms,cpu95_ms,gpu95_ms,post95_ms,triangles_eye,pauses,verdict')
+        if len(rows) == 2 and rows[1] == header:
+            raise Retry('Tour lancé. Attends les premiers 500 m puis clique sur OK.')
+        if (len(text) > 12000 or not 3 <= len(rows) <= 26
+                or not re.fullmatch(r'RUBIN_02,[0-9]{1,10},120,12000,24', rows[0]) or rows[1] != header):
+            raise RuntimeError('Rapport incompatible. Déploie Rubin 1.1 et lance le tour de 12 km.')
+        end = '0.000'
+        failures = []
+        for i, row in enumerate(rows[2:], 1):
+            fields = row.split(',')
+            if (len(fields) != 26 or fields[0] != str(i) or fields[1] != end
+                    or fields[3] != str((i-1) % 3) or fields[5] not in ('70', '85', '100')
+                    or fields[6] not in ('1', '2') or fields[7] not in ('1', '3')
+                    or fields[8] not in ('0', '4', '8', '16', '32', '64', '128', '256')
+                    or any(not re.fullmatch(r'[0-9]{1,9}(?:[.][0-9]{3})?', value)
+                           for j, value in enumerate(fields[:-1]) if value or j not in (21, 22))
+                    or fields[-1] not in ('ok', 'marginal', 'saturated', 'short', 'rate', 'cancel')):
+                raise RuntimeError('Mesures Rubin invalides. Copie locale conservée.')
+            end = fields[2]
+            if fields[-1] == 'cancel':
+                valid = i == len(rows)-2 and float(fields[1]) <= float(end) <= i*500+3
+            else:
+                valid = i*500 <= float(end) <= min(i*500+3, 12000)
+            if not valid:
+                raise RuntimeError('Tour Rubin discontinu. Copie locale conservée.')
+            if fields[-1] == 'saturated':
+                failures.append(fields)
         path = journal().with_name('quest3s-rubin.csv')
         tmp = path.with_suffix('.tmp')
         try:
@@ -221,9 +236,13 @@ class Deployment:
             tmp.replace(path)
         except PermissionError as error:
             raise Retry('Ferme le rapport Rubin puis clique sur OK.') from error
-        passed = sum(row.endswith(',ok') for row in rows)
-        partial = len(rows) < 21 or rows[-1].endswith(',cancel')
-        result = f'Rubin · {passed}/19 à 120 Hz' + (' · partiel' if partial else '')
+        partial = len(rows) < 26 or rows[-1].endswith(',cancel')
+        result = f'Rubin · {float(end)/1000:.2f} km' + (' · partiel' if partial else '')
+        if failures:
+            first = failures[0]
+            result += f' · {len(failures)} saturés · premier S{first[0]} à {float(first[15]):.1f} ips'
+        else:
+            result += ' · saturation non confirmée'
         if any(row.endswith(',rate') for row in rows):
             result += ' · fréquence à vérifier'
         log(result + chr(10) + text)
