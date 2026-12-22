@@ -272,6 +272,11 @@ public:
                 if(k.layer!=BridgeTrial::Layer::Planet){
                     using M=Matter::FieldMaterial;
                     const double dx=std::abs((x+.5)*2.-Side*.5),dz=std::abs((z+.5)*2.-Side*.5);
+                    if(BridgeTrial::Road(k.layer)){
+                        const auto q=BridgeTrial::Profile(BridgeTrial::Station(k.layer,(x+.5)*2.-Side*.5),(z+.5)*2.-Side*.5);
+                        recipes_[index]=q.paved?M::Asphalt:q.rock?M::Outcrop:M::Dry;
+                        continue;
+                    }
                     if(k.layer==BridgeTrial::Layer::Hill){
                         recipes_[index]=BridgeTrial::Sand({(x+.5)*2.-Side*.5,(z+.5)*2.-Side*.5})?M::PlanetSand:M::PlanetMud;
                         continue;
@@ -311,11 +316,26 @@ public:
                 using M=Matter::FieldMaterial;
                 return BridgeTrial::Sand({(cell.x+.5)*Cell-Side*.5,(cell.y+.5)*Cell-Side*.5})?M::PlanetSand:M::PlanetMud;
             };
+            if(BridgeTrial::Road(k.layer))detail=[layer=k.layer](CellKey cell)noexcept{
+                using M=Matter::FieldMaterial;
+                const double s=BridgeTrial::Station(layer,(cell.x+.5)*Cell-Side*.5);
+                const double z=(cell.y+.5)*Cell-Side*.5;
+                if(std::abs(z)<3.7&&(s<56.||s>=112.))return M::Asphalt;
+                if(z< -4.8&&BridgeTrial::Profile(s,z).rock)return M::Outcrop;
+                if(std::abs(z)<5.&&layer!=BridgeTrial::Layer::Fill)return M::Gravel;
+                return M::Dry;
+            };
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
             // River samples win where a reach is live. The rest of the chart
             // uses the actual deformed bottom, including material from tools.
+            if(BridgeTrial::Road(k.layer))patch.BindStandingWater([this](CellKey cell){
+                const double z=(cell.y+.5)*Cell-Side*.5;
+                if(z<=5.4)return 0.;
+                const auto q=BridgeTrial::Profile(BridgeTrial::Station(key.layer,(cell.x+.5)*Cell-Side*.5),z);
+                return q.water>0.?std::max(0.,q.water+q.fill-patch.SurfaceRelief(cell)):0.;
+            });
             if(standingWater)patch.BindStandingWater([this](CellKey cell){
                 const Matter::Tangent2 point{(cell.x+.5)*Cell,(cell.y+.5)*Cell};
                 const auto rel=Radial(point);
@@ -376,10 +396,13 @@ public:
         bool Owns(Matter::Tangent2 p)const{
             if(p.x<0.||p.x>=Side||p.y<0.||p.y>=Side)return false;
             const auto r=Radial(p);
+            if(BridgeTrial::Road(key.layer))
+                return BridgeTrial::RoadAt(BridgeTrial::Frame(surface_.body).Local(r))==key.layer;
             if(key.layer!=BridgeTrial::Layer::Planet)
                 return BridgeTrial::Contains(key.layer,{p.x-Side*.5,p.y-Side*.5});
             if(BridgeTrial::enabled){
                 const BridgeTrial::Frame chart(surface_.body);
+                if(r.y>0.&&BridgeTrial::RoadAt(chart.Local(r))!=BridgeTrial::Layer::Planet)return false;
                 if(chart.Nearby(r)&&!BridgeTrial::Contains(key.layer,chart.Local(r)))return false;
                 const BridgeTrial::Frame mountain(surface_.body,BridgeTrial::Layer::Hill);
                 if(mountain.Nearby(r)){
@@ -393,6 +416,8 @@ public:
             if(river&&river->flow.Works()&&river->Margin(river->Coordinates(p))<=-6.)
                 return river->Ground(p,0.);
             const double h=NativeGround(p);
+            if(BridgeTrial::Road(key.layer))
+                return h+BridgeTrial::Profile(BridgeTrial::Station(key.layer,p.x-Side*.5),p.y-Side*.5).ground;
             if(key.layer==BridgeTrial::Layer::Cut)
                 return h-BridgeTrial::Drop({p.x-Side*.5,p.y-Side*.5});
             if(key.layer==BridgeTrial::Layer::Hill)
@@ -610,12 +635,27 @@ public:
             }
             FinishPrints();
         }
+        void SeedRoad(){
+            // The base field stays Dry. SeedStock adds a separately removable
+            // loose stratum without scheduling any passive granular work.
+            if(key.layer==BridgeTrial::Layer::Fill){
+                const auto gravel=Matter::BedHistory(Matter::Bed::Gravel);
+                constexpr int mid=Cells/2,across=int(12./Cell),along=int(25./Cell);
+                for(int y=mid-across;y<mid+across;++y)for(int x=mid-along;x<mid+along;++x){
+                    const double h=BridgeTrial::Aggregate(BridgeTrial::Station(key.layer,(x+.5)*Cell-Side*.5),(y+.5)*Cell-Side*.5);
+                    if(h>0.)patch.SeedStock({x,y},{h,gravel});
+                }
+                // The complete initial snapshot below already includes this stock.
+                patch.TakeSurfaceChanges();
+            }
+            SeedSurface();
+        }
         void SeedSurface(){
             for(int y=0;y<Cells/N;++y)for(int x=0;x<Cells/N;++x)
                 if(Owns({x*2.+1.,y*2.+1.}))riverLeaves.insert({x,y});
         }
         const auto& Leaves()const{return leaves_;}
-        bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}
+        bool Virgin()const{return key.layer==BridgeTrial::Layer::Planet&&patch.Edits().empty()&&mobility.MobileVolume()==0.;}
     };
 private:
     std::map<Key,std::shared_ptr<Region>> regions_;
@@ -644,8 +684,13 @@ private:
     std::shared_ptr<EarthMatter::Passage> traffic_=ActiveEarthMatter?ActiveEarthMatter->passage:
         std::make_shared<EarthMatter::Passage>();
     std::shared_ptr<Region> cut_,deck_,tunnel_,hill_;
+    std::array<std::shared_ptr<Region>,3> road_{};
     Key SupportKey(WorldPoint world,BridgeTrial::Layer previous=BridgeTrial::Layer::Planet)const{
         const auto rel=world-surface_.body.center;
+        if(road_[0]&&rel.y>0.){
+            const auto layer=BridgeTrial::RoadAt(BridgeTrial::Frame(surface_.body).Local(rel));
+            if(BridgeTrial::Road(layer))return road_[int(layer)-int(BridgeTrial::Layer::WestCut)]->key;
+        }
         if(cut_&&BridgeTrial::Frame(surface_.body).Nearby(rel)){
             const auto p=cut_->Local(world);
             const BridgeTrial::UV uv{p.x-Side*.5,p.y-Side*.5};
@@ -717,7 +762,8 @@ private:
         samples_={};nextProbe_=0;
     }
     bool Idle(const std::shared_ptr<Region>& r)const{
-        return r.get()!=active_&&r.use_count()==1&&r->mobility.Parcels().empty()&&
+        const long owners=BridgeTrial::Road(r->key.layer)?2:1;
+        return r.get()!=active_&&r.use_count()==owners&&r->mobility.Parcels().empty()&&
                !r->mobility.ActiveCells()&&!r->patch.PendingMobility();
     }
     void Prune(){
@@ -739,7 +785,9 @@ public:
             const auto install=[&](BridgeTrial::Layer layer){
                 auto key=Locate(BridgeTrial::Frame(surface_.body,layer).up*Planet::Radius);
                 key.layer=layer;
-                Ensure(key)->SeedSurface();
+                auto* region=Ensure(key);
+                if(BridgeTrial::Road(layer))region->SeedRoad();
+                else region->SeedSurface();
                 working_.insert(key);
                 return regions_.at(key);
             };
@@ -747,6 +795,7 @@ public:
             deck_=install(BridgeTrial::Layer::Deck);
             tunnel_=install(BridgeTrial::Layer::Tunnel);
             hill_=install(BridgeTrial::Layer::Hill);
+            for(size_t i=0;i<road_.size();++i)road_[i]=install(BridgeTrial::RoadCharts[i]);
             return;
         }
         for(const auto& stock:Yard::Stocks)InstallStock(stock);
@@ -1037,6 +1086,11 @@ public:
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
+            if(BridgeTrial::Road(key.layer)&&!region->mobility.ActiveCells()&&
+                !region->patch.PendingMobility()&&region->mobility.Parcels().empty()){
+                region->patch.AdvanceTime(dt);
+                continue;
+            }
             region->Tick(dt);
             WheelWater(*region,dt);
             stats_.passiveCells+=region->mobility.LastWork();

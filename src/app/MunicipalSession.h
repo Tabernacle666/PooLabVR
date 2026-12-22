@@ -245,7 +245,7 @@ public:
         depot=surface.RadialContact(home+parkRight*D::RackRight).value_or(home+parkRight*D::RackRight);
         if(BridgeTrial::enabled){
             // Park unused implements on the bank instead of in the quad lane.
-            const auto rack=surface.body.center+BridgeTrial::Frame(surface.body,BridgeTrial::Layer::Tunnel).Point(-25.,-10.);
+            const auto rack=surface.body.center+BridgeTrial::Frame(surface.body,BridgeTrial::Layer::Fill).Point(-10.,-11.);
             depot=surface.RadialContact(rack).value_or(rack);
         }
         SelectGround();

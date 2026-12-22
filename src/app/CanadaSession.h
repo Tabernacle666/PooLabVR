@@ -219,6 +219,15 @@ template<TourRig Kind> class CanadaSession {
             constexpr unsigned order[]{0,3,1,2};
             relief[i]=wheels[i].Step(ActivePlanetSoil,hub,forward,load,gt?(i<2?(d.rally?.225:.245):(d.rally?.275:.315)):truck?(i<2?.257:.58416):bus?(i<2?.27:.52):.175,
                 d.Radius(),v,v*(1.-d.brake*.35)+(i>=2?d.slipSpeed:0.),-d.spin[i],order[i],dt);
+            if constexpr(truck){
+                // Road.Sample gives the original atlas grade. Apply the cut
+                // as well as the removable aggregate sampled by TouringTyre.
+                const auto& r=wheels[i].region;
+                if(r&&BridgeTrial::Road(r->key.layer)){
+                    const auto uv=r->Local(hub);
+                    relief[i]=r->soil.Height(uv)-r->NativeGround(uv)-wheels[i].sink;
+                }
+            }
             d.drag+=wheels[i].drag;d.adhesion+=wheels[i].grip*.25;
         }
         const double front=(relief[0]+relief[1])*.5,rear=(relief[2]+relief[3])*.5;
@@ -289,6 +298,21 @@ public:
         if constexpr(truck)driver.ClearControls();
         Animate(0.);
     }
+    void ParkAtCut() requires(truck){
+        constexpr auto layer=BridgeTrial::Layer::WestCut;
+        const auto& body=road.surface.body;
+        const BridgeTrial::Frame frame(body,layer);
+        const auto p=body.center+frame.Point(BridgeTrial::LocalX(layer,BridgeTrial::TruckS),BridgeTrial::TruckZ);
+        Relocate(float(p.x),float(p.z),0.f);
+        Locate(p);
+        d.yaw=std::atan2(EarthGeo::Dot(frame.east,road.right),EarthGeo::Dot(frame.east,road.forward));
+        if(!Mounted())rider.StartParked();
+        lit=true;
+        Animate(0.);
+    }
+    bool OnTunnelRoad()const requires(truck){
+        return wheels[0].region&&wheels[0].region->key.layer==BridgeTrial::Layer::Tunnel;
+    }
     WorldPoint RoadOrigin()const{return boat?road.origin+road.up*spx.y:road.Position();}
     uint32_t RoadRoot()const{return root;}
     uint32_t RoadLamp()const{return Invalid;}
@@ -322,6 +346,7 @@ public:
             if(lit){
                 SceneLight lamp{};ConfigureRoadHeadlamp(lamp);
                 lamp.id=0x640040f0u+uint32_t(Kind)*4096u+i;lamp.flags=1u;
+                lamp.flags|=0x10000u; // Road beam, shared by the reflective sign material.
                 lamp.direction=TransformDirection({0,-.06f,.9982f},rot);
                 lamp.position=at(bus?XMFLOAT3{.94f*side,.94f,1.25f}:XMFLOAT3{.50f*side,.61f,2.17f});
                 const auto it=ids.find(bus?(i?"HEADLIGHT_R":"HEADLIGHT_L"):(i?"CIVIC_LAMP_HEAD_R":"CIVIC_LAMP_HEAD_L"));

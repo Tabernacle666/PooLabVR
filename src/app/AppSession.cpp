@@ -2280,7 +2280,7 @@ Pose BetaSpawn(const BuildingCampus& building){
     if(EarthFreeRoam()){
         const auto p=building.ReceptionSpawn();
         const auto up=building.Territory().Body().Up({p.x,p.y,p.z});
-        const auto look=(BridgeTrial::enabled?BridgeTrial::Frame(building.Territory().Body(),BridgeTrial::Layer::Hill).north:Yard::North())-up*.12;
+        const auto look=(BridgeTrial::enabled?BridgeTrial::Frame(building.Territory().Body(),BridgeTrial::Layer::WestCut).east:Yard::North())-up*.12;
         const auto eye=Add(p,{float(up.x*1.72),float(up.y*1.72),float(up.z*1.72)});
         return SolarLookAt(eye,Add(eye,{float(look.x),float(look.y),float(look.z)}));
     }
@@ -2711,6 +2711,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     double skyClock=0.,previousSkySource=-1.;
     if(betaNight)atmosphere.skyMode=3.f;
     else if(betaSun)atmosphere.skyMode=1.f;
+    else if(BridgeTrial::enabled){atmosphere.skyMode=4.f;atmosphere.skyHour=18.25f;}
     float previousSkyHour=atmosphere.skyHour;
     float previousSkyMode=atmosphere.skyMode;
     double cycleSkyClock=0.;

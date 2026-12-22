@@ -10,6 +10,7 @@
 #include "EarthSoilAdmission.h"
 #include "EarthSoilMesh.h"
 #include "TunnelShell.h"
+#include "Road94.h"
 #include "Graphics.h"
 #include "WorldRegistry.h"
 #include <future>
@@ -410,6 +411,41 @@ class SurfaceSupply {
             vertex(A,p);vertex(C,r);vertex(D,s);
         });
     }
+    // Each strip owns its roadside fixtures once. All positions, including
+    // the river, are tied to the original atlas datum, not to loose fill.
+    static void Roadside(const PlanetSurface& surface,Batch& batch,const Leaf& leaf){
+        constexpr double half=EarthSoilAdmission::Side*.5;
+        const auto layer=leaf.region.layer;
+        const double row=leaf.key.y*2.-half;
+        if(row!=-6.&&row!=4.&&row!=8.)return;
+        const double s=BridgeTrial::Station(layer,leaf.key.x*2.-half);
+        const auto level=[&](double at){
+            const auto p=leaf.Position({half+BridgeTrial::LocalX(layer,at),half},0.);
+            return surface.body.Altitude(surface.RadialContact(p).value_or(p));
+        };
+        const double h=level(s),end=level(s+2.);
+        const auto vertex=[&](WorldPoint v){
+            return leaf.Position({half+BridgeTrial::LocalX(layer,v.x),half+v.z},std::lerp(h,end,(v.x-s)*.5)+v.y);
+        };
+        const auto face=[&](WorldPoint a,WorldPoint b,WorldPoint c,float mat){
+            const auto A=vertex(a),B=vertex(b),C=vertex(c);
+            const auto u=B-A,v=C-A;
+            const WorldPoint cross{u.y*v.z-u.z*v.y,u.z*v.x-u.x*v.z,u.x*v.y-u.y*v.x};
+            if(cross.Length()<1.e-10)return;
+            const auto n=BridgeTrial::Unit(cross);
+            for(auto p:{A,B,C})AppendVertex(surface,batch,p,mat,n,mat==17.25f?3.5f:-100.f);
+        };
+        if(row==-6.){
+            for(const auto& sign:Road94::Signs)
+                if(sign.station>=s&&sign.station<s+2.)Road94::Board(sign,face);
+        }else if(row==4.)Road94::Rail(s,face);
+        else{
+            // A single water interface intersects the graded banks. The
+            // material field below it carries depth and a real excavable bed.
+            const WorldPoint a{s,-2.95,6.},b{s,-2.95,16.},c{s+2.,-2.95,16.},d{s+2.,-2.95,6.};
+            face(a,b,c,17.25f);face(a,c,d,17.25f);
+        }
+    }
     static bool SameBorder(const Leaf& a,const Leaf& b){
         for(int i=0;i<=20;++i)
             for(int j:{i,420+i,i*21,i*21+20})
@@ -566,6 +602,7 @@ class SurfaceSupply {
             for(const auto& leaf:members){
                 if(leaf->region.layer==BridgeTrial::Layer::Deck)DeckBacking(surface,batch,*leaf);
                 if(leaf->region.layer==BridgeTrial::Layer::Tunnel)TunnelLining(surface,batch,*leaf);
+                if(BridgeTrial::Road(leaf->region.layer))Roadside(surface,batch,*leaf);
                 EarthSoilCut::Neighbours tiles{};
                 for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
                     if(!x&&!y)continue;
@@ -581,10 +618,24 @@ class SurfaceSupply {
                     const auto relative=(a.point+b.point+c.point)*(1./3.)-surface.body.center;
                     const bool loose=cover!=9u&&(relative-Yard::Centre()).Length()<80.;
                     const bool trial=leaf->region.layer!=BridgeTrial::Layer::Planet;
-                    const float biome=trial?(cover==4u?26.f:cover==6u?70.f:cover==3u?68.f:
+                    float biome=trial?(cover==4u?26.f:cover==6u?70.f:cover==3u?68.f:
                         cover==5u?20.f:cover==7u?71.f:EarthDetailClass(sample,cover)):loose?EarthDetailClass(sample,cover):leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
                         leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass(relative,EarthDetailClass(sample,cover));
+                    if(BridgeTrial::Road(leaf->region.layer)){
+                        const double z=std::abs(leaf->key.y*2.+(cell/20+.5)*.1-EarthSoilAdmission::Side*.5);
+                        if(cover==9u)biome=z>.10&&z<.20?73.f:z>3.4&&z<3.55?74.f:67.f;
+                        if(cover==3u){
+                            // Faces of the cut expose the mineral substrate.
+                            const auto stone=[&](const Sample& v){
+                                const auto p=leaf->Local(v.point);
+                                const std::array<float,2> uv{float(BridgeTrial::Station(leaf->region.layer,p.x-32.)/2.1),
+                                    float(surface.body.Altitude(v.point)/2.1)};
+                                AppendVertex(surface,batch,v.point,80.f,v.normal,-100.f,&uv);
+                            };
+                            stone(a);stone(b);stone(c);return;
+                        }
+                    }
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
                     AppendVertex(surface,batch,c.point,biome,c.normal);
@@ -657,7 +708,12 @@ class SurfaceSupply {
         // Prime the occupied pages with both layers in one publication.
         // The uncut catalogue would otherwise hide the quad until the first edit.
         const auto site=surface_.body.center+BridgeTrial::Frame(surface_.body).Point(0.,0.);
-        const auto trialPages=surface_.Request(site,86.);
+        auto trialPages=surface_.Request(site,86.);
+        if(BridgeTrial::enabled)for(auto layer:BridgeTrial::RoadCharts){
+            const auto p=surface_.body.center+BridgeTrial::Frame(surface_.body,layer).Point(0.,0.);
+            const auto section=surface_.Request(p,38.);
+            trialPages.insert(trialPages.end(),section.begin(),section.end());
+        }
         for(auto key:keys){
             if(BridgeTrial::enabled&&std::find(trialPages.begin(),trialPages.end(),key)!=trialPages.end())continue;
             auto product=Build(surface_,key,localMatter_);
@@ -1068,8 +1124,9 @@ public:
         auto ground=std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface,TimingEnabled());
         ground->InstallYard();
         const auto spawn=surface.body.center+(BridgeTrial::enabled?
-            BridgeTrial::Frame(surface.body,BridgeTrial::Layer::Hill).Point(0.,BridgeTrial::EyeZ):Yard::Point(0.,-43.));
-        ground->Admit(surface.RadialContact(spawn).value_or(spawn)+surface.body.Up(spawn)*(BridgeTrial::enabled?BridgeTrial::Crown:0.));
+            BridgeTrial::Frame(surface.body,BridgeTrial::Layer::WestCut).Point(
+                BridgeTrial::LocalX(BridgeTrial::Layer::WestCut,BridgeTrial::DriverS),BridgeTrial::DriverZ):Yard::Point(0.,-43.));
+        ground->Admit(surface.RadialContact(spawn).value_or(spawn));
         std::set<std::pair<GpuTileKey,LeafId>> groups;
         for(const auto& leaf:ground->SnapshotChanges())
             groups.emplace(GpuTileKey::At(leaf->Mid()-surface.Origin(),PlanetSurface::Page),Group(*leaf));
@@ -1100,7 +1157,8 @@ public:
         started_=Clock::now();
         PublishReady(graphics,world);
         const bool openingDetail=technical_&&(BridgeTrial::enabled||technical_->Flowing()||(viewer-surface_.body.center-Yard::Centre()).Length()<100.);
-        const auto starting=surface_.Request(viewer,openingDetail?2.*EarthSoilAdmission::Side:0.);
+        const auto starting=surface_.Request(viewer,openingDetail?
+            (BridgeTrial::enabled?BridgeTrial::Length+8.:2.*EarthSoilAdmission::Side):0.);
         if(openingDetail){
             demand_.insert(starting.begin(),starting.end());
             UpdateTechnical(viewer,0.,projection,true,{},{});

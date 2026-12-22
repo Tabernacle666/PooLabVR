@@ -361,11 +361,12 @@ public:
         if(EarthFreeRoam()){
             const auto& body=Territory().Body();
             if(BridgeTrial::enabled){
-                const auto z=BridgeTrial::EyeZ+offset;
-                const auto p=body.center+BridgeTrial::Frame(body,BridgeTrial::Layer::Hill).Point(0.,z);
+                constexpr auto layer=BridgeTrial::Layer::WestCut;
+                const auto p=body.center+BridgeTrial::Frame(body,layer).Point(
+                    BridgeTrial::LocalX(layer,BridgeTrial::DriverS+offset),BridgeTrial::DriverZ);
                 const auto grade=PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p);
                 if(!grade)Fail("Bridge trial missing native grade");
-                auto ground=*grade+body.Up(p)*BridgeTrial::Rise({0.,z});
+                auto ground=*grade;
                 if(ActivePlanetSoil)ground=ActivePlanetSoil->Floor(ground).value_or(ground);
                 return {float(ground.x),float(ground.y),float(ground.z)};
             }

@@ -47,7 +47,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     const auto random=[](uint32_t seed,uint32_t salt){return BotanicalVariation::Random(seed^salt);};
     const BridgeTrial::Frame hill(stock.body,BridgeTrial::Layer::Hill);
     const auto hillPage=[hill](WorldPoint p,double reach){
-        return BridgeTrial::enabled&&(p-hill.up*Planet::Radius).Length()<reach+45.;
+        if(!BridgeTrial::enabled)return false;
+        const auto delta=p-hill.up*Planet::Radius;
+        const double along=std::clamp(BridgeTrial::Dot(delta,hill.east),-BridgeTrial::TunnelOffset,
+            BridgeTrial::RoadLength+BridgeTrial::Length);
+        return (delta-hill.east*along).Length()<reach+45.;
     };
     result.habitat=[hillPage](WorldPoint relative,double radius){
         if(hillPage(relative,radius))return true;

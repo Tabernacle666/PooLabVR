@@ -829,7 +829,7 @@ float3 ShadeMicroLights(float3 p,float3 base,float roughness,float metal,float3 
     }
     return result;
 }
-float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
+float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughness,float metal,float3 n,float3 v,Light light,uint index,bool indoors,float dielectricF0,inout float4 roomRadiance,bool signInk,float diffuseTransmission=0.f,float specularScale=1.f,uint opticalSample=OpticalNoSample,
                   uint receiver=0xffffffffu,uint receiverMaterial=0xffffffffu,float3 receiverNormal=float3(0,0,0),float footprint=0.f,
                   float2 screen=float2(0,0),uint view=0xffffffffu,bool opaqueReceiver=false,float receiverDepth=0.f,float2 coat=float2(0,1)){
 
@@ -875,6 +875,14 @@ float3 ShadeLight(float3 fromEye,uint eyeIndex,float3 p,float3 base,float roughn
     }
     const float3 incident=light.colorPower.rgb*light.colorPower.w*falloff;
     float3 unshadowed=ThinSurfaceBRDF(base,roughness,metal,n,v,direction,incident,dielectricF0,diffuseTransmission,specularScale);
+    // Only a headlamp can return light through the white lettering.
+    // Incident already includes the beam cone and inverse square falloff.
+    // Reuse the existing shadow query for retroreflection as well.
+    [branch]if(signInk&&((uint)light.parameters.z&0x10000u)!=0u){
+        float alignment=saturate(dot(v,direction));
+        float facing=saturate(dot(n,direction));
+        unshadowed+=incident*base*(4.f*facing*exp2(-40.f*(1.f-alignment)));
+    }
     // Share the sun visibility test with the underlying paint.
     [branch]if(coat.x>0.f){
         const float fc=.04f+.96f*pow(1.f-saturate(dot(v,normalize(v+direction))),5.f);
@@ -1610,17 +1618,18 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     const float specularScale=BarkSpecularScale(s);
     const uint opticalSample=OpticalSampleIndex(i.position.xy,i.view);
+    const bool signInk=earthSoil&&round(i.uv1.y)==77.f;
     float4 roomRadiance=0.f;
     StructuredBuffer<Light> lights=ResourceDescriptorHeap[Lights];
     if(s.extra.w==1)color=base+emission;
     else if(prism==3u){} // PRISM D: skip local light/probe shading, preserve global sun.
-    else if(LightCount<=4){[loop]for(uint index=0;index<LightCount;index++)color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);}
+    else if(LightCount<=4){[loop]for(uint index=0;index<LightCount;index++)color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,signInk,diffuseTransmission,specularScale);}
     else{
         StructuredBuffer<uint> directionalCount=ResourceDescriptorHeap[DirectionalCount];
         StructuredBuffer<uint> directional=ResourceDescriptorHeap[DirectionalIndices];
         [loop]for(uint j=0;j<directionalCount[0];++j){
             uint index=directional[j];
-            color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
+            color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,signInk,diffuseTransmission,specularScale);
         }
         StructuredBuffer<uint2> clusters=ResourceDescriptorHeap[Clusters];
         StructuredBuffer<uint> indices=ResourceDescriptorHeap[ClusterIndices];
@@ -1635,13 +1644,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
                 if(index==0xffffffffu)break;
                 if(((uint)lights[index].parameters.z&2u)==0u)
                     color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,
-                                      lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
+                                      lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,signInk,diffuseTransmission,specularScale);
             }
         }else{
             [loop]for(uint j=0;j<span.y;++j){
                 uint index=indices[span.x+j];
                 color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,
-                                  lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale);
+                                  lights[index],index,(s.extra.w==7u||s.extra.w==9u),s.opticalPolicy.y,roomRadiance,signInk,diffuseTransmission,specularScale);
             }
         }
     }
@@ -1650,7 +1659,7 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(s.extra.w!=1u&&prism!=3u)color+=ShadeMicroLights(i.world,base,roughness,metal,n,v,normalize(i.normal),s.opticalPolicy.y,diffuseTransmission,specularScale,opticalSample,s.extra.w==15u);
     if(HasGlobalSun&&s.extra.w!=1u)
         color+=ShadeLight(fromEye,i.view,i.world,base,roughness,metal,n,v,globalSun,LightCount,
-                          s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,diffuseTransmission,specularScale,opticalSample,
+                          s.extra.w==7u||s.extra.w==9u,s.opticalPolicy.y,roomRadiance,signInk,diffuseTransmission,specularScale,opticalSample,
                           i.receiver,i.material,solarNormal,solarFootprint,i.position.xy,i.view,s.extra.y!=2u,i.position.z,coat);
 
     // Admission and reflected detail are separate. Diffuse materials never
@@ -1721,3 +1730,4 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     ColorOut output;output.direct=float4(color,saturate(alpha));output.reflection=float4(reflection,s.extra.y==2?saturate(alpha):(reflective?1:0));return output;
 }
 #endif
+

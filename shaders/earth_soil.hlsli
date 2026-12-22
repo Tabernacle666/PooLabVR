@@ -27,6 +27,12 @@ uint EarthPaint(float biome){
         case 72:return 0x00697945u; // rooted verge
         case 73:return 0x01EDC135u;
         case 74:return 0x01E7E6D7u;
+        case 75:return 0x01B71B22u; // Stop
+        case 76:return 0x01005738u; // Route
+        case 77:return 0x01F1F0E7u; // Retroreflective sign ink
+        case 78:return 0x01989F9Au; // Galvanized steel
+        case 79:return 0x01004385u; // Autoroute
+        case 80:return 0x01706B65u; // Blasted bedrock
         default:return 0x00659B56u;
     }
 }
@@ -68,6 +74,21 @@ float EarthPeriodicPigment(float2 p,int mask){
 }
 float3 EarthBarrenColor(float biome,float2 uv,out float rough){
     rough=.97f;
+    [branch]if(round(biome)==80.f){
+        // Oblique bands, joint faces and narrow vertical drill streaks.
+        const float2 m=uv*2.1f;
+        const float rockBlock=EarthPigment(m*float2(.51f,1.12f));
+        const float rockLine=m.y*.78f-.19f*m.x+.26f*EarthPigment(.16f*m);
+        const float seam=1.f-smoothstep(.012f,.057f,abs(frac(rockLine)-.5f));
+        const float drill=1.f-smoothstep(.01f,.043f,abs(frac(m.x*.93f+.018f*m.y)-.5f));
+        rough=.83f;
+        return lerp(float3(.074f,.072f,.070f),float3(.29f,.253f,.218f),rockBlock)*
+            (1.f-.43f*seam-.21f*drill);
+    }
+    if(biome>=74.5f&&biome<79.5f){
+        rough=round(biome)==78.f?.55f:.88f;
+        return EarthTint(EarthPaint(biome));
+    }
     if(round(biome)==26.f){
         // EarthMatter::MarshWeight, in metres. Both native and deformed
         // triangles see one continuous field, including reflected hits.
@@ -98,3 +119,4 @@ float3 EarthSoilColor(float3 base,float biome,float footprint){
     return tint*lerp(detail,.45f+min(2.f*luma,.90f),cellWeight);
 }
 #endif
+

@@ -4,7 +4,7 @@
 namespace OASIS::BridgeTrial {
 // A local metric chart in the existing urban block. All distances in metres.
 // Each pair of levels shares its metric frame, but never its soil columns.
-enum class Layer : unsigned char { Planet, Cut, Deck, Tunnel, Hill };
+enum class Layer : unsigned char { Planet, Cut, Deck, Tunnel, Hill, WestCut, Fill, EastCut };
 inline bool enabled=false;
 constexpr int Module=4,Modules=6;
 constexpr double HalfSpan=Module*Modules*.5,HalfWidth=4.,HalfLength=28.,Depth=5.;
@@ -14,6 +14,16 @@ constexpr double TunnelOffset=HalfSpan+Apron+RoadLength;
 constexpr bool Extension(Layer l){return l==Layer::Tunnel||l==Layer::Hill;}
 static_assert(HalfSpan+Apron<=30. && HalfLength<=30. && RoadLength<=30. && SlopeEnd<=30.);
 struct UV {double x,z;};
+// Stations start at the end of the tunnel approach. These three charts
+// share a longitudinal profile, including the two joins at 56 and 112 m.
+constexpr Layer RoadCharts[]{Layer::WestCut,Layer::Fill,Layer::EastCut};
+constexpr double Start=TunnelOffset+RoadLength,Length=168.,HalfSection=28.,Bank=16.;
+constexpr double TruckS=8.,TruckZ=-1.85,LoaderS=84.,LoaderZ=-5.45;
+constexpr double DriverS=TruckS-1.413,DriverZ=TruckZ+1.66;
+constexpr bool Road(Layer l){return l>=Layer::WestCut&&l<=Layer::EastCut;}
+constexpr double Station(Layer l,double x){return x+HalfSection*(1.+2.*(int(l)-int(Layer::WestCut)));}
+constexpr double LocalX(Layer l,double station){return station-Station(l,0.);}
+constexpr double Offset(Layer l){return Road(l)?Start+Station(l,0.):Extension(l)?TunnelOffset:0.;}
 // Half extents of the physical surfaces. All edges coincide with 2 m leaf boundaries.
 constexpr UV Bounds(Layer l){
     switch(l){
@@ -21,6 +31,7 @@ constexpr UV Bounds(Layer l){
     case Layer::Deck:return {HalfSpan+Apron,HalfWidth};
     case Layer::Tunnel:return {RoadLength,RoadWidth};
     case Layer::Hill:return {Portal,SlopeEnd};
+    case Layer::WestCut:case Layer::Fill:case Layer::EastCut:return {HalfSection,Bank};
     default:return {};
     }
 }
@@ -104,7 +115,7 @@ struct Frame {
     explicit Frame(const Planet& body,Layer layer=Layer::Planet){
         const auto c=body.center;
         up=Unit({ReceptionGrid::Anchor(c.x)+84.-c.x,Planet::Radius,ReceptionGrid::Anchor(c.z)+76.-c.z});
-        if(Extension(layer))up=Unit(up*Planet::Radius+Unit({up.y,-up.x,0.})*TunnelOffset);
+        if(Offset(layer)!=0.)up=Unit(up*Planet::Radius+Unit({up.y,-up.x,0.})*Offset(layer));
         east=Unit({up.y,-up.x,0.});
         north={east.y*up.z,east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x};
     }
@@ -118,10 +129,44 @@ struct Frame {
         return std::abs(d.x)<45.&&std::abs(d.z)<45.&&d.y>-1000.;
     }
 };
+inline Layer RoadAt(UV p){
+    const double s=p.x-Start;
+    if(s<0.||s>=Length||std::abs(p.z)>=Bank)return Layer::Planet;
+    return RoadCharts[int(s/(2.*HalfSection))];
+}
+// The road is level through two spurs and a saddle. Clip the high side
+// against the batter; fill only the deficit below the formation.
+struct Section {
+    double ground{},fill{},water{};
+    bool rock{},paved{};
+};
+inline double Valley(double s){return 2.35*Ease((25.-std::abs(s-84.))/14.);}
+inline double Aggregate(double s,double z){
+    const double shoulder=z<0.?5.+2.2*Ease((21.-std::abs(s-84.))/10.):5.;
+    return std::max(0.,Valley(s)-.56*std::max(0.,std::abs(z)-shoulder));
+}
+inline Section Profile(double s,double z){
+    const double edge=Ease((Bank-std::abs(z))/4.);
+    const auto spur=[&](double center,double width,double height){
+        const double axis=(s-center+.26*(z+6.))/width;
+        const double side=(z+7.)/13.;
+        return height*Ease(1.-axis*axis-side*side);
+    };
+    const double raw=std::max(spur(33.,21.,10.8),spur(135.,24.,14.6))*edge-Valley(s)*edge;
+    const double face=-z-5.65+.27*std::sin(s*.72)+.10*std::sin(s*3.7+z);
+    const double limit=std::max(0.,face)*(3.85+.32*std::sin(s*1.41+z*2.3));
+    // Left bank and riverbed blend back to the native ground at the boundary.
+    const double bed=-4.25*Ease((z-5.4)/5.6)*Ease((Bank-z)/2.4)*
+        Ease((s-1.)/12.)*Ease((Length-s-1.)/12.);
+    const double ground=std::min({raw,limit,bed<0.?bed:100.});
+    const double fill=Aggregate(s,z);
+    return {ground,fill,bed< -2.95?std::max(0.,-2.95-ground-fill):0.,
+        raw>limit+.01&&z< -4.8,std::abs(z)<3.7&&(s<56.||s>=112.)};
+}
 inline bool ClearPlant(const Planet& body,WorldPoint relative){
     if(!enabled||relative.y<0.)return false;
     const double x=relative.x+body.center.x-ReceptionGrid::Anchor(body.center.x);
     const double z=relative.z+body.center.z-ReceptionGrid::Anchor(body.center.z);
-    return (x>45.&&x<129.&&z>34.&&z<127.)||(x>99.&&x<162.&&z>41.&&z<111.);
+    return (x>157.&&x<331.&&z>57.&&z<95.)||(x>45.&&x<129.&&z>34.&&z<127.)||(x>99.&&x<162.&&z>41.&&z<111.);
 }
 }

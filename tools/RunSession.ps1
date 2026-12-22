@@ -152,6 +152,7 @@ try {
                 } elseif (!$env:OASIS_KENO -or $env:OASIS_KENO -ieq 'chantier') {
                     $env:OASIS_FOURTRAX_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax).Model
                     $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
+                    $env:OASIS_F190_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle f190).Model
                 } else {
                     $env:OASIS_GT94_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle gt94).Model
                 }

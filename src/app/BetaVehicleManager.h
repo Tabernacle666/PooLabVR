@@ -156,12 +156,17 @@ class BetaVehicleManager {
         }
         Session& Vehicle(){return session_;}
         void ResetParking()override{
+            if constexpr(std::is_same_v<Session,VehicleLab::CanadaSession<VehicleLab::TourRig::F190>>){
+                if(BridgeTrial::enabled){session_.ParkAtCut();return;}
+            }
             if constexpr(std::is_same_v<Session,VehicleLab::FourTraxSession>||
                          std::is_same_v<Session,VehicleLab::MunicipalSession>){
                 if(BridgeTrial::enabled){
-                    const BridgeTrial::Frame chart(building_->Territory().Body(),BridgeTrial::Layer::Tunnel);
                     constexpr bool quad=std::is_same_v<Session,VehicleLab::FourTraxSession>;
-                    const auto q=chart.Point(0.,quad?BridgeTrial::QuadZ:0.);
+                    constexpr auto layer=quad?BridgeTrial::Layer::Hill:BridgeTrial::Layer::Fill;
+                    const BridgeTrial::Frame chart(building_->Territory().Body(),layer);
+                    const auto q=quad?chart.Point(0.,BridgeTrial::QuadZ):
+                        chart.Point(BridgeTrial::LocalX(layer,BridgeTrial::LoaderS),BridgeTrial::LoaderZ);
                     const auto right=KenogamiSurvey::BankRight(q,quad?chart.north:chart.east);
                     const VehicleLab::RoadPose place{q,right,0.};
                     if(!(session_.Mounted()?session_.RestoreParking(place):session_.AwaitRider(place)))
@@ -422,6 +427,7 @@ class BetaVehicleManager {
         const auto slope=std::asin(std::clamp(double(EarthGeo::Dot(nose,up)),-1.,1.));
         auto stick=frame.Vector(StandardVrActions().turn);
         if(RiderMunicipal())stick=municipal_->Vehicle().OrbitInput(frame);
+        if(auto* truck=RiderTruck();truck&&std::hypot(stick.x,stick.y)<.2f)stick=truck->PadLook();
         if(auto* car=RiderGT();car&&std::hypot(stick.x,stick.y)<.2f)stick=car->PadLook();
         const auto key=[](int k){return int((GetAsyncKeyState(k)&0x8000)!=0);};
         look_.Step(dt,bearing,slope,rider_->ViewSpeed(),stick.x+key(VK_RIGHT)-key(VK_LEFT),
@@ -494,6 +500,8 @@ public:
             quad_=quad.get();slots_.push_back(std::move(quad));
             auto machine=std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night);
             municipal_=machine.get();slots_.push_back(std::move(machine));
+            auto truck=std::make_unique<Model<ShortFrame>>(scene,building,bigRedSpawn_,L"OASIS_F190_GLB",5u,bigRedTuning_,night);
+            shortFrame_=truck.get();slots_.push_back(std::move(truck));
         }else if(EarthFreeRoam()){
             centre_=building.Territory().Body().center;
             const auto p=centre_+Yard::Point(-3.,-38.);
@@ -558,6 +566,7 @@ public:
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
+            if(BridgeTrial::enabled&&shortFrame_){shortFrame_->ResetParking();shortFrame_->Publish(poses_);}
             if(BridgeTrial::enabled&&municipal_){municipal_->ResetParking();municipal_->Publish(poses_);}
             if(workQuad_){workQuad_->ResetParking();workQuad_->Publish(poses_);}
             if(spx_){spx_->ResetParking();spx_->Publish(poses_);}
@@ -582,7 +591,8 @@ public:
     bool RiderMunicipal()const{return municipal_&&rider_==municipal_;}
     bool OnTunnelRoad()const{
         return BridgeTrial::enabled&&((RiderMunicipal()&&municipal_->Vehicle().OnTunnelRoad())||
-            (quad_&&rider_==quad_&&quad_->Vehicle().OnTunnelRoad()));
+            (quad_&&rider_==quad_&&quad_->Vehicle().OnTunnelRoad())||
+            (RiderTruck()&&RiderTruck()->OnTunnelRoad()));
     }
     Pomona* RiderGT()const{return pomona_&&rider_==pomona_?&pomona_->Vehicle():nullptr;}
     ShortFrame* RiderTruck()const{return shortFrame_&&rider_==shortFrame_?&shortFrame_->Vehicle():nullptr;}

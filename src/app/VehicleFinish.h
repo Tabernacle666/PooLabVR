@@ -1,5 +1,6 @@
 #pragma once
 #include "Assets.h"
+#include "BridgeTrial.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -92,6 +93,7 @@ inline void ApplyVehicleFinish(SceneData& source,std::wstring_view env,uint32_t 
             (c.x>.15f&&c.x>c.y*2.f&&c.x>c.z*2.f&&c.w<.62f))&&!has("feu")&&!has("lens")&&!has("tail");
         if(tyre)m.viewRole=40u+identity;
         else if(paint){
+            if(truck&&BridgeTrial::enabled)m.colorRoughness={.85f,.85f,.82f,m.colorRoughness.w};
             m.viewRole=car?32u:33u;
             m.opticalLayers.x=car?1.f:truck?.78f:.48f;
             m.opticalLayers.y=car?.085f:truck?.15f:.21f;
