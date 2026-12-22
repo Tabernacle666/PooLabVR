@@ -18,16 +18,16 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     Population result;
     result.treesPerCell=TreeSlotsPerCell; // candidate capacity, never a compulsory occupancy
     if(scene.canopy.assemblies.size()!=ContinentalTreeModels)Fail("Forest biology model order");
+    const bool broadleafOnly=PlanetComposition==ReceptionComposition::Marine;
     if(scene.canopy.assemblies[3].variation!=BushyBroadleafVariant||
        scene.canopy.assemblies[4].variation!=YoungTreeVariant||
        scene.canopy.assemblies[5].variation!=VeteranBroadleafVariant||
-       scene.canopy.assemblies[6].variation!=YoungTreeVariant||
-       scene.canopy.assemblies[7].variation!=YoungTreeVariant)Fail("Forest biology age recipes");
+       (!broadleafOnly&&(scene.canopy.assemblies[6].variation!=YoungTreeVariant||
+                          scene.canopy.assemblies[7].variation!=YoungTreeVariant)))Fail("Forest biology age recipes");
     std::array<float,ContinentalTreeModels> radius{};
-    std::array<bool,ContinentalTreeModels> skipModel{};
     for(unsigned model=0;model<radius.size();++model){
         const auto& assembly=scene.canopy.assemblies[model];
-        skipModel[model]=PlanetComposition==ReceptionComposition::Marine&&assembly.species<2u;
+        if(assembly.species==Invalid)continue;
         // Actual horizontal crown/root envelope, not a height-inflated sphere.
         for(const auto& p:assembly.placements)for(const auto& end:{p.root,p.tip})
             radius[model]=std::max(radius[model],std::hypot(end.x,end.z)+std::max(p.radius0,p.radius1));
@@ -96,10 +96,13 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             // fourfold regeneration opportunity, strongest in dense groves.
             const float chance=young?std::clamp(d*(.5f+.5f*d)*(.65f+.7f*grove),0.f,1.f):std::min(1.f,1.12f*d);
             if(random(seed,0x44454e53u)>=chance)continue;
-            const float roll=random(seed,0x53504543u);
-            const float fir=EarthFreeRoam()?geo.ConiferShare()*.5f:atmosphere.firShare;
-            const float spruce=EarthFreeRoam()?geo.ConiferShare()*.5f:atmosphere.spruceShare;
-            unsigned species=roll<fir?0u:roll<fir+spruce?1u:2u;
+            unsigned species=2u;
+            if(!broadleafOnly){
+                const float roll=random(seed,0x53504543u);
+                const float fir=EarthFreeRoam()?geo.ConiferShare()*.5f:atmosphere.firShare;
+                const float spruce=EarthFreeRoam()?geo.ConiferShare()*.5f:atmosphere.spruceShare;
+                species=roll<fir?0u:roll<fir+spruce?1u:2u;
+            }
             const float growth=BotanicalVariation::Plant(random(seed,0x414745u),atmosphere.treeMin,atmosphere.treeMax);
             // Rare conifers are emergent adults, not saplings hidden among
             // the deciduous canopy. Preserve the species roll and candidate IDs.
@@ -166,9 +169,6 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             return stock.Earlier(root,orientation,gap,visit);
         });
         std::erase_if(plants,[&](const Instance& i){
-            // Remove only the conifers that won their original spacing tests.
-            // Vacant slots must never cause promotion of a different candidate.
-            if(skipModel[i.species])return true;
             const int cell=int((i.id-base)/TreeSlotsPerCell);
             return !owns(page.x+cell%PageWidth,page.z+cell/PageWidth);
         });

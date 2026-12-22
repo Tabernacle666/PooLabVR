@@ -53,6 +53,13 @@ inline Blend between(int lo,int hi,double f){
 }
 struct Vertex {V p,n;float u,v;Blend w;};
 struct Surface {std::vector<Vertex> v;std::vector<uint32_t> i;};
+// Joint zero is the rigid root, carried by WorldObject. A complete surface
+// with no other influence can follow the animal without a skin dispatch.
+inline bool needsSkin(const Surface& s){
+    return std::any_of(s.v.begin(),s.v.end(),[](const Vertex& v){
+        return (v.w.a!=0&&v.w.t<1.)||(v.w.b!=0&&v.w.t>0.);
+    });
+}
 struct Segment {V a,b;double r;};
 struct Bud {V p,axis;double size;int form;};
 struct Form {

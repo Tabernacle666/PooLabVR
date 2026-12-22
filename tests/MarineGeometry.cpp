@@ -5,6 +5,7 @@
 #include "../src/app/marine/Wayfinding.h"
 #include "../src/app/marine/Colossus.h"
 #include "MarinePose.h"
+#include "../src/app/marine/Optics.h"
 #include <cassert>
 #include <cstdio>
 using namespace OASIS::Pelagic;
@@ -69,6 +70,20 @@ int main(){
     {
         Form w;leviathan(w);inspect(w,"whale 60m");
         assert(std::abs(whaleSpan(w)-60.)<1.e-6);
+        PoseEnvelope envelope;envelope.build(w);
+        for(double t:{0.,.42,1.65,2.95,4.7}){
+            auto pose=Reference::pose(w,t);
+            V spin{.077*std::sin(t),t,.117*std::cos(t)};
+            for(size_t i=1;i<w.skeleton.size();++i)
+                envelope.joint(i,w.skeleton[i],drive(w.skeleton[i],t,1.,{}));
+            double top=envelope.top(spin);
+            for(auto& [_,s]:w.surfaces)for(const auto& v:s.v){
+                auto p=mix(pose[v.w.a].point(v.p),pose[v.w.b].point(v.p),v.w.t);
+                assert(Reference::rotate(p,spin).y<=top);
+            }
+        }
+        assert(!transmitted(3.,-15.,150.,42.,9.));
+        assert(transmitted(-15.,-15.,31.,42.,9.));
     }
     {
         Form f;colossus(f);inspect(f,"colossal squid");
@@ -85,12 +100,20 @@ int main(){
         assert(2.*EyeRadius==.25);
         double reach=0.;
         for(auto& [_,s]:f.surfaces)for(auto& v:s.v)reach=std::max(reach,v.p.Length());
-        assert(-stalk({0,1,4},0).z-reach>18.);
+        assert(!transmitted(-68.,-64.6,34.,reach*1.3,reach));
+        assert(transmitted(-65.,-64.6,14.,reach*1.3,reach));
+        assert(-stalk({0,1,4},0).z-reach>TorchReach);
         assert(-stalk({0,4,-22},1).z-reach>18.);
         std::printf("Eyes %d hooks %d radial extent %.2f\n",gazes,hooks,reach);
         Reference::deform(f,2.46);inspect(f,"colossus swim");
     }
-    for(auto k:{Fish::Shark,Fish::Tuna,Fish::Reef}){Form f;swimmer(f,k);inspect(f,"swimmer");}
+    for(auto k:{Fish::Shark,Fish::Tuna,Fish::Reef}){
+        Form f;swimmer(f,k);inspect(f,"swimmer");
+        size_t rigid=0;
+        for(auto& [_,s]:f.surfaces)if(!needsSkin(s))rigid+=s.i.size()/3;
+        assert(rigid&&rigid<f.triangles());
+        std::printf("Rigid root %zu triangles, skin %zu\n",rigid,f.triangles()-rigid);
+    }
     for(bool deep:{false,true}){
         Form a;kelp(a,deep?4.7:1.55,deep);inspect(a,"kelp");
         Form b;crab(b,deep);inspect(b,"crab");

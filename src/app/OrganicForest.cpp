@@ -1,6 +1,7 @@
 #include "PhysicalMaterials.h"
 #include "OasisMetric.h"
 #include "OrganicForest.h"
+#include "../core/PlanetReception.h"
 #include "BotanicalVariation.h"
 #include "../forest/GrassTufts.h"
 #include "ForestFloor.h"
@@ -1029,6 +1030,7 @@ std::vector<OrganicTreeEnvelope> BuildOrganicTreeEnvelopes(unsigned variantsPerS
     std::vector<OrganicTreeEnvelope> result(size_t(variantsPerSpecies)*3u+(includeBushy?ContinentalExtraRecipes.size():0u));
     BotanicalBake::Stats stats;
     auto prepare=[&](unsigned s,unsigned v,size_t index){
+        if(includeBushy&&PlanetComposition==ReceptionComposition::Marine&&s<2u)return;
         const auto recipe=LoadRecipe(s,v,stats);
         auto& out=result[index];
         for(const auto& part:recipe.assembly.placements){
@@ -1058,15 +1060,20 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
     library.assemblies.reserve(count);
     const auto started=GetTickCount64();
     BotanicalBake::Stats recipes,meshes,atlases;
-    for(uint32_t variation=0;variation<variantsPerSpecies;++variation)
-        for(uint32_t species=0;species<3u;++species){
-            library.species[species].assemblies.push_back(uint32_t(library.assemblies.size()));
-            library.assemblies.push_back(ImportRecipe(library,LoadRecipe(species,variation,recipes)));
+    const bool broadleafOnly=includeBushy&&PlanetComposition==ReceptionComposition::Marine;
+    auto append=[&](uint32_t species,uint32_t variation){
+        // Keep the shared forest ABI (grass is model 14). An absent slot has
+        // no placement, source geometry, material, texture, cluster or BLAS.
+        if(broadleafOnly&&species<2u){
+            library.assemblies.emplace_back().species=Invalid;
+            return;
         }
-    if(includeBushy)for(const auto& recipe:ContinentalExtraRecipes){
-        library.species[recipe[0]].assemblies.push_back(uint32_t(library.assemblies.size()));
-        library.assemblies.push_back(ImportRecipe(library,LoadRecipe(recipe[0],recipe[1],recipes)));
-    }
+        library.species[species].assemblies.push_back(uint32_t(library.assemblies.size()));
+        library.assemblies.push_back(ImportRecipe(library,LoadRecipe(species,variation,recipes)));
+    };
+    for(uint32_t variation=0;variation<variantsPerSpecies;++variation)
+        for(uint32_t species=0;species<3u;++species)append(species,variation);
+    if(includeBushy)for(const auto& recipe:ContinentalExtraRecipes)append(recipe[0],recipe[1]);
     const std::array<XMFLOAT3,3> crowns{{
         {.085f,.205f,.075f},{.075f,.170f,.093f},{.18f,.31f,.095f}
     }};
@@ -1077,13 +1084,14 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
     PhotoMaps maturePhoto{},coniferPhoto{},juvenilePhoto{};
     if(includeBushy){
         maturePhoto=AppendForestPhoto(scene,L"mature");
-        coniferPhoto=AppendForestPhoto(scene,L"conifer");
+        if(!broadleafOnly)coniferPhoto=AppendForestPhoto(scene,L"conifer");
         juvenilePhoto=AppendForestPhoto(scene,L"juvenile");
         // Preserve the original diffuse, normal and roughness textures. The
         // displacement product is linear R16 and is bound only by SPOM.
         const PhotoMaps photos[]{maturePhoto,coniferPhoto,juvenilePhoto};
         const wchar_t* heightNames[]{L"mature-height.img",L"conifer-height.img",L"juvenile-height.img"};
         for(unsigned i=0;i<3u;++i){
+            if(broadleafOnly&&i==1u)continue;
             auto height=LoadTexture(AssetPath(L"forest-materials/")+heightNames[i],TextureUse::Height);
             if(!height.width||!height.height||!height.mips||height.format!=DXGI_FORMAT_R16_UNORM)
                 Fail("Forest SPOM displacement texture contract");
@@ -1095,6 +1103,7 @@ std::vector<OrganicTreeSource> BuildOrganicTreeSources(SceneData& scene,unsigned
     for(size_t i=0;i<library.assemblies.size();++i){
         auto& assembly=library.assemblies[i];
         const auto species=assembly.species;
+        if(species==Invalid)continue;
         // The recipe is authoritative. Check the actual payload against the
         // current source contract, not merely its revision/path and checksum.
         uint64_t legacyBark=0,expectedBark=0,expectedFoliage=0;

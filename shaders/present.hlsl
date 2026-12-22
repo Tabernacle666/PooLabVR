@@ -905,7 +905,7 @@ float SuspendedMatter(float3 o,float3 d,float reach,float4 lamp,float3 aim,float
                 float disc=1.f-smoothstep(.35f,1.2f,r);
                 float rim=saturate(1.f-abs(r-1.f)*4.f);
                 float3 toFlake=(o-lamp.xyz)+v;
-                float lum=lamp.w*smoothstep(.78f,.98f,dot(toFlake,aim)/max(.001f,length(toFlake)));
+                float lum=lamp.w*MarineCone(toFlake,aim,length(toFlake));
                 sum+=(lum*disc*.74f+churn*rim*.52f)*smoothstep(.08f,.35f,range)*saturate(1.f-range*.245f);
             }
         }
@@ -922,6 +922,10 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
     const float t=riverEye[view].w;
     const float h=o.y-MarineWave(o.xz,t);
     const bool wet=h<0.f;
+    const float4 tip=asfloat(riverCells[11u+view]);
+    const float age=view==0u?riverBounds.x:riverBounds.y;
+    [branch]if(wet&&o.y<=-52.f&&tip.w==0.f)return 0.f;
+    [branch]if(!wet&&d.y>=0.f&&age>=2.4f)return color;
     const float dist=min(reach,120000.f);
     float crossing=dist;
     const bool toward=wet?d.y>0.f:d.y<0.f;
@@ -938,15 +942,14 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
     const float3 hit=o+d*min(dist,100.f);
     const float ambient=smoothstep(-52.f,-32.f,o.y);
     const float sunlight=ambient*exp(min(0.f,o.y*.034f))*(.07f+.93f*saturate(nativeSky.w));
-    const float4 lamp=asfloat(riverCells[4]);
-    const float3 aim=asfloat(riverCells[5]).xyz;
-    const float churn=asfloat(riverCells[6]).x;
-    // The surface cannot light the trench. Reject residual sky/history
-    // beyond the lamp reach, including rays that do not hit a surface.
-    if(wet&&o.y<=-52.f){
-        float3 v=hit-lamp.xyz;
-        if(lamp.w==0.f||length(v)>18.f||dot(v,aim)<=.72f*length(v))color=0.f;
-    }
+    const float3 offsetToTip=RiverVector(tip.xyz);
+    const float4 lamp=float4(o+offsetToTip,tip.w>0.f?1.f:0.f);
+    const float3 aim=RiverVector(asfloat(riverCells[5]).xyz);
+    const float4 motion=asfloat(riverCells[6]);
+    const float churn=motion.x;
+    // Reject sky/history outside the lit volume. The surface shader alone
+    // evaluates the cone, including close spill and the luminous lens.
+    if(wet&&ambient==0.f&&dist>tip.w+length(offsetToTip))color=0.f;
     if(metres>.0001f){
         // The coast carries silt. Blue wavelengths penetrate furthest
         // in clear midwater, while the bottom has no direct sunlight.
@@ -954,7 +957,8 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
         float3 water=lerp(float3(.0008f,.004f,.011f)*ambient,float3(.013f,.224f,.264f),sunlight);
         const float3 sigma=lerp(float3(.137f,.058f,.043f),float3(.262f,.112f,.081f),shallows);
         float3 transmit=exp(-metres*sigma);
-        if(!wet)transmit*=1.f-smoothstep(2.6f,9.5f,metres);
+        if(!wet)transmit*=1.f-smoothstep(2.6f,max(2.61f,motion.z),metres);
+        else if(hit.y<0.f)transmit*=1.f-smoothstep(.68f*motion.w,max(.01f,motion.w),metres);
         // A brief refractive wash on a close pass. Reject silhouettes at
         // a different depth so neither the hand nor the surface smears.
         [branch]if(wet&&churn>.016f&&dist<16.f&&dist>.27f&&ambient>0.f){
@@ -1002,6 +1006,19 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
             color*=1.f+1.27f*net*exp(.095f*hit.y)*sunlight;
         }
         color=lerp(water,color,transmit);
+        // A beam in open water remains visible even when there is no hit.
+        // Integrate only up to the nearest surface, biased to the near field.
+        [branch]if(wet&&lamp.w>0.f){
+            float span=min(metres,9.f);
+            float haze=0.f;
+            [unroll]for(int k=0;k<4;++k){
+                float u=(float(k)+.5f)*.25f;
+                float3 delta=d*(u*u*span)-offsetToTip;
+                float r=length(delta);
+                haze+=u*MarineCone(delta,aim,r)/(1.f+.52f*r*r);
+            }
+            color+=float3(.022f,.034f,.043f)*(.5f*span*haze);
+        }
         // Integrate sediment through four settling ellipsoids in chart space.
         // Each pulse is sourced by the actual moved soil, independent of fps.
         [unroll]for(uint j=0u;j<4u;j++){
@@ -1017,13 +1034,13 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
             float coverage=saturate(1.f-dot(v,v)+.11f*sin(17.f*v.z+12.f*v.y+t*3.f));
             float alpha=1.f-exp(-6.f*coverage*(1.f-smoothstep(.32f,1.f,life)));
             float3 toDust=o+along*d-lamp.xyz;
-            float light=lamp.w*smoothstep(.78f,.98f,dot(toDust,aim)/max(.001f,length(toDust)))*
-                saturate(1.f-length(toDust)/13.f);
+            float light=lamp.w*MarineCone(toDust,aim,length(toDust))*saturate(1.f-length(toDust)/13.f);
             float3 tint=lerp(float3(.13f,.086f,.047f),float3(.54f,.39f,.23f),smoothstep(-49.f,-33.f,centre.y));
             color=lerp(color,tint*(sunlight+light)*exp(-along*.16f),alpha);
         }
         [branch]if(wet&&(churn*ambient>.025f||(ambient<.98f&&lamp.w>0.f))){
-            float particles=SuspendedMatter(o,d,metres,lamp,aim,asfloat(riverCells[6]).y,churn*ambient);
+            float particleReach=lamp.w>0.f?4.1f:1.25f;
+            float particles=SuspendedMatter(o,d,min(metres,particleReach),lamp,aim,motion.y,churn*ambient);
             color+=particles*float3(.65f,.82f,.9f);
             color=lerp(color,water,churn*.18f*ambient*saturate(dist));
         }
@@ -1039,7 +1056,6 @@ float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
             color=lerp(color,wet?water:skyReflect*sunlight,f);
         }
     }
-    float age=view==0u?riverBounds.x:riverBounds.y;
     float fade=1.f-saturate(age/(wet?1.1f:2.4f));
     if(fade>0.f){
         float2 a=uv*(wet?23.f:9.f)+float2(0.f,age*(wet?11.f:-2.f));

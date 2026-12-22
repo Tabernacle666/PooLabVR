@@ -747,7 +747,8 @@ float Halton(uint32_t index,uint32_t base){
             const Planet body{};
             if(const auto* site=MarineSurvey::Find(xr.worldEyes[0]-body.center)){
                 const auto axis=[](WorldPoint v){return XMFLOAT4{float(v.x),float(v.y),float(v.z),0};};
-                static_assert(sizeof(xr.marineFx)<=sizeof(c.riverCells));
+                static_assert(sizeof(xr.marineFx)==11u*sizeof(XMUINT4));
+                static_assert((11u+MaxViews)*sizeof(XMUINT4)<=sizeof(c.riverCells));
                 std::memcpy(c.riverCells,xr.marineFx.data(),sizeof(xr.marineFx));
                 c.riverAxes[0]=axis(site->east);
                 c.riverAxes[1]=axis(body.Up(xr.worldEyes[0]));
@@ -758,6 +759,22 @@ float Halton(uint32_t index,uint32_t base){
                 static thread_local Transition state[MaxViews]{};
                 for(uint32_t view=0;view<xr.viewCount;view++){
                     const auto q=site->Local(xr.worldEyes[view]-body.center);
+                    const auto lamp=xr.marineFx[4];
+                    const auto d=xr.marineEmitter-xr.worldEyes[view];
+                    const XMFLOAT4 emitter=lamp.w>0.f?XMFLOAT4{float(d.x),float(d.y),float(d.z),lamp.z}:XMFLOAT4{};
+                    std::memcpy(&c.riverCells[11+view],&emitter,sizeof(emitter));
+                    if(!view){
+                        static thread_local int lastState=-1;
+                        const int beamState=int(lamp.w)+2*int(lamp.x)+4*int(lamp.y)+8*int(q.y<=-52.);
+                        if(lastState!=beamState){
+                            const auto dir=xr.marineFx[5];
+                            char line[260];
+                            std::snprintf(line,sizeof(line),
+                                "marine_beam on=%d aim=%d grip=%d height=%.2f eye_to_tip=%.3f axis=%.3f,%.3f,%.3f\r\n",
+                                int(lamp.w),int(lamp.x),int(lamp.y),q.y,lamp.w>0.f?d.Length():0.,dir.x,dir.y,dir.z);
+                            DiagnosticLine(line);lastState=beamState;
+                        }
+                    }
                     const auto phase=std::fmod(t,20.*3.141592653589793);
                     c.riverEye[view]={float(q.x),float(q.y),float(q.z),float(phase)};
                     auto& last=state[view];

@@ -1439,20 +1439,21 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     [branch]if(riverBounds.w<0.f){
         float3 localHit=riverEye[i.view].xyz+RiverVector(fromEye);
         natural=smoothstep(-52.f,-32.f,localHit.y);
-        float4 torch=asfloat(riverCells[4]);
+        float4 torch=asfloat(riverCells[11u+i.view]);
         [branch]if(torch.w>0.f){
-            float3 delta=localHit-torch.xyz;
+            float3 delta=fromEye-torch.xyz;
             float radius=max(.001f,length(delta));
-            float3 direction=delta/radius;
-            float cosine=dot(direction,asfloat(riverCells[5]).xyz);
-            float cone=.17f*smoothstep(.72f,.94f,cosine)+.83f*smoothstep(.91f,.986f,cosine);
-            float energy=cone*(1.f-smoothstep(12.f,18.f,radius))/(1.f+.23f*radius*radius);
+            float cone=MarineCone(delta,asfloat(riverCells[5]).xyz,radius);
+            // A little light spills onto the fingers and the front rim.
+            float spill=.035f*(1.f-smoothstep(.06f,.68f,radius));
+            float energy=(cone+spill)*(1.f-smoothstep(12.f,torch.w,radius))/(1.f+.067f*radius*radius);
             [branch]if(energy>.00001f){
-                float3 l=-(direction.x*riverAxes[0].xyz+direction.y*riverAxes[1].xyz+direction.z*riverAxes[2].xyz);
-                float3 tint=float3(1.f,.96f,.87f)*exp(-radius*float3(.066f,.044f,.035f));
-                torchLight=tint*energy*(base*.39f+BRDF(base,max(.11f,roughness),metal,
-                    dot(n,v)<0.f?-n:n,v,l,float3(27.f,27.f,27.f),.044f,1.f));
+                float3 l=-delta/radius;
+                float3 tint=float3(1.f,.96f,.87f)*exp(-radius*float3(.038f,.031f,.026f));
+                torchLight=tint*energy*(base*.8f+BRDF(base,max(.11f,roughness),metal,
+                    dot(n,v)<0.f?-n:n,v,l,float3(34.f,34.f,34.f),.044f,1.f));
             }
+            if(radius<.065f)torchLight+=emission;
         }
         // Skip sun, ambient, distant DXR shadows and sky reflections at depth.
         if(natural<=0.f){

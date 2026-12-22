@@ -39,6 +39,7 @@ struct XRFrame {
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};
     std::array<RelativePoint,HandCount> gloveLow{};
+    WorldPoint marineEmitter{}; // world metres until late stereo locate
     std::array<XMFLOAT4,11> marineFx{}; // palms, torch, wake and sediment sources
     RightHandTool rightTool{RightHandTool::Empty};
     SoilProjectorMode soilProjectorMode{SoilProjectorMode::None};

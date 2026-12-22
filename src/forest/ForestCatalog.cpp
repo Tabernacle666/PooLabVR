@@ -334,6 +334,11 @@ Catalog BuildCatalog(const SceneData& scene){
     Check(data.modelCount!=0,"forest source has no canopy assemblies");
     for(uint32_t model=0;model<data.modelCount;++model){
         const auto& assembly=scene.canopy.assemblies[model];
+        if(assembly.species==Invalid){
+            Check(model<32u&&assembly.placements.empty(),"invalid absent canopy model");
+            data.omittedModels|=1u<<model;
+            continue;
+        }
         for(uint32_t part=0;part<2u;++part){
             data.sourceMeshes.push_back(assembly.meshes[part]);
             Build(data,Extract(scene,assembly.meshes[part],assembly.materials[part],part==1u),model);

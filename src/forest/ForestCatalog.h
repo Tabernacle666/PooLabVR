@@ -15,6 +15,7 @@ struct Catalog {
     std::vector<uint32_t> indices;
     // One source mesh per Geometry, in the same order.
     std::vector<uint32_t> sourceMeshes;
+    uint32_t omittedModels{}; // stable, unoccupied plant addresses
     uint32_t modelCount{},grassInteractiveFirst=Invalid,grassInteractiveVertices{},grassInteractiveIndices{};
     uint32_t grassSourceFirst=Invalid,grassSourceFirstGroup=Invalid,grassSourceGroupCount{},grassSourceFirstVertex=Invalid;
     std::vector<uint32_t> grassProvenance; // source vertex IDs, bake-only

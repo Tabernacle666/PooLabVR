@@ -21,6 +21,7 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
     result.models.resize(catalog.modelCount);
     result.groupGeometry.assign(catalog.groups.size(),Invalid);
     for(uint32_t species=0;species<catalog.modelCount;++species){
+        if(species<32u&&(catalog.omittedModels&(1u<<species)))continue;
         auto& sp=result.models[species];sp.first=uint32_t(result.variants.size());
         uint32_t depth=0;bool found=false;
         float lo[3]{1e30f,1e30f,1e30f},hi[3]{-1e30f,-1e30f,-1e30f};

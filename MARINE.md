@@ -18,7 +18,7 @@ Les trois sites occupent la même baie. Les deux grandes profondeurs désignent 
 
 ## Plongée dans la fosse
 
-Allumer la lampe avec **A** depuis la main libre avant de suivre le câble de la pancarte. À 52 m de profondeur locale, la lumière ambiante s’éteint complètement. La lampe éclaire les surfaces et la neige en suspension. Son faisceau décroît entre 12 et 18 m. Balayer le fond avec la main libre pour soulever la vase.
+Allumer la lampe avec **A** depuis la main libre avant de suivre le câble de la pancarte. À 52 m de profondeur locale, la lumière ambiante s’éteint complètement. La lampe éclaire les surfaces et la neige en suspension. Son faisceau décroît entre 12 et 18 m. La lentille et le faisceau doivent être visibles en eau libre. Un changement de suivi ou d’état de la lampe produit une ligne `marine_beam` dans le journal du moteur. Elle indique si la lampe est active, quelles poses sont suivies et la distance entre l’œil et la lentille. Balayer le fond avec la main libre pour soulever la vase.
 
 Pour trouver le calmar, sortir du fuselage, repérer le nez vitré et continuer dans son axe vers la côte. Monter à environ 5 m au-dessus du fond et avancer lentement. Sa zone se trouve à environ 35 m du nez. Il peut s’approcher et suit le regard du plongeur. À bord de l’avion, il reste hors du faisceau.
 
@@ -35,7 +35,11 @@ Pour trouver le calmar, sortir du fuselage, repérer le nez vitré et continuer 
 
 Les emplacements du récif, des laminaires, des bancs de poissons et des requins dépendent des coordonnées et de la profondeur du fond. La densité augmente entre le chalutier et la fosse. Le couvert végétal disparaît progressivement avant la boue. Une grille de sondage de 100 m sur l’atlas des Fidji donne environ 435 km² de fond propice au récif. Vingt-cinq pages de 14 m de côté suivent le joueur, soit 70 × 70 m chargés à la fois. Les épaves et les grands animaux gardent leur propre position.
 
-Les instances d’un même type partagent leurs surfaces et leur squelette. La colonie complète comprend 860 polypes. Tous les maillages sont soumis à MG2 sans choix préalable de version distante. Le contact avec les coraux utilise les triangles des branches. Dans cette branche, les conifères sont retirés après les décisions d’espacement et aucun arbre ne les remplace.
+Les instances d’un même type partagent leurs surfaces et leur squelette. Le corail complet avec ses 860 polypes, les épaves et les surfaces rigides des animaux utilisent les pages MG2. Les parties qui se déforment utilisent les os du moteur. Les contacts restent calculés sur les branches et les épaves.
+
+Le registre met en sommeil les objets entièrement masqués par l’eau. Leurs positions et leurs interactions persistent. La transmission vers le fond s’annule après 9,5 m d’eau depuis la surface. Sous l’eau, le contraste des fonds disparaît progressivement entre 23 et 34 m. Dans la fosse, la portée de la lampe détermine la visibilité. La baleine suit ses articulations pour évaluer si une partie du corps peut encore dépasser de l’eau.
+
+La forêt marine charge uniquement les quatre recettes de feuillus. Les adresses réservées aux conifères restent vides afin que les identifiants des plantes basses et de l’herbe conservent leur sens. Aucun maillage, atlas, déplacement SPOM ou volume de collision de conifère n’est construit.
 
 Le calcul de cadence dans `marine/Shelf.h` applique les critères MT2 aux mouvements et aux grains. Il prend en compte la focale, le seuil du moteur, le champ de vision, la vitesse apparente et le contact. Chaque instance peut demander la mise à jour de sa peau commune. Le mouvement reste calé sur le temps de la session, avec un minimum de 24 échantillons par seconde lorsque le débit le permet. Les sols gardent la cadence du moteur. Les remous, la neige, les nuages de vase et la lampe sont évalués dans les shaders à chaque image. La lampe ne projette pas d’ombre propre. Les pancartes sont exclues des ombres et des réflexions par lancer de rayons.
 

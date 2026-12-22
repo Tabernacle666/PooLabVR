@@ -445,7 +445,7 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
         }
         meta[cuts_.models.size()*2+i][1]=1;
     }
-    for(const auto& m:cuts_.models)Check(sharedBlas_[m.first]&&meta[cuts_.models.size()*2+m.first][1],"forest persistent BLAS unavailable");
+    for(const auto& m:cuts_.models)if(m.count)Check(sharedBlas_[m.first]&&meta[cuts_.models.size()*2+m.first][1],"forest persistent BLAS unavailable");
     // Fixed variants invalidate only cached demands that can use them.
     // Merged address replacement invalidates only dependent partitions,
     // even when the published metadata is byte-for-byte identical.

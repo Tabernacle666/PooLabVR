@@ -428,6 +428,7 @@ public:
         scene_=&scene;world_=&world;wood_.clear();wood_.reserve(scene.canopy.assemblies.size());
         bounds_.clear();bounds_.reserve(scene.canopy.assemblies.size());
         for(const auto& a:scene.canopy.assemblies){
+            if(a.species==Invalid){wood_.emplace_back();bounds_.push_back(0.f);continue;}
             wood_.push_back(BuildClimbWoodSections(scene.canopy,a));
             float radius=0.f;
             for(const auto mesh:a.meshes){

@@ -8,6 +8,7 @@
 #include "marine/Wayfinding.h"
 #include "marine/ContactMesh.h"
 #include "marine/Shelf.h"
+#include "marine/Optics.h"
 #include "marine/Colossus.h"
 
 namespace OASIS {
@@ -45,7 +46,13 @@ class MarineLife {
         return colonyContact(p,reach);
     }
     enum class Life {Still,Marker,Coral,Squid,Reef,Whale,Shark,Tuna,Octopus,Bell,Frond,Crab,Loose};
-    struct Part {WorldObject object;uint64_t id{};};
+    struct Part {
+        WorldObject object;
+        uint64_t id{};
+        bool dirty{},marker{};
+        WorldRegistry::RouteIdentity sleeping{};
+        double vertical{};
+    };
     struct Animal {
         int site;Life kind;P centre;size_t begin,end;uint32_t node;
         std::vector<Pelagic::Joint> skeleton;
@@ -57,6 +64,10 @@ class MarineLife {
     std::vector<Animal> fauna_;
     std::vector<Part> parts_;
     std::vector<WorldRegistry::Change> changes_;
+    std::vector<uint64_t> removed_;
+    std::vector<WorldObject> added_;
+    std::vector<WorldRegistry::RouteIdentity> resumed_;
+    std::vector<size_t> waking_;
     struct Loose {P p,v;double radius,buoyancy;int held=-1;bool buried=false;};
     std::vector<Loose> loose_;
     struct Hand {P last{},point{},anchor{};bool tracked{},closed{},digging{};int hold=-1;float buzz{};};
@@ -67,6 +78,7 @@ class MarineLife {
     double clock_{},previousTime_{};
     P velocity_{};
     std::optional<P> whale_;
+    Pelagic::PoseEnvelope whaleBounds_;
     bool swimming_{};
     P exitFrom_{},exitSide_{};
     double exitTime_=1.;
@@ -165,7 +177,7 @@ class MarineLife {
                     o.scale=F(P{1,1,1}*seed.scale);
                     o.previous=o.current=FromMatrix(slot.frame.axes());
                 }
-                if(!o.enabled||seed.kind==Stock::Coral)changes_.push_back({part.id,o});
+                part.dirty=true;
             }
         }
     }
@@ -219,7 +231,7 @@ class MarineLife {
             for(auto j=slot.begin;j<slot.end;j++){
                 auto& part=parts_[j];auto& o=part.object;
                 o.previous=o.current;o.current={F(s.point(offset)+slot.drift-o.origin),rotation};
-                changes_.push_back({part.id,o});
+                part.dirty=true;
             }
         }
     }
@@ -237,6 +249,7 @@ class MarineLife {
                 reefShell_.insert(f,{});
                 Pelagic::openPolyps(f);
             }
+            if(kind==Life::Whale)whaleBounds_.build(f);
             const auto binding=upload.skin(f);
             Animal animal{site,kind,point,parts_.size(),0,binding.node,std::move(f.skeleton)};
             if(kind==Life::Loose){
@@ -246,13 +259,25 @@ class MarineLife {
             for(auto g:f.anchors)grips_.push_back({st.point(point+g.a),st.point(point+g.b),g.r});
             for(auto& [m,source]:f.surfaces){
                 Part part{};auto& o=part.object;
-                o.mesh=upload.mesh(source,binding);o.material=upload.paint(m);
+                const bool bends=binding.boneCount&&Pelagic::needsSkin(source);
+                o.mesh=upload.mesh(source,bends?binding:MeshMotion{});o.material=upload.paint(m);
                 o.origin=st.point(point);o.tileLayer=73;
                 o.current=FromMatrix(st.axes());o.previous=o.current;
-                if(binding.boneCount)o.flags|=DeformedObject;
-                if(kind==Life::Marker)o.flags|=NoShadow|NoRayTracing;
+                if(bends)o.flags|=DeformedObject;
+                else if(binding.boneCount)o.flags|=DynamicObject;
+                part.marker=kind==Life::Marker;
+                if(part.marker||site==3)o.flags|=NoShadow|NoRayTracing;
+                const bool reef=kind==Life::Coral||kind==Life::Still;
+                if(reef||(!bends&&binding.boneCount)){
+                    // Ordinary rigid MG2 registration. The continental plant ABI
+                    // is reserved for terrestrial species. Separate static tiles
+                    // from animated skins so fish motion never dirties the reef.
+                    scene.mg2ForestParts.push_back({o.mesh,o.material,false});
+                    if(reef)o.tileLayer=76;
+                }
                 const auto bounds=scene.meshes.ranges[o.mesh].bounds;
                 o.boundRadius=float(P{bounds.x,bounds.y,bounds.z}.Length()+bounds.w)*1.23f;
+                part.vertical=o.boundRadius;
                 parts_.push_back(part);
             }
             animal.end=parts_.size();fauna_.push_back(std::move(animal));
@@ -369,10 +394,12 @@ public:
         }
         make(scene);
         if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
+        // Only persistent hand and grain slots. Register the actual inhabitants
+        // on demand, never hundreds of disabled copies at the master station.
         std::vector<WorldObject> objects;
-        for(auto& part:parts_)objects.push_back(part.object);
+        for(size_t i=lampStart_;i<parts_.size();++i)objects.push_back(parts_[i].object);
         const auto ids=world.CreateBatch(objects);
-        for(size_t i=0;i<ids.size();++i)parts_[i].id=ids[i];
+        for(size_t i=0;i<ids.size();++i)parts_[lampStart_+i].id=ids[i];
     }
     bool Swimming()const{return swimming_;}
     std::optional<P> WhalePosition()const{return whale_;}
@@ -525,7 +552,7 @@ public:
             }
         }
     }
-    // A single packet in chart coordinates for both eyes. Hand positions here
+    // Keep the emitter in world space until the renderer locates both eyes. Hands
     // have already passed through the vehicle or pedestrian tracking transform.
     void Effects(XRFrame& frame,WorldRegistry& world,bool light,bool seated){
         auto& in=frame.input;
@@ -543,15 +570,16 @@ public:
             return D(pose.pose.p)+P{lo.x,lo.y,lo.z};
         };
         const bool on=light&&in.focused&&(hand.tracked||aim.tracked);
+        frame.marineEmitter={};
         changes_.clear();
         if(on){
             const auto axis=aim.tracked?Matrix(aim.pose):XMMatrixRotationRollPitchYaw(1.5707963f,0,0)*Matrix(hand.pose);
             const auto rotation=FromMatrix(axis).q;
             const P dir=unit(D(TransformDirection({0,0,1},axis)));
             const P grip=position(hand.tracked?hand:aim);
-            const auto origin=site.Local(grip+dir*.17-body.center);
-            fx[4]={float(origin.x),float(origin.y),float(origin.z),1.f};
-            fx[5]={float(dot(dir,site.east)),float(dot(dir,site.up)),float(dot(dir,site.north)),0.f};
+            frame.marineEmitter=grip+dir*.17;
+            fx[4]={float(aim.tracked),float(hand.tracked),float(Pelagic::TorchReach),1.f};
+            fx[5]={float(dir.x),float(dir.y),float(dir.z),0.f};
             for(size_t i=lampStart_;i<particles_;i++){
                 auto& part=parts_[i];auto& o=part.object;
                 o.previous=o.current;
@@ -564,7 +592,7 @@ public:
             if(part.object.enabled){part.object.enabled=false;changes_.push_back({part.id,part.object});}
         }
         if(!changes_.empty())world.ApplyBatch(changes_,{},{});
-        fx[6]={float(turbulence_),float(clock_),0,0};
+        fx[6]={float(turbulence_),float(clock_),float(Pelagic::DryOpaque),float(Pelagic::WetOpaque)};
         for(int i=0;i<4;i++){
             auto& plume=cloud_[(cohort_+11-i)%12];
             double age=clock_-plume.when;
@@ -747,6 +775,7 @@ public:
                 if(j.drive==Pelagic::Action::Arm)
                     f=toLocal(wake(target+st.right*j.pivot.x+st.up*j.pivot.y+st.forward*j.pivot.z));
                 auto angle=Pelagic::drive(j,kind==Life::Whale?t*.52:t,power,f);
+                if(kind==Life::Whale)whaleBounds_.joint(i,j,angle);
                 if(j.drive==Pelagic::Action::Gaze){
                     // Undo root yaw/pitch. Each pupil converges on the tracked eye.
                     const auto v=toLocal(eye-target);
@@ -763,12 +792,37 @@ public:
                     node.scale={1.f+pulse,1.f-pulse*1.3f,1.f+pulse};
                 }
             }
+            const double crest=kind==Life::Whale?whaleBounds_.top(spin):0.;
             for(size_t i=animal.begin;i<animal.end;i++){
                 auto& part=parts_[i];auto& o=part.object;
+                if(kind==Life::Whale)part.vertical=crest;
                 if(!mobile&&kind!=Life::Frond&&(target-o.Position(o.current)).Length()<.0002)continue;
                 o.previous=o.current;o.current.p=F(target-o.origin);o.current.q=orientation;
-                changes_.push_back({part.id,o});
+                part.dirty=true;
             }
+        }
+        // Simulation, contact and position ownership continue even when the
+        // water is opaque. Send just transitions and visible pose changes.
+        // A disabled WorldObject still carries deformation and RT ownership.
+        // Use engine dormancy so the render ID survives without the GPU work.
+        removed_.clear();added_.clear();resumed_.clear();waking_.clear();
+        const auto eyeHeight=body.Altitude(eye);
+        for(size_t i=0;i<lampStart_;++i){
+            auto& part=parts_[i];
+            const auto& o=part.object;
+            if(!o.enabled&&!part.id)continue;
+            const P p=o.Position(o.current);
+            bool show=o.enabled&&(part.marker||Pelagic::transmitted(eyeHeight,body.Altitude(p),
+                (eye-p).Length(),o.boundRadius*o.scale.x,part.vertical*o.scale.x));
+            if(show&&!part.id){
+                added_.push_back(o);added_.back().previous=o.current;
+                resumed_.push_back(part.sleeping);
+                waking_.push_back(i);
+            }else if(!show&&part.id){
+                part.sleeping=world.IdentityForDormancy(part.id);
+                removed_.push_back(part.id);part.id=0;
+            }else if(show&&part.dirty)changes_.push_back({part.id,o});
+            part.dirty=false;
         }
         // A comb of decaying cohorts, so a held palm does not reset the cloud.
         if(due(grainTime_,cloud_[(cohort_+11)%12].point,dt,.43,.7,focal,pixels))
@@ -797,7 +851,10 @@ public:
             }
             changes_.push_back({part.id,o});
         }
-        if(!changes_.empty())world.ApplyBatch(changes_,{},{});
+        if(!changes_.empty()||!added_.empty()||!removed_.empty()){
+            const auto handles=world.ApplyBatch(changes_,removed_,added_,{},resumed_,true);
+            for(size_t i=0;i<waking_.size();++i)parts_[waking_[i]].id=handles[i];
+        }
     }
 private:
     static double satResponse(double u){return 1.-Pelagic::smooth(u);}

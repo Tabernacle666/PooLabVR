@@ -154,6 +154,7 @@ public:
         const auto envelopes=BuildOrganicTreeEnvelopes(1u,contactSamples,includeBushy);
         trees_.resize(sources.size());
         for(unsigned species=0;species<trees_.size();++species){
+            if(scene.canopy.assemblies.at(species).species==Invalid)continue;
             if(sources.size()<=species||envelopes.size()<=species||
                sources[species].parts.size()!=2u||scene.canopy.assemblies.size()<=species)
                 Fail("TERR-03 tree source unavailable");
