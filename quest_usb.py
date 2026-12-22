@@ -19,10 +19,11 @@ APK = 'android/test/OASIS-Quest3S.apk'
 PACKAGE = 'com.oasis.maree.quest3s'
 NACRE = 'com.oasis.nacre.quest3s'
 TERRA = 'com.oasis.terra.quest3s'
-HUB = 'com.oasis.hub.quest3s'
+HUB = 'com.oasis.arcade.quest3s'
+LEGACY_HUB = 'com.oasis.hub.quest3s'
 RUBIN = 'com.oasis.rubin.quest3s'
 RUBIN_APK = 'android/test/Rubin.apk'
-EDITIONS = (HUB, TERRA, NACRE, PACKAGE)
+EDITIONS = (HUB, LEGACY_HUB, TERRA, NACRE, PACKAGE)
 TOOLS = 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip'
 USB_HINT = ('Branche ton Quest 3S, quitte Quest Link et garde le casque éveillé. '
             'Accepte le débogage USB dans le casque, puis clique sur OK.')
