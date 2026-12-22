@@ -86,7 +86,7 @@ public:
         if(road.bay==Canada::Bay::Gravel)return Material::Scree;
         if(road.bay==Canada::Bay::Sand)return Material::Strand;
         if(road.Snow())return Material::PlanetSnow;
-        if(road.Verge()&&!geo.Water())return road.Habitat()==Canada::Zone::Muskeg?Material::PlanetMarsh:Material::Grass;
+        if(road.Verge()&&!geo.Water()&&!MarineSurvey::seabed(geo))return road.Habitat()==Canada::Zone::Muskeg?Material::PlanetMarsh:Material::Grass;
         if(Lamar::population&&geo.land==EarthCover::Open){
             static const LamarValley valley;
             if((relative-valley.up*Planet::Radius).Length()<30000.){
@@ -178,7 +178,10 @@ inline float EarthSurfaceClass(WorldPoint relative,float native){
     const auto road=Canada::At(relative);
     if(road.Paved()||road.bay==Canada::Bay::Clear)return 67.f;
     if(road.Snow())return 22.f;
-    if(road.Verge())return road.Habitat()==Canada::Zone::Muskeg?26.f:72.f;
+    if(road.Verge()){
+        const auto geo=ActiveEarthAtlas->At(relative);
+        if(!geo.Water()&&!MarineSurvey::seabed(geo))return road.Habitat()==Canada::Zone::Muskeg?26.f:72.f;
+    }
     return native;
 }
 inline float EarthTerrainClass(WorldPoint relative){return EarthSurfaceClass(relative,EarthClass(ActiveEarthAtlas->At(relative)));}

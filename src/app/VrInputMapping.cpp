@@ -96,6 +96,9 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
            (orbit_&&orbit_->Display().locked!=OrbitControl::None))return false;
         travelDirection_=button;
         targetStop_=unsigned((int(travelStop_)+int(Stops)+button)%int(Stops));
+        departureGravity_=buildingGravity_;
+        departurePosture_=betaPosture_;
+        departureOffset_=betaPostureOffset_;
         departureRig_=FromMatrix(solarPassage_.RigRotation());
         if(marine_)marine_->Reset();
         departureHead_=solarPassage_.WorldHead()+body.Up(solarPassage_.WorldHead())*betaPostureOffset_;
@@ -139,6 +142,11 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     input.controlContext=ControlContext::Diagnostic;
     input.crossingCount=0;input.shuttleCondensationCount=0;
     input.faunaTravel=flight.active;
+    const auto travelFloor=[&](WorldPoint at){
+        const auto floor=EarthFloor(at);
+        const auto geo=ActiveEarthAtlas->At(at-body.center);
+        return geo.Lake()||MarineSurvey::seabed(geo)?std::max(floor,geo.WaterLevel()):floor;
+    };
     const auto station=flight.Station();
     input.faunaStation=original?station:0u;
     WorldPoint position;
@@ -150,7 +158,7 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         view=FaunaDown(path);
     }else if(flight.elapsed<FaunaFlight::lift){
         const auto up=body.Up(departureHead_);
-        const double climb=EarthFloor(departureHead_)+FaunaFlight::height-body.Altitude(departureHead_);
+        const double climb=travelFloor(departureHead_)+FaunaFlight::height-body.Altitude(departureHead_);
         position=departureHead_+up*(climb*flight.Rise());
         const auto down=FaunaDown(FaunaFlight::Level(up,course(0).forward));
         view=Blend(departureView_,down,float(flight.Rise()));
@@ -158,7 +166,7 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         const auto frame=destination;
         const auto hill=body.center+(original?FaunaFlight::Hill():frame.up*Planet::Radius);
         const double above=std::lerp(FaunaFlight::height,FaunaFlight::eye,flight.Descent());
-        position=hill+frame.up*(EarthFloor(hill)+above);
+        position=hill+frame.up*(travelFloor(hill)+above);
         // Capture neutral yaw once. Ramp in real tracking, including physical
         // pitch and roll, so the first live frame uses the identical level rig.
         if(!approachingLamar_){arrivalRig_=FromMatrix(FaunaRig(head,frame));approachingLamar_=true;}
@@ -166,14 +174,23 @@ bool StandardVrInput::FaunaFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     }
     if(flight.active)solarPassage_.Scripted(view,head,input,false);
     else{
-        if(!flight.returning)travelStop_=targetStop_;
-        buildingGravity_=travelStop_!=SweniStop&&travelStop_!=LamarStop;
+        if(flight.returning){
+            buildingGravity_=departureGravity_;
+            betaPosture_=departurePosture_;
+            betaPostureOffset_=departureOffset_;
+            // The scripted position is the eye. Tracking applies the
+            // posture separately relative to the nominal standing rig.
+            position=departureHead_-body.Up(departureHead_)*departureOffset_;
+        }else{
+            travelStop_=targetStop_;
+            buildingGravity_=travelStop_!=SweniStop&&travelStop_!=LamarStop;
+        }
         solarPassage_.SetTrackingToFrame(Matrix(flight.returning?departureRig_:arrivalRig_),head);
         building_->ResetVrBody();landingRelease_=true;
         ++trackingRevision_;
     }
     solarPassage_.SetWorldHead(position);
-    solarPassage_.Publish(head,input,tracking);
+    solarPassage_.Publish(head,input,tracking,betaPostureOffset_);
     lastSolarRaw_=head;lastSolarTime_=input.solarTime;
     trackingContinuous_=live;solarRecenterPending_=anchorPending_=false;
     locomotionFocused_=live;locomotionTime_=input.targetDisplayTime;

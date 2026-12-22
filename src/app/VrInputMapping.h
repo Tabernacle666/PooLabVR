@@ -79,6 +79,9 @@ class StandardVrInput {
     FaunaFlight faunaFlight_;
     Pose departureView_{},arrivalRig_{},departureRig_{};
     unsigned travelStop_{},targetStop_{};
+    bool departureGravity_{};
+    unsigned departurePosture_{};
+    float departureOffset_{};
     int travelDirection_{};
     WorldPoint departureHead_{};
     bool approachingLamar_{};

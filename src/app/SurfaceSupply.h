@@ -328,7 +328,7 @@ class SurfaceSupply {
         const auto v=RelativeTo(p,batch.anchor);
         batch.radius=std::max(batch.radius,float((p-batch.anchor).Length()));
         batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
-            {uv[0],uv[1]},{coast?*coast:(EarthFreeRoam()?OceanGeography::EarthCoast(ActiveEarthAtlas->At(rel),rel):OceanGeography::Coast(rel)),biome}});
+            {uv[0],uv[1]},{biome>=67.f?-100.f:coast?*coast:(EarthFreeRoam()?OceanGeography::EarthCoast(ActiveEarthAtlas->At(rel),rel):OceanGeography::Coast(rel)),biome}});
     }
     static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
         const auto draw=[&](WorldPoint a,WorldPoint b,WorldPoint c,float paint){
@@ -673,78 +673,78 @@ class SurfaceSupply {
         std::vector<Page> pages;
         std::array<uint32_t,RiverReach::Count> shape{};
         bool pending{},valid{};
-    } water_;
-    std::vector<Page> visibleWater_;
-    void ReplaceWater(Graphics& graphics,WorldRegistry& world){
+        std::vector<Page> visible;
+    } riverWater_,sweniWater_;
+    void ReplaceWater(Graphics& graphics,WorldRegistry& world,WaterCut& water){
         std::vector<uint64_t> removed;
         std::vector<WorldObject> added;
-        for(const auto& old:visibleWater_)removed.push_back(old.route);
-        for(const auto& page:water_.pages)added.push_back(Object(page));
+        for(const auto& old:water.visible)removed.push_back(old.route);
+        for(const auto& page:water.pages)added.push_back(Object(page));
         if(!removed.empty()||!added.empty()){
             const auto ids=world.ApplyBatch({},removed,added,{},{},true);
-            for(size_t i=0;i<ids.size();++i)water_.pages[i].route=ids[i];
+            for(size_t i=0;i<ids.size();++i)water.pages[i].route=ids[i];
         }
-        for(const auto& old:visibleWater_)graphics.ReleaseRuntimeMesh(old.mesh);
-        visibleWater_.clear();visibleWater_.swap(water_.pages);
-        water_.pending=false;
+        for(const auto& old:water.visible)graphics.ReleaseRuntimeMesh(old.mesh);
+        water.visible.clear();water.visible.swap(water.pages);
+        water.pending=false;
     }
     void UpdateSweni(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,bool bootstrap){
         const auto& place=SweniFrame();
-        const bool close=place.contains(viewer-surface_.body.center,water_.valid?3000.:2400.);
-        if(water_.pending&&water_.batch.vertices.empty()){
-            for(const auto& p:water_.pages)if(!graphics.RuntimeMeshReady(p.mesh))return;
-            ReplaceWater(graphics,world);
+        const bool close=place.contains(viewer-surface_.body.center,sweniWater_.valid?3000.:2400.);
+        if(sweniWater_.pending&&sweniWater_.batch.vertices.empty()){
+            for(const auto& p:sweniWater_.pages)if(!graphics.RuntimeMeshReady(p.mesh))return;
+            ReplaceWater(graphics,world,sweniWater_);
         }
-        if(!close&&!water_.pending){
-            if(water_.valid){ReplaceWater(graphics,world);water_=WaterCut{};}
+        if(!close&&!sweniWater_.pending){
+            if(sweniWater_.valid){ReplaceWater(graphics,world,sweniWater_);sweniWater_=WaterCut{};}
             return;
         }
-        if(!water_.valid){
-            auto& batch=water_.batch;
+        if(!sweniWater_.valid){
+            auto& batch=sweniWater_.batch;
             batch.anchor=surface_.body.center+place.at({});
             Sweni::Pool(surface_,[&](WorldPoint p,WorldPoint up,double depth){
                 AppendVertex(surface_,batch,p,17.25f,up,float(depth/.28));
             });
-            water_.valid=water_.pending=true;
+            sweniWater_.valid=sweniWater_.pending=true;
         }
-        while(!water_.batch.vertices.empty()){
-            if(!UploadPart(graphics,water_.batch,water_.pages)){
+        while(!sweniWater_.batch.vertices.empty()){
+            if(!UploadPart(graphics,sweniWater_.batch,sweniWater_.pages)){
                 if(bootstrap)Fail("Sweni water pool");
                 return;
             }
-            water_.pages.back().radius=water_.batch.radius;
+            sweniWater_.pages.back().radius=sweniWater_.batch.radius;
             if(bootstrap)graphics.WaitBootstrapFrame();
         }
-        if(bootstrap)ReplaceWater(graphics,world);
+        if(bootstrap)ReplaceWater(graphics,world,sweniWater_);
     }
     void UpdateRiverMesh(Graphics& graphics,WorldRegistry& world,bool bootstrap){
         const auto* region=technical_?technical_->Flowing():nullptr;
         const auto* flow=region?&region->river->flow:nullptr;
         if(!flow||!flow->Works()){
-            if(!water_.valid)return;
-            for(const auto& part:water_.pages)if(!graphics.RuntimeMeshReady(part.mesh))return;
-            for(const auto& part:water_.pages)graphics.ReleaseRuntimeMesh(part.mesh);
-            water_.pages.clear();
-            ReplaceWater(graphics,world);water_=WaterCut{};
+            if(!riverWater_.valid)return;
+            for(const auto& part:riverWater_.pages)if(!graphics.RuntimeMeshReady(part.mesh))return;
+            for(const auto& part:riverWater_.pages)graphics.ReleaseRuntimeMesh(part.mesh);
+            riverWater_.pages.clear();
+            ReplaceWater(graphics,world,riverWater_);riverWater_=WaterCut{};
             return;
         }
-        if(water_.pending&&water_.batch.vertices.empty()){
-            for(const auto& part:water_.pages)if(!graphics.RuntimeMeshReady(part.mesh))return;
-            ReplaceWater(graphics,world);
+        if(riverWater_.pending&&riverWater_.batch.vertices.empty()){
+            for(const auto& part:riverWater_.pages)if(!graphics.RuntimeMeshReady(part.mesh))return;
+            ReplaceWater(graphics,world,riverWater_);
         }
-        if(!water_.pending){
+        if(!riverWater_.pending){
             // The existing packed hydraulic representation is millimetric.
             // Soil drying alone must never rebuild the water or its BLAS.
-            bool changed=!water_.valid;
+            bool changed=!riverWater_.valid;
             for(int i=0;i<RiverReach::Count;++i){
                 const auto code=flow->Cells()[i].water<.001?0u:flow->Pack(i)&0x0fffffffu;
-                changed|=water_.shape[i]!=code;
-                water_.shape[i]=code;
+                changed|=riverWater_.shape[i]!=code;
+                riverWater_.shape[i]=code;
             }
             if(!changed)return;
-            water_.valid=water_.pending=true;
+            riverWater_.valid=riverWater_.pending=true;
             const auto& site=KenogamiSurvey::Works();
-            auto& batch=water_.batch;
+            auto& batch=riverWater_.batch;
             batch.anchor=surface_.body.center+site.center;
             const auto up=site.center*(1./Planet::Radius);
             const auto vertex=[&](const RiverSheet::Vertex& v){
@@ -758,15 +758,15 @@ class SurfaceSupply {
                 vertex(a);vertex(b);vertex(c);
             });
         }
-        while(!water_.batch.vertices.empty()){
-            if(!UploadPart(graphics,water_.batch,water_.pages)){
+        while(!riverWater_.batch.vertices.empty()){
+            if(!UploadPart(graphics,riverWater_.batch,riverWater_.pages)){
                 if(bootstrap)Fail("Initial river mesh upload");
                 return;
             }
-            water_.pages.back().radius=water_.batch.radius;
+            riverWater_.pages.back().radius=riverWater_.batch.radius;
             if(bootstrap)graphics.WaitBootstrapFrame();
         }
-        if(bootstrap)ReplaceWater(graphics,world);
+        if(bootstrap)ReplaceWater(graphics,world,riverWater_);
     }
     void PublishReady(Graphics& graphics,WorldRegistry& world){
         std::vector<WorldObject> added;
@@ -1032,7 +1032,7 @@ public:
             if(technical_)demand_.insert(key);
         }
         if(technical_&&technical_->Flowing())UpdateRiverMesh(graphics,world,true);
-        if(technical_&&KenoMode!=KenoPass::Works)UpdateSweni(graphics,world,viewer,true);
+        if(technical_&&Sweni::visit)UpdateSweni(graphics,world,viewer,true);
         if(technical_)SelectTerrain(graphics,world,viewer,projection,true);
     }
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view,unsigned station=0){
@@ -1140,8 +1140,10 @@ public:
                 if(!UploadPart(graphics,batch,pages_[batch.key]))break;
                 if(batch.vertices.empty())ready_.pop_back();
             }
-            if(KenoMode==KenoPass::Works)UpdateRiverMesh(graphics,world,false);
-            else UpdateSweni(graphics,world,viewer,false);
+            if(technical_){
+                UpdateRiverMesh(graphics,world,false);
+                if(Sweni::visit)UpdateSweni(graphics,world,viewer,false);
+            }
             if(!localOnly)SelectTerrain(graphics,world,viewer,projection);
             const auto submitted=batchRecording_?graphics.EndRuntimeMeshBatch():0;
             batchOpen_=batchRecording_=false;

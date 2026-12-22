@@ -2817,15 +2817,29 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     MarkDiagnosticStartupProgress();
     DiagnosticLine("etape=attente_image\r\n");FlushDiagnostic();
     int64_t menuClick=0;bool finishCapture=false,exitInitiated=false;
+    bool homeHeld=false;
     auto handleMenu=[&](const FrameInput& input){
-        if(!input.Pressed(StandardVrActions().quit,0))return;
-        const int64_t now=QpcCounter();
-        if(menuClick&&now-menuClick<=2*QpcFrequency()){
-            stop.store(true,std::memory_order_relaxed);if(rtxVerbose)DiagnosticLine("rtx_stop_request source=vr_menu\r\n");menuClick=0;
-        }else{
+        const auto menu=StandardVrActions().quit;
+        if(!input.focused||input.pauseFrame){menuClick=0;homeHeld=false;return;}
+        if(!input.Down(menu,0))homeHeld=false;
+        if(input.Pressed(menu,0)){
+            const int64_t now=QpcCounter();
+            if(menuClick&&now-menuClick<=2*QpcFrequency()){
+                stop.store(true,std::memory_order_relaxed);
+                if(rtxVerbose)DiagnosticLine("rtx_stop_request source=vr_menu\r\n");
+                menuClick=0;homeHeld=false;
+                return;
+            }
             menuClick=now;
-            if(betaSpawn)mappings.RequestRespawn(*betaSpawn);
-            else if(mappings.OrganicInside())mappings.ExitOrganicTube();
+            if(mappings.OrganicInside()){mappings.ExitOrganicTube();return;}
+            homeHeld=betaSpawn.has_value()&&input.controlContext==ControlContext::Pedestrian;
+        }
+        // Returning to Montreal is deliberate. A tap, the first half of a
+        // double press, or a press made aboard a vehicle never moves the rig.
+        if(input.controlContext!=ControlContext::Pedestrian||input.faunaTravel)homeHeld=false;
+        if(homeHeld&&QpcCounter()-menuClick>=2*QpcFrequency()){
+            homeHeld=false;menuClick=0;
+            mappings.RequestRespawn(*betaSpawn);
         }
     };
     BenchmarkStartup benchmarkStartup;

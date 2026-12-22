@@ -90,7 +90,7 @@ struct PlanetSurface {
                 height=std::lerp(double(level),height,t*t*(3.-2.*t));
             }
         }
-        return p+body.Up(p)*Canada::Grade(relative,height);
+        return p+body.Up(p)*Canada::Grade(relative,height,MarineSurvey::seabed(sample));
     }
     static double Distance2(WorldPoint a){return a.x*a.x+a.y*a.y+a.z*a.z;}
     static WorldPoint Nearest(WorldPoint p,WorldPoint lo,double size){

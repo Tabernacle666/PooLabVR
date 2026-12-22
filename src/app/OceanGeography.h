@@ -16,6 +16,10 @@ struct OceanGeography {
     static float EarthCoast(EarthSample geo,WorldPoint relative){
         // Optical channel encodes inferred depth in units of the lake
         // bank slope. The stream bed can be steeper than the lake bed.
+        // The atlas stores sea floor material separately from its water column.
+        // Preserve the column as seen from dry land, before the eye enters it.
+        if(MarineSurvey::seabed(geo))return 100.f+geo.waterDepth;
+        if(geo.Lake())return std::min(40.f,geo.waterDepth/.28f);
         if(geo.Regional())return geo.Water()?geo.waterDepth/.28f:geo.bank;
         if(!geo.Water())return -100.f;
         if(geo.biome!=0)return 100.f;
@@ -24,6 +28,9 @@ struct OceanGeography {
     static float Coast(WorldPoint relative){
         if(EarthFreeRoam()){
             const auto geo=ActiveEarthAtlas->At(relative);
+            // Only unresolved films require a second immersion offset. A
+            // resolved lake or ocean triangle already describes the floor.
+            if(geo.Lake()||MarineSurvey::seabed(geo))return -100.f;
             return geo.Regional()?geo.bank:geo.Water()?100.f:-100.f;
         }
         if(FirstPlanetReception)return -1.f;

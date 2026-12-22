@@ -255,7 +255,7 @@ inline SpxDynamics::Sample SeaBed(WorldPoint relative){
     const auto site=Canada::At(relative);
     if(site.Paved())return {site.height,0.};
     if(geo.Lake()||MarineSurvey::seabed(geo)){
-        const double bed=Canada::Grade(relative,geo.height);
+        const double bed=Canada::Grade(relative,geo.height,MarineSurvey::seabed(geo));
         return {bed,std::max(0.,geo.WaterLevel()-bed)};
     }
     if(geo.Water())return {geo.height-geo.waterDepth,geo.waterDepth};

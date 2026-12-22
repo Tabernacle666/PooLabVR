@@ -417,12 +417,6 @@ class MarineLife {
             ActivePlanetSoil->Ring(*region,uv,.22);
         }
     }
-    void bearing(SolarPassage& rig,const Pose& raw,int n){
-        auto forward=TransformDirection({0,0,1},Matrix(raw));
-        const auto& st=station_[n];
-        auto axes=XMMatrixRotationY(-std::atan2(forward.x,forward.z))*st.axes();
-        rig.SetTrackingToFrame(axes,raw);
-    }
     P wake(P p)const{
         P response{};
         for(const auto& w:ripple_){
@@ -491,7 +485,19 @@ public:
         const auto& body=surface_.body;
         P head=rig.WorldHead();
         const auto* site=MarineSurvey::Find(head-body.center);
-        if(!site){Reset();return false;}
+        if(!site){
+            if(!swimming_)return false;
+            // An atlas coastline can terminate in a single step. Clear the
+            // actual bank before releasing the rig to pedestrian gravity.
+            const auto up=body.Up(head);
+            const double rise=body.Altitude(Floor(head))+1.65-body.Altitude(head);
+            Reset();
+            if(rise>0.)head=head+up*rise;
+            rig.SetWorldHead(head);
+            rig.FollowUp(F(up));
+            rig.Publish(raw,in,tracking);
+            return true;
+        }
         const auto altitude=[&](P point){return body.Altitude(point)-site->level;};
         if(!swimming_&&altitude(head)>.35)return false;
         const P up=body.Up(head);
@@ -513,7 +519,11 @@ public:
         swimming_=true;
         if(!continuous){velocity_={};for(auto& h:hands_){release(h);h={};}}
         if(in.Pressed(a.recenter,0)){
-            bearing(rig,raw,0);rig.SetWorldHead(head);velocity_={};
+            const auto forward=TransformDirection({0,0,1},Matrix(raw));
+            const auto east=EarthGeo::LongitudeEast(EarthGeo::Geographic(up).lon);
+            const auto level=basis(east,up,cross(east,up));
+            rig.SetTrackingToFrame(XMMatrixRotationY(-std::atan2(forward.x,forward.z))*level,raw);
+            rig.SetWorldHead(head);velocity_={};
         }
         const auto turn=in.Vector(a.turn),move=in.Vector(a.move);
         rig.RebaseHeading(float(dt)*1.35f*turn.x);

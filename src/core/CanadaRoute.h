@@ -127,8 +127,10 @@ inline const std::vector<Layby>& Laybys(){
             Layby l{k.p,d,Across(d,k.p),k.station,winter};
             if(ActiveEarthAtlas->MontrealIsland(k.p))continue;
             bool land=true;
-            for(double x:{-30.,0.,30.})for(double z:{10.,32.,64.})
-                if(ActiveEarthAtlas->At(l.Point(x,z)).Water())land=false;
+            for(double x:{-30.,0.,30.})for(double z:{10.,32.,64.}){
+                const auto ground=ActiveEarthAtlas->At(l.Point(x,z));
+                if(ground.Water()||MarineSurvey::seabed(ground))land=false;
+            }
             if(land)result.push_back(l);
         }
         return result;
@@ -193,9 +195,9 @@ inline double Landing(WorldPoint p,double fallback,bool bed=false){
     const double h=x>0.?x*.045:bed?std::max(-12.,x*.085):0.;
     return std::lerp(h,fallback,u*u*(3.-2.*u));
 }
-inline double Grade(WorldPoint p,double h){
+inline double Grade(WorldPoint p,double h,bool seabed=false){
     auto s=At(p);
-    if(s.island&&std::abs(s.west-123.95)<.007)return Landing(p,h);
+    if(s.island&&std::abs(s.west-123.95)<.007)return Landing(p,h,seabed);
     if(s.Distance()>=185.)return h;
     const double t=std::clamp(std::max((s.Distance()-76.)/109.,s.end/68.),0.,1.);
     return std::lerp(s.height,h,t*t*(3.-2.*t));

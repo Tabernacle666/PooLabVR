@@ -833,7 +833,22 @@ public:
             const auto floor=localFloor?localFloor:PlanetSurface{body,TerritorialCatalog::Side*.5}.RadialContact(p,OceanGeography::Coast,&shore);
             if(!floor)return {};
             const auto immersion=localFloor?0.:SurfaceWalk::Immersion(OceanGeography::Depth(shore),PedestrianEyeHeight);
-            const auto eye=*floor+body.Up(p)*(PedestrianEyeHeight-immersion);
+            auto eye=*floor+body.Up(p)*(PedestrianEyeHeight-immersion);
+            if(EarthFreeRoam()){
+                const auto geo=ActiveEarthAtlas->At(p-body.center);
+                if(geo.Lake()||MarineSurvey::seabed(geo)){
+                    const double level=geo.WaterLevel();
+                    const double bed=body.Altitude(*floor);
+                    // Rejoining gravity from flight must not teleport the
+                    // swimmer to the bottom, even on an unloaded shore.
+                    if(bed<level){
+                        const double altitude=body.Altitude(p);
+                        const double target=altitude>=level?
+                            std::max(body.Altitude(eye),level+.20):std::max(altitude,bed+.33);
+                        eye=*floor+body.Up(p)*(target-bed);
+                    }
+                }
+            }
             outerReference_=eye;surfaceWalk_={0.,true};walking_=nullptr;
             vrBodyReference_=XMFLOAT3{float(eye.x),float(eye.y),float(eye.z)};
             return vrBodyReference_;

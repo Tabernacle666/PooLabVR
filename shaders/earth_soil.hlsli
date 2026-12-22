@@ -40,7 +40,8 @@ float3 EarthWaterTint(float biome,float coast){
     // Regional lake banks carry signed metres, marine depths start at 100.
     if(coast>=0.f&&coast<=40.f)
         return lerp(float3(.052f,.058f,.039f),float3(.004f,.013f,.020f),smoothstep(0.f,9.f,coast));
-    if(round(biome)!=1.f||coast<=100.f)return tint;
+    // A positive marine depth can accompany sand or mud below the water.
+    if(coast<=100.f)return tint;
     const float depth=coast-100.f;
     return tint*lerp(float3(1.05f,2.20f,1.85f),float3(.68f,.76f,.92f),smoothstep(0.f,1500.f,depth));
 }
