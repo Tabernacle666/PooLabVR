@@ -1,5 +1,7 @@
 #include "ForestPopulation.h"
 #include "KenogamiSurvey.h"
+#include "CanadaRoute.h"
+#include "UrbanPavement.h"
 #include "../forest/PlantStock.h"
 #include "BotanicalVariation.h"
 #include "OrganicForest.h"
@@ -68,13 +70,20 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             if(!std::isfinite(pos.y)||habitat(pos,face,shore)!=VisualHydrography::Forest)continue;
             float d=densityAt(root,face);
             EarthSample geo{};float geoScale=1.f;
+            Canada::Site corridor{};bool keno=false;
             if(EarthFreeRoam()){
                 const auto relative=PlantStock::Global(root-stock.body.center,face);
                 geo=ActiveEarthAtlas->At(relative);
-                if(ReceptionHasCrops()&&(!KenogamiSurvey::Wooded(geo)||
-                   !KenogamiSurvey::InArea(relative)||
-                   (relative-KenogamiSurvey::Centre()).Length()<12.))continue;
-                if(geo.TreeWeight()<=0.f)continue;
+                keno=ReceptionHasCrops()&&KenogamiSurvey::InArea(relative);
+                if(keno&&(!KenogamiSurvey::Wooded(geo)||(relative-KenogamiSurvey::Centre()).Length()<12.))continue;
+                corridor=Canada::At(relative);
+                if(corridor.Paved()||corridor.bay!=Canada::Bay::None||
+                   Pavement::At(relative+stock.body.center,stock.body)!=Pavement::Bed::Native)continue;
+                if(corridor.Verge()){
+                    const auto zone=corridor.Habitat();
+                    if(zone==Canada::Zone::Prairie||zone==Canada::Zone::Muskeg||corridor.Distance()<10.)continue;
+                    if(zone==Canada::Zone::Giant&&corridor.Distance()<35.)continue;
+                }else if(!corridor.island&&geo.TreeWeight()<=0.f)continue;
                 if(KenoMode==KenoPass::Works&&KenogamiSurvey::Works().Clearance(relative,2.5))continue;
                 if(geo.Tropical())d=std::max(d,.75f); // existing HIGH recipe
                 d*=geo.TreeWeight();                   // MED remains the normal dense forest
@@ -85,6 +94,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     geoScale=std::lerp(1.f,.35f,north);
                 }
             }
+            if(corridor.Verge()||corridor.island)d=ordinal<2u?.93f:0.f;
             if(EarthFreeRoam()&&SweniFrame().contains(PlantStock::Global(root-stock.body.center,face)))continue;
             if(!EarthFreeRoam()&&FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::High)d=std::max(d,.75f);
             if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Max)d=1.f;
@@ -96,12 +106,13 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             // Only sample hardwood density. No species lottery and no
             // replacement trees for the missing fraction of a woodland.
             float share=EarthFreeRoam()?geo.HardwoodShare():std::clamp(1.f-atmosphere.firShare-atmosphere.spruceShare,0.f,1.f);
-            if(EarthFreeRoam()&&KenoMode==KenoPass::Works)
+            if(keno&&KenoMode==KenoPass::Works)
                 share=std::clamp(.52f+.30f*share-.50f*grove,.09f,.72f);
             if(random(seed,0x44454e53u)>=chance*share)continue;
             const float growth=BotanicalVariation::Plant(random(seed,0x414745u),atmosphere.treeMin,atmosphere.treeMax);
             const unsigned model=young?2u:growth<.80f?0u:growth<1.25f?1u:3u;
-            const float scale=std::lerp(.85f,1.15f,random(seed,0x53495a45u))*(hydro&&young?1.5f:1.f)*geoScale;
+            const float scale=corridor.Verge()&&corridor.Habitat()==Canada::Zone::Giant?4.f:
+                std::lerp(.85f,1.15f,random(seed,0x53495a45u))*(hydro&&young?1.5f:1.f)*geoScale;
             if(FirstPlanetReception&&!EarthFreeRoam()){
                 const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);
                 if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+radius[model]*scale)continue;
@@ -237,7 +248,14 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(EarthFreeRoam()){
                     const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
                     const auto geo=ActiveEarthAtlas->At(relative);
-                    if(!geo.Grass())continue;
+                    const auto site=Canada::At(relative);
+                    if(!geo.Grass()||site.Paved()||site.bay!=Canada::Bay::None||site.Snow()||site.Distance()<11.)continue;
+                    if(site.Verge()&&site.Habitat()==Canada::Zone::Muskeg)continue;
+                    const auto street=Pavement::At(relative+stock.body.center,stock.body);
+                    if(street!=Pavement::Bed::Native&&street!=Pavement::Bed::Grass)continue;
+                    if(site.island||(site.Verge()&&site.Habitat()==Canada::Zone::Prairie)){
+                        dryField=true;prairieHeight=2.f;
+                    }
                     if(Lamar::population){
                         static const LamarValley valley;
                         const auto p=valley.Local(relative);
@@ -252,8 +270,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                         if(dryField)prairieHeight=float(Sweni::grass(q,random(seed,91u)));
                     }
                     if(sweniPage&&Sweni::bank(SweniFrame().local(relative))> -2.)continue;
-                    if(ReceptionHasCrops()){
-                        if(!KenogamiSurvey::InArea(relative)||geo.bank> -5.f)continue;
+                    if(ReceptionHasCrops()&&KenogamiSurvey::InArea(relative)){
+                        if(geo.bank> -5.f)continue;
                         if(KenoMode==KenoPass::Works){
                             if(KenogamiSurvey::Works().Clearance(relative,1.))continue;
                             if(!KenogamiSurvey::CropHeight(geo.land)&&!KenogamiSurvey::Meadow(geo))continue;

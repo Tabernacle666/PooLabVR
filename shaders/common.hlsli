@@ -511,7 +511,7 @@ float3 GarageCloudLayer(float3 sky,float3 ray,float3 sd,float blur){
     const float edge=.89f-.78f*vehicleWeather.y;
     const float spread=.075f+.24f*blur;
     float opacity=smoothstep(edge-spread,edge+spread,field)*smoothstep(.015f,.17f,elevation);
-    if(earthMap.y!=0u)opacity*=1.f-smoothstep(10000.f,100000.f,length(earthOrigin[0].xyz)-earthOrigin[0].w);
+    if(orbitalSky.y>0.f)opacity*=1.f-smoothstep(10000.f,100000.f,orbitalSky.x);
     const float noon=smoothstep(-.09f,.24f,SkyVertical(sd));
     const float rim=pow(saturate(dot(ray,sd)),6.f);
     float3 lit=lerp(float3(.47f,.54f,.62f),float3(1.18f,1.14f,1.07f),saturate(1.25f-field+.28f*rim));
@@ -523,7 +523,7 @@ float3 GarageEnvironment(float3 ray,float rough){
     const float3 sd=normalize(solarSun.xyz-eye[0].xyz+float3(0.f,.0001f,0.f));
     const float h=SkyVertical(ray);
     float3 sky=DaySkyRadiance(ray,sd);
-    if(earthMap.y!=0u)sky*=1.f-smoothstep(10000.f,100000.f,length(earthOrigin[0].xyz)-earthOrigin[0].w);
+    if(orbitalSky.y>0.f)sky*=1.f-smoothstep(10000.f,100000.f,orbitalSky.x);
     [branch]if(vehicleWeather.y>0.f)sky=GarageCloudLayer(sky,ray,sd,rough);
     const float3 ground=lerp(float3(.024f,.029f,.023f),float3(.092f,.088f,.074f),saturate(-h))*SkyAmbient();
     const float spread=.035f+.52f*rough*rough;

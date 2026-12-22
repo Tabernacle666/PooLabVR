@@ -302,7 +302,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
         float ripe=saturate(.83f*a.position.y+.22f);
         texel.rgb=lerp(float3(.24,.15,.047),float3(.78,.54,.19),ripe)*clamp(luma*3.1f,.31,1.36);
         roughness=.78f;
-    }else if(shade&&i.data.x==OASIS_FOREST_GRASS_MODEL&&fogOptics.w>=0.f){
+    }else if(shade&&i.data.x==OASIS_FOREST_GRASS_MODEL&&fogOptics.w>=0.f&&(i.data.w&31u)!=0u){
         uint rgb=0;
         switch(i.data.w&31u){
 #define COVER(id,name,color,bed) case id: rgb=color; break;

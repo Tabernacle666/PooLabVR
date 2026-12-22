@@ -25,6 +25,8 @@ uint EarthPaint(float biome){
         case 70:return 0x01898175u; // shoulder aggregate
         case 71:return 0x0180674Bu; // soil
         case 72:return 0x00697945u; // rooted verge
+        case 73:return 0x01EDC135u;
+        case 74:return 0x01E7E6D7u;
         default:return 0x00659B56u;
     }
 }

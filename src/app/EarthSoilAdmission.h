@@ -660,7 +660,7 @@ private:
             return;
         }
         const auto p=Unit(point-surface_.body.center)*Planet::Radius;
-        if(KenoMode==KenoPass::Works){
+        if(KenoMode==KenoPass::Works&&KenogamiSurvey::InArea(p)){
             const auto& w=KenogamiSurvey::Works();
             const auto v=p-w.center;
             const RiverReach::Point here{Dot(v,w.along),Dot(v,w.across)};

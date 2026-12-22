@@ -162,6 +162,31 @@ try {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
                 $env:OASIS_LAMP_GLB = $lamp.Model
             } else {Remove-Item Env:OASIS_LAMP_GLB -ErrorAction SilentlyContinue}
+            # Urban reception: real street furniture, only in free exploration.
+            if ($PlanetBenchmarkKm -le 0) {
+                $shelter = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle shelter
+                $hydrant = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle hydrant
+                $shed = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle shed
+                $drums = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle rockstar
+                $library = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle library
+                $regard = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle regard
+                $frame = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle regard-cadre
+                $bench = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bench
+                $mail = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle mailbox
+                $binAsset = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bin
+                $env:OASIS_LIBRARY_MODEL = $library.Model
+                $env:OASIS_REGARD_MODEL = $regard.Model
+                $env:OASIS_REGARD_FRAME = $frame.Model
+                $env:OASIS_BENCH_MODEL = $bench.Model
+                $env:OASIS_MAILBOX_MODEL = $mail.Model
+                $env:OASIS_BIN_MODEL = $binAsset.Model
+                $env:OASIS_SHELTER_MODEL = $shelter.Model
+                $env:OASIS_HYDRANT_MODEL = $hydrant.Model
+                $env:OASIS_SHED_MODEL = $shed.Model
+                $env:OASIS_ROCKSTAR_GLB = $drums.Model
+            } else {
+                Remove-Item Env:OASIS_SHELTER_MODEL, Env:OASIS_HYDRANT_MODEL, Env:OASIS_SHED_MODEL, Env:OASIS_LIBRARY_MODEL, Env:OASIS_REGARD_MODEL, Env:OASIS_REGARD_FRAME, Env:OASIS_BENCH_MODEL, Env:OASIS_MAILBOX_MODEL, Env:OASIS_BIN_MODEL -ErrorAction SilentlyContinue
+            }
             # Local BASALT journal only; no automatic Git upload or full profiling.
             $env:OASIS_BASALT_LOG = Join-Path $repo '.oasis-local\basalt-latest.log'
             Set-Content -LiteralPath $env:OASIS_BASALT_LOG -Encoding UTF8 -Value "basalt_session revision=$($env:OASIS_SOURCE_REVISION) checkout=$checkoutRevision"

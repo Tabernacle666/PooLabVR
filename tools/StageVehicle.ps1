@@ -1,5 +1,5 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('f190','gt94','civic','frost','spx','bike','bigred','fourtrax','berco48','municipal','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('f190','gt94','civic','frost','spx','bike','bigred','fourtrax','berco48','municipal','truck','lamp','hydrant','shelter','shed','street','book','rockstar','regard','regard-cadre','library','bench','mailbox','bin')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
@@ -9,6 +9,12 @@ $package = switch ($Vehicle) {
     'street' { @{Archive='PATCH-020-rue-1994.zip';Model='voirie-surfaces.glb'} }
     'lamp' { @{Archive='PATCH-003-lampadaire.zip';Model='lampadaire_ambre01.glb'} }
     'hydrant' { @{Archive='PATCH-002-borne-fontaine.zip';Model='borne_fontaine_rouge01.glb'} }
+    'regard' { @{Archive='PATCH-007-regards.zip';Model='tampon_plein.glb'} }
+    'regard-cadre' { @{Archive='PATCH-007-regards.zip';Model='cadre_commun_810.glb'} }
+    'library' { @{Archive='PATCH-011-bibliotheque.zip';Model='kit/bibliotheque_clairsemee.gltf'} }
+    'bench' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/banc_parc_fer_forge_patine.gltf'} }
+    'mailbox' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/boite_postale_communautaire_patine.gltf'} }
+    'bin' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/corbeille_verte_cerceaux_patine.gltf'} }
     'shelter' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/abribus_montreal_patine.gltf'} }
     'shed' { @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'} }
     'f190' { @{Archive='PATCH-026-F-Series-1994';Model='F190.glb'} }

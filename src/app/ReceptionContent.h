@@ -257,7 +257,8 @@ public:
         urbanFreeplay_=UrbanReception();
 
         if(urbanFreeplay_){
-            const auto p=campus.ReceptionSpawn();const WorldPoint spawn{p.x,p.y,p.z};
+            const WorldPoint spawn{Grid::Anchor(body_.center.x),body_.center.y+Planet::Radius,
+                                   Grid::Anchor(body_.center.z)+20.};
             const auto up=body_.Up(spawn);const int axis=Grid::Axis(up);
             arrival_={axis,Grid::Coordinate(up,axis)>0.?1:-1,
                 SectorIndex(Grid::Coordinate(spawn,Grid::First(axis))+.1,Grid::Spacing),

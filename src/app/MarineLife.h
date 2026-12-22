@@ -480,7 +480,7 @@ public:
         rig.SetWorldHead(head);
     }
     bool Control(FrameInput& in,const Pose& raw,const Pose& previous,SolarPassage& rig,
-                 XMFLOAT4X4& tracking,double elapsed,bool continuous,bool start=false,bool freeRight=true){
+                 XMFLOAT4X4& tracking,double elapsed,bool continuous,bool freeRight=true){
         const auto& a=StandardVrActions();
         const auto& body=surface_.body;
         P head=rig.WorldHead();

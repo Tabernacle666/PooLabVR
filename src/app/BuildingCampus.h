@@ -175,7 +175,6 @@ public:
         else terrain_.PrepareSource(scene,sites,fixedTerrainCenter_);
         SetGround(std::span<const TerrainTriangle>{});
         if(UrbanReception()){
-            if(ActiveEarthMatter)ActiveEarthMatter->SetDistrict(Territory().Body());
             const auto b=terrain_.Bounds();
             const float x=float(ReceptionGrid::Anchor(b.x)),z=float(ReceptionGrid::Anchor(b.y));
             XMFLOAT3 origin{x+18.f,b.z,z+105.f};
@@ -817,7 +816,7 @@ public:
         const auto proposed=head+toWorld(TransformDirection(lever,turn));
         const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
         if(!gravity)surfaceWalk_={};
-        const auto walk=gravity&&ActivePlanetSoil?ActivePlanetSoil->PoolWalk(before,proposed,PedestrianEyeHeight):proposed;
+        const auto walk=proposed;
         const auto corrected=gravity?surfaceWalk_.Move(surface,walk,elapsed,PedestrianEyeHeight,
             OceanGeography::Coast,OceanGeography::Depth,LocalMatterFloor(walk)):proposed;
         outerReference_=corrected;

@@ -1,6 +1,7 @@
 #pragma once
 #include "PlanetSurface.h"
 #include "FaunaFlight.h"
+#include "HandlingYardMesh.h"
 #include "OceanGeography.h"
 #include "SweniPool.h"
 #include "RiverSheet.h"
@@ -330,9 +331,13 @@ class SurfaceSupply {
             {uv[0],uv[1]},{coast?*coast:(EarthFreeRoam()?OceanGeography::EarthCoast(ActiveEarthAtlas->At(rel),rel):OceanGeography::Coast(rel)),biome}});
     }
     static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
-        const float biome=EarthFreeRoam()?EarthTerrainClass((x+y+z)*(1./3.)-surface.body.center):1.f;
-        const auto n=EarthFreeRoam()?ReliefNormal(surface,x,y,z):WorldPoint{};
-        for(auto point:{x,y,z})AppendVertex(surface,batch,point,biome,n);
+        const auto draw=[&](WorldPoint a,WorldPoint b,WorldPoint c,float paint){
+            const float biome=paint?paint:EarthFreeRoam()?EarthTerrainClass((a+b+c)*(1./3.)-surface.body.center):1.f;
+            const auto n=EarthFreeRoam()?ReliefNormal(surface,a,b,c):WorldPoint{};
+            for(auto point:{a,b,c})AppendVertex(surface,batch,point,biome,n,paint?std::optional<float>{-100.f}:std::nullopt);
+        };
+        if(EarthFreeRoam())Yard::Surface(surface.body,x,y,z,draw);
+        else draw(x,y,z,0.f);
     }
     static bool SameBorder(const Leaf& a,const Leaf& b){
         for(int i=0;i<=20;++i)
@@ -599,7 +604,7 @@ class SurfaceSupply {
         const auto start=Clock::now();
         std::optional<EarthMaterialCut> cut;
         if(EarthFreeRoam())cut.emplace(EarthMaterialCut{*ActiveEarthAtlas,surface.body.center,eye,result.projection});
-        const auto append=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+        const auto appendOne=[&](WorldPoint x,WorldPoint y,WorldPoint z,float paint){
             if(result.batches.empty()||result.batches.back().vertices.size()>=3ull*capacity){
                 Batch block;block.anchor=x;result.batches.push_back(std::move(block));
             }
@@ -609,7 +614,7 @@ class SurfaceSupply {
                 // Regional cuts instead carry signed distance at every vertex.
                 const auto centre=(x+y+z)*(1./3.);
                 const auto geo=cut->Material(centre);
-                const float biome=EarthSurfaceClass(centre-surface.body.center,EarthClass(geo));
+                const float biome=paint?paint:EarthSurfaceClass(centre-surface.body.center,EarthClass(geo));
                 const auto normal=ReliefNormal(surface,x,y,z);
                 for(auto p:{x,y,z}){
                     const auto rel=p-surface.body.center;
@@ -618,6 +623,10 @@ class SurfaceSupply {
                 }
             }else AppendGround(surface,batch,x,y,z);
             ++result.triangles;
+        };
+        const auto append=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+            if(cut)Yard::Surface(surface.body,x,y,z,appendOne);
+            else appendOne(x,y,z,0.f);
         };
         surface.Select(eye,result.reach,result.projection,result.fine,[&](WorldPoint a,WorldPoint b,WorldPoint c){
             for(auto p:{a,b,c})result.extent2=std::max(result.extent2,PlanetSurface::Distance2(p-result.surface));

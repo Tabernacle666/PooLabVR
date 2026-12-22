@@ -502,18 +502,8 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 const auto spawn=boardShuttle?shuttle_->ParkingPose(input.solarTime):
                     initialPosePending_?initialPose_:SolarOasisApproach(input.solarTime);
                 solarPassage_.Start(spawn,*raw,input.solarTime);
-                if(Sweni::visit&&building_&&!boardShuttle&&initialPosePending_&&SweniFrame().contains(solarPassage_.WorldHead()-building_->Territory().Body().center)){
-                    const auto& body=building_->Territory().Body();
-                    const auto point=body.center+SweniFrame().at(Sweni::lookout);
-                    if((solarPassage_.WorldHead()-point).Length()<5000.){
-                        const auto up=body.Up(point);
-                        const auto face=SweniFrame().direction(Sweni::LionRest()-Sweni::lookout);
-                        solarPassage_.SetTrackingToFrame(FaunaRig(*raw,FaunaFlight::Level(up,face)),*raw);
-                        solarPassage_.SetWorldHead(point+up*(EarthFloor(point)+FaunaFlight::eye));
-                    }
-                }
-                if(marine_&&!aboard&&!boardShuttle)
-                    marine_->Control(input,*raw,*raw,solarPassage_,trackingToWorld,0.,false,true);
+                if(marine_&&!aboard&&!boardShuttle)marine_->Reset();
+                if(initialPosePending_&&!boardShuttle)travelStop_=0;
             }else{
                 const auto before=solarPassage_.LocalHead();
                 // Recentring in orbit must preserve the transported tangent
@@ -878,7 +868,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         const double dt=time-lastSolarTime_;
         const bool swimming=marine_->Swimming();
         if(marine_->Control(input,*raw,lastSolarRaw_,solarPassage_,trackingToWorld,dt,
-                            trackingContinuous_&&!anchorPending_&&dt>0.&&dt<.2,false,
+                            trackingContinuous_&&!anchorPending_&&dt>0.&&dt<.2,
                             !orbit_||(!orbit_->DiveLamp()&&orbit_->EquippedTool()==RightHandTool::Empty))){
             if(orbit_&&input.Pressed(controls.vehicleRearBrake,1))orbit_->CycleRightHand();
             if(swimming!=marine_->Swimming()){

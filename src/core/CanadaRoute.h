@@ -84,7 +84,7 @@ inline const std::vector<Knot>& Spine(){
             const auto p=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
             const auto geo=ActiveEarthAtlas->At(c);
             out.push_back({p,i?out.back().station+(out.back().p-p).Length():0.,
-                geo.Water()?4.5:std::max(2.,double(geo.height)),geo.Water()});
+                (geo.Water()||MarineSurvey::seabed(geo))?geo.WaterLevel()+4.5:std::max(2.,double(geo.height)),geo.Water()||MarineSurvey::seabed(geo)});
         }
         // Drape long crossings between banks. Respect a 6 percent approach
         // in both directions, including at atlas resolution transitions.
