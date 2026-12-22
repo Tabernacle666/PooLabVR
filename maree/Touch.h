@@ -60,13 +60,13 @@ struct Touch {
     }
     static V vec(XrVector3f v) { return {v.x, v.y, v.z}; }
     static Q quat(XrQuaternionf q) { return {q.x, q.y, q.z, q.w}; }
-    void update(Scene& scene, XrSession session, XrSpace local, XrTime time, bool focused, XrView* views, double gpuMs=-1, double cpuMs=0) {
-        auto& g = *scene.game;
+    Input read(XrSession session,XrSpace local,XrTime time,bool focused,XrView* views,
+               const Input& prev,bool& reset,Q& head){
         Input in;
         in.head = (vec(views[0].pose.position) + vec(views[1].pose.position)) * .5f;
-        auto head = Seat::middle(quat(views[0].pose.orientation), quat(views[1].pose.orientation));
+        head = Seat::middle(quat(views[0].pose.orientation), quat(views[1].pose.orientation));
         in.look = head.turn({0, 0, -1});
-        bool reset = false;
+        reset = false;
         in.aim = in.head;
         in.dir = in.look;
         XrActiveActionSet active{set, XR_NULL_PATH};
@@ -104,7 +104,7 @@ struct Touch {
                 return value.isActive ? value.currentState : 0.f;
             };
             in.gas = read(values[0]);
-            in.trigger = in.gas > (g.prev.trigger ? .31f : .64f);
+            in.trigger = in.gas > (prev.trigger ? .31f : .64f);
             in.grip = read(values[1]);
             in.lift = read(values[2]);
             in.bank = read(values[3]);
@@ -114,6 +114,13 @@ struct Touch {
                 in.dir = quat(loc.pose.orientation).turn({0, 0, -1});
             if (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) in.aim = vec(loc.pose.position);
         }
+        return in;
+    }
+    void update(Scene& scene, XrSession session, XrSpace local, XrTime time, bool focused, XrView* views, double gpuMs=-1, double cpuMs=0) {
+        auto& g = *scene.game;
+        bool reset{};
+        Q head;
+        auto in=read(session,local,time,focused,views,g.prev,reset,head);
         if (g.seat.track(double(time) * 1.e-9, in.focus, reset, in.head, head) && !g.museum.active && !g.ride.active && !g.portal.active()) g.align();
         in.aim = g.seat.position(in.aim);
         in.dir = g.seat.inverse.turn(in.dir);

@@ -1,5 +1,6 @@
 """Package a self-contained NativeActivity without Gradle. Run from repository root."""
 import os
+import sys
 import platform
 import subprocess
 import zipfile
@@ -12,7 +13,9 @@ sdk = Path(os.environ.get('ANDROID_HOME', os.environ.get('ANDROID_SDK_ROOT', '')
 ndk = Path(os.environ.get('ANDROID_NDK_HOME', sdk / 'ndk/27.3.13750724'))
 tools = Path(os.environ.get('BUILD_TOOLS', sdk / 'build-tools/35.0.0'))
 android_jar = Path(os.environ.get('ANDROID_JAR', sdk / 'platforms/android-35/android.jar'))
-out = root / 'build/android'
+rubin = '--rubin' in sys.argv
+out = root / ('build/rubin' if rubin else 'build/android')
+manifest = 'rubin/AndroidManifest.xml' if rubin else 'android/AndroidManifest.xml'
 host = {'Windows':'windows-x86_64', 'Linux':'linux-x86_64', 'Darwin':'darwin-x86_64'}[platform.system()]
 suffix = '.exe' if os.name=='nt' else ''
 def run(*args):
@@ -29,22 +32,24 @@ if not os.environ.get('OASIS_PRECONFIGURED'):
     run('cmake','-S','.', '-B', out, '-G','Ninja', '-DCMAKE_BUILD_TYPE=Release',
         '-DCMAKE_TOOLCHAIN_FILE='+str(ndk/'build/cmake/android.toolchain.cmake'),
         '-DANDROID_ABI=arm64-v8a','-DANDROID_PLATFORM=android-29','-DANDROID_STL=c++_static',
-        '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON','-DTORQUE_VK_XR=ON')
+        '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON','-DTORQUE_VK_XR=ON','-DOASIS_RUBIN='+('ON' if rubin else 'OFF'))
 run('cmake','--build',out,'--target','TorqueVkXR','--parallel','4')
 strip = ndk / 'toolchains/llvm/prebuilt' / host / 'bin' / ('llvm-strip'+suffix)
 run(strip,'--strip-unneeded','-o',out/'oasis-stripped.so',out/'liboasis.so')
 unsigned = out/'unsigned.apk'
 aligned = out/'aligned.apk'
-apk = root/'build/OASIS-Quest3S.apk'
-run(tool('aapt2'),'link','-o',unsigned,'-I',android_jar,'--manifest','android/AndroidManifest.xml')
+apk = root/'build'/('Rubin.apk' if rubin else 'OASIS-Quest3S.apk')
+run(tool('aapt2'),'link','-o',unsigned,'-I',android_jar,'--manifest',manifest)
 with zipfile.ZipFile(unsigned,'a',compression=zipfile.ZIP_DEFLATED) as z:
     z.write(out/'oasis-stripped.so','lib/arm64-v8a/liboasis.so')
     z.write('android/NOTICE.txt','assets/NOTICE.txt')
-    z.writestr('assets/red.mesh',zlib.decompress(Path('nacre/red.bin').read_bytes()))
-    z.write('museum/guide.adpcm','assets/guide.adpcm')
+    if not rubin:
+        z.writestr('assets/red.mesh',zlib.decompress(Path('nacre/red.bin').read_bytes()))
+        z.write('museum/guide.adpcm','assets/guide.adpcm')
 run(tool('zipalign'),'-f','-P','16','4',unsigned,aligned)
 # A local development identity, never stored in the repository or installer.
-key = Path(os.environ.get('OASIS_DEBUG_KEY',Path.home()/'.android/oasis-hub-test.p12'))
+key = Path(os.environ.get('RUBIN_DEBUG_KEY',Path.home()/'.android/rubin-test.p12') if rubin
+           else os.environ.get('OASIS_DEBUG_KEY',Path.home()/'.android/oasis-hub-test.p12'))
 if not key.is_file():
     key.parent.mkdir(exist_ok=True, parents=True)
     run('keytool','-genkeypair','-noprompt','-keystore',key,'-storetype','PKCS12',

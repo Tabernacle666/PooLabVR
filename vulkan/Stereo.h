@@ -277,7 +277,7 @@ struct Stereo {
         VkPipelineLayoutCreateInfo lc{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         lc.pushConstantRangeCount=1; lc.pPushConstantRanges=&range;
         if(panelLayout){ lc.setLayoutCount=1; lc.pSetLayouts=&panelLayout; }
-        if(!panel && !art){
+        if(!layout || (!panel && !art)){
             ok(vkCreatePipelineLayout(device,&lc,nullptr,&layout),"layout");
             cleanup.push_back([this]{vkDestroyPipelineLayout(device,layout,nullptr);});
         }

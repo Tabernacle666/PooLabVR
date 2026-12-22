@@ -1,7 +1,12 @@
 #ifdef __ANDROID__
 #include "../android/Quest.h"
 #endif
+#ifdef OASIS_RUBIN
+#include "../rubin/Renderer.h"
+#include "../rubin/Audio.h"
+#else
 #include "Live.h"
+#endif
 #include "../nacre/Save.h"
 #include "../strates/Journal.h"
 #include <openxr/openxr.h>
@@ -26,7 +31,32 @@ struct Headset final : Stereo::Runtime {
     bool refresh{};
     bool firstImage=true;
 #endif
+#ifdef OASIS_RUBIN
+    RubinRenderer gpu;
+    float displayHz{};
+    PFN_xrGetDisplayRefreshRateFB readHz{};
+    void request120(){
+        displayHz=0;
+        if(!refresh){QUEST_LOG("Rubin refresh extension unavailable");return;}
+        auto list=proc<PFN_xrEnumerateDisplayRefreshRatesFB>("xrEnumerateDisplayRefreshRatesFB");
+        readHz=proc<PFN_xrGetDisplayRefreshRateFB>("xrGetDisplayRefreshRateFB");
+        auto request=proc<PFN_xrRequestDisplayRefreshRateFB>("xrRequestDisplayRefreshRateFB");
+        uint32_t count{};
+        if(XR_SUCCEEDED(list(session,0,&count,nullptr))&&count){
+            std::vector<float> rates(count);
+            if(XR_SUCCEEDED(list(session,count,&count,rates.data()))){
+                for(float rate:rates)QUEST_LOG("Rubin available %.2f Hz",rate);
+                if(std::find(rates.begin(),rates.end(),120.f)!=rates.end()){
+                    auto result=request(session,120.f);
+                    QUEST_LOG("Rubin request 120 Hz result %d",int(result));
+                }
+            }
+        }
+        readHz(session,&displayHz);
+    }
+#else
     Live gpu;
+#endif
     double cpuMs{};
     TerrainCache terrain;
     Touch touch;
@@ -112,7 +142,7 @@ struct Headset final : Stereo::Runtime {
             });
         }
     }
-    void open(const Pack& pack){
+    void open(const Pack* pack=nullptr){
 #ifdef __ANDROID__
         auto* activity=mobile->activity;
         XrLoaderInitInfoAndroidKHR androidInit{XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR};
@@ -198,11 +228,19 @@ struct Headset final : Stereo::Runtime {
         Xr(xrEnumerateSwapchainImages(chain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data())),"images");
         std::vector<VkImage> targets;
         for(auto& im:images) targets.push_back(im.image);
-        gpu.prepare(pack,targets,format);
+#ifdef OASIS_RUBIN
+        gpu.prepare(targets,format);
+#else
+        gpu.prepare(*pack,targets,format);
+#endif
 #ifdef __ANDROID__
+#ifdef OASIS_RUBIN
+        QUEST_LOG("Rubin OpenXR %s %s %ux%u x2",props.runtimeName,ext,gpu.width,gpu.height);
+#else
         auto log=std::filesystem::path(activity->internalDataPath)/"vulkan-xr.csv";
         cost.open(log.c_str());
         QUEST_LOG("OpenXR %s %s %ux%u x2 MG2 1.1px",props.runtimeName,ext,gpu.width,gpu.height);
+#endif
 #else
         cost.open("build/bin/vulkan-xr.csv");
 #endif
@@ -219,6 +257,12 @@ struct Headset final : Stereo::Runtime {
                 auto& change=reinterpret_cast<const XrEventDataReferenceSpaceChangePending&>(event);
                 if(change.referenceSpaceType==XR_REFERENCE_SPACE_TYPE_LOCAL)changeTime=change.changeTime;
             }
+#ifdef OASIS_RUBIN
+            if(event.type==XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB){
+                displayHz=reinterpret_cast<const XrEventDataDisplayRefreshRateChangedFB&>(event).toDisplayRefreshRate;
+                QUEST_LOG("Rubin refresh %.2f Hz",displayHz);
+            }
+#endif
             if(event.type!=XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED)continue;
             auto state=reinterpret_cast<const XrEventDataSessionStateChanged&>(event).state;
             focused=state==XR_SESSION_STATE_FOCUSED;
@@ -227,11 +271,15 @@ struct Headset final : Stereo::Runtime {
                 XrSessionBeginInfo begin{XR_TYPE_SESSION_BEGIN_INFO};begin.primaryViewConfigurationType=stereo;
                 Xr(xrBeginSession(session,&begin),"Begin session");running=true;
 #ifdef __ANDROID__
+#ifdef OASIS_RUBIN
+                request120();
+#else
                 if(refresh){
                     auto request=proc<PFN_xrRequestDisplayRefreshRateFB>("xrRequestDisplayRefreshRateFB");
                     auto status=request(session,72.f);
                     QUEST_LOG("Request 72 Hz result %d",int(status));
                 }
+#endif
 #endif
             }
             if(state==XR_SESSION_STATE_STOPPING){
@@ -247,8 +295,14 @@ struct Headset final : Stereo::Runtime {
 #endif
         return true;
     }
+#ifdef OASIS_RUBIN
+    void tick(Rubin::Race& game){
+        VkExtent2D measured{};
+        bool sample=false;
+#else
     std::vector<uint32_t> retired;
     void tick(Scene& scene,MG2::PartitionedPopulation& pool,const MG2::Cuts& cuts,const Pack& pack){
+#endif
         XrFrameWaitInfo wait{XR_TYPE_FRAME_WAIT_INFO};
         XrFrameState state{XR_TYPE_FRAME_STATE};
         Xr(xrWaitFrame(session,&wait,&state),"Wait frame");
@@ -277,12 +331,38 @@ struct Headset final : Stereo::Runtime {
 
                 tracked=true;
                 if(changeTime&&end.displayTime>=changeTime){
+#ifdef OASIS_RUBIN
+                    game.seat.pending=true;
+#else
                     scene.game->seat.pending=true;
+#endif
                     changeTime=0;
                 }
                 cost.begin();
                 XrView renderEyes[2]{views[0],views[1]};
                 auto cpuStart=Museum::clock();
+#ifdef OASIS_RUBIN
+                bool reset=false;
+                Q head;
+                auto in=touch.read(session,local,end.displayTime,focused,views,game.prev,reset,head);
+                double now=end.displayTime*1.e-9;
+                game.seat.track(now,in.focus,reset,in.head,head);
+                if(readHz&&XR_FAILED(readHz(session,&displayHz)))displayHz=0;
+                game.hz=displayHz;
+                game.controls(in,now,gpu.width,gpu.height);
+                game.display();
+                auto& geometry=gpu.geometryData;
+                geometry.build(game);
+                for(auto& eye:renderEyes){
+                    auto p=geometry.rig.turn(game.seat.position(Touch::vec(eye.pose.position)));
+                    auto q=geometry.rig*game.seat.inverse*Touch::quat(eye.pose.orientation);
+                    eye.pose={{q.x,q.y,q.z,q.w},{p.x,p.y,p.z}};
+                }
+                Eyes eyes{};
+                auto rect=measured=gpu.extentFor(game);
+                sample=game.bench.active&&in.focus;
+                if(!game.bench.active)locked=false;
+#else
                 touch.update(scene,session,local,end.displayTime,focused,renderEyes,gpu.gpuMs,cpuMs);
                 Eyes eyes{};
                 auto& game=*scene.game;
@@ -290,6 +370,7 @@ struct Headset final : Stereo::Runtime {
                 auto& m=game.museum;
                 scene.error=game.setting(Geometry)*.1f;
                 if(!m.fixed()&&!game.portal.trial())locked=false;
+#endif
                 else if(!locked){
                     // Capture the runtime's stereo calibration once, independent of head motion.
                     locate.space=viewer;
@@ -312,12 +393,22 @@ struct Headset final : Stereo::Runtime {
                 for(uint32_t i=0;i<2;++i){
                     const auto& pose=locked?still[i].pose:renderEyes[i].pose;
                     const auto& f=locked?still[i].fov:views[i].fov;
+#ifdef OASIS_RUBIN
+                    auto position=Touch::vec(pose.position);
+                    auto rotation=Touch::quat(pose.orientation);
+                    if(locked){position=geometry.rig.turn(position);rotation=geometry.rig*rotation;}
+                    eyes.eye[i].set(geometry.camera+position,rotation,
+                        std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp),
+                        float(rect.width),float(rect.height),.015f);
+#else
                     eyes.eye[i].set(game.camera+Touch::vec(pose.position),Touch::quat(pose.orientation),
                         std::tan(f.angleLeft),std::tan(f.angleRight),std::tan(f.angleDown),std::tan(f.angleUp),
                         float(rect.width),float(rect.height),.015f*game.scale);
+#endif
                     submitted[i].pose=locked?still[i].pose:views[i].pose; submitted[i].fov=f;
                     submitted[i].subImage={chain,{{0,0},{int32_t(rect.width),int32_t(rect.height)}},i};
                 }
+#ifndef OASIS_RUBIN
                 Frame batch;
                 bool shadows=false;
                 if(game.portal.active()){
@@ -339,6 +430,7 @@ struct Headset final : Stereo::Runtime {
                     batch=sample(game,*scene.world,cuts,pack,scene.error,false,&eyes,&terrain);
                     shadows=gpu.shade.update(game,*scene.world);
                 }
+#endif
                 cpuMs=1000.*(Museum::clock()-cpuStart);
                 cost.prepared();
                 uint32_t index{};
@@ -347,6 +439,10 @@ struct Headset final : Stereo::Runtime {
                 XrSwapchainImageWaitInfo ready{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};ready.timeout=XR_INFINITE_DURATION;
                 Xr(xrWaitSwapchainImage(chain,&ready),"Wait image");
                 cost.acquired();
+#ifdef OASIS_RUBIN
+                gpu.render(index,eyes,game);
+                cost.skip();
+#else
                 gpu.render(index,eyes,game,batch,shadows);
                 game.portal.load=gpu.quarry.load;
                 cpuMs+=gpu.recordMs;
@@ -354,16 +450,32 @@ struct Headset final : Stereo::Runtime {
                     cost.measure(game,game.setting(Counter),gpu.gpuMs,batch.triangles);
                     cost.submitted(scene.game->mode);
                 }else cost.skip();
+#endif
                 XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
                 Xr(xrReleaseSwapchainImage(chain,&release),"Release");
                 end.layers=&base;end.layerCount=1;
             }
         }
+#ifdef OASIS_RUBIN
+        if(!tracked){game.seat.suspend();game.pause();}
+#else
         if(scene.game&&!tracked){
             scene.game->seat.suspend();scene.game->museum.pause();
             scene.game->portal.bench.previous=-1;
         }
+#endif
         Xr(xrEndFrame(session,&end),"End frame");
+#ifdef OASIS_RUBIN
+        if(sample){
+            auto& b=game.bench;
+            b.submitted(Museum::clock(),displayHz,{cpuMs+gpu.recordMs,gpu.gpuMs,
+                int(gpu.geometryData.mesh.size()/3+1)},measured.width,measured.height);
+            if(!b.active){
+                game.cursor=Rubin::Race::Drive;
+                game.message="TEST FINI   "+std::to_string(b.passed)+" / 19 A 120 HZ   /   RAPPORT USB";
+            }
+        }
+#endif
 #ifdef __ANDROID__
         if(firstImage && end.layerCount){
             QUEST_LOG("First stereo frame submitted");
@@ -374,6 +486,43 @@ struct Headset final : Stereo::Runtime {
 };
 }
 
+#ifdef OASIS_RUBIN
+static int questGame(Quest& mobile){
+    using namespace OASIS;
+    try{
+        const auto root=std::filesystem::path(mobile.activity->internalDataPath);
+        std::filesystem::create_directories(root);
+        auto game=std::make_unique<Rubin::Race>();
+        game->load(root);
+        Raster::Headset headset;
+        headset.mobile=&mobile;
+        headset.open();
+        Rubin::Synth sound;
+        sound.open();
+        while(headset.Poll()&&!mobile.finish){
+            if(mobile.save.exchange(false))game->seat.pending=true;
+            if(!headset.running||!headset.focused||!mobile.ready()){
+                sound.volume=0;
+                game->pause();
+            }
+            if(!headset.running){
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                continue;
+            }
+            headset.tick(*game);
+            game->save();
+            sound.update(*game,headset.focused&&mobile.ready());
+            if(game->quit&&!headset.exiting){
+                Raster::Xr(xrRequestExitSession(headset.session),"Exit Rubin");headset.exiting=true;
+            }
+        }
+        game->save();
+        return 0;
+    }catch(const std::exception& e){
+        QUEST_LOG("Rubin failure %s",e.what());return 1;
+    }
+}
+#else
 #ifdef __ANDROID__
 static int questGame(Quest& mobile){
     int argc=0;
@@ -442,7 +591,7 @@ int main(int argc,char** argv){
         if(mobile.finish) return 0;
         headset.mobile=&mobile;
 #endif
-        headset.open(pack);
+        headset.open(&pack);
 #if defined(_WIN32) || defined(__ANDROID__)
         Sound sound;
 #ifdef __ANDROID__
@@ -501,6 +650,8 @@ int main(int argc,char** argv){
     }
     return 0;
 }
+
+#endif
 
 #ifdef __ANDROID__
 // Keep native_app_glue responsive during catalog generation and xrWaitFrame.

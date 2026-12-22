@@ -2,6 +2,10 @@
 
 Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque exécute le jeu ARM64, OpenXR et Vulkan multivue. MG2 démarre à 1,1 px. Le jeu demande 72 Hz quand le runtime expose le réglage. La cadence reste à mesurer sur le casque. Le mixeur Android AAudio applique aux sources un décalage entre les oreilles (jusqu’à 0,625 ms à 48 kHz), une différence de niveau et un filtre d’ombre de la tête. L’orientation suit le casque. C’est une approximation binaurale sans HRTF individuelle.
 
+## [Rubin · Quest 3S · 120 Hz](rubin/README.md)
+
+Dans le lanceur à jour, choisir **Rubin · Quest 3S → Déployer par USB** pour installer le contre-la-montre de 12 km à côté du portail. Le bouton **Rapport Rubin** récupère les 19 mesures du benchmark. Le bouton Quest 3S habituel conserve le portail et ses réglages à 72 Hz.
+
 ## Portail · 0.10.0
 
 Dans `integration`, choisir **Lanceur · Pull | Compile | Restart** puis **Quest 3S · Déployer par USB**. Débrancher au portail. L’application **OASIS** utilise `com.oasis.hub.quest3s`. La signature est identique à la 0.9.0. Terra 0.8 et les éditions antérieures restent séparées.
