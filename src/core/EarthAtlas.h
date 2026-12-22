@@ -4,6 +4,7 @@
 #include "Lamar.h"
 #include "EarthBiomes.h"
 #include "EarthEnvironment.h"
+#include "OceanDepth.h"
 #include "Kenogami.h"
 #include "MontrealDetail.h"
 #include <algorithm>
@@ -113,7 +114,7 @@ struct EarthSample {
         default:return EarthBiomes[biome].bed;
         }
     }
-    bool Lake()const{return biome==16&&!riverAxis&&waterDepth>0.f;}
+    bool Lake()const{return MarineSurvey::enabled&&biome==16&&!riverAxis&&waterDepth>0.f;}
     double WaterLevel()const{return Lake()?double(height)+waterDepth:0.;}
     bool Water()const{return Bed()==EarthBed::Eau;}
     bool Desert()const{return land==EarthCover::None&&Bed()==EarthBed::Sable;}
@@ -247,6 +248,22 @@ class EarthAtlas {
             const auto z=[&](double i,double j){return float(heights[Index(i,j)]);};
             EarthSample sample{b,b==0?0.f:std::lerp(std::lerp(z(a,d),z(a+1,d),float(u)),std::lerp(z(a,d+1),z(a+1,d+1),float(u)),float(v))};
             sample.riverAxis=river;
+            if(MarineSurvey::enabled&&b==16&&!river){
+                // Estimate the unsurveyed bed from the distance to the
+                // neighbouring dry cell edges. Never apply this to a GRHQ
+                // sounding or change the mapped elevation of the water.
+                const double ix=std::floor(x+.5),iy=std::floor(y+.5);
+                const double stepY=(north-south)*EarthGeo::Rad*Planet::Radius/h;
+                const double stepX=(east-west)*EarthGeo::Rad*Planet::Radius*std::cos(c.lat*EarthGeo::Rad)/w;
+                double bank=2.*std::max(stepX,stepY);
+                for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
+                    if((biomes[Index(ix+i,iy+j)]&31)==16)continue;
+                    const double dx=std::max(0.,std::abs(x-ix-i)-.5)*stepX;
+                    const double dy=std::max(0.,std::abs(y-iy-j)-.5)*stepY;
+                    bank=std::min(bank,std::hypot(dx,dy));
+                }
+                sample.waterDepth=float(12.*std::tanh(.28*bank/12.));
+            }
             if(!river)sample.facies=EarthFacies((raw>>5)&3);
             if(sample.Desert()){
                 // Fade ridges only at non-sand neighbours, including diagonal
@@ -412,7 +429,7 @@ public:
             if(MarineSurvey::enabled&&a.biome==16&&!a.riverAxis){
                 // Unsurveyed inland water has no bathymetry. Keep the atlas
                 // elevation as its free surface and give the hull a bed.
-                if(!a.Regional()&&a.waterDepth<=0.f)a.waterDepth=3.f;
+                if(!a.Regional()&&a.waterDepth<=0.f)a.waterDepth=EarthFilmDepth();
                 a.height-=a.waterDepth;
                 return a;
             }
@@ -488,6 +505,12 @@ public:
     // Conservative mask test across all atlas grids. Never evict a small
     // island or a shoreline solely because the page centre is water.
     bool MayContainLand(WorldPoint relative,double radius,bool vegetationOnly=false)const{
+        return MayContain(relative,radius,vegetationOnly,false);
+    }
+    bool MayContainWater(WorldPoint relative,double radius)const{
+        return MayContain(relative,radius,false,true);
+    }
+    bool MayContain(WorldPoint relative,double radius,bool vegetationOnly,bool water)const{
         // The hierarchy queries enclosing boxes whose centres can lie inside
         // the sphere. A cone around the actual centre direction bounds them.
         if(radius>=relative.Length())return true;
@@ -510,7 +533,7 @@ public:
                 for(auto y=y0;y<=y1;++y)for(auto x=x0;x<=x1;++x){
                     const auto b=g.biomes[size_t(y)*g.w+size_t(x)];
                     const EarthSample sample{uint8_t(b&31),0.f,1.f,EarthFacies((b>>5)&3)};
-                    if(vegetationOnly?sample.Grass():!sample.Water())return true;
+                    if(water?(sample.Water()||(b&128u)):(vegetationOnly?sample.Grass():!sample.Water()))return true;
                 }
             }
             return false;
@@ -518,7 +541,7 @@ public:
         if(intersects(world_))return true;
         for(const auto& g:detail_)if(intersects(g))return true;
         // Montreal's measured island mask can override an atlas water pixel.
-        if(vegetationOnly&&c.lat+dlat>=45.37&&c.lat-dlat<=45.74&&
+        if((water||vegetationOnly)&&c.lat+dlat>=45.37&&c.lat-dlat<=45.74&&
             c.lon+dlon>=-74.03&&c.lon-dlon<=-73.42)return true;
         return false;
     }

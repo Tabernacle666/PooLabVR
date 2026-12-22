@@ -177,7 +177,7 @@ template<TourRig Kind> class CanadaSession {
     void FloatAtBerth(){
         Locate(road.surface.body.center+berth);
         slow=false;spx={};wake=0.;timeLeft=0.;last=0;
-        const auto water=SeaBed(berth);
+        const auto water=SpxColumn(road.surface,road.origin);
         spx.y=water.bed+water.depth-.21;
         spx.yaw=std::atan2(EarthGeo::Dot(departure,road.right),EarthGeo::Dot(departure,road.forward));
         Animate(0.);

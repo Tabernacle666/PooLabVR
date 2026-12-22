@@ -835,7 +835,6 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
                     marine_->Reset();
                     if(orbit_)orbit_->MarineHandsFree();
                 }
-                if(orbit_&&input.focused&&input.Pressed(controls.vehicleRearBrake,1))orbit_->CycleRightHand();
             }
             climbing_.ClearPreview();
             if(wasMounted!=vehicles_->Mounted()){

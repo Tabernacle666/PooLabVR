@@ -2488,7 +2488,10 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
     }
-    if(vehicles&&wildlife)wildlife->BindPoses(vehicles->LivePoses());
+    if(vehicles&&wildlife){
+        wildlife->BindPoses(vehicles->LivePoses());
+        std::vector<SceneNode>().swap(wildlifePoses);
+    }
     std::optional<MarineLife> marine;
     if(MarineSurvey::enabled&&vehicles){
         marine.emplace(scene,world,building->Territory().Body(),vehicles->LivePoses());
@@ -2521,8 +2524,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 // 3072. Keep both the published and incoming cuts in flight.
                 // This allocation does not enter the MG2 refinement decision.
                 constexpr uint32_t cutPages=(EarthMaterialCut::PeakTriangles+4095u)/4096u;
-                if(vehicles&&!automated&&EarthFreeRoam()&&KenoMode==KenoPass::Works)
-                    opening=SurfaceSupply::PrepareWorks({building->Territory().Body(),TerritorialCatalog::Side*.5,ReceptionResidentRadius});
+                if(vehicles&&!automated&&EarthFreeRoam())
+                    opening=SurfaceSupply::PrepareYard({building->Territory().Body(),TerritorialCatalog::Side*.5,ReceptionResidentRadius});
                 ReserveRuntimeMeshPages(scene,building->MudExperiment()?NativeMudTerrain::GeometryPages:0u,
                     EarthFreeRoam()?2u*cutPages:0u,opening.groups);
             }
@@ -3085,7 +3088,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
         const bool swimming=marine&&marine->Swimming();
-        orbit.EnableMarineTools(swimming);
+        orbit.EnableMarineTools(swimming,swimming?marine->Depth(frame.input):0.);
         if(marine&&!exitInitiated)marine->Tick(world,frame.input,terrainFocalPixels,atmosphere.mg2PixelError);
         if(vehicles){
             vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input,bigRedThirdPerson,&atmosphere);
@@ -3292,7 +3295,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
         if(swimming)marine->Gloves(frame,xr);
         if(marine&&!exitInitiated)marine->Effects(frame,world,orbit.DiveLamp(),vehicles->SpxSeated());
-        const bool canShovel=planetaryProjector&&liveInput&&!aboard&&!groundVehicle&&!officePc&&!climbing&&
+        const bool canShovel=planetaryProjector&&liveInput&&!swimming&&!frame.input.faunaTravel&&
+            !frame.input.Down(actions.primary,0u)&&!aboard&&!groundVehicle&&!officePc&&!climbing&&
             !orbit.PauseOpen()&&(!vehicles||(!vehicles->Mounted()&&!vehicles->HandLampActive()))&&
             (!book||!book->Held())&&(frame.input.insideSphere==0u||frame.input.insideSphere==Invalid);
         shovel.Input(canShovel,frame.input.Pressed(actions.shuttle,1u),frame.input.Down(actions.shuttle,1u),
@@ -3325,7 +3329,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             auto& shot=frame.shotHands[1u];
             const bool held=frame.input.Down(actions.secondary,1u);
             const bool switching=frame.input.Pressed(actions.equipRightTool,1u);
-            const bool ready=equipped&&liveInput&&!aboard&&!groundVehicle&&!climbing&&!officePc&&
+            const bool ready=equipped&&liveInput&&!frame.input.faunaTravel&&!swimming&&!aboard&&!groundVehicle&&!climbing&&!officePc&&
                 (!book||!book->Held())&&frame.toolExit&&shot.aim.tracked&&
                 (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid);
             // A held trigger repeats in world time. No catch-up volley when
@@ -3532,7 +3536,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const double rainDt=std::min(weatherDt,.1);
             previousRainClock=frame.input.weatherTime;
             biology.Advance(weatherDt,atmosphere.faunaCycle,atmosphere.floraCycle,atmosphere.seasonCycle);
-            frame.input.faunaTime=(wildlife||bison)?frame.input.herdTime:biology.fauna;
+            const auto observer=WorldPoint{frame.input.head.p.x,frame.input.head.p.y,frame.input.head.p.z}+frame.input.headResidual;
+            const bool savanna=wildlife&&SweniFrame().contains(observer-building->Territory().Body().center,1200.);
+            frame.input.faunaTime=(savanna||frame.input.lamarActive)?frame.input.herdTime:biology.fauna;
             frame.input.floraTime=biology.flora;
             frame.input.cropDormancy=float(biology.Dormancy());
             // Integrate only the storm envelope clock: changing speed does not jump
@@ -3647,11 +3653,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(bigRedThirdPerson){
                 const auto held=[](int key){return (GetAsyncKeyState(key)&0x8000)!=0;};
                 const float step=1.35f*float(std::clamp(double(frame.displayPeriod)*1.e-9,0.,.05));
-                auto stick=vehicles->RiderTour()?frame.input.Vector(actions.turn):EarthFreeRoam()&&!vehicles->Blowing()&&!vehicles->RiderMunicipal()?frame.input.Vector(actions.move):XMFLOAT2{};
-                if(vehicles->RiderFourTrax()){
-                    const auto look=frame.input.Vector(actions.turn);
-                    if(std::abs(look.x)>.2f||std::abs(look.y)>.2f)stick=look;
-                }
+                // The left stick stays with steering and body lean. The
+                // right stick stays with gears or implements when assigned.
+                const auto stick=vehicles->RiderTour()?frame.input.Vector(actions.turn):XMFLOAT2{};
                 const auto axis=[](float v){return std::abs(v)>.2f?v:0.f;};
                 bigRedOrbitYaw=std::remainder(bigRedOrbitYaw+
                     step*(float(int(held(VK_RIGHT))-int(held(VK_LEFT)))+axis(stick.x)),6.283185307f);

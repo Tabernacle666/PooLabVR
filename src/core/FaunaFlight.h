@@ -41,7 +41,15 @@ struct FaunaFlight {
     template<class Surface> static WorldPoint Sample(const Surface& surface,WorldPoint up){
         const auto p=surface.body.center+up*Planet::Radius;
         const auto ground=surface.RadialContact(p);
-        return (ground?*ground:surface.Warp(p))+up*height;
+        const auto floor=ground?*ground:surface.Warp(p);
+        // Follow the free surface over water. The seabed may lie kilometres
+        // below the previous atlas datum used by both the eye and terrain.
+        if(ActiveEarthAtlas){
+            const auto geo=ActiveEarthAtlas->At(p-surface.body.center);
+            if(geo.Lake()||MarineSurvey::seabed(geo))
+                return p+up*(height+std::max(surface.body.Altitude(floor),geo.WaterLevel()));
+        }
+        return floor+up*height;
     }
     static double Ease(double t){
         t=std::clamp(t,0.,1.);

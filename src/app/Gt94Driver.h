@@ -118,8 +118,10 @@ struct Gt94Driver {
         const bool click=rig.Edge(G27::OK)&&!hat&&console.selected!=GT94::Rescue;
         const bool blockStick=hat||click||rig.rescue;
         const bool wasOpen=console.mapOpen;
+        const bool confirm=f.Down(a.vehicleRearBrake,1)&&
+            (console.selected!=GT94::Rescue||std::abs(d.speed)<.2);
         const bool rescue=console.Input(blockStick?float(rig.dx):v.x,blockStick?float(rig.dy):v.y,
-            f.Down(a.vehicleRearBrake,1)||click||rig.rescue,back||rig.Edge(G27::Ignition));
+            confirm||click||rig.rescue,back||rig.Edge(G27::Ignition));
         if(console.mapOpen&&!wasOpen){
             nav.group=GT94::Navigator::Follow;nav.index=0;nav.width=0.;
         }

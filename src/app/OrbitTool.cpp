@@ -709,8 +709,9 @@ void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
 
 void OrbitTool::CycleRightHand(){
     HapticEvent(HapticAction::ToolCycle);
-    if(marineTools_&&!diveLamp_&&rightTool_==RightHandTool::Empty){
-        diveLamp_=true;
+    if(marineTools_){
+        diveLampChosen_=true;diveLamp_=!diveLamp_;
+        rightTool_=RightHandTool::Empty;
     }else{
         diveLamp_=false;
         if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&projectorIndex_<1u){

@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthMatter.h"
+#include "HandlingYard.h"
 #include "SweniSupport.h"
 #include <bitset>
 #include "RiverChart.h"
@@ -233,10 +234,12 @@ public:
                 const auto v=r-works->center;
                 return RiverChart::Lot({Dot(v,works->along),Dot(v,works->across)});
             };
+            bool standingWater=false;
             for(size_t z=0;z<RecipeSide;++z)for(size_t x=0;x<RecipeSide;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto sample=atlas_.At(p);
                 const auto index=z*RecipeSide+x;
+                standingWater|=sample.Lake()||MarineSurvey::seabed(sample)||(sample.Regional()&&std::abs(sample.bank)<1.5f);
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
                 const double d=works?margin(p):INFINITY;
                 if(d< -1.42){recipes_[index]=Matter::FieldMaterial::Gravel;continue;}
@@ -266,6 +269,16 @@ public:
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
+            // River samples win where a reach is live. The rest of the chart
+            // uses the actual deformed bottom, including material from tools.
+            if(standingWater)patch.BindStandingWater([this](CellKey cell){
+                const Matter::Tangent2 point{(cell.x+.5)*Cell,(cell.y+.5)*Cell};
+                const auto rel=Radial(point);
+                const auto geo=atlas_.At(rel);
+                if(!geo.Lake()&&!MarineSurvey::seabed(geo))return -1.;
+                if(Canada::At(rel).Paved())return 0.;
+                return std::max(0.,geo.WaterLevel()-Ground(point)-patch.SurfaceDelta(cell));
+            });
             if(SweniFrame().contains(anchor-surface.body.center)){
                 patch.SetMarshDepth([this](CellKey k){
                     const auto p=SweniFrame().local(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}));
@@ -561,6 +574,23 @@ private:
         }
         return it->second.get();
     }
+    void InstallStock(const Yard::Stock& pile){
+        const auto centre=Yard::Point(pile.x,pile.z);
+        const int n=int(std::ceil(pile.radius/Cell))+1;
+        std::set<Key> owners;
+        for(int i:{-1,0,1})for(int j:{-1,0,1})
+            owners.insert(Locate(Yard::Point(pile.x+i*pile.radius,pile.z+j*pile.radius)));
+        for(auto key:owners){
+            auto& r=*Ensure(key);
+            const auto mid=r.patch.Key(r.Local(surface_.body.center+centre));
+            for(int j=-n;j<=n;++j)for(int i=-n;i<=n;++i){
+                const Matter::SoilCellKey k{mid.x+i,mid.y+j};
+                const double t=(r.Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})-centre).Length()/pile.radius;
+                if(t<1.)r.patch.PlaceStock(k,Yard::Column(pile,t));
+            }
+            working_.insert(key);
+        }
+    }
     void Target(size_t slot,std::optional<WorldPoint> p){
         auto& old=ahead_[slot];
         std::optional<Key> key;
@@ -601,6 +631,10 @@ public:
     EarthSoilAdmission(const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true)
         :atlas_(atlas),surface_(surface),enableTiming_(enableTiming){
         if(Sweni::visit)support_=std::make_shared<Sweni::Support>(surface_);
+    }
+    void InstallYard(){
+        for(const auto& stock:Yard::Stocks)InstallStock(stock);
+        InstallStock(Yard::Quarry);InstallStock(Yard::Backfill);
     }
     const Sweni::Support* SweniGround()const{return support_.get();}
     TraceStats TakeTraceStats(){return std::exchange(stats_,{});}
@@ -660,7 +694,7 @@ private:
             return;
         }
         const auto p=Unit(point-surface_.body.center)*Planet::Radius;
-        if(KenoMode==KenoPass::Works&&KenogamiSurvey::InArea(p)){
+        if(KenoMode==KenoPass::Works&&(p-KenogamiSurvey::Works().center).Length()<100.){
             const auto& w=KenogamiSurvey::Works();
             const auto v=p-w.center;
             const RiverReach::Point here{Dot(v,w.along),Dot(v,w.across)};

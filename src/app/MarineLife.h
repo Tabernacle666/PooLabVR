@@ -455,6 +455,12 @@ public:
         for(size_t i=0;i<ids.size();++i)parts_[lampStart_+i].id=ids[i];
     }
     bool Swimming()const{return swimming_;}
+    double Depth(const FrameInput& input)const{
+        if(!swimming_)return 0.;
+        const P head=D(input.head.p)+input.headResidual;
+        const auto* site=MarineSurvey::Find(head-surface_.body.center);
+        return site?site->level-surface_.body.Altitude(head):0.;
+    }
     std::optional<P> WhalePosition()const{return whale_;}
     std::array<float,2> HandWash()const{
         std::array<float,2> out{};

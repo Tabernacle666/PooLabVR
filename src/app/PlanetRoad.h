@@ -45,6 +45,14 @@ struct PlanetRoad {
             // The sidewalk is the local raised support, not a replacement
             // for the planetary contact or the water model outside this block.
             const double lift=ReceptionGrid::UrbanWalkLift(*contact,surface.body);
+            if(EarthFreeRoam()&&lift<=0.){
+                const auto geo=ActiveEarthAtlas->At(delta);
+                if(geo.Lake()||MarineSurvey::seabed(geo)){
+                    const auto bed=surface.body.Altitude(*contact);
+                    if(!Canada::At(delta).Paved())waterDepth=std::max(waterDepth,geo.WaterLevel()-bed);
+                    return float(Dot3(*contact-p,up));
+                }
+            }
             const double depth=lift>0.?0.:OceanGeography::Depth(shore);
             waterDepth=std::max(waterDepth,depth);
             return float(Dot3(*contact+surface.body.Up(*contact)*(lift-depth)-p,up));

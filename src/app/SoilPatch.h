@@ -193,6 +193,7 @@ private:
     // The provider integrates traffic in space and time, not per rendered frame.
     std::function<double(SoilCellKey)> traffic_;
     std::function<double(SoilCellKey,bool)> river_;
+    std::function<double(SoilCellKey)> standingWater_;
     void ConditionBed(SoilCellKey k,SoilColumn& c)const{
         if(traffic_&&c.rooted&&c.cover==SoilCover::Grass){
             const double fracture=ContactRoot(c.cover).fractureJm2;
@@ -467,6 +468,7 @@ public:
     }
     void SetTraffic(std::function<double(SoilCellKey)> f){traffic_=std::move(f);}
     void SetMarshDepth(std::function<double(SoilCellKey)> f){marshDepth_=std::move(f);}
+    void BindStandingWater(std::function<double(SoilCellKey)> depth){standingWater_=std::move(depth);}
     void BindRiver(std::function<double(SoilCellKey,bool)> sample){river_=std::move(sample);}
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{
         if(river_&&river_(k,true)>=0.)return FieldMaterial::PlanetMud;
@@ -524,6 +526,7 @@ public:
     }
     double WaterDepth(SoilCellKey k)const{
         if(river_)if(const double depth=river_(k,false);depth>=0.)return depth;
+        if(standingWater_)if(const auto depth=standingWater_(k);depth>=0.)return depth;
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
@@ -717,6 +720,10 @@ public:
     }
     // Initial fill already below repose. The first cut or contact wakes the
     // affected neighbourhood. Never clear pending work from previous edits.
+    void PlaceStock(SoilCellKey k,const SoilColumn& c){
+        if(!InMatterDomain(k)||!IsAsphalt(k)||!edited_.try_emplace(k,c).second)return;
+        surfaceChanges_.insert(k);++surfaceRevision_;
+    }
     void SeedStock(SoilCellKey k,SoilColumn parcel){
         if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
         if(HasEditedColumn(k)){Deposit(k,parcel);return;}

@@ -532,7 +532,7 @@ public:
         return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
-    bool RiderFourTrax()const{return fourTrax_&&rider_==slots_.front().get();}
+    bool RiderFourTrax()const{return fourTrax_&&rider_&&(rider_==slots_.front().get()||rider_==workQuad_);}
     bool RiderMunicipal()const{return municipal_&&rider_==municipal_;}
     Pomona* RiderGT()const{return pomona_&&rider_==pomona_?&pomona_->Vehicle():nullptr;}
     ShortFrame* RiderTruck()const{return shortFrame_&&rider_==shortFrame_?&shortFrame_->Vehicle():nullptr;}

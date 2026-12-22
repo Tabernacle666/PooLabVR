@@ -497,9 +497,11 @@ class SurfaceSupply {
                         EarthSample{leaf->biome,0.f,1.f,leaf->facies};
                     if(!leaf->mixedBank)sample.land=leaf->land;
                     const auto cover=leaf->cover[cell];
-                    const float biome=leaf->riverBed&&cover==6u?19.f:
+                    const auto relative=(a.point+b.point+c.point)*(1./3.)-surface.body.center;
+                    const bool loose=cover!=9u&&(relative-Yard::Centre()).Length()<80.;
+                    const float biome=loose?EarthDetailClass(sample,cover):leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
-                        leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass((a.point+b.point+c.point)*(1./3.)-surface.body.center,EarthDetailClass(sample,cover));
+                        leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass(relative,EarthDetailClass(sample,cover));
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
                     AppendVertex(surface,batch,c.point,biome,c.normal);
@@ -974,14 +976,14 @@ public:
         wchar_t mode[2]{};
         return !(GetEnvironmentVariableW(L"OASIS_MT2_SOIL",mode,2)==1&&mode[0]==L'0');
     }
-    static Opening PrepareWorks(PlanetSurface surface){
+    static Opening PrepareYard(PlanetSurface surface){
         auto ground=std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface,TimingEnabled());
-        const auto spawn=surface.body.center+KenogamiSurvey::Quad();
+        ground->InstallYard();
+        const auto spawn=surface.body.center+Yard::Point(0.,-43.);
         ground->Admit(surface.RadialContact(spawn).value_or(spawn));
         std::set<std::pair<GpuTileKey,LeafId>> groups;
         for(const auto& leaf:ground->SnapshotChanges())
             groups.emplace(GpuTileKey::At(leaf->Mid()-surface.Origin(),PlanetSurface::Page),Group(*leaf));
-        if(!ground->Flowing()||groups.empty())Fail("Missing opening river");
         // One additional group per owner for a new contact on the perimeter.
         const auto count=uint32_t(groups.size()+ground->ResidentRegions()+2u);
         return {std::move(ground),count};
@@ -1008,15 +1010,15 @@ public:
     void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double projection){
         started_=Clock::now();
         PublishReady(graphics,world);
-        const bool works=technical_&&KenoMode==KenoPass::Works&&technical_->Flowing();
-        const auto starting=surface_.Request(viewer,works?2.*EarthSoilAdmission::Side:0.);
-        if(works){
+        const bool openingDetail=technical_&&(technical_->Flowing()||(viewer-surface_.body.center-Yard::Centre()).Length()<100.);
+        const auto starting=surface_.Request(viewer,openingDetail?2.*EarthSoilAdmission::Side:0.);
+        if(openingDetail){
             demand_.insert(starting.begin(),starting.end());
             UpdateTechnical(viewer,0.,projection,true,{},{});
         }
         for(const auto key:starting){
             if(catalogue_.contains(key)){demand_.insert(key);continue;}
-            auto product=Build(surface_,key,localMatter_,works?targets_[key]:Leaves{});
+            auto product=Build(surface_,key,localMatter_,openingDetail?targets_[key]:Leaves{});
             if(technical_)terrain_[key]=std::move(product.terrain);
             auto& parts=pages_[key];
             for(auto& batch:product.batches)while(!batch.vertices.empty()){
@@ -1029,7 +1031,7 @@ public:
             PublishReady(graphics,world);
             if(technical_)demand_.insert(key);
         }
-        if(works)UpdateRiverMesh(graphics,world,true);
+        if(technical_&&technical_->Flowing())UpdateRiverMesh(graphics,world,true);
         if(technical_&&KenoMode!=KenoPass::Works)UpdateSweni(graphics,world,viewer,true);
         if(technical_)SelectTerrain(graphics,world,viewer,projection,true);
     }

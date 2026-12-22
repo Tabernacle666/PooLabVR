@@ -98,7 +98,7 @@ class OrbitTool {
     bool logo_{},organicInside_{};
     std::optional<float> pendingDlss_;
     uint32_t factoryAntialiasing_{};
-    bool marineTools_{},diveLamp_{};
+    bool marineTools_{},diveLamp_{},diveLampChosen_{};
     RightHandTool rightTool_{RightHandTool::Basalt};
     bool soilProjectorEnabled_{};
     unsigned projectorIndex_{};
@@ -158,9 +158,11 @@ public:
     bool Apply(Graphics&,AtmosphereSettings&);
     void RecordFrame(Graphics&,const XRFrame&,float renderCpuMs,uint64_t residentCount);
     void MarineHandsFree(){rightTool_=RightHandTool::Empty;diveLamp_=false;projectorIndex_=0;}
-    void EnableMarineTools(bool active){
-        if(active==marineTools_)return;
-        marineTools_=active;MarineHandsFree();
+    void EnableMarineTools(bool active,double depth){
+        if(active!=marineTools_){
+            marineTools_=active;diveLampChosen_=false;MarineHandsFree();
+        }
+        if(active&&!diveLampChosen_)diveLamp_=depth>32.;
     }
     bool DiveLamp()const{return diveLamp_;}
     void CycleRightHand();

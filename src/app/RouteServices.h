@@ -34,6 +34,7 @@ inline std::optional<Berth> EndBerth(WorldPoint observer,const Site& site){
 inline std::optional<Berth> WaterNear(WorldPoint observer){
     const auto p=UnitVector(observer)*Planet::Radius;
     const auto site=At(p);
+    if(!ActiveEarthAtlas->MayContainWater(p,activation+6.))return {};
     if(auto b=EndBerth(observer,site))return b;
     // Start at the nearest dry edge, including the side of a bridge.
     // A swimmer in deep open water must not summon a second machine.
@@ -47,7 +48,6 @@ inline std::optional<Berth> WaterNear(WorldPoint observer){
         const auto v=east*std::cos(theta)+north*std::sin(theta);
         for(double r=4.;r<=std::min(104.,limit+6.);r+=4.){
             const auto target=p+v*r;
-            if(!wet&&VehicleLab::SeaBed(target).depth<=0.)continue;
             if(Floatable(target)==wet)continue;
             double lo=r-4.,hi=r;
             for(int k=0;k<9;++k){
