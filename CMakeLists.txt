@@ -160,7 +160,7 @@ function(shader source entry profile)
         set(output "${SHADER_DIR}/${entry}_M${ARGV3}.cso")
         set(material_define "-DOASIS_MATERIAL_MASK=${ARGV3}")
     endif()
-    set(shader_deps shaders/common.hlsli shaders/impact_shared.hlsli src/core/GpuInstanceVisual.h)
+    set(shader_deps shaders/common.hlsli shaders/impact_shared.hlsli src/core/GpuInstanceVisual.h src/core/MarineLight.inc)
     if(source STREQUAL "mg2_select.hlsl")
         list(APPEND shader_deps src/core/Mg2Error.h)
     endif()
@@ -375,6 +375,7 @@ set(OASIS_PIPELINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuMemory.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuMemory.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/RuntimeConfig.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/MarineLight.inc"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GpuPublication.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
 file(GLOB_RECURSE OASIS_PIPELINE_SHADER_SOURCES CONFIGURE_DEPENDS

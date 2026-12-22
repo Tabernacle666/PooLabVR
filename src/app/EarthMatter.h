@@ -82,6 +82,9 @@ public:
                 const auto d=Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius);
                 return RecipeAt(d,atlas);
             },true);
+            patch->BindNativeBed([&atlas,face](Matter::SoilCellKey k){
+                return atlas.At(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius)).Marine();
+            });
             patch->BindDepth([&atlas,face](Matter::SoilCellKey k){
                 return atlas.At(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius)).Depth();
             });
@@ -117,6 +120,15 @@ inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float bi
 // Each virgin cell retains the atlas ID. A different exposed layer may
 // override it after excavation or deposition. Water never reveals the bed.
 inline float EarthClass(EarthSample geo){
+    if(geo.Marine()){
+        switch(geo.bottom){
+        case WaterBed::Rock:return 25.f;
+        case WaterBed::Gravel:return 24.f;
+        case WaterBed::Peat:return 7.f;
+        case WaterBed::Sand:return 14.f;
+        default:return 10.f;
+        }
+    }
     if(geo.land!=EarthCover::None)return 26.f+float(geo.land);
     if(geo.facies!=EarthFacies::Native)return 22.f+float(geo.facies);
     return geo.biome==EarthSample::MontrealMud?26.f:float(geo.biome)+1.f;

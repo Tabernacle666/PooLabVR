@@ -402,6 +402,8 @@ public:
         }
         releaseBeforeBoard_=true;
     }
+    std::vector<SceneNode>& LivePoses(){return poses_;}
+    bool SpxSeated()const{return rider_&&rider_==spx_&&rider_->Seated();}
     bool Mounted()const{return rider_!=nullptr;}
     void ResetCurrentVehicle(){if(rider_){rider_->ResetParking();rider_->Publish(poses_);}}
     void EarthResetCycle(){

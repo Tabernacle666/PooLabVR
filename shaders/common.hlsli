@@ -259,6 +259,12 @@ cbuffer Frame:register(b0){
 #endif
 };
 // Local river positions in downstream / up / cross-stream order.
+// Eye-relative metres. The same aperture illuminates the BRDF, suspended
+// sediment and the column of water between eye and first surface.
+float MarineCone(float3 relative,float3 axis,float radius){
+    float cosine=dot(relative,axis)/max(radius,.001f);
+    return .21f*smoothstep(.68f,.93f,cosine)+.79f*smoothstep(.88f,.984f,cosine);
+}
 float3 RiverVector(float3 d){
     return float3(dot(d,riverAxes[0].xyz),dot(d,riverAxes[1].xyz),dot(d,riverAxes[2].xyz));
 }

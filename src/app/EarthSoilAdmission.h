@@ -208,6 +208,7 @@ public:
             return static_cast<const Region*>(context)->Ground(p);
         }
     public:
+        std::vector<uint8_t> marine_;
         std::unique_ptr<RiverChart> river;
         std::set<CellKey> riverLeaves;
         const Key key;
@@ -242,6 +243,10 @@ public:
                 if(sample.Depth()>0.f){
                     if(depths_.empty())depths_.resize(recipes_.size());
                     depths_[index]=sample.Depth();
+                    if(sample.Marine()){
+                        if(marine_.empty())marine_.resize(recipes_.size());
+                        marine_[index]=1;
+                    }
                     if(sample.Regional()&&lakeNodes_.empty()){
                         // Interpolate the metric profile between adjoining recipes.
                         // Mixed banks below still resolve individual 10 cm columns.
@@ -270,6 +275,13 @@ public:
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
+            // Ocean support triangles are already at the bed. Preserve
+            // the water column for all contact queries without subtracting twice.
+            if(!marine_.empty())patch.BindNativeBed([this](CellKey k){
+                if(k.x<0||k.y<0||k.x>=Cells||k.y>=Cells)
+                    return atlas_.At(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})).Marine();
+                return marine_[size_t(k.y/N)*RecipeSide+size_t(k.x/N)]!=0;
+            });
             if(!depths_.empty()||!bankDepth_.empty())patch.BindDepth([this](CellKey k){
                 if(k.x<0||k.y<0||k.x>=Cells||k.y>=Cells)
                     return atlas_.At(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})).Depth();
@@ -495,6 +507,8 @@ public:
             const double h=soil.GridHeight(v);
             // The native mesh is the air/water interface. Keep the lowered
             // hard floor in the contact solver only, including at tile seams.
+            if(!marine_.empty()&&v.x>=0&&v.y>=0&&v.x<Cells&&v.y<Cells&&
+               marine_[size_t(v.y/N)*RecipeSide+size_t(v.x/N)])return h;
             if(patch.WaterSurface(v))return std::max(0.,h);
             // The opaque slurry masks the submerged rut. Keep the displaced
             // banks and the true bed under the wheels. Test the four touching

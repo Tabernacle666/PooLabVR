@@ -24,6 +24,12 @@ inline SpxDynamics::Sample SpxColumn(const PlanetSurface& surface,WorldPoint p){
     const double depth=geo.Depth();
     const auto hit=surface.RadialContact(p);
     const double top=hit?surface.body.Altitude(*hit):geo.height;
+    if(geo.Marine()){
+        // The supporting triangles already include bathymetry. At sea level
+        // keep the waterline flat across slopes, including the surf zone.
+        const double bed=hit?top:geo.height-depth;
+        return {bed,geo.height==0.f?std::max(0.,-bed):depth};
+    }
     return {top-depth,depth};
 }
 }

@@ -116,7 +116,11 @@ int main(int argc,char** argv){
     const auto key=region->patch.Key(pos);
     assert(region->patch.FieldAt(key)==Matter::FieldMaterial::PlanetMud);
     assert(std::abs(region->patch.Read(key).thicknessM-.12)<1.e-6);
-    assert(std::abs(region->patch.WaterDepth(key)-.14)<1.e-6);
+    const auto openSea=atlas.At(wet-body.center);
+    assert(openSea.Marine()&&openSea.Depth()>1000.f);
+    assert(std::abs(region->patch.WaterDepth(key)-atlas.At(region->Radial(
+        {2.*(key.x/20)+1.,2.*(key.y/20)+1.})).Depth())<1.e-6);
+    assert(std::abs(body.Altitude(*soil.Floor(wet))+openSea.Depth())<1.);
     assert(!soil.ContactLeaf(wet+body.Up(wet)*1.52,1200.));
     drive.setup=FourTraxSoilSetup();
     FourTraxDynamics d;d.soilDrive=&drive;d.x=pos.x;d.z=pos.y;d.speed=2.;d.SetEngine(true);

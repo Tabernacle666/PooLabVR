@@ -98,6 +98,7 @@ class OrbitTool {
     bool logo_{},organicInside_{};
     std::optional<float> pendingDlss_;
     uint32_t factoryAntialiasing_{};
+    bool marineTools_{},diveLamp_{};
     RightHandTool rightTool_{RightHandTool::Basalt};
     bool soilProjectorEnabled_{},soilProjectorSnow_{};
     enum class Direction : uint8_t { None, Up, Down, Left, Right };
@@ -155,6 +156,13 @@ public:
     void Suspend(){Drop();display_.hover=OrbitControl::None;display_.pointer.reset();}
     bool Apply(Graphics&,AtmosphereSettings&);
     void RecordFrame(Graphics&,const XRFrame&,float renderCpuMs,uint64_t residentCount);
+    void MarineHandsFree(){rightTool_=RightHandTool::Empty;diveLamp_=soilProjectorSnow_=false;}
+    void SetMarineTools(bool active){
+        if(marineTools_&&!active)diveLamp_=false;
+        marineTools_=active;
+    }
+    bool DiveLamp()const{return diveLamp_;}
+    void CycleRightHand();
     void EnableSoilProjector(){soilProjectorEnabled_=true;soilProjectorSnow_=false;rightTool_=RightHandTool::Scoria;}
     bool SoilProjectorSnow()const{return soilProjectorSnow_;}
     RightHandTool EquippedTool()const{return rightTool_;}

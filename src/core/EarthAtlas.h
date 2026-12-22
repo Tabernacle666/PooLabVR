@@ -96,6 +96,7 @@ struct EarthSample {
         }
     }
     bool Water()const{return Bed()==EarthBed::Eau;}
+    bool Marine()const{return (body==WaterBody::Ocean||body==WaterBody::Sea)&&Water()&&waterDepth>0.f;}
     float Depth()const{return waterDepth>0.f?waterDepth:Water()?EarthFilmDepth():0.f;}
     EarthBed Substrate()const{
         if(!Water())return Bed();
@@ -142,6 +143,20 @@ class EarthAtlas {
             auto i=int64_t(x),j=int64_t(y);
             if(west==-180.&&east==180.)i=(i%int64_t(w)+int64_t(w))%int64_t(w);else i=std::clamp<int64_t>(i,0,w-1);
             return size_t(std::clamp<int64_t>(j,0,h-1))*w+size_t(i);
+        }
+        // Geometric shore ramp inside the last ocean pixel. Always use
+        // the categorical coastline, including at the antimeridian.
+        double Shelf(EarthGeo::Coord c)const{
+            const double x=(c.lon-west)*w/(east-west),y=(north-c.lat)*h/(north-south);
+            const double i=std::floor(x),j=std::floor(y),dx=x-i-.5,dy=y-j-.5;
+            const double a=i+(dx<0.?-1.:1.),b=j+(dy<0.?-1.:1.);
+            const auto land=[&](double u,double v){return (biomes[Index(u,v)]&31)!=0;};
+            double edge=.5;
+            if(land(a,j))edge=.5-std::abs(dx);
+            if(land(i,b))edge=std::min(edge,.5-std::abs(dy));
+            if(land(a,b))edge=std::min(edge,.5-std::min(std::abs(dx),std::abs(dy)));
+            const double t=edge*2.;
+            return t*t*(3.-2.*t);
         }
         EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
             const double x=(c.lon-west)*w/(east-west)-.5,y=(north-c.lat)*h/(north-south)-.5;
@@ -305,9 +320,20 @@ public:
             if(obs.depth>0.f)s.waterDepth=obs.depth;
             if(obs.bed!=WaterBed::Native)s.bottom=obs.bed;
         }
+        if(s.body==WaterBody::Ocean&&s.waterDepth<=0.f&&s.Water()){
+            // ETOPO sets the regional depth. The donor's continuous detail is
+            // in metres. Keep real soundings and the global depth scale.
+            const auto p=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
+            const double banks=std::sin(.00036*p.x+.00043*p.z)+.58*std::cos(.00083*p.y-.00031*p.x);
+            const double relief=2.3*std::sin(.0061*p.y+.0043*p.z)+1.6*std::cos(.0081*p.x-.003*p.z);
+            const double base=OceanDepthAt(c).value_or(float(110.+60.*banks));
+            const double h=std::max(2.,base+std::min(1.,base/40.)*(11.*banks+relief));
+            s.waterDepth=float(std::max(.01,h*world_.Shelf(c)));
+        }
         if(s.bottom==WaterBed::Native){
             if(s.body==WaterBody::Ocean||s.body==WaterBody::Sea||s.body==WaterBody::DeepLake)
-                s.bottom=WaterBed::Mud;
+                s.bottom=s.body==WaterBody::Ocean&&s.waterDepth>0.f&&s.waterDepth<=48.f?
+                    WaterBed::Sand:WaterBed::Mud;
             else if(s.body==WaterBody::River||s.body==WaterBody::Wetland||s.body==WaterBody::Lake){
                 if(s.drowned==EarthBed::Eau)s.drowned=world_.At(c,false).Bed();
                 // Missing terrestrial support below a mapped channel uses
@@ -427,5 +453,38 @@ public:
     bool MayContainVegetation(WorldPoint relative,double radius)const{return MayContainLand(relative,radius,true);}
 };
 inline std::unique_ptr<const EarthAtlas> ActiveEarthAtlas;
+namespace MarineSurvey {
+struct Chart {
+    EarthGeo::Coord centre;
+    WorldPoint up,east,north;
+    double level{};
+    explicit Chart(EarthGeo::Coord c):centre(c),up(EarthGeo::Direction(c.lat,c.lon)),
+        east(EarthGeo::LongitudeEast(c.lon)),north{east.y*up.z-east.z*up.y,
+        east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x}{}
+    WorldPoint Radial(double x,double z)const{
+        auto p=up*Planet::Radius+east*x+north*z;
+        return p*(Planet::Radius/p.Length());
+    }
+    WorldPoint Local(WorldPoint relative)const{
+        auto q=relative*(Planet::Radius/relative.Length());
+        return {EarthGeo::Dot(q,east),relative.Length()-Planet::Radius-level,EarthGeo::Dot(q,north)};
+    }
+};
+inline double Wave(double x,double z,double time){
+    return .095*std::sin(z*1.6+x*.55+time*1.7)+.055*std::sin(x*2.3-time*2.1);
+}
+inline bool seabed(const EarthSample& s){return s.Marine();}
+inline const Chart* Find(WorldPoint relative){
+    if(!ActiveEarthAtlas||relative.Length()<1.)return nullptr;
+    auto c=EarthGeo::Geographic(relative);
+    const auto geo=ActiveEarthAtlas->At(c);
+    if(!geo.Marine())return nullptr;
+    static thread_local Chart chart({0.,0.});
+    const EarthGeo::Coord origin{std::round(c.lat*10.)*.1,std::round(c.lon*10.)*.1};
+    if(chart.centre.lat!=origin.lat||chart.centre.lon!=origin.lon)chart=Chart(origin);
+    chart.level=geo.height;
+    return &chart;
+}
+}
 inline bool EarthFreeRoam(){return bool(ActiveEarthAtlas);}
 }

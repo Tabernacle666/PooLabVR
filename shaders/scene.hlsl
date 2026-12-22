@@ -1,3 +1,4 @@
+#include "../src/core/MarineLight.inc"
 #include "common.hlsli"
 #include "../src/core/OceanDepth.h"
 #include "camera_visibility.hlsli"
@@ -1126,6 +1127,9 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         if(earthSoil||i.uv1.y>.5f){
             float coast=i.uv1.x;
             float wet=saturate(.5f+coast/max(fwidth(coast),.001f));
+            // In the marine composite these triangles carry the submerged bed.
+            // Freshwater still uses the regular water pass.
+            if(earthSoil&&riverBounds.w<0.f&&coast>=100.f&&round(i.uv1.y)!=17.f)wet=0.f;
             hydroSample=float2(wet,wet*(OceanDepth(coast)/12.f));
         }else if(s.emissive!=0xffffffffu){
             hydroSample=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rg;
@@ -1449,6 +1453,36 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     [branch]if(IsHelperLane()){
         ColorOut helper;helper.direct=0.f;helper.reflection=0.f;return helper;
     }
+    // Same view-relative metre frame as the river and both XR controllers.
+    // Evaluate the torch against the surface BRDF before any water absorption.
+    float3 torchLight=0.f;
+    float natural=1.f;
+    [branch]if(riverBounds.w<0.f){
+        float3 localHit=riverEye[i.view].xyz+RiverVector(fromEye);
+        natural=smoothstep(-OASIS_BLACK_DEPTH,-OASIS_LIT_DEPTH,localHit.y);
+        float4 torch=asfloat(riverCells[11u+i.view]);
+        [branch]if(torch.w>0.f){
+            float3 delta=fromEye-torch.xyz;
+            float radius=max(.001f,length(delta));
+            float cone=MarineCone(delta,asfloat(riverCells[5]).xyz,radius);
+            // A little light spills onto the fingers and the front rim.
+            float spill=.035f*(1.f-smoothstep(.06f,.68f,radius));
+            float energy=(cone+spill)*(1.f-smoothstep(12.f,torch.w,radius))/(1.f+.067f*radius*radius);
+            [branch]if(energy>.00001f){
+                float3 l=-delta/radius;
+                float3 tint=float3(1.f,.96f,.87f)*exp(-radius*float3(.038f,.031f,.026f));
+                torchLight=tint*energy*(base*.8f+BRDF(base,max(.11f,roughness),metal,
+                    dot(n,v)<0.f?-n:n,v,l,float3(34.f,34.f,34.f),.044f,1.f));
+            }
+            if(radius<.065f)torchLight+=emission;
+        }
+        // Skip sun, ambient, distant DXR shadows and sky reflections at depth.
+        if(natural<=0.f){
+            ColorOut dark;
+            dark.direct=float4(torchLight,saturate(alpha));dark.reflection=0.f;
+            return dark;
+        }
+    }
     float3 color=base*(.026+.018*saturate(SkyVertical(n)))*occlusion*SkyAmbient()+emission;
     if(barren){
         const bool snow=(EarthPaint(i.uv1.y)>>24)==Earth_Neige;
@@ -1566,6 +1600,8 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             reflection*=weight*detail;
         }
     }
+    color=color*natural+torchLight;
+    reflection*=natural;
     ApplyShuttleCanopyRain(i,color,alpha);
     ColorOut output;output.direct=float4(color,saturate(alpha));output.reflection=float4(reflection,s.extra.y==2?saturate(alpha):(reflective?1:0));return output;
 }

@@ -1,4 +1,5 @@
 #include "VrInputMapping.h"
+#include "MarineLife.h"
 #include "SessionLaunch.h"
 #include "BuildingCampus.h"
 #include "OrbitTool.h"
@@ -69,10 +70,12 @@ static WorldPoint PoseForwardRay(const Pose& pose){
 
 double StandardVrInput::EarthFloor(WorldPoint point)const{
     const auto& body=building_->Territory().Body();
+    const auto geo=ActiveEarthAtlas->At(point-body.center);
+    if(geo.Marine())return geo.height; // flight follows the waterline
     if(const auto floor=building_->LocalMatterFloor(point))return body.Altitude(*floor);
     const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
     if(const auto ground=surface.RadialContact(point))return body.Altitude(*ground);
-    return ActiveEarthAtlas->At(point-body.center).height;
+    return geo.height;
 }
 
 void StandardVrInput::PrepareArrival(){
@@ -389,6 +392,8 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 const auto spawn=boardShuttle?shuttle_->ParkingPose(input.solarTime):
                     initialPosePending_?initialPose_:SolarOasisApproach(input.solarTime);
                 solarPassage_.Start(spawn,*raw,input.solarTime);
+                if(marine_&&!aboard&&!boardShuttle)
+                    marine_->Reset();
             }else{
                 const auto before=solarPassage_.LocalHead();
                 // Recentring in orbit must preserve the transported tangent
@@ -707,10 +712,18 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             (!orbit_||orbit_->Display().locked==OrbitControl::None);
         const auto head=raw?solarPassage_.TrackedHead(lastSolarRaw_,*raw):solarPassage_.WorldHead();
         const bool shuttleNear=candidate&&shuttle_&&shuttle_->NearSeat(head,std::max(0.,lastSolarTime_));
-        const bool allow=candidate&&!shuttleNear;
+        const bool allow=candidate&&!shuttleNear&&(!marine_||!marine_->Exiting());
+        const bool seated=marine_&&vehicles_->SpxSeated();
         const bool wasMounted=vehicles_->Mounted();
         const bool owns=vehicles_->Frame(input,raw,before,solarPassage_.TrackingOrigin(lastSolarRaw_),allow,trackingToWorld);
         if(owns){
+            if(marine_){
+                if(!seated&&vehicles_->SpxSeated()){
+                    marine_->Reset();
+                    if(orbit_&&marine_->Active())orbit_->MarineHandsFree();
+                }
+                if(orbit_&&vehicles_->SpxSeated()&&marine_->Active()&&input.focused&&input.Pressed(controls.vehicleRearBrake,1))orbit_->CycleRightHand();
+            }
             climbing_.ClearPreview();
             if(wasMounted!=vehicles_->Mounted()){
                 betaPosture_=0;betaPostureOffset_=0.f;
@@ -720,6 +733,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             }
             if(raw){
                 solarPassage_.SetTrackingToFrame(XMLoadFloat4x4(&trackingToWorld),*raw,input.trackingResidual);
+                if(seated&&marine_->Active()&&!vehicles_->Mounted())marine_->BeginExit(solarPassage_,head);
                 input.solarTime=SolarElapsed(input.targetDisplayTime,solarOrigin_);
                 solarPassage_.Publish(*raw,input,trackingToWorld);
                 lastSolarRaw_=*raw;lastSolarTime_=input.solarTime;
@@ -729,6 +743,31 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             locomotionTime_=input.targetDisplayTime;locomotionFocused_=input.focused;
             input.trackingRevision=trackingRevision_;
             input.controlContext=ControlContext::GroundVehicle;
+            return false;
+        }
+    }
+    // Water is one locomotion context on the existing pedestrian rig.
+    // Leave menu, trees, flight and the ordinary dry walk with their owners.
+    if(marine_&&raw&&input.focused&&anchored_&&!initialPosePending_&&buildingGravity_&&
+       !climbing_.Active()&&(!shuttle_||!shuttle_->Active())&&
+       (!orbit_||orbit_->Display().locked==OrbitControl::None)){
+        const auto time=SolarElapsed(input.targetDisplayTime,solarOrigin_);
+        const double dt=time-lastSolarTime_;
+        const bool swimming=marine_->Swimming();
+        if(marine_->Control(input,*raw,lastSolarRaw_,solarPassage_,trackingToWorld,dt,
+                            trackingContinuous_&&!anchorPending_&&dt>0.&&dt<.2,false,
+                            !orbit_||(!orbit_->DiveLamp()&&orbit_->EquippedTool()==RightHandTool::Empty))){
+            if(orbit_&&input.Pressed(controls.vehicleRearBrake,1))orbit_->CycleRightHand();
+            if(swimming!=marine_->Swimming()){
+                if(orbit_)orbit_->Suspend();
+                building_->ResetVrBody();++trackingRevision_;
+            }
+            input.solarTime=time;lastSolarTime_=time;lastSolarRaw_=*raw;
+            trackingContinuous_=true;anchorPending_=solarRecenterPending_=false;
+            locomotionTime_=input.targetDisplayTime;locomotionFocused_=true;
+            input.controlContext=ControlContext::Pedestrian;input.crossingCount=0;
+            input.trackingRevision=trackingRevision_;
+            betaPostureOffset_=0;betaPosture_=0;
             return false;
         }
     }

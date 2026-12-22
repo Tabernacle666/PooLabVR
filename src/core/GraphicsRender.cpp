@@ -741,6 +741,51 @@ float Halton(uint32_t index,uint32_t base){
                 c.riverEye[view]={axis(c.riverAxes[0]),axis(c.riverAxes[1]),axis(c.riverAxes[2]),image->phase};
             }
         }
+        // Ocean and river share the depth composite. Only supply ocean optics
+        // inside a marine survey, and never supersede a live hydraulic reach.
+        if(EarthFreeRoam()&&!xr.input.river&&xr.worldEyesValid){
+            const Planet body{};
+            if(const auto* site=MarineSurvey::Find(xr.worldEyes[0]-body.center)){
+                const auto axis=[](WorldPoint v){return XMFLOAT4{float(v.x),float(v.y),float(v.z),0};};
+                static_assert(sizeof(xr.marineFx)==11u*sizeof(XMUINT4));
+                static_assert((11u+MaxViews)*sizeof(XMUINT4)<=sizeof(c.riverCells));
+                std::memcpy(c.riverCells,xr.marineFx.data(),sizeof(xr.marineFx));
+                c.riverAxes[0]=axis(site->east);
+                c.riverAxes[1]=axis(body.Up(xr.worldEyes[0]));
+                c.riverAxes[2]=axis(site->north);
+                c.riverBounds={100.f,100.f,0.f,-1.f}; // negative spacing denotes continuous sea
+                const double t=xr.input.worldTime>=0.?xr.input.worldTime:xr.input.time;
+                struct Transition {double when=-1.e12;bool wet=false;};
+                static thread_local Transition state[MaxViews]{};
+                for(uint32_t view=0;view<xr.viewCount;view++){
+                    const auto q=site->Local(xr.worldEyes[view]-body.center);
+                    const auto lamp=xr.marineFx[4];
+                    const auto d=xr.marineEmitter-xr.worldEyes[view];
+                    const XMFLOAT4 emitter=lamp.w>0.f?XMFLOAT4{float(d.x),float(d.y),float(d.z),lamp.z}:XMFLOAT4{};
+                    std::memcpy(&c.riverCells[11+view],&emitter,sizeof(emitter));
+                    if(!view){
+                        static thread_local int lastState=-1;
+                        const int beamState=int(lamp.w)+2*int(lamp.x)+4*int(lamp.y)+8*int(q.y<=-52.);
+                        if(lastState!=beamState){
+                            const auto dir=xr.marineFx[5];
+                            char line[260];
+                            std::snprintf(line,sizeof(line),
+                                "marine_beam on=%d aim=%d grip=%d height=%.2f eye_to_tip=%.3f axis=%.3f,%.3f,%.3f\r\n",
+                                int(lamp.w),int(lamp.x),int(lamp.y),q.y,lamp.w>0.f?d.Length():0.,dir.x,dir.y,dir.z);
+                            DiagnosticLine(line);lastState=beamState;
+                        }
+                    }
+                    const auto phase=std::fmod(t,20.*3.141592653589793);
+                    c.riverEye[view]={float(q.x),float(q.y),float(q.z),float(phase)};
+                    auto& last=state[view];
+                    const bool wet=q.y<MarineSurvey::Wave(q.x,q.z,phase);
+                    if(last.wet!=wet||t<last.when)last={t,wet};
+                    const float age=float(std::min(100.,t-last.when));
+                    if(view==0)c.riverBounds.x=age;
+                    else c.riverBounds.y=age;
+                }
+            }
+        }
         for(uint32_t view=0;view<xr.viewCount;view++){
             c.vp[view]=xr.vp[view];
             c.inverseVP[view]=xr.inverseVP[view];
@@ -1415,7 +1460,11 @@ float Halton(uint32_t index,uint32_t base){
         uint32_t coreColorNode=UINT32_MAX;
         if(coreSceneWork){
             auto uploadNode=frameGraph.AddPass("Upload",GraphQueue::Copy,10,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
-                if(!f.uploadGeneration)Fail("frame upload generation missing");auto uploadResource=f.uploadGeneration->resource.Get();auto copyAnimation=[&](ID3D12Resource* destination,UINT64 offset){l->CopyBufferRegion(destination,0,uploadResource,offset,destination->GetDesc().Width);};copyAnimation(f.motionBuffer.Get(),f.motionOffset);copyAnimation(f.boneBuffer.Get(),f.boneOffset);copyAnimation(f.weightBuffer.Get(),f.weightOffset);if(f.lightCount)l->CopyBufferRegion(f.lights.Get(),0,uploadResource,f.lightsOffset,UINT64(f.lightCount)*sizeof(Light));
+                if(!f.uploadGeneration)Fail("frame upload generation missing");auto uploadResource=f.uploadGeneration->resource.Get();
+                for(auto c:f.motionCopies)l->CopyBufferRegion(f.motionBuffer.Get(),c.start,uploadResource,f.motionOffset+c.start,c.bytes);
+                for(auto c:f.boneCopies)l->CopyBufferRegion(f.boneBuffer.Get(),c.start,uploadResource,f.boneOffset+c.start,c.bytes);
+                l->CopyBufferRegion(f.weightBuffer.Get(),0,uploadResource,f.weightOffset,f.weightBuffer->GetDesc().Width);
+                if(f.lightCount)l->CopyBufferRegion(f.lights.Get(),0,uploadResource,f.lightsOffset,UINT64(f.lightCount)*sizeof(Light));
                 if(copyStatic){if(!residentStaticInstances)Fail("persistent static scene source missing");for(const auto& range:pendingStatic){UINT64 offset=UINT64(range.first)*sizeof(GpuInstance),bytes=UINT64(range.count)*sizeof(GpuInstance);l->CopyBufferRegion(f.worldInstances.Get(),offset,residentStaticInstances.Get(),offset,bytes);}}if(f.snapshotCount)l->CopyBufferRegion(f.worldInstances.Get(),UINT64(staticCount)*sizeof(GpuInstance),uploadResource,f.objectsOffset,UINT64(f.snapshotCount)*sizeof(GpuInstance));
 
 

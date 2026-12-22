@@ -15,6 +15,7 @@
 #include "Assets.h"
 #include "InputSystem.h"
 #include "VrInputMapping.h"
+#include "MarineLife.h"
 #include "OrbitTool.h"
 #include "BuildingTour.h"
 #include "BookSession.h"
@@ -2470,6 +2471,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
     }
+    std::optional<MarineLife> marine;
+    if(EarthFreeRoam()&&vehicles&&!automated){
+        marine.emplace(scene,world,building->Territory().Body(),vehicles->LivePoses());
+        mappings.BindMarine(*marine);
+    }
     std::optional<VehicleGrassContact> vehicleGrass;
     if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<SurfaceSupply> surfaceSupply;
@@ -3062,6 +3068,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         frame.toggleCompositionDepth=groundVehicle&&frame.input.focused&&!exitInitiated&&frame.input.Pressed(actions.noclip,1u);
         const bool officePc=frame.input.controlContext==ControlContext::OfficePc;
         const bool climbing=mappings.ClimbingOwnsFrame();
+        const bool swimming=marine&&marine->Swimming();
+        if(marine&&!exitInitiated){
+            marine->Tick(world,frame.input,terrainFocalPixels,atmosphere.mg2PixelError);
+            orbit.SetMarineTools(marine->Active());
+        }
         if(vehicles){
             vehicles->UpdateAudio(frame.input.focused&&frame.render&&!exitInitiated,&frame.input);
             if(vehicleGrass&&!exitInitiated)vehicleGrass->Tick(building->Territory(),vehicles->GrassWheelContacts(),frame.input.targetDisplayTime,
@@ -3135,7 +3146,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         frame.orbit=orbit.Display();
         if(buildingTour)frame.orbit.buildingPage=true;
-        if(!aboard&&!groundVehicle){
+        if(!aboard&&(!groundVehicle||(marine&&vehicles->SpxSeated()))){
             for(uint32_t hand=0;hand<HandCount;++hand){
                 const auto& grip=frame.input.PoseState(actions.handPose,hand);
                 frame.glovePoses[hand]=VrGlovePose(grip,hand);
@@ -3262,7 +3273,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
-        if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
+        if(officePc||(groundVehicle&&!(marine&&vehicles->SpxSeated()))||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
+        if(swimming)marine->Gloves(frame,xr);
+        if(marine&&!exitInitiated)marine->Effects(frame,world,orbit.DiveLamp(),vehicles->SpxSeated());
         TrackRightTool(frame,actions,!frame.earthInHand&&!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
         if(soilProjector||planetaryProjector){
             const bool equipped=frame.rightTool==RightHandTool::Scoria;
@@ -3486,7 +3499,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             // Four real canopy hits initiate the existing wiper animation.
             frame.input.shuttleRainPhase=shuttle.Active()?shuttle.RainPhase():0.f;
             if(!FirstPlanetReception&&!mg2Review&&!exitInitiated)terrFlora->UpdateFireflyFlights(frame.input,world,*building);
-            if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated);
+            if(weatherAudio)weatherAudio->Update(frame.input,atmosphere,*terrFlora,*building,!exitInitiated,
+                marine?marine->WhalePosition():std::optional<WorldPoint>{},
+                marine?marine->HandWash():std::array<float,2>{});
             // Ownership starts with the first grip, not with a valid running
             // flight pose. Publish rotor wash only from a seated running craft.
             frame.input.shuttleWashAxis={};

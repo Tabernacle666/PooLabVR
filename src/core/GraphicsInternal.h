@@ -1091,6 +1091,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         // CPU-only snapshot of the last submitted refit of this frame slot.
         std::vector<Light> lightBvhRefitSnapshot;
         bool lightBvhRefitEligible{},lightBvhRefitReused{};
+        struct AnimationCopy {UINT64 start,bytes;};
+        std::vector<AnimationCopy> boneCopies,motionCopies;
         ComPtr<ID3D12Resource> motionBuffer,boneBuffer,weightBuffer,deformedBounds;DescriptorHandle motionSRV,boneSRV,weightSRV,deformedBoundsSRV,deformedBoundsUAV;UINT64 motionOffset{},boneOffset{},weightOffset{};struct TransparentDraw {uint32_t index{},mesh{};XMFLOAT3 center{};};
         std::vector<TransparentDraw> transparent;uint32_t transparentCount{},instanceCapacity{};
         // The frame slot is selected only after all its queue fences retire.

@@ -459,7 +459,9 @@ public:
     }
 private:
     std::function<float(SoilCellKey)> depth_;
+    std::function<bool(SoilCellKey)> nativeBed_;
 public:
+    void BindNativeBed(std::function<bool(SoilCellKey)> f){nativeBed_=std::move(f);}
     void BindDepth(std::function<float(SoilCellKey)> f){depth_=std::move(f);}
     bool WaterSurface(SoilCellKey k)const{
         if(river_&&river_(k,false)>=0.)return false;
@@ -487,6 +489,7 @@ public:
         // A river chart already supplies the physical bed and both banks.
         // Do not lower them again by the atlas water film.
         if(river_&&river_(Key({x,z}),false)>=0.)return 0.;
+        if(nativeBed_&&nativeBed_(Key({x,z})))return 0.;
         if(nativeRelief_&&depth_)return -depth_(Key({x,z}));
         if(nativeRelief_)return FieldAt(Key({x,z}))==FieldMaterial::Water?-EarthFilmDepth():0.;
         x/=FieldTileM;z/=FieldTileM;

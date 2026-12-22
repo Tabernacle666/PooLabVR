@@ -692,6 +692,22 @@ void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
     if(control==OrbitControl::Color)colorReturn_=time+ColorReturnTime;
 }
 
+void OrbitTool::CycleRightHand(){
+    HapticEvent(HapticAction::ToolCycle);
+    if(marineTools_&&!diveLamp_&&rightTool_==RightHandTool::Empty){
+        diveLamp_=true;
+    }else{
+        diveLamp_=false;
+        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&!soilProjectorSnow_){
+            soilProjectorSnow_=true; // Same geometry, second material.
+        }else{
+            rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
+                rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
+            soilProjectorSnow_=false;
+        }
+    }
+    Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
+}
 bool OrbitTool::ReadInput(const FrameInput& input){
     steps_=0;
     display_.colorTravel=.13f*std::clamp(float((colorReturn_-input.time)/ColorReturnTime),0.f,1.f);
@@ -702,7 +718,7 @@ bool OrbitTool::ReadInput(const FrameInput& input){
     const auto& turn=input.State(actions.turn);
     const auto stick=turn.vector[Right];
     const bool neutral=turn.active[Right]&&std::hypot(stick.x,stick.y)<=Neutral;
-    const bool canPoint=input.focused&&right.tracked&&(organicInside_||rightTool_==RightHandTool::Empty)&&left;
+    const bool canPoint=!diveLamp_&&input.focused&&right.tracked&&(organicInside_||rightTool_==RightHandTool::Empty)&&left;
     const auto grab=actions.grab;
     if(canPoint)UpdatePointer(right,PhosphorOrbitModel(*left));
     else{
@@ -720,17 +736,9 @@ bool OrbitTool::ReadInput(const FrameInput& input){
         }
     }
     // A held Orbit control owns the click before equip / noclip can see it.
-    if(!organicInside_&&input.focused&&input.Pressed(actions.equipRightTool,Right)&&
+    if(!organicInside_&&input.focused&&input.Pressed(marineTools_?actions.vehicleRearBrake:actions.equipRightTool,Right)&&
        !(click&&display_.locked!=OrbitControl::None)){
-        HapticEvent(HapticAction::ToolCycle);
-        if(soilProjectorEnabled_&&rightTool_==RightHandTool::Scoria&&!soilProjectorSnow_){
-            soilProjectorSnow_=true; // Same geometry, second material.
-        }else{
-            rightTool_=rightTool_==RightHandTool::Basalt?RightHandTool::Scoria:
-                rightTool_==RightHandTool::Scoria?RightHandTool::Empty:RightHandTool::Basalt;
-            soilProjectorSnow_=false;
-        }
-        Drop();display_.hover=OrbitControl::None;display_.pointer.reset();
+        CycleRightHand();
     }
     if(display_.locked!=OrbitControl::None){
         // Stick click never navigates ORBIT, but is still consumed here

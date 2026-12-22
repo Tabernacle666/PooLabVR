@@ -26,7 +26,11 @@ int main(int argc,char** argv){
         const auto k=r->patch.Key(r->Local(p));
         const auto hull=VehicleLab::SpxColumn(surface,p);
         assert(std::abs(r->patch.WaterDepth(k)-hull.depth)<.00001);
-        assert(std::abs(r->patch.SurfaceDelta(k)+hull.depth)<.00001);
+        if(deep.Marine()){
+            // Already submerged by the planetary mesh, never lower this patch twice.
+            assert(std::abs(r->patch.SurfaceDelta(k))<.00001);
+            assert(std::abs(surface.body.Altitude(*surface.RadialContact(p))-hull.bed)<.01);
+        }else assert(std::abs(r->patch.SurfaceDelta(k)+hull.depth)<.00001);
         assert(r->patch.FieldAt(k)==EarthMatter::Recipe(deep));
         assert(r->patch.Read(k).thicknessM>0.);
     }

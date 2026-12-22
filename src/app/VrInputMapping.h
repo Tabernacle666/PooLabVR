@@ -25,7 +25,9 @@ class OrbitTool;
 class BuildingCampus;
 class ShuttlePilot;
 class BetaVehicleManager;
+class MarineLife;
 class StandardVrInput {
+    MarineLife* marine_{};
     LocomotionSettings locomotion_;
     OrbitTool* orbit_{};
     BuildingCampus* building_{};
@@ -113,6 +115,7 @@ public:
     bool OrganicInside()const noexcept{return tubeInside_;}
     void ExitOrganicTube()noexcept{tubeExitPending_=tubeInside_;}
     void SetBetaPosture(bool enabled)noexcept{betaPostureEnabled_=enabled;}
+    void BindMarine(MarineLife& sea){marine_=&sea;}
     void BindClimbing(const SceneData& scene,const WorldRegistry& world){climbing_.Bind(scene,world);}
     bool ClimbingOwnsFrame()const noexcept{return climbingOwnsFrame_;}
     std::array<uint32_t,2> ForestSpomTargets()const{return climbing_.ForestSpomTargets();}

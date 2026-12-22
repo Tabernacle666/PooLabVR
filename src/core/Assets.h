@@ -112,6 +112,11 @@ struct ForestUnderstorySource {
     std::array<uint32_t,2> meshes{Invalid,Invalid},materials{Invalid,Invalid};
     float radius{};
 };
+// A self-contained, live-pose skeleton addressed only by resident objects.
+// Its nodes are appended in parent order and have no external children.
+struct ResidentRig {
+    uint32_t firstMesh,endMesh,firstNode,firstOrder,firstBone,count;
+};
 struct SceneData {
     // Runtime-only immutable forest input; deliberately excluded from scene bake.
     std::shared_ptr<const Forest::Population> forestPopulation;
@@ -153,6 +158,7 @@ struct SceneData {
     uint32_t forestFogTexture{Invalid};
     XMFLOAT4 forestFogBounds{}; // min X,Z; inverse extent X,Z
     XMFLOAT2 forestFogHeight{}; // minimum world Y, world Y span
+    std::vector<ResidentRig> residentRigs;
 };
 std::wstring AssetPath(const wchar_t* name);
 std::vector<std::byte> ReadBytes(const std::wstring&);
