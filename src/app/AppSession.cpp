@@ -4529,14 +4529,11 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
             MarkDiagnosticStartupProgress();
             DiagnosticLine("mg2_phase=building_install_begin\r\n");
             if(betaMode&&ReceptionHasSurface()){
-                if(!EarthFreeRoam())InstallForestGroundMaterial(*campusScene);
+                InstallForestGroundMaterial(*campusScene);
                 if(FirstPlanetReception)for(size_t i=0;i<campusScene->materialNames.size();++i)
                     if(campusScene->materialNames[i]=="Island soil"){
                         auto& material=campusScene->materials[i];
-                        if(EarthFreeRoam()){
-                            material=AssetMaterial{};
-                            ApplyPhysicalMaterial(material,"ground.soil_dry");
-                        }
+                        if(EarthFreeRoam())ApplyPhysicalMaterial(material,"ground.soil_dry");
                         material.unlit=EarthFreeRoam()?19u:18u;
                     }
             }
