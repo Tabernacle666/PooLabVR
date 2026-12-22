@@ -100,6 +100,7 @@ struct EarthSample {
     WaterBody body{};
     WaterBed bottom{};
     EarthBed drowned=EarthBed::Eau;
+    bool inferredLake{}; // World mask and relief only, never a sounding.
     bool wetBed{}; // Separate free surface above an existing terrestrial bed.
     bool Regional()const{return bank!=100.f;}
     EarthBed Bed()const{
@@ -121,7 +122,7 @@ struct EarthSample {
     bool Water()const{return wetBed||Bed()==EarthBed::Eau;}
     bool NativeWater()const{return wetBed||Marine();}
     bool Marine()const{return (body==WaterBody::Ocean||body==WaterBody::Sea)&&Water()&&waterDepth>0.f;}
-    float Depth()const{return waterDepth>0.f?waterDepth:Water()?EarthFilmDepth():0.f;}
+    float Depth()const{return inferredLake||waterDepth>0.f?waterDepth:Water()?EarthFilmDepth():0.f;}
     EarthBed Substrate()const{
         if(wetBed||!Water())return Bed();
         switch(bottom){
@@ -212,6 +213,34 @@ class EarthAtlas {
                 sample.duneWeight=float(t*t*(3.-2.*t));
             }
             return sample;
+        }
+        // Distance to the closest exposed edge or corner of the wet raster.
+        // The support radius is one cell in the narrower metric direction:
+        // nothing outside the 3x3 neighbourhood can affect this sample.
+        // No world-sized distance field or per-lake residency is needed.
+        float LakeDepth(EarthGeo::Coord c,float surface)const{
+            const double x=(c.lon-west)*w/(east-west),y=(north-c.lat)*h/(north-south);
+            const double i=std::floor(x),j=std::floor(y);
+            const double dx=x-i-.5,dy=y-j-.5;
+            const double my=Planet::Radius*EarthGeo::Rad*(north-south)/h;
+            const double mx=Planet::Radius*EarthGeo::Rad*(east-west)/w*std::cos(c.lat*EarthGeo::Rad);
+            const double radius=std::min(mx,my);
+            double d=radius,relief=0.;
+            for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u){
+                const auto k=Index(i+u,j+v);
+                if((biomes[k]&31)==16)continue;
+                const double a=mx*std::max(0.,std::abs(dx-u)-.5);
+                const double b=my*std::max(0.,std::abs(dy-v)-.5);
+                const double distance=std::sqrt(a*a+b*b);
+                if(distance>=radius)continue;
+                d=std::min(d,distance);
+                const double t=1.-distance/radius;
+                relief=std::max(relief,t*t*std::max(0.,heights[k]-double(surface)));
+            }
+            // Use the Kénogami shore grade. A steep valley admits a deeper
+            // basin than a flat plain. These are simulation parameters.
+            const double basin=11.2+relief*.25;
+            return float(basin*std::tanh(.28*d/basin));
         }
         static Grid Read(const std::filesystem::path& path){
             Grid g;std::ifstream in(path,std::ios::binary);char magic[8]{};
@@ -323,7 +352,7 @@ public:
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
         }
-        fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
+        fingerprint_^=montreal_.Fingerprint()^0x4c414b4531ull;fingerprint_*=1099511628211ull;
     }
     double MaximumHeight()const{return std::max(maxHeight_,montreal_.MaximumHeight());}
     uint64_t Fingerprint()const{return fingerprint_;}
@@ -367,6 +396,13 @@ public:
             }
             if(obs.depth>0.f)s.waterDepth=obs.depth;
             if(obs.bed!=WaterBed::Native)s.bottom=obs.bed;
+        }
+        if(!mapped&&s.Water()&&s.biome==16&&s.waterDepth<=0.f&&
+           (s.body==WaterBody::Open||s.body==WaterBody::Lake||s.body==WaterBody::DeepLake)&&
+           !detail_.front().Inside(c)&&(world_.At(c,false).biome==16)){
+            if(s.body==WaterBody::Open)s.body=WaterBody::Lake;
+            s.inferredLake=true;
+            s.waterDepth=world_.LakeDepth(c,s.height);
         }
         if(s.body==WaterBody::Ocean&&s.waterDepth<=0.f&&s.Water()){
             // ETOPO sets the regional depth. The donor's continuous detail is

@@ -104,6 +104,7 @@ public:
         std::bitset<RecipeSide*RecipeSide> bankCells_;
         std::array<Matter::FieldMaterial,RecipeSide*RecipeSide> recipes_{};
         std::vector<float> depths_;
+        bool inferredLake_{};
         std::vector<float> lakeNodes_;
         using CellKey=Matter::SoilCellKey;
         static constexpr int N=20;
@@ -246,6 +247,7 @@ public:
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
                 const double d=works?margin(p):INFINITY;
                 if(d< -1.42){recipes_[index]=Matter::FieldMaterial::Gravel;continue;}
+                if(sample.inferredLake)inferredLake_=true;
                 if(sample.Depth()>0.f){
                     if(depths_.empty())depths_.resize(recipes_.size());
                     depths_[index]=sample.Depth();
@@ -295,8 +297,8 @@ public:
                     return atlas_.At(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})).NativeWater();
                 return marine_[size_t(k.y/N)*RecipeSide+size_t(k.x/N)]!=0;
             });
-            if(!depths_.empty()||!bankDepth_.empty())patch.BindDepth([this](CellKey k){
-                if(k.x<0||k.y<0||k.x>=Cells||k.y>=Cells)
+            if(inferredLake_||!depths_.empty()||!bankDepth_.empty())patch.BindDepth([this](CellKey k){
+                if(inferredLake_||k.x<0||k.y<0||k.x>=Cells||k.y>=Cells)
                     return atlas_.At(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})).Depth();
                 const auto i=size_t(k.y/N)*RecipeSide+size_t(k.x/N);
                 if(!bankDepth_.empty())if(auto it=bankDepth_.find(i);it!=bankDepth_.end())
@@ -1058,6 +1060,16 @@ public:
         const auto& r=*it->second;const auto p=r.Local(world);
         if(!r.Owns(p))return {};
         return r.Position(p,r.soil.Height(p));
+    }
+    // Read an existing column without admitting a patch or advancing time.
+    std::optional<std::pair<double,double>> LakeColumn(WorldPoint point)const{
+        const auto it=regions_.find(Locate(point-surface_.body.center));
+        if(it==regions_.end())return {};
+        const auto& r=*it->second;
+        const auto p=r.Local(point);
+        if(!r.Owns(p))return {};
+        const auto k=r.patch.Key(p);
+        return std::pair{r.Ground(p)+r.patch.SurfaceDelta(k),r.patch.WaterDepth(k)};
     }
     // The atlas cannot see a flood, a spill or a newly impounded channel.
     bool LocallyDry(WorldPoint point)const{

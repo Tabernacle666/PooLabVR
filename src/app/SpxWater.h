@@ -21,6 +21,8 @@ inline SpxDynamics::Sample SpxColumn(const PlanetSurface& surface,WorldPoint p){
         }
     }
     const auto geo=ActiveEarthAtlas->At(p-surface.body.center);
+    if(geo.inferredLake&&ActivePlanetSoil)
+        if(auto local=ActivePlanetSoil->LakeColumn(p))return {local->first,local->second};
     const double depth=geo.Depth();
     const auto hit=surface.RadialContact(p);
     const double top=hit?surface.body.Altitude(*hit):geo.height;

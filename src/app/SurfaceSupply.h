@@ -611,7 +611,13 @@ class SurfaceSupply {
                 const auto normal=ReliefNormal(surface,x,y,z);
                 for(auto p:{x,y,z}){
                     const auto rel=p-surface.body.center;
-                    const auto sample=geo.Regional()?ActiveEarthAtlas->At(rel):geo;
+                    auto sample=geo.Regional()?ActiveEarthAtlas->At(rel):geo;
+                    if(geo.inferredLake){
+                        // A boundary vertex can belong to either side. Keep
+                        // the face wet, interpolating zero depth at its rim.
+                        const auto v=ActiveEarthAtlas->At(rel);
+                        sample.waterDepth=v.inferredLake?v.Depth():0.f;
+                    }
                     AppendVertex(surface,batch,p,EarthClass(geo),normal,OceanGeography::EarthCoast(sample,rel));
                 }
             }else AppendGround(surface,batch,x,y,z);

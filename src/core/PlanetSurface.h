@@ -137,7 +137,7 @@ struct PlanetSurface {
             // Narrow regional channels cut across this support triangle.
             if(coast&&shore&&EarthFreeRoam()){
                 const auto c=EarthGeo::Geographic(u);
-                if(Kenogami::Inside(c.lat,c.lon)){*shore=coast(q-body.center);return;}
+                if(Kenogami::Inside(c.lat,c.lon)||ActiveEarthAtlas->At(c).inferredLake){*shore=coast(q-body.center);return;}
             }
             // Interpolate the exact three UV1 samples used by the fine mesh.
             if(coast&&shore)*shore=float((1.-s-t)*coast(a-body.center)+
