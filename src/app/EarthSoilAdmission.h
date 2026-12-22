@@ -197,9 +197,7 @@ public:
             }
             const auto touch=[&](int x,int y){
                 if(x<0||y<0||x>=cells_/N||y>=cells_/N)return;
-                if(patch.IsAsphalt({x*N+N/2,y*N+N/2})||patch.IsAsphalt({x*N,y*N})||
-                   patch.IsAsphalt({x*N+N-1,y*N+N-1})||patch.IsAsphalt({x*N+N-1,y*N})||
-                   patch.IsAsphalt({x*N,y*N+N-1}))dirty[{x,y}].contact=true;
+                dirty[{x,y}].contact=true; // Tyre contact is independent of height and cover changes.
             };
             drive.tirePrint.ContactPages(touch);
             if(trike)trike->tirePrint.ContactPages(touch);
