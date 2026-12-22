@@ -15,6 +15,12 @@ redémarre. Les copies Flat et VR restent inchangées.
 Le bouton est grisé pendant une tâche ou une partie. En cas d’erreur,
 le lanceur reste ouvert et affiche la cause.
 
+## MAIN · OASIS
+
+Dans **VR Solo**, **MAIN · OASIS** reste en haut à droite de chaque page, à côté de Quest 3S et Rubin. Depuis Solo à la manette, appuyer deux fois sur Droite puis sur Bas. Appuyer sur A ou cliquer pour effectuer l’action indiquée. Après chaque opération, le bouton passe à la suivante jusqu’à **Jouer**.
+
+Le lanceur retrouve le dossier de la branche `main`, généralement `OASIS-CREATEUR`. Si aucune copie n’existe, **Installer** crée `OASIS-MAIN` à côté du lanceur. Les autres ateliers restent sur leurs branches. Les journaux sont dans `.oasis-local/main-build.bat.log` et `.oasis-local/main-run.bat.log`.
+
 ## Quest 3S · Déploiement autonome
 
 Dans **VR Solo**, le premier bouton **Quest 3S** reste visible sur chaque page. Depuis Solo, appuyer sur Bas puis A ou cliquer sur **Déployer par USB**. La version affichée vient de la dernière actualisation. Le clic vérifie de nouveau `team/quest3s`, récupère l’APK ARM64 signé de cette révision et contrôle son contenu. Aucune copie de travail de l’équipe n’est requise. Les modifications locales et les autres branches restent en place.

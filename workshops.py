@@ -12,11 +12,12 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
+MAIN = 'main'
 FLAT = 'team/multiplayer'
 LAUNCHER_REF = '+refs/heads/integration:refs/remotes/origin/integration'
 ENV = dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='Never')
 FLAGS = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-VALID = re.compile(r'team/[a-z0-9][a-z0-9-]*')
+VALID = re.compile(r'main|team/[a-z0-9][a-z0-9-]*')
 
 
 def git(folder, *args):
@@ -71,13 +72,16 @@ def update_launcher(progress):
 def catalog():
     # Some installations only track main and a fixed list of old workshops.
     git(ROOT, 'fetch', '--no-tags', '--no-write-fetch-head', '--prune', '--refmap=',
-        'origin', '+refs/heads/team/*:refs/remotes/origin/team/*', LAUNCHER_REF)
+        'origin', '+refs/heads/main:refs/remotes/origin/main',
+        '+refs/heads/team/*:refs/remotes/origin/team/*', LAUNCHER_REF)
     paths = {}
     for line in git(ROOT, 'worktree', 'list', '--porcelain', '-z').split('\0'):
         if line.startswith('worktree '):
             folder = Path(line[9:])
-        elif line.startswith('branch refs/heads/team/'):
-            paths[line[18:]] = folder
+        elif line.startswith('branch refs/heads/'):
+            branch = line.removeprefix('branch refs/heads/')
+            if VALID.fullmatch(branch):
+                paths[branch] = folder
     # Include independent clones and worktrees with nonstandard directory names.
     for folder in ROOT.parent.glob('OASIS-*'):
         if (folder / '.git').exists() and folder not in paths.values() and folder != ROOT:
@@ -86,12 +90,12 @@ def catalog():
             except RuntimeError:
                 continue
     refs = git(ROOT, 'for-each-ref', '--format=%(refname:strip=3) %(objectname)',
-               'refs/remotes/origin/team/')
+               'refs/remotes/origin/main', 'refs/remotes/origin/team/')
     result = {}
     for line in refs.splitlines():
         branch, revision = line.split()
         if VALID.fullmatch(branch):
-            result[branch] = (paths.get(branch, ROOT.parent / ('OASIS-' + branch[5:].upper())), revision)
+            result[branch] = (paths.get(branch, ROOT.parent / ('OASIS-' + branch.removeprefix('team/').upper())), revision)
     return result
 
 
@@ -244,7 +248,7 @@ def execute(branch, state, playing, choice=None, progress=None):
     else:
         script = 'build.bat'
         identity(path).unlink(missing_ok=True)
-    log = ROOT / '.oasis-local' / (branch[5:] + '-' + script + '.log')
+    log = ROOT / '.oasis-local' / (branch.removeprefix('team/') + '-' + script + '.log')
     log.parent.mkdir(exist_ok=True)
     command = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', script]
     options = dict(cwd=path, env=env, stderr=subprocess.STDOUT, creationflags=FLAGS)

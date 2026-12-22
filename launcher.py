@@ -16,7 +16,10 @@ NAMES = {'capacites': 'Capacité', 'vegetation': 'Végétation', 'vehicules': 'V
 
 
 def team(branch):
-    return NAMES.get(branch[5:], branch[5:].replace('-', ' ').title())
+    if branch == ws.MAIN:
+        return 'MAIN · OASIS'
+    name = branch.removeprefix('team/')
+    return NAMES.get(name, name.replace('-', ' ').title())
 
 
 class Pads:
@@ -145,13 +148,14 @@ class Launcher:
         mats = ('Boue', 'Neige', 'Eau', 'Mousse')
         profiles = ('Complet', 'Sans immeuble', 'Sans arbres', 'Sans végétation', 'Terrain et véhicules')
         self.settings.config(text=f'X   {mats[self.material]}       Y   {profiles[self.profile]}       •       Start en jeu pour changer de mode')
-        vr = sorted(((k, v) for k, v in self.states.items() if k not in (ws.FLAT, quest.BRANCH)), key=ws.order)
-        # The two USB actions stay in the first slots on every page.
-        n = self.rows*3-2
+        vr = sorted(((k, v) for k, v in self.states.items() if k not in (ws.MAIN, ws.FLAT, quest.BRANCH)), key=ws.order)
+        # Fixed shortcuts always occupy the first row, including on small screens.
+        fixed = 3 if ws.MAIN in self.states else 2
+        n = self.rows*3-fixed
         self.last = max(0, (len(vr)-1)//n)
         self.page = min(self.page, self.last)
         for key, button in self.buttons.items():
-            if key.startswith('team/'):
+            if key == ws.MAIN or key.startswith('team/'):
                 button.grid_forget()
         self.visible = ['solo', 'split', 'fairlady']
         if 'quest' not in self.buttons:
@@ -166,7 +170,13 @@ class Launcher:
         self.buttons['rubin'].config(text='RUBIN  ·  QUEST 3S' + chr(10) + self.busy.get('rubin', 'Déployer par USB'))
         self.buttons['rubin'].grid(row=0, column=1, sticky='nsew', padx=4, pady=3)
         self.visible.append('rubin')
-        for i, (key, _) in enumerate(vr[self.page*n:(self.page+1)*n], 2):
+        if ws.MAIN in self.states:
+            if ws.MAIN not in self.buttons:
+                self.button(self.grid, ws.MAIN, '')
+            self.buttons[ws.MAIN].config(text=f'{team(ws.MAIN)}\n{self.action_text(ws.MAIN)}')
+            self.buttons[ws.MAIN].grid(row=0, column=2, sticky='nsew', padx=4, pady=3)
+            self.visible.append(ws.MAIN)
+        for i, (key, _) in enumerate(vr[self.page*n:(self.page+1)*n], fixed):
             if key not in self.buttons:
                 self.button(self.grid, key, '')
             b = self.buttons[key]
@@ -195,7 +205,7 @@ class Launcher:
                 disabled = not self.last
             elif key in ('update', 'refresh'):
                 disabled = self.scanning or bool(self.busy)
-            accent = '#145650' if key == 'quest' else '#692446' if key == 'rubin' else PANEL
+            accent = {'quest': '#145650', 'rubin': '#692446', ws.MAIN: '#244778'}.get(key, PANEL)
             self.buttons[key].config(bg=GOLD if selected else accent, fg=INK if selected else PAPER,
                                      state='disabled' if disabled or 'update' in self.busy else 'normal')
 
