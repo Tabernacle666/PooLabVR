@@ -18,10 +18,10 @@ inline fs::path Key(const fs::path& pack,const fs::path& profile,bool desktop,bo
         // Stable semantic names, independent of the absolute worktree or build
         // location. Keep roots distinct and order by logical name before hashing.
         std::vector<std::pair<std::string,fs::path>> inputs{
+            {"model/oasis_logo.glb",AssetPath(L"oasis_logo.glb")},
             {"model/navette_organes.glb",AssetPath(L"navette_organes.glb")},
             {"model/vaisseau2_z31.glb",AssetPath(L"vaisseau2_z31.glb")}
         };
-        if(!dispersed)inputs.emplace_back("model/oasis_logo.glb",AssetPath(L"oasis_logo.glb"));
         auto collect=[&](const char* role,const fs::path& root){
             if(!fs::exists(root))return;
             for(const auto& entry:fs::recursive_directory_iterator(root)){
@@ -42,7 +42,7 @@ inline fs::path Key(const fs::path& pack,const fs::path& profile,bool desktop,bo
         std::string version=OASIS_CAMPUS_BAKE_KEY;
         version+=desktop?":flat_terr01_square_v1":":vr_terr01_square_v1";
         version+=targetMode?":target_ship":":no_ship";
-        if(dispersed)version+=":oasis_technical_planet_v1";
+        if(dispersed)version+=":oasis_freeplay_center_four_corners_v2";
         version+=profile.empty()?":factory":":profile";
         version+=replacesLowVegetation?":forest_replaces_low_vegetation":":original_low_vegetation";
         version+=":logical-paths-v1";

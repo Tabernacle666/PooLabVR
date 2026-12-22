@@ -4,8 +4,6 @@
 #include "Lamar.h"
 #include "EarthBiomes.h"
 #include "EarthEnvironment.h"
-#include "WaterSurvey.h"
-#include "OceanDepth.h"
 #include "Kenogami.h"
 #include "MontrealDetail.h"
 #include <algorithm>
@@ -97,11 +95,6 @@ struct EarthSample {
     // pre-existing global coast encoding outside regional hydrography.
     float bank=100.f,waterDepth=0.f;
     EarthCover land=EarthCover::None;
-    WaterBody body{};
-    WaterBed bottom{};
-    EarthBed drowned=EarthBed::Eau;
-    bool inferredLake{}; // World mask and relief only, never a sounding.
-    bool wetBed{}; // Separate free surface above an existing terrestrial bed.
     bool Regional()const{return bank!=100.f;}
     EarthBed Bed()const{
         if(land!=EarthCover::None){
@@ -119,41 +112,22 @@ struct EarthSample {
         default:return EarthBiomes[biome].bed;
         }
     }
-    bool Water()const{return wetBed||Bed()==EarthBed::Eau;}
-    bool NativeWater()const{return wetBed||Marine();}
-    bool Marine()const{return (body==WaterBody::Ocean||body==WaterBody::Sea)&&Water()&&waterDepth>0.f;}
-    float Depth()const{return inferredLake||waterDepth>0.f?waterDepth:Water()?EarthFilmDepth():0.f;}
-    EarthBed Substrate()const{
-        if(wetBed||!Water())return Bed();
-        switch(bottom){
-        case WaterBed::Sand:return EarthBed::Sable;
-        case WaterBed::Mud:return EarthBed::BoueAmusante;
-        case WaterBed::Gravel:return EarthBed::Scree;
-        case WaterBed::Rock:return EarthBed::Outcrop;
-        case WaterBed::Peat:return EarthBed::Mousse;
-        default:return drowned;
-        }
-    }
+    bool Water()const{return Bed()==EarthBed::Eau;}
     bool Desert()const{return land==EarthCover::None&&Bed()==EarthBed::Sable;}
     bool Ice()const{return Bed()==EarthBed::Neige;}
     bool Tropical()const{return biome==1;}
     float TreeWeight()const{
-        if(wetBed||facies!=EarthFacies::Native)return 0.f;
+        if(facies!=EarthFacies::Native)return 0.f;
         if(land==EarthCover::Woodland)return 1.f;
         if(land==EarthCover::WoodEdge)return .38f;
         if(land!=EarthCover::None||Regional())return 0.f;
         switch(biome){case 1:case 2:case 3:case 4:case 5:case 6:return 1.f;
-        case 7:return .28f;case 8:return .002f;case 9:return .18f;case 10:return 0.f;
-        case 11:return 0.f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
+        case 7:return .28f;case 8:return .12f;case 9:return .18f;case 10:return .08f;
+        case 11:return .04f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
     }
-    float HardwoodShare()const{return biome==5||biome==6||biome==11?.01f:biome==3?.1f:biome==1?.995f:.65f;}
-    bool Grass()const{
-        if(facies!=EarthFacies::Native||Water())return false;
-        return Bed()==EarthBed::Herbe||Bed()==EarthBed::Mousse||
-            (land==EarthCover::None&&!Regional()&&(biome==7||biome==9||biome==10||biome==12));
-    }
+    float ConiferShare()const{return biome==5||biome==6||biome==11?.99f:biome==3?.9f:biome==1?.005f:.35f;}
+    bool Grass()const{return Bed()==EarthBed::Herbe||Bed()==EarthBed::Mousse;}
 };
-#include "MacMac.inl"
 class EarthAtlas {
     friend struct EarthCartography;
     friend struct EarthMaterialCut;
@@ -171,20 +145,6 @@ class EarthAtlas {
             auto i=int64_t(x),j=int64_t(y);
             if(west==-180.&&east==180.)i=(i%int64_t(w)+int64_t(w))%int64_t(w);else i=std::clamp<int64_t>(i,0,w-1);
             return size_t(std::clamp<int64_t>(j,0,h-1))*w+size_t(i);
-        }
-        // Geometric shore ramp inside the last ocean pixel. Always use
-        // the categorical coastline, including at the antimeridian.
-        double Shelf(EarthGeo::Coord c)const{
-            const double x=(c.lon-west)*w/(east-west),y=(north-c.lat)*h/(north-south);
-            const double i=std::floor(x),j=std::floor(y),dx=x-i-.5,dy=y-j-.5;
-            const double a=i+(dx<0.?-1.:1.),b=j+(dy<0.?-1.:1.);
-            const auto land=[&](double u,double v){return (biomes[Index(u,v)]&31)!=0;};
-            double edge=.5;
-            if(land(a,j))edge=.5-std::abs(dx);
-            if(land(i,b))edge=std::min(edge,.5-std::abs(dy));
-            if(land(a,b))edge=std::min(edge,.5-std::min(std::abs(dx),std::abs(dy)));
-            const double t=edge*2.;
-            return t*t*(3.-2.*t);
         }
         EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
             const double x=(c.lon-west)*w/(east-west)-.5,y=(north-c.lat)*h/(north-south)-.5;
@@ -215,34 +175,6 @@ class EarthAtlas {
             }
             return sample;
         }
-        // Distance to the closest exposed edge or corner of the wet raster.
-        // The support radius is one cell in the narrower metric direction:
-        // nothing outside the 3x3 neighbourhood can affect this sample.
-        // No world-sized distance field or per-lake residency is needed.
-        float LakeDepth(EarthGeo::Coord c,float surface)const{
-            const double x=(c.lon-west)*w/(east-west),y=(north-c.lat)*h/(north-south);
-            const double i=std::floor(x),j=std::floor(y);
-            const double dx=x-i-.5,dy=y-j-.5;
-            const double my=Planet::Radius*EarthGeo::Rad*(north-south)/h;
-            const double mx=Planet::Radius*EarthGeo::Rad*(east-west)/w*std::cos(c.lat*EarthGeo::Rad);
-            const double radius=std::min(mx,my);
-            double d=radius,relief=0.;
-            for(int v=-1;v<=1;++v)for(int u=-1;u<=1;++u){
-                const auto k=Index(i+u,j+v);
-                if((biomes[k]&31)==16)continue;
-                const double a=mx*std::max(0.,std::abs(dx-u)-.5);
-                const double b=my*std::max(0.,std::abs(dy-v)-.5);
-                const double distance=std::sqrt(a*a+b*b);
-                if(distance>=radius)continue;
-                d=std::min(d,distance);
-                const double t=1.-distance/radius;
-                relief=std::max(relief,t*t*std::max(0.,heights[k]-double(surface)));
-            }
-            // Use the Kénogami shore grade. A steep valley admits a deeper
-            // basin than a flat plain. These are simulation parameters.
-            const double basin=11.2+relief*.25;
-            return float(basin*std::tanh(.28*d/basin));
-        }
         static Grid Read(const std::filesystem::path& path){
             Grid g;std::ifstream in(path,std::ios::binary);char magic[8]{};
             auto get=[&](auto& v){in.read(reinterpret_cast<char*>(&v),sizeof(v));};
@@ -260,7 +192,6 @@ class EarthAtlas {
     EarthEnvironmentGrid environment_;
     MontrealDetail montreal_;
     Kenogami lakes_;
-    WaterSurvey surveys_;
     void LoadCrust(const std::filesystem::path& path){
         std::ifstream in(path,std::ios::binary);
         char magic[8]{};in.read(magic,8);
@@ -307,27 +238,6 @@ class EarthAtlas {
         }
         if(g.riverIds.size()!=streams)throw std::runtime_error("TERRE: bad river index");
         maxHeight_=std::max(maxHeight_,double(*std::max_element(g.heights.begin(),g.heights.end())));
-        // The source pack marks every cell over 4500 m as snow, even bare
-        // mountains. Refine only nonpolar uplands, in the grid shared by
-        // MG2, material cuts, soil and vegetation. Preserve mapped ice caps.
-        for(unsigned y=g.h/6;y<g.h-g.h/6;++y)for(unsigned x=0;x<g.w;++x){
-            const auto k=y*g.w+x;
-            if(g.biomes[k]!=15)continue;
-            const auto climate=environment_.climate[(y/5)*4320+x/5];
-            if(!climate||climate==30)continue;
-            // Same 3x3 relief thresholds as the crust compiler. Very rugged
-            // cells can expose rock even when the coarser regolith estimate
-            // describes the valley floor. Talus requires additional evidence.
-            int low=g.heights[k],high=low;
-            for(int j=-1;j<=1;++j)for(int i=-1;i<=1;++i){
-                const int h=g.heights[(y+j)*g.w+(x+g.w+i)%g.w];
-                low=std::min(low,h);high=std::max(high,h);
-            }
-            const unsigned rock=environment_.rock[(y/3)*7200+x/3];
-            const bool shallow=rock&&rock<=93;
-            if(high-low>=900)g.biomes[k]|=96;
-            else if(high-low>=450&&(shallow||(climate>=4&&climate<=7)))g.biomes[k]|=64;
-        }
         world_=std::move(g);
     }
     uint64_t fingerprint_=14695981039346656037ull;
@@ -348,12 +258,11 @@ public:
     explicit EarthAtlas(const std::filesystem::path& dir):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
         Fingerprint(world_);
         lakes_.Load(dir,fingerprint_);
-        surveys_.Load(dir/"water",fingerprint_);
         LoadCrust(dir/"crust.bin");
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
         }
-        fingerprint_^=montreal_.Fingerprint()^0x4c414b4531ull;fingerprint_*=1099511628211ull;
+        fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
     double MaximumHeight()const{return std::max(maxHeight_,montreal_.MaximumHeight());}
     uint64_t Fingerprint()const{return fingerprint_;}
@@ -378,60 +287,7 @@ public:
     }
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
-        auto s=Base(c,resolveRiver);
-        if(s.wetBed)return s;
-        const auto obs=surveys_.At(c.lat,c.lon);
-        if(obs.body==WaterBody::None&&!s.Water())return s;
-        // Never flood surveyed land or overwrite an active river axis.
-        const bool mapped=s.Regional()||s.riverAxis||s.biome==EarthSample::MontrealMud||s.Ice();
-        if(mapped&&!s.Water())return s;
-        s.body=s.riverAxis?WaterBody::River:s.biome==0?WaterBody::Ocean:
-            s.Regional()?WaterBody::Lake:WaterBody::Open;
-        if(obs.body!=WaterBody::None&&!s.riverAxis){
-            if(obs.body!=WaterBody::Open)s.body=obs.body;
-            if(!s.Water()){
-                if(s.body==WaterBody::Wetland&&obs.depth==0.f)return s;
-                s.drowned=s.Bed();
-                s.land=EarthCover::None;s.facies=EarthFacies::Native;s.duneWeight=0.f;
-                s.biome=s.body==WaterBody::Ocean?0:16;
-            }
-            if(obs.depth>0.f)s.waterDepth=obs.depth;
-            if(obs.bed!=WaterBed::Native)s.bottom=obs.bed;
-        }
-        if(!mapped&&s.Water()&&s.biome==16&&s.waterDepth<=0.f&&
-           (s.body==WaterBody::Open||s.body==WaterBody::Lake||s.body==WaterBody::DeepLake)&&
-           !detail_.front().Inside(c)&&(world_.At(c,false).biome==16)){
-            if(s.body==WaterBody::Open)s.body=WaterBody::Lake;
-            s.inferredLake=true;
-            s.waterDepth=world_.LakeDepth(c,s.height);
-        }
-        if(s.body==WaterBody::Ocean&&s.waterDepth<=0.f&&s.Water()){
-            // ETOPO sets the regional depth. The donor's continuous detail is
-            // in metres. Keep real soundings and the global depth scale.
-            const auto p=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
-            const double banks=std::sin(.00036*p.x+.00043*p.z)+.58*std::cos(.00083*p.y-.00031*p.x);
-            const double relief=2.3*std::sin(.0061*p.y+.0043*p.z)+1.6*std::cos(.0081*p.x-.003*p.z);
-            const double base=OceanDepthAt(c).value_or(float(110.+60.*banks));
-            const double h=std::max(2.,base+std::min(1.,base/40.)*(11.*banks+relief));
-            s.waterDepth=float(std::max(.01,h*world_.Shelf(c)));
-        }
-        if(s.bottom==WaterBed::Native){
-            if(s.body==WaterBody::Ocean||s.body==WaterBody::Sea||s.body==WaterBody::DeepLake)
-                s.bottom=s.body==WaterBody::Ocean&&s.waterDepth>0.f&&s.waterDepth<=48.f?
-                    WaterBed::Sand:WaterBed::Mud;
-            else if(s.body==WaterBody::River||s.body==WaterBody::Wetland||s.body==WaterBody::Lake){
-                if(s.drowned==EarthBed::Eau)s.drowned=world_.At(c,false).Bed();
-                // Missing terrestrial support below a mapped channel uses
-                // the same alluvial recipe as a live river reach.
-                if(s.drowned==EarthBed::Eau)s.drowned=EarthBed::BoueAmusante;
-            }
-        }
-        return s;
-    }
-private:
-    EarthSample Base(EarthGeo::Coord c,bool resolveRiver)const{
         auto s=world_.At(c,resolveRiver);
-        if(MacMac::Near(c))return MacMac::Sample(c,s);
         if(Sweni::NearSweni(c.lat,c.lon)){
             const auto a=SweniFrame().local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
             if(std::hypot(a.x,a.z+35.)<260.){
@@ -441,18 +297,14 @@ private:
                 // Water has its own free surface. Keep the substrate physically
                 // addressable and keep the dry bank out of the ocean shader.
                 if(d> -1.6){
-                    if(a.x< -7.){s.land=EarthCover::None;s.biome=13;s.duneWeight=0.f;}
+                    if(a.x< -7.)s.land=EarthCover::QuarrySand;
                     else if(a.x<12.)s.land=EarthCover::PeatCap;
                     else {s.land=EarthCover::None;s.biome=14;}
-                    if(d>0.){
-                        s.wetBed=true;s.body=WaterBody::Wetland;
-                        s.waterDepth=float(Sweni::depth(a));s.height=float(Sweni::stage);
-                    }
                 }else s.land=Sweni::edge(a)?EarthCover::WoodEdge:EarthCover::FieldDry;
                 return s;
             }
         }
-        if(!s.Water()&&!s.Ice()&&Lamar::population&&std::abs(c.lat-Lamar::latitude)<.25&&std::abs(c.lon-Lamar::longitude)<.39){
+        if(Lamar::population&&std::abs(c.lat-Lamar::latitude)<.25&&std::abs(c.lon-Lamar::longitude)<.39){
             static const LamarValley valley;
             const auto p=valley.Local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
             if(std::abs(p.x)<26000.&&p.z> -750.&&p.z<Lamar::width+700.){
@@ -522,11 +374,7 @@ private:
         if(c.lat>=PolarIceLatitude&&s.biome==0)return {15,.25f}; // static polar sea-ice baseline, not a measured ice map
         return s;
     }
-public:
     const Kenogami& Hydrography()const{return lakes_;}
-    uint8_t Climate(EarthGeo::Coord c)const{
-        return environment_.climate[EarthEnvironmentGrid::Cell(12,c.lon+180.,90.-c.lat)];
-    }
     EarthEnvironment EnvironmentAt(EarthGeo::Coord c)const{
         const auto s=At(c);
         return environment_.Query(c.lon+180.,90.-c.lat,s.biome,s.facies,s.riverAxis);
@@ -546,7 +394,6 @@ public:
         // Longitude span has its maximum at the most poleward edge.
         const double polar=std::min(90.,std::abs(c.lat)+dlat);
         const double dlon=polar>=89.5?180.:std::min(180.,dlat/std::cos(polar*EarthGeo::Rad));
-        if(std::abs(c.lat-MacMac::Lat)<=dlat+.004&&std::abs(c.lon-MacMac::Lon)<=dlon+.004)return true;
         if(c.lat+dlat>=Kenogami::South&&c.lat-dlat<=Kenogami::North&&
            c.lon+dlon>=Kenogami::West&&c.lon-dlon<=Kenogami::East)return true;
         const auto intersects=[&](const Grid& g){
@@ -578,38 +425,5 @@ public:
     }
 };
 inline std::unique_ptr<const EarthAtlas> ActiveEarthAtlas;
-namespace MarineSurvey {
-struct Chart {
-    EarthGeo::Coord centre;
-    WorldPoint up,east,north;
-    double level{};
-    explicit Chart(EarthGeo::Coord c):centre(c),up(EarthGeo::Direction(c.lat,c.lon)),
-        east(EarthGeo::LongitudeEast(c.lon)),north{east.y*up.z-east.z*up.y,
-        east.z*up.x-east.x*up.z,east.x*up.y-east.y*up.x}{}
-    WorldPoint Radial(double x,double z)const{
-        auto p=up*Planet::Radius+east*x+north*z;
-        return p*(Planet::Radius/p.Length());
-    }
-    WorldPoint Local(WorldPoint relative)const{
-        auto q=relative*(Planet::Radius/relative.Length());
-        return {EarthGeo::Dot(q,east),relative.Length()-Planet::Radius-level,EarthGeo::Dot(q,north)};
-    }
-};
-inline double Wave(double x,double z,double time){
-    return .095*std::sin(z*1.6+x*.55+time*1.7)+.055*std::sin(x*2.3-time*2.1);
-}
-inline bool seabed(const EarthSample& s){return s.Marine();}
-inline const Chart* Find(WorldPoint relative){
-    if(!ActiveEarthAtlas||relative.Length()<1.)return nullptr;
-    auto c=EarthGeo::Geographic(relative);
-    const auto geo=ActiveEarthAtlas->At(c);
-    if(!geo.Marine())return nullptr;
-    static thread_local Chart chart({0.,0.});
-    const EarthGeo::Coord origin{std::round(c.lat*10.)*.1,std::round(c.lon*10.)*.1};
-    if(chart.centre.lat!=origin.lat||chart.centre.lon!=origin.lon)chart=Chart(origin);
-    chart.level=geo.height;
-    return &chart;
-}
-}
 inline bool EarthFreeRoam(){return bool(ActiveEarthAtlas);}
 }

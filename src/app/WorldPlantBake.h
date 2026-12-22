@@ -30,7 +30,7 @@ class WorldPlantBake {
         if(plants.size()>PageSlots)return false;
         uint32_t last=0;
         for(const auto& p:plants){
-            if(p.id<=last||p.id>PageSlots||p.species>OASIS_FOREST_GRASS_MODEL||p.partition||
+            if(p.id<=last||p.id>PageSlots||p.species>=15u||p.partition||
                !(p.scale>0.f)||!std::isfinite(p.scale)||!std::isfinite(p.x)||
                !std::isfinite(p.y)||!std::isfinite(p.z)||!std::isfinite(p.yaw)||
                !std::isfinite(p.pitch)||!std::isfinite(p.roll))return false;
@@ -55,7 +55,7 @@ public:
         DiskBake::Hash hash;
         // Bump this recipe version only when the deterministic recipe semantics
         // change (not on unrelated commits). All variable recipe inputs follow.
-        constexpr char recipe[]="MOTEUR-world-reception-recipe-v3-broadleaf";
+        constexpr char recipe[]="MOTEUR-world-reception-recipe-v2-native-surface";
         const auto add=[&](const auto& value){return hash.Add(&value,sizeof(value));};
         if(!hash.Add(recipe,sizeof(recipe))||!add(Format)||!add(stock.body.center.x)||
            !add(stock.body.center.y)||!add(stock.body.center.z)||!add(Planet::Radius)||
@@ -64,8 +64,8 @@ public:
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
         if(EarthFreeRoam()){
-            constexpr char earthRecipe[]="TERRE5-v9-canada-urban-macmac";
-            if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(PlanetComposition)||!add(KenoMode)||!add(Lamar::population)||!add(ActiveEarthAtlas->Fingerprint())||(ActiveEarthRoadMask&&!add(ActiveEarthRoadMask->fingerprint)))return {};
+            constexpr char earthRecipe[]="TERRE5-slope-grass-v4-keno";
+            if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(PlanetComposition)||!add(KenoMode)||!add(ActiveEarthAtlas->Fingerprint())||(ActiveEarthRoadMask&&!add(ActiveEarthRoadMask->fingerprint)))return {};
         }
         if(!ReceptionHasGrass()){constexpr char noGrass[]="no-grass";if(!hash.Add(noGrass,sizeof(noGrass)))return {};}
         for(const auto& c:clearances)if(!add(c.x)||!add(c.y)||!add(c.z)||!add(c.w))return {};

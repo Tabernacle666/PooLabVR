@@ -20,7 +20,6 @@ struct MudParcel {
     // External bulk supply splats at a wider footprint than a coherent clod.
     // Zero preserves the original wheel/tread transport path exactly.
     double supplyFootprintM{};
-    bool crossChart{};
     double Radius()const {return std::cbrt(3.*volumeM3/(4.*std::numbers::pi));}
 };
 
@@ -78,20 +77,6 @@ class SoilMobility {
     double density_,gravity_;
     std::uint64_t nextId_{1},nextWheel_{1};
     std::vector<MudParcel> parcels_;
-public:
-    struct Delivery {
-        enum class Type { Impact, Crossing, Overlap };
-        Type type;
-        MudParcel parcel;
-        Tangent2 fallback;
-    };
-private:
-    std::vector<Delivery> deliveries_;
-    std::function<double(Tangent2)> adjacentHeight_;
-    static double SettlingDepth(const SoilColumn& c){
-        const auto depth=SoilPatch::Movable(c);
-        return SoilPatch::HasDeposit(c)?std::min(c.placedM,depth):depth;
-    }
     std::set<SoilCellKey> active_;
     // Union of loaded footprints across substeps, in sparse 64-cell row spans.
     std::map<SoilCellKey,uint64_t> footprint_;
@@ -113,14 +98,12 @@ private:
     void DepositParcel(const MudParcel& p){
         const bool supplied=p.supplyFootprintM>0.;
         if(!supplied&&!InDomain(p.p))return;
-        if(p.crossChart)deliveries_.push_back({Delivery::Type::Impact,p,p.p});
         const double r=std::max(p.Radius(),p.supplyFootprintM),cell=patch_.CellSize(),area=cell*cell;
         const auto first=patch_.Key({p.p.x-r,p.p.y-r}),last=patch_.Key({p.p.x+r,p.p.y+r});
         std::vector<std::pair<SoilCellKey,double>> cells;
         double sum=0.;
         for(auto y=first.y;y<=last.y;++y)for(auto x=first.x;x<=last.x;++x){
             const double a=CircleCellArea(r,x*cell-p.p.x,(x+1)*cell-p.p.x,y*cell-p.p.y,(y+1)*cell-p.p.y);
-            if(patch_.Basin()&&p.height-patch_.Basin()->base<patch_.FlowCrest(patch_.Key(p.p),{x,y}))continue;
             if(a>0.&&(!supplied||patch_.ResolveTool({x,y}).patch)){cells.push_back({{x,y},a});sum+=a;}
         }
         if(sum<=0.){const auto k=patch_.Key(p.p);patch_.Deposit(k,{p.volumeM3/area,p.history});return;}
@@ -132,26 +115,7 @@ private:
 public:
     SoilMobility(SoilPatch& p,SoilMaterial m,double density=1600.,double gravity=9.81)
         :patch_(p),surface_(p,1),material_(m),density_(density),gravity_(gravity){}
-    void ConnectCharts(std::function<double(Tangent2)> height){
-        adjacentHeight_=std::move(height);
-        patch_.SetBoundaryFlow([this](SoilCellKey a,SoilCellKey b,double depth,const SoilHistory& h){
-            const double cell=patch_.CellSize();
-            const auto mid=[cell](SoilCellKey k){return Tangent2{(k.x+.5)*cell,(k.y+.5)*cell};};
-            MudParcel p{};
-            p.p=mid(b);p.history=h;p.volumeM3=depth*cell*cell;
-            deliveries_.push_back({Delivery::Type::Overlap,p,mid(a)});
-        });
-    }
     const auto& Parcels()const{return parcels_;}
-    template<class F> void DrainDeliveries(F&& receive){
-        for(const auto& d:deliveries_)receive(d);
-        deliveries_.clear();
-    }
-    bool ReceiveParcel(MudParcel p){
-        if(!InDomain(p.p))return false;
-        parcels_.push_back(p);
-        return true;
-    }
     void SetImpactQuery(const void* context,MudImpactQuery query){impactContext_=context;impactQuery_=query;}
     std::uint64_t ImpactCount()const{return impactCount_;}
     std::uint64_t FractureCount()const{return fractureCount_;}
@@ -166,13 +130,13 @@ public:
     // Deliberate external material source. Unlike Move/CaptureTread this is
     // new reference volume, not extraction from an existing column.
     bool Supply(Tangent2 position,double height,Tangent2 velocity,double vertical,
-                double volumeM3,SoilHistory history,double footprintM,bool crossChart=false){
+                double volumeM3,SoilHistory history,double footprintM){
         if(!std::isfinite(position.x)||!std::isfinite(position.y)||!std::isfinite(height)||
            !std::isfinite(velocity.x)||!std::isfinite(velocity.y)||!std::isfinite(vertical)||
            !std::isfinite(volumeM3)||!std::isfinite(footprintM)||
            volumeM3<=0.||footprintM<=0.||!patch_.ResolveTool(patch_.Key(position)).patch)return false;
         MudParcel parcel{nextId_++,position,velocity,height,vertical,volumeM3,history};
-        parcel.supplyFootprintM=footprintM;parcel.crossChart=crossChart;
+        parcel.supplyFootprintM=footprintM;
         parcels_.push_back(parcel);return true;
     }
     // Capture only matter already mobilized by contact shear. Each pocket
@@ -347,11 +311,9 @@ public:
                     if(!patch_.ResolveTool(patch_.Key(p.p)).patch)return true;
                     if(clearance(0.)<=0.){DepositParcel(p);return true;}
                     if(!patch_.ResolveTool(patch_.Key(position(h))).patch)return true;
-
                     if(clearance(h)<=0.){
                         double lo=0.,hi=h;
                         for(int i=0;i<10;++i){const double mid=(lo+hi)*.5;if(clearance(mid)>0.)lo=mid;else hi=mid;}
-                        p.height=height(hi);p.vertical-=gravity_*hi;
                         p.p=position(hi);DepositParcel(p);return true;
                     }
                     const auto next=position(h);const double nextHeight=height(h);
@@ -502,20 +464,19 @@ public:
         std::vector<SoilTransfer> transfers;
         for(const auto k:work){
             double sleepRelief=passiveThreshold;
-            const auto source=patch_.Read(k);
-            const bool stock=SoilPatch::HasDeposit(source);
-            if(!stock&&patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh)continue;
-            if(!stock&&patch_.WheelSettlement()){
+            if(patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh)continue;
+            if(patch_.WheelSettlement()){
                 const auto row=footprint.find({k.x>>6,k.y});
                 const bool loaded=row!=footprint.end()&&(row->second&(uint64_t(1)<<(k.x&63)));
                 if(loaded)sleepRelief=patch_.IslandTrace()?.001:.0001;
                 else if(!patch_.IslandTrace())continue; // sand stops with the wheel
             }
             ++lastWork_;
-            if(!stock&&patch_.SnowAtRest(source))continue; // A neighbouring mud deposit can also wake this cell.
+            const auto source=patch_.Read(k);
+            if(patch_.SnowAtRest(source))continue; // A neighbouring mud deposit can also wake this cell.
             // An attached root mat is not loose earth. Only the deposits
             // above it can slump until the contact law fractures the roots.
-            const double movable=SettlingDepth(source);
+            const double movable=SoilPatch::Movable(source);
             if(movable<=0.||SoilPatch::PackedGravel(source))continue;
             const auto& history=SoilPatch::ActiveHistory(source);
             const auto material=patch_.ContactMaterial(material_,history);
@@ -542,21 +503,13 @@ public:
                 if(patch_.LocalReception()&&!patch_.HasEditedColumn(k)&&!patch_.HasEditedColumn(n))continue;
                 const double distance=cell*std::hypot(double(x),double(y));
                 const double yieldHead=friction*distance+c/(density*gravity_);
-                const Tangent2 next{(double(n.x)+.5)*cell,(double(n.y)+.5)*cell};
-                const bool outside=stock&&!patch_.InMatterDomain(n);
-                if(outside&&!adjacentHeight_)continue;
-                const double neighbour=outside?adjacentHeight_(next):surface_.BackgroundHeight(next)+patch_.SurfaceDelta(n);
-                // A retaining wall can take lateral thrust up to its rim.
-                const double crest=patch_.FlowCrest(k,n);
-                const double excess=sourceHeight-std::max(neighbour,baseSource+crest)-yieldHead;
+                const double baseNeighbour=surface_.BackgroundHeight({(double(n.x)+.5)*cell,(double(n.y)+.5)*cell});
+                const double excess=sourceHeight-patch_.SurfaceDelta(n)-baseNeighbour-yieldHead;
                 // Passive relaxation only. New wheel contacts wake the cells again.
                 if(excess<=sleepRelief)continue;
-                // For placed material, project the excess above yield directly onto the
-                // neighbouring support at each MT2 sample. Keep the same material
-                // law and conservative transfer. A 1 cm residual sleeps until touched.
-                const double fraction=stock?1.:-std::expm1(-settleDt*std::sqrt(gravity_*excess)/distance);
+                const double fraction=-std::expm1(-settleDt*std::sqrt(gravity_*excess)/distance);
                 const double weight=(x==0||y==0)?4.:1.;
-                const double depth=std::min(movable,excess*weight/(stock?32.:40.)*fraction);
+                const double depth=std::min(movable,excess*weight/40.*fraction);
                 if(depth>0.&&source.thicknessM-depth<source.thicknessM){
                     transfers.push_back({k,n,depth});if(snow)++lastSnowTransfers_;
                 }
@@ -574,7 +527,7 @@ public:
             }
             const auto source=patch_.Read(transfers[first].from);
             if(source.rooted||source.layered){
-                const double scale=std::min(1.,SettlingDepth(source)/requested);
+                const double scale=std::min(1.,SoilPatch::Movable(source)/requested);
                 for(size_t i=first;i<end;++i)transfers[i].depthM*=scale;
             }
             first=end;

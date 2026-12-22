@@ -327,7 +327,6 @@ void DiagnosticLine(const char*) noexcept;
 #else
          cs(L"SolarSamplesMain",solarSamplesPSO);
 #endif
-         cs(L"SmokeVisibilityMain",smokeVisibilityPSO);
          cs(L"SolarTileResetMain",solarTileResetPSO);
          cs(L"SolarTileCompactMain",solarTileCompactPSO);
          cs(L"SolarTileFinalizeMain",solarTileFinalizePSO);
@@ -757,17 +756,12 @@ void DiagnosticLine(const char*) noexcept;
         release(roomProbesSRV);release(roomProbesUAV);
         resetResource(roomProbes);
         roomProbeCapacity=0;
-        smokeIndex={};
         roomProbeSlots.clear();roomProbeSurfaceRevision.clear();roomProbeCells.clear();
         roomProbeCursor=0;roomProbeNextCellScan=roomProbeLastSchedule=-1.;roomProbeCredits=0.;
         roomProbeWideRevision=roomProbeAllCellsRevision=roomProbeNonresidentRevision=0;
         for(auto& f:frames){
             release(f.ptlasCentersSRV);f.ptlasCenters.Reset();f.ptlasOrigins.clear();
             release(f.soilSpraySRV);f.soilSprayUpload.Reset();f.soilSprayCapacity=0;
-            release(f.smokeUAV);
-            for(unsigned i=0;i<3;++i){
-                release(f.smokeSRV[i]);resetResource(f.smokeDevice[i]);f.smokeCapacity[i]=0;
-            }
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;
             release(f.opticalStatsUAV);resetResource(f.opticalStats);f.opticalStatsReadback.Reset();
             f.opticalSampleFence=f.opticalSampleFrame=0;
@@ -1123,8 +1117,6 @@ void DiagnosticLine(const char*) noexcept;
             forestFogTexture=assets.forestFogTexture;forestFogBounds=assets.forestFogBounds;forestFogHeight=assets.forestFogHeight;
         }
         surfaceData.reserve(assets.materials.size());for(const auto& material:assets.materials){Surface s{};s.opticalPolicy=material.opticalPolicy;s.opticalLayers=material.opticalLayers;s.colorRoughness=material.colorRoughness;s.emissionMetallic=material.emissionMetallic;s.albedo=material.albedo==Invalid?Invalid:textureDescriptors[material.albedo];s.normal=material.normal==Invalid?Invalid:textureDescriptors[material.normal];s.metalRough=material.metalRough==Invalid?Invalid:textureDescriptors[material.metalRough];s.emissive=material.emissive==Invalid?Invalid:textureDescriptors[material.emissive];s.parameters={material.normalScale,material.heightUvScale.x,material.heightUvScale.y,material.macroVariation};s.extra={material.occlusion==Invalid?Invalid:textureDescriptors[material.occlusion],material.alphaMode,material.doubleSided,material.unlit};
-            // Live garage finish roles are independent of unlit and texture slots.
-            if(!s.extra.w&&material.viewRole>=32u&&material.viewRole<=45u)s.extra.w=material.viewRole;
             // Tag only ordinary outdoor botanical materials, without altering existing special classes.
             const auto physicalId=[](std::string_view name){uint64_t h=14695981039346656037ull;for(unsigned char c:name){h^=c;h*=1099511628211ull;}return h;};
             if(s.extra.w==0u){

@@ -46,18 +46,8 @@ int main(int argc,char** argv){
             assert(admission.Active()&&admission.Floor(g));
             const auto& r=*admission.Active();
             const auto k=r.patch.Key(r.Local(g));
-            assert(r.patch.FieldAt(k)==EarthMatter::Recipe(geo));
-            if(geo.body==WaterBody::Ocean){
-                assert(r.patch.FieldAt(k)==FieldMaterial::PlanetMud);
-                assert(std::abs(r.patch.Read(k).thicknessM-.12)<1.e-6);
-            }else if(geo.Substrate()==EarthBed::Eau)assert(r.patch.Read(k).thicknessM==0.);
-            // A regional sounding varies over the two-metre recipe grid.
-            const auto sample=atlas.At(r.Radial({2.*(k.x/20)+1.,2.*(k.y/20)+1.}));
-            assert(std::abs(r.patch.WaterDepth(k)-sample.Depth())<1.e-6);
-            if(geo.Marine()){
-                assert(std::abs(planet.body.Altitude(*admission.Floor(g))-planet.body.Altitude(g))<.001);
-                assert(std::abs(planet.body.Altitude(g)+geo.Depth()-geo.height)<1.);
-            }
+            assert(r.patch.Read(k).thicknessM==0.);
+            assert(std::abs(r.patch.WaterDepth(k)-EarthFilmDepth())<1.e-6);
         }else{
             auto* region=admission.Active();
             assert(region&&admission.Floor(g));

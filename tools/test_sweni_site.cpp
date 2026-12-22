@@ -1,7 +1,6 @@
 #include "../src/app/EarthSoilAdmission.h"
 #include "../src/app/SweniPool.h"
 #include "../src/app/SweniSupport.h"
-#include "SpxWater.h"
 #include <map>
 #include <cassert>
 #include <iostream>
@@ -50,11 +49,6 @@ int main(int argc,char**argv){
     for(double x:{-26.,0.,30.}){
         const auto r=f.at({x,centre(x)});const auto p=s.body.center+r;
         const auto contact=s.RadialContact(p);assert(contact);
-        const auto geo=atlas.At(r);
-        assert(geo.Water()&&geo.NativeWater()&&!geo.Marine()&&geo.body==WaterBody::Wetland);
-        assert(geo.land!=EarthCover::QuarrySand&&geo.TreeWeight()==0.f);
-        const auto water=VehicleLab::SpxColumn(s,p);
-        assert(std::abs(water.depth-(stage-s.body.Altitude(*contact)))<.001);
         auto* region=soil.Admit(*contact);assert(region);
         const auto k=region->patch.Key(region->Local(*contact));const auto c=region->patch.Read(k);
         const auto material=region->patch.FieldAt(k);

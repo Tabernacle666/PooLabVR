@@ -115,6 +115,7 @@ function(surface asset name)
     stage_map("${asset}" height "${name}-height.img")
 endfunction()
 surface(tree_bark_03 mature)
+surface(pine_bark conifer)
 surface(fever_tree_bark juvenile)
 # Ground037: native 8K lossless source, cooked once outside the VR loop.
 # Pin the official Microsoft x64 texconv release and verify its executable.

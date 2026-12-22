@@ -26,9 +26,6 @@ cbuffer OrbitFrame : register(b0) {
     row_major float4x4 organicModel;
     float4 organicParams,organicOptics;
     float4 gpuTiming;
-    uint4 urbanMeta;
-    uint4 urbanText[5];
-    uint4 urbanPixels[288];
 };
 cbuffer OrbitDraw : register(b1) {
     uint vertexDescriptor;
@@ -649,33 +646,6 @@ float3 Hologram(float2 uv){
     const float2 p=saturate(uv)*ScreenSize;
     const float3 phosphor=float3(.43f,1.f,.45f);
     const float3 amber=float3(1.f,.43f,.08f);
-    if(urbanMeta.x){
-        float3 c=float3(.012f,.026f,.020f);
-        if(p.x<324.f&&p.y<272.f){
-            float2 uvThumb=(p-float2(6,43))/float2(310,205);
-            if(all(uvThumb>=0.f)&&all(uvThumb<1.f)){
-                uint2 pixel=uint2(uvThumb*float2(96,48));
-                uint k=pixel.y*96u+pixel.x;
-                uint4 packed=urbanPixels[k/16u];
-                uint col=(packed[(k/4u)%4u]>>(8u*(k%4u)))&255u;
-                if(col)c=float3(float(col>>5)/7.f,float((col>>2)&7u)/7.f,float(col&3u)/3.f)*.8f;
-            }
-        }
-        c+=phosphor*Word(p,float2(12,12),urbanText[0],2.5f);
-        c+=phosphor*Word(p,float2(337,50),urbanText[1],2.0f);
-        c+=phosphor*Word(p,float2(337,95),urbanText[2],2.65f);
-        c+=phosphor*Word(p,float2(337,137),urbanText[3],2.65f);
-        c+=phosphor*Word(p,float2(337,179),urbanText[4],2.65f);
-        const float3 status=urbanMeta.z?phosphor:amber;
-        const uint4 label=urbanMeta.z?uint4(0x54455250u,0,0,0):uint4(0x514f4c42u,0x4555u,0,0);
-        c+=status*Word(p,float2(337,226),label,2.5f);
-        c+=phosphor*Number(p,float2(12,276),float(urbanMeta.x),2.1f,0u,false);
-        c+=phosphor*Number(p,float2(535,276),float(urbanMeta.y),2.1f,0u,false);
-        if(p.x>=78&&p.x<=510&&abs(p.y-286.f)<4.f)c+=phosphor*.26f;
-        const float marker=78.f+432.f*float(urbanMeta.x-1u)/max(1.f,float(urbanMeta.y-1u));
-        if(abs(p.x-marker)<5.f&&abs(p.y-286.f)<10.f)c+=phosphor;
-        return saturate(c);
-    }
     if((shellContext.z&0x80000000u)!=0u){
         // Dedicated review display; do not blend the legacy printed FPS
         // plate, menu, editor panel or telemetry labels under these values.
@@ -803,7 +773,6 @@ float PointerGlow(float3 at,float3 normal){
 
 float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
     [branch] if(i.surface==2u)return float4(Hologram(i.uv),1.f);
-    [branch] if(i.surface==7u)return float4(i.colorRoughness.rgb,1.f);
     const float3 n=normalize(i.normal);
     const float3 view=normalize(localEye[i.view].xyz-i.local);
     const float3 key=normalize(float3(-.5f,.75f,-.6f));
@@ -847,11 +816,7 @@ float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
     // Only the equipped SCORIA model gets this per-draw material selector.
     // Leave glove fabric, glass, and the wrist instrument unchanged.
     const bool soilProjector=gpuTiming.y>.5f&&i.surface!=4u;
-    const float3 soilColor=gpuTiming.y>4.5f?float3(1.f,.12f,.025f):
-        gpuTiming.y>3.5f?float3(.93f,.57f,.09f):
-        gpuTiming.y>2.5f?float3(.025f,.54f,1.f):
-        gpuTiming.y>1.5f?float3(.83f,.92f,1.f):float3(.34f,.17f,.065f);
-    if(gpuTiming.y<0.f&&i.surface==6u)base=float3(-gpuTiming.y-1.f,gpuTiming.zw);
+    const float3 soilColor=gpuTiming.y>1.5f?float3(.83f,.92f,1.f):float3(.34f,.17f,.065f);
     if(soilProjector)base=lerp(base,soilColor,.86f);
     const float light=.39f+.60f*saturate(dot(n,key));
     const float metal=min(i.emissionMetallic.w,i.opticalPolicy.w);

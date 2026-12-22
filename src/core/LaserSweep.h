@@ -2,7 +2,7 @@
 #include "Core.h"
 
 namespace OASIS {
-enum class RightHandTool : uint32_t { Basalt, Scoria, Empty, Urban };
+enum class RightHandTool : uint32_t { Basalt, Scoria, Empty };
 
 struct LaserRay { XMFLOAT3 origin{},end{}; };
 struct LaserAfterimage { LaserRay ray; float strength{}; };

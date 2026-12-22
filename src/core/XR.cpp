@@ -303,7 +303,7 @@ void XR::EndFrame(const XRFrame& f){
     // Live A/B of compositor depth reprojection. Native color, depth,
     // MG2, DLSS, pose and swapchain ownership remain unchanged.
     const bool depthKey=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
-    if(depthKey&&!depthReprojectionKeyHeld_&&live){
+    if(((depthKey&&!depthReprojectionKeyHeld_)||f.toggleCompositionDepth)&&live){
         submitCompositionDepth_=!submitCompositionDepth_;
         char line[256];std::snprintf(line,sizeof(line),
             "xr_depth_ab frame=%llu submit_depth=%u fresh=%u fresh_total=%llu reused_total=%llu\r\n",

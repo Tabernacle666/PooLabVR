@@ -1,18 +1,6 @@
 #include "Animation.h"
 namespace OASIS {
 void SceneAnimation::Initialize(const SceneData& scene) {
-    rigs_=scene.residentRigs;sleeping_.clear();
-    uint32_t endNode=0,endBone=0,endOrder=0,endMesh=0;
-    for(const auto& r:rigs_){
-        if(r.firstNode<endNode||r.firstBone<endBone||r.firstOrder<endOrder||r.firstMesh<endMesh||
-           r.firstMesh>=r.endMesh||r.endMesh>scene.meshes.ranges.size()||
-           size_t(r.firstNode)+r.count>scene.nodes.size()||size_t(r.firstBone)+r.count>scene.bones.size()||
-           size_t(r.firstOrder)+r.count>scene.nodeOrder.size())Fail("resident rig range");
-        for(uint32_t j=0;j<r.count;++j)if(scene.nodeOrder[r.firstOrder+j]!=r.firstNode+j||
-            scene.bones[r.firstBone+j].node!=r.firstNode+j)Fail("resident rig order");
-        endNode=r.firstNode+r.count;endOrder=r.firstOrder+r.count;
-        endBone=r.firstBone+r.count;endMesh=r.endMesh;
-    }
     liveNodePoses_=scene.liveNodePoses;
     liveMorphWeights_=scene.liveMorphWeights;
     baseNodes_=scene.nodes;nodes_=baseNodes_;nodeOrder_=scene.nodeOrder;bindings_=scene.bones;
@@ -26,12 +14,7 @@ void SceneAnimation::Evaluate(double time,uint32_t clipIndex) {
     const auto& pose=liveNodePoses_?*liveNodePoses_:baseNodes_;
     const auto& weights=liveMorphWeights_?*liveMorphWeights_:baseWeights_;
     if(pose.size()!=nodes_.size()||weights.size()!=weights_.size())Fail("animation live storage shape");
-    size_t from=0;
-    for(const auto& r:sleeping_){
-        std::copy(pose.begin()+from,pose.begin()+r.firstNode,nodes_.begin()+from);
-        from=r.firstNode+r.count;
-    }
-    std::copy(pose.begin()+from,pose.end(),nodes_.begin()+from);
+    std::copy(pose.begin(),pose.end(),nodes_.begin());
     std::copy(weights.begin(),weights.end(),weights_.begin());
     if(clipIndex<animations_.size()) {
         const auto& clip=animations_[clipIndex];float t=clip.duration>0?float(std::fmod(std::max(0.0,time),double(clip.duration))):0;
@@ -57,21 +40,9 @@ void SceneAnimation::Evaluate(double time,uint32_t clipIndex) {
             }
         }
     }
-    size_t skip=0;
-    for(size_t n=0;n<nodeOrder_.size();){
-        if(skip<sleeping_.size()&&n==sleeping_[skip].firstOrder){n+=sleeping_[skip++].count;continue;}
-        uint32_t index=nodeOrder_[n++];
-        if(index>=nodes_.size())Fail("animation node order");const auto& node=nodes_[index];XMMATRIX local=node.matrixOnly?XMLoadFloat4x4(&node.matrix):XMMatrixScaling(node.scale.x,node.scale.y,node.scale.z)*Matrix(node.pose);if(node.parent!=Invalid){if(node.parent>=world_.size())Fail("animation parent node");local=local*XMLoadFloat4x4(&world_[node.parent]);}XMStoreFloat4x4(&world_[index],local);}
+    for(uint32_t index:nodeOrder_){if(index>=nodes_.size())Fail("animation node order");const auto& node=nodes_[index];XMMATRIX local=node.matrixOnly?XMLoadFloat4x4(&node.matrix):XMMatrixScaling(node.scale.x,node.scale.y,node.scale.z)*Matrix(node.pose);if(node.parent!=Invalid){if(node.parent>=world_.size())Fail("animation parent node");local=local*XMLoadFloat4x4(&world_[node.parent]);}XMStoreFloat4x4(&world_[index],local);}
     auto mirror=XMMatrixScaling(1,1,-1);
-    skip=0;
-    for(uint32_t b=0;b<bones_.size();){
-        if(skip<sleeping_.size()&&b==sleeping_[skip].firstBone){b+=sleeping_[skip++].count;continue;}
-        uint32_t i=b++;
-        if(bindings_[i].node>=world_.size())Fail("animation bone node");auto matrix=mirror*XMLoadFloat4x4(&bindings_[i].inverseBind)*XMLoadFloat4x4(&world_[bindings_[i].node])*mirror;XMStoreFloat4x4(&bones_[i].transform,matrix);XMStoreFloat4x4(&bones_[i].normalTransform,XMMatrixTranspose(XMMatrixInverse(nullptr,matrix)));}
-    skip=0;
-    for(uint32_t m=0;m<motions_.size();){
-        if(skip<sleeping_.size()&&m==sleeping_[skip].firstMesh){m=sleeping_[skip++].endMesh;continue;}
-        uint32_t i=m++;
-        const auto& input=meshMotions_[i];auto& out=motions_[i];if(input.node!=Invalid&&input.node>=world_.size())Fail("animation motion node");auto matrix=input.node==Invalid?XMMatrixIdentity():mirror*XMLoadFloat4x4(&world_[input.node])*mirror;XMStoreFloat4x4(&out.transform,matrix);XMStoreFloat4x4(&out.normalTransform,XMMatrixTranspose(XMMatrixInverse(nullptr,matrix)));out.binding={input.node,input.boneStart,input.boneCount,input.morphStart};out.morph={input.morphCount,input.weightStart,0,0};}
+    for(uint32_t i=0;i<bones_.size();i++){if(bindings_[i].node>=world_.size())Fail("animation bone node");auto matrix=mirror*XMLoadFloat4x4(&bindings_[i].inverseBind)*XMLoadFloat4x4(&world_[bindings_[i].node])*mirror;XMStoreFloat4x4(&bones_[i].transform,matrix);XMStoreFloat4x4(&bones_[i].normalTransform,XMMatrixTranspose(XMMatrixInverse(nullptr,matrix)));}
+    for(uint32_t i=0;i<motions_.size();i++){const auto& input=meshMotions_[i];auto& out=motions_[i];if(input.node!=Invalid&&input.node>=world_.size())Fail("animation motion node");auto matrix=input.node==Invalid?XMMatrixIdentity():mirror*XMLoadFloat4x4(&world_[input.node])*mirror;XMStoreFloat4x4(&out.transform,matrix);XMStoreFloat4x4(&out.normalTransform,XMMatrixTranspose(XMMatrixInverse(nullptr,matrix)));out.binding={input.node,input.boneStart,input.boneCount,input.morphStart};out.morph={input.morphCount,input.weightStart,0,0};}
 }
 }

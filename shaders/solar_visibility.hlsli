@@ -1,11 +1,4 @@
 // Solar visibility queries and validated spatial/temporal witnesses.
-// BetaVehicleManager reserves 0x60xxxxxx for live rig parts. The old
-// 58 mm normal AND distance offsets skip entire panels and wheel spokes.
-// Keep the terrain bias on the terrain, use a local footprint on the rig.
-bool SolarRig(uint receiver){return (receiver&0xff000000u)==0x60000000u;}
-float SolarBias(uint receiver,float footprint){
-    return SolarRig(receiver)?clamp(footprint*.6f,.002f,.012f):.0582524271f;
-}
 static const uint OpticalNoSample=0xffffffffu;
 uint OpticalHash(uint3 v){
     uint h=v.x*0x9e3779b9u^v.y*0x85ebca6bu^v.z*0xc2b2ae35u;
@@ -159,8 +152,6 @@ float AdaptiveSolarVisibility(RayDesc ray,uint receiver,uint material,float3 nor
     const float lastWidth=WaveReadLaneAt(footprint,last);
     const bool compatible=receiver==firstReceiver&&receiver==lastReceiver&&
         material==firstMaterial&&material==lastMaterial&&
-        (!SolarRig(receiver)||(abs(dot(normal,ray.Origin-firstOrigin))<.00075f&&
-                               abs(dot(normal,ray.Origin-lastOrigin))<.00075f))&&
         dot(normal,firstNormal)>.999f&&dot(normal,lastNormal)>.999f&&
         length(ray.Origin-firstOrigin)<=3.f*max(footprint,firstWidth)&&
         length(ray.Origin-lastOrigin)<=3.f*max(footprint,lastWidth)&&

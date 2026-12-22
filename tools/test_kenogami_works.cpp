@@ -31,9 +31,6 @@ int main(int argc,char** argv){
     Check(!atlas.At(KenogamiSurvey::Player()).Water()&&!atlas.At(KenogamiSurvey::Quad()).Water(),"spawn");
     const auto at=[&](double x,double n){return s.body.center+w.At(x,n);};
     const auto spawn=s.body.center+KenogamiSurvey::Quad();
-    const auto quad=w.FourTrax();
-    Check(std::abs(quad.Length()-Planet::Radius)<.001&&!atlas.At(quad).Water(),"quad parking");
-    Check((quad-KenogamiSurvey::Quad()).Length()>12.,"distinct parking");
     a.Admit(*s.RadialContact(spawn));
     auto r=a.Acquire(*s.RadialContact(spawn));
     Check(r&&r->river&&r->river->flow.Works(),"no works");
@@ -114,18 +111,6 @@ int main(int argc,char** argv){
         auto p=r->river->Coordinates({d.x,d.z});
         printf("machine %.2f %.2f v%.2f yaw%.2f payload %.3f sand%.2f\n",p.s,p.n,d.speed,d.yaw,d.front.volume,d.front.mix.sandFraction);
     };
-    Check(d.lock[1]&&!d.lock[0]&&!d.lock[2],"open axles, locked centre");
-    Check(d.Differential(11.,30.,false)==22.&&d.Differential(11.,30.,true)==41.,"traction split");
-    locate(spawn,w.Forward(),true);
-    d.Buttons({.coupler=true});Check(d.blade&&d.lock[1],"X at parking");
-    d.Buttons({.ly=1.,.coupler=true});Check(!d.blade,"previous up+X");
-    locate(spawn+w.Right()*8.,w.Forward(),true);
-    d.lift=10.;d.front.volume=.65;d.front.mass=1000.;
-    d.Buttons({.coupler=true});
-    Check(d.blade&&d.front.volume==.65,"stow loaded bucket at blade");
-    d.Buttons({.coupler=true});
-    Check(!d.blade&&d.front.mass==1000.,"retrieve loaded bucket");
-    d=MunicipalDynamics{};
     locate(at(-3,-26),w.Forward(),true);
     run({.reverse=1},180);Check(d.speed< -1,"reverse");
     run({.forward=1},240);Check(d.speed>1,"forward");
@@ -177,35 +162,6 @@ int main(int argc,char** argv){
     mesh(true);
     Check(up>.44&&down<.25,"dam");
     Check(std::abs(flow->Balance().Error())<1.e-6,"water balance");
-    // A single straight pass on the side of the original stock. No lift,
-    // curl or discharge input after touching down. Measure sand in the bed,
-    // including deposits mixed into an initially unlayered bank.
-    d=MunicipalDynamics{};
-    locate(at(-9.,-35.),w.Forward(),true);
-    const auto sandAtWater=[&](){
-        double amount=0.;
-        for(int x=-105;x<-75;++x)for(int n=-39;n<0;++n){
-            const auto p=r->river->Local({(x+.5)*.1,(n+.5)*.1});
-            const auto owner=r->patch.ResolveTool(r->patch.Key(p));
-            Check(owner.patch!=nullptr,"bank owner");
-            const auto c=owner.patch->Read(owner.key);
-            amount+=.01*(c.looseM*c.looseHistory.sandFraction+(c.thicknessM-c.looseM)*c.history.sandFraction);
-        }
-        return amount;
-    };
-    const double start=sandAtWater();
-    run({.ry=1.},110);
-    Check(d.floating&&d.front.volume<.005,"edge rides packed gravel");
-    double pushed=0.,slip=0.;
-    for(int j=0;j<48;++j){
-        run({.forward=1.},40);
-        for(auto speed:d.slipSpeed)slip=std::max(slip,std::abs(speed));
-        const auto lip=r->river->Coordinates(d.Chart(d.Edge()));
-        if(lip.n> -6.)pushed=std::max(pushed,sandAtWater()-start);
-        if(lip.n> -2.)break;
-    }
-    printf("straight push into channel %.3f, slip %.2f\n",pushed,slip);
-    Check(d.front.volume>.87&&d.front.mix.sandFraction>.9&&pushed>.05&&slip>.15,"full loader ploughs");
     const auto peakPoint=at(-12.,-18.);
     const double original=s.body.Altitude(*a.Floor(peakPoint));
     a.Admit(at(0.,0.)+s.body.Up(at(0.,0.))*5000.);

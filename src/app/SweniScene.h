@@ -33,7 +33,7 @@ class Wildlife {
     unsigned submitted{},updated{},triangles{};
     std::array<std::array<unsigned,3>,5> costs{};
     double report=-10.;
-    std::vector<SceneNode>& poses;
+    std::vector<SceneNode> poses;
     std::array<State,Population::count> state{};
     unsigned material{};
     P viewer{},observed{};
@@ -200,26 +200,22 @@ class Wildlife {
         }
     }
 public:
-    Wildlife(SceneData& scene,const Planet& body,std::vector<SceneNode>& shared)
-        :terrain{body,TerritorialCatalog::Side*.5},poses(shared){
+    Wildlife(SceneData& scene,const Planet& body):terrain{body,TerritorialCatalog::Side*.5}{
         material=Ramp(scene);scene.meshes.skin.resize(scene.meshes.vertices.size());
-        // Keep each animal's three cuts contiguous so a sleeping animal
-        // skips its own transforms without duplicating species geometry.
-        std::array<std::array<unsigned,3>,5> sources;
-        for(auto& cuts:sources)cuts.fill(Invalid);
-        auto& mesh=scene.meshes;
-        for(const auto& a:population.herd){
-            const auto i=unsigned(a.species);
-            auto& out=slots[a.id];
-            const auto firstOrder=uint32_t(scene.nodeOrder.size());
-            BindBones(scene,out);
+        for(auto& out:slots)BindBones(scene,out);
+        for(unsigned i=0;i<5;++i){
+            const auto form=Form::For(Species(i));
             for(unsigned t=0;t<3;++t){
-                auto& source=sources[i][t];
-                if(source==Invalid){
-                    const Skin skin=Sculpt{a.form(),t}.build();
-                    costs[i][t]=unsigned(skin.indices.size()/3);
-                    source=out.mesh[t]=Bake(scene,skin,out);
-                }else{
+                const Skin skin=Sculpt{form,t}.build();
+                costs[i][t]=unsigned(skin.indices.size()/3);
+                unsigned source=Invalid;
+                for(const auto& a:population.herd)if(unsigned(a.species)==i){
+                    auto& out=slots[a.id];
+                    if(source==Invalid){
+                        source=out.mesh[t]=Bake(scene,skin,out);
+                        continue;
+                    }
+                    auto& mesh=scene.meshes;
                     out.mesh[t]=unsigned(mesh.ranges.size());
                     const auto range=mesh.ranges[source];
                     mesh.ranges.push_back(range);
@@ -227,12 +223,9 @@ public:
                     mesh.motions.push_back({out.first,out.binding,JointCount});
                 }
             }
-            scene.residentRigs.push_back({out.mesh[0],uint32_t(mesh.ranges.size()),
-                out.first,firstOrder,out.binding,JointCount,true});
         }
-        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(mesh.indices.size()/3,Invalid);
-        poses.insert(poses.end(),scene.nodes.begin()+poses.size(),scene.nodes.end());
-        scene.liveNodePoses=&poses;
+        if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
+        poses=scene.nodes;scene.liveNodePoses=&poses;
     }
     void Tick(FrameInput& frame,WorldPoint eye,double focal,bool live,bool toggle,
               const EarthApproach& eyes,double error){

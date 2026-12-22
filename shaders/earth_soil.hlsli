@@ -19,17 +19,6 @@ uint EarthPaint(float biome){
         case 24:return 0x018A8379u; // scree
         case 25:return 0x01696865u; // exposed rock
         case 26:return 0x05724F35u; // Montreal
-        case 60:return 0x01484948u; // asphalt
-        case 61:return 0x01AEA99Eu; // sidewalk
-        case 62:return 0x01949088u; // curb
-        case 63:return 0x01898175u; // shoulder aggregate
-        case 64:return 0x0180674Bu; // soil
-        case 65:return 0x00697945u; // rooted verge
-        case 66:return 0x042598BDu; // pool over blue vinyl
-        case 67:return 0x04375B63u; // shallow runoff over soil
-        case 68:return 0x01E6B335u; // centre stripe
-        case 70:return 0x015E5A54u; // wood ash
-        case 69:return 0x01EBEBE6u; // edge stripe
         default:return 0x00659B56u;
     }
 }
@@ -49,7 +38,7 @@ float3 EarthWaterTint(float biome,float coast){
 }
 bool EarthBarren(float biome){
     const uint kind=EarthPaint(biome)>>24;
-    return kind!=Earth_Eau;
+    return kind!=Earth_Herbe&&kind!=Earth_Eau;
 }
 // Broad, continuous pigment. Use low-frequency world UVs rather than
 // magnifying the photograph of grass or hashing individual far-world pixels.
@@ -70,10 +59,6 @@ float EarthPeriodicPigment(float2 p,int mask){
 }
 float3 EarthBarrenColor(float biome,float2 uv,out float rough){
     rough=.97f;
-    if(round(biome)==27.f){
-        float flakes=EarthPigment(uv*8.f),soot=EarthPigment(uv*3.1f);
-        return lerp(float3(.029,.025,.022),float3(.46,.44,.41),saturate(.93*flakes+.46*soot-.21));
-    }
     if(round(biome)==26.f){
         // EarthMatter::MarshWeight, in metres. Both native and deformed
         // triangles see one continuous field, including reflected hits.
@@ -86,20 +71,10 @@ float3 EarthBarrenColor(float biome,float2 uv,out float rough){
     }
     const uint paint=EarthPaint(biome);
     const uint kind=paint>>24;
-    if(round(biome)==60.f)rough=.82f;
-    if(round(biome)==61.f)rough=.89f;
-    if(round(biome)==62.f)rough=.77f;
     if(round(biome)==23.f)rough=.60f;
     if(round(biome)==25.f)rough=.79f;
     if(kind==Earth_BoueAmusante)rough=.67f;
-    if(kind==Earth_BoueFatale){
-        // Ochre banks and damp clay share the same metre-locked pigment
-        // in primary and reflected hits. Even wet soil retains a broad lobe.
-        const float clay=EarthPigment(uv*.71f+11.3f);
-        const float wet=smoothstep(.24f,.79f,.64f*clay+.36f*EarthPigment(uv*.14f));
-        rough=lerp(.77f,.51f,wet);
-        return EarthTint(paint)*lerp(float3(1.47f,1.17f,.91f),float3(.64f,.56f,.51f),wet);
-    }
+    if(kind==Earth_BoueFatale)rough=.29f;
     const float pigment=.7f*EarthPigment(uv*.028f)+.3f*EarthPigment(uv*.17f);
     return EarthTint(paint)*lerp(.81f,1.19f,pigment);
 }

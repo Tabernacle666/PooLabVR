@@ -12,7 +12,7 @@ struct EarthSoilCut {
     std::array<WorldPoint,8> planes;
     explicit EarthSoilCut(std::shared_ptr<const Leaf> l):leaf(std::move(l)){
         const auto& p=*leaf;const double r=Planet::Radius;
-        const double x=p.key.x*2.-EarthSoilAdmission::Width(p.region)*.5,z=p.key.y*2.-EarthSoilAdmission::Width(p.region)*.5;
+        const double x=p.key.x*2.-EarthSoilAdmission::Side*.5,z=p.key.y*2.-EarthSoilAdmission::Side*.5;
         planes[0]=p.east-p.up*(x/r);planes[1]=p.up*((x+2.)/r)-p.east;
         planes[2]=p.north-p.up*(z/r);planes[3]=p.up*((z+2.)/r)-p.north;
         const int axis=p.region.face/2;
@@ -20,9 +20,8 @@ struct EarthSoilCut {
         const auto face=unit(axis)*(p.region.face%2?-1.:1.);
         const double u=p.region.u*EarthSoilAdmission::ChartStep-r,v=p.region.v*EarthSoilAdmission::ChartStep-r;
         const auto eu=unit((axis+1)%3),ev=unit((axis+2)%3);
-        const double span=p.region==EarthSoilAdmission::YardKey()?Yard::Span:EarthSoilAdmission::ChartStep;
-        planes[4]=eu-face*(u/r);planes[5]=face*((u+span)/r)-eu;
-        planes[6]=ev-face*(v/r);planes[7]=face*((v+span)/r)-ev;
+        planes[4]=eu-face*(u/r);planes[5]=face*((u+EarthSoilAdmission::ChartStep)/r)-eu;
+        planes[6]=ev-face*(v/r);planes[7]=face*((v+EarthSoilAdmission::ChartStep)/r)-ev;
     }
     static double Dot(WorldPoint a,WorldPoint b){return EarthGeo::Dot(a,b);}
     double Distance(unsigned i,WorldPoint p)const{return Dot(planes[i],p-leaf->center);}

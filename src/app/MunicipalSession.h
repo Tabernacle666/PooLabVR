@@ -17,11 +17,29 @@ class MunicipalSession {
     std::array<std::array<uint32_t,10>,9> lines{};
     uint32_t root{},frontFill{},rearFill{},firstMaterial{};
     using Mix=Matter::SoilHistory;
-    static constexpr Mix palette[]{
-        {},{.forgivingMudFraction=1.},{.grassFraction=1.},{.mossFraction=1.},
-        {.sandFraction=1.},{.gravelFraction=1.},{.dryEarthFraction=1.},
-        {.snowFraction=1.},{.waterFraction=1.}
-    };
+    static std::array<float,3> MatterColor(const Mix& h){
+        const double mud=std::max(0.,1.-h.snowFraction-h.grassFraction-h.mossFraction-
+                                        h.sandFraction-h.dryEarthFraction-h.gravelFraction);
+        const auto channel=[&](double snow,double grass,double moss,double sand,
+                               double earth,double gravel,double dark,double light){
+            const double fun=std::min(mud,h.forgivingMudFraction);
+            return float(snow*h.snowFraction+grass*h.grassFraction+moss*h.mossFraction+
+                sand*h.sandFraction+earth*h.dryEarthFraction+gravel*h.gravelFraction+dark*(mud-fun)+light*fun);
+        };
+        return {channel(.87,.19,.12,.56,.27,.32,.145,.205),
+                channel(.91,.31,.51,.40,.17,.31,.085,.137),
+                channel(.94,.065,.045,.23,.085,.30,.045,.078)};
+    }
+    // Explicit extent and field writes avoid MSVC C2102 on the inferred
+    // constexpr array of partially designated aggregates.
+    inline static constexpr auto palette=[]{
+        std::array<Mix,8> colors{};
+        colors[1].forgivingMudFraction=1.;colors[2].grassFraction=1.;
+        colors[3].mossFraction=1.;colors[4].sandFraction=1.;
+        colors[5].gravelFraction=1.;colors[6].dryEarthFraction=1.;
+        colors[7].snowFraction=1.;
+        return colors;
+    }();
     PlanetSurface surface{};
     WorldPoint origin{},depot{},home{},heading{},east{},up{},north{},parkForward{},parkRight{};
     uint32_t relocation{};
@@ -115,11 +133,11 @@ class MunicipalSession {
         PosePart("Lever2",18*d.valve[5]);PosePart("Lever3",18*d.valve[6]);
         PosePart("Lever4",18*d.valve[0],0,14*d.valve[1]);
         PosePart("Lift",d.lift);
-        const auto b=d.blade?P{0,D::RackForward,.42}:d.B();
+        const auto b=d.blade?P{0,2.65,.42}:d.B();
         Place("Bucket",b,d.tilt,0,d.blade);
         const double frontFraction=d.front.volume/.89;
         Place("FrontFill",b.Arm(0,-.2985*(1.-frontFraction),d.tilt),d.tilt,0,d.blade,frontFraction);
-        Place("Plow",d.blade?d.B():P{0,D::RackForward,.41},0,d.plowYaw,!d.blade);
+        Place("Plow",d.blade?d.B():P{0,2.65,.41},0,d.plowYaw,!d.blade);
         Place("Grader",{0,-2.39,d.box?d.grader:.42},0,0,!d.box);
         Place("Carrier",D::C,0,0,d.box);
         Place("Swing",D::C,0,d.swing,d.box);
@@ -175,7 +193,7 @@ public:
         frontFill=Id("FrontFill_mesh");rearFill=Id("RearFill_mesh");
         firstMaterial=uint32_t(scene.materials.size());
         for(const auto& mix:palette){
-            const auto rgb=Matter::MatterColor(mix);
+            const auto rgb=MatterColor(mix);
             AssetMaterial m{};
             m.colorRoughness={rgb[0],rgb[1],rgb[2],.88f};
             scene.materials.push_back(m);
@@ -194,10 +212,10 @@ public:
         if(node!=frontFill&&node!=rearFill)return fallback;
         const auto& load=node==frontFill?d.front:d.rear;
         if(load.volume<=0.)return fallback;
-        const auto target=Matter::MatterColor(load.mix);
+        const auto target=MatterColor(load.mix);
         float best=4.f;
         for(unsigned i=0;i<std::size(palette);++i){
-            const auto rgb=Matter::MatterColor(palette[i]);
+            const auto rgb=MatterColor(palette[i]);
             float error=0;
             for(int j=0;j<3;++j)error+=(rgb[j]-target[j])*(rgb[j]-target[j]);
             if(error<best){best=error;fallback=firstMaterial+i;}
@@ -223,7 +241,7 @@ public:
         north=heading=parkForward=forward*cos(p.yaw)+p.right*sin(p.yaw);
         east=parkRight=KenogamiSurvey::BankRight(up,heading);
         // Keep the unattached implements off the reversing lane.
-        depot=surface.RadialContact(home+parkRight*D::RackRight).value_or(home+parkRight*D::RackRight);
+        depot=surface.RadialContact(home+parkRight*8.).value_or(home+parkRight*8.);
         SelectGround();
         if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(depot))depot=*floor;
         Animate();
@@ -235,7 +253,7 @@ public:
     }
     void Relocate(float,float,float){
         const auto& w=KenogamiSurvey::Works();
-        const auto q=surface.body.Up(surface.body.center+w.Machine());
+        const auto q=surface.body.Up(surface.body.center+KenogamiSurvey::Quad());
         const RoadPose site{q*Planet::Radius,KenogamiSurvey::BankRight(q,w.Forward()),0.};
         if(!(Mounted()?RestoreParking(site):AwaitRider(site)))Fail("Municipal launch");
     }
@@ -324,7 +342,7 @@ public:
         return {float(d.rpm),load,load,.77f};
     }
     BigRedTelemetry Telemetry()const{
-        return {float(d.rpm),d.speed<-.04?0:d.speed>.04?2:1,Running(),float(d.speed),float(d.pitch),0,0,false,Seated(),false,float(d.front.volume/.89),d.blade};
+        return {float(d.rpm),d.speed<-.04?0:d.speed>.04?2:1,Running(),float(d.speed),float(d.pitch),0,0,false,Seated(),false,float(d.front.volume/.89)};
     }
 };
 }

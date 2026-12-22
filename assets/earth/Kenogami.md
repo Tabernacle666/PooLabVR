@@ -1,12 +1,10 @@
 # Kénogami sur la branche moteur
 
-Le lanceur et `run.bat` déposent le joueur à pied sur le sable de la plage ouest. Le FourTrax attend à terre et la SPX à l’eau. Dans la même session, la Municipale V2 attend au chantier entre les deux lacs. Le raccourci `run.bat chantier` ouvre directement le stationnement.
+Le bouton habituel du lanceur ouvre le chantier entre deux lacs avec `run.bat`.
 
-En vol, une cible sur la terre ferme reste prioritaire. Sur le lac près du départ, la plage ouest sert de point de retour. Ailleurs, la recherche de terrain sec autour d’une cible immergée est limitée à 2 km. Si elle échoue, le vol continue.
+## Chantier entre deux lacs
 
-## Chantier entre deux lacs avec `run.bat chantier`
-
-Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralenti, sur un stationnement de gravelle nivelé de 42 × 32 m. Depuis le siège, la rivière coule de gauche à droite, du lac amont vers le lac aval. Le tas de sable est à gauche, un peu en arrière. Il contient environ 195,5 m³ et atteint presque 3 m. La gratte se trouve à 8 m à droite de la pépine. Le FourTrax équipé de sa lame est stationné à 16 m à droite et 6,5 m en retrait. Le godet avant porte jusqu’à 0,89 m³ selon la charge. Le sable est déjà au repos, et la première coupe réveille les colonnes touchées. Replacer la machine ne recharge pas le tas.
+Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralenti, sur un stationnement de gravelle nivelé de 42 × 32 m. Depuis le siège, la rivière coule de gauche à droite, du lac amont vers le lac aval. Le tas de sable est à gauche, un peu en arrière. Il contient environ 195,5 m³ et atteint presque 3 m. Le godet avant porte jusqu’à 0,89 m³ selon la charge. Le sable est déjà au repos, et la première coupe réveille les colonnes touchées. Replacer la machine ne recharge pas le tas.
 
 | Commande VR | Action |
 | --- | --- |
@@ -20,36 +18,28 @@ Le joueur arrive près de la porte gauche de la Municipale 1992, moteur au ralen
 | Stick gauche, siège avant | Regarder à gauche ou à droite et en hauteur. Retour au centre au relâchement. La lame arrière attelée garde son axe vertical |
 | Stick droit vers soi ou vers l’avant | Lever ou baisser le chargeur |
 | Stick droit vers la gauche ou la droite | Retenir le sable ou vider le godet |
-| X à l’arrêt près de la gratte ou au départ, siège avant | Échanger le godet et la gratte. Le godet garde sa charge. Une vibration confirme la prise |
-| X et stick gauche vers le bas au même endroit | Atteler ou dételer la lame arrière si le godet arrière est vide |
-| X et stick gauche vers la gauche ou la droite | Verrouiller ou libérer le différentiel avant ou arrière |
-| X seul loin du support et du départ | Verrouiller ou libérer le différentiel central |
 | B bref à l’arrêt | Pivoter vers le bras arrière et déployer les stabilisateurs, ou revenir à l’avant |
 | En position arrière, stick gauche | Pivoter et déployer le balancier |
 | En position arrière, stick droit | Lever la flèche et basculer le godet |
 | B maintenu | Descendre |
 | Clic du stick gauche en cabine | Replacer la machine au stationnement |
 
-Pour pousser en une passe, reculer derrière le flanc du tas le plus proche de la pépine et viser la rivière. Baisser le godet à plat jusqu’au sol, relâcher le stick droit et maintenir la gâchette droite. Le godet suit la gravelle, se remplit de sable puis pousse le surplus devant lui. Tirer le stick droit vers soi pour lever le chargeur. Pour creuser la gravelle, incliner les dents vers le bas.
-
-La pépine démarre en 4×4, différentiel central verrouillé, différentiels avant et arrière ouverts. Les roues peuvent patiner et travailler le sol. Sur le FourTrax, X commande la lame.
-
-Les roues et les godets interagissent avec les colonnes de sol de 10 cm. Les dépôts, les coupes et le débit sont conservés pendant la session selon les règles du bassin.
+Pour une première passe, reculer dans la partie libre du stationnement, s’aligner sur le bout du tas, entrer doucement godet bas, le refermer puis lever en reculant. Choisir la section à barrer et faire plusieurs voyages. Les roues et les godets interagissent avec les colonnes de sol de 10 cm. Les dépôts, les coupes et le débit sont conservés pendant la session selon les règles du bassin.
 
 Le premier contact significatif du godet avec le sable se ressent à droite. Une deuxième impulsion dans les deux mains indique que le godet est presque plein.
 
 Le chenal suit le tracé du tronçon GRHQ 122 entre les deux lacs sur 87,70 m. Les cotes de l’atlas donnent 122,70 m à gauche et 117,90 m à droite. Le profil du lit, les variations autour de 8 m de largeur et la profondeur centrale d’environ 44 cm sont des estimations de jeu. Le stationnement et le dépôt de sable sont des aménagements de jeu.
 
-La grille d’eau de 64 × 40 cellules couvre la liaison et ses berges. Le réseau régional règle l’apport. Le maillage humide du chantier partage le matériau et les reflets des lacs. Les rides et l’écume suivent le sens du tronçon et s’atténuent quand la surface devient horizontale. Les feuillus, les herbes et les cultures utilisent le couvert régional, avec une réserve dégagée pour la machinerie. Le catalogue continental charge quatre variantes de feuillus. Les conifères adultes et jeunes sont exclus dès la génération, sans plantation de remplacement.
+La grille d’eau de 64 × 40 cellules couvre la liaison et ses berges. Le réseau régional règle l’apport. Le maillage humide du chantier partage le matériau et les reflets des lacs. Les rides et l’écume suivent le sens du tronçon et s’atténuent quand la surface devient horizontale. La forêt mixte, les herbes et les cultures utilisent le couvert régional, avec une réserve dégagée pour la machinerie.
 
-Le test CPU conduit la pépine du stationnement au tas et transporte la charge jusqu’au chenal sans la repositionner. Une autre passe vérifie la poussée du sable jusque dans le lit, godet plein, sans lever ni vider. Un essai distinct dépose un barrage complet directement sur les colonnes. Le test vérifie aussi les commandes du volant, les deux lignes de vue sur le terrain, les raccords du maillage humide, le bilan d’eau et le retour au chantier après un vol.
+Le test CPU conduit la pépine du stationnement au tas et transporte la charge jusqu’au chenal sans la repositionner. Un essai distinct dépose un barrage complet directement sur les colonnes. Le test vérifie aussi les commandes du volant, les deux lignes de vue sur le terrain, les raccords du maillage humide, le bilan d’eau et le retour au chantier après un vol.
 
 ```sh
 c++ -std=c++20 -O2 -Isrc/core -Isrc/app -Isrc/forest tools/test_kenogami_works.cpp src/app/VehicleEngineDsp.cpp -o works-test
 ./works-test earth-test
 ```
 
-## Départ à la plage avec `run.bat` ou `run.bat plage`
+## Départ optionnel à la plage avec `run.bat plage`
 
 Le repère de jeu est à 48,36047° N et 71,55620° O. Il se trouve sur la rive nord du secteur ouest, hors du triangle de 100,68 km² Chambord – lac Gamelin – cap à l’Aigle. Le triangle délimite le relevé des zones humides et des petits cours d’eau. L’emprise du relief et des surfaces hydrographiques est plus grande pour laisser naviguer sur le réservoir. Le repère et les profondeurs sont des choix de jeu. Cette carte ne convient pas à la navigation réelle.
 
@@ -106,7 +96,7 @@ La palette partagée est dans `src/core/EarthCover.inc`. Les entrées sont indé
 
 L'eau, la grève, les milieux humides potentiels, la piste et les couloirs techniques conservent la priorité. L'export de contrôle les numérote de 23 à 27 dans cet ordre. AQréseau réserve 10 m de chaque côté des nationales et 6 m ailleurs. Ces largeurs de travail sur 64,81 km d'axes dans le triangle seront à remplacer par les emprises réelles d'urbanisme. Les cultures passent ensuite, avant la classification des autres surfaces.
 
-Les seuls candidats aux arbres dans le secteur combinent couvert arboré WorldCover, NDVI supérieur à 0,48, moyenne RVB inférieure à 86 et au moins trois cellules candidates sur neuf, cellule centrale comprise. La lisière correspond au premier rang de cellules après exclusion des routes et champs. Le masque est une hypothèse à contrôler, particulièrement près des coupes, des courtes haies et des chalets. Les modes plage, chantier et boisé activent le peuplement. En comptant les centres des cellules après arbitrage moteur et en normalisant à la surface du triangle, on trouve 61,30 km² de boisés et 2,96 km² de lisières. Ensemble, en connexité par côtés, 91 fragments atteignent 0,5 ha. Le plus grand couvre 11,30 km². La résolution de la grille peut scinder ou relier des îlots réels.
+Les seuls candidats aux arbres dans le secteur combinent couvert arboré WorldCover, NDVI supérieur à 0,48, moyenne RVB inférieure à 86 et au moins trois cellules candidates sur neuf, cellule centrale comprise. La lisière correspond au premier rang de cellules après exclusion des routes et champs. Le masque est une hypothèse à contrôler, particulièrement près des coupes, des courtes haies et des chalets. Les modes chantier et boisé activent le peuplement. En comptant les centres des cellules après arbitrage moteur et en normalisant à la surface du triangle, on trouve 61,30 km² de boisés et 2,96 km² de lisières. Ensemble, en connexité par côtés, 91 fragments atteignent 0,5 ha. Le plus grand couvre 11,30 km². La résolution de la grille peut scinder ou relier des îlots réels.
 
 ### Repères confirmés sur le terrain
 
@@ -160,12 +150,12 @@ Le bouton habituel du lanceur suffit. Le choix de la végétation se fait avant 
 
 | Commande | Contenu de la session |
 | --- | --- |
-| `run.bat chantier` | Municipale automatique, stationnement, sable, deux lacs, boisés et cultures |
+| `run.bat` ou `run.bat chantier` | Municipale automatique, stationnement, sable, deux lacs, boisés et cultures |
 | `run.bat bassin` | Départ à 48,364646° N, 71,795138° O, FourTrax avec lame relevée, moteur au ralenti, terre devant le quad, sans végétation |
 | `run.bat riviere` | Pilote historique au lac Moïse avec deux réserves finies |
 | `run.bat champs` | Même essai avec les hautes herbes selon les cultures et pâturages cartographiés |
 | `run.bat boise` | Champs et arbres dans les boisés et lisières identifiés |
-| `run.bat` ou `run.bat plage` | Plage ouest, FourTrax sans lame et SPX |
+| `run.bat plage` | Ancien départ avec SPX et FourTrax sans lame, hors essai hydraulique |
 
 ### Essayer la lame et le MatterGun avec `run.bat bassin`
 

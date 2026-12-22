@@ -111,7 +111,7 @@ struct DlssScaleControl {
 
 enum class DirectGpuPass : uint32_t {
     Present,Membrane,OpaqueTail,Transparent,ResolveColor,ReflectionPost,ReflectionComposite,
-    TlasBuild,TlasUpdate,Opaque,OpaqueResident,CpuDepth,DepthRemaining,DepthCut,DepthOccluders,SolarVisibility,RasterCull,RasterTotal,DynamicBlas,CutLocal,CutSnapshot,DebrisUpdate,DebrisDraw,ReviewShadows,ReviewVisibility,SmokeVisibility,Count
+    TlasBuild,TlasUpdate,Opaque,OpaqueResident,CpuDepth,DepthRemaining,DepthCut,DepthOccluders,SolarVisibility,RasterCull,RasterTotal,DynamicBlas,CutLocal,CutSnapshot,DebrisUpdate,DebrisDraw,ReviewShadows,ReviewVisibility,Count
 };
 constexpr uint32_t DirectGpuPassBit(DirectGpuPass pass){return 1u<<static_cast<uint32_t>(pass);}
 
@@ -173,14 +173,6 @@ struct AtmosphereSettings {
     float treeDensity{1.f};
     float firShare{},spruceShare{},fruitDensity{1.f};
     float mg2PixelError{1.1f}; // live reference threshold, internal render pixels
-    float vehicleCoat{0.85f};
-    float vehicleSky{0.85f};
-    float wheelShine{0.8f};
-    float tyreSheen{0.75f};
-    float testClouds{0.0f};
-    float cloudCover{0.55f};
-    // CPU vehicle mix, persisted by ORBIT.
-    float mixBlock{1.f},mixIntake{1.f},mixTurbo{1.f},mixTail{1.f},mixBox{1.f},mixTyres{1.f},mixWind{1.f},mixBody{1.f},mixCabin{};
     float randomGreen{.45f}; // tree crown pigment variation only
     float weatherRadius{42.f},weatherIntensity{.18f};
     float weatherRain{},weatherSnow{}; // 0 = off; 0..1 = precipitation density

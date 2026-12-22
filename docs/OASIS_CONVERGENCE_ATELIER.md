@@ -1,16 +1,16 @@
-# OASIS — Convergence : URBANISME
+# OASIS — Convergence : MOTEUR
 
-Branche permanente : `team/urbanisme`. Statut : à auditer et réaliser.
+Branche permanente : `team/moteur`. Statut : à auditer et réaliser.
 
 Document maître : [programme de convergence](https://github.com/Tabernacle666/PooLabVR/blob/integration/docs/OASIS_CONVERGENCE_SIMULATEURS.md). Le suivi canonique reste dans les issues GitHub; ce fichier constitue le mandat local, non un deuxième backlog.
 
-## C03 — Immeubles et réseaux municipaux raccordables en un clic
+## C01 — Contrat universel du patrimoine fonctionnel et simulation planétaire
 
-Billet canonique : [#273](https://github.com/Tabernacle666/PooLabVR/issues/273).
+Billet canonique : [#271](https://github.com/Tabernacle666/PooLabVR/issues/271).
 
-Branche : `team/urbanisme`. Billets existants : #269 #244 #138 #139 #140 #141 #150 #151 #152 #153 #154 #155 #156 #157 #131 #132 #128 #241.
+Branche : `team/moteur`. Billets existants : #238 #4 #5 #8 #9 #58 #59 #60 #247 #251 #242 #2 #3 #265 #270.
 
-Enrichir les 96 recettes existantes: prises murales réparties, panneaux au sous-sol, points d'entrée au footing, espaces techniques autorisés horizontaux près des conduits d'air, gaines verticales dédiées près des cages d'ascenseur (pas dans le volume de circulation de cabine), accès de maintenance. Un bouton ORBIT génère, texture, raccorde câbles et tuyaux: appareil vers prise/port compatible le plus proche suivant chemin admissible et capacité; prises vers circuits/panneaux; appareils sanitaires vers collecteurs, bâtiment vers réseaux municipaux suivant la voirie vectorielle. Corridors routiers mutualisés eau potable/égout/gaz/électricité/télécom; croisements, niveaux, intersections, ponts et stationnements à étages cohérents; générateur indépendant de la ville (Montréal, Munich, Barcelone). Respecter séparation des réseaux et accessibilité; chemins déterministes, pas de traversée de murs hors passages autorisés, pas de double raccord lors de régénération, préserver modifications manuelles. Réception: quartier multiétage raccordé automatiquement, inspection et intervention manuelle, coupure locale, reprise après sauvegarde; étendre sans règles par bâtiment.
+Définir avec CAPACITES/OBJETS/URBANISME un schéma versionné d'identités, composants, ports typés, propriétés physiques/électriques/thermiques/biologiques, état, valeur économique, actions et attaches; héritage par type et overrides par instance. Séparer existence, résidence, rendu, activité. Graphe persistant compact des réseaux, événements, agrégation distante, réveil local, sommeil/éviction des états stabilisés; pas de géométrie de tous les câbles de la planète en VRAM. Réplication et conflits multijoueur via #59, sans créer un moteur par métier. Réutiliser MG2 et les journaux existants; préserver la continuité planète, la stéréo et le budget 72 Hz. Réception: un appareil raccordé, modifié, évincé, retrouvé dans son état exact, sans dette de frame ni duplication; fournir mesures CPU/GPU/VRAM et état de chaque dépendance.
 
 ## Contrat commun
 Audit du code et des billets cités avant intervention; ce billet consolide les dépendances, ne remplace pas les billets existants et n'autorise pas de réimplémentation. Cible DX12/OpenXR, Quest 3S 72 Hz, RTX 5060 Ti 16 Gio; expérience audiovisuelle immersive et interactive, monde continu persistant, époque 1990–1994. Pas de plafond arbitraire ni de minijeu isolé; simulation détaillée où utile, agrégée ailleurs. Livrer commit, preuve observable et état de réception; ne pas fermer sans validation pertinente. Respecter OASIS_ORGANISATION_ATELIERS.md. Source: mandat créateur, discussion des 17–18 décembre 2026.

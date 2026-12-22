@@ -1,10 +1,9 @@
 # Stage the selected GLB and any rig metadata for the lab or BETA session.
-param([Parameter(Mandatory=$true)][ValidateSet('aventure','f190','gt94','berco48','spx','bike','bigred','fourtrax','municipal','truck','lamp','hydrant','shelter','shed','street','book','rockstar','regard','regard-cadre','library','bench','mailbox','bin')][string]$Vehicle)
+param([Parameter(Mandatory=$true)][ValidateSet('spx','municipal','bike','bigred','fourtrax','truck','lamp','hydrant','shelter','shed','street','book','rockstar')][string]$Vehicle)
 $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path -Parent $PSScriptRoot
 $package = switch ($Vehicle) {
-    'aventure' { @{Archive='Aventure90';Model='Aventure90.glb'} }
     'municipal' { @{Archive='Municipal-1992.zip';Model='municipal.glb'} }
     'spx' { @{Archive='PATCH-015-spx-1994.zip';Model='spx.glb'} }
     'street' { @{Archive='PATCH-020-rue-1994.zip';Model='voirie-surfaces.glb'} }
@@ -12,20 +11,11 @@ $package = switch ($Vehicle) {
     'hydrant' { @{Archive='PATCH-002-borne-fontaine.zip';Model='borne_fontaine_rouge01.glb'} }
     'shelter' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/abribus_montreal_patine.gltf'} }
     'shed' { @{Archive='PATCH-016-cabanon-1994.zip';Model='cabanon-assemble.glb'} }
-    'f190' { @{Archive='PATCH-026-F-Series-1994';Model='F190.glb'} }
-    'gt94' { @{Archive='GT94.zip';Model='GT94.glb'} }
     'bike' { @{Archive='PATCH-013-xl500r-1982.zip';Model='xl500r-1982.glb';Rig='xl500r-1982-rig.json'} }
-    'berco48' { @{Archive='BERCO-48-GX390.zip';Model='berco48.glb'} }
     'fourtrax' { @{Archive='PATCH-026-trx300fw-1994.zip';Model='trx300fw-1994.glb';Rig='trx300fw-1994-rig.json'} }
     'bigred' { @{Archive='PATCH-014-atc250es-1985.zip';Model='atc250es-1985.glb';Rig='atc250es-1985-rig.json'} }
     'book' { @{Archive='PATCH-021-fables-1668';Model='Fables-1668.glb'} }
     'rockstar' { @{Archive='PATCH-022-rockstar-1994.zip';Model='rockstar-1994.glb'} }
-    'regard' { @{Archive='PATCH-007-regards.zip';Model='tampon_plein.glb'} }
-    'regard-cadre' { @{Archive='PATCH-007-regards.zip';Model='cadre_commun_810.glb'} }
-    'library' { @{Archive='PATCH-011-bibliotheque.zip';Model='kit/bibliotheque_clairsemee.gltf'} }
-    'bench' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/banc_parc_fer_forge_patine.gltf'} }
-    'mailbox' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/boite_postale_communautaire_patine.gltf'} }
-    'bin' { @{Archive='PATCH-010-banlieue-montreal.zip';Model='kit/corbeille_verte_cerceaux_patine.gltf'} }
     'truck' { @{Archive='PATCH-019-f150-1994';Model='f150-1994-chassis.glb';Rig='f150-1994-rig.json'} }
 }
 $relative = 'patches/' + $package.Archive
@@ -40,22 +30,11 @@ if (($tracked | Where-Object { $_.StartsWith('S ') }) -or !(Test-Path -LiteralPa
     if ($LASTEXITCODE -ne 0 -or !$archive) { throw "Cannot materialize runtime package: $relative" }
     $archive = $archive.Trim()
 }
-$hashSource = if ($Vehicle -in @('truck','book','aventure','f190')) { Join-Path $archive 'archive.json' } else { $archive }
+$hashSource = if ($Vehicle -in @('truck','book')) { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @($package.Model)
 if ($package.Rig) { $files += $package.Rig }
-if ($package.Extra) { $files += $package.Extra }
-# Version only the extracted glTF packages; old cached JSON may contain escapes.
-if ($files | Where-Object { $_ -like '*.gltf' }) { $destination += '-utf8-v1' }
-
-if ($Vehicle -eq 'f190' -and (Test-Path -LiteralPath $destination -PathType Container)) {
-    $expected = (Get-Content -LiteralPath $hashSource -Raw | ConvertFrom-Json).files.'F190.glb'
-    $cached = Join-Path $destination $package.Model
-    if (!(Test-Path -LiteralPath $cached -PathType Leaf) -or (Get-FileHash -LiteralPath $cached -Algorithm SHA256).Hash -ine $expected) {
-        $destination += '-' + [guid]::NewGuid().ToString('N')
-    }
-}
 
 if ($Vehicle -eq 'book' -and (Test-Path -LiteralPath $destination -PathType Container)) {
     $expected = (Get-Content -LiteralPath $hashSource -Raw | ConvertFrom-Json).sha256
@@ -71,10 +50,7 @@ if (!(Test-Path -LiteralPath $destination -PathType Container)) {
     $temporary = Join-Path $cache ([guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temporary -Force | Out-Null
     try {
-        if ($Vehicle -eq 'f190') {
-            & py -3 (Join-Path $PSScriptRoot 'StageF190.py') $archive $temporary
-            if ($LASTEXITCODE -ne 0) { throw "Extraction F190 impossible : $archive" }
-        } elseif ($Vehicle -in @('truck','book','aventure')) {
+        if ($Vehicle -in @('truck','book')) {
             $unpacked = Join-Path $temporary 'unpacked'
             & py -3 (Join-Path $archive 'Reconstituer.py') --destination $unpacked | Out-Host
             if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }
@@ -117,22 +93,12 @@ def pose_shed(path):
                          len(baked), chunk)
     path.write_bytes(header + baked + raw[end:])
 
-if sys.argv[1].endswith('.tar.xz'):
-    import tarfile
-    with tarfile.open(sys.argv[1], 'r:xz') as pack:
-        for name in sys.argv[3:]:
-            entry=next(e for e in pack if e.isfile() and e.name in (name, './'+name))
-            (Path(sys.argv[2])/name).write_bytes(pack.extractfile(entry).read())
-    sys.exit(0)
 with ZipFile(sys.argv[1]) as archive:
     destination = sys.argv[2]
     for name in sys.argv[3:]:
         path = extract(archive, name, destination)
         if path.suffix == '.gltf':
             document = json.loads(path.read_text(encoding='utf-8'))
-            # cgltf 1.15 copies JSON strings without decoding Unicode escapes.
-            # Preserve the document and all binary/texture dependencies verbatim.
-            path.write_bytes(json.dumps(document, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode('utf-8'))
             for entry in document.get('buffers', []) + document.get('images', []):
                 uri = entry.get('uri', '')
                 if uri and not uri.startswith('data:'):
@@ -140,8 +106,7 @@ with ZipFile(sys.argv[1]) as archive:
         elif name == 'cabanon-assemble.glb':
             pose_shed(path)
 '@
-            # Pass Python source via stdin, not Windows PowerShell's native -c quoting.
-            $extract | & py -3 - $archive $temporary @files
+            & py -3 -c $extract $archive $temporary @files
             if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }
         }
         try { [IO.Directory]::Move($temporary, $destination) }
@@ -161,10 +126,7 @@ foreach ($file in $files) {
     }
 }
 Write-Host "[OASIS LAB] $Vehicle pret dans $destination"
-# Resolve optional values before the object literal (Windows PowerShell 5.1).
-$rigPath = $null
-if ($package.Rig) { $rigPath = Join-Path $destination $package.Rig }
 [pscustomobject]@{
-    Model = (Join-Path $destination $files[0])
-    Rig = $rigPath
+    Model = Join-Path $destination $files[0]
+    Rig = if ($files.Count -gt 1) { Join-Path $destination $files[1] }
 }

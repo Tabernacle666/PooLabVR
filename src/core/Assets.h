@@ -1,6 +1,5 @@
 #pragma once
 #include "Core.h"
-#include "ResidentRig.h"
 #include <filesystem>
 #include <memory>
 #include <dxgiformat.h>
@@ -46,7 +45,7 @@ struct AssetMaterial {
     uint32_t roughnessOverride{Invalid},authoringSlot{Invalid};
     uint64_t physicalMaterialId{};
     uint32_t profileInstalled{};
-    uint32_t viewRole{}; // view model 0..6, live vehicle finish 32..45
+    uint32_t viewRole{}; // functional view-model shader role, not physical composition
     // policy: structured reflection eligibility, dielectric F0, roughness floor, metallic ceiling
     XMFLOAT4 opticalPolicy{0.f,.04f,.04f,1.f};
     // Declared layered/extended properties; individual shader features use explicit support.
@@ -156,7 +155,6 @@ struct SceneData {
     uint32_t forestFogTexture{Invalid};
     XMFLOAT4 forestFogBounds{}; // min X,Z; inverse extent X,Z
     XMFLOAT2 forestFogHeight{}; // minimum world Y, world Y span
-    std::vector<ResidentRig> residentRigs;
 };
 std::wstring AssetPath(const wchar_t* name);
 std::vector<std::byte> ReadBytes(const std::wstring&);
@@ -166,7 +164,7 @@ TextureData DecodeTexture(std::span<const std::byte>,TextureUse);
 TextureData TryLoadOverrideTexture(const std::filesystem::path&,TextureUse);
 TextureData LoadTexture(const std::wstring&,TextureUse);
 TextureData LoadPhotographicTexture(const std::wstring&,TextureUse);
-SceneData LoadSceneGLTF(const std::wstring&,bool keepMeshNodeNames=false,bool liveRig=false,std::vector<uint32_t>* instanceNodes=nullptr);
+SceneData LoadSceneGLTF(const std::wstring&,bool keepMeshNodeNames=false,bool liveRig=false);
 SceneData BuildEmergencySite();
 struct LiveRigOffsets {uint32_t mesh{},material{},node{},weight{};};
 LiveRigOffsets AppendLiveRig(SceneData& scene,const SceneData& source);

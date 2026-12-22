@@ -27,10 +27,9 @@ class FourTraxSession final {
     }
     void SelectPlanetSoil(){
         if(!road_||!ActivePlanetSoil)return;
+        if(planetSoil_&&planetSoil_->Owns(planetSoil_->Local(road_->origin)))return;
         const auto rel=road_->origin-road_->surface.body.center;
-        const bool deck=Canada::Deck(Canada::At(rel));
-        if(!deck&&planetSoil_&&planetSoil_->Owns(planetSoil_->Local(road_->origin)))return;
-        const bool technical=!deck&&EarthMatter::Technical(rel,*ActiveEarthAtlas);
+        const bool technical=EarthMatter::Technical(rel,*ActiveEarthAtlas);
         const auto p=technical?road_->surface.RadialContact(road_->origin).value_or(road_->Position()):road_->Position();
         auto next=technical?ActivePlanetSoil->Acquire(p):nullptr;
         if(next==planetSoil_)return;
@@ -117,22 +116,7 @@ class FourTraxSession final {
     }
     ATC::Vehicle Feedback()const{ATC::Vehicle v;v.speedKmh=vehicle_.speed*3.6;return v;}
     void Apply(const ATC::Inputs&,double frontRadians,double,AtcGear previous,double rearRadians=0.){
-        if(road_){
-            road_->Sample(vehicle_.yaw,footprint,groundContext_,ground_);
-            // The level work apron replaces the atlas slope before boarding.
-            if(KenoMode==KenoPass::Works&&ActivePlanetSoil&&!vehicle_.Drive().HasBodyPose()&&!Canada::Deck(Canada::At(road_->origin-road_->surface.body.center))){
-                const auto& road=*road_;
-                if(auto floor=ActivePlanetSoil->Floor(road.origin)){
-                    const auto sample=[&](XMFLOAT3 p)->std::optional<float>{
-                        const auto at=road.origin+road.right*p.x+road.forward*p.z;
-                        const auto h=ActivePlanetSoil->Floor(at).value_or(*floor);
-                        return float(PlanetRoad::Dot3(h-at,road.up));
-                    };
-                    road_->support=VehicleStreetContact::Sample(0.f,0.,0.,vehicle_.yaw,footprint,&sample,
-                        [](const void* context,XMFLOAT3 p){return (*static_cast<const decltype(sample)*>(context))(p);});
-                }
-            }
-        }
+        if(road_)road_->Sample(vehicle_.yaw,footprint,groundContext_,ground_);
         auto& root=poses_[root_].pose;
         const auto p=RootPosition();root.p={float(p.x),float(p.y),float(-p.z)};
         const auto q=FromMatrix(RootRotation()).q;root.q={-q.x,-q.y,q.z,q.w};

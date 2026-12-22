@@ -34,21 +34,14 @@ struct XRCaptureView {
     XrFovf fov;
 };
 enum class XRFrameFailure : uint8_t { None, Prepare, Tracking, SceneResidency, GraphResidency, Render };
+enum class SoilProjectorMode : uint8_t { None, Mud, Snow };
 struct XRFrame {
     std::array<XRShotHand,HandCount> shotHands{};
     std::array<std::optional<Pose>,HandCount> glovePoses{};
     std::array<RelativePoint,HandCount> gloveLow{};
-    WorldPoint marineEmitter{}; // world metres until late stereo locate
-    std::array<XMFLOAT4,11> marineFx{}; // palms, torch, wake and sediment sources
     RightHandTool rightTool{RightHandTool::Empty};
     SoilProjectorMode soilProjectorMode{SoilProjectorMode::None};
-    std::optional<Pose> shovelPose;
-    bool shovelLoaded{};
-    XMFLOAT3 shovelColor{};
     std::optional<Pose> toolExit;
-    RelativePoint toolExitLow{};
-    std::optional<std::array<XMFLOAT3,4>> urbanFootprint;
-    bool urbanFootprintValid{};
     bool earthInHand{};
     bool headLockedDiagnostic{};
     Pose stableHead{}; // physical head, in the same immersion-mapped space as gameplay
@@ -89,6 +82,7 @@ struct XRFrame {
     std::array<XMFLOAT4,HandCount*2u> organicHandPulses{};
     std::array<XMFLOAT4,HandCount> organicStrokeStart{},organicStrokeEnd{};
     bool begun{},render{},ready{},tracked{},submitted{},captureOnly{},headValid{};
+    bool toggleCompositionDepth{}; // live ground-vehicle diagnostic request
     XRFrameFailure presentationFailure{XRFrameFailure::None};
     uint64_t presentationFence{}; // Direct queue completion of this stereo pair (D3D12).
     uint32_t color{},depth{},viewCount{};

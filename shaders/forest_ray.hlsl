@@ -28,11 +28,11 @@ cbuffer ForestRayFrame:register(b0){
     float4 illumination; // x lunar visibility, w ambient
     float4 flora,traceOrigin;
     float4 fogAir,fogOptics; // radial up/height; strength, altitude
+#ifdef OASIS_FOREST_SPOM
     uint4 spomNormal,spomHeight,spomHero;
     float4 spomBlend;
     float4 spomMaterial; // x: source-derived moss displacement amplitude, metres
-    uint4 fireIds;
-    float4 fireState[2];
+#endif
 };
 RaytracingAccelerationStructure forest:register(t0);
 StructuredBuffer<Geometry> geos:register(t1);
@@ -46,42 +46,6 @@ StructuredBuffer<uint> groupGeometry:register(t8);
 StructuredBuffer<Surface> materials:register(t9);
 StructuredBuffer<float3> renderCenters:register(t10);
 RWStructuredBuffer<uint> hitSamples:register(u0);
-// Nearest botanical axis in assembly space, shared by both eyes and all
-// resident cluster cuts. Escape offsets skip entire uncompetitive subtrees.
-StructuredBuffer<float4> fireWood:register(t11);
-float FireDistance(float3 p,uint root){
-    uint cursor=root,end=uint(fireWood[root].w);
-    float best=1.e20,arc=0;
-    [loop]while(cursor<end){
-        float4 lo=fireWood[cursor],hi=fireWood[cursor+1];
-        float3 outside=max(0,max(lo.xyz-p,p-hi.xyz));
-        if(dot(outside,outside)>best*best){cursor=uint(lo.w);continue;}
-        cursor+=2;
-        [loop]for(uint k=0;k<uint(hi.w);++k){
-            float4 a=fireWood[cursor],b=fireWood[cursor+1],path=fireWood[cursor+2];
-            cursor+=3;
-            float3 axis=b.xyz-a.xyz;
-            float t=saturate(dot(p-a.xyz,axis)*path.w);
-            float error=abs(length(p-a.xyz-t*axis)-lerp(a.w,b.w,t));
-            if(error<best){
-                best=error;
-                arc=path.x+abs(t-path.y)*path.z;
-            }
-        }
-    }
-    return arc;
-}
-// Anisotropic charcoal plates in bark metres. The same recessed seams
-// control SPOM intersections, pigment and the aperture over hot embers.
-float CoalSeam(float2 uv,float pixel){
-    float2 q=uv*float2(18.3,7.2);
-    q+=.14*sin(q.yx*float2(2.3,1.1)+sin(q*1.7))+.036*sin(q.yx*9.4+q*6.3);
-    q.y+=.37*sin(floor(q.x)*17.31);
-    float2 seam=abs(frac(q+.5)-.5);
-    float gap=min(seam.x,seam.y*1.9);
-    float w=clamp(pixel*11,.012,.17);
-    return lerp(1-smoothstep(.052-w,.052+w,gap),.15,smoothstep(.009,.035,pixel));
-}
 struct VOut {
     float4 position:SV_Position;
     noperspective float3 ray:TEXCOORD0;
@@ -135,7 +99,7 @@ float BarkMossDepthValue(Texture2D<float> height,Texture2D<float4> pigment,Sampl
 }
 float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
     float2 u1,float2 u2,float3 crossN,float area2,float uvScale,
-    float3 localSmoothNormal,float3 direction,float t,uint eye,float footprint,float gradient,float coal,out float mossOptical){
+    float3 localSmoothNormal,float3 direction,float t,uint eye,float footprint,float gradient,out float mossOptical){
     mossOptical=0.0;
     if(area2<=1e-18||inst.transform.z<=1e-6)return uv;
     uint map=Invalid;float amplitude=0;bool mature=false;
@@ -181,19 +145,6 @@ float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
     // White denotes high points. March from the reference surface inward;
     // interpolate the crossing instead of snapping to a discrete layer.
     const uint steps=32u;
-    [branch]if(coal>0.0){
-        float prevF=-1.0;
-        [loop]for(uint j=0;j<=steps;++j){
-            float depth=float(j)/float(steps);
-            float2 at=uv+shift*depth;
-            float bark=height.SampleLevel(sampler,MappedUV(m.mapping[0],at),lod);
-            float h=lerp(bark,.48+.49*bark-.43*CoalSeam(at,smoothFootprint*uvScale),coal);
-            float f=depth+h-1;
-            if(f>=0)return uv+shift*max(0.0,(float(j)-saturate(f/max(1.e-6,f-prevF)))/float(steps));
-            prevF=f;
-        }
-        return uv+shift;
-    }
     if(mature&&spomMaterial.x>0.0&&m.albedo!=Invalid){
         // Signed depth: start just outside the original reference plane.
         // Moss can rise by the requested millimetres; bare bark keeps its
@@ -239,7 +190,7 @@ float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
     return uv+shift;
 }
 #endif
-struct HitSurface {float3 emission;float4 texel;float3 normal;uint geo;float roughness;float transmission;float f0;};
+struct HitSurface {float4 texel;float3 normal;uint geo;float roughness;float transmission;float f0;};
 HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float t,float3 direction,uint eye,bool shade){
     Cluster cluster=clusters[clusterId];uint4 storage=resident[cluster.group];
     uint geoId=groupGeometry[cluster.group];Geometry geo=geos[geoId];Surface m=materials[geo.a.y];
@@ -265,26 +216,12 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     const bool foliage=geo.b.w!=0;
     const bool living=foliage||geo.pad.x!=0;
     if(living&&dot(normal,direction)>0)normal=-normal;
-    float coal=0,delta=0,heat=0,clock=0;
-    [branch]if(shade&&i.data.y!=0u&&any(i.data.y==fireIds.xy)){
-        uint slot=i.data.y==fireIds.x?0u:1u;
-        float3 local=a.position*weights.x+b.position*weights.y+c.position*weights.z;
-        float4 state=fireState[slot];
-        // Full char is uniform after the last glowing fracture cools.
-        delta=state.x-state.w;
-        [branch]if(delta<2.49){
-            delta=state.x-FireDistance(local,fireIds[slot+2]);
-            delta+=.021*sin(dot(local,float3(31,19,12)))+.012*sin(dot(local,float3(-67,32,43)));
-        }
-        coal=smoothstep(-.06,.12,delta);
-        heat=state.y;clock=state.z;
-    }
 #ifdef OASIS_FOREST_SPOM
     float mossOptical=0.0;
     if(shade&&!living&&geo.alphaMask==0&&m.extra.w==15u)
         uv=BarkSpomUV(m,i,uv,e1,e2,u1,u2,crossN,area2,uvScale,
             a.normal*weights.x+b.normal*weights.y+c.normal*weights.z,
-            direction,t,eye,footprint,gradient,coal,mossOptical);
+            direction,t,eye,footprint,gradient,mossOptical);
 #endif
     float roughness=clamp(m.colorRoughness.w,.04,1);
     float4 texel=float4(m.colorRoughness.rgb,m.opacity.x);
@@ -359,18 +296,15 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));
     // The formerly empty cells carry a separate stable botanical ID range.
     // Darker, waxy short grass: appearance only, no additional ray or terrain pass.
-    const bool lowGrass=i.data.x==OASIS_FOREST_GRASS_MODEL&&(i.data.w&0x80000000u)!=0u;
-    if(shade&&i.data.x==OASIS_FOREST_GRASS_MODEL&&fogOptics.w< -1.5f&&(i.data.w&63u)==21u){
+    const bool lowGrass=i.data.x==14u&&(i.data.w&0x80000000u)!=0u;
+    if(shade&&i.data.x==14u&&fogOptics.w< -1.5f&&(i.data.w&31u)==21u){
         const float luma=dot(texel.rgb,float3(.23,.66,.11));
         float ripe=saturate(.83f*a.position.y+.22f);
         texel.rgb=lerp(float3(.24,.15,.047),float3(.78,.54,.19),ripe)*clamp(luma*3.1f,.31,1.36);
         roughness=.78f;
-    }else if(shade&&i.data.x==OASIS_FOREST_GRASS_MODEL&&fogOptics.w!=-1.f){
+    }else if(shade&&i.data.x==14u&&fogOptics.w>=0.f){
         uint rgb=0;
-        switch(i.data.w&63u){
-#define BIOME(id,color,bed) case (32+id): rgb=color; break;
-#include "../src/core/EarthBiomes.inc"
-#undef BIOME
+        switch(i.data.w&31u){
 #define COVER(id,name,color,bed) case id: rgb=color; break;
 #include "../src/core/EarthCover.inc"
 #undef COVER
@@ -380,24 +314,10 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
         const float3 stem=ForestAnchor(i)+ForestRotate(i,local*ForestScale(i));
         const float gust=sin(dot(stem,float3(.57f,.21f,.31f))-2.f*fogOptics.z);
         const float grain=clamp(3.f*dot(texel.rgb,float3(.25,.65,.10)),.42,1.34);
-        texel.rgb=lerp(tint*tint,float3(.41,.29,.14),saturate(fogOptics.w))*grain*(1.f+.085f*gust);
+        texel.rgb=lerp(tint*tint,float3(.41,.29,.14),fogOptics.w)*grain*(1.f+.085f*gust);
     }else if(lowGrass&&shade){texel.rgb*=float3(.64,.78,.59);roughness=min(roughness,.34);}
     HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;
     result.roughness=roughness;result.transmission=living?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;
-    result.emission=0;
-    [branch]if(coal>0){
-        float seam=living?0:CoalSeam(uv,footprint*uvScale);
-        float fleck=.5+.5*sin(dot(uv,float2(43,21))+sin(uv.y*37));
-        float pulse=.84+.16*sin(clock*5.7+fleck*7+uv.y*11);
-        float rim=1-smoothstep(.03,.19,abs(delta-.08));
-        float deep=1-smoothstep(.14,2.45,delta);
-        float3 carbon=(.011+.055*texel.rgb+.012*fleck)*(1-.72*seam);
-        result.texel.rgb=lerp(texel.rgb,carbon,coal);
-        result.transmission*=1-coal;
-        result.roughness=lerp(roughness,.47+.32*seam+.12*fleck,coal);
-        float fire=heat*pulse*coal;
-        result.emission=fire*(rim*float3(2.6,.29,.012)+seam*deep*float3(5.7,1.12*deep,.042));
-    }
     result.f0=lowGrass?.065:clamp(m.opticalPolicy.y,.02,.08);return result;
 }
 // Trace only the direct term. Use the same resident cluster geometry and
@@ -483,7 +403,7 @@ Primary TracePrimary(VOut i){
     float visibility=1.f;
     [branch]if(params.y>0.f&&(diffuse>0.f||specular>0.f))
         visibility=BotanicalVisibility(ray.Origin+direction*t,L,length(toLight),t,eye);
-    float3 color=h.emission+h.texel.rgb*ambient+visibility*direct*(h.texel.rgb*diffuse+specular);
+    float3 color=h.texel.rgb*ambient+visibility*direct*(h.texel.rgb*diffuse+specular);
     // Same finite reverse-Z projection as XR.cpp, evaluated in view space.
     // RayT is a distance; viewZ converts it to the camera's forward depth.
     float z=t*viewZ;

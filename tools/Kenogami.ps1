@@ -22,13 +22,13 @@ function Add-KenoLabel($text,$y,$size) {
     $form.Controls.Add($label)
 }
 Add-KenoLabel 'K E N O G A M I     /     Terrain VR' 20 16
-Add-KenoLabel 'Départ à pied sur la plage ouest du lac Kénogami.' 64 10
+Add-KenoLabel 'Le lancement normal ouvre le chantier entre deux lacs.' 64 10
 $rows = @(
     @{Id='chantier';Text='Chantier   /   Pépine automatique et sable'},
     @{Id='bassin';  Text='01     Rivière   /   Barrage et vol à 2 km en aval'},
     @{Id='champs';  Text='02     Champs   /   Cultures et pâturages'},
     @{Id='boise';   Text='03     Boisés   /   Forêt et lisières cartographiées'},
-    @{Id='plage';   Text='Plage ouest   /   FourTrax et SPX'}
+    @{Id='plage';   Text='Plage et SPX   /   Hors essai hydraulique'}
 )
 $y = 102
 foreach ($row in $rows) {

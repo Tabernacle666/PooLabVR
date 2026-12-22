@@ -40,7 +40,7 @@ void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
     float3 m0=rot[0]*scale,m1=rot[1]*scale,m2=rot[2]*scale;
     // Shear only the vertical column. Every blade stays rooted, including
     // rotated stands. Use a swept front so a newly streamed stand has history.
-    if(enabled&&herdClock.y!=0.f&&i.data.x==OASIS_FOREST_GRASS_MODEL){
+    if(enabled&&herdClock.y!=0.f&&i.data.x==14u){
         float3 p=anchor+renderCenters[ForestPartitionId(i)];
         float x=dot(p,herdX.xyz)+herdX.w,z=dot(p,herdZ.xyz)+herdZ.w;
         const float t=herdClock.w;
@@ -89,8 +89,8 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(valid){
         uint selected=instanceBlas[id];enabled=(selected&0x80000000u)==0;
         blas=blasAddresses[selected&0x7fffffffu];
-        if(instances[id].data.x==OASIS_FOREST_GRASS_MODEL){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
-        if(enabled&&herdClock.y==1.f&&instances[id].data.x==OASIS_FOREST_GRASS_MODEL){
+        if(instances[id].data.x==14u){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
+        if(enabled&&herdClock.y==1.f&&instances[id].data.x==14u){
             const Instance plant=instances[id];
             const float3 p=ForestAnchor(plant)+renderCenters[ForestPartitionId(plant)];
             const float x=dot(p,herdX.xyz)+herdX.w,z=dot(p,herdZ.xyz)+herdZ.w;
@@ -111,7 +111,7 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(valid){
         uint2 previous=previousBlas[id];changed=any(tagged!=previous);
         rewrite=changed&&(all(previous==0u)||((previous.x^tagged.x)&1u)!=0);
-        if(herdClock.z!=0.f&&enabled&&instances[id].data.x==OASIS_FOREST_GRASS_MODEL){changed=true;rewrite=true;}
+        if(herdClock.z!=0.f&&enabled&&instances[id].data.x==14u){changed=true;rewrite=true;}
     }
     uint slot=0;
     if(rewrite)InterlockedAdd(localWrite,1u,slot);
