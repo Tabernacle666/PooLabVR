@@ -4,7 +4,7 @@ Branche `team/quest3s` issue de `team/vulkan` au commit `65b1392f`. Le casque ex
 
 ## [Rubin · Quest 3S · 120 Hz](rubin/README.md)
 
-Dans le lanceur à jour, choisir **Rubin · Quest 3S → Déployer par USB** pour installer le contre-la-montre de 12 km à côté du portail. Le bouton **Rapport Rubin** récupère les 19 mesures du benchmark. Le bouton Quest 3S habituel conserve le portail et ses réglages à 72 Hz.
+Dans le lanceur à jour, choisir **Rubin · Quest 3S → Déployer par USB** pour installer le contre-la-montre de 12 km à côté du portail. Le bouton **Rapport Rubin** récupère les mesures du tour adaptatif à caméra verrouillée. Le bouton Quest 3S habituel conserve le portail et ses réglages à 72 Hz.
 
 ## Portail · 0.10.0
 

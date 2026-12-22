@@ -468,11 +468,11 @@ struct Headset final : Stereo::Runtime {
 #ifdef OASIS_RUBIN
         if(sample){
             auto& b=game.bench;
-            b.submitted(Museum::clock(),displayHz,{cpuMs+gpu.recordMs,gpu.gpuMs,
-                int(gpu.geometryData.mesh.size()/3+1)},measured.width,measured.height);
+            b.submitted(game.course,Museum::clock(),displayHz,{cpuMs+gpu.recordMs,gpu.gpuMs,
+                int(gpu.geometryData.mesh.size()/3+1),gpu.postMs},measured.width,measured.height);
             if(!b.active){
                 game.cursor=Rubin::Race::Drive;
-                game.message="TEST FINI   "+std::to_string(b.passed)+" / 19 A 120 HZ   /   RAPPORT USB";
+                game.message=b.summary();
             }
         }
 #endif

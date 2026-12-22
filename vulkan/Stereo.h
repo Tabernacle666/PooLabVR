@@ -26,6 +26,7 @@ struct Stereo {
     VkPipelineLayout layout{};
     VkPipeline pipeline{};
     VkImage color{};
+    VkImageView depthView{};
     struct Buffer { VkBuffer handle{}; void* map{}; VkDeviceSize size{}; };
     Buffer geometry, indices, poses, readback;
     VkDeviceSize tail{};
@@ -117,7 +118,7 @@ struct Stereo {
         ok(vkAllocateCommandBuffers(device,&alloc,&cmd),"command buffer");
         if(bits){
             VkQueryPoolCreateInfo qc{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-            qc.queryType=VK_QUERY_TYPE_TIMESTAMP; qc.queryCount=2;
+            qc.queryType=VK_QUERY_TYPE_TIMESTAMP; qc.queryCount=3;
             if(vkCreateQueryPool(device,&qc,nullptr,&queries)==VK_SUCCESS)
                 cleanup.push_back([this]{vkDestroyQueryPool(device,queries,nullptr);});
             else bits=0;
@@ -240,6 +241,7 @@ struct Stereo {
             at[k].stencilLoadOp=VK_ATTACHMENT_LOAD_OP_DONT_CARE; at[k].stencilStoreOp=VK_ATTACHMENT_STORE_OP_DONT_CARE;
             at[k].finalLayout=k?VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL:VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         }
+        depthView=views[1];
         VkAttachmentReference rgb{0,at[0].finalLayout},depth{1,at[1].finalLayout};
         VkSubpassDescription sub{};
         sub.colorAttachmentCount=1; sub.pColorAttachments=&rgb; sub.pDepthStencilAttachment=&depth;

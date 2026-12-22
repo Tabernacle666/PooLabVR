@@ -10,7 +10,7 @@ struct Race {
     Seat seat;
     Input prev{};
     Console panel;
-    enum Item {Drive,Palette,Background,Filter,Music,Scale,Glaze,Trial,Restart,Quit,Count};
+    enum Item {Drive,Palette,Background,Filter,Music,Scale,Glaze,FX,Trial,Restart,Quit,Count};
     int cursor{},palette{},filter=1;
     Quality options;
     bool menu=true,music=true,stick{},quit{},started{},dirty{},error{};
@@ -28,6 +28,8 @@ struct Race {
         if(in>>p>>b>>f>>m>>s>>l>>record&&p>=0&&p<4&&b>=0&&b<3&&f>=0&&f<4
             &&(s==70||s==85||s==100)&&(l==1||l==3)&&record>=0&&record<=433){
             palette=p;filter=f;music=m;options={s,b,l};player.best=record;
+            int fx;
+            if(in>>fx&&(fx==0||fx==4||fx==8||fx==16||fx==32))options.taps=fx;
         }
     }
     void save(){
@@ -40,14 +42,14 @@ struct Race {
         };
         if(dirty){
             std::ostringstream cfg;
-            cfg<<palette<<' '<<options.sky<<' '<<filter<<' '<<music<<' '<<options.scale<<' '<<options.layers<<' '<<player.best;
+            cfg<<palette<<' '<<options.sky<<' '<<filter<<' '<<music<<' '<<options.scale<<' '<<options.layers<<' '<<player.best<<' '<<options.taps;
             write("rubin.cfg",cfg.str());dirty=false;
         }
         if(bench.dirty){write("rubin.csv",bench.csv);bench.dirty=false;}
     }
     void pause(){
         last=0;
-        if(bench.active)bench.reset();
+        if(bench.active)bench.pause();
         else menu=true;
     }
     void change(int dir){
@@ -59,6 +61,11 @@ struct Race {
         case Music:music=!music;break;
         case Scale:options.scale=70+((options.scale-70)/15+dir+3)%3*15;break;
         case Glaze:options.layers=4-options.layers;break;
+        case FX:{
+            constexpr int choices[]={0,4,8,16,32};
+            for(int i=0;i<5;i++)if(choices[i]==options.taps){options.taps=choices[(i+dir+5)%5];break;}
+            break;
+        }
         default:break;
         }
     }
@@ -102,7 +109,7 @@ struct Race {
             if(player.lap!=lap)dirty=true;
         }
         prev=in;
-        ship=bench.active?bench.replay():player;
+        ship=bench.active?bench.pilot:player;
     }
     static std::string timer(double t){
         if(!t)return "--:--.---";
@@ -128,15 +135,17 @@ struct Race {
             std::string labels[]={started?"REPRENDRE":"PILOTER",std::string("PALETTE   ")+palettes[palette],
                 std::string("FOND      ")+skies[options.sky],std::string("AIGUS     ")+filters[filter],
                 music?"MUSIQUE   ON":"MUSIQUE   OFF","RESOLUTION  "+num(options.scale)+" %",
-                "VERRE       "+num(options.layers)+" X","BENCHMARK   120 HZ","RECOMMENCER","QUITTER"};
+                "VERRE       "+num(options.layers)+" X",
+                options.taps?"POSTFX      "+num(options.taps):"POSTFX      OFF",
+                "BENCHMARK   12 KM","RECOMMENCER","QUITTER"};
             for(int i=0;i<Count;i++){
-                int x=25+i/5*525,y=57+(i%5)*29;
-                if(i==cursor)c.rect(x-4,y-3,500,26,0xff87305c);
+                int x=i<5?25:550,y=54+(i<5?i:i-5)*26;
+                if(i==cursor)c.rect(x-4,y-3,500,25,0xff87305c);
                 c.text(x+8,y,i==cursor?"> "+labels[i]:labels[i],i==cursor?white:mint,3);
             }
             std::string help="STICK HAUT / BAS    < > REGLER    A VALIDER    B REPRENDRE";
             if(cursor==Drive)help="RT GAZ   LT FREIN   STICK VIRER   GRIPS AEROFREINS   A GAZ AUTO   B PAUSE";
-            if(cursor==Trial)help="19 TESTS / VUE FIXE / B OU Y ARRETER";
+            if(cursor==Trial)help="1 TOUR / 24 SECTEURS / VUE FIXE / B OU Y ARRETER";
             c.center(540,227,error?"ERREUR ECRITURE":!message.empty()&&cursor==Drive?message:help,white,2);
         }else{
             c.pixels.fill(0);

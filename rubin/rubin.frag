@@ -43,7 +43,20 @@ void main(){
     float type=id.x;
     vec3 dye=mix(a,b,clamp(id.y,0.,1.));
     float depth=length(ray);
-    if(type<=2.){
+    if(type>=8.){
+        vec3 n=normalize(normal);
+        vec3 r=reflect(v,n);
+        float fresnel=pow(1.-min(1.,abs(dot(n,v))),3.);
+        float ribbon=exp(-28.*abs(r.y-.38+.21*r.x));
+        float trim=exp(-52.*abs(r.x+.24*sin(r.z*6.+t)));
+        vec3 coat=mix(dye*.46,vec3(.92,.82,.72),.25+.22*r.z);
+        if(type==9.)coat=vec3(.008,.016,.054)+b*.11;
+        if(type==10.)coat=vec3(.046,.034,.067);
+        vec3 light=coat*(.22+.88*max(n.y,-.22*n.y))+.24*fresnel*b;
+        light+=ribbon*vec3(.92,.91,1.)+trim*(.28+.25*b);
+        light+=.27*a*pow(max(0.,-r.y),4.);
+        pixel=vec4(light,1.);
+    }else if(type<=2.){
         vec3 n=normalize(normal);
         float rim=pow(max(0.,1.-abs(dot(n,v))),3.);
         vec3 r=reflect(v,n);
@@ -53,8 +66,8 @@ void main(){
         pixel=vec4(c+rim*b*.35+spec*vec3(1.,.93,1.)*.9,1.);
     }else if(type<=4.){
         float pulse=.8+.2*sin(t*5.);
-        if(type==4.)dye=mix(b,vec3(1.,.25,.02),min(1.,board.row[6].w*4.));
-        pixel=vec4(mix(dye,vec3(1),type==3.?.30:.51)*pulse,type==3.?1.:.67);
+        if(type==4.)dye=mix(vec3(.03,.31,1.),vec3(.53,1.,1.),id.y);
+        pixel=vec4(mix(dye,vec3(1),type==3.?.30:.24)*pulse,type==3.?1.:.83);
     }else if(type==5.){
         float x=uv.x,s=uv.y;
         float edge=abs(x)/16.;
@@ -74,7 +87,16 @@ void main(){
         if(mod(s,12000.)<4.){
             c=mix(ink,vec3(.65,.9,1.),mod(floor(s*.5)+floor(x*.5),2.));alpha=.78;
         }
-        pixel=vec4(c,alpha);
+        // Refractive edge bands, embedded beads, and the shadow of the hull.
+        float rail=abs(x)-13.;
+        float bead=length(vec2(rail,mod(s,8.)-4.));
+        c+=mix(a,b,step(0.,x))*(.54*stripe(bead-.37,.09)+.36*stripe(rail,.04));
+        c+=.16*pow(max(0.,sin(x*3.2+sin(s*.46-t))),10.)*smoothstep(9.,15.,abs(x));
+        vec2 under=vec2(x-board.row[8].y,s-board.row[8].z);
+        float shadow=exp(-dot(under*vec2(.53,.31),under*vec2(.53,.31)));
+        float wash=length(vec2(abs(under.x)-.97,(under.y+3.3)*.4));
+        c=c*(1.-.82*shadow)+b*exp(-wash*2.)*(.22+.6*min(1.,board.row[6].w*4.));
+        pixel=vec4(c,max(alpha,.93*shadow));
     }else if(type==6.){
         float f=.5+.5*sin(uv.x+sin(.28*uv.y+t)+t+id.y*8.);
         pixel=vec4(mix(a,b,f)*f,.28);

@@ -1,10 +1,10 @@
-# Rubin · Prisme
+# Rubin 1.1 · Prisme
 
 Dans le lanceur sur `integration`, utiliser **Lanceur → Pull | Compile | Restart** puis **Rubin · Quest 3S → Déployer par USB**. Fermer Quest Link et accepter le débogage USB. Débrancher dès que le menu Rubin apparaît. Pour rejouer sans PC, sélectionner Rubin dans les sources inconnues. Le paquet autonome `com.oasis.rubin.quest3s` garde ses propres réglages et son record.
 
 ![Galerie de Prisme, vue gauche du rendu Vulkan hors casque](Prisme.webp)
 
-Vue gauche du test de rendu Vulkan sur ordinateur, palette Lagon et fond Kaléidoscope.
+Vue gauche du test de rendu Vulkan sur ordinateur, palette Grenadine et fond Aurore.
 
 ## Contre-la-montre
 
@@ -23,30 +23,47 @@ Prisme mesure 12 km sur l’axe de la piste, dénivelé compris. Le vaisseau sui
 
 Quatre palettes, trois fonds et une ou trois couches de verre. Le filtre agit sur l’ensemble du mix stéréo à 48 kHz. Choix libre ou deux étages passe-bas réglés à 8, 4 ou 2 kHz. La séquence musicale originale tourne à 144 BPM.
 
-## Mesure sur le Quest 3S
+Le menu **PostFX** règle le halo et la traînée de vitesse périphérique. Choisir OFF pour rendre directement dans les images OpenXR, ou 4, 8, 16 ou 32 échantillons par pixel. Les deux yeux utilisent des couches d’image séparées. Le tableau de bord est dessiné après les effets.
 
-Le menu indique la fréquence courante lue auprès d’OpenXR. Rubin demande 120 Hz à chaque démarrage de session si le casque le propose. Le budget est de 8,33 ms par paire stéréo. La fréquence du panneau seule ne garantit pas la cadence du jeu.
+## Benchmark 12 km
 
-Choisir **Benchmark** puis A. Le test reprend l’espace VIEW du musée et conserve l’écart des yeux. La tête ne change ni l’angle ni la position de la caméra dans le jeu pendant le test. Le mouvement, les animations et la palette sont identiques à chaque reprise. Le chrono de course reste arrêté. En cas de perte de focus, la mesure du palier en cours repart à zéro.
+Lancer **Benchmark 12 km → A**. La caméra suit le vaisseau dans l’espace VIEW d’OpenXR avec l’écart stéréo du casque. Sa position et son orientation dans la course restent indépendantes des mouvements de tête. Le pilote utilise les mêmes commandes, la même physique et les mêmes bandes jaunes qu’en jeu. La progression est fixée à un pas de 1/120 s par image soumise. À 120 images/s, le tour dure environ 40,3 s. Un décrochage allonge le temps réel du test. Le tour du joueur et son record restent intacts.
 
-- 70, 85 et 100 % de la résolution recommandée par axe, chacun avec Nuit, Aurore et Kaléidoscope, puis une ou trois couches pour chaque fond.
-- Le palier 19 reprend le premier pour révéler une dérive éventuelle.
-- 90 images de stabilisation puis 300 intervalles mesurés par palier, environ 62 secondes au total à 120 images/s. Une charge plus lourde allonge la durée.
+La course se poursuit pendant les changements de réglages. Les **24 secteurs de 500 m** alternent entre trois profils. Chacun revient tous les 1 500 m, au même endroit du motif des galeries. Les pentes et les virages varient. Comparer les mesures d’un même secteur entre deux versions en vérifiant aussi la combinaison utilisée.
 
-Rebrancher et choisir **Rapport Rubin**. Le lanceur copie le dernier rapport dans `.oasis-local/quest3s-rubin.csv`. Chaque palier terminé remplace atomiquement le fichier dans le casque. B ou Y conserve une ligne partielle.
+| Profil | Fond | Verre | Départ |
+| --- | --- | --- | --- |
+| 0 | Aurore | 1 couche | 100 % |
+| 1 | Kaléidoscope | 1 couche | 85 % |
+| 2 | Kaléidoscope | 3 couches | 85 % |
+
+Chaque profil cherche séparément sa limite. Une fois à 100 %, la passe de post-traitement s’active et augmente de 4 à 256 échantillons par pixel tant que les mesures le permettent. En cas de saturation, le prochain essai de ce profil conserve d’abord les effets en réduisant la résolution à 85 %, puis à 70 % si nécessaire. Le banc réessaie ensuite une charge supérieure si la cadence revient. Le niveau effectivement atteint dépend du casque. La fin du tour ne vaut pas preuve de saturation.
+
+Les 24 premières images de chaque secteur stabilisent la mesure. Si le casque perd le suivi ou le focus, le pilote s’immobilise. La reprise exclut à nouveau 24 images, sans rejouer la distance parcourue. B ou Y interrompt le tour et conserve le rapport partiel.
+
+### Lire le rapport
+
+À l’arrivée, rebrancher le casque et cliquer sur **Rapport Rubin** dans le lanceur à jour. Le fichier local est `.oasis-local/quest3s-rubin.csv`. Le format `RUBIN_02` remplace le rapport du test précédent. Le casque actualise le rapport à la fin de chaque secteur. La première et la dernière distance mesurées aux limites des secteurs sont arrondies au millimètre. Le franchissement peut dépasser la limite d’un pas de simulation, sauf à l’arrivée fixée à 12 000 m.
 
 | Colonne | Lecture |
 | --- | --- |
-| min_hz, max_hz | Fréquence du casque lue pendant la mesure. Zéro indique une lecture indisponible |
-| fps, late | Soumissions applicatives par seconde et intervalles supérieurs à 12,5 ms |
-| p95_ms, p99_ms, worst_ms | Intervalles entre retours de xrEndFrame, y compris les attentes |
-| cpu95_ms | Préparation, géométrie, copie et soumission, hors attente de la chaîne d’images et de la clôture GPU |
-| gpu95_ms | Horodatages Vulkan, cellule vide si indisponibles |
-| triangles_eye | Médiane des triangles envoyés par œil |
-| verdict | ok pour 119,5 à 120,5 Hz, au moins 119 soumissions/s et trois retards au maximum. slow pour une cadence insuffisante, rate pour une fréquence hors cible ou inconnue, cancel pour une interruption |
+| profile, level, scale, sky, layers, fx_taps | Profil, niveau, résolution par axe en %, fond, couches et échantillons de post-traitement par pixel |
+| min_hz, max_hz | Fréquence de l’écran lue auprès d’OpenXR. Zéro indique une lecture indisponible |
+| frames, seconds, fps, late | Intervalles mesurés entre retours de xrEndFrame, durée, soumissions par seconde et intervalles supérieurs à 12,5 ms |
+| p95_ms, p99_ms, worst_ms | Intervalles de soumission, attentes comprises |
+| cpu95_ms | Préparation, géométrie, copie et soumission, hors attentes de la chaîne d’images et de la clôture GPU |
+| gpu95_ms, post95_ms | Temps GPU total et portion de fin après la scène, post-traitement inclus. La portion est comprise dans le total. Cellule vide si indisponible ou effet désactivé |
+| triangles_eye, pauses | Médiane des triangles envoyés par œil et interruptions cumulées |
+
+Rubin demande 120 Hz. La cible correspond à 8,33 ms par paire stéréo. Le rapport mesure la cadence de soumission de l’application, sans compteur de présentation du compositeur.
+
+- **ok** exige entre 119,5 et 120,5 Hz pour tout l’échantillon, au moins 119 soumissions/s et au plus 1 % de retards.
+- **saturated** exige cette même fréquence du casque et moins de 117 soumissions/s dans chacune des deux moitiés du secteur. Chaque moitié doit aussi contenir au moins 3 % de retards ou une majorité d’intervalles supérieurs à 1/117 s.
+- **marginal** désigne un résultat entre ces deux verdicts. Examiner le CPU, le GPU et les intervalles pour localiser la limite.
+- **rate** signale une fréquence hors cible ou inconnue, **short** moins de 80 intervalles exploitables et **cancel** un arrêt manuel.
 
 ## Construction
 
 Avec les dépendances Android du projet, lancer `python android/package.py --rubin`. Le résultat est `build/Rubin.apk`. Conserver la clé de test locale `~/.android/rubin-test.p12` ou définir `RUBIN_DEBUG_KEY` pour signer les mises à jour. La clé privée reste hors du dépôt. Les shaders sont fournis en SPIR-V et se régénèrent avec `python nacre/build_shaders.py` et les shader-tools du NDK dans PATH.
 
-Le test `tests/rubin.cpp` se compile seul en C++20. Le test hors casque `tests/rubin_render.cpp` utilise les en-têtes Vulkan, volk et meshoptimizer du projet et se lie avec volk. Arguments facultatifs dans l’ordre distance en mètres, fond de 0 à 2 et palette de 0 à 3. Sans argument, il affiche le menu.
+Le test `tests/rubin.cpp` se compile seul en C++20. Le test hors casque `tests/rubin_render.cpp` utilise les en-têtes Vulkan, volk et meshoptimizer du projet et se lie avec volk. Arguments facultatifs dans l’ordre distance en mètres, fond de 0 à 2, palette de 0 à 3, échantillons PostFX et couches de verre. Sans argument, il affiche le menu. Avec `--lap`, il soumet les deux yeux sur tout le circuit à 128 × 128 par œil. L’horloge synthétique permet de tester tous les niveaux sur un rendu logiciel. Seul le rapport du casque mesure les performances du Quest.
