@@ -663,7 +663,16 @@ class SurfaceSupply {
             for(const auto& b:product.batches)
                 if(!b.vertices.empty())catalogue_[key].push_back(registerBatch(b));
         }
-        m.skin.resize(m.vertices.size());
+        // The appended catalogue is rigid. The deformation shader only
+        // reads influences for ranges with bones, using their original indices.
+        // Keep aliases intact and do not manufacture skin for terrain pages.
+        size_t end=1;
+        for(size_t i=0;i<m.motions.size();++i)if(m.motions[i].boneCount){
+            const auto& r=m.ranges.at(i);
+            end=std::max(end,size_t(r.firstVertex)+r.vertexCount);
+        }
+        if(end>m.skin.size()&&end>1)Fail("Missing bone weights in the terrain scene");
+        m.skin.resize(end);
         pages_=catalogue_;
         char line[192];
         std::snprintf(line,sizeof(line),"mg2_terrain catalogue_pages=%zu source_triangles=%zu step_m=%.0f\r\n",

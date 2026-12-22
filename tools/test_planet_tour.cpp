@@ -23,6 +23,7 @@ int main(int argc,char** argv){
     Sweni::visit=FirstPlanetReception=true;Lamar::population=218000;
     const Planet body{{-.156918,.582524271-Planet::Radius,160.481}};
     const PlanetSurface surface{body,5000.};
+    double worst=0.;
     unsigned errors=0;
     unsigned visited=0,leg=Tour::Beach;
     for(unsigned i=0;i<Tour::Stops;++i,leg=Tour::Next(leg)){
@@ -66,6 +67,7 @@ int main(int argc,char** argv){
             assert(count>0&&count<1000000);triangles+=count;
             // MarineComposite supplies the moving surface above the seabed.
             // Check the visible dry relief independently of the flight sampler.
+            if(!at.Water())worst=std::max(worst,std::abs(closest-Tour::height));
             if(!at.Water()&&std::abs(closest-Tour::height)>=1.){
                 const auto c=EarthGeo::Geographic(eye-body.center);
                 std::cerr.precision(10);
@@ -77,6 +79,6 @@ int main(int argc,char** argv){
         std::cout<<"water views "<<water<<" triangles "<<triangles<<std::endl;
     }
     assert(leg==Tour::Beach&&visited==(1u<<Tour::Stops)-1);
-    std::cout<<errors<<" dry centre rays outside the flight tolerance"<<std::endl;
+    std::cout<<errors<<" dry centre rays outside the flight tolerance, worst "<<worst<<" m"<<std::endl;
     return errors?1:0;
 }

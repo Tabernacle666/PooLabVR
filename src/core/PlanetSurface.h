@@ -257,6 +257,16 @@ struct PlanetSurface {
         const auto lower=[&](Node n){
             return origin+WorldPoint{double(n[0])*Step,double(n[1])*Step,double(n[2])*Step};
         };
+        // The hierarchy is addressed on the reference sphere. At elevation
+        // its distance to the eye can exceed the actual clearance by kilometres.
+        // Keep the physical support cell and its immediate seams at contact
+        // resolution while a metre of error is visible at the local surface.
+        bool contactDetail=false;
+        if(EarthFreeRoam()){
+            const auto geo=ActiveEarthAtlas->At(ground-body.center);
+            const double support=geo.NativeWater()?geo.height-geo.Depth():geo.height;
+            contactDetail=Mg2Refine(1.,std::abs(body.Altitude(viewer)-support),projection,1.);
+        }
         const auto base=GpuTileKey::At(body.center-origin,Page);
         int64_t half=Cells;
         while(double(half)*Step<Planet::Radius+Page)half*=2;
@@ -275,13 +285,15 @@ struct PlanetSurface {
         const auto visit=[&](auto&& self,Node n)->void{
             const double side=double(n[3])*Step;
             const auto lo=lower(n);
-            if(Distance2(Nearest(ground,lo,side)-ground)>reach*reach||!Intersects(lo,side))return;
+            const double footprint2=Distance2(Nearest(ground,lo,side)-ground);
+            if(footprint2>reach*reach||!Intersects(lo,side))return;
             if(n[3]==Cells&&owners.contains(n))return;
             const auto depth=(Nearest(viewer,lo,side)-viewer).Length();
             // Sphere sagitta at the cell diagonal. Also measure actual atlas
             // relief against linear interpolation along the three axes.
             const double sag=3.*side*side/(8.*Planet::Radius);
-            bool refine=n[3]>Cells&&split.contains(n);
+            bool refine=(n[3]>Cells&&split.contains(n))||
+                (n[3]>1&&contactDetail&&footprint2<=Step*Step);
             if(n[3]>1&&!refine){
                 refine=Mg2Refine(sag,depth,projection,1.);
                 if(!refine&&EarthFreeRoam()){

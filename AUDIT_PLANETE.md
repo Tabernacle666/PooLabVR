@@ -1,6 +1,6 @@
 # OASIS · État de la planète au 22 décembre 2026
 
-**Candidat commun du 22 décembre.** La plage ouest de Kénogami reste le départ à pied. Les vérifications ci-dessous portent sur le code et les données terrestres. La boucle des sept visites est en essai. Trois points de survol sortent de la tolérance. La cadence en casque reste à mesurer.
+**Candidat commun du 22 décembre.** La plage ouest de Kénogami reste le départ à pied. Les vérifications ci-dessous portent sur le code et les données terrestres. La boucle des sept visites est en essai. Les sept vols passent le contrôle de hauteur. La cadence en casque reste à mesurer.
 
 ## Ce qui a avancé
 
@@ -37,16 +37,9 @@ Les sept lieux retenus sont Lamar, Sweni, Mac-Mac, la baie des Fidji, le lac Ké
 1. **Ponts et terre ferme.** Inspecter la chaussée depuis la voiture et la coque. La longueur et la hauteur des ouvrages résultent du tracé de jeu et du relief de l’atlas. Le contrôle de hauteur ne prouve ni la navigabilité de chaque passe ni la qualité visuelle des structures.
 2. **Chantier des Forges.** Le montage séparé garde douze piles sur 10 000 m² et le test de gravier et de sable conserve le volume. La combustion reste liée aux deux arbres. Vérifier les coordonnées des foyers et leurs effets dans le même environnement graphique que le reste de la planète.
 3. **Boucle en essai.** Départ à pied sur la plage ouest de Kénogami. B à proximité d’une étape reprend la commande de Faune. Le circuit passe par Sweni, Lamar, les Fidji, le boulevard de Montréal, Mac-Mac et le stationnement de la traversée canadienne, puis rejoint la plage. Le volant, la nage et l’embarquement restent hors de la commande de visite. Le parcours reprend les six secondes de Faune et laisse le joueur explorer entre les vols. Vérifier les commandes, la lumière, la météo et les retours en casque.
-4. **Écart de survol.** Sur 2 856 positions, les sept arrivées sont sèches et le point de vue suit la référence physique à 100 m. Trois rayons centraux dépassent le mètre de tolérance entre la surface de contact et la coupe de rendu. Le test de Sweni vers Lamar passe toujours avec 0,485 m d’écart maximal. Le test étendu échoue sur ces trois points.
+4. **Survol.** Les sept arrivées sont sèches. Sur 2 856 positions, la caméra suit la référence physique à 100 m. Pour les trois écarts trouvés autour de Mac-Mac, MG2 évaluait la distance jusqu’à la sphère de référence. Il évalue désormais la visibilité d’un mètre d’écart à l’altitude locale et conserve la résolution du sol physique sous la caméra. L’écart des rayons centraux sur terre est inférieur au millimètre. Le contrôle indépendant Sweni vers Lamar donne 0,1443 m au maximum en incluant les vagues.
 
-| Trajet | Échantillon | Latitude | Longitude | Distance à la coupe de rendu |
-|---|---:|---:|---:|---:|
-| Boulevard vers Mac-Mac | 403 | −24,524767 | 30,200107 | 102,215 m |
-| Mac-Mac vers le stationnement | 6 | −24,524848 | 30,200526 | 102,396 m |
-| Mac-Mac vers le stationnement | 77 | −14,618638 | 18,724525 | 101,497 m |
-
-**Mémoire du trajet.** Le test CPU des sept arcs dénombre 3 216 235 triangles avant ajout des tabliers et découpe des emprises. Au format actuel du catalogue, cela représente environ 368 Mio de sommets et 589 Mio de données de squelette pour des surfaces rigides, hors indices. Ce calcul ne mesure pas la résidence GPU. Examiner la copie intégrale des poids dans GraphicsSetup et le partage des coupes avant la réception.
-
+**Mémoire du trajet.** Le test CPU des sept arcs dénombre 3 403 243 triangles avant ajout des tabliers et découpe des emprises. Le catalogue de terrain rigide cesse de réserver 64 octets de poids de squelette par sommet, soit environ 623 Mio pour ces coupes seules. Ce calcul ne mesure pas la résidence GPU. Les sommets, indices et maillages des sept liaisons restent à mesurer en jeu.
 
 ## Raccords visuels et géographiques
 
@@ -83,7 +76,7 @@ Avec l'atlas du dépôt décompressé, lancer depuis la racine en définissant `
 
 ```sh
 python tools/g27/test.py
-# Reproduction du blocage, code de sortie 1 pour trois écarts
+# Survol, arrivée et concordance entre le relief et les contacts
 g++ -std=c++20 -O2 -Isrc/app -Isrc/core tools/test_planet_tour.cpp -o /tmp/test_planet_tour && /tmp/test_planet_tour "$ATLAS"
 for t in montreal_parking bridge_ends urban_pool urban_pavement urban_services lake_depth planet_sites aventure earth_flora earth_crust earth_material_cut kenogami_trip kenogami_works kenogami_river marine_planet marine_geometry earth_arrival sweni_site sweni_life lamar fauna_flight resident_rigs spx_berth
 do
