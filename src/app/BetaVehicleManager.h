@@ -610,7 +610,7 @@ public:
         return owns;
     }
     void TrackingChanged(TrackingEvent e){for(const auto& slot:slots_)slot->TrackingChanged(e);}
-    void UpdateAudio(bool enabled,const FrameInput* listener,bool outside,const AtmosphereSettings* settings){
+    void UpdateAudio(bool enabled,const FrameInput* listener=nullptr,bool outside=false,const AtmosphereSettings* settings=nullptr){
         for(const auto& slot:slots_){
             float gain=1.f;
             if(listener&&EarthFreeRoam()&&!slot->Mounted()){

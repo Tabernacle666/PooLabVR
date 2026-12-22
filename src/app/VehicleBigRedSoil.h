@@ -433,9 +433,9 @@ public:
                     f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
                 r=Matter::StepSoilWheel(*patch_,material_,wheel_[i],center,f.heading,
                     contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope);
-                if(s.fourWheel)tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
+                tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
                     Radius(i),contactLength,r.sinkageM,std::abs(along-peripheral)+std::abs(across),
-                    std::abs(along),r.mudLoadN>0.);
+                    std::abs(along),normalLoad>0.);
                 // Compaction work per unit of travel.
                 rolling+=r.mudLoadN*r.sinkageM/((patch_->BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
             }

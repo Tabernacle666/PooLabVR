@@ -20,6 +20,7 @@ namespace OASIS {
 // Shared 10-plant patches, not ten resident routes per patch. The ninth
 // source is a separate fallen trunk; all are ordinary forest mesh sources.
 std::array<WorldObject,9> BuildForestFloorSources(SceneData& scene);
+void InstallForestGroundMaterial(SceneData& scene);
 
 class ForestFloor {
     struct Placement { Pose pose; uint32_t model; XMFLOAT3 scale{OasisSceneUnitsPerMeter,OasisSceneUnitsPerMeter,OasisSceneUnitsPerMeter}; uint64_t identity{}; };
