@@ -484,6 +484,9 @@ endif()
 add_library(SocialBullet STATIC "${BULLET_SRC}/btLinearMathAll.cpp" "${BULLET_SRC}/btBulletDynamicsAll.cpp" "${BULLET_SRC}/btBulletCollisionAll.cpp")
 target_include_directories(SocialBullet SYSTEM PUBLIC "${BULLET_SRC}")
 if(MSVC)
+    # btLinearMathAll includes btVector3.h before btVector3.cpp defines this on Windows.
+    # Expose the SIMD constructors consistently to Bullet and its OASIS consumers.
+    target_compile_definitions(SocialBullet PUBLIC BT_USE_SSE_IN_API=)
     target_compile_options(SocialBullet PRIVATE /bigobj /arch:AVX2)
 endif()
 target_link_libraries(OASIS PRIVATE SocialBullet Core xinput9_1_0 xaudio2 nlohmann_json::nlohmann_json meshoptimizer)
