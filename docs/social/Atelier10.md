@@ -1,6 +1,6 @@
 # Atelier Lara 10
 
-Sur team/social, Pull → Compiler → Jouer ou run.bat après compilation. La compilation récupère les sources C++ Bullet par archive vérifiée, sans environnement Python au lancement.
+Sur team/social, Pull → Compiler → Jouer ou run.bat après compilation. La compilation utilise les sources C++ Bullet de l’archive locale vérifiée, sans environnement Python au lancement.
 
 X alterne debout, accroupi et couché. Y enregistre la vue et R3 active le vol. Le stick droit Quest commande la hauteur en vol.
 

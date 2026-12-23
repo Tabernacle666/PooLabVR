@@ -465,16 +465,27 @@ add_executable(OASIS WIN32
     src/app/ShuttlePilot.cpp src/app/ShuttleVisuals.cpp src/app/ShuttleWake.cpp src/app/ShuttleAudio.cpp src/core/shuttle/PropulsionVaisseau.cpp
     src/app/DesktopInput.h src/app/DesktopOutput.h)
 target_include_directories(OASIS PRIVATE "${DXC_INCLUDE}" src/app)
-# Standalone Bullet C++ amalgamations. No Python runtime or Bullet demos.
-FetchContent_Declare(social_bullet
-    URL https://files.pythonhosted.org/packages/de/95/b9a98cd4ed948d4f25a7d0b13cb0c1f87e58dc6d113be9e18940641eb25f/pybullet-3.2.7.tar.gz
-    URL_HASH SHA256=042879db8d101ac7590dee475fc6aded508b85fe1273fdbbfde1d88bd200e14f
-    SOURCE_SUBDIR src/no-cmake DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
-FetchContent_MakeAvailable(social_bullet)
-set(BULLET_SRC "${social_bullet_SOURCE_DIR}/src")
+# Exact C++ source subset of pybullet 3.2.7 (SHA256 of original sdist
+# 042879db8d101ac7590dee475fc6aded508b85fe1273fdbbfde1d88bd200e14f).
+# Local also on warm builds where FetchContent is fully disconnected.
+set(_bullet_archive "${CMAKE_CURRENT_SOURCE_DIR}/third_party/Bullet-src.tar.gz")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_bullet_archive}")
+file(SHA256 "${_bullet_archive}" _bullet_hash)
+if(NOT _bullet_hash STREQUAL "cd6abca011139d84ad875339af32ba723461749252cb16285e3863c110d5b409")
+    message(FATAL_ERROR "Incomplete Bullet source archive: ${_bullet_archive}")
+endif()
+string(SUBSTRING "${_bullet_hash}" 0 12 _bullet_version)
+set(BULLET_SRC "${CMAKE_BINARY_DIR}/_deps/bt-${_bullet_version}")
+if(NOT EXISTS "${BULLET_SRC}/.ready")
+    file(MAKE_DIRECTORY "${BULLET_SRC}")
+    file(ARCHIVE_EXTRACT INPUT "${_bullet_archive}" DESTINATION "${BULLET_SRC}")
+    file(TOUCH "${BULLET_SRC}/.ready")
+endif()
 add_library(SocialBullet STATIC "${BULLET_SRC}/btLinearMathAll.cpp" "${BULLET_SRC}/btBulletDynamicsAll.cpp" "${BULLET_SRC}/btBulletCollisionAll.cpp")
 target_include_directories(SocialBullet SYSTEM PUBLIC "${BULLET_SRC}")
-target_compile_options(SocialBullet PRIVATE /bigobj)
+if(MSVC)
+    target_compile_options(SocialBullet PRIVATE /bigobj /arch:AVX2)
+endif()
 target_link_libraries(OASIS PRIVATE SocialBullet Core xinput9_1_0 xaudio2 nlohmann_json::nlohmann_json meshoptimizer)
 add_dependencies(OASIS OASISShaders)
 target_link_options(OASIS PRIVATE /LTCG /INCREMENTAL:NO /OPT:REF /OPT:ICF)

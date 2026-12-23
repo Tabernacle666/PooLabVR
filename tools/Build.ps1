@@ -64,6 +64,8 @@ if(Test-Path -LiteralPath $cache){
         Move-Item -LiteralPath $buildDir -Destination $stale -ErrorAction Stop
     }
 }
+# Recover a cached solution that predates Bullet or failed during regeneration.
+if(-not (Test-Path -LiteralPath (Join-Path $buildDir 'SocialBullet.vcxproj'))){$Reconfigure=$true}
 if($Reconfigure -or $Mode -eq 'Configure' -or -not (Test-Path $cache)){
     $code=Invoke-CMakeLogged @('-S','.','-B','build','-G','Visual Studio 17 2022','-A','x64')
     if($code -ne 0){exit $code}
