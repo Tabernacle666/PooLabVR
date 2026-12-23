@@ -51,6 +51,9 @@ class StandardVrInput {
     void PauseFrame(FrameInput&,const Pose*,XMFLOAT4X4&);
     float heightOffset_{};
     int stance_{3};
+    bool shelter_=false,shelterFlight_=false;
+    uint16_t padPrev_=0;
+    float shelterY_=0.f;
     int64_t nextStanceStep_{};
     TreeClimbing climbing_;
     bool climbingOwnsFrame_{},climbingLanded_{};
@@ -105,6 +108,7 @@ public:
     }
     bool OrganicInside()const noexcept{return tubeInside_;}
     void ExitOrganicTube()noexcept{tubeExitPending_=tubeInside_;}
+    void SetShelter(bool b)noexcept{shelter_=b;}
     void SetBetaPosture(bool enabled)noexcept{betaPostureEnabled_=enabled;}
     void BindClimbing(const SceneData& scene,const WorldRegistry& world){climbing_.Bind(scene,world);}
     bool ClimbingOwnsFrame()const noexcept{return climbingOwnsFrame_;}

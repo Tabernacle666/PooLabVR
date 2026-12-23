@@ -7,6 +7,7 @@
 #include "LocalProfile.h"
 #include "AppSession.h"
 #include <cstdio>
+#include <Xinput.h>
 #include <fstream>
 #include <filesystem>
 #include <algorithm>
@@ -67,7 +68,7 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
     bool advance=input.focused&&locomotionFocused_&&dt>0&&dt<=.25;locomotionFocused_=input.focused;
     if(!advance)return {};
     const bool spaceFlight=!tubeInside_&&solarSystem_&&!solarPassage_.Inside();
-    const bool freeFlight=spaceFlight||(!tubeInside_&&
+    const bool freeFlight=shelterFlight_||spaceFlight||(!tubeInside_&&
         (building_&&!buildingGravity_&&(solarSystem_?solarPassage_.Sphere()==0u:spectacle_.Inside())));
     XMFLOAT3 shift{};float yaw{},pitch{};
     if(locomotionEnabled_){
@@ -106,7 +107,16 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
         if(spaceFlight)pitch=-turn.y*locomotion_.yawSpeed*float(dt);
     }
     float dy=0.f;
-    if(heightAdjustEnabled_){
+    if(shelter_){
+        if(shelterFlight_){
+            dy=turn.y*locomotion_.heightSpeed*float(dt);
+            shelterY_+=dy+shift.y;
+        }else{
+            const float goal=betaPosture_==1?-.55f:betaPosture_==2?-1.16f:0.f;
+            dy=std::clamp(goal-shelterY_,-2.f*float(dt),2.f*float(dt));
+            shelterY_+=dy;
+        }
+    }else if(heightAdjustEnabled_){
         const int direction=int(input.Down(StandardVrActions().heightUp,0))-
                             int(input.Down(StandardVrActions().heightDown,0));
         dy=locomotion_.heightSpeed*float(direction)*float(dt);
@@ -116,7 +126,7 @@ VrTravel StandardVrInput::Locomotion(const FrameInput& input,const Pose& raw,FXM
             heightOffset_=height;
         }
     }
-    const float stanceAxis=locomotionEnabled_&&!freeFlight&&!betaPostureEnabled_?turn.y:0.f;
+    const float stanceAxis=!shelter_&&locomotionEnabled_&&!freeFlight&&!betaPostureEnabled_?turn.y:0.f;
     const int direction=stanceAxis>.6f?1:stanceAxis<-.6f?-1:0;
     if(direction&&input.targetDisplayTime>=nextStanceStep_){
         const int next=std::clamp(stance_+direction,0,int(stanceOffsets.size())-1);
@@ -641,6 +651,22 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         }
         if(input.Pressed(controls.shuttle,1u))
             input.State(controls.equipRightTool).pressed[1]=false;
+    }
+    if(shelter_&&input.focused){
+        WORD buttons=0;
+        for(DWORD i=0;i<XUSER_MAX_COUNT;i++){
+            XINPUT_STATE pad{};
+            if(XInputGetState(i,&pad)==ERROR_SUCCESS){buttons=pad.Gamepad.wButtons;break;}
+        }
+        const auto edge=buttons&~padPrev_;padPrev_=buttons;
+        if(edge&XINPUT_GAMEPAD_Y)input.State(controls.capture).pressed[0]=true;
+        if(input.Pressed(controls.noclip,1u)||(edge&XINPUT_GAMEPAD_RIGHT_THUMB)){
+            shelterFlight_=!shelterFlight_;betaPosture_=0;
+            input.State(controls.equipRightTool).pressed[1]=false;
+        }
+        if(input.Pressed(controls.gravity,0u)||(edge&XINPUT_GAMEPAD_X)){
+            shelterFlight_=false;betaPosture_=(betaPosture_+1)%3;
+        }
     }
     // Right stick click is reserved for BETA noclip, not a second weapon cycle.
     if(betaPostureEnabled_&&input.Pressed(controls.noclip,1u))

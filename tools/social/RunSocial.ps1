@@ -1,11 +1,12 @@
 param([string]$Exe,[string]$Repo,[string]$Bin)
 $ErrorActionPreference='Stop'
 if ($env:OASIS_SOCIAL_AGENT -ne '1') {
-    $env:OASIS_LARA_BIN=Join-Path $Repo 'art/social/Lara09.bin'
+    $env:OASIS_LARA_BIN=Join-Path $Repo 'art/social/Lara10.bin'
     $env:OASIS_SOCIAL_ASSETS=Join-Path $Repo 'assets/packs/oasis_mg2_v1/geometry'
     try {
-        if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara09.bin' }
-        Write-Host 'Lara 09 | D-pad down/up sit/stand, left/right step, A B X Y + LB/RB mouth, Menu lock'
+        if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara10.bin' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara10.rig'))) { throw 'Missing art/social/Lara10.rig' }
+        Write-Host 'Lara 10 | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back reset, A B LT RT mouth'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         exit $game.ExitCode
     } finally {

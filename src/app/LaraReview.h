@@ -1,5 +1,8 @@
 #pragma once
 #include "Assets.h"
+#include "LaraPhysics.h"
+#include "LaraSurface.h"
+#include <nlohmann/json.hpp>
 #include <cstring>
 #include <Xinput.h>
 #include <fstream>
@@ -9,16 +12,33 @@ namespace OASIS::Social::Review {
 struct Part { uint32_t mesh,material,group; };
 // Published once by BuildStreet before the render thread starts.
 inline std::vector<Part> parts;
+inline std::vector<SceneNode> live;
 inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
-        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara09.bin");
+        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara10.bin");
     };
     auto word=[&](){uint32_t x;read(&x,4);return x;};
-    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara09.bin");};
+    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara10.bin");};
     check(word()==0x4139304cu);
+    auto rigFile=path;rigFile.replace_extension(".rig");
+    std::ifstream rig(rigFile,std::ios::binary);
+    auto take=[&](void* data,size_t n){check(bool(rig.read(static_cast<char*>(data),std::streamsize(n))));};
+    uint32_t magic;take(&magic,4);check(magic==0x41303152u);
+    for(auto& row:anchors)for(auto& a:row){
+        float v[3];take(v,sizeof(v));a=Vec(v[0],v[1],v[2]);
+    }
+    check(s.nodes.empty()&&s.bones.empty());
+    s.nodes.resize(1+2*channels);
+    for(uint32_t j=0;j<s.nodes.size();++j){
+        s.nodeOrder.push_back(j);
+        if(j){BoneBinding bone{};bone.node=j;XMStoreFloat4x4(&bone.inverseBind,XMMatrixIdentity());s.bones.push_back(bone);}
+    }
+    live=s.nodes;s.liveNodePoses=&live;
+    Surfaces surfaces;
     auto& m=s.meshes;
+    m.skin.resize(m.vertices.size());
     for(;;){
         uint8_t group;read(&group,1);
         if(group==255)break;
@@ -34,6 +54,17 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         material.colorRoughness={linear(color[0]),linear(color[1]),linear(color[2]),color[3]?.34f:.71f};
         material.emissionMetallic.w=color[3]?.9f:0.f;
         material.doubleSided=1;
+        const int fabric=surfaces.apply(s,material,color);
+        uint32_t count;take(&count,4);check(count==nv);
+        std::vector<SkinVertex> skin(nv);
+        for(auto& v:skin){
+            unsigned char w[8];take(w,8);
+            for(int a=0;a<4;a++)check(w[a]<channels);
+            float sum=float(w[4]+w[5]+w[6]+w[7]);check(sum>0);
+            v.joints={w[0],w[1],w[2],w[3]};
+            v.weights={w[4]/sum,w[5]/sum,w[6]/sum,w[7]/sum};
+        }
+        const auto first=m.vertices.size();
         s.materials.push_back(material);s.materialNames.emplace_back("Social / Lara 09");
         std::vector<unsigned char> data(nv*9);
         const unsigned samples=group==1?9u:group==2?12u:1u;
@@ -48,16 +79,20 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 Vertex v{};
                 v.position={p[0]/16000.f,p[1]/16000.f,p[2]/16000.f};
                 v.normal={n[0]/127.f,n[1]/127.f,n[2]/127.f};
-                m.vertices.push_back(v);
+                v.uv=j?m.vertices[first+k/9].uv:Surfaces::uv(fabric,v.position);
+                m.vertices.push_back(v);m.skin.push_back(skin[k/9]);
             }
             for(auto i:idx)m.indices.push_back(r.firstVertex+i);
-            FinishRange(m,r);m.ranges.push_back(r);m.motions.emplace_back();m.deformations.emplace_back();
+            FinishRange(m,r);m.ranges.push_back(r);m.motions.push_back({0u,group==3?uint32_t(channels):0u,uint32_t(channels)});m.deformations.emplace_back();
         }
     }
     check(!parts.empty());m.skin.resize(m.vertices.size());
 }
 
 struct Controls {
+    std::unique_ptr<Puppet> puppet;
+    double last=-1,phase=0;
+    Vec shift{0,0,0};
     int pose=0,target=0;
     unsigned mouth=0,locked=0;
     WORD prev=0;
@@ -65,16 +100,23 @@ struct Controls {
     void sample(const XINPUT_GAMEPAD& pad,double now){
         const WORD buttons=pad.wButtons;
         const auto pressed=buttons&~prev;prev=buttons;
+        if(pressed&(XINPUT_GAMEPAD_BACK|15))puppet.reset();
+        if(pressed&XINPUT_GAMEPAD_LEFT_THUMB){
+            target=pose;
+            if(!puppet)puppet=std::make_unique<Puppet>(pose);
+            if(buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER)puppet->freeze(!puppet->frozen);
+            else{puppet->freeze(false);puppet->drop();}
+        }
         if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)target=8;
         if(pressed&XINPUT_GAMEPAD_DPAD_UP)target=0;
         if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)target=std::max(0,pose-1);
         if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)target=std::min(8,pose+1);
-        if(pressed&XINPUT_GAMEPAD_RIGHT_THUMB)target=pose;
+        if(pressed&XINPUT_GAMEPAD_LEFT_SHOULDER)target=pose;
         if(pose!=target && (now>=next || (pressed&15))){
             pose+=target>pose?1:-1;next=now+.095;
         }
         const int key=buttons&XINPUT_GAMEPAD_A?0:buttons&XINPUT_GAMEPAD_B?1:
-                      buttons&XINPUT_GAMEPAD_X?2:buttons&XINPUT_GAMEPAD_Y?3:-1;
+                      pad.bLeftTrigger>90?2:pad.bRightTrigger>90?3:-1;
         const unsigned bank=buttons&XINPUT_GAMEPAD_LEFT_SHOULDER?4u:
                             buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER?8u:0u;
         const unsigned held=key<0?0u:(1u+unsigned(key)+bank)%12u;
@@ -82,21 +124,68 @@ struct Controls {
         if(pressed&XINPUT_GAMEPAD_BACK){locked=0;target=0;}
         mouth=key<0?locked:held;
     }
-    void append(RenderScene& scene,bool focused,double now){
-        XINPUT_STATE state{};
-        bool found=false;
-        if(focused)for(DWORD i=0;i<XUSER_MAX_COUNT;++i)
+    void update(const FrameInput& input,const Grip* hands,double now){
+        const double dt=last<0?0:std::clamp(now-last,0.,.05);last=now;
+        XINPUT_STATE state{};bool found=false;
+        if(input.focused)for(DWORD i=0;i<XUSER_MAX_COUNT;i++)
             if(XInputGetState(i,&state)==ERROR_SUCCESS){found=true;break;}
         if(found)sample(state.Gamepad,now);
         else {prev=0;mouth=locked;target=pose;}
-        const float t=float(pose)/8.f;
+        if(puppet)puppet->step(input.focused?float(dt):0.f,hands);
+        if(input.focused&&(!puppet||!puppet->frozen))phase+=dt;
+        const float t=float(phase);
+        const Vec root=base(pose);
+        shift=puppet?puppet->transform(0).getOrigin()-root-Vec(0,.985f,0):Vec(0,0,0);
+        const float breath=.5f+.5f*std::sin(1.41f*t);
+        Tr delta[channels];
+        for(int i=0;i<countBones;i++)delta[i]=puppet?puppet->delta(i):Tr::getIdentity();
+        if(!puppet){
+            const Vec pivot=root+anchors[pose][2];
+            Tr nod=at(pivot)*Tr(btQuaternion(Vec(1,0,0),.009f*std::sin(t*1.41f-.45f)))*at(-pivot);
+            delta[2]=delta[3]=nod;
+            for(int i=16;i<21;i++)delta[i]=nod;
+        }
+        for(int i=0;i<2;i++){
+            Vec c=root+Vec(i?.031f:-.031f,1.694f,-.129f);
+            float gaze=.052f*std::tanh(6.f*std::sin(t*1.9f));
+            delta[21+i]=delta[3]*at(c)*Tr(btQuaternion(Vec(0,1,0),gaze))*at(-c);
+        }
+        delta[23]=delta[1]*at({0,.0025f*breath,-.0038f*breath});
+        delta[24]=delta[3]*at({0,mouth==3?.0025f:0.f,mouth?-.001f:0.f});
+        for(int bank=0;bank<2;bank++){
+            Vec p=base(bank?0:pose);
+            for(int i=0;i<channels;i++){
+                Tr d=at(-p-shift)*delta[i]*at(p);
+                auto q=d.getRotation();auto v=d.getOrigin();
+                // SceneAnimation mirrors glTF Z on both sides of each bone matrix.
+                auto& node=live[1+bank*channels+i];
+                node.pose.p={v.x(),v.y(),-v.z()};node.pose.q={-q.x(),-q.y(),q.z(),q.w()};
+            }
+        }
+    }
+    nlohmann::json snapshot(const FrameInput& in)const{
+        using J=nlohmann::json;
+        auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
+        J j={{"asset","Lara10"},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+             {"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+             {"mode",!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
+             {"rootShift",{shift.x(),shift.y(),shift.z()}}};
+        for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
+        for(int i=0;i<countBones;i++){
+            Vec v=base(pose)+anchors[pose][i];auto q=btQuaternion::getIdentity();
+            if(puppet){auto d=puppet->delta(i);v=d*v;q=d.getRotation();}
+            j["worldJointDeltaRotation"][names[i]]={v.x(),v.y(),v.z(),q.x(),q.y(),q.z(),q.w()};
+        }
+        return j;
+    }
+    void append(RenderScene& scene)const{
         for(const auto& part:parts){
             RenderObject o{};
             o.mesh=part.mesh+(part.group==1?unsigned(pose):part.group==2?mouth:0u);
-            o.material=part.material;o.flags=DynamicObject|NoCollision;
+            o.material=part.material;o.flags=DynamicObject|NoCollision|DeformedObject;
             o.id=0x4c090000u+uint32_t(&part-parts.data());
-            const float k=part.group==3?0.f:t;
-            o.current.p={0,.159f-.305f*k,5.707f+.383f*k};
+            auto p=base(part.group==3?0:pose)+shift;
+            o.current.p={p.x(),p.y(),p.z()};
             o.previous=o.current;scene.objects.push_back(o);
         }
         scene.count=uint32_t(scene.objects.size());

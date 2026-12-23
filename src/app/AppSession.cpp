@@ -1596,7 +1596,7 @@ public:
         directory_=fs::path(L"diagnostics")/"live";
     }
     void Queue(){queued_=std::min(queued_+1u,4u);}
-    void Prepare(Graphics& graphics){
+    void Prepare(Graphics& graphics,Social::Runtime* review=nullptr,const FrameInput* input=nullptr){
         if(!queued_||armed_||saving_.valid()||graphics.CapturePending())return;
         SYSTEMTIME utc{};
         GetSystemTime(&utc);
@@ -1605,7 +1605,16 @@ public:
             unsigned(utc.wYear),unsigned(utc.wMonth),unsigned(utc.wDay),unsigned(utc.wHour),
             unsigned(utc.wMinute),unsigned(utc.wSecond),unsigned(utc.wMilliseconds),
             GetCurrentProcessId(),++sequence_);
-        graphics.RequestCapture((directory_/name).wstring());
+        const auto image=directory_/name;
+        graphics.RequestCapture(image.wstring());
+        if(review&&input&&!Social::Review::parts.empty()){
+            auto doc=review->Snapshot(*input);
+            doc["image"]=image.filename().string();
+            auto path=image;path.replace_extension(".pose.json");
+            std::error_code ec;std::filesystem::create_directories(directory_,ec);
+            std::ofstream out(path);
+            if(!(out<<doc.dump(2)))DiagnosticLine("social_pose_write_failed\r\n");
+        }
         if(!diagnosticLogPath.empty()){
             char line[256];std::snprintf(line,sizeof(line),"capture_live=request file=%ls\r\n",name);
             DiagnosticLine(line);
@@ -2317,6 +2326,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(building)orbit.SetBuilding(&building->Pilot());
     mappings.SetBuilding(buildingLoop?nullptr:building);
     mappings.SetBetaPosture(betaMode);
+    mappings.SetShelter(socialMode&&!Social::Review::parts.empty());
     std::optional<BuildingTour> buildingTour;
     if(buildingLoop)buildingTour.emplace(std::filesystem::path(diagnostic.path).parent_path());
     mappings.SetNavigationOptions((!automated||passageCalibration)&&!buildingLoop&&!sunTest&&!prismTest,!automated&&!buildingLoop&&!sunTest&&!prismTest);
@@ -3219,7 +3229,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     (calibration&&calibration->CaptureReady()))&&!exitInitiated)
                     diagnostic.BeforeRender(graphics,automated,diagnostic.mg2&&building&&
                         frame.input.insideSphere==0u&&building->ResidentWorktops()>0u);
-                if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics);
+                if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics,social?&*social:nullptr,&frame.input);
                 started=stamp();
                 if(sessionTraceEnabled)MarkSession(SessionStage::Render);
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)cutTrace.Collect(graphics);
@@ -3421,7 +3431,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     if(dlssTrace.enabled)dlssTrace.Finish(graphics.GetDlssDiagnostic(),automatedDlss);
     if(sessionTraceEnabled)MarkSession(SessionStage::Shutdown);
     graphics.WaitIdle();
-    if(reviewTraceEnabled){liveCapture.Finish(graphics);reviewTrace.Finish(graphics);}
+    if(reviewTraceEnabled||socialMode)liveCapture.Finish(graphics);
+    if(reviewTraceEnabled)reviewTrace.Finish(graphics);
     if(chokepointTest)collectChokepointGpu();
     if(calibration){calibration->Collect(graphics);diagnostic.sphereBaselineCompleted=calibration->Write();}
     if(sessionTraceEnabled&&!lodTest&&!benchTest){cutTrace.Collect(graphics,true);if(!sunTest&&!prismTest){sessionTrace.CollectOptical(graphics,true);sessionTrace.CollectDepth(graphics,true);}}

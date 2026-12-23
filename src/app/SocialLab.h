@@ -1,5 +1,6 @@
 #pragma once
 #include "Assets.h"
+#include "VrInputMapping.h"
 #include "LaraReview.h"
 #include "GhostWorkers.h"
 #include "AudioClip.h"
@@ -280,7 +281,18 @@ public:
     }
     ~Runtime(){stop_.store(true);if(worker_.joinable())worker_.join();}
     Runtime(const Runtime&)=delete;Runtime& operator=(const Runtime&)=delete;
+    auto Snapshot(const FrameInput& input)const{return review_.snapshot(input);}
     void Observe(const FrameInput& input){
+        if(!Review::parts.empty()){
+            Review::Grip grips[2]{};
+            const auto& actions=StandardVrActions();
+            for(unsigned i=0;i<2;i++){
+                const auto& hand=input.PoseState(actions.handPose,i);
+                auto p=hand.pose.p;
+                grips[i]={input.focused&&hand.tracked&&input.Analog(actions.grab,i)>.38f,Review::Vec(p.x,p.y,p.z)};
+            }
+            review_.update(input,grips,input.time);
+        }
         focused_.store(input.focused);if(!input.focused)return;
         x_.store(input.head.p.x);z_.store(input.head.p.z);
         const auto right=Sub(Transform({1,0,0},input.head),input.head.p);rx_.store(right.x);rz_.store(right.z);
@@ -291,7 +303,7 @@ public:
         r.appendContext=[](void* p,RenderScene& scene,const FrameInput& input,double time){
             auto& self=*static_cast<Runtime*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,scene,input,time);
-            if(!Review::parts.empty())self.review_.append(scene,input.focused,time);
+            if(!Review::parts.empty())self.review_.append(scene);
             if(self.on_.load()){
                 SceneLight l{};l.position={Lamp.x,Lamp.y-.22f,Lamp.z+.91f};l.radius=14.f;l.color={1.f,.79f,.51f};l.power=135.f;l.direction={0,-1,0};l.outerCos=.05f;l.innerCos=.7f;l.id=0x534f43u;l.revision=1;
                 if(!Review::parts.empty()){

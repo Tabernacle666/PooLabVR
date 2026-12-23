@@ -465,7 +465,17 @@ add_executable(OASIS WIN32
     src/app/ShuttlePilot.cpp src/app/ShuttleVisuals.cpp src/app/ShuttleWake.cpp src/app/ShuttleAudio.cpp src/core/shuttle/PropulsionVaisseau.cpp
     src/app/DesktopInput.h src/app/DesktopOutput.h)
 target_include_directories(OASIS PRIVATE "${DXC_INCLUDE}" src/app)
-target_link_libraries(OASIS PRIVATE Core xinput9_1_0 xaudio2 nlohmann_json::nlohmann_json meshoptimizer)
+# Standalone Bullet C++ amalgamations. No Python runtime or Bullet demos.
+FetchContent_Declare(social_bullet
+    URL https://files.pythonhosted.org/packages/de/95/b9a98cd4ed948d4f25a7d0b13cb0c1f87e58dc6d113be9e18940641eb25f/pybullet-3.2.7.tar.gz
+    URL_HASH SHA256=042879db8d101ac7590dee475fc6aded508b85fe1273fdbbfde1d88bd200e14f
+    SOURCE_SUBDIR src/no-cmake DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(social_bullet)
+set(BULLET_SRC "${social_bullet_SOURCE_DIR}/src")
+add_library(SocialBullet STATIC "${BULLET_SRC}/btLinearMathAll.cpp" "${BULLET_SRC}/btBulletDynamicsAll.cpp" "${BULLET_SRC}/btBulletCollisionAll.cpp")
+target_include_directories(SocialBullet SYSTEM PUBLIC "${BULLET_SRC}")
+target_compile_options(SocialBullet PRIVATE /bigobj)
+target_link_libraries(OASIS PRIVATE SocialBullet Core xinput9_1_0 xaudio2 nlohmann_json::nlohmann_json meshoptimizer)
 add_dependencies(OASIS OASISShaders)
 target_link_options(OASIS PRIVATE /LTCG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
 set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:OASIS>")
