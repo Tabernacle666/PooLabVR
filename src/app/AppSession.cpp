@@ -2383,6 +2383,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
     if(fixedDiagnosticFraming)mappings.SetInitialPose(OasisDiagnosticHead());
+    else if(socialMode&&!Social::Review::parts.empty())mappings.SetInitialPose(SolarLookAt({0.f,1.68f,3.87f},{0.f,1.36f,5.72f}));
     else if(navigation.valid)mappings.SetInitialPose(navigation.pose);
     else if(socialMode)mappings.SetInitialPose(SolarLookAt({-7.f,1.68f,5.35f},{0.f,1.68f,5.45f}));
     XR xr;Graphics graphics;

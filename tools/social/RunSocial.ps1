@@ -1,5 +1,17 @@
 param([string]$Exe,[string]$Repo,[string]$Bin)
 $ErrorActionPreference='Stop'
+if ($env:OASIS_SOCIAL_AGENT -ne '1') {
+    $env:OASIS_LARA_BIN=Join-Path $Repo 'art/social/Lara09.bin'
+    $env:OASIS_SOCIAL_ASSETS=Join-Path $Repo 'assets/packs/oasis_mg2_v1/geometry'
+    try {
+        if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara09.bin' }
+        Write-Host 'Lara 09 | D-pad down/up sit/stand, left/right step, A B X Y + LB/RB mouth, Menu lock'
+        $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
+        exit $game.ExitCode
+    } finally {
+        Remove-Item Env:OASIS_LARA_BIN,Env:OASIS_SOCIAL_ASSETS -ErrorAction SilentlyContinue
+    }
+}
 $root=if($env:OASIS_SOCIAL_RUNTIME){$env:OASIS_SOCIAL_RUNTIME}else{Join-Path $env:LOCALAPPDATA 'OASIS\social-runtime'}
 $env:OASIS_SOCIAL_RUNTIME=$root
 & (Join-Path $PSScriptRoot 'SetupSocial.ps1') -Root $root

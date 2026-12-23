@@ -1,5 +1,6 @@
 #pragma once
 #include "Assets.h"
+#include "LaraReview.h"
 #include "GhostWorkers.h"
 #include "AudioClip.h"
 #include "RenderContributions.h"
@@ -130,6 +131,9 @@ inline SceneData BuildStreet(){
         place(sofa,{-4.f,y,10.1f},.85f);place(table,{-3.4f,y,11.5f},.48f);
         place(chair,{-2.f,y,11.5f},.90f);place(bed,{3.7f,y,11.9f},.85f);place(shelf,{4.8f,y,9.7f},1.8f);
     }
+    const auto preview=Env(L"OASIS_LARA_BIN");
+    if(!preview.empty()){Review::Load(s,preview);return s;}
+    Review::parts.clear();
     // Native ghost geometry, no population or office-ghost scheduler.
     AssetMaterial ghost{};ghost.colorRoughness={.025f,.028f,.035f,.96f};ghost.doubleSided=1;
     const auto gm=uint32_t(s.materials.size());s.materials.push_back(ghost);s.materialNames.emplace_back("Social / Andre Bouchard");
@@ -140,6 +144,7 @@ inline SceneData BuildStreet(){
 
 class Runtime {
     std::filesystem::path folder_;
+    Review::Controls review_;
     RenderContributions base_{};
     std::atomic<bool> stop_{false},on_{true},focused_{false};
     std::atomic<float> x_{-7},z_{5},rx_{1},rz_{0};
@@ -254,6 +259,7 @@ class Runtime {
     }
 public:
     explicit Runtime(RenderContributions base):folder_(Env(L"OASIS_SOCIAL_IPC")),base_(base){
+        if(!Review::parts.empty())return;
         if(folder_.empty()||!std::filesystem::is_directory(folder_))Fail("SOCIAL requires its local launcher");
         worker_=std::thread([this]{try{Work();}catch(...){DiagnosticLine("social_worker_error\r\n");}});
     }
@@ -270,6 +276,7 @@ public:
         r.appendContext=[](void* p,RenderScene& scene,const FrameInput& input,double time){
             auto& self=*static_cast<Runtime*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,scene,input,time);
+            if(!Review::parts.empty())self.review_.append(scene,input.focused,time);
             if(self.on_.load()){
                 SceneLight l{};l.position={Lamp.x,Lamp.y-.22f,Lamp.z+.91f};l.radius=14.f;l.color={1.f,.79f,.51f};l.power=135.f;l.direction={0,-1,0};l.outerCos=.05f;l.innerCos=.7f;l.id=0x534f43u;l.revision=1;
                 scene.lights.push_back(l);scene.lightCount=uint32_t(scene.lights.size());
