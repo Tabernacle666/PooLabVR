@@ -13,7 +13,7 @@ struct Surfaces {
         return float((z^(z>>16))&65535)/65535.f-.5f;
     }
     static TextureData tile(int kind,bool normal){
-        TextureData t{};t.width=t.height=512;t.normal=normal;t.format=DXGI_FORMAT_R8G8B8A8_UNORM;
+        TextureData t{};t.width=t.height=kind==Iris&&!normal?2048:512;t.normal=normal;t.format=DXGI_FORMAT_R8G8B8A8_UNORM;
         auto height=[&](unsigned x,unsigned y){
             x&=511;y&=511;
             float u=x*.78539816f,v=y*.78539816f;
@@ -28,17 +28,27 @@ struct Surfaces {
             }
         };
         auto channel=[](float x){return std::byte(unsigned(std::clamp(x,0.f,1.f)*255.f+.5f));};
-        t.bytes.reserve(1400000);
-        for(unsigned size=512;size;size/=2){
+        t.bytes.reserve(size_t(t.width)*t.height*6);
+        for(unsigned size=t.width;size;size/=2){
             auto prev=t.offsets.empty()?0:t.offsets.back();t.offsets.push_back(t.bytes.size());++t.mips;
             for(unsigned y=0;y<size;y++)for(unsigned x=0;x<size;x++){
-                if(size<512){
+                if(size<t.width){
                     auto p=prev+(2*y*size*2+2*x)*4;
                     for(unsigned k=0;k<4;k++,p++){
                         auto row=p+size*8;
                         unsigned sum=unsigned(t.bytes[p])+unsigned(t.bytes[p+4])+unsigned(t.bytes[row])+unsigned(t.bytes[row+4]);
                         t.bytes.push_back(std::byte((sum+2)/4));
                     }
+                }else if(kind==Iris&&!normal){
+                    const float u=(float(x)-1023.5f)/1024.f,v=(float(y)-1023.5f)/1024.f;
+                    const float r=std::sqrt(u*u+v*v),a=std::atan2(v,u);
+                    const float fibers=std::sin(341*a+4*std::sin(63*a)+r*10)+.55f*std::sin(716*a-r*20)+.38f*std::sin(173*a+18*r);
+                    auto ramp=[](float f){return std::clamp(.5f+f*170,0.f,1.f);};
+                    float k=ramp(r-.132f)*(.80f+.19f*fibers+.12f*noise(x,y))*(1-.75f*std::clamp((r-.29f)*15,0.f,1.f));
+                    float white=ramp(r-.361f);
+                    float warm=std::clamp((.32f-r)*5.f,0.f,1.f);
+                    auto mix=[&](float a0,float a1){return channel(a0*(1-white)+a1*white);};
+                    t.bytes.insert(t.bytes.end(),{mix(.005f+k*(.19f+.11f*warm),.78f),mix(.003f+k*.082f,.72f),mix(.003f+k*.027f,.67f),channel(1)});
                 }else if(normal){
                     float a=height(x-1,y)-height(x+1,y),b=height(x,y-1)-height(x,y+1);
                     float d=.5f/std::sqrt(1+a*a+b*b);
@@ -58,25 +68,28 @@ struct Surfaces {
         unsigned rgb=(unsigned(c[0])<<16)|(unsigned(c[1])<<8)|c[2];
         int k=Plain;
         switch(rgb){
-        case 0xb87956:k=Skin;m.colorRoughness={.58f,.305f,.20f,.49f};m.opticalLayers.w=.065f;break;
+        case 0xeeeae1:k=Knit;m.colorRoughness.w=.8f;break;
+        case 0xbd835f:k=Skin;m.colorRoughness={.57f,.29f,.20f,.51f};break;
+        case 0xb87956:k=Skin;m.unlit=62;m.colorRoughness={.58f,.305f,.20f,.49f};m.opticalLayers.w=.065f;break;
         case 0xa64740:k=Skin;m.colorRoughness.w=.36f;break;
         case 0x139799:case 0x096c72:k=Knit;m.colorRoughness.w=.81f;break;
         case 0x372219:k=Hide;m.colorRoughness.w=.46f;break;
         case 0x835131:case 0x633821:case 0x643e28:k=Nap;m.colorRoughness.w=.85f;break;
         case 0x301911:case 0x1d100e:case 0x532e1d:k=Strand;m.colorRoughness.w=.35f;m.opticalLayers.z=.72f;break;
         case 0x6a461b:k=Iris;[[fallthrough]];
-        case 0xe0dad0:case 0x090603:m.colorRoughness.w=.13f;m.opticalLayers.x=.55f;break;
+        case 0xe0dad0:k=Iris;m.unlit=61;m.colorRoughness={1,1,1,.14f};[[fallthrough]];
+        case 0x090603:m.colorRoughness.w=.13f;m.opticalLayers.x=.55f;break;
         }
         if(k!=Plain){
             for(int i=0;i<2;i++)if(!maps[k][i]){
                 scene.textures.push_back(tile(k,i!=0));maps[k][i]=uint32_t(scene.textures.size());
             }
-            m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=k==Skin?.53f:.81f;
+            m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=k==Skin?.53f:.81f;if(k==Iris)m.normal=Invalid;
         }
         return k;
     }
     static XMFLOAT2 uv(int k,XMFLOAT3 p){
-        if(k==Iris)return {.5f+(std::abs(p.x)-.031f)*67.f,.5f+(p.y-1.694f)*67.f};
+        if(k==Iris)return {.5f+(std::abs(p.x)-.031f)*29.f,.5f+(p.y-1.69385f)*29.f};
         float f=k==Skin?5.f:k==Strand?15.f:k==Knit?9.f:6.f;
         return {f*(p.x+.63f*p.z),f*(p.y-.38f*p.z)};
     }

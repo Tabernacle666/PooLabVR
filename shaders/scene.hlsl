@@ -1000,6 +1000,29 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     const float3 solarNormal=diffuseTransmission>0.f&&HasGlobalSun&&dot(n,SolarDirection(i.world))<0.f?-n:n;
     const float pixelAngle=max(length(ddx(v)),length(ddy(v)));
     float2 surfaceUV=i.uv;
+    // SOCIAL eye. Only the iris plane shifts with the view. Keep the corneal
+    // normal on the curved shell for an independent moving highlight.
+    if(s.extra.w==61u){
+        float3 ex=ddx(i.world),ey=ddy(i.world);
+        float2 tx=ddx(i.uv),ty=ddy(i.uv);
+        float detEye=dot(ex,cross(ey,n));
+        if(abs(detEye)>1.e-13f){
+            float3 aEye=cross(ey,n)/detEye,bEye=cross(n,ex)/detEye;
+            float2 slope=tx*dot(aEye,v)+ty*dot(bEye,v);
+            float weightEye=1.f-smoothstep(.12f,.235f,length(i.uv-.5f));
+            surfaceUV-=clamp(.00155f*slope/max(.45f,abs(dot(v,n))),-.045f,.045f)*weightEye;
+        }
+    }
+    // Lip boundary in rest-space millimetres, independent of triangle labels.
+    if(s.extra.w==62u){
+        float lx=abs(i.uv1.x),ly=i.uv1.y;
+        float radiusLip=sqrt(saturate(1.f-lx*lx/676.f));
+        float bow=10.3f+1.9f*exp(-.065f*(lx-5.f)*(lx-5.f));
+        float rim=min(26.f-lx,min(bow*radiusLip-ly,ly+10.35f*radiusLip));
+        float coverage=smoothstep(-.85f,.85f,rim);
+        base=lerp(base,float3(.37f,.064f,.054f),coverage);
+        roughness=lerp(roughness,.32f,coverage);
+    }
     float occlusion=1.f;
     // PRISM E: retain alpha coverage and normal lighting, skip material detail.
     [branch]if(prism==4u){
@@ -1250,6 +1273,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     float3 color=base*(.026+.018*saturate(n.y))*occlusion*SkyAmbient()+emission;
     // Low-frequency interior ambient fill for plaster and ceiling surfaces.
+    // Soft grazing fibre response on exposed skin, using the filtered pore map.
+    if(s.extra.w==62u){
+        float fuzz=pow(1.f-saturate(abs(dot(n,v))),4.f);
+        color+=base*fuzz*(.065f+.055f*saturate(n.y))*occlusion*SkyAmbient();
+    }
     if(s.extra.w==9u)color+=base*(.075f+.035f*saturate(n.y))*occlusion*SkyAmbient();
     if((sphereScene.y!=0u||sphereScene.z!=0u)&&s.extra.w!=7u&&s.extra.w!=9u)color+=base*(.095f*occlusion)*SkyAmbient();
 

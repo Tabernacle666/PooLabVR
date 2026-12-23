@@ -12,7 +12,7 @@ using Vec=btVector3;
 using Tr=btTransform;
 inline Tr at(Vec p){return Tr(btQuaternion::getIdentity(),p);}
 inline Vec base(int pose){return {0,.159f-.305f*pose/8,5.707f+.383f*pose/8};}
-inline constexpr int countBones=21, channels=25;
+inline constexpr int countBones=21, channels=29;
 inline constexpr int parent[]={-1,0,1,2,0,4,5,1,7,8,0,10,11,1,13,14,3,16,17,18,19};
 inline constexpr const char* names[]={"pelvis","chest","neck","head","thigh.L","shin.L","foot.L","arm.L","forearm.L","hand.L","thigh.R","shin.R","foot.R","arm.R","forearm.R","hand.R","braid1","braid2","braid3","braid4","braid5"};
 inline Vec anchors[9][countBones];
@@ -29,6 +29,7 @@ class Puppet {
     std::unique_ptr<btPoint2PointConstraint> grab[2];
     int held[2]{-1,-1};
     Tr bind[countBones];
+    Vec lower[countBones],upper[countBones];
     float radius[countBones]{},half[countBones]{};
     void add(btCollisionShape* shape,const Tr& t,float mass){
         shapes.emplace_back(shape);
@@ -100,11 +101,12 @@ public:
             auto joint=std::make_unique<btGeneric6DofSpring2Constraint>(*bodies[j],*bodies[i],frame(j),frame(i));
             joint->setLinearLowerLimit({0,0,0});joint->setLinearUpperLimit({0,0,0});
             Vec lo(-.4f,-.47f,-.37f),hi(.58f,.47f,.37f);
-            if(i==4||i==10){lo={-.42f,-.62f,-.66f};hi={2.28f,.62f,.66f};}
-            if(i==5||i==11){lo={-2.56f,-.08f,-.055f};hi={.04f,.08f,.055f};}
-            if(i==7||i==13){lo={-1.2f,-1.1f,-1.65f};hi={2.55f,1.1f,1.65f};}
-            if(i==8||i==14){lo={-.36f,-.6f,-.15f};hi={2.1f,.6f,.15f};}
+            if(i==4||i==10){lo={-2.28f,-.62f,-.66f};hi={.42f,.62f,.66f};}
+            if(i==5||i==11){lo={-.04f,-.08f,-.055f};hi={2.56f,.08f,.055f};}
+            if(i==7||i==13){lo={-2.55f,-1.1f,-1.65f};hi={1.2f,1.1f,1.65f};}
+            if(i==8||i==14){lo={-2.1f,-.6f,-.15f};hi={.36f,.6f,.15f};}
             if(i>=16){lo={-.55f,-.35f,-.55f};hi={.55f,.35f,.55f};}
+            lower[i]=lo;upper[i]=hi;
             joint->setAngularLowerLimit(lo);joint->setAngularUpperLimit(hi);
             world.addConstraint(joint.get(),true);joints.emplace_back(std::move(joint));
         }
@@ -132,6 +134,31 @@ public:
     void freeze(bool value){
         frozen=value;stop();world.setGravity({0,frozen?0.f:-9.81f,0});
         for(int i=0;i<countBones;i++)bodies[i]->setDamping(frozen?.99998f:.16f,frozen?.99999f:.65f);
+    }
+    bool limits=true;
+    void setLimits(bool enabled){
+        if(limits==enabled)return;
+        limits=enabled;
+        Tr before[countBones];
+        for(int i=0;i<countBones;i++)before[i]=transform(i);
+        for(int i=1;i<countBones;i++){
+            auto& joint=static_cast<btGeneric6DofSpring2Constraint&>(*joints[i-1]);
+            joint.setAngularLowerLimit(enabled?lower[i]:Vec(1,1,1));
+            joint.setAngularUpperLimit(enabled?upper[i]:Vec(-1,-1,-1));
+            if(!enabled)continue;
+            // Work in the original parent frame so a corrected shoulder carries the elbow.
+            auto pa=before[parent[i]]*joint.getFrameOffsetA();
+            auto rel=pa.inverse()*before[i]*joint.getFrameOffsetB();
+            Vec angles;
+            btGeneric6DofSpring2Constraint::matrixToEulerXYZ(rel.getBasis(),angles);
+            for(int k=0;k<3;k++)angles[k]=std::clamp(angles[k],lower[i][k],upper[i][k]);
+            btQuaternion q;q.setEulerZYX(-angles.z(),-angles.y(),-angles.x());
+            auto next=transform(parent[i])*joint.getFrameOffsetA()*Tr(q)*joint.getFrameOffsetB().inverse();
+            bodies[i]->setCenterOfMassTransform(next);
+            bodies[i]->setInterpolationWorldTransform(next);
+            world.updateSingleAabb(bodies[i].get());
+        }
+        if(enabled)stop();
     }
     void drop(){bodies[1]->applyCentralImpulse({2,0,5});}
     void step(float dt,const Grip* hands){
