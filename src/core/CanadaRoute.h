@@ -350,6 +350,14 @@ inline const std::vector<Layby>& Laybys(){
     }();
     return sites;
 }
+inline WorldPoint Axis(size_t i){
+    const auto& path=Spine();
+    return UnitVector(path[std::min(i+1,path.size()-1)].p-path[i?i-1:0].p);
+}
+inline WorldPoint NormalAt(size_t i){
+    const auto& p=Spine()[i].p;
+    return Across(Across(p,Axis(i)),p);
+}
 inline Site At(WorldPoint relative){
     Site s;
     if(laboratoryFixture||!EarthFreeRoam()||Spine().empty())return s;
@@ -413,6 +421,22 @@ inline Site At(WorldPoint relative){
         hit.dock=!ramp&&hit.end> -12.&&j+2==path.size();
     };
     profile(s,false);profile(branch,true);
+    // At a bend several points can project onto the same endpoint. Resolve
+    // the level with the actual abutment plane used to cut the native mesh.
+    if(touring&&s.Distance()<25.&&!network.ends.empty()){
+        const auto& path=Spine();
+        for(const auto i:{s.edge,s.edge+1}){
+            if(!i||i+1>=path.size())continue;
+            if(path[i-1].finish!=path[i].station&&path[i].start!=path[i].station)continue;
+            const double along=EarthGeo::Dot(pos-path[i].p,NormalAt(i));
+            if((s.edge<i)==(along<0.))continue;
+            const auto& level=path[along<0.?i-1:i];
+            s.start=level.start;s.finish=level.finish;s.flags=level.flags;
+            s.bridge=(level.flags&Bridge)!=0;
+            s.width=level.spanWidth>0.?level.spanWidth:(level.flags&Motorway)?
+                std::clamp(1.8*level.lanes+1.,halfWidth,9.):halfWidth;
+        }
+    }
     if(branch.Distance()<s.Distance()&&s.Distance()>s.width&&(!s.Structure()||s.Distance()>s.width+15.)){
         const double blend=std::clamp((s.Distance()-55.)/140.,0.,1.);
         const auto h=std::lerp(s.height,branch.height,blend);
@@ -452,6 +476,7 @@ inline bool Formed(const Site& s){
 inline double Survey(const Site& s){
     return std::lerp(s.raw,s.lateral>=0.?s.left:s.right,std::min(1.,s.Distance()/32.));
 }
+inline constexpr double Shoulder=1.6,FillSlope=.56;
 inline Section Formation(const Site& s){
     const double d=s.Distance(),out=std::max(0.,d-s.width);
     const double h=s.height;
@@ -460,8 +485,8 @@ inline Section Formation(const Site& s){
     // Leave the surveyed profile wherever it clears the shoulder.
     // Cut the uphill face at 3.85:1 and let loose aggregate run out
     // to its toe on the downhill side (same batters as the workshop).
-    const double bank=std::max(0.,out-1.6);
-    const double top=std::clamp(raw,h-.56*bank,h+3.85*bank);
+    const double bank=std::max(0.,out-Shoulder);
+    const double top=std::clamp(raw,h-FillSlope*bank,h+3.85*bank);
     const double fade=1.-Smooth((d-32.)/16.);
     const double level=std::lerp(raw,top,fade);
     const double fill=std::max(0.,top-raw)*fade;
@@ -481,14 +506,6 @@ inline Section Terrain(const Site& s){
 }
 inline bool OnRoadLevel(const Site& s,double altitude){
     return s.Layered()&&(s.bridge?altitude>=s.height-1.45:altitude<Terrain(s).surface-1.6);
-}
-inline WorldPoint Axis(size_t i){
-    const auto& path=Spine();
-    return UnitVector(path[std::min(i+1,path.size()-1)].p-path[i?i-1:0].p);
-}
-inline WorldPoint NormalAt(size_t i){
-    const auto& p=Spine()[i].p;
-    return Across(Across(p,Axis(i)),p);
 }
 // A rigid chassis straddles both sides of a portal. Start its road
 // chart on the level approach, before the front axle reaches the lip.

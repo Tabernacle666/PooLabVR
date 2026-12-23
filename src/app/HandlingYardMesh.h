@@ -8,16 +8,41 @@ namespace OASIS::Yard {
 template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,WorldPoint c,
                                  Emit output,int depth=0,size_t after=0){
     const auto roadSite=Canada::At((a+b+c)*(1./3.)-center);
-    if(roadSite.end>100.||roadSite.Distance()>(roadSite.layby?162.:106.)){output(a,b,c,0.f);return;}
     const auto m=(a+b+c)*(1./3.);
+    if(roadSite.end>100.||roadSite.Distance()>(roadSite.layby?162.:106.)){output(a,b,c,0.f);return;}
     const double reach=std::max({(a-m).Length(),(b-m).Length(),(c-m).Length()});
     if(Canada::touring&&roadSite.Distance()<=reach+49.){
-        const double target=roadSite.Distance()<=reach+22.?4.:10.;
-        if(depth<5&&reach>target){
-            const auto ab=(a+b)*.5,bc=(b+c)*.5,ca=(c+a)*.5;
-            Highway(center,a,ab,ca,output,depth+1);Highway(center,ab,b,bc,output,depth+1);
-            Highway(center,ca,bc,c,output,depth+1);Highway(center,ab,bc,ca,output,depth+1);
-            return;
+        // Shared edges must choose identical samples before either face is
+        // raised. Never use the face centre to choose a midpoint's height.
+        if(!after&&depth<12){
+            const auto split=[&](WorldPoint x,WorldPoint y){
+                const auto d=x-y;
+                const double length2=EarthGeo::Dot(d,d);
+                if(length2<=36.)return false;
+                const double distance=Canada::At((x+y)*.5-center).Distance();
+                return distance<=48.&&(distance<=22.+.5*std::sqrt(length2)||length2>225.);
+            };
+            const bool ab=split(a,b),bc=split(b,c),ca=split(c,a);
+            if(ab||bc||ca){
+                const auto sub=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+                    Highway(center,x,y,z,output,depth+1);
+                };
+                if(ab&&bc&&ca){
+                    const auto u=(a+b)*.5,v=(b+c)*.5,w=(c+a)*.5;
+                    sub(a,u,w);sub(u,b,v);sub(w,v,c);sub(u,v,w);
+                }else{
+                    // Rotate so ab is split and ca stays whole.
+                    if(bc&&!ab){const auto x=a;a=b;b=c;c=x;}
+                    else if(ca&&!bc){const auto x=c;c=b;b=a;a=x;}
+                    const auto u=(a+b)*.5;
+                    sub(a,u,c);
+                    if(int(ab)+int(bc)+int(ca)==2){
+                        const auto v=(b+c)*.5;
+                        sub(u,b,v);sub(u,v,c);
+                    }else sub(u,b,c);
+                }
+                return;
+            }
         }
         const auto& ends=Canada::network.ends;
         const auto& path=Canada::Spine();
@@ -25,7 +50,7 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
             [&](size_t i,double station){return path[i].station<station;});
         for(;it!=ends.end()&&path[*it].station<=roadSite.station+reach+12.;++it){
             const auto& k=path[*it];
-            if((m-center-k.p).Length()>Planet::Radius*.001+reach)continue;
+            if((Canada::UnitVector(m-center)*Planet::Radius-k.p).Length()>reach+30.)continue;
             const auto axis=Canada::NormalAt(*it);
             const auto test=[&](WorldPoint v){return EarthGeo::Dot(v-center-k.p,axis);};
             const double u=test(a),v=test(b),w=test(c);
@@ -44,32 +69,72 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
             return;
         }
     }
-    const auto conform=[&](WorldPoint p){
-        if(!Canada::touring||roadSite.Distance()>reach+48.)return p;
-        auto s=Canada::At(p-center);
+    const auto project=[&](WorldPoint p,Canada::Site s){
         if(!Canada::Formed(s))return p;
-        // A vertex shared by two levels belongs to the side of its face.
-        s.start=roadSite.start;s.finish=roadSite.finish;s.bridge=roadSite.bridge;
-        s.width=roadSite.width;
+        // Only a point on the transverse wall has two elevations. Everywhere
+        // else use the vertex's own section, including at a change of width.
+        if(s.Structure()!=roadSite.Structure()||s.start!=roadSite.start){
+            const auto& ends=Canada::network.ends;
+            const auto& path=Canada::Spine();
+            auto it=std::lower_bound(ends.begin(),ends.end(),roadSite.station-reach-12.,
+                [&](size_t i,double t){return path[i].station<t;});
+            for(;it!=ends.end()&&path[*it].station<=roadSite.station+reach+12.;++it){
+                const auto& k=path[*it];
+                if(std::abs(EarthGeo::Dot(p-center-k.p,Canada::NormalAt(*it)))>1.e-5)continue;
+                s.start=roadSite.start;s.finish=roadSite.finish;s.bridge=roadSite.bridge;
+                s.station=k.station;s.height=k.height;s.raw=k.raw;s.left=k.left;s.right=k.right;
+                s.width=roadSite.width;
+                break;
+            }
+        }
         const auto d=p-center;
         const double h=Canada::Terrain(s).surface;
         const double fade=Canada::Smooth((s.Distance()-32.)/16.);
         return center+Canada::UnitVector(d)*(Planet::Radius+std::lerp(h,d.Length()-Planet::Radius,fade));
     };
+    const auto conform=[&](WorldPoint p){
+        if(!Canada::touring||roadSite.Distance()>reach+48.)return p;
+        return project(p,Canada::At(p-center));
+    };
+    if(roadSite.flags&Canada::Ferry){output(a,b,c,0.f);return;}
     const auto emit=[&](WorldPoint x,WorldPoint y,WorldPoint z,float color){
         output(conform(x),conform(y),conform(z),color);
     };
-    if(roadSite.flags&Canada::Ferry){output(a,b,c,0.f);return;}
     // Here the planet is only the bed or the roof. The independently
     // clipped pavement and structural faces are emitted by RouteWorks.
     if(Canada::touring&&roadSite.Structure()){
         emit(a,b,c,0.f);return;
     }
-    // The two closest roads can have opposite lateral signs even on
-    // the same grassy median. Never interpolate a new centreline there.
-    if(Canada::touring&&!roadSite.layby&&!roadSite.inTown&&
-       roadSite.Distance()>reach+std::max(roadSite.width,9.)+1.65){
-        emit(a,b,c,0.f);return;
+    // A ramp and the main road can have opposite lateral signs on
+    // the same bank. Clip the exposed gravel by its actual extent. The
+    // toe of a fill is where the formation meets the surveyed ground.
+    if(Canada::touring&&!roadSite.layby&&!roadSite.inTown&&roadSite.end<=-reach){
+        if(roadSite.Distance()>reach+48.){output(a,b,c,0.f);return;}
+        struct Edge {WorldPoint p,formed;double margin;};
+        const auto edge=[&](WorldPoint p){
+            const auto s=Canada::At(p-center);
+            double margin=s.width-s.Distance();
+            if(Canada::Formed(s)&&!(s.flags&Canada::Ramp)&&!s.inTown&&!s.Structure()){
+                const double fill=s.height-Canada::FillSlope*std::max(0.,-margin-Canada::Shoulder)-Canada::Survey(s);
+                margin=std::max(margin,std::min(fill,48.-s.Distance()));
+            }
+            return Edge{p,project(p,s),margin};
+        };
+        const Edge v[]={edge(a),edge(b),edge(c)};
+        WorldPoint poly[2][4];int n[2]{};
+        auto u=v[2];
+        for(const auto& t:v){
+            if((u.margin>0.)!=(t.margin>0.)){
+                const auto p=u.p+(t.p-u.p)*(u.margin/(u.margin-t.margin));
+                poly[0][n[0]++]=poly[1][n[1]++]=conform(p);
+            }
+            const int side=t.margin>0.;
+            poly[side][n[side]++]=t.formed;
+            u=t;
+        }
+        for(int i=0;i<2;++i)for(int j=2;j<n[i];++j)
+            output(poly[i][0],poly[i][j-1],poly[i][j],i?19.f:0.f);
+        return;
     }
     struct V {WorldPoint p;double x,along;};
     std::array<V,16> q{},next{},left{};

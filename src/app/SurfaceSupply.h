@@ -37,7 +37,7 @@ class SurfaceSupply {
         std::optional<LeafId> detail;
         bool operator==(const Section&)const=default;
     };
-    struct Triangle {WorldPoint a,b,c;};
+    struct Triangle {WorldPoint a,b,c;float paint{};};
     struct Cell {
         std::vector<Triangle> source;
         std::vector<Vertex> geometry;
@@ -346,18 +346,15 @@ class SurfaceSupply {
         batch.vertices.push_back(Vertex{{v.x,v.y,v.z},{float(n.x),float(n.y),float(n.z)},
             {uv[0],uv[1]},{biome>=67.f?-100.f:coast?*coast:(EarthFreeRoam()?OceanGeography::EarthCoast(ActiveEarthAtlas->At(rel),rel):OceanGeography::Coast(rel)),biome}});
     }
-    static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z){
+    static void AppendGround(const PlanetSurface& surface,Batch& batch,WorldPoint x,WorldPoint y,WorldPoint z,std::optional<float> formed={}){
         const auto draw=[&](WorldPoint a,WorldPoint b,WorldPoint c,float paint){
             const float biome=paint?paint:EarthFreeRoam()?EarthTerrainClass((a+b+c)*(1./3.)-surface.body.center):1.f;
-            auto n=EarthFreeRoam()?ReliefNormal(surface,a,b,c):WorldPoint{};
+            const auto n=EarthFreeRoam()?ReliefNormal(surface,a,b,c):WorldPoint{};
             if(Canada::touring){
                 const auto e=b-a,f=c-a;
                 const WorldPoint v{e.y*f.z-e.z*f.y,e.z*f.x-e.x*f.z,e.x*f.y-e.y*f.x};
                 if(v.Length()<1.e-10)return;
-                if(biome==80.f||biome==19.f||paint){
-                    n=Canada::UnitVector(v);
-                    if(EarthGeo::Dot(n,a-surface.body.center)<0.)n=n*(-1.);
-                }
+
                 if(biome==80.f){
                     for(auto q:{a,b,c}){
                         const auto s=Canada::At(q-surface.body.center);
@@ -369,7 +366,8 @@ class SurfaceSupply {
             }
             for(auto point:{a,b,c})AppendVertex(surface,batch,point,biome,n,paint?std::optional<float>{-100.f}:std::nullopt);
         };
-        if(EarthFreeRoam())Yard::Surface(surface.body,x,y,z,draw);
+        if(formed)draw(x,y,z,*formed);
+        else if(EarthFreeRoam())Yard::Surface(surface.body,x,y,z,draw);
         else draw(x,y,z,0.f);
     }
     // The plate has no second top face. The normal 10 cm soil mesh above
@@ -526,6 +524,16 @@ class SurfaceSupply {
                 for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z)for(int x=-1;x<=1;++x)
                     changedCells.insert({cell.x+x,cell.z+z,0,cell.y+y});
             }
+            // A shared border is published in the same batch by both owners,
+            // even if it falls on a 4 m group boundary.
+            if(Canada::touring&&!independent&&BridgeTrial::Geographic(l.region.layer)){
+                for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
+                    if(!x&&!y)continue;
+                    auto it=leaves.find({l.region,l.key.x+x,l.key.y+y});
+                    if(it!=leaves.end()&&GpuTileKey::At(it->second->Mid()-surface.Origin(),PlanetSurface::Page)==key)
+                        changedGroups[Group(*it->second)]=false;
+                }
+            }
             if(GpuTileKey::At(l.Mid()-surface.Origin(),PlanetSurface::Page)==key){
                 auto it=changedGroups.try_emplace(Group(l),independent).first;
                 if(!independent)it->second=false;
@@ -534,7 +542,19 @@ class SurfaceSupply {
         for(const auto& [id,l]:leaves){
             const auto old=previous.leaves.find(id);
             if(old==previous.leaves.end())change(*l,true,false);
-            else if(old->second!=l)change(*l,false,SameBorder(*old->second,*l));
+            else if(old->second!=l){
+                const bool same=SameBorder(*old->second,*l);
+                bool exposed=false;
+                if(Canada::touring&&!same&&BridgeTrial::Geographic(l->region.layer)){
+                    const auto& h=old->second->height;
+                    const auto diff=[&](int i){return h[i]!=l->height[i];};
+                    const auto open=[&](int x,int y){return !leaves.contains({l->region,l->key.x+x,l->key.y+y});};
+                    for(int i=0;i<=20&&!exposed;++i)
+                        exposed=(diff(i)&&open(0,-1))||(diff(420+i)&&open(0,1))||
+                                (diff(21*i)&&open(-1,0))||(diff(21*i+20)&&open(1,0));
+                }
+                change(*l,exposed,same);
+            }
         }
         for(const auto& [id,l]:previous.leaves)if(!leaves.contains(id))change(*l,true,false);
         std::vector<EarthSoilCut> cuts,roadCuts;
@@ -566,39 +586,53 @@ class SurfaceSupply {
         Batch batch;batch.key=key;
         const auto half=PlanetSurface::Page*.5;
         batch.anchor=surface.Lower(key)+WorldPoint{half,half,half};
-        const auto emit=[&](WorldPoint x,WorldPoint y,WorldPoint z){
-            if(EarthFreeRoam()){
+        const auto emit=[&](WorldPoint x,WorldPoint y,WorldPoint z,std::optional<float> formed){
+            if(EarthFreeRoam()&&(!formed||!*formed)){
                 const auto q=EarthGeo::Geographic((x+y+z)*(1./3.)-surface.body.center);
                 if(Kenogami::Inside(q.lat,q.lon)){
                     const EarthMaterialCut cut{*ActiveEarthAtlas,surface.body.center,{},0.};
                     cut.Regional(x,y,z,[&](WorldPoint a,WorldPoint b,WorldPoint c){
-                        AppendGround(surface,batch,a,b,c);
+                        AppendGround(surface,batch,a,b,c,formed);
                     },true);
                     return;
                 }
             }
-            AppendGround(surface,batch,x,y,z);
+            AppendGround(surface,batch,x,y,z,formed);
         };
-        const auto triangle=[&](GpuTileKey cell,WorldPoint a,WorldPoint b,WorldPoint c){
+        const auto triangle=[&](GpuTileKey cell,WorldPoint a,WorldPoint b,WorldPoint c,std::optional<float> formed={}){
             const auto found=localCuts.find(cell);
-            a=surface.Warp(a);b=surface.Warp(b);c=surface.Warp(c);
+
             // A complete shoreline can intersect thousands of leaves in one
             // native cell. Walk the same depth-first cut on an explicit stack.
             struct Piece {WorldPoint a,b,c;size_t next;};
             std::vector<Piece> work;
-            EmitOutsideSites(surface,matter,0,a,b,c,[&](WorldPoint x,WorldPoint y,WorldPoint z){
-                if(found==localCuts.end()){emit(x,y,z);return;}
+            const auto clip=[&](WorldPoint x,WorldPoint y,WorldPoint z){
+                if(found==localCuts.end()){emit(x,y,z,formed);return;}
+                std::vector<const EarthSoilCut*> nearby;
+                if(formed){
+                    for(auto i:found->second)if(cuts[i].Intersects(x,y,z))nearby.push_back(&cuts[i]);
+                    if(nearby.empty()){emit(x,y,z,formed);return;}
+                }
+                const size_t count=formed?nearby.size():found->second.size();
                 work.push_back({x,y,z,0});
                 while(!work.empty()){
                     const auto t=work.back();work.pop_back();
-                    if(t.next==found->second.size()){emit(t.a,t.b,t.c);continue;}
+                    if(t.next==count){
+                        EarthSoilCut::NativeFace(t.a,t.b,t.c,nearby,[&](WorldPoint u,WorldPoint v,WorldPoint w){
+                            emit(u,v,w,formed);
+                        });
+                        continue;
+                    }
                     const auto start=work.size();
-                    cuts[found->second[t.next]].Outside(t.a,t.b,t.c,[&](WorldPoint u,WorldPoint v,WorldPoint w){
+                    const auto& cut=formed?*nearby[t.next]:cuts[found->second[t.next]];
+                    cut.Outside(t.a,t.b,t.c,[&](WorldPoint u,WorldPoint v,WorldPoint w){
                         work.push_back({u,v,w,t.next+1});
                     });
                     std::reverse(work.begin()+start,work.end());
                 }
-            });
+            };
+            if(formed)clip(a,b,c);
+            else EmitOutsideSites(surface,matter,0,surface.Warp(a),surface.Warp(b),surface.Warp(c),clip);
         };
         if(!EarthFreeRoam()){
             // Other planets have no editable charts. Stream their geometry
@@ -617,7 +651,10 @@ class SurfaceSupply {
         const auto& fixtures=routeIndex.At(key);
         const auto renderCell=[&](GpuTileKey cell,Cell& data){
             batch.vertices.clear();batch.radius=0;
-            for(const auto& t:data.source)triangle(cell,t.a,t.b,t.c);
+            for(const auto& t:data.source){
+                if(Canada::touring)triangle(cell,t.a,t.b,t.c,t.paint);
+                else triangle(cell,t.a,t.b,t.c);
+            }
             const auto [begin,end]=fixtures.equal_range(cell);
             for(auto it=begin;it!=end;++it)RoadFixture(surface,batch,it->second.first,it->second.second,&roadCuts);
             data.geometry=std::move(batch.vertices);data.radius=batch.radius;
@@ -629,7 +666,15 @@ class SurfaceSupply {
                 const auto cell=GpuTileKey::At((a+b+c)*(1./3.)-surface.Origin(),PlanetSurface::Step);
                 auto& data=cells[cell];
                 if(!data)data=std::make_shared<Cell>();
-                data->source.push_back({a,b,c});
+                if(!Canada::touring){data->source.push_back({a,b,c});return;}
+                // Form the virgin ground once, before any wheel cuts. Keep
+                // those exact faces as the input to every later local edit.
+                EmitOutsideSites(surface,matter,0,surface.Warp(a),surface.Warp(b),surface.Warp(c),
+                    [&](WorldPoint x,WorldPoint y,WorldPoint z){
+                        Yard::Highway(surface.body.center,x,y,z,[&](WorldPoint u,WorldPoint v,WorldPoint w,float paint){
+                            data->source.push_back({u,v,w,paint});
+                        });
+                    });
             });
             // The anchor can fall into a cell with no triangle centroid.
             // Give it an owner even then, including after a detail rebuild.
@@ -640,7 +685,7 @@ class SurfaceSupply {
             size_t count=0,block=0;
             for(auto& [cell,data]:cells){
                 const auto cost=std::max<size_t>(1,data->source.size());
-                if(count+cost>4096u){++block;count=0;}
+                if(count&&count+cost>4096u){++block;count=0;}
                 if(!count)modified[block]=std::make_shared<Block>();
                 count+=cost;
                 renderCell(cell,*data);(*index)[cell]=block;
@@ -686,11 +731,14 @@ class SurfaceSupply {
                     if(it!=state.leaves.end())tiles[4+3*y+x]=it->second.get();
                 }
                 using Sample=EarthSoilCut::Sample;
+                const bool deck=Canada::touring&&leaf->region.layer==BridgeTrial::Layer::Route;
+                const auto mid=Canada::touring?Canada::At(leaf->Mid()-surface.body.center):Canada::Site{};
+                const bool roadInterior=Canada::touring&&!deck&&!mid.Structure()&&mid.Carriageway()&&
+                    mid.end< -1.42&&mid.Distance()+1.42<Canada::halfWidth&&!(mid.flags&Canada::Ramp)&&!Canada::Approach(mid);
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
                     const auto cover=leaf->cover[cell];
                     const auto relative=(a.point+b.point+c.point)*(1./3.)-surface.body.center;
-                    const auto site=Canada::At(relative);
-                    const bool deck=Canada::touring&&leaf->region.layer==BridgeTrial::Layer::Route;
+                    const auto site=roadInterior?mid:Canada::At(relative);
                     if(deck&&!site.Layered())return;
                     std::optional<float> roadCoast;
                     float biome;

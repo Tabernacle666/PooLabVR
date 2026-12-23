@@ -20,8 +20,7 @@ class SoilSurface {
         return x/d - (x%d < 0 ? 1 : 0);
     }
     double VertexHeight(SoilCellKey v) const {
-        if(patch_.MosaicField())return patch_.BaseVertexHeight(v)+.25*(patch_.SampleRelief(v)+patch_.SampleRelief({v.x-1,v.y})+
-            patch_.SampleRelief({v.x,v.y-1})+patch_.SampleRelief({v.x-1,v.y-1}));
+        if(patch_.MosaicField())return patch_.BaseVertexHeight(v)+GridRelief(v);
         return .25*(patch_.SurfaceDelta(v)+patch_.SurfaceDelta({v.x-1,v.y})
             +patch_.SurfaceDelta({v.x,v.y-1})+patch_.SurfaceDelta({v.x-1,v.y-1}));
     }
@@ -36,6 +35,10 @@ public:
         :patch_(patch),side_(cellsPerSide),backgroundContext_(context),background_(background) {}
     void SetBackground(const void* context,SoilBackgroundHeight background){backgroundContext_=context;background_=background;}
     double BackgroundHeight(Tangent2 p)const{return background_?background_(backgroundContext_,p):0.;}
+    double GridRelief(SoilCellKey v)const{
+        return .25*(patch_.SampleRelief(v)+patch_.SampleRelief({v.x-1,v.y})+
+            patch_.SampleRelief({v.x,v.y-1})+patch_.SampleRelief({v.x-1,v.y-1}));
+    }
     double GridHeight(SoilCellKey vertex) const { return VertexHeight(vertex); }
     double Height(Tangent2 p) const {
         const auto k=patch_.Key(p);

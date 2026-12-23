@@ -431,9 +431,15 @@ public:
                 }
                 if constexpr(gt){
                     lamp.position=at({.58f*side,.635f,2.09f});
+                    // Aim the two dipped beams down the lane, clear of the bumper.
+                    lamp.direction=TransformDirection({.025f*side,-.025f,.999375f},rot);
+                    lamp.color={1.f,.84f,.65f};
+                    lamp.innerCos=.988f;lamp.outerCos=.945f;
+                    lamp.power=125.f;lamp.radius=40.f;
                 }
                 if(high||(gt&&driver.console.state[GT94::Lights]==3)){
-                    lamp.power=1200.f;lamp.radius=88.f;
+                    lamp.power=gt?620.f:1200.f;lamp.radius=88.f;
+                    if constexpr(gt){lamp.innerCos=.997f;lamp.outerCos=.976f;}
                     lamp.direction=TransformDirection({0,-.015f,.99989f},rot);
                 }
                 scene.lights.push_back(lamp);

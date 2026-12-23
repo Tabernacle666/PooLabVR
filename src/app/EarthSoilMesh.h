@@ -61,10 +61,67 @@ struct EarthSoilCut {
             if(n.Length()>1.e-8)emit(poly[0],poly[i],poly[i+1]);
         }
     }
-    template<class Emit> void Outside(WorldPoint a,WorldPoint b,WorldPoint c,Emit emit)const{
-        if(Dot(leaf->up,(a+b+c)*(1./3.)-leaf->center)<0.){emit(a,b,c);return;}
+    bool Intersects(WorldPoint a,WorldPoint b,WorldPoint c)const{
         for(unsigned i=0;i<planes.size();++i)
-            if(std::max({Distance(i,a),Distance(i,b),Distance(i,c)})<=0.){emit(a,b,c);return;}
+            if(std::max({Distance(i,a),Distance(i,b),Distance(i,c)})<=0.)return false;
+        return Dot(leaf->up,(a+b+c)*(1./3.)-leaf->center)>=0.;
+    }
+    // Subdivide only the surviving native edges, after all holes are cut.
+    // Both faces use the actual 10 cm samples of the same technical column.
+    static void Boundary(std::vector<WorldPoint>& poly,const EarthSoilCut& cut){
+        const auto& tile=*cut.leaf;
+        if(!BridgeTrial::Geographic(tile.region.layer))return;
+        const auto owns=[&](WorldPoint p){
+            for(unsigned j=4;j<8;++j)if(cut.Distance(j,p)<-1.e-6)return false;
+            return true;
+        };
+        for(unsigned i=0;i<4;++i){
+            const auto on=[&](WorldPoint p){return std::abs(cut.Distance(i,p))<1.e-6;};
+            if(std::none_of(poly.begin(),poly.end(),on))continue;
+            const auto sample=[&](int j){
+                const int x=i<2?int(i)*20:j,y=i<2?j:int(i-2)*20;
+                return tile.Position({tile.key.x*2.+x*.1,tile.key.y*2.+y*.1},tile.height[y*21+x]);
+            };
+            const auto along=[&](WorldPoint p){
+                auto q=tile.Local(p);
+                return 10.*(i<2?q.y-tile.key.y*2.:q.x-tile.key.x*2.);
+            };
+            std::vector<WorldPoint> rim;
+            auto prev=poly.back();
+            for(auto p:poly){
+                if(on(p)){
+                    const double t=along(p);
+                    if(on(prev)){
+                        const double u=along(prev);
+                        const int step=t>u?1:-1;
+                        for(int j=step>0?0:20;j>=0&&j<=20;j+=step){
+                            if((j-u)*step<=1.e-5||(t-j)*step<=1.e-5)continue;
+                            const auto v=sample(j);
+                            if(owns(v))rim.push_back(v);
+                        }
+                    }
+                    if(t>=-1.e-5&&t<=20.00001&&owns(p)){
+                        const int j=std::clamp(int(t),0,19);
+                        p=Mix(sample(j),sample(j+1),std::clamp(t-j,0.,1.));
+                    }
+                }
+                rim.push_back(p);prev=p;
+            }
+            poly.swap(rim);
+        }
+    }
+    template<class Emit> static void NativeFace(WorldPoint a,WorldPoint b,WorldPoint c,
+            const std::vector<const EarthSoilCut*>& nearby,Emit emit){
+        if(nearby.empty()){emit(a,b,c);return;}
+        std::vector<WorldPoint> rim{a,b,c};
+        for(const auto* cut:nearby)Boundary(rim,*cut);
+        if(rim.size()==3){emit(rim[0],rim[1],rim[2]);return;}
+        const auto middle=(a+b+c)*(1./3.);
+        auto prev=rim.back();
+        for(auto p:rim){emit(middle,prev,p);prev=p;}
+    }
+    template<class Emit> void Outside(WorldPoint a,WorldPoint b,WorldPoint c,Emit emit)const{
+        if(!Intersects(a,b,c)){emit(a,b,c);return;}
         std::vector<WorldPoint> poly{a,b,c},inside,outside;
         for(unsigned i=0;i<planes.size()&&!poly.empty();++i){
             Split(poly,inside,outside,*this,i);Fan(outside,emit);poly.swap(inside);
@@ -88,7 +145,7 @@ struct EarthSoilCut {
         std::array<unsigned,441> outside{};
         for(int y=0;y<=20;++y)for(int x=0;x<=20;++x){
             const auto i=y*21+x;
-            double dx=0.,dy=0.;
+            double dx=0.,dy=0.,height=h[i];
             if(x>0&&x<20&&y>0&&y<20){
                 dx=(double(h[i+1])-h[i-1])/(2.*cell);
                 dy=(double(h[i+21])-h[i-21])/(2.*cell);
@@ -96,20 +153,23 @@ struct EarthSoilCut {
                 // Snapshots can differ by a fraction of a millimetre. Average
                 // the incident slopes in a common order on both sides of a
                 // seam, including all resident tiles at a four-way corner.
-                int nx=0,ny=0;
+                int nx=0,ny=0,owners=0;
+                double sum=0.;
                 for(int ty=(y==0?-1:0);ty<=(y==20?1:0);++ty)
                 for(int tx=(x==0?-1:0);tx<=(x==20?1:0);++tx){
                     const auto* t=tiles[4+ty*3+tx];
                     if(!t)continue;
                     const int u=x-20*tx,w=y-20*ty,j=w*21+u;
                     const int l=u>0,r=u<20,b=w>0,a=w<20;
+                    sum+=t->height[j];++owners;
                     dx+=double(t->height[j+r])-t->height[j-l];nx+=l+r;
                     dy+=double(t->height[j+21*a])-t->height[j-21*b];ny+=b+a;
                 }
                 dx/=nx*cell;dy/=ny*cell;
+                if(Canada::touring&&BridgeTrial::Geographic(leaf->region.layer))height=sum/owners;
             }
-            const auto p=leaf->Position({leaf->key.x*2.+x*cell,leaf->key.y*2.+y*cell},h[i]);
-            const auto n=(p-leaf->center)*(1./(Planet::Radius+h[i]))-leaf->east*dx-leaf->north*dy;
+            const auto p=leaf->Position({leaf->key.x*2.+x*cell,leaf->key.y*2.+y*cell},height);
+            const auto n=(p-leaf->center)*(1./(Planet::Radius+height))-leaf->east*dx-leaf->north*dy;
             v[i]={p,n*(1./n.Length())};
             for(unsigned j=4;j<planes.size();++j)if(Distance(j,p)<0.)outside[i]|=1u<<j;
         }

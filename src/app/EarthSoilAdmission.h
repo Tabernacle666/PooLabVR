@@ -130,7 +130,7 @@ public:
                 }
             }
         }
-        bool timed_{},changing_{},held_{},beforeRiverTiming_{};
+        bool timed_{},roadTrace_{},changing_{},held_{},beforeRiverTiming_{};
         uint64_t seenRevision_{};
         TraceCadence cadence_;
         bool passiveStep_{};
@@ -141,7 +141,7 @@ public:
         std::array<std::unique_ptr<Ownership>,RecipeSide*RecipeSide> ownership_{};
         bool OwnsCell(CellKey c){
             const auto query=[&]{return Owns({(double(c.x)+.5)*Cell,(double(c.y)+.5)*Cell});};
-            if(!timed_&&!patch.HasNeighbour())return query();
+            if(!timed_&&!roadTrace_&&!patch.HasNeighbour())return query();
             if(c.x<0||c.y<0||c.x>=Cells||c.y>=Cells)return false;
             auto& map=ownership_[size_t(c.y/N)*RecipeSide+size_t(c.x/N)];
             if(!map)map=std::make_unique<Ownership>();
@@ -191,12 +191,13 @@ public:
                     const int x=std::countr_zero(mask);
                     const CellKey v{k.x*N+x,k.y*N+y};
                     const auto i=y*(N+1)+x;
-                    const double h=VisibleRelief(v);
                     if(!old){
-                        // On these planetary recipes the virgin surface is exactly Ground.
-                        changed|=std::abs(h)>=.001;
+                        // Stock in a remblai is part of the initial level, not a wheel edit.
+                        const double delta=roadTrace_&&patch.FieldAt(v)!=Matter::FieldMaterial::Water?
+                            soil.GridRelief(v):VisibleRelief(v);
+                        changed|=std::abs(delta)>=.001;
                     }else{
-                        const float value=float(Ground({v.x*Cell,v.y*Cell})+h);
+                        const float value=PublishedHeight(v);
                         changed|=std::abs(value-old->height[i])>=.001f;
                         next.height[i]=value;
                     }
@@ -329,8 +330,9 @@ public:
                 if(std::abs(z)<5.&&layer!=BridgeTrial::Layer::Fill)return M::Gravel;
                 return M::Dry;
             };
-            if(Canada::touring&&k.layer==BridgeTrial::Layer::Planet&&
-               Canada::At(anchor-surface.body.center).Distance()<105.){
+            roadTrace_=Canada::touring&&(k.layer==BridgeTrial::Layer::Route||
+                (k.layer==BridgeTrial::Layer::Planet&&Canada::At(anchor-surface.body.center).Distance()<105.));
+            if(roadTrace_&&k.layer==BridgeTrial::Layer::Planet){
                 auto prior=std::move(detail);
                 detail=[this,prior=std::move(prior)](CellKey c){
                     const auto r=Radial({(c.x+.5)*Cell,(c.y+.5)*Cell});
@@ -615,6 +617,19 @@ public:
                 if(patch.FieldAt({v.x+x,v.y+y})!=Matter::FieldMaterial::PlanetMarsh)return h;
             return std::max(-.02,h);
         }
+        float PublishedHeight(CellKey v)const{
+            const Matter::Tangent2 p{v.x*Cell,v.y*Cell};
+            if(roadTrace_&&!river){
+                // Terrain.surface already includes the same virgin stock that
+                // Ground subtracts and BaseVertexHeight adds back.
+                const auto site=Canada::At(Radial(p));
+                if(Canada::Formed(site)){
+                    if(key.layer==BridgeTrial::Layer::Route)return float(site.height+soil.GridRelief(v));
+                    if(!site.Structure()&&site.Carriageway())return float(Canada::Terrain(site).surface+soil.GridRelief(v));
+                }
+            }
+            return float(Ground(p)+VisibleRelief(v));
+        }
         void FillLeaf(CellKey k,Leaf& l)const{
             l.substrate=patch.FieldTile(k.x,k.y);
             l.riverBed=river&&river->Touches({2.*k.x+1.,2.*k.y+1.},1.42);
@@ -625,25 +640,30 @@ public:
             l.mixedBank=sample.Regional()&&std::abs(sample.bank)<=1.5;
             for(int y=0;y<=N;++y)for(int x=0;x<=N;++x){
                 const CellKey v{k.x*N+x,k.y*N+y};
-                l.height[y*(N+1)+x]=float(Ground({v.x*Cell,v.y*Cell})+VisibleRelief(v));
+                l.height[y*(N+1)+x]=PublishedHeight(v);
             }
             for(int y=0;y<N;++y)for(int x=0;x<N;++x)
                 l.cover[y*N+x]=uint8_t(patch.SurfaceKind({k.x*N+x,k.y*N+y}));
         }
         void Snapshot(LeafList* changes=nullptr){
             if(timed_){SnapshotTrace(changes);FinishPrints();return;}
-            auto dirty=soil.AffectedPages(patch.TakeSurfaceChanges(),2);
+
             // Hard surfaces transfer rubber without displacing a soil column.
             std::set<CellKey> contact;
             const auto touch=[&](int x,int y){
                 if(x<0||y<0||x>=Cells/N||y>=Cells/N)return;
                 const auto bed=patch.FieldTile(x,y);
                 if(bed==Matter::FieldMaterial::Asphalt||bed==Matter::FieldMaterial::Outcrop){
-                    contact.insert({x,y});dirty.insert({x,y});
+                    contact.insert({x,y});
                 }
             };
             drive.tirePrint.ContactPages(touch);
             if(trike)trike->tirePrint.ContactPages(touch);
+            // Share sparse publication with sand and snow. Keep gravel physics,
+            // rock/asphalt rubber transfer and hydraulic snapshots unchanged.
+            if(roadTrace_&&!river&&contact.empty()){SnapshotTrace(changes);FinishPrints();return;}
+            auto dirty=soil.AffectedPages(patch.TakeSurfaceChanges(),2);
+            dirty.insert(contact.begin(),contact.end());
             for(auto k:dirty){
                 if(k.x<0||k.y<0||k.x>=Cells/N||k.y>=Cells/N)continue;
                 if(!BridgeTrial::Geographic(key.layer)&&!Owns({k.x*2.+1.,k.y*2.+1.}))continue;
@@ -1090,9 +1110,11 @@ public:
         // The native road already has exact edges, markings and elevation.
         // A camera footprint must not replace intact pavement with 10 cm
         // triangles. Real edits/prints above still own their surface.
-        if(Canada::touring&&material==Matter::FieldMaterial::Asphalt&&
-           (active_->key.layer==BridgeTrial::Layer::Route||
-            Canada::At(eye-surface_.body.center).Paved()))return {};
+        if(Canada::touring&&(material==Matter::FieldMaterial::Asphalt||material==Matter::FieldMaterial::Gravel)){
+            if(active_->key.layer==BridgeTrial::Layer::Route)return {};
+            const auto road=Canada::At(eye-surface_.body.center);
+            if(material==Matter::FieldMaterial::Asphalt?road.Paved():road.Carriageway()&&!road.Structure())return {};
+        }
         if(previous&&previous->region==active_->key&&previous->key==key)return previous;
         auto leaf=std::make_shared<Leaf>();
         active_->FillLeaf(key,*leaf);

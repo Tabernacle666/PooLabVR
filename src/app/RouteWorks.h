@@ -63,7 +63,12 @@ template<class Emit> void Build(const PlanetSurface& surface,size_t i,Emit face,
         std::vector<Piece> stack{{p,q,r,0}};
         while(!stack.empty()){
             const auto v=stack.back();stack.pop_back();
-            if(v.index==nearby.size()){face(v.p,v.q,v.r,paint);continue;}
+            if(v.index==nearby.size()){
+                EarthSoilCut::NativeFace(v.p,v.q,v.r,nearby,[&](WorldPoint x,WorldPoint y,WorldPoint z){
+                    face(x,y,z,paint);
+                });
+                continue;
+            }
             nearby[v.index]->Outside(v.p,v.q,v.r,[&](WorldPoint l,WorldPoint m,WorldPoint n){
                 stack.push_back({l,m,n,v.index+1});
             });
