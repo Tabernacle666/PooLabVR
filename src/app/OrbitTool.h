@@ -52,6 +52,7 @@ class OrbitTool {
     std::optional<float> ImmersionValue(OrbitFeature)const;
     void RestoreImmersion();
     OrbitPreview::Shell shell_;
+    int roadAction_{};
     HapticLibrary haptics_;
     std::bitset<HapticActions.size()> hapticEvents_{};
     void HapticEvent(HapticAction a){hapticEvents_.set(unsigned(a));}
@@ -137,6 +138,8 @@ public:
     int ConsumeHapticPreview(int& hand){hand=hapticPreviewHand_;const int p=hapticPreview_;hapticPreview_=0;return p;}
     void BindBigRed(VehicleLab::BigRedTuning& settings){bigRed_=&settings;}
     void BindBike(VehicleLab::BigRedTuning& settings){bike_=&settings;bikeTorqueDraft_=settings;bikeTorqueDue_=0;}
+    void EnableRoadTrip(){shell_.EnableRoadTrip();}
+    int TakeRoadAction(){const int request=roadAction_;roadAction_=0;return request;}
     void BindShuttle(ShuttlePilot& pilot){shuttle_=&pilot;}
     void SetBigRedTelemetry(VehicleLab::BigRedTelemetry state){bigRedTelemetry_=state;}
     void SetBikeTelemetry(VehicleLab::BigRedTelemetry state){bikeTelemetry_=state;}

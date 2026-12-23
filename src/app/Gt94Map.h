@@ -85,6 +85,24 @@ struct Navigator {
     }
     void DrawOptions(const Console& c){
         screen={};
+        if(c.option==Console::Structures){
+            screen[42]=512u;
+            const auto& network=Canada::network;
+            if(c.structure<0||size_t(c.structure)>=network.portals.size()){Text(0,"AUCUN OUVRAGE");return;}
+            const auto& k=network.main[network.portals[size_t(c.structure)]];
+            const auto pos=EarthGeo::Geographic(k.p);
+            char buf[48]{};
+            std::snprintf(buf,sizeof(buf),"%s %d/%d",(k.flags&Canada::Bridge)?"PONT":"TUNNEL",c.structure+1,int(network.portals.size()));
+            Text(0,buf);
+            const auto& towns=network.destinations;
+            auto it=std::lower_bound(towns.begin(),towns.end(),k.station,[](const auto& t,double s){return t.station<s;});
+            if(it!=towns.begin()&&(it==towns.end()||k.station-it[-1].station<it->station-k.station))--it;
+            if(it!=towns.end())Text(1,it->place->name);
+            std::snprintf(buf,sizeof(buf),"N %.5f",pos.lat);Text(2,buf);
+            std::snprintf(buf,sizeof(buf),"O %.5f",-pos.lon);Text(3,buf);
+            Text(4,c.stopped?"G D    A ALLER":"G D    ARRETER");
+            return;
+        }
         const int first=std::clamp(c.option-2,0,int(Console::OptionCount)-4);
         screen[42]=512u|unsigned(c.option-first);
         for(int row=0;row<4;++row){
@@ -95,6 +113,9 @@ struct Navigator {
             case Console::EyeSide:std::snprintf(line,sizeof(line),"TETE GD %3d CM",c.lateralCm);break;
             case Console::ColumnTilt:std::snprintf(line,sizeof(line),"VOLANT  %3d DEG",c.tiltDeg);break;
             case Console::Navigation:Text(row,"CARTE");continue;
+            case Console::Structures:Text(row,"PONTS TUNNELS");continue;
+            case Console::Fog:Text(row,c.fog?"FOG  ON":"FOG  OFF");continue;
+            case Console::Transmission:Text(row,!c.wheelPresent?"G27 ABSENT":c.manual?"G27 MANUEL":"G27 AUTO");continue;
             default:Text(row,"RETOUR");continue;
             }
             Text(row,line);
@@ -102,6 +123,7 @@ struct Navigator {
         Text(4,c.option==Console::SeatDepth?"RECUL    AVANCE":
                c.option==Console::EyeSide?"GAUCHE   DROITE":
                c.option==Console::Navigation?"A  OUVRIR":
+               c.option==Console::Fog||c.option==Console::Transmission?"A  CHANGER":
                c.option==Console::Return?"A  FERMER":"BAS        HAUT");
     }
     void Draw(const RoadView& v,Console& console,double dt){

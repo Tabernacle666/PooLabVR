@@ -42,15 +42,15 @@ struct SeatAdjustment {
         in.imbue(std::locale::classic());
         double z,h,x=0.;
         int angle=0;
-        if(!(in>>z>>h)||!std::isfinite(z)||!std::isfinite(h)||std::abs(z)>.30||std::abs(h)>.25)return;
-        if(!(in>>x>>angle)||!std::isfinite(x)||std::abs(x)>.20||angle< -12||angle>12){x=0.;angle=0;}
+        if(!(in>>z>>h)||!std::isfinite(z)||!std::isfinite(h)||std::abs(z)>.55||std::abs(h)>.45)return;
+        if(!(in>>x>>angle)||!std::isfinite(x)||std::abs(x)>.40||angle< -35||angle>35){x=0.;angle=0;}
         forward=z;height=h;lateral=x;tiltDeg=angle;
         dirty=migrate;
         if(dirty)Save();
     }
     bool Set(int z,int h,int x=0,int angle=0){
-        z=std::clamp(z,-30,30);h=std::clamp(h,-25,25);
-        x=std::clamp(x,-20,20);angle=std::clamp(angle,-12,12);
+        z=std::clamp(z,-55,55);h=std::clamp(h,-45,45);
+        x=std::clamp(x,-40,40);angle=std::clamp(angle,-35,35);
         if(std::lround(forward*100)==z&&std::lround(height*100)==h&&
            std::lround(lateral*100)==x&&tiltDeg==angle)return false;
         forward=z/100.;height=h/100.;lateral=x/100.;tiltDeg=angle;

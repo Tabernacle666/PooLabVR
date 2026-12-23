@@ -78,6 +78,8 @@ struct Reader {
         DWORD pad=XUSER_MAX_COUNT;
         ULONGLONG retry=0,padRetry=0;
         unsigned generation=10;
+        Report oldWheel{},oldPad{};
+        bool padOwner=false;
         while(!stop.stop_requested()){
             MSG msg{};
             while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE))DispatchMessageW(&msg);
@@ -87,12 +89,7 @@ struct Reader {
                 Close(wheel);Sleep(45);continue;
             }
             Report r{};
-            // Defer slow DirectInput discovery while driving with a pad.
-            if(!wheel&&pad<XUSER_MAX_COUNT){
-                r=Pad(pad,padRetry,now);
-                if(r.device&&(r.steer!=0.||r.gas!=0.||r.brake!=0.||r.lookX!=0.||r.lookY!=0.))
-                    retry=now+500;
-            }
+            const auto gamepad=Pad(pad,padRetry,now);
             if(!wheel&&now>=retry){
                 retry=now+1500;
                 wheel=Open(api,window);
@@ -110,7 +107,18 @@ struct Reader {
                         1.-state.lY/65535.,1.-state.lRz/65535.,1.-state.rglSlider[0]/65535.);
                 }
             }
-            if(!wheel&&!r.device)r=Pad(pad,padRetry,now);
+            // A parked wheel can be off centre. Prefer the last deliberate input.
+            const auto moved=[](const Report& a,const Report& b){
+                return a.device&&a.device==b.device&&
+                    ((a.buttons&~b.buttons)||a.x!=b.x||a.y!=b.y||
+                    (a.gas>.04&&b.gas<=.04)||(a.brake>.04&&b.brake<=.04)||
+                    (std::abs(a.steer)>.12&&std::abs(b.steer)<=.12)||
+                    std::abs(a.steer-b.steer)>.035);
+            };
+            if(!r.device||moved(gamepad,oldPad))padOwner=true;
+            else if(!gamepad.device||moved(r,oldWheel))padOwner=false;
+            oldWheel=r;oldPad=gamepad;
+            if(padOwner)r=gamepad;
             {
                 std::lock_guard lock(mutex);
                 latest=r;stamp=GetTickCount64();

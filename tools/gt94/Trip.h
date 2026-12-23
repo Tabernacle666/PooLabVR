@@ -22,12 +22,19 @@ struct Console {
     bool mapOpen{},details{};
     int mapX{},mapY{};
     // Bottom right CRT tile. Every command is sequential, including repeat.
-    enum Option { SeatDepth, EyeHeight, EyeSide, ColumnTilt, Navigation, Return, OptionCount };
-    bool optionsOpen{};
+    enum Option { SeatDepth, EyeHeight, EyeSide, ColumnTilt, Navigation, Structures, Fog, Transmission, Return, OptionCount };
+    bool optionsOpen{},fog{},manual{},wheelPresent{},jump{},switchMode{};
+    int structure=-1,step{};
+    bool stopped{};
     int option=SeatDepth,forwardCm{},heightCm{},lateralCm{},tiltDeg{},repeatDirection{};
     double repeatTime{};
     bool PanelOpen()const{return mapOpen||optionsOpen;}
     void Options(double x,double y,bool edge,bool back,double dt){
+        if(edge&&!back){
+            if(option==Fog){fog=!fog;return;}
+            if(option==Transmission){switchMode=wheelPresent;return;}
+            if(option==Structures){jump=stopped;return;}
+        }
         if(back||edge){
             mapOpen=!back&&option==Navigation;
             optionsOpen=false;neutral=false;repeatDirection=0;
@@ -43,6 +50,7 @@ struct Console {
                 option=(option+(y>0?-1:1)+OptionCount)%OptionCount;
                 return;
             }
+            if(option==Structures){step=direction;repeatDirection=0;return;}
             repeatDirection=direction;
             repeatTime=.47;
         }else{
@@ -51,10 +59,10 @@ struct Console {
             if(repeatTime>0.)return;
             repeatTime=.105;
         }
-        if(option==SeatDepth)forwardCm=std::clamp(forwardCm+direction,-30,30);
-        if(option==EyeHeight)heightCm=std::clamp(heightCm+direction,-25,25);
-        if(option==EyeSide)lateralCm=std::clamp(lateralCm+direction,-20,20);
-        if(option==ColumnTilt)tiltDeg=std::clamp(tiltDeg+direction,-12,12);
+        if(option==SeatDepth)forwardCm=std::clamp(forwardCm+direction,-55,55);
+        if(option==EyeHeight)heightCm=std::clamp(heightCm+direction,-45,45);
+        if(option==EyeSide)lateralCm=std::clamp(lateralCm+direction,-40,40);
+        if(option==ColumnTilt)tiltDeg=std::clamp(tiltDeg+direction,-35,35);
     }
     Opening Glass()const{return static_cast<Opening>(state[Windows]);}
     bool SidesOpen()const{return Glass()==Opening::Side||Glass()==Opening::All;}
@@ -146,7 +154,16 @@ auto RightLane(const Path& path,double station,double offset=2.75){
     const auto& a=it[-1];const auto& b=*it;
     const double u=std::clamp((station-a.station)/(b.station-a.station),0.,1.);
     auto p=a.p+(b.p-a.p)*u;
-    auto d=b.p-a.p;
+    // Continuous heading and lane offset across the survey vertices.
+    const auto tangent=[&](auto k){
+        const auto before=k==path.begin()?k:k-1;
+        const auto after=k+1==path.end()?k:k+1;
+        auto dir=after->p-before->p;
+        return dir*(1./std::max(.0001,double(dir.Length())));
+    };
+    auto d=tangent(it-1)*(1.-u)+tangent(it)*u;
+    if(d.Length()<.01)d=b.p-a.p;
+    d=d*(1./d.Length());
     auto side=d;
     side.x=d.y*p.z-d.z*p.y;side.y=d.z*p.x-d.x*p.z;side.z=d.x*p.y-d.y*p.x;
     p=p-side*(offset/side.Length());

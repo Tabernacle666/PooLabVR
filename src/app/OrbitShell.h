@@ -291,7 +291,12 @@ inline constexpr Entry roadMix[]={
     {"VENT",F::MixWind,0,200,5,100,Overview,"GAIN VENT","REGLAGE LIVE / SET","%"},
     {"CAISSE",F::MixBody,0,200,5,100,Overview,"GAIN CAISSE","REGLAGE LIVE / SET","%"},
     {"HABITACLE",F::MixCabin,0,3,1,0,Overview,"0 AUTO / 1 MACHINE","2 VOITURE / 3 LUXE",""}};
-inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SOL TECHNIQUE",technicalSoil,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview},{"FINITION",vehicleFinish,Optical},{"AUDIO ROUTE",roadMix,Overview}};
+inline constexpr Entry roadActions[]={
+    {"APPELER GT",F::None,0,0,0,0,Overview,"GT AU VOLANT","A / SET A L ARRET",""},
+    {"REPRENDRE GT",F::None,0,0,0,0,Overview,"DERNIER TRAJET","A / SET A L ARRET",""},
+    {"A REVOIR",F::None,0,0,0,0,Overview,"NOTER POSITION","A / SET",""},
+    {"A RETRAVAILLER",F::None,0,0,0,0,Overview,"NOTER POSITION","A / SET",""}};
+inline constexpr Group vehicleGroups[]={{"BIG RED",bigRed,Geometry},{"SOL TECHNIQUE",technicalSoil,Geometry},{"MOTO",bike,Geometry},{"SHIP MIX",shuttleMix,Overview},{"SHIP AUDIO",shuttleAudio,Overview},{"MATERIALS",shuttleMaterials,Overview},{"SHIP FACTORY",shuttleFactory,Overview},{"SHIP DEV",shipDev,Overview},{"SHIP BEAMS",shipBeams,Optical},{"SHIP CRUISE/GLASS",shipCruiseGlass,Overview},{"FINITION",vehicleFinish,Optical},{"AUDIO ROUTE",roadMix,Overview},{"ROADTRIP 94",roadActions,Overview}};
 inline constexpr Group hapticGroups[]={{"PRESETS",std::span<const Entry>{},Wave},{"ACTIONS",std::span<const Entry>{},Overview},{"OUTPUT",std::span<const Entry>{},Overview}};
 inline constexpr Entry immersionSteamVR[]={
     {"WORLD SCALE",F::ImmersionSteamVR,50.f,200.f,1.f,100.f,Optical,"TRACKING / STYLE","50-200% / SET","%"}};
@@ -332,8 +337,10 @@ class Shell {
     unsigned level_{1},root_{},group_{},cursor_{},view_{};
     std::array<unsigned,2> hapticCounts_{};
     bool territoryReview_{},pauseAvailable_{},advanced_{};
+    bool roadTrip_{};
     bool Filtered()const{return pauseAvailable_&&!territoryReview_;}
     bool EntryAllowed(unsigned r,unsigned g,const Entry& e)const{
+        if(r==5u&&g==12u)return roadTrip_;
         if(!Filtered())return true;
         if(IniOnly(e.feature))return false;
         // These editor groups have no setters; do not offer phantom controls.
@@ -385,6 +392,7 @@ class Shell {
         cursor_=RootOrdinal(SettingsRoot);
     }
 public:
+    void EnableRoadTrip(){roadTrip_=true;}
     unsigned Level()const{return level_;}
     bool Advanced()const{return advanced_;}
     void SetPauseAvailable(bool value){

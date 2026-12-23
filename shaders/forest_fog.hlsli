@@ -48,6 +48,7 @@ float ForestFogCoreRate(float strength){
     return max(0.f,strength)*.064f*.75f/(1.f+.30f*4.f);
 }
 float ForestFogCoreDepth(float4 air,float3 direction,float altitude,float strength,float distance){
+    if(strength<=0.f)return 0.f;
     const float2 span=ForestFogCoreSpan(air,direction,altitude);
     return ForestFogCoreRate(strength)*max(0.f,min(distance,span.y)-span.x);
 }

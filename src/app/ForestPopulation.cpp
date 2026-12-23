@@ -80,7 +80,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             if(!std::isfinite(pos.y)||habitat(pos,face,shore)!=VisualHydrography::Forest)continue;
             float d=densityAt(root,face);
             EarthSample geo{};float geoScale=1.f;
-            Canada::Site corridor{};bool keno=false;
+            Canada::Site corridor{};bool keno=false,roadTrees=false;
             if(EarthFreeRoam()){
                 const auto relative=PlantStock::Global(root-stock.body.center,face);
                 geo=ActiveEarthAtlas->At(relative);
@@ -90,7 +90,18 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 corridor=Canada::At(relative);
                 if(corridor.inTown||corridor.Paved()||corridor.bay!=Canada::Bay::None||
                    Pavement::At(relative+stock.body.center,stock.body)!=Pavement::Bed::Native)continue;
-                if(corridor.Verge()){
+                if(Canada::touring&&corridor.Verge()){
+                    const double edge=corridor.Distance()-corridor.width;
+                    if(edge<10.||corridor.Structure()||(corridor.flags&(Canada::Ramp|Canada::Ferry)))continue;
+                    const double begin=10.+3.*field(root,face,43.f,0x31a975u);
+                    const double end=26.+4.*field(root,face,71.f,0xbe9341u);
+                    roadTrees=edge>=begin&&edge<end;
+                    if(!roadTrees&&edge<30.)continue;
+                    if(roadTrees){
+                        const auto f=Canada::Terrain(corridor);
+                        if(f.rock||f.gravel>.5||geo.Water())continue;
+                    }
+                }else if(corridor.Verge()){
                     const auto zone=corridor.Habitat();
                     if(zone==Canada::Zone::Prairie||zone==Canada::Zone::Muskeg||corridor.Distance()<10.)continue;
                     if(zone==Canada::Zone::Giant&&corridor.Distance()<35.)continue;
@@ -105,7 +116,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                     geoScale=std::lerp(1.f,.35f,north);
                 }
             }
-            if(corridor.Verge()||corridor.island)d=ordinal<2u?.93f:0.f;
+            if(roadTrees)d=ordinal<2u?.95f:.38f;
+            else if((corridor.Verge()&&!Canada::touring)||corridor.island)d=ordinal<2u?.93f:0.f;
             if(EarthFreeRoam()&&SweniFrame().contains(PlantStock::Global(root-stock.body.center,face)))continue;
             if(!EarthFreeRoam()&&FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::High)d=std::max(d,.75f);
             if(FirstPlanetReception&&ReceptionTreeProfile==ReceptionTrees::Max)d=1.f;
@@ -119,10 +131,11 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             float share=EarthFreeRoam()?geo.HardwoodShare():std::clamp(1.f-atmosphere.firShare-atmosphere.spruceShare,0.f,1.f);
             if(keno&&KenoMode==KenoPass::Works)
                 share=std::clamp(.52f+.30f*share-.50f*grove,.09f,.72f);
+            if(roadTrees)share=1.f;
             if(random(seed,0x44454e53u)>=chance*share)continue;
             const float growth=BotanicalVariation::Plant(random(seed,0x414745u),atmosphere.treeMin,atmosphere.treeMax);
             const unsigned model=young?2u:growth<.80f?0u:growth<1.25f?1u:3u;
-            const float scale=corridor.Verge()&&corridor.Habitat()==Canada::Zone::Giant?4.f:
+            const float scale=!roadTrees&&corridor.Verge()&&corridor.Habitat()==Canada::Zone::Giant?4.f:
                 std::lerp(.85f,1.15f,random(seed,0x53495a45u))*(hydro&&young?1.5f:1.f)*geoScale;
             if(FirstPlanetReception&&!EarthFreeRoam()){
                 const auto world=stock.body.center+PlantStock::Global(root-stock.body.center,face);

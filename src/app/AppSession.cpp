@@ -2486,6 +2486,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         if(!automated)vehicles->LoadSeat((profile.StorageFile().empty()?profileFolder:profile.StorageFile().parent_path())/"vehicle-seat.ini",
             profileFolder/"vehicle-seat.ini");
+        if(Canada::touring&&!automated)orbit.EnableRoadTrip();
         mappings.SetVehicles(&*vehicles);
         orbit.BindBigRed(vehicles->BigRedSettings());
         contributions=vehicles->Bind(contributions);
@@ -2500,7 +2501,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         mappings.BindMarine(*marine);
     }
     std::optional<VehicleGrassContact> vehicleGrass;
-    if(vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
+    if(!Canada::touring&&vehicles&&scene.forestPopulation)vehicleGrass.emplace(scene.forestPopulation);
     std::optional<SurfaceSupply> surfaceSupply;
     SurfaceSupply::Opening opening;
     EarthApproach approach{};
@@ -2830,7 +2831,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!input.Down(menu,0))homeHeld=false;
         if(input.Pressed(menu,0)){
             const int64_t now=QpcCounter();
-            if(menuClick&&now-menuClick<=2*QpcFrequency()){
+            if(menuClick&&now-menuClick<=2*QpcFrequency()&&!(Canada::touring&&vehicles&&vehicles->Mounted())){
                 stop.store(true,std::memory_order_relaxed);
                 if(rtxVerbose)DiagnosticLine("rtx_stop_request source=vr_menu\r\n");
                 menuClick=0;homeHeld=false;
@@ -2838,7 +2839,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
             menuClick=now;
             if(mappings.OrganicInside()){mappings.ExitOrganicTube();return;}
-            homeHeld=betaSpawn.has_value()&&input.controlContext==ControlContext::Pedestrian;
+            homeHeld=!Canada::touring&&betaSpawn.has_value()&&input.controlContext==ControlContext::Pedestrian;
         }
         // Returning to Montreal is deliberate. A tap, the first half of a
         // double press, or a press made aboard a vehicle never moves the rig.
@@ -2913,7 +2914,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     // CAPACITES: observation camera for the Big Red soil experiment. The
     // rider's actual tracking/hand rig remains first-person for interaction.
     bool bigRedThirdPerson=true;
-    std::optional<std::array<float,3>> beforeGT;
+    int lastClock=-1,lastWeather=-1;
+    bool lastFog=false;
+    const float roadFog=atmosphere.forestFog>0.f?atmosphere.forestFog:.20f;
+    if(Canada::touring){
+        atmosphere.forestFog=0.f;
+        atmosphere.weatherRain=atmosphere.weatherSnow=0.f;
+        graphics.SetAtmosphere(atmosphere);
+    }
     bool bigRedViewFallbackHeld=(GetAsyncKeyState('V')&0x8000)!=0;
     bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
     vehicleResetPresses.exchange(0u,std::memory_order_relaxed);
@@ -3004,7 +3012,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(down&&!vehicleResetFallbackHeld)++resetPresses;
             vehicleResetFallbackHeld=down;
         }
-        if(resetPresses&&vehicles&&!automated&&!exitInitiated)vehicles->ResetCurrentVehicle();
+        if(!Canada::touring&&resetPresses&&vehicles&&!automated&&!exitInitiated)vehicles->ResetCurrentVehicle();
+        if(vehicles&&Canada::touring)if(const int request=orbit.TakeRoadAction())vehicles->RequestRoadAction(request);
         xr.SetImmersion(orbit.Immersion());
         const bool began=xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||reviewTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
                           !fixedDiagnosticFraming);
@@ -3510,18 +3519,31 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         }
         if(building&&scene.solarSystem)building->AtmosphereContext(frame.input,betaMode);
         if(betaMode){
-            const auto* gt=vehicles?vehicles->RiderGT():nullptr;
-            const int gtWeather=gt?gt->Dashboard().state[GT94::Weather]:0;
+            auto* gt=vehicles?vehicles->RiderGT():nullptr;
+            // One atmosphere for the wrist tool and the dashboard. A newly
+            // occupied car adopts the current world instead of resetting it.
             if(gt){
-                if(!beforeGT)beforeGT=std::array<float,3>{atmosphere.skyMode,atmosphere.weatherRain,atmosphere.weatherSnow};
                 constexpr float modes[]={0.f,4.f,1.f,2.f,3.f};
-                atmosphere.skyMode=modes[gt->Dashboard().state[GT94::Clock]];
-                atmosphere.weatherSnow=gtWeather==2?1.f:0.f;
-                atmosphere.weatherRain=gtWeather==1||gtWeather==3?1.f:0.f;
-            }else if(beforeGT){
-                atmosphere.skyMode=(*beforeGT)[0];atmosphere.weatherRain=(*beforeGT)[1];atmosphere.weatherSnow=(*beforeGT)[2];
-                beforeGT.reset();
-            }
+                constexpr int tiles[]={0,2,3,4,1};
+                auto& c=gt->RoadControls();
+                auto& clockTile=c.state[GT94::Clock];
+                auto& weatherTile=c.state[GT94::Weather];
+                bool changed=false;
+                if(lastClock>=0&&clockTile!=lastClock){
+                    atmosphere.skyMode=modes[clockTile];changed=true;
+                }else clockTile=tiles[std::clamp(int(std::lround(atmosphere.skyMode)),0,4)];
+                if(lastWeather>=0&&weatherTile!=lastWeather){
+                    atmosphere.weatherSnow=weatherTile==2?1.f:0.f;
+                    atmosphere.weatherRain=weatherTile==1||weatherTile==3?1.f:0.f;
+                    changed=true;
+                }else weatherTile=atmosphere.weatherSnow>0.f?2:atmosphere.weatherRain>0.f?(weatherTile==3?3:1):0;
+                if(lastClock>=0&&c.fog!=lastFog){
+                    atmosphere.forestFog=c.fog?roadFog:0.f;changed=true;
+                }else c.fog=atmosphere.forestFog>0.f;
+                lastClock=clockTile;lastWeather=weatherTile;lastFog=c.fog;
+                if(changed)graphics.SetAtmosphere(atmosphere);
+            }else lastClock=lastWeather=-1;
+            const int gtWeather=gt?lastWeather:atmosphere.weatherSnow>0.f?2:atmosphere.weatherRain>0.f?1:0;
             // Only the analytic light uses this clock; leave vehicle and world time alone.
             if(frame.input.solarTime>=0.){
                 const double source=frame.input.solarTime,period=BetaSkyPeriod;
@@ -3567,8 +3589,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto eyePoint=frame.input.head.p;
             const float altitude=frame.input.earthSurface?frame.input.radialAir.w:float(building->Territory().Body().Altitude(
                 WorldPoint{eyePoint.x,eyePoint.y,eyePoint.z}+frame.input.headResidual));
-            const bool clear=mg2Review||(gt?gtWeather==0:(frame.input.earthBareTerrain||EarthFreeRoam()));
-            if(gt&&!clear)frame.input.weatherPhysicalIntensity=gtWeather==3?2.f:.9f;
+            const bool clear=mg2Review||((Canada::touring||gt)?gtWeather==0:(frame.input.earthBareTerrain||EarthFreeRoam()));
+            if((gt||Canada::touring)&&!clear){
+                frame.input.weatherPhysicalIntensity=gtWeather==3?2.f:.9f;
+                frame.input.earthBareTerrain=false;
+                frame.input.earthBarrenKind=0;
+            }
             frame.input.earthGust=0.f;
             if(frame.input.earthBarrenKind&&!mg2Review){
                 const auto g=EarthGust::At(frame.input.weatherTime,frame.input.earthBarrenKind);

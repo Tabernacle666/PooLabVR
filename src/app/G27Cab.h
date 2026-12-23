@@ -41,7 +41,7 @@ struct GearDisplay {
         for(int i=0;i<8;++i){
             const bool across=i==0||i==3||i==6;
             segments[i]=Part(scene,root,amber,{across?.015f:.0035f,i!=7&&!across?.014f:.0035f,.0015f});
-            scene.nodes[segments[i]].pose.p={-.453f+.008f*offsets[i][0],.659f+.008f*offsets[i][1],-.294f};
+            scene.nodes[segments[i]].pose.p={-.271f+.008f*offsets[i][0],.693f+.008f*offsets[i][1],-.294f};
             if(i<7){
                 const auto size=scene.nodes[segments[i]].scale;
                 automatic[i]=Part(scene,root,amber,size);
@@ -54,8 +54,8 @@ struct GearDisplay {
         constexpr unsigned masks[]{80,6,91,79,102,109,125}; // r, 1 ... 6
         const unsigned bits=c.Neutral()?84u:masks[std::clamp(gear,0,6)];
         for(unsigned i=0;i<7;++i)visible[segments[i]]=enabled&&(bits&Bit(i));
-        for(unsigned i=0;i<7;++i)visible[automatic[i]]=enabled&&!c.manual&&(119u&Bit(i)); // A
-        visible[segments[7]]=enabled&&(c.manual||(c.hold>0.&&c.blink<.36));
+        for(unsigned i=0;i<7;++i)visible[automatic[i]]=false;
+        visible[segments[7]]=false;
     }
 };
 struct Blades {

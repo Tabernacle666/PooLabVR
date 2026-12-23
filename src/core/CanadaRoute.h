@@ -61,7 +61,7 @@ struct Network {
     std::vector<Board> boards;
     std::vector<Destination> destinations;
     Village village{};
-    std::vector<size_t> works,ends;
+    std::vector<size_t> works,ends,portals;
     std::vector<double> branchStations;
     std::vector<std::pair<double,double>> crossings;
     std::unordered_map<int64_t,std::vector<Span>> grid;
@@ -197,6 +197,7 @@ struct Network {
             while(i+1<n&&(main[i].flags&(Bridge|Tunnel|Ferry))==kind)++i;
             const auto& a=main[start];const auto& b=main[i];
             if(kind==Tunnel||kind==Bridge){
+                portals.push_back(start);
                 if(ends.empty()||ends.back()!=start)ends.push_back(start);
                 ends.push_back(i);
                 double width=halfWidth;
@@ -218,7 +219,7 @@ struct Network {
                 main[j].height=std::lerp(a.height,b.height,(main[j].station-a.station)/(b.station-a.station));
         }
         GradePath(main);
-        Index(0,n-1,false);
+        std::vector<bool> junction(n);
         unsigned number=0;
         double last=-30000.;
         for(size_t i=1;i<n;++i){
@@ -233,6 +234,7 @@ struct Network {
             read(owner);read(length);read(label);
             if(owner>=n||length<2||length>100000)throw std::runtime_error("Invalid NRN ramp");
             const size_t first=branches.size();
+            junction[owner]=true;
             const auto& origin=main[owner];
             double station=0.;
             for(uint32_t i=0;i<length;++i){
@@ -252,6 +254,19 @@ struct Network {
             }
         }
         if(main.back().station<1000.||main.size()<4)throw std::runtime_error("Incomplete NRN itinerary");
+        // Keep surveyed chainage, grade, junctions and structure endpoints fixed.
+        auto previous=main.front().p;
+        for(size_t i=1;i+1<n;++i){
+            auto& k=main[i];
+            const auto a=previous,b=main[i+1].p;
+            previous=k.p;
+            if(junction[i]||((k.flags|main[i-1].flags)&(Ramp|Bridge|Tunnel|Ferry)))continue;
+            const double l=k.station-main[i-1].station,r=main[i+1].station-k.station;
+            const auto delta=(a-k.p)*(r/(l+r))+(b-k.p)*(l/(l+r));
+            const double cap=std::min(.85,.16*std::min(l,r));
+            k.p=UnitVector(k.p+delta*std::min(.45,cap/std::max(.001,delta.Length())))*Planet::Radius;
+        }
+        Index(0,n-1,false);
         Guideposts();
         std::sort(boards.begin(),boards.end(),[](const auto& a,const auto& b){return a.index<b.index;});
         size_t keep=0;

@@ -1228,6 +1228,9 @@ void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     display_.shellInfo[2]=PackOrbitText(entry?entry->hint:
         shell_.Count()==0?"VIDE / GAUCHE":shell_.Level()==1?"DROITE POUR ENTRER":"GAUCHE / DROITE");
     display_.shellInfo[3]=PackOrbitText(entry?"NON CONNECTE":"");
+    for(const auto& action:OrbitPreview::roadActions)if(entry==&action){
+        display_.shellInfo[3]=PackOrbitText("ROADTRIP 94");return;
+    }
     if(display_.buildingPage||display_.plasterPage){display_.shellMeta.z=0u;display_.shellMeta.w=1u;return;}
     auto fmt=[](float value,int decimals){
         std::ostringstream out;out.imbue(std::locale::classic());
@@ -1558,6 +1561,11 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     // setter/snap/profile path, never the preview catalogue's illustrative ranges.
     Refresh(dlss,options,rendered,atmosphere);
     if(display_.selected!=OrbitFeature::ShuttleFactory)shuttleFactoryUntil_=0;
+    if(!display_.buildingPage&&!display_.plasterPage&&display_.locked==OrbitControl::Set&&steps_>0){
+        for(int i=0;i<4;++i)if(shell_.CurrentEntry()==&OrbitPreview::roadActions[i]){
+            roadAction_=i+1;steps_=0;break;
+        }
+    }
     // Special editor pages are handled solely by BuildingContext.
     if(display_.buildingPage||display_.plasterPage)steps_=0;
     if(shell_.HapticLeaf()&&!display_.buildingPage&&!display_.plasterPage)EditHaptics();

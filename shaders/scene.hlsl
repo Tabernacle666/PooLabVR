@@ -162,7 +162,7 @@ float4 CameraClip(Vertex v,GpuInstance inst,uint view,float3 world){
 // Only weather vertices can carry an eye-zero-relative position.
 // Ordinary scene vertices never depend on the opposite eye.
 float4 WeatherClip(Vertex v,GpuInstance inst,uint view,float3 world){
-    if(inst.id<0x53000004u)return CameraClip(v,inst,view,world);
+    if(inst.id<0x53000004u&&!(orbitalSky.y>0.f&&inst.id<=0x53000002u))return CameraClip(v,inst,view,world);
     if(eyeLow[view].w==0.f)return mul(float4(world+eye[0].xyz,1),vp[view]);
     precise float3 relative=world+(eye[0].xyz-eye[view].xyz)+(eyeLow[0].xyz-eyeLow[view].xyz);
     precise float4 clip=mul(float4(relative,0.f),vp[view]);

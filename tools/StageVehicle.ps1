@@ -45,6 +45,7 @@ if (($tracked | Where-Object { $_.StartsWith('S ') }) -or !(Test-Path -LiteralPa
 }
 $hashSource = if ($Vehicle -in @('truck','book','f190')) { Join-Path $archive 'archive.json' } else { $archive }
 $hash = (Get-FileHash -LiteralPath $hashSource -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($Vehicle -eq 'gt94') { $hash += '-' + (Get-FileHash (Join-Path $PSScriptRoot 'Gt94Seats.py')).Hash.Substring(0,12) }
 $destination = Join-Path $cache ("$Vehicle-" + $hash)
 $files = @($package.Model)
 if ($package.Rig) { $files += $package.Rig }
@@ -139,6 +140,10 @@ with ZipFile(sys.argv[1]) as archive:
 '@
             & py -3 -c $extract $archive $temporary @files
             if ($LASTEXITCODE -ne 0) { throw "Extraction impossible : $archive" }
+        }
+        if ($Vehicle -eq 'gt94') {
+            & py -3 -B (Join-Path $PSScriptRoot 'Gt94Seats.py') (Join-Path $temporary $package.Model)
+            if ($LASTEXITCODE -ne 0) { throw "GT94 seat staging failed" }
         }
         try { [IO.Directory]::Move($temporary, $destination) }
         catch [IO.IOException] {

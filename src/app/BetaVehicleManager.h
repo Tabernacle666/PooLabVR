@@ -1,6 +1,8 @@
 #pragma once
 #include "TerrBench.h"
 #include "VehicleLook.h"
+#include <iomanip>
+#include <fstream>
 #include "Departure94.h"
 #include "EarthArrival.h"
 #include "VehicleBigRedSession.h"
@@ -430,6 +432,55 @@ class BetaVehicleManager {
     Slot* rider_{};
     VehicleLab::VehicleLook look_{};
     VehicleLab::SeatAdjustment seat_{};
+    int roadRequest_{};
+    double lastSavedStation_=-1.;
+    std::filesystem::path tripFolder_;
+    double SavedStation()const{
+        std::ifstream in(tripFolder_/"roadtrip94-km.txt");
+        in.imbue(std::locale::classic());
+        double metres=-1.,length=0.;
+        if(!(in>>metres>>length)||!(metres>=0.&&metres<=Canada::Spine().back().station)||
+            !(std::abs(length-Canada::Spine().back().station)<1.))return -1.;
+        return metres;
+    }
+    void SaveProgress(double station){
+        if(tripFolder_.empty()||station<0.||std::abs(station-lastSavedStation_)<200.)return;
+        const auto tmp=tripFolder_/"roadtrip94-km.tmp";
+        std::ofstream out(tmp);out.imbue(std::locale::classic());
+        out<<std::setprecision(16)<<station<<' '<<Canada::Spine().back().station<<'
+';
+        out.close();
+        std::error_code ec;
+        if(out)std::filesystem::rename(tmp,tripFolder_/"roadtrip94-km.txt",ec);
+        if(!out||ec)DiagnosticLine("roadtrip94 checkpoint failed
+");
+        lastSavedStation_=station;
+    }
+    void RoadAction(const Pose& raw,WorldPoint here){
+        const int action=roadRequest_;roadRequest_=0;
+        if(!pomona_||!Canada::touring||tripFolder_.empty())return;
+        auto& car=pomona_->Vehicle();
+        if(action>=3){
+            const auto relative=here-centre_;
+            const auto geo=EarthGeo::Geographic(relative);
+            const auto site=Canada::At(relative);
+            std::ofstream notes(tripFolder_/"roadtrip94-notes.csv",std::ios::app);
+            notes.imbue(std::locale::classic());
+            notes<<(action==3?"REVOIR":"RETRAVAILLER")<<','<<std::setprecision(12)
+                 <<geo.lat<<','<<geo.lon<<','<<(site.Distance()<260.?site.station*.001:-1.)<<'
+';
+            if(!notes)DiagnosticLine("roadtrip94 note failed
+");
+            return;
+        }
+        if(rider_&&(rider_!=pomona_||std::abs(car.ViewSpeed())>.2))return;
+        const double saved=action==2?SavedStation():-1.;
+        if(action==2&&saved<0.)return;
+        car.CallGT(here,raw,saved);
+        pomona_->visible=true;rider_=pomona_;look_={};lastView_=0;exterior_=false;
+        pomona_->Publish(poses_);
+        lastSavedStation_=car.RouteStation();
+    }
     int64_t lastView_{};
     bool exterior_=true,optionsLast_{};
     void UpdateView(FrameInput& frame,XMFLOAT4X4& out,double dt){
@@ -631,8 +682,13 @@ public:
     const VehicleLab::VehicleLook& Look()const{return look_;}
     void LoadSeat(const std::filesystem::path& path,const std::filesystem::path& legacy){
         seat_.Load(path,legacy);
+        if(Canada::touring){
+            tripFolder_=path.parent_path();
+            std::error_code ec;std::filesystem::create_directories(tripFolder_,ec);
+        }
         if(pomona_)pomona_->Vehicle().SeatOffsets(seat_.forward,seat_.height,seat_.lateral,seat_.tiltDeg);
     }
+    void RequestRoadAction(int request){roadRequest_=request;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();
         const auto walk=XMLoadFloat4x4(&walking);
@@ -642,6 +698,8 @@ public:
         if(frame.Analog(a.grab,0)<.05f&&frame.Analog(a.grab,1)<.05f)releaseBeforeBoard_=false;
         if(raw&&frame.focused){
             const auto v=TransformDirection(raw->p,walk);
+            if(roadRequest_&&(rider_||allowBoard)&&!frame.pauseFrame)
+                RoadAction(*raw,rider_?rider_->SeatPosition():walkingOrigin+WorldPoint{v.x,v.y,v.z});
             RoadsideEquipment(rider_?rider_->SeatPosition():walkingOrigin+WorldPoint{v.x,v.y,v.z});
         }
         Slot* closest=nullptr;
@@ -671,6 +729,7 @@ public:
             if(car)car->SeatOffsets(seat_.forward,seat_.height,seat_.lateral,seat_.tiltDeg);
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
             if(car){
+                if(Canada::touring&&target->Seated())SaveProgress(car->RouteStation());
                 const auto& crt=car->Dashboard();
                 if(crt.optionsOpen&&!optionsLast_)exterior_=false;
                 optionsLast_=crt.optionsOpen;

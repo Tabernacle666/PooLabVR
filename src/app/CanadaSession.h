@@ -40,6 +40,7 @@ template<TourRig Kind> class CanadaSession {
     std::vector<SceneNode> original,nodes;
     std::unordered_map<std::string_view,unsigned> ids;
     unsigned root{};
+    unsigned ruby=Invalid,ivory=Invalid,tailOn=Invalid,stopOn=Invalid,headOn=Invalid;
     PlanetRoad road{};
     CanadaDrive d{};
     TouringTyre wheels[4]{};
@@ -89,6 +90,18 @@ template<TourRig Kind> class CanadaSession {
         }
         if constexpr(gt){
             driver.Animate(nodes,road,d,dt);
+            if(const auto it=ids.find("GT_BACKREST");it!=ids.end()){
+                // Positive seat travel is forward, opposite the GLB Z axis.
+                const float travel=-.01f*float(driver.console.forwardCm);
+                const float tilt=std::clamp(travel/.62f,-.42f,.65f);
+                const auto hinge=XMVectorSet(0,.410f,.405f,0);
+                const auto eye=XMVectorSet(0,.604f,.19f,0);
+                const auto rot=XMQuaternionRotationRollPitchYaw(tilt,0,0);
+                const auto slide=travel-XMVectorGetZ(XMVectorSubtract(XMVector3Rotate(eye,rot),eye));
+                auto& back=nodes[it->second].pose;
+                XMStoreFloat4(&back.q,rot);
+                XMStoreFloat3(&back.p,XMVectorAdd(XMVectorSubtract(hinge,XMVector3Rotate(hinge,rot)),XMVectorSet(0,0,slide,0)));
+            }
             Rotate("STEERING",0,0,physical?-7.854*rig.input.steer:-1.18*driver.wheel);
             // Parent space, +Z towards the driver. Rotate the column arm
             // about its lower joint, then carry the steered hub with it.
@@ -101,9 +114,9 @@ template<TourRig Kind> class CanadaSession {
                 XMStoreFloat3(&hub.p,XMVectorAdd(joint,XMVector3Rotate(arm,tilt)));
                 XMStoreFloat4(&hub.q,XMQuaternionMultiply(XMLoadFloat4(&hub.q),tilt));
             }
-            display.Show(driver.visible,rig,d.gear,Running()&&rig.input.device&&!rig.input.pad);
+            display.Show(driver.visible,rig,d.gear,Running());
             blades.Sweep(nodes,wipe);
-            for(const auto& side:blades.parts)for(auto id:side)driver.visible[id]=wipers||wipe>0.||rig.input.device;
+            for(const auto& side:blades.parts)for(auto id:side)driver.visible[id]=true;
             return;
         }
         auto approach=[dt](double& x,bool on){x+=std::clamp(double(on)-x,-dt*1.4,dt*1.4);};
@@ -257,6 +270,7 @@ public:
         driver.console.lateralCm=int(std::lround(x*100.));
         driver.console.tiltDeg=tiltDeg;
     }
+    GT94::Console& RoadControls() requires(gt){return driver.console;}
     const GT94::Console& Dashboard()const{return driver.console;}
     XMFLOAT2 PadLook()const{return {float(rig.input.lookX),float(rig.input.lookY)};}
     void WheelView(bool& exterior)const{rig.View(exterior,d.speed,true);}
@@ -276,6 +290,20 @@ public:
             root=unsigned(it-scene.nodeNames.begin());
             blades.Add(scene,root);
             display.Add(scene,root);
+            const auto glow=[&](unsigned source,XMFLOAT3 color){
+                auto m=scene.materials[source];
+                m.emissionMetallic={color.x,color.y,color.z,m.emissionMetallic.w};
+                scene.materials.push_back(m);scene.materialNames.emplace_back("GT lens");
+                return unsigned(scene.materials.size()-1);
+            };
+            const auto count=unsigned(scene.materialNames.size());
+            for(unsigned i=0;i<count;++i){
+                if(scene.materialNames[i]=="Ivoire"){
+                    ivory=i;headOn=glow(i,{6.f,4.5f,2.6f});
+                }else if(scene.materialNames[i]=="Rubis"){
+                    ruby=i;tailOn=glow(i,{1.65f,.018f,.004f});stopOn=glow(i,{5.f,.04f,.006f});
+                }
+            }
             driver.AddMap(scene,root);
         }
         original=nodes=scene.nodes;
@@ -291,6 +319,14 @@ public:
             }
         }
         scene.liveNodePoses=&nodes;
+    }
+    uint32_t LoadMaterial(uint32_t node,uint32_t fallback)const requires(gt){
+        if(Running()&&fallback==ruby&&ruby!=Invalid){
+            if(d.brake>.05)return stopOn;
+            if(lit)return tailOn;
+        }
+        if(Running()&&lit&&ivory!=Invalid&&fallback==ivory&&node==driver.bulbs)return headOn;
+        return fallback;
     }
     uint32_t LoadMaterial(uint32_t node,uint32_t fallback)const requires(truck){
         const auto knob=knobs[rig.selection];
@@ -318,6 +354,24 @@ public:
         }
         if constexpr(truck)driver.ClearControls();
         Animate(0.);
+    }
+    double RouteStation()const requires(gt){return driver.onRoute?driver.station:-1.;}
+    void CallGT(WorldPoint here,const Pose& raw,double saved) requires(gt){
+        const auto& body=road.surface.body;
+        const bool rally=d.rally;
+        d={};d.gt=true;d.rally=rally;d.rpm=550.;
+        for(auto& w:wheels)w={};
+        driver.ClearControls();driver.console.optionsOpen=driver.console.mapOpen=false;
+        driver.console.held=true;driver.console.structure=-1;
+        rig.Reset();physical=parking=false;last=0;timeLeft=0.;
+        const auto site=Canada::At(here-body.center);
+        if(saved>=0.||site.Distance()<260.){
+            driver.station=saved>=0.?saved:site.station;
+            driver.Place(road,d);
+        }else{
+            Locate(here);driver.onRoute=false;
+        }
+        rider.StartSeated();camera.Anchor(raw);Animate(0.);
     }
     void ParkAtCut() requires(truck){
         constexpr auto layer=BridgeTrial::Layer::WestCut;
@@ -448,15 +502,21 @@ public:
         if(active&&Seated()){
             const auto input=f.Vector(a.move);
             double gas=f.Analog(a.secondary,1),reverse=f.Analog(a.primary,0);
-            const bool gripping=std::max(f.Analog(a.grab,0),f.Analog(a.grab,1))>=.10f||
+            const bool gripping=(f.PoseState(a.handPose,0).tracked&&f.Analog(a.grab,0)>=.10f)||
+                (f.PoseState(a.handPose,1).tracked&&f.Analog(a.grab,1)>=.10f)||
                 (gt&&driver.releaseTime>0.);
-            physical=rig.driving&&!rig.input.pad&&!gripping;
+            if constexpr(gt){
+                if(!f.PoseState(a.handPose,0).tracked)reverse=0.;
+                if(!f.PoseState(a.handPose,1).tracked)gas=0.;
+            }
+            physical=rig.driving&&!rig.input.pad&&!gripping&&gas<.05&&reverse<.05;
             const bool pad=rig.driving&&rig.input.pad&&gas<.05&&reverse<.05&&!gripping;
             if(physical||pad){gas=rig.input.gas;reverse=rig.input.brake;}
             if constexpr(gt){
                 driver.Hands(f,camera,dt);
                 if(physical||pad)driver.wheel=rig.Steering();
                 if(driver.Input(f,road,d,rig,event==VehicleInteraction::Event::Feature,dt)){
+                    for(auto& tyre:wheels)tyre={};
                     for(auto& tyre:wheels)tyre={};
                     timeLeft=0.;
                 }

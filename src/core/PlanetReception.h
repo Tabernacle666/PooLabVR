@@ -16,7 +16,7 @@ inline ReceptionComposition PlanetComposition=ReceptionComposition::Full;
 inline bool PlanetShortBenchmark=false;
 inline bool ReceptionHasCrops(){return PlanetComposition==ReceptionComposition::RoadTrip||PlanetComposition==ReceptionComposition::Fields||PlanetComposition==ReceptionComposition::Woods;}
 inline bool ReceptionHasSurface(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Ground||ReceptionHasCrops();}
-inline bool ReceptionHasGrass(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass||ReceptionHasCrops();}
+inline bool ReceptionHasGrass(){if(PlanetComposition==ReceptionComposition::RoadTrip)return false;return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Grass||ReceptionHasCrops();}
 inline bool ReceptionHasTrees(){return PlanetComposition==ReceptionComposition::RoadTrip||PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Trees||PlanetComposition==ReceptionComposition::Woods;}
 inline bool ReceptionHasPlants(){return ReceptionHasGrass()||ReceptionHasTrees();}
 inline bool ReceptionHasLamps(){return PlanetComposition==ReceptionComposition::Full||PlanetComposition==ReceptionComposition::Lightpole||PlanetComposition==ReceptionComposition::Woods;}

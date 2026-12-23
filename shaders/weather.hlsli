@@ -87,6 +87,26 @@ WeatherParticleFrame WeatherParticleBasis(Vertex v,GpuInstance inst){
     }
     const float reach=min(weatherParams.x,v.uv1.x<.5f?6.f:v.uv1.x<1.5f?18.f:v.uv1.x<2.5f?45.f:112.f);
     const float period=2.f*max(3.f,reach);
+    // Millimetre rain quads disappear if added directly to ECEF coordinates.
+    // Keep the lattice and corners relative to the first eye until projection.
+    [branch]if(orbitalSky.y>0.f&&kind<2u){
+        WeatherParticleFrame flake=(WeatherParticleFrame)0;
+        float densityHere=kind==0u?max(0.f,weatherParams.z):max(0.f,-weatherParams.z);
+        if(v.uv1.y>=densityHere||reach<=0.f)return flake;
+        float3 vertical=normalize(radialAir.xyz);
+        float3 breeze=weatherDrift.xyz-vertical*dot(weatherDrift.xyz,vertical);
+        float descent=kind==0u?7.5f:.78f;
+        float3 phaseEye=frac(eye[0].xyz/period)+eyeLow[0].xyz/period;
+        float3 deltaEye=(frac(v.position+(breeze-vertical*(descent*t))/period-phaseEye+.5f)-.5f)*period;
+        float distanceEye=length(deltaEye);
+        if(distanceEye>=reach||dot(vertical,deltaEye)<.04f-radialAir.w)return flake;
+        float gain=smoothstep(.30f,1.15f,distanceEye)*(1.f-smoothstep(.78f,1.f,distanceEye/reach));
+        float3 lateral=normalize(cross(vertical,-deltaEye)+float3(.00001f,0,0));
+        flake.center=deltaEye;
+        flake.axisX=gain*lateral*(kind==0u?.009f:.029f);
+        flake.axisY=gain*(kind==0u?vertical*.15f:normalize(cross(lateral,deltaEye)+float3(0,.00001f,0))*.032f);
+        return flake;
+    }
     const float3 viewer=weatherPlayer.xyz;
     const float fall=kind==0u?7.5f:kind==1u?.65f:.95f;
     // Periodic world lattice: recentering does not translate visible particles.

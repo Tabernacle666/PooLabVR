@@ -9,15 +9,13 @@
 namespace OASIS {
 class Residency {
     template<class T> using ComPtr=Microsoft::WRL::ComPtr<T>;
-    struct Entry { ID3D12Pageable* object{}; uint64_t bytes{},residencyFence{},lastUse{},lastUseMs{};GpuFenceValues fences{}; bool resident{true},required{},shaderOnly{};GpuResidencyClass memoryClass{GpuResidencyClass::Required}; };
+    struct Entry { ID3D12Pageable* object{}; uint64_t bytes{},residencyFence{},lastUse{};GpuFenceValues fences{}; bool resident{true},required{},shaderOnly{};GpuResidencyClass memoryClass{GpuResidencyClass::Required}; };
     std::vector<Entry> entries_;std::vector<ID3D12Pageable*> restoreObjects_;
     uint32_t count_{};
     ID3D12Device3* device_{}; IDXGIAdapter3* adapter_{};
     ComPtr<ID3D12Fence> fence_; uint64_t serial_{},useSerial_{};
     DXGI_QUERY_VIDEO_MEMORY_INFO budget_{};
     GpuFenceValues completed_{};
-    std::vector<uint32_t> aged_;
-    uint64_t restoredCacheBytes_{};
     uint32_t OldestEvictable(bool cacheOnly)const;
 public:
     void Initialize(ID3D12Device3*,IDXGIAdapter3*);
@@ -49,8 +47,6 @@ public:
     void Wait(ID3D12CommandQueue*);
     void Submitted(uint64_t fence);
     void Submitted(const GpuFenceValues&);
-    void CacheReleased(uint32_t id,const GpuFenceValues& submitted);
-    void TrimAged(uint64_t largestAssetBytes);
     uint64_t Used() const {return budget_.CurrentUsage;}
     uint64_t Budget() const {return budget_.Budget;}
 };
@@ -71,14 +67,12 @@ class GpuVramCache {
     };
     ID3D12Device3* device_{};Residency* residency_{};std::vector<Entry> entries_;
     uint64_t useSerial_{};
-    uint64_t largestAssetBytes_{};
     static bool Compatible(const D3D12_RESOURCE_DESC&,const D3D12_RESOURCE_DESC&);
     Entry* FindResource(ID3D12Resource*);
     const Entry* FindResource(ID3D12Resource*)const;
     bool Destroy(uint32_t,const GpuFenceValues&);
 public:
     void Initialize(ID3D12Device3*,Residency&);
-    uint64_t LargestAssetBytes()const{return largestAssetBytes_;}
     GpuCacheAcquire AcquireExisting(const GpuCacheKey&,bool autoRequire);
     GpuCacheAcquire Acquire(const GpuCacheKey&,const D3D12_RESOURCE_DESC&,D3D12_RESOURCE_STATES,bool autoRequire,const GpuFenceValues& completed,uint64_t headroom=0,const wchar_t* name=nullptr);
     void Commit(ID3D12Resource*);

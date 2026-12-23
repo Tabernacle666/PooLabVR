@@ -65,7 +65,14 @@ struct Controls {
     void Automatic(){
         manual=false;gear=0;hold=0.;coupling=1.;
         parkedGate=input.Gate()!=0;
-        if(input.Gate()<0)driving=armed=false;
+
+    }
+    void ToggleManual(double speed,int top){
+        if(!input.device||input.pad)return;
+        if(manual){Automatic();return;}
+        const int gate=input.Gate();
+        if(gate>top||(gate<0&&std::abs(speed)>.12)||(gate>0&&speed<-.12))return;
+        manual=true;hold=0.;parkedGate=false;gear=gate;
     }
     // A long press must begin in the valid context. A held key on reconnect,
     // a change of tile or a moving vehicle cannot finish an earlier press.
@@ -79,9 +86,11 @@ struct Controls {
     }
     void Update(Report r,double dt,double speed,int actual,int top,bool sos=false,bool mapOpen=false,bool touring=false){
         if(!r.device||r.device!=input.device){
+            const bool transfer=touring&&input.device&&r.device&&r.pad!=input.pad;
             Reset();input=r;
             if(touring)Automatic();
-            armed=r.device&&r.gas==0.&&(touring?r.Gate()>=0:r.Gate()==0);
+            armed=r.device&&(transfer||r.gas==0.)&&(touring||r.Gate()==0);
+            driving=transfer&&armed;
             return;
         }
         const auto old=input;
@@ -109,13 +118,17 @@ struct Controls {
         if(!driving)return;
         hold=std::max(0.,hold-dt);
         const int gate=r.Gate();
-        if(touring&&Edge(Auto)&&speed>=-.12&&gate>=0){Automatic();return;}
+        if(touring){
+            if(r.pad){Automatic();return;}
+            if(Edge(Auto)){ToggleManual(speed,top);return;}
+            if(!manual){hold=0.;return;}
+        }
         if(gate!=old.Gate()&&!parkedGate&&(!touring||gate||manual)){
             manual=true;hold=0.;
             // Require a fresh selection after a direction conflict.
             gear=gate>top||(gate<0&&!stopped)||(gate>0&&speed<-.12)?0:gate;
         }
-        if(gate==0&&Edge(Auto)&&speed>=-.12){manual=false;hold=0.;}
+        if(!touring&&gate==0&&Edge(Auto)&&speed>=-.12){manual=false;hold=0.;}
         if(!manual&&Edge(Up)!=Edge(Down)&&speed>=-.12){
             gear=std::clamp((hold>0.?gear:std::max(1,actual))+(Edge(Up)?1:-1),1,top);
             hold=2.5;

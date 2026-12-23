@@ -78,7 +78,7 @@ struct Gt94Driver {
             const auto& pose=f.PoseState(a.handPose,i);
             if(f.Analog(a.grab,i)<((held&(1u<<i))?.10f:.28f))continue;
             // A missing pose is not a released grip. Re-anchor on reacquisition.
-            if(!pose.tracked){held=0;return;}
+            if(!pose.tracked)continue;
             grip|=1u<<i;
             p[i]=TransformPoint(pose.pose.p,camera.Local(0,0));
         }
@@ -112,18 +112,49 @@ struct Gt94Driver {
         road.Sample(d.yaw,{float(d.Front()),float(d.Rear()),float(d.Track(true)),float(d.Track(false))},nullptr,nullptr,true);
         remaining=path.back().station-station;onRoute=true;
     }
-    bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d,const G27::Controls& rig,bool back,double dt){
+    bool Input(const FrameInput& f,PlanetRoad& road,CanadaDrive& d,G27::Controls& rig,bool back,double dt){
         const auto& a=StandardVrActions();
         auto v=f.Vector(a.move);
         const int previous=console.state[GT94::Drive];
         const bool hat=rig.input.x||rig.input.y;
         const bool click=rig.Edge(G27::OK)&&!hat&&console.selected!=GT94::Rescue;
         const bool blockStick=hat||click||rig.rescue;
+        console.wheelPresent=rig.input.device&&!rig.input.pad;
+        console.stopped=std::abs(d.speed)<.2;
         const bool wasOpen=console.mapOpen;
         const bool confirm=f.Down(a.vehicleRearBrake,1)&&
             (console.selected!=GT94::Rescue||std::abs(d.speed)<.2);
         const bool rescue=console.Input(blockStick?float(rig.dx):v.x,blockStick?float(rig.dy):v.y,
             confirm||click||rig.rescue,back||rig.Edge(G27::Ignition),dt);
+        if(console.switchMode){
+            if(console.wheelPresent)rig.ToggleManual(d.speed,6);
+            console.switchMode=false;
+        }
+        console.manual=rig.manual;
+        const auto& portals=Canada::network.portals;
+        if(console.optionsOpen&&console.option==GT94::Console::Structures&&!portals.empty()){
+            const auto& path=Canada::Spine();
+            const int count=int(portals.size());
+            if(console.structure<0){
+                const auto it=std::lower_bound(portals.begin(),portals.end(),station,
+                    [&](size_t i,double s){return path[i].station<s;});
+                console.structure=it==portals.end()?0:int(it-portals.begin());
+            }
+            console.structure=(console.structure+console.step+count)%count;
+            console.step=0;
+            if(console.jump&&console.stopped){
+                console.jump=false;
+                const size_t index=portals[size_t(console.structure)];
+                station=std::max(0.,path[index].station-45.);
+                for(size_t j=index;j>0&&path[j-1].station<path[index].station&&path[j].station>station;--j)
+                    if(path[j-1].flags&(Canada::Bridge|Canada::Tunnel|Canada::Ferry)){station=path[j].station;break;}
+                console.state[GT94::Drive]=0;
+                const bool rally=d.rally;
+                d={};d.gt=true;d.rally=rally;d.rpm=550.;
+                wheel=0.;held=0;factor=1.;Place(road,d);
+                return true;
+            }
+        }else{console.jump=false;console.step=0;}
         if(console.mapOpen&&!wasOpen){
             nav.group=GT94::Navigator::Follow;nav.index=0;nav.width=0.;
         }
@@ -178,7 +209,7 @@ struct Gt94Driver {
     }
     void Animate(std::vector<SceneNode>& nodes,const PlanetRoad& road,const CanadaDrive& d,double dt){
         const auto& state=console.state;
-        const bool dash=state[GT94::Lights]>0;
+        const bool dash=true;
         visible[side]=!console.SidesOpen();visible[roof]=!console.RoofOpen();
         for(unsigned i=0;i<8;++i){
             visible[rollers[i]]=(i>=4)==d.rally;
@@ -195,7 +226,7 @@ struct Gt94Driver {
         const int cell=cells[console.selected];
         nodes[cursor].pose.p.x=.068f+(float(cell%4)-1.5f)*.062f;
         nodes[cursor].pose.p.y=.628f+(.5f-float(cell/4))*.078f+.029f;
-        visible[rpmBar]=visible[cluster]=dash;
+        visible[rpmBar]=visible[cluster]=false;
         nodes[rpmBar].scale.x=float(std::clamp(d.rpm/8800.,.01,1.));
         nodes[rpmBar].pose.p.x=-.625f+.085f*nodes[rpmBar].scale.x;
         const auto number=[&](int start,int width,int n){
@@ -207,27 +238,27 @@ struct Gt94Driver {
             }
         };
         number(0,3,std::min(999,int(std::round(std::abs(d.speed)*factor*3.6))));
-        number(3,4,onRoute?int(std::ceil(remaining/1000.)):-1);
-        const double eta=trip.Hours(remaining);
-        const int minutes=onRoute&&eta<1000.?int(eta*60.):-1;
-        number(7,3,minutes<0?-1:minutes/60);number(10,2,minutes<0?-1:minutes%60);
+        number(3,4,std::clamp(int(std::round(d.rpm)),0,9999));
+        // The GLB digits are in body space. Reuse the speed and distance
+        // segments as two adjacent readouts in the upper wheel opening.
+        for(unsigned digit=0;digit<12;++digit)for(unsigned j=0;j<7;++j){
+            const auto id=segments[digit*7+j];
+            if(digit>=7){visible[id]=false;continue;}
+            auto& node=nodes[id];
+            const bool speed=digit<3;
+            const float x=speed?-.603f+.049f*digit:-.410f+.026f*(digit-3);
+            const float y=speed?.698f:.718f;
+            const float target=speed?-.493f+.041f*digit:-.382f+.026f*(digit-3);
+            const float scale=speed?.80f:1.f;
+            node.scale={scale,scale,1.f};
+            node.pose.p={target-x*scale,.693f-y*scale,0.f};
+        }
         const auto forward=road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);
         const auto right=road.right*std::cos(d.yaw)-road.forward*std::sin(d.yaw);
         const GT94::RoadView view{road.origin-road.surface.body.center,forward,right,station,std::abs(d.speed)*factor,onRoute};
         if(console.optionsOpen)nav.DrawOptions(console);
         else if(console.mapOpen)nav.Draw(view,console,dt);
-        const double range=view.ClusterRange();
-        for(unsigned i=0;i<dots.size();++i){
-            const double s=station+range*i/16.;
-            const auto id=dots[i];
-            visible[id]=dash&&onRoute&&s<=Canada::Spine().back().station;
-            if(!visible[id])continue;
-            const auto delta=view.Lane(s)-view.car;
-            auto& p=nodes[id].pose.p;
-            p.x=-.195f+float(.068*EarthGeo::Dot(delta,right)/range);
-            p.y=.682f+float(.068*EarthGeo::Dot(delta,forward)/range);
-            if(p.x<-.266f||p.x>-.105f||p.y<.615f||p.y>.76f)visible[id]=false;
-        }
+        for(auto id:dots)visible[id]=false;
     }
 };
 }

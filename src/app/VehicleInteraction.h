@@ -18,6 +18,7 @@ public:
     bool Occupied() const noexcept {return occupied_;}
     bool Seated() const noexcept {return seated_;}
     // Idling beside a pedestrian does not grant control of the seat.
+    void StartSeated() noexcept {StartParked();occupied_=seated_=true;travel_=1.f;}
     void StartParked() noexcept {Clear();running_=true;}
     bool Running() const noexcept {return running_;}
     void ToggleIgnition() noexcept {
