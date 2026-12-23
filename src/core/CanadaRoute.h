@@ -364,13 +364,16 @@ inline Site At(WorldPoint relative){
     const auto found=network.grid.find(Network::Key(int(std::floor(c.lon*300)),int(std::floor(c.lat*300))));
     if(found==network.grid.end())return s;
     const auto pos=relative*(Planet::Radius/relative.Length());
-    double best[2]{260.*260.,260.*260.};
+    // Only the nearest segment of each path contributes a profile. Preserve
+    // the search order and the first winner at ties, including at portals.
+    struct Match {double distance2=260.*260.,u{};size_t edge=SIZE_MAX;};
+    Match best[2];
     Site branch;
     for(const auto& span:found->second){
         const auto& path=span.branch?network.branches:network.main;
-        auto& limit=best[span.branch];
+        auto& match=best[span.branch];
         const auto delta=pos-path[span.first].p;
-        const double radius=std::sqrt(limit)+span.radius;
+        const double radius=std::sqrt(match.distance2)+span.radius;
         if(EarthGeo::Dot(delta,delta)>radius*radius)continue;
         for(size_t j=span.first;j<span.last;++j){
             const auto& a=path[j];const auto& b=path[j+1];
@@ -381,26 +384,35 @@ inline Site At(WorldPoint relative){
             const double t=std::clamp(u,0.,1.);
             const auto offset=r-d*t;
             const double dist=EarthGeo::Dot(offset,offset);
-            if(dist>=limit)continue;
-            limit=dist;
-            auto& hit=span.branch?branch:s;
-            const WorldPoint side{d.y*a.p.z-d.z*a.p.y,d.z*a.p.x-d.x*a.p.z,d.x*a.p.y-d.y*a.p.x};
-            hit.lateral=std::copysign(std::sqrt(dist),EarthGeo::Dot(side,r));
-            hit.station=span.branch?network.branchStations[j]:std::lerp(a.station,b.station,t);
-            const double along=std::lerp(a.station,b.station,u);
-            hit.end=span.branch?-1.e6:std::max(-along,along-path.back().station);
-            hit.height=std::lerp(a.height,b.height,t);
-            hit.edge=j;
-            hit.raw=std::lerp(a.raw,b.raw,t);
-            hit.left=std::lerp(a.left,b.left,t);hit.right=std::lerp(a.right,b.right,t);
-            hit.start=a.start;hit.finish=a.finish;
-            hit.flags=a.flags;
-            hit.width=span.branch?2.8:(a.flags&Motorway)?std::clamp(1.8*a.lanes+1.,5.5,9.):halfWidth;
-            if(a.spanWidth>0.)hit.width=a.spanWidth;
-            hit.bridge=(a.flags&Bridge)!=0;
-            hit.dock=!span.branch&&hit.end> -12.&&j+2==path.size();
+            if(dist>=match.distance2)continue;
+            match={dist,u,j};
         }
     }
+    const auto profile=[&](Site& hit,bool ramp){
+        const auto& match=best[ramp];
+        if(match.edge==SIZE_MAX)return;
+        const auto& path=ramp?network.branches:network.main;
+        const auto j=match.edge;
+        const auto& a=path[j];const auto& b=path[j+1];
+        const auto d=b.p-a.p,r=pos-a.p;
+        const double u=match.u,t=std::clamp(u,0.,1.);
+        const WorldPoint side{d.y*a.p.z-d.z*a.p.y,d.z*a.p.x-d.x*a.p.z,d.x*a.p.y-d.y*a.p.x};
+        hit.lateral=std::copysign(std::sqrt(match.distance2),EarthGeo::Dot(side,r));
+        hit.station=ramp?network.branchStations[j]:std::lerp(a.station,b.station,t);
+        const double along=std::lerp(a.station,b.station,u);
+        hit.end=ramp?-1.e6:std::max(-along,along-path.back().station);
+        hit.height=std::lerp(a.height,b.height,t);
+        hit.edge=j;
+        hit.raw=std::lerp(a.raw,b.raw,t);
+        hit.left=std::lerp(a.left,b.left,t);hit.right=std::lerp(a.right,b.right,t);
+        hit.start=a.start;hit.finish=a.finish;
+        hit.flags=a.flags;
+        hit.width=ramp?2.8:(a.flags&Motorway)?std::clamp(1.8*a.lanes+1.,5.5,9.):halfWidth;
+        if(a.spanWidth>0.)hit.width=a.spanWidth;
+        hit.bridge=(a.flags&Bridge)!=0;
+        hit.dock=!ramp&&hit.end> -12.&&j+2==path.size();
+    };
+    profile(s,false);profile(branch,true);
     if(branch.Distance()<s.Distance()&&s.Distance()>s.width&&(!s.Structure()||s.Distance()>s.width+15.)){
         const double blend=std::clamp((s.Distance()-55.)/140.,0.,1.);
         const auto h=std::lerp(s.height,branch.height,blend);

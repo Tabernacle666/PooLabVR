@@ -78,6 +78,7 @@ class SurfaceSupply {
         bool published{};
     };
     PlanetSurface surface_;
+    std::shared_ptr<const RouteWorks::FixtureIndex> fixtures_=std::make_shared<RouteWorks::FixtureIndex>(surface_);
     std::unique_ptr<EarthSoilAdmission> technical_;
     std::map<GpuTileKey,Terrain> terrain_;
     std::map<GpuTileKey,Leaves> targets_;
@@ -187,7 +188,7 @@ class SurfaceSupply {
     size_t triangleBudget_{},batchTriangles_{},batchMeshes_{};
     Clock::time_point lastAdvance_{},reportStart_{};
     uint64_t reportBatches_{},reportMeshes_{},reportTriangles_{},reportWaiting_{},reportReused_{};
-    size_t reportPeakMeshes_{},reportSoilFrames_{};
+    size_t reportPeakMeshes_{},reportSoilFrames_{},reportUploadMisses_{};
     double reportSoilMs_{},reportSoilPeakMs_{};
     size_t reportAdvanceFrames_{},reportLateFrames_{};
     double reportAdvanceMs_{},reportAdvancePeakMs_{},reportIntervalPeakMs_{};
@@ -206,6 +207,7 @@ class SurfaceSupply {
         }
         if(batchOpen_&&!batchRecording_){graphics.BeginRuntimeMeshBatch();batchRecording_=true;}
         auto mesh=graphics.CreateRuntimeMesh(vertices);
+        if(!mesh)++reportUploadMisses_;
         if(mesh&&(FirstPlanetReception||batchOpen_)){
             lastMesh_=*mesh; // all ranges in a batch receive this same fence
             if(batchOpen_){batchTriangles_+=triangles;++batchMeshes_;}
@@ -216,11 +218,14 @@ class SurfaceSupply {
         if(reportStart_==Clock::time_point{})reportStart_=now;
         if(std::chrono::duration<double>(now-reportStart_).count()<1.)return;
         if(reportAdvanceFrames_){
-            char line[320];std::snprintf(line,sizeof(line),
-                "surface_cadence frames=%zu late_intervals=%zu interval_peak_ms=%.3f advance_avg_ms=%.3f advance_peak_ms=%.3f producer_wait_frames=%llu\r\n",
+            char line[512];std::snprintf(line,sizeof(line),
+                "surface_cadence frames=%zu late_intervals=%zu interval_peak_ms=%.3f advance_avg_ms=%.3f advance_peak_ms=%.3f producer_wait_frames=%llu "
+                "upload_misses=%zu pages=%zu ready_batches=%zu edits=%zu in_flight=%zu demand=%zu pending=%u preparing=%u\r\n",
                 reportAdvanceFrames_,reportLateFrames_,reportIntervalPeakMs_,
                 reportAdvanceMs_/double(reportAdvanceFrames_),reportAdvancePeakMs_,
-                (unsigned long long)reportWaiting_);
+                (unsigned long long)reportWaiting_,reportUploadMisses_,pages_.size(),ready_.size(),
+                edits_.size(),inFlight_.size(),demand_.size(),unsigned(pending_.valid()),unsigned(preparing_.valid()));
+            reportUploadMisses_=0;
             DiagnosticLine(line);
         }
         reportAdvanceFrames_=reportLateFrames_=0;
@@ -510,7 +515,7 @@ class SurfaceSupply {
         return true;
     }
     static Product Build(const PlanetSurface& surface,GpuTileKey key,const std::vector<BuildingFootprint>& matter,
-                         Leaves leaves={},Terrain previous={}){
+                         const RouteWorks::FixtureIndex& routeIndex,Leaves leaves={},Terrain previous={}){
         Product result;result.key=key;
         const bool initial=!previous.index;
         std::set<GpuTileKey> changedCells;
@@ -609,16 +614,7 @@ class SurfaceSupply {
         // Group complete 50 m cells in stable native ranges. Generate the
         // lattice once. Later cut changes re-evaluate only indexed neighbours.
         std::map<size_t,std::shared_ptr<Block>> modified;
-        std::multimap<GpuTileKey,std::pair<size_t,const Canada::Board*>> fixtures;
-        if(Canada::touring){
-            const auto own=[&](size_t i,const Canada::Board* board){
-                const auto p=surface.body.center+Canada::Spine()[i].p-surface.Origin();
-                if(GpuTileKey::At(p,PlanetSurface::Page)==key)
-                    fixtures.emplace(GpuTileKey::At(p,PlanetSurface::Step),std::pair{i,board});
-            };
-            for(const auto& board:Canada::network.boards)own(board.index,&board);
-            for(const size_t i:Canada::network.works)own(i,nullptr);
-        }
+        const auto& fixtures=routeIndex.At(key);
         const auto renderCell=[&](GpuTileKey cell,Cell& data){
             batch.vertices.clear();batch.radius=0;
             for(const auto& t:data.source)triangle(cell,t.a,t.b,t.c);
@@ -691,29 +687,30 @@ class SurfaceSupply {
                 }
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
-                    auto sample=leaf->mixedBank?ActiveEarthAtlas->At((a.point+b.point+c.point)*(1./3.)-surface.body.center):
-                        EarthSample{leaf->biome,0.f,1.f,leaf->facies};
-                    if(!leaf->mixedBank)sample.land=leaf->land;
                     const auto cover=leaf->cover[cell];
                     const auto relative=(a.point+b.point+c.point)*(1./3.)-surface.body.center;
-                    const bool loose=cover!=9u&&(relative-Yard::Centre()).Length()<80.;
-                    const bool trial=!BridgeTrial::Geographic(leaf->region.layer);
-                    float biome=trial?(cover==4u?26.f:cover==6u?70.f:cover==3u?68.f:
-                        cover==5u?20.f:cover==7u?71.f:EarthDetailClass(sample,cover)):loose?EarthDetailClass(sample,cover):leaf->riverBed&&cover==6u?19.f:
-                        leaf->riverBed&&cover==8u?22.f:
-                        leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass(relative,EarthDetailClass(sample,cover));
+                    const auto site=Canada::At(relative);
+                    const bool deck=Canada::touring&&leaf->region.layer==BridgeTrial::Layer::Route;
+                    if(deck&&!site.Layered())return;
                     std::optional<float> roadCoast;
-                    if(Canada::touring){
-                        const auto site=Canada::At(relative);
-                        const bool deck=leaf->region.layer==BridgeTrial::Layer::Route;
-                        if(deck&&!site.Layered())return;
-                        if(deck||(!site.Structure()&&site.Carriageway())){
-                            // The actual exposed material owns a cut. The atlas
-                            // below a bridge can be water even on a dry deck.
-                            roadCoast=-100.f;
-                            biome=cover==6u?19.f:cover==5u?20.f:cover==8u?22.f:
-                                  cover==3u&&deck?68.f:cover==4u?26.f:21.f;
-                        }else if(Canada::Formed(site)){
+                    float biome;
+                    if(deck||(Canada::touring&&!site.Structure()&&site.Carriageway())){
+                        // An edited road already carries the exposed material.
+                        // Never query the buried atlas only to discard its tint.
+                        roadCoast=-100.f;
+                        biome=cover==6u?19.f:cover==5u?20.f:cover==8u?22.f:
+                              cover==3u&&deck?68.f:cover==4u?26.f:21.f;
+                    }else{
+                        auto sample=leaf->mixedBank?ActiveEarthAtlas->At(relative):
+                            EarthSample{leaf->biome,0.f,1.f,leaf->facies};
+                        if(!leaf->mixedBank)sample.land=leaf->land;
+                        const bool loose=cover!=9u&&(relative-Yard::Centre()).Length()<80.;
+                        const bool trial=!BridgeTrial::Geographic(leaf->region.layer);
+                        biome=trial?(cover==4u?26.f:cover==6u?70.f:cover==3u?68.f:
+                            cover==5u?20.f:cover==7u?71.f:EarthDetailClass(sample,cover)):loose?EarthDetailClass(sample,cover):leaf->riverBed&&cover==6u?19.f:
+                            leaf->riverBed&&cover==8u?22.f:
+                            leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass(relative,EarthDetailClass(sample,cover),site);
+                        if(Canada::Formed(site)){
                             if(cover==6u)biome=19.f;
                             else if(cover==7u)biome=21.f;
                             else if(cover==3u&&Canada::Terrain(site).rock)biome=80.f;
@@ -813,7 +810,7 @@ class SurfaceSupply {
         }
         for(auto key:keys){
             if(BridgeTrial::enabled&&std::find(trialPages.begin(),trialPages.end(),key)!=trialPages.end())continue;
-            auto product=Build(surface_,key,localMatter_);
+            auto product=Build(surface_,key,localMatter_,*fixtures_);
             for(const auto& b:product.batches)
                 if(!b.vertices.empty())catalogue_[key].push_back(registerBatch(b));
         }
@@ -1013,6 +1010,9 @@ class SurfaceSupply {
         std::vector<WorldObject> added;
         std::vector<Page*> reveal;
         for(auto& [key,parts]:pages_){
+            // Published parts already passed their producer fence. A new
+            // upload enters with route == 0 until the whole page is ready.
+            if(std::all_of(parts.begin(),parts.end(),[](const Page& p){return p.route!=0;}))continue;
             // Only a published parent can overlap this page. A flight to a
             // disjoint region need not wait for a new horizon to finish.
             if(!catalogue_.contains(key)&&!active_.fine.contains(key)&&
@@ -1117,11 +1117,11 @@ class SurfaceSupply {
             requests.push_back({key,leaves,state});preparingKeys_.insert(key);
         }
         if(requests.empty())return;
-        preparing_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,jobs=std::move(requests)]()mutable{
+        preparing_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,fixtures=fixtures_,jobs=std::move(requests)]()mutable{
             std::vector<Product> products;
             for(auto& job:jobs){
-                if(!job.state.index)job.state=Build(surface,job.key,matter).terrain;
-                products.push_back(Build(surface,job.key,matter,std::move(job.leaves),std::move(job.state)));
+                if(!job.state.index)job.state=Build(surface,job.key,matter,*fixtures).terrain;
+                products.push_back(Build(surface,job.key,matter,*fixtures,std::move(job.leaves),std::move(job.state)));
             }
             return products;
         });
@@ -1262,7 +1262,7 @@ public:
         }
         for(const auto key:starting){
             if(catalogue_.contains(key)){demand_.insert(key);continue;}
-            auto product=Build(surface_,key,localMatter_,openingDetail?targets_[key]:Leaves{});
+            auto product=Build(surface_,key,localMatter_,*fixtures_,openingDetail?targets_[key]:Leaves{});
             if(technical_)terrain_[key]=std::move(product.terrain);
             auto& parts=pages_[key];
             for(auto& batch:product.batches)while(!batch.vertices.empty()){
@@ -1333,6 +1333,8 @@ public:
         // Retire it only after the replacement reaches the registry.
         const bool overlap=(surface_.body.Surface(viewer)-active_.surface).Length()<=
             active_.reach+surface_.HorizonChord(viewer);
+        std::vector<uint64_t> departingRoutes;
+        std::vector<uint32_t> departingMeshes;
         for(auto it=pages_.begin();it!=pages_.end();){
             const auto key=it->first;
             if(catalogue_.contains(key)||demand_.contains(key)||(overlap&&active_.fine.contains(key))||preparingKeys_.contains(key)||
@@ -1341,9 +1343,14 @@ public:
                 ++it;continue;
             }
             terrain_.erase(key);
-            for(const auto& part:it->second)Retire(graphics,world,part);
+            for(const auto& part:it->second){
+                if(part.route)departingRoutes.push_back(part.route);
+                departingMeshes.push_back(part.mesh);
+            }
             it=pages_.erase(it);
         }
+        if(!departingRoutes.empty())world.EraseBatch(departingRoutes);
+        for(auto mesh:departingMeshes)graphics.ReleaseRuntimeMesh(mesh);
         if(pending_.valid()&&pending_.wait_for(seconds(0))==std::future_status::ready){
             for(auto& product:pending_.get()){
                 if(!demand_.contains(product.key))continue;
@@ -1398,16 +1405,21 @@ public:
             }
         }else ++reportWaiting_;
         if(pending_.valid()||!ready_.empty())return;
-        std::vector<GpuTileKey> missing;
-        for(auto key:demand_)if(!pages_.contains(key))missing.push_back(key);
+        // Snapshot only the leaves needed by this job. The rest of the
+        // resident wheel history stays with the foreground owner.
+        std::vector<std::pair<GpuTileKey,Leaves>> missing;
+        for(const auto& key:demand_)if(!pages_.contains(key)){
+            auto& request=missing.emplace_back();
+            request.first=key;
+            if(auto it=targets_.find(key);it!=targets_.end())request.second=it->second;
+        }
         if(missing.empty())return;
         started_=Clock::now();
-        pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,keys=std::move(missing),viewer,targets=targets_]{
+        pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,fixtures=fixtures_,jobs=std::move(missing),viewer]()mutable{
             std::vector<Product> result;
-            for(const auto key:keys){
-                const auto it=targets.find(key);
-                result.push_back(Build(surface,key,matter,it==targets.end()?Leaves{}:it->second));
-            }
+            result.reserve(jobs.size());
+            for(auto& [key,leaves]:jobs)
+                result.push_back(Build(surface,key,matter,*fixtures,std::move(leaves)));
             std::sort(result.begin(),result.end(),[&](const Product& a,const Product& b){
                 const double half=PlanetSurface::Page*.5;
                 const auto eye=viewer-WorldPoint{half,half,half};

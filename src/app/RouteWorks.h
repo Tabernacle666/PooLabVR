@@ -1,8 +1,32 @@
 #pragma once
 #include "EarthSoilMesh.h"
 #include "TunnelShell.h"
+#include <map>
 
 namespace OASIS::RouteWorks {
+// Same page and cell keys as the native terrain. Built once after the route
+// is loaded. Async edits share this immutable index with initial admissions.
+class FixtureIndex {
+    using Fixtures=std::multimap<GpuTileKey,std::pair<size_t,const Canada::Board*>>;
+    std::map<GpuTileKey,Fixtures> pages_;
+public:
+    explicit FixtureIndex(const PlanetSurface& surface){
+        if(!Canada::touring)return;
+        const auto own=[&](size_t i,const Canada::Board* board){
+            const auto p=surface.body.center+Canada::Spine()[i].p-surface.Origin();
+            pages_[GpuTileKey::At(p,PlanetSurface::Page)].emplace(
+                GpuTileKey::At(p,PlanetSurface::Step),std::pair{i,board});
+        };
+        for(const auto& board:Canada::network.boards)own(board.index,&board);
+        for(const size_t i:Canada::network.works)own(i,nullptr);
+    }
+    const Fixtures& At(GpuTileKey key)const{
+        static const Fixtures empty;
+        const auto it=pages_.find(key);
+        return it==pages_.end()?empty:it->second;
+    }
+};
+
 // The NRN stations delimit the structure, including very short crossings.
 // Shared transverse planes keep the two sides of every joint coincident.
 template<class Emit> void Build(const PlanetSurface& surface,size_t i,Emit face,

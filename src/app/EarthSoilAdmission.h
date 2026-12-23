@@ -334,7 +334,8 @@ public:
                 auto prior=std::move(detail);
                 detail=[this,prior=std::move(prior)](CellKey c){
                     const auto r=Radial({(c.x+.5)*Cell,(c.y+.5)*Cell});
-                    if(Canada::Formed(Canada::At(r)))return EarthMatter::RecipeAt(r,atlas_);
+                    const auto site=Canada::At(r);
+                    if(Canada::Formed(site))return EarthMatter::RecipeAt(r,atlas_,site);
                     if(prior)return prior(c);
                     return recipes_[size_t(c.y/N)*RecipeSide+size_t(c.x/N)];
                 };
@@ -690,6 +691,24 @@ public:
     };
 private:
     std::map<Key,std::shared_ptr<Region>> regions_;
+    // Index already published history by the exact same planetary page
+    // footprint used on reload. Keys alone must not keep a region active.
+    std::map<GpuTileKey,std::set<Key>> historyPages_;
+    void IndexHistory(const Region& region){
+        for(auto page:surface_.Request(region.anchor,Side))
+            historyPages_[page].insert(region.key);
+    }
+    void DropVirgin(std::map<Key,std::shared_ptr<Region>>::iterator it){
+        if(!it->second->Leaves().empty()){
+            for(auto page:surface_.Request(it->second->anchor,Side)){
+                auto h=historyPages_.find(page);
+                if(h==historyPages_.end())continue;
+                h->second.erase(it->first);
+                if(h->second.empty())historyPages_.erase(h);
+            }
+        }
+        regions_.erase(it);
+    }
     Region* active_{};
     std::shared_ptr<Region> flowing_;
     std::vector<std::shared_ptr<Region>> banks_;
@@ -787,7 +806,7 @@ private:
         old=key;
         if(previous&&!Prepared(*previous)&&!working_.contains(*previous)){
             auto it=regions_.find(*previous);
-            if(it!=regions_.end()&&Idle(it->second)&&it->second->Virgin())regions_.erase(it);
+            if(it!=regions_.end()&&Idle(it->second)&&it->second->Virgin())DropVirgin(it);
         }
         if(key&&!regions_.contains(*key)){
             Ensure(*key); // Dormant until contact. No simulation or mesh publication.
@@ -808,7 +827,7 @@ private:
             auto it=regions_.find(*i);
             const auto& r=it->second;
             if(!Idle(r)||r->patch.PendingSurface()||!r->riverLeaves.empty()){++i;continue;}
-            if(r->Virgin()&&!Prepared(*i))regions_.erase(it);
+            if(r->Virgin()&&!Prepared(*i))DropVirgin(it);
             i=working_.erase(i);
         }
     }
@@ -1177,7 +1196,9 @@ public:
         std::vector<std::shared_ptr<const Leaf>> changes;
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
+            const bool first=region->Leaves().empty();
             region->Publish(changes,stats_,region.get()==active_||region.use_count()>1);
+            if(first&&!region->Leaves().empty())IndexHistory(*region);
         }
         Prune();
         return changes;
@@ -1192,18 +1213,24 @@ public:
         }
     }
     template<class Visit> void VisitLeaves(const std::set<GpuTileKey>& resident,Visit visit)const{
-        for(const auto& [key,region]:regions_){
-            const auto keys=surface_.Request(region->anchor,Side);
-            if(std::none_of(keys.begin(),keys.end(),[&](auto k){return resident.contains(k);}))continue;
-            for(const auto& [cell,leaf]:region->Leaves())visit(leaf);
+        if(historyPages_.empty())return;
+        // A seam can belong to multiple pages. Keep the original Key order.
+        std::set<Key> selected;
+        for(const auto& page:resident){
+            const auto it=historyPages_.find(page);
+            if(it!=historyPages_.end())selected.insert(it->second.begin(),it->second.end());
         }
+        for(const auto& key:selected)
+            for(const auto& [cell,leaf]:regions_.at(key)->Leaves())visit(leaf);
     }
     std::vector<std::shared_ptr<const Leaf>> Snapshot(WorldPoint viewer,double reach){
         std::vector<std::shared_ptr<const Leaf>> out;
         const auto p=surface_.body.Surface(viewer);
         for(auto& [key,region]:regions_){
             if((region->anchor-p).Length()>reach+Side)continue;
+            const bool first=region->Leaves().empty();
             region->Tick(0.);region->Snapshot();
+            if(first&&!region->Leaves().empty())IndexHistory(*region);
             for(auto& [k,l]:region->Leaves())if((l->Mid()-p).Length()<=reach)out.push_back(l);
         }
         return out;

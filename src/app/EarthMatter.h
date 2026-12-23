@@ -69,9 +69,17 @@ public:
         return .68*octave(105.)+.32*octave(32.);
     }
     static Material RecipeAt(WorldPoint relative,const EarthAtlas& atlas){
-        return RecipeAt(relative,atlas.At(relative));
+        return RecipeAt(relative,atlas,Canada::At(relative));
+    }
+    static Material RecipeAt(WorldPoint relative,const EarthAtlas& atlas,const Canada::Site& road){
+        // Resolve the atlas lazily. A formed carriageway supplies its own
+        // material, while the ground under a bridge still needs the survey.
+        return ResolveRecipe(relative,road,[&]{return atlas.At(relative);});
     }
     static Material RecipeAt(WorldPoint relative,EarthSample geo){
+        return ResolveRecipe(relative,Canada::At(relative),[&]{return geo;});
+    }
+    template<class Sample> static Material ResolveRecipe(WorldPoint relative,const Canada::Site& road,Sample sample){
         const Planet body{};
         switch(Pavement::At(body.center+relative,body)){
         case Pavement::Bed::Asphalt:case Pavement::Bed::Curb:case Pavement::Bed::Concrete:return Material::Asphalt;
@@ -80,9 +88,9 @@ public:
         case Pavement::Bed::Grass:return Material::Grass;
         default:break;
         }
-        const auto road=Canada::At(relative);
         if(Canada::Formed(road)){
             if(road.Structure()&&road.Distance()<road.width+15.){
+                const auto geo=sample();
                 if(road.bridge)return geo.Water()||MarineSurvey::seabed(geo)?Recipe(geo):Material::PlanetMud;
                 return Recipe(geo);
             }
@@ -97,6 +105,7 @@ public:
         if(road.bay==Canada::Bay::Gravel)return Material::Scree;
         if(road.bay==Canada::Bay::Sand)return Material::Strand;
         if(road.Snow())return Material::PlanetSnow;
+        const auto geo=sample();
         if(road.Verge()&&!geo.Water()&&!MarineSurvey::seabed(geo))return road.Habitat()==Canada::Zone::Muskeg?Material::PlanetMarsh:Material::Grass;
         if(Lamar::population&&geo.land==EarthCover::Open){
             static const LamarValley valley;
@@ -182,11 +191,10 @@ inline float EarthClass(EarthSample geo){
     if(geo.facies!=EarthFacies::Native)return 22.f+float(geo.facies);
     return geo.biome==EarthSample::MontrealMud?26.f:float(geo.biome)+1.f;
 }
-inline float EarthSurfaceClass(WorldPoint relative,float native){
+inline float EarthSurfaceClass(WorldPoint relative,float native,const Canada::Site& road){
     const Planet body{};
     const auto paved=Pavement::At(body.center+relative,body);
     if(paved!=Pavement::Bed::Native)return 40.f+float(paved);
-    const auto road=Canada::At(relative);
     if(Canada::Formed(road)){
         if(road.Structure()&&road.Distance()<road.width+15.)return native;
         if(road.Carriageway())return 19.f;
@@ -203,6 +211,9 @@ inline float EarthSurfaceClass(WorldPoint relative,float native){
         if(!geo.Water()&&!MarineSurvey::seabed(geo))return road.Habitat()==Canada::Zone::Muskeg?26.f:72.f;
     }
     return native;
+}
+inline float EarthSurfaceClass(WorldPoint relative,float native){
+    return EarthSurfaceClass(relative,native,Canada::At(relative));
 }
 inline float EarthTerrainClass(WorldPoint relative){return EarthSurfaceClass(relative,EarthClass(ActiveEarthAtlas->At(relative)));}
 inline float EarthDetailClass(EarthSample geo,unsigned cover){
