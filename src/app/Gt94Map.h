@@ -112,6 +112,12 @@ struct Navigator {
             case Console::EyeHeight:std::snprintf(line,sizeof(line),"HAUTEUR %3d CM",c.heightCm);break;
             case Console::EyeSide:std::snprintf(line,sizeof(line),"TETE GD %3d CM",c.lateralCm);break;
             case Console::ColumnTilt:std::snprintf(line,sizeof(line),"VOLANT  %3d DEG",c.tiltDeg);break;
+            case Console::RoadSurface:{
+                const auto f=Canada::finish.load();
+                Text(row,f==Canada::Finish::Asphalt?"SOL ASPHALTE":f==Canada::Finish::Gravel?"SOL GRAVELLE":
+                         f==Canada::Finish::Snow?"SOL NEIGE":"SOL SABLE");
+                continue;
+            }
             case Console::Navigation:Text(row,"CARTE");continue;
             case Console::Structures:Text(row,"PONTS TUNNELS");continue;
             case Console::Fog:Text(row,c.fog?"FOG  ON":"FOG  OFF");continue;
@@ -122,6 +128,7 @@ struct Navigator {
         }
         Text(4,c.option==Console::SeatDepth?"RECUL    AVANCE":
                c.option==Console::EyeSide?"GAUCHE   DROITE":
+               c.option==Console::RoadSurface?"G D  A CHANGER":
                c.option==Console::Navigation?"A  OUVRIR":
                c.option==Console::Fog||c.option==Console::Transmission?"A  CHANGER":
                c.option==Console::Return?"A  FERMER":"BAS        HAUT");

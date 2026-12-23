@@ -7,6 +7,16 @@
 #include <array>
 #include <memory>
 namespace OASIS {
+inline Matter::FieldMaterial RoadRecipe(){
+    using F=Canada::Finish;
+    using M=Matter::FieldMaterial;
+    switch(Canada::finish.load()){
+        case F::Gravel:return M::Gravel;
+        case F::Snow:return M::PlanetSnow;
+        case F::Sand:return M::PlanetSand;
+        default:return M::Asphalt;
+    }
+}
 // Canonical home of the planet's virgin technical soil. The six charts are
 // material addresses, not GPU allocations. A patch does not allocate a dense
 // field: all columns use the validated CAPACITES field recipes on first read.
@@ -94,7 +104,7 @@ public:
                 if(road.bridge)return geo.Water()||MarineSurvey::seabed(geo)?Recipe(geo):Material::PlanetMud;
                 return Recipe(geo);
             }
-            if(road.Carriageway())return Material::Gravel;
+            if(road.Carriageway())return RoadRecipe();
             if(road.parking)return Material::Asphalt;
             const auto section=Canada::Terrain(road);
             if(section.rock)return Material::Outcrop;
@@ -197,7 +207,7 @@ inline float EarthSurfaceClass(WorldPoint relative,float native,const Canada::Si
     if(paved!=Pavement::Bed::Native)return 40.f+float(paved);
     if(Canada::Formed(road)){
         if(road.Structure()&&road.Distance()<road.width+15.)return native;
-        if(road.Carriageway())return 19.f;
+        if(road.Carriageway())return Canada::RunningCourse;
         if(!road.parking){
             const auto section=Canada::Terrain(road);
             if(section.rock)return 80.f;

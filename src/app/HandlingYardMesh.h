@@ -110,7 +110,7 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
     // toe of a fill is where the formation meets the surveyed ground.
     if(Canada::touring&&!roadSite.layby&&!roadSite.inTown&&roadSite.end<=-reach){
         if(roadSite.Distance()>reach+48.){output(a,b,c,0.f);return;}
-        struct Edge {WorldPoint p,formed;double margin;};
+        struct Edge {WorldPoint p,formed;double margin,lane;};
         const auto edge=[&](WorldPoint p){
             const auto s=Canada::At(p-center);
             double margin=s.width-s.Distance();
@@ -118,22 +118,47 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
                 const double fill=s.height-Canada::FillSlope*std::max(0.,-margin-Canada::Shoulder)-Canada::Survey(s);
                 margin=std::max(margin,std::min(fill,48.-s.Distance()));
             }
-            return Edge{p,project(p,s),margin};
+            return Edge{p,project(p,s),margin,s.width-s.Distance()};
         };
         const Edge v[]={edge(a),edge(b),edge(c)};
-        WorldPoint poly[2][4];int n[2]{};
+        WorldPoint poly[2][4];int n[2]{};double lane[4]{};
         auto u=v[2];
         for(const auto& t:v){
             if((u.margin>0.)!=(t.margin>0.)){
-                const auto p=u.p+(t.p-u.p)*(u.margin/(u.margin-t.margin));
+                const double f=u.margin/(u.margin-t.margin);
+                const auto p=u.p+(t.p-u.p)*f;
+                lane[n[1]]=std::min(0.,std::lerp(u.lane,t.lane,f));
                 poly[0][n[0]++]=poly[1][n[1]++]=conform(p);
             }
             const int side=t.margin>0.;
+            if(side)lane[n[1]]=t.lane;
             poly[side][n[side]++]=t.formed;
             u=t;
         }
-        for(int i=0;i<2;++i)for(int j=2;j<n[i];++j)
-            output(poly[i][0],poly[i][j-1],poly[i][j],i?19.f:0.f);
+        for(int j=2;j<n[0];++j)output(poly[0][0],poly[0][j-1],poly[0][j],0.f);
+        // Partition material only, in the plane of each already formed face.
+        // The exposed toe of the fill stays gravel for every finish.
+        const auto course=[&](int end){
+            if(std::max({lane[0],lane[end-1],lane[end]})<=0.){
+                output(poly[1][0],poly[1][end-1],poly[1][end],19.f);return;
+            }
+            WorldPoint part[2][4];int count[2]{};
+            auto prev=poly[1][end];double d=lane[end];
+            for(int j:{0,end-1,end}){
+                const auto p=poly[1][j];
+                const double e=lane[j];
+                if((d<0.&&e>0.)||(d>0.&&e<0.)){
+                    const auto q=prev+(p-prev)*(d/(d-e));
+                    part[0][count[0]++]=part[1][count[1]++]=q;
+                }
+                if(e<=0.)part[0][count[0]++]=p;
+                if(e>=0.)part[1][count[1]++]=p;
+                prev=p;d=e;
+            }
+            for(int i=0;i<2;++i)for(int j=2;j<count[i];++j)
+                output(part[i][0],part[i][j-1],part[i][j],i?Canada::RunningCourse:19.f);
+        };
+        for(int j=2;j<n[1];++j)course(j);
         return;
     }
     struct V {WorldPoint p;double x,along;};
@@ -213,8 +238,8 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
         if(Canada::touring)clip(-edge-1.6,0.f);
         clip(-edge,0.f);
     }
-    if(roadSite.dock){clip(edge,19.f);fan(q,count,0.f);return;}
-    if(Canada::touring)clip(edge,19.f);
+    if(roadSite.dock){clip(edge,Canada::touring?Canada::RunningCourse:19.f);fan(q,count,0.f);return;}
+    if(Canada::touring)clip(edge,Canada::RunningCourse);
     else{
         clip(-edge+.85,67.f);clip(-edge+1.02,74.f);
         if(!(roadSite.flags&Canada::Ramp)){

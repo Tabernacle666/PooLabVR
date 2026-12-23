@@ -163,15 +163,17 @@ public:
         };
         using LeafList=std::vector<std::shared_ptr<const Leaf>>;
         bool Printing()const{
-            return drive.tirePrint.Moving()||(trike&&trike->tirePrint.Moving());
+            return drive.tirePrint.Moving()||(gtDrive&&gtDrive->tirePrint.Moving())||(trike&&trike->tirePrint.Moving());
         }
         void FinishPrints(){
             drive.tirePrint.Finish();
+            if(gtDrive)gtDrive->tirePrint.Finish();
             if(trike)trike->tirePrint.Finish();
         }
         void Print(Leaf& next,const Leaf* old,const std::array<uint32_t,N>* covers=nullptr){
             if(next.substrate==Matter::FieldMaterial::PlanetMarsh)return;
             drive.tirePrint.Apply(next,old,covers);
+            if(gtDrive)gtDrive->tirePrint.Apply(next,static_cast<const Leaf*>(nullptr));
             if(trike)trike->tirePrint.Apply(next,static_cast<const Leaf*>(nullptr));
         }
         void SnapshotTrace(LeafList* changes){
@@ -232,7 +234,18 @@ public:
         Matter::SoilMobility mobility{patch,Matter::ReceptionMud};
         // Each chassis owns its suspension, wheel contacts and tread IDs.
         // The patch and its mobile parcels remain common to both drivers.
-        std::unique_ptr<VehicleLab::AtcSoilDrive> trike;
+        std::unique_ptr<VehicleLab::AtcSoilDrive> trike,gtDrive;
+        VehicleLab::AtcSoilDrive& GTDrive(){
+            if(!gtDrive){
+                gtDrive=std::make_unique<VehicleLab::AtcSoilDrive>(patch,Matter::ReceptionMud,0.,0.,0.);
+                gtDrive->BindMobility(mobility);
+                gtDrive->SetGroundQuery(this,[](const void* r,double x,double z,double){
+                    return static_cast<const Region*>(r)->Ground({x,z});
+                },true);
+                mobility.SetBackground(this,&Background);
+            }
+            return *gtDrive;
+        }
         VehicleLab::AtcSoilDrive& TrikeDrive(){
             if(!trike){
                 trike=std::make_unique<VehicleLab::AtcSoilDrive>(patch,Matter::ReceptionMud,0.,0.,0.);
@@ -270,7 +283,7 @@ public:
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto index=z*RecipeSide+x;
                 if(k.layer==BridgeTrial::Layer::Route){
-                    recipes_[index]=Matter::FieldMaterial::Gravel;
+                    recipes_[index]=RoadRecipe();
                     continue;
                 }
                 const auto sample=atlas_.At(p);
@@ -346,7 +359,10 @@ public:
                     return Canada::Formed(s)?Canada::Terrain(s).gravel:0.;
                 });
             }
+            if(roadTrace_)patch.BindRoad([this](CellKey c){return RoadCell(c);});
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
+                if(roadTrace_&&(key.layer==BridgeTrial::Layer::Route||RoadCell({x*N+N/2,z*N+N/2})))
+                    return RoadRecipe();
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
             // River samples win where a reach is live. The rest of the chart
@@ -373,12 +389,12 @@ public:
                 });
             }
             const auto kind=recipes_.front();
-            timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
+            timed_=!roadTrace_&&enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
             // One chart can straddle both muds and the firm shoreline.
             // Wet and dry columns may share the same physical chart.
             using Material=Matter::FieldMaterial;
-            const bool island=enableTiming&&!timed_&&
+            const bool island=enableTiming&&!timed_&&!roadTrace_&&
                 std::any_of(recipes_.begin(),recipes_.end(),Matter::IslandMud)&&
                 std::all_of(recipes_.begin(),recipes_.end(),[](auto r){
                     return Matter::IslandMud(r)||r==Material::Water;
@@ -658,6 +674,7 @@ public:
                 }
             };
             drive.tirePrint.ContactPages(touch);
+            if(gtDrive)gtDrive->tirePrint.ContactPages(touch);
             if(trike)trike->tirePrint.ContactPages(touch);
             // Share sparse publication with sand and snow. Keep gravel physics,
             // rock/asphalt rubber transfer and hydraulic snapshots unchanged.
@@ -705,6 +722,43 @@ public:
         void SeedSurface(){
             for(int y=0;y<Cells/N;++y)for(int x=0;x<Cells/N;++x)
                 if(Owns({x*2.+1.,y*2.+1.}))riverLeaves.insert({x,y});
+        }
+        bool RoadCell(CellKey c)const{
+            if(!roadTrace_)return false;
+            const auto s=Canada::At(Radial({(c.x+.5)*Cell,(c.y+.5)*Cell}));
+            return s.Carriageway()&&s.Structure()==(key.layer==BridgeTrial::Layer::Route);
+        }
+        void ResetRoad(){
+            if(!roadTrace_)return;
+            patch.ResetRoad();
+            if(gtDrive)gtDrive->ClearContacts();
+            mobility.ResetRoad([this](CellKey c){return RoadCell(c);});
+            // A 2 m publication can contain both lane and verge. Discard only
+            // lane cells, including their rubber transfer, retaining other edits.
+            for(auto it=leaves_.begin();it!=leaves_.end();){
+                auto& old=it->second;
+                const auto k=it->first;
+                const auto s=Canada::At(old->Mid()-old->center);
+                if(s.Distance()>10.5||s.end>1.5){++it;continue;}
+                if(s.Carriageway()&&!s.Structure()&&key.layer==BridgeTrial::Layer::Planet&&
+                   !(s.flags&Canada::Ramp)&&s.Distance()+1.42<Canada::halfWidth&&s.end< -1.42&&!Canada::Approach(s)){
+                    it=leaves_.erase(it);continue;
+                }
+                std::shared_ptr<FourTraxPrint::Page> ink;
+                if(old->print)ink=std::make_shared<FourTraxPrint::Page>(*old->print);
+                int count=0;
+                for(int y=0;y<N;++y)for(int x=0;x<N;++x)
+                    if(RoadCell({k.x*N+x,k.y*N+y})){
+                        ++count;
+                        if(ink)(*ink)[y*N+x]={};
+                    }
+                if(count==N*N||key.layer==BridgeTrial::Layer::Route){it=leaves_.erase(it);continue;}
+                if(count){
+                    auto next=std::make_shared<Leaf>();
+                    FillLeaf(k,*next);next->print=std::move(ink);old=std::move(next);
+                }
+                ++it;
+            }
         }
         const auto& Leaves()const{return leaves_;}
         bool Virgin()const{return BridgeTrial::Geographic(key.layer)&&patch.Edits().empty()&&mobility.MobileVolume()==0.;}
@@ -1049,6 +1103,27 @@ private:
         Prune();return active_;
     }
 public:
+    void CycleRoad(int step){
+        if(!Canada::touring||!step)return;
+        const auto f=Canada::finish.load();
+        int i=0;
+        while(i<3&&Canada::finishes[i]!=f)++i;
+        Canada::finish.store(Canada::finishes[(i+step+4)%4]);
+        for(auto& entry:regions_){
+            auto& region=*entry.second;
+            const bool indexed=!region.Leaves().empty();
+            region.ResetRoad();
+            if(indexed&&region.Leaves().empty()){
+                for(auto page:surface_.Request(region.anchor,Side)){
+                    auto it=historyPages_.find(page);
+                    if(it==historyPages_.end())continue;
+                    it->second.erase(region.key);
+                    if(it->second.empty())historyPages_.erase(it);
+                }
+                working_.insert(entry.first);
+            }
+        }
+    }
     // During an automatic trip the landing bank owns the one contact grid.
     // Passing over another bend must not stock it or change the destination.
     void Landing(bool on){landing_=on;}
@@ -1110,7 +1185,7 @@ public:
         // The native road already has exact edges, markings and elevation.
         // A camera footprint must not replace intact pavement with 10 cm
         // triangles. Real edits/prints above still own their surface.
-        if(Canada::touring&&(material==Matter::FieldMaterial::Asphalt||material==Matter::FieldMaterial::Gravel)){
+        if(Canada::touring&&(material==Matter::FieldMaterial::Asphalt||material==RoadRecipe())){
             if(active_->key.layer==BridgeTrial::Layer::Route)return {};
             const auto road=Canada::At(eye-surface_.body.center);
             if(material==Matter::FieldMaterial::Asphalt?road.Paved():road.Carriageway()&&!road.Structure())return {};

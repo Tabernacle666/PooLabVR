@@ -112,6 +112,7 @@ class SurfaceSupply {
     uint64_t revision_{};
     std::optional<WorldPoint> pressureCenter_;
     LeafPtr contact_;
+    Canada::Finish displayedFinish_=Canada::Finish::Asphalt;
     void UpdateTechnical(WorldPoint viewer,double time,double projection,bool residencyChanged,const EarthApproach& view,WorldPoint motion){
         if(!technical_)return;
         technical_->Update(viewer,view,motion,projection);
@@ -120,7 +121,11 @@ class SurfaceSupply {
         soilTime_=time;
         auto changes=technical_->SnapshotChanges();
         const auto eye=surface_.body.Surface(viewer);
-        const bool reload=residencyChanged||
+        const auto finish=Canada::finish.load();
+        const bool changedFinish=finish!=displayedFinish_;
+        displayedFinish_=finish;
+        if(changedFinish)contact_.reset();
+        const bool reload=changedFinish||residencyChanged||
             (pressureCenter_&&(eye-*pressureCenter_).Length()>=EarthSoilAdmission::ChartStep);
         auto contact=technical_->ContactLeaf(viewer,projection,contact_);
         if(changes.empty()&&!reload&&contact==contact_)return;
@@ -746,7 +751,7 @@ class SurfaceSupply {
                         // An edited road already carries the exposed material.
                         // Never query the buried atlas only to discard its tint.
                         roadCoast=-100.f;
-                        biome=cover==6u?19.f:cover==5u?20.f:cover==8u?22.f:
+                        biome=cover==9u?67.f:cover==10u?25.f:cover==6u?19.f:cover==5u?20.f:cover==8u?22.f:
                               cover==3u&&deck?68.f:cover==4u?26.f:21.f;
                     }else{
                         auto sample=leaf->mixedBank?ActiveEarthAtlas->At(relative):

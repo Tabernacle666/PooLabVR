@@ -118,8 +118,26 @@ struct CanadaDrive {
         surgeMargin=std::clamp((phi-.03)/.03,-1.,3.);
         chokeMargin=std::clamp((.125-phi)/.125,-1.,1.);
     }
-    double GTStep(double dt,int range,int requested,double coupling,double slope,G27::Controls* wheel){
-        const double shaft=std::abs(speed)*60.*axle/(2.*std::numbers::pi*Radius());
+    AtcSoilSetup GTSetup()const{
+        AtcSoilSetup s{};
+        s.fourWheel=s.touringTyres=true;s.massKg=Mass();s.frontLoadFraction=.48;
+        s.frontRadiusM=s.wheelRadiusM=Radius();
+        s.frontOffsetM=Front();s.rearOffsetM=Rear();s.frontTrackM=Track(true);s.rearTrackM=Track(false);
+        s.frontWidthM=rally?.225:.245;s.rearWidthM=rally?.275:.315;
+        s.frontLengthM=s.rearLengthM=.13;
+        s.rollingN=.0145*s.gravity*s.massKg;s.aeroFactor=.5*airDensity*dragArea;
+        s.frontBrakeN=.62*7.6*s.massKg;s.rearBrakeN=.38*7.6*s.massKg;
+        // Initial chassis and tyre estimates, independent of ground material.
+        s.undersideClearanceM=.14;s.centerOfMassHeightM=.49;
+        s.yawInertia=1850.;s.pitchInertia=1700.;s.rollInertia=580.;
+        s.frontInertia=2.6;s.rearInertia=3.4;
+        s.radialStiffnessNPerM=145000.;s.radialDampingNsPerM=3400.;
+        s.treadShearDepthM=rally?.018:.008;s.treadPitchM=rally?.061:.032;
+        return s;
+    }
+    AtcSoilMotion motion{};
+    double GTStep(double dt,int range,int requested,double coupling,double slope,G27::Controls* wheel,bool physicalAxle){
+        const double shaft=std::abs(physicalAxle?motion.rearOmega:speed/Radius())*60.*axle/(2.*std::numbers::pi);
         if(requested&&(requested>6||shaft*ratios[requested]>8800.)){
             requested=0;
             if(wheel->manual){coupling=0.;wheel->gear=0;range=0;}
@@ -172,16 +190,16 @@ struct CanadaDrive {
         const double multiplication=manual?1.:1.+1.10*std::pow(slip,1.35)*(1.-lock);
         return (gear?1.:-1.)*torqueNm*multiplication*ratios[gear]*axle*efficiency/(Radius()*Mass());
     }
-    void Cruise(double dt,double target,double slope){
+    void Cruise(double dt,double target,double slope,AtcSoilDrive* contact=nullptr){
         const double delta=target-speed;
         const double required=RoadLoad(speed)-Mass()*9.81*std::sin(slope);
         const double demand=required*Radius()/(axle*ratios[gear]*efficiency);
         if(std::abs(delta)>3.)cruiseTrim=0.;
         else cruiseTrim=std::clamp(cruiseTrim+dt*.19*delta,-.45,.45);
         const double pedal=demand/525.+.32*delta+cruiseTrim;
-        Step(dt,0.,std::clamp(pedal,0.,1.),std::clamp(-pedal,0.,1.),false,slope);
+        Step(dt,0.,std::clamp(pedal,0.,1.),std::clamp(-pedal,0.,1.),false,slope,nullptr,contact);
     }
-    void Step(double dt,double steerInput,double gas,double reverse,bool hold,double slope,G27::Controls* wheel=nullptr){
+    void Step(double dt,double steerInput,double gas,double reverse,bool hold,double slope,G27::Controls* wheel=nullptr,AtcSoilDrive* contact=nullptr){
         const double pedal=gas-reverse;
         int range=std::abs(speed)>.10?(speed<0.?-1:1):pedal<-.05?-1:1;
         brake=hold?1.:speed*pedal<-.025?std::abs(pedal):0.;
@@ -216,7 +234,21 @@ struct CanadaDrive {
             rpm=diesel.rpm;gear=range<0?0:diesel.gear;
             load=std::clamp(diesel.engineTorqueNm/546.,0.,1.);
         }else if(gt){
-            acceleration=GTStep(dt,range,requested,coupling,slope,wheel);
+            acceleration=GTStep(dt,range,requested,coupling,slope,wheel,contact!=nullptr);
+            if(contact){
+                const auto& s=contact->setup;
+                const double front=motion.frontOmega,rear=motion.rearOmega;
+                // Converter output drives the rear axle. Only the tyre reactions
+                // in Resolve accelerate or turn the chassis.
+                motion.rearOmega+=dt*acceleration*Mass()*Radius()/s.rearInertia;
+                const double coast=.48*coupling*std::max(0.,1.-throttle*20.)*Mass()/s.rearBrakeN;
+                contact->Resolve(motion,steer,brake,brake+coast,dt);
+                const double df=.5*dt*(front+motion.frontOmega),dr=.5*dt*(rear+motion.rearOmega);
+                contact->AdvanceTread(motion,steer,df,dr);
+                speed=motion.forwardMps;slipSpeed=motion.rearOmega*Radius()-speed;
+                for(int i=0;i<4;++i)spin[i]=std::remainder(spin[i]-(i<2?df:dr),2.*std::numbers::pi);
+                return;
+            }
         }else{
             // Five physical ratios, assisted clutch and rev matching for VR.
             constexpr double ratios[]{3.153,3.250,1.761,1.172,.909,.702};

@@ -1,6 +1,7 @@
 #include "GraphicsInternal.h"
 #include "Fireflies.h"
 #include "EarthAtlas.h"
+#include "CanadaRoute.h"
 #include "FaunaFlight.h"
 #include "PlanetReception.h"
 #include "../../shaders/debris_layout.hlsli"
@@ -936,6 +937,8 @@ float Halton(uint32_t index,uint32_t base){
         const auto roadAnchor=visualFrame.roadOrigin;
         c.roadOrigin={roadAnchor.x,roadAnchor.y,roadAnchor.z,0.f};
         std::memcpy(c.gt94Map,visualFrame.gt94Map.data(),sizeof(c.gt94Map));
+        // Map flags use bits 0..9. Keep the surface available with the CRT closed.
+        if(Canada::touring)c.gt94Map[10].z|=unsigned(Canada::finish.load())<<16;
         const auto& heat=visualFrame.tyreHeat;
         c.vehicleFinish={atmosphere.vehicleCoat,atmosphere.vehicleSky,atmosphere.wheelShine,atmosphere.tyreSheen};
         c.vehicleTyres={heat[0],heat[1],heat[3],heat[4]};

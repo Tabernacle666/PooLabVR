@@ -364,21 +364,24 @@ struct MunicipalDynamics : TractorChassis {
             }
             if(buried<=0.)continue;
             const auto material=patch.Read(k);
-            if(material.thicknessM<=0.)continue;
+            const bool bonded=material.thicknessM<=0.;
+            const double exposed=bonded?patch.RemainingPavement(k,material):Matter::SoilPatch::ActiveDepth(material);
+            if(exposed<=0.)continue;
             const auto& h=Matter::SoilPatch::ActiveHistory(material);
             // With the cutting edge level, skim compacted gravel. Curl
             // down deliberately to excavate it. Loose stock remains movable.
             if(!back&&(blade||tilt>=0.)&&Matter::SoilPatch::PackedGravel(material))continue;
             const double snow=h.snowFraction;
-            const double resistancePa=std::lerp(h.gravelFraction>.5?165000.:105000.,12000.,snow);
-            work+=resistancePa*std::min(buried,Matter::SoilPatch::ActiveDepth(material))*width/n;
-            const double exposed=Matter::SoilPatch::ActiveDepth(material);
-            const double cut=std::min({buried,stroke*(1.55+3.*snow),force/(width*resistancePa),exposed});
+            const double resistancePa=bonded?patch.CutPressure(k):std::lerp(h.gravelFraction>.5?165000.:105000.,12000.,snow);
+            work+=resistancePa*std::min(buried,exposed)*width/n;
+            const double pressurePa=force/(width*(back?.012:.020));
+            if(bonded&&(!payload||blade||pressurePa<resistancePa))continue;
+            const double cut=std::min({buried,stroke*(bonded?.55:1.55+3.*snow),force/(width*resistancePa),exposed});
             double taken=0.;
             if(payload){
                 const double room=std::min({cut,(capacity-payload->volume)/area,(kg-payload->mass)/(area*2150.)});
                 if(room>0.){
-                    const auto parcel=patch.Extract(k,room);
+                    const auto parcel=patch.Excavate(k,room,pressurePa);
                     payload->Load(parcel,area);
                     taken=parcel.thicknessM;
                     if(sample)bite.Load(parcel,area);
@@ -387,7 +390,7 @@ struct MunicipalDynamics : TractorChassis {
             // Loose layers travel with the swept face below. The teeth
             // still cut the native soil, including unlayered mud.
             const double move=cut-taken;
-            if(move>0.&&(!payload||forwardPush)&&(back||Windrow(patch,k,material)<=0.)){
+            if(!bonded&&move>0.&&(!payload||forwardPush)&&(back||Windrow(patch,k,material)<=0.)){
                 const double side=(i+.5)*2./n-1.;
                 const double spread=back?0.:std::clamp((buried-.28)*.54,.025,.43);
                 const auto to=Chart(edge+Point{std::max(snow*.38,spread)*side,speed<0?-.29:.29,0}.Yaw(angle));
@@ -505,7 +508,8 @@ struct MunicipalDynamics : TractorChassis {
             const auto owner=r.patch.ResolveTool(r.patch.Key(at));
             const auto column=owner.patch?owner.patch->Read(owner.key):Matter::SoilColumn{};
             const bool floatOnGravel=(blade||tilt>=0.)&&column.layered&&column.history.gravelFraction>.5;
-            const auto bed=r.Ground(at)+(owner.patch?owner.patch->SurfaceDelta(owner.key):0.)
+            const double bite=!owner.patch||blade||front.volume>=.89?0.:std::min(.024,owner.patch->RemainingPavement(owner.key,column));
+            const auto bed=r.Ground(at)-bite+(owner.patch?owner.patch->SurfaceDelta(owner.key):0.)
                 -(floatOnGravel?column.looseM:column.thicknessM);
             const double support=floatOnGravel?bed:std::max(bed,r.Ground(at));
             if(c.ry>.1&&(blade||tilt>=0.)&&Y(edge)<=support+.01)floating=true;
@@ -525,7 +529,9 @@ struct MunicipalDynamics : TractorChassis {
             Axis(6,curl,-c.rx,64,-103,62,dt);
             const auto at=Chart(Teeth());
             const auto floor=r.Ground(at)+r.patch.SurfaceDelta(r.patch.Key(at));
-            const double depth=r.patch.Read(r.patch.Key(at)).thicknessM;
+            const auto owner=r.patch.ResolveTool(r.patch.Key(at));
+            const auto column=owner.patch?owner.patch->Read(owner.key):Matter::SoilColumn{};
+            const double depth=column.thicknessM+(owner.patch?std::min(.045,owner.patch->RemainingPavement(owner.key,column)):0.);
             const auto minimum=std::max(height-ratedReachM,floor-(rear.volume>=.19999?.055:depth+.01));
             if(Y(Teeth())<minimum&&Y(Teeth())<Y(teeth)){
                 boom=oldBoom;stick=oldStick;curl=oldCurl;swing=oldSwing;

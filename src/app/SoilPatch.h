@@ -166,6 +166,7 @@ struct SoilColumn {
     bool layered{};
     double looseM{};
     SoilHistory looseHistory{};
+    double pavementCutM{};
 };
 struct SoilTransfer {
     SoilCellKey from{}, to{};
@@ -197,6 +198,7 @@ private:
     // Procedural equivalent of SeedStock. Never allocate an edited column
     // or a mobility job for undisturbed fill. The callback takes metres.
     std::function<double(Tangent2)> gravelStock_;
+    std::function<bool(SoilCellKey)> roadCell_;
     void ConditionBed(SoilCellKey k,SoilColumn& c)const{
         if(traffic_&&c.rooted&&c.cover==SoilCover::Grass){
             const double fracture=ContactRoot(c.cover).fractureJm2;
@@ -256,7 +258,14 @@ private:
         case FieldMaterial::PlanetMud:c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
         case FieldMaterial::PlanetMarsh:c.thicknessM=marshDepth_?marshDepth_(k):.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
         case FieldMaterial::PlanetSand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
-        case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.60;c.looseHistory.snowFraction=1.;break;
+        case FieldMaterial::PlanetSnow:
+            if(roadCell_&&roadCell_(k)){
+                // The top stays at the existing grade. Removing the 5 cm
+                // wearing layer exposes packed gravel, not more powder.
+                c.looseM=c.overburdenM=.05;
+                c.thicknessM=BedDepth(Bed::Gravel)+c.looseM;c.history=BedHistory(Bed::Gravel);
+            }else c.thicknessM=c.looseM=c.overburdenM=.60;
+            c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
         case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
         case FieldMaterial::Water:
@@ -273,7 +282,8 @@ private:
             if(m==FieldMaterial::SnowGrass){c.looseM=c.overburdenM=.25;c.looseHistory.snowFraction=1.;c.thicknessM+=.25;}
             break;
         }
-        if(gravelStock_&&(m==FieldMaterial::Dry||m==FieldMaterial::Asphalt||m==FieldMaterial::Gravel)){
+        if(gravelStock_&&(m==FieldMaterial::Dry||m==FieldMaterial::Gravel||
+           (m==FieldMaterial::Asphalt&&(!roadCell_||!roadCell_(k))))){
             const double depth=gravelStock_({(k.x+.5)*cellM_,(k.y+.5)*cellM_});
             if(depth>0.){
                 // The running course occupies the top of the fill. Its thickness
@@ -365,6 +375,7 @@ private:
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     unsigned SurfaceKindOf(SoilCellKey key,const SoilColumn& c)const{
+        if(c.thicknessM<=0.&&c.pavementCutM>0.)return c.pavementCutM>=PavementDepth(key)?10u:9u;
         if(Sealed(key))return 9u;
         if(c.thicknessM<=0.)return (HasField()?IsAsphalt(key):(IsPool(key)||IsAsphalt(key)))?9u:3u;
         const auto& h=ActiveHistory(c);
@@ -376,7 +387,7 @@ private:
         return h.forgivingMudFraction>=.5?4u:0u;
     }
     void NotifyChange(SoilCellKey key,const SoilColumn& before,const SoilColumn& after){
-        const bool relief=before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
+        const bool relief=before.pavementCutM!=after.pavementCutM||before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
         if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after)){
             surfaceChanges_.insert(key);
             ++surfaceRevision_;
@@ -481,6 +492,25 @@ public:
         return (*fieldMap_)[size_t(z*fieldWidth_+x)];
     }
     void BindGravelStock(std::function<double(Tangent2)> stock){gravelStock_=std::move(stock);}
+    static constexpr double Foundation=.20;
+    double PavementDepth(SoilCellKey k)const{
+        return nativeRelief_&&HasField()&&IsAsphalt(k)&&roadCell_&&roadCell_(k)?.06:0.;
+    }
+    double RemainingPavement(SoilCellKey k,const SoilColumn& c)const{
+        return std::max(0.,PavementDepth(k)-c.pavementCutM);
+    }
+    double PavementDrop(SoilCellKey k,const SoilColumn& c)const{
+        if(c.pavementCutM<=0.)return 0.;
+        return c.pavementCutM+(c.pavementCutM>=PavementDepth(k)?Foundation:0.);
+    }
+    void BindRoad(std::function<bool(SoilCellKey)> f){roadCell_=std::move(f);}
+    void ResetRoad(){
+        if(!roadCell_)return;
+        std::erase_if(edited_,[&](const auto& e){return roadCell_(e.first);});
+        std::erase_if(surfaceChanges_,roadCell_);
+        std::erase_if(mobilityChanges_,roadCell_);
+        ++surfaceRevision_;
+    }
     bool Sealed(SoilCellKey k)const{
         return gravelStock_&&IsAsphalt(k)&&!HasEditedColumn(k);
     }
@@ -524,7 +554,7 @@ public:
     }
     double SurfaceRelief(SoilCellKey k)const{
         const auto it=edited_.find(k);
-        return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k);
+        return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k)-PavementDrop(k,it->second);
     }
     // The vertex stencil can straddle two owners. Read the other side
     // without duplicating its edits or counting them twice in the water grid.
@@ -742,6 +772,27 @@ public:
         if(depth<=0.)return {};
         auto& c=Edit(k);auto parcel=RemoveFrom(c,depth);NotifyChange(k,before,c);return parcel;
     }
+    // Only powered cutting edges can open bonded pavement. Wheels,
+    // stabilisers, levelling blades and gravity still use Extract/Transfer.
+    // Never cut the second layer in the same bite.
+    SoilColumn Excavate(SoilCellKey k,double depthM,double edgePressurePa){
+        if(!InMatterDomain(k)||!(depthM>0.))return {};
+        const auto before=Read(k);
+        if(before.thicknessM>0.)return Extract(k,depthM);
+        const double remaining=RemainingPavement(k,before);
+        if(remaining<=0.||!(edgePressurePa>=CutPressure(k)))return {};
+        const double taken=std::min(remaining,depthM);
+        auto& c=Edit(k);
+        if(taken>=remaining){
+            c.pavementCutM=PavementDepth(k);
+            c.thicknessM=Foundation;
+            c.history=BedHistory(Bed::Gravel);c.layered=true;
+        }else c.pavementCutM+=taken;
+        NotifyChange(k,before,c);
+        // Fragmented pavement travels as mineral aggregate.
+        return {taken,BedHistory(Bed::Gravel)};
+    }
+    static constexpr double CutPressure(SoilCellKey){return 8.e5;}
     // Initial fill already below repose. The first cut or contact wakes the
     // affected neighbourhood. Never clear pending work from previous edits.
     void PlaceStock(SoilCellKey k,const SoilColumn& c){

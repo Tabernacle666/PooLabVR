@@ -1183,6 +1183,12 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     }
     // Hydro map is immutable and shared by both eyes; no camera-relative biome.
     const bool earthSoil=s.extra.w==19u;
+    // The carrier is the actual native road face. Edited cells already
+    // provide the material exposed by wear, deposits or excavation.
+    if(earthSoil&&round(i.uv1.y)==87.f){
+        uint finish=gt94Map[10].z>>16;
+        i.uv1.y=finish?float(finish):67.f;
+    }
     // Only dry, detailed triangles can carry a tread contact. Restore
     // their authored coast and biome before evaluating the normal ground path.
     const float2 printUV=i.uv1;

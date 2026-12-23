@@ -222,14 +222,79 @@ template<TourRig Kind> class CanadaSession {
             wake=.055;
         }
     }
+    std::shared_ptr<EarthSoilAdmission::Region> gtRegion;
+    AtcSoilDrive gtFirm{AtcSoilSetup{}};
+    bool gtStarted{};
+    void ResetGTContact(){
+        if(gtRegion){
+            gtRegion->mobility.ReleaseTreads();
+            gtRegion->GTDrive().ClearContacts();
+            gtRegion.reset();
+        }
+        gtFirm.ClearContacts();gtStarted=false;d.motion={};
+    }
+    void GTLandStep(double dt,double steering,double gas,double reverse){
+        const auto pos=road.Position(),forward=road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);
+        const auto heading=[&](const auto& region){
+            return region?std::atan2(EarthGeo::Dot(forward,region->east),EarthGeo::Dot(forward,region->north)):d.yaw;
+        };
+        if(ActivePlanetSoil&&(!gtRegion||!ActivePlanetSoil->Supports(*gtRegion,pos))){
+            const auto layer=gtRegion?gtRegion->key.layer:BridgeTrial::Layer::Planet;
+            auto next=ActivePlanetSoil->AcquireChassis(pos,layer);
+            if(next!=gtRegion){
+                auto& previous=gtRegion?gtRegion->GTDrive():gtFirm;
+                auto& target=next?next->GTDrive():gtFirm;
+                target.setup=d.GTSetup();
+                target.ContinueFrom(previous,heading(next)-heading(gtRegion));
+                previous.ClearContacts();
+                if(gtRegion)gtRegion->mobility.ReleaseTreads();
+                gtRegion=std::move(next);
+            }
+        }
+        auto& contact=gtRegion?gtRegion->GTDrive():gtFirm;
+        contact.setup=d.GTSetup();
+        auto& m=d.motion;
+        if(!gtStarted){
+            m.frontOmega=m.rearOmega=d.speed/d.Radius();
+            gtStarted=true;
+        }
+        m.forwardMps=d.speed;m.yaw=heading(gtRegion);
+        if(gtRegion){
+            const auto local=gtRegion->Local(road.origin);
+            m.x=local.x;m.z=local.y;
+        }else{
+            road.Sample(d.yaw,{float(d.Front()),float(d.Rear()),float(d.Track(true)),float(d.Track(false))},nullptr,nullptr);
+            gtFirm.SetRoadPlane(road.support.height,road.support.pitch,road.support.roll,d.yaw,road.waterDepth);
+            m.x=m.z=0.;
+        }
+        if(driver.AutoStep(road,d,dt,reverse,contact)){
+            // Assisted travel still owns its lane and time multiplier.
+            m.yawRate=m.lateralMps=0.;
+            if(!d.speed)ResetGTContact();
+            return;
+        }
+        d.Step(dt,steering,gas,reverse,opened||raised||warning||parking,road.support.pitch,
+               physical?&rig:nullptr,&contact);
+        if(gtRegion){
+            const auto h=gtRegion->east*std::sin(m.yaw)+gtRegion->north*std::cos(m.yaw);
+            road.Locate(gtRegion->Position({m.x,m.z},0.));
+            d.yaw=std::atan2(EarthGeo::Dot(h,road.right),EarthGeo::Dot(h,road.forward));
+        }else{
+            road.Move(m.x,m.z);d.yaw=m.yaw;
+        }
+        road.support={float(contact.BodyWorldHeight()),float(contact.BodyPitch()),float(contact.BodyRoll())};
+        const auto before=road.origin;
+        driver.ManualTrip(road,d,dt);
+        if((road.origin-before).Length()>1.)ResetGTContact();
+    }
     void LandStep(double dt,double steering,double gas,double reverse){
-        if constexpr(gt)if(driver.AutoStep(road,d,dt,reverse))return;
+        if constexpr(gt){GTLandStep(dt,steering,gas,reverse);return;}
         d.Step(dt,steering,gas,reverse,opened||raised||warning||parking,road.support.pitch,
                physical?&rig:nullptr);
         const double sn=std::sin(d.yaw),cs=std::cos(d.yaw);
         const double turn=d.speed*std::tan(d.steer)/(d.Front()-d.Rear());
         road.Move((sn*d.speed-cs*turn*d.Rear())*dt,(cs*d.speed+sn*turn*d.Rear())*dt);
-        if constexpr(gt)driver.ManualTrip(road,d,dt);
+
         road.Sample(d.yaw,{float(d.Front()),float(d.Rear()),float(d.Track(true)),float(d.Track(false))},nullptr,nullptr);
         d.drag=0.;d.adhesion=0.;
         double relief[4]{};
@@ -239,10 +304,10 @@ template<TourRig Kind> class CanadaSession {
             const double a=d.yaw+(i<2?d.steer:0.);
             const auto forward=road.right*std::sin(a)+road.forward*std::cos(a);
             const double v=d.speed-turn*x;
-            const double load=d.Mass()*9.81*(gt?(i<2?.24:.26):truck?(i<2?.29:.21):i<2?(bus?.19:.30):(bus?.31:.20));
+            const double load=d.Mass()*9.81*(truck?(i<2?.29:.21):i<2?(bus?.19:.30):(bus?.31:.20));
             constexpr unsigned order[]{0,3,1,2};
             const auto contact=Canada::touring?hub+road.up*road.support.height:hub;
-            relief[i]=wheels[i].Step(ActivePlanetSoil,contact,forward,load,gt?(i<2?(d.rally?.225:.245):(d.rally?.275:.315)):truck?(i<2?.257:.58416):bus?(i<2?.27:.52):.175,
+            relief[i]=wheels[i].Step(ActivePlanetSoil,contact,forward,load,truck?(i<2?.257:.58416):bus?(i<2?.27:.52):.175,
                 d.Radius(),v,v*(1.-d.brake*.35)+(i>=2?d.slipSpeed:0.),-d.spin[i],order[i],dt);
             if constexpr(truck){
                 // Road.Sample gives the original atlas grade. Apply the cut
@@ -342,6 +407,7 @@ public:
         d={};d.gt=gt;d.bus=bus;d.shortFrame=truck;d.frost=Kind==TourRig::Frost;d.rpm=gt?550.:bus?700.:820.;last=0;timeLeft=0;
         rig.Reset();physical=parking=high=false;
         opened=glass=warning=raised=wipers=lit=false;door=window=hood=arm=wipe=0.;
+        if constexpr(gt)ResetGTContact();
         for(auto& w:wheels)w={};
         Locate({x,road.surface.body.TangentHeight(x,z),z});
         if constexpr(gt){
@@ -360,6 +426,7 @@ public:
         const auto& body=road.surface.body;
         const bool rally=d.rally;
         d={};d.gt=true;d.rally=rally;d.rpm=550.;
+        if constexpr(gt)ResetGTContact();
         for(auto& w:wheels)w={};
         driver.ClearControls();driver.console.optionsOpen=driver.console.mapOpen=false;
         driver.console.held=true;driver.console.structure=-1;
@@ -476,7 +543,7 @@ public:
         if constexpr(gt||truck)if(!active||event==VehicleInteraction::Event::Board)driver.held=0;
         const double dt=active&&last?std::clamp(double(f.targetDisplayTime-last)*1.e-9,0.,.08):0.;
         last=active?f.targetDisplayTime:0;
-        if(event==VehicleInteraction::Event::Leave){if constexpr(gt||truck)driver.ClearControls();d.speed=0.;spx.vx=spx.vz=0.;}
+        if(event==VehicleInteraction::Event::Leave){if constexpr(gt)ResetGTContact();if constexpr(gt||truck)driver.ClearControls();d.speed=0.;spx.vx=spx.vz=0.;}
         if constexpr(gt||truck){
             if(!active||!Seated()){
                 if(!Seated())driver.ClearControls();
@@ -495,7 +562,7 @@ public:
                     if constexpr(gt){
                         const bool rally=d.rally;
                         const double yaw=d.yaw,rpm=d.rpm;
-                        d={};d.gt=true;d.rally=rally;d.yaw=yaw;d.rpm=rpm;
+                        d={};d.gt=true;d.rally=rally;d.yaw=yaw;d.rpm=rpm;ResetGTContact();
                     }
                     d.diesel.reset();driver.ClearControls();timeLeft=0.;
                 }
@@ -522,9 +589,12 @@ public:
                 driver.Hands(f,camera,dt);
                 if(physical||pad)driver.wheel=rig.Steering();
                 if(driver.Input(f,road,d,rig,event==VehicleInteraction::Event::Feature,dt)){
-                    for(auto& tyre:wheels)tyre={};
-                    for(auto& tyre:wheels)tyre={};
+                    ResetGTContact();
                     timeLeft=0.;
+                }
+                if(driver.console.surfaceStep){
+                    if(ActivePlanetSoil)ActivePlanetSoil->CycleRoad(driver.console.surfaceStep);
+                    driver.console.surfaceStep=0;
                 }
                 lit=driver.console.state[GT94::Lights]>=2;
             }else if constexpr(truck){
@@ -566,10 +636,10 @@ public:
                     nextDriveLog=1.;
                     char line[360];
                     std::snprintf(line,sizeof line,
-                        "GT94 source=%s mode=%s gate=%d gear=%d kmh=%.1f rpm=%.0f gas=%.3f brake=%.3f clutchPedal=%.3f lock=%.2f torqueNm=%.1f boostBar=%.2f grade=%.3f soilN=%.0f grip=%.2f wheel=%.3f steer_rad=%.3f hands=%u\r\n",
+                        "GT94 source=%s mode=%s gate=%d gear=%d kmh=%.1f rpm=%.0f gas=%.3f brake=%.3f clutchPedal=%.3f lock=%.2f torqueNm=%.1f boostBar=%.2f grade=%.3f lateral_mps=%.3f yaw_rad_s=%.3f wheel=%.3f steer_rad=%.3f hands=%u\r\n",
                         driver.console.state[GT94::Drive]?"crt":physical?"g27":pad?"pad":"quest",
                         rig.manual?"H":rig.hold>0.?"paddle":"auto",rig.input.Gate(),d.gear,d.speed*3.6,d.rpm,
-                        d.throttle,d.brake,rig.input.clutch,d.lock,d.torqueNm,d.boost,-std::tan(road.support.pitch),d.drag,d.adhesion,driver.wheel,d.steer,driver.held);
+                        d.throttle,d.brake,rig.input.clutch,d.lock,d.torqueNm,d.boost,-std::tan(road.support.pitch),d.motion.lateralMps,d.motion.yawRate,driver.wheel,d.steer,driver.held);
                     DiagnosticLine(line);
                 }
             }

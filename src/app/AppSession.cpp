@@ -4271,6 +4271,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         }
         PlanetComposition=(KenoMode==KenoPass::Woods||KenoMode==KenoPass::Works)?ReceptionComposition::Woods:
             KenoMode==KenoPass::Crops?ReceptionComposition::Fields:ReceptionComposition::Ground;
+        Canada::finish.store(Canada::Finish::Asphalt);
         Canada::touring=!len||(len<16&&!_wcsicmp(keno,L"route"));
         if(Canada::touring)PlanetComposition=ReceptionComposition::RoadTrip;
         Canada::network={};

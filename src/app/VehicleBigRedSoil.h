@@ -32,6 +32,8 @@ struct AtcSoilSetup {
     bool fourWheel{};
     double frontRadiusM{.2921},frontTrackM{.84};
     double undersideStiffnessNPerM{100000.},undersideDampingNsPerM{1600.};
+    double rollingN{38.},aeroFactor{.58},frontBrakeN{1400.},rearBrakeN{850.};
+    bool touringTyres{};
 };
 struct AtcSoilMotion {
     double x{}, z{}, yaw{}, forwardMps{}, lateralMps{}, yawRate{};
@@ -352,7 +354,7 @@ public:
         const double sinY=std::sin(m.yaw),cosY=std::cos(m.yaw);
         double vx=sinY*m.forwardMps+cosY*m.lateralMps;
         double vz=cosY*m.forwardMps-sinY*m.lateralMps;
-        double fx=0.,fz=0.,moment=0.,rearTorque=0.,frontTorque=0.,rolling=38.+.58*(vx*vx+vz*vz);
+        double fx=0.,fz=0.,moment=0.,rearTorque=0.,frontTorque=0.,rolling=s.rollingN+s.aeroFactor*(vx*vx+vz*vz);
         const auto footprints=Footprints(m.yaw,steer);
         std::optional<Matter::SoilSurface> surface;
         if(patch_)surface.emplace(*patch_,1,this,groundHeight_?&Background:nullptr);
@@ -433,9 +435,13 @@ public:
                     f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
                 r=Matter::StepSoilWheel(*patch_,material_,wheel_[i],center,f.heading,
                     contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope);
+                const double slip=std::abs(along-peripheral)+std::abs(across);
+                // No rolling rut on intact asphalt. A sliding tyre can transfer rubber.
+                const bool mark=!s.touringTyres||!patch_->IsAsphalt(key)||soil.thicknessM>0.||
+                    slip>std::max(.5,.12*std::abs(along));
                 tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
-                    Radius(i),contactLength,r.sinkageM,std::abs(along-peripheral)+std::abs(across),
-                    std::abs(along),normalLoad>0.);
+                    Radius(i),contactLength,r.sinkageM,slip,std::abs(along),normalLoad>0.&&mark,
+                    s.touringTyres?f.width:0.);
                 // Compaction work per unit of travel.
                 rolling+=r.mudLoadN*r.sinkageM/((patch_->BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
             }
@@ -522,9 +528,9 @@ public:
             rollMoment+=lever*(cosY*x-sinY*z);
         }else underside_.contacts.clear();
         m.frontOmega=Brake(m.frontOmega+frontTorque*dt/s.frontInertia,
-                           frontBrake*1400.*Radius(0),s.frontInertia,dt);
+                           frontBrake*s.frontBrakeN*Radius(0),s.frontInertia,dt);
         m.rearOmega=Brake(m.rearOmega+rearTorque*dt/s.rearInertia,
-                          rearBrake*850.*s.wheelRadiusM,s.rearInertia,dt);
+                          rearBrake*s.rearBrakeN*s.wheelRadiusM,s.rearInertia,dt);
         plowFloatM=0.;
         if(bladeWidth>0.){
             rolling+=PlowSweep(m,bladeFore,bladeHeight,bladeWidth,dt,false,dig);

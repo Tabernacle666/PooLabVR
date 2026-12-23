@@ -2,6 +2,7 @@
 #include "EarthAtlas.h"
 #include "CanadaPlaces.h"
 #include <algorithm>
+#include <atomic>
 #include <vector>
 #include <string>
 #include <unordered_map>
@@ -282,6 +283,12 @@ struct Network {
 };
 inline Network network;
 inline bool touring=false;
+// One selection for contact, excavation, CRT and native surface shading.
+// Values are the existing EarthPaint material IDs.
+enum class Finish : unsigned { Asphalt=67, Gravel=19, Snow=22, Sand=20 };
+inline std::atomic<Finish> finish{Finish::Asphalt};
+inline constexpr float RunningCourse=87.f;
+inline constexpr Finish finishes[]{Finish::Asphalt,Finish::Gravel,Finish::Snow,Finish::Sand};
 inline const std::vector<Knot>& Spine(){return network.main;}
 inline size_t Departure(){
     const auto& path=Spine();

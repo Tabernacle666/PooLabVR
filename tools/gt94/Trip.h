@@ -22,15 +22,16 @@ struct Console {
     bool mapOpen{},details{};
     int mapX{},mapY{};
     // Bottom right CRT tile. Every command is sequential, including repeat.
-    enum Option { SeatDepth, EyeHeight, EyeSide, ColumnTilt, Navigation, Structures, Fog, Transmission, Return, OptionCount };
+    enum Option { SeatDepth, EyeHeight, EyeSide, ColumnTilt, Navigation, Structures, Fog, Transmission, RoadSurface, Return, OptionCount };
     bool optionsOpen{},fog{},manual{},wheelPresent{},jump{},switchMode{};
-    int structure=-1,step{};
+    int structure=-1,step{},surfaceStep{};
     bool stopped{};
     int option=SeatDepth,forwardCm{},heightCm{},lateralCm{},tiltDeg{},repeatDirection{};
     double repeatTime{};
     bool PanelOpen()const{return mapOpen||optionsOpen;}
     void Options(double x,double y,bool edge,bool back,double dt){
         if(edge&&!back){
+            if(option==RoadSurface){surfaceStep=1;return;}
             if(option==Fog){fog=!fog;return;}
             if(option==Transmission){switchMode=wheelPresent;return;}
             if(option==Structures){jump=stopped;return;}
@@ -50,6 +51,7 @@ struct Console {
                 option=(option+(y>0?-1:1)+OptionCount)%OptionCount;
                 return;
             }
+            if(option==RoadSurface){surfaceStep=direction;repeatDirection=0;return;}
             if(option==Structures){step=direction;repeatDirection=0;return;}
             repeatDirection=direction;
             repeatTime=.47;

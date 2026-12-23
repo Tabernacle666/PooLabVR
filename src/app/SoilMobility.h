@@ -198,6 +198,10 @@ public:
             ++it;
         }
     }
+    template<class IsRoad> void ResetRoad(IsRoad road){
+        std::erase_if(active_,road);
+        std::erase_if(parcels_,[&](const auto& p){return road(patch_.Key(p.p));});
+    }
     void ReleaseTreads(){
         for(auto& p:parcels_)if(p.wheel){p.wheel=0;p.flightAge=0.;}
     }

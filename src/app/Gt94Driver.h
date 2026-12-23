@@ -180,12 +180,12 @@ struct Gt94Driver {
         }
         return false;
     }
-    bool AutoStep(PlanetRoad& road,CanadaDrive& d,double dt,double brake){
+    bool AutoStep(PlanetRoad& road,CanadaDrive& d,double dt,double brake,AtcSoilDrive& contact){
         const auto command=console.Command(remaining,brake>.08,std::abs(wheel)>.13);
         factor=command.travelFactor;
         if(command.mechanicalKmh<=0.){d.cruiseTrim=0.;return false;}
         d.drag=0.;d.adhesion=1.;
-        d.Cruise(dt,command.mechanicalKmh/3.6,road.support.pitch);
+        d.Cruise(dt,command.mechanicalKmh/3.6,road.support.pitch,&contact);
         const double before=station;
         station+=std::max(0.,d.speed)*factor*dt;
         Place(road,d);

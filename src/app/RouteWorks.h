@@ -76,7 +76,7 @@ template<class Emit> void Build(const PlanetSurface& surface,size_t i,Emit face,
     };
     const auto left=point(0,0,-w),right=point(0,0,w);
     const auto endLeft=point(length,0,-w),endRight=point(length,0,w);
-    pavement(left,right,endRight,19.f);pavement(left,endRight,endLeft,19.f);
+    pavement(left,right,endRight,Canada::RunningCourse);pavement(left,endRight,endLeft,Canada::RunningCourse);
     if(a.flags&Canada::Bridge){
         const auto slab=[&](double x,double to,double top,double bottom){
             const auto l=point(x,bottom,-w),r=point(x,bottom,w);
