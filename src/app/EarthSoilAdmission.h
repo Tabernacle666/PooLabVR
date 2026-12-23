@@ -149,6 +149,38 @@ public:
             if(!owner)owner=query()?1:-1;
             return owner>0;
         }
+        // Cache only the fixed lane boundary under each tyre. Test the live
+        // edits separately on every step, including the interpolation halo.
+        struct LaneBounds {CellKey lo{},hi{-1,-1};};
+        bool IntactAsphalt(LaneBounds& last,CellKey lo,CellKey hi){
+            if(river||RoadRecipe()!=Matter::FieldMaterial::Asphalt||
+               lo.x<0||lo.y<0||hi.x>=Cells||hi.y>=Cells)return false;
+            const auto& edits=patch.Edits();
+            if(!edits.empty()){
+                auto it=edits.lower_bound(lo);
+                while(it!=edits.end()&&it->first.x<=hi.x){
+                    const auto k=it->first;
+                    if(k.y>=lo.y&&k.y<=hi.y)return false;
+                    it=edits.lower_bound({k.x+(k.y>hi.y),lo.y});
+                }
+            }
+            if(lo.x>=last.lo.x&&hi.x<=last.hi.x&&lo.y>=last.lo.y&&hi.y<=last.hi.y)return true;
+            for(auto y=lo.y;y<=hi.y;++y)for(auto x=lo.x;x<=hi.x;++x){
+                if(y>=last.lo.y&&y<=last.hi.y&&x>=last.lo.x&&x<=last.hi.x){
+                    x=last.hi.x;
+                    continue;
+                }
+                const CellKey c{x,y};
+                if(!OwnsCell(c))return false;
+                const auto r=Radial({(x+.5)*Cell,(y+.5)*Cell});
+                const auto site=Canada::At(r);
+                if(!site.Carriageway()||site.Structure()!=(key.layer==BridgeTrial::Layer::Route))return false;
+                if(!site.Structure()&&(!Canada::Formed(site)||
+                    EarthMatter::RecipeAt(r,atlas_,site)!=Matter::FieldMaterial::Asphalt))return false;
+            }
+            last={lo,hi};
+            return true;
+        }
         // A column controls its material and four grid vertices. A vertex
         // on an edge belongs to both leaves, a corner to all four.
         struct Dirty {
@@ -239,6 +271,10 @@ public:
             if(!gtDrive){
                 gtDrive=std::make_unique<VehicleLab::AtcSoilDrive>(patch,Matter::ReceptionMud,0.,0.,0.);
                 gtDrive->BindMobility(mobility);
+                if(roadTrace_)gtDrive->intactAsphalt=[this,bounds=std::array<LaneBounds,4>{}]
+                    (unsigned wheel,CellKey lo,CellKey hi)mutable{
+                    return IntactAsphalt(bounds[wheel],lo,hi);
+                };
                 gtDrive->SetGroundQuery(this,[](const void* r,double x,double z,double){
                     return static_cast<const Region*>(r)->Ground({x,z});
                 },true);

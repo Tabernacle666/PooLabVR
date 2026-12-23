@@ -3,6 +3,7 @@
 #include "FourTraxPrint.h"
 #include "SoilWheelSupport.h"
 #include <array>
+#include <functional>
 #include <numbers>
 #include <optional>
 
@@ -96,10 +97,10 @@ class AtcSoilDrive {
     // Tire/skid compliance in series with the pressure-dependent soil
     // bearing law. Solve penetration directly; no lagged normal-load feedback.
     double NormalLoad(Matter::SoilCellKey key,double compression,double rate,
-        double stiffness,double damping,double radius,double width,double length)const{
+        double stiffness,double damping,double radius,double width,double length,bool rigid=false)const{
         const double target=compression+damping/stiffness*rate;
         if(compression<=0.||target<=0.)return 0.;
-        if(!patch_)return stiffness*target;
+        if(!patch_||rigid)return stiffness*target;
         const auto soil=patch_->Read(key);
         if(Matter::SoilPatch::PackedGravel(soil))return stiffness*target;
         const bool root=patch_->RootSupports(soil);
@@ -129,6 +130,7 @@ class AtcSoilDrive {
     }
 public:
     AtcSoilSetup setup{};
+    std::function<bool(unsigned,Matter::SoilCellKey,Matter::SoilCellKey)> intactAsphalt;
     FourTraxPrint tirePrint;
     struct WetContact {Matter::Tangent2 point;double speed,depth;};
     std::array<WetContact,4> wetContacts{};
@@ -360,9 +362,42 @@ public:
         if(patch_)surface.emplace(*patch_,1,this,groundHeight_?&Background:nullptr);
         else rolling+=500.*.84*std::clamp(road_.waterDepth,0.,.79)*(vx*vx+vz*vz);
         std::array<Matter::SoilWheelSupport,4> supports{};
+        std::array<bool,4> asphalt{};
+        const auto editsBefore=patch_?patch_->Edits().size():0;
         for(unsigned i=0;i<WheelCount();++i){
             const auto& f=footprints[i];
-            if(patch_)supports[i]=Matter::WheelSupport(*surface,Center(m,f),f.heading,Radius(i),f.width,patch_->CellSize());
+            if(patch_){
+                const auto hub=Center(m,f);
+                const double cell=patch_->CellSize(),radius=Radius(i);
+                if(s.touringTyres&&intactAsphalt){
+                    const double dx=std::cos(f.heading),dz=std::sin(f.heading);
+                    // Bound the full rolling circle, its contact patch at any
+                    // slope and the adjacent cells used by the height stencil.
+                    const double reach=radius+.5*f.length,side=.5*f.width;
+                    const double ex=std::abs(dx)*reach+std::abs(dz)*side;
+                    const double ez=std::abs(dz)*reach+std::abs(dx)*side;
+                    const auto lo=patch_->Key({hub.x-ex,hub.y-ez}),hi=patch_->Key({hub.x+ex,hub.y+ez});
+                    if(intactAsphalt(i,{lo.x-1,lo.y-1},{hi.x+1,hi.y+1})){
+                        const auto height=[&](double u,double v){
+                            return surface->Height({hub.x+dx*u-dz*v,hub.y+dz*u+dx*v});
+                        };
+                        const double h=height(0.,0.),eps=std::min(cell,f.width)*.25;
+                        const double a=height(-radius,0.),b=height(radius,0.);
+                        const double along=(b-a)/(2.*radius);
+                        const double l=height(0.,-eps),r=height(0.,eps);
+                        // A grade break still needs the full wheel envelope.
+                        constexpr double tolerance=1.e-5;
+                        if(std::abs(.5*(a+b)-h)<=tolerance&&std::abs(.5*(l+r)-h)<=tolerance&&
+                           std::abs(height(-cell,0.)-h+cell*along)<=tolerance&&
+                           std::abs(height(cell,0.)-h-cell*along)<=tolerance){
+                            const double stretch=std::hypot(1.,along);
+                            supports[i]={h+radius*(stretch-1.),along,(r-l)/(2.*eps),radius*along/stretch};
+                            asphalt[i]=true;
+                        }
+                    }
+                }
+                if(!asphalt[i])supports[i]=Matter::WheelSupport(*surface,hub,f.heading,radius,f.width,cell);
+            }
             else{
                 const double dx=std::cos(f.heading),dz=std::sin(f.heading);
                 const double along=dx*road_.gx+dz*road_.gz,across=dx*road_.gz-dz*road_.gx;
@@ -375,7 +410,7 @@ public:
         if(!supported_){
             std::array<double,4> rest{};
             for(unsigned i=0;i<WheelCount();++i){
-                if(!patch_){rest[i]=supports[i].heightM;continue;}
+                if(!patch_||asphalt[i]){rest[i]=supports[i].heightM;continue;}
                 const auto& f=footprints[i];const auto hub=Center(m,f);
                 const auto key=patch_->Key({hub.x+std::cos(f.heading)*supports[i].contactForeM,
                     hub.y+std::sin(f.heading)*supports[i].contactForeM});const auto c=patch_->Read(key);
@@ -406,8 +441,10 @@ public:
             const auto hub=Center(m,f);
             const Matter::Tangent2 center{hub.x+dx*support.contactForeM,hub.y+dz*support.contactForeM};
             const auto key=patch_?patch_->Key(center):Matter::SoilCellKey{};
+            // A previous wheel may have moved loose material into the footprint.
+            const bool rigid=asphalt[i]&&patch_->Edits().size()==editsBefore;
             const double load=NormalLoad(key,compression,compressionRate,s.radialStiffnessNPerM,
-                s.radialDampingNsPerM,Radius(i),f.width,f.length);
+                s.radialDampingNsPerM,Radius(i),f.width,f.length,rigid);
             supportForceN[i]=load;
             // Resolve the wheel's surface slip and traction in the tangent
             // plane of the actual supporting profile. Traction on the bank
@@ -424,30 +461,33 @@ public:
             const double omega=Front(i)?m.frontOmega:m.rearOmega;
             const double peripheral=omega*Radius(i);
             Matter::SoilWheelResult r{};
-            if(patch_){
+            double contactLength=f.length;
+            bool mark=false;
+            if(rigid){
+                // Keep the common elastic tyre, chassis and skid-print paths.
+                wheel_[i].contacts.clear();
+            }else if(patch_){
                 const auto soil=patch_->Read(key);
                 const bool firmBase=soil.thicknessM<=0.||patch_->Sealed(key)||Matter::SoilPatch::PackedGravel(soil);
                 const auto bearing=firmBase?Matter::SoilBearing{}:Matter::SolveSoilBearing(
                     patch_->BearingMaterial(soil,material_),Matter::SoilPatch::ActiveHistory(soil),normalLoad,Radius(i),f.width,f.length);
-                const double contactLength=bearing.contactLengthM>0.?bearing.contactLengthM:f.length;
+                contactLength=bearing.contactLengthM>0.?bearing.contactLengthM:f.length;
                 const Matter::TreadFrame tread{treadId_[i],hub,{wx,wz},
                     heave_+fore*pitch_+side*roll_+Radius(i),wy,
                     f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
                 r=Matter::StepSoilWheel(*patch_,material_,wheel_[i],center,f.heading,
                     contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope);
+                mark=!s.touringTyres||!patch_->IsAsphalt(key)||soil.thicknessM>0.;
+                rolling+=r.mudLoadN*r.sinkageM/((patch_->BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
+            }
+            if(patch_){
                 const double slip=std::abs(along-peripheral)+std::abs(across);
                 // No rolling rut on intact asphalt. A sliding tyre can transfer rubber.
-                const bool mark=!s.touringTyres||!patch_->IsAsphalt(key)||soil.thicknessM>0.||
-                    slip>std::max(.5,.12*std::abs(along));
+                mark=mark||slip>std::max(.5,.12*std::abs(along));
                 tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
                     Radius(i),contactLength,r.sinkageM,slip,std::abs(along),normalLoad>0.&&mark,
                     s.touringTyres?f.width:0.);
-                // Compaction work per unit of travel.
-                rolling+=r.mudLoadN*r.sinkageM/((patch_->BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
             }
-            sinkageM[i]=r.sinkageM;normalLoadN[i]=normalLoad;
-            shearVolumeM3[i]=r.plasticVolumeM3;bearingVolumeM3[i]=r.bearingVolumeM3;
-            // The same tire law covers dry roads and the firm fraction of a mixed contact.
             const double firm=std::max(0.,normalLoad-r.mudLoadN);
             const double sx=tangentVelocity.x-dx*peripheral,sz=tangentVelocity.y-dz*peripheral;
             // A locked tire on firm ground supports static traction after
