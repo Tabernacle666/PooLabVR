@@ -447,13 +447,11 @@ class BetaVehicleManager {
         if(tripFolder_.empty()||station<0.||std::abs(station-lastSavedStation_)<200.)return;
         const auto tmp=tripFolder_/"roadtrip94-km.tmp";
         std::ofstream out(tmp);out.imbue(std::locale::classic());
-        out<<std::setprecision(16)<<station<<' '<<Canada::Spine().back().station<<'
-';
+        out<<std::setprecision(16)<<station<<' '<<Canada::Spine().back().station<<'\n';
         out.close();
         std::error_code ec;
         if(out)std::filesystem::rename(tmp,tripFolder_/"roadtrip94-km.txt",ec);
-        if(!out||ec)DiagnosticLine("roadtrip94 checkpoint failed
-");
+        if(!out||ec)DiagnosticLine("roadtrip94 checkpoint failed\r\n");
         lastSavedStation_=station;
     }
     void RoadAction(const Pose& raw,WorldPoint here){
@@ -467,10 +465,8 @@ class BetaVehicleManager {
             std::ofstream notes(tripFolder_/"roadtrip94-notes.csv",std::ios::app);
             notes.imbue(std::locale::classic());
             notes<<(action==3?"REVOIR":"RETRAVAILLER")<<','<<std::setprecision(12)
-                 <<geo.lat<<','<<geo.lon<<','<<(site.Distance()<260.?site.station*.001:-1.)<<'
-';
-            if(!notes)DiagnosticLine("roadtrip94 note failed
-");
+                 <<geo.lat<<','<<geo.lon<<','<<(site.Distance()<260.?site.station*.001:-1.)<<'\n';
+            if(!notes)DiagnosticLine("roadtrip94 note failed\r\n");
             return;
         }
         if(rider_&&(rider_!=pomona_||std::abs(car.ViewSpeed())>.2))return;
