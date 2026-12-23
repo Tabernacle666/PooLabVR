@@ -702,22 +702,21 @@ class SurfaceSupply {
                         cover==5u?20.f:cover==7u?71.f:EarthDetailClass(sample,cover)):loose?EarthDetailClass(sample,cover):leaf->riverBed&&cover==6u?19.f:
                         leaf->riverBed&&cover==8u?22.f:
                         leaf->riverBed&&cover==5u?20.f:EarthSurfaceClass(relative,EarthDetailClass(sample,cover));
+                    std::optional<float> roadCoast;
                     if(Canada::touring){
                         const auto site=Canada::At(relative);
-                        if(leaf->region.layer==BridgeTrial::Layer::Route){
-                            if(!site.Layered())return;
-                            biome=cover==9u?67.f:EarthDetailClass(sample,cover);
+                        const bool deck=leaf->region.layer==BridgeTrial::Layer::Route;
+                        if(deck&&!site.Layered())return;
+                        if(deck||(!site.Structure()&&site.Carriageway())){
+                            // The actual exposed material owns a cut. The atlas
+                            // below a bridge can be water even on a dry deck.
+                            roadCoast=-100.f;
+                            biome=cover==6u?19.f:cover==5u?20.f:cover==8u?22.f:
+                                  cover==3u&&deck?68.f:cover==4u?26.f:21.f;
                         }else if(Canada::Formed(site)){
                             if(cover==6u)biome=19.f;
                             else if(cover==7u)biome=21.f;
                             else if(cover==3u&&Canada::Terrain(site).rock)biome=80.f;
-                        }
-                    }
-                    if(Canada::touring&&biome==67.f){
-                        const auto lane=Canada::At(relative);
-                        if(lane.Paved()){
-                            if(lane.Distance()<.085&&!(lane.flags&Canada::Ramp))biome=lane.flags&Canada::Motorway?74.f:73.f;
-                            else if(std::abs(lane.Distance()-lane.width+.935)<.085)biome=74.f;
                         }
                     }
                     if(BridgeTrial::Road(leaf->region.layer)){
@@ -734,9 +733,9 @@ class SurfaceSupply {
                             stone(a);stone(b);stone(c);return;
                         }
                     }
-                    AppendVertex(surface,batch,a.point,biome,a.normal);
-                    AppendVertex(surface,batch,b.point,biome,b.normal);
-                    AppendVertex(surface,batch,c.point,biome,c.normal);
+                    AppendVertex(surface,batch,a.point,biome,a.normal,roadCoast);
+                    AppendVertex(surface,batch,b.point,biome,b.normal,roadCoast);
+                    AppendVertex(surface,batch,c.point,biome,c.normal,roadCoast);
                     if(!leaf->print)return;
                     const auto& mark=(*leaf->print)[cell];
                     if(!mark.code)return;

@@ -273,11 +273,14 @@ private:
             if(m==FieldMaterial::SnowGrass){c.looseM=c.overburdenM=.25;c.looseHistory.snowFraction=1.;c.thicknessM+=.25;}
             break;
         }
-        if(gravelStock_&&(m==FieldMaterial::Dry||m==FieldMaterial::Asphalt)){
+        if(gravelStock_&&(m==FieldMaterial::Dry||m==FieldMaterial::Asphalt||m==FieldMaterial::Gravel)){
             const double depth=gravelStock_({(k.x+.5)*cellM_,(k.y+.5)*cellM_});
             if(depth>0.){
-                c.thicknessM=.15;c.history=BedHistory(Bed::Dry);
-                AddTo(c,{depth,BedHistory(Bed::Gravel)});
+                // The running course occupies the top of the fill. Its thickness
+                // is part of the column, never additional height above grade.
+                const double stock=m==FieldMaterial::Gravel?std::max(depth,c.thicknessM):depth;
+                c.thicknessM=BedDepth(Bed::Dry);c.history=BedHistory(Bed::Dry);
+                AddTo(c,{stock,BedHistory(Bed::Gravel)});
             }
         }
         return c;

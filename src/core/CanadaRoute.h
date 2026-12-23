@@ -311,7 +311,8 @@ struct Site {
     bool bridge{},dock{},island{},parking{},inTown{};
     bool Snow()const{return height>=snowLine&&Distance()<=250.&&end<=0.&&!bridge;}
     double Distance()const{return std::abs(lateral);}
-    bool Paved()const{return parking||(!(flags&Ferry)&&end<=1.e-6&&Distance()<=width);}
+    bool Carriageway()const{return !(flags&Ferry)&&end<=1.e-6&&Distance()<=width;}
+    bool Paved()const{return parking||Carriageway();}
     bool Verge()const{return end<=0.&&!parking&&!(flags&Ferry)&&Distance()>width&&Distance()<=halfWidth+100.;}
     Zone Habitat()const{
         if(island)return Zone::Island;

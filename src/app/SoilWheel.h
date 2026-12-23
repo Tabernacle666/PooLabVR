@@ -94,7 +94,9 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
             // footprint. Leave its load to the ordinary elastic tire path.
             // An exposed grain may overturn when the tread does enough work
             // against its local seating pressure.
-            if(mobility&&tread&&mobilizedDepthM>0.){
+            // Grain overturning needs only contact work. Touring tyres supply
+            // slip and depth without the rotating mud-cavity model.
+            if(mobility&&mobilizedDepthM>0.){
                 constexpr double r=SoilPatch::GravelGrainRadiusM;
                 const auto hash=std::uint64_t(key.x)*0x9e3779b97f4a7c15ull^
                     std::uint64_t(key.y)*0xbf58476d1ce4e5b9ull;

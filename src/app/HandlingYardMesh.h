@@ -149,11 +149,14 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
         clip(-edge,0.f);
     }
     if(roadSite.dock){clip(edge,19.f);fan(q,count,0.f);return;}
-    clip(-edge+.85,67.f);clip(-edge+1.02,74.f);
-    if(!(roadSite.flags&Canada::Ramp)){
-        clip(-.085,67.f);clip(.085,roadSite.flags&Canada::Motorway?74.f:73.f);
+    if(Canada::touring)clip(edge,19.f);
+    else{
+        clip(-edge+.85,67.f);clip(-edge+1.02,74.f);
+        if(!(roadSite.flags&Canada::Ramp)){
+            clip(-.085,67.f);clip(.085,roadSite.flags&Canada::Motorway?74.f:73.f);
+        }
+        clip(edge-1.02,67.f);clip(edge-.85,74.f);clip(edge,67.f);
     }
-    clip(edge-1.02,67.f);clip(edge-.85,74.f);clip(edge,67.f);
     if(town)clip(edge+1.65,68.f);
     else if(Canada::touring&&!roadSite.layby)clip(edge+1.6,0.f);
     const auto* lot=roadSite.layby;

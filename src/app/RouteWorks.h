@@ -45,13 +45,9 @@ template<class Emit> void Build(const PlanetSurface& surface,size_t i,Emit face,
             });
         }
     };
-    const double edges[]{-w,-w+.85,-w+1.02,-.085,.085,w-1.02,w-.85,w};
-    for(int j=0;j<7;++j){
-        const float mat=j==3?((a.flags&Canada::Motorway)?74.f:73.f):j%2?74.f:67.f;
-        const auto l=point(0,0,edges[j]),r=point(0,0,edges[j+1]);
-        const auto m=point(length,0,edges[j]),n=point(length,0,edges[j+1]);
-        pavement(l,r,n,mat);pavement(l,n,m,mat);
-    }
+    const auto left=point(0,0,-w),right=point(0,0,w);
+    const auto endLeft=point(length,0,-w),endRight=point(length,0,w);
+    pavement(left,right,endRight,19.f);pavement(left,endRight,endLeft,19.f);
     if(a.flags&Canada::Bridge){
         const auto slab=[&](double x,double to,double top,double bottom){
             const auto l=point(x,bottom,-w),r=point(x,bottom,w);

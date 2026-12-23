@@ -269,7 +269,7 @@ public:
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto index=z*RecipeSide+x;
                 if(k.layer==BridgeTrial::Layer::Route){
-                    recipes_[index]=Matter::FieldMaterial::Asphalt;
+                    recipes_[index]=Matter::FieldMaterial::Gravel;
                     continue;
                 }
                 const auto sample=atlas_.At(p);

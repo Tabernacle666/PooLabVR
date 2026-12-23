@@ -86,7 +86,8 @@ public:
                 if(road.bridge)return geo.Water()||MarineSurvey::seabed(geo)?Recipe(geo):Material::PlanetMud;
                 return Recipe(geo);
             }
-            if(road.Paved())return Material::Asphalt;
+            if(road.Carriageway())return Material::Gravel;
+            if(road.parking)return Material::Asphalt;
             const auto section=Canada::Terrain(road);
             if(section.rock)return Material::Outcrop;
             if(section.gravel>0.)return Material::Dry;
@@ -188,7 +189,8 @@ inline float EarthSurfaceClass(WorldPoint relative,float native){
     const auto road=Canada::At(relative);
     if(Canada::Formed(road)){
         if(road.Structure()&&road.Distance()<road.width+15.)return native;
-        if(!road.Paved()){
+        if(road.Carriageway())return 19.f;
+        if(!road.parking){
             const auto section=Canada::Terrain(road);
             if(section.rock)return 80.f;
             if(section.gravel>0.)return 19.f;
