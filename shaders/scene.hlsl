@@ -671,7 +671,14 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
     const float staticVisibility=slot>=0?StaticShadow(p+n*0.0582524271f,light,(uint)slot):1.f;
     if(staticVisibility<=0.f)return 0.f;
     if((Quality==0&&index>=4)||RayInstanceCount==0)return staticVisibility;
-    RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];RayDesc ray;ray.Origin=p+visibilityNormal*0.0582524271f;ray.Direction=normalize(direction);ray.TMin=0.0582524271f;ray.TMax=max(0.0873786407f,distance-0.291262136f);
+    RaytracingAccelerationStructure scene=ResourceDescriptorHeap[TLAS];RayDesc ray;float shadowBias=.0582524271f;
+    // Preserve solar and world bias. Keep close garment and hair contacts under local lights.
+    if(!sun && receiverMaterial!=0xffffffffu){
+        StructuredBuffer<Surface> contactSurfaces=ResourceDescriptorHeap[Materials];
+        uint tagSocial=contactSurfaces[receiverMaterial].extra.w;
+        if(tagSocial==61u||tagSocial==62u||tagSocial==63u)shadowBias=.0012f;
+    }
+    ray.Origin=p+visibilityNormal*shadowBias;ray.Direction=normalize(direction);ray.TMin=shadowBias;ray.TMax=max(0.0873786407f,distance-0.291262136f);
     if(solarSun.w>0.f&&sphereScene.z==0u){
         // Only the active body's geometry occupies this canonical space.
         const float3 local=ray.Origin-atmosphereSphere.xyz;
@@ -1009,8 +1016,9 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         if(abs(detEye)>1.e-13f){
             float3 aEye=cross(ey,n)/detEye,bEye=cross(n,ex)/detEye;
             float2 slope=tx*dot(aEye,v)+ty*dot(bEye,v);
-            float weightEye=1.f-smoothstep(.12f,.235f,length(i.uv-.5f));
-            surfaceUV-=clamp(.00155f*slope/max(.45f,abs(dot(v,n))),-.045f,.045f)*weightEye;
+            float irisRadius=length(i.uv-.5f);
+            float weightEye=(1.f-smoothstep(.145f,.22f,irisRadius))*(1.f+.42f*(1.f-smoothstep(.045f,.105f,irisRadius)));
+            surfaceUV-=clamp(.00185f*slope/max(.45f,abs(dot(v,n))),-.045f,.045f)*weightEye;
         }
     }
     // Lip boundary in rest-space millimetres, independent of triangle labels.

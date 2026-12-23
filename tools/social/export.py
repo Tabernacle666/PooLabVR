@@ -56,11 +56,11 @@ def data(o):
  ob.to_mesh_clear()
  return x,n,f,mi
 palette={'Argile | étude':'b87956','Terre rose':'a64740','Châtain':'301911','Ombre':'1d100e','Reflet':'532e1d','Pupille':'090603','Iris':'6a461b','Porcelaine':'e0dad0','Laiton':'c28f49','Suède':'643e28','Cuir':'372219','Sergé brun':'835131','Ourlet':'633821','Jersey turquoise':'139799','Biais':'096c72','Caoutchouc':'191515','Fil ciré':'ad8156','Langue':'983237','Ivoire':'ebe1cc'}
-out=open('Lara12.bin','wb');out.write(b'L12A')
+out=open('Lara13.bin','wb');out.write(b'L13A')
 # Per-part bindings are shared by every pose and viseme.
 import math
-aux=open('Lara12.rig','wb')
-aux.write(b'R12A')
+aux=open('Lara13.rig','wb')
+aux.write(b'R13A')
 def point(v):
  x,y,z=R.matrix_world@v
  return [-x,z,y]
@@ -88,7 +88,7 @@ from mathutils.kdtree import KDTree
 def weights(o,x):
  ob=o.evaluated_get(b.context.evaluated_depsgraph_get());m=ob.to_mesh()
  names=[binding(g.name) if g.name in P else -1 for g in o.vertex_groups]
- w=np.zeros((len(x),29),'f')
+ w=np.zeros((len(x),38),'f')
  if names:
   for v in m.vertices:
    for g in v.groups:
@@ -123,6 +123,16 @@ def weights(o,x):
   if o==body:
    r=np.exp(-((z-1.65)/.022)**2-((np.abs(xx)-.045)/.018)**2)*np.clip((-y-.085)/.035,0,1)
    w[:,24]=w[:,3]*r;w[:,3]-=w[:,24]
+   def share(src,dst,mask):
+    w[:,dst]=w[:,src]*mask;w[:,src]-=w[:,dst]
+   for side in range(2):
+    share(3,29+side,np.exp(-((xx-(1-2*side)*.011)/.007)**2-((z-1.655)/.006)**2)*np.clip((-y-.132)/.015,0,1))
+   share(3,31,np.exp(-(xx/.026)**4-((z-1.622)/.009)**2)*np.clip((-y-.12)/.019,0,1)*np.clip((1.63-z)/.004,0,1))
+   for j in range(2):
+    share(2,32+j,np.exp(-(xx/.017)**2-((z-1.519-.032*j)/.021)**2)*np.clip((-y-.017)/.022,0,1))
+   for j,src in enumerate([8,14,5,11]):
+    height=1.212 if j<2 else .578
+    share(src,34+j,np.exp(-((z-height)/.031)**2)*(.5+.5*np.cos(315*(z-height)+35*xx)))
  ids=np.argsort(-w,axis=1)[:,:4];v=np.take_along_axis(w,ids,1)
  return np.column_stack((ids,np.rint(255*v/v.sum(1)[:,None]))).astype('u1')
 
@@ -200,7 +210,7 @@ def garment(field,group,tag,kit,gap):
   for i in range(2,len(poly)):faces2.append([poly[0],poly[i-1],poly[i]])
  F=np.array(faces2);A,B,T=np.array(verts).T;A=A.astype(int);B=B.astype(int);T=T[:,None]
  def interp(x):return x[A]*(1-T)+x[B]*T
- W=np.zeros((len(x),29))
+ W=np.zeros((len(x),38))
  for k in range(4):W[np.arange(len(x)),bodyweights[:,k]]=bodyweights[:,k+4]
  W=interp(W);idx=np.argsort(-W,axis=1)[:,:4];w=np.take_along_axis(W,idx,axis=1)
  skin=np.column_stack((idx,np.rint(255*w/w.sum(1)[:,None]))).astype('u1')
@@ -219,10 +229,20 @@ def garment(field,group,tag,kit,gap):
    # Limited fabric tension at the centre, fading before the neckline.
    tension=np.exp(-(u/.046)**2)*np.clip((-v-.045)/.05,0,1)
    tension*=np.clip((h-1.25)/.04,0,1)*np.clip((1.403-h)/.045,0,1)
-   V[:,1]-=tension*(.022 if kit==8 else .011)
-  if kit==8:
+   V[:,1]-=tension*(.022 if kit in (8,12) else .011)
+  if kit in (8,12):
    folds=.0013*(1+np.sin(280*h+37*np.abs(u)+14*v))
    V+=N*folds[:,None]*np.exp(-((h-(.931 if group else 1.266))/.049)**2)[:,None]
+  if tag=='Flanelle':
+   # Cut on the full leg. Keep the gathers in rest coordinates while seated.
+   X,Y,Z=interp(x).T
+   ease=np.clip((Z-.136)/.065,0,1)*np.clip((.953-Z)/.095,0,1)
+   gathers=np.exp(-((Z-.214)/.074)**2)+.72*np.exp(-((Z-.56)/.078)**2)
+   plisse=np.sin(85*Z+38*Y+23*np.abs(X)+.7*np.sin(45*Z))
+   loose=.004+ease*(.023+.006*np.sin(85*X+25*Y+6*Z)+gathers*(.006+.004*plisse))
+   loose+=.002*np.cos(339*Z)**2*(1-ease)
+   loose*=np.clip(np.abs(X)/.055,.11,1)
+   V+=N*loose[:,None]
   normals=np.zeros_like(V);cross=np.cross(V[F[:,1]]-V[F[:,0]],V[F[:,2]]-V[F[:,0]])
   for k in range(3):np.add.at(normals,F[:,k],cross)
   N=normals/np.maximum(1e-10,np.linalg.norm(normals,axis=1)[:,None])
@@ -244,6 +264,9 @@ garment(np.minimum(top,neckline-h-.021*np.exp(-(U/.056)**2)),0,'Coton',4,.0016)
 garment(low,1,'Coton',4,.0018)
 garment(np.minimum.reduce([h-1.227,neckline+.008-h,outer+.006-U,np.where(arm&(h<1.441),-.01,.03)]),0,'Jersey turquoise',8,.0026)
 garment(np.minimum.reduce([1.034-h,h-(.798+.012*np.clip((U-.058)/.1,0,1)),.176-U,np.where(arms,-.04,.04)]),1,'Sergé brun',8,.0042)
+palette.update(Noel='f3f0ea',Flanelle='f4f0ea')
+garment(np.minimum.reduce([h-1.227,neckline+.008-h,outer+.006-U,np.where(arm&(h<1.441),-.01,.03)]),0,'Noel',12,.0026)
+garment(np.minimum.reduce([.964-h,h-.105,np.where(arms,-.05,.05),.181-U]),1,'Flanelle',12,.002)
 # A pair of curved shells per eye rolls over the cornea. Each has a fine lash edge.
 for side in [-1,1]:
  for upper in [True,False]:
