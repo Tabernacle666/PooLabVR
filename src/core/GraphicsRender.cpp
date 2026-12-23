@@ -216,7 +216,7 @@ float Halton(uint32_t index,uint32_t base){
                     light.position=lunarPosition;light.radius=sunRange;light.color=lunarColor;light.power=lunarPower;
                     light.id=0x70000002u;light.flags=1u|4u;
                     globalSun=light;
-                }else if(!solarSystem){
+                }else if(!solarSystem&&!xr.input.fixedShelterLighting){
                     if(buildingRevision){
                         SceneLight sun{};
                         sun.direction=Unit({.52f,-.74f,.40f});

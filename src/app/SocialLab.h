@@ -44,6 +44,13 @@ inline SceneData BuildStreet(){
         XMStoreFloat4(&o.current.q,XMQuaternionRotationAxis(XMVectorSet(0,1,0,0),yaw));o.previous=o.current;s.objects.push_back(o);
     };
     auto b=[&](uint32_t m,float x,float y,float z,float sx,float sy,float sz,uint32_t flags=0){add(box,m,{x,y,z},{sx,sy,sz},flags);};
+    const auto preview=Env(L"OASIS_LARA_BIN");
+    Review::parts.clear();
+    if(!preview.empty()){
+        // Flat, non-orbital scene. Fixed dusk with a single practical lamp.
+        b(asphalt,0,.04f,0,80,.08f,80);
+        b(concrete,0,.12f,5.4f,10,.08f,5.f);
+    }else{
     // Local metric coordinates: road along X, north sidewalk and shelter at positive Z.
     b(grass,0,-.30f,0,54,.60f,44);
     b(asphalt,0,.025f,0,30,.05f,7.2f);
@@ -53,14 +60,25 @@ inline SceneData BuildStreet(){
         for(int i=-7;i<=7;++i)b(asphalt,float(i)*2,.161f,side*4.55f,.018f,.002f,1.7f,NoCollision);
     }
     for(int i=-3;i<=3;++i)b(paint,float(i)*4,.054f,0,1.7f,.004f,.09f,NoCollision);
+    }
     // Glazed bus shelter: open toward the street; back, ends, roof, bench.
     for(float x:{-1.9f,1.9f})for(float z:{4.65f,6.65f})b(metal,x,1.37f,z,.075f,2.42f,.075f);
     b(metal,0,2.62f,5.65f,4.05f,.15f,2.25f);
     b(glazing,0,1.39f,6.65f,3.72f,2.30f,.025f,AlphaBlendObject|NoCollision|NoShadow|NoRayTracing);
     for(float x:{-1.9f,1.9f})b(glazing,x,1.39f,5.65f,.025f,2.30f,1.9f,AlphaBlendObject|NoCollision|NoShadow|NoRayTracing);
-    b(concrete,0,.08f,5.80f,4.1f,.16f,2.45f);
+    if(preview.empty())b(concrete,0,.08f,5.80f,4.1f,.16f,2.45f);
     b(wood,0,.67f,6.22f,3.05f,.12f,.42f);
     for(float x:{-1.25f,1.25f})b(metal,x,.40f,6.22f,.09f,.48f,.28f);
+    if(!preview.empty()){
+        const auto glow=mat("Social / opaline",{.86f,.76f,.56f,.4f});
+        s.materials[glow].emissionMetallic={4.f,3.2f,2.25f,0.f};
+        b(metal,-2.24f,1.69f,3.18f,.10f,3.06f,.10f);
+        b(metal,-1.81f,3.22f,3.18f,.96f,.085f,.085f);
+        b(metal,-1.35f,3.15f,3.18f,.42f,.13f,.56f);
+        b(glow,-1.35f,3.055f,3.18f,.36f,.065f,.50f,NoShadow|NoCollision);
+        Review::Load(s,preview);
+        return s;
+    }
     b(metal,2.65f,1.55f,4.6f,.07f,2.8f,.07f);b(paint,2.65f,2.68f,4.6f,.43f,.56f,.035f);
     // Lamp and hydrant opposite the shelter. Only the lamp's published light is mutable.
     b(metal,Lamp.x,2.85f,Lamp.z,.17f,5.7f,.17f);
@@ -131,9 +149,6 @@ inline SceneData BuildStreet(){
         place(sofa,{-4.f,y,10.1f},.85f);place(table,{-3.4f,y,11.5f},.48f);
         place(chair,{-2.f,y,11.5f},.90f);place(bed,{3.7f,y,11.9f},.85f);place(shelf,{4.8f,y,9.7f},1.8f);
     }
-    const auto preview=Env(L"OASIS_LARA_BIN");
-    if(!preview.empty()){Review::Load(s,preview);return s;}
-    Review::parts.clear();
     // Native ghost geometry, no population or office-ghost scheduler.
     AssetMaterial ghost{};ghost.colorRoughness={.025f,.028f,.035f,.96f};ghost.doubleSided=1;
     const auto gm=uint32_t(s.materials.size());s.materials.push_back(ghost);s.materialNames.emplace_back("Social / Andre Bouchard");
@@ -279,6 +294,12 @@ public:
             if(!Review::parts.empty())self.review_.append(scene,input.focused,time);
             if(self.on_.load()){
                 SceneLight l{};l.position={Lamp.x,Lamp.y-.22f,Lamp.z+.91f};l.radius=14.f;l.color={1.f,.79f,.51f};l.power=135.f;l.direction={0,-1,0};l.outerCos=.05f;l.innerCos=.7f;l.id=0x534f43u;l.revision=1;
+                if(!Review::parts.empty()){
+                    l.position={-1.35f,2.99f,3.18f};
+                    l.direction={.421f,-.522f,.742f};
+                    l.color={1.f,.83f,.67f};l.power=32.f;l.radius=9.f;
+                    l.outerCos=.25f;l.innerCos=.82f;
+                }
                 scene.lights.push_back(l);scene.lightCount=uint32_t(scene.lights.size());
             }
         };

@@ -1,3 +1,10 @@
+# Compatibility for the first pull: the previous RunSession is already in memory.
+# This file is dot-sourced after pull and before the vehicle staging decision.
+if ($MyInvocation.InvocationName -eq '.' -and $MyInvocation.ScriptName -like '*RunSession.ps1' -and
+    $branch -eq 'team/social' -and $Build -and $Mode -eq 'beta' -and !$Night -and !$Sun -and !$Mg2Review) {
+    $Mode='social'
+    $env:OASIS_SESSION_MODE='social'
+}
 # Managed derived data only. No profile, build, source, or historical cache migration.
 function Enter-OasisCache([string]$Repo) {
     $managed = [string]::IsNullOrWhiteSpace($env:OASIS_BAKE_CACHE)

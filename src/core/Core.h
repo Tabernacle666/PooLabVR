@@ -131,6 +131,7 @@ struct FrameInput {
     bool Pressed(ActionId action,uint32_t hand)const{return State(action).pressed[hand&1];}
     bool Pressed(ActionId action)const{const auto& s=State(action);return s.pressed[0]||s.pressed[1];}
     const PoseActionState& PoseState(ActionId action,uint32_t hand)const{return State(action).pose[hand&1];}
+    bool fixedShelterLighting{};
 };
 enum class Mesh:uint32_t {Box,Sphere,Cylinder,Count};
 enum ObjectFlags:uint32_t { DynamicObject=1, DeformedObject=2, NoShadow=4, NoCollision=8, AlphaBlendObject=16, NoRayTracing=32, CompanionObject=1u<<13u, ShuttleCrt=OASIS_INSTANCE_COCKPIT_DISPLAY, ShuttleSpeedDust=OASIS_INSTANCE_SPEED_DUST, SolarWorldVisual=1u<<16u, BuildingObject=OASIS_INSTANCE_BUILDING, StructuralBoxObject=OASIS_INSTANCE_UNIT_BOX };

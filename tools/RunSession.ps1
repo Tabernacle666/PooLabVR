@@ -1,6 +1,6 @@
-param([switch]$Build, [string]$Mode = 'beta', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review)
+param([switch]$Build, [string]$Mode = 'social', [switch]$Nsight, [switch]$Auto, [switch]$VerboseRtx,[switch]$Night,[switch]$Sun,[switch]$Mg2Review)
 $ErrorActionPreference = 'Stop'
-if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'beta' }
+if ([string]::IsNullOrWhiteSpace($Mode)) { $Mode = 'social' }
 $Mode = $Mode.ToLowerInvariant()
 if ($Mg2Review -and ($Mode -ne 'beta' -or !$Sun -or $Night)) {throw 'MG2 review requires beta sun mg2'}
 if ($Mode -notin @('cosmos','foret','bureau','hall','loop','walk','sun','prism','lod','bench','benchroof','terr','coolprit','chokepoint','target','beta','social')) {
@@ -19,6 +19,10 @@ $managedCache = $false
 try {
     $branch = (& git branch --show-current).Trim()
     if ($LASTEXITCODE -ne 0 -or $branch -notmatch '^(main|integration|team/[a-z0-9-]+)$') { throw 'Branche OASIS active requise.' }
+    # Team launcher may supply the generic beta preset explicitly.
+    if ($branch -eq 'team/social' -and $Mode -eq 'beta' -and !$Mg2Review -and !$Night -and !$Sun) {
+        $Mode='social'
+    }
     if ($Build) {
         $env:GIT_TERMINAL_PROMPT = '0'
         $env:GCM_INTERACTIVE = 'Never'

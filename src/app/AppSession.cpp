@@ -2291,7 +2291,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool paired=sphereCount>1u;
     PostMessageW(window,OutputWindowMessage,0,0);
     auto atmosphere=DefaultAtmosphere(logo);
-    if(socialMode){atmosphere.skyHour=18.5f;atmosphere.skyMode=1.f;}
+    if(socialMode){atmosphere.skyHour=18.5f;atmosphere.skyMode=4.f;}
     if(scene.solarSystem){atmosphere.radius=0.f;atmosphere.density=0.f;atmosphere.membrane=false;atmosphere.forestAtmosphere=betaMode;}
     if(betaMode){
         const auto bounds=building->LodExtent();
@@ -3181,7 +3181,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 lastOpticalFar=frame.input.farClipMeters;
             }
         }
-        if(social)social->Observe(frame.input);
+        if(social){
+            frame.input.fixedShelterLighting=!Social::Review::parts.empty();
+            frame.input.skyTime=BetaSkyPeriod*(6.5/24.);
+            social->Observe(frame.input);
+        }
         world.SetViewer(frame.input.head.p.x,frame.input.head.p.z);
         if(materialRevision!=materialProfiles.Revision()){
             graphics.SetMaterialTuning(materialProfiles.Values());
