@@ -3,14 +3,21 @@ $ErrorActionPreference='Stop'
 if ($env:OASIS_SOCIAL_AGENT -ne '1') {
     $env:OASIS_LARA_BIN=Join-Path $Repo 'art/social/Lara10.bin'
     $env:OASIS_SOCIAL_ASSETS=Join-Path $Repo 'assets/packs/oasis_mg2_v1/geometry'
+    $localDir=Join-Path $Repo '.oasis-local'
+    New-Item -ItemType Directory -Force -Path $localDir | Out-Null
+    $env:OASIS_SOCIAL_GPU_LOG=Join-Path $localDir ("social-gpu-{0}.log" -f $PID)
+    Set-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG -Encoding ASCII -Value "social_gpu_session=$(Get-Date -Format o)"
     try {
         if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara10.bin' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara10.rig'))) { throw 'Missing art/social/Lara10.rig' }
         Write-Host 'Lara 10 | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back reset, A B LT RT mouth'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
-        exit $game.ExitCode
+        $code=$game.ExitCode
+        Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | ForEach-Object { Write-Host $_ }
+        Write-Host "SOCIAL GPU exit=$code log=$env:OASIS_SOCIAL_GPU_LOG"
+        exit $code
     } finally {
-        Remove-Item Env:OASIS_LARA_BIN,Env:OASIS_SOCIAL_ASSETS -ErrorAction SilentlyContinue
+        Remove-Item Env:OASIS_LARA_BIN,Env:OASIS_SOCIAL_ASSETS,Env:OASIS_SOCIAL_GPU_LOG -ErrorAction SilentlyContinue
     }
 }
 $root=if($env:OASIS_SOCIAL_RUNTIME){$env:OASIS_SOCIAL_RUNTIME}else{Join-Path $env:LOCALAPPDATA 'OASIS\social-runtime'}

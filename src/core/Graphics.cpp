@@ -398,15 +398,15 @@ void Graphics::WaitBootstrapFrame(){
     const auto started=GetTickCount64();
     for(;;){
         const HRESULT removed=impl_->device->GetDeviceRemovedReason();
-        if(FAILED(removed)){DumpRemovedDevice(impl_->device.Get());Hr(removed,"D3D12 device removed during BETA bootstrap");}
+        if(FAILED(removed)){DumpRemovedDevice(impl_->device.Get());Hr(removed,"D3D12 device removed during GPU bootstrap");}
         bool complete=true;
         for(unsigned i=0;i<3;++i){
             const auto done=queues[i]->fence->GetCompletedValue();
-            if(done==UINT64_MAX){DumpRemovedDevice(impl_->device.Get());Hr(impl_->device->GetDeviceRemovedReason(),"D3D12 device removed during BETA bootstrap");Fail("BETA bootstrap invalid fence");}
+            if(done==UINT64_MAX){DumpRemovedDevice(impl_->device.Get());Hr(impl_->device->GetDeviceRemovedReason(),"D3D12 device removed during GPU bootstrap");Fail("GPU bootstrap invalid fence");}
             complete=complete&&done>=targets[i];
         }
         if(complete)return;
-        if(GetTickCount64()-started>=30000ull)Fail("BETA bootstrap GPU completion timeout");
+        if(GetTickCount64()-started>=30000ull)Fail("GPU bootstrap completion timeout");
         Sleep(1); // yield CPU while waiting for actual fence completion, not a fixed delay
     }
 }

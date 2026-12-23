@@ -134,11 +134,12 @@ namespace {
 }
 void DiagnosticLine(const char* text) noexcept {
     if(diagnosticLogPath.empty()){
-        // BETA freeplay normally has no journal. Preserve only BASALT evidence
+        // Free play keeps only the opted-in BASALT and SOCIAL GPU evidence
         // in a local, opt-in launcher path; do not enable full session tracing.
-        if(std::strncmp(text,"basalt_",7u)!=0)return;
+        const bool gpuReport=std::strncmp(text,"dred_",5u)==0||std::strncmp(text,"social_gpu_",11u)==0;
+        if(!gpuReport&&std::strncmp(text,"basalt_",7u)!=0)return;
         wchar_t path[32768]{};
-        const DWORD count=GetEnvironmentVariableW(L"OASIS_BASALT_LOG",path,DWORD(std::size(path)));
+        const DWORD count=GetEnvironmentVariableW(gpuReport?L"OASIS_SOCIAL_GPU_LOG":L"OASIS_BASALT_LOG",path,DWORD(std::size(path)));
         if(!count||count>=std::size(path))return;
         HANDLE file=CreateFileW(path,FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,
                                 nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -2487,12 +2488,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         graphics.EnableSphereBaselineTiming(true);
         DiagnosticLine("mg2_review_version=1 levels=N0,N1,N2,N3,N4,N5,N6,N7 gpu_records_match_xr_frame=1 gpu_unavailable_ms=-1 counters_fresh_only_when_fresh_1=1 pass_intervals_can_overlap=1\r\n");
     }
-    // Temporary product-only workaround for the historical first-image
+    // Bound queue overlap for BETA and the skinned SOCIAL review during the historical first-image
     // GPU page fault: no overlap of engine queue work across bootstrap frames.
     // Count actual rendered stereo frames, not XR attempts or elapsed time.
-    constexpr unsigned BetaBootstrapFrames=32u;
-    unsigned betaBootstrapCompleted=0u;
-    if(betaMode)graphics.WaitBootstrapFrame();
+    const bool shelterBootstrap=socialMode&&!Social::Review::parts.empty();
+    const bool bootstrapQueues=betaMode||shelterBootstrap;
+    constexpr unsigned bootstrapFrames=32u;
+    unsigned bootstrapCompleted=0u;
+    if(shelterBootstrap)DiagnosticLine("social_gpu_startup=drain\r\n");
+    if(bootstrapQueues)graphics.WaitBootstrapFrame();
+    if(shelterBootstrap)DiagnosticLine("social_gpu_startup=ready\r\n");
     if(sunTest)sunBenchmark.Start(graphics);
     if(routeTest)prismBenchmark.Start(graphics);
     DlssLoop dlssLoop;
@@ -3237,9 +3242,11 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 graphics.SetForestSpomTargets(mappings.ForestSpomTargets());
                 graphics.Render(frame);
                 if(orbitRenderStart)orbitRenderCpuMs=float(1000.*QpcSeconds(QpcCounter()-orbitRenderStart));
-                if(betaMode&&frame.submitted&&betaBootstrapCompleted<BetaBootstrapFrames){
+                if(bootstrapQueues&&frame.submitted&&bootstrapCompleted<bootstrapFrames){
                     graphics.WaitBootstrapFrame();
-                    ++betaBootstrapCompleted;
+                    ++bootstrapCompleted;
+                    if(shelterBootstrap&&(bootstrapCompleted==1||bootstrapCompleted==bootstrapFrames))
+                        DiagnosticLine(bootstrapCompleted==1?"social_gpu_first_frame=complete\r\n":"social_gpu_startup=overlap_enabled\r\n");
                 }
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)sessionTrace.LogDepthMode(graphics);
                 if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
@@ -3294,7 +3301,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!sessionTour&&!sunTest&&!prismTest&&!sphereDiagnostic&&!exitInitiated&&!orbit.Apply(graphics,atmosphere))DiagnosticLine("orbit_profil=echec_ecriture\r\n");
             if(reviewTraceEnabled){
                 timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);
-                reviewTrace.Record(graphics,frame,timing,atmosphere.mg2PixelError,betaBootstrapCompleted);
+                reviewTrace.Record(graphics,frame,timing,atmosphere.mg2PixelError,bootstrapCompleted);
             }
             if(dlssTrace.enabled||sessionTraceEnabled){
                 timing.ms[DlssDiagnosticCapture::Update]=dlssTrace.Elapsed(started);
