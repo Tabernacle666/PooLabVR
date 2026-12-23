@@ -15,6 +15,15 @@ struct EarthSoilCut {
         const double x=p.key.x*2.-EarthSoilAdmission::Side*.5,z=p.key.y*2.-EarthSoilAdmission::Side*.5;
         planes[0]=p.east-p.up*(x/r);planes[1]=p.up*((x+2.)/r)-p.east;
         planes[2]=p.north-p.up*(z/r);planes[3]=p.up*((z+2.)/r)-p.north;
+        if(!BridgeTrial::Geographic(p.region.layer)){
+            // One cut per contiguous surface. The detail grid already ends
+            // exactly on these boundaries, so it needs no ownership clipping.
+            const auto [w,h]=BridgeTrial::Bounds(p.region.layer);
+            planes[0]=p.up*(w/r)+p.east;planes[1]=p.up*(w/r)-p.east;
+            planes[2]=p.up*(h/r)+p.north;planes[3]=p.up*(h/r)-p.north;
+            for(int i=4;i<8;++i)planes[i]=p.up;
+            return;
+        }
         const int axis=p.region.face/2;
         const auto unit=[](int a){return a==0?WorldPoint{1,0,0}:a==1?WorldPoint{0,1,0}:WorldPoint{0,0,1};};
         const auto face=unit(axis)*(p.region.face%2?-1.:1.);

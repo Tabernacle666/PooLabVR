@@ -24,14 +24,24 @@ int main(){
     r.Advance(wanted);assert(r.Pending().size()==3);
     assert(r.Pending()[0].group==1&&r.Pending()[1].group==0&&r.Pending()[2].group==3);
     r.Published();assert(r.Resident()==5);
-    const auto old=r.Table()[3].vertexBase;
-    // An active alternative keeps all its source ancestors alive.
-    for(int i=0;i<250;++i){r.Advance(wanted);r.Published();}
-    assert(r.Resident()==5);
+    const auto table=r.Table();
+    const auto payload=r.PayloadBytes();
+    // Losing a hit changes the cut, not the lifetime of the shared catalogue.
+    // Returning to the same grass must reuse the payload without an upload.
+    auto reuse=[&]{
+        r.Advance(wanted);
+        assert(r.Resident()==5&&r.PayloadBytes()==payload);
+        assert(!r.Dirty()&&r.Pending().empty()&&r.Loaded()==0&&r.Unloaded()==0&&r.UploadedBytes()==0);
+        for(size_t g=0;g<table.size();++g){
+            assert(r.Table()[g].vertexBase==table[g].vertexBase);
+            assert(r.Table()[g].indexBase==table[g].indexBase);
+        }
+        r.Published();
+    };
+    for(int i=0;i<250;++i)reuse();
     wanted.fill(0);r.CompleteDemand(wanted);
-    r.Advance(wanted);r.Published();
-    assert(r.Resident()==2&&!r.Table()[3].Loaded()&&!r.Table()[0].Loaded()&&!r.Table()[1].Loaded());
-    wanted[3]=1;r.CompleteDemand(wanted);r.Advance(wanted);r.Published();
-    assert(r.Resident()==5&&r.Table()[3].vertexBase==old);
-    std::puts("root-only residency; ordered source admission; live leases; fine eviction; address reuse");
+    assert((wanted==std::array<uint32_t,6>{0,0,1,0,0,1}));
+    for(int i=0;i<250;++i)reuse();
+    wanted[3]=1;r.CompleteDemand(wanted);reuse();
+    std::puts("Coarse roots, ordered admission and stable grass addresses without re-upload");
 }

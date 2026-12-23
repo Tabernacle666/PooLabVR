@@ -77,6 +77,11 @@ foreach($item in @('shaders')){
 $targets=if($Target -eq 'core'){@('OASIS','StageOASIS')}else{@('OASISPackage')}
 $code=Invoke-CMakeLogged (@('--build','build','--config','Release','--target')+$targets+@('--parallel',[string]$Parallel))
 if($code -eq 0){
+    # The two federal datasets and intermediate indexes stay outside Git.
+    $nrn=Join-Path $root '.oasis-local\nrn'
+    & py -3 -B (Join-Path $PSScriptRoot 'CookCanada.py') $nrn
+    if ($LASTEXITCODE -ne 0) {throw 'NRN/CDEM road cook failed.'}
+    Copy-Item -LiteralPath (Join-Path $nrn 'route.nrn') -Destination (Join-Path $stage 'route.nrn') -Force
     try{
         $ticket=Join-Path $logDir 'OASIS-materials-post-compile.md'
         & (Join-Path $PSScriptRoot 'MaterialInventory.ps1') -SourceRoot (Join-Path $root 'assets') -StageRoot $stage -OutputPath $ticket

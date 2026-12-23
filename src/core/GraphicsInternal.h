@@ -242,6 +242,9 @@ struct alignas(256) Constants {XMFLOAT4X4 vp[MaxViews],inverseVP[MaxViews],previ
     XMFLOAT4 orbitalSky; // x = altitude above reference sphere, y = Earth sky enabled
     XMFLOAT4 riverEye[MaxViews],riverAxes[3],riverBounds;
     XMUINT4 riverCells[640];
+    XMFLOAT4 prairieEye[MaxViews],prairieAlong,prairieAcross;
+    XMFLOAT4 vehicleFinish,vehicleTyres,vehicleWeather;
+    XMUINT4 gt94Map[16];
     XMFLOAT4X4 prevDlssVP[2];XMFLOAT4 dlssJitter;XMUINT4 dlssOutput;};
 static_assert(sizeof(Constants)%256==0);
 static_assert(sizeof(Constants)<=16u*D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT);
@@ -769,6 +772,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     struct VrViewModelDraws {
         D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{},spectatorOrbit{};
         RightHandTool rightTool{RightHandTool::Empty};
+        bool shovel{},loaded{};
         explicit operator bool()const{return left||right||orbit;}
     };
     struct PhosphorOrbitGpu {
@@ -777,7 +781,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         DescriptorHandle vertexSrv,indexSrv,plateSrv,plateUav;
         ComPtr<ID3D12PipelineState> opaquePSO,glassPSO,platePSO;
         uint32_t opaqueIndexCount{},glassIndexCount{};
-        ViewModelRange leftGlove,rightGlove,basalt,scoria;
+        ViewModelRange leftGlove,rightGlove,basalt,scoria,shovel,loadedShovel;
     } phosphorOrbit;
     struct SpectatorGpu {
         ComPtr<IDXGISwapChain3> swapchain;
@@ -1091,6 +1095,8 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         // CPU-only snapshot of the last submitted refit of this frame slot.
         std::vector<Light> lightBvhRefitSnapshot;
         bool lightBvhRefitEligible{},lightBvhRefitReused{};
+        struct AnimationCopy {UINT64 start,bytes;};
+        std::vector<AnimationCopy> boneCopies,motionCopies;
         ComPtr<ID3D12Resource> motionBuffer,boneBuffer,weightBuffer,deformedBounds;DescriptorHandle motionSRV,boneSRV,weightSRV,deformedBoundsSRV,deformedBoundsUAV;UINT64 motionOffset{},boneOffset{},weightOffset{};struct TransparentDraw {uint32_t index{},mesh{};XMFLOAT3 center{};};
         std::vector<TransparentDraw> transparent;uint32_t transparentCount{},instanceCapacity{};
         // The frame slot is selected only after all its queue fences retire.

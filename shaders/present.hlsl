@@ -401,16 +401,7 @@ float3 CosmicBackground(float3 ray){
     float starVisibility=1.f;
     if(nativeSky.z>0.f){
         const float3 sd=normalize(solarSun.xyz-eye[0].xyz);
-        const float h=max(0.f,SkyVertical(ray));
-        const float horizon=exp(-h*5.f);
-        const float light=smoothstep(-.309f,.06f,SkyVertical(sd));
-        const float day=smoothstep(-.10f,.18f,SkyVertical(sd));
-        const float dusk=light*(1.f-day);
-        const float3 blue=lerp(float3(.48f,.67f,.83f),float3(.10f,.34f,.70f),1.f-horizon);
-        const float forward=pow(saturate(dot(ray,sd)),8.f);
-        const float3 warm=lerp(float3(.055f,.09f,.19f),float3(.65f,.23f,.055f),horizon*(.35f+.65f*forward));
-        background=day*(blue+float3(.12f,.10f,.07f)*horizon*forward)+dusk*warm+
-            nativeSky.x*float3(.001f,.002f,.005f);
+        background=DaySkyRadiance(ray,sd);
         starVisibility=1.f-smoothstep(-.309f,-.07f,SkyVertical(sd));
     }
     if(orbitalSky.x>10000.f){
@@ -870,6 +861,210 @@ float3 RiverComposite(float3 color,float3 ray,float reach,uint view){
     return lerp(submerged,reflected,saturate(meters*55.f)*fresnel);
 }
 
+// The ray terminates on the real scene depth, including palms, tree trunks
+// and displaced sand. The altitude and crossing time belong to this eye.
+float MarineWave(float2 p,float t){
+    return .095f*sin(p.y*1.6f+p.x*.55f+t*1.7f)+.055f*sin(p.x*2.3f-t*2.1f);
+}
+// Outward travelling wave packets in metres. These six constants overlay
+// the river grid only when its spacing is negative (open sea).
+float2 PalmSlope(float2 p){
+    float2 slope=0.f;
+    [unroll]for(uint i=0;i<4;i++){
+        float4 pulse=asfloat(riverCells[i]);
+        if(pulse.w<=0.f)continue;
+        float2 delta=p-pulse.xy;
+        float r=length(delta),front=r-1.14f*pulse.z;
+        float envelope=saturate(1.f-abs(front)*3.1f)*saturate(1.f-pulse.z/1.5f);
+        slope+=delta/max(.04f,r)*(.31f*pulse.w*envelope*cos(front*38.f));
+    }
+    return slope;
+}
+// Falling particles occupy a common 3D lattice in both eyes. Traverse the
+// actual ray so that turning one's head never changes the particle field.
+float SuspendedMatter(float3 o,float3 d,float reach,float4 lamp,float3 aim,float t,float churn){
+    const float cellSize=.36f;
+    float3 drift=float3(.024f,-.079f,.017f)*t;
+    float3 p=(o-drift)/cellSize;
+    float3 cell=floor(p);
+    float3 stepDir=step(0.f,d)*2.f-1.f;
+    float3 stride=cellSize/max(abs(d),.000001f);
+    float3 border=(.5f+stepDir*(cell+.5f-p))*stride;
+    float sum=0.f;
+    [loop]for(int k=0;k<18;k++){
+        float3 a=frac(cell*float3(.1031f,.103f,.0973f));
+        a+=dot(a,a.yzx+33.33f);
+        float3 jitter=frac((a.xxy+a.yzz)*a.zyx);
+        float3 v=(cell-p+.08f+.84f*jitter)*cellSize;
+        float range=dot(v,d);
+        if(range>.08f&&range<reach){
+            float r=length(v-d*range)/(.0016f+.0046f*frac(a.z)+.00051f*range);
+            if(r<1.25f){
+                float disc=1.f-smoothstep(.35f,1.2f,r);
+                float rim=saturate(1.f-abs(r-1.f)*4.f);
+                float3 toFlake=(o-lamp.xyz)+v;
+                float lum=lamp.w*MarineCone(toFlake,aim,length(toFlake));
+                sum+=(lum*disc*.74f+churn*rim*.52f)*smoothstep(.08f,.35f,range)*saturate(1.f-range*.245f);
+            }
+        }
+        float edge=min(border.x,min(border.y,border.z));
+        if(edge>min(4.1f,reach))break;
+        float3 advance=step(border,edge);
+        cell+=advance*stepDir;
+        border+=advance*stride;
+    }
+    return sum;
+}
+float3 MarineComposite(float3 color,float3 ray,float reach,uint view,float2 uv){
+    const float3 o=riverEye[view].xyz,d=RiverVector(ray);
+    const float t=riverEye[view].w;
+    const float h=o.y-MarineWave(o.xz,t);
+    const bool wet=h<0.f;
+    const float4 tip=asfloat(riverCells[11u+view]);
+    const float age=view==0u?riverBounds.x:riverBounds.y;
+    [branch]if(wet&&o.y<=-52.f&&tip.w==0.f)return 0.f;
+    [branch]if(!wet&&d.y>=0.f&&age>=2.4f)return color;
+    const float dist=min(reach,120000.f);
+    float crossing=dist;
+    const bool toward=wet?d.y>0.f:d.y<0.f;
+    if(toward){
+        // A flat first intersection, two wave refinements and curvature.
+        crossing=clamp(-h/d.y,0.f,dist);
+        [unroll]for(int j=0;j<2;j++){
+            float2 q=o.xz+crossing*d.xz;
+            float level=MarineWave(q,t)-dot(d.xz,d.xz)*crossing*crossing/12742000.f;
+            crossing=clamp((level-o.y)/d.y,0.f,dist);
+        }
+    }
+    float metres=wet?crossing:dist-crossing;
+    const float3 hit=o+d*min(dist,100.f);
+    const float ambient=smoothstep(-52.f,-32.f,o.y);
+    const float sunlight=ambient*exp(min(0.f,o.y*.034f))*(.07f+.93f*saturate(nativeSky.w));
+    const float3 offsetToTip=RiverVector(tip.xyz);
+    const float4 lamp=float4(o+offsetToTip,tip.w>0.f?1.f:0.f);
+    const float3 aim=RiverVector(asfloat(riverCells[5]).xyz);
+    const float4 motion=asfloat(riverCells[6]);
+    const float churn=motion.x;
+    // Reject sky/history outside the lit volume. The surface shader alone
+    // evaluates the cone, including close spill and the luminous lens.
+    if(wet&&ambient==0.f&&dist>tip.w+length(offsetToTip))color=0.f;
+    if(metres>.0001f){
+        // The coast carries silt. Blue wavelengths penetrate furthest
+        // in clear midwater, while the bottom has no direct sunlight.
+        float shallows=smoothstep(-60.f,-1.f,o.y);
+        float3 water=lerp(float3(.0008f,.004f,.011f)*ambient,float3(.013f,.224f,.264f),sunlight);
+        const float3 sigma=lerp(float3(.137f,.058f,.043f),float3(.262f,.112f,.081f),shallows);
+        float3 transmit=exp(-metres*sigma);
+        if(!wet)transmit*=1.f-smoothstep(2.6f,max(2.61f,motion.z),metres);
+        else if(hit.y<0.f)transmit*=1.f-smoothstep(.68f*motion.w,max(.01f,motion.w),metres);
+        // A brief refractive wash on a close pass. Reject silhouettes at
+        // a different depth so neither the hand nor the surface smears.
+        [branch]if(wet&&churn>.016f&&dist<16.f&&dist>.27f&&ambient>0.f){
+            float2 dims=float2(outputDimensions.xy);
+            float2 offset=sin(uv.yx*49.f+t*14.f+sin(uv*29.f-t*7.f))*.0028f*churn;
+            float2 at=clamp((uv+offset)*dims,.5f,dims-.5f);
+            float2 sampleAt=PresentSourcePixel(at);
+            uint2 coord=PresentSourceCoord(sampleAt);
+            float refZ=PresentSceneDepth(PresentSourceCoord(PresentSourcePixel(uv*dims)),view);
+            if(abs(PresentSceneDepth(coord,view)-refZ)<.065f*refZ)
+                color=lerp(color,PresentSceneColor(at,sampleAt,coord,view,true),churn*.68f);
+        }
+        // Refract the bed through the passing wave. Reject samples that
+        // would pull the dry glove or deck across the waterline.
+        [branch]if(!wet&&crossing<dist&&dist<16.f&&metres>.07f){
+            float2 p=o.xz+d.xz*crossing;
+            float a=cos(p.y*1.6f+p.x*.55f+t*1.7f);
+            float2 slope=float2(.052f*a+.126f*cos(p.x*2.3f-t*2.1f),.152f*a)+PalmSlope(p);
+            float2 dims=float2(outputDimensions.xy);
+            float2 offset=slope*dims*.013f*saturate(metres*1.7f);
+            float2 pixel=uv*dims;
+            float z=PresentSceneDepth(PresentSourceCoord(PresentSourcePixel(pixel)),view);
+            float3 base=color;
+            [unroll]for(int j=-1;j<=1;j+=2){
+                float2 shifted=clamp(pixel+offset+j*float2(-offset.y,offset.x)*.41f,.5f,dims-.5f);
+                float2 source=PresentSourcePixel(shifted);
+                uint2 xy=PresentSourceCoord(source);
+                float depth=PresentSceneDepth(xy,view);
+                if(depth>0.f&&abs(depth-z)<z*.11f)
+                    color+=.34f*(PresentSceneColor(shifted,source,xy,view,true)-base);
+            }
+        }
+        if(wet){
+            float2 p=o.xz+d.xz*min(9.f,metres)*.46f;
+            float shafts=.45f+.29f*sin(dot(p,float2(1.73f,.61f))+.48f*t)+
+                .25f*sin(dot(p,float2(2.84f,-.98f))+.71f*t+sin(1.7f*p.y-t));
+            water*=.88f+.24f*shafts*sunlight+.32f*max(0.f,d.y);
+        }
+        if(hit.y<0.f&&hit.y>-36.f&&dist<80.f){
+            float2 p=hit.xz*4.2f+hit.y*.65f;
+            float2 warped=p+float2(sin(.64f*p.y+.57f*t),cos(.73f*p.x-.41f*t));
+            float caustic=sin(warped.x+sin(warped.y+t))+cos(warped.y*1.4f+sin(warped.x-.8f*t));
+            float folds=sin(dot(warped,float2(.81f,.39f))+.61f*t)+cos(p.y-.37f*t);
+            float net=pow(saturate(1.f-abs(caustic)),6.f)+.65f*pow(saturate(1.f-abs(folds)),9.f);
+            color*=1.f+1.27f*net*exp(.095f*hit.y)*sunlight;
+        }
+        color=lerp(water,color,transmit);
+        // A beam in open water remains visible even when there is no hit.
+        // Integrate only up to the nearest surface, biased to the near field.
+        [branch]if(wet&&lamp.w>0.f){
+            float span=min(metres,9.f);
+            float haze=0.f;
+            [unroll]for(int k=0;k<4;++k){
+                float u=(float(k)+.5f)*.25f;
+                float3 delta=d*(u*u*span)-offsetToTip;
+                float r=length(delta);
+                haze+=u*MarineCone(delta,aim,r)/(1.f+.52f*r*r);
+            }
+            color+=float3(.022f,.034f,.043f)*(.5f*span*haze);
+        }
+        // Integrate sediment through four settling ellipsoids in chart space.
+        // Each pulse is sourced by the actual moved soil, independent of fps.
+        [unroll]for(uint j=0u;j<4u;j++){
+            float4 cloud=asfloat(riverCells[7u+j]);
+            if(cloud.w<=0.f)continue;
+            float life=cloud.w/1.24f;
+            float width=.115f+.43f*sqrt(life);
+            float3 radius=float3(width,width*.69f,width*1.19f);
+            float3 centre=cloud.xyz+float3(.073f*life,.046f+.15f*sin(life*3.14159f)-.064f*life,.039f*life);
+            float3 rel=(o-centre)/radius,axis=d/radius;
+            float along=clamp(-dot(rel,axis)/dot(axis,axis),0.f,dist);
+            float3 v=rel+axis*along;
+            float coverage=saturate(1.f-dot(v,v)+.11f*sin(17.f*v.z+12.f*v.y+t*3.f));
+            float alpha=1.f-exp(-6.f*coverage*(1.f-smoothstep(.32f,1.f,life)));
+            float3 toDust=o+along*d-lamp.xyz;
+            float light=lamp.w*MarineCone(toDust,aim,length(toDust))*saturate(1.f-length(toDust)/13.f);
+            float3 tint=lerp(float3(.13f,.086f,.047f),float3(.54f,.39f,.23f),smoothstep(-49.f,-33.f,centre.y));
+            color=lerp(color,tint*(sunlight+light)*exp(-along*.16f),alpha);
+        }
+        [branch]if(wet&&(churn*ambient>.025f||(ambient<.98f&&lamp.w>0.f))){
+            float particleReach=lamp.w>0.f?4.1f:1.25f;
+            float particles=SuspendedMatter(o,d,min(metres,particleReach),lamp,aim,motion.y,churn*ambient);
+            color+=particles*float3(.65f,.82f,.9f);
+            color=lerp(color,water,churn*.18f*ambient*saturate(dist));
+        }
+        if(crossing<dist){
+            float2 p=o.xz+d.xz*crossing;
+            float a=cos(p.y*1.6f+p.x*.55f+t*1.7f);
+            float2 slope=float2(.052f*a+.126f*cos(p.x*2.3f-t*2.1f),.152f*a)+PalmSlope(p);
+            float3 n=normalize(float3(-slope.x,1.f,-slope.y));
+            float cosine=saturate(abs(dot(n,d)));
+            float f=.025f+.975f*pow(1.f-cosine,5.f);
+            if(wet)f=max(f,1.f-smoothstep(.63f,.69f,cosine))*exp(-.09f*metres);
+            float3 skyReflect=lerp(float3(.14f,.37f,.53f),float3(.64f,.81f,.89f),pow(1.f-cosine,3.f));
+            color=lerp(color,wet?water:skyReflect*sunlight,f);
+        }
+    }
+    float fade=1.f-saturate(age/(wet?1.1f:2.4f));
+    if(fade>0.f){
+        float2 a=uv*(wet?23.f:9.f)+float2(0.f,age*(wet?11.f:-2.f));
+        float seed=frac(sin(dot(floor(a),float2(17.1f,79.3f)))*4532.3f);
+        float2 v=frac(a)-.32f-.36f*float2(seed,frac(17.f*seed));
+        float edge=saturate(1.f-abs(length(v)-.16f*seed)*44.f);
+        color+=float3(.21f,.37f,.47f)*edge*fade*step(.39f,seed);
+    }
+    return color;
+}
+
 Present Tonemap(Out i){
     // SV_Position is in the full swapchain; UV is local to the cropped scene.
     float2 pixel=i.uv*float2(outputDimensions.xy);
@@ -923,6 +1118,10 @@ Present Tonemap(Out i){
         if(sky||orbitalSky.y==0.f){
             CompositeSun(i,fieldRay,color,distance,depth);
             CompositeMoon(i,fieldRay,color,distance,depth);
+            [branch]if(vehicleWeather.y>0.f&&sky&&nativeSky.z>0.f){
+                const float3 sd=normalize(solarSun.xyz-eye[0].xyz);
+                color=GarageCloudLayer(color,fieldRay,sd,0.f);
+            }
         }
         // Full native geometry contributes true scene depth and shading;
         // translucent sky objects are blended on top of its actual raster.
@@ -1034,6 +1233,7 @@ Present Tonemap(Out i){
         color=lerp(color,air,haze*localAir);
     }
     [branch]if(riverBounds.w>0.f)color=RiverComposite(color,ViewRay(uv,i.view),distance,i.view);
+    else if(riverBounds.w<0.f)color=MarineComposite(color,ViewRay(uv,i.view),distance,i.view,uv);
     color=color*optics.transmission+optics.glow;
     if(spherePair.x!=0u)color=PairMarks(i,color);
     Present o;

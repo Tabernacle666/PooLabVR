@@ -1,6 +1,7 @@
 #include "GraphicsInternal.h"
 #include "Fireflies.h"
 #include "EarthAtlas.h"
+#include "FaunaFlight.h"
 #include "PlanetReception.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
@@ -728,6 +729,19 @@ float Halton(uint32_t index,uint32_t base){
             const auto sample=uint32_t(frameNumber%phases)+1u;
             c.dlssJitter={Halton(sample,2)-.5f,Halton(sample,3)-.5f,0.f,0.f};
         }
+        c.prairieAlong={};c.prairieAcross={};
+        if(xr.input.lamarActive&&continentalForest){
+            const LamarValley valley;
+            const auto center=continentalForest->BodyCenter();
+            c.prairieAlong={float(valley.along.x),float(valley.along.y),float(valley.along.z),float(Lamar::population)};
+            c.prairieAcross={float(valley.across.x),float(valley.across.y),float(valley.across.z),float(xr.input.herdTime)};
+            for(uint32_t view=0;view<xr.viewCount;++view){
+                const auto& ep=xr.eyes[view];
+                const auto point=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-center;
+                const auto q=valley.Local(point);
+                c.prairieEye[view]={float(q.x),float(q.z),float(Planet::Radius/EarthGeo::Dot(point,valley.up)),0.f};
+            }
+        }
         c.riverBounds={};
         if(const auto& image=xr.input.river){
             c.riverBounds=image->bounds;
@@ -739,6 +753,51 @@ float Halton(uint32_t index,uint32_t base){
                 const auto d=(xr.worldEyesValid?xr.worldEyes[view]:WorldPoint{ep.x,ep.y,ep.z})-image->origin;
                 const auto axis=[&](XMFLOAT4 v){return float(d.x*v.x+d.y*v.y+d.z*v.z);};
                 c.riverEye[view]={axis(c.riverAxes[0]),axis(c.riverAxes[1]),axis(c.riverAxes[2]),image->phase};
+            }
+        }
+        // Ocean and river share the depth composite. Only supply ocean optics
+        // inside a marine survey, and never supersede a live hydraulic reach.
+        if(MarineSurvey::enabled&&!xr.input.river&&xr.worldEyesValid){
+            const Planet body{};
+            if(const auto* site=MarineSurvey::Find(xr.worldEyes[0]-body.center)){
+                const auto axis=[](WorldPoint v){return XMFLOAT4{float(v.x),float(v.y),float(v.z),0};};
+                static_assert(sizeof(xr.marineFx)==11u*sizeof(XMUINT4));
+                static_assert((11u+MaxViews)*sizeof(XMUINT4)<=sizeof(c.riverCells));
+                std::memcpy(c.riverCells,xr.marineFx.data(),sizeof(xr.marineFx));
+                c.riverAxes[0]=axis(site->east);
+                c.riverAxes[1]=axis(body.Up(xr.worldEyes[0]));
+                c.riverAxes[2]=axis(site->north);
+                c.riverBounds={100.f,100.f,0.f,-1.f}; // negative spacing denotes continuous sea
+                const double t=xr.input.worldTime>=0.?xr.input.worldTime:xr.input.time;
+                struct Transition {double when=-1.e12;bool wet=false;};
+                static thread_local Transition state[MaxViews]{};
+                for(uint32_t view=0;view<xr.viewCount;view++){
+                    const auto q=site->Local(xr.worldEyes[view]-body.center);
+                    const auto lamp=xr.marineFx[4];
+                    const auto d=xr.marineEmitter-xr.worldEyes[view];
+                    const XMFLOAT4 emitter=lamp.w>0.f?XMFLOAT4{float(d.x),float(d.y),float(d.z),lamp.z}:XMFLOAT4{};
+                    std::memcpy(&c.riverCells[11+view],&emitter,sizeof(emitter));
+                    if(!view){
+                        static thread_local int lastState=-1;
+                        const int beamState=int(lamp.w)+2*int(lamp.x)+4*int(lamp.y)+8*int(q.y<=-52.);
+                        if(lastState!=beamState){
+                            const auto dir=xr.marineFx[5];
+                            char line[260];
+                            std::snprintf(line,sizeof(line),
+                                "marine_beam on=%d aim=%d grip=%d height=%.2f eye_to_tip=%.3f axis=%.3f,%.3f,%.3f\r\n",
+                                int(lamp.w),int(lamp.x),int(lamp.y),q.y,lamp.w>0.f?d.Length():0.,dir.x,dir.y,dir.z);
+                            DiagnosticLine(line);lastState=beamState;
+                        }
+                    }
+                    const auto phase=std::fmod(t,20.*3.141592653589793);
+                    c.riverEye[view]={float(q.x),float(q.y),float(q.z),float(phase)};
+                    auto& last=state[view];
+                    const bool wet=q.y<MarineSurvey::Wave(q.x,q.z,phase);
+                    if(last.wet!=wet||t<last.when)last={t,wet};
+                    const float age=float(std::min(100.,t-last.when));
+                    if(view==0)c.riverBounds.x=age;
+                    else c.riverBounds.y=age;
+                }
             }
         }
         for(uint32_t view=0;view<xr.viewCount;view++){
@@ -876,6 +935,11 @@ float Halton(uint32_t index,uint32_t base){
         }
         const auto roadAnchor=visualFrame.roadOrigin;
         c.roadOrigin={roadAnchor.x,roadAnchor.y,roadAnchor.z,0.f};
+        std::memcpy(c.gt94Map,visualFrame.gt94Map.data(),sizeof(c.gt94Map));
+        const auto& heat=visualFrame.tyreHeat;
+        c.vehicleFinish={atmosphere.vehicleCoat,atmosphere.vehicleSky,atmosphere.wheelShine,atmosphere.tyreSheen};
+        c.vehicleTyres={heat[0],heat[1],heat[3],heat[4]};
+        c.vehicleWeather={heat[5],atmosphere.testClouds>.5f?atmosphere.cloudCover:0.f,heat[2],0.f};
         const auto hullOrigin=visualFrame.shuttleOrigin;
         c.shuttleOrigin={hullOrigin.x,hullOrigin.y,hullOrigin.z,0.f};
         // Road scatter follows the sky envelope. SEEK has powered projectors.
@@ -900,7 +964,7 @@ float Halton(uint32_t index,uint32_t base){
         c.faunaOptics={atmosphere.fireflySurfaceRadius,atmosphere.fireflyFogRadius,atmosphere.fireflySurfaceGain,atmosphere.fireflyFogGain};
         c.faunaFlight={atmosphere.flySize,std::clamp(atmosphere.fireflyBodyGain,0.f,1.f),
             xr.input.faunaTime>=0.?float(xr.input.faunaTime):c.timing.z,ReceptionHasCrops()?xr.input.cropDormancy:0.f};
-        c.forestGreen={betaSky?std::clamp(atmosphere.randomGreen,0.f,1.f):0.f,0.f,0.f,0.f};
+        c.forestGreen={betaSky?std::clamp(atmosphere.randomGreen,0.f,1.f):0.f,0.f,StreetSodiumIntensity(xr.input.skyTime),0.f};
         // Publish only the glowing subset of the two local cohorts.
         // No additional scene lights or per-insect geometry.
         c.microInfo={microCount,microModes[0],microModes[1],microModes[2]};
@@ -1217,6 +1281,28 @@ float Halton(uint32_t index,uint32_t base){
             // survey palette for ordinary grass and all benchmark modes.
             continentalRay.fogOptics[2]=float(std::fmod(xr.input.floraTime,6.283185307179586));
             continentalRay.fogOptics[3]=ReceptionHasCrops()?xr.input.cropDormancy:-1.f;
+            if(SweniFrame().contains(player-continentalForest->BodyCenter(),1200.)){
+                continentalRay.fogOptics[3]=-2.f;
+                const auto local=SweniFrame().local(player-continentalForest->BodyCenter());
+                const auto wind=[](float* v,WorldPoint a,double d){
+                    v[0]=float(a.x);v[1]=float(a.y);v[2]=float(a.z);v[3]=float(d);
+                };
+                wind(continentalRay.herd[0],SweniFrame().east,local.x);
+                wind(continentalRay.herd[1],SweniFrame().north,local.z);
+                wind(continentalRay.herd[2],{0.,2.,0.},std::floor(xr.input.faunaTime*24.)/24.);
+            }else if(xr.input.lamarActive){
+                const LamarValley valley;
+                const auto p=valley.Local(player-continentalForest->BodyCenter());
+                if(std::abs(p.x)<26000.&&std::abs(p.z)<3500.){
+                    const auto axis=[](float* v,WorldPoint a,double d){
+                        v[0]=float(a.x);v[1]=float(a.y);v[2]=float(a.z);v[3]=float(d);
+                    };
+                    axis(continentalRay.herd[0],valley.along,p.x);
+                    axis(continentalRay.herd[1],valley.across,p.z);
+                    axis(continentalRay.herd[2],{double(Lamar::population),1.,0.},
+                         std::floor(xr.input.herdTime*24.)/24.);
+                }
+            }
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;
             continentalRay.flora[2]=atmosphere.fernDensity;continentalRay.flora[3]=atmosphere.fruitDensity;
             const auto lightPosition=daylight>0.f?sceneSun:lunarPosition;
@@ -1234,7 +1320,10 @@ float Halton(uint32_t index,uint32_t base){
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
-            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player);
+            WorldPoint destination{};
+            if(xr.input.faunaStation)destination=continentalForest->BodyCenter()+FaunaFlight::Hill();
+            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player,
+                xr.input.faunaStation?&destination:nullptr);
         }
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){
@@ -1415,7 +1504,11 @@ float Halton(uint32_t index,uint32_t base){
         uint32_t coreColorNode=UINT32_MAX;
         if(coreSceneWork){
             auto uploadNode=frameGraph.AddPass("Upload",GraphQueue::Copy,10,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
-                if(!f.uploadGeneration)Fail("frame upload generation missing");auto uploadResource=f.uploadGeneration->resource.Get();auto copyAnimation=[&](ID3D12Resource* destination,UINT64 offset){l->CopyBufferRegion(destination,0,uploadResource,offset,destination->GetDesc().Width);};copyAnimation(f.motionBuffer.Get(),f.motionOffset);copyAnimation(f.boneBuffer.Get(),f.boneOffset);copyAnimation(f.weightBuffer.Get(),f.weightOffset);if(f.lightCount)l->CopyBufferRegion(f.lights.Get(),0,uploadResource,f.lightsOffset,UINT64(f.lightCount)*sizeof(Light));
+                if(!f.uploadGeneration)Fail("frame upload generation missing");auto uploadResource=f.uploadGeneration->resource.Get();
+                for(auto c:f.motionCopies)l->CopyBufferRegion(f.motionBuffer.Get(),c.start,uploadResource,f.motionOffset+c.start,c.bytes);
+                for(auto c:f.boneCopies)l->CopyBufferRegion(f.boneBuffer.Get(),c.start,uploadResource,f.boneOffset+c.start,c.bytes);
+                l->CopyBufferRegion(f.weightBuffer.Get(),0,uploadResource,f.weightOffset,f.weightBuffer->GetDesc().Width);
+                if(f.lightCount)l->CopyBufferRegion(f.lights.Get(),0,uploadResource,f.lightsOffset,UINT64(f.lightCount)*sizeof(Light));
                 if(copyStatic){if(!residentStaticInstances)Fail("persistent static scene source missing");for(const auto& range:pendingStatic){UINT64 offset=UINT64(range.first)*sizeof(GpuInstance),bytes=UINT64(range.count)*sizeof(GpuInstance);l->CopyBufferRegion(f.worldInstances.Get(),offset,residentStaticInstances.Get(),offset,bytes);}}if(f.snapshotCount)l->CopyBufferRegion(f.worldInstances.Get(),UINT64(staticCount)*sizeof(GpuInstance),uploadResource,f.objectsOffset,UINT64(f.snapshotCount)*sizeof(GpuInstance));
 
 
@@ -3916,7 +4009,6 @@ if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicG
         cutWorkSubmitted|=cutShadowsPending;
         lastCutShadowSlots=cutShadowSlots;
         residency.Submitted(SubmittedFences());releasePublications(false);managedMemory.EndFrame(SubmittedFences());
-        if(frameNumber%72u==0u)residency.TrimAged(vramCache.LargestAssetBytes());
         if(coreSceneWork)for(uint32_t slot=0;slot<ShadowSlots;slot++)if(f.shadowDirty&(1u<<slot))shadowCache[slot]={f.shadowIDs[slot],f.shadowKeys[slot],true};frameNumber++;historyReady=temporalReflections&&(!useDlss||dlssPresented);endDomains();active=nullptr;outputFrame.submitted=true;
         outputFrame.presentationFence=f.fenceValue;
         outputFrame.sphereRepresentation=xr.sphereRepresentation;

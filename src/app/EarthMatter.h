@@ -1,4 +1,6 @@
 #pragma once
+#include "CanadaRoute.h"
+#include "UrbanPavement.h"
 #include "SoilPatch.h"
 #include "../core/EarthAtlas.h"
 #include "../core/EarthRoadMask.h"
@@ -32,6 +34,7 @@ public:
         return {2*a+unsigned(k<0),{index(Coord(p,(a+1)%3)*scale),index(Coord(p,(a+2)%3)*scale)}};
     }
     static Material Recipe(EarthSample geo){
+        if(geo.Lake())return geo.waterDepth<1.5f?Material::Strand:Material::PlanetMud;
         switch(geo.Bed()){
         case EarthBed::Strand:return Material::Strand;
         case EarthBed::Scree:return Material::Scree;
@@ -69,12 +72,59 @@ public:
         return RecipeAt(relative,atlas.At(relative));
     }
     static Material RecipeAt(WorldPoint relative,EarthSample geo){
+        const Planet body{};
+        switch(Pavement::At(body.center+relative,body)){
+        case Pavement::Bed::Asphalt:case Pavement::Bed::Curb:case Pavement::Bed::Concrete:return Material::Asphalt;
+        case Pavement::Bed::Gravel:return Material::Scree;
+        case Pavement::Bed::Earth:return Material::Dry;
+        case Pavement::Bed::Grass:return Material::Grass;
+        default:break;
+        }
+        const auto road=Canada::At(relative);
+        if(Canada::Formed(road)){
+            if(road.Structure()&&road.Distance()<road.width+15.){
+                if(road.bridge)return geo.Water()||MarineSurvey::seabed(geo)?Recipe(geo):Material::PlanetMud;
+                return Recipe(geo);
+            }
+            if(road.Paved())return Material::Asphalt;
+            const auto section=Canada::Terrain(road);
+            if(section.rock)return Material::Outcrop;
+            if(section.gravel>0.)return Material::Dry;
+        }
+        if(road.Paved()||road.bay==Canada::Bay::Clear)return Material::Asphalt;
+        if(road.bay==Canada::Bay::Rock)return Material::Outcrop;
+        if(road.bay==Canada::Bay::Gravel)return Material::Scree;
+        if(road.bay==Canada::Bay::Sand)return Material::Strand;
+        if(road.Snow())return Material::PlanetSnow;
+        if(road.Verge()&&!geo.Water()&&!MarineSurvey::seabed(geo))return road.Habitat()==Canada::Zone::Muskeg?Material::PlanetMarsh:Material::Grass;
+        if(Lamar::population&&geo.land==EarthCover::Open){
+            static const LamarValley valley;
+            if((relative-valley.up*Planet::Radius).Length()<30000.){
+                const auto q=valley.Local(relative);
+                if(std::abs(q.x)<26000.&&q.z> -15.&&q.z<Lamar::width+15.)
+                    return Material::GrassMud;
+            }
+        }
         if(geo.biome==EarthSample::MontrealMud){
             const auto d=relative*(Planet::Radius/relative.Length());
             return MarshWeight(d.x,d.z)>.56?Material::PlanetMarsh:Material::PlanetMud;
         }
         return Recipe(geo);
     }
+    // The chart and the planetary address space share one monotone clock.
+    // A distant tract needs no edited columns, ticking or history replay.
+    struct Passage {
+        LamarValley valley;
+        double seconds{};
+        unsigned count{};
+        double Work(WorldPoint relative)const{
+            if(!count||seconds<=0.)return 0.;
+            const auto q=valley.Local(relative);
+            if(std::abs(q.x)>26000.)return 0.;
+            return Lamar::PrairieAt(float(q.x),float(q.z),float(seconds),float(count)).work;
+        }
+    };
+    std::shared_ptr<Passage> passage=std::make_shared<Passage>();
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
             auto patch=std::make_unique<Matter::SoilPatch>(Cell,Width,.01,Width);
@@ -82,6 +132,19 @@ public:
                 const auto d=Direction(face,(x+.5)*2.-Planet::Radius,(z+.5)*2.-Planet::Radius);
                 return RecipeAt(d,atlas);
             },true);
+            if(Axis(SweniFrame().up)==face/2u)
+                patch->SetMarshDepth([face](Matter::SoilCellKey k){
+                    const auto r=Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius);
+                    if(SweniFrame().contains(r)){
+                        const auto p=SweniFrame().local(r);
+                        if(p.norm()<80.)return Sweni::mud(p);
+                    }
+                    return .60;
+                });
+            if(Lamar::population&&Locate(passage->valley.up).face==face)
+                patch->SetTraffic([face,traffic=passage](Matter::SoilCellKey k){
+                    return traffic->Work(Direction(face,(k.x+.5)*Cell-Planet::Radius,(k.y+.5)*Cell-Planet::Radius));
+                });
             pages_[face]=std::move(patch);
         }
     }
@@ -118,7 +181,28 @@ inline float EarthClass(EarthSample geo){
     if(geo.facies!=EarthFacies::Native)return 22.f+float(geo.facies);
     return geo.biome==EarthSample::MontrealMud?26.f:float(geo.biome)+1.f;
 }
-inline float EarthTerrainClass(WorldPoint relative){return EarthClass(ActiveEarthAtlas->At(relative));}
+inline float EarthSurfaceClass(WorldPoint relative,float native){
+    const Planet body{};
+    const auto paved=Pavement::At(body.center+relative,body);
+    if(paved!=Pavement::Bed::Native)return 40.f+float(paved);
+    const auto road=Canada::At(relative);
+    if(Canada::Formed(road)){
+        if(road.Structure()&&road.Distance()<road.width+15.)return native;
+        if(!road.Paved()){
+            const auto section=Canada::Terrain(road);
+            if(section.rock)return 80.f;
+            if(section.gravel>0.)return 19.f;
+        }
+    }
+    if(road.Paved()||road.bay==Canada::Bay::Clear)return 67.f;
+    if(road.Snow())return 22.f;
+    if(road.Verge()){
+        const auto geo=ActiveEarthAtlas->At(relative);
+        if(!geo.Water()&&!MarineSurvey::seabed(geo))return road.Habitat()==Canada::Zone::Muskeg?26.f:72.f;
+    }
+    return native;
+}
+inline float EarthTerrainClass(WorldPoint relative){return EarthSurfaceClass(relative,EarthClass(ActiveEarthAtlas->At(relative)));}
 inline float EarthDetailClass(EarthSample geo,unsigned cover){
     const auto native=EarthClass(geo);
     if(geo.Water())return native;

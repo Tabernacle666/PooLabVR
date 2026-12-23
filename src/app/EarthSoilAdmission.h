@@ -1,5 +1,9 @@
 #pragma once
 #include "EarthMatter.h"
+#include "HandlingYard.h"
+#include "BridgeTrial.h"
+#include "SweniSupport.h"
+#include <bitset>
 #include "RiverChart.h"
 #include "RiverBasin.h"
 #include "EarthApproach.h"
@@ -27,6 +31,7 @@ public:
     struct Key {
         int face{};
         int64_t u{},v{};
+        BridgeTrial::Layer layer{};
         auto operator<=>(const Key&)const=default;
     };
 private:
@@ -96,8 +101,10 @@ public:
     class Region {
         const EarthAtlas& atlas_;
         PlanetSurface surface_;
+        std::shared_ptr<const Sweni::Support> support_;
         std::shared_ptr<std::vector<GroundTriangle>> ground_=std::make_shared<std::vector<GroundTriangle>>();
         static constexpr size_t RecipeSide=size_t(Side/2.);
+        std::bitset<RecipeSide*RecipeSide> bankCells_;
         std::array<Matter::FieldMaterial,RecipeSide*RecipeSide> recipes_{};
         using CellKey=Matter::SoilCellKey;
         static constexpr int N=20;
@@ -155,6 +162,18 @@ public:
             }
         };
         using LeafList=std::vector<std::shared_ptr<const Leaf>>;
+        bool Printing()const{
+            return drive.tirePrint.Moving()||(trike&&trike->tirePrint.Moving());
+        }
+        void FinishPrints(){
+            drive.tirePrint.Finish();
+            if(trike)trike->tirePrint.Finish();
+        }
+        void Print(Leaf& next,const Leaf* old,const std::array<uint32_t,N>* covers=nullptr){
+            if(next.substrate==Matter::FieldMaterial::PlanetMarsh)return;
+            drive.tirePrint.Apply(next,old,covers);
+            if(trike)trike->tirePrint.Apply(next,static_cast<const Leaf*>(nullptr));
+        }
         void SnapshotTrace(LeafList* changes){
             std::map<CellKey,Dirty> dirty;
             for(auto cell:patch.TakeSurfaceChanges()){
@@ -191,7 +210,7 @@ public:
                 }
                 if(!changed)continue;
                 if(!old)FillLeaf(k,next);
-                if(next.substrate!=Matter::FieldMaterial::PlanetMarsh)drive.tirePrint.Apply(next,old,&d.covers);
+                Print(next,old,&d.covers);
                 auto leaf=std::make_shared<const Leaf>(std::move(next));
                 leaves_[k]=leaf;
                 if(changes)changes->push_back(std::move(leaf));
@@ -210,11 +229,29 @@ public:
         Matter::SoilPatch patch{Cell,Cells,.01,Cells};
         Matter::SoilSurface soil{patch,20};
         Matter::SoilMobility mobility{patch,Matter::ReceptionMud};
+        // Each chassis owns its suspension, wheel contacts and tread IDs.
+        // The patch and its mobile parcels remain common to both drivers.
+        std::unique_ptr<VehicleLab::AtcSoilDrive> trike;
+        VehicleLab::AtcSoilDrive& TrikeDrive(){
+            if(!trike){
+                trike=std::make_unique<VehicleLab::AtcSoilDrive>(patch,Matter::ReceptionMud,0.,0.,0.);
+                trike->BindMobility(mobility);
+                trike->SetGroundQuery(this,[](const void* r,double x,double z,double){
+                    return static_cast<const Region*>(r)->Ground({x,z});
+                },true);
+                mobility.SetBackground(this,&Background);
+            }
+            return *trike;
+        }
         VehicleLab::AtcSoilDrive drive{patch,Matter::ReceptionMud,0.,0.,0.};
-        Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true)
-            :atlas_(atlas),surface_(surface),key(k),up(Direction(k)),
-             east(Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up))),
+        Region(Key k,const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true,
+               std::shared_ptr<const Sweni::Support> support={})
+            :atlas_(atlas),surface_(surface),key(k),
+             up(BridgeTrial::Geographic(k.layer)?Direction(k):BridgeTrial::Frame(surface.body,k.layer).up),
+             east(BridgeTrial::Geographic(k.layer)?Unit(Cross(std::abs(up.y)<.9?WorldPoint{0,1,0}:WorldPoint{0,0,1},up)):
+                  BridgeTrial::Frame(surface.body,k.layer).east),
              north(Cross(east,up)),anchor(surface.body.center+up*Planet::Radius){
+            if(support&&SweniFrame().contains(anchor-surface.body.center))support_=std::move(support);
             patch.LimitTransportToHalo(0);
             patch.SetMatterDomain([this](Matter::SoilCellKey cell)noexcept{
                 return OwnsCell(cell);
@@ -227,14 +264,42 @@ public:
                 const auto v=r-works->center;
                 return RiverChart::Lot({Dot(v,works->along),Dot(v,works->across)});
             };
+            bool standingWater=false;
             for(size_t z=0;z<RecipeSide;++z)for(size_t x=0;x<RecipeSide;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
                 const auto sample=atlas_.At(p);
                 const auto index=z*RecipeSide+x;
+                if(k.layer==BridgeTrial::Layer::Route){
+                    recipes_[index]=Matter::FieldMaterial::Asphalt;
+                    continue;
+                }
+                if(!BridgeTrial::Geographic(k.layer)){
+                    using M=Matter::FieldMaterial;
+                    const double dx=std::abs((x+.5)*2.-Side*.5),dz=std::abs((z+.5)*2.-Side*.5);
+                    if(BridgeTrial::Road(k.layer)){
+                        const auto q=BridgeTrial::Profile(BridgeTrial::Station(k.layer,(x+.5)*2.-Side*.5),(z+.5)*2.-Side*.5);
+                        recipes_[index]=q.paved?M::Asphalt:q.rock?M::Outcrop:M::Dry;
+                        continue;
+                    }
+                    if(k.layer==BridgeTrial::Layer::Hill){
+                        recipes_[index]=BridgeTrial::Sand({(x+.5)*2.-Side*.5,(z+.5)*2.-Side*.5})?M::PlanetSand:M::PlanetMud;
+                        continue;
+                    }
+                    recipes_[index]=k.layer==BridgeTrial::Layer::Deck||k.layer==BridgeTrial::Layer::Tunnel?M::Gravel:
+                        dx<6.&&dz<22.?M::PlanetMud:dz<BridgeTrial::HalfWidth?M::Outcrop:M::Dry;
+                    continue;
+                }
+                standingWater|=sample.Lake()||MarineSurvey::seabed(sample)||(sample.Regional()&&std::abs(sample.bank)<1.5f);
                 recipes_[index]=EarthMatter::RecipeAt(p,sample);
                 const double d=works?margin(p):INFINITY;
                 if(d< -1.42){recipes_[index]=Matter::FieldMaterial::Gravel;continue;}
-                if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
+                if(SweniFrame().contains(p)&&SweniFrame().local(p).norm()<75.){
+                    // Flag mixed tiles. Resolve 10 cm samples only on demand.
+                    // A speculative sightline never touches a whole bank.
+                    const auto local=SweniFrame().local(p);
+                    if(std::abs(Sweni::bank(local)+1.6)<4.||std::abs(local.x+7.)<1.6||std::abs(local.x-12.)<1.6)
+                        bankCells_.set(index);
+                }else if(sample.Regional()&&std::abs(sample.bank)<=1.5)ResolveBank(index,int(x)*N,int(z)*N);
                 if(d<=1.42){
                     if(banks_.empty())banks_.resize(recipes_.size());
                     auto& bank=banks_[index];
@@ -246,13 +311,64 @@ public:
                 }
             }
             std::function<Matter::FieldMaterial(CellKey)> detail;
-            if(!banks_.empty())detail=[this](CellKey k)noexcept{
+            if(!banks_.empty()||bankCells_.any())detail=[this](CellKey k)noexcept{
                 const auto i=size_t(k.y/N)*RecipeSide+size_t(k.x/N);
+                if(bankCells_[i])return EarthMatter::RecipeAt(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}),atlas_);
                 return !banks_.empty()&&banks_[i]?(*banks_[i])[size_t(k.y%N)*N+size_t(k.x%N)]:recipes_[i];
             };
+            if(k.layer==BridgeTrial::Layer::Hill)detail=[](CellKey cell)noexcept{
+                using M=Matter::FieldMaterial;
+                return BridgeTrial::Sand({(cell.x+.5)*Cell-Side*.5,(cell.y+.5)*Cell-Side*.5})?M::PlanetSand:M::PlanetMud;
+            };
+            if(BridgeTrial::Road(k.layer))detail=[layer=k.layer](CellKey cell)noexcept{
+                using M=Matter::FieldMaterial;
+                const double s=BridgeTrial::Station(layer,(cell.x+.5)*Cell-Side*.5);
+                const double z=(cell.y+.5)*Cell-Side*.5;
+                if(std::abs(z)<3.7&&(s<56.||s>=112.))return M::Asphalt;
+                if(z< -4.8&&BridgeTrial::Profile(s,z).rock)return M::Outcrop;
+                if(std::abs(z)<5.&&layer!=BridgeTrial::Layer::Fill)return M::Gravel;
+                return M::Dry;
+            };
+            if(Canada::touring&&k.layer==BridgeTrial::Layer::Planet&&
+               Canada::At(anchor-surface.body.center).Distance()<105.){
+                auto prior=std::move(detail);
+                detail=[this,prior=std::move(prior)](CellKey c){
+                    const auto r=Radial({(c.x+.5)*Cell,(c.y+.5)*Cell});
+                    if(Canada::Formed(Canada::At(r)))return EarthMatter::RecipeAt(r,atlas_);
+                    if(prior)return prior(c);
+                    return recipes_[size_t(c.y/N)*RecipeSide+size_t(c.x/N)];
+                };
+                patch.BindGravelStock([this](Matter::Tangent2 p){
+                    const auto s=Canada::At(Radial(p));
+                    return Canada::Formed(s)?Canada::Terrain(s).gravel:0.;
+                });
+            }
             patch.ConfigureProceduralField([this](int64_t x,int64_t z)noexcept{
                 return recipes_[size_t(z)*RecipeSide+size_t(x)];
             },true,std::move(detail));
+            // River samples win where a reach is live. The rest of the chart
+            // uses the actual deformed bottom, including material from tools.
+            if(BridgeTrial::Road(k.layer))patch.BindStandingWater([this](CellKey cell){
+                const double z=(cell.y+.5)*Cell-Side*.5;
+                if(z<=5.4)return 0.;
+                const auto q=BridgeTrial::Profile(BridgeTrial::Station(key.layer,(cell.x+.5)*Cell-Side*.5),z);
+                return q.water>0.?std::max(0.,q.water+q.fill-patch.SurfaceRelief(cell)):0.;
+            });
+            if(standingWater)patch.BindStandingWater([this](CellKey cell){
+                const Matter::Tangent2 point{(cell.x+.5)*Cell,(cell.y+.5)*Cell};
+                const auto rel=Radial(point);
+                const auto geo=atlas_.At(rel);
+                if(!geo.Lake()&&!MarineSurvey::seabed(geo))return -1.;
+                const auto road=Canada::At(rel);
+                if(road.Paved()&&!road.bridge)return 0.;
+                return std::max(0.,geo.WaterLevel()-Ground(point)-patch.SurfaceDelta(cell));
+            });
+            if(SweniFrame().contains(anchor-surface.body.center)){
+                patch.SetMarshDepth([this](CellKey k){
+                    const auto p=SweniFrame().local(Radial({(k.x+.5)*Cell,(k.y+.5)*Cell}));
+                    return p.norm()<80.?Sweni::mud(p):.60;
+                });
+            }
             const auto kind=recipes_.front();
             timed_=enableTiming&&(kind==Matter::FieldMaterial::PlanetSnow||kind==Matter::FieldMaterial::PlanetSand)
                 &&std::all_of(recipes_.begin(),recipes_.end(),[kind](auto r){return r==kind;});
@@ -269,7 +385,7 @@ public:
                 patch.SetPlanetTrace(marsh?Material::PlanetMarsh:Material::PlanetMud);
                 timed_=true;
             }else if(timed_)patch.SetPlanetTrace(kind);
-            surface_.LocalTriangles(anchor,Side,[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            if(!support_)surface_.LocalTriangles(anchor,Side,[&](WorldPoint a,WorldPoint b,WorldPoint c){
                 const auto x=Local(a),y=Local(b),z=Local(c);
                 if(std::max({x.x,y.x,z.x})< -4.||std::min({x.x,y.x,z.x})>Side+4.||
                    std::max({x.y,y.y,z.y})< -4.||std::min({x.y,y.y,z.y})>Side+4.)return;
@@ -299,15 +415,48 @@ public:
         bool Owns(Matter::Tangent2 p)const{
             if(p.x<0.||p.x>=Side||p.y<0.||p.y>=Side)return false;
             const auto r=Radial(p);
+            if(key.layer==BridgeTrial::Layer::Route){
+                auto owner=Locate(r);owner.layer=key.layer;
+                return owner==key&&Canada::At(r).Layered();
+            }
+            if(BridgeTrial::Road(key.layer))
+                return BridgeTrial::RoadAt(BridgeTrial::Frame(surface_.body).Local(r))==key.layer;
+            if(key.layer!=BridgeTrial::Layer::Planet)
+                return BridgeTrial::Contains(key.layer,{p.x-Side*.5,p.y-Side*.5});
+            if(BridgeTrial::enabled){
+                const BridgeTrial::Frame chart(surface_.body);
+                if(r.y>0.&&BridgeTrial::RoadAt(chart.Local(r))!=BridgeTrial::Layer::Planet)return false;
+                if(chart.Nearby(r)&&!BridgeTrial::Contains(key.layer,chart.Local(r)))return false;
+                const BridgeTrial::Frame mountain(surface_.body,BridgeTrial::Layer::Hill);
+                if(mountain.Nearby(r)){
+                    const auto p2=mountain.Local(r);
+                    if(BridgeTrial::Inside(BridgeTrial::Layer::Tunnel,p2)||BridgeTrial::Inside(BridgeTrial::Layer::Hill,p2))return false;
+                }
+            }
             return Locate(r)==key&&EarthMatter::Technical(r,atlas_);
         }
         double Ground(Matter::Tangent2 p)const{
             if(river&&river->flow.Works()&&river->Margin(river->Coordinates(p))<=-6.)
                 return river->Ground(p,0.);
+            if(Canada::touring&&BridgeTrial::Geographic(key.layer)){
+                const auto site=Canada::At(Radial(p));
+                if(Canada::Formed(site)){
+                    if(key.layer==BridgeTrial::Layer::Route)return site.height;
+                    const auto f=Canada::Terrain(site);
+                    return f.surface-f.gravel;
+                }
+            }
             const double h=NativeGround(p);
+            if(BridgeTrial::Road(key.layer))
+                return h+BridgeTrial::Profile(BridgeTrial::Station(key.layer,p.x-Side*.5),p.y-Side*.5).ground;
+            if(key.layer==BridgeTrial::Layer::Cut)
+                return h-BridgeTrial::Drop({p.x-Side*.5,p.y-Side*.5});
+            if(key.layer==BridgeTrial::Layer::Hill)
+                return h+BridgeTrial::Rise({p.x-Side*.5,p.y-Side*.5});
             return river?river->Ground(p,h):h;
         }
         double NativeGround(Matter::Tangent2 p)const{
+            if(support_)return surface_.body.Altitude(support_->ground(surface_,SweniFrame().local(Radial(p))));
             const auto d=Radial(p)*(1./Planet::Radius);
             for(const auto& tri:*ground_)if(tri.Contains(p)){
                 const double denom=Dot(tri.normal,d);
@@ -436,10 +585,11 @@ public:
             riverLeaves.clear();
             const bool leaving=held_&&!held;
             held_=held;
-            const bool fresh=seenRevision_!=patch.SurfaceRevision();
+            const bool printing=Printing();
+            const bool fresh=printing||seenRevision_!=patch.SurfaceRevision();
             seenRevision_=patch.SurfaceRevision();
             if(fresh)++stats.changedFrames;
-            if(!patch.PendingSurface()){changing_=false;drive.tirePrint.Finish();return;}
+            if(!printing&&!patch.PendingSurface()){changing_=false;FinishPrints();return;}
             // Finalize any unsampled tail on the first quiet frame or departure.
             // Until then the patch retains a union of keys, never old meshes.
             const bool take=(!timed_&&!river)||leaving||!fresh||
@@ -480,28 +630,63 @@ public:
                 l.cover[y*N+x]=uint8_t(patch.SurfaceKind({k.x*N+x,k.y*N+y}));
         }
         void Snapshot(LeafList* changes=nullptr){
-            if(timed_){SnapshotTrace(changes);drive.tirePrint.Finish();return;}
-            for(auto k:soil.AffectedPages(patch.TakeSurfaceChanges(),2)){
+            if(timed_){SnapshotTrace(changes);FinishPrints();return;}
+            auto dirty=soil.AffectedPages(patch.TakeSurfaceChanges(),2);
+            // Hard surfaces transfer rubber without displacing a soil column.
+            std::set<CellKey> contact;
+            const auto touch=[&](int x,int y){
+                if(x<0||y<0||x>=Cells/N||y>=Cells/N)return;
+                const auto bed=patch.FieldTile(x,y);
+                if(bed==Matter::FieldMaterial::Asphalt||bed==Matter::FieldMaterial::Outcrop){
+                    contact.insert({x,y});dirty.insert({x,y});
+                }
+            };
+            drive.tirePrint.ContactPages(touch);
+            if(trike)trike->tirePrint.ContactPages(touch);
+            for(auto k:dirty){
                 if(k.x<0||k.y<0||k.x>=Cells/N||k.y>=Cells/N)continue;
+                if(!BridgeTrial::Geographic(key.layer)&&!Owns({k.x*2.+1.,k.y*2.+1.}))continue;
                 auto l=std::make_shared<Leaf>();
                 FillLeaf(k,*l);
                 // Same one-millimetre publication tolerance as CAPACITES.
                 // Physical columns retain their full precision.
-                if(auto it=leaves_.find(k);it!=leaves_.end()&&it->second->cover==l->cover){
+                const auto previous=leaves_.find(k);
+                const auto* old=previous==leaves_.end()?nullptr:previous->second.get();
+                bool unchanged=false;
+                if(auto it=previous;it!=leaves_.end()&&it->second->cover==l->cover){
                     float error=0.f;
                     for(size_t i=0;i<l->height.size();++i)error=std::max(error,std::abs(l->height[i]-it->second->height[i]));
-                    if(error<.001f)continue;
+                    unchanged=error<.001f;
+                    if(unchanged&&!contact.contains(k))continue;
                 }
-                const auto previous=leaves_.find(k);
-                if(l->substrate!=Matter::FieldMaterial::PlanetMarsh)
-                    drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
+                Print(*l,old);
+                if(unchanged&&l->print==old->print)continue;
                 leaves_[k]=std::move(l);
                 if(changes)changes->push_back(leaves_.at(k));
             }
-            drive.tirePrint.Finish();
+            FinishPrints();
+        }
+        void SeedRoad(){
+            // The base field stays Dry. SeedStock adds a separately removable
+            // loose stratum without scheduling any passive granular work.
+            if(key.layer==BridgeTrial::Layer::Fill){
+                const auto gravel=Matter::BedHistory(Matter::Bed::Gravel);
+                constexpr int mid=Cells/2,across=int(12./Cell),along=int(25./Cell);
+                for(int y=mid-across;y<mid+across;++y)for(int x=mid-along;x<mid+along;++x){
+                    const double h=BridgeTrial::Aggregate(BridgeTrial::Station(key.layer,(x+.5)*Cell-Side*.5),(y+.5)*Cell-Side*.5);
+                    if(h>0.)patch.SeedStock({x,y},{h,gravel});
+                }
+                // The complete initial snapshot below already includes this stock.
+                patch.TakeSurfaceChanges();
+            }
+            SeedSurface();
+        }
+        void SeedSurface(){
+            for(int y=0;y<Cells/N;++y)for(int x=0;x<Cells/N;++x)
+                if(Owns({x*2.+1.,y*2.+1.}))riverLeaves.insert({x,y});
         }
         const auto& Leaves()const{return leaves_;}
-        bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}
+        bool Virgin()const{return BridgeTrial::Geographic(key.layer)&&patch.Edits().empty()&&mobility.MobileVolume()==0.;}
     };
 private:
     std::map<Key,std::shared_ptr<Region>> regions_;
@@ -526,10 +711,69 @@ private:
     size_t nextProbe_{};
     size_t prepared_{},reused_{};
     bool Prepared(Key k)const{return std::find(ahead_.begin(),ahead_.end(),k)!=ahead_.end();}
+    std::shared_ptr<const Sweni::Support> support_;
+    std::shared_ptr<EarthMatter::Passage> traffic_=ActiveEarthMatter?ActiveEarthMatter->passage:
+        std::make_shared<EarthMatter::Passage>();
+    std::shared_ptr<Region> cut_,deck_,tunnel_,hill_;
+    std::array<std::shared_ptr<Region>,3> road_{};
+    Key SupportKey(WorldPoint world,BridgeTrial::Layer previous=BridgeTrial::Layer::Planet)const{
+        const auto rel=world-surface_.body.center;
+        if(Canada::touring){
+            auto k=Locate(rel);
+            const auto site=Canada::At(rel);
+            if(Canada::OnRoadLevel(site,surface_.body.Altitude(world)))k.layer=BridgeTrial::Layer::Route;
+            return k;
+        }
+        if(road_[0]&&rel.y>0.){
+            const auto layer=BridgeTrial::RoadAt(BridgeTrial::Frame(surface_.body).Local(rel));
+            if(BridgeTrial::Road(layer))return road_[int(layer)-int(BridgeTrial::Layer::WestCut)]->key;
+        }
+        if(cut_&&BridgeTrial::Frame(surface_.body).Nearby(rel)){
+            const auto p=cut_->Local(world);
+            const BridgeTrial::UV uv{p.x-Side*.5,p.y-Side*.5};
+            if(BridgeTrial::InCut(uv)||BridgeTrial::OnDeck(uv)){
+                const double clearance=surface_.body.Altitude(world)-deck_->NativeGround(p);
+                return BridgeTrial::Resolve(uv,clearance,previous)==BridgeTrial::Layer::Deck?deck_->key:cut_->key;
+            }
+        }
+        if(tunnel_&&BridgeTrial::Frame(surface_.body,BridgeTrial::Layer::Tunnel).Nearby(rel)){
+            const auto p=tunnel_->Local(world);
+            const BridgeTrial::UV uv{p.x-Side*.5,p.y-Side*.5};
+            if(BridgeTrial::Inside(BridgeTrial::Layer::Hill,uv)||BridgeTrial::Inside(BridgeTrial::Layer::Tunnel,uv)){
+                const double height=surface_.body.Altitude(world)-tunnel_->NativeGround(p);
+                return BridgeTrial::TunnelLayer(uv,height,previous)==BridgeTrial::Layer::Hill?hill_->key:tunnel_->key;
+            }
+        }
+        return Locate(rel);
+    }
     Region* Ensure(Key k){
         auto it=regions_.find(k);
-        if(it==regions_.end())it=regions_.emplace(k,std::make_shared<Region>(k,atlas_,surface_,enableTiming_)).first;
+        if(it==regions_.end()){
+            it=regions_.emplace(k,std::make_shared<Region>(k,atlas_,surface_,enableTiming_,support_)).first;
+            auto* region=it->second.get();
+            if(Lamar::population&&(region->anchor-surface_.body.center-traffic_->valley.up*Planet::Radius).Length()<30000.)
+                region->patch.SetTraffic([region,traffic=traffic_](Matter::SoilCellKey cell){
+                    return traffic->Work(region->Radial({(cell.x+.5)*Cell,(cell.y+.5)*Cell}));
+                });
+        }
         return it->second.get();
+    }
+    void InstallStock(const Yard::Stock& pile){
+        const auto centre=Yard::Point(pile.x,pile.z);
+        const int n=int(std::ceil(pile.radius/Cell))+1;
+        std::set<Key> owners;
+        for(int i:{-1,0,1})for(int j:{-1,0,1})
+            owners.insert(Locate(Yard::Point(pile.x+i*pile.radius,pile.z+j*pile.radius)));
+        for(auto key:owners){
+            auto& r=*Ensure(key);
+            const auto mid=r.patch.Key(r.Local(surface_.body.center+centre));
+            for(int j=-n;j<=n;++j)for(int i=-n;i<=n;++i){
+                const Matter::SoilCellKey k{mid.x+i,mid.y+j};
+                const double t=(r.Radial({(k.x+.5)*Cell,(k.y+.5)*Cell})-centre).Length()/pile.radius;
+                if(t<1.)r.patch.PlaceStock(k,Yard::Column(pile,t));
+            }
+            working_.insert(key);
+        }
     }
     void Target(size_t slot,std::optional<WorldPoint> p){
         auto& old=ahead_[slot];
@@ -555,7 +799,8 @@ private:
         samples_={};nextProbe_=0;
     }
     bool Idle(const std::shared_ptr<Region>& r)const{
-        return r.get()!=active_&&r.use_count()==1&&r->mobility.Parcels().empty()&&
+        const long owners=BridgeTrial::Road(r->key.layer)?2:1;
+        return r.get()!=active_&&r.use_count()==owners&&r->mobility.Parcels().empty()&&
                !r->mobility.ActiveCells()&&!r->patch.PendingMobility();
     }
     void Prune(){
@@ -569,7 +814,32 @@ private:
     }
 public:
     EarthSoilAdmission(const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true)
-        :atlas_(atlas),surface_(surface),enableTiming_(enableTiming){}
+        :atlas_(atlas),surface_(surface),enableTiming_(enableTiming){
+        if(Sweni::visit)support_=std::make_shared<Sweni::Support>(surface_);
+    }
+    const Planet& Body()const{return surface_.body;}
+    void InstallYard(){
+        if(BridgeTrial::enabled){
+            const auto install=[&](BridgeTrial::Layer layer){
+                auto key=Locate(BridgeTrial::Frame(surface_.body,layer).up*Planet::Radius);
+                key.layer=layer;
+                auto* region=Ensure(key);
+                if(BridgeTrial::Road(layer))region->SeedRoad();
+                else region->SeedSurface();
+                working_.insert(key);
+                return regions_.at(key);
+            };
+            cut_=install(BridgeTrial::Layer::Cut);
+            deck_=install(BridgeTrial::Layer::Deck);
+            tunnel_=install(BridgeTrial::Layer::Tunnel);
+            hill_=install(BridgeTrial::Layer::Hill);
+            for(size_t i=0;i<road_.size();++i)road_[i]=install(BridgeTrial::RoadCharts[i]);
+            return;
+        }
+        for(const auto& stock:Yard::Stocks)InstallStock(stock);
+        InstallStock(Yard::Quarry);InstallStock(Yard::Backfill);
+    }
+    const Sweni::Support* SweniGround()const{return support_.get();}
     TraceStats TakeTraceStats(){return std::exchange(stats_,{});}
     bool TraceTiming()const{return enableTiming_;}
     size_t PreparedRegions()const{
@@ -627,7 +897,7 @@ private:
             return;
         }
         const auto p=Unit(point-surface_.body.center)*Planet::Radius;
-        if(KenoMode==KenoPass::Works){
+        if(KenoMode==KenoPass::Works&&(p-KenogamiSurvey::Works().center).Length()<100.){
             const auto& w=KenogamiSurvey::Works();
             const auto v=p-w.center;
             const RiverReach::Point here{Dot(v,w.along),Dot(v,w.across)};
@@ -723,16 +993,16 @@ private:
         flow.inflowScale=basin_.Scale(lastSite_->axis,true);
         flow.Advance(dt,dryingRate);
     }
-    Region* Activate(WorldPoint point,double height){
+    Region* Activate(WorldPoint point,double height,BridgeTrial::Layer previous=BridgeTrial::Layer::Planet){
         active_=nullptr;
         const auto rel=point-surface_.body.center;
         if(std::isfinite(height)&&EarthMatter::Technical(rel,atlas_)){
-            const auto key=Locate(rel);
+            const auto key=SupportKey(point,previous);
             if(Prepared(key)&&!working_.contains(key))++reused_;
             active_=Ensure(key);
             working_.insert(key);
         }
-        if(!landing_&&KenoMode!=KenoPass::Beach)SelectRiver(point,height);
+        if(!landing_&&KenoMode!=KenoPass::Beach&&(!active_||active_->key.layer==BridgeTrial::Layer::Planet))SelectRiver(point,height);
         Prune();return active_;
     }
 public:
@@ -750,7 +1020,7 @@ public:
         // Acquire() can also have selected a different chart for a vehicle.
         const auto rel=viewer-surface_.body.center;
         const bool valid=rel.Length()>0.&&EarthMatter::Technical(rel,atlas_);
-        if(opticsChanged||!lastProbe_||delta>=2.||valid!=bool(active_)||(valid&&active_&&Locate(rel)!=active_->key)){
+        if(opticsChanged||!lastProbe_||delta>=2.||valid!=bool(active_)||(valid&&active_&&SupportKey(viewer)!=active_->key)){
             lastProbe_=viewer;
             clearance_=Clearance(viewer);
             Activate(viewer,clearance_);
@@ -798,8 +1068,37 @@ public:
         active_->FillLeaf(key,*leaf);
         return leaf;
     }
-    std::shared_ptr<Region> Acquire(WorldPoint point){
-        auto* region=Admit(point);
+    std::shared_ptr<Region> AcquireChassis(WorldPoint p,BridgeTrial::Layer previous){
+        const auto rel=p-surface_.body.center;
+        if(Canada::touring&&Canada::Approach(Canada::At(rel))){
+            auto k=Locate(rel);k.layer=BridgeTrial::Layer::Route;
+            Ensure(k);working_.insert(k);
+            return regions_.at(k);
+        }
+        return Acquire(p,previous);
+    }
+    bool Supports(const Region& region,WorldPoint p)const{
+        if(Canada::touring){
+            const auto rel=p-surface_.body.center;
+            auto k=SupportKey(p);
+            if(Canada::Approach(Canada::At(rel)))k.layer=BridgeTrial::Layer::Route;
+            return k==region.key;
+        }
+        return region.Owns(region.Local(p));
+    }
+    std::shared_ptr<Region> AcquireGround(WorldPoint tangent){
+        if(Canada::touring){
+            const auto s=Canada::At(tangent-surface_.body.center);
+            if(Canada::Formed(s)){
+                const double level=s.Layered()?s.height:Canada::Terrain(s).surface;
+                return Acquire(surface_.body.center+surface_.body.Up(tangent)*(Planet::Radius+level));
+            }
+        }
+        const auto ground=surface_.RadialContact(tangent);
+        return ground?Acquire(*ground):nullptr;
+    }
+    std::shared_ptr<Region> Acquire(WorldPoint point,BridgeTrial::Layer previous=BridgeTrial::Layer::Planet){
+        auto* region=Activate(point,Clearance(point),previous);
         return region?regions_.at(region->key):nullptr;
     }
     // CAPACITES spray packets, with positions in the permanent Earth frame.
@@ -850,6 +1149,11 @@ public:
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
+            if(BridgeTrial::Road(key.layer)&&!region->mobility.ActiveCells()&&
+                !region->patch.PendingMobility()&&region->mobility.Parcels().empty()){
+                region->patch.AdvanceTime(dt);
+                continue;
+            }
             region->Tick(dt);
             WheelWater(*region,dt);
             stats_.passiveCells+=region->mobility.LastWork();
@@ -893,6 +1197,58 @@ public:
         }
         return out;
     }
+    void Migration(double seconds,unsigned count){
+        traffic_->seconds=std::max(traffic_->seconds,seconds);
+        traffic_->count=count;
+    }
+    // A two-toed contact uses the same pressure, root work and volume transfer
+    // law as the vehicle treads. Never relocate the player's active soil chart.
+    bool Hoof(WorldPoint point,WorldPoint forward,WorldPoint across,double load,double duration){
+        const auto key=Locate(point-surface_.body.center);
+        auto* region=Ensure(key);
+        working_.insert(key);
+        auto& patch=region->patch;
+        bool touched=false;
+        for(double sign:{-1.,1.})for(double longitudinal:{-.052,.052}){
+            const auto p=region->Local(point+across*(sign*.061)+forward*longitudinal);
+            if(!region->Owns(p))continue;
+            const auto k=patch.Key(p);
+            const auto edge=region->Local(point+across*(sign*.182)+forward*longitudinal);
+            if(!region->Owns(edge))continue;
+            const auto dst=patch.Key(edge);
+            if(k==dst)continue;
+            Matter::SoilContactState state{};
+            const auto contact=patch.Contact(Matter::ReceptionMud,k,state,load*.25,.008,
+                {-.24*Dot(forward,region->east),-.24*Dot(forward,region->north)},duration);
+            const double depth=std::clamp(contact.sinkageM*.38,0.,.061);
+            const double remaining=std::max(0.,.095+patch.SurfaceDelta(k));
+            if(depth>0.&&remaining>0.)patch.Transfer({{k,dst,std::min(depth,remaining),true}});
+            touched=true;
+        }
+        return touched;
+    }
+    // One weight-bearing pad or digit. Split the large pads across the
+    // existing ten-centimetre cells and conserve the displaced volume.
+    void Paw(WorldPoint point,WorldPoint forward,WorldPoint across,double load,double width){
+        const auto key=Locate(point-surface_.body.center);
+        auto* region=Ensure(key);working_.insert(key);
+        auto& patch=region->patch;
+        const int n=width>.31?4:width>.155?2:1;
+        double area=std::max(.001,width*width*.785)/(n*n);
+        for(int i=0;i<n;++i)for(int j=0;j<n;++j){
+            double x=((i+.5)/n-.5)*width,z=((j+.5)/n-.5)*width;
+            const auto p=region->Local(point+forward*x+across*z);
+            const auto edge=region->Local(point+forward*x+across*((z<0.?-1.:1.)*(width*.5+.115)));
+            if(!region->Owns(p)||!region->Owns(edge))continue;
+            const auto k=patch.Key(p),dst=patch.Key(edge);if(k==dst)continue;
+            Matter::SoilContactState state{};
+            auto response=patch.Contact(Matter::ReceptionMud,k,state,load/(n*n),area,
+                {-.18*Dot(forward,region->east),-.18*Dot(forward,region->north)},.18);
+            const double depth=std::min(std::clamp(response.sinkageM*.45,0.,.079),
+                std::max(0.,.135+patch.SurfaceDelta(k)));
+            if(depth>0.)patch.Transfer({{k,dst,depth,true}});
+        }
+    }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
         auto* region=Admit(point);
         if(!region)return false;
@@ -909,7 +1265,7 @@ public:
     std::optional<WorldPoint> Floor(WorldPoint world)const{
         const auto rel=world-surface_.body.center;
         if(!EarthMatter::Technical(rel,atlas_))return {};
-        const auto it=regions_.find(Locate(rel));if(it==regions_.end())return {};
+        const auto it=regions_.find(SupportKey(world));if(it==regions_.end())return {};
         const auto& r=*it->second;const auto p=r.Local(world);
         if(!r.Owns(p))return {};
         return r.Position(p,r.soil.Height(p));

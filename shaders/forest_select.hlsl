@@ -21,8 +21,9 @@ cbuffer ForestFrame : register(b0){
     uint4 ptlas; // variant count, first grass group, partitions, serial
     float4 flora; // affected stride, source group count, fern and fruit densities
     uint4 changedFixedFrom[8]; // lowest changed variant+1 per model, zero if unchanged
-    uint4 changedMergedModels; // x: models whose merged cut/address changed
+    uint4 changedMergedModels; // x: changed models, y: groups with traversal nodes
     float4 fogAir,fogOptics; // same spherical extinction as primary rays
+    float4 herdX,herdZ,herdClock;
 };
 StructuredBuffer<Geometry> geos : register(t0);
 StructuredBuffer<Node> nodes : register(t1);
@@ -45,7 +46,7 @@ RWStructuredBuffer<uint> mergedDemand : register(u8); // group-word major, parti
 RWStructuredBuffer<uint> grassMerged : register(u9);
 uint GrassWords(){return asuint(flora.x)-1u;}
 uint GrassBase(float slot){return (uint(slot)-1u)*(GrassWords()+asuint(flora.y));}
-uint DemandWords(){return (counts.z+31u)/32u;}
+uint DemandWords(){return (changedMergedModels.y+31u)/32u;}
 uint DemandIndex(uint partition,uint word){return word*ptlas.z+partition;}
 
 StructuredBuffer<float3> renderCenters:register(t7);
@@ -103,7 +104,21 @@ void ForestPartitionSetup(uint3 tid:SV_DispatchThreadID){
     // the usual geometric movement margin remains in force.
     bool classify=params.z!=0||params.w!=0||(p.state.x&PartitionDirty)!=0||
         moved||publicationChanged||fogChanged;
-    if(!classify)return;
+    if(!classify){
+        // Wind changes transforms, not the result of the previous MG2 cut.
+        // Send grass blocks to PTLAS without touching demand, CLOD or BLAS.
+        const bool grass=p.demand[GrassModel]!=0u||(p.range.w&(1u<<GrassModel))!=0u||
+                         (p.state.x&PartitionGrassDemand)!=0u;
+        if(herdClock.z!=0.f&&grass&&liveCount!=0u){
+            const uint spans=(slotCount+255u)/256u;
+            uint firstWind;InterlockedAdd(dispatchArgs[0],spans*2u,firstWind);
+            for(uint w=0u;w<spans;++w){
+                uint start=w*256u;
+                activeBlocks[firstWind/2u+w]=uint4(p.range.x+start,min(256u,slotCount-start),id,Invalid);
+            }
+        }
+        return;
+    }
     partitions[id].range.z=ptlas.w;
     partitions[id].range.w=0;
     [unroll] for(uint m=0;m<ModelSlots;++m)partitions[id].demand[m]=0;
@@ -310,6 +325,7 @@ void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     const uint flatGroup=group.x+65528u*group.y;
     if(flatGroup>=dispatchShape[3])return;
     uint4 b=activeBlocks[flatGroup/2u];
+    if(b.w==Invalid)return; // transform-only block, uniform across this group
     uint offset=(flatGroup%2u)*128u+lane;
     if(lane<ModelSlots)localDemand[lane]=0;
     if(lane==0){
@@ -361,7 +377,7 @@ void ForestPartitionAggregate(uint3 tid:SV_DispatchThreadID){
 }
 [numthreads(128,1,1)]
 void ForestResolveMergedDemand(uint3 tid:SV_DispatchThreadID){
-    uint g=tid.x;if(g>=counts.z)return;
+    uint g=tid.x;if(g>=changedMergedModels.y)return;
     if((groupDemand[counts.z+g/32u]&(1u<<(g%32u)))!=0)
         InterlockedMax(groupDemand[g],1u);
 }

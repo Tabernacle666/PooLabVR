@@ -113,6 +113,8 @@ struct FrameInput {
     bool skyMoonless{};
     bool pauseFrame{}; // menu owns this input frame, even on the closing gesture
     double faunaTime{-1.},floraTime{};
+    double herdTime{};bool herdPaused{},lamarActive{};
+    unsigned faunaStation{};bool faunaTravel{};
     float cropDormancy{};
     double worldTime{-1.}; // virtual simulation clock; XR timestamps remain real
     uint32_t organicTubeMode{}; // 0 off, 1 aperture, 2 interior
@@ -166,6 +168,8 @@ struct MicroLight {XMFLOAT3 position{};float range{.75f};XMFLOAT3 color{1,1,1};f
 inline constexpr uint32_t MicroLightCapacity=32u;
 struct RenderOriginRange {size_t first{},end{};WorldPoint origin{};};
 struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;std::vector<MicroLight> microLights; XMFLOAT4 lightbeamOptics{},lightbeamAim{}; float shuttleAirImpurity{}; XMFLOAT4 shuttleBeamTuning{}; std::array<uint32_t,128> lightbeamHeat{};XMFLOAT3 shuttleOrigin{},roadOrigin{};XMFLOAT3 lampOffsets[2]{},roadLamp{};uint32_t roadLampNode{Invalid};
+    std::array<uint32_t,64> gt94Map{};
+    std::array<float,6> tyreHeat{}; // per vehicle, indexed by garage identity
     // Transient origin ranges follow append order; authored asset records stay unchanged.
     std::vector<RenderOriginRange> localOrigins;
     void AttachOrigin(size_t index,WorldPoint origin){

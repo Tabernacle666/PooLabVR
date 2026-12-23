@@ -289,7 +289,7 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
             }
         }
         if(!capture&&!f.headLockedDiagnostic)eye=eye+f.input.trackingResidual;
-        if(!capture&&f.headLockedDiagnostic&&PlanetBenchmarkKm>0.)eye=eye+f.input.headResidual;
+        if(!capture&&f.headLockedDiagnostic&&(PlanetBenchmarkKm>0.||f.input.faunaTravel))eye=eye+f.input.headResidual;
         f.worldEyes[i]=eye;f.worldEyesValid=true;
     }
     if(f.immersionObservation.valid)
@@ -303,7 +303,7 @@ void XR::EndFrame(const XRFrame& f){
     // Live A/B of compositor depth reprojection. Native color, depth,
     // MG2, DLSS, pose and swapchain ownership remain unchanged.
     const bool depthKey=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
-    if(((depthKey&&!depthReprojectionKeyHeld_)||f.toggleCompositionDepth)&&live){
+    if(depthKey&&!depthReprojectionKeyHeld_&&live){
         submitCompositionDepth_=!submitCompositionDepth_;
         char line[256];std::snprintf(line,sizeof(line),
             "xr_depth_ab frame=%llu submit_depth=%u fresh=%u fresh_total=%llu reused_total=%llu\r\n",

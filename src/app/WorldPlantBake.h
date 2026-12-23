@@ -64,7 +64,7 @@ public:
            !add(atmosphere.treeMax)||!add(atmosphere.firShare)||!add(atmosphere.spruceShare)||
            !add(ReceptionGrid::Spacing)||!add(ReceptionGrid::RoadHalf))return {};
         if(EarthFreeRoam()){
-            constexpr char earthRecipe[]="TERRE5-slope-grass-v6-keno-broadleaf";
+            constexpr char earthRecipe[]="TERRE5-v7-keno-canada-sweni-lamar-broadleaf";
             if(!hash.Add(earthRecipe,sizeof(earthRecipe))||!add(PlanetComposition)||!add(KenoMode)||!add(ActiveEarthAtlas->Fingerprint())||(ActiveEarthRoadMask&&!add(ActiveEarthRoadMask->fingerprint)))return {};
         }
         if(!ReceptionHasGrass()){constexpr char noGrass[]="no-grass";if(!hash.Add(noGrass,sizeof(noGrass)))return {};}

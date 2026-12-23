@@ -180,7 +180,7 @@ struct MunicipalDynamics : TractorChassis {
             ground[i]=region.soil.Height(p)+tyre.staticDeflection-deflection[i];
             const double chord=2.*sqrt(deflection[i]*(2.*tyre.radius-deflection[i]));
             double length=chord,grip=.86;
-            if(h.thicknessM>.001){
+            if(h.thicknessM>.001&&!region.patch.Sealed(key)){
                 const auto m=region.patch.BearingMaterial(h,Matter::ReceptionMud);
                 const auto& mix=Matter::SoilPatch::ActiveHistory(h);
                 const auto b=Matter::SolveSoilBearing(m,mix,n,tyre.radius,tyre.width,chord);
@@ -196,10 +196,10 @@ struct MunicipalDynamics : TractorChassis {
             const Matter::Tangent2 velocity{sin(yaw)*along+cos(yaw)*across,cos(yaw)*along-sin(yaw)*across};
             const double rolling=velocity.x*dx+velocity.y*dz;
             const double peripheral=(lock[fore?0:2]?speed:rolling)+(mobile?slipSpeed[i]:0.);
-            bool soft=h.thicknessM>0.;
+            bool soft=h.thicknessM>0.&&!region.patch.Sealed(key);
             if(!soft)for(double u:{-.5,.5})for(double v:{-.5,.5}){
                 const auto k=region.patch.Key({p.x+u*length*dx+v*tyre.width*dz,p.y+u*length*dz-v*tyre.width*dx});
-                soft|=region.patch.Read(k).thicknessM>0.;
+                soft|=region.patch.Read(k).thicknessM>0.&&!region.patch.Sealed(k);
             }
             Matter::SoilWheelResult contact{};
             if(soft){

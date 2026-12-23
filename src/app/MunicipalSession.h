@@ -17,6 +17,7 @@ class MunicipalSession {
     std::array<std::array<uint32_t,10>,9> lines{};
     uint32_t root{},frontFill{},rearFill{},firstMaterial{};
     using Mix=Matter::SoilHistory;
+public:
     static std::array<float,3> MatterColor(const Mix& h){
         const double mud=std::max(0.,1.-h.snowFraction-h.grassFraction-h.mossFraction-
                                         h.sandFraction-h.dryEarthFraction-h.gravelFraction);
@@ -30,6 +31,7 @@ class MunicipalSession {
                 channel(.91,.31,.51,.40,.17,.31,.085,.137),
                 channel(.94,.065,.045,.23,.085,.30,.045,.078)};
     }
+private:
     inline static constexpr auto palette=[]{
         std::array<Mix,8> colors{};
         colors[1].forgivingMudFraction=1.;colors[2].grassFraction=1.;
@@ -149,13 +151,14 @@ class MunicipalSession {
         Ram(8,d.Swing(d.D().Arm(-.465,-.208,d.stick)),d.Swing(d.E().Arm(-.33,-.141,d.curl)));
     }
     void SelectGround(){
-        if(!ActivePlanetSoil||(region&&region->Owns(region->Local(origin))))return;
+        if(!ActivePlanetSoil||(region&&ActivePlanetSoil->Supports(*region,origin)))return;
         const bool first=!region;
-        auto next=ActivePlanetSoil->Acquire(origin);
+        auto next=ActivePlanetSoil->AcquireChassis(origin,region?region->key.layer:BridgeTrial::Layer::Planet);
         if(!next){d.speed=0.;region.reset();return;}
         region=std::move(next);
         east=region->east;north=region->north;up=region->up;
-        d.Locate(*region,origin,heading,home,parkForward,first);
+        const auto base=BridgeTrial::enabled?depot-parkRight*D::RackRight:home;
+        d.Locate(*region,origin,heading,base,parkForward,first);
         origin=region->Position({d.x,d.z},d.height);
     }
     void Simulate(MunicipalCommand command,double dt){
@@ -167,7 +170,7 @@ class MunicipalSession {
             d.Step(*region,command,dt/count,ActivePlanetSoil);
             origin=region->Position({d.x,d.z},d.height);
             heading=east*sin(d.yaw)+north*cos(d.yaw);
-            if(!region->Owns({d.x,d.z})){
+            if(!ActivePlanetSoil->Supports(*region,origin)){
                 SelectGround();
                 if(!region)break;
             }
@@ -240,6 +243,11 @@ public:
         east=parkRight=KenogamiSurvey::BankRight(up,heading);
         // Keep the unattached implements off the reversing lane.
         depot=surface.RadialContact(home+parkRight*D::RackRight).value_or(home+parkRight*D::RackRight);
+        if(BridgeTrial::enabled){
+            // Park unused implements on the bank instead of in the quad lane.
+            const auto rack=surface.body.center+BridgeTrial::Frame(surface.body,BridgeTrial::Layer::Fill).Point(-10.,-11.);
+            depot=surface.RadialContact(rack).value_or(rack);
+        }
         SelectGround();
         if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(depot))depot=*floor;
         Animate();
@@ -265,10 +273,23 @@ public:
         world=world*XMMatrixTranslation(-low.x,-low.y,-low.z)*XMMatrixTranspose(Orientation())*Axes(parkRight,surface.body.Up(home),parkForward);
         anchor=depot;return true;
     }
+    // The wheel is hand-steered. Only unclaimed axes of the left stick
+    // control the orbit. The right stick always belongs to the hydraulics.
+    XMFLOAT2 OrbitInput(FrameInput& f)const{
+        const auto& a=StandardVrActions();
+        if(d.flipped||d.seat!=0.||f.Down(a.gravity,0)||f.Down(a.vehicleRearBrake,1))return {};
+        auto stick=f.Vector(a.move);
+        if(d.box)stick.y=0.f;
+        return stick;
+    }
+    bool OnTunnelRoad()const{return region&&region->key.layer==BridgeTrial::Layer::Tunnel;}
+    const RiderCamera& ViewAnchor()const{return camera;}
+    double ViewSpeed()const{return d.speed;}
     WorldPoint WorldSeat()const{return origin+up*1.76-heading*.592;}
     XMFLOAT3 SeatPosition()const{auto p=WorldSeat();return {float(p.x),float(p.y),float(p.z)};}
     std::array<GrassWheel,4> GrassWheels()const{
         std::array<GrassWheel,4> wheels{};
+        if(region&&region->key.layer==BridgeTrial::Layer::Tunnel)return wheels;
         const auto heading=TransformDirection({0,0,d.speed<0.?-1.f:1.f},Orientation());
         for(int i=0;i<4;++i){
             const auto tyre=i<2?D::frontTyre:D::rearTyre;
@@ -328,8 +349,7 @@ public:
             Simulate({driving&&!tools&&!cab?controls.steering:double(l.x),l.y,r.x,r.y,
                 f.Analog(a.secondary,1),f.Analog(a.primary,0),change,tools,cab},dt);
         }else controls.Reset();
-        const auto look=XMMatrixRotationRollPitchYaw(float(controls.pitch),float(controls.yaw),0.f);
-        const auto local=Mounted()?camera.Local(0,0)*look*XMMatrixTranslation(0,2.27f,0)*Seat():camera.Local(1.58f,0)*XMMatrixTranslation(-1.58f,0,-.54f);
+        const auto local=Mounted()?camera.Local(0,0)*XMMatrixTranslation(0,2.27f,0)*Seat():camera.Local(1.58f,0)*XMMatrixTranslation(-1.58f,0,-.54f);
         View(f,local,out);
         if(raw)f.head=FromMatrix(Matrix(*raw)*XMLoadFloat4x4(&out));
         f.trackingRevision=camera.Revision();

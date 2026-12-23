@@ -185,13 +185,12 @@ HitFeedback ApplyFeedback(const Cuts& cuts,Residency& residency,std::span<const 
     residency.CompleteDemand(requests);
     feedback.cutChanged=hitCut!=requests;
     hitCut=requests;
-    // Keep precisely the live/pending interactive references alive. Also
-    // prefetch state alternatives for the source groups MG2 has requested,
-    // so a first tire hit need not start admission from an empty palette.
+    // An upright source does not need its combinatorial crush palette.
+    // PublishGrass holds the selected and pending recipes. CompleteDemand
+    // retains the coarse contact palette even on the first frame of a hit.
     Check(liveInteractiveGroups.empty()||liveInteractiveGroups.size()==requests.size(),"interactive residency demand size");
     for(uint32_t g=0;g<requests.size();++g){
-        const auto source=residency.AuxiliaryOrigin(g);
-        if(source!=Invalid&&hitCut[source])requests[g]=1;
+        if(residency.AuxiliaryOrigin(g)!=Invalid)requests[g]=0;
         if(!liveInteractiveGroups.empty()&&liveInteractiveGroups[g])requests[g]=1;
     }
     residency.CompleteDemand(requests);

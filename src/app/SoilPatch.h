@@ -188,8 +188,21 @@ private:
     std::function<FieldMaterial(int64_t,int64_t)> fieldProvider_;
     std::function<FieldMaterial(SoilCellKey)> cellProvider_;
     // Negative values leave the original field recipe untouched.
+    std::function<double(SoilCellKey)> marshDepth_;
+    // Cumulative root work, expressed as a fraction of the fracture energy.
+    // The provider integrates traffic in space and time, not per rendered frame.
+    std::function<double(SoilCellKey)> traffic_;
     std::function<double(SoilCellKey,bool)> river_;
+    std::function<double(SoilCellKey)> standingWater_;
+    // Procedural equivalent of SeedStock. Never allocate an edited column
+    // or a mobility job for undisturbed fill. The callback takes metres.
+    std::function<double(Tangent2)> gravelStock_;
     void ConditionBed(SoilCellKey k,SoilColumn& c)const{
+        if(traffic_&&c.rooted&&c.cover==SoilCover::Grass){
+            const double fracture=ContactRoot(c.cover).fractureJm2;
+            c.coverWorkJm2=std::max(c.coverWorkJm2,traffic_(k)*fracture);
+            if(c.coverWorkJm2>=fracture)c.rooted=false;
+        }
         if(!river_||!c.layered||c.thicknessM<=c.looseM)return;
         const double wet=river_(k,true);
         if(wet<0.)return;
@@ -241,7 +254,7 @@ private:
         // Three 10 cm cells over rigid support. Once exposed, the base
         // uses ordinary firm tyre friction without a second mobile layer.
         case FieldMaterial::PlanetMud:c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
-        case FieldMaterial::PlanetMarsh:c.thicknessM=.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
+        case FieldMaterial::PlanetMarsh:c.thicknessM=marshDepth_?marshDepth_(k):.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
         case FieldMaterial::PlanetSand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
         case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.60;c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
@@ -259,6 +272,13 @@ private:
             c.thicknessM=(m==FieldMaterial::GrassFatal||m==FieldMaterial::GrassSand||m==FieldMaterial::GrassMud?BedDepth(bed):.15)+c.coverM;
             if(m==FieldMaterial::SnowGrass){c.looseM=c.overburdenM=.25;c.looseHistory.snowFraction=1.;c.thicknessM+=.25;}
             break;
+        }
+        if(gravelStock_&&(m==FieldMaterial::Dry||m==FieldMaterial::Asphalt)){
+            const double depth=gravelStock_({(k.x+.5)*cellM_,(k.y+.5)*cellM_});
+            if(depth>0.){
+                c.thicknessM=.15;c.history=BedHistory(Bed::Dry);
+                AddTo(c,{depth,BedHistory(Bed::Gravel)});
+            }
         }
         return c;
     }
@@ -342,6 +362,7 @@ private:
         DrainSoilHistory(c.history,timeS_);DrainSoilHistory(c.looseHistory,timeS_);return c;
     }
     unsigned SurfaceKindOf(SoilCellKey key,const SoilColumn& c)const{
+        if(Sealed(key))return 9u;
         if(c.thicknessM<=0.)return (HasField()?IsAsphalt(key):(IsPool(key)||IsAsphalt(key)))?9u:3u;
         const auto& h=ActiveHistory(c);
         if(h.snowFraction>=.5)return 8u;
@@ -456,6 +477,13 @@ public:
         if(fieldProvider_)return fieldProvider_(x,z);
         return (*fieldMap_)[size_t(z*fieldWidth_+x)];
     }
+    void BindGravelStock(std::function<double(Tangent2)> stock){gravelStock_=std::move(stock);}
+    bool Sealed(SoilCellKey k)const{
+        return gravelStock_&&IsAsphalt(k)&&!HasEditedColumn(k);
+    }
+    void SetTraffic(std::function<double(SoilCellKey)> f){traffic_=std::move(f);}
+    void SetMarshDepth(std::function<double(SoilCellKey)> f){marshDepth_=std::move(f);}
+    void BindStandingWater(std::function<double(SoilCellKey)> depth){standingWater_=std::move(depth);}
     void BindRiver(std::function<double(SoilCellKey,bool)> sample){river_=std::move(sample);}
     FieldMaterial FieldAt(SoilCellKey k)const noexcept{
         if(river_&&river_(k,true)>=0.)return FieldMaterial::PlanetMud;
@@ -478,7 +506,13 @@ public:
         // A river chart already supplies the physical bed and both banks.
         // Do not lower them again by the atlas water film.
         if(river_&&river_(Key({x,z}),false)>=0.)return 0.;
-        if(nativeRelief_)return FieldAt(Key({x,z}))==FieldMaterial::Water?-EarthFilmDepth():0.;
+        if(nativeRelief_){
+            if(gravelStock_){
+                const auto fill=gravelStock_({x,z});
+                if(fill>0.)return fill;
+            }
+            return FieldAt(Key({x,z}))==FieldMaterial::Water?-EarthFilmDepth():0.;
+        }
         x/=FieldTileM;z/=FieldTileM;
         const auto ix=int64_t(std::floor(x)),iz=int64_t(std::floor(z));
         const double u=x-ix,v=z-iz,a=FieldCorner(ix,iz),d=FieldCorner(ix+1,iz+1);
@@ -513,6 +547,7 @@ public:
     }
     double WaterDepth(SoilCellKey k)const{
         if(river_)if(const double depth=river_(k,false);depth>=0.)return depth;
+        if(standingWater_)if(const auto depth=standingWater_(k);depth>=0.)return depth;
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;
     }
@@ -647,7 +682,7 @@ public:
         SoilContactState& contact, double normalN, double areaM2,
         Tangent2 slipMps, double dt) {
         const auto c = Read(key);
-        if (c.thicknessM <= 0. || normalN <= 0. || areaM2 <= 0.) {
+        if (c.thicknessM <= 0. || Sealed(key) || normalN <= 0. || areaM2 <= 0.) {
             contact = {}; return {};
         }
         auto& column = Edit(key);
@@ -706,6 +741,10 @@ public:
     }
     // Initial fill already below repose. The first cut or contact wakes the
     // affected neighbourhood. Never clear pending work from previous edits.
+    void PlaceStock(SoilCellKey k,const SoilColumn& c){
+        if(!InMatterDomain(k)||!IsAsphalt(k)||!edited_.try_emplace(k,c).second)return;
+        surfaceChanges_.insert(k);++surfaceRevision_;
+    }
     void SeedStock(SoilCellKey k,SoilColumn parcel){
         if(parcel.thicknessM<=0.||!InMatterDomain(k))return;
         if(HasEditedColumn(k)){Deposit(k,parcel);return;}

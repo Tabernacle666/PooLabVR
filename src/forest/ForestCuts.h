@@ -60,3 +60,4 @@ struct Population : ForestDeltas, PlantStream {
 };
 PartitionedPopulation BuildPartitions(const Population&,const Cuts&,uint32_t maxPartitions);
 }
+

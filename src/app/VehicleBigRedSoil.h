@@ -378,7 +378,7 @@ public:
                 const auto key=patch_->Key({hub.x+std::cos(f.heading)*supports[i].contactForeM,
                     hub.y+std::sin(f.heading)*supports[i].contactForeM});const auto c=patch_->Read(key);
                 const auto b=Matter::SolveSoilBearing(patch_->BearingMaterial(c,material_),Matter::SoilPatch::ActiveHistory(c),f.normal,Radius(i),f.width,f.length);
-                rest[i]=supports[i].heightM-(c.thicknessM>0.&&!Matter::SoilPatch::PackedGravel(c)?std::max(0.,std::min(Matter::SoilPatch::ActiveDepth(c),b.sinkageM)-(patch_->RootSupports(c)?c.coverCompressionM:c.bearingSetM)):0.);
+                rest[i]=supports[i].heightM-(c.thicknessM>0.&&!patch_->Sealed(key)&&!Matter::SoilPatch::PackedGravel(c)?std::max(0.,std::min(Matter::SoilPatch::ActiveDepth(c),b.sinkageM)-(patch_->RootSupports(c)?c.coverCompressionM:c.bearingSetM)):0.);
             }
             const double rear=(rest[1]+rest[2])*.5;
             const double front=s.fourWheel?(rest[0]+rest[3])*.5:rest[0];
@@ -424,7 +424,7 @@ public:
             Matter::SoilWheelResult r{};
             if(patch_){
                 const auto soil=patch_->Read(key);
-                const bool firmBase=soil.thicknessM<=0.||Matter::SoilPatch::PackedGravel(soil);
+                const bool firmBase=soil.thicknessM<=0.||patch_->Sealed(key)||Matter::SoilPatch::PackedGravel(soil);
                 const auto bearing=firmBase?Matter::SoilBearing{}:Matter::SolveSoilBearing(
                     patch_->BearingMaterial(soil,material_),Matter::SoilPatch::ActiveHistory(soil),normalLoad,Radius(i),f.width,f.length);
                 const double contactLength=bearing.contactLengthM>0.?bearing.contactLengthM:f.length;
@@ -433,9 +433,9 @@ public:
                     f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
                 r=Matter::StepSoilWheel(*patch_,material_,wheel_[i],center,f.heading,
                     contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope);
-                if(s.fourWheel)tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
+                tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
                     Radius(i),contactLength,r.sinkageM,std::abs(along-peripheral)+std::abs(across),
-                    std::abs(along),r.mudLoadN>0.);
+                    std::abs(along),normalLoad>0.);
                 // Compaction work per unit of travel.
                 rolling+=r.mudLoadN*r.sinkageM/((patch_->BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
             }
