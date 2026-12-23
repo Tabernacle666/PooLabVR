@@ -16,7 +16,7 @@ inline constexpr int countBones=21, channels=29;
 inline constexpr int parent[]={-1,0,1,2,0,4,5,1,7,8,0,10,11,1,13,14,3,16,17,18,19};
 inline constexpr const char* names[]={"pelvis","chest","neck","head","thigh.L","shin.L","foot.L","arm.L","forearm.L","hand.L","thigh.R","shin.R","foot.R","arm.R","forearm.R","hand.R","braid1","braid2","braid3","braid4","braid5"};
 inline Vec anchors[9][countBones];
-struct Grip {bool down=false;Vec p{0,0,0};};
+struct Grip {bool down=false;Vec p{0,0,0};btQuaternion q{0,0,0,1};};
 class Puppet {
     btDefaultCollisionConfiguration config;
     btCollisionDispatcher dispatcher{&config};
@@ -26,7 +26,8 @@ class Puppet {
     std::vector<std::unique_ptr<btCollisionShape>> shapes;
     std::vector<std::unique_ptr<btRigidBody>> bodies;
     std::vector<std::unique_ptr<btTypedConstraint>> joints;
-    std::unique_ptr<btPoint2PointConstraint> grab[2];
+    Tr handOffset[2];
+    float savedMass[2]{};
     int held[2]{-1,-1};
     Tr bind[countBones];
     Vec lower[countBones],upper[countBones];
@@ -56,10 +57,21 @@ class Puppet {
     }
     static Vec axis(int pose,int i){return (end(pose,i)-anchors[pose][i]).normalized();}
     void release(int h){
-        if(grab[h])world.removeConstraint(grab[h].get());
-        grab[h].reset();held[h]=-1;
+        if(held[h]<0)return;
+        auto& body=*bodies[held[h]];
+        world.removeRigidBody(&body);
+        Vec inertia(0,0,0);
+        body.getCollisionShape()->calculateLocalInertia(savedMass[h],inertia);
+        body.setCollisionFlags(body.getCollisionFlags()&~btCollisionObject::CF_KINEMATIC_OBJECT);
+        body.setMassProps(savedMass[h],inertia);
+        body.updateInertiaTensor();
+        body.setLinearVelocity({0,0,0});body.setAngularVelocity({0,0,0});
+        world.addRigidBody(&body);
+        body.forceActivationState(DISABLE_DEACTIVATION);
+        held[h]=-1;
     }
-    void pick(int h,Vec p){
+    void pick(int h,const Tr& hand){
+        Vec p=hand.getOrigin();
         int id=-1;float best=.14f;
         for(int i=0;i<countBones;i++){
             const auto& t=bodies[i]->getWorldTransform();
@@ -68,16 +80,19 @@ class Puppet {
             if(distance<best){best=distance;id=i;}
         }
         if(id<0)return;
-        if(frozen&&held[1-h]==id)release(1-h);
+        if(held[1-h]==id)release(1-h);
         held[h]=id;
         auto& b=*bodies[id];
-        grab[h]=std::make_unique<btPoint2PointConstraint>(b,b.getWorldTransform().invXform(p));
-        grab[h]->m_setting.m_impulseClamp=12.f;
-        world.addConstraint(grab[h].get());
+        handOffset[h]=hand.inverse()*b.getWorldTransform();
+        savedMass[h]=1.f/b.getInvMass();
+        world.removeRigidBody(&b);
+        b.setMassProps(0,Vec(0,0,0));
+        b.setCollisionFlags((b.getCollisionFlags()&~btCollisionObject::CF_STATIC_OBJECT)|btCollisionObject::CF_KINEMATIC_OBJECT);
+        b.updateInertiaTensor();
+        world.addRigidBody(&b);
+        b.forceActivationState(DISABLE_DEACTIVATION);
     }
     bool wasDown[2]{};
-    Vec previousHand[2]{{0,0,0},{0,0,0}};
-    int priority=0;
 public:
     bool frozen=false;
     explicit Puppet(int pose){
@@ -163,22 +178,22 @@ public:
     void drop(){bodies[1]->applyCentralImpulse({2,0,5});}
     void step(float dt,const Grip* hands){
         for(int h=0;h<2;h++){
+            const Tr hand(hands[h].q,hands[h].p);
             if(!hands[h].down)release(h);
-            else if(!wasDown[h])pick(h,hands[h].p);
-            if(grab[h]&&(!wasDown[h]||(hands[h].p-previousHand[h]).length2()>.000009f)){
-                priority=h;previousHand[h]=hands[h].p;
-            }
+            else if(!wasDown[h])pick(h,hand);
             wasDown[h]=hands[h].down;
-            if(grab[h]){
-                auto cur=bodies[held[h]]->getWorldTransform()*grab[h]->getPivotInA();
-                Vec d=hands[h].p-cur;
-                grab[h]->setPivotB(cur+d*std::min(1.f,.08f/std::max(.001f,d.length())));
+            if(held[h]>=0){
+                auto& b=*bodies[held[h]];
+                b.setWorldTransform(hand*handOffset[h]);
+                world.updateSingleAabb(&b);
             }
         }
-        if(grab[0]&&grab[1]){
-            for(int h=0;h<2;h++)grab[h]->m_setting.m_impulseClamp=frozen&&priority!=h?2.f:12.f;
-        }else for(auto& g:grab)if(g)g->m_setting.m_impulseClamp=12.f;
-        if(frozen&&!grab[0]&&!grab[1]){stop();return;}
+        // Never solve a constraint between two infinite masses.
+        for(int i=1;i<countBones;i++){
+            const bool both=(held[0]==i&&held[1]==parent[i])||(held[1]==i&&held[0]==parent[i]);
+            joints[i-1]->setEnabled(!both);
+        }
+        if(frozen&&held[0]<0&&held[1]<0){stop();return;}
         world.stepSimulation(std::clamp(dt,0.f,.05f),6,1.f/120);
     }
 };

@@ -9,7 +9,7 @@
 #include <cmath>
 
 namespace OASIS::Social::Review {
-struct Part { uint32_t mesh,material,group; };
+struct Part { uint32_t mesh,material,group,kit; };
 // Published once by BuildStreet before the render thread starts.
 inline std::vector<Part> parts;
 inline std::vector<SceneNode> live;
@@ -17,15 +17,15 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
-        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara11.bin");
+        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara12.bin");
     };
     auto word=[&](){uint32_t x;read(&x,4);return x;};
-    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara11.bin");};
-    check(word()==0x4131314cu);
+    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara12.bin");};
+    check(word()==0x4132314cu);
     auto rigFile=path;rigFile.replace_extension(".rig");
     std::ifstream rig(rigFile,std::ios::binary);
     auto take=[&](void* data,size_t n){check(bool(rig.read(static_cast<char*>(data),std::streamsize(n))));};
-    uint32_t magic;take(&magic,4);check(magic==0x41313152u);
+    uint32_t magic;take(&magic,4);check(magic==0x41323152u);
     for(auto& row:anchors)for(auto& a:row){
         float v[3];take(v,sizeof(v));a=Vec(v[0],v[1],v[2]);
     }
@@ -42,13 +42,14 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     for(;;){
         uint8_t group;read(&group,1);
         if(group==255)break;
-        check(group<4 && parts.size()<256);
+        const unsigned kit=group>>2;group&=3;
+        check(kit<=2&&group<4 && parts.size()<256);
         uint8_t color[4];read(color,4);
         const auto nv=word(),ni=word();
         check(nv && nv<=65535 && ni && ni<=600000 && ni%3==0);
         std::vector<uint16_t> idx(ni);read(idx.data(),ni*2);
         for(auto i:idx)check(i<nv);
-        parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),group});
+        parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),group,kit});
         AssetMaterial material{};
         auto linear=[](uint8_t c){return std::pow(float(c)/255.f,2.2f);};
         material.colorRoughness={linear(color[0]),linear(color[1]),linear(color[2]),color[3]?.34f:.71f};
@@ -98,7 +99,7 @@ struct Controls {
     int pose=0,target=0;
     unsigned mouth=0,locked=0;
     int brow=0;
-    bool limits=true;
+    bool limits=true,classic=false;
     unsigned seed=0x4c415241u;
     float blinkAt=1.65f,browAt=3.f,browMotion=.002f;
     float random01(){seed=1664525u*seed+1013904223u;return float(seed>>8)/16777216.f;}
@@ -140,7 +141,10 @@ struct Controls {
         const unsigned bank=buttons&XINPUT_GAMEPAD_LEFT_SHOULDER?4u:
                             buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER?8u:0u;
         const unsigned held=key<0?0u:(1u+unsigned(key)+bank)%12u;
-        if(pressed&XINPUT_GAMEPAD_START)locked=locked?0u:held;
+        if(pressed&XINPUT_GAMEPAD_START){
+            if(buttons&XINPUT_GAMEPAD_LEFT_SHOULDER)classic=!classic;
+            else locked=locked?0u:held;
+        }
         if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){locked=0;target=0;brow=0;}
         mouth=key<0?locked:held;
     }
@@ -152,7 +156,7 @@ struct Controls {
         if(found)sample(state.Gamepad,now);
         else {prev=0;mouth=locked;target=pose;}
         if(puppet)puppet->step(input.focused?float(dt):0.f,hands);
-        if(input.focused&&(!puppet||!puppet->frozen))phase+=dt;
+        if(input.focused)phase+=dt;
         const float t=float(phase);
         const Vec root=base(pose);
         shift=puppet?puppet->transform(0).getOrigin()-root-Vec(0,.985f,0):Vec(0,0,0);
@@ -197,8 +201,8 @@ struct Controls {
     nlohmann::json snapshot(const FrameInput& in)const{
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
-        J j={{"asset","Lara11"},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+        J j={{"asset","Lara12"},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+             {"outfit",classic?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
@@ -211,6 +215,7 @@ struct Controls {
     }
     void append(RenderScene& scene)const{
         for(const auto& part:parts){
+            if(part.kit&&part.kit!=(classic?2u:1u))continue;
             RenderObject o{};
             o.mesh=part.mesh+(part.group==1?unsigned(pose):part.group==2?mouth:0u);
             o.material=part.material;o.flags=DynamicObject|NoCollision|DeformedObject;

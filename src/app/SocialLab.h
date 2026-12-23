@@ -288,8 +288,8 @@ public:
             const auto& actions=StandardVrActions();
             for(unsigned i=0;i<2;i++){
                 const auto& hand=input.PoseState(actions.handPose,i);
-                auto p=hand.pose.p;
-                grips[i]={input.focused&&hand.tracked&&input.Analog(actions.grab,i)>.38f,Review::Vec(p.x,p.y,p.z)};
+                auto p=hand.pose.p;const auto q=hand.pose.q;
+                grips[i]={input.focused&&hand.tracked&&input.Analog(actions.grab,i)>.38f,Review::Vec(p.x,p.y,p.z),btQuaternion(q.x,q.y,q.z,q.w)};
             }
             review_.update(input,grips,input.time);
         }

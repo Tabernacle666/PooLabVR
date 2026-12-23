@@ -56,11 +56,11 @@ def data(o):
  ob.to_mesh_clear()
  return x,n,f,mi
 palette={'Argile | étude':'b87956','Terre rose':'a64740','Châtain':'301911','Ombre':'1d100e','Reflet':'532e1d','Pupille':'090603','Iris':'6a461b','Porcelaine':'e0dad0','Laiton':'c28f49','Suède':'643e28','Cuir':'372219','Sergé brun':'835131','Ourlet':'633821','Jersey turquoise':'139799','Biais':'096c72','Caoutchouc':'191515','Fil ciré':'ad8156','Langue':'983237','Ivoire':'ebe1cc'}
-out=open('Lara11.bin','wb');out.write(b'L11A')
+out=open('Lara12.bin','wb');out.write(b'L12A')
 # Per-part bindings are shared by every pose and viseme.
 import math
-aux=open('Lara11.rig','wb')
-aux.write(b'R11A')
+aux=open('Lara12.rig','wb')
+aux.write(b'R12A')
 def point(v):
  x,y,z=R.matrix_world@v
  return [-x,z,y]
@@ -111,7 +111,7 @@ def weights(o,x):
   print('eye',o.name,x.mean(0))
  if o.name=='Sourcils':
   w[:]=0;w[np.arange(len(x)),np.where(x[:,0]>0,25,26)]=1
- if o.name.startswith('Tresse'):
+ if o.name.startswith(('Tresse','Attache')):
   print(o.name,x.min(0),x.max(0))
   a=np.clip((1.636-x[:,2])/.098-.5,-1,3.999)
   i=np.floor(a).astype(int);w[:]=0;rows=np.arange(len(x))
@@ -152,7 +152,8 @@ for o in S.objects:
    if m.type=="SUBSURF":m.levels=min(1,m.levels)
  if o.hide_render or o.type not in ['MESH','CURVE'] or o.name=='Plateau' or o in [body,short] or o.name.startswith('MakeHuman'):continue
  g=3 if o.name.startswith(('Semelle','Trépointe','Rangers','Col','Lacet','Œillet')) else 0
- if g==3 or o.name.startswith(('01 |','03 |','Ceinture','Passant','Ardillon','Boucle','Piqûre','Paupières')):continue
+ if o.name.startswith(('01 |','Paupières')):continue
+ if g==3 or o.name.startswith(('03 |','Ceinture','Passant','Ardillon','Boucle','Piqûre')):g+=8
  D=data(o)
  if o.name.startswith('Eye.'):D[3][:]=0
  if g==3 and o.name=='Semelle':print('sole',D[0].min(0))
@@ -183,7 +184,7 @@ a0=a
 palette.update(Coton='eeeae1',Lid='bd835f',Cils='281814')
 # Clip the cotton pattern on the rest surface. Barycentric edge points and
 # transferred four-bone weights stay attached across all seated samples.
-def garment(field,group):
+def garment(field,group,tag,kit,gap):
  ids={};verts=[];faces2=[];edge=[]
  def add(i,j):
   if field[i]>=0 and field[j]>=0:j=i
@@ -203,21 +204,30 @@ def garment(field,group):
  for k in range(4):W[np.arange(len(x)),bodyweights[:,k]]=bodyweights[:,k+4]
  W=interp(W);idx=np.argsort(-W,axis=1)[:,:4];w=np.take_along_axis(W,idx,axis=1)
  skin=np.column_stack((idx,np.rint(255*w/w.sum(1)[:,None]))).astype('u1')
+ # Return each hem to the surface instead of leaving an open shell.
+ boundary=np.unique(np.sort(np.concatenate([F[:,[0,1]],F[:,[1,2]],F[:,[2,0]]]),axis=1),axis=0,return_counts=True)
+ edges=boundary[0][boundary[1]==1];rim=np.unique(edges);inside=np.zeros(len(A),int)
+ inside[rim]=np.arange(len(rim))+len(A)
+ side=np.vstack((np.column_stack((edges,inside[edges[:,1]])),np.column_stack((edges[:,0],inside[edges[:,1]],inside[edges[:,0]]))))
+ shell=np.vstack((F,side))
+ skin=np.vstack((skin,skin[rim]))
  ds=[]
  for pos,norm,_,_ in (legs if group else legs[:1]):
-  N=interp(norm);V=interp(pos)+N*np.where((A!=B)[:,None],.0034,.00225)
+  N=interp(norm);surface=interp(pos);V=surface+N*gap
   u,v,h=V.T
   if group==0:
-   # Bridge under tension across the sternum.
-   blend=np.clip((.088-np.abs(u))/.070,0,1)*np.clip((-v-.05)/.04,0,1)
-   front=np.interp(h,[1.24,1.27,1.30,1.33,1.36,1.4,1.44],[.102,.158,.201,.219,.203,.158,.114])
-   V[:,1]-=np.maximum(0,front+v)*blend
+   # Limited fabric tension at the centre, fading before the neckline.
+   tension=np.exp(-(u/.046)**2)*np.clip((-v-.045)/.05,0,1)
+   tension*=np.clip((h-1.25)/.04,0,1)*np.clip((1.403-h)/.045,0,1)
+   V[:,1]-=tension*(.022 if kit==8 else .011)
+  if kit==8:
+   folds=.0013*(1+np.sin(280*h+37*np.abs(u)+14*v))
+   V+=N*folds[:,None]*np.exp(-((h-(.931 if group else 1.266))/.049)**2)[:,None]
   normals=np.zeros_like(V);cross=np.cross(V[F[:,1]]-V[F[:,0]],V[F[:,2]]-V[F[:,0]])
   for k in range(3):np.add.at(normals,F[:,k],cross)
   N=normals/np.maximum(1e-10,np.linalg.norm(normals,axis=1)[:,None])
-  ds.append((V,N,F,np.zeros(len(F),int)))
- write(group,body,ds,np.ones(len(F),bool),skin,'Coton')
- return (field[f].min(1)>.003)
+  ds.append((np.vstack((V,surface[rim]-.0004*N[rim])),np.vstack((N,N[rim])),shell,np.zeros(len(shell),int)))
+ write(group+kit,body,ds,np.ones(len(shell),bool),skin,tag)
 u,v,h=x.T;U=np.abs(u)
 arm=np.isin(bodyweights[:,0],[7,8,9,13,14,15])
 neckline=1.409+.11*np.minimum(1,(U/.089)**2)+np.clip((v+.048)/.08,0,1)*.025
@@ -226,7 +236,14 @@ neckline+=np.clip((U-.071)*3.7,0,.105)
 outer=np.interp(h,[1.22,1.36,1.397,1.413,1.47,1.56],[.16,.19,.152,.123,.111,.107])
 top=np.minimum.reduce([h-1.242,neckline-h,outer-U,np.where(arm&(h<1.441),-.01,.03)])
 bottom=np.minimum.reduce([1.003-h,h-(.824+.067*np.clip((U-.034)/.12,0,1)),.174-U,np.where(arm,-.01,.03)])
-covered=garment(top,0)|garment(bottom,1)
+# Shared body stays complete for both wardrobes. Use anatomical masks to
+# keep the hands out of the hip panel even when the fingers brush it.
+arms=np.isin(bodyweights[:,0],[7,8,9,13,14,15])
+low=np.minimum.reduce([.997-h,h-(.823+.058*np.clip((U-.04)/.111,0,1)**1.7),.172-U,np.where(arms,-.04,.04)])
+garment(np.minimum(top,neckline-h-.021*np.exp(-(U/.056)**2)),0,'Coton',4,.0016)
+garment(low,1,'Coton',4,.0018)
+garment(np.minimum.reduce([h-1.227,neckline+.008-h,outer+.006-U,np.where(arm&(h<1.441),-.01,.03)]),0,'Jersey turquoise',8,.0026)
+garment(np.minimum.reduce([1.034-h,h-(.798+.012*np.clip((U-.058)/.1,0,1)),.176-U,np.where(arms,-.04,.04)]),1,'Sergé brun',8,.0042)
 # A pair of curved shells per eye rolls over the cornea. Each has a fine lash edge.
 for side in [-1,1]:
  for upper in [True,False]:
@@ -247,5 +264,5 @@ for side in [-1,1]:
    W=np.tile(np.array([27 if upper else 28,0,0,0,255,0,0,0],'u1'),(len(V),1))
    write(0,body,[(np.array(V),np.array(N),np.array(F),np.zeros(len(F),int))],np.ones(len(F),bool),W,'Cils' if lash else 'Lid')
 for d in legs+faces:d[3][:]=0
-write(0,body,legs[:1],~(a0|c|covered));write(1,body,legs,a0&~covered);write(2,body,faces,c)
+write(0,body,legs[:1],~(a0|c));write(1,body,legs,a0);write(2,body,faces,c)
 out.write(b'\xff');out.close();aux.close()
