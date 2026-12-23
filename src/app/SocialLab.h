@@ -68,8 +68,8 @@ inline SceneData BuildStreet(){
     b(glazing,0,1.39f,6.65f,3.72f,2.30f,.025f,AlphaBlendObject|NoCollision|NoShadow|NoRayTracing);
     for(float x:{-1.9f,1.9f})b(glazing,x,1.39f,5.65f,.025f,2.30f,1.9f,AlphaBlendObject|NoCollision|NoShadow|NoRayTracing);
     if(preview.empty())b(concrete,0,.08f,5.80f,4.1f,.16f,2.45f);
-    b(wood,0,.67f,6.22f,3.05f,.12f,.42f);
-    for(float x:{-1.25f,1.25f})b(metal,x,.40f,6.22f,.09f,.48f,.28f);
+    b(wood,0,.60f,6.22f,3.05f,.12f,.42f);
+    for(float x:{-1.25f,1.25f})b(metal,x,.365f,6.22f,.09f,.41f,.28f);
     if(!preview.empty()){
         const auto glow=mat("Social / opaline",{.86f,.76f,.56f,.4f});
         s.materials[glow].emissionMetallic={4.f,3.2f,2.25f,0.f};
@@ -289,7 +289,8 @@ public:
             for(unsigned i=0;i<2;i++){
                 const auto& hand=input.PoseState(actions.handPose,i);
                 auto p=hand.pose.p;const auto q=hand.pose.q;
-                grips[i]={input.focused&&hand.tracked&&input.Analog(actions.grab,i)>.38f,Review::Vec(p.x,p.y,p.z),btQuaternion(q.x,q.y,q.z,q.w)};
+                grips[i]={input.focused&&hand.tracked&&input.Analog(actions.grab,i)>.38f,Review::Vec(p.x,p.y,p.z),btQuaternion(q.x,q.y,q.z,q.w),
+                          input.focused&&hand.tracked&&input.Analog(i?actions.secondary:actions.primary,i)>.42f};
             }
             review_.update(input,grips,input.time);
         }

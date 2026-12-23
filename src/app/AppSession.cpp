@@ -2394,7 +2394,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     const bool fixedDiagnosticFraming=automated&&logo;
     if(building&&!navigation.valid&&!scene.solarSystem)mappings.SetInitialPose(building->Pilot().Spawn());
     if(fixedDiagnosticFraming)mappings.SetInitialPose(OasisDiagnosticHead());
-    else if(socialMode&&!Social::Review::parts.empty())mappings.SetInitialPose(SolarLookAt({0.f,1.68f,3.87f},{0.f,1.36f,5.72f}));
+    else if(socialMode&&!Social::Review::parts.empty())mappings.SetInitialPose(SolarLookAt({0.f,1.95f,3.87f},{0.f,1.36f,5.72f}));
     else if(navigation.valid)mappings.SetInitialPose(navigation.pose);
     else if(socialMode)mappings.SetInitialPose(SolarLookAt({-7.f,1.68f,5.35f},{0.f,1.68f,5.45f}));
     XR xr;Graphics graphics;
@@ -2898,7 +2898,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!aboard&&!groundVehicle){
             frame.glovePoses[0]=VrGlovePose(frame.input.PoseState(actions.handPose,0),0);
             frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
-            frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
+            frame.rightTool=socialMode?RightHandTool::Empty:fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
             if(climbing){mappings.ApplyClimbingGloves(frame.glovePoses);frame.rightTool=RightHandTool::Empty;}
             if(officePc){
                 frame.rightTool=RightHandTool::Empty;
@@ -3010,8 +3010,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         wasAboard=aboard;
         const auto reversals=shuttle.ConsumeRotorReversals();
         if(officePc||groundVehicle||(vehicles&&vehicles->HandLampActive()))frame.rightTool=RightHandTool::Empty;
-        TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
-        if(mg2Review){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
+        if(!socialMode)TrackRightTool(frame,actions,!mg2Review&&liveInput&&!groundVehicle&&!climbing&&(!book||!book->Held()),betaMode);
+        if(socialMode||mg2Review){frame.rightTool=RightHandTool::Empty;frame.laserHeld=false;frame.laserCut=false;frame.shotHands[0].fired=frame.shotHands[1].fired=false;}
         if(liveInput&&frame.rightTool!=hapticTool){if(frame.rightTool==RightHandTool::Basalt)hap(HA::Basalt,1u);else if(frame.rightTool==RightHandTool::Scoria)hap(HA::Scoria,1u);}
         hapticTool=frame.rightTool;
         if(!mugGun&&liveInput&&frame.shotHands[1u].fired)hap(HA::Projectile,1u);
@@ -3026,7 +3026,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
         }
         bool laserContact=false;
-        laser.Prepare(frame,betaMode);
+        if(!socialMode)laser.Prepare(frame,betaMode);
         if(streetLamp)streetLamp->Tick(graphics,frame.input.worldTime>=0.?frame.input.worldTime:frame.input.time);
         if(building&&campusActive&&liveInput&&frame.basaltRay&&frame.laserHeld&&
            (frame.input.insideSphere==0u||frame.input.insideSphere==Invalid)){
@@ -3271,7 +3271,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(frame.ready&&frame.tracked&&frame.submitted&&!frame.captureOnly)
                 frameSeen.store(true,std::memory_order_release);
         }
-        laser.Submitted(frame);
+        if(!socialMode)laser.Submitted(frame);
         if(sessionTour&&sessionTraceEnabled)sessionTrace.LogDepthMode(graphics);
         timing.ms[DlssDiagnosticCapture::End]=dlssTrace.Elapsed(started);
         timing.submitted=frame.submitted;

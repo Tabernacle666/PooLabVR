@@ -11,12 +11,14 @@ namespace OASIS::Social::Review {
 using Vec=btVector3;
 using Tr=btTransform;
 inline Tr at(Vec p){return Tr(btQuaternion::getIdentity(),p);}
-inline Vec base(int pose){return {0,.159f-.305f*pose/8,5.707f+.383f*pose/8};}
-inline constexpr int countBones=21, channels=38;
+// Bare soles to scalp, excluding hair. The shelter floor is at 0.16 m.
+inline constexpr float metric=1.6002f/(1.806f-.0159375f);
+inline Vec base(int pose){return {0,.16f-metric*(.0159375f+.305f*pose/8),5.707f+metric*.383f*pose/8};}
+inline constexpr int countBones=21, channels=43;
 inline constexpr int parent[]={-1,0,1,2,0,4,5,1,7,8,0,10,11,1,13,14,3,16,17,18,19};
 inline constexpr const char* names[]={"pelvis","chest","neck","head","thigh.L","shin.L","foot.L","arm.L","forearm.L","hand.L","thigh.R","shin.R","foot.R","arm.R","forearm.R","hand.R","braid1","braid2","braid3","braid4","braid5"};
 inline Vec anchors[9][countBones];
-struct Grip {bool down=false;Vec p{0,0,0};btQuaternion q{0,0,0,1};};
+struct Grip {bool down=false;Vec p{0,0,0};btQuaternion q{0,0,0,1};bool pinch=false;};
 class Puppet {
     btDefaultCollisionConfiguration config;
     btCollisionDispatcher dispatcher{&config};
@@ -28,6 +30,7 @@ class Puppet {
     std::vector<std::unique_ptr<btTypedConstraint>> joints;
     Tr handOffset[2];
     float savedMass[2]{};
+    int priority=0;
     int held[2]{-1,-1};
     Tr bind[countBones];
     Vec lower[countBones],upper[countBones];
@@ -46,12 +49,12 @@ class Puppet {
     static Vec end(int pose,int i){
         Vec p=anchors[pose][i];
         switch(i){
-        case 0:return {0,1.053f,0};
+        case 0:return {0,metric*1.053f,0};
         case 1:case 2:return anchors[pose][i+1];
-        case 3:return p+Vec(0,.058f,0);
-        case 6:case 12:return p+Vec(0,-.03f,-.135f);
-        case 9:case 15:return p+Vec(0,-.116f,-.061f);
-        case 20:return p+Vec(0,-.085f,0);
+        case 3:return p+metric*Vec(0,.058f,0);
+        case 6:case 12:return p+metric*Vec(0,-.03f,-.135f);
+        case 9:case 15:return p+metric*Vec(0,-.116f,-.061f);
+        case 20:return p+metric*Vec(0,-.085f,0);
         default:return anchors[pose][i+1];
         }
     }
@@ -81,7 +84,7 @@ class Puppet {
         }
         if(id<0)return;
         if(held[1-h]==id)release(1-h);
-        held[h]=id;
+        priority=h;held[h]=id;
         auto& b=*bodies[id];
         handOffset[h]=hand.inverse()*b.getWorldTransform();
         savedMass[h]=1.f/b.getInvMass();
@@ -103,13 +106,13 @@ public:
         std::array<Tr,countBones> rest;
         for(int i=0;i<countBones;i++){
             Vec a=anchors[pose][i],z=end(pose,i);
-            radius[i]=widths[i];half[i]=std::max(.002f,(z-a).length()*.5f-widths[i]*.78f);
+            radius[i]=(widths[i]*metric);half[i]=std::max(.002f,(z-a).length()*.5f-(widths[i]*metric)*.78f);
             Vec center=(a+z)*.5f+base(pose);
-            if(i==0)center.setY(base(pose).y()+.985f);
-            if(i==1)center.setZ(center.z()-.03f);
+            if(i==0)center.setY(base(pose).y()+metric*.985f);
+            if(i==1)center.setZ(center.z()-metric*.03f);
             rest[i]=Tr(shortestArcQuat(Vec(0,1,0),axis(0,i)),center);
             bind[i]=Tr(shortestArcQuat(axis(0,i),axis(pose,i))*rest[i].getRotation(),center);
-            add(new btCapsuleShape(widths[i],2*half[i]),bind[i],mass[i]);
+            add(new btCapsuleShape((widths[i]*metric),2*half[i]),bind[i],mass[i]);
             if(i==0)continue;
             const int j=parent[i];
             auto frame=[&](int k){return Tr(rest[k].getRotation().inverse(),bind[k].invXform(a+base(pose)));};
@@ -127,12 +130,12 @@ public:
         }
         box({0,.08f,5.4f},{10,.16f,5});
         box({0,.04f,0},{80,.08f,80});
-        box({0,.67f,6.22f},{3.05f,.12f,.42f});
+        box({0,.60f,6.22f},{3.05f,.12f,.42f});
         box({0,1.39f,6.65f},{3.8f,2.3f,.025f});
         box({0,2.62f,5.65f},{4.05f,.15f,2.25f});
         for(float x:{-1.f,1.f}){
             box({1.9f*x,1.39f,5.65f},{.05f,2.3f,2});
-            box({1.25f*x,.4f,6.22f},{.09f,.48f,.28f});
+            box({1.25f*x,.365f,6.22f},{.09f,.41f,.28f});
         }
         box({-2.24f,1.69f,3.18f},{.1f,3.06f,.1f});
     }
@@ -176,6 +179,37 @@ public:
         if(enabled)stop();
     }
     void drop(){bodies[1]->applyCentralImpulse({2,0,5});}
+    // Project the chain outward from the last grabbed link, leaving small
+    // compliance but never allowing a second kinematic target to tear it apart.
+    float closeLinks(){
+        int first=held[priority]>=0?held[priority]:held[1-priority];
+        if(first<0)return 0;
+        bool seen[countBones]{};seen[first]=true;
+        float maximum=0;
+        for(int pass=0;pass<countBones;pass++){
+            bool changed=false;
+            for(int i=1;i<countBones;i++){
+                int a=parent[i],b=i;
+                if(seen[a]==seen[b])continue;
+                auto& j=static_cast<btGeneric6DofSpring2Constraint&>(*joints[i-1]);
+                Vec error=(transform(a)*j.getFrameOffsetA()).getOrigin()-(transform(b)*j.getFrameOffsetB()).getOrigin();
+                int id=seen[a]?b:a;
+                if(id==a)error=-error;
+                float d=error.length(),slack=i>=16?.001f:.0025f;
+                if(d>slack){
+                    auto& link=*bodies[id];Tr next=transform(id);
+                    next.setOrigin(next.getOrigin()+error*((d-slack)/d));
+                    link.setCenterOfMassTransform(next);
+                    link.setInterpolationWorldTransform(next);
+                    if(d>.04f)link.setLinearVelocity({0,0,0});
+                    world.updateSingleAabb(&link);
+                }
+                maximum=std::max(maximum,std::min(d,slack));seen[id]=true;changed=true;
+            }
+            if(!changed)break;
+        }
+        return maximum;
+    }
     void step(float dt,const Grip* hands){
         for(int h=0;h<2;h++){
             const Tr hand(hands[h].q,hands[h].p);
@@ -194,7 +228,9 @@ public:
             joints[i-1]->setEnabled(!both);
         }
         if(frozen&&held[0]<0&&held[1]<0){stop();return;}
+        if(held[0]>=0&&held[1]>=0)closeLinks();
         world.stepSimulation(std::clamp(dt,0.f,.05f),6,1.f/120);
+        closeLinks();
     }
 };
 }

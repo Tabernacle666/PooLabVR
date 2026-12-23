@@ -91,13 +91,13 @@ struct Surfaces {
         switch(rgb){
         case 0xf3f0ea:k=Nordic;m.colorRoughness.w=.83f;break;
         case 0xf4f0ea:k=Plaid;m.colorRoughness.w=.94f;break;
-        case 0xeeeae1:k=Knit;m.colorRoughness.w=.8f;break;
+        case 0x753657:case 0xeeeae1:k=Knit;m.colorRoughness.w=.8f;break;
         case 0xbd835f:k=Skin;m.colorRoughness={.57f,.29f,.20f,.51f};break;
         case 0xb87956:k=Skin;m.unlit=62;m.colorRoughness={.58f,.305f,.20f,.49f};m.opticalLayers.w=.065f;break;
         case 0xa64740:k=Skin;m.colorRoughness.w=.36f;break;
         case 0x139799:case 0x096c72:k=Knit;m.colorRoughness.w=.81f;break;
         case 0x372219:k=Hide;m.colorRoughness.w=.46f;break;
-        case 0x835131:case 0x633821:case 0x643e28:k=Nap;m.colorRoughness.w=.85f;break;
+        case 0x302543:case 0x835131:case 0x633821:case 0x643e28:k=Nap;m.colorRoughness.w=.85f;break;
         case 0x301911:case 0x1d100e:case 0x532e1d:k=Strand;m.colorRoughness.w=.35f;m.opticalLayers.z=.72f;break;
         case 0x6a461b:k=Iris;[[fallthrough]];
         case 0xe0dad0:k=Iris;m.unlit=61;m.colorRoughness={1,1,1,.14f};[[fallthrough]];

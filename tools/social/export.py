@@ -24,7 +24,7 @@ for o in S.objects:
   o.data.resolution_u=2
   if 'Mèches' in o.name:
    for i,sp in enumerate(list(o.data.splines)):
-    if i%2:o.data.splines.remove(sp)
+    if i%5==4:o.data.splines.remove(sp)
     else:sp.resolution_u=1
  if o.name.startswith(('MakeHuman','02 |','03 |')):
   for m in o.modifiers:
@@ -56,11 +56,11 @@ def data(o):
  ob.to_mesh_clear()
  return x,n,f,mi
 palette={'Argile | étude':'b87956','Terre rose':'a64740','Châtain':'301911','Ombre':'1d100e','Reflet':'532e1d','Pupille':'090603','Iris':'6a461b','Porcelaine':'e0dad0','Laiton':'c28f49','Suède':'643e28','Cuir':'372219','Sergé brun':'835131','Ourlet':'633821','Jersey turquoise':'139799','Biais':'096c72','Caoutchouc':'191515','Fil ciré':'ad8156','Langue':'983237','Ivoire':'ebe1cc'}
-out=open('Lara13.bin','wb');out.write(b'L13A')
+out=open('Lara14.bin','wb');out.write(b'L14A')
 # Per-part bindings are shared by every pose and viseme.
 import math
-aux=open('Lara13.rig','wb')
-aux.write(b'R13A')
+aux=open('Lara14.rig','wb')
+aux.write(b'R14A')
 def point(v):
  x,y,z=R.matrix_world@v
  return [-x,z,y]
@@ -88,7 +88,7 @@ from mathutils.kdtree import KDTree
 def weights(o,x):
  ob=o.evaluated_get(b.context.evaluated_depsgraph_get());m=ob.to_mesh()
  names=[binding(g.name) if g.name in P else -1 for g in o.vertex_groups]
- w=np.zeros((len(x),38),'f')
+ w=np.zeros((len(x),43),'f')
  if names:
   for v in m.vertices:
    for g in v.groups:
@@ -133,6 +133,16 @@ def weights(o,x):
    for j,src in enumerate([8,14,5,11]):
     height=1.212 if j<2 else .578
     share(src,34+j,np.exp(-((z-height)/.031)**2)*(.5+.5*np.cos(315*(z-height)+35*xx)))
+   for side in range(2):
+    sign=1-2*side
+    share(3,38+side,np.exp(-((xx-.073*sign)/.014)**2-((z-1.65)/.017)**2-((y+.037)/.029)**2))
+    share(3,40+side,np.exp(-((xx-.042*sign)/.025)**2-((z-1.65)/.023)**2-((y+.118)/.035)**2))
+   jaw=np.clip((1.632-z)/.011,0,1)*np.clip((z-1.568)/.021,0,1)*np.clip((-y-.06)/.043,0,1)
+   for source in (3,24,31):
+    w[:,42]+=w[:,source]*jaw;w[:,source]*=1-jaw
+ if o.name.startswith('MakeHuman'):
+  jaw=np.clip((1.63-x[:,2])/.004,0,1) if 'Dents' in o.name else np.ones(len(x))
+  w*=1-jaw[:,None];w[:,42]=jaw
  ids=np.argsort(-w,axis=1)[:,:4];v=np.take_along_axis(w,ids,1)
  return np.column_stack((ids,np.rint(255*v/v.sum(1)[:,None]))).astype('u1')
 
@@ -170,7 +180,7 @@ for o in S.objects:
  full(g,o,[D])
 legs=[];pants=[]
 for j in range(9):
- sit(j/8);legs.append(data(body))
+ sit(j/8);legs.append(data(body));pants.append(data(short))
 
 sit(0)
 
@@ -210,7 +220,7 @@ def garment(field,group,tag,kit,gap):
   for i in range(2,len(poly)):faces2.append([poly[0],poly[i-1],poly[i]])
  F=np.array(faces2);A,B,T=np.array(verts).T;A=A.astype(int);B=B.astype(int);T=T[:,None]
  def interp(x):return x[A]*(1-T)+x[B]*T
- W=np.zeros((len(x),38))
+ W=np.zeros((len(x),43))
  for k in range(4):W[np.arange(len(x)),bodyweights[:,k]]=bodyweights[:,k+4]
  W=interp(W);idx=np.argsort(-W,axis=1)[:,:4];w=np.take_along_axis(W,idx,axis=1)
  skin=np.column_stack((idx,np.rint(255*w/w.sum(1)[:,None]))).astype('u1')
@@ -225,6 +235,8 @@ def garment(field,group,tag,kit,gap):
  for pos,norm,_,_ in (legs if group else legs[:1]):
   N=interp(norm);surface=interp(pos);V=surface+N*gap
   u,v,h=V.T
+  if tag=='Coton':
+   V+=N*(.0011*np.exp(-((h-(1.253 if group==0 else .989))/.006)**2)+.00065*np.exp(-((np.abs(u)-.065)/.029)**2)*np.exp(-((h-1.338)/.022)**2))[:,None]
   if group==0:
    # Limited fabric tension at the centre, fading before the neckline.
    tension=np.exp(-(u/.046)**2)*np.clip((-v-.045)/.05,0,1)
@@ -243,6 +255,16 @@ def garment(field,group,tag,kit,gap):
    loose+=.002*np.cos(339*Z)**2*(1-ease)
    loose*=np.clip(np.abs(X)/.055,.11,1)
    V+=N*loose[:,None]
+  if tag=='Flanelle':
+   # Relax panel interiors away from body topology while keeping the waistband and cuffs.
+   interior=np.ones(len(V));interior[rim]=0
+   for _ in range(4):
+    acc=np.zeros_like(V);counts=np.zeros(len(V))
+    for k in range(3):
+     np.add.at(acc,F[:,k],V[F[:,(k+1)%3]])
+     np.add.at(counts,F[:,k],1)
+    V+=(acc/np.maximum(1,counts[:,None])-V)*(.32*interior)[:,None]
+   V+=N*np.maximum(0,.003-np.sum((V-surface)*N,axis=1))[:,None]
   normals=np.zeros_like(V);cross=np.cross(V[F[:,1]]-V[F[:,0]],V[F[:,2]]-V[F[:,0]])
   for k in range(3):np.add.at(normals,F[:,k],cross)
   N=normals/np.maximum(1e-10,np.linalg.norm(normals,axis=1)[:,None])
@@ -262,11 +284,89 @@ arms=np.isin(bodyweights[:,0],[7,8,9,13,14,15])
 low=np.minimum.reduce([.997-h,h-(.823+.058*np.clip((U-.04)/.111,0,1)**1.7),.172-U,np.where(arms,-.04,.04)])
 garment(np.minimum(top,neckline-h-.021*np.exp(-(U/.056)**2)),0,'Coton',4,.0016)
 garment(low,1,'Coton',4,.0018)
-garment(np.minimum.reduce([h-1.227,neckline+.008-h,outer+.006-U,np.where(arm&(h<1.441),-.01,.03)]),0,'Jersey turquoise',8,.0026)
-garment(np.minimum.reduce([1.034-h,h-(.798+.012*np.clip((U-.058)/.1,0,1)),.176-U,np.where(arms,-.04,.04)]),1,'Sergé brun',8,.0042)
+#garment(np.minimum.reduce([h-1.227,neckline+.008-h,outer+.006-U,np.where(arm&(h<1.441),-.01,.03)]),0,'Jersey turquoise',8,.0026)
+#garment(np.minimum.reduce([1.034-h,h-(.798+.012*np.clip((U-.058)/.1,0,1)),.176-U,np.where(arms,-.04,.04)]),1,'Sergé brun',8,.0042)
 palette.update(Noel='f3f0ea',Flanelle='f4f0ea')
-garment(np.minimum.reduce([h-1.227,neckline+.008-h,outer+.006-U,np.where(arm&(h<1.441),-.01,.03)]),0,'Noel',12,.0026)
+#garment(np.minimum.reduce([h-1.227,neckline+.008-h,outer+.006-U,np.where(arm&(h<1.441),-.01,.03)]),0,'Noel',12,.0026)
 garment(np.minimum.reduce([.964-h,h-.105,np.where(arms,-.05,.05),.181-U]),1,'Flanelle',12,.002)
+# Independent pattern meshes from the authored wardrobe, fitted against the posed body.
+from mathutils.bvhtree import BVHTree
+def bodytree(d):return BVHTree.FromPolygons(d[0].tolist(),d[2].tolist(),all_triangles=True)
+trees=[bodytree(d) for d in legs]
+def fit(d,j,top=False):
+ X,N,F,M=d
+ X=X.copy()
+ for i,p in enumerate(X):
+  hit,nor,_,dist=trees[j].find_nearest(p)
+  if hit is None or dist>.055:continue
+  normal=np.array(nor)
+  signed=(p-np.array(hit))@normal
+  if signed<.004:X[i]+=normal*(.004-signed)
+ return X,N,F,M
+def normals(X,F):
+ n=np.zeros_like(X);cross=np.cross(X[F[:,1]]-X[F[:,0]],X[F[:,2]]-X[F[:,0]])
+ for k in range(3):np.add.at(n,F[:,k],cross)
+ return n/np.maximum(1e-10,np.linalg.norm(n,axis=1)[:,None])
+def shell(o,ds,kit,tag=None):
+ X,N,F,M=ds[0]
+ near=np.array([tree.find(p)[1] for p in X])
+ W=bodyweights[near].copy()
+ if o==short:W=weights(o,X)
+ print('pattern',o.name,len(X),X.min(0),X.max(0),flush=True)
+ write(kit+(len(ds)>1),o,ds,np.ones(len(F),bool),W,tag)
+crop=b.data.objects['01 | Crop top']
+shirt=fit(data(crop),0,True)
+shell(crop,[shirt],8)
+shell(crop,[shirt],12,'Noel')
+# Transfer the local frame of the underlying thigh, including its rotation.
+X0,_,F0,M0=pants[0]
+near=np.array([[t[1] for t in tree.find_n(p,12)] for p in X0])
+rest=ref[near]
+wt=1/(.000035+np.sum((rest-X0[:,None])**2,axis=2))**1.6
+wt/=wt.sum(1)[:,None]
+def avg(A):return (A*wt[:,:,None]).sum(1)
+origin=avg(rest)
+tailored=[]
+for j,d in enumerate(legs):
+ now=d[0][near];center=avg(now)
+ U0,_,VT=np.linalg.svd(np.einsum('kni,knj,kn->kij',now-center[:,None],rest-origin[:,None],wt))
+ Q=U0@VT
+ Q[np.linalg.det(Q)<0]=np.eye(3)
+ X=center+np.einsum('kij,kj->ki',Q,X0-origin)
+ X=fit((X,None,F0,M0),j)[0]
+ tailored.append((X,normals(X,F0),F0,M0))
+shell(short,tailored,8)
+# Fourth outfit: plum ribbed bodice and a panelled, knife-pleated skirt.
+palette.update(Prune='753657',Velours='302543')
+shell(crop,[shirt],16,'Prune')
+F=[];ds=[];cols=120;rows=29
+for j in range(9):
+ X=[];t=j/8
+ for r in range(rows):
+  a=r/(rows-1)
+  for k in range(cols):
+   theta=2*np.pi*k/cols
+   pleat=.009*a*np.sin(theta*20)
+   rx=.137+.071*a+.022*np.sin(a*np.pi)+pleat
+   ry=.116+.046*a+pleat
+   front=np.cos(theta)
+   point=np.array([rx*np.sin(theta),-.006-ry*front,1.044-a*.384])
+   bend=t*1.43
+   ease=min(1,a*4)
+   point[1]-=a*.36*np.sin(bend)
+   point[2]+=a*.384*(1-np.cos(bend))
+   point[2]+=ease*(ry-.057*a)*np.sign(front)*abs(front)**.32*np.sin(bend)
+   point[1]+=ease*ry*front*(1-np.cos(bend))
+   point[2]+=.035*t*max(0,front)*(1-ease)
+   point[0]*=1-.065*t
+   X.append(point)
+   if not j and r:
+    b0=r*cols+k;b1=r*cols+(k+1)%cols
+    F.extend([[b0-cols,b0,b1],[b0-cols,b1,b1-cols]])
+ X=np.array(X);facesSkirt=np.array(F)
+ ds.append(fit((X,normals(X,facesSkirt),facesSkirt,np.zeros(len(F),int)),j))
+shell(short,ds,16,'Velours')
+
 # A pair of curved shells per eye rolls over the cornea. Each has a fine lash edge.
 for side in [-1,1]:
  for upper in [True,False]:
