@@ -22,14 +22,25 @@ template<class Emit> void Build(const PlanetSurface& surface,size_t i,Emit face,
     };
     // Only contact leaves on this pavement replace its top. Excavating
     // below the span or driving on the hill can never punch through it.
+    // A page can retain edits from many spans. Cull once per segment
+    // in the same radius-only coordinates as Leaf::Mid and the spine.
+    std::vector<const EarthSoilCut*> nearby;
+    if(overlays&&!overlays->empty()){
+        const auto mid=(a.p+b.p)*.5;
+        const double reach=(b.p-a.p).Length()*.5+w+4.; // includes 2 m leaf and curvature
+        for(const auto& cut:*overlays){
+            const auto delta=(cut.leaf->Mid()-surface.body.center)-mid;
+            if(EarthGeo::Dot(delta,delta)<=reach*reach)nearby.push_back(&cut);
+        }
+    }
     const auto pavement=[&](WorldPoint p,WorldPoint q,WorldPoint r,float paint){
-        if(!overlays||overlays->empty()){face(p,q,r,paint);return;}
+        if(nearby.empty()){face(p,q,r,paint);return;}
         struct Piece {WorldPoint p,q,r;size_t index;};
         std::vector<Piece> stack{{p,q,r,0}};
         while(!stack.empty()){
             const auto v=stack.back();stack.pop_back();
-            if(v.index==overlays->size()){face(v.p,v.q,v.r,paint);continue;}
-            (*overlays)[v.index].Outside(v.p,v.q,v.r,[&](WorldPoint l,WorldPoint m,WorldPoint n){
+            if(v.index==nearby.size()){face(v.p,v.q,v.r,paint);continue;}
+            nearby[v.index]->Outside(v.p,v.q,v.r,[&](WorldPoint l,WorldPoint m,WorldPoint n){
                 stack.push_back({l,m,n,v.index+1});
             });
         }

@@ -92,10 +92,10 @@ template<TourRig Kind> class CanadaSession {
             driver.Animate(nodes,road,d,dt);
             if(const auto it=ids.find("GT_BACKREST");it!=ids.end()){
                 // Positive seat travel is forward, opposite the GLB Z axis.
-                const float travel=-.01f*float(driver.console.forwardCm);
-                const float tilt=std::clamp(travel/.62f,-.42f,.65f);
+                const float travel=std::max(0.f,-.01f*float(driver.console.forwardCm));
+                const float tilt=std::min(travel/.80f,.48f);
                 const auto hinge=XMVectorSet(0,.410f,.405f,0);
-                const auto eye=XMVectorSet(0,.604f,.19f,0);
+                const auto eye=XMVectorSet(0,.37f,.18f,0);
                 const auto rot=XMQuaternionRotationRollPitchYaw(tilt,0,0);
                 const auto slide=travel-XMVectorGetZ(XMVectorSubtract(XMVector3Rotate(eye,rot),eye));
                 auto& back=nodes[it->second].pose;

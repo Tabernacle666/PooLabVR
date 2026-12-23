@@ -65,12 +65,23 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
     if(Canada::touring&&roadSite.Structure()){
         emit(a,b,c,0.f);return;
     }
+    // The two closest roads can have opposite lateral signs even on
+    // the same grassy median. Never interpolate a new centreline there.
+    if(Canada::touring&&!roadSite.layby&&!roadSite.inTown&&
+       roadSite.Distance()>reach+std::max(roadSite.width,9.)+1.65){
+        emit(a,b,c,0.f);return;
+    }
     struct V {WorldPoint p;double x,along;};
     std::array<V,16> q{},next{},left{};
     int count=0;
     for(auto p:{a,b,c}){
         const auto s=Canada::At(p-center);
-        const double lateral=std::copysign(std::max(0.,s.Distance()-s.width+roadSite.width),s.lateral);
+        double lateral=std::copysign(std::max(0.,s.Distance()-s.width+roadSite.width),s.lateral);
+        if(Canada::touring){
+            const double radius=(p-m).Length()+.01;
+            if(roadSite.Distance()+s.Distance()>radius&&s.lateral*roadSite.lateral<0.)
+                lateral=std::copysign(std::abs(lateral),roadSite.lateral);
+        }
         q[count++]={p,lateral,-s.end};
     }
     const auto fan=[&](const auto& points,int n,float color){

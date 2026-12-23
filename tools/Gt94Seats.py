@@ -39,7 +39,7 @@ for i in range(0,len(indices),3):
     tri = [points[v] for v in indices[i:i+3]]
     for v in tri:
         adj.setdefault(v,set()).update(tri)
-backs = {v for v in adj if v[1]>.60}
+backs = {v for v in adj if v[0]<0 and v[1]>.60}
 todo = list(backs)
 while todo:
     for v in adj[todo.pop()]:
@@ -54,7 +54,13 @@ def part(moving):
             continue
         if i not in remap:
             remap[i] = len(pos)
-            pos.append(points[i])
+            x,y,z = points[i]
+            if moving:
+                # Permanently rake the driver cushion and lower the headrest
+                # in the generated geometry, even at the default VR setting.
+                z += max(0., y-.41)*.25
+                y -= max(0., y-.78)*.74
+            pos.append((x,y,z))
             norm.append(normals[i])
         ids.append((remap[i],))
     return dict(material=seat["material"], indices=append(ids,"<I",1),

@@ -267,12 +267,12 @@ public:
             bool standingWater=false;
             for(size_t z=0;z<RecipeSide;++z)for(size_t x=0;x<RecipeSide;++x){
                 const auto p=Radial({(double(x)+.5)*2.,(double(z)+.5)*2.});
-                const auto sample=atlas_.At(p);
                 const auto index=z*RecipeSide+x;
                 if(k.layer==BridgeTrial::Layer::Route){
                     recipes_[index]=Matter::FieldMaterial::Asphalt;
                     continue;
                 }
+                const auto sample=atlas_.At(p);
                 if(!BridgeTrial::Geographic(k.layer)){
                     using M=Matter::FieldMaterial;
                     const double dx=std::abs((x+.5)*2.-Side*.5),dz=std::abs((z+.5)*2.-Side*.5);
@@ -1002,7 +1002,11 @@ private:
             active_=Ensure(key);
             working_.insert(key);
         }
-        if(!landing_&&KenoMode!=KenoPass::Beach&&(!active_||active_->key.layer==BridgeTrial::Layer::Planet))SelectRiver(point,height);
+        if(!landing_&&KenoMode!=KenoPass::Beach){
+            if(!active_||active_->key.layer==BridgeTrial::Layer::Planet)SelectRiver(point,height);
+            else if(flowing_&&lastSite_&&active_->key.layer==BridgeTrial::Layer::Route&&
+                    (Unit(rel)*Planet::Radius-lastSite_->center).Length()>Side)ReleaseRiver();
+        }
         Prune();return active_;
     }
 public:
@@ -1062,7 +1066,14 @@ public:
         if(auto i=edits.find(key);i!=edits.end())return i->second;
         // The water interface is already drawn by the native terrain.
         // Its rigid submerged support never needs a moving 2 m cut.
-        if(active_->patch.FieldAt(cell)==Matter::FieldMaterial::Water)return {};
+        const auto material=active_->patch.FieldAt(cell);
+        if(material==Matter::FieldMaterial::Water)return {};
+        // The native road already has exact edges, markings and elevation.
+        // A camera footprint must not replace intact pavement with 10 cm
+        // triangles. Real edits/prints above still own their surface.
+        if(Canada::touring&&material==Matter::FieldMaterial::Asphalt&&
+           (active_->key.layer==BridgeTrial::Layer::Route||
+            Canada::At(eye-surface_.body.center).Paved()))return {};
         if(previous&&previous->region==active_->key&&previous->key==key)return previous;
         auto leaf=std::make_shared<Leaf>();
         active_->FillLeaf(key,*leaf);
@@ -1149,7 +1160,7 @@ public:
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
-            if(BridgeTrial::Road(key.layer)&&!region->mobility.ActiveCells()&&
+            if((BridgeTrial::Road(key.layer)||key.layer==BridgeTrial::Layer::Route)&&!region->mobility.ActiveCells()&&
                 !region->patch.PendingMobility()&&region->mobility.Parcels().empty()){
                 region->patch.AdvanceTime(dt);
                 continue;
