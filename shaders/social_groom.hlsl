@@ -493,11 +493,7 @@ OutputG GroomPS(VOut f){
  float3 l=normalize(lamp.xyz-hit);
  float tl=dot(t,l),tv=dot(t,v);
  float sinL=sqrt(saturate(1-tl*tl));
- [branch] if(!fineG&&!labA.w&&!labB.x&&!labB.y){
-    // Matte mode: integrate the existing cylindrical lighting over its azimuth.
-    // Mean of abs(sin(theta)) over a full turn is 2/pi.
-    result.color=float4(dye*(.22+.72*(2.0/acos(-1.0))*vis),1);return result;
- }
+ [branch] if(!fineG&&!labA.w&&!labB.x&&!labB.y){result.color=float4(dye*(.22+.72*sinL*vis),1);return result;}
  float az=clamp((dot(l,v)-tl*tv)*rsqrt(max(.0001,(1-tl*tl)*(1-tv*tv))),-1.,1.);
  float nh=(tl+tv)*.5;
  // Approximate longitudinal reflection, transmission and coloured internal reflection.
