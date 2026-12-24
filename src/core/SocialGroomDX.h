@@ -10,6 +10,10 @@ struct SocialGroomDX {
     Resource indexStage,indexGPU;
     unsigned copySlot=~0u;
     bool indexed=false;
+    Resource dynamics,limitsGPU;
+    unsigned lastRevision=0,lastReset=0;
+    bool simulated=false;
+    float lastStep=0;
     Resource endpoints,scratch,blas,tlas,upload[3],hits[3];
     Resource historyOwner[3];
     unsigned lastSlot=3,lastWidth=0,lastHeight=0;
@@ -40,7 +44,7 @@ struct SocialGroomDX {
         NvU32 caps=0;
         nv(NvAPI_D3D12_GetRaytracingCaps(dev,NVAPI_D3D12_RAYTRACING_CAPS_TYPE_LINEAR_SWEPT_SPHERES,&caps,sizeof caps),"capability check");
         if(!(caps&NVAPI_D3D12_RAYTRACING_LINEAR_SWEPT_SPHERES_CAP_STANDARD))Fail("Lara requires NVIDIA RTX LSS support");
-        D3D12_ROOT_PARAMETER param[10]{};
+        D3D12_ROOT_PARAMETER param[13]{};
         for(unsigned i=0;i<5;i++){
             param[i].ParameterType=i==0?D3D12_ROOT_PARAMETER_TYPE_CBV:i==4?D3D12_ROOT_PARAMETER_TYPE_UAV:D3D12_ROOT_PARAMETER_TYPE_SRV;
             param[i].Descriptor.ShaderRegister=i>0&&i<4?i-1:0;
@@ -55,7 +59,13 @@ struct SocialGroomDX {
         }
         param[9].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
         param[9].Descriptor.ShaderRegister=2;
-        D3D12_ROOT_SIGNATURE_DESC desc{10,param,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        for(unsigned j=10;j<=11;j++){
+            param[j].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
+            param[j].Descriptor.ShaderRegister=j-7;
+        }
+        param[12].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+        param[12].Constants={1,0,1};
+        D3D12_ROOT_SIGNATURE_DESC desc{13,param,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
         Microsoft::WRL::ComPtr<ID3DBlob> sig;
         check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&sig,nullptr),"Groom root serialization");
         check(dev->CreateRootSignature(0,sig->GetBufferPointer(),sig->GetBufferSize(),IID_PPV_ARGS(&root)),"Groom root");
@@ -108,7 +118,7 @@ struct SocialGroomDX {
             check(dev->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,state,nullptr,IID_PPV_ARGS(&dst)),"Groom buffer");
             bytes+=size;
         };
-        for(auto& u:upload)buffer(u,1536+sizeof(Point)*(nodes+scalp),D3D12_RESOURCE_STATE_GENERIC_READ);
+        for(auto& u:upload)buffer(u,1536+sizeof(Point)*(nodes),D3D12_RESOURCE_STATE_GENERIC_READ);
         // Keep the complete LSS input GPU-local, including both ends of every segment.
         wchar_t mode[4]{};
         indexed=GetEnvironmentVariableW(L"OASIS_LSS_VRAM_INDICES",mode,4)==1&&mode[0]==L'1';
@@ -124,6 +134,8 @@ struct SocialGroomDX {
             write(indexStage.Get(),starts.data(),starts.size()*4);
             indexGPU->SetName(L"Social Groom static VRAM LSS indices");
         }
+        buffer(dynamics,UINT64(guidePoints)*2*sizeof(Point),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer(limitsGPU,8*6*sizeof(UINT),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         buffer(endpoints,UINT64(vertices)*16,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         geom.type=NVAPI_D3D12_RAYTRACING_GEOMETRY_TYPE_LSS_EX;
         geom.flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
@@ -221,7 +233,7 @@ struct SocialGroomDX {
         using namespace SocialGroom;
         std::unique_lock lock(SocialGroom::mutex);
         if(packet.empty())return;
-        if(packet.size()!=nodes+scalp)Fail("Incomplete Lara groom packet");
+        if(packet.size()!=nodes)Fail("Incomplete Lara groom packet");
         if(slot>=3||views==0||views>4)Fail("Invalid groom frame or view index");
         if(!root)init(dev,load,views,samples);
         if(currentViews!=views||currentSamples!=samples)Fail("Lara groom view configuration changed");
@@ -243,7 +255,7 @@ struct SocialGroomDX {
             capacity[slot]=bytes;
         }
         auto u=upload[slot].Get();
-        if(u->GetDesc().Width<1536+(nodes+scalp)*sizeof(Point))Fail("Groom layout changed during session");
+        if(u->GetDesc().Width<1536+(nodes)*sizeof(Point))Fail("Groom layout changed during session");
         void* mapped=nullptr;D3D12_RANGE empty{0,0};check(u->Map(0,&empty,&mapped),"Groom frame map");
         auto data=static_cast<unsigned char*>(mapped);
         std::memcpy(data,camera.vp,views*64);std::memcpy(data+256,camera.inverseVP,views*64);
@@ -259,40 +271,21 @@ struct SocialGroomDX {
         std::memcpy(data+592,headFrame,sizeof headFrame);
         const UINT extents[4]={width,height,views,indexed?1u:0u};
         std::memcpy(data+640,extents,sizeof extents);
-        // Conservative local bounds for scalp, brows and axillae. Include all follower offsets.
-        float boxes[16][4]{};
-        for(unsigned j=0;j<8;j++)for(int a=0;a<3;a++){
-            boxes[2*j][a]=1.e20f;boxes[2*j+1][a]=-1.e20f;
-        }
-        auto include=[&](unsigned group,const Point& p,float margin){
-            float xyz[]={p.x,p.y,p.z};
-            for(int a=0;a<3;a++){
-                float& lo=boxes[2*group][a];float& hi=boxes[2*group+1][a];
-                lo=std::min(lo,xyz[a]-margin);hi=std::max(hi,xyz[a]+margin);
-            }
-        };
-        unsigned cursor=0,fibreCursor=0;
-        for(unsigned i=0;i<guides;i++){
-            auto& v=packet[cursor];
-            unsigned group=(v.x>0?3u:0u)+(v.z<-.035f?0u:v.z>.035f?2u:1u);
-            float margin=.006f;
-            while(fibreCursor<scalp&&packet[nodes+fibreCursor].r==float(cursor)){
-                auto& a=packet[nodes+fibreCursor++];
-                margin=std::max(margin,.002f+std::max({std::abs(a.x-v.x),std::abs(a.y-v.y),std::abs(a.z-v.z)}));
-            }
-            unsigned n=i<guides-longGuides?17:41;
-            for(unsigned j=0;j<n;j++)include(group,packet[cursor++],margin);
-        }
-        if(fibreCursor!=scalp||cursor!=guidePoints)Fail("Groom root mapping mismatch");
-        for(;cursor<nodes;cursor++)include(cursor<guidePoints+5*brows?6:7,packet[cursor],.001f);
-        std::memcpy(data+656,boxes,sizeof boxes);
+        const bool reset=!simulated||lastReset!=resetRevision;
+        const bool advance=reset||lastRevision!=revision;
+        const float step=simulationStep;
+        const float args[]={step,std::exp(-6.f*step)*(lastStep>0?step/lastStep:1.f),bodyScale,float(styleIndex)};
+        std::memcpy(data+656,contacts,sizeof contacts);
+        std::memcpy(data+784,args,sizeof args);
+        if(advance)lastStep=step;
+        lastReset=resetRevision;lastRevision=revision;simulated=true;
         UINT64 tick=std::chrono::duration_cast<std::chrono::duration<UINT64,std::ratio<1,24>>>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-        bool reuse=lastSlot<3&&lastSlot!=slot&&lastWidth==width&&lastHeight==height&&tick==shadowTick&&
+        bool reuse=!reset&&lastSlot<3&&lastSlot!=slot&&lastWidth==width&&lastHeight==height&&tick==shadowTick&&
             std::memcmp(oldLamp,source,sizeof oldLamp)==0;
         shadowTick=tick;
         historyOwner[slot]=reuse?hits[lastSlot]:hits[slot];
-        UINT temporal[]={samples,reuse?1u:0u,nodes,guidePoints};
+        UINT temporal[]={samples,reuse?1u:0u,reset?1u:0u,advance?1u:0u};
         std::memcpy(data+912,temporal,16);
         std::memcpy(data+928,oldVP,sizeof oldVP);
         std::memcpy(data+1184,oldEyes,sizeof oldEyes);
@@ -304,7 +297,7 @@ struct SocialGroomDX {
         inst.InstanceMask=255;inst.AccelerationStructure=bottom.destAccelerationStructureData;
         std::memcpy(data+1280,&inst,sizeof inst);
         top.Inputs.InstanceDescs=u->GetGPUVirtualAddress()+1280;
-        std::memcpy(data+1536,packet.data(),(nodes+scalp)*sizeof(Point));u->Unmap(0,nullptr);lock.unlock();
+        std::memcpy(data+1536,packet.data(),(nodes)*sizeof(Point));u->Unmap(0,nullptr);lock.unlock();
         beginTiming(dev,queue,slot);
         auto transition=[&](bool writing){
             D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -330,7 +323,12 @@ struct SocialGroomDX {
         }else if(indexStage&&slot==copySlot)indexStage.Reset();
         l->SetComputeRootConstantBufferView(0,u->GetGPUVirtualAddress());
         stamp(0);
-        l->Dispatch((segments+127)/128,1,1);transition(false);stamp(1);
+        l->SetComputeRootUnorderedAccessView(10,dynamics->GetGPUVirtualAddress());
+        l->SetComputeRootUnorderedAccessView(11,limitsGPU->GetGPUVirtualAddress());
+        l->SetComputeRoot32BitConstant(12,1,0);
+        l->Dispatch(1,1,1);sync();
+        l->SetComputeRoot32BitConstant(12,0,0);
+        l->Dispatch((guides+brows+axilla+127)/128,1,1);sync();transition(false);stamp(1);
         NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS b{};
         b.version=NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS_VER;b.pDesc=&bottom;
         nv(NvAPI_D3D12_BuildRaytracingAccelerationStructureEx(l,&b),"record LSS BLAS");
@@ -365,6 +363,7 @@ struct SocialGroomDX {
         // Rebind the compute state after the vendor BLAS build.
         l->SetComputeRootSignature(root.Get());
         l->SetPipelineState(primary.Get());
+        l->SetComputeRootUnorderedAccessView(11,limitsGPU->GetGPUVirtualAddress());
         l->SetComputeRootConstantBufferView(0,u->GetGPUVirtualAddress());
         l->SetComputeRootShaderResourceView(2,tlas->GetGPUVirtualAddress());
         l->SetComputeRootDescriptorTable(7,zSrv);

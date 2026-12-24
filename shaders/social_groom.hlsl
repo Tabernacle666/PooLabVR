@@ -1,4 +1,4 @@
-// Each fibre owns a surface root and references an adaptive guide by point offset.
+// One independent integration chain per scalp fibre.
 StructuredBuffer<float4> guides : register(t0);
 RWStructuredBuffer<float4> build : register(u0);
 RaytracingAccelerationStructure groom : register(t1);
@@ -8,41 +8,161 @@ StructuredBuffer<uint2> primaryIn : register(t3);
 Texture2DArray<float> opaqueZ : register(t4);
 Texture2DMSArray<float> opaqueMS : register(t5);
 RWStructuredBuffer<uint2> historyG : register(u2);
+struct MotionG { float4 current,previous; };
+RWStructuredBuffer<MotionG> motionG : register(u3);
+RWStructuredBuffer<uint> boundsG : register(u4);
+cbuffer PassG : register(b1){uint clearG;}
 cbuffer Camera : register(b0){
  row_major float4x4 viewProj[4],invProj[4];
  float4 eyes[4];float4 lamp;
  float4 frameRows[3]; uint4 extent;
- float4 boxes[16];
+ float4 contactG[8];
+ float4 simG;
+ float4 reservedG[7];
  uint4 temporal;
  row_major float4x4 previousVP[4];
  float4 previousEye[4];
 };
 uint hashG(uint v){v^=v>>16;v*=0x7feb352du;v^=v>>15;v*=0x846ca68bu;return v^(v>>16);}
 float randomG(uint v){return (hashG(v)>>8)*5.96046448e-8f;}
-float4 splineG(uint start,uint j,uint fibre,uint count){
- float4 p=guides[start+j];
- if(count==4){p.w*=1-.8*j/4.;return p;}
- float u=float(j)/count;
- float3 arc=float3(randomG(fibre*5),randomG(fibre*5+1),randomG(fibre*5+2))-.5;
- float phase=randomG(fibre*5+3)*6.2831853;
- float width=randomG(fibre*5+4);
- float3 rootG=guides[temporal.z+min(fibre,149999u)].xyz-guides[start].xyz;
- p.xyz+=lerp(rootG,arc*.008,smoothstep(0.,.42,u))+.0014*sin(float3(21,23,17)*u+phase)*saturate(5*u);
- p.w*=(.72+.56*width)*(1-.78*smoothstep(.76,1.,float(j)/count));
- return p;
+float3 localG(float3 v);
+float3 worldG(float3 v){
+ return float3(dot(v,frameRows[0].xyz),dot(v,frameRows[1].xyz),dot(v,frameRows[2].xyz));
+}
+uint orderedG(float v){
+ uint u=asuint(v);return u^((u>>31)!=0?0xffffffffu:0x80000000u);
+}
+float unpackG(uint u){return asfloat(u^((u>>31)!=0?0x80000000u:0xffffffffu));}
+float3 boundG(uint i){return float3(unpackG(boundsG[i]),unpackG(boundsG[i+1]),unpackG(boundsG[i+2]));}
+float3 safeG(float3 a,float3 fallback){
+ float d=dot(a,a);return d>1.e-12?a*rsqrt(max(d,1.e-12)):fallback;
+}
+float3 ballG(float3 x,float3 c,float r){
+ float3 v=x-c;
+ return dot(v,v)<r*r?c+safeG(v,float3(0,0,1))*r:x;
+}
+float3 capsuleG(float3 x,float3 a,float3 b,float r){
+ float3 d=b-a;
+ return ballG(x,a+d*saturate(dot(x-a,d)/max(1.e-8,dot(d,d))),r);
+}
+float3 bodyG(float3 x,float pad,float3 radii){
+ float3 q=x/radii;
+ float limit=1+pad/.10;
+ if(dot(q,q)<limit*limit)x=safeG(q,float3(0,1,0))*limit*radii;
+ if(q.z<-.48&&q.y<.47){
+    x=ballG(x,simG.z*float3(0,-.039,-.060),.058+pad);
+    x=ballG(x,simG.z*float3(0,-.046,-.119),.018+pad);
+ }
+ float3 neck=contactG[0].xyz;
+ x=capsuleG(x,neck,contactG[1].xyz,.092+pad);
+ [unroll]for(uint i=0;i<2;i++){
+    x=capsuleG(x,neck,contactG[2+i].xyz,.065+pad);
+    x=capsuleG(x,contactG[2+i].xyz,contactG[4+i].xyz,.059+pad);
+ }
+ x=capsuleG(x,neck,float3(0,0,0),.051+pad);
+ x=ballG(x,contactG[6].xyz,.047+pad);
+ return ballG(x,contactG[7].xyz,.047+pad);
+}
+void emitG(uint seg,uint fibre,uint j,uint n,float4 p){
+ if(extent.w!=0)build[seg+fibre+j]=p;
+ else{
+    if(j<n)build[2*(seg+j)]=p;
+    if(j>0)build[2*(seg+j)-1]=p;
+ }
 }
 [numthreads(128,1,1)]
 void GroomExpand(uint3 id:SV_DispatchThreadID){
- uint i=id.x;if(i>=3122144)return;
- uint len=i<1920000?16:i<3120000?40:4;
- uint local=i-(len==16?0:len==40?1920000:3120000);
- uint strand=local/len,j=local%len;
- uint fibre=strand+(len==16?0:len==40?120000:150000);
- uint start=temporal.w+strand*5;
- [branch] if(len!=4)start=uint(guides[temporal.z+min(fibre,149999u)].w);
- uint k=extent.w!=0 ? i+fibre : 2u*i;
- build[k]=splineG(start,j,fibre,len);
- if(extent.w==0||j+1==len)build[k+1]=splineG(start,j+1,fibre,len);
+ uint f=id.x;
+ if(clearG!=0){if(f<48)boundsG[f]=(f%6)<3?0xffffffffu:0u;return;}
+ if(f>=150536)return;
+ uint n=f<120000?16:f<150000?40:4;
+ uint seg=f<120000?16*f:f<150000?1920000+40*(f-120000):3120000+4*(f-150000);
+ float3 lo=1.e20,hi=-1.e20;
+ uint region;
+ if(n==4){
+    region=f<150300?6:7;
+    [unroll]for(uint k=0;k<=4;k++){
+        float4 q=guides[150000+5*(f-150000)+k];
+        q.w*=1-.8*k/4.;
+        lo=min(lo,q.xyz-q.w);hi=max(hi,q.xyz+q.w);
+        emitG(seg,f,k,n,q);
+    }
+ }else{
+    float4 root=guides[f];
+    region=(root.x>0?3:0)+(root.z<-.035?0:root.z>.035?2:1);
+    uint style=uint(simG.w);
+    uint tied=style<4?uint(.48*n):0;
+    float scale=style<4?1.55:style==4?.48:style==5?.75:style==6?1.:1.66;
+    float ds=tied!=0?.32/(n-tied):root.w*scale/n;
+    float3 center=float3(frameRows[0].w,frameRows[1].w,frameRows[2].w);
+    float3 radii=simG.z*float3(.089,.119,.108);
+    float3 start=root.xyz/radii;
+    float side=style==3?(start.x<0?-1.:1.):0.;
+    float3 knot=normalize(float3(side*.52,style==0?.59:-.61,1));
+    float3 unit=normalize(start);
+    float angle=acos(clamp(dot(unit,knot),-1.,1.));
+    float3 tangent=safeG(knot-unit*dot(unit,knot),float3(1,0,0));
+    float3 down=localG(float3(0,-1,0));
+    float layer=.002+.009*randomG(f);
+    float radius=.000047*(.72+.56*randomG(f*5+4));
+    float3 prev=root.xyz;
+    float h=simG.x;
+    [loop]for(uint j=0;j<=n;j++){
+        uint indexG=seg+f+j;
+        float3 x=root.xyz;
+        float3 oldWorld=worldG(x)+center;
+        if(j>0&&j<=tied){
+            float u=float(j)/tied;
+            x=(unit*cos(angle*u)+tangent*sin(angle*u))*(1.04+.055*u)*radii+
+                float3(.008*start.x,.006*start.y,0)*u;
+            oldWorld=worldG(x)+center;
+        }else if(j>0){
+            bool reset=temporal.z!=0;
+            float3 pred=prev,old=prev;
+            [branch]if(!reset){
+                MotionG state=motionG[indexG];
+                old=localG(state.current.xyz-center);
+                float3 v=localG(state.current.xyz-state.previous.xyz)*simG.y;
+                v*=min(1.,4*h*rsqrt(max(dot(v,v),1.e-12)));
+                pred=old+v+down*(9.81*h*h);
+            }
+            float3 d=pred-prev;
+            if(reset){
+                float3 q=prev/radii;
+                float3 normalG=safeG(q/radii,-down);
+                d=down;
+                if(dot(q,q)<1.35)d-=normalG*min(0.,dot(d,normalG));
+            }
+            if(tied==0&&j*ds<.11&&start.y>.52){
+                float fade=(1-j*ds/.11)*saturate((start.y-.52)*3);
+                d+=float3(.26-start.z,0,.84+start.x)*fade*(reset?.92:ds*min(1.,6*h));
+            }
+            x=prev+safeG(d,down)*ds;
+            if(style==2||style==3){
+                float u=float(j-tied)/(n-tied);
+                float a=15*u+2.094395*(f%3);
+                float b=a-15./(n-tied);
+                x+=float3(.009*(sin(a)-sin(b)),0,.005*(sin(2*a)-sin(2*b)))*(1-.55*u);
+            }
+            x=bodyG(x,layer*saturate(j*ds*25),radii);
+            oldWorld=worldG(reset?x:old+(x-pred)*.85)+center;
+        }
+        if(temporal.w!=0){
+            MotionG nextG;
+            nextG.current=float4(worldG(x)+center,0);
+            nextG.previous=float4(oldWorld,0);
+            motionG[indexG]=nextG;
+        }else x=localG(motionG[indexG].current.xyz-center);
+        prev=x;
+        float r=radius*(1-.78*smoothstep(.76,1.,float(j)/n));
+        lo=min(lo,x-r);hi=max(hi,x+r);
+        emitG(seg,f,j,n,float4(x,r));
+    }
+ }
+ [unroll]for(uint c=0;c<3;c++){
+    InterlockedMin(boundsG[6*region+c],orderedG(lo[c]));
+    InterlockedMax(boundsG[6*region+3+c],orderedG(hi[c]));
+ }
 }
 uint addressG(uint2 px,uint eye){return (eye*extent.y+px.y)*extent.x+px.x;}
 float3 directionG(uint2 px,uint eye){
@@ -67,8 +187,8 @@ void GroomPrimary(uint3 id:SV_DispatchThreadID){
  float3 invD=rcp(d+step(abs(d),1.e-10)*1.e-8);
  float enter=1.e20,leave=0;
  [unroll]for(uint b=0;b<8;b++){
-    if(boxes[2*b].x>boxes[2*b+1].x)continue;
-    float3 lo=(boxes[2*b].xyz-o)*invD, hi=(boxes[2*b+1].xyz-o)*invD;
+    if(boundsG[6*b]>boundsG[6*b+3])continue;
+    float3 lo=(boundG(6*b)-o)*invD, hi=(boundG(6*b+3)-o)*invD;
     float3 a=min(lo,hi),z=max(lo,hi);
     float t0=max(.001,max(a.x,max(a.y,a.z))),t1=min(z.x,min(z.y,z.z));
     if(t0<t1){enter=min(enter,t0);leave=max(leave,t1);}
