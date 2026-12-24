@@ -82,10 +82,14 @@ float3 anatomyProjectG(float3 x,float clearance,uint count){
  float best=0;float3 correction=0;
  [loop]for(uint i=0;i<count;i++){
     AnatomyRegionG r=anatomyRegionsG[i];
+    if(r.originSpacing.w<=0||any(r.size<2))continue;
     float4 p=float4(x,1);
     float3 local=float3(dot(r.rows[0],p),dot(r.rows[1],p),dot(r.rows[2],p));
     float d;float3 g;
     if(!anatomySampleG(r,local,d,g))continue;
+    // A regional field is reliable near its own surface, not deep inside
+    // another region's extrapolated signed volume.
+    if(d < -r.originSpacing.w*sqrt(3.0))continue;
     float depth=clearance-d;
     if(depth<=best||dot(g,g)==0)continue;
     float3 normal=normalize(g);
@@ -97,6 +101,10 @@ float3 anatomyProjectG(float3 x,float clearance,uint count){
 float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  if(anatomyCountG!=0){
     x=anatomyProjectG(x,strandRadius,anatomyCountG);
+    // Preserve the existing scalp layering, independent of body clearance.
+    float3 q=x/radii;
+    float limit=1+pad/.10;
+    if(dot(q,q)<limit*limit)x=safeG(q,float3(0,1,0))*limit*radii;
  }else{
  float3 q=x/radii;
  float limit=1+pad/.10;
