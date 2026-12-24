@@ -162,6 +162,18 @@ struct SocialGroomDX {
             copy(anatomyFieldUpload,anatomyDistances.empty()?&empty:anatomyDistances.data(),
                  std::max(sizeof(float),anatomyDistances.size()*sizeof(float)));
             uploadedAnatomyRevision=anatomyRevision;
+            const bool enabled=!anatomyRegions.empty()&&!anatomyDistances.empty();
+            char line[256];
+            std::snprintf(line,sizeof line,"hair_collision mode=%s reason=%s regions=%zu samples=%zu revision=%llu",
+                enabled?"anatomical":"fallback",
+                enabled?"field_ready":anatomyRegions.empty()?"regions_missing":"distance_samples_missing",
+                anatomyRegions.size(),anatomyDistances.size(),static_cast<unsigned long long>(anatomyRevision));
+            DiagnosticLine(line);
+            wchar_t path[4096]{};
+            auto len=GetEnvironmentVariableW(L"OASIS_SOCIAL_GPU_LOG",path,4096);
+            if(len&&len<4096){
+                if(auto* fp=_wfopen(path,L"a")){std::fprintf(fp,"%s\r\n",line);std::fclose(fp);}
+            }
         }
         const AnatomyRegion empty{};
         copy(anatomyRegionUpload,anatomyRegions.empty()?&empty:anatomyRegions.data(),
@@ -215,7 +227,7 @@ struct SocialGroomDX {
         stamp(0);
         l->SetComputeRootUnorderedAccessView(10,dynamics->GetGPUVirtualAddress());
         l->SetComputeRootUnorderedAccessView(11,spareLimits->GetGPUVirtualAddress());
-        l->SetComputeRoot32BitConstant(12,UINT(anatomyRegions.size()),1);
+        l->SetComputeRoot32BitConstant(12,UINT(anatomyDistances.empty()?0:anatomyRegions.size()),1);
         l->SetComputeRoot32BitConstant(12,1,0);
         l->Dispatch(1,1,1);sync();
         l->SetComputeRoot32BitConstant(12,0,0);
