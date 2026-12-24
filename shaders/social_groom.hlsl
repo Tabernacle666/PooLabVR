@@ -481,7 +481,8 @@ OutputG GroomPS(VOut f){
  float4 clipPos=mul(float4(hit,1),viewProj[eye]);
  if(!all(isfinite(clipPos))||clipPos.w<=0||clipPos.z<0||clipPos.z>clipPos.w){discard;return miss;}
  bool fineG=fibre>=64663;
- float hue=(labB.z||fineG)?randomG(fibre+837):.5;
+ // Scalp fibres share the existing uniform dye mode to avoid subpixel colour switching.
+ float hue=fineG?randomG(fibre+837):.5;
  float3 dye=lerp(float3(.037,.012,.006),float3(.266,.112,.044),hue*hue*hue);
  if(fineG)dye*=.45;
  float vis=(sampleG.x&0x80000000u)!=0u?.39:1.;
