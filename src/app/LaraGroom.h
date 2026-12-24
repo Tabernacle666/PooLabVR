@@ -6,17 +6,38 @@ namespace OASIS::Social::Review {
 struct Groom {
     struct Short {Vec p;unsigned char bone[4],weight[4];};
     struct Node {Vec rest,now,old;};
-    std::vector<Vec> paths;
+    struct Patch {Vec a,b,c; double end;};
+    std::vector<Patch> patches;
+    std::vector<float> spacing;
+    void sampleSkin(const unsigned char* data,const std::vector<uint16_t>& idx){
+        auto vertex=[&](unsigned k){
+            int16_t v[3];std::memcpy(v,data+9*k,6);
+            return Vec(v[0],v[1],v[2])/16000.f;
+        };
+        for(size_t k=0;k+2<idx.size();k+=3){
+            Vec a=vertex(idx[k]),b=vertex(idx[k+1]),c=vertex(idx[k+2]);
+            Vec p=(a+b+c)/3.f;
+            float x=std::abs(p.x()),z=p.z(),y=p.y();
+            if(y<1.59f||x>.093f)continue;
+            // Forehead, temporal recess, arch over pinna and nape, in asset space.
+            float border=z<-.105f?1.741f+7.f*x*x:
+                z<-.075f?1.697f+(.044f+7.f*x*x)*(-.075f-z)/.030f:
+                z<.004f?1.697f+.014f*std::sin(39.f*(z+.075f)):
+                std::max(1.596f,1.697f-2.65f*(z-.004f));
+            if(y<border|| (x>.076f&&y<1.715f&&z<.008f))continue;
+            float temple=std::clamp((x-.045f)*30.f,0.f,1.f)*std::clamp((1.77f-y)*20.f,0.f,1.f);
+            double w=(b-a).cross(c-a).length()*(1-.32f*temple)*std::clamp((y-border)*85.f,.12f,1.f);
+            if(w>0)patches.push_back({a,b,c,w+(patches.empty()?0.:patches.back().end)});
+        }
+    }
     std::vector<Node> points;
     std::vector<Short> eyebrows,pits;
     std::vector<SocialGroom::Point> out;
     Vec last{0,0,0};
-    struct Plait { Vec now[25],old[25]; };
-    Plait plaits[2];
     float previousStep=0;
     bool fresh=true;
     void reset(){
-        fresh=true;paths.clear();eyebrows.clear();pits.clear();points.clear();
+        fresh=true;patches.clear();spacing.clear();eyebrows.clear();pits.clear();points.clear();
         std::lock_guard lock(SocialGroom::mutex);SocialGroom::packet.clear();SocialGroom::active.store(false);
     }
     bool read(unsigned rgb,unsigned n,const unsigned char* data,const unsigned char* weights){
@@ -34,63 +55,35 @@ struct Groom {
             }
             return true;
         }
-        if(n==34428||n==14478){
-            for(unsigned k=0;k<n;k+=3)paths.push_back(center(k));
-            return true;
+        // Discard accessories bound to the retired braid chain, including ties.
+        bool onBraid=n!=0;
+        for(unsigned k=0;k<n&&onBraid;k++){
+            const auto* w=weights+8*k;
+            unsigned braidWeight=0;
+            for(int j=0;j<4;j++)if(w[j]>=16&&w[j]<=20)braidWeight+=w[4+j];
+            onBraid=braidWeight>0;
         }
+        if(onBraid)return true;
+        if(n==34428||n==14478)return true;
         return (rgb==0x44271c&&(n==54388||n==1216))||(rgb==0x74432c&&n==8736)||(rgb==0x301911&&n==5040);
     }
     void build(){
         using namespace SocialGroom;
-        if(paths.size()!=1033*38||eyebrows.size()!=brows*5||pits.size()!=axilla*5)
+        if(patches.empty()||eyebrows.size()!=brows*5||pits.size()!=axilla*5)
             throw AssetImportError("Lara groom source count mismatch");
         unsigned seed=23461;
         auto randf=[&](){seed=1664525u*seed+1013904223u;return float(seed>>8)/16777216.f-.5f;};
         auto put=[&](Vec v){points.push_back({v,v,v});};
         for(unsigned i=0;i<guides;i++){
-            auto p=paths.data()+38*((i*397)%1033);
-            float side=p[19].x()>0?1.f:-1.f;
-            float a=randf()*6.28f,amp=.004f+randf()*.005f;
-            Vec offset(randf()*.012f,randf()*.009f,randf()*.01f);
-            // Distribute the lock around the braid axis instead of a pinched point.
-            float angle=2.39996323f*i;
-            float radius=std::sqrt(randf()+.5f)*.0125f;
-            Vec bundle(radius*std::cos(angle),0,radius*std::sin(angle));
-            bool braid=i>=guides-longGuides;
-            const bool loose=!braid&&i%5==0;
-            Vec tie=metric*Vec(.055f*side,1.627f,.051f);
-            for(int j=0;j<=16;j++){
-                float u=j/16.f,t=37*u;int k=std::min(36,int(t));
-                Vec v=p[k].lerp(p[k+1],t-k);
-                Vec normal=(v-metric*Vec(0,1.683f,-.05f)).normalized();
-                v+=offset+normal*(amp*std::sin(17*u+a)*std::sin(3.141593f*u));
-                float crown=std::sin(3.141593f*u);
-                v+=normal*(crown*(.0035f+.002f*std::sin(a+12*u)));
-                // Sweep over the ear instead of forming a wide loop around it.
-                float sweep=std::clamp((u-.26f)/.39f,0.f,1.f);
-                float lateral=std::min(std::abs(v.x()),metric*(.103f+.003f*std::sin(a)));
-                v.setX(v.x()*(1-sweep)+side*lateral*sweep);
-                if(loose&&j>8){
-                    float tFall=(j-8)/8.f;
-                    Vec from=points[points.size()-(j-8)].rest;
-                    Vec tip=metric*Vec(side*(.096f+.009f*std::sin(a)),1.50f+.042f*std::cos(a),-.052f+.042f*std::sin(a));
-                    v=from.lerp(tip,tFall)+Vec(.005f*std::sin(6*tFall+a),0,.009f*side)*std::sin(3.141593f*tFall);
-                    put(v);
-                    continue;
-                }
-                float gather=std::clamp((u-.72f)/.28f,0.f,1.f);
-                v=v.lerp(tie+bundle,gather*gather*(3.f-2.f*gather));
-                put(v);
-            }
-            if(braid){
-                float phase=(i%3)*2.0943951f+randf()*.45f;
-                for(int j=1;j<=24;j++){
-                    float u=j/24.f,theta=phase+u*24.f;
-                    Vec v=metric*Vec(side*(.052f+.05f*u+.009f*std::sin(theta)),1.627f-.436f*u,
-                         .051f+.061f*std::min(1.f,4*u)+.007f*std::sin(2*theta));
-                    put(v+bundle*(1.f-.64f*u)+offset*.35f);
-                }
-            }
+            // Stratify in cumulative area, interleaving both LSS resolutions.
+            double key=((i*997)%guides+.5+.999*randf())*patches.back().end/guides;
+            auto& t=*std::lower_bound(patches.begin(),patches.end(),key,[](const Patch& p,double v){return p.end<v;});
+            float u=std::sqrt(randf()+.5f);
+            Vec base=t.a.lerp(t.b.lerp(t.c,randf()+.5f),u);
+            unsigned n=i<guides-longGuides?16:40;
+            float ds=(.32f+.105f*randf()+.55f*(base.y()-1.70f))/n;
+            spacing.push_back(ds);
+            for(unsigned j=0;j<=n;j++)put(base*metric-Vec(0,j*ds,0));
         }
         if(points.size()!=guidePoints)throw AssetImportError("Hair guide topology mismatch");
         out.resize(nodes);
@@ -108,7 +101,7 @@ struct Groom {
             Vec local=inverse*p;out[i]={local.x(),local.y(),local.z(),r};
         };
         unsigned idx=0;
-        float step=std::clamp(dt,.001f,.025f);
+
         auto project=[](Vec& p,Vec c,float r){
             Vec v=p-c;float d=v.length2();
             if(d<r*r&&d>1.e-12f)p=c+v*(r/std::sqrt(d));
@@ -130,108 +123,52 @@ struct Groom {
             capsule(x,shoulderL,elbowL,.059f+pad);
             capsule(x,shoulderR,elbowR,.059f+pad);
             capsule(x,neck,head,.051f+pad);
-            project(x,head,.082f+pad);
+
             project(x,hands[0].p,.047f+pad);
             project(x,hands[1].p,.047f+pad);
         };
-        // One flexible centreline per braid. Only the ties follow the skull rigidly.
-        Vec restAxis[2][25];
-        btQuaternion spin[2][25];
-        const int steps=std::clamp(int(std::ceil(dt*120.f)),1,8);
-        const float h=std::clamp(dt/steps,.001f,1.f/90.f);
-        for(int b=0;b<2;b++){
-            auto& chain=plaits[b];
-            const float sign=b?1.f:-1.f;
-            float lengths[25]{};
-            for(int j=0;j<=24;j++){
-                float u=j/24.f;
-                restAxis[b][j]=metric*Vec(sign*(.055f+.047f*u),1.627f-.436f*u,.051f+.061f*std::min(1.f,4*u));
-                if(j)lengths[j]=(restAxis[b][j]-restAxis[b][j-1]).length();
-                if(snap)chain.now[j]=chain.old[j]=delta[3]*(root+restAxis[b][j]);
-            }
-            const Vec start=chain.now[0],tie=delta[3]*(root+restAxis[b][0]);
-            for(int sub=0;sub<steps;sub++){
-                chain.now[0]=start.lerp(tie,float(sub+1)/steps);
-                float damping=std::exp(-3.8f*h);
-                if(!sub&&previousStep>0)damping*=h/previousStep;
-                for(int j=1;j<=24;j++){
-                    Vec& x=chain.now[j];
-                    Vec velocity=(x-chain.old[j])*damping;
-                    if(velocity.length2()>36*h*h)velocity=velocity.normalized()*(6*h);
-                    chain.old[j]=x;
-                    x+=velocity+Vec(0,-9.81f*h*h,0);
-                }
-                for(int it=0;it<10;it++){
-                    for(int j=1;j<24;j++){
-                        Vec mid=(chain.now[j-1]+chain.now[j+1])*.5f;
-                        chain.now[j]+=(mid-chain.now[j])*.07f;
-                    }
-                    for(int j=1;j<=24;j++){
-                        Vec d=chain.now[j]-chain.now[j-1];
-                        float len=d.length();
-                        if(len>.00001f){
-                            Vec correction=d*((len-lengths[j])/len);
-                            if(j>1)chain.now[j-1]+=correction*.5f;
-                            chain.now[j]-=correction*(j==1?1.f:.5f);
-                        }
-                        contact(chain.now[j],.027f-.011f*(j/24.f));
-                    }
-                }
-            }
-            // Parallel transport the woven cross section as the chain swings.
-            btQuaternion q=delta[3].getRotation();
-            for(int j=1;j<=24;j++){
-                Vec d=chain.now[j]-chain.now[j-1];
-                if(d.length2()>1.e-10f){
-                    Vec from=quatRotate(q,(restAxis[b][j]-restAxis[b][j-1]).normalized());
-                    q=(shortestArcQuat(from,d.normalized())*q).normalized();
-                }
-                spin[b][j]=q;
-            }
-        }
+        // Only roots are kinematic. Seed a downhill path along the head on resets.
+        const float h=std::clamp(dt,.001f,1.f/30.f);
+        const float damp=std::exp(-6.f*h)*(previousStep>0?h/previousStep:1.f);
         previousStep=h;
+        const Vec radii=metric*Vec(.089f,.119f,.108f);
         for(unsigned i=0;i<guides;i++){
             unsigned len=i<guides-longGuides?16:40;
-            const bool loose=len==16&&i%5==0;
-            Vec prev(0,0,0);
-            for(unsigned j=0;j<=len;j++,idx++){
-                auto& p=points[idx];Vec target=delta[3]*(root+p.rest);
-                if(j>16){
-                    int b=points[idx-(j-16)].rest.x()>0?1:0;
-                    int k=int(j)-16;
-                    Vec center=plaits[b].now[k];
-                    p.now=center+quatRotate(spin[b][k],p.rest-restAxis[b][k]);
-                    p.old=p.now;
-                    store(idx,p.now,.000047f);
-                    continue;
+            float ds=spacing[i];
+            Vec prev=delta[3]*(root+points[idx].rest);
+            points[idx].old=points[idx].now=prev;
+            store(idx++,prev,.000047f);
+            float layer=.002f+.009f*float((i*73)%101)/100.f;
+            for(unsigned j=1;j<=len;j++,idx++){
+                Node& p=points[idx];
+                Vec v=snap?Vec(0,0,0):(p.now-p.old)*damp;
+                if(v.length2()>16*h*h)v=v.normalized()*(4*h);
+                Vec pred=p.now+v+Vec(0,-9.81f*h*h,0);
+                Vec d=pred-prev;
+                if(snap){
+                    Vec q=(inverse*prev)/radii;
+                    d=Vec(0,-1,0);
+                    if(q.length2()<1.35f&&q.length2()>1.e-8f){
+                        Vec normal=frame.getBasis()*(q/radii).normalized();
+                        d-=normal*std::min(0.f,d.dot(normal));
+                    }
                 }
-                if(loose&&j>8){
-                    // Keep the temple anchored. Blend the tail toward world gravity.
-                    Vec origin=delta[3]*(root+points[idx-(j-8)].rest);
-                    float fraction=(j-8)/8.f;
-                    Vec down=origin-Vec(0,(target-origin).length(),0);
-                    target=target.lerp(down,.78f*fraction);
+                Vec x=prev+(d.length2()>1.e-12f?d.normalized():Vec(0,-1,0))*ds;
+                float pad=layer*std::min(1.f,j*ds*25.f);
+                Vec q=(inverse*x)/radii;
+                float limit=1.f+pad/.10f;
+                if(q.length2()<limit*limit&&q.length2()>1.e-10f)x=frame*(q.normalized()*limit*radii);
+                // Facial envelope protects the brow and nose during forward swings.
+                if(q.z()<-.48f&&q.y()<.47f){
+                    Vec face=frame*(metric*Vec(0,-.039f,-.060f));
+                    project(x,face,.058f+pad);
+                    project(x,frame*(metric*Vec(0,-.046f,-.119f)),.018f+pad);
                 }
-                if(snap||j==0||(!loose&&j==16))p.now=p.old=target;
-                else{
-                    Vec v=(p.now-p.old)*std::exp(-14.f*step);p.old=p.now;
-                    float stiffness=loose&&j>8?110.f:1100.f;
-                    p.now+=(v+Vec(0,-9.81f*step*step,0)+(target-p.now)*(stiffness*step*step))/(1+stiffness*step*step);
-                    Vec link=p.now-points[idx-1].now;
-                    float size=link.length();
-                    if(size>.00001f)p.now-=link*((size-(target-prev).length())*.87f/size);
-                    project(p.now,head,.068f);
-                }
-                if(!loose&&j>=12&&j<16){
-                    project(p.now,shoulderL,.059f);project(p.now,shoulderR,.059f);
-                    project(p.now,hands[0].p,.047f);project(p.now,hands[1].p,.047f);
-                }
-                if(loose&&j>8){
-                    Vec before=p.now;
-                    contact(p.now,.009f);
-                    p.old+=p.now-before;
-                }
-                store(idx,p.now,.000047f);prev=target;
+                contact(x,pad);
+                // Dissipate projection impulses instead of launching the next link.
+                p.old=snap?x:p.now+(x-pred)*.85f;
+                p.now=prev=x;
+                store(idx,x,.000047f);
             }
         }
         for(auto list:{&eyebrows,&pits})for(auto& s:*list){

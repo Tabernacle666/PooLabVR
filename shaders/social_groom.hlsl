@@ -1,4 +1,4 @@
-// 2,400 short and 600 braided dynamic guides. Each owns fifty unique curves.
+// 2,400 coarse and 600 fine dynamic guides. Each owns fifty unique curves.
 StructuredBuffer<float4> guides : register(t0);
 RWStructuredBuffer<float4> build : register(u0);
 RaytracingAccelerationStructure groom : register(t1);
@@ -16,11 +16,16 @@ float randomG(uint v){return (hashG(v)>>8)*5.96046448e-8f;}
 float4 splineG(uint start,uint j,uint fibre,uint count){
  float4 p=guides[start+j];
  if(count==4){p.w*=1-.8*j/4.;return p;}
- float u=j/16.;
+ float u=float(j)/count;
  float3 arc=float3(randomG(fibre*5),randomG(fibre*5+1),randomG(fibre*5+2))-.5;
  float phase=randomG(fibre*5+3)*6.2831853;
  float width=randomG(fibre*5+4);
- p.xyz+=arc*(.0026+.003*saturate(4*u))+.0014*sin(float3(21,23,17)*u+phase)*saturate(5*u);
+ // Spread each follicle cluster in the local scalp tangent plane.
+ float3 normalG=normalize(guides[start].xyz/float3(.007921,.014161,.011664));
+ float3 axisG=normalize(cross(normalG,abs(normalG.y)<.9?float3(0,1,0):float3(1,0,0)));
+ float3 diskG=axisG*cos(phase)+cross(normalG,axisG)*sin(phase);
+ float3 rootG=.0036*sqrt(saturate(arc.x+.5))*diskG-.00035*normalG;
+ p.xyz+=lerp(rootG,arc*.007,smoothstep(0.,.28,u))+.0014*sin(float3(21,23,17)*u+phase)*saturate(5*u);
  p.w*=(.72+.56*width)*(1-.78*smoothstep(.76,1.,float(j)/count));
  return p;
 }

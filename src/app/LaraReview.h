@@ -108,6 +108,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
             unsigned rgb=(unsigned(color[0])<<16)|(unsigned(color[1])<<8)|color[2];
+            if(!kit&&!j&&code==0xb87956)groom.sampleSkin(data.data(),idx);
             if(!kit&&!group&&groom.read(rgb,nv,data.data(),raw.data())){
                 parts.pop_back();s.materials.pop_back();s.materialNames.pop_back();break;
             }
