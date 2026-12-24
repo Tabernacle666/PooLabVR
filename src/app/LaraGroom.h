@@ -153,7 +153,7 @@ struct Groom {
             contacts[i]={p.x(),p.y(),p.z(),0};
         }
         if(catBand!=ears){catBand=ears;snap=true;}
-        bodyScale=metric;simulationStep=std::clamp(dt,.001f,1.f/30.f);
+        bodyScale=metric;simulationStep=dt;
         styleIndex=style;++revision;
         if(snap)++resetRevision;
         for(int r=0;r<3;r++){

@@ -312,7 +312,7 @@ struct SocialGroomDX {
         if(indexed){
             std::vector<unsigned> starts(segments);
             for(unsigned i=0;i<segments;i++){
-                unsigned f=i<1920000?i/16:i<3120000?120000+(i-1920000)/40:150000+(i-3120000)/4;
+                unsigned f=i<827696?i/16:i<1344976?51731+(i-827696)/40:64663+(i-1344976)/4;
                 starts[i]=i+f;
             }
             buffer(indexStage,UINT64(segments)*4,D3D12_RESOURCE_STATE_GENERIC_READ);

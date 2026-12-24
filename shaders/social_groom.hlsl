@@ -86,15 +86,15 @@ void emitG(uint seg,uint fibre,uint j,uint n,float4 p){
 void GroomExpand(uint3 id:SV_DispatchThreadID){
  uint f=id.x;
  if(clearG!=0){if(f<48)boundsG[f]=(f%6)<3?0xffffffffu:0u;return;}
- if(f>=150536)return;
- uint n=f<120000?16:f<150000?40:4;
- uint seg=f<120000?16*f:f<150000?1920000+40*(f-120000):3120000+4*(f-150000);
+ if(f>=65199)return;
+ uint n=f<51731?16:f<64663?40:4;
+ uint seg=f<51731?16*f:f<64663?827696+40*(f-51731):1344976+4*(f-64663);
  float3 lo=1.e20,hi=-1.e20;
  uint region;
  if(n==4){
-    region=f<150300?6:7;
+    region=f<64963?6:7;
     [unroll]for(uint k=0;k<=4;k++){
-        float4 q=guides[150000+5*(f-150000)+k];
+        float4 q=guides[64663+5*(f-64663)+k];
         q.w*=1-.8*k/4.;
         lo=min(lo,q.xyz-q.w);hi=max(hi,q.xyz+q.w);
         emitG(seg,f,k,n,q);
@@ -152,7 +152,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
     float radius=.000047*(.72+.56*randomG(f*5+4));
     // The cross-section must contain the fibres. The old 8 x 6 mm ellipse
     // was smaller than their combined area even with zero air between them.
-    float bundle=.000047*sqrt(style==3?75000.0f:150000.0f)*(1.+layer/radii.x);
+    float bundle=.000047*sqrt(style==3?32331.5.0f:64663.0f)*(1.+layer/radii.x);
     float3 lateral=normalize(cross(float3(0,1,0),knot));
     float3 radial=cross(knot,lateral);
     float2 disk=float2(dot(unit,lateral),dot(unit,radial));
@@ -177,7 +177,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
                 MotionG state=motionG[indexG];
                 old=localG(state.current.xyz-center);
                 float3 v=localG(state.current.xyz-state.previous.xyz)*simG.y;
-                v*=min(1.,4*h*rsqrt(max(dot(v,v),1.e-12)));
+                // No artificial strand velocity ceiling.
                 pred=old+v+down*(9.81*h*h);
             }
             float3 d=pred-prev;
@@ -282,7 +282,7 @@ void GroomPrimary(uint3 id:SV_DispatchThreadID){
  RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
  q.TraceRayInline(groom,labC.x&&!detail?RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH:0,255,r);while(q.Proceed()){}
  if(q.CommittedStatus()==COMMITTED_NOTHING)return;
- if(!labD.z&&q.CommittedPrimitiveIndex()<3120000)return;
+ if(!labD.z&&q.CommittedPrimitiveIndex()<1344976)return;
  primaryOut[addr]=uint2(q.CommittedPrimitiveIndex()+1,asuint(q.CommittedRayT()));
 }
 // Bit 31 marks self-shadow, bit 30 a shadow on opaque scene geometry.
@@ -330,7 +330,7 @@ void GroomShadow(uint3 id:SV_DispatchThreadID){
     if(blocker.CommittedStatus()!=COMMITTED_NOTHING)primaryOut[addr]=uint2(0x40000000u,recordG.y);
     return;
  }
- if(!labA.y||recordG.x>3122144u)return;
+ if(!labA.y||recordG.x>1347120u)return;
  float distanceG=asfloat(recordG.y);
  if(!isfinite(distanceG)||distanceG<=0)return;
  float3 hit=eyes[id.z].xyz+directionG(id.xy,id.z)*distanceG;
@@ -387,7 +387,7 @@ OutputG GroomPS(VOut f){
     uint strideG=max(1u,labC.y);
     safePixel-=safePixel%strideG;
     sampleG=primaryIn[addressG(safePixel,eye)];
-    if((sampleG.x&0x7fffffffu)>3120000u)discard;
+    if((sampleG.x&0x7fffffffu)>1344976u)discard;
  }
  uint segmentId=sampleG.x&0x7fffffffu;
  OutputG miss=(OutputG)0;
@@ -397,18 +397,18 @@ OutputG GroomPS(VOut f){
     miss.depth=asfloat(sampleG.y);
     return miss;
  }
- if(any(px>=extent.xy)||f.view!=eye||segmentId==0u||segmentId>3122144u){
+ if(any(px>=extent.xy)||f.view!=eye||segmentId==0u||segmentId>1347120u){
     discard;
     return miss;
  }
- uint i=clamp(segmentId,1u,3122144u)-1u;
- uint fibre=i<1920000?i/16:i<3120000?120000+(i-1920000)/40:150000+(i-3120000)/4;
+ uint i=clamp(segmentId,1u,1347120u)-1u;
+ uint fibre=i<827696?i/16:i<1344976?51731+(i-827696)/40:64663+(i-1344976)/4;
  uint k=extent.w!=0 ? i+fibre : 2u*i;
  float3 v=-directionG(safePixel,eye);
  float3 hit=eyes[eye].xyz-v*asfloat(sampleG.y);
  float4 clipPos=mul(float4(hit,1),viewProj[eye]);
  if(!all(isfinite(clipPos))||clipPos.w<=0||clipPos.z<0||clipPos.z>clipPos.w){discard;return miss;}
- bool fineG=fibre>=150000;
+ bool fineG=fibre>=64663;
  float hue=(labB.z||fineG)?randomG(fibre+837):.5;
  float3 dye=lerp(float3(.037,.012,.006),float3(.266,.112,.044),hue*hue*hue);
  if(fineG)dye*=.45;
