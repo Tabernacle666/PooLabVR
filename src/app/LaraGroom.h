@@ -147,18 +147,33 @@ struct Groom {
     // the consumer's geometric error requirement, not a fixed voxel count.
     // Determine interior against the complete captured surface, not the
     // open subset assigned to an individual articulation.
+    // Parity along +X, using half-open projected triangle edges to count
+    // shared edges once. BVH rejects nodes outside the ray.
     bool anatomyInside(const Vec& p) const {
-        double winding=0;
-        for(const auto& t:anatomy){
-            const Vec a=t.v[0].p-p,b=t.v[1].p-p,c=t.v[2].p-p;
-            const double la=a.length(),lb=b.length(),lc=c.length();
-            if(la==0||lb==0||lc==0)return false;
-            const double numerator=a.dot(b.cross(c));
-            const double denominator=la*lb*lc+a.dot(b)*lc+b.dot(c)*la+c.dot(a)*lb;
-            winding+=2*std::atan2(numerator,denominator);
-        }
-        // Half of the full solid angle distinguishes inside from outside.
-        return std::abs(winding)>2*std::acos(-1.0);
+        bool inside=false;
+        auto edge=[](const Vec& a,const Vec& b,const Vec& q){
+            return double(b.y()-a.y())*(q.z()-a.z())-double(b.z()-a.z())*(q.y()-a.y());
+        };
+        auto inclusive=[](const Vec& a,const Vec& b){
+            return b.z()>a.z()||(b.z()==a.z()&&b.y()<a.y());
+        };
+        auto visit=[&](auto&& self,size_t id)->void{
+            const auto& n=anatomyTree[id];const auto& box=n.bounds;
+            if(p.x()>=box.hi.x()||p.y()<box.lo.y()||p.y()>box.hi.y()||
+               p.z()<box.lo.z()||p.z()>box.hi.z())return;
+            if(n.end-n.begin>1){self(self,n.left);self(self,n.right);return;}
+            const auto& t=anatomy[anatomyOrder[n.begin]];
+            Vec a=t.v[0].p,b=t.v[1].p,c=t.v[2].p;
+            double area=edge(a,b,c);
+            if(area==0)return;
+            if(area<0){std::swap(b,c);area=-area;}
+            double u=edge(b,c,p),v=edge(c,a,p),w=edge(a,b,p);
+            if(u<0||v<0||w<0)return;
+            if((u==0&&!inclusive(b,c))||(v==0&&!inclusive(c,a))||(w==0&&!inclusive(a,b)))return;
+            if(u*a.x()+v*b.x()+w*c.x()>area*p.x())inside=!inside;
+        };
+        if(!anatomyTree.empty())visit(visit,0);
+        return inside;
     }
     struct AnatomyField {
         Vec origin{0,0,0};
