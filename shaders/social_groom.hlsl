@@ -76,6 +76,24 @@ bool anatomySampleG(AnatomyRegionG r,float3 x,out float d,out float3 gradient){
    lerp(lerp(h-a,j-b,f.x),lerp(m-c,n-e,f.x),f.y))/r.originSpacing.w;
  return true;
 }
+// Region-local projection. Keep the strongest valid penetration correction
+// rather than accumulating overlapping region corrections.
+float3 anatomyProjectG(float3 x,float clearance,uint count){
+ float best=0;float3 correction=0;
+ [loop]for(uint i=0;i<count;i++){
+    AnatomyRegionG r=anatomyRegionsG[i];
+    float4 p=float4(x,1);
+    float3 local=float3(dot(r.rows[0],p),dot(r.rows[1],p),dot(r.rows[2],p));
+    float d;float3 g;
+    if(!anatomySampleG(r,local,d,g))continue;
+    float depth=clearance-d;
+    if(depth<=best||dot(g,g)==0)continue;
+    float3 normal=normalize(g);
+    correction=depth*(normal.x*r.rows[0].xyz+normal.y*r.rows[1].xyz+normal.z*r.rows[2].xyz);
+    best=depth;
+ }
+ return x+correction;
+}
 float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  float3 q=x/radii;
  float limit=1+pad/.10;
