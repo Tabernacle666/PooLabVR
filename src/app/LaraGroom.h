@@ -209,6 +209,11 @@ struct Groom {
         return field;
     }
     // Explicit preparation entry point; caller supplies the approved resolution.
+    // Existing textile clearance is the geometric error budget. A cubic
+    // cell diagonal must not exceed that clearance.
+    float anatomySpacing() const {
+        return .002f/std::sqrt(3.f);
+    }
     void prepareAnatomyTransport(float spacing){
         std::vector<SocialGroom::AnatomyRegion> regions(countBones);
         std::vector<float> samples;
@@ -220,6 +225,9 @@ struct Groom {
             r.offset=uint32_t(samples.size());
             samples.insert(samples.end(),f.distance.begin(),f.distance.end());
         }
+        unsigned covered=0;
+        for(const auto& r:regions)if(r.size[0]&&r.size[1]&&r.size[2])++covered;
+        if(!covered||samples.empty())throw AssetImportError("Lara anatomy field coverage empty");
         std::lock_guard lock(SocialGroom::mutex);
         SocialGroom::anatomyRegions=std::move(regions);
         SocialGroom::anatomyDistances=std::move(samples);
