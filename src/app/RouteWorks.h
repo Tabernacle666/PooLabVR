@@ -131,6 +131,18 @@ template<class Emit> void Build(const PlanetSurface& surface,size_t i,Emit face,
         Canada::Site s{};
         s.raw=k.raw;s.left=k.left;s.right=k.right;s.height=k.height;s.width=w;
         s.bridge=(a.flags&Canada::Bridge)!=0;s.start=a.start;s.finish=a.finish;s.station=k.station;
+        s.survey=k.survey;
+        // Close the portal above the cast arch at the actual surveyed roof.
+        if(!s.bridge&&s.survey.width>0.f){
+            for(double z:{-w,0.}){
+                s.lateral=z;
+                const auto left=point(x,Canada::Survey(s)-k.height,z);
+                s.lateral=z+w;
+                const auto right=point(x,Canada::Survey(s)-k.height,z+w);
+                const auto l=point(x,BridgeTrial::Crown,z),r=point(x,BridgeTrial::Crown,z+w);
+                quad(l,r,right,left,68);quad(left,right,r,l,68);
+            }
+        }
         const auto wall=[&](double z){
             s.lateral=z;
             const auto bottom=Canada::Terrain(s).surface-k.height,top=Canada::Formation(s).surface-k.height;
@@ -139,9 +151,12 @@ template<class Emit> void Build(const PlanetSurface& surface,size_t i,Emit face,
         for(double side:{-1.,1.}){
             double z=s.bridge?0.:w;
             auto prev=wall(side*z);
-            while(z<w+14.){
-                z=std::min(z+.5,w+14.);
+            const double limit=s.survey.width>0.f?48.:w+14.;
+            while(z<limit){
+                z=std::min(z+.5,limit);
                 const auto next=wall(side*z);
+                if(s.survey.width>0.f&&(prev.first-prev.second).Length()<1.e-7&&
+                   (next.first-next.second).Length()<1.e-7){prev=next;continue;}
                 quad(prev.first,prev.second,next.second,next.first,68);
                 quad(next.first,next.second,prev.second,prev.first,68);
                 prev=next;

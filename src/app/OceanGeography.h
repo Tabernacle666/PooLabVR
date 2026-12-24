@@ -18,6 +18,12 @@ struct OceanGeography {
         // bank slope. The stream bed can be steeper than the lake bed.
         // The atlas stores sea floor material separately from its water column.
         // Preserve the column as seen from dry land, before the eye enters it.
+        // A solved edge root is shared by both faces. Encoding +100 here
+        // would interpolate deep ocean across the dry half of the bank.
+        if(geo.estuary){
+            if(std::abs(geo.bank)<.05f)return 0.f;
+            if(!MarineSurvey::enabled)return geo.bank;
+        }
         if(MarineSurvey::seabed(geo))return 100.f+geo.waterDepth;
         if(geo.Lake())return std::min(40.f,geo.waterDepth/.28f);
         if(geo.Regional())return geo.Water()?geo.waterDepth/.28f:geo.bank;

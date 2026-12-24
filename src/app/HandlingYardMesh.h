@@ -83,7 +83,7 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
                 if(std::abs(EarthGeo::Dot(p-center-k.p,Canada::NormalAt(*it)))>1.e-5)continue;
                 s.start=roadSite.start;s.finish=roadSite.finish;s.bridge=roadSite.bridge;
                 s.station=k.station;s.height=k.height;s.raw=k.raw;s.left=k.left;s.right=k.right;
-                s.width=roadSite.width;
+                s.width=roadSite.width;s.survey=k.survey;
                 break;
             }
         }

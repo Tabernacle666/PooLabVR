@@ -18,7 +18,7 @@ struct RiverSite {
     // A wet pixel alone (lake, marsh, ocean) is never a river source.
     static Kenogami::Axis Axis(const EarthAtlas& atlas,EarthGeo::Coord c){
         const auto sample=atlas.At(c);
-        if(sample.Regional()){
+        if(sample.Regional()&&!sample.estuary){
             const auto& map=atlas.Hydrography();
             if(map.Query(c.lat,c.lon).bank>0.)return {};
             return map.Reach(c.lat,c.lon);

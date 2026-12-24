@@ -4275,7 +4275,10 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         Canada::touring=!len||(len<16&&!_wcsicmp(keno,L"route"));
         if(Canada::touring)PlanetComposition=ReceptionComposition::RoadTrip;
         Canada::network={};
-        Canada::network.Load(std::filesystem::path(AssetPath(L"route.nrn")));
+        if(Canada::touring){
+            const auto earthDir=std::filesystem::path(AssetPath(L"earth"));
+            Canada::network.Load(earthDir/L"road94.nrn",earthDir/L"road94.bin");
+        }else Canada::network.Load(std::filesystem::path(AssetPath(L"route.nrn")));
         BridgeTrial::enabled=UrbanReception()&&KenoMode==KenoPass::Works;
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         ReceptionTreeProfile=ReceptionHasTrees()?ReceptionTrees::Med:ReceptionTrees::None;

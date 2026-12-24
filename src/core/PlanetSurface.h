@@ -162,7 +162,7 @@ struct PlanetSurface {
             // Narrow regional channels cut across this support triangle.
             if(coast&&shore&&EarthFreeRoam()){
                 const auto c=EarthGeo::Geographic(u);
-                if(Kenogami::Inside(c.lat,c.lon)){*shore=coast(q-body.center);return;}
+                if(Kenogami::Inside(c.lat,c.lon)||ActiveEarthAtlas->Shores().Near(c.lat,c.lon,0.)){*shore=coast(q-body.center);return;}
             }
             // Interpolate the exact three UV1 samples used by the fine mesh.
             if(coast&&shore)*shore=float((1.-s-t)*coast(a-body.center)+
@@ -315,6 +315,10 @@ struct PlanetSurface {
         };
         // Consult the selected neighbour on each face. A shared edge is
         // evaluated at the exact same analytic roots on both sides.
+        const auto horizonFace=[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            if(EarthFreeRoam())BankTriangle(a,b,c,emit,&viewer,projection,nullptr);
+            else emit(a,b,c);
+        };
         for(auto n:selected){
             const auto lo=lower(n);
             bool seam=false;
@@ -324,7 +328,7 @@ struct PlanetSurface {
             }
             // Interior cells at every scale use the same analytic edges and
             // triangulation as contacts. Only a split face needs stitching.
-            if(!seam){Polygon(lo,emit,double(n[3])*Step);continue;}
+            if(!seam){BasePolygon(lo,horizonFace,double(n[3])*Step,nullptr);continue;}
             const auto face=[&](auto&& self,Node adjacent,int axis,int sign,auto& edge)->void{
                 const int a=(axis+1)%3,b=(axis+2)%3;
                 const auto span=adjacent[3];
@@ -352,7 +356,7 @@ struct PlanetSurface {
                     face(face,adj,axis,sign,edge);
                 }
             };
-            Stitch(emit,contour);
+            Stitch(horizonFace,contour);
         }
     }
 private:
@@ -400,7 +404,134 @@ private:
         }
     }
 
+    // Refine the native surface itself, before Warp. A shared edge is
+    // decided by its midpoint alone, including between a page and a fan.
+    template<class Emit>
+    void BankTriangle(WorldPoint a,WorldPoint b,WorldPoint c,Emit& emit,
+                      const WorldPoint* eye,double projection,const WorldPoint* radial)const{
+        const auto& shores=ActiveEarthAtlas->Shores();
+        const auto centre=(a+b+c)*(1./3.);
+        const auto rel=centre-body.center;
+        // Conservative Cartesian bounds of 45–51 N, 75–65 W in Montreal ENU.
+        if(rel.y<6100000.||rel.x< -180000.||rel.x>760000.||rel.z< -140000.||rel.z>730000.){
+            emit(a,b,c);return;
+        }
+        const auto q=EarthGeo::Geographic(rel);
+        const double r2=std::max({Distance2(a-centre),Distance2(b-centre),Distance2(c-centre)});
+        const double radius=std::sqrt(r2);
+        const bool relevant=radius<450.?shores.HasEdges(q.lat,q.lon,2.*radius+5.):
+                                         shores.Near(q.lat,q.lon,2.*radius+Page);
+        if(!relevant){emit(a,b,c);return;}
+        const auto refine=[&](auto&& self,WorldPoint u,WorldPoint v,WorldPoint w,int depth)->void{
+            if(radial){
+                // Child vertices move only along rays through the centre.
+                // Skip triangles outside this ray's cone, not their neighbours.
+                const auto cross=[](WorldPoint x,WorldPoint y){
+                    return WorldPoint{x.y*y.z-x.z*y.y,x.z*y.x-x.x*y.z,x.x*y.y-x.y*y.x};
+                };
+                const auto d=*radial-body.center,h=*radial-u;
+                const double det=EarthGeo::Dot(d,cross(v-u,w-u));
+                const double s=EarthGeo::Dot(d,cross(h,w-u)),t=EarthGeo::Dot(d,cross(v-u,h));
+                const double eps=std::abs(det)*1.e-8+4.;
+                if(det>0.?(s< -eps||t< -eps||s+t>det+eps):(s>eps||t>eps||s+t<det-eps))return;
+            }
+            const WorldPoint p[]{u,v,w};
+            const auto bank=[&](WorldPoint vertex){
+                const auto ll=EarthGeo::Geographic(vertex-body.center);
+                StLawrence::Column column;
+                if(!shores.Query(ll.lat,ll.lon,column,false)||column.weight<.5)return 0.;
+                return column.bank;
+            };
+            WorldPoint m[3];unsigned mask=0;
+            double value[3]{};
+            bool known[3]{};
+            const auto sample=[&](int i){
+                if(!known[i]){value[i]=bank(p[i]);known[i]=true;}
+                return value[i];
+            };
+            for(int i=0;i<3;++i){
+                const int j=(i+1)%3;
+                const auto mid=(p[i]+p[j])*.5;
+                const double length2=Distance2(p[i]-p[j]);
+                if(length2<=25.||depth>=20)continue;
+                double pixel=eye?std::sqrt(Distance2(mid-*eye))/projection:0.;
+                // A native page may own the other side. The sagitta of a
+                // native edge projected back onto Earth is below 0.2 mm.
+                if(pixel>2.5&&length2<=3.*Step*Step){
+                    const auto delta=p[i]-p[j],offset=mid-Origin();
+                    const auto border=[](double span,double pos){
+                        return std::abs(span)<.001&&std::abs(std::remainder(pos,Page))<.001;
+                    };
+                    if(border(delta.x,offset.x)||border(delta.y,offset.y)||border(delta.z,offset.z))pixel=0.;
+                }
+                const double tolerance=std::max(2.5,pixel);
+                if(length2<=4.*tolerance*tolerance)continue;
+                const double length=std::sqrt(length2),d=bank(mid);
+                if(d==0.){
+                    if(length<1000.)continue;
+                    const auto ll=EarthGeo::Geographic(mid-body.center);
+                    if(!shores.Near(ll.lat,ll.lon,length*.5))continue;
+                }else{
+                    if(std::abs(d)>length*.65+4.)continue;
+                    // Straight banks need a crossing, not a uniform fine grid.
+                    // Retain a hidden channel even when the endpoints agree.
+                    const double x=sample(i),y=sample(j);
+                    // Three same-side probes at quarter-length clearance
+                    // cover the whole edge without missing a narrow inlet.
+                    if(x*y>0.&&d*x>0.&&std::min({std::abs(x),std::abs(y),std::abs(d)})>
+                       length*.25&&length<=120.)continue;
+                    if(length<=std::max(80.,8.*pixel)&&x*y!=0.&&
+                       std::abs(d-.5*(x+y))<=tolerance&&
+                       (x*y<0.||d*x>0.))continue;
+                }
+                m[i]=body.Surface(mid);mask|=1u<<i;
+            }
+            const bool terminal=mask==0;
+            if(terminal){
+                // Use the same interpolation order on both sides of an edge.
+                // The wet and dry faces meet at a shared vertex before Warp.
+                for(int i=0;i<3;++i){
+                    const int j=(i+1)%3;
+                    const double x=sample(i),y=sample(j);
+                    if(x*y>=0.)continue;
+                    auto dry=x<0.?p[i]:p[j],wet=x<0.?p[j]:p[i];
+                    double l=std::min(x,y),r=std::max(x,y);
+                    for(int k=0;k<5;++k){
+                        const double f=std::clamp(-l/(r-l),.00001,.99999);
+                        m[i]=body.Surface(dry+(wet-dry)*f);
+                        const double h=bank(m[i]);
+                        if(std::abs(h)<.05)break;
+                        if(h<0.){dry=m[i];l=h;}else{wet=m[i];r=h;}
+                    }
+                    mask|=1u<<i;
+                }
+                if(!mask){emit(u,v,w);return;}
+            }
+            const auto sub=[&](WorldPoint l,WorldPoint h,WorldPoint k){
+                if(terminal)emit(l,h,k);else self(self,l,h,k,depth+1);
+            };
+            if(mask==7){
+                sub(u,m[0],m[2]);sub(m[0],v,m[1]);sub(m[2],m[1],w);sub(m[0],m[1],m[2]);
+            }else for(unsigned i=0;i<3;++i){
+                const unsigned j=(i+1)%3,k=(i+2)%3;
+                if(mask==(1u<<i)){
+                    sub(p[i],m[i],p[k]);sub(m[i],p[j],p[k]);
+                }else if(mask==(7u^(1u<<i))){
+                    sub(p[i],p[j],m[j]);sub(p[i],m[j],m[k]);sub(m[k],m[j],p[k]);
+                }
+            }
+        };
+        refine(refine,a,b,c,0);
+    }
+
     template<class Emit> void Polygon(WorldPoint lo,Emit& emit,double side=Step,const WorldPoint* radial=nullptr)const{
+        const auto nativeFace=[&](WorldPoint a,WorldPoint b,WorldPoint c){
+            if(EarthFreeRoam())BankTriangle(a,b,c,emit,nullptr,0.,radial);
+            else emit(a,b,c);
+        };
+        BasePolygon(lo,nativeFace,side,radial);
+    }
+    template<class Emit> void BasePolygon(WorldPoint lo,Emit& emit,double side,const WorldPoint* radial)const{
         constexpr std::array<WorldPoint,3> axes{{{1,0,0},{0,1,0},{0,0,1}}};
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
         const auto cross=[](WorldPoint a,WorldPoint b){

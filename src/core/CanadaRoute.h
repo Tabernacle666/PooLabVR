@@ -31,14 +31,17 @@ struct Layby {
     }
 };
 enum Feature : unsigned { Bridge=1, Tunnel=2, Ferry=4, Ramp=8, Motorway=16 };
+// Signed transverse elevations at the two edges of the surveyed road.
+struct CrossSection { float positive{},negative{},width{}; };
 struct Knot {
     WorldPoint p;
     double station{},height{};
     bool water{};
     unsigned flags{},number{},lanes{};
-    // Unmodified CDEM centre, left and right probes. NRN flags belong
+    // Natural centre and side probes (OASIS or CDEM). NRN flags belong
     // to the outgoing edge. Keep the two portal stations on every edge.
     double raw{},left{},right{},start{},finish{},spanWidth{};
+    CrossSection survey{};
 };
 struct Board {
     size_t index;
@@ -59,6 +62,8 @@ struct Village {
 struct Span {size_t first,last;double radius;bool branch;};
 struct Network {
     std::vector<Knot> main,branches;
+    struct Bed {float station,raw,positive,negative;};
+    std::vector<Bed> beds;
     std::vector<Board> boards;
     std::vector<Destination> destinations;
     Village village{};
@@ -169,7 +174,20 @@ struct Network {
         boards.push_back({at(58.),"SEPT-ILES",Board::Guide});
         boards.push_back({i,"",Board::Services});
     }
-    void Load(const std::filesystem::path& file){
+    void Load(const std::filesystem::path& file,const std::filesystem::path& profileFile={}){
+        // The optional profile belongs to the exact ordered RRN prefix.
+        // Keep the original line for the horizontal smoothing and the join.
+        std::ifstream profile;
+        uint32_t surveyed=0;
+        std::vector<double> levels;
+        std::vector<unsigned> original;
+        if(!profileFile.empty()){
+            profile.open(profileFile,std::ios::binary);
+            char tag[8];
+            if(!profile.read(tag,8)||std::string_view(tag,8)!="OASQCR02"||
+               !profile.read(reinterpret_cast<char*>(&surveyed),4)||!surveyed)
+                throw std::runtime_error("Missing or invalid RoadTrip94 profile");
+        }
         std::ifstream in(file,std::ios::binary);
         auto read=[&](auto& record){
             if(!in.read(reinterpret_cast<char*>(&record),sizeof(record)))
@@ -179,7 +197,8 @@ struct Network {
         read(magic);read(n);read(count);
         if(std::string_view(magic,8)!="OASNRN06"||n<2||n>2000000||count>100000)
             throw std::runtime_error("Invalid NRN header");
-        main.reserve(n);
+        if(surveyed>=n)throw std::runtime_error("RoadTrip94 profile exceeds itinerary");
+        main.reserve(n);levels.reserve(surveyed);original.reserve(surveyed);
         struct Vertex {int32_t lon,lat;uint16_t number;uint8_t flags,lanes;float h,left,right;};
         static_assert(sizeof(Vertex)==24);
         for(size_t i=0;i<n;++i){
@@ -190,6 +209,24 @@ struct Network {
             const double h=v.h< -200.?ActiveEarthAtlas->At(p).height:v.h;
             main.push_back({p,i?main.back().station+d:0.,h,(v.flags&(Bridge|Ferry))!=0,v.flags,v.number,v.lanes,
                 h,v.left< -200.?h:v.left,v.right< -200.?h:v.right});
+            if(i<surveyed){
+                struct Station {int32_t lon,lat;uint8_t flags,kind;uint16_t number;};
+                static_assert(sizeof(Station)==12);
+                Station id;double level;float z[6];
+                if(!profile.read(reinterpret_cast<char*>(&id),sizeof(id))||
+                   !profile.read(reinterpret_cast<char*>(&level),sizeof(level))||
+                   !profile.read(reinterpret_cast<char*>(z),sizeof(z))||
+                   id.lon!=v.lon||id.lat!=v.lat||id.flags!=v.flags||id.number!=v.number||
+                   (id.kind!=(v.flags&7u)&&!(id.kind==Bridge&&!(v.flags&7u)))||
+                   !std::isfinite(level)||!(z[5]>=halfWidth&&z[5]<=9.)||
+                   !std::all_of(z,z+6,[](float a){return std::isfinite(a);}))
+                    throw std::runtime_error("RoadTrip94 survey does not match route.nrn");
+                auto& k=main.back();
+                original.push_back(k.flags);levels.push_back(level);
+                k.flags=(k.flags&~7u)|id.kind;
+                k.water=(k.flags&(Bridge|Ferry))!=0;
+                k.raw=z[0];k.left=z[1];k.right=z[2];k.survey={z[3],z[4],z[5]};
+            }
         }
         for(size_t i=0;i+1<n;){
             const unsigned kind=main[i].flags&(Bridge|Tunnel|Ferry);
@@ -220,6 +257,28 @@ struct Network {
                 main[j].height=std::lerp(a.height,b.height,(main[j].station-a.station)/(b.station-a.station));
         }
         GradePath(main);
+        // The survey records one transverse profile every four metres
+        // inside a structure, even for channels shorter than one NRN edge.
+        for(size_t i:works){
+            if(i>=surveyed)break;
+            const auto& a=main[i];const auto& b=main[i+1];
+            for(double d=2.+4.*std::ceil((a.station-2.)/4.);d<b.station;d+=4.){
+                Bed row;
+                static_assert(sizeof(row)==16);
+                if(!profile.read(reinterpret_cast<char*>(&row),sizeof(row))||
+                   row.station!=d||!std::isfinite(row.raw)||!std::isfinite(row.positive)||!std::isfinite(row.negative))
+                    throw std::runtime_error("Invalid RoadTrip94 bed survey");
+                beds.push_back(row);
+            }
+        }
+        if(surveyed&&profile.peek()!=std::char_traits<char>::eof())
+            throw std::runtime_error("Unexpected trailing RoadTrip94 data");
+        for(size_t i=0;i<surveyed;++i)main[i].height=levels[i];
+        for(size_t i=1;i<=surveyed;++i){
+            const auto& a=main[i-1];const auto& b=main[i];
+            if(std::abs(b.height-a.height)>.06*(b.station-a.station)+.001)
+                throw std::runtime_error("Discontinuous RoadTrip94 elevation");
+        }
         std::vector<bool> junction(n);
         unsigned number=0;
         double last=-30000.;
@@ -261,7 +320,8 @@ struct Network {
             auto& k=main[i];
             const auto a=previous,b=main[i+1].p;
             previous=k.p;
-            if(junction[i]||((k.flags|main[i-1].flags)&(Ramp|Bridge|Tunnel|Ferry)))continue;
+            const auto flagsAt=[&](size_t j){return j<surveyed?original[j]:main[j].flags;};
+            if(junction[i]||((flagsAt(i)|flagsAt(i-1))&(Ramp|Bridge|Tunnel|Ferry)))continue;
             const double l=k.station-main[i-1].station,r=main[i+1].station-k.station;
             const auto delta=(a-k.p)*(r/(l+r))+(b-k.p)*(l/(l+r));
             const double cap=std::min(.85,.16*std::min(l,r));
@@ -311,6 +371,7 @@ struct Site {
     Bay bay{};
     size_t edge{};
     double width=halfWidth,raw{},left{},right{},start{},finish{};
+    CrossSection survey{};
     bool Structure()const{return finish>start;}
     bool Layered()const{return Structure()&&Distance()<=width;}
     double EndDistance()const{return std::max(0.,std::min(station-start,finish-station));}
@@ -420,6 +481,23 @@ inline Site At(WorldPoint relative){
         hit.edge=j;
         hit.raw=std::lerp(a.raw,b.raw,t);
         hit.left=std::lerp(a.left,b.left,t);hit.right=std::lerp(a.right,b.right,t);
+        if(a.survey.width>0.f&&b.survey.width>0.f){
+            hit.survey={float(std::lerp(a.survey.positive,b.survey.positive,t)),
+                        float(std::lerp(a.survey.negative,b.survey.negative,t)),
+                        float(std::lerp(a.survey.width,b.survey.width,t))};
+            if(a.spanWidth>0.){
+                const auto& beds=network.beds;
+                const auto it=std::lower_bound(beds.begin(),beds.end(),hit.station,
+                    [](const Network::Bed& row,double s){return row.station<s;});
+                const auto* l=it!=beds.begin()&&it[-1].station>a.station?&it[-1]:nullptr;
+                const auto* r=it!=beds.end()&&it->station<b.station?&*it:nullptr;
+                const double start=l?l->station:a.station,end=r?r->station:b.station;
+                const double u=(hit.station-start)/(end-start);
+                hit.raw=std::lerp(l?l->raw:a.raw,r?r->raw:b.raw,u);
+                hit.survey.positive=float(std::lerp(l?l->positive:a.survey.positive,r?r->positive:b.survey.positive,u));
+                hit.survey.negative=float(std::lerp(l?l->negative:a.survey.negative,r?r->negative:b.survey.negative,u));
+            }
+        }
         hit.start=a.start;hit.finish=a.finish;
         hit.flags=a.flags;
         hit.width=ramp?2.8:(a.flags&Motorway)?std::clamp(1.8*a.lanes+1.,5.5,9.):halfWidth;
@@ -449,7 +527,7 @@ inline Site At(WorldPoint relative){
         const auto h=std::lerp(s.height,branch.height,blend);
         s.lateral=branch.lateral;s.width=branch.width;s.height=h;
         if(s.station==0.)s.station=branch.station;
-        s.end=branch.end;s.flags=Ramp;s.bridge=s.dock=false;s.start=s.finish=0.;
+        s.survey={};s.end=branch.end;s.flags=Ramp;s.bridge=s.dock=false;s.start=s.finish=0.;
         return s;
     }
     if(touring&&s.station<230.&&s.end<15.&&s.Distance()<50.){
@@ -481,7 +559,14 @@ inline bool Formed(const Site& s){
     return touring&&s.Distance()<48.&&s.end<=0.&&!(s.flags&Ferry);
 }
 inline double Survey(const Site& s){
-    return std::lerp(s.raw,s.lateral>=0.?s.left:s.right,std::min(1.,s.Distance()/32.));
+    const double farHeight=s.lateral>=0.?s.left:s.right;
+    const double edge=s.survey.width,d=s.Distance();
+    if(edge>0.){
+        const double shoulder=s.lateral>=0.?s.survey.positive:s.survey.negative;
+        return d<edge?std::lerp(s.raw,shoulder,d/edge):
+            std::lerp(shoulder,farHeight,std::min(1.,(d-edge)/(32.-edge)));
+    }
+    return std::lerp(s.raw,farHeight,std::min(1.,d/32.));
 }
 inline constexpr double Shoulder=1.6,FillSlope=.56;
 inline Section Formation(const Site& s){
@@ -500,6 +585,9 @@ inline Section Formation(const Site& s){
     return {level,fill,bank>0.&&raw-top>.025&&fade>.01};
 }
 inline Section Terrain(const Site& s){
+    // Surveyed crossings already clear the physical bed or natural roof.
+    // Keep the second soil layer at its own elevation under/over the road.
+    if(s.survey.width>0.f&&s.Structure())return {Survey(s)};
     auto f=Formation(s);
     if(!s.Structure())return f;
     const double out=std::max(0.,s.Distance()-s.width);
@@ -548,7 +636,8 @@ inline double Grade(WorldPoint p,double h,bool seabed=false){
         return h;
     }
     if(touring&&!s.layby&&!s.inTown&&!(s.flags&Ramp)){
-        const double t=Smooth(std::max((s.Distance()-32.)/90.,(s.end-16.)/90.));
+        const double blend=s.survey.width>0.f?16.:90.;
+        const double t=Smooth(std::max((s.Distance()-32.)/blend,(s.end-16.)/blend));
         return std::lerp(Survey(s),h,t);
     }
     const double t=std::clamp(std::max((s.Distance()-76.)/109.,(s.end-76.)/109.),0.,1.);

@@ -7,6 +7,7 @@
 #include "OceanDepth.h"
 #include "Kenogami.h"
 #include "MontrealDetail.h"
+#include "StLawrence.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -97,7 +98,8 @@ struct EarthSample {
     // pre-existing global coast encoding outside regional hydrography.
     float bank=100.f,waterDepth=0.f;
     EarthCover land=EarthCover::None;
-    bool Regional()const{return bank!=100.f;}
+    bool estuary{};
+    bool Regional()const{return estuary||bank!=100.f;}
     EarthBed Bed()const{
         if(land!=EarthCover::None){
             switch(land){
@@ -121,10 +123,10 @@ struct EarthSample {
     bool Ice()const{return Bed()==EarthBed::Neige;}
     bool Tropical()const{return biome==1;}
     float TreeWeight()const{
-        if(facies!=EarthFacies::Native||(MarineSurvey::enabled&&biome==9&&waterDepth>0.f&&duneWeight==0.f&&!Regional()))return 0.f;
+        if((estuary&&bank>0.f)||facies!=EarthFacies::Native||(MarineSurvey::enabled&&biome==9&&waterDepth>0.f&&duneWeight==0.f&&!Regional()))return 0.f;
         if(land==EarthCover::Woodland)return 1.f;
         if(land==EarthCover::WoodEdge)return .38f;
-        if(land!=EarthCover::None||Regional())return 0.f;
+        if(land!=EarthCover::None||(Regional()&&!estuary))return 0.f;
         switch(biome){case 1:case 2:case 3:case 4:case 5:case 6:return 1.f;
         case 7:return .28f;case 8:return .12f;case 9:return .18f;case 10:return .08f;
         case 11:return .04f;case 12:return .38f;case 14:return .65f;default:return 0.f;}
@@ -198,7 +200,7 @@ inline bool Survey(EarthGeo::Coord c,EarthSample& sample){
     return true;
 }
 inline bool seabed(const EarthSample& s){
-    return enabled&&!s.Regional()&&s.waterDepth>0.f&&(s.biome==13||s.biome==9)&&s.duneWeight==0.f;
+    return enabled&&(!s.Regional()||s.estuary)&&s.waterDepth>0.f&&(s.biome==13||s.biome==9)&&s.duneWeight==0.f;
 }
 // Preserve the atlas coastline. The measured field gives the regional scale,
 // not a precision sounding. Local relief is continuous across the date line.
@@ -299,6 +301,7 @@ class EarthAtlas {
     EarthEnvironmentGrid environment_;
     MontrealDetail montreal_;
     Kenogami lakes_;
+    StLawrence shores_;
     void LoadCrust(const std::filesystem::path& path){
         std::ifstream in(path,std::ios::binary);
         char magic[8]{};in.read(magic,8);
@@ -365,6 +368,7 @@ public:
     explicit EarthAtlas(const std::filesystem::path& dir):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
         Fingerprint(world_);
         lakes_.Load(dir,fingerprint_);
+        shores_.Load(dir/"estuary.bin",fingerprint_);
         LoadCrust(dir/"crust.bin");
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
@@ -393,7 +397,52 @@ public:
         return std::hypot(*b-*a,*r-*l)/(2.*d*Planet::Radius*EarthGeo::Rad);
     }
 
+    const StLawrence& Shores()const{return shores_;}
+    // The regional survey is authoritative inside its core. Both the old
+    // and new relief use physical bed height before blending at the margin.
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
+        StLawrence::Column b;
+        if(!shores_.Query(c.lat,c.lon,b))return Base(c,resolveRiver);
+        if(c.lon< -73.2&&(MontrealZone(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius)&7u))return Base(c,resolveRiver);
+        // Only a dry biome or a transition needs the global layer.
+        const EarthSample s=b.bank>0.&&b.weight==1.?EarthSample{}:Base(c,resolveRiver);
+        const bool original=s.Water()||MarineSurvey::seabed(s);
+        const bool wet=b.bank>0.;
+        if(b.weight<.5&&original!=wet)return s;
+        EarthSample local=s;
+        if(wet){
+            if(b.sea){
+                local={0,0.f};
+                if(MarineSurvey::enabled){
+                    local=MarineSurvey::offshore(c,local,OceanDepthAt(c));
+                    // Preserve the deep-water model, but start at the actual bank.
+                    local.waterDepth=std::min(local.waterDepth,float(.28*b.bank));
+                    local.height=-local.waterDepth;
+                }
+            }else{
+                local={16,float(b.level)};
+                if(MarineSurvey::enabled){
+                    local.waterDepth=float(12.*std::tanh(.28*b.bank/12.));
+                    local.height-=local.waterDepth;
+                }
+            }
+        }else{
+            if(original)local={4,0.f};
+            local.riverAxis=false;local.waterDepth=0.f;
+            // Merge the land survey into the waterline without a vertical wall.
+            local.height=float(std::lerp(b.level,std::max(b.ground,b.level),std::min(1.,-b.bank/5.)));
+            if(b.bank> -4.)local.facies=EarthFacies::Strand;
+        }
+        local.bank=float(b.bank);local.estuary=true;
+        if(b.weight<1.){
+            const double alpha=original==wet?b.weight:std::max(0.,2.*b.weight-1.);
+            local.height=float(std::lerp(double(s.height),double(local.height),alpha));
+            if(local.Lake()||MarineSurvey::seabed(local))
+                local.waterDepth=std::max(0.f,float(b.sea?0.:b.level)-local.height);
+        }
+        return local;
+    }
+    EarthSample Base(EarthGeo::Coord c,bool resolveRiver)const{
         auto s=world_.At(c,resolveRiver);
         if(Sweni::NearSweni(c.lat,c.lon)){
             const auto a=SweniFrame().local(EarthGeo::Direction(c.lat,c.lon)*Planet::Radius);
@@ -519,6 +568,7 @@ public:
         // Longitude span has its maximum at the most poleward edge.
         const double polar=std::min(90.,std::abs(c.lat)+dlat);
         const double dlon=polar>=89.5?180.:std::min(180.,dlat/std::cos(polar*EarthGeo::Rad));
+        if(shores_.Near(c.lat,c.lon,radius))return true;
         if(c.lat+dlat>=Kenogami::South&&c.lat-dlat<=Kenogami::North&&
            c.lon+dlon>=Kenogami::West&&c.lon-dlon<=Kenogami::East)return true;
         const auto intersects=[&](const Grid& g){
