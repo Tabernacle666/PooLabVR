@@ -245,6 +245,12 @@ struct Groom {
                p.z()<box.lo.z()||p.z()>box.hi.z())return;
             if(n.end-n.begin>1){self(self,n.left);self(self,n.right);return;}
             const auto& t=anatomy[anatomyOrder[n.begin]];
+            if(cranial){
+                bool incident=false;
+                for(const auto& v:t.v)for(unsigned j=0;j<4;j++)
+                    incident|=v.weight[j]&&v.bone[j]==3;
+                if(!incident)return;
+            }
             crossing(t);
         };
         if(!anatomyTree.empty())visit(visit,0);
