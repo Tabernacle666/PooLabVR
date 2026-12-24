@@ -290,7 +290,9 @@ struct SocialGroomDX {
             param[j].Descriptor.ShaderRegister=j-7;
         }
         param[12].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param[12].Constants={2,0,1};
+        param[12].Constants.ShaderRegister=1;
+        param[12].Constants.RegisterSpace=0;
+        param[12].Constants.Num32BitValues=2;
         for(unsigned i=13;i<15;i++){
             param[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
             param[i].Descriptor.ShaderRegister=i-7;
