@@ -240,6 +240,47 @@ public:
         }
         return maximum;
     }
+    // Keep the two cervical links inside a shared cone even for two kinematic grips.
+    void protectNeck(){
+        for(int i:{2,3}){
+            auto& joint=static_cast<btGeneric6DofSpring2Constraint&>(*joints[i-1]);
+            Tr baseFrame=transform(parent[i])*joint.getFrameOffsetA();
+            Tr local=baseFrame.inverse()*transform(i)*joint.getFrameOffsetB();
+            auto q=local.getRotation().normalized();
+            float angle=btQuaternion::getIdentity().angleShortestPath(q);
+            float cap=i==2?.43f:.56f;
+            if(angle>cap)q=btQuaternion::getIdentity().slerp(q,cap/angle).normalized();
+            Vec slack=local.getOrigin();
+            if(slack.length2()>.0025f*.0025f)slack*=.0025f/slack.length();
+            Tr fixed=baseFrame*Tr(q,slack)*joint.getFrameOffsetB().inverse();
+            bodies[i]->setCenterOfMassTransform(fixed);
+            bodies[i]->setInterpolationWorldTransform(fixed);
+            world.updateSingleAabb(bodies[i].get());
+        }
+    }
+    Tr guardGrab(int id,Tr desired)const{
+        if(id<4||id>=16)return desired;
+        // Sample the swept capsule so a fast controller cannot jump through the torso.
+        Vec start=transform(id).getOrigin(),endPoint=desired.getOrigin();
+        int steps=std::clamp(int((endPoint-start).length()/.024f)+1,1,48);
+        Vec point=start,dir=desired.getBasis().getColumn(1);
+        for(int s=0;s<steps;s++){
+            point+=(endPoint-start)/float(steps);
+            for(int other=0;other<16;other++){
+                if(other==id||parent[id]==other||parent[other]==id)continue;
+                Tr obstacle=transform(other);
+                Vec axisY=obstacle.getBasis().getColumn(1);
+                float clearance=radius[id]+radius[other]+(other<2?.021f:.006f);
+                for(int k=-2;k<=2;k++){
+                    Vec diff=point+dir*(half[id]*k*.5f)-obstacle.getOrigin();
+                    diff-=axisY*std::clamp(diff.dot(axisY),-half[other],half[other]);
+                    float dist=diff.length();
+                    if(dist<clearance&&dist>.00001f)point+=diff*((clearance-dist)/dist);
+                }
+            }
+        }
+        desired.setOrigin(point);return desired;
+    }
     void step(float dt,const Grip* hands){
         for(int h=0;h<2;h++){
             const Tr hand(hands[h].q,hands[h].p);
@@ -248,7 +289,7 @@ public:
             wasDown[h]=hands[h].down;
             if(held[h]>=0){
                 auto& b=*bodies[held[h]];
-                b.setWorldTransform(hand*handOffset[h]);
+                b.setWorldTransform(guardGrab(held[h],hand*handOffset[h]));
                 world.updateSingleAabb(&b);
             }
         }
@@ -257,10 +298,11 @@ public:
             const bool both=(held[0]==i&&held[1]==parent[i])||(held[1]==i&&held[0]==parent[i]);
             joints[i-1]->setEnabled(!both);
         }
-        if(frozen&&held[0]<0&&held[1]<0){stop();return;}
+        if(frozen&&held[0]<0&&held[1]<0){protectNeck();stop();return;}
         if(held[0]>=0&&held[1]>=0)closeLinks();
         world.stepSimulation(std::clamp(dt,0.f,.05f),6,1.f/120);
         closeLinks();
+        protectNeck();
     }
 };
 }

@@ -7,7 +7,7 @@
 namespace OASIS::Social::Review {
 // Short PCM blocks. Envelopes are driven by the same cycle as the face.
 struct BreathSound {
-    unsigned profile=1;
+    unsigned profile=2;
     unsigned rng=90121;
     float low=0,high=0,volume=0,balance=0,soft=0;
     short sample(float target,bool inhale){

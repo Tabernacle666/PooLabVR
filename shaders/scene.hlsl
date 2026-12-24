@@ -1040,6 +1040,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         float coverage=smoothstep(-.85f,.85f,rim);
         base=lerp(base,float3(.37f,.064f,.054f),coverage);
         roughness=lerp(roughness,.32f,coverage);
+        // Oral side of the cheek and lip mesh, using undeformed facial coordinates.
+        if(!front && lx<64.f && abs(ly)<43.f){
+            base=float3(.52f,.137f,.156f);
+            roughness=.235f;
+        }
     }
     float occlusion=1.f;
     // PRISM E: retain alpha coverage and normal lighting, skip material detail.

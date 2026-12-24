@@ -55,7 +55,7 @@ struct Walk {
         input/=std::max(1.f,input.length());
         input.setX(input.x()*.79f);
         input.setZ(input.z()*(input.z()<0?1.14f:.72f));
-        input*=1-.31f*crouch-.37f*low-.21f*prone-.25f*toes;
+        input*=1-.31f*crouch-.32f*low-.08f*prone-.25f*toes;
         if(approach){
             Vec diff=destination-location;
             float angle=std::remainder(bearing-heading,6.2831853f);
@@ -68,13 +68,13 @@ struct Walk {
         location+=quatRotate(facing,velocity)*dt;
         const float speed=velocity.length();
         weight+=gain*(std::min(1.f,speed*3.f+std::abs(turnSpeed)*.23f)-weight);
-        const float rate=.88f+.36f*speed;
+        const float rate=.88f+.54f*prone+.36f*speed;
         stride=std::fmod(stride+dt*rate,1.f);
         const float sway=weight*std::sin(stride*6.2831853f);
         const Vec root=base(0);
         auto pivot=[&](int k){return root+anchors[0][k];};
         auto turn=[&](int k,Vec axis,float angle){return at(pivot(k))*Tr(btQuaternion(axis,angle))*at(-pivot(k));};
-        const Vec pelvis(.018f*sway,-.016f-weight*(.046f+.009f*std::cos(stride*12.56637f))-.207f*crouch+.075f*toes,0);
+        const Vec pelvis(.018f*sway,.006f-weight*(.064f+.009f*std::cos(stride*12.56637f))-.207f*crouch+.075f*toes,0);
         d[0]=at(root+location)*Tr(facing)*at(pelvis-root)*turn(0,{0,0,1},.031f*sway)*turn(0,{0,1,0},.084f*sway);
         d[1]=d[0]*turn(1,{1,0,0},-.40f*crouch)*turn(1,{0,1,0},-.185f*sway+.18f*look)*turn(1,{0,0,1},-.064f*sway);
         d[2]=d[1]*turn(2,{0,1,0},look*.26f)*turn(2,{1,0,0},tilt*.32f+.14f*crouch);
@@ -117,8 +117,8 @@ struct Walk {
             };
             d[leg]=align(leg,hip,knee);d[leg+1]=align(leg+1,knee,ankle);
             d[leg+2]=at(ankle)*Tr(pin.rot.slerp(facing,smooth(swing))*btQuaternion(Vec(1,0,0),-.55f*toes))*at(-pivot(leg+2));
-            d[arm]=d[1]*turn(arm,{0,0,1},-.055f*sign)*turn(arm,{1,0,0},-.066f+along*velocity.z()*.83f);
-            d[arm+1]=d[arm]*turn(arm+1,{1,0,0},-.225f+.065f*weight);
+            d[arm]=d[1]*turn(arm,{0,0,1},.035f*sign)*turn(arm,{1,0,0},-.066f+along*velocity.z()*.83f);
+            d[arm+1]=d[arm]*turn(arm+1,{1,0,0},-.139f+.04f*weight);
             d[arm+2]=d[arm+1]*turn(arm+2,{0,1,0},sign*.15f);
         }
         if(low>0){

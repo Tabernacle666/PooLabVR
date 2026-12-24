@@ -19,15 +19,15 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
-        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara19.bin");
+        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara20.bin");
     };
     auto word=[&](){uint32_t x;read(&x,4);return x;};
-    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara19.bin");};
-    check(word()==0x4139314cu);
+    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara20.bin");};
+    check(word()==0x4130324cu);
     auto rigFile=path;rigFile.replace_extension(".rig");
     std::ifstream rig(rigFile,std::ios::binary);
     auto take=[&](void* data,size_t n){check(bool(rig.read(static_cast<char*>(data),std::streamsize(n))));};
-    uint32_t magic;take(&magic,4);check(magic==0x41393152u);
+    uint32_t magic;take(&magic,4);check(magic==0x41303252u);
     for(auto& row:anchors)for(auto& a:row){
         float v[3];take(v,sizeof(v));a=metric*Vec(v[0],v[1],v[2]);
     }
@@ -48,12 +48,12 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             check(!facial);facial=true;
             auto side=path;side.replace_extension(".face");
             file.close();file.open(side,std::ios::binary);
-            check(word()==0x41393146u);
+            check(word()==0x41303246u);
             continue;
         }
         if(group==255){check(facial);break;}
         const unsigned kit=group>>2;group&=3;
-        check(kit<=8&&group<4 && parts.size()<256);
+        check(kit<=9&&group<4 && parts.size()<256);
         uint8_t color[4];read(color,4);
         const auto nv=word(),ni=word();
         check(nv && nv<=65535 && ni && ni<=600000 && ni%3==0);
@@ -194,7 +194,7 @@ struct Controls {
         if(pose!=target && (now>=next || (pressed&15))){
             pose+=target>pose?1:-1;next=now+.095;
         }
-        if(pressed&XINPUT_GAMEPAD_A){kit=kit%8+1;}
+        if(pressed&XINPUT_GAMEPAD_A){kit=kit%9+1;}
 
         if(pressed&XINPUT_GAMEPAD_B){sound.profile=(sound.profile+1)%11;muted=sound.profile==0;}
         if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){locked=0;target=0;brow=0;}
@@ -366,7 +366,7 @@ struct Controls {
         for(int i=0;i<4;i++){
             auto& p=patterns[i];
             for(int k=0;k<p.cols*p.rows;k++)delta[p.first+k]=Tr::getIdentity();
-            cloth[i].advance(p,pose,delta,input.focused?float(dt):0.f,i==0?(kit==4||kit==6):i==1?kit!=1:(kit==3||kit==8));
+            cloth[i].advance(p,pose,delta,input.focused?float(dt):0.f,i==0?(kit==4||kit==6):i==1?kit!=1:(kit==3||kit==8||kit==9));
         }
         const Vec head=delta[3]*(root+anchors[pose][3]);
         Vec move=hadHead?head-previousHead:Vec(0,0,0);
@@ -398,8 +398,8 @@ struct Controls {
     nlohmann::json snapshot(const FrameInput& in)const{
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
-        J j={{"asset","Lara19"},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+        J j={{"asset","Lara20"},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+             {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walk.approach?"approach":talk.active?"travel":walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));

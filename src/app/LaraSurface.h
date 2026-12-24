@@ -108,6 +108,10 @@ struct Surfaces {
         int k=Plain;
         switch(rgb){
         case 0xfa2385:k=Splash;m.colorRoughness={1,1,1,.31f};m.opticalLayers.x=.27f;break;
+        case 0x204337:case 0xd8c5a0:k=Knit;m.colorRoughness.w=.89f;break;
+        case 0xda997a:m.colorRoughness.w=.61f;break;
+        case 0xe5bab0:case 0x138081:case 0x9e2235:case 0x69405a:case 0xe1d6cb:
+        case 0x183567:case 0xed3379:case 0x79233d:case 0x27523f:
         case 0xd29a88:m.colorRoughness.w=.16f;m.opticalLayers.x=.67f;break;
         case 0x193569:k=Knit;m.colorRoughness={.018f,.057f,.19f,.29f};m.opticalLayers.x=.32f;m.opticalLayers.z=.76f;break;
         case 0x9a5045:k=Plaid;m.colorRoughness={1,1,1,.8f};break;
