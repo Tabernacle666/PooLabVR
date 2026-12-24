@@ -77,16 +77,23 @@ VOut GroomVS(uint v:SV_VertexID,uint eye:SV_ViewID){
 }
 struct OutputG{float4 color:SV_Target0;float depth:SV_Depth;};
 OutputG GroomPS(VOut f){
+ // Root SRVs carry no element count. Bound even helper lanes on MSAA edges.
  uint2 px=uint2(f.pos.xy);
- uint2 sampleG=primaryIn[addressG(px,f.view)];
- if(!sampleG.x)discard;
- uint i=sampleG.x-1;
+ uint eye=min(f.view,extent.z-1u);
+ uint2 safePixel=min(px,extent.xy-1u);
+ uint2 sampleG=primaryIn[addressG(safePixel,eye)];
+ OutputG miss=(OutputG)0;
+ if(any(px>=extent.xy)||f.view!=eye||sampleG.x==0u||sampleG.x>3122144u){
+    discard;
+    return miss;
+ }
+ uint i=clamp(sampleG.x,1u,3122144u)-1u;
  uint fibre=i<1920000?i/16:i<3120000?120000+(i-1920000)/40:150000+(i-3120000)/4;
  uint k=i+fibre;
- float3 v=-directionG(px,f.view);
- float3 hit=eyes[f.view].xyz-v*asfloat(sampleG.y);
- float4 clipPos=mul(float4(hit,1),viewProj[f.view]);
- if(clipPos.w<=0||clipPos.z<0||clipPos.z>clipPos.w)discard;
+ float3 v=-directionG(safePixel,eye);
+ float3 hit=eyes[eye].xyz-v*asfloat(sampleG.y);
+ float4 clipPos=mul(float4(hit,1),viewProj[eye]);
+ if(!all(isfinite(clipPos))||clipPos.w<=0||clipPos.z<0||clipPos.z>clipPos.w){discard;return miss;}
  float3 axis=endpoints[k+1].xyz-endpoints[k].xyz;
  float3 t=float3(dot(axis,frameRows[0].xyz),dot(axis,frameRows[1].xyz),dot(axis,frameRows[2].xyz));
  t*=rsqrt(max(dot(t,t),1.e-16));

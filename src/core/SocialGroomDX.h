@@ -100,6 +100,8 @@ struct SocialGroomDX {
         buffer(endpoints,UINT64(vertices)*16,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         geom.type=NVAPI_D3D12_RAYTRACING_GEOMETRY_TYPE_LSS_EX;
         geom.flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        endpoints->SetName(L"Social Groom LSS endpoints");
+        indices->SetName(L"Social Groom LSS indices");
         auto& g=geom.lss;g.vertexCount=vertices;
         g.indexBuffer={indices->GetGPUVirtualAddress(),4};g.indexCount=segments;
         g.indexFormat=DXGI_FORMAT_R32_UINT;g.primitiveCount=segments;
@@ -125,6 +127,8 @@ struct SocialGroomDX {
         dev->GetRaytracingAccelerationStructurePrebuildInfo(&top.Inputs,&ti);
         buffer(tlas,ti.ResultDataMaxSizeInBytes,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
         buffer(scratch,std::max({bi.ScratchDataSizeInBytes,bi.UpdateScratchDataSizeInBytes,ti.ScratchDataSizeInBytes}),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        blas->SetName(L"Social Groom LSS BLAS");
+        tlas->SetName(L"Social Groom LSS TLAS");
         top.DestAccelerationStructureData=tlas->GetGPUVirtualAddress();
         top.ScratchAccelerationStructureData=bottom.scratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
         char line[256];std::snprintf(line,sizeof line,"Lara RTX LSS prebuild guides=%u scalp=%u brow=%u axilla=%u segments=%u requested_bytes=%llu",guides,scalp,brows,axilla,segments,(unsigned long long)bytes);
@@ -188,6 +192,7 @@ struct SocialGroomDX {
         std::unique_lock lock(SocialGroom::mutex);
         if(packet.empty())return;
         if(packet.size()!=nodes)Fail("Incomplete Lara groom packet");
+        if(slot>=3||views==0||views>4)Fail("Invalid groom frame or view index");
         if(!root)init(dev,load,views,samples);
         if(currentViews!=views||currentSamples!=samples)Fail("Lara groom view configuration changed");
         auto stamp=[&](UINT i){if(stamps)l->EndQuery(stamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6*slot+i);};
@@ -204,6 +209,7 @@ struct SocialGroomDX {
             hits[slot].Reset();
             check(dev->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                 nullptr,IID_PPV_ARGS(&hits[slot])),"Groom hit buffer");
+            hits[slot]->SetName(L"Social Groom stereo primary hits");
             capacity[slot]=bytes;
         }
         auto u=upload[slot].Get();
@@ -278,6 +284,8 @@ struct SocialGroomDX {
             barrier.Transition.StateAfter=reading?D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE:D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
             l->ResourceBarrier(1,&barrier);
         };
+        // Rebind the compute state after the vendor BLAS build.
+        l->SetComputeRootSignature(root.Get());
         l->SetPipelineState(primary.Get());
         l->SetComputeRootConstantBufferView(0,u->GetGPUVirtualAddress());
         l->SetComputeRootShaderResourceView(2,tlas->GetGPUVirtualAddress());
