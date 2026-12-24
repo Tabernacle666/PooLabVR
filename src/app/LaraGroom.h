@@ -7,6 +7,7 @@
 #include <thread>
 #include <atomic>
 #include <map>
+#include <cstdio>
 namespace OASIS::Social::Review {
 struct Groom {
     struct Short {Vec p;unsigned char bone[4],weight[4];};
@@ -347,6 +348,34 @@ struct Groom {
         samples.reserve(expected);
         for(int i=0;i<countBones;i++){
             auto f=makeAnatomyField(spacing,i);
+            if(i==3&&!f.distance.empty()){
+                size_t vertices=0,outside=0,negative=0,positive=0;
+                float maxError=0.f,minDistance=0.f,maxDistance=0.f;
+                for(const auto& t:anatomy){
+                    bool head=false;
+                    for(const auto& v:t.v)for(unsigned j=0;j<4;j++)head|=v.weight[j]&&v.bone[j]==3;
+                    if(!head)continue;
+                    for(const auto& v:t.v){
+                        ++vertices;
+                        Vec p=(v.p-f.origin)/f.spacing;
+                        unsigned k[3];float w[3];bool valid=true;
+                        for(unsigned axis=0;axis<3;axis++){
+                            if(p[axis]<0||p[axis]>=float(f.size[axis]-1)){valid=false;break;}
+                            k[axis]=unsigned(p[axis]);w[axis]=p[axis]-float(k[axis]);
+                        }
+                        if(!valid){++outside;continue;}
+                        float d=0;
+                        for(unsigned z=0;z<2;z++)for(unsigned y=0;y<2;y++)for(unsigned x=0;x<2;x++)
+                            d+=f.distance[(size_t(k[2]+z)*f.size[1]+k[1]+y)*f.size[0]+k[0]+x]*
+                                (x?w[0]:1-w[0])*(y?w[1]:1-w[1])*(z?w[2]:1-w[2]);
+                        maxError=std::max(maxError,std::abs(d));
+                        minDistance=std::min(minDistance,d);maxDistance=std::max(maxDistance,d);
+                        negative+=d<0;positive+=d>0;
+                    }
+                }
+                std::fprintf(stderr,"hair_cranial_surface vertices=%zu outside=%zu negative=%zu positive=%zu min_m=%g max_m=%g max_abs_m=%g spacing_m=%g caps=%zu\n",vertices,outside,negative,positive,minDistance,maxDistance,maxError,f.spacing,cranialCaps.size());
+                std::fflush(stderr);
+            }
             auto& r=regions[i];
             r.originSpacing={f.origin.x(),f.origin.y(),f.origin.z(),f.spacing};
             for(int axis=0;axis<3;axis++)r.size[axis]=f.size[axis];
