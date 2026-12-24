@@ -140,3 +140,4 @@ endif()
 
 configure_file("${SOURCE_ROOT}/pack/road94.bin" "${TARGET_ROOT}/road94.bin" COPYONLY)
 configure_file("${SOURCE_ROOT}/pack/road94.nrn" "${TARGET_ROOT}/road94.nrn" COPYONLY)
+configure_file("${SOURCE_ROOT}/pack/noel.glb" "${TARGET_ROOT}/noel.glb" COPYONLY)

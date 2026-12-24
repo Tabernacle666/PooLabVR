@@ -88,7 +88,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
                 if(keno&&(!KenogamiSurvey::Wooded(geo)||(relative-KenogamiSurvey::Centre()).Length()<12.))continue;
                 if(BridgeTrial::ClearPlant(stock.body,relative))continue;
                 corridor=Canada::At(relative);
-                if(corridor.inTown||corridor.Paved()||corridor.bay!=Canada::Bay::None||
+                if(corridor.ChristmasLot()||corridor.inTown||corridor.Paved()||corridor.bay!=Canada::Bay::None||
                    Pavement::At(relative+stock.body.center,stock.body)!=Pavement::Bed::Native)continue;
                 if(Canada::touring&&corridor.Verge()){
                     const double edge=corridor.Distance()-corridor.width;

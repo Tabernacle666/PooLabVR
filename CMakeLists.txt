@@ -468,7 +468,7 @@ target_include_directories(Core PUBLIC src/core "${CMAKE_CURRENT_BINARY_DIR}/gen
 # /EHsc is necessary for reliable C++ unwinding and destructor cleanup.
 target_compile_definitions(Core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00 KHRONOS_STATIC _HAS_EXCEPTIONS=1)
 target_compile_options(Core PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:/W4;/utf-8;/permissive-;/O2;/GL;/GR-;/EHsc;/arch:AVX2>")
-target_link_libraries(Core PUBLIC ktx d3d12 dxgi dxguid ole32 shell32 user32 advapi32 Synchronization windowscodecs openxr_loader
+target_link_libraries(Core PUBLIC ktx d3d12 dxgi dxguid ole32 shell32 user32 advapi32 Synchronization gdi32 windowscodecs openxr_loader
     PRIVATE "${ngx_SOURCE_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
 target_link_options(Core INTERFACE /INCLUDE:D3D12SDKVersion /INCLUDE:D3D12SDKPath)
 

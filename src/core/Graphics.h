@@ -372,7 +372,7 @@ public:
     // Optional desktop witness; no additional scene camera.
     bool SetSpectator(HWND window,unsigned mode);
     void PresentSpectator(bool submitted);
-    void RequestCapture(const std::wstring& path);
+    void RequestCapture(const std::wstring& path,const std::string& legend={},const std::string& csv={});
     bool CaptureDone()const;
     bool CaptureFailed()const;
     bool SaveCapture();

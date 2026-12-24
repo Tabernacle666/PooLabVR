@@ -52,7 +52,6 @@ struct Console {
                 return;
             }
             if(option==RoadSurface){surfaceStep=direction;repeatDirection=0;return;}
-            if(option==Structures){step=direction;repeatDirection=0;return;}
             repeatDirection=direction;
             repeatTime=.47;
         }else{
@@ -61,6 +60,7 @@ struct Console {
             if(repeatTime>0.)return;
             repeatTime=.105;
         }
+        if(option==Structures){step=direction;return;}
         if(option==SeatDepth)forwardCm=std::clamp(forwardCm+direction,-55,55);
         if(option==EyeHeight)heightCm=std::clamp(heightCm+direction,-45,45);
         if(option==EyeSide)lateralCm=std::clamp(lateralCm+direction,-40,40);
@@ -106,11 +106,10 @@ struct Console {
     }
     Cruise Command(double metresLeft,bool brake,bool steeringOverride){
         if(brake||steeringOverride||metresLeft<=0.)state[Drive]=0;
-        constexpr double factors[]={1.,1.,4.,8.};
         if(!state[Drive])return {0.,1.};
-        // Scale route advancement only. Shed the multiplier before terminal braking.
-        const double limit=3.6*std::sqrt(10.*metresLeft);
-        return {std::min(100.,limit),std::clamp(limit/100.,1.,factors[state[Drive]])};
+        constexpr double speed[]={0.,120.,240.,320.};
+        const double target=std::min(speed[state[Drive]],3.6*std::sqrt(10.*metresLeft));
+        return {std::min(120.,target),std::max(1.,target/120.)};
     }
     double TargetKmh(double metresLeft,bool brake,bool steeringOverride){
         return Command(metresLeft,brake,steeringOverride).EffectiveKmh();

@@ -234,6 +234,7 @@ template<TourRig Kind> class CanadaSession {
         gtFirm.ClearContacts();gtStarted=false;d.motion={};
     }
     void GTLandStep(double dt,double steering,double gas,double reverse){
+        if(driver.Transit(road,d,dt)){if(gtStarted)ResetGTContact();return;}
         const auto pos=road.Position(),forward=road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);
         const auto heading=[&](const auto& region){
             return region?std::atan2(EarthGeo::Dot(forward,region->east),EarthGeo::Dot(forward,region->north)):d.yaw;
@@ -335,6 +336,12 @@ public:
         driver.console.lateralCm=int(std::lround(x*100.));
         driver.console.tiltDeg=tiltDeg;
     }
+    void RestoreCheck(int id,int drive) requires(gt){
+        driver.StopAt(id,d);driver.shotDue=false;driver.saved=true;
+        driver.console.selected=GT94::Drive;driver.console.state[GT94::Drive]=drive;
+        Animate(0.);
+    }
+    Gt94Driver& Inspection() requires(gt){return driver;}
     GT94::Console& RoadControls() requires(gt){return driver.console;}
     const GT94::Console& Dashboard()const{return driver.console;}
     XMFLOAT2 PadLook()const{return {float(rig.input.lookX),float(rig.input.lookY)};}
@@ -428,7 +435,7 @@ public:
         d={};d.gt=true;d.rally=rally;d.rpm=550.;
         if constexpr(gt)ResetGTContact();
         for(auto& w:wheels)w={};
-        driver.ClearControls();driver.console.optionsOpen=driver.console.mapOpen=false;
+        driver.CancelInspection();driver.ClearControls();driver.console.optionsOpen=driver.console.mapOpen=false;
         driver.console.held=true;driver.console.structure=-1;
         rig.Reset();physical=parking=false;last=0;timeLeft=0.;
         const auto site=Canada::At(here-body.center);
@@ -621,7 +628,7 @@ public:
                     else wipers=!wipers;
                 }
             }
-            if(Running()){
+            if(Running()||(gt&&driver.Crossing())){
                 timeLeft+=dt;
                 while(timeLeft>=SpxDynamics::tick){
                     timeLeft-=SpxDynamics::tick;

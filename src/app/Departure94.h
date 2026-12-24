@@ -11,7 +11,7 @@ inline constexpr Lamp lamps[]{{-34.,-7.6,3.1,7.1},{40.,7.6,-3.1,7.1},{0.,-17.,0.
 template<class Ground> WorldPoint Foot(const Canada::Village& v,Ground ground,double x,double z){
     return ground(v.p+v.along*x+v.side*z);
 }
-template<class Ground,class Face> void Build(const Canada::Village& v,Ground ground,Face face){
+template<class Ground,class Face> void Build(const Canada::Village& v,Ground ground,Face face,bool christmas=false,bool advance=false){
     const auto up=Canada::UnitVector(v.p);
     WorldPoint origin{};
     const auto anchor=[&](double x,double z){origin=Foot(v,ground,x,z);};
@@ -36,6 +36,46 @@ template<class Ground,class Face> void Build(const Canada::Village& v,Ground gro
             quad(a+q,a+t,b+t,b+q,mat);
         }
     };
+    if(christmas||advance){
+        const double scale=advance?5.:9.;
+        anchor(advance?0.:24.,advance?-18.:-17.);
+        Road94::Board({0.,0.,Road94::Plate::Destination,"MONTREAL",true,advance?"NOEL":"JOYEUX NOEL"},
+            [&](WorldPoint a,WorldPoint b,WorldPoint c,float mat){
+                const auto transform=[&](WorldPoint q){return p(q.x*scale,q.y*scale,q.z*scale);};
+                face(transform(a),transform(b),transform(c),mat==Road94::Green?red:mat==Road94::Ink?fluorescent:mat);
+            });
+        if(advance)return;
+        for(int j=0;j<5;++j){
+            anchor(-24.+12.*j,-29.);
+            box(0,-.35,0,.22,7.4,.22,steel);
+            box(0,6.8,0,.85,.35,.85,j%2?sodium:fluorescent);
+            if(!j)continue;
+            const auto end=origin;
+            const auto start=Foot(v,ground,-24.+12.*(j-1),-29.);
+            auto previous=start+up*6.6;
+            for(int i=1;i<=18;++i){
+                const double t=i/18.;
+                origin=start+(end-start)*t+up*(6.6-4.*t*(1.-t));
+                beam(previous,origin,.023,steel);
+                box(0,-.18,0,.18,.19,.18,i%3==0?lit:i%3==1?fluorescent:sodium);
+                previous=origin;
+            }
+        }
+        // A conical fir with a stepped garland at each entrance.
+        for(double x:{-23.,19.}){
+            anchor(x,-14.);
+            box(0,-.3,0,.42,1.5,.42,brick);
+            for(int tier=0;tier<4;++tier)for(int i=0;i<16;++i){
+                const double a=i*.3926990817,b=a+.3926990817;
+                const double r=1.9-.32*tier,h=.74+tier*1.14;
+                const auto l=p(r*std::sin(a),h,r*std::cos(a)),right=p(r*std::sin(b),h,r*std::cos(b));
+                face(l,right,p(0,h+2.28,0),Road94::Green);
+                box(r*std::sin(a),h,r*std::cos(a),.14,.15,.14,i%2?sodium:fluorescent);
+            }
+            box(0,6.25,0,.42,.48,.42,lit);
+        }
+        return;
+    }
     for(const auto& l:lamps)if(l.reach){
         anchor(l.x,l.z);
         box(0,-.35,0,.42,.73,.42,68);

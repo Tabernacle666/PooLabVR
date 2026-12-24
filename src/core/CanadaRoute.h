@@ -46,7 +46,7 @@ struct Knot {
 struct Board {
     size_t index;
     std::string legend;
-    enum Kind {Shield,Freeway,Guide,Services} kind;
+    enum Kind {Shield,Freeway,Guide,Services,Christmas,Advance} kind;
     std::string second{};
 };
 struct Destination {const Place* place;double station;};
@@ -60,7 +60,45 @@ struct Village {
     }
 };
 struct Span {size_t first,last;double radius;bool branch;};
+struct Checkpoint {
+    size_t index;
+    double stop,exit;
+    const char* label;
+    unsigned type;
+};
 struct Network {
+    std::vector<Checkpoint> checks;
+    double arrival=-1.e6;
+    void Inspection(size_t surveyed){
+        if(!surveyed)return;
+        arrival=main[surveyed-1].station;
+        checks.push_back({0,main[DepartureIndex()].station,0.,"DEPART",0});
+        for(size_t i=1;i<surveyed;){
+            const auto type=main[i].flags&(Bridge|Tunnel|Ferry);
+            if(!type){++i;continue;}
+            const auto start=i;
+            while(i<surveyed&&(main[i].flags&(Bridge|Tunnel|Ferry))==type)++i;
+            const double s=main[start].station;
+            const double gap=s-checks.back().exit;
+            const double stop=s-std::min(type==Ferry?14.:45.,gap*.5);
+            checks.push_back({start,stop,main[i].station,
+                type==Ferry?"TRAVERSE":type==Tunnel?"TUNNEL":"PONT",type});
+        }
+        checks.push_back({surveyed-1,arrival,arrival,"MONTREAL",0});
+        boards.push_back({surveyed-1,"MONTREAL",Board::Christmas});
+        // Repeater at the eastern approach, since the destination is over the horizon.
+        size_t advance=0;double best=1.e9;
+        for(size_t i=surveyed-1;i>0&&arrival-main[i].station<45000.;--i){
+            const auto ll=EarthGeo::Geographic(main[i].p);
+            const double d=std::hypot(ll.lat-45.75,(ll.lon+73.45)*.7);
+            if(d<best&&!main[i].spanWidth){best=d;advance=i;}
+        }
+        if(advance)boards.push_back({advance,"MONTREAL",Board::Advance});
+    }
+    size_t DepartureIndex()const{
+        return size_t(std::lower_bound(main.begin(),main.end(),30.,
+            [](const Knot& k,double s){return k.station<s;})-main.begin());
+    }
     std::vector<Knot> main,branches;
     struct Bed {float station,raw,positive,negative;};
     std::vector<Bed> beds;
@@ -329,10 +367,11 @@ struct Network {
         }
         Index(0,n-1,false);
         Guideposts();
+        Inspection(surveyed);
         std::sort(boards.begin(),boards.end(),[](const auto& a,const auto& b){return a.index<b.index;});
         size_t keep=0;
         for(size_t i=0;i<boards.size();++i){
-            if(boards[i].kind!=Board::Services&&keep&&boards[keep-1].kind!=Board::Services&&
+            if(boards[i].kind<Board::Services&&keep&&boards[keep-1].kind<Board::Services&&
                main[boards[i].index].station-main[boards[keep-1].index].station<35.)continue;
             if(keep!=i)boards[keep]=std::move(boards[i]);
             ++keep;
@@ -377,7 +416,10 @@ struct Site {
     double EndDistance()const{return std::max(0.,std::min(station-start,finish-station));}
     unsigned flags{};
     bool bridge{},dock{},island{},parking{},inTown{};
-    bool Snow()const{return height>=snowLine&&Distance()<=250.&&end<=0.&&!bridge;}
+    bool ChristmasLot()const{
+        return std::abs(station-network.arrival)<28.&&lateral< -width&&lateral>=-32.&&!(flags&Ramp);
+    }
+    bool Snow()const{return ChristmasLot()||height>=snowLine&&Distance()<=250.&&end<=0.&&!bridge;}
     double Distance()const{return std::abs(lateral);}
     bool Carriageway()const{return !(flags&Ferry)&&end<=1.e-6&&Distance()<=width;}
     bool Paved()const{return parking||Carriageway();}
@@ -522,7 +564,7 @@ inline Site At(WorldPoint relative){
                 std::clamp(1.8*level.lanes+1.,halfWidth,9.):halfWidth;
         }
     }
-    if(branch.Distance()<s.Distance()&&s.Distance()>s.width&&(!s.Structure()||s.Distance()>s.width+15.)){
+    if(!s.ChristmasLot()&&branch.Distance()<s.Distance()&&s.Distance()>s.width&&(!s.Structure()||s.Distance()>s.width+15.)){
         const double blend=std::clamp((s.Distance()-55.)/140.,0.,1.);
         const auto h=std::lerp(s.height,branch.height,blend);
         s.lateral=branch.lateral;s.width=branch.width;s.height=h;
@@ -582,6 +624,10 @@ inline Section Formation(const Site& s){
     const double fade=1.-Smooth((d-32.)/16.);
     const double level=std::lerp(raw,top,fade);
     const double fill=std::max(0.,top-raw)*fade;
+    if(s.lateral<0.&&std::abs(s.station-network.arrival)<40.){
+        const auto weight=1.-Smooth(std::max((std::abs(s.station-network.arrival)-28.)/12.,(d-32.)/16.));
+        if(weight>0.)return {std::lerp(level,h,weight),std::max(0.,std::lerp(level,h,weight)-raw),false};
+    }
     return {level,fill,bank>0.&&raw-top>.025&&fade>.01};
 }
 inline Section Terrain(const Site& s){

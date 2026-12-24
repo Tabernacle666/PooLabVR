@@ -14,8 +14,40 @@ struct Gt94Driver {
     GT94::Trip trip{};
     GT94::Navigator nav;
     unsigned artwork{},mapPanel{},mapIcon{};
+    unsigned ferryFirst{},ferryEnd{};
+    std::array<std::vector<unsigned>,4> speeds;
     void AddMap(SceneData& scene,unsigned root){
         const auto material=G27::Material(scene,false);
+        const auto lit=G27::Material(scene,true);
+        const auto finish=[&](XMFLOAT4 color){
+            const auto m=G27::Material(scene,false);scene.materials[m].colorRoughness=color;return m;
+        };
+        const auto ivory=finish({.84f,.85f,.76f,.48f}),red=finish({.69f,.04f,.02f,.43f});
+        const auto box=[&](unsigned m,XMFLOAT3 size,XMFLOAT3 p){
+            const auto id=G27::Part(scene,root,m,size);scene.nodes[id].pose.p=p;return id;
+        };
+        ferryFirst=unsigned(scene.nodes.size());
+        box(material,{13,.32f,29},{0,-.17f,0});
+        box(red,{13,1.7f,29},{0,-1.18f,0});
+        for(float side:{-6.2f,6.2f}){
+            box(ivory,{.35f,.85f,29},{side,.41f,0});
+            box(red,{.36f,.1f,29},{side,.87f,0});
+            for(int i=-3;i<=3;++i)box(lit,{.22f,.24f,.2f},{side,1.f,4.f*i});
+        }
+        box(ivory,{2.6f,4.4f,7},{-4.6f,2.2f,1});
+        box(material,{3,1,6},{-4.6f,4.8f,1});
+        box(ivory,{3.4f,.22f,6.3f},{-4.6f,5.4f,1});
+        box(red,{.8f,1.9f,.95f},{-4.6f,6.4f,2});
+        ferryEnd=unsigned(scene.nodes.size());
+        // Replace the baked 100/400/800 glyphs on the original CRT.
+        constexpr unsigned digits[]={0,120,240,320},mask[]={63,6,91,79,102,109,125,7,127,111};
+        for(int mode=1;mode<=3;++mode)for(int j=0;j<3;++j){
+            const unsigned bits=mask[digits[mode]/(j==0?100:j==1?10:1)%10];
+            constexpr int x[]={0,1,1,0,-1,-1,0},y[]={2,1,-1,-2,-1,1,0};
+            for(int k=0;k<7;++k)if(bits&(1u<<k))
+                speeds[mode].push_back(box(lit,x[k]?XMFLOAT3{.00065f,.0038f,.0003f}:XMFLOAT3{.004f,.00065f,.0003f},
+                    {.037f+(j-1)*.006f+x[k]*.002f,.6385f+y[k]*.002f,-.2492f}));
+        }
         // One of the two quads is visible. CRT payloads with low bits 000
         // are unused by powered shuttle displays.
         auto pane=[&](XMFLOAT3 size,XMFLOAT3 pos,unsigned code){
@@ -28,6 +60,47 @@ struct Gt94Driver {
         };
         mapPanel=pane({.254f,.174f,1.f},{.068f,.628f,-.246f},0x47543940u);
         mapIcon=pane({.052f,.055f,1.f},{.161f,.584f,-.246f},0x47543948u);
+    }
+    // 'next' is always a checkpoint index, never a portal or a mesh index.
+    int next=-1,paused=-1,validated=-1;
+    bool shotDue{},shotPending{},saved{},confirmQueued{};
+    double settle{},crossTime{},crossFrom{},crossTo{};
+    unsigned long long arrivalId{};
+    bool Crossing()const{return crossTo>crossFrom;}
+    void CancelInspection(){
+        validated=next=paused=-1;shotDue=shotPending=saved=confirmQueued=false;
+        crossFrom=crossTo=crossTime=0.;++arrivalId;
+    }
+    void StopAt(int id,CanadaDrive& d){
+        const auto& p=Canada::network.checks.at(size_t(id));
+        station=p.stop;paused=next=console.structure=id;
+        settle=0.;shotDue=true;shotPending=saved=confirmQueued=false;++arrivalId;
+        d.speed=wheel=d.steer=0.;held=0;factor=1.;
+    }
+    void Continue(){
+        const auto& points=Canada::network.checks;
+        if(paused<0)return;
+        const auto& p=points[size_t(paused)];
+        if(p.type==Canada::Ferry){crossFrom=station;crossTo=p.exit+12.;crossTime=0.;}
+        validated=paused;next=paused+1;paused=-1;confirmQueued=false;
+        if(next>=int(points.size())){next=-1;console.state[GT94::Drive]=0;}
+    }
+    bool Transit(PlanetRoad& road,CanadaDrive& d,double dt){
+        if(paused>=0){d.speed=0.;return true;}
+        if(!Crossing())return false;
+        crossTime+=dt;
+        const double t=Canada::Smooth(crossTime/18.);
+        const double before=station;
+        station=std::lerp(crossFrom,crossTo,t);
+        trip.Sample(station-before,dt);
+        const auto lane=GT94::RightLane(Canada::Spine(),station);
+        const auto& body=road.surface.body;
+        road.Locate(body.Surface(body.center+lane.position));
+        d.yaw=std::atan2(EarthGeo::Dot(lane.forward,road.right),EarthGeo::Dot(lane.forward,road.forward));
+        road.waterDepth=0.;road.support={};d.speed=d.steer=wheel=0.;
+        road.support.height=float(lane.position.Length()-Planet::Radius+std::sin(t*3.14159265)*(1.25+.08*std::sin(2.*crossTime)));
+        if(t>=1.){crossFrom=crossTo=0.;Place(road,d);}
+        return true;
     }
     double station{},remaining{},factor=1.,wheel{},lift{};
     bool exterior=true,onRoute{};
@@ -63,6 +136,7 @@ struct Gt94Driver {
         held=0;wheel=releaseTime=0.;factor=1.;
     }
     void Reset(const PlanetRoad& road){
+        CancelInspection();
         held=0;wheel=lift=releaseTime=0.;
         nav={};console={};console.selected=GT94::MapTile;console.state[GT94::Lights]=Canada::touring?2:1;
         trip={};factor=1.;
@@ -99,10 +173,15 @@ struct Gt94Driver {
     void Place(PlanetRoad& road,CanadaDrive& d){
         const auto& path=Canada::Spine();
         station=std::clamp(station,0.,path.back().station);
-        // Ferry service is a transfer between the official terminals.
+        // A rescue over the strait returns to the loading ramp for boarding.
         // Never generate an asphalt deck over a FERRYSEG.
         for(const auto& [start,end]:Canada::network.crossings)
-            if(station>=start-4.&&station<end)station=std::min(path.back().station,end+8.);
+            if(station>=start-4.&&station<end){
+                const auto& points=Canada::network.checks;
+                auto it=std::find_if(points.begin(),points.end(),[&](const auto& p){return p.type==Canada::Ferry&&p.exit==end;});
+                if(it==points.end())station=std::min(path.back().station,end+8.);
+                else StopAt(int(it-points.begin()),d);
+            }
         const auto lane=GT94::RightLane(path,station);
         const auto& body=road.surface.body;
         road.Locate(body.Surface(body.center+lane.position));
@@ -124,6 +203,23 @@ struct Gt94Driver {
         const bool wasOpen=console.mapOpen;
         const bool confirm=f.Down(a.vehicleRearBrake,1)&&
             (console.selected!=GT94::Rescue||std::abs(d.speed)<.2);
+        if(Crossing()){console.held=confirm||click;return false;}
+        if(paused>=0){
+            settle+=dt;
+            if(back&&!console.PanelOpen()){
+                console.optionsOpen=true;console.option=GT94::Console::Structures;
+                console.structure=paused;console.neutral=false;return false;
+            }
+            if(!console.PanelOpen()&&!back&&
+               (confirm||click)&&!console.held){
+                console.held=true;
+                if(saved||(!shotDue&&!shotPending))Continue();
+                else confirmQueued=true;
+                return false;
+            }
+            if(saved&&confirmQueued){Continue();return false;}
+        }
+        if(paused>=0&&!console.PanelOpen()){console.held=confirm||click;return false;}
         const bool rescue=console.Input(blockStick?float(rig.dx):v.x,blockStick?float(rig.dy):v.y,
             confirm||click||rig.rescue,back||rig.Edge(G27::Ignition),dt);
         if(console.switchMode){
@@ -131,28 +227,23 @@ struct Gt94Driver {
             console.switchMode=false;
         }
         console.manual=rig.manual;
-        const auto& portals=Canada::network.portals;
-        if(console.optionsOpen&&console.option==GT94::Console::Structures&&!portals.empty()){
-            const auto& path=Canada::Spine();
-            const int count=int(portals.size());
+        const auto& checks=Canada::network.checks;
+        if(console.optionsOpen&&console.option==GT94::Console::Structures&&!checks.empty()){
+            const int count=int(checks.size());
             if(console.structure<0){
-                const auto it=std::lower_bound(portals.begin(),portals.end(),station,
-                    [&](size_t i,double s){return path[i].station<s;});
-                console.structure=it==portals.end()?0:int(it-portals.begin());
+                const auto it=std::lower_bound(checks.begin(),checks.end(),station-1.,
+                    [](const Canada::Checkpoint& p,double s){return p.stop<s;});
+                console.structure=it==checks.end()?count-1:int(it-checks.begin());
             }
             console.structure=(console.structure+console.step+count)%count;
             console.step=0;
             if(console.jump&&console.stopped){
-                console.jump=false;
-                const size_t index=portals[size_t(console.structure)];
-                station=std::max(0.,path[index].station-45.);
-                for(size_t j=index;j>0&&path[j-1].station<path[index].station&&path[j].station>station;--j)
-                    if(path[j-1].flags&(Canada::Bridge|Canada::Tunnel|Canada::Ferry)){station=path[j].station;break;}
-                console.state[GT94::Drive]=0;
+                console.jump=console.optionsOpen=false;
+                console.selected=GT94::Drive;
+                CancelInspection();
                 const bool rally=d.rally;
                 d={};d.gt=true;d.rally=rally;d.rpm=550.;
-                wheel=0.;held=0;factor=1.;Place(road,d);
-                return true;
+                StopAt(console.structure,d);Place(road,d);return true;
             }
         }else{console.jump=false;console.step=0;}
         if(console.mapOpen&&!wasOpen){
@@ -170,6 +261,20 @@ struct Gt94Driver {
             const auto loc=Canada::At(p);
             if(!rescue&&(loc.Distance()>55.||loc.end>0.)){console.state[GT94::Drive]=0;return false;}
             station=rescue?GT94::NearestStation(Canada::Spine(),p):loc.station;
+            const int prior=validated;
+            CancelInspection();
+            if(!rescue&&!checks.empty()){
+                auto it=std::lower_bound(checks.begin(),checks.end(),station-1.,
+                    [](const Canada::Checkpoint& point,double s){return point.stop<s;});
+                if(station<checks.front().stop+20.)it=checks.begin();
+                if(it!=checks.end()&&int(it-checks.begin())==prior&&std::abs(it->stop-station)<20.)++it;
+                if(it==checks.end()){console.state[GT94::Drive]=0;return false;}
+                next=int(it-checks.begin());
+                if(station>=it->stop-1.){
+                    console.selected=GT94::Drive;
+                    StopAt(next,d);
+                }
+            }
             if(rescue){
                 const bool rally=d.rally;
                 d={};d.gt=true;d.rally=rally;d.rpm=550.;trip={};
@@ -181,13 +286,21 @@ struct Gt94Driver {
         return false;
     }
     bool AutoStep(PlanetRoad& road,CanadaDrive& d,double dt,double brake,AtcSoilDrive& contact){
-        const auto command=console.Command(remaining,brake>.08,std::abs(wheel)>.13);
+        const auto& checks=Canada::network.checks;
+        const bool inspect=next>=0&&next<int(checks.size());
+        const double goal=inspect?checks[size_t(next)].stop:Canada::Spine().back().station;
+        const double left=goal-station;
+        if(inspect&&console.state[GT94::Drive]&&left<.12){
+            StopAt(next,d);Place(road,d);return true;
+        }
+        const auto command=console.Command(left,brake>.08,std::abs(wheel)>.13);
         factor=command.travelFactor;
         if(command.mechanicalKmh<=0.){d.cruiseTrim=0.;return false;}
         d.drag=0.;d.adhesion=1.;
         d.Cruise(dt,command.mechanicalKmh/3.6,road.support.pitch,&contact);
         const double before=station;
-        station+=std::max(0.,d.speed)*factor*dt;
+        station+=std::min(std::max(0.,d.speed)*factor,command.EffectiveKmh()/3.6)*dt;
+        if(inspect&&station>=goal-.12)StopAt(next,d);
         Place(road,d);
         trip.Sample(station-before,dt);
         if(remaining<=.01){console.state[GT94::Drive]=0;d.speed=0.;factor=1.;}
@@ -201,7 +314,10 @@ struct Gt94Driver {
             const bool westbound=onRoute&&loc.station>station&&loc.Distance()<6.&&d.speed>0.;
             station=loc.station;remaining=Canada::Spine().back().station-station;
             if(westbound)for(const auto& [start,end]:Canada::network.crossings){
-                if(station<start-4.||station>=end)continue;
+                if(station<start-14.||station>=end)continue;
+                const auto& points=Canada::network.checks;
+                auto it=std::find_if(points.begin(),points.end(),[&](const auto& p){return p.type==Canada::Ferry&&p.exit==end;});
+                if(it!=points.end()){console.selected=GT94::Drive;StopAt(int(it-points.begin()),d);}
                 Place(road,d);d.speed=0.;d.steer=0.;wheel=0.;break;
             }
         }
@@ -209,6 +325,7 @@ struct Gt94Driver {
     }
     void Animate(std::vector<SceneNode>& nodes,const PlanetRoad& road,const CanadaDrive& d,double dt){
         const auto& state=console.state;
+        for(unsigned i=ferryFirst;i<ferryEnd;++i)visible[i]=Crossing();
         const bool dash=true;
         visible[side]=!console.SidesOpen();visible[roof]=!console.RoofOpen();
         for(unsigned i=0;i<8;++i){
@@ -218,7 +335,7 @@ struct Gt94Driver {
         lift+=std::clamp(double(state[GT94::Lights]>=2)-lift,-dt*3.,dt*3.);
         XMStoreFloat4(&nodes[lids].pose.q,XMQuaternionRotationRollPitchYaw(float((lift-1.)*.61),0,0));
         visible[bulbs]=lift>.96;
-        const bool open=console.PanelOpen();
+        const bool open=console.PanelOpen()||paused>=0;
         visible[mapPanel]=open;
         visible[mapIcon]=visible[cursor]=visible[artwork]=!open;
         for(unsigned i=0;i<7;++i)for(int j=0;j<5;++j)if(states[i][j])visible[states[i][j]]=!open&&state[i]==j;
@@ -227,6 +344,10 @@ struct Gt94Driver {
         nodes[cursor].pose.p.x=.068f+(float(cell%4)-1.5f)*.062f;
         nodes[cursor].pose.p.y=.628f+(.5f-float(cell/4))*.078f+.029f;
         visible[rpmBar]=visible[cluster]=false;
+        for(int j=1;j<=3;++j){
+            visible[states[GT94::Drive][j]]=false;
+            for(auto id:speeds[j])visible[id]=!open&&state[GT94::Drive]==j;
+        }
         nodes[rpmBar].scale.x=float(std::clamp(d.rpm/8800.,.01,1.));
         nodes[rpmBar].pose.p.x=-.625f+.085f*nodes[rpmBar].scale.x;
         const auto number=[&](int start,int width,int n){
@@ -258,6 +379,18 @@ struct Gt94Driver {
         const GT94::RoadView view{road.origin-road.surface.body.center,forward,right,station,std::abs(d.speed)*factor,onRoute};
         if(console.optionsOpen)nav.DrawOptions(console);
         else if(console.mapOpen)nav.Draw(view,console,dt);
+        else if(paused>=0){
+            nav.screen={};nav.screen[42]=512u;
+            const auto& check=Canada::network.checks.at(size_t(paused));
+            char line[48]{};
+            std::snprintf(line,sizeof line,"%s %03d/137",check.label,paused+1);nav.Text(0,line);
+            std::snprintf(line,sizeof line,"KM %.3f",station*.001);nav.Text(1,line);
+            nav.Text(2,saved?"PHOTO OK":shotPending||shotDue?"PHOTO...":"ECHEC PHOTO");
+            constexpr int kmh[]={0,120,240,320};
+            std::snprintf(line,sizeof line,"B MENU  AUTO %d",kmh[state[GT94::Drive]]);nav.Text(3,line);
+            nav.Text(4,check.type==Canada::Ferry?"A  TRAVERSER":
+                size_t(paused+1)==Canada::network.checks.size()?"A  TERMINER":"A  CONTINUER");
+        }
         for(auto id:dots)visible[id]=false;
     }
 };

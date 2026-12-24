@@ -91,6 +91,7 @@ public:
     }
     template<class Sample> static Material ResolveRecipe(WorldPoint relative,const Canada::Site& road,Sample sample){
         const Planet body{};
+        if(road.ChristmasLot())return Material::PlanetSnow;
         switch(Pavement::At(body.center+relative,body)){
         case Pavement::Bed::Asphalt:case Pavement::Bed::Curb:case Pavement::Bed::Concrete:return Material::Asphalt;
         case Pavement::Bed::Gravel:return Material::Scree;
@@ -203,6 +204,7 @@ inline float EarthClass(EarthSample geo){
 }
 inline float EarthSurfaceClass(WorldPoint relative,float native,const Canada::Site& road){
     const Planet body{};
+    if(road.ChristmasLot())return 22.f;
     const auto paved=Pavement::At(body.center+relative,body);
     if(paved!=Pavement::Bed::Native)return 40.f+float(paved);
     if(Canada::Formed(road)){

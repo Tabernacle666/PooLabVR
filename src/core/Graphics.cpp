@@ -65,7 +65,7 @@ thread_local TextureDependencies textureDependencies;
 
 bool Graphics::SetSpectator(HWND window,unsigned mode){return impl_->SetSpectator(window,mode);}
 void Graphics::PresentSpectator(bool submitted){impl_->PresentSpectator(submitted);}
-void Graphics::RequestCapture(const std::wstring& path){impl_->RequestCapture(path);}
+void Graphics::RequestCapture(const std::wstring& path,const std::string& legend,const std::string& csv){impl_->RequestCapture(path,legend,csv);}
 void Graphics::UpdateDlss(int direction){impl_->UpdateDlss(direction);}
 bool Graphics::PrepareDlss(DlssPreset preset){return impl_->PrepareDlss(preset);}
 bool Graphics::SetDlssScale(float scale){return impl_->SetDlssScale(scale);}

@@ -98,6 +98,8 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
     };
     if(roadSite.flags&Canada::Ferry){output(a,b,c,0.f);return;}
     const auto emit=[&](WorldPoint x,WorldPoint y,WorldPoint z,float color){
+        if(std::abs(roadSite.station-Canada::network.arrival)<reach+29.&&
+           Canada::At((x+y+z)*(1./3.)-center).ChristmasLot())color=22.f;
         output(conform(x),conform(y),conform(z),color);
     };
     // Here the planet is only the bed or the roof. The independently
@@ -156,7 +158,10 @@ template<class Emit> void Highway(WorldPoint center,WorldPoint a,WorldPoint b,Wo
                 prev=p;d=e;
             }
             for(int i=0;i<2;++i)for(int j=2;j<count[i];++j)
-                output(part[i][0],part[i][j-1],part[i][j],i?Canada::RunningCourse:19.f);
+                if(!i&&std::abs(roadSite.station-Canada::network.arrival)<reach+29.&&
+                   Canada::At((part[i][0]+part[i][j-1]+part[i][j])*(1./3.)-center).ChristmasLot())
+                    output(part[i][0],part[i][j-1],part[i][j],22.f);
+                else output(part[i][0],part[i][j-1],part[i][j],i?Canada::RunningCourse:19.f);
         };
         for(int j=2;j<n[1];++j)course(j);
         return;

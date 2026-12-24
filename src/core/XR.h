@@ -94,6 +94,7 @@ struct XRFrame {
     XrDuration displayPeriod{13888889};
     float headsetTargetHz{RequestedHeadsetHz};
     std::array<XMFLOAT4X4,MaxViews> vp{},inverseVP{};
+    XMFLOAT4 leftCameraQ{0,0,0,1};
     std::array<XMFLOAT3,MaxViews> eyes{};
     std::array<WorldPoint,MaxViews> worldEyes{};
     bool worldEyesValid{};

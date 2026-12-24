@@ -277,6 +277,7 @@ void XR::LocateLate(XRFrame& f,const XRCaptureView* capture){XrViewLocateInfo l{
         XMStoreFloat4x4(&f.vp[i],vp);
         XMStoreFloat4x4(&f.inverseVP[i],XMMatrixInverse(nullptr,vp));
         f.eyes[i]=pose.p;
+        if(!i)f.leftCameraQ=pose.q;
         // Keep tracking-space eye separation through the world translation.
         WorldPoint eye{pose.p.x,pose.p.y,pose.p.z};
         if(!capture||i!=0){

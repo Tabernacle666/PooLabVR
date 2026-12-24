@@ -88,11 +88,12 @@ struct Navigator {
         if(c.option==Console::Structures){
             screen[42]=512u;
             const auto& network=Canada::network;
-            if(c.structure<0||size_t(c.structure)>=network.portals.size()){Text(0,"AUCUN OUVRAGE");return;}
-            const auto& k=network.main[network.portals[size_t(c.structure)]];
+            if(c.structure<0||size_t(c.structure)>=network.checks.size()){Text(0,"AUCUN POINT");return;}
+            const auto& point=network.checks[size_t(c.structure)];
+            const auto& k=network.main[point.index];
             const auto pos=EarthGeo::Geographic(k.p);
             char buf[48]{};
-            std::snprintf(buf,sizeof(buf),"%s %d/%d",(k.flags&Canada::Bridge)?"PONT":"TUNNEL",c.structure+1,int(network.portals.size()));
+            std::snprintf(buf,sizeof(buf),"%s %d/%d",point.label,c.structure+1,int(network.checks.size()));
             Text(0,buf);
             const auto& towns=network.destinations;
             auto it=std::lower_bound(towns.begin(),towns.end(),k.station,[](const auto& t,double s){return t.station<s;});
@@ -119,7 +120,7 @@ struct Navigator {
                 continue;
             }
             case Console::Navigation:Text(row,"CARTE");continue;
-            case Console::Structures:Text(row,"PONTS TUNNELS");continue;
+            case Console::Structures:Text(row,"ROADTRIP 1/7");continue;
             case Console::Fog:Text(row,c.fog?"FOG  ON":"FOG  OFF");continue;
             case Console::Transmission:Text(row,!c.wheelPresent?"G27 ABSENT":c.manual?"G27 MANUEL":"G27 AUTO");continue;
             default:Text(row,"RETOUR");continue;

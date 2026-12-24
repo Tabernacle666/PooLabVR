@@ -495,6 +495,11 @@ class SurfaceSupply {
         };
         const auto along=axis(i),up=Canada::UnitVector(k.p),side=Canada::Across(along,up);
         if(board){
+            if(board->kind==Canada::Board::Christmas||board->kind==Canada::Board::Advance){
+                Departure94::Build(Canada::Village{k.p,along,side},base,face,
+                    board->kind==Canada::Board::Christmas,board->kind==Canada::Board::Advance);
+                return;
+            }
             if(board->kind==Canada::Board::Services){
                 Departure94::Build(Canada::network.village,base,face);
                 return;

@@ -341,6 +341,7 @@ struct Graphics::Impl : GpuDomainServices {
     void EnsureDebrisResources();
     struct Capture {
         std::wstring path;
+        std::string legend,csv;
         ComPtr<ID3D12Resource> buffer;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT footprint{};
         UINT64 bytes{},rightOffset{};
@@ -1340,7 +1341,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void ReserveStreams();
     void CancelReservedStreams();
     void ReturnUnusedPublication(const GpuPublication& publication);
-    void RequestCapture(const std::wstring& path);
+    void RequestCapture(const std::wstring& path,const std::string& legend={},const std::string& csv={});
     bool organicTubeEnabled{};
     ComPtr<ID3D12PipelineState> organicPortalPSO,organicInsidePSO;
     std::array<Commands,3> organicCommands;

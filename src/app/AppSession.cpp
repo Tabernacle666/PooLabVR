@@ -29,6 +29,7 @@
 #include "ReceptionContent.h"
 #include "Hydrography.h"
 #include "BetaVehicleManager.h"
+#include "Inspection94.h"
 #include "HandlingShovel.h"
 #include "VehicleGrassContact.h"
 #include "OfficePcRuntime.h"
@@ -2887,6 +2888,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     auto hapticToolEvents=[&](){const int probe=orbit.ConsumeHapticProbe();if(probe)hapticRuntime.Probe(xr,probe);const auto events=orbit.TakeHapticEvents();for(unsigned i=0;i<events.size();++i)if(events[i])hapticRuntime.Emit(HA(i),1u);int hand=0;const int preset=orbit.ConsumeHapticPreview(hand);if(preset)hapticRuntime.Preview(preset,hand);};
     BasaltStroke laser;
     LiveCapture liveCapture(config,diagnostic.path,sessionTour||prismTest);
+    Inspection94 inspection(profileFolder,vehicles?&*vehicles:nullptr);
+    bool festive=false;
+    float priorSnow=0.f,priorRain=0.f;
     size_t tourCheckpoint=0;
     std::array<MembraneHands,SpectacleSphereCount> membraneHands;
     MembranePassages passages;
@@ -2895,7 +2899,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     double previousBuildingTime=0.,previousMatterTime=0.,worldPauseOffset=0.;
     double nextMatterShot=0.;bool matterTriggerArmed=true;
     std::optional<FrameInput> lastWorldInput;
-    auto stamp=[&]{return sphereDiagnostic||sessionTraceEnabled||reviewTraceEnabled||planetBenchmark?QpcCounter():dlssTrace.Stamp();};
+    auto stamp=[&]{return Canada::touring||sphereDiagnostic||sessionTraceEnabled||reviewTraceEnabled||planetBenchmark?QpcCounter():dlssTrace.Stamp();};
     unsigned startupXrAttempts=0;
     bool rtxTourStarted=false;
     float lastOpticalFar=0.f;
@@ -3462,7 +3466,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             pageUpHeld=pageUp;
             pageDownHeld=pageDown;
             if(liveInput&&(frame.input.Pressed(actions.capture)||frame.input.Pressed(actions.next))){
-                liveCapture.Queue();
+                if(Canada::touring&&vehicles&&vehicles->TourCar())inspection.Queue();
+                else liveCapture.Queue();
                 if(mg2Review)DiagnosticLine("capture_live=queued\r\n");
             }
             handleMenu(frame.input);
@@ -3481,6 +3486,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 membraneHands[owner].Update(frame,local,*feedback,xr,liveInput&&!aboard);
             }
         }
+        if(Canada::touring&&vehicles)inspection.Poll(*vehicles);
         if(!sessionTour&&!prismTest)if(const auto saved=liveCapture.Poll()){
             if(*saved){
                 if(mg2Review)DiagnosticLine("capture_live=saved\r\n");
@@ -3543,7 +3549,18 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 lastClock=clockTile;lastWeather=weatherTile;lastFog=c.fog;
                 if(changed)graphics.SetAtmosphere(atmosphere);
             }else lastClock=lastWeather=-1;
-            const int gtWeather=gt?lastWeather:atmosphere.weatherSnow>0.f?2:atmosphere.weatherRain>0.f?1:0;
+            const auto head=frame.input.head.p;
+            const bool atLot=Canada::touring&&building&&!Canada::network.checks.empty()&&
+                (WorldPoint{head.x,head.y,head.z}-building->Territory().Body().center-
+                Canada::Spine()[Canada::network.checks.back().index].p).Length()<195.;
+            if(atLot!=festive||(atLot&&(atmosphere.weatherSnow!=1.f||atmosphere.weatherRain!=0.f))){
+                if(atLot&&!festive){priorSnow=atmosphere.weatherSnow;priorRain=atmosphere.weatherRain;}
+                festive=atLot;
+                atmosphere.weatherSnow=festive?1.f:priorSnow;
+                atmosphere.weatherRain=festive?0.f:priorRain;
+                graphics.SetAtmosphere(atmosphere);
+            }
+            const int gtWeather=festive?2:gt?lastWeather:atmosphere.weatherSnow>0.f?2:atmosphere.weatherRain>0.f?1:0;
             // Only the analytic light uses this clock; leave vehicle and world time alone.
             if(frame.input.solarTime>=0.){
                 const double source=frame.input.solarTime,period=BetaSkyPeriod;
@@ -3750,6 +3767,14 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 frame.input.headResidual=worldHead-WorldPoint{frame.input.head.p.x,frame.input.head.p.y,frame.input.head.p.z};
             }else observationHeadAnchor.reset();
         }else observationHeadAnchor.reset();
+        if(Canada::touring&&vehicles&&building&&liveInput&&frame.render&&!captureView){
+            captureView=inspection.Camera(graphics,*vehicles,building->Territory().Body());
+            if(captureView){
+                frame.captureOnly=true;frame.observationTracking.reset();
+                frame.input.head=captureView->eye;frame.input.headResidual={};
+                frame.input.trackingResidual={};++frame.input.trackingRevision;
+            }
+        }
         timing.prepared=frame.render&&graphics.Prepare(frame.input);
         if(frame.render&&!timing.prepared)frame.presentationFailure=XRFrameFailure::Prepare;
         timing.ms[DlssDiagnosticCapture::Prepare]=dlssTrace.Elapsed(started);
@@ -3793,6 +3818,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     (calibration&&calibration->CaptureReady()))&&!exitInitiated)
                     diagnostic.BeforeRender(graphics,automated,diagnostic.mg2&&building&&
                         frame.input.insideSphere==0u&&building->ResidentWorktops()>0u);
+                if(Canada::touring&&vehicles&&building&&liveInput)
+                    inspection.Request(graphics,*vehicles,building->Territory().Body(),frame);
                 if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics);
                 started=stamp();
                 if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Render);
@@ -3806,8 +3833,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     ++betaBootstrapCompleted;
                 }
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)sessionTrace.LogDepthMode(graphics);
+                if(Canada::touring&&vehicles)inspection.Submitted(graphics);
                 if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
                 timing.ms[DlssDiagnosticCapture::Render]=dlssTrace.Elapsed(started);
+                if(Canada::touring&&!frame.captureOnly)
+                    inspection.Timing(timing.ms[DlssDiagnosticCapture::Prepare]+timing.ms[DlssDiagnosticCapture::Render],
+                        graphics.GetOrbitGpuMetrics().frameSpanMs);
                 if(rtxTimeline)RtxCpuSpan("Graphics.Render",frame.input.frameId,started);
             }
         }
@@ -4068,6 +4099,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         std::array<SphereGpuTimings,12> remaining{};
         graphics.ReadSphereGpuTimings(remaining);
     }
+    if(Canada::touring&&vehicles)inspection.Finish(graphics,*vehicles);
     if(reviewTraceEnabled){liveCapture.Finish(graphics);reviewTrace.Finish(graphics);}
     if(chokepointTest)collectChokepointGpu();
     if(calibration){calibration->Collect(graphics);diagnostic.sphereBaselineCompleted=calibration->Write();}

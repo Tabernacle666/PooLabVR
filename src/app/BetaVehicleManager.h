@@ -246,7 +246,7 @@ class BetaVehicleManager {
                     render.tyreHeat[identity_]=warmth_.Update(render.time,session_.TyreWork(),session_.Seated());
             }
             if constexpr(requires{session_.Navigation();}){
-                if(session_.Dashboard().PanelOpen())render.gt94Map=session_.Navigation().screen;
+                if(session_.Dashboard().PanelOpen()||session_.Inspection().paused>=0)render.gt94Map=session_.Navigation().screen;
             }
             const auto lampOrigin=render.roadOrigin;
             const auto mirror=XMMatrixScaling(1.f,1.f,-1.f);
@@ -378,7 +378,55 @@ class BetaVehicleManager {
     Model<VehicleLab::FourTraxSession>* quad_{};
     Canada::Roadside services_;
     WorldPoint centre_{};
-    std::vector<SceneLight> departureLights_;
+    std::vector<SceneLight> departureLights_,arrivalLights_;
+    struct Parked {RenderObject object;WorldPoint anchor;};
+    std::vector<Parked> lot_;
+    WorldPoint arrival_{};
+    void Christmas(SceneData& scene,const PlanetSurface& surface){
+        if(Canada::network.checks.empty())return;
+        const auto id=Canada::network.checks.back().index;
+        const auto p=Canada::Spine()[id].p;
+        const auto up=Canada::UnitVector(p),side=Canada::Across(Canada::Axis(id),up);
+        const auto along=Canada::Across(up,side);
+        const auto place=[&](double x,double z){
+            const auto q=centre_+p+along*x+side*z;
+            return surface.RadialContact(q).value_or(q);
+        };
+        arrival_=place(0.,-20.);
+        // Display rigs only. Upload one lightweight, static copy of each
+        // model and submit none of them outside the Montreal approach.
+        auto models=LoadSceneGLTF(AssetPath(L"earth/noel.glb"),false,true);
+        const auto first=scene.objects.size();
+        const auto offsets=AppendLiveRig(scene,models);
+        scene.objects.resize(first);
+        const auto row=[](WorldPoint a){return XMVectorSet(float(a.x),float(a.y),float(a.z),0.f);};
+        const XMMATRIX basis(row(along),row(up),row(side),XMVectorSet(0,0,0,1));
+        XMFLOAT4 orientation{};
+        XMStoreFloat4(&orientation,XMQuaternionRotationMatrix(basis));
+        constexpr double positions[]={-18.,-8.,0.,7.,14.};
+        for(auto object:models.objects){
+            const auto node=models.meshes.motions.at(object.mesh).node;
+            const auto& name=models.nodeNames.at(node);
+            if(name.size()<5||name.substr(0,4)!="park"||name[4]<'0'||name[4]>'4')Fail("Invalid Montreal display");
+            const int bay=name[4]-'0';
+            object.mesh+=offsets.mesh;object.material+=offsets.material;
+            object.id=0x66000000u|object.mesh;
+            object.flags=(object.flags|DynamicObject|NoCollision)&~uint32_t(DeformedObject);
+            object.current.p={};object.current.q=orientation;object.previous=object.current;
+            scene.meshes.motions[object.mesh].node=Invalid;
+            lot_.push_back({object,place(positions[bay],-24.)});
+        }
+        for(int j=0;j<5;++j){
+            const auto q=place(-24.+12.*j,-29.)+up*6.8;
+            SceneLight lamp{};lamp.id=0x64199500u+unsigned(j);
+            lamp.position={float(q.x),float(q.y),float(q.z)};
+            const auto aim=Canada::UnitVector(up*(-1.)+side*.74);
+            lamp.direction={float(aim.x),float(aim.y),float(aim.z)};
+            lamp.outerCos=.2f;lamp.innerCos=.72f;lamp.power=56.f;lamp.radius=21.f;
+            lamp.color=j%2?XMFLOAT3{1.f,.42f,.18f}:XMFLOAT3{.87f,.96f,1.f};
+            arrivalLights_.push_back(lamp);
+        }
+    }
     void DepartureLights(const PlanetSurface& surface){
         const auto& v=Canada::network.village;
         const auto up=Canada::UnitVector(v.p);
@@ -434,6 +482,20 @@ class BetaVehicleManager {
     VehicleLab::SeatAdjustment seat_{};
     int roadRequest_{};
     double lastSavedStation_=-1.;
+    int resumeCheck_=-1,resumeDrive_{};
+    std::string album_;
+    unsigned long long persisted_{};
+    void SaveInspection(const VehicleLab::Gt94Driver& d){
+        if(d.paused<0||!d.saved||d.arrivalId==persisted_||tripFolder_.empty())return;
+        const auto tmp=tripFolder_/"roadtrip94-1.tmp";
+        std::ofstream out(tmp);out.imbue(std::locale::classic());
+        out<<d.paused<<' '<<d.console.state[GT94::Drive]<<' '<<std::setprecision(16)
+           <<Canada::network.checks.at(size_t(d.paused)).stop<<' '<<album_<<'\n';
+        out.close();
+        if(out&&MoveFileExW(tmp.c_str(),(tripFolder_/"roadtrip94-1.txt").c_str(),
+            MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))persisted_=d.arrivalId;
+        else DiagnosticLine("RoadTrip94 inspection save failed\r\n");
+    }
     std::filesystem::path tripFolder_;
     double SavedStation()const{
         std::ifstream in(tripFolder_/"roadtrip94-km.txt");
@@ -573,7 +635,10 @@ public:
             shortFrame_=truck.get();slots_.push_back(std::move(truck));
         }else if(EarthFreeRoam()){
             centre_=building.Territory().Body().center;
-            if(Canada::touring)DepartureLights(PlanetSurface{building.Territory().Body(),TerritorialCatalog::Side*.5});
+            if(Canada::touring){
+                const PlanetSurface surface{building.Territory().Body(),TerritorialCatalog::Side*.5};
+                DepartureLights(surface);Christmas(scene,surface);
+            }
             const auto p=centre_+(Canada::touring?Canada::Spawn():Yard::Point(-3.,-38.));
             const XMFLOAT3 bay{float(p.x),float(p.y),float(p.z)};
             auto gt=std::make_unique<Model<Pomona>>(scene,building,bay,L"OASIS_GT94_GLB",4u,bigRedTuning_,night);
@@ -664,6 +729,7 @@ public:
             (quad_&&rider_==quad_&&quad_->Vehicle().OnTunnelRoad())||
             (RiderTruck()&&RiderTruck()->OnTunnelRoad()));
     }
+    Pomona* TourCar()const{return pomona_?&pomona_->Vehicle():nullptr;}
     Pomona* RiderGT()const{return pomona_&&rider_==pomona_?&pomona_->Vehicle():nullptr;}
     ShortFrame* RiderTruck()const{return shortFrame_&&rider_==shortFrame_?&shortFrame_->Vehicle():nullptr;}
     void WheelView(bool& exterior)const{
@@ -681,9 +747,20 @@ public:
         if(Canada::touring){
             tripFolder_=path.parent_path();
             std::error_code ec;std::filesystem::create_directories(tripFolder_,ec);
+            std::ifstream in(tripFolder_/"roadtrip94-1.txt");in.imbue(std::locale::classic());
+            int id,drive;double s;
+            if(in>>id>>drive>>s&&id>=0&&size_t(id)<Canada::network.checks.size()&&drive>=0&&drive<4&&
+               std::abs(Canada::network.checks[size_t(id)].stop-s)<.01){
+                resumeCheck_=id;resumeDrive_=drive;
+                std::string name;
+                if(in>>name&&name.size()<64&&name.find_first_not_of("0123456789TZ_")==std::string::npos)
+                    album_=name;
+            }
         }
         if(pomona_)pomona_->Vehicle().SeatOffsets(seat_.forward,seat_.height,seat_.lateral,seat_.tiltDeg);
     }
+    std::string& InspectionAlbum(){return album_;}
+    void PersistInspection(){if(auto* car=TourCar())SaveInspection(car->Inspection());}
     void RequestRoadAction(int request){roadRequest_=request;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();
@@ -694,6 +771,14 @@ public:
         if(frame.Analog(a.grab,0)<.05f&&frame.Analog(a.grab,1)<.05f)releaseBeforeBoard_=false;
         if(raw&&frame.focused){
             const auto v=TransformDirection(raw->p,walk);
+            if(resumeCheck_>=0&&pomona_&&!rider_&&allowBoard&&!frame.pauseFrame){
+                auto& car=pomona_->Vehicle();
+                car.CallGT(centre_+Canada::Spawn(),*raw,Canada::network.checks[size_t(resumeCheck_)].stop);
+                car.RestoreCheck(resumeCheck_,resumeDrive_);
+                persisted_=car.Inspection().arrivalId;
+                resumeCheck_=-1;rider_=pomona_;exterior_=false;lastView_=0;
+                pomona_->Publish(poses_);
+            }
             if(roadRequest_&&(rider_||allowBoard)&&!frame.pauseFrame)
                 RoadAction(*raw,rider_?rider_->SeatPosition():walkingOrigin+WorldPoint{v.x,v.y,v.z});
             RoadsideEquipment(rider_?rider_->SeatPosition():walkingOrigin+WorldPoint{v.x,v.y,v.z});
@@ -725,7 +810,7 @@ public:
             if(car)car->SeatOffsets(seat_.forward,seat_.height,seat_.lateral,seat_.tiltDeg);
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
             if(car){
-                if(Canada::touring&&target->Seated())SaveProgress(car->RouteStation());
+                if(Canada::touring&&target->Seated()&&!car->Inspection().Crossing())SaveProgress(car->RouteStation());
                 const auto& crt=car->Dashboard();
                 if(crt.optionsOpen&&!optionsLast_)exterior_=false;
                 optionsLast_=crt.optionsOpen;
@@ -791,6 +876,13 @@ public:
             if(!self.departureLights_.empty()){
                 const auto h=frame.head.p;
                 const auto eye=WorldPoint{h.x,h.y,h.z}+frame.headResidual;
+                if(!self.lot_.empty()&&(eye-self.arrival_).Length()<850.){
+                    for(const auto& part:self.lot_){
+                        render.objects.push_back(part.object);
+                        render.AttachOrigin(render.objects.size()-1,part.anchor);
+                    }
+                    render.lights.insert(render.lights.end(),self.arrivalLights_.begin(),self.arrivalLights_.end());
+                }
                 if((eye-self.centre_-Canada::network.village.p).Length()<245.)
                     render.lights.insert(render.lights.end(),self.departureLights_.begin(),self.departureLights_.end());
             }

@@ -1,6 +1,7 @@
 #include "GraphicsInternal.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <wincodec.h>
+#include <fstream>
 #include <cmath>
 #include <cstring>
 #include <cstdio>
@@ -735,9 +736,9 @@ void DiagnosticLine(const char*) noexcept;
 
     UINT64 Graphics::Impl::Reserve(Frame& f,UINT64 size,UINT64 alignment){if(!f.uploadGeneration)Fail("frame upload generation missing");auto offset=Align(f.bump,alignment);if(offset+size>f.uploadGeneration->chunk)Fail("upload generation capacity");f.bump=offset+size;return f.base+offset;}
 
-    void Graphics::Impl::RequestCapture(const std::wstring& path){
+    void Graphics::Impl::RequestCapture(const std::wstring& path,const std::string& legend,const std::string& csv){
         if(path.empty()||capture.requested||capture.recorded||capture.failed){capture.failed=true;return;}
-        capture.path=path;capture.requested=true;
+        capture.path=path;capture.requested=true;capture.legend=legend;capture.csv=csv;
     }
 
     void Graphics::Impl::RecordCapture(ID3D12GraphicsCommandList7* list,ID3D12Resource* target){
@@ -844,25 +845,77 @@ void DiagnosticLine(const char*) noexcept;
             }
         }
         D3D12_RANGE noWrites{0,0};capture.buffer->Unmap(0,&noWrites);
+        // Only annotate the worker's readback. Neither eye sees the legend.
+        const bool jpeg=!capture.legend.empty();
+        if(jpeg){
+            const int width=int(capture.width),fontSize=std::clamp(width/65,10,40);
+            const int h=std::min(int(capture.height),fontSize*4+10);
+            BITMAPINFO info{};
+            info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+            info.bmiHeader.biWidth=width;info.bmiHeader.biHeight=-h;
+            info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;
+            HDC dc=CreateCompatibleDC(nullptr);
+            if(!dc)return false;
+            void* bits=nullptr;
+            auto dib=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+            auto font=CreateFontW(-fontSize,0,0,0,FW_MEDIUM,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,FIXED_PITCH,L"Consolas");
+            bool drawn=false;
+            if(dib&&font&&bits){
+                auto old=SelectObject(dc,dib),prev=SelectObject(dc,font);
+                std::memset(bits,18,size_t(h)*rowBytes);
+                SetTextColor(dc,RGB(255,231,166));SetBkMode(dc,TRANSPARENT);
+                RECT rect{8,4,width-4,h};
+                drawn=DrawTextA(dc,capture.legend.c_str(),-1,&rect,DT_LEFT|DT_NOPREFIX|DT_NOCLIP)!=0;
+                GdiFlush();
+                std::memcpy(pixels.data()+(capture.height-h)*rowBytes,bits,h*rowBytes);
+                SelectObject(dc,prev);SelectObject(dc,old);
+            }
+            if(font)DeleteObject(font);
+            if(dib)DeleteObject(dib);
+            DeleteDC(dc);
+            if(!drawn)return false;
+            for(size_t i=0;i<totalBytes/4;++i){
+                pixels[3*i]=pixels[4*i];pixels[3*i+1]=pixels[4*i+1];pixels[3*i+2]=pixels[4*i+2];
+            }
+        }
         wchar_t suffix[40];swprintf_s(suffix,L".%lu.tmp",GetCurrentProcessId());
         const auto temporary=capture.path+suffix;
         const bool encoded=[&]{
             ComPtr<IWICImagingFactory> factory;ComPtr<IWICStream> stream;
+            ComPtr<IPropertyBag2> options;
             ComPtr<IWICBitmapEncoder> encoder;ComPtr<IWICBitmapFrameEncode> frame;
             if(FAILED(CoCreateInstance(CLSID_WICImagingFactory,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&factory)))||
                FAILED(factory->CreateStream(&stream))||FAILED(stream->InitializeFromFilename(temporary.c_str(),GENERIC_WRITE))||
-               FAILED(factory->CreateEncoder(GUID_ContainerFormatPng,nullptr,&encoder))||
+               FAILED(factory->CreateEncoder(jpeg?GUID_ContainerFormatJpeg:GUID_ContainerFormatPng,nullptr,&encoder))||
                FAILED(encoder->Initialize(stream.Get(),WICBitmapEncoderNoCache))||
-               FAILED(encoder->CreateNewFrame(&frame,nullptr))||FAILED(frame->Initialize(nullptr))||
+               FAILED(encoder->CreateNewFrame(&frame,options.GetAddressOf())))return false;
+            if(jpeg&&options){
+                wchar_t key[]=L"ImageQuality";PROPBAG2 prop{};prop.pstrName=key;
+                VARIANT value{};value.vt=VT_R4;value.fltVal=.89f;
+                if(FAILED(options->Write(1,&prop,&value)))return false;
+            }
+            if(FAILED(frame->Initialize(jpeg?options.Get():nullptr))||
                FAILED(frame->SetSize(capture.width,capture.height)))return false;
-            WICPixelFormatGUID format=GUID_WICPixelFormat32bppBGRA;
-            return SUCCEEDED(frame->SetPixelFormat(&format))&&IsEqualGUID(format,GUID_WICPixelFormat32bppBGRA)&&
-                SUCCEEDED(frame->WritePixels(capture.height,UINT(rowBytes),UINT(totalBytes),pixels.data()))&&
+            const auto expected=jpeg?GUID_WICPixelFormat24bppBGR:GUID_WICPixelFormat32bppBGRA;
+            WICPixelFormatGUID format=expected;
+            const UINT stride=capture.width*(jpeg?3u:4u);
+            return SUCCEEDED(frame->SetPixelFormat(&format))&&IsEqualGUID(format,expected)&&
+                SUCCEEDED(frame->WritePixels(capture.height,stride,stride*capture.height,pixels.data()))&&
                 SUCCEEDED(frame->Commit())&&SUCCEEDED(encoder->Commit());
         }();
         const bool saved=encoded&&MoveFileExW(temporary.c_str(),capture.path.c_str(),(replaceExisting?MOVEFILE_REPLACE_EXISTING:0)|MOVEFILE_WRITE_THROUGH);
         if(!saved)DeleteFileW(temporary.c_str());
-        capture.buffer.Reset();return saved;
+        capture.buffer.Reset();
+        if(saved&&!capture.csv.empty()){
+            const auto path=std::filesystem::path(capture.path);
+            std::ofstream log(path.parent_path()/"index.csv",std::ios::app);
+            if(!log)return false;
+            if(log.tellp()==std::streampos(0))log<<"image,utc,point,type,km,lat,lon,alt_m,x,y,z,qx,qy,qz,qw,gt_x,gt_y,gt_z,gt_lat,gt_lon,gt_alt_m,km_begin,km_end,mode_kmh,cpu_ms,gpu_ms,frame\n";
+            log<<path.filename().string()<<','<<capture.csv<<'\n';log.close();
+            return bool(log);
+        }
+        return saved;
     }
 
     D3D12_RAYTRACING_GEOMETRY_DESC Graphics::Impl::DynamicGeometry(Frame& f,uint32_t mesh) {
