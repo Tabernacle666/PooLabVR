@@ -79,7 +79,7 @@ bool anatomySampleG(AnatomyRegionG r,float3 x,out float d,out float3 gradient){
 // Region-local projection. Keep the strongest valid penetration correction
 // rather than accumulating overlapping region corrections.
 float3 anatomyProjectG(float3 x,float clearance,uint count){
- float best=0;float3 correction=0;
+ float best=0;float3 bestGradient=0;uint bestRegion=0;
  [loop]for(uint i=0;i<count;i++){
     AnatomyRegionG r=anatomyRegionsG[i];
     if(r.originSpacing.w<=0||any(r.size<2))continue;
@@ -92,11 +92,14 @@ float3 anatomyProjectG(float3 x,float clearance,uint count){
     if(d < -r.originSpacing.w*sqrt(3.0))continue;
     float depth=clearance-d;
     if(depth<=best||dot(g,g)==0)continue;
-    float3 normal=normalize(g);
-    correction=depth*(normal.x*r.rows[0].xyz+normal.y*r.rows[1].xyz+normal.z*r.rows[2].xyz);
+    bestGradient=g;
+    bestRegion=i;
     best=depth;
  }
- return x+correction;
+ if(best<=0)return x;
+ AnatomyRegionG winner=anatomyRegionsG[bestRegion];
+ float3 normal=normalize(bestGradient);
+ return x+best*(normal.x*winner.rows[0].xyz+normal.y*winner.rows[1].xyz+normal.z*winner.rows[2].xyz);
 }
 float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  if(anatomyCountG!=0){
