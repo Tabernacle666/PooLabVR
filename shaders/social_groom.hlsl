@@ -45,7 +45,7 @@ float3 capsuleG(float3 x,float3 a,float3 b,float r){
  float3 d=b-a;
  return ballG(x,a+d*saturate(dot(x-a,d)/max(1.e-8,dot(d,d))),r);
 }
-float3 bodyG(float3 x,float pad,float3 radii){
+float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  float3 q=x/radii;
  float limit=1+pad/.10;
  if(dot(q,q)<limit*limit)x=safeG(q,float3(0,1,0))*limit*radii;
@@ -53,11 +53,12 @@ float3 bodyG(float3 x,float pad,float3 radii){
     x=ballG(x,simG.z*float3(0,-.039,-.060),.058+pad);
     x=ballG(x,simG.z*float3(0,-.046,-.119),.018+pad);
  }
+ // Root layering is scalp volume, not a clearance around shoulders.
  float3 neck=contactG[0].xyz;
  x=capsuleG(x,neck,contactG[1].xyz,.092+pad);
  [unroll]for(uint i=0;i<2;i++){
-    x=capsuleG(x,neck,contactG[2+i].xyz,.065+pad);
-    x=capsuleG(x,contactG[2+i].xyz,contactG[4+i].xyz,.059+pad);
+    x=capsuleG(x,neck,contactG[2+i].xyz,.065+strandRadius);
+    x=capsuleG(x,contactG[2+i].xyz,contactG[4+i].xyz,.059+strandRadius);
  }
  x=capsuleG(x,neck,float3(0,0,0),.051+pad);
  if(labD.x){
@@ -134,7 +135,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
             float u=float(j)/tied;
             float3 arc=unit*cos(angle*u)+tangent*sin(angle*u);
             x=arc*radii+arc*(layer*u+bundle*u*u)+offsetG*u;
-            if(accessoryG.x>0)x=bodyG(x,layer*u,radii);
+            if(accessoryG.x>0)x=bodyG(x,layer*u,radii,radius);
             oldWorld=worldG(x)+center;
         }else if(j>0){
             bool reset=temporal.z!=0;
@@ -159,14 +160,14 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
             }
             x=prev+safeG(d,down)*ds;
             float3 freeG=x;
-            x=bodyG(x,layer*saturate(j*ds*25),radii);
+            x=bodyG(x,layer*saturate(j*ds*25),radii,radius);
             // Dissipate sliding at contacts without pumping displacement into velocity.
             float3 push=x-freeG;
             if(labC.w&&!reset&&dot(push,push)>0){
                 float3 normalC=safeG(push,-down);
                 float3 slide=x-old;
                 slide-=normalC*dot(normalC,slide);
-                x=bodyG(x-slide*min(1.,length(push)/max(length(slide),1.e-8)),layer*saturate(j*ds*25),radii);
+                x=bodyG(x-slide*min(1.,length(push)/max(length(slide),1.e-8)),layer*saturate(j*ds*25),radii,radius);
             }
             oldWorld=worldG(reset?x:old+(x-pred)*.85)+center;
         }
@@ -183,7 +184,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
             float phaseG=2.094395*(f%3);
             float angleG=15*u+phaseG;
             float3 weaveG=float3(.009*sin(angleG),0,.005*sin(2*angleG));
-            x=bodyG(x+weaveG*(1-.55*u),layer*saturate(j*ds*25),radii);
+            x=bodyG(x+weaveG*(1-.55*u),layer*saturate(j*ds*25),radii,radius);
         }
         float r=radius*(labC.z*.01)*(1-.78*smoothstep(.76,1.,float(j)/n));
         lo=min(lo,x-r);hi=max(hi,x+r);

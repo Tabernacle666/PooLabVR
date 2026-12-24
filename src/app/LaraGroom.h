@@ -5,7 +5,7 @@
 namespace OASIS::Social::Review {
 struct Groom {
     struct Short {Vec p;unsigned char bone[4],weight[4];};
-    struct Patch {Vec a,b,c; double end;};
+    struct Patch {Vec a,b,c; double weight,front,rear,end;};
     std::vector<Patch> patches;
     void sampleSkin(const unsigned char* data,const std::vector<uint16_t>& idx){
         auto vertex=[&](unsigned k){
@@ -28,7 +28,9 @@ struct Groom {
             float crown=std::clamp((y-1.741f)/(1.806f-1.741f),0.f,1.f);
             float rear=std::clamp(z/.048f,0.f,1.f)*(1-crown);
             double w=(1.f+crown*crown)*(1.f-.32f*rear)*(b-a).cross(c-a).length()*(1-.32f*temple)*std::clamp((y-border)*85.f,.12f,1.f);
-            if(w>0)patches.push_back({a,b,c,w+(patches.empty()?0.:patches.back().end)});
+            // Recover the lost temple weight at the front only.
+            double front=z<-.075f ? w*(.32f*temple)/(1.f-.32f*temple) : 0.;
+            if(w>0)patches.push_back({a,b,c,w,front,w*rear,0.});
         }
     }
     std::vector<Short> eyebrows,pits;
@@ -71,6 +73,14 @@ struct Groom {
         using namespace SocialGroom;
         if(patches.empty()||eyebrows.size()!=brows*5||pits.size()!=axilla*5)
             throw AssetImportError("Lara groom source count mismatch");
+        double wanted=0,available=0,total=0;
+        for(const auto& p:patches){wanted+=p.front;available+=p.rear;}
+        const double transfer=std::min(wanted,available);
+        for(auto& p:patches){
+            p.end=p.weight;
+            if(transfer>0)p.end+=transfer*(p.front/wanted-p.rear/available);
+            total+=p.end;p.end=total;
+        }
         unsigned seed=23461;
         auto randf=[&](){seed=1664525u*seed+1013904223u;return float(seed>>8)/16777216.f-.5f;};
         out.resize(nodes);
