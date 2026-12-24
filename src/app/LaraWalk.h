@@ -46,7 +46,8 @@ struct Walk {
         if(std::abs(steer)<.84f||steer*steerEdge<0){steerEdge=0;steerTime=0;}
         if(std::abs(steer)>.965f)steerEdge=steer>0?1:-1;
         if(steerEdge)steerTime+=dt;
-        if(!approach)turnSpeed+=gain*((rise&&toes>.12f?-2.05f*steer:steerTime>.34f?-1.72f*steer:0.f)-turnSpeed);
+        const bool pivotReady=std::abs(look)>=.7854f*std::abs(steer);
+        if(!approach)turnSpeed+=gain*((rise&&toes>.12f&&pivotReady?-2.05f*steer:!rise&&steerTime>.34f?-1.72f*steer:0.f)-turnSpeed);
         look+=gain*(-std::clamp(steer*.82f,-.7854f,.7854f)-look);
         posture(rise?1.f:vertical,dt);
         tilt+=gain*(std::clamp((rise?1.f:vertical)* .82f,-.7854f,.7854f)-tilt);
