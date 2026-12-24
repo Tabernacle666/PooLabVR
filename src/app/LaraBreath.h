@@ -7,15 +7,24 @@
 namespace OASIS::Social::Review {
 // Short PCM blocks. Envelopes are driven by the same cycle as the face.
 struct BreathSound {
+    unsigned profile=1;
     unsigned rng=90121;
     float low=0,high=0,volume=0,balance=0,soft=0;
     short sample(float target,bool inhale){
         rng=1664525u*rng+1013904223u;
         float white=float(rng>>8)/8388608.f-1.f;
-        low+=(white-low)*(inhale?.53f:.32f);
-        high+=(low-high)*(inhale?.25f:.084f);
+        // LP, high-pass subtraction and final smoothing, inhalation then exhalation.
+        static constexpr float filters[10][6]={
+            {.53f,.25f,.36f,.32f,.084f,.36f},{.29f,.12f,.24f,.18f,.061f,.22f},
+            {.42f,.11f,.32f,.28f,.08f,.29f},{.24f,.16f,.31f,.26f,.12f,.24f},
+            {.51f,.19f,.46f,.38f,.10f,.34f},{.19f,.08f,.19f,.15f,.052f,.16f},
+            {.45f,.066f,.22f,.36f,.041f,.18f},{.7f,.36f,.48f,.44f,.16f,.4f},
+            {.41f,.24f,.23f,.29f,.14f,.25f},{.34f,.14f,.26f,.21f,.09f,.31f}};
+        auto k=filters[profile?profile-1:0]+(inhale?0:3);
+        low+=(white-low)*k[0];
+        high+=(low-high)*k[1];
         volume+=.004f*(target-volume);
-        soft+=.36f*((low-high)-soft);
+        soft+=k[2]*((low-high)-soft);
         return short(1380.f*volume*soft);
     }
 #ifdef _WIN32

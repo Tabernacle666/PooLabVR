@@ -1,17 +1,17 @@
 param([string]$Exe,[string]$Repo,[string]$Bin)
 $ErrorActionPreference='Stop'
 if ($env:OASIS_SOCIAL_AGENT -ne '1') {
-    $env:OASIS_LARA_BIN=Join-Path $Repo 'art/social/Lara18.bin'
+    $env:OASIS_LARA_BIN=Join-Path $Repo 'art/social/Lara19.bin'
     $env:OASIS_SOCIAL_ASSETS=Join-Path $Repo 'assets/packs/oasis_mg2_v1/geometry'
     $localDir=Join-Path $Repo '.oasis-local'
     New-Item -ItemType Directory -Force -Path $localDir | Out-Null
     $env:OASIS_SOCIAL_GPU_LOG=Join-Path $localDir ("social-gpu-{0}.log" -f $PID)
     Set-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG -Encoding ASCII -Value "social_gpu_session=$(Get-Date -Format o)"
     try {
-        if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara18.bin' }
-        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara18.rig'))) { throw 'Missing art/social/Lara18.rig' }
-        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara18.face'))) { throw 'Missing art/social/Lara18.face' }
-        Write-Host 'Lara 18 | Xbox RT talk, hold right stick vertically to change stance | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/steer | VR trigger pinch, grip hold | A outfit, B breath sound, RB+Back limits, D-pad brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back reset'
+        if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara19.bin' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara19.rig'))) { throw 'Missing art/social/Lara19.rig' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara19.face'))) { throw 'Missing art/social/Lara19.face' }
+        Write-Host 'Lara 19 | Xbox RT talk, hold right stick vertically to change stance | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/hold to steer | VR trigger pinch, grip hold | A outfit, B breath 1-10/off, RB+Back limits, D-pad brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back reset'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
         Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | ForEach-Object { Write-Host $_ }

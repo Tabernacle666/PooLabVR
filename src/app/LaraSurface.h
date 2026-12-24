@@ -52,7 +52,7 @@ struct Surfaces {
                     float white=ramp(r-.361f);
                     float warm=std::clamp((.32f-r)*5.f,0.f,1.f);
                     auto mix=[&](float a0,float a1){return channel(a0*(1-white)+a1*white);};
-                    t.bytes.insert(t.bytes.end(),{mix(.005f+k*(.19f+.11f*warm),.78f),mix(.003f+k*.082f,.72f),mix(.003f+k*.027f,.67f),channel(1)});
+                    t.bytes.insert(t.bytes.end(),{mix(.005f+k*(.20f+.17f*warm),.78f),mix(.003f+k*(.245f+.042f*warm),.72f),mix(.003f+k*.065f,.67f),channel(1)});
                 }else if(normal){
                     float a=height(x-1,y)-height(x+1,y),b=height(x,y-1)-height(x,y+1);
                     float d=.5f/std::sqrt(1+a*a+b*b);
@@ -111,7 +111,10 @@ struct Surfaces {
         case 0xd29a88:m.colorRoughness.w=.16f;m.opticalLayers.x=.67f;break;
         case 0x193569:k=Knit;m.colorRoughness={.018f,.057f,.19f,.29f};m.opticalLayers.x=.32f;m.opticalLayers.z=.76f;break;
         case 0x9a5045:k=Plaid;m.colorRoughness={1,1,1,.8f};break;
-        case 0x85acc5:k=Denim;m.colorRoughness.w=.88f;break;
+        case 0x75233e:k=Knit;m.colorRoughness.w=.69f;break;
+        case 0x502c1a:case 0x74432c:case 0xb07b46:k=Strand;m.colorRoughness.w=.37f;m.opticalLayers.z=.83f;break;
+        case 0xbd6668:case 0xaf555c:case 0x723039:m.colorRoughness.w=.22f;m.opticalLayers.x=.46f;break;
+        case 0x567397:case 0x85acc5:k=Denim;m.colorRoughness.w=.88f;break;
         case 0xefeee9:k=Knit;m.colorRoughness.w=.45f;m.opticalLayers.x=.14f;break;
         case 0xb86061:case 0x983237:case 0xad484f:case 0xb5585c:case 0xbc7070:
             m.colorRoughness.w=.215f;m.opticalLayers.x=.49f;break;
@@ -128,7 +131,7 @@ struct Surfaces {
         case 0x302543:case 0x835131:case 0x633821:case 0x643e28:k=Nap;m.colorRoughness.w=.85f;break;
         case 0x44271c:case 0x65402e:case 0x301911:case 0x1d100e:case 0x532e1d:k=Strand;m.colorRoughness.w=.425f;m.opticalLayers.z=.85f;break;
         case 0x6a461b:k=Iris;[[fallthrough]];
-        case 0xe0dad0:k=Iris;m.unlit=61;m.colorRoughness={1,1,1,.14f};[[fallthrough]];
+        case 0xe0dad0:k=Iris;m.unlit=61;m.colorRoughness={1,1,1,.086f};[[fallthrough]];
         case 0x090603:m.colorRoughness.w=.093f;m.opticalLayers.x=.79f;break;
         }
         if(k==Denim||k==Knit||k==Nordic||k==Plaid||k==Nap)m.unlit=63;

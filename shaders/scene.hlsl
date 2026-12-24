@@ -1224,6 +1224,13 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     if(!hydro)emission*=SampleMaterial(s.emissive,s,3,i.uv,i.uv1).rgb;
 #endif
     roughness=max(s.opticalPolicy.z,AuthorRoughness(s,roughness,surfaceUV,false));
+    // Tear film on the existing corneal surface. Fresnel veil rises at grazing angles.
+    if(s.extra.w==61u){
+        float fresnelFilm=.0204f+.9796f*pow(1.f-saturate(abs(dot(n,v))),5.f);
+        float meniscusFilm=1.f-smoothstep(.005f,.031f,abs(i.uv.y-.416f));
+        roughness=lerp(.089f,.045f,meniscusFilm);
+        base=lerp(base,float3(.71f,.81f,.86f),saturate(.34f*fresnelFilm+.037f*meniscusFilm));
+    }
     // Morning moisture changes the existing material response.
     [branch]if(forestAtmosphere.y>0.f&&(s.extra.w==12u||s.extra.w==13u||s.extra.w==14u||s.extra.w==15u)){
         const float3 p=i.world;
