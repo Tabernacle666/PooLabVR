@@ -6,6 +6,9 @@ namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 struct SocialGroomDX {
     using Resource=Microsoft::WRL::ComPtr<ID3D12Resource>;
+    Resource indexStage,indexGPU;
+    unsigned copySlot=~0u;
+    bool indexed=false;
     Resource endpoints,scratch,blas,tlas,upload[3],hits[3];
     UINT64 capacity[3]{};
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
@@ -94,7 +97,20 @@ struct SocialGroomDX {
         };
         for(auto& u:upload)buffer(u,1024+sizeof(Point)*nodes,D3D12_RESOURCE_STATE_GENERIC_READ);
         // Keep the complete LSS input GPU-local, including both ends of every segment.
-        constexpr unsigned vertices=2*segments;
+        wchar_t mode[4]{};
+        indexed=GetEnvironmentVariableW(L"OASIS_LSS_VRAM_INDICES",mode,4)==1&&mode[0]==L'1';
+        const unsigned vertices=indexed?segments+scalp+brows+axilla:2*segments;
+        if(indexed){
+            std::vector<unsigned> starts(segments);
+            for(unsigned i=0;i<segments;i++){
+                unsigned f=i<1920000?i/16:i<3120000?120000+(i-1920000)/40:150000+(i-3120000)/4;
+                starts[i]=i+f;
+            }
+            buffer(indexStage,UINT64(segments)*4,D3D12_RESOURCE_STATE_GENERIC_READ);
+            buffer(indexGPU,UINT64(segments)*4,D3D12_RESOURCE_STATE_COPY_DEST);
+            write(indexStage.Get(),starts.data(),starts.size()*4);
+            indexGPU->SetName(L"Social Groom static VRAM LSS indices");
+        }
         buffer(endpoints,UINT64(vertices)*16,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         geom.type=NVAPI_D3D12_RAYTRACING_GEOMETRY_TYPE_LSS_EX;
         geom.flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
@@ -105,6 +121,11 @@ struct SocialGroomDX {
         g.vertexRadiusBuffer={endpoints->GetGPUVirtualAddress()+12,16};g.vertexRadiusFormat=DXGI_FORMAT_R32_FLOAT;
         g.endcapMode=NVAPI_D3D12_RAYTRACING_LSS_ENDCAP_MODE_CHAINED;
         g.primitiveFormat=NVAPI_D3D12_RAYTRACING_LSS_PRIMITIVE_FORMAT_LIST;
+        if(indexed){
+            g.indexBuffer={indexGPU->GetGPUVirtualAddress(),4};
+            g.indexCount=segments;g.indexFormat=DXGI_FORMAT_R32_UINT;
+            g.primitiveFormat=NVAPI_D3D12_RAYTRACING_LSS_PRIMITIVE_FORMAT_SUCCESSIVE_IMPLICIT;
+        }
         auto& input=bottom.inputs;input.type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
         input.numDescs=1;input.pGeometryDescs=&geom;input.geometryDescStrideInBytes=sizeof geom;
         input.flags=static_cast<decltype(input.flags)>(
@@ -174,8 +195,8 @@ struct SocialGroomDX {
         auto len=GetEnvironmentVariableW(L"OASIS_SOCIAL_GPU_LOG",path,4096);
         FILE* fp=nullptr;
         if(len&&len<4096&&_wfopen_s(&fp,path,L"ab")==0){
-            std::fprintf(fp,"rtx_lss uptime_ms=%llu samples=%u peak_ms expand=%.3f blas=%.3f tlas=%.3f primary=%.3f shadow_shade=%.3f visible_samples_avg=%llu\r\n",
-                now,framesLogged,peak[0],peak[1],peak[2],peak[3],peak[4],passed/framesLogged);
+            std::fprintf(fp,"rtx_lss uptime_ms=%llu samples=%u peak_ms expand=%.3f blas=%.3f tlas=%.3f primary=%.3f shadow_shade=%.3f visible_samples_avg=%llu vram_indices=%u\r\n",
+                now,framesLogged,peak[0],peak[1],peak[2],peak[3],peak[4],passed/framesLogged,unsigned(indexed));
             std::fclose(fp);
         }
         framesLogged=0;passed=0;for(auto& v:peak)v=0;
@@ -222,7 +243,7 @@ struct SocialGroomDX {
         }
         std::memcpy(data+576,source,16);
         std::memcpy(data+592,headFrame,sizeof headFrame);
-        const UINT extents[4]={width,height,views,0};
+        const UINT extents[4]={width,height,views,indexed?1u:0u};
         std::memcpy(data+640,extents,sizeof extents);
         // Conservative local bounds for scalp, brows and axillae. Include all follower offsets.
         float boxes[6][4]{};
@@ -260,6 +281,17 @@ struct SocialGroomDX {
         l->SetComputeRootSignature(root.Get());l->SetPipelineState(expand.Get());
         l->SetComputeRootShaderResourceView(1,u->GetGPUVirtualAddress()+1024);
         l->SetComputeRootUnorderedAccessView(4,endpoints->GetGPUVirtualAddress());
+        if(indexStage&&copySlot==~0u){
+            l->CopyBufferRegion(indexGPU.Get(),0,indexStage.Get(),0,UINT64(segments)*4);
+            D3D12_RESOURCE_BARRIER barrier{};
+            barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barrier.Transition.pResource=indexGPU.Get();
+            barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;
+            barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            l->ResourceBarrier(1,&barrier);
+            copySlot=slot;
+        }else if(indexStage&&slot==copySlot)indexStage.Reset();
+        l->SetComputeRootConstantBufferView(0,u->GetGPUVirtualAddress());
         stamp(0);
         l->Dispatch((segments+127)/128,1,1);transition(false);stamp(1);
         NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS b{};

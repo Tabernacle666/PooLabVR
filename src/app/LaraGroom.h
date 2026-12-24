@@ -11,6 +11,9 @@ struct Groom {
     std::vector<Short> eyebrows,pits;
     std::vector<SocialGroom::Point> out;
     Vec last{0,0,0};
+    struct Plait { Vec now[25],old[25]; };
+    Plait plaits[2];
+    float previousStep=0;
     bool fresh=true;
     void reset(){
         fresh=true;paths.clear();eyebrows.clear();pits.clear();points.clear();
@@ -111,6 +114,82 @@ struct Groom {
             if(d<r*r&&d>1.e-12f)p=c+v*(r/std::sqrt(d));
         };
         const Vec shoulderL=delta[7]*(root+anchors[0][7]),shoulderR=delta[13]*(root+anchors[0][13]);
+        const Vec elbowL=delta[8]*(root+anchors[0][8]),elbowR=delta[14]*(root+anchors[0][14]);
+        const Vec neck=delta[1]*(root+metric*Vec(0,1.48f,-.035f));
+        const Vec back=delta[1]*(root+metric*Vec(0,1.30f,-.023f));
+        auto capsule=[&](Vec& p,Vec a,Vec b,float radius){
+            const Vec d=b-a;
+            Vec c=a+d*std::clamp((p-a).dot(d)/std::max(1.e-8f,d.length2()),0.f,1.f);
+            if((p-c).length2()<1.e-12f)p=c+Vec(0,0,radius);
+            else project(p,c,radius);
+        };
+        auto contact=[&](Vec& x,float pad){
+            capsule(x,neck,back,.092f+pad);
+            capsule(x,neck,shoulderL,.065f+pad);
+            capsule(x,neck,shoulderR,.065f+pad);
+            capsule(x,shoulderL,elbowL,.059f+pad);
+            capsule(x,shoulderR,elbowR,.059f+pad);
+            capsule(x,neck,head,.051f+pad);
+            project(x,head,.082f+pad);
+            project(x,hands[0].p,.047f+pad);
+            project(x,hands[1].p,.047f+pad);
+        };
+        // One flexible centreline per braid. Only the ties follow the skull rigidly.
+        Vec restAxis[2][25];
+        btQuaternion spin[2][25];
+        const int steps=std::clamp(int(std::ceil(dt*120.f)),1,8);
+        const float h=std::clamp(dt/steps,.001f,1.f/90.f);
+        for(int b=0;b<2;b++){
+            auto& chain=plaits[b];
+            const float sign=b?1.f:-1.f;
+            float lengths[25]{};
+            for(int j=0;j<=24;j++){
+                float u=j/24.f;
+                restAxis[b][j]=metric*Vec(sign*(.055f+.047f*u),1.627f-.436f*u,.051f+.061f*std::min(1.f,4*u));
+                if(j)lengths[j]=(restAxis[b][j]-restAxis[b][j-1]).length();
+                if(snap)chain.now[j]=chain.old[j]=delta[3]*(root+restAxis[b][j]);
+            }
+            const Vec start=chain.now[0],tie=delta[3]*(root+restAxis[b][0]);
+            for(int sub=0;sub<steps;sub++){
+                chain.now[0]=start.lerp(tie,float(sub+1)/steps);
+                float damping=std::exp(-3.8f*h);
+                if(!sub&&previousStep>0)damping*=h/previousStep;
+                for(int j=1;j<=24;j++){
+                    Vec& x=chain.now[j];
+                    Vec velocity=(x-chain.old[j])*damping;
+                    if(velocity.length2()>36*h*h)velocity=velocity.normalized()*(6*h);
+                    chain.old[j]=x;
+                    x+=velocity+Vec(0,-9.81f*h*h,0);
+                }
+                for(int it=0;it<10;it++){
+                    for(int j=1;j<24;j++){
+                        Vec mid=(chain.now[j-1]+chain.now[j+1])*.5f;
+                        chain.now[j]+=(mid-chain.now[j])*.07f;
+                    }
+                    for(int j=1;j<=24;j++){
+                        Vec d=chain.now[j]-chain.now[j-1];
+                        float len=d.length();
+                        if(len>.00001f){
+                            Vec correction=d*((len-lengths[j])/len);
+                            if(j>1)chain.now[j-1]+=correction*.5f;
+                            chain.now[j]-=correction*(j==1?1.f:.5f);
+                        }
+                        contact(chain.now[j],.027f-.011f*(j/24.f));
+                    }
+                }
+            }
+            // Parallel transport the woven cross section as the chain swings.
+            btQuaternion q=delta[3].getRotation();
+            for(int j=1;j<=24;j++){
+                Vec d=chain.now[j]-chain.now[j-1];
+                if(d.length2()>1.e-10f){
+                    Vec from=quatRotate(q,(restAxis[b][j]-restAxis[b][j-1]).normalized());
+                    q=(shortestArcQuat(from,d.normalized())*q).normalized();
+                }
+                spin[b][j]=q;
+            }
+        }
+        previousStep=h;
         for(unsigned i=0;i<guides;i++){
             unsigned len=i<guides-longGuides?16:40;
             const bool loose=len==16&&i%5==0;
@@ -118,8 +197,13 @@ struct Groom {
             for(unsigned j=0;j<=len;j++,idx++){
                 auto& p=points[idx];Vec target=delta[3]*(root+p.rest);
                 if(j>16){
-                    float b=(j-16)*.17f;int k=std::min(3,int(b));
-                    target=(delta[16+k]*(root+p.rest)).lerp(delta[17+k]*(root+p.rest),std::min(1.f,b-k));
+                    int b=points[idx-(j-16)].rest.x()>0?1:0;
+                    int k=int(j)-16;
+                    Vec center=plaits[b].now[k];
+                    p.now=center+quatRotate(spin[b][k],p.rest-restAxis[b][k]);
+                    p.old=p.now;
+                    store(idx,p.now,.000047f);
+                    continue;
                 }
                 if(loose&&j>8){
                     // Keep the temple anchored. Blend the tail toward world gravity.
@@ -128,19 +212,24 @@ struct Groom {
                     Vec down=origin-Vec(0,(target-origin).length(),0);
                     target=target.lerp(down,.78f*fraction);
                 }
-                if(snap||j==0)p.now=p.old=target;
+                if(snap||j==0||(!loose&&j==16))p.now=p.old=target;
                 else{
                     Vec v=(p.now-p.old)*std::exp(-14.f*step);p.old=p.now;
-                    float stiffness=loose&&j>8?170.f:j>16?310.f:1100.f;
+                    float stiffness=loose&&j>8?110.f:1100.f;
                     p.now+=(v+Vec(0,-9.81f*step*step,0)+(target-p.now)*(stiffness*step*step))/(1+stiffness*step*step);
                     Vec link=p.now-points[idx-1].now;
                     float size=link.length();
                     if(size>.00001f)p.now-=link*((size-(target-prev).length())*.87f/size);
                     project(p.now,head,.068f);
-                    if(j>=12){
-                        project(p.now,shoulderL,.059f);project(p.now,shoulderR,.059f);
-                        project(p.now,hands[0].p,.047f);project(p.now,hands[1].p,.047f);
-                    }
+                }
+                if(!loose&&j>=12&&j<16){
+                    project(p.now,shoulderL,.059f);project(p.now,shoulderR,.059f);
+                    project(p.now,hands[0].p,.047f);project(p.now,hands[1].p,.047f);
+                }
+                if(loose&&j>8){
+                    Vec before=p.now;
+                    contact(p.now,.009f);
+                    p.old+=p.now-before;
                 }
                 store(idx,p.now,.000047f);prev=target;
             }

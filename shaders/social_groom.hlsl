@@ -32,9 +32,9 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
  uint strand=local/len,j=local%len;
  uint start=len==4?65400+strand*5:(len==40?40800:0)+(strand/50)*(len+1);
  uint fibre=strand+(len==16?0:len==40?120000:150000);
- uint k=2u*i;
+ uint k=extent.w!=0 ? i+fibre : 2u*i;
  build[k]=splineG(start,j,fibre,len);
- build[k+1]=splineG(start,j+1,fibre,len);
+ if(extent.w==0||j+1==len)build[k+1]=splineG(start,j+1,fibre,len);
 }
 uint addressG(uint2 px,uint eye){return (eye*extent.y+px.y)*extent.x+px.x;}
 float3 directionG(uint2 px,uint eye){
@@ -110,7 +110,7 @@ OutputG GroomPS(VOut f){
  }
  uint i=clamp(segmentId,1u,3122144u)-1u;
  uint fibre=i<1920000?i/16:i<3120000?120000+(i-1920000)/40:150000+(i-3120000)/4;
- uint k=2u*i;
+ uint k=extent.w!=0 ? i+fibre : 2u*i;
  float3 v=-directionG(safePixel,eye);
  float3 hit=eyes[eye].xyz-v*asfloat(sampleG.y);
  float4 clipPos=mul(float4(hit,1),viewProj[eye]);
