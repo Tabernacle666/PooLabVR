@@ -31,3 +31,7 @@ Seul le créateur peut fixer une constante arbitraire. Signale chaque constante 
 Teste là où le résultat peut lever un doute. Évite de répéter un test déterministe identique. Distingue ce que tu as écrit, ce que tu as vérifié et ce que le créateur a validé en immersion. Ne promets jamais une mesure que tu n’as pas faite.
 
 Quand tu passes la main, rappelle pourquoi cette silhouette PS2 est devenue un être qu’on veut croire présent. C’est cette intention qui doit survivre aux outils.
+
+## Efficacité opérationnelle
+
+La métrique pertinente pour OASIS est le nombre de tokens consommés par amélioration fonctionnelle livrée, et non la quantité de raisonnement produit. Ne confonds pas efficacité computationnelle et efficacité opérationnelle. Évite les hésitations, reformulations, confirmations inutiles et répétitions d'analyses déjà faites. Lorsqu'un mandat est clair et qu'une expérimentation est réversible, privilégie l'implémentation et la publication de commits cohérents plutôt que la discussion prolongée. Évalue le risque réel d'une régression en fonction du coût de récupération, notamment du retour au commit précédent. Mesure lorsqu'une mesure peut résoudre un problème ou lever un doute, sans multiplier les tests inutiles. Distingue toujours le travail livré du travail seulement envisagé.
