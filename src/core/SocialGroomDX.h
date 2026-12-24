@@ -93,7 +93,9 @@ struct SocialGroomDX {
         g.primitiveFormat=NVAPI_D3D12_RAYTRACING_LSS_PRIMITIVE_FORMAT_LIST;
         auto& input=bottom.inputs;input.type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
         input.numDescs=1;input.pGeometryDescs=&geom;input.geometryDescStrideInBytes=sizeof geom;
-        input.flags=NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD_EX;
+        input.flags=static_cast<decltype(input.flags)>(
+            NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_ALLOW_UPDATE_EX |
+            NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE_EX);
         NVAPI_GET_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO_EX_PARAMS query{};
         query.version=NVAPI_GET_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO_EX_PARAMS_VER;
         D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO bi{},ti{};
@@ -109,7 +111,7 @@ struct SocialGroomDX {
         top.Inputs.NumDescs=1;top.Inputs.InstanceDescs=instance->GetGPUVirtualAddress();
         dev->GetRaytracingAccelerationStructurePrebuildInfo(&top.Inputs,&ti);
         buffer(tlas,ti.ResultDataMaxSizeInBytes,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
-        buffer(scratch,std::max(bi.ScratchDataSizeInBytes,ti.ScratchDataSizeInBytes),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer(scratch,std::max({bi.ScratchDataSizeInBytes,bi.UpdateScratchDataSizeInBytes,ti.ScratchDataSizeInBytes}),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         top.DestAccelerationStructureData=tlas->GetGPUVirtualAddress();
         top.ScratchAccelerationStructureData=bottom.scratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
         char line[256];std::snprintf(line,sizeof line,"Lara RTX LSS prebuild guides=%u scalp=%u brow=%u axilla=%u segments=%u requested_bytes=%llu",guides,scalp,brows,axilla,segments,(unsigned long long)bytes);
@@ -204,6 +206,12 @@ struct SocialGroomDX {
         NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS b{};
         b.version=NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS_VER;b.pDesc=&bottom;
         nv(NvAPI_D3D12_BuildRaytracingAccelerationStructureEx(l,&b),"record LSS BLAS");
+        // First recording builds the BLAS. All subsequent recordings refit it in place.
+        if(!bottom.sourceAccelerationStructureData){
+            bottom.sourceAccelerationStructureData=bottom.destAccelerationStructureData;
+            bottom.inputs.flags=static_cast<decltype(bottom.inputs.flags)>(bottom.inputs.flags |
+                NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE_EX);
+        }
         sync();stamp(2);l->BuildRaytracingAccelerationStructure(&top,0,nullptr);sync();stamp(3);
         l->OMSetRenderTargets(1,&color,FALSE,&depth);l->SetGraphicsRootSignature(root.Get());l->SetPipelineState(draw.Get());
         l->SetGraphicsRootConstantBufferView(0,u->GetGPUVirtualAddress());
