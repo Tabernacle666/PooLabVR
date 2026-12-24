@@ -78,33 +78,30 @@ struct Groom {
         unsigned seed=23461;
         auto randf=[&](){seed=1664525u*seed+1013904223u;return float(seed>>8)/16777216.f-.5f;};
         auto put=[&](Vec v){points.push_back({v,v,v});};
-        // One stratified surface sample per hair. Spatial partitioning only assigns dynamics.
+        // Roots are sampled in cumulative triangle order within each LSS resolution.
+        // Share dynamics only within an occupied source triangle of the same topology.
+        struct Cell {unsigned first,count;};
+        std::vector<Cell> cells;
+        unsigned coarse=0;
+        const Patch* previous=nullptr;
         std::vector<Vec> roots;
         roots.reserve(scalp);
         for(unsigned i=0;i<scalp;i++){
             unsigned stratum=i<scalp-fineFibres?5*(i/4)+i%4:5*(i-(scalp-fineFibres))+4;
             double key=(stratum+.5+.999*randf())*patches.back().end/scalp;
             auto& t=*std::lower_bound(patches.begin(),patches.end(),key,[](const Patch& p,double v){return p.end<v;});
+            if(i==scalp-fineFibres){
+                coarse=unsigned(cells.size());
+                previous=nullptr;
+            }
+            if(previous!=&t){
+                cells.push_back({i,0});
+                previous=&t;
+            }
+            ++cells.back().count;
             float u=std::sqrt(randf()+.5f);
             roots.push_back(t.a.lerp(t.b.lerp(t.c,randf()+.5f),u)*metric);
         }
-        struct Cell {unsigned first,count;};
-        std::vector<Cell> cells;
-        auto split=[&](auto& self,unsigned a,unsigned b)->void{
-
-            Vec lo=roots[a],hi=lo;
-            for(unsigned k=a+1;k<b;k++){lo.setMin(roots[k]);hi.setMax(roots[k]);}
-            int ax=(hi-lo).maxAxis();
-            // Subdivide until the cell fits within a 5 mm scalp span per axis.
-            // A cell may contain a single follicle. No fixed guide quota.
-            if(b-a==1||hi[ax]-lo[ax]<=.005f){cells.push_back({a,b-a});return;}
-            unsigned m=a+(b-a)/2;
-            std::nth_element(roots.begin()+a,roots.begin()+m,roots.begin()+b,[ax](const Vec& x,const Vec& y){return x[ax]<y[ax];});
-            self(self,a,m);self(self,m,b);
-        };
-        split(split,0,scalp-fineFibres);
-        unsigned coarse=unsigned(cells.size());
-        split(split,scalp-fineFibres,scalp);
         std::lock_guard guard(SocialGroom::mutex);
         guides=unsigned(cells.size());longGuides=guides-coarse;
         guideIDs.resize(guides);
