@@ -21,6 +21,15 @@ inline std::atomic_bool active{false};
 inline std::vector<Point> packet;
 // DXR instance transform, row-major 3x4. Protected by the packet mutex.
 inline float headFrame[12]{};
+// Shared anatomy transport; field samples are immutable between asset loads.
+struct AnatomyRegion {
+    Point originSpacing;
+    uint32_t size[3],offset;
+    float headToBind[12];
+};
+inline std::vector<AnatomyRegion> anatomyRegions;
+inline std::vector<float> anatomyDistances;
+inline uint64_t anatomyRevision=0;
 }
 
 namespace OASIS::SocialGroom {

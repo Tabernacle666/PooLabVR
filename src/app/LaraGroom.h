@@ -140,6 +140,23 @@ struct Groom {
                 }
         return field;
     }
+    // Explicit preparation entry point; caller supplies the approved resolution.
+    void prepareAnatomyTransport(float spacing){
+        std::vector<SocialGroom::AnatomyRegion> regions(countBones);
+        std::vector<float> samples;
+        for(int i=0;i<countBones;i++){
+            auto f=makeAnatomyField(spacing,i);
+            auto& r=regions[i];
+            r.originSpacing={f.origin.x(),f.origin.y(),f.origin.z(),f.spacing};
+            for(int axis=0;axis<3;axis++)r.size[axis]=f.size[axis];
+            r.offset=uint32_t(samples.size());
+            samples.insert(samples.end(),f.distance.begin(),f.distance.end());
+        }
+        std::lock_guard lock(SocialGroom::mutex);
+        SocialGroom::anatomyRegions=std::move(regions);
+        SocialGroom::anatomyDistances=std::move(samples);
+        ++SocialGroom::anatomyRevision;
+    }
     void sampleSkin(const unsigned char* data,const std::vector<uint16_t>& idx){
         auto vertex=[&](unsigned k){
             int16_t v[3];std::memcpy(v,data+9*k,6);
@@ -188,7 +205,7 @@ struct Groom {
     bool fresh=true;
     void reset(){
         fresh=true;anatomy.clear();patches.clear();eyebrows.clear();pits.clear();out.clear();
-        std::lock_guard lock(SocialGroom::mutex);SocialGroom::packet.clear();SocialGroom::active.store(false);
+        std::lock_guard lock(SocialGroom::mutex);SocialGroom::packet.clear();SocialGroom::anatomyRegions.clear();SocialGroom::anatomyDistances.clear();++SocialGroom::anatomyRevision;SocialGroom::active.store(false);
     }
     bool read(unsigned rgb,unsigned n,const unsigned char* data,const unsigned char* weights){
         auto vertex=[&](unsigned k){
@@ -276,6 +293,14 @@ struct Groom {
         for(int r=0;r<3;r++){
             for(int c=0;c<3;c++)SocialGroom::headFrame[4*r+c]=frame.getBasis()[r][c];
             SocialGroom::headFrame[4*r+3]=frame.getOrigin()[r]+(r==1?lift:0.f);
+        }
+        for(unsigned i=0;i<SocialGroom::anatomyRegions.size();i++){
+            const Tr headToBind=at(-root)*delta[i].inverse()*frame;
+            auto& m=SocialGroom::anatomyRegions[i].headToBind;
+            for(int row=0;row<3;row++){
+                for(int col=0;col<3;col++)m[4*row+col]=headToBind.getBasis()[row][col];
+                m[4*row+3]=headToBind.getOrigin()[row];
+            }
         }
         SocialGroom::packet=out;SocialGroom::active.store(true,std::memory_order_release);
     }
