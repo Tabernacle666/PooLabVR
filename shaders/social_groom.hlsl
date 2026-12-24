@@ -92,6 +92,7 @@ float3 scalpNormalG(float3 x,float3 fallback){
 float3 anatomyProjectG(float3 x,float clearance,uint count){
  float best=0;float3 bestGradient=0;uint bestRegion=0;
  [loop]for(uint i=0;i<count;i++){
+    if(i==3)continue; // Cranial contact is resolved independently after body contacts.
     AnatomyRegionG r=anatomyRegionsG[i];
     if(r.originSpacing.w<=0||any(r.size<2))continue;
     float4 p=float4(x,1);
@@ -133,7 +134,15 @@ float3 cranialSegmentG(float3 anchor,float3 x,float radius){
     best=depth;
     correction=depth*normalize(g.x*r.rows[0].xyz+g.y*r.rows[1].xyz+g.z*r.rows[2].xyz);
  }
- return x+correction;
+ x+=correction;
+ // Re-evaluate the endpoint after segment correction; body regions cannot
+ // override the head's own signed distance.
+ float4 end=float4(x,1);
+ float3 local=float3(dot(r.rows[0],end),dot(r.rows[1],end),dot(r.rows[2],end));
+ float d;float3 g;
+ if(anatomySampleG(r,local,radius,0,true,d,g)&&dot(g,g)>0)
+    x+=(radius-d)*normalize(g.x*r.rows[0].xyz+g.y*r.rows[1].xyz+g.z*r.rows[2].xyz);
+ return x;
 }
 float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  if(anatomyCountG!=0){
