@@ -55,14 +55,14 @@ float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  }
  // Root layering is scalp volume, not a clearance around shoulders.
  float3 neck=contactG[0].xyz;
- x=capsuleG(x,neck,contactG[1].xyz,.092+pad);
+ x=capsuleG(x,neck,contactG[1].xyz,.092+strandRadius);
  [unroll]for(uint i=0;i<2;i++){
     x=capsuleG(x,neck,contactG[2+i].xyz,.065+strandRadius);
     x=capsuleG(x,contactG[2+i].xyz,contactG[4+i].xyz,.059+strandRadius);
  }
- x=capsuleG(x,neck,float3(0,0,0),.051+pad);
+ x=capsuleG(x,neck,float3(0,0,0),.051+strandRadius);
  if(labD.x){
- x=ballG(x,contactG[6].xyz,.047+pad);
+ x=ballG(x,contactG[6].xyz,.047+strandRadius);
  x=ballG(x,contactG[7].xyz,.047+pad);
  }
  if(accessoryG.x>0){
@@ -139,7 +139,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
     uint tied=style<4?uint(.48*n):0;
     float scale=style<4?1.55:style==4?.48:style==5?.75:style==6?1.:1.66;
     float ds=tied!=0?root.w/(n-tied):root.w*scale/n;
-    float3 center=float3(frameRows[0].w,frameRows[1].w,frameRows[2].w);
+    // Integrate relative to the head; rigid head motion is applied by the instance transform.
     float3 radii=simG.z*float3(.089,.119,.108);
     float3 start=root.xyz/radii;
     float side=style==3?(start.x<0?-1.:1.):0.;
@@ -163,20 +163,20 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
     [loop]for(uint j=0;j<=n;j++){
         uint indexG=seg+f+j;
         float3 x=root.xyz;
-        float3 oldWorld=worldG(x)+center;
+        float3 oldWorld=x;
         if(j>0&&j<=tied){
             float u=float(j)/tied;
             float3 arc=unit*cos(angle*u)+tangent*sin(angle*u);
             x=arc*radii+arc*(layer*u+bundle*u*u)+offsetG*u;
             if(accessoryG.x>0)x=bodyG(x,layer*u,radii,radius);
-            oldWorld=worldG(x)+center;
+            oldWorld=x;
         }else if(j>0){
             bool reset=temporal.z!=0;
             float3 pred=prev,old=prev;
             [branch]if(!reset){
                 MotionG state=motionG[indexG];
-                old=localG(state.current.xyz-center);
-                float3 v=localG(state.current.xyz-state.previous.xyz)*simG.y;
+                old=state.current.xyz;
+                float3 v=(state.current.xyz-state.previous.xyz)*simG.y;
                 // No artificial strand velocity ceiling.
                 pred=old+v+down*(9.81*h*h);
             }
@@ -204,14 +204,14 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
             }
             float3 displacement=x-old;
             restingG=restingG&&dot(displacement,displacement)<=radius*radius;
-            oldWorld=worldG(reset?x:old+(x-pred)*.85)+center;
+            oldWorld=reset?x:old+(x-pred);
         }
         if(temporal.w!=0){
             MotionG nextG;
-            nextG.current=float4(worldG(x)+center,0);
+            nextG.current=float4(x,0);
             nextG.previous=float4(oldWorld,0);
             motionG[indexG]=nextG;
-        }else x=localG(motionG[indexG].current.xyz-center);
+        }else x=motionG[indexG].current.xyz;
         prev=x;
         // Apply the weave once to the integrated centreline, never to the next velocity.
         if(labD.y&&j>tied&&(style==2||style==3)){

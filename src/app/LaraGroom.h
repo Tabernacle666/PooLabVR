@@ -19,8 +19,8 @@ struct Groom {
         // merely because its centroid lies outside the scalp.
         auto border=[](Vec p){
             float x=std::abs(p.x()),z=p.z();
-            return z<-.105f?1.741f+7.f*x*x:
-                z<-.075f?1.697f+(.044f+7.f*x*x)*(-.075f-z)/.030f:
+            return z<-.105f?1.715f+7.f*x*x:
+                z<-.075f?1.697f+(1.715f-1.697f+7.f*x*x)*(-.075f-z)/.030f:
                 z<.004f?1.697f+.014f*std::sin(39.f*(z+.075f)):
                 std::max(1.596f,1.697f-2.65f*(z-.004f));
         };
@@ -52,8 +52,8 @@ struct Groom {
                 float crown=std::clamp((y-1.741f)/(1.806f-1.741f),0.f,1.f);
                 float rear=std::clamp(z/.048f,0.f,1.f)*(1-crown);
                 // The frontal boundary must not be thinned by the old edge fade.
-                float edge=z<-.075f?1.f:std::clamp((y-border(p))*85.f,.12f,1.f);
-                double w=(1.f+crown*crown)*(1.f-.32f*rear)*(b-a).cross(c-a).length()*(1-.32f*temple)*edge;
+                float edge=1.f;
+                double w=(1.f-.32f*rear)*(b-a).cross(c-a).length()*(1-.32f*temple)*edge;
                 double front=z<-.075f?w*(.32f*temple)/(1.f-.32f*temple):0.;
                 if(w>0)patches.push_back({a,b,c,w,front,w*rear,0.});
             }
