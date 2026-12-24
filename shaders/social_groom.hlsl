@@ -57,7 +57,7 @@ float anatomyLoadG(AnatomyRegionG r,uint3 p){
  return anatomyDistancesG[r.offset+(p.z*r.size.y+p.y)*r.size.x+p.x];
 }
 // Trilinear distance and its analytic gradient in bind coordinates.
-bool anatomySampleG(AnatomyRegionG r,float3 x,out float d,out float3 gradient){
+bool anatomySampleG(AnatomyRegionG r,float3 x,float clearance,float best,out float d,out float3 gradient){
  d=0;gradient=0;
  if(r.originSpacing.w<=0||any(r.size<2))return false;
  float3 p=(x-r.originSpacing.xyz)/r.originSpacing.w;
@@ -70,6 +70,7 @@ bool anatomySampleG(AnatomyRegionG r,float3 x,out float d,out float3 gradient){
  float m=anatomyLoadG(r,k+uint3(0,1,1)),n=anatomyLoadG(r,k+uint3(1,1,1));
  d=lerp(lerp(lerp(a,b,f.x),lerp(c,e,f.x),f.y),
         lerp(lerp(h,j,f.x),lerp(m,n,f.x),f.y),f.z);
+ if(d < -r.originSpacing.w*sqrt(3.0)||clearance-d<=best)return false;
  gradient=float3(
    lerp(lerp(b-a,e-c,f.y),lerp(j-h,n-m,f.y),f.z),
    lerp(lerp(c-a,e-b,f.x),lerp(m-h,n-j,f.x),f.z),
@@ -86,10 +87,9 @@ float3 anatomyProjectG(float3 x,float clearance,uint count){
     float4 p=float4(x,1);
     float3 local=float3(dot(r.rows[0],p),dot(r.rows[1],p),dot(r.rows[2],p));
     float d;float3 g;
-    if(!anatomySampleG(r,local,d,g))continue;
+    if(!anatomySampleG(r,local,clearance,best,d,g))continue;
     // A regional field is reliable near its own surface, not deep inside
     // another region's extrapolated signed volume.
-    if(d < -r.originSpacing.w*sqrt(3.0))continue;
     float depth=clearance-d;
     if(depth<=best||dot(g,g)==0)continue;
     bestGradient=g;
