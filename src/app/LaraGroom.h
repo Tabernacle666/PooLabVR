@@ -85,9 +85,15 @@ struct Groom {
         bool valid=false;
     };
     // Reference query for offline field construction; not called per strand.
-    AnatomySurface nearestAnatomy(const Vec& p) const {
+    AnatomySurface nearestAnatomy(const Vec& p,int region=-1) const {
         AnatomySurface result;
         for(const auto& t:anatomy){
+            if(region>=0){
+                bool incident=false;
+                for(const auto& v:t.v)for(unsigned j=0;j<4;j++)
+                    incident|=v.weight[j]&&v.bone[j]==region;
+                if(!incident)continue;
+            }
             const Vec& a=t.v[0].p;const Vec& b=t.v[1].p;const Vec& c=t.v[2].p;
             Vec n=(b-a).cross(c-a);
             if(n.length2()==0)continue;
@@ -107,11 +113,14 @@ struct Groom {
         std::array<unsigned,3> size{};
         std::vector<float> distance;
     };
-    AnatomyField makeAnatomyField(float spacing) const {
+    AnatomyField makeAnatomyField(float spacing,int region=-1) const {
         AnatomyField field;
         if(!(spacing>0)||anatomy.empty())return field;
         AnatomyBounds bounds;
-        for(const auto& t:anatomy)for(const auto& v:t.v)bounds.include(v.p);
+        if(region>=0){
+            if(region>=countBones||!anatomyBounds[region].valid)return field;
+            bounds=anatomyBounds[region];
+        }else for(const auto& t:anatomy)for(const auto& v:t.v)bounds.include(v.p);
         field.spacing=spacing;
         field.origin=bounds.lo-Vec(spacing,spacing,spacing);
         for(unsigned axis=0;axis<3;axis++)
@@ -122,7 +131,7 @@ struct Groom {
             for(unsigned y=0;y<field.size[1];y++)
                 for(unsigned x=0;x<field.size[0];x++){
                     Vec p=field.origin+spacing*Vec(float(x),float(y),float(z));
-                    auto hit=nearestAnatomy(p);
+                    auto hit=nearestAnatomy(p,region);
                     float d=hit.valid?std::sqrt(hit.distance2):0.f;
                     // Local oriented distance; closed-surface sign validation
                     // is required before this field is used for collision.
