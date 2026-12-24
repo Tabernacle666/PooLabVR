@@ -115,9 +115,55 @@ struct SocialGroomDX {
         char line[256];std::snprintf(line,sizeof line,"Lara RTX LSS prebuild guides=%u scalp=%u brow=%u axilla=%u segments=%u requested_bytes=%llu",guides,scalp,brows,axilla,segments,(unsigned long long)bytes);
         DiagnosticLine(line);
     }
+    // Read only on reuse of the fenced frame slot, just like the guide upload.
+    Microsoft::WRL::ComPtr<ID3D12QueryHeap> stamps;
+    Resource times[3];
+    UINT64 hz=0;
+    bool attempted=false, pending[3]{};
+    unsigned framesLogged=0;
+    ULONGLONG nextLog=0;
+    double peak[4]{};
+    void beginTiming(ID3D12Device10* dev,ID3D12CommandQueue* queue,unsigned slot){
+        if(!attempted){
+            attempted=true;
+            D3D12_QUERY_HEAP_DESC desc{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,15,0};
+            if(FAILED(queue->GetTimestampFrequency(&hz))||!hz||
+               FAILED(dev->CreateQueryHeap(&desc,IID_PPV_ARGS(&stamps))))return;
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type=D3D12_HEAP_TYPE_READBACK;
+            heap.CreationNodeMask=heap.VisibleNodeMask=1;
+            D3D12_RESOURCE_DESC d{};
+            d.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;d.Width=5*sizeof(UINT64);
+            d.Height=d.DepthOrArraySize=d.MipLevels=1;d.SampleDesc.Count=1;
+            d.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            for(auto& t:times)if(FAILED(dev->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,
+                D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&t)))){stamps.Reset();return;}
+        }
+        if(!stamps||!pending[slot])return;
+        UINT64 ticks[5]{};
+        D3D12_RANGE range{0,sizeof ticks},empty{};
+        void* ptr=nullptr;
+        if(FAILED(times[slot]->Map(0,&range,&ptr)))return;
+        std::memcpy(ticks,ptr,sizeof ticks);times[slot]->Unmap(0,&empty);
+        for(int i=0;i<4;i++)if(ticks[i+1]<ticks[i])return;
+        for(int i=0;i<4;i++)peak[i]=std::max(peak[i],1000.*double(ticks[i+1]-ticks[i])/double(hz));
+        ++framesLogged;
+        auto now=GetTickCount64();
+        if(now<nextLog)return;
+        nextLog=now+1000;
+        wchar_t path[4096]{};
+        auto len=GetEnvironmentVariableW(L"OASIS_SOCIAL_GPU_LOG",path,4096);
+        FILE* fp=nullptr;
+        if(len&&len<4096&&_wfopen_s(&fp,path,L"ab")==0){
+            std::fprintf(fp,"rtx_lss uptime_ms=%llu samples=%u peak_ms expand=%.3f blas=%.3f tlas=%.3f rays_shadows=%.3f\r\n",
+                now,framesLogged,peak[0],peak[1],peak[2],peak[3]);
+            std::fclose(fp);
+        }
+        framesLogged=0;for(auto& v:peak)v=0;
+    }
     bool logged=false;
     template<class Load,class Camera,class Lights>
-    void record(ID3D12Device10* dev,ID3D12GraphicsCommandList7* l,Load load,unsigned views,unsigned samples,
+    void record(ID3D12Device10* dev,ID3D12CommandQueue* queue,ID3D12GraphicsCommandList7* l,Load load,unsigned views,unsigned samples,
                 const Camera& camera,const Lights& lights,unsigned slot,D3D12_CPU_DESCRIPTOR_HANDLE color,D3D12_CPU_DESCRIPTOR_HANDLE depth){
         using namespace SocialGroom;
         std::unique_lock lock(SocialGroom::mutex);
@@ -125,6 +171,7 @@ struct SocialGroomDX {
         if(packet.size()!=nodes)Fail("Incomplete Lara groom packet");
         if(!root)init(dev,load,views,samples);
         if(currentViews!=views||currentSamples!=samples)Fail("Lara groom view configuration changed");
+        auto stamp=[&](UINT i){if(stamps)l->EndQuery(stamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,5*slot+i);};
         auto u=upload[slot].Get();
         void* mapped=nullptr;D3D12_RANGE empty{0,0};check(u->Map(0,&empty,&mapped),"Groom frame map");
         auto data=static_cast<unsigned char*>(mapped);
@@ -139,6 +186,7 @@ struct SocialGroomDX {
         }
         std::memcpy(data+576,source,16);
         std::memcpy(data+768,packet.data(),nodes*sizeof(Point));u->Unmap(0,nullptr);lock.unlock();
+        beginTiming(dev,queue,slot);
         auto transition=[&](bool writing){
             D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             b.Transition.pResource=endpoints.Get();
@@ -151,17 +199,22 @@ struct SocialGroomDX {
         l->SetComputeRootSignature(root.Get());l->SetPipelineState(expand.Get());
         l->SetComputeRootShaderResourceView(1,u->GetGPUVirtualAddress()+768);
         l->SetComputeRootUnorderedAccessView(4,endpoints->GetGPUVirtualAddress());
-        l->Dispatch((segments+127)/128,1,1);transition(false);
+        stamp(0);
+        l->Dispatch((segments+127)/128,1,1);transition(false);stamp(1);
         NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS b{};
         b.version=NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS_VER;b.pDesc=&bottom;
         nv(NvAPI_D3D12_BuildRaytracingAccelerationStructureEx(l,&b),"record LSS BLAS");
-        sync();l->BuildRaytracingAccelerationStructure(&top,0,nullptr);sync();
+        sync();stamp(2);l->BuildRaytracingAccelerationStructure(&top,0,nullptr);sync();stamp(3);
         l->OMSetRenderTargets(1,&color,FALSE,&depth);l->SetGraphicsRootSignature(root.Get());l->SetPipelineState(draw.Get());
         l->SetGraphicsRootConstantBufferView(0,u->GetGPUVirtualAddress());
         l->SetGraphicsRootShaderResourceView(2,tlas->GetGPUVirtualAddress());
         l->SetGraphicsRootShaderResourceView(3,endpoints->GetGPUVirtualAddress());
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        l->DrawInstanced(3,1,0,0);transition(true);sync();
+        l->DrawInstanced(3,1,0,0);transition(true);sync();stamp(4);
+        if(stamps){
+            l->ResolveQueryData(stamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,slot*5,5,times[slot].Get(),0);
+            pending[slot]=true;
+        }
         if(!logged){DiagnosticLine("Lara RTX LSS dispatch + stereo draw recorded");logged=true;}
     }
 };
