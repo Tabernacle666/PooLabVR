@@ -79,6 +79,16 @@ bool anatomySampleG(AnatomyRegionG r,float3 x,float clearance,float best,bool cr
 }
 // Region-local projection. Keep the strongest valid penetration correction
 // rather than accumulating overlapping region corrections.
+// Use the cranial field gradient at the actual follicle/segment position.
+float3 scalpNormalG(float3 x,float3 fallback){
+ if(anatomyCountG<=3)return fallback;
+ AnatomyRegionG r=anatomyRegionsG[3];
+ float4 p=float4(x,1);
+ float3 local=float3(dot(r.rows[0],p),dot(r.rows[1],p),dot(r.rows[2],p));
+ float d;float3 g;
+ if(!anatomySampleG(r,local,0,-3.402823e38,true,d,g)||dot(g,g)==0)return fallback;
+ return normalize(g.x*r.rows[0].xyz+g.y*r.rows[1].xyz+g.z*r.rows[2].xyz);
+}
 float3 anatomyProjectG(float3 x,float clearance,uint count){
  float best=0;float3 bestGradient=0;uint bestRegion=0;
  [loop]for(uint i=0;i<count;i++){
@@ -252,7 +262,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
             float3 d=pred-prev;
             if(reset){
                 float3 q=prev/radii;
-                float3 normalG=safeG(q/radii,-down);
+                float3 normalG=scalpNormalG(prev,safeG(q/radii,-down));
                 d=down;
                 if(dot(q,q)<1.35)d-=normalG*min(0.,dot(d,normalG));
             }
@@ -263,7 +273,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
                 // Parting uses the existing side-head landmark as a scale.
                 float partG=(.089-.074)/.089;
                 float sideG=start.x<partG?-1.:1.;
-                float3 normalG=safeG(prev/(radii*radii),-down);
+                float3 normalG=scalpNormalG(prev,safeG(prev/(radii*radii),-down));
                 float3 brushG=float3(sideG,0,.84+abs(start.x));
                 brushG-=normalG*dot(brushG,normalG);
                 d=lerp(d,safeG(brushG,d),fade);
