@@ -399,6 +399,7 @@ struct Controls {
         if(pose!=target && (now>=next || (pressed&15))){
             pose+=target>pose?1:-1;next=now+.095;
         }
+        if((pressed&XINPUT_GAMEPAD_X)&&!SocialGroom::testing.load())SocialGroom::requestRun.store(true);
         if(pressed&XINPUT_GAMEPAD_A){cycleKit(1);}
 
         if(pressed&XINPUT_GAMEPAD_B){sound.profile=(sound.profile+1)%11;muted=sound.profile==0;}

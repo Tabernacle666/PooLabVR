@@ -9,7 +9,7 @@ void DiagnosticLine(const char*) noexcept;
 struct SocialGroomDX {
     using Resource=Microsoft::WRL::ComPtr<ID3D12Resource>;
     Resource indexStage,indexGPU;
-    unsigned copySlot=~0u;
+
     bool indexed=false;
     Resource dynamics,limitsGPU;
     unsigned lastRevision=0,lastReset=0;
@@ -38,6 +38,182 @@ struct SocialGroomDX {
         void* ptr=nullptr;D3D12_RANGE empty{0,0};
         check(r->Map(0,&empty,&ptr),"Lara RTX upload map");
         std::memcpy(ptr,src,size);r->Unmap(0,nullptr);
+    }
+    // Only the producer writes the back bank. The graphics queue never waits for production.
+    Resource spareEnds,spareLimits,spareBlas,producerScratch,producerUpload,producerTimes;
+    Microsoft::WRL::ComPtr<ID3D12CommandQueue> producer;
+    Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7> work;
+    Microsoft::WRL::ComPtr<ID3D12Fence> done,retired;
+    Microsoft::WRL::ComPtr<ID3D12QueryHeap> workTicks;
+    UINT64 submitted=0,completed=0,workHz=0;
+    using Clock=std::chrono::steady_clock;
+    Clock::time_point previousStep{};
+    float wakeFrame[12]{};
+    SocialGroom::Point wakeContacts[8]{};
+    SocialGroom::Lab lastControls{};
+    struct Bank {
+        bool ready=false,rebuilt=false;
+        unsigned epoch=0;
+        UINT64 generation=0;
+        double simulation=0,build=0,baseline=0,debt=0;
+    } front,back,displayed[3];
+    double rebuildMs=0;
+    unsigned policy=2,phase=0;
+    UINT64 deadline=0,trialStart=0;
+    SocialGroom::Lab saved{};
+    struct Result {double median=0,mean=0;size_t n=0;};
+    Result results[3]{};
+    bool pulse=false;
+    unsigned trialStyle=0;
+    ~SocialGroomDX(){
+        if(done&&done->GetCompletedValue()<submitted)done->SetEventOnCompletion(submitted,nullptr);
+    }
+    void report(int winner){
+        wchar_t path[4096]{};
+        auto n=GetEnvironmentVariableW(L"OASIS_SOCIAL_GPU_LOG",path,4096);
+        if(!n||n>=4096)return;
+        FILE* fp=nullptr;
+        if(_wfopen_s(&fp,path,L"ab")!=0)return;
+        std::fprintf(fp,"hair_test start_ms=%llu end_ms=%llu winner=%d (0 refit, 1 pulse then refit, 2 adaptive)\r\n",trialStart,GetTickCount64(),winner);
+        for(unsigned i=0;i<3;i++)std::fprintf(fp,"hair_result policy=%u frames=%zu gpu_median_ms=%.3f gpu_mean_ms=%.3f\r\n",i,results[i].n,results[i].median,results[i].mean);
+        for(unsigned i=0;i<3;++i){
+            auto& v=breakdown[i];if(!v.count)continue;
+            std::fprintf(fp,"hair_stages policy=%u samples=%u avg_visible=%.0f sim_ms=%.3f blas_ms=%.3f primary_ms=%.3f shadow_shade_ms=%.3f\r\n",i,v.count,v.coverage/v.count,v.sim/v.count,v.build/v.count,v.ray/v.count,v.shade/v.count);
+        }
+        std::fprintf(fp,"hair_test_context style=%u scalp=%u guides=%u settings=",trialStyle,SocialGroom::scalp,SocialGroom::guides);
+        for(unsigned v:saved.value)std::fprintf(fp,"%u ",v);
+        std::fprintf(fp,"\r\n");
+        std::fclose(fp);
+    }
+    void test(UINT64 frame){
+        using namespace SocialGroom;
+        auto now=GetTickCount64();
+        if(requestRun.exchange(false)&&!testing.load()){
+            saved=lab;trialStyle=styleIndex;testing.store(true);phase=0;trialStart=now;deadline=0;
+            measured.clear();
+        }
+        if(!testing.load())return;
+        if(trialStyle!=styleIndex){
+            trialStyle=styleIndex;phase=0;deadline=0;trialStart=now;measured.clear();policy=priorPolicy;
+        }
+        if(now<deadline)return;
+        if(deadline){
+            if(measured.empty()&&stamps&&now-deadline<1000)return;
+            if(measured.empty()){
+                report(-1);testing.store(false);lab=saved;policy=priorPolicy;return;
+            }
+            std::sort(measured.begin(),measured.end());
+            double sum=0;for(double x:measured)sum+=x;
+            size_t n=measured.size();
+            results[phase]={(measured[(n-1)/2]+measured[n/2])/2,sum/double(n),n};
+            measured.clear();
+            if(++phase==3){
+                unsigned best=0;
+                for(unsigned i=1;i<3;i++)if(results[i].mean<results[best].mean)best=i;
+                policy=best;pulse=best!=0;
+                lab=saved;lab.value[7]=0;++lab.serial;
+                report(int(best));testing.store(false);return;
+            }
+        }else{priorPolicy=policy;for(auto& r:results)r={};for(auto& r:breakdown)r={};}
+        // Each policy starts on both fresh trees except the untouched baseline.
+        policy=phase;pulse=phase!=0;
+        measureFrom=frame;deadline=now+1000;
+    }
+    unsigned priorPolicy=2;
+    UINT64 drawFrame[3]{};
+    struct Breakdown {double sim=0,build=0,ray=0,shade=0,coverage=0;unsigned count=0;};
+    Breakdown breakdown[3]{};
+    void acquire(ID3D12CommandQueue* graphics){
+        if(completed==submitted||done->GetCompletedValue()<submitted)return;
+        completed=submitted;
+        UINT64 t[3]{};void* p=nullptr;D3D12_RANGE range{0,sizeof t},empty{};
+        if(SUCCEEDED(producerTimes->Map(0,&range,&p))){
+            std::memcpy(t,p,sizeof t);producerTimes->Unmap(0,&empty);
+            back.simulation=1000.*double(t[1]-t[0])/double(workHz);
+            back.build=1000.*double(t[2]-t[1])/double(workHz);
+            if(back.rebuilt)rebuildMs=back.build;
+        }
+        if(front.ready){
+            check(graphics->Signal(retired.Get(),completed),"Groom retire");
+            check(producer->Wait(retired.Get(),completed),"Groom reuse");
+        }
+        std::swap(endpoints,spareEnds);std::swap(blas,spareBlas);
+        std::swap(limitsGPU,spareLimits);std::swap(front,back);
+    }
+    UINT64 pulseAfter=0;
+    void produce(const unsigned char* data,const SocialGroom::Lab& settings,bool reset){
+        using namespace SocialGroom;
+        if(pulse){pulseAfter=submitted;pulse=false;}
+        bool rebuild=reset||!back.ready||back.epoch!=resetRevision||back.generation<=pulseAfter||
+            settings.value[7]||(policy==2&&rebuildMs>0&&back.debt>=rebuildMs);
+        void* dst=nullptr;D3D12_RANGE noRead{0,0};
+        check(producerUpload->Map(0,&noRead,&dst),"LSS producer upload");
+        std::memcpy(dst,data,1536);
+        std::memcpy(static_cast<unsigned char*>(dst)+1536,packet.data(),nodes*sizeof(Point));
+        producerUpload->Unmap(0,nullptr);
+        check(allocator->Reset(),"LSS allocator reset");
+        auto l=work.Get();
+        check(l->Reset(allocator.Get(),nullptr),"LSS begin");
+        auto stamp=[&](UINT i){l->EndQuery(workTicks.Get(),D3D12_QUERY_TYPE_TIMESTAMP,i);};
+        geom.lss.vertexPositionBuffer={spareEnds->GetGPUVirtualAddress(),16};
+        geom.lss.vertexRadiusBuffer={spareEnds->GetGPUVirtualAddress()+12,16};
+        bottom.destAccelerationStructureData=spareBlas->GetGPUVirtualAddress();
+        bottom.scratchAccelerationStructureData=producerScratch->GetGPUVirtualAddress();
+        auto transition=[&](bool writing){
+            D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            b.Transition.pResource=spareEnds.Get();
+            auto read=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+            b.Transition.StateBefore=writing?read:D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            b.Transition.StateAfter=writing?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:read;
+            l->ResourceBarrier(1,&b);
+        };
+        auto sync=[&](){D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;l->ResourceBarrier(1,&b);};
+        if(submitted)transition(true);
+        l->SetComputeRootSignature(root.Get());l->SetPipelineState(expand.Get());
+        l->SetComputeRootShaderResourceView(1,producerUpload->GetGPUVirtualAddress()+1536);
+        l->SetComputeRootUnorderedAccessView(4,spareEnds->GetGPUVirtualAddress());
+        l->SetComputeRootShaderResourceView(3,endpoints->GetGPUVirtualAddress());
+        if(indexStage&&!submitted){
+            l->CopyBufferRegion(indexGPU.Get(),0,indexStage.Get(),0,UINT64(segments)*4);
+            D3D12_RESOURCE_BARRIER barrier{};
+            barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            barrier.Transition.pResource=indexGPU.Get();
+            barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;
+            barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            l->ResourceBarrier(1,&barrier);
+        }else indexStage.Reset();
+        l->SetComputeRootConstantBufferView(0,producerUpload->GetGPUVirtualAddress());
+        stamp(0);
+        l->SetComputeRootUnorderedAccessView(10,dynamics->GetGPUVirtualAddress());
+        l->SetComputeRootUnorderedAccessView(11,spareLimits->GetGPUVirtualAddress());
+        l->SetComputeRoot32BitConstant(12,1,0);
+        l->Dispatch(1,1,1);sync();
+        l->SetComputeRoot32BitConstant(12,0,0);
+        l->Dispatch((guides+brows+axilla+127)/128,1,1);sync();transition(false);stamp(1);
+        // A refit preserves the old partition. Rebuild after a new groom or discontinuity.
+        if(rebuild){
+            bottom.sourceAccelerationStructureData=0;
+            bottom.inputs.flags=static_cast<decltype(bottom.inputs.flags)>(bottom.inputs.flags &
+                ~NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE_EX);
+        }
+        else{
+            bottom.sourceAccelerationStructureData=bottom.destAccelerationStructureData;
+            bottom.inputs.flags=static_cast<decltype(bottom.inputs.flags)>(bottom.inputs.flags |
+                NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE_EX);
+        }
+        NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS b{};
+        b.version=NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS_VER;b.pDesc=&bottom;
+        nv(NvAPI_D3D12_BuildRaytracingAccelerationStructureEx(l,&b),"record LSS BLAS");
+        sync();stamp(2);
+        l->ResolveQueryData(workTicks.Get(),D3D12_QUERY_TYPE_TIMESTAMP,0,3,producerTimes.Get(),0);
+        check(l->Close(),"LSS finish");
+        ID3D12CommandList* lists[]={l};
+        producer->ExecuteCommandLists(1,lists);
+        check(producer->Signal(done.Get(),submitted+1),"LSS publication");
+        ++submitted;
+        back.ready=true;back.epoch=resetRevision;back.rebuilt=rebuild;
+        if(rebuild){back.debt=back.baseline=0;back.generation=submitted;}
     }
     template<class Load> void init(ID3D12Device10* dev,Load load,unsigned views,unsigned samples){
         using namespace SocialGroom;
@@ -146,7 +322,7 @@ struct SocialGroomDX {
         }
         buffer(dynamics,UINT64(guidePoints)*2*sizeof(Point),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         buffer(limitsGPU,8*6*sizeof(UINT),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        buffer(endpoints,UINT64(vertices)*16,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer(endpoints,UINT64(vertices)*16,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         geom.type=NVAPI_D3D12_RAYTRACING_GEOMETRY_TYPE_LSS_EX;
         geom.flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
         endpoints->SetName(L"Social Groom LSS endpoints");
@@ -178,11 +354,29 @@ struct SocialGroomDX {
         top.Inputs.NumDescs=1;top.Inputs.InstanceDescs=upload[0]->GetGPUVirtualAddress()+1280;
         dev->GetRaytracingAccelerationStructurePrebuildInfo(&top.Inputs,&ti);
         buffer(tlas,ti.ResultDataMaxSizeInBytes,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
-        buffer(scratch,std::max({bi.ScratchDataSizeInBytes,bi.UpdateScratchDataSizeInBytes,ti.ScratchDataSizeInBytes}),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer(scratch,ti.ScratchDataSizeInBytes,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         blas->SetName(L"Social Groom LSS BLAS");
         tlas->SetName(L"Social Groom LSS TLAS");
         top.DestAccelerationStructureData=tlas->GetGPUVirtualAddress();
         top.ScratchAccelerationStructureData=bottom.scratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
+        buffer(spareEnds,endpoints->GetDesc().Width,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer(spareLimits,limitsGPU->GetDesc().Width,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer(spareBlas,bi.ResultDataMaxSizeInBytes,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+        buffer(producerScratch,std::max(bi.ScratchDataSizeInBytes,bi.UpdateScratchDataSizeInBytes),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        buffer(producerUpload,1536+sizeof(Point)*nodes,D3D12_RESOURCE_STATE_GENERIC_READ);
+        D3D12_COMMAND_QUEUE_DESC qd{};qd.Type=D3D12_COMMAND_LIST_TYPE_DIRECT;
+        check(dev->CreateCommandQueue(&qd,IID_PPV_ARGS(&producer)),"LSS producer queue");
+        producer->SetName(L"Lara LSS producer");
+        check(dev->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&done)),"LSS done");
+        check(dev->CreateFence(0,D3D12_FENCE_FLAG_NONE,IID_PPV_ARGS(&retired)),"LSS retirement");
+        check(dev->CreateCommandAllocator(qd.Type,IID_PPV_ARGS(&allocator)),"LSS allocator");
+        check(dev->CreateCommandList1(0,qd.Type,D3D12_COMMAND_LIST_FLAG_NONE,IID_PPV_ARGS(&work)),"LSS commands");
+        check(producer->GetTimestampFrequency(&workHz),"LSS timer");
+        D3D12_QUERY_HEAP_DESC td{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,3,0};
+        check(dev->CreateQueryHeap(&td,IID_PPV_ARGS(&workTicks)),"LSS queries");
+        D3D12_HEAP_PROPERTIES rb{};rb.Type=D3D12_HEAP_TYPE_READBACK;rb.CreationNodeMask=rb.VisibleNodeMask=1;
+        auto rd=producerUpload->GetDesc();rd.Width=3*sizeof(UINT64);
+        check(dev->CreateCommittedResource(&rb,D3D12_HEAP_FLAG_NONE,&rd,D3D12_RESOURCE_STATE_COPY_DEST,nullptr,IID_PPV_ARGS(&producerTimes)),"LSS readback");
         char line[256];std::snprintf(line,sizeof line,"Lara RTX LSS prebuild guides=%u scalp=%u brow=%u axilla=%u segments=%u requested_bytes=%llu",guides,scalp,brows,axilla,segments,(unsigned long long)bytes);
         DiagnosticLine(line);
     }
@@ -251,10 +445,24 @@ struct SocialGroomDX {
             previousLab=state;previousStyle=slotStyle[slot];
         }
         for(int i=0;i<5;i++)stages[i]=1000.*double(ticks[i+1]-ticks[i])/double(hz);
+        const auto& sampled=displayed[slot];
+        stages[0]=sampled.simulation;stages[1]=sampled.build;
+        if(SocialGroom::testing.load()&&phase<3&&drawFrame[slot]>=SocialGroom::measureFrom){
+            auto& v=breakdown[phase];++v.count;v.coverage+=double(ticks[6]);
+            v.sim+=stages[0];v.build+=stages[1];v.ray+=stages[3];v.shade+=stages[4];
+        }
+        if(ticks[6]){
+            // Amortize excess traversal time per visible sample, with no fixed frame cadence.
+            for(auto bank:{&front,&back})if(bank->generation==sampled.generation){
+                double cost=stages[3]/double(ticks[6]);
+                if(!bank->baseline||cost<bank->baseline)bank->baseline=cost;
+                bank->debt+=std::max(0.,stages[3]-bank->baseline*double(ticks[6]));
+            }
+        }
         if(1000.*double(ticks[4]-ticks[3])/double(hz)>=peak[3]){
             peakStyle=slotStyle[slot];peakBuild=slotBuild[slot];peakCoverage=ticks[6];
         }
-        for(int i=0;i<5;i++)peak[i]=std::max(peak[i],1000.*double(ticks[i+1]-ticks[i])/double(hz));
+        for(int i=0;i<5;i++)peak[i]=std::max(peak[i],stages[i]);
         passed+=ticks[6];
         ++framesLogged;
         auto now=GetTickCount64();
@@ -272,7 +480,7 @@ struct SocialGroomDX {
                 for(auto key=state.labels[i];*key;++key)std::fputc(*key==' '?'_':*key,fp);
                 std::fprintf(fp,"=%u",state.value[i]);
             }
-            std::fprintf(fp,"\r\n");
+            std::fprintf(fp," strategy=%u generation=%llu test=%u\r\n",policy,sampled.generation,unsigned(SocialGroom::testing.load()));
             std::fclose(fp);
         }
         framesLogged=0;passed=0;for(auto& v:peak)v=0;
@@ -280,7 +488,7 @@ struct SocialGroomDX {
     bool logged=false;
     template<class Load,class Camera,class Lights>
     void record(ID3D12Device10* dev,ID3D12CommandQueue* queue,ID3D12GraphicsCommandList7* l,Load load,unsigned views,unsigned samples,
-                const Camera& camera,const Lights& lights,unsigned slot,D3D12_CPU_DESCRIPTOR_HANDLE color,D3D12_CPU_DESCRIPTOR_HANDLE depth,ID3D12Resource* zBuffer,D3D12_GPU_DESCRIPTOR_HANDLE zSrv){
+                const Camera& camera,const Lights& lights,unsigned slot,UINT64 frame,D3D12_CPU_DESCRIPTOR_HANDLE color,D3D12_CPU_DESCRIPTOR_HANDLE depth,ID3D12Resource* zBuffer,D3D12_GPU_DESCRIPTOR_HANDLE zSrv){
         using namespace SocialGroom;
         std::unique_lock lock(SocialGroom::mutex);
         if(packet.empty())return;
@@ -323,19 +531,26 @@ struct SocialGroomDX {
         const UINT extents[4]={width,height,views,indexed?1u:0u};
         std::memcpy(data+640,extents,sizeof extents);
         const unsigned frameStyle=styleIndex;
-        const auto settings=lab;
+        acquire(queue);
         beginTiming(dev,queue,slot);
+        pending[slot]=false;
+        test(frame);
+        auto settings=testing.load()?saved:lab;
+        if(testing.load()){settings.visible=false;settings.value[7]=0;}
         captured[slot]=settings;
         std::memcpy(data+816,settings.value,64);
         if(settings.visible)overlay(data+1536+sizeof(Point)*nodes,settings,frameStyle);
         const bool reset=!simulated||lastReset!=resetRevision;
-        const bool advance=reset||lastRevision!=revision;
-        const float step=simulationStep;
+        const bool advance=completed==submitted&&(reset||lastRevision!=revision||pulse);
+        const auto nowStep=Clock::now();
+        const float step=reset?simulationStep:std::chrono::duration<float>(nowStep-previousStep).count();
         const float args[]={step,std::exp(-6.f*step)*(lastStep>0?step/lastStep:1.f),bodyScale,float(styleIndex)};
         std::memcpy(data+656,contacts,sizeof contacts);
         std::memcpy(data+784,args,sizeof args);
-        if(advance)lastStep=step;
-        lastReset=resetRevision;lastRevision=revision;simulated=true;
+        if(advance){
+            previousStep=nowStep;lastStep=step;
+            lastReset=resetRevision;lastRevision=revision;simulated=true;
+        }
         UINT64 tick=std::chrono::duration_cast<std::chrono::duration<UINT64,std::ratio<1,24>>>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
         bool reuse=settings.value[1]&&previousLab.serial==settings.serial&&!reset&&lastSlot<3&&lastSlot!=slot&&lastWidth==width&&lastHeight==height&&tick==shadowTick&&
@@ -343,68 +558,38 @@ struct SocialGroomDX {
         shadowTick=tick;
         historyOwner[slot]=reuse?hits[lastSlot]:hits[slot];
         UINT temporal[]={samples,reuse?1u:0u,reset?1u:0u,advance?1u:0u};
-        float accessory[4]={catBand?1.f:0.f,0,0,0};
+        bool wake=reset||std::memcmp(wakeFrame,headFrame,sizeof wakeFrame)!=0||
+            std::memcmp(lastControls.value,settings.value,sizeof settings.value)!=0;
+        float accessory[4]={catBand?1.f:0.f,wake?1.f:0.f,0,0};
         std::memcpy(data+800,accessory,sizeof accessory);
         std::memcpy(data+912,temporal,16);
+        float historyVP[64];std::memcpy(historyVP,oldVP,sizeof oldVP);
         std::memcpy(data+928,oldVP,sizeof oldVP);
         std::memcpy(data+1184,oldEyes,sizeof oldEyes);
         std::memcpy(oldVP,camera.vp,views*64);std::memcpy(oldEyes,camera.eye,views*16);
         std::memcpy(oldLamp,source,sizeof oldLamp);
         lastSlot=slot;lastWidth=width;lastHeight=height;
+        if(advance){
+            // Previous contacts occupy the producer-only copy of the history matrices.
+            std::memcpy(data+928,wakeContacts,sizeof wakeContacts);
+            produce(data,settings,reset);
+            std::memcpy(data+928,historyVP,sizeof historyVP);
+            std::memcpy(wakeFrame,headFrame,sizeof wakeFrame);
+            std::memcpy(wakeContacts,contacts,sizeof wakeContacts);
+            lastControls=settings;
+        }
         D3D12_RAYTRACING_INSTANCE_DESC inst{};
         std::memcpy(inst.Transform,headFrame,sizeof headFrame);
-        inst.InstanceMask=255;inst.AccelerationStructure=bottom.destAccelerationStructureData;
+        inst.InstanceMask=255;inst.AccelerationStructure=blas->GetGPUVirtualAddress();
         std::memcpy(data+1280,&inst,sizeof inst);
         top.Inputs.InstanceDescs=u->GetGPUVirtualAddress()+1280;
-        std::memcpy(data+1536,packet.data(),(nodes)*sizeof(Point));u->Unmap(0,nullptr);lock.unlock();
-
-        slotStyle[slot]=frameStyle;slotBuild[slot]=reset||settings.value[7];
-        auto transition=[&](bool writing){
-            D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            b.Transition.pResource=endpoints.Get();
-            auto read=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            b.Transition.StateBefore=writing?read:D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-            b.Transition.StateAfter=writing?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:read;
-            l->ResourceBarrier(1,&b);
-        };
+        u->Unmap(0,nullptr);lock.unlock();
+        if(!front.ready){lastSlot=3;return;}
+        slotStyle[slot]=frameStyle;slotBuild[slot]=front.rebuilt;
+        displayed[slot]=front;drawFrame[slot]=frame;
         auto sync=[&](){D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;l->ResourceBarrier(1,&b);};
-        l->SetComputeRootSignature(root.Get());l->SetPipelineState(expand.Get());
-        l->SetComputeRootShaderResourceView(1,u->GetGPUVirtualAddress()+1536);
-        l->SetComputeRootUnorderedAccessView(4,endpoints->GetGPUVirtualAddress());
-        if(indexStage&&copySlot==~0u){
-            l->CopyBufferRegion(indexGPU.Get(),0,indexStage.Get(),0,UINT64(segments)*4);
-            D3D12_RESOURCE_BARRIER barrier{};
-            barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
-            barrier.Transition.pResource=indexGPU.Get();
-            barrier.Transition.StateBefore=D3D12_RESOURCE_STATE_COPY_DEST;
-            barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-            l->ResourceBarrier(1,&barrier);
-            copySlot=slot;
-        }else if(indexStage&&slot==copySlot)indexStage.Reset();
-        l->SetComputeRootConstantBufferView(0,u->GetGPUVirtualAddress());
-        stamp(0);
-        l->SetComputeRootUnorderedAccessView(10,dynamics->GetGPUVirtualAddress());
-        l->SetComputeRootUnorderedAccessView(11,limitsGPU->GetGPUVirtualAddress());
-        l->SetComputeRoot32BitConstant(12,1,0);
-        l->Dispatch(1,1,1);sync();
-        l->SetComputeRoot32BitConstant(12,0,0);
-        l->Dispatch((guides+brows+axilla+127)/128,1,1);sync();transition(false);stamp(1);
-        // A refit preserves the old partition. Rebuild after a new groom or discontinuity.
-        if(reset||settings.value[7]){
-            bottom.sourceAccelerationStructureData=0;
-            bottom.inputs.flags=static_cast<decltype(bottom.inputs.flags)>(bottom.inputs.flags &
-                ~NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE_EX);
-        }
-        NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS b{};
-        b.version=NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS_VER;b.pDesc=&bottom;
-        nv(NvAPI_D3D12_BuildRaytracingAccelerationStructureEx(l,&b),"record LSS BLAS");
-        // Resume in-place refits until the next discontinuity.
-        if(!bottom.sourceAccelerationStructureData){
-            bottom.sourceAccelerationStructureData=bottom.destAccelerationStructureData;
-            bottom.inputs.flags=static_cast<decltype(bottom.inputs.flags)>(bottom.inputs.flags |
-                NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE_EX);
-        }
-        sync();stamp(2);l->BuildRaytracingAccelerationStructure(&top,0,nullptr);sync();stamp(3);
+        stamp(0);stamp(1);stamp(2);
+        l->BuildRaytracingAccelerationStructure(&top,0,nullptr);sync();stamp(3);
         auto hitTransition=[&](bool reading){
             D3D12_RESOURCE_BARRIER barrier{};
             barrier.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -461,7 +646,7 @@ struct SocialGroomDX {
             l->SetPipelineState(hud.Get());l->SetGraphicsRoot32BitConstant(12,2,0);
             l->DrawInstanced(3,1,0,0);
         }
-        hitTransition(false);transition(true);sync();stamp(5);
+        hitTransition(false);sync();stamp(5);
         if(stamps){
             l->ResolveQueryData(stamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,slot*6,6,times[slot].Get(),0);
             l->ResolveQueryData(coverage.Get(),D3D12_QUERY_TYPE_OCCLUSION,slot,1,times[slot].Get(),6*sizeof(UINT64));

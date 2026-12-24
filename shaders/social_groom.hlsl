@@ -102,6 +102,39 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
  }else{
     float4 root=guides[f];
     region=(root.x>0?3:0)+(root.z<-.035?0:root.z>.035?2:1);
+    uint baseG=seg+f;
+    // A resting strand copies its last local geometry, without integration.
+    // Only changes to head, groom or nearby contact volumes wake it.
+    [branch] if(accessoryG.y==0 && motionG[baseG].current.w!=0){
+        [loop] for(uint s=0;s<=n;s++){
+            float4 cached=endpoints[extent.w!=0?baseG+s:2*(seg+s)-(s==n?1:0)];
+            lo=min(lo,cached.xyz-cached.w);hi=max(hi,cached.xyz+cached.w);
+        }
+        bool wakeG=false;
+        [unroll] for(uint c=0;c<8;c++){
+            float3 was=previousVP[c/4][c%4].xyz;
+            float3 nowG=contactG[c].xyz;
+            if(any(was!=nowG)){
+                uint other=c<2?1-c:c<4?c+2:c<6?c-2:c;
+                float3 a=previousVP[other/4][other%4].xyz,b=contactG[other].xyz;
+                float3 lower=min(min(was,nowG),min(a,b)),upper=max(max(was,nowG),max(a,b));
+                if(c<4){lower=min(lower,min(previousVP[0][0].xyz,contactG[0].xyz));upper=max(upper,max(previousVP[0][0].xyz,contactG[0].xyz));}
+                float reach=(c>=6?.047:.092)+.011;
+                wakeG=wakeG||(all(hi>=lower-reach)&&all(lo<=upper+reach));
+            }
+        }
+        if(!wakeG){
+            [loop] for(uint s=0;s<=n;s++)
+                emitG(seg,f,s,n,endpoints[extent.w!=0?baseG+s:2*(seg+s)-(s==n?1:0)]);
+            [unroll]for(uint axisG=0;axisG<3;axisG++){
+                InterlockedMin(boundsG[6*region+axisG],orderedG(lo[axisG]));
+                InterlockedMax(boundsG[6*region+3+axisG],orderedG(hi[axisG]));
+            }
+            return;
+        }
+        lo=1.e20;hi=-1.e20;
+    }
+    bool restingG=temporal.z==0;
     uint style=uint(simG.w);
     uint tied=style<4?uint(.48*n):0;
     float scale=style<4?1.55:style==4?.48:style==5?.75:style==6?1.:1.66;
@@ -169,6 +202,8 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
                 slide-=normalC*dot(normalC,slide);
                 x=bodyG(x-slide*min(1.,length(push)/max(length(slide),1.e-8)),layer*saturate(j*ds*25),radii,radius);
             }
+            float3 displacement=x-old;
+            restingG=restingG&&dot(displacement,displacement)<=radius*radius;
             oldWorld=worldG(reset?x:old+(x-pred)*.85)+center;
         }
         if(temporal.w!=0){
@@ -190,6 +225,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
         lo=min(lo,x-r);hi=max(hi,x+r);
         emitG(seg,f,j,n,float4(x,r));
     }
+    motionG[baseG].current.w=restingG?1.f:0.f;
  }
  [unroll]for(uint c=0;c<3;c++){
     InterlockedMin(boundsG[6*region+c],orderedG(lo[c]));

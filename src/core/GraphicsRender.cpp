@@ -40,7 +40,7 @@ float Halton(uint32_t index,uint32_t base){
         const bool basaltTiming=cutDustOnly&&(frameNumber%36u==0u||
             (outputFrame.laserCut&&frameNumber%6u==0u)||(cutLampStrokeOpen&&!outputFrame.laserHeld)||
             cutLampSnapshotPending||cutLampRetirementPending);
-        const bool measureRender=SocialGroom::showLab.load()||developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||basaltTiming;
+        const bool measureRender=SocialGroom::testing.load()||SocialGroom::showLab.load()||developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||basaltTiming;
         // CPU clocks remain active; no query heaps, EndQuery, ResolveQueryData
         // or timing-tail command lists when the timestamp experiment is off.
         const bool measureGpu=measureRender&&gpuTimestampTiming;
@@ -2264,7 +2264,7 @@ float Halton(uint32_t index,uint32_t base){
                     if(drawSocialGroom){
                         if(!socialGroomDX)socialGroomDX=std::make_shared<SocialGroomDX>();
                         socialGroomDX->record(device.Get(),direct.queue.Get(),l,[this](const wchar_t* name){return Shader(name);},
-                            viewCount,MsaaSamples,*f.constants,baseLights,unsigned(&f-frames.data()),targets[0],depthHandle,depth.resource.Get(),Gpu(Physical(depthSRV)));
+                            viewCount,MsaaSamples,*f.constants,baseLights,unsigned(&f-frames.data()),frameNumber+1u,targets[0],depthHandle,depth.resource.Get(),Gpu(Physical(depthSRV)));
                     }
                     timeDirectPass(l,DirectGpuPass::Opaque,true);
                     timeDirectPass(l,DirectGpuPass::OpaqueResident);

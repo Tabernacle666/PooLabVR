@@ -47,4 +47,9 @@ struct Lab {
     }
 };
 inline Lab lab;
+inline std::atomic_bool requestRun{false}, testing{false};
+// Written and consumed on the render thread, before recording the next frame.
+inline uint64_t measureFrom=0;
+inline std::vector<double> measured;
+
 }

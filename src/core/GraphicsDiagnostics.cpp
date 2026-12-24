@@ -201,6 +201,8 @@ namespace OASIS {
                     }
                     timings.directComputeOverlapMs=float(overlap);
                 }
+                if(SocialGroom::testing.load()&&sample.renderFrame>=SocialGroom::measureFrom&&gpuMs>0)
+                    SocialGroom::measured.push_back(calibrated&&timings.gpuFrameSpanMs>0?double(timings.gpuFrameSpanMs):gpuMs);
                 if(SocialGroom::active.load()&&sample.renderFrame>=lastHairFrame){
                     lastHairFrame=sample.renderFrame;
                     SocialGroom::frameMs.store(calibrated&&timings.gpuFrameSpanMs>0?timings.gpuFrameSpanMs:float(gpuMs));
