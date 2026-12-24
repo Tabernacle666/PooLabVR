@@ -111,6 +111,30 @@ float3 anatomyProjectG(float3 x,float clearance,uint count){
  float3 normal=normalize(bestGradient);
  return x+best*(normal.x*winner.rows[0].xyz+normal.y*winner.rows[1].xyz+normal.z*winner.rows[2].xyz);
 }
+// Cranial segment contact: sample along the segment at the field's own
+// spatial resolution, then translate the free endpoint to resolve contact.
+float3 cranialSegmentG(float3 anchor,float3 x,float radius){
+ if(anatomyCountG<=3)return x;
+ AnatomyRegionG r=anatomyRegionsG[3];
+ if(r.originSpacing.w<=0||any(r.size<2))return x;
+ float4 a=float4(anchor,1),b=float4(x,1);
+ float3 p=float3(dot(r.rows[0],a),dot(r.rows[1],a),dot(r.rows[2],a));
+ float3 q=float3(dot(r.rows[0],b),dot(r.rows[1],b),dot(r.rows[2],b));
+ float3 lower=r.originSpacing.xyz,upper=lower+r.originSpacing.w*float3(r.size-1);
+ if(any(max(p,q)<lower)||any(min(p,q)>upper))return x;
+ uint steps=max(1u,uint(ceil(length(q-p)/r.originSpacing.w)));
+ float best=0;float3 correction=0;
+ [loop]for(uint k=1;k<=steps;k++){
+    float t=float(k)/steps;
+    float d;float3 g;
+    if(!anatomySampleG(r,lerp(p,q,t),radius,0,true,d,g)||dot(g,g)==0)continue;
+    float depth=(radius-d)/t;
+    if(depth<=best)continue;
+    best=depth;
+    correction=depth*normalize(g.x*r.rows[0].xyz+g.y*r.rows[1].xyz+g.z*r.rows[2].xyz);
+ }
+ return x+correction;
+}
 float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  if(anatomyCountG!=0){
     x=anatomyProjectG(x,strandRadius,anatomyCountG);
@@ -289,6 +313,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
                 slide-=normalC*dot(normalC,slide);
                 x=bodyG(x-slide*min(1.,length(push)/max(length(slide),1.e-8)),layer*saturate(j*ds*25),radii,radius);
             }
+            x=cranialSegmentG(prev,x,radius);
             float3 displacement=x-old;
             restingG=restingG&&dot(displacement,displacement)<=radius*radius;
             oldWorld=reset?x:old+(x-pred);
