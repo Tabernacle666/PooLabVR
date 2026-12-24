@@ -49,6 +49,35 @@ struct Groom {
             }
         }
     }
+    // Conservative triangle BVH for exact nearest-surface queries.
+    struct AnatomyNode { AnatomyBounds bounds; size_t begin=0,end=0,left=0,right=0; };
+    std::vector<size_t> anatomyOrder;
+    std::vector<AnatomyNode> anatomyTree;
+    size_t buildAnatomyNode(size_t begin,size_t end){
+        size_t id=anatomyTree.size();anatomyTree.emplace_back();
+        AnatomyBounds bounds;
+        for(size_t i=begin;i<end;i++)for(const auto& v:anatomy[anatomyOrder[i]].v)bounds.include(v.p);
+        anatomyTree[id].bounds=bounds;anatomyTree[id].begin=begin;anatomyTree[id].end=end;
+        if(end-begin<=1)return id;
+        Vec extent=bounds.hi-bounds.lo;
+        int axis=extent.maxAxis();size_t mid=begin+(end-begin)/2;
+        auto center=[&](size_t i){const auto& t=anatomy[i];return t.v[0].p[axis]+t.v[1].p[axis]+t.v[2].p[axis];};
+        std::nth_element(anatomyOrder.begin()+begin,anatomyOrder.begin()+mid,anatomyOrder.begin()+end,
+            [&](size_t a,size_t b){return center(a)<center(b);});
+        size_t left=buildAnatomyNode(begin,mid),right=buildAnatomyNode(mid,end);
+        anatomyTree[id].left=left;anatomyTree[id].right=right;
+        return id;
+    }
+    void buildAnatomyTree(){
+        anatomyTree.clear();anatomyOrder.resize(anatomy.size());
+        for(size_t i=0;i<anatomy.size();i++)anatomyOrder[i]=i;
+        if(!anatomy.empty())buildAnatomyNode(0,anatomy.size());
+    }
+    static float anatomyBoxDistance2(const AnatomyBounds& b,const Vec& p){
+        Vec q(0,0,0);
+        for(int i=0;i<3;i++)q[i]=std::max({b.lo[i]-p[i],p[i]-b.hi[i],0.f});
+        return q.length2();
+    }
     static Vec deformAnatomy(const AnatomyVertex& v,Vec root,const Tr* delta){
         Vec p(0,0,0);float sum=0;
         for(unsigned j=0;j<4;j++)if(v.weight[j]){
@@ -87,22 +116,31 @@ struct Groom {
     // Reference query for offline field construction; not called per strand.
     AnatomySurface nearestAnatomy(const Vec& p,int region=-1) const {
         AnatomySurface result;
-        for(const auto& t:anatomy){
+        auto visitTriangle=[&](const AnatomyTriangle& t){
             if(region>=0){
                 bool incident=false;
                 for(const auto& v:t.v)for(unsigned j=0;j<4;j++)
                     incident|=v.weight[j]&&v.bone[j]==region;
-                if(!incident)continue;
+                if(!incident)return;
             }
             const Vec& a=t.v[0].p;const Vec& b=t.v[1].p;const Vec& c=t.v[2].p;
             Vec n=(b-a).cross(c-a);
-            if(n.length2()==0)continue;
+            if(n.length2()==0)return;
             Vec q=closestAnatomyPoint(p,a,b,c);
             float d=(p-q).length2();
             if(!result.valid||d<result.distance2){
                 result.point=q;result.normal=n.normalized();result.distance2=d;result.valid=true;
             }
-        }
+        };
+        auto visit=[&](auto&& self,size_t id)->void{
+            const auto& n=anatomyTree[id];
+            if(result.valid&&anatomyBoxDistance2(n.bounds,p)>=result.distance2)return;
+            if(n.end-n.begin<=1){visitTriangle(anatomy[anatomyOrder[n.begin]]);return;}
+            size_t a=n.left,b=n.right;
+            if(anatomyBoxDistance2(anatomyTree[a].bounds,p)>anatomyBoxDistance2(anatomyTree[b].bounds,p))std::swap(a,b);
+            self(self,a);self(self,b);
+        };
+        if(!anatomyTree.empty())visit(visit,0);
         return result;
     }
     // Mesh-derived distance samples in bind space. Resolution is supplied by
@@ -253,7 +291,7 @@ struct Groom {
         using namespace SocialGroom;
         if(patches.empty()||eyebrows.size()!=brows*5||pits.size()!=axilla*5)
             throw AssetImportError("Lara groom source count mismatch");
-        buildAnatomy();
+        buildAnatomy();buildAnatomyTree();
         double total=0;
         for(auto& p:patches){total+=p.weight;p.end=total;}
         unsigned seed=23461;
