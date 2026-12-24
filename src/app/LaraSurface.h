@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 namespace OASIS::Social::Review {
-enum Fabric { Skin, Knit, Hide, Nap, Strand, Iris, Nordic, Plaid, Denim, Splash, Plain };
+enum Fabric { Skin, Knit, Hide, Nap, Strand, Iris, Nordic, Plaid, Denim, Splash, Twill, Plain };
 // Linear detail maps. Coordinates use the undeformed reference sample of each part.
 struct Surfaces {
     uint32_t maps[Plain][2]{};
@@ -35,6 +35,7 @@ struct Surfaces {
                 return .21f*std::sin(loop)+.068f*std::cos(2*v-loop)+.046f*std::sin(3*loop+v)+.068f*r+.025f*grain;
             }
             case Hide:return .17f*grain+.17f*r+.08f*std::sin(u*.25f+std::sin(v*.125f));
+            case Twill:return .16f*std::cos(u+v)*std::sin(u-v)+.12f*std::cos(2*u-v)+.046f*r;
             case Denim:return .16f*std::cos(u+v*2.f)+.12f*r+.09f*grain;
             case Plaid: case Nap:return .24f*r+.04f*grain;
             case Strand:return .22f*std::sin(2*u+.3f*std::cos(v*.125f))+.16f*noise(x,0);
@@ -129,6 +130,7 @@ struct Surfaces {
         unsigned rgb=(unsigned(c[0])<<16)|(unsigned(c[1])<<8)|c[2];
         int k=Plain;
         switch(rgb){
+        case 0x16181e:k=Twill;m.colorRoughness={.022f,.026f,.035f,.81f};m.unlit=63;break;
         case 0xfa2385:k=Splash;m.colorRoughness={1,1,1,.31f};m.opticalLayers.x=.27f;break;
         case 0x204337:case 0xd8c5a0:k=Knit;m.colorRoughness.w=.89f;break;
         case 0xda997a:m.colorRoughness.w=.61f;break;

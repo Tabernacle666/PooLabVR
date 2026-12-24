@@ -18,7 +18,7 @@ cbuffer Camera : register(b0){
  float4 frameRows[3]; uint4 extent;
  float4 contactG[8];
  float4 simG;
- float4 reservedG[7];
+ float4 accessoryG;float4 reservedG[6];
  uint4 temporal;
  row_major float4x4 previousVP[4];
  float4 previousEye[4];
@@ -61,7 +61,16 @@ float3 bodyG(float3 x,float pad,float3 radii){
  }
  x=capsuleG(x,neck,float3(0,0,0),.051+pad);
  x=ballG(x,contactG[6].xyz,.047+pad);
- return ballG(x,contactG[7].xyz,.047+pad);
+ x=ballG(x,contactG[7].xyz,.047+pad);
+ if(accessoryG.x>0){
+    float3 u=safeG(float3(x.xy/radii.xy,0),float3(0,1,0));
+    if(x.y>0)x=ballG(x,u*radii,.006+pad);
+    float side=x.x<0?-1.:1.;
+    float t=saturate((x.y-.081)/.060);
+    float3 ear=float3(side*(.052+.016*t),.081+.060*t,0);
+    x=ballG(x,ear,.026*(1-t)+pad);
+ }
+ return x;
 }
 void emitG(uint seg,uint fibre,uint j,uint n,float4 p){
  if(extent.w!=0)build[seg+fibre+j]=p;
@@ -93,7 +102,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
     uint style=uint(simG.w);
     uint tied=style<4?uint(.48*n):0;
     float scale=style<4?1.55:style==4?.48:style==5?.75:style==6?1.:1.66;
-    float ds=tied!=0?.32/(n-tied):root.w*scale/n;
+    float ds=tied!=0?root.w/(n-tied):root.w*scale/n;
     float3 center=float3(frameRows[0].w,frameRows[1].w,frameRows[2].w);
     float3 radii=simG.z*float3(.089,.119,.108);
     float3 start=root.xyz/radii;
@@ -105,6 +114,14 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
     float3 down=localG(float3(0,-1,0));
     float layer=.002+.009*randomG(f);
     float radius=.000047*(.72+.56*randomG(f*5+4));
+    // The cross-section must contain the fibres. The old 8 x 6 mm ellipse
+    // was smaller than their combined area even with zero air between them.
+    float bundle=.000047*sqrt(style==3?75000.:150000.)*(1.+layer/radii.x);
+    float3 lateral=normalize(cross(float3(0,1,0),knot));
+    float3 radial=cross(knot,lateral);
+    float2 disk=float2(dot(unit,lateral),dot(unit,radial));
+    disk*=rsqrt(max(1.e-8,2*(1.+dot(unit,knot))));
+    float3 offsetG=bundle*(lateral*disk.x+radial*disk.y);
     float3 prev=root.xyz;
     float h=simG.x;
     [loop]for(uint j=0;j<=n;j++){
@@ -113,8 +130,9 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
         float3 oldWorld=worldG(x)+center;
         if(j>0&&j<=tied){
             float u=float(j)/tied;
-            x=(unit*cos(angle*u)+tangent*sin(angle*u))*(1.04+.055*u)*radii+
-                float3(.008*start.x,.006*start.y,0)*u;
+            float3 arc=unit*cos(angle*u)+tangent*sin(angle*u);
+            x=arc*radii+arc*(layer*u+bundle*u*u)+offsetG*u;
+            if(accessoryG.x>0)x=bodyG(x,layer*u,radii);
             oldWorld=worldG(x)+center;
         }else if(j>0){
             bool reset=temporal.z!=0;
@@ -133,18 +151,21 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
                 d=down;
                 if(dot(q,q)<1.35)d-=normalG*min(0.,dot(d,normalG));
             }
-            if(tied==0&&j*ds<.11&&start.y>.52){
+            if(reset&&tied==0&&j*ds<.11&&start.y>.52){
                 float fade=(1-j*ds/.11)*saturate((start.y-.52)*3);
-                d+=float3(.26-start.z,0,.84+start.x)*fade*(reset?.92:ds*min(1.,6*h));
+                d+=float3(.26-start.z,0,.84+start.x)*fade*.92;
             }
             x=prev+safeG(d,down)*ds;
-            if(style==2||style==3){
-                float u=float(j-tied)/(n-tied);
-                float a=15*u+2.094395*(f%3);
-                float b=a-15./(n-tied);
-                x+=float3(.009*(sin(a)-sin(b)),0,.005*(sin(2*a)-sin(2*b)))*(1-.55*u);
-            }
+            float3 freeG=x;
             x=bodyG(x,layer*saturate(j*ds*25),radii);
+            // Dissipate sliding at contacts without pumping displacement into velocity.
+            float3 push=x-freeG;
+            if(!reset&&dot(push,push)>0){
+                float3 normalC=safeG(push,-down);
+                float3 slide=x-old;
+                slide-=normalC*dot(normalC,slide);
+                x=bodyG(x-slide*min(1.,length(push)/max(length(slide),1.e-8)),layer*saturate(j*ds*25),radii);
+            }
             oldWorld=worldG(reset?x:old+(x-pred)*.85)+center;
         }
         if(temporal.w!=0){
@@ -154,6 +175,14 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
             motionG[indexG]=nextG;
         }else x=localG(motionG[indexG].current.xyz-center);
         prev=x;
+        // Apply the weave once to the integrated centreline, never to the next velocity.
+        if(j>tied&&(style==2||style==3)){
+            float u=float(j-tied)/(n-tied);
+            float phaseG=2.094395*(f%3);
+            float angleG=15*u+phaseG;
+            float3 weaveG=float3(.009*sin(angleG),0,.005*sin(2*angleG));
+            x=bodyG(x+weaveG*(1-.55*u),layer*saturate(j*ds*25),radii);
+        }
         float r=radius*(1-.78*smoothstep(.76,1.,float(j)/n));
         lo=min(lo,x-r);hi=max(hi,x+r);
         emitG(seg,f,j,n,float4(x,r));
@@ -193,7 +222,6 @@ void GroomPrimary(uint3 id:SV_DispatchThreadID){
     float t0=max(.001,max(a.x,max(a.y,a.z))),t1=min(z.x,min(z.y,z.z));
     if(t0<t1){enter=min(enter,t0);leave=max(leave,t1);}
  }
- if(enter>=leave){primaryOut[addr]=uint2(0,0);return;}
  // Reversed depth. Use the farthest covered sample to preserve silhouette edges.
  float zScene=1.;
  [branch] if(temporal.x==1)zScene=opaqueZ.Load(int4(id,0));
@@ -203,20 +231,51 @@ void GroomPrimary(uint3 id:SV_DispatchThreadID){
     float4 world=mul(float4(uv*float2(2,-2)+float2(-1,1),zScene,1),invProj[id.z]);
     if(world.w>1.e-8)leave=min(leave,dot(world.xyz/world.w-r.Origin,r.Direction)+.00025);
  }
- if(enter>=leave){primaryOut[addr]=uint2(0,0);return;}
+ primaryOut[addr]=uint2(0,asuint(zScene));
+ if(enter>=leave)return;
  r.TMin=enter;r.TMax=leave;
  RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
  q.TraceRayInline(groom,0,255,r);while(q.Proceed()){}
- if(q.CommittedStatus()==COMMITTED_NOTHING){primaryOut[addr]=uint2(0,0);return;}
+ if(q.CommittedStatus()==COMMITTED_NOTHING)return;
  primaryOut[addr]=uint2(q.CommittedPrimitiveIndex()+1,asuint(q.CommittedRayT()));
 }
-// Only lanes with a valid hit can trace a shadow. Bit 31 records occlusion.
+// Bit 31 marks self-shadow, bit 30 a shadow on opaque scene geometry.
 [numthreads(8,8,1)]
 void GroomShadow(uint3 id:SV_DispatchThreadID){
  if(any(id>=extent.xyz))return;
  uint addr=addressG(id.xy,id.z);
  uint2 recordG=primaryOut[addr];
- if(recordG.x==0u||recordG.x>3122144u)return;
+ if(recordG.x==0u){
+    float depthG=asfloat(recordG.y);
+    if(depthG<=0)return;
+    float2 ndcG=(float2(id.xy)+.5)/float2(extent.xy)*float2(2,-2)+float2(-1,1);
+    float4 posG=mul(float4(ndcG,depthG,1),invProj[id.z]);
+    if(posG.w<=0)return;
+    float3 receiver=posG.xyz/posG.w;
+    float3 lightRay=lamp.xyz-receiver;
+    float maxT=length(lightRay);
+    if(maxT<=.00032)return;
+    float3 rayDir=lightRay/maxT;
+    float3 originG=localG(receiver-float3(frameRows[0].w,frameRows[1].w,frameRows[2].w));
+    float3 dirG=localG(rayDir);
+    float3 inverseG=rcp(dirG+step(abs(dirG),1.e-10)*1.e-8);
+    float beginG=maxT,endG=0;
+    [unroll]for(uint b=0;b<6;b++){
+        if(boundsG[6*b]>boundsG[6*b+3])continue;
+        float3 a=(boundG(6*b)-originG)*inverseG,z=(boundG(6*b+3)-originG)*inverseG;
+        float3 mn=min(a,z),mx=max(a,z);
+        float t0=max(.00032,max(mn.x,max(mn.y,mn.z))),t1=min(maxT,min(mx.x,min(mx.y,mx.z)));
+        if(t0<t1){beginG=min(beginG,t0);endG=max(endG,t1);}
+    }
+    if(beginG>=endG)return;
+    RayDesc castG;
+    castG.Origin=receiver;castG.Direction=rayDir;castG.TMin=beginG;castG.TMax=endG;
+    RayQuery<RAY_FLAG_FORCE_OPAQUE|RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> blocker;
+    blocker.TraceRayInline(groom,0,255,castG);while(blocker.Proceed()){}
+    if(blocker.CommittedStatus()!=COMMITTED_NOTHING)primaryOut[addr]=uint2(0x40000000u,recordG.y);
+    return;
+ }
+ if(recordG.x>3122144u)return;
  float distanceG=asfloat(recordG.y);
  if(!isfinite(distanceG)||distanceG<=0)return;
  float3 hit=eyes[id.z].xyz+directionG(id.xy,id.z)*distanceG;
@@ -258,6 +317,12 @@ OutputG GroomPS(VOut f){
  uint2 sampleG=primaryIn[addressG(safePixel,eye)];
  uint segmentId=sampleG.x&0x7fffffffu;
  OutputG miss=(OutputG)0;
+ if(clearG!=0){
+    if(sampleG.x!=0x40000000u||any(px>=extent.xy)||eye!=f.view)discard;
+    miss.color=float4(0,0,0,1.-.39);
+    miss.depth=asfloat(sampleG.y);
+    return miss;
+ }
  if(any(px>=extent.xy)||f.view!=eye||segmentId==0u||segmentId>3122144u){
     discard;
     return miss;

@@ -24,7 +24,10 @@ struct Groom {
                 std::max(1.596f,1.697f-2.65f*(z-.004f));
             if(y<border|| (x>.076f&&y<1.715f&&z<.008f))continue;
             float temple=std::clamp((x-.045f)*30.f,0.f,1.f)*std::clamp((1.77f-y)*20.f,0.f,1.f);
-            double w=(b-a).cross(c-a).length()*(1-.32f*temple)*std::clamp((y-border)*85.f,.12f,1.f);
+            // Move sampling weight from the lower occiput toward the crown.
+            float crown=std::clamp((y-1.741f)/(1.806f-1.741f),0.f,1.f);
+            float rear=std::clamp(z/.048f,0.f,1.f)*(1-crown);
+            double w=(1.f+crown*crown)*(1.f-.32f*rear)*(b-a).cross(c-a).length()*(1-.32f*temple)*std::clamp((y-border)*85.f,.12f,1.f);
             if(w>0)patches.push_back({a,b,c,w+(patches.empty()?0.:patches.back().end)});
         }
     }
@@ -83,7 +86,7 @@ struct Groom {
         for(unsigned i=0;i<scalp;i++)
             out[i].r=.32f+.105f*randf()+.55f*(out[i].y/metric+1.688f-1.70f);
     }
-    void update(Vec root,const Tr* delta,float dt,const Grip* hands){
+    void update(Vec root,const Tr* delta,float dt,const Grip* hands,bool ears){
         using namespace SocialGroom;
         if(out.empty())return;
         const Vec head=delta[3]*(root+metric*Vec(0,1.688f,-.048f));
@@ -113,6 +116,7 @@ struct Groom {
             Vec p=inverse*centers[i];
             contacts[i]={p.x(),p.y(),p.z(),0};
         }
+        if(catBand!=ears){catBand=ears;snap=true;}
         bodyScale=metric;simulationStep=std::clamp(dt,.001f,1.f/30.f);
         styleIndex=style;++revision;
         if(snap)++resetRevision;

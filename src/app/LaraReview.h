@@ -48,6 +48,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     Surfaces surfaces;
     auto& m=s.meshes;
     m.skin.resize(m.vertices.size());
+    struct PanelSource {unsigned first,count,group;std::vector<uint16_t> triangles;};
+    std::vector<PanelSource> panels;
     bool facial=false;
     for(;;){
         uint8_t group;read(&group,1);
@@ -167,10 +169,103 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 }
                 idx.resize(written);
             }
+            if(!kit&&code==0xb87956&&(group!=2||!j))
+                panels.push_back({r.firstVertex,nv,group==2?0u:unsigned(group),idx});
             for(auto i:idx)m.indices.push_back(r.firstVertex+i);
             FinishRange(m,r);m.ranges.push_back(r);m.motions.push_back({0u,group==3?uint32_t(channels):0u,simulated?Textile::first+Textile::capacity:uint32_t(channels)});m.deformations.emplace_back();
         }
     }
+    // Separate stretch shell. Cut in the bind pose and retain skin weights on every pose.
+    AssetMaterial weave{};weave.doubleSided=1;
+    const uint8_t charcoal[]={22,24,30,0};
+    int twill=surfaces.apply(s,weave,charcoal);
+    unsigned suitMat=unsigned(s.materials.size());
+    s.materials.push_back(weave);s.materialNames.emplace_back("Social / Midnight twill");
+    auto beginPiece=[&](){
+        MeshRange range{};
+        range.firstVertex=uint32_t(m.vertices.size());range.firstIndex=uint32_t(m.indices.size());
+        range.firstMeshlet=uint32_t(m.meshlets.size());return range;
+    };
+    auto finishPiece=[&](MeshRange& range,unsigned group){
+        FinishRange(m,range);m.ranges.push_back(range);
+        m.motions.push_back({0u,group==3?uint32_t(channels):0u,uint32_t(channels)});
+        m.deformations.emplace_back();
+    };
+    auto xyz=[](XMFLOAT3 v){return Vec(v.x,v.y,v.z);};
+    for(size_t a=0;a<panels.size();){
+        auto& neutral=panels[a];
+        unsigned samples=neutral.group==1?9:1;
+        check(a+samples<=panels.size());
+        std::vector<unsigned> cut;
+        for(size_t k=0;k<neutral.triangles.size();k+=3){
+            Vec c(0,0,0);
+            for(unsigned j=0;j<3;j++)c+=xyz(m.vertices[neutral.first+neutral.triangles[k+j]].position);
+            c/=3*metric;
+            if(c.y()>1.565f||c.y()<.101f)continue;
+            for(unsigned j=0;j<3;j++)cut.push_back(neutral.triangles[k+j]);
+        }
+        if(!cut.empty()){
+            parts.push_back({uint32_t(m.ranges.size()),suitMat,neutral.group,13});
+            for(unsigned sample=0;sample<samples;sample++){
+                auto& src=panels[a+sample];check(src.count==neutral.count);
+                auto range=beginPiece();
+                std::vector<unsigned> remap(src.count,~0u),degree(src.count);
+                std::vector<Vec> sum(src.count,Vec(0,0,0));
+                for(size_t k=0;k<cut.size();k+=3)for(unsigned j=0;j<3;j++){
+                    unsigned id=cut[k+j];
+                    for(unsigned t=1;t<3;t++){
+                        sum[id]+=xyz(m.vertices[src.first+cut[k+(j+t)%3]].position);degree[id]++;
+                    }
+                }
+                for(unsigned id:cut){
+                    if(remap[id]==~0u){
+                        auto v=m.vertices[src.first+id];auto sk=m.skin[src.first+id];
+                        Vec p=xyz(v.position),normal=xyz(v.normal);
+                        // Bridge concavities under tension, never relax into the body.
+                        Vec relax=sum[id]/float(degree[id])-p;
+                        float clearance=.002f+std::max(0.f,normal.dot(relax));
+                        p+=normal*clearance;
+                        v.position={p.x(),p.y(),p.z()};v.uv=Surfaces::uv(twill,m.vertices[neutral.first+id].position);
+                        remap[id]=unsigned(m.vertices.size());m.vertices.push_back(v);m.skin.push_back(sk);
+                    }
+                    m.indices.push_back(remap[id]);
+                }
+                finishPiece(range,src.group);
+            }
+        }
+        a+=samples;
+    }
+    // Head-local band and tapered ear shells use the same dimensions as bodyG.
+    parts.push_back({uint32_t(m.ranges.size()),suitMat,0,13});
+    auto band=beginPiece();
+    auto addHead=[&](Vec p,Vec normal){
+        Vertex v{};SkinVertex sk{};sk.joints={3,0,0,0};sk.weights={1,0,0,0};
+        p+=metric*Vec(0,1.688f,-.048f);
+        v.position={p.x(),p.y(),p.z()};v.normal={normal.x(),normal.y(),normal.z()};
+        v.uv=Surfaces::uv(twill,v.position);m.vertices.push_back(v);m.skin.push_back(sk);
+    };
+    auto rings=[&](unsigned rows,unsigned cols,auto vertex){
+        unsigned start=unsigned(m.vertices.size());
+        for(unsigned i=0;i<=rows;i++)for(unsigned j=0;j<cols;j++){
+            vertex(float(i)/rows,6.2831853f*j/cols);
+            if(i){
+                unsigned x=start+(i-1)*cols+j,y=start+(i-1)*cols+(j+1)%cols;
+                for(unsigned id:{x,y,x+cols,y,y+cols,x+cols})m.indices.push_back(id);
+            }
+        }
+    };
+    rings(48,12,[&](float u,float a){
+        float t=3.14159265f*u;
+        Vec n(std::cos(t),std::sin(t),0);
+        Vec radial=n*std::cos(a)+Vec(0,0,std::sin(a));
+        addHead(n*Vec(.089f,.119f,0)*metric+radial*.006f,radial);
+    });
+    for(float side:{-1.f,1.f})rings(16,24,[&](float t,float a){
+        Vec center(side*(.052f+.016f*t),.081f+.060f*t,0);
+        Vec radial(std::cos(a),0,.38f*std::sin(a));
+        addHead(center+radial*(.026f*(1-t)),Vec(std::cos(a),.38f,std::sin(a)/.38f).normalized());
+    });
+    finishPiece(band,0);
     groom.build();
     for(auto& pattern:patterns)pattern.read(take);
     check(!parts.empty());m.skin.resize(m.vertices.size());
@@ -263,7 +358,7 @@ struct Controls {
             int hair=int(bool(pressed&8))-int(bool(pressed&4));
             int outfit=int(bool(pressed&1))-int(bool(pressed&2));
             if(hair){groom.style=(int(groom.style)+8+hair)%8;groom.fresh=true;}
-            if(outfit)kit=1+(int(kit)+11+outfit)%12;
+            if(outfit)kit=1+(int(kit)+12+outfit)%13;
         }else if(poses){
             if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)target=8;
             if(pressed&XINPUT_GAMEPAD_DPAD_UP)target=0;
@@ -279,7 +374,7 @@ struct Controls {
         if(pose!=target && (now>=next || (pressed&15))){
             pose+=target>pose?1:-1;next=now+.095;
         }
-        if(pressed&XINPUT_GAMEPAD_A){kit=kit%12+1;}
+        if(pressed&XINPUT_GAMEPAD_A){kit=kit%13+1;}
 
         if(pressed&XINPUT_GAMEPAD_B){sound.profile=(sound.profile+1)%11;muted=sound.profile==0;}
         if(padPage==1&&(pressed&XINPUT_GAMEPAD_DPAD_UP)){locked=0;brow=0;}
@@ -489,8 +584,8 @@ struct Controls {
             }
             delta[249+k]=at(lockOffset[k])*delta[3];
         }
-        groom.update(root,delta,input.focused?float(dt):0.f,hands);
-        if(live.size()>1+2*channels)textile.tick(kit,pose,delta,root,live);
+        groom.update(root,delta,input.focused?float(dt):0.f,hands,kit==13);
+        if(live.size()>1+2*channels)textile.tick(kit==13?1u:kit,pose,delta,root,live);
         for(int bank=0;bank<2;bank++){
             Vec p=base(bank?0:pose);
             for(int i=0;i<channels;i++){
@@ -506,7 +601,7 @@ struct Controls {
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
         J j={{"asset","Lara20"},{"hairFibres",SocialGroom::scalp},{"hairGuides",SocialGroom::guides},{"groomSegments",SocialGroom::segments},{"browFibres",SocialGroom::brows},{"underarmFibres",SocialGroom::axilla},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"vbdParticles",textile.used},{"outfit",kit==10?"forest-vbd":kit==11?"noel-vbd":kit==12?"classic-vbd":kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+             {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"vbdParticles",textile.used},{"outfit",kit==13?"midnight":kit==10?"forest-vbd":kit==11?"noel-vbd":kit==12?"classic-vbd":kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walk.approach?"approach":talk.active?"travel":walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         for(size_t i=1;i<=2*channels;i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));

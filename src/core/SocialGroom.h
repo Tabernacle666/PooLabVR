@@ -14,6 +14,7 @@ inline unsigned revision=0, resetRevision=0, styleIndex=0;
 inline float simulationStep=0;
 struct Point { float x,y,z,r; };
 inline Point contacts[8]{};
+inline bool catBand=false;
 inline float bodyScale=0;
 inline std::mutex mutex;
 inline std::atomic_bool active{false};
