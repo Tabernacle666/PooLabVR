@@ -14,7 +14,7 @@ inline Tr at(Vec p){return Tr(btQuaternion::getIdentity(),p);}
 // Bare soles to scalp, excluding hair. The shelter floor is at 0.16 m.
 inline constexpr float metric=1.6002f/(1.806f-.0159375f);
 inline Vec base(int pose){return {0,.16f-metric*(.0159375f+.305f*pose/8),5.707f+metric*.383f*pose/8};}
-inline constexpr int countBones=21, channels=43;
+inline constexpr int countBones=21, channels=255;
 inline constexpr int parent[]={-1,0,1,2,0,4,5,1,7,8,0,10,11,1,13,14,3,16,17,18,19};
 inline constexpr const char* names[]={"pelvis","chest","neck","head","thigh.L","shin.L","foot.L","arm.L","forearm.L","hand.L","thigh.R","shin.R","foot.R","arm.R","forearm.R","hand.R","braid1","braid2","braid3","braid4","braid5"};
 inline Vec anchors[9][countBones];

@@ -24,8 +24,7 @@ for o in S.objects:
   o.data.resolution_u=2
   if 'Mèches' in o.name:
    for i,sp in enumerate(list(o.data.splines)):
-    if i%5==4:o.data.splines.remove(sp)
-    else:sp.resolution_u=1
+    sp.resolution_u=1
  if o.name.startswith(('MakeHuman','02 |','03 |')):
   for m in o.modifiers:
    if m.type=='SUBSURF':m.levels=0
@@ -56,11 +55,11 @@ def data(o):
  ob.to_mesh_clear()
  return x,n,f,mi
 palette={'Argile | étude':'b87956','Terre rose':'a64740','Châtain':'301911','Ombre':'1d100e','Reflet':'532e1d','Pupille':'090603','Iris':'6a461b','Porcelaine':'e0dad0','Laiton':'c28f49','Suède':'643e28','Cuir':'372219','Sergé brun':'835131','Ourlet':'633821','Jersey turquoise':'139799','Biais':'096c72','Caoutchouc':'191515','Fil ciré':'ad8156','Langue':'983237','Ivoire':'ebe1cc'}
-out=open('Lara14.bin','wb');out.write(b'L14A')
+out=open('Lara15.bin','wb');out.write(b'L15A')
 # Per-part bindings are shared by every pose and viseme.
 import math
-aux=open('Lara14.rig','wb')
-aux.write(b'R14A')
+aux=open('Lara15.rig','wb')
+aux.write(b'R15A')
 def point(v):
  x,y,z=R.matrix_world@v
  return [-x,z,y]
@@ -88,7 +87,7 @@ from mathutils.kdtree import KDTree
 def weights(o,x):
  ob=o.evaluated_get(b.context.evaluated_depsgraph_get());m=ob.to_mesh()
  names=[binding(g.name) if g.name in P else -1 for g in o.vertex_groups]
- w=np.zeros((len(x),43),'f')
+ w=np.zeros((len(x),45),'f')
  if names:
   for v in m.vertices:
    for g in v.groups:
@@ -137,6 +136,7 @@ def weights(o,x):
     sign=1-2*side
     share(3,38+side,np.exp(-((xx-.073*sign)/.014)**2-((z-1.65)/.017)**2-((y+.037)/.029)**2))
     share(3,40+side,np.exp(-((xx-.042*sign)/.025)**2-((z-1.65)/.023)**2-((y+.118)/.035)**2))
+    share(3,43+side,np.exp(-((xx-.076*sign)/.015)**2-((z-1.698)/.022)**2-((y+.044)/.032)**2))
    jaw=np.clip((1.632-z)/.011,0,1)*np.clip((z-1.568)/.021,0,1)*np.clip((-y-.06)/.043,0,1)
    for source in (3,24,31):
     w[:,42]+=w[:,source]*jaw;w[:,source]*=1-jaw
@@ -176,6 +176,10 @@ for o in S.objects:
  if g==3 or o.name.startswith(('03 |','Ceinture','Passant','Ardillon','Boucle','Piqûre')):g+=8
  D=data(o)
  if o.name.startswith('Eye.'):D[3][:]=0
+ if 'Mèches' in o.name and len(D[0])>62000:
+  for start in range(0,len(D[2]),18000):
+   m=np.arange(len(D[2]));write(g,o,[D],(m>=start)&(m<start+18000))
+  continue
  if g==3 and o.name=='Semelle':print('sole',D[0].min(0))
  full(g,o,[D])
 legs=[];pants=[]
@@ -186,7 +190,7 @@ sit(0)
 
 faces=[];teeth=[];tongue=[]
 keys=body.data.shape_keys.key_blocks
-for j,angle in enumerate([0,.22,.115,.045,.142,.045,.087,0,.045,.12,.028,.05,.315,.205]):
+for j,angle in enumerate([0,.22,.115,.045,.142,.045,.087,0,.045,.12,.028,.05,.425,.205]):
  for i,k in enumerate(keys):k.value=float(i==(1 if j==12 else 3 if j==13 else j) and j!=0)
  rotate('jaw',Quaternion((1,0,0),angle));rotate('tongue03',Quaternion((1,0,0),-.35 if j==9 else 0))
  faces.append(data(body));teeth.append(data(b.data.objects['MakeHuman | Dents']));tongue.append(data(b.data.objects['MakeHuman | Langue']))
@@ -196,6 +200,14 @@ for j,angle in enumerate([0,.22,.115,.045,.142,.045,.087,0,.045,.12,.028,.05,.31
   a=np.exp(-((np.abs(u)-.023)/.012)**2-((h-1.629)/.019)**2)*np.clip((-v-.112)/.025,0,1)
   xx[:,0]+=np.sign(u)*a*(.004 if j==12 else .007)
   xx[:,2]+=a*(.001 if j==12 else .009)
+  if j==12:
+   rim=np.exp(-(u/.026)**4-((h-1.628)/.015)**2)*np.clip((-v-.123)/.02,0,1)
+   xx[:,2]+=rim*np.where(xx[:,2]<1.622,-.004,.002)
+# Six intermediate mouth openings, matching dentition and tongue.
+for seq in (faces,teeth,tongue):
+ for a in np.arange(1,7)/7:
+  A,B=seq[0],seq[12];N=A[1]*(1-a)+B[1]*a
+  seq.append((A[0]*(1-a)+B[0]*a,N/np.maximum(1e-9,np.linalg.norm(N,axis=1)[:,None]),A[2],A[3]))
 for o,D in [(b.data.objects['MakeHuman | Dents'],teeth),(b.data.objects['MakeHuman | Langue'],tongue)]:full(2,o,D)
 x,n,f,_=legs[0]
 def changed(D):return np.any(np.max([np.linalg.norm(d[0]-x,axis=1) for d in D],axis=0)[f]>1e-6,axis=1)
@@ -204,6 +216,26 @@ a0=a
 palette.update(Coton='eeeae1',Lid='bd835f',Cils='281814')
 # Clip the cotton pattern on the rest surface. Barycentric edge points and
 # transferred four-bone weights stay attached across all seated samples.
+# Simulation grids. Store the posed targets and barycentric render bindings.
+panels={}
+def panel(ds,W,first,cols,rows,u,v,mask,skirt=False):
+ u=u[mask]%cols;v=np.clip(v[mask],0,rows-1.00001)
+ i=u.astype(int);j=v.astype(int);a=u-i;d=v-j
+ ids=np.stack([j*cols+i,j*cols+(i+1)%cols,(j+1)*cols+i,(j+1)*cols+(i+1)%cols],axis=1)
+ wt=np.stack([(1-a)*(1-d),a*(1-d),(1-a)*d,a*d],axis=1)
+ if first not in panels:
+  points=[]
+  for row in range(rows):
+   for col in range(cols):
+    du=np.minimum(abs(u-col),cols-abs(u-col))
+    nearest=np.argmin(du**2+(v-row)**2)
+    idx=np.flatnonzero(mask)[nearest]
+    points.append(idx)
+  points=np.array(points)
+  pos=np.stack([ds[min(j,len(ds)-1)][0][points][:,[0,2,1]]*[-1,1,1] for j in range(9)])
+  panels[first]=(pos.astype('<f'),W[points].copy())
+ W[mask,:4]=first+ids
+ W[mask,4:]=np.rint(255*wt)
 def garment(field,group,tag,kit,gap):
  ids={};verts=[];faces2=[];edge=[]
  def add(i,j):
@@ -220,7 +252,7 @@ def garment(field,group,tag,kit,gap):
   for i in range(2,len(poly)):faces2.append([poly[0],poly[i-1],poly[i]])
  F=np.array(faces2);A,B,T=np.array(verts).T;A=A.astype(int);B=B.astype(int);T=T[:,None]
  def interp(x):return x[A]*(1-T)+x[B]*T
- W=np.zeros((len(x),43))
+ W=np.zeros((len(x),45))
  for k in range(4):W[np.arange(len(x)),bodyweights[:,k]]=bodyweights[:,k+4]
  W=interp(W);idx=np.argsort(-W,axis=1)[:,:4];w=np.take_along_axis(W,idx,axis=1)
  skin=np.column_stack((idx,np.rint(255*w/w.sum(1)[:,None]))).astype('u1')
@@ -246,15 +278,9 @@ def garment(field,group,tag,kit,gap):
    folds=.0013*(1+np.sin(280*h+37*np.abs(u)+14*v))
    V+=N*folds[:,None]*np.exp(-((h-(.931 if group else 1.266))/.049)**2)[:,None]
   if tag=='Flanelle':
-   # Cut on the full leg. Keep the gathers in rest coordinates while seated.
    X,Y,Z=interp(x).T
-   ease=np.clip((Z-.136)/.065,0,1)*np.clip((.953-Z)/.095,0,1)
-   gathers=np.exp(-((Z-.214)/.074)**2)+.72*np.exp(-((Z-.56)/.078)**2)
-   plisse=np.sin(85*Z+38*Y+23*np.abs(X)+.7*np.sin(45*Z))
-   loose=.004+ease*(.023+.006*np.sin(85*X+25*Y+6*Z)+gathers*(.006+.004*plisse))
-   loose+=.002*np.cos(339*Z)**2*(1-ease)
-   loose*=np.clip(np.abs(X)/.055,.11,1)
-   V+=N*loose[:,None]
+   folds=np.exp(-((Z-.55)/.07)**2)+np.exp(-((Z-.17)/.054)**2)
+   V+=N*(.0017+.0014*folds*(1+np.sin(166*Z+24*X+31*Y))+.0014*np.exp(-((Z-1.01)/.008)**2))[:,None]
   if tag=='Flanelle':
    # Relax panel interiors away from body topology while keeping the waistband and cuffs.
    interior=np.ones(len(V));interior[rim]=0
@@ -269,6 +295,12 @@ def garment(field,group,tag,kit,gap):
   for k in range(3):np.add.at(normals,F[:,k],cross)
   N=normals/np.maximum(1e-10,np.linalg.norm(normals,axis=1)[:,None])
   ds.append((np.vstack((V,surface[rim]-.0004*N[rim])),np.vstack((N,N[rim])),shell,np.zeros(len(shell),int)))
+ if tag=='Flanelle':
+  X,Y,Z=ds[0][0].T
+  for k in range(2):
+   sign=1 if k else -1
+   u=np.arctan2(X-sign*.092,-Y-.05)*6/(2*np.pi)
+   panel(ds,skin,153+48*k,6,8,u,(.855-Z)*7/.75,(X*sign>0)&(Z<.855))
  write(group+kit,body,ds,np.ones(len(shell),bool),skin,tag)
 u,v,h=x.T;U=np.abs(u)
 arm=np.isin(bodyweights[:,0],[7,8,9,13,14,15])
@@ -288,7 +320,7 @@ garment(low,1,'Coton',4,.0018)
 #garment(np.minimum.reduce([1.034-h,h-(.798+.012*np.clip((U-.058)/.1,0,1)),.176-U,np.where(arms,-.04,.04)]),1,'Sergé brun',8,.0042)
 palette.update(Noel='f3f0ea',Flanelle='f4f0ea')
 #garment(np.minimum.reduce([h-1.227,neckline+.008-h,outer+.006-U,np.where(arm&(h<1.441),-.01,.03)]),0,'Noel',12,.0026)
-garment(np.minimum.reduce([.964-h,h-.105,np.where(arms,-.05,.05),.181-U]),1,'Flanelle',12,.002)
+garment(np.minimum.reduce([1.024-h,h-.105,np.where(arms,-.05,.05),.181-U]),1,'Flanelle',12,.002)
 # Independent pattern meshes from the authored wardrobe, fitted against the posed body.
 from mathutils.bvhtree import BVHTree
 def bodytree(d):return BVHTree.FromPolygons(d[0].tolist(),d[2].tolist(),all_triangles=True)
@@ -311,7 +343,15 @@ def shell(o,ds,kit,tag=None):
  X,N,F,M=ds[0]
  near=np.array([tree.find(p)[1] for p in X])
  W=bodyweights[near].copy()
- if o==short:W=weights(o,X)
+ if o==short:W=weights(o,X) if tag!='Velours' else np.tile(np.array([0,0,0,0,255,0,0,0],'u1'),(len(X),1))
+ if o==crop:
+  # The shoulder seam is anchored to the thorax. Never borrow arm weights.
+  W=weights(o,X)
+  u=np.arctan2(X[:,0],-X[:,1]-.048)*12/(2*np.pi)
+  panel(ds,W,117,12,3,u,(1.353-X[:,2])*2/.117,X[:,2]<1.353)
+ if tag=='Velours':
+  k=np.arange(len(X))
+  panel(ds,W,45,12,6,(k%120)/10,(k//120)*5/28,k>=0)
  print('pattern',o.name,len(X),X.min(0),X.max(0),flush=True)
  write(kit+(len(ds)>1),o,ds,np.ones(len(F),bool),W,tag)
 crop=b.data.objects['01 | Crop top']
@@ -387,5 +427,36 @@ for side in [-1,1]:
    W=np.tile(np.array([27 if upper else 28,0,0,0,255,0,0,0],'u1'),(len(V),1))
    write(0,body,[(np.array(V),np.array(N),np.array(F),np.zeros(len(F),int))],np.ones(len(F),bool),W,'Cils' if lash else 'Lid')
 for d in legs+faces:d[3][:]=0
-write(0,body,legs[:1],~(a0|c));write(1,body,legs,a0);write(2,body,faces,c)
+write(0,body,legs[:1],~(a0|c));write(1,body,legs,a0)
+out.write(bytes([254]));out.close()
+out=open('Lara15.face','wb');out.write(b'F15A')
+write(2,body,faces,c)
+# Tapered temple locks. The scalp roots stay fixed, while the tips
+# are split into four independently lagged groups on either side.
+rng=np.random.default_rng(151)
+for side in (-1,1):
+ X=[];N=[];F=[];W=[]
+ for strand in range(112):
+  layer=strand%3
+  length=rng.uniform(.045,.143)
+  phase=rng.uniform(0,6.28);dx=rng.normal(0,.0025);depth=rng.uniform(-.006,.006)
+  for j in range(15):
+   a=j/14;z=1.749-length*a
+   x=side*(.063+dx+.009*np.sin(4*a+phase)*a+.009*np.sin(2.7*a))
+   y=-.103+depth+.018*a+.006*np.sin(phase+5*a)*a
+   width=(.00036 if strand<28 else .00019)*(1-.91*a)
+   for k in range(3):
+    ang=k*2*np.pi/3;u=np.cos(ang);v=np.sin(ang)
+    X.append([x+u*width,y+v*width,z]);N.append([u,v,0])
+    value=int(255*a*a)
+    W.append([3,249+(0 if side<0 else 3)+layer,0,0,255-value,value,0,0])
+   if j:
+    for k in range(3):
+     a0=len(X)-3+k;b0=len(X)-3+(k+1)%3
+     F.extend([[a0-3,a0,b0],[a0-3,b0,b0-3]])
+ write(0,body,[(np.array(X),np.array(N),np.array(F),np.zeros(len(F),int))],np.ones(len(F),bool),np.array(W,'u1'),'Châtain')
+for start in [45,117,153,201]:
+ pos,W=panels[start]
+ print('grid',start,pos.shape,flush=True)
+ aux.write(pos.tobytes());aux.write(W.tobytes())
 out.write(b'\xff');out.close();aux.close()

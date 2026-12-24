@@ -20,7 +20,10 @@ struct Surfaces {
             float r=noise(x,y),grain=noise(x/4,y/4);
             switch(kind){
             case Skin:return .11f*r+.034f*grain;
-            case Nordic: case Knit:return .26f*std::sin(u+.75f*std::cos(v))+.105f*std::cos(2*v)+.045f*r;
+            case Nordic: case Knit:{
+                float loop=u+.98f*std::cos(v)+.16f*std::sin(.25f*v);
+                return .21f*std::sin(loop)+.068f*std::cos(2*v-loop)+.046f*std::sin(3*loop+v)+.068f*r+.025f*grain;
+            }
             case Hide:return .17f*grain+.17f*r+.08f*std::sin(u*.25f+std::sin(v*.125f));
             case Plaid: case Nap:return .24f*r+.04f*grain;
             case Strand:return .22f*std::sin(2*u+.3f*std::cos(v*.125f))+.16f*noise(x,0);
@@ -56,6 +59,8 @@ struct Surfaces {
                 }else{
                     float h=height(x,y),r=noise(x/3,y/3);
                     float v=.87f+h*.29f+r*.09f;
+                    if(kind==Nordic||kind==Knit)v=.845f+h*.44f+r*.11f+.042f*noise(x/16,y/16);
+                    if(kind==Strand)v=.73f+.26f*noise(x,0)+.14f*noise(x/4,y/128)+.08f*h;
                     if(kind==Nordic||kind==Plaid){
                         float red=.43f,green=.014f,blue=.028f;
                         if(kind==Nordic){
@@ -90,7 +95,7 @@ struct Surfaces {
         int k=Plain;
         switch(rgb){
         case 0xf3f0ea:k=Nordic;m.colorRoughness.w=.83f;break;
-        case 0xf4f0ea:k=Plaid;m.colorRoughness.w=.94f;break;
+        case 0xf4f0ea:k=Nordic;m.colorRoughness.w=.83f;break;
         case 0x753657:case 0xeeeae1:k=Knit;m.colorRoughness.w=.8f;break;
         case 0xbd835f:k=Skin;m.colorRoughness={.57f,.29f,.20f,.51f};break;
         case 0xb87956:k=Skin;m.unlit=62;m.colorRoughness={.58f,.305f,.20f,.49f};m.opticalLayers.w=.065f;break;
@@ -98,7 +103,7 @@ struct Surfaces {
         case 0x139799:case 0x096c72:k=Knit;m.colorRoughness.w=.81f;break;
         case 0x372219:k=Hide;m.colorRoughness.w=.46f;break;
         case 0x302543:case 0x835131:case 0x633821:case 0x643e28:k=Nap;m.colorRoughness.w=.85f;break;
-        case 0x301911:case 0x1d100e:case 0x532e1d:k=Strand;m.colorRoughness.w=.35f;m.opticalLayers.z=.72f;break;
+        case 0x301911:case 0x1d100e:case 0x532e1d:k=Strand;m.colorRoughness.w=.425f;m.opticalLayers.z=.85f;break;
         case 0x6a461b:k=Iris;[[fallthrough]];
         case 0xe0dad0:k=Iris;m.unlit=61;m.colorRoughness={1,1,1,.14f};[[fallthrough]];
         case 0x090603:m.colorRoughness.w=.13f;m.opticalLayers.x=.55f;break;
@@ -108,7 +113,7 @@ struct Surfaces {
             for(int i=0;i<2;i++)if(!maps[k][i]){
                 scene.textures.push_back(tile(k,i!=0));maps[k][i]=uint32_t(scene.textures.size());
             }
-            m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=k==Skin?.53f:.81f;if(k==Iris)m.normal=Invalid;
+            m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=k==Skin?.53f:k==Strand?.59f:.93f;if(k==Iris)m.normal=Invalid;
         }
         return k;
     }
