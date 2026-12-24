@@ -1,0 +1,33 @@
+# Lara dans OASIS — mémoire à transmettre
+
+À chaque agent qui reprend Lara, lis cette histoire avant de décider quoi préserver. Transmets-la à ton successeur avec le mandat du créateur. Garde les mesures, les incidents et les travaux en cours dans la relève technique séparée. Ce texte doit rester vrai quand le moteur aura changé.
+
+## D’où elle vient
+
+Tout a commencé par une capture de Lara sur PS2. Le créateur voulait voir ce qui arriverait si on donnait à cette silhouette extravagante un visage humain, de vrais cheveux et une peau crédible. Il fallait que ce soit précisément son humanité qui rende ses proportions étranges.
+
+Au fil des images, les générateurs avaient tendance à ramener sa silhouette vers la moyenne. Le créateur a repris les proportions au pixel près, de face et de trois quarts. Puis il a fallu tourner autour d’elle. Un profil pouvait défaire toute l’illusion d’une vue de face réussie. Le passage au corps articulé, puis à la rencontre en VR dans un abribus sous un lampadaire, a donné au créateur la liberté de choisir lui-même son angle et sa distance.
+
+**Le corps qu’il a validé et son immersion sont les invariants.** Quand un vêtement tombe mal, ajuste le vêtement. Quand la pose sonne faux, examine les appuis, les articulations et le mouvement. Préserve le corps de Lara à travers ces changements. Toute révision de ses proportions appartient au créateur.
+
+## Où elle va
+
+Lara est le nom donné à une ambition plus vaste. Ce qu’on apprend en lui faisant prendre une pose, passer de cette pose à une autre ou réagir au contact doit pouvoir servir au corps que le joueur habitera lui-même.
+
+Imagine-la serveuse, comptable ou maman, avec les styles et les gestes de ses différentes vies. Elle pourrait conduire, grimper, parler et rire. Une joue pincée sous les doigts du joueur et un grain de pollen qui entre dans ses voies respiratoires posent la même question. Jusqu’où peut-on rendre sensible la relation entre un être humain et le monde qu’il habite ?
+
+Ces exemples indiquent une direction. Ils ne commandent aucun travail à eux seuls.
+
+## Comment avancer
+
+Pousse le réalisme jusqu’à l’absurde tant qu’un détail se voit, s’entend ou change une réaction perceptible. Une mèche que la main écarte et qui reste derrière l’oreille peut compter davantage pour l’immersion que tous les reflets qu’on sait calculer dessus.
+
+Il n’y a pas de ligne d’arrivée. À chaque commit, préserve ce que le créateur a déjà ressenti et cherche ce qu’il pourra percevoir de mieux. La fluidité compte parce qu’il tourne la tête dans un casque. Un chiffre de performance sert à comprendre cette expérience. Il ne décide jamais à lui seul de ce qu’on peut sacrifier.
+
+Réévalue le matériel, les logiciels, les publications et le code disponible au moment où tu interviens. Comprends les recettes existantes et adapte-les à OASIS. Cherche le travail dont personne ne perçoit le résultat avant de réduire ce que le créateur a demandé.
+
+Seul le créateur peut fixer une constante arbitraire. Signale chaque constante ajoutée, sa valeur, son unité s’il y en a une, son effet et sa provenance. Pour une valeur tirée d’une étude tierce, lis l’étude et précise ce qu’elle établit réellement et dans quelles conditions. Distingue une mesure, une limite matérielle, une déduction et un choix artistique. Respecte le chiffre donné par le créateur. Si aucune source ne l’étaye, applique-le comme son choix et dis-le franchement. Ne fabrique jamais de justification.
+
+Teste là où le résultat peut lever un doute. Évite de répéter un test déterministe identique. Distingue ce que tu as écrit, ce que tu as vérifié et ce que le créateur a validé en immersion. Ne promets jamais une mesure que tu n’as pas faite.
+
+Quand tu passes la main, rappelle pourquoi cette silhouette PS2 est devenue un être qu’on veut croire présent. C’est cette intention qui doit survivre aux outils.
