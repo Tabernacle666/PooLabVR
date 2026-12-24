@@ -1,24 +1,41 @@
 #pragma once
 #include "SocialGroom.h"
+#include <nvapi.h>
 #include <cstdio>
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 struct SocialGroomDX {
     using Resource=Microsoft::WRL::ComPtr<ID3D12Resource>;
-    Resource endpoints,upload[3];
+    Resource endpoints,scratch,blas,tlas,instance,upload[3];
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> expand,draw;
+    NVAPI_D3D12_RAYTRACING_GEOMETRY_DESC_EX geom{};
+    NVAPI_D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC_EX bottom{};
+    D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC top{};
     unsigned currentViews=0,currentSamples=0;
+    static void nv(NvAPI_Status status,const char* label){
+        if(status!=NVAPI_OK){
+            char error[160];std::snprintf(error,sizeof error,"Lara RTX LSS %s (NVAPI %d)",label,int(status));
+            DiagnosticLine(error);Fail(error);
+        }
+    }
     static void check(HRESULT hr,const char* label){if(FAILED(hr))Fail(label);}
+    static void write(ID3D12Resource* r,const void* src,size_t size){
+        void* ptr=nullptr;D3D12_RANGE empty{0,0};
+        check(r->Map(0,&empty,&ptr),"Lara RTX upload map");
+        std::memcpy(ptr,src,size);r->Unmap(0,nullptr);
+    }
     template<class Load> void init(ID3D12Device10* dev,Load load,unsigned views,unsigned samples){
         using namespace SocialGroom;
+        nv(NvAPI_Initialize(),"init");
+        NvU32 caps=0;
+        nv(NvAPI_D3D12_GetRaytracingCaps(dev,NVAPI_D3D12_RAYTRACING_CAPS_TYPE_LINEAR_SWEPT_SPHERES,&caps,sizeof caps),"capability check");
+        if(!(caps&NVAPI_D3D12_RAYTRACING_LINEAR_SWEPT_SPHERES_CAP_STANDARD))Fail("Lara requires NVIDIA RTX LSS support");
         D3D12_ROOT_PARAMETER param[5]{};
         for(unsigned i=0;i<5;i++){
             param[i].ParameterType=i==0?D3D12_ROOT_PARAMETER_TYPE_CBV:i==4?D3D12_ROOT_PARAMETER_TYPE_UAV:D3D12_ROOT_PARAMETER_TYPE_SRV;
             param[i].Descriptor.ShaderRegister=i>0&&i<4?i-1:0;
         }
-        param[2].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param[2].Constants={1,0,1};
         D3D12_ROOT_SIGNATURE_DESC desc{5,param,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
         Microsoft::WRL::ComPtr<ID3DBlob> sig;
         check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&sig,nullptr),"Groom root serialization");
@@ -45,8 +62,13 @@ struct SocialGroomDX {
         for(unsigned i=0;i<views;i++)eyes[i]={0,i};
         p.views.data={views,eyes,D3D12_VIEW_INSTANCING_FLAG_NONE};
         D3D12_PIPELINE_STATE_STREAM_DESC stream{sizeof p,&p};
+        NVAPI_D3D12_SET_CREATE_PIPELINE_STATE_OPTIONS_PARAMS opt{};
+        opt.version=NVAPI_D3D12_SET_CREATE_PIPELINE_STATE_OPTIONS_PARAMS_VER;
+        opt.flags=NVAPI_D3D12_PIPELINE_CREATION_STATE_FLAGS_ENABLE_LSS_SUPPORT;
+        nv(NvAPI_D3D12_SetCreatePipelineStateOptions(dev,&opt),"pipeline opt-in");
         auto hr=dev->CreatePipelineState(&stream,IID_PPV_ARGS(&draw));
-        check(hr,"Groom strip pipeline");
+        opt.flags=0;nv(NvAPI_D3D12_SetCreatePipelineStateOptions(dev,&opt),"pipeline reset");
+        check(hr,"Groom LSS pipeline");
         currentViews=views;currentSamples=samples;
         UINT64 bytes=0;
         auto buffer=[&](Resource& dst,UINT64 size,D3D12_RESOURCE_STATES state){
@@ -61,8 +83,36 @@ struct SocialGroomDX {
             bytes+=size;
         };
         for(auto& u:upload)buffer(u,768+sizeof(Point)*nodes,D3D12_RESOURCE_STATE_GENERIC_READ);
-        buffer(endpoints,UINT64(segments+scalp+brows+axilla)*16,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        char line[256];std::snprintf(line,sizeof line,"Lara DX12 strip prebuild guides=%u scalp=%u brow=%u axilla=%u segments=%u requested_bytes=%llu",guides,scalp,brows,axilla,segments,(unsigned long long)bytes);
+        buffer(endpoints,UINT64(segments)*32,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        geom.type=NVAPI_D3D12_RAYTRACING_GEOMETRY_TYPE_LSS_EX;
+        geom.flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
+        auto& g=geom.lss;g.vertexCount=2*segments;g.primitiveCount=segments;
+        g.vertexPositionBuffer={endpoints->GetGPUVirtualAddress(),16};g.vertexPositionFormat=DXGI_FORMAT_R32G32B32_FLOAT;
+        g.vertexRadiusBuffer={endpoints->GetGPUVirtualAddress()+12,16};g.vertexRadiusFormat=DXGI_FORMAT_R32_FLOAT;
+        g.endcapMode=NVAPI_D3D12_RAYTRACING_LSS_ENDCAP_MODE_CHAINED;
+        g.primitiveFormat=NVAPI_D3D12_RAYTRACING_LSS_PRIMITIVE_FORMAT_LIST;
+        auto& input=bottom.inputs;input.type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
+        input.numDescs=1;input.pGeometryDescs=&geom;input.geometryDescStrideInBytes=sizeof geom;
+        input.flags=NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD_EX;
+        NVAPI_GET_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO_EX_PARAMS query{};
+        query.version=NVAPI_GET_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO_EX_PARAMS_VER;
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO bi{},ti{};
+        query.pDesc=&input;query.pInfo=&bi;
+        nv(NvAPI_D3D12_GetRaytracingAccelerationStructurePrebuildInfoEx(dev,&query),"BLAS size");
+        if(!bi.ResultDataMaxSizeInBytes)Fail("Empty LSS BLAS");
+        buffer(blas,bi.ResultDataMaxSizeInBytes,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+        bottom.destAccelerationStructureData=blas->GetGPUVirtualAddress();
+        D3D12_RAYTRACING_INSTANCE_DESC inst{};inst.Transform[0][0]=inst.Transform[1][1]=inst.Transform[2][2]=1;
+        inst.AccelerationStructure=bottom.destAccelerationStructureData;inst.InstanceMask=255;
+        buffer(instance,sizeof inst,D3D12_RESOURCE_STATE_GENERIC_READ);write(instance.Get(),&inst,sizeof inst);
+        top.Inputs.Type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL;
+        top.Inputs.NumDescs=1;top.Inputs.InstanceDescs=instance->GetGPUVirtualAddress();
+        dev->GetRaytracingAccelerationStructurePrebuildInfo(&top.Inputs,&ti);
+        buffer(tlas,ti.ResultDataMaxSizeInBytes,D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE);
+        buffer(scratch,std::max(bi.ScratchDataSizeInBytes,ti.ScratchDataSizeInBytes),D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        top.DestAccelerationStructureData=tlas->GetGPUVirtualAddress();
+        top.ScratchAccelerationStructureData=bottom.scratchAccelerationStructureData=scratch->GetGPUVirtualAddress();
+        char line[256];std::snprintf(line,sizeof line,"Lara RTX LSS prebuild guides=%u scalp=%u brow=%u axilla=%u segments=%u requested_bytes=%llu",guides,scalp,brows,axilla,segments,(unsigned long long)bytes);
         DiagnosticLine(line);
     }
     bool logged=false;
@@ -97,23 +147,22 @@ struct SocialGroomDX {
             b.Transition.StateAfter=writing?D3D12_RESOURCE_STATE_UNORDERED_ACCESS:read;
             l->ResourceBarrier(1,&b);
         };
+        auto sync=[&](){D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;l->ResourceBarrier(1,&b);};
         l->SetComputeRootSignature(root.Get());l->SetPipelineState(expand.Get());
         l->SetComputeRootShaderResourceView(1,u->GetGPUVirtualAddress()+768);
         l->SetComputeRootUnorderedAccessView(4,endpoints->GetGPUVirtualAddress());
         l->Dispatch((segments+127)/128,1,1);transition(false);
+        NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS b{};
+        b.version=NVAPI_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_EX_PARAMS_VER;b.pDesc=&bottom;
+        nv(NvAPI_D3D12_BuildRaytracingAccelerationStructureEx(l,&b),"record LSS BLAS");
+        sync();l->BuildRaytracingAccelerationStructure(&top,0,nullptr);sync();
         l->OMSetRenderTargets(1,&color,FALSE,&depth);l->SetGraphicsRootSignature(root.Get());l->SetPipelineState(draw.Get());
         l->SetGraphicsRootConstantBufferView(0,u->GetGPUVirtualAddress());
+        l->SetGraphicsRootShaderResourceView(2,tlas->GetGPUVirtualAddress());
         l->SetGraphicsRootShaderResourceView(3,endpoints->GetGPUVirtualAddress());
-        l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        l->SetGraphicsRoot32BitConstant(2,0,0);
-        l->DrawInstanced(34,120000,0,0);
-        l->SetGraphicsRoot32BitConstant(2,1,0);
-        l->DrawInstanced(82,30000,0,0);
-        l->SetGraphicsRoot32BitConstant(2,2,0);
-        l->DrawInstanced(10,brows+axilla,0,0);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        transition(true);
-        if(!logged){DiagnosticLine("Lara DX12 strip dispatch + stereo draw recorded");logged=true;}
+        l->DrawInstanced(3,1,0,0);transition(true);sync();
+        if(!logged){DiagnosticLine("Lara RTX LSS dispatch + stereo draw recorded");logged=true;}
     }
 };
 }

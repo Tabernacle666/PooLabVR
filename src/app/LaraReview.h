@@ -92,11 +92,10 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         }
         bool simulated=bindings&&(((kit==2||kit==3)&&(nv==23716||nv==15696))||
             (kit==3&&nv==5879)||(kit==9&&(nv==8970||nv==4743)));
-        if(kit==9&&nv==4743)++sleeve;
-        if(simulated&&kit!=9){
-
+        if(simulated){
+            unsigned start=nv==4743?2990+(sleeve++/2)*1581:0;
             for(unsigned i=0;i<nv;i++){
-                unsigned id=nv==5879?11858+i:nv==15696?trim[i]:i%11858;
+                unsigned id=kit==9?start+i/3:nv==5879?11858+i:nv==15696?trim[i]:i%11858;
                 check(id<Textile::capacity);
                 skin[i].joints1={0,0,0,Textile::first+id};
                 skin[i].weights1={0,0,0,-22.f};
@@ -115,66 +114,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             MeshRange r{};
             r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
             r.firstMeshlet=uint32_t(m.meshlets.size());
-            if(kit==9&&(nv==8970||nv==4743)){
-                // Reuse only the original fitting landmarks. Build connected relief
-                // with eyelets and contrasting ribbed collar, cuffs and hem.
-                const int rows=nv==8970?17:24,cols=nv==8970?46:17;
-                const int steps=4*rows-3;
-                const unsigned baseId=nv==8970?0:782+((sleeve-1)/2)*408;
-                const bool rib=code==0xd8c5a0;
-                auto knot=[&](int c0,int y0){
-                    int i=((c0+cols)%cols*steps+4*y0)*3;
-                    Vec sum(0,0,0);
-                    for(int t=0;t<3;t++){
-                        int16_t p[3];std::memcpy(p,data.data()+9*(i+t),6);
-                        sum+=Vec(p[0],p[1],p[2]);
-                    }
-                    return sum*(metric/48000.f);
-                };
-                auto smooth=[&](int c0,int y0){
-                    return knot(c0,y0)*.75f+(knot(c0-1,y0)+knot(c0+1,y0))*.125f;
-                };
-                auto border=[&](int y0){return y0<(rows==17?1:2)||y0>=rows-2;};
-                constexpr int S=6;
-                const int stride=(rows-1)*S+1;
-                for(int x=0;x<=cols*S;x++)for(int y=0;y<stride;y++){
-                    int col=x/S%cols,row=std::min(rows-2,y/S);
-                    float u=(x%S)/float(S),v=float(y-row*S)/S;
-                    Vec a=smooth(col,row),b=smooth(col+1,row);
-                    Vec c0=smooth(col,row+1),d=smooth(col+1,row+1);
-                    Vec n=(c0-a).cross(b-a);n.safeNormalize();
-                    Vec point=a.lerp(b,u).lerp(c0.lerp(d,u),v);
-                    float wave=6.2831853f*(u-.5f);
-                    float phase=6.2831853f*v-3.6f*std::abs(2*u-1);
-                    float relief=.0015f*std::cos(wave*2);
-                    if(!border(row))relief+=.0024f*std::sin(phase)*std::sin(3.14159265f*v);
-                    point+=n*(.0055f+relief);
-                    Vertex vertex{};
-                    vertex.position={point.x(),point.y(),point.z()};
-                    vertex.uv={x/(8.f*S),y/(8.f*S)};
-                    m.vertices.push_back(vertex);
-                    auto binding=skin[3*((col+(u>=.5f))%cols*steps+4*(row+(v>=.5f)))];
-                    if(simulated){
-                        unsigned left=Textile::first+baseId+col*rows+row;
-                        unsigned right=Textile::first+baseId+((col+1)%cols)*rows+row;
-                        binding.joints1={left,right,left+1,right+1};
-                        binding.weights1={-(1-u)*(1-v),-u*(1-v),-(1-u)*v,-23.f-u*v};
-                    }
-                    m.skin.push_back(binding);
-                    if(x==cols*S||y==stride-1||border(row)!=rib)continue;
-                    if(!rib&&x%S>=2&&x%S<4&&y%S>=2&&y%S<4)continue;
-                    uint32_t i=r.firstVertex+x*stride+y;
-                    for(auto id:{i,i+1,i+stride,i+stride,i+1,i+stride+1})m.indices.push_back(id);
-                }
-                auto pos=[&](int x,int y){
-                    auto p=m.vertices[first+((x+cols*S)%(cols*S))*stride+std::clamp(y,0,stride-1)].position;
-                    return Vec(p.x,p.y,p.z);
-                };
-                for(int x=0;x<=cols*S;x++)for(int y=0;y<stride;y++){
-                    Vec n=(pos(x,y+1)-pos(x,y-1)).cross(pos(x+1,y)-pos(x-1,y));n.safeNormalize();
-                    m.vertices[first+x*stride+y].normal={n.x(),n.y(),n.z()};
-                }
-            }else{
             for(size_t k=0;k<data.size();k+=9){
                 int16_t p[3];int8_t n[3];
                 std::memcpy(p,data.data()+k,6);std::memcpy(n,data.data()+k+6,3);
@@ -228,7 +167,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 idx.resize(written);
             }
             for(auto i:idx)m.indices.push_back(r.firstVertex+i);
-            }
             FinishRange(m,r);m.ranges.push_back(r);m.motions.push_back({0u,group==3?uint32_t(channels):0u,simulated?Textile::first+Textile::capacity:uint32_t(channels)});m.deformations.emplace_back();
         }
     }

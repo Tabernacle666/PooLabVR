@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 namespace OASIS::Social::Review {
-enum Fabric { Skin, Knit, Hide, Nap, Strand, Iris, Nordic, Plaid, Denim, Splash, Wool, Plain };
+enum Fabric { Skin, Knit, Hide, Nap, Strand, Iris, Nordic, Plaid, Denim, Splash, Plain };
 // Linear detail maps. Coordinates use the undeformed reference sample of each part.
 struct Surfaces {
     uint32_t maps[Plain][2]{};
@@ -30,11 +30,6 @@ struct Surfaces {
             float r=noise(x,y),grain=noise(x/4,y/4);
             switch(kind){
 
-            case Wool:{
-                float across=std::abs((int(x%64)-31.5f)/32.f);
-                float loop=.09817477f*y-3.6f*across;
-                return .65f*std::sin(loop)+.13f*std::sin(9*loop+.8f*std::sin(u))+.19f*r;
-            }
             case Splash: case Nordic: case Knit:{
                 float loop=u+.98f*std::cos(v)+.16f*std::sin(.25f*v);
                 return .21f*std::sin(loop)+.068f*std::cos(2*v-loop)+.046f*std::sin(3*loop+v)+.068f*r+.025f*grain;
@@ -110,7 +105,7 @@ struct Surfaces {
                         t.bytes.insert(t.bytes.end(),{channel(red*v),channel(green*v),channel(blue*v),channel(1)});
                         continue;
                     }
-                    if(kind==Skin)v=.93f+ .012f*noise(x/24,y/24)+h*.39f+.024f*noise(x/64,y/64);
+                    if(kind==Skin)v=.93f+.035f*std::sin(x*.0490874f+2*std::sin(y*.0245437f))+h*.39f+.024f*noise(x/64,y/64);
                     if(kind==Iris)v=.74f+.23f*std::sin(110.f*std::atan2(float(y)-256,float(x)-256))+.12f*r;
                     t.bytes.insert(t.bytes.end(),{channel(v),channel(v+(kind==Skin?r*.045f:0)),channel(v),channel(1)});
                 }
@@ -123,7 +118,7 @@ struct Surfaces {
         int k=Plain;
         switch(rgb){
         case 0xfa2385:k=Splash;m.colorRoughness={1,1,1,.31f};m.opticalLayers.x=.27f;break;
-        case 0x204337:case 0xd8c5a0:k=Wool;m.colorRoughness.w=.89f;break;
+        case 0x204337:case 0xd8c5a0:k=Knit;m.colorRoughness.w=.89f;break;
         case 0xda997a:m.colorRoughness.w=.61f;break;
         case 0xe5bab0:case 0x138081:case 0x9e2235:case 0x69405a:case 0xe1d6cb:
         case 0x183567:case 0xed3379:case 0x79233d:case 0x27523f:
@@ -153,7 +148,7 @@ struct Surfaces {
         case 0xe0dad0:k=Iris;m.unlit=61;m.colorRoughness={1,1,1,.086f};[[fallthrough]];
         case 0x090603:m.colorRoughness.w=.093f;m.opticalLayers.x=.79f;break;
         }
-        if(k==Wool||k==Denim||k==Knit||k==Nordic||k==Plaid||k==Nap)m.unlit=63;
+        if(k==Denim||k==Knit||k==Nordic||k==Plaid||k==Nap)m.unlit=63;
         if(k!=Plain){
             for(int i=0;i<2;i++)if(!maps[k][i]){
                 scene.textures.push_back(tile(k,i!=0));maps[k][i]=uint32_t(scene.textures.size());

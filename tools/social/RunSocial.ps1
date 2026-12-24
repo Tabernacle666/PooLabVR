@@ -36,11 +36,6 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         }
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
-        if ($cloth) {
-            Write-Host "DX12 strand strips | VBD exit snapshot"
-            Get-Content -LiteralPath "$log.log" -Tail 24 -ErrorAction SilentlyContinue
-            Get-Content -LiteralPath "$log.err" -Tail 16 -ErrorAction SilentlyContinue
-        }
         Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | ForEach-Object { Write-Host $_ }
         Write-Host "SOCIAL GPU exit=$code log=$env:OASIS_SOCIAL_GPU_LOG"
         exit $code

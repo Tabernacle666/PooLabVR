@@ -930,12 +930,6 @@ void DeformMain(uint3 id:SV_DispatchThreadID) {
             // Social cloth stores a post-skin displacement in a translation-only binding.
             if(skin.weights1.w==-22.0 && skin.joints1.w<motion.binding.z)
                 position+=mul(float4(0,0,0,1),bones[motion.binding.y+skin.joints1.w].transform).xyz;
-            if(skin.weights1.w<=-23.0 && skin.joints1.w<motion.binding.z){
-                float4 stitch=-skin.weights1;
-                stitch.w-=23.0;
-                [unroll]for(uint j=0;j<4;j++)
-                    position+=stitch[j]*mul(float4(0,0,0,1),bones[motion.binding.y+skin.joints1[j]].transform).xyz;
-            }
             v.position=position;v.normal=normalize(normal);
         }else{v.position=mul(float4(v.position,1),motion.transform).xyz;v.normal=normalize(mul(float4(v.normal,0),motion.normalTransform).xyz);}
     }else{

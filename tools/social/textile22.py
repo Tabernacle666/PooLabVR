@@ -25,15 +25,13 @@ def fabric(data,kit):
     panels=[]
     for g,v,X,W,I in data:
         if kit==10 and g==36 and v!=17339:
-            rows=17 if v==8970 else 24
-            # One point per stitch. Intermediate yarn turns are not sheet edges.
-            X=X.reshape(1,-1,3,3).mean(2).reshape(1,-1,4*rows-3,3)[:,:,::4,:]
-            X=(.75*X+.125*(np.roll(X,1,1)+np.roll(X,-1,1))).reshape(1,-1,3)
-            W=W[::3].reshape(-1,4*rows-3,8)[:,::4,:].reshape(-1,8)
-            v=len(W)*3
+            rows=65 if v==8970 else 93
             grid=np.arange(v//3).reshape(-1,rows)
             a=grid[:,:-1].flatten(); b=np.roll(grid,-1,0)[:,:-1].flatten()
             I=np.vstack((np.stack((a,b,b+1),1),np.stack((a,b+1,a+1),1)))
+            X=X.reshape(1,-1,3,3).mean(2); W=W[::3]
+            # Smooth the yarn path for the load-bearing sheet.
+            X[:,1:-1]=(X[:,:-2]+2*X[:,1:-1]+X[:,2:])*0.25
         elif (kit,g) in [(11,12),(12,8)]:
             X=X[:,:11858]; W=W[:11858]; I=I[I.max(1)<11858]
         elif kit!=11 or g!=13: continue
@@ -144,8 +142,8 @@ class Outfit:
             y=x[0,:,1]
             pin=y>1.31
             if g==13: pin=y>.88
-            if g==36 and len(w)==408: pin|=y<.94
-            limits.append(np.where(pin,.002,.016 if kit==10 else .019))
+            if g==36 and len(w)==1581: pin|=y<.94
+            limits.append(np.where(pin,.002,.041 if kit==10 else .019))
         self.limits=wp.array(np.concatenate(limits),dtype=float)
         self.n=len(self.prev)
         print('VBD ready',kit,self.n,wp.get_device(),flush=True)
