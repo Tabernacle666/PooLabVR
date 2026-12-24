@@ -57,6 +57,48 @@ struct Groom {
         }
         return sum>0?p/sum:root+v.p;
     }
+    // Exact closest point on an anatomical triangle, including edges and vertices.
+    static Vec closestAnatomyPoint(const Vec& p,const Vec& a,const Vec& b,const Vec& c){
+        const Vec ab=b-a,ac=c-a,ap=p-a;
+        const float d1=ab.dot(ap),d2=ac.dot(ap);
+        if(d1<=0&&d2<=0)return a;
+        const Vec bp=p-b;
+        const float d3=ab.dot(bp),d4=ac.dot(bp);
+        if(d3>=0&&d4<=d3)return b;
+        const float vc=d1*d4-d3*d2;
+        if(vc<=0&&d1>=0&&d3<=0)return a+ab*(d1/(d1-d3));
+        const Vec cp=p-c;
+        const float d5=ab.dot(cp),d6=ac.dot(cp);
+        if(d6>=0&&d5<=d6)return c;
+        const float vb=d5*d2-d1*d6;
+        if(vb<=0&&d2>=0&&d6<=0)return a+ac*(d2/(d2-d6));
+        const float va=d3*d6-d5*d4;
+        if(va<=0&&d4-d3>=0&&d5-d6>=0)
+            return b+(c-b)*((d4-d3)/((d4-d3)+(d5-d6)));
+        const float sum=va+vb+vc;
+        if(sum==0)return a;
+        return a+ab*(vb/sum)+ac*(vc/sum);
+    }
+    struct AnatomySurface {
+        Vec point{0,0,0},normal{0,0,0};
+        float distance2=0;
+        bool valid=false;
+    };
+    // Reference query for offline field construction; not called per strand.
+    AnatomySurface nearestAnatomy(const Vec& p) const {
+        AnatomySurface result;
+        for(const auto& t:anatomy){
+            const Vec& a=t.v[0].p;const Vec& b=t.v[1].p;const Vec& c=t.v[2].p;
+            Vec n=(b-a).cross(c-a);
+            if(n.length2()==0)continue;
+            Vec q=closestAnatomyPoint(p,a,b,c);
+            float d=(p-q).length2();
+            if(!result.valid||d<result.distance2){
+                result.point=q;result.normal=n.normalized();result.distance2=d;result.valid=true;
+            }
+        }
+        return result;
+    }
     void sampleSkin(const unsigned char* data,const std::vector<uint16_t>& idx){
         auto vertex=[&](unsigned k){
             int16_t v[3];std::memcpy(v,data+9*k,6);
