@@ -261,7 +261,13 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
             }
             if(reset&&tied==0&&j*ds<.11&&start.y>.52){
                 float fade=(1-j*ds/.11)*saturate((start.y-.52)*3);
-                d+=float3(-start.x,0,.84+abs(start.x))*fade*.92;
+                // Parting uses the existing side-head landmark as a scale.
+                float partG=(.089-.074)/.089;
+                float sideG=start.x<partG?-1.:1.;
+                float3 normalG=safeG(prev/(radii*radii),-down);
+                float3 brushG=float3(sideG,0,.84+abs(start.x));
+                brushG-=normalG*dot(brushG,normalG);
+                d=lerp(d,safeG(brushG,d),fade);
             }
             x=prev+safeG(d,down)*ds;
             float3 freeG=x;
