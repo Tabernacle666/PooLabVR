@@ -269,7 +269,7 @@ template<TourRig Kind> class CanadaSession {
             m.x=m.z=0.;
         }
         if(driver.AutoStep(road,d,dt,reverse,contact)){
-            // Assisted travel still owns its lane and time multiplier.
+            // The pilot guides the lane. The tyre solver supplies longitudinal speed.
             m.yawRate=m.lateralMps=0.;
             if(!d.speed)ResetGTContact();
             return;
@@ -447,15 +447,19 @@ public:
         }
         rider.StartSeated();camera.Anchor(raw);Animate(0.);
     }
+    void ParkTruck(WorldPoint p,WorldPoint heading) requires(truck){
+        Relocate(float(p.x),float(p.z),0.f);
+        Locate(p);
+        d.yaw=std::atan2(EarthGeo::Dot(heading,road.right),EarthGeo::Dot(heading,road.forward));
+        if(!Mounted())rider.StartParked();
+        Animate(0.);
+    }
     void ParkAtCut() requires(truck){
         constexpr auto layer=BridgeTrial::Layer::WestCut;
         const auto& body=road.surface.body;
         const BridgeTrial::Frame frame(body,layer);
         const auto p=body.center+frame.Point(BridgeTrial::LocalX(layer,BridgeTrial::TruckS),BridgeTrial::TruckZ);
-        Relocate(float(p.x),float(p.z),0.f);
-        Locate(p);
-        d.yaw=std::atan2(EarthGeo::Dot(frame.east,road.right),EarthGeo::Dot(frame.east,road.forward));
-        if(!Mounted())rider.StartParked();
+        ParkTruck(p,frame.east);
         lit=true;
         Animate(0.);
     }
@@ -466,7 +470,7 @@ public:
     uint32_t RoadRoot()const{return root;}
     uint32_t RoadLamp()const{return Invalid;}
     const RiderCamera& ViewAnchor()const{return camera;}
-    double ViewSpeed()const{return boat?spx.Speed():d.speed*driver.factor;}
+    double ViewSpeed()const{return boat?spx.Speed():d.speed;}
     WorldPoint WorldSeat()const{
         const auto p=TransformDirection(Driver(),Rotation());
         return RoadOrigin()+WorldPoint{p.x,p.y,p.z};

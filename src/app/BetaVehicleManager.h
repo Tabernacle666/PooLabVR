@@ -108,15 +108,16 @@ class BetaVehicleManager {
         std::unique_ptr<VehicleLab::VehicleEngineAudio> audio_;
         uint32_t identity_{};
         VehicleLab::TyreWarmth warmth_{};
+        std::optional<VehicleLab::RoadPose> home_;
         XMFLOAT3 parking_{};
         float parkingYaw_{};
         const BuildingCampus* building_{};
         NativeMudTerrain* activeSoil_{};
     public:
-        Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false)
+        Model(SceneData& scene,const BuildingCampus& building,XMFLOAT3 site,const wchar_t* env,uint32_t identity,const VehicleLab::BigRedTuning& tuning,bool night=false,std::optional<VehicleLab::RoadPose> home=std::nullopt)
             :source_(LoadVehicle(env,instanceNodes_)),session_(source_,EarthFreeRoam()?XMFLOAT4{building.LodExtent().x,building.LodExtent().y,building.LodExtent().z,30000.f}:building.LodExtent(),false,&building,
               [](const void* p,XMFLOAT3 pos){return static_cast<const BuildingCampus*>(p)->GroundHeight(pos);}),
-              identity_(identity),parking_(site),parkingYaw_(building.MudExperiment()?building.MudExperiment()->ParkingYaw():0.f),building_(&building){
+              identity_(identity),home_(home),parking_(site),parkingYaw_(building.MudExperiment()?building.MudExperiment()->ParkingYaw():0.f),building_(&building){
             if constexpr(requires{session_.BindTuning(tuning);})session_.BindTuning(tuning);
             if constexpr(requires{session_.BindSurface(building.Territory().Body(),building.LodExtent().w);})
                 if(!building.MudExperiment())session_.BindSurface(building.Territory().Body(),building.LodExtent().w);
@@ -159,6 +160,19 @@ class BetaVehicleManager {
         }
         Session& Vehicle(){return session_;}
         void ResetParking()override{
+            if(home_){
+                const auto& pose=*home_;
+                if constexpr(std::is_same_v<Session,VehicleLab::CanadaSession<VehicleLab::TourRig::F190>>){
+                    session_.ParkTruck(building_->Territory().Body().center+pose.radial,KenogamiSurvey::BankRight(pose.right,pose.radial));
+                }else if constexpr(std::is_same_v<Session,VehicleLab::BikeSession>){
+                    session_.ParkBike(pose);
+                }else if constexpr(std::is_same_v<Session,VehicleLab::BigRedSession>){
+                    session_.Relocate(0.f,0.f,0.f,&pose);
+                }else if constexpr(std::is_same_v<Session,VehicleLab::MunicipalSession>||std::is_same_v<Session,VehicleLab::FourTraxSession>){
+                    if(!(session_.Mounted()?session_.RestoreParking(pose):session_.AwaitRider(pose)))Fail("Montreal parking");
+                }
+                return;
+            }
             if constexpr(std::is_same_v<Session,VehicleLab::CanadaSession<VehicleLab::TourRig::F190>>){
                 if(BridgeTrial::enabled){session_.ParkAtCut();return;}
             }
@@ -379,8 +393,13 @@ class BetaVehicleManager {
     Canada::Roadside services_;
     WorldPoint centre_{};
     std::vector<SceneLight> departureLights_,arrivalLights_;
-    struct Parked {RenderObject object;WorldPoint anchor;};
-    std::vector<Parked> lot_;
+    VehicleLab::RoadPose MontrealBay(double offset)const{
+        const auto id=Canada::network.checks.back().index;
+        const auto p=Canada::Spine()[id].p,up=Canada::UnitVector(p);
+        const auto side=Canada::Across(Canada::Axis(id),up);
+        const auto normal=Canada::UnitVector(p+Canada::Across(up,side)*offset-side*24.);
+        return {normal*Planet::Radius,KenogamiSurvey::BankRight(normal,side),0.};
+    }
     WorldPoint arrival_{};
     void Christmas(SceneData& scene,const PlanetSurface& surface){
         if(Canada::network.checks.empty())return;
@@ -393,29 +412,6 @@ class BetaVehicleManager {
             return surface.RadialContact(q).value_or(q);
         };
         arrival_=place(0.,-20.);
-        // Display rigs only. Upload one lightweight, static copy of each
-        // model and submit none of them outside the Montreal approach.
-        auto models=LoadSceneGLTF(AssetPath(L"earth/noel.glb"),false,true);
-        const auto first=scene.objects.size();
-        const auto offsets=AppendLiveRig(scene,models);
-        scene.objects.resize(first);
-        const auto row=[](WorldPoint a){return XMVectorSet(float(a.x),float(a.y),float(a.z),0.f);};
-        const XMMATRIX basis(row(along),row(up),row(side),XMVectorSet(0,0,0,1));
-        XMFLOAT4 orientation{};
-        XMStoreFloat4(&orientation,XMQuaternionRotationMatrix(basis));
-        constexpr double positions[]={-18.,-8.,0.,7.,14.};
-        for(auto object:models.objects){
-            const auto node=models.meshes.motions.at(object.mesh).node;
-            const auto& name=models.nodeNames.at(node);
-            if(name.size()<5||name.substr(0,4)!="park"||name[4]<'0'||name[4]>'4')Fail("Invalid Montreal display");
-            const int bay=name[4]-'0';
-            object.mesh+=offsets.mesh;object.material+=offsets.material;
-            object.id=0x66000000u|object.mesh;
-            object.flags=(object.flags|DynamicObject|NoCollision)&~uint32_t(DeformedObject);
-            object.current.p={};object.current.q=orientation;object.previous=object.current;
-            scene.meshes.motions[object.mesh].node=Invalid;
-            lot_.push_back({object,place(positions[bay],-24.)});
-        }
         for(int j=0;j<5;++j){
             const auto q=place(-24.+12.*j,-29.)+up*6.8;
             SceneLight lamp{};lamp.id=0x64199500u+unsigned(j);
@@ -455,7 +451,7 @@ class BetaVehicleManager {
         const auto inUse=[&](Slot* slot){
             return slot&&slot->visible&&(slot==rider_||(slot->SeatPosition()-eye).Length()<45.);
         };
-        services_.Update(p,!watercraft_||inUse(watercraft_),true,true);
+        if(watercraft_)services_.Update(p,inUse(watercraft_),true,true);
         if(watercraft_){
             watercraft_->visible=services_.boat.has_value();
             if(services_.boat&&(!old.boat||(services_.boat->p-old.boat->p).Length()>.01))
@@ -563,7 +559,7 @@ class BetaVehicleManager {
         const auto key=[](int k){return int((GetAsyncKeyState(k)&0x8000)!=0);};
         look_.Step(dt,bearing,slope,rider_->ViewSpeed(),stick.x+key(VK_RIGHT)-key(VK_LEFT),
                    stick.y+key(VK_UP)-key(VK_DOWN));
-        if(exterior_||BridgeTrial::enabled)return;
+        if(exterior_||BridgeTrial::enabled||!RiderGT())return;
         // Orient the virtual anchor toward the world horizon. Real head motion
         // still composes on top. The seat translation follows the chassis.
         const auto axis=[](WorldPoint v){return XMVectorSet(float(v.x),float(v.y),float(v.z),0);};
@@ -582,7 +578,6 @@ class BetaVehicleManager {
     Slot* spx_{};
     Slot* workQuad_{};
     VehicleLab::BigRedTuning workQuadTuning_{VehicleLab::FactoryFourTrax};
-    bool fourTrax_{};
     unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
@@ -625,7 +620,6 @@ public:
         :flora_(flora),bigRedSpawn_(Spawn(building,flora,player)),mud_(building.MudExperiment()),mudSites_(building.MudSites()){
         if(BridgeTrial::enabled){
             centre_=building.Territory().Body().center;
-            fourTrax_=true;
             bigRedTuning_=VehicleLab::FactoryFourTrax;
             auto quad=std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night);
             quad_=quad.get();slots_.push_back(std::move(quad));
@@ -643,11 +637,21 @@ public:
             const XMFLOAT3 bay{float(p.x),float(p.y),float(p.z)};
             auto gt=std::make_unique<Model<Pomona>>(scene,building,bay,L"OASIS_GT94_GLB",4u,bigRedTuning_,night);
             pomona_=gt.get();slots_.push_back(std::move(gt));
+            if(Canada::touring&&!Canada::network.checks.empty()){
+                // Leave the loader's right-hand tool rack a clear bay at -12 m.
+                slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,bay,L"OASIS_BIKE_GLB",1u,bikeTuning_,night,MontrealBay(18.)));
+                slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bay,L"OASIS_BIGRED_GLB",3u,bigRedTuning_,night,MontrealBay(11.)));
+                auto quad=std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bay,L"OASIS_FOURTRAX_GLB",0u,workQuadTuning_,night,MontrealBay(4.));
+                quad_=quad.get();slots_.push_back(std::move(quad));
+                auto machine=std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,bay,L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night,MontrealBay(-20.));
+                municipal_=machine.get();slots_.push_back(std::move(machine));
+                auto truck=std::make_unique<Model<ShortFrame>>(scene,building,bay,L"OASIS_F190_GLB",5u,bigRedTuning_,night,MontrealBay(-4.));
+                shortFrame_=truck.get();slots_.push_back(std::move(truck));
+            }
             DiagnosticLine("GT94 ready: Canada\r\n");
         }else{
             // Legacy non-planet laboratory keeps its own controls and assets.
             if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
-                fourTrax_=true;
                 bigRedTuning_=VehicleLab::FactoryFourTrax;
                 auto quad=std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night);
                 quad_=quad.get();slots_.push_back(std::move(quad));
@@ -696,7 +700,7 @@ public:
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
     VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2||slots_[1].get()==spx_||slots_[1].get()==municipal_?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
-    VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
+    VehicleLab::BigRedTelemetry BigRedState()const{return rider_?rider_->BigRedState():slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     void ReleaseForRespawn(){
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
@@ -722,7 +726,7 @@ public:
         return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
-    bool RiderFourTrax()const{return fourTrax_&&rider_&&(rider_==slots_.front().get()||rider_==workQuad_);}
+    bool RiderFourTrax()const{return rider_&&(rider_==quad_||rider_==workQuad_);}
     bool RiderMunicipal()const{return municipal_&&rider_==municipal_;}
     bool OnTunnelRoad()const{
         return BridgeTrial::enabled&&((RiderMunicipal()&&municipal_->Vehicle().OnTunnelRoad())||
@@ -823,7 +827,7 @@ public:
                 if(!was){boardFrom_=walking;boardOrigin_=walkingOrigin;}
                 rider_=target;owns=true;
                 if(!seated)look_={};
-                if((RiderGT()||BridgeTrial::enabled)&&target->Seated()&&raw&&frame.focused){
+                if((RiderGT()||Canada::touring||BridgeTrial::enabled)&&target->Seated()&&raw&&frame.focused){
                     UpdateView(frame,out,seated?viewDt:0.);
                     lastView_=frame.targetDisplayTime;
                 }else lastView_=0;
@@ -876,11 +880,7 @@ public:
             if(!self.departureLights_.empty()){
                 const auto h=frame.head.p;
                 const auto eye=WorldPoint{h.x,h.y,h.z}+frame.headResidual;
-                if(!self.lot_.empty()&&(eye-self.arrival_).Length()<850.){
-                    for(const auto& part:self.lot_){
-                        render.objects.push_back(part.object);
-                        render.AttachOrigin(render.objects.size()-1,part.anchor);
-                    }
+                if(!self.arrivalLights_.empty()&&(eye-self.arrival_).Length()<850.){
                     render.lights.insert(render.lights.end(),self.arrivalLights_.begin(),self.arrivalLights_.end());
                 }
                 if((eye-self.centre_-Canada::network.village.p).Length()<245.)

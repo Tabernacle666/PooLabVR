@@ -75,7 +75,7 @@ struct Gt94Driver {
         const auto& p=Canada::network.checks.at(size_t(id));
         station=p.stop;paused=next=console.structure=id;
         settle=0.;shotDue=true;shotPending=saved=confirmQueued=false;++arrivalId;
-        d.speed=wheel=d.steer=0.;held=0;factor=1.;
+        d.speed=wheel=d.steer=0.;held=0;
     }
     void Continue(){
         const auto& points=Canada::network.checks;
@@ -102,7 +102,7 @@ struct Gt94Driver {
         if(t>=1.){crossFrom=crossTo=0.;Place(road,d);}
         return true;
     }
-    double station{},remaining{},factor=1.,wheel{},lift{};
+    double station{},remaining{},wheel{},lift{};
     bool exterior=true,onRoute{};
     unsigned held{};
     double previousAngle{},releaseTime{};
@@ -133,13 +133,13 @@ struct Gt94Driver {
     }
     void ClearControls(){
         console.state[GT94::Drive]=0;
-        held=0;wheel=releaseTime=0.;factor=1.;
+        held=0;wheel=releaseTime=0.;
     }
     void Reset(const PlanetRoad& road){
         CancelInspection();
         held=0;wheel=lift=releaseTime=0.;
         nav={};console={};console.selected=GT94::MapTile;console.state[GT94::Lights]=Canada::touring?2:1;
-        trip={};factor=1.;
+        trip={};
         const auto loc=Canada::At(road.origin-road.surface.body.center);
         station=loc.station;onRoute=loc.Distance()<250.;
         remaining=Canada::Spine().back().station-station;
@@ -279,7 +279,7 @@ struct Gt94Driver {
                 const bool rally=d.rally;
                 d={};d.gt=true;d.rally=rally;d.rpm=550.;trip={};
             }
-            wheel=0.;held=0;factor=1.;
+            wheel=0.;held=0;
             Place(road,d);
             return true;
         }
@@ -294,16 +294,15 @@ struct Gt94Driver {
             StopAt(next,d);Place(road,d);return true;
         }
         const auto command=console.Command(left,brake>.08,std::abs(wheel)>.13);
-        factor=command.travelFactor;
         if(command.mechanicalKmh<=0.){d.cruiseTrim=0.;return false;}
         d.drag=0.;d.adhesion=1.;
         d.Cruise(dt,command.mechanicalKmh/3.6,road.support.pitch,&contact);
         const double before=station;
-        station+=std::min(std::max(0.,d.speed)*factor,command.EffectiveKmh()/3.6)*dt;
+        station+=std::max(0.,d.speed)*dt;
         if(inspect&&station>=goal-.12)StopAt(next,d);
         Place(road,d);
         trip.Sample(station-before,dt);
-        if(remaining<=.01){console.state[GT94::Drive]=0;d.speed=0.;factor=1.;}
+        if(remaining<=.01){console.state[GT94::Drive]=0;d.speed=0.;}
         return true;
     }
     void ManualTrip(PlanetRoad& road,CanadaDrive& d,double dt){
@@ -358,7 +357,7 @@ struct Gt94Driver {
                 for(int j=0;j<7;++j)visible[segments[i*7+j]]=dash&&((bits>>j)&1u);
             }
         };
-        number(0,3,std::min(999,int(std::round(std::abs(d.speed)*factor*3.6))));
+        number(0,3,std::min(999,int(std::round(std::abs(d.speed)*3.6))));
         number(3,4,std::clamp(int(std::round(d.rpm)),0,9999));
         // The GLB digits are in body space. Reuse the speed and distance
         // segments as two adjacent readouts in the upper wheel opening.
@@ -376,7 +375,7 @@ struct Gt94Driver {
         }
         const auto forward=road.forward*std::cos(d.yaw)+road.right*std::sin(d.yaw);
         const auto right=road.right*std::cos(d.yaw)-road.forward*std::sin(d.yaw);
-        const GT94::RoadView view{road.origin-road.surface.body.center,forward,right,station,std::abs(d.speed)*factor,onRoute};
+        const GT94::RoadView view{road.origin-road.surface.body.center,forward,right,station,std::abs(d.speed),onRoute};
         if(console.optionsOpen)nav.DrawOptions(console);
         else if(console.mapOpen)nav.Draw(view,console,dt);
         else if(paused>=0){

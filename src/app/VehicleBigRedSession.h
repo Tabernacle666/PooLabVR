@@ -492,7 +492,7 @@ public:
         Apply({},0.,0.,vehicle_.gear);
         return true;
     }
-    void Relocate(float x,float z,float yaw=0.f) {
+    void Relocate(float x,float z,float yaw=0.f,const RoadPose* bay=nullptr) {
         if(planetSoil_){planetSoil_->mobility.ReleaseTreads();vehicle_.soilDrive->ClearContacts();vehicle_.soilDrive=nullptr;planetSoil_.reset();}
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}
         ++grassRelocation_;
@@ -504,6 +504,11 @@ public:
         vehicle_.frontWheelDelta=vehicle_.rearWheelDelta=0.;
         vehicle_.shiftClutch=1.;vehicle_.neutralTakeUp=false;
         accumulated_=0.;previousTime_=0;
+        if(bay){
+            if(!Mounted())rider_.StartParked();
+            if(!RestoreParking(*bay))throw std::runtime_error("Montreal Big Red");
+            return;
+        }
         camera_.Park(x,z,yaw);
         Apply({},0.,0.,vehicle_.gear);
         if(mudCollision_)mudCollision_->Update(poses_,true);

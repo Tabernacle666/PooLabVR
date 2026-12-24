@@ -10,8 +10,6 @@ enum Tile { Weather, Drive, Clock, Rescue, Lights, Wheels, Windows, MapTile };
 enum class Opening { None, Side, TTop, All };
 struct Cruise {
     double mechanicalKmh;
-    double travelFactor;
-    double EffectiveKmh()const{return mechanicalKmh*travelFactor;}
 };
 struct Console {
     // Panels on the CRT: weather, drive, clock, windows / rescue, lights, wheels, map.
@@ -106,13 +104,13 @@ struct Console {
     }
     Cruise Command(double metresLeft,bool brake,bool steeringOverride){
         if(brake||steeringOverride||metresLeft<=0.)state[Drive]=0;
-        if(!state[Drive])return {0.,1.};
+        if(!state[Drive])return {0.};
         constexpr double speed[]={0.,120.,240.,320.};
         const double target=std::min(speed[state[Drive]],3.6*std::sqrt(10.*metresLeft));
-        return {std::min(120.,target),std::max(1.,target/120.)};
+        return {target};
     }
     double TargetKmh(double metresLeft,bool brake,bool steeringOverride){
-        return Command(metresLeft,brake,steeringOverride).EffectiveKmh();
+        return Command(metresLeft,brake,steeringOverride).mechanicalKmh;
     }
 };
 struct Trip {

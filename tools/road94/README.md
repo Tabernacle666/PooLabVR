@@ -28,9 +28,9 @@ Sources du tracé et du relief dans `tools/CookCanada.py` et `tools/CanadaElevat
 
 ## Inspection 1/7 en GT
 
-- Sur le CRT, la tuile du pilote passe de OFF à 120, 240, 320 puis OFF avec A. À 240 et 320, le pilote accélère le déplacement sur le tracé en gardant la consigne mécanique à 120 km/h au maximum. Le frein ou le volant reprend la main.
+- Sur le CRT, la tuile du pilote passe de OFF à 120, 240, 320 puis OFF avec A. La vitesse affichée et la distance parcourue proviennent du solveur. Les trois valeurs sont des consignes que la GT peut ne pas atteindre. Le frein ou le volant reprend la main.
 - Dans les options, ROADTRIP 1/7 contient le départ, 133 ponts et viaducs, le tunnel, la traverse et Montréal. Maintenir le stick gauche vers la gauche ou la droite pour défiler. A à l’arrêt place la GT au point choisi.
 - Le pilote s’arrête avant chaque ouvrage. La photo aérienne est automatique. A valide et continue à la consigne choisie. En mode manuel, A libère la voiture. B court ouvre la liste à l’arrêt d’inspection. Sur la traverse, A emmène la GT sur l’autre rive en 18 secondes sur un traversier animé sans simulation hydraulique.
 - Y conserve le point de vue du joueur. Les JPEG géolocalisés et leur index.csv vont dans RoadTrip94 sous le dossier du profil local, par séance horodatée en UTC. Les coordonnées XYZ sont en mètres OASIS. Le quaternion décrit la caméra. Les durées correspondent au dernier rendu du pilote disponible avant la photo. La durée CPU additionne préparation et rendu. Une valeur GPU négative indique une mesure indisponible.
 - Le dernier arrêt dont la capture et la ligne CSV ont été écrites est mémorisé dans roadtrip94-1.txt près de vehicle-seat.ini. Après relance, A repart de ce point. Le fichier de progression de la conduite libre reste indépendant.
-- Les cinq véhicules de Montréal sont des modèles de présentation stationnés. Pour reconstruire noel.glb, lancer `python tools/road94/parking.py dossier_des_cinq_glb assets/earth/pack/noel.glb` avec NumPy et trimesh. Le fichier prêt à charger est inclus.
+- À Montréal, le F190 blanc, la pépine, le FourTrax, le Big Red et la XL500R se conduisent avec leurs commandes habituelles. Les outils de la pépine sont à sa droite.

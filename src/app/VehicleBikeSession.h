@@ -386,13 +386,24 @@ public:
         const auto v=TransformPoint({0,1.51f,-.24f},BikeLocal());
         return RoadOrigin()+WorldPoint{v.x,v.y,v.z};
     }
+    void ParkBike(const RoadPose& p){
+        road_->up=p.radial*(1./Planet::Radius);
+        road_->right=p.right;
+        road_->Locate(road_->surface.body.center+p.radial);
+        if(!Mounted())rider_.StartParked();
+        ResetBike(0.f,0.f,float(p.yaw));
+    }
     void Relocate(float x,float z,float yaw=0.f) {
-        ++grassRelocation_;
-        bike_.Park();bike_.x=x; bike_.z=z;bike_.yaw=yaw;
         if(road_){
             const auto s=road_->surface;BindSurface(s.body,s.gridHalfOffset);
-            road_->Locate({x,s.body.TangentHeight(x,z),z});Follow(0.);
+            road_->Locate({x,s.body.TangentHeight(x,z),z});
         }
+        ResetBike(x,z,yaw);
+    }
+    void ResetBike(float x,float z,float yaw){
+        ++grassRelocation_;
+        bike_.Park();bike_.x=x; bike_.z=z;bike_.yaw=yaw;
+        Follow(0.);
         bike_.gear=Gear::Neutral;demand_={};demand_.gear=bike_.gear;
         previousTime_=0;stalled_=false;
         camera_.Park(x,z,yaw);

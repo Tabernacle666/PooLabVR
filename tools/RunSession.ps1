@@ -155,6 +155,13 @@ try {
                     $env:OASIS_F190_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle f190).Model
                 } else {
                     $env:OASIS_GT94_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle gt94).Model
+                    if (!$env:OASIS_KENO -or $env:OASIS_KENO -ieq 'route') {
+                        $env:OASIS_BIKE_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bike).Model
+                        $env:OASIS_BIGRED_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred).Model
+                        $env:OASIS_FOURTRAX_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax).Model
+                        $env:OASIS_MUNICIPAL_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle municipal).Model
+                        $env:OASIS_F190_GLB = (& (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle f190).Model
+                    }
                 }
             }
             if (($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -eq '1') -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
