@@ -107,6 +107,21 @@ struct Groom {
     }
     // Mesh-derived distance samples in bind space. Resolution is supplied by
     // the consumer's geometric error requirement, not a fixed voxel count.
+    // Determine interior against the complete captured surface, not the
+    // open subset assigned to an individual articulation.
+    bool anatomyInside(const Vec& p) const {
+        double winding=0;
+        for(const auto& t:anatomy){
+            const Vec a=t.v[0].p-p,b=t.v[1].p-p,c=t.v[2].p-p;
+            const double la=a.length(),lb=b.length(),lc=c.length();
+            if(la==0||lb==0||lc==0)return false;
+            const double numerator=a.dot(b.cross(c));
+            const double denominator=la*lb*lc+a.dot(b)*lc+b.dot(c)*la+c.dot(a)*lb;
+            winding+=2*std::atan2(numerator,denominator);
+        }
+        // Half of the full solid angle distinguishes inside from outside.
+        return std::abs(winding)>2*std::acos(-1.0);
+    }
     struct AnatomyField {
         Vec origin{0,0,0};
         float spacing=0;
@@ -135,7 +150,7 @@ struct Groom {
                     float d=hit.valid?std::sqrt(hit.distance2):0.f;
                     // Local oriented distance; closed-surface sign validation
                     // is required before this field is used for collision.
-                    if(hit.valid&&(p-hit.point).dot(hit.normal)<0)d=-d;
+                    if(hit.valid&&anatomyInside(p))d=-d;
                     field.distance[(size_t(z)*field.size[1]+y)*field.size[0]+x]=d;
                 }
         return field;
