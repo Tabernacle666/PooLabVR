@@ -488,14 +488,7 @@ OutputG GroomPS(VOut f){
  if(!all(isfinite(clipPos))||clipPos.w<=0||clipPos.z<0||clipPos.z>clipPos.w){discard;return miss;}
  bool fineG=fibre>=64663;
  // Scalp fibres share the existing uniform dye mode to avoid subpixel colour switching.
- float hue=.5;
- if(fineG)hue=randomG(fibre+837);
- else if(labB.z){
-    // Stable spatial colour groups, using the existing scalp partition.
-    float3 rootG=guides[fibre].xyz;
-    uint groupG=(rootG.x>0?3:0)+(rootG.z<-.035?0:rootG.z>.035?2:1);
-    hue=randomG(groupG+837);
- }
+ float hue=(labB.z||fineG)?randomG(fibre+837):.5;
  float3 dye=lerp(float3(.037,.012,.006),float3(.266,.112,.044),hue*hue*hue);
  if(fineG)dye*=.45;
  float vis=(sampleG.x&0x80000000u)!=0u?.39:1.;
