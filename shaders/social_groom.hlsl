@@ -53,6 +53,14 @@ float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
     x=ballG(x,simG.z*float3(0,-.039,-.060),.058+pad);
     x=ballG(x,simG.z*float3(0,-.046,-.119),.018+pad);
  }
+ // Human ears are permanent contacts, independent of the cat accessory.
+ // Endpoints reuse the anatomical side-head landmarks in LaraReview.h.
+ // The lateral clearance is derived from the existing cranial half-width.
+ float earSide=x.x<0?-1.:1.;
+ float3 earUpper=simG.z*float3(earSide*.074,1.698-1.688,-.049+.048);
+ float3 earLower=simG.z*float3(earSide*.071,1.653-1.688,-.051+.048);
+ float earRadius=max(0.,radii.x-abs(earUpper.x))+strandRadius;
+ x=capsuleG(x,earUpper,earLower,earRadius);
  // Root layering is scalp volume, not a clearance around shoulders.
  float3 neck=contactG[0].xyz;
  x=capsuleG(x,neck,contactG[1].xyz,.092+strandRadius);
@@ -63,7 +71,7 @@ float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  x=capsuleG(x,neck,float3(0,0,0),.051+strandRadius);
  if(labD.x){
  x=ballG(x,contactG[6].xyz,.047+strandRadius);
- x=ballG(x,contactG[7].xyz,.047+pad);
+ x=ballG(x,contactG[7].xyz,.047+strandRadius);
  }
  if(accessoryG.x>0){
     float3 u=safeG(float3(x.xy/radii.xy,0),float3(0,1,0));
@@ -189,7 +197,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
             }
             if(reset&&tied==0&&j*ds<.11&&start.y>.52){
                 float fade=(1-j*ds/.11)*saturate((start.y-.52)*3);
-                d+=float3(.26-start.z,0,.84+start.x)*fade*.92;
+                d+=float3(-start.x,0,.84+abs(start.x))*fade*.92;
             }
             x=prev+safeG(d,down)*ds;
             float3 freeG=x;
