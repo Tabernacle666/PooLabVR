@@ -151,7 +151,15 @@ struct SocialGroomDX {
         auto copy=[&](Resource& target,const void* source,size_t bytes){
             if(!target||target->GetDesc().Width<bytes){
                 target.Reset();
-                buffer(target,bytes,D3D12_RESOURCE_STATE_GENERIC_READ);
+                Microsoft::WRL::ComPtr<ID3D12Device> device;
+                check(producerUpload->GetDevice(IID_PPV_ARGS(&device)),"Groom anatomy device");
+                D3D12_HEAP_PROPERTIES heap{};heap.Type=D3D12_HEAP_TYPE_UPLOAD;
+                heap.CreationNodeMask=heap.VisibleNodeMask=1;
+                D3D12_RESOURCE_DESC desc{};desc.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;
+                desc.Width=bytes;desc.Height=desc.DepthOrArraySize=desc.MipLevels=1;
+                desc.SampleDesc.Count=1;desc.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                check(device->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&desc,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,nullptr,IID_PPV_ARGS(&target)),"Groom anatomy buffer");
             }
             void* dst=nullptr;D3D12_RANGE noRead{};
             check(target->Map(0,&noRead,&dst),"Groom anatomy upload");

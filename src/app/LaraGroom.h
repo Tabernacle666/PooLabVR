@@ -354,6 +354,7 @@ struct Groom {
         if(patches.empty()||eyebrows.size()!=brows*5||pits.size()!=axilla*5)
             throw AssetImportError("Lara groom source count mismatch");
         buildAnatomy();buildAnatomyTree();
+        prepareAnatomyTransport(anatomySpacing());
         double total=0;
         for(auto& p:patches){total+=p.weight;p.end=total;}
         unsigned seed=23461;
