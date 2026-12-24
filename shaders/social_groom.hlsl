@@ -45,6 +45,37 @@ float3 capsuleG(float3 x,float3 a,float3 b,float r){
  float3 d=b-a;
  return ballG(x,a+d*saturate(dot(x-a,d)/max(1.e-8,dot(d,d))),r);
 }
+// Layout matches SocialGroom::AnatomyRegion (80 bytes).
+struct AnatomyRegionG {
+ float4 originSpacing;
+ uint3 size;uint offset;
+ float4 rows[3];
+};
+StructuredBuffer<AnatomyRegionG> anatomyRegionsG : register(t6);
+StructuredBuffer<float> anatomyDistancesG : register(t7);
+float anatomyLoadG(AnatomyRegionG r,uint3 p){
+ return anatomyDistancesG[r.offset+(p.z*r.size.y+p.y)*r.size.x+p.x];
+}
+// Trilinear distance and its analytic gradient in bind coordinates.
+bool anatomySampleG(AnatomyRegionG r,float3 x,out float d,out float3 gradient){
+ d=0;gradient=0;
+ if(r.originSpacing.w<=0||any(r.size<2))return false;
+ float3 p=(x-r.originSpacing.xyz)/r.originSpacing.w;
+ if(any(p<0)||any(p>float3(r.size-1)))return false;
+ uint3 k=min(uint3(p),r.size-2);
+ float3 f=p-float3(k);
+ float a=anatomyLoadG(r,k),b=anatomyLoadG(r,k+uint3(1,0,0));
+ float c=anatomyLoadG(r,k+uint3(0,1,0)),e=anatomyLoadG(r,k+uint3(1,1,0));
+ float h=anatomyLoadG(r,k+uint3(0,0,1)),j=anatomyLoadG(r,k+uint3(1,0,1));
+ float m=anatomyLoadG(r,k+uint3(0,1,1)),n=anatomyLoadG(r,k+uint3(1,1,1));
+ d=lerp(lerp(lerp(a,b,f.x),lerp(c,e,f.x),f.y),
+        lerp(lerp(h,j,f.x),lerp(m,n,f.x),f.y),f.z);
+ gradient=float3(
+   lerp(lerp(b-a,e-c,f.y),lerp(j-h,n-m,f.y),f.z),
+   lerp(lerp(c-a,e-b,f.x),lerp(m-h,n-j,f.x),f.z),
+   lerp(lerp(h-a,j-b,f.x),lerp(m-c,n-e,f.x),f.y))/r.originSpacing.w;
+ return true;
+}
 float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  float3 q=x/radii;
  float limit=1+pad/.10;
