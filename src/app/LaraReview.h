@@ -18,15 +18,15 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
-        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara15.bin");
+        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara16.bin");
     };
     auto word=[&](){uint32_t x;read(&x,4);return x;};
-    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara15.bin");};
-    check(word()==0x4135314cu);
+    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara16.bin");};
+    check(word()==0x4136314cu);
     auto rigFile=path;rigFile.replace_extension(".rig");
     std::ifstream rig(rigFile,std::ios::binary);
     auto take=[&](void* data,size_t n){check(bool(rig.read(static_cast<char*>(data),std::streamsize(n))));};
-    uint32_t magic;take(&magic,4);check(magic==0x41353152u);
+    uint32_t magic;take(&magic,4);check(magic==0x41363152u);
     for(auto& row:anchors)for(auto& a:row){
         float v[3];take(v,sizeof(v));a=metric*Vec(v[0],v[1],v[2]);
     }
@@ -47,12 +47,12 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             check(!facial);facial=true;
             auto side=path;side.replace_extension(".face");
             file.close();file.open(side,std::ios::binary);
-            check(word()==0x41353146u);
+            check(word()==0x41363146u);
             continue;
         }
         if(group==255){check(facial);break;}
         const unsigned kit=group>>2;group&=3;
-        check(kit<=4&&group<4 && parts.size()<256);
+        check(kit<=10&&group<4 && parts.size()<256);
         uint8_t color[4];read(color,4);
         const auto nv=word(),ni=word();
         check(nv && nv<=65535 && ni && ni<=600000 && ni%3==0);
@@ -112,13 +112,26 @@ struct Controls {
     unsigned mouth=0,locked=0;
     int brow=0;
     bool limits=true,muted=false;
-    unsigned kit=1;
+    unsigned kit=1,hair=0;
+    bool plaidOn=true;
+    int lapel[2]{-1,-1};
+    Vec startPull[2]{{0,0,0},{0,0,0}},pullOffset[2]{{0,0,0},{0,0,0}};
+    bool visible(unsigned layer)const{
+        if(!layer)return true;
+        if(layer<=5)return layer==kit;
+        if(layer<=8)return layer==6+hair;
+        return kit==5&&plaidOn;
+    }
+    void resetShirt(){
+        plaidOn=true;
+        for(int h=0;h<2;h++){lapel[h]=-1;pullOffset[h].setZero();}
+    }
     struct Pinch {int part=-1;Vec start{0,0,0};};
     Pinch pinch[2];
     Vec stretch[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
     float jaw=0,eyeTouch=-2.f;
     ClothPanel cloth[4];
-    Vec lockOffset[6]{},lockSpeed[6]{},previousHead{0,0,0};
+    Vec lockOffset[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}},lockSpeed[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}},previousHead{0,0,0};
     bool hadHead=false;
     BreathSound sound;
     float cycle=0,duration=4.65f,swallowAt=6.f,strength=.85f;
@@ -152,16 +165,17 @@ struct Controls {
         }else{
             if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)locked=(locked+13)%14;
             if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)locked=(locked+1)%14;
-            if(pressed&XINPUT_GAMEPAD_DPAD_UP)brow=(brow+1)%5;
-            if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)brow=(brow+4)%5;
+            if(pressed&XINPUT_GAMEPAD_DPAD_UP)brow=(brow+1)%11;
+            if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)brow=(brow+10)%11;
         }
         if(pressed&XINPUT_GAMEPAD_LEFT_SHOULDER)target=pose;
         if(pose!=target && (now>=next || (pressed&15))){
             pose+=target>pose?1:-1;next=now+.095;
         }
-        if(pressed&XINPUT_GAMEPAD_A)kit=kit%4+1;
+        if(pressed&XINPUT_GAMEPAD_A){kit=kit%5+1;resetShirt();}
+        if(pressed&XINPUT_GAMEPAD_START)hair=(hair+1)%3;
         if(pressed&XINPUT_GAMEPAD_B)muted=!muted;
-        if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){locked=0;target=0;brow=0;}
+        if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){locked=0;target=0;brow=0;resetShirt();}
         mouth=locked;
     }
     void update(const FrameInput& input,const Grip* hands,double now){
@@ -172,6 +186,26 @@ struct Controls {
         if(found)sample(state.Gamepad,now);
         else {prev=0;mouth=locked;target=pose;}
         Grip rigid[2]={hands[0],hands[1]};
+        const bool frozen=puppet&&puppet->frozen;
+        const Tr chest=puppet?puppet->delta(1):Tr::getIdentity();
+        Vec drag[2]{{0,0,0},{0,0,0}};
+        for(int h=0;h<2;h++){
+            if(!hands[h].pinch||!plaidOn||kit!=5){lapel[h]=-1;continue;}
+            Vec pt=chest.invXform(hands[h].p)-base(pose);
+            int side=pt.x()<0?0:1;
+            if(lapel[h]<0&&pinch[h].part<0&&lapel[1-h]!=side&&
+                pt.y()>metric*.97f&&pt.y()<metric*1.54f&&std::abs(pt.x())<.245f&&
+                std::abs(pt.x())>.034f&&pt.z()<.03f&&pt.z()>-.29f){
+                lapel[h]=side;startPull[h]=pt-pullOffset[side];
+            }
+            if(lapel[h]>=0)drag[lapel[h]]=pt-startPull[h];
+        }
+        if(lapel[0]>=0&&lapel[1]>=0&&drag[1].x()-drag[0].x()>.16f&&
+            drag[0].length()>.065f&&drag[1].length()>.065f)plaidOn=false;
+        for(int k=0;k<2;k++){
+            bool held=lapel[0]==k||lapel[1]==k;
+            if(!frozen||held)pullOffset[k]=drag[k]/std::max(1.f,drag[k].length()/.14f);
+        }
         const Vec facePoints[9]={{-.071f,1.653f,-.051f},{.071f,1.653f,-.051f},
             {-.042f,1.65f,-.119f},{.042f,1.65f,-.119f},{0,1.601f,-.139f},
             {-.074f,1.698f,-.049f},{.074f,1.698f,-.049f},
@@ -179,7 +213,7 @@ struct Controls {
         const Tr headBefore=puppet?puppet->delta(3):Tr::getIdentity();
         for(int h=0;h<2;h++){
             auto& pin=pinch[h];
-            if(!hands[h].pinch){pin.part=-1;continue;}
+            if(!hands[h].pinch||lapel[h]>=0){pin.part=-1;continue;}
             if(pin.part<0){
                 Vec localPoint=headBefore.invXform(hands[h].p)-base(pose);
                 float best=.075f;
@@ -189,7 +223,7 @@ struct Controls {
                 }
                 if(pin.part>=7){eyeTouch=float(phase);blinkAt=eyeTouch+1.8f+random01()*2.f;}
             }
-            if(pin.part>=0)rigid[h].down=false;
+
         }
         if(puppet)puppet->step(input.focused?float(dt):0.f,rigid);
         if(input.focused)phase+=dt;
@@ -256,14 +290,18 @@ struct Controls {
         const float lift=std::sin(3.14159f*std::clamp((t-browAt)/.76f,0.f,1.f));
         for(int i=0;i<2;i++){
             const float offset=brow==1?.0045f:brow==2?-.003f:brow==3&&!i?.005f:brow==4&&i?.005f:0.f;
-            delta[25+i]=delta[3]*at({0,offset+(brow==0?lift*lift*browMotion:0.f),0});
+            float angle=brow==5?.24f:brow==6?-.23f:brow==7?.14f:brow==8?-.13f:brow==9?(i?.21f:-.09f):brow==10?(i?-.09f:.21f):0.f;
+            float dy=brow==5?-.002f:brow==6?.003f:brow==7?.005f:brow==8?-.004f:brow==9?(i?-.003f:.004f):brow==10?(i?.004f:-.003f):0.f;
+            Vec pivot=root+metric*Vec(i?-.031f:.031f,1.712f,-.143f);
+            delta[25+i]=delta[3]*at(pivot+Vec(0,dy+offset+(brow==0?lift*lift*browMotion:0.f),0))*Tr(btQuaternion(Vec(0,0,1),i?-angle:angle))*at(-pivot);
             Vec center=root+metric*Vec(0,1.69385f,-.129f);
             delta[27+i]=delta[3]*at(center)*Tr(btQuaternion(Vec(1,0,0),blink*(i?.25f:-.63f)))*at(-center);
         }
         delta[23]=delta[1]*at({0,.0047f*breath,-.007f*breath});
         delta[24]=delta[3]*at({0,mouth==3?.0025f:0.f,mouth?-.001f:0.f});
         Vec goal[6]={{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
-        float opening=0;
+        if(frozen)for(int k=0;k<6;k++)goal[k]=stretch[k];
+        float opening=frozen?jaw:0.f;
         for(int h=0;h<2;h++){
             auto& pin=pinch[h];int k=pin.part;
             if(k<0)continue;
@@ -324,8 +362,8 @@ struct Controls {
     nlohmann::json snapshot(const FrameInput& in)const{
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
-        J j={{"asset","Lara15"},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"outfit",kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+        J j={{"asset","Lara16"},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+             {"hair",hair},{"plaidOn",plaidOn},{"outfit",kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
@@ -338,12 +376,16 @@ struct Controls {
     }
     void append(RenderScene& scene)const{
         for(const auto& part:parts){
-            if(part.kit&&part.kit!=kit)continue;
+            if(!visible(part.kit))continue;
             RenderObject o{};
             o.mesh=part.mesh+(part.group==1?unsigned(pose):part.group==2?mouth:0u);
             o.material=part.material;o.flags=DynamicObject|NoCollision|DeformedObject;
             o.id=0x4c090000u+uint32_t(&part-parts.data());
             auto p=base(part.group==3?0:pose)+shift;
+            if(part.kit>=9){
+                auto tr=puppet?puppet->delta(1):Tr::getIdentity();
+                p+=tr.getBasis()*pullOffset[part.kit-9];
+            }
             o.current.p={p.x(),p.y()+(kit==2?.0133f:0.f),p.z()};
             o.previous=o.current;scene.objects.push_back(o);
         }
