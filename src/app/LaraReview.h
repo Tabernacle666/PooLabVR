@@ -220,6 +220,11 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 for(unsigned id:cut){
                     if(remap[id]==~0u){
                         auto v=m.vertices[src.first+id];auto sk=m.skin[src.first+id];
+                        if(bindings&&((src.group==0&&src.count==30580)||(src.group==1&&src.count==15362))){
+                            unsigned particle=(src.group?30580u:0u)+id;
+                            sk.joints1={0,0,0,Textile::first+particle};
+                            sk.weights1={0,0,0,-22.f};
+                        }
                         Vec p=xyz(v.position),normal=xyz(v.normal);
                         // Bridge concavities under tension, never relax into the body.
                         Vec relax=sum[id]/float(degree[id])-p;
@@ -231,6 +236,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     m.indices.push_back(remap[id]);
                 }
                 finishPiece(range,src.group);
+                if(bindings)m.motions.back()={0u,src.group==3?uint32_t(channels):0u,Textile::first+Textile::capacity};
             }
         }
         a+=samples;
@@ -280,6 +286,12 @@ struct Controls {
     int brow=0;
     bool limits=true,muted=false;
     unsigned kit=1;
+    void cycleKit(int dir){
+        constexpr unsigned cycle[]={1,2,3,4,5,7,8,11,12,13};
+        constexpr int n=int(sizeof cycle/sizeof *cycle);
+        for(int i=0;i<n;i++)if(kit==cycle[i]){kit=cycle[(i+n+dir)%n];return;}
+        kit=1;
+    }
     unsigned original()const{return kit==10?9:kit==11?3:kit==12?2:kit;}
     bool visible(unsigned layer)const{return !layer||layer==original();}
     bool walking=false,rbChord=false;
@@ -342,8 +354,8 @@ struct Controls {
             limits=!limits;
             if(puppet)puppet->setLimits(limits);
         }
-        if(!modifier&&(pressed&XINPUT_GAMEPAD_BACK))padPage=(padPage+2)%3;
-        if(pressed&XINPUT_GAMEPAD_START)padPage=(padPage+1)%3;
+        if(!modifier&&(pressed&XINPUT_GAMEPAD_BACK))padPage=(padPage+3)%4;
+        if(pressed&XINPUT_GAMEPAD_START)padPage=(padPage+1)%4;
         const bool poses=modifier||padPage==1;
         if(modifier&&(buttons&(15|XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_LEFT_THUMB)))rbChord=true;
         if(poses&&(pressed&15)){puppet.reset();walking=false;walk=Walk{};talk.active=false;walk.approach=false;}
@@ -354,11 +366,24 @@ struct Controls {
             if(!rbChord)setMode((mode+1)%3);
             rbChord=false;
         }
-        if(!modifier&&padPage==2){
+        {
+            std::lock_guard guard(SocialGroom::mutex);
+            auto& lab=SocialGroom::lab;
+            lab.visible=padPage==3;
+            SocialGroom::showLab.store(lab.visible);
+            if(!modifier&&lab.visible){
+                auto before=lab.serial;
+                lab.edit(int(bool(pressed&2))-int(bool(pressed&1)),int(bool(pressed&8))-int(bool(pressed&4)));
+                if(before!=lab.serial&&lab.cursor==0&&lab.tested==0)groom.fresh=true;
+            }
+        }
+        if(!modifier&&padPage==3){
+            // Consumed by the groom lab.
+        }else if(!modifier&&padPage==2){
             int hair=int(bool(pressed&8))-int(bool(pressed&4));
             int outfit=int(bool(pressed&1))-int(bool(pressed&2));
             if(hair){groom.style=(int(groom.style)+8+hair)%8;groom.fresh=true;}
-            if(outfit)kit=1+(int(kit)+12+outfit)%13;
+            if(outfit)cycleKit(outfit);
         }else if(poses){
             if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)target=8;
             if(pressed&XINPUT_GAMEPAD_DPAD_UP)target=0;
@@ -374,7 +399,7 @@ struct Controls {
         if(pose!=target && (now>=next || (pressed&15))){
             pose+=target>pose?1:-1;next=now+.095;
         }
-        if(pressed&XINPUT_GAMEPAD_A){kit=kit%13+1;}
+        if(pressed&XINPUT_GAMEPAD_A){cycleKit(1);}
 
         if(pressed&XINPUT_GAMEPAD_B){sound.profile=(sound.profile+1)%11;muted=sound.profile==0;}
         if(padPage==1&&(pressed&XINPUT_GAMEPAD_DPAD_UP)){locked=0;brow=0;}
@@ -584,8 +609,8 @@ struct Controls {
             }
             delta[249+k]=at(lockOffset[k])*delta[3];
         }
-        groom.update(root,delta,input.focused?float(dt):0.f,hands,kit==13);
-        if(live.size()>1+2*channels)textile.tick(kit==13?1u:kit,pose,delta,root,live);
+        groom.update(root,delta,input.focused?float(dt):0.f,hands,kit==13,original()==2?.0133f:0.f);
+        if(live.size()>1+2*channels)textile.tick(kit,pose,delta,root,live);
         for(int bank=0;bank<2;bank++){
             Vec p=base(bank?0:pose);
             for(int i=0;i<channels;i++){
@@ -601,7 +626,7 @@ struct Controls {
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
         J j={{"asset","Lara20"},{"hairFibres",SocialGroom::scalp},{"hairGuides",SocialGroom::guides},{"groomSegments",SocialGroom::segments},{"browFibres",SocialGroom::brows},{"underarmFibres",SocialGroom::axilla},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"vbdParticles",textile.used},{"outfit",kit==13?"midnight":kit==10?"forest-vbd":kit==11?"noel-vbd":kit==12?"classic-vbd":kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+             {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"vbdParticles",textile.particles},{"vbdOffsetSlots",textile.used},{"outfit",kit==13?"midnight":kit==10?"forest-vbd":kit==11?"noel-vbd":kit==12?"classic-vbd":kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walk.approach?"approach":talk.active?"travel":walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         for(size_t i=1;i<=2*channels;i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
@@ -609,6 +634,13 @@ struct Controls {
             Vec v=base(pose)+anchors[pose][i];auto q=btQuaternion::getIdentity();
             if(puppet||walking){auto d=lastBody[i];v=d*v;q=d.getRotation();}
             j["worldJointDeltaRotation"][names[i]]={v.x(),v.y(),v.z(),q.x(),q.y(),q.z(),q.w()};
+        }
+        {
+            std::lock_guard guard(SocialGroom::mutex);
+            auto& lab=SocialGroom::lab;
+            auto& a=j["hairLab"];
+            a={{"serial",lab.serial},{"page",padPage},{"row",lab.cursor},{"tested",lab.tested},{"style",SocialGroom::styleIndex},{"gpuMs",SocialGroom::frameMs.load()}};
+            for(int i=0;i<lab.count-1;++i)a[lab.labels[i]]=lab.value[i];
         }
         return j;
     }

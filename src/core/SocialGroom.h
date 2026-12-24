@@ -22,3 +22,29 @@ inline std::vector<Point> packet;
 // DXR instance transform, row-major 3x4. Protected by the packet mutex.
 inline float headFrame[12]{};
 }
+
+namespace OASIS::SocialGroom {
+inline std::atomic<float> frameMs{-1.f};
+inline std::atomic_bool showLab{false};
+struct Lab {
+    static constexpr int count=16;
+    static constexpr const char* labels[count]={"CAST","SELF","LIGHT","REFLECT","TRANSMIT","GLINT","DYE","REBUILD","FIRST HIT","PIXEL STEP","WIDTH PCT","FRICTION","HANDS","WEAVE","SCALP RAYS","RESET ALL"};
+    static constexpr unsigned low[count]={0,0,0,0,0,0,0,0,0,1,1};
+    static constexpr unsigned high[count]={2,1,1,1,1,1,1,1,1,4,100,1,1,1,1,1};
+    unsigned value[count]={1,0,1,0,0,0,1,0,0,1,100,1,1,1,1,0};
+    unsigned cursor=0, tested=0, serial=0;
+    bool visible=false;
+    void edit(int row,int step){
+        cursor=(int(cursor)+count+row)%count;
+        if(!step)return;
+        auto i=cursor;
+        if(i==count-1){
+            if(step>0){auto next=serial+1;*this=Lab{};visible=true;serial=next;}
+            return;
+        }
+        value[i]=step>0?(value[i]==high[i]?low[i]:value[i]+1):(value[i]==low[i]?high[i]:value[i]-1);
+        tested|=1u<<i;++serial;
+    }
+};
+inline Lab lab;
+}

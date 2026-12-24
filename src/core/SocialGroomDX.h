@@ -2,6 +2,7 @@
 #include "SocialGroom.h"
 #include <nvapi.h>
 #include <cstdio>
+#include <cstring>
 #include <chrono>
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
@@ -21,7 +22,7 @@ struct SocialGroomDX {
     float oldVP[64]{},oldEyes[16]{},oldLamp[4]{};
     UINT64 capacity[3]{};
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> expand,primary,shadowPass,draw,castShade;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> expand,primary,shadowPass,draw,castShade,hud;
     NVAPI_D3D12_RAYTRACING_GEOMETRY_DESC_EX geom{};
     NVAPI_D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC_EX bottom{};
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC top{};
@@ -106,6 +107,9 @@ struct SocialGroomDX {
         auto hr=dev->CreatePipelineState(&stream,IID_PPV_ARGS(&draw));
         check(traceHr,"Groom LSS primary pipeline");check(hr,"Groom LSS pipeline");
         p.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
+        p.depth.data.DepthFunc=D3D12_COMPARISON_FUNC_ALWAYS;
+        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&hud)),"Hair lab");
+        p.depth.data.DepthFunc=D3D12_COMPARISON_FUNC_GREATER_EQUAL;
         for(auto& b:p.blend.data.RenderTarget){
             b.BlendEnable=TRUE;b.SrcBlend=D3D12_BLEND_ZERO;b.DestBlend=D3D12_BLEND_INV_SRC_ALPHA;
             b.SrcBlendAlpha=D3D12_BLEND_ZERO;b.DestBlendAlpha=D3D12_BLEND_ONE;
@@ -124,7 +128,7 @@ struct SocialGroomDX {
             check(dev->CreateCommittedResource(&heap,D3D12_HEAP_FLAG_NONE,&d,state,nullptr,IID_PPV_ARGS(&dst)),"Groom buffer");
             bytes+=size;
         };
-        for(auto& u:upload)buffer(u,1536+sizeof(Point)*(nodes),D3D12_RESOURCE_STATE_GENERIC_READ);
+        for(auto& u:upload)buffer(u,1536+sizeof(Point)*(nodes)+sizeof(unsigned)*32*20,D3D12_RESOURCE_STATE_GENERIC_READ);
         // Keep the complete LSS input GPU-local, including both ends of every segment.
         wchar_t mode[4]{};
         indexed=GetEnvironmentVariableW(L"OASIS_LSS_VRAM_INDICES",mode,4)==1&&mode[0]==L'1';
@@ -192,7 +196,29 @@ struct SocialGroomDX {
     ULONGLONG nextLog=0;
     double peak[5]{};
     unsigned slotStyle[3]{},slotBuild[3]{},peakStyle=0,peakBuild=0;
+    SocialGroom::Lab captured[3]{}, previousLab{};
+    unsigned previousStyle=~0u;
+    double stages[5]{};
     UINT64 peakCoverage=0;
+    void overlay(unsigned char* dest,const SocialGroom::Lab& state,unsigned style){
+        constexpr unsigned glyph[]={0x699996u,0x262227u,0x69124fu,0xe1611eu,0x99f111u,0xf8e11eu,0x68e996u,0xf12444u,0x696996u,0x699716u,0x699f99u,0xe9e99eu,0x788887u,0xe9999eu,0xf8e88fu,0xf8e888u,0x788b97u,0x99f999u,0x722227u,0x111196u,0x9acaa9u,0x88888fu,0x9ff999u,0x9db999u,0x699996u,0xe99e88u,0x6999b7u,0xe99ea9u,0x78611eu,0xf22222u,0x999996u,0x999966u,0x999ff9u,0x996699u,0x996222u,0xf1248fu,0x000000u,0x000022u,0x112488u,0x000f00u,0x042124u,0x069600u};
+        constexpr char letters[]="0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ ./->*";
+        auto row=[&](int n,const char* msg){
+            for(int i=0;i<32&&msg[i];++i){
+                auto ptr=std::strchr(letters,msg[i]);
+                if(ptr){unsigned word=glyph[ptr-letters]|0x40000000u;std::memcpy(dest+4*(32*n+i),&word,4);}
+            }
+        };
+        std::memset(dest,0,32*20*4);
+        char buf[128];
+        std::snprintf(buf,sizeof buf,"GPU %.2F MS  STYLE %u",double(SocialGroom::frameMs.load()),style);row(0,buf);
+        std::snprintf(buf,sizeof buf,"RAY %.2F  SHADE %.2F",stages[3],stages[4]);row(1,buf);
+        std::snprintf(buf,sizeof buf,"SIM %.2F  AS %.2F",stages[0],stages[1]+stages[2]);row(2,buf);
+        for(int i=0;i<state.count;i++){
+            std::snprintf(buf,sizeof buf,"%c%c%-12s %3u /%3u",state.cursor==unsigned(i)?'>':' ',state.tested&(1u<<i)?'*':' ',state.labels[i],state.value[i],state.high[i]);row(i+3,buf);
+        }
+        row(19,"* TESTED   0 OFF  1 ON");
+    }
     void beginTiming(ID3D12Device10* dev,ID3D12CommandQueue* queue,unsigned slot){
         if(!attempted){
             attempted=true;
@@ -218,6 +244,13 @@ struct SocialGroomDX {
         if(FAILED(times[slot]->Map(0,&range,&ptr)))return;
         std::memcpy(ticks,ptr,sizeof ticks);times[slot]->Unmap(0,&empty);
         for(int i=0;i<5;i++)if(ticks[i+1]<ticks[i])return;
+        const auto& state=captured[slot];
+        bool change=previousLab.serial!=state.serial||previousStyle!=slotStyle[slot]||previousLab.visible!=state.visible;
+        if(change){
+            framesLogged=0;passed=0;for(auto& v:peak)v=0;
+            previousLab=state;previousStyle=slotStyle[slot];
+        }
+        for(int i=0;i<5;i++)stages[i]=1000.*double(ticks[i+1]-ticks[i])/double(hz);
         if(1000.*double(ticks[4]-ticks[3])/double(hz)>=peak[3]){
             peakStyle=slotStyle[slot];peakBuild=slotBuild[slot];peakCoverage=ticks[6];
         }
@@ -225,7 +258,7 @@ struct SocialGroomDX {
         passed+=ticks[6];
         ++framesLogged;
         auto now=GetTickCount64();
-        if(now<nextLog)return;
+        if(!change&&now<nextLog)return;
         nextLog=now+1000;
         wchar_t path[4096]{};
         auto len=GetEnvironmentVariableW(L"OASIS_SOCIAL_GPU_LOG",path,4096);
@@ -233,6 +266,13 @@ struct SocialGroomDX {
         if(len&&len<4096&&_wfopen_s(&fp,path,L"ab")==0){
             std::fprintf(fp,"rtx_lss uptime_ms=%llu samples=%u peak_ms expand=%.3f blas=%.3f tlas=%.3f primary=%.3f shadow_shade=%.3f visible_samples_avg=%llu vram_indices=%u primary_peak_style=%u primary_peak_rebuild=%u primary_peak_visible=%llu\r\n",
                 now,framesLogged,peak[0],peak[1],peak[2],peak[3],peak[4],passed/framesLogged,unsigned(indexed),peakStyle,peakBuild,peakCoverage);
+            std::fprintf(fp,"hair_lab uptime_ms=%llu serial=%u visible=%u row=%u tested=%u style=%u gpu_latest_ms=%.3f last_ms expand=%.3f blas=%.3f tlas=%.3f primary=%.3f shadow_shade=%.3f",now,state.serial,unsigned(state.visible),state.cursor,state.tested,slotStyle[slot],double(SocialGroom::frameMs.load()),stages[0],stages[1],stages[2],stages[3],stages[4]);
+            for(int i=0;i<state.count-1;i++){
+                std::fputc(' ',fp);
+                for(auto key=state.labels[i];*key;++key)std::fputc(*key==' '?'_':*key,fp);
+                std::fprintf(fp,"=%u",state.value[i]);
+            }
+            std::fprintf(fp,"\r\n");
             std::fclose(fp);
         }
         framesLogged=0;passed=0;for(auto& v:peak)v=0;
@@ -283,6 +323,11 @@ struct SocialGroomDX {
         const UINT extents[4]={width,height,views,indexed?1u:0u};
         std::memcpy(data+640,extents,sizeof extents);
         const unsigned frameStyle=styleIndex;
+        const auto settings=lab;
+        beginTiming(dev,queue,slot);
+        captured[slot]=settings;
+        std::memcpy(data+816,settings.value,64);
+        if(settings.visible)overlay(data+1536+sizeof(Point)*nodes,settings,frameStyle);
         const bool reset=!simulated||lastReset!=resetRevision;
         const bool advance=reset||lastRevision!=revision;
         const float step=simulationStep;
@@ -293,7 +338,7 @@ struct SocialGroomDX {
         lastReset=resetRevision;lastRevision=revision;simulated=true;
         UINT64 tick=std::chrono::duration_cast<std::chrono::duration<UINT64,std::ratio<1,24>>>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-        bool reuse=!reset&&lastSlot<3&&lastSlot!=slot&&lastWidth==width&&lastHeight==height&&tick==shadowTick&&
+        bool reuse=settings.value[1]&&previousLab.serial==settings.serial&&!reset&&lastSlot<3&&lastSlot!=slot&&lastWidth==width&&lastHeight==height&&tick==shadowTick&&
             std::memcmp(oldLamp,source,sizeof oldLamp)==0;
         shadowTick=tick;
         historyOwner[slot]=reuse?hits[lastSlot]:hits[slot];
@@ -312,8 +357,8 @@ struct SocialGroomDX {
         std::memcpy(data+1280,&inst,sizeof inst);
         top.Inputs.InstanceDescs=u->GetGPUVirtualAddress()+1280;
         std::memcpy(data+1536,packet.data(),(nodes)*sizeof(Point));u->Unmap(0,nullptr);lock.unlock();
-        beginTiming(dev,queue,slot);
-        slotStyle[slot]=frameStyle;slotBuild[slot]=reset;
+
+        slotStyle[slot]=frameStyle;slotBuild[slot]=reset||settings.value[7];
         auto transition=[&](bool writing){
             D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
             b.Transition.pResource=endpoints.Get();
@@ -345,7 +390,7 @@ struct SocialGroomDX {
         l->SetComputeRoot32BitConstant(12,0,0);
         l->Dispatch((guides+brows+axilla+127)/128,1,1);sync();transition(false);stamp(1);
         // A refit preserves the old partition. Rebuild after a new groom or discontinuity.
-        if(reset){
+        if(reset||settings.value[7]){
             bottom.sourceAccelerationStructureData=0;
             bottom.inputs.flags=static_cast<decltype(bottom.inputs.flags)>(bottom.inputs.flags &
                 ~NVAPI_D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PERFORM_UPDATE_EX);
@@ -393,20 +438,29 @@ struct SocialGroomDX {
         l->SetComputeRootUnorderedAccessView(5,hits[slot]->GetGPUVirtualAddress());
         l->Dispatch((width+7)/8,(height+7)/8,views);
         depthRead(false);sync();stamp(4);
-        l->SetPipelineState(shadowPass.Get());
-        l->Dispatch((width+7)/8,(height+7)/8,views);
+        if(settings.value[0]||settings.value[1]){
+            l->SetPipelineState(shadowPass.Get());
+            l->Dispatch((width+7)/8,(height+7)/8,views);
+        }
         hitTransition(true);
         l->OMSetRenderTargets(1,&color,FALSE,&depth);l->SetGraphicsRootSignature(root.Get());l->SetPipelineState(draw.Get());
         l->SetGraphicsRootConstantBufferView(0,u->GetGPUVirtualAddress());
         l->SetGraphicsRootShaderResourceView(3,endpoints->GetGPUVirtualAddress());
         l->SetGraphicsRootShaderResourceView(6,hits[slot]->GetGPUVirtualAddress());
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        l->SetPipelineState(castShade.Get());l->SetGraphicsRoot32BitConstant(12,1,0);
-        l->DrawInstanced(3,1,0,0);
+        l->SetGraphicsRootShaderResourceView(1,u->GetGPUVirtualAddress()+1536+sizeof(Point)*nodes);
+        if(settings.value[0]){
+            l->SetPipelineState(castShade.Get());l->SetGraphicsRoot32BitConstant(12,1,0);
+            l->DrawInstanced(3,1,0,0);
+        }
         l->SetPipelineState(draw.Get());l->SetGraphicsRoot32BitConstant(12,0,0);
         if(stamps)l->BeginQuery(coverage.Get(),D3D12_QUERY_TYPE_OCCLUSION,slot);
         l->DrawInstanced(3,1,0,0);
         if(stamps)l->EndQuery(coverage.Get(),D3D12_QUERY_TYPE_OCCLUSION,slot);
+        if(settings.visible){
+            l->SetPipelineState(hud.Get());l->SetGraphicsRoot32BitConstant(12,2,0);
+            l->DrawInstanced(3,1,0,0);
+        }
         hitTransition(false);transition(true);sync();stamp(5);
         if(stamps){
             l->ResolveQueryData(stamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,slot*6,6,times[slot].Get(),0);

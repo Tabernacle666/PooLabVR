@@ -86,7 +86,7 @@ struct Groom {
         for(unsigned i=0;i<scalp;i++)
             out[i].r=.32f+.105f*randf()+.55f*(out[i].y/metric+1.688f-1.70f);
     }
-    void update(Vec root,const Tr* delta,float dt,const Grip* hands,bool ears){
+    void update(Vec root,const Tr* delta,float dt,const Grip* hands,bool ears,float lift){
         using namespace SocialGroom;
         if(out.empty())return;
         const Vec head=delta[3]*(root+metric*Vec(0,1.688f,-.048f));
@@ -113,7 +113,7 @@ struct Groom {
         std::lock_guard lock(SocialGroom::mutex);
         const Vec centers[]={neck,back,shoulderL,shoulderR,elbowL,elbowR,hands[0].p,hands[1].p};
         for(int i=0;i<8;i++){
-            Vec p=inverse*centers[i];
+            Vec p=inverse*(centers[i]-Vec(0,i>=6?lift:0.f,0));
             contacts[i]={p.x(),p.y(),p.z(),0};
         }
         if(catBand!=ears){catBand=ears;snap=true;}
@@ -122,7 +122,7 @@ struct Groom {
         if(snap)++resetRevision;
         for(int r=0;r<3;r++){
             for(int c=0;c<3;c++)SocialGroom::headFrame[4*r+c]=frame.getBasis()[r][c];
-            SocialGroom::headFrame[4*r+3]=frame.getOrigin()[r];
+            SocialGroom::headFrame[4*r+3]=frame.getOrigin()[r]+(r==1?lift:0.f);
         }
         SocialGroom::packet=out;SocialGroom::active.store(true,std::memory_order_release);
     }

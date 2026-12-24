@@ -24,6 +24,16 @@ def parts(path):
 def fabric(data,kit):
     panels=[]
     for g,v,X,W,I in data:
+        if kit==13 and g<2:
+            # Same original vertex IDs as Midnight. Only simulate referenced vertices.
+            y=X[0,I,1].mean(1)/(1.6002/(1.806-.0159375))
+            I=I[(y>=.101)&(y<=1.565)]
+            if not len(I): continue
+            a,b,c=X[0,I].transpose(1,0,2)
+            I=I[np.linalg.norm(np.cross(b-a,c-a),axis=1)>1.e-8]
+            ids,inv=np.unique(I.flatten(),return_inverse=True)
+            panels.append((g,X[:,ids],W[ids],inv.reshape(-1,3).astype('i4'),ids+(30580 if g else 0)))
+            continue
         if kit==10 and g==36 and v!=17339:
             rows=65 if v==8970 else 93
             grid=np.arange(v//3).reshape(-1,rows)
@@ -43,8 +53,13 @@ def build(panels,kit):
     for g,X,W,I in panels:
         a,b,c=X[0,I].transpose(1,0,2)
         I=I[np.linalg.norm(np.cross(b-a,c-a),axis=1)>1.e-8]
+        rest=X[0]
+        if kit==13:
+            # Negative ease across the panel width. Skin targets stay full-size.
+            rest=rest.copy()
+            rest[:,0]*=1.-.003/np.max(np.abs(rest[:,0]))
         builder.add_cloth_mesh(pos=wp.vec3(0.),rot=wp.quat_identity(),scale=1.,vel=wp.vec3(0.),
-            vertices=X[0],indices=I.flatten().tolist(),density=.36 if kit==10 else .19,
+            vertices=rest,indices=I.flatten().tolist(),density=.36 if kit==10 else .19,
             tri_ke=110. if kit==10 else 240.,tri_ka=180.,tri_kd=.002,
             edge_ke=.00012 if kit==10 else .00004,edge_kd=.003,particle_radius=.001)
     builder.color(include_bending=True)
@@ -124,6 +139,9 @@ class Outfit:
     def __init__(self,data,kit):
         self.kit=kit
         panels=fabric(data,kit)
+        if kit==13:
+            self.scatter=np.concatenate([p[4] for p in panels])
+            panels=[p[:4] for p in panels]
         self.model,self.solver=build(panels,kit)
         self.a,self.b=self.model.state(),self.model.state()
         self.control=self.model.control()
@@ -150,7 +168,7 @@ class Outfit:
 
     def step(self,pose,mat,reset):
         self.mat.assign(mat)
-        self.body.update(pose,self.mat)
+        self.body.update(pose,self.mat,.0133 if self.kit==12 else 0.)
         if self.mesh is None:
             self.mesh=wp.Mesh(points=self.body.dst,indices=self.indices)
         else: self.mesh.refit()
@@ -164,10 +182,14 @@ class Outfit:
             wp.launch(project,self.n,[self.mesh.id,self.a.particle_q,self.a.particle_qd,target,self.limits,.005 if self.kit==10 else .003])
         diff=self.a.particle_q.numpy()-target.numpy()
         if not np.isfinite(diff).all(): raise RuntimeError('VBD diverged')
+        if self.kit==13:
+            out=np.zeros((30580+15362,3),dtype='f')
+            out[self.scatter]=diff
+            return out
         return diff
 
 def run(name,path):
-    shared=mmap.mmap(-1,262144,tagname=name)
+    shared=mmap.mmap(-1,16400+12*(30580+15362),tagname=name)
     wp.set_device('cuda:0' if wp.is_cuda_available() else 'cpu')
     data=list(parts(path))
     outfits={}
@@ -175,7 +197,7 @@ def run(name,path):
     last_key=None
     while True:
         s,k,pose,epoch=struct.unpack_from('<4I',shared)
-        if s==last or s&1 or k not in (10,11,12):
+        if s==last or s&1 or k not in (11,12,13):
             time.sleep(.002 if k>=10 else .03)
             continue
         if k not in outfits:
@@ -186,9 +208,10 @@ def run(name,path):
         last=s
         key=(epoch,k,pose)
         d=outfits[k].step(pose,mat,last_key!=key)
-        if last_key!=key: print('VBD active',k,len(d),pose,flush=True)
+        if last_key!=key: print('VBD active',k,outfits[k].n,pose,flush=True)
         last_key=key
         struct.pack_into('<4I',shared,16384,seq+1,k,epoch,len(d))
+        struct.pack_into('<I',shared,16380,outfits[k].n)
         shared[16400:16400+d.nbytes]=d.tobytes()
         seq=(seq+2)&0xffffffff
         struct.pack_into('<I',shared,16384,seq)

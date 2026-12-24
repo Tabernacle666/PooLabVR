@@ -11,7 +11,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara20.bin' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara20.rig'))) { throw 'Missing art/social/Lara20.rig' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara20.face'))) { throw 'Missing art/social/Lara20.face' }
-        Write-Host 'Lara 20 | Xbox RT talk, hold right stick vertically to change stance | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/hold to steer | VR trigger pinch, grip hold | A outfit, B breath 1-10/off, RB+Back limits, D-pad brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back reset'
+        Write-Host 'Lara 20 | Xbox RT talk, hold right stick vertically to change stance | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/hold to steer | VR trigger pinch, grip hold | A outfit, B breath 1-10/off, RB+Back limits, D-pad brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back/Start pages: face, pose, style, hair lab. Lab up/down row, left/right value, star tested, Reset All right'
         $cloth=$null
         try {
             $env:OASIS_TEXTILE22='OasisTextile'+[Guid]::NewGuid().ToString('N')

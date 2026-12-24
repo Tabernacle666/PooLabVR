@@ -5,8 +5,8 @@
 #endif
 namespace OASIS::Social::Review {
 struct Textile {
-    static constexpr unsigned capacity=17737,first=2*channels;
-    unsigned active=0,epoch=0,received=0,used=0;
+    static constexpr unsigned capacity=30580+15362,first=2*channels;
+    unsigned active=0,epoch=0,received=0,used=0,particles=0;
     using Clock=std::chrono::steady_clock;
     Clock::time_point last{};
 #ifdef _WIN32
@@ -17,7 +17,7 @@ struct Textile {
         char name[128]{};
         auto len=GetEnvironmentVariableA("OASIS_TEXTILE22",name,sizeof name);
         if(!len||len>=sizeof name)return;
-        mapping=CreateFileMappingA(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,262144,name);
+        mapping=CreateFileMappingA(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,16384+16+capacity*12,name);
         if(mapping)mem=static_cast<LONG*>(MapViewOfFile(mapping,FILE_MAP_ALL_ACCESS,0,0,0));
         if(!mem&&mapping){CloseHandle(mapping);mapping=nullptr;}
     }
@@ -26,7 +26,7 @@ struct Textile {
 #ifdef _WIN32
         if(!mem&&kit>=10)open();
         if(!mem)return;
-        auto clear=[&](){while(used)nodes[first+used--].pose.p={0,0,0};};
+        auto clear=[&](){particles=0;while(used)nodes[first+used--].pose.p={0,0,0};};
         if(active!=kit||mem[2]!=pose){clear();active=kit;++epoch;}
         if(kit<10&&mem[1]<10)return;
         InterlockedIncrement(mem);
@@ -43,16 +43,17 @@ struct Textile {
         if(kit<10)return;
         auto out=mem+4096;
         unsigned seq=InterlockedCompareExchange(out,0,0);
-        unsigned n=kit==10?6152u:kit==11?capacity:11858u;
+        unsigned n=kit==10?6152u:kit==11?17737u:kit==13?capacity:11858u;
         if(seq&&seq!=received&&!(seq&1)&&unsigned(out[1])==kit&&unsigned(out[2])==epoch&&unsigned(out[3])==n){
             static std::array<float,capacity*3> xyz;
+            unsigned solved=unsigned(out[-1]);
             std::memcpy(xyz.data(),out+4,n*12);
             if(seq==unsigned(InterlockedCompareExchange(out,0,0))){
                 for(unsigned i=0;i<n;i++){
                     auto p=xyz.data()+3*i;
                     nodes[first+1+i].pose.p={p[0],p[1],-p[2]};
                 }
-                used=n;received=seq;last=Clock::now();
+                used=n;particles=solved;received=seq;last=Clock::now();
             }
         }
         if(used&&Clock::now()-last>std::chrono::milliseconds(500))clear();

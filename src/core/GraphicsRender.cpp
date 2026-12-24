@@ -40,7 +40,7 @@ float Halton(uint32_t index,uint32_t base){
         const bool basaltTiming=cutDustOnly&&(frameNumber%36u==0u||
             (outputFrame.laserCut&&frameNumber%6u==0u)||(cutLampStrokeOpen&&!outputFrame.laserHeld)||
             cutLampSnapshotPending||cutLampRetirementPending);
-        const bool measureRender=developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||basaltTiming;
+        const bool measureRender=SocialGroom::showLab.load()||developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||basaltTiming;
         // CPU clocks remain active; no query heaps, EndQuery, ResolveQueryData
         // or timing-tail command lists when the timestamp experiment is off.
         const bool measureGpu=measureRender&&gpuTimestampTiming;
