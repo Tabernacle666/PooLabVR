@@ -215,6 +215,7 @@ struct SocialGroomDX {
         stamp(0);
         l->SetComputeRootUnorderedAccessView(10,dynamics->GetGPUVirtualAddress());
         l->SetComputeRootUnorderedAccessView(11,spareLimits->GetGPUVirtualAddress());
+        l->SetComputeRoot32BitConstant(12,UINT(anatomyRegions.size()),1);
         l->SetComputeRoot32BitConstant(12,1,0);
         l->Dispatch(1,1,1);sync();
         l->SetComputeRoot32BitConstant(12,0,0);
@@ -269,7 +270,7 @@ struct SocialGroomDX {
             param[j].Descriptor.ShaderRegister=j-7;
         }
         param[12].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param[12].Constants={1,0,1};
+        param[12].Constants={2,0,1};
         for(unsigned i=13;i<15;i++){
             param[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
             param[i].Descriptor.ShaderRegister=i-7;

@@ -11,7 +11,7 @@ RWStructuredBuffer<uint2> historyG : register(u2);
 struct MotionG { float4 current,previous; };
 RWStructuredBuffer<MotionG> motionG : register(u3);
 RWStructuredBuffer<uint> boundsG : register(u4);
-cbuffer PassG : register(b1){uint clearG;}
+cbuffer PassG : register(b1){uint clearG;uint anatomyCountG;}
 cbuffer Camera : register(b0){
  row_major float4x4 viewProj[4],invProj[4];
  float4 eyes[4];float4 lamp;
@@ -95,6 +95,9 @@ float3 anatomyProjectG(float3 x,float clearance,uint count){
  return x+correction;
 }
 float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
+ if(anatomyCountG!=0){
+    x=anatomyProjectG(x,strandRadius,anatomyCountG);
+ }else{
  float3 q=x/radii;
  float limit=1+pad/.10;
  if(dot(q,q)<limit*limit)x=safeG(q,float3(0,1,0))*limit*radii;
@@ -118,6 +121,7 @@ float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
     x=capsuleG(x,contactG[2+i].xyz,contactG[4+i].xyz,.059+strandRadius);
  }
  x=capsuleG(x,neck,float3(0,0,0),.051+strandRadius);
+ }
  if(labD.x){
  x=ballG(x,contactG[6].xyz,.047+strandRadius);
  x=ballG(x,contactG[7].xyz,.047+strandRadius);
