@@ -152,7 +152,7 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
     float radius=.000047*(.72+.56*randomG(f*5+4));
     // The cross-section must contain the fibres. The old 8 x 6 mm ellipse
     // was smaller than their combined area even with zero air between them.
-    float bundle=.000047*sqrt(style==3?32331.5.0f:64663.0f)*(1.+layer/radii.x);
+    float bundle=.000047*sqrt(style==3?64663.0f/2.0f:64663.0f)*(1.+layer/radii.x);
     float3 lateral=normalize(cross(float3(0,1,0),knot));
     float3 radial=cross(knot,lateral);
     float2 disk=float2(dot(unit,lateral),dot(unit,radial));
