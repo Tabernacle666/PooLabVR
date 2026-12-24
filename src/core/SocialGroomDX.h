@@ -142,8 +142,34 @@ struct SocialGroomDX {
         std::swap(limitsGPU,spareLimits);std::swap(front,back);
     }
     UINT64 pulseAfter=0;
+    Resource anatomyFieldUpload,anatomyRegionUpload;
+    uint64_t uploadedAnatomyRevision=~uint64_t(0);
+    // Called only when the preceding producer submission has retired.
+    void uploadAnatomy(){
+        using namespace SocialGroom;
+        static_assert(sizeof(AnatomyRegion)==80);
+        auto copy=[&](Resource& target,const void* source,size_t bytes){
+            if(!target||target->GetDesc().Width<bytes){
+                target.Reset();
+                buffer(target,bytes,D3D12_RESOURCE_STATE_GENERIC_READ);
+            }
+            void* dst=nullptr;D3D12_RANGE noRead{};
+            check(target->Map(0,&noRead,&dst),"Groom anatomy upload");
+            std::memcpy(dst,source,bytes);target->Unmap(0,nullptr);
+        };
+        if(uploadedAnatomyRevision!=anatomyRevision){
+            const float empty=0;
+            copy(anatomyFieldUpload,anatomyDistances.empty()?&empty:anatomyDistances.data(),
+                 std::max(sizeof(float),anatomyDistances.size()*sizeof(float)));
+            uploadedAnatomyRevision=anatomyRevision;
+        }
+        const AnatomyRegion empty{};
+        copy(anatomyRegionUpload,anatomyRegions.empty()?&empty:anatomyRegions.data(),
+             std::max(sizeof(AnatomyRegion),anatomyRegions.size()*sizeof(AnatomyRegion)));
+    }
     void produce(const unsigned char* data,const SocialGroom::Lab& settings,bool reset){
         using namespace SocialGroom;
+        uploadAnatomy();
         if(pulse){pulseAfter=submitted;pulse=false;}
         bool rebuild=reset||!back.ready||back.epoch!=resetRevision||back.generation<=pulseAfter||
             settings.value[7]||(policy==2&&rebuildMs>0&&back.debt>=rebuildMs);
@@ -171,6 +197,8 @@ struct SocialGroomDX {
         auto sync=[&](){D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;l->ResourceBarrier(1,&b);};
         if(submitted)transition(true);
         l->SetComputeRootSignature(root.Get());l->SetPipelineState(expand.Get());
+        l->SetComputeRootShaderResourceView(13,anatomyRegionUpload->GetGPUVirtualAddress());
+        l->SetComputeRootShaderResourceView(14,anatomyFieldUpload->GetGPUVirtualAddress());
         l->SetComputeRootShaderResourceView(1,producerUpload->GetGPUVirtualAddress()+1536);
         l->SetComputeRootUnorderedAccessView(4,spareEnds->GetGPUVirtualAddress());
         l->SetComputeRootShaderResourceView(3,endpoints->GetGPUVirtualAddress());
@@ -221,7 +249,7 @@ struct SocialGroomDX {
         NvU32 caps=0;
         nv(NvAPI_D3D12_GetRaytracingCaps(dev,NVAPI_D3D12_RAYTRACING_CAPS_TYPE_LINEAR_SWEPT_SPHERES,&caps,sizeof caps),"capability check");
         if(!(caps&NVAPI_D3D12_RAYTRACING_LINEAR_SWEPT_SPHERES_CAP_STANDARD))Fail("Lara requires NVIDIA RTX LSS support");
-        D3D12_ROOT_PARAMETER param[13]{};
+        D3D12_ROOT_PARAMETER param[15]{};
         for(unsigned i=0;i<5;i++){
             param[i].ParameterType=i==0?D3D12_ROOT_PARAMETER_TYPE_CBV:i==4?D3D12_ROOT_PARAMETER_TYPE_UAV:D3D12_ROOT_PARAMETER_TYPE_SRV;
             param[i].Descriptor.ShaderRegister=i>0&&i<4?i-1:0;
@@ -242,7 +270,11 @@ struct SocialGroomDX {
         }
         param[12].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
         param[12].Constants={1,0,1};
-        D3D12_ROOT_SIGNATURE_DESC desc{13,param,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        for(unsigned i=13;i<15;i++){
+            param[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+            param[i].Descriptor.ShaderRegister=i-7;
+        }
+        D3D12_ROOT_SIGNATURE_DESC desc{15,param,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
         Microsoft::WRL::ComPtr<ID3DBlob> sig;
         check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&sig,nullptr),"Groom root serialization");
         check(dev->CreateRootSignature(0,sig->GetBufferPointer(),sig->GetBufferSize(),IID_PPV_ARGS(&root)),"Groom root");
