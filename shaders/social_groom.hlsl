@@ -259,7 +259,9 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
                 d=down;
                 if(dot(q,q)<1.35)d-=normalG*min(0.,dot(d,normalG));
             }
-            if(reset&&tied==0&&j*ds<.11&&start.y>.52){
+            // Preserve the initialized root brushing during subsequent integration.
+            // Reuse the existing root transition profile; no new stiffness coefficient.
+            if(tied==0&&j*ds<.11&&start.y>.52){
                 float fade=(1-j*ds/.11)*saturate((start.y-.52)*3);
                 // Parting uses the existing side-head landmark as a scale.
                 float partG=(.089-.074)/.089;
