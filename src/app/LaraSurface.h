@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 namespace OASIS::Social::Review {
-enum Fabric { Skin, Knit, Hide, Nap, Strand, Iris, Nordic, Plaid, Denim, Plain };
+enum Fabric { Skin, Knit, Hide, Nap, Strand, Iris, Nordic, Plaid, Denim, Splash, Plain };
 // Linear detail maps. Coordinates use the undeformed reference sample of each part.
 struct Surfaces {
     uint32_t maps[Plain][2]{};
@@ -20,7 +20,7 @@ struct Surfaces {
             float r=noise(x,y),grain=noise(x/4,y/4);
             switch(kind){
             case Skin:return .11f*r+.034f*grain;
-            case Nordic: case Knit:{
+            case Splash: case Nordic: case Knit:{
                 float loop=u+.98f*std::cos(v)+.16f*std::sin(.25f*v);
                 return .21f*std::sin(loop)+.068f*std::cos(2*v-loop)+.046f*std::sin(3*loop+v)+.068f*r+.025f*grain;
             }
@@ -63,6 +63,17 @@ struct Surfaces {
                     if(kind==Nordic||kind==Knit)v=.845f+h*.44f+r*.11f+.042f*noise(x/16,y/16);
                     if(kind==Denim)v=.74f+.28f*h+.19f*noise(x/16,y/16)+.12f*std::cos(.02454369f*y+std::sin(.012271846f*x));
                     if(kind==Strand)v=.73f+.26f*noise(x,0)+.14f*noise(x/4,y/128)+.08f*h;
+                    if(kind==Splash){
+                        float u=x/512.f,vv=y/512.f;
+                        float stripe=std::fmod(3*vv+u+std::abs(std::sin(12.56637f*u))*.38f,1.f);
+                        int dx=int(x%64)-32,dy=int(y%64)-32;
+                        bool dot=dx*dx+dy*dy<64;
+                        float red=dot?1.f:stripe<.42f?.96f:.047f;
+                        float green=dot?.86f:stripe>.56f?.84f:.017f;
+                        float blue=dot?.02f:stripe<.42f?.31f:.72f;
+                        t.bytes.insert(t.bytes.end(),{channel(red*v),channel(green*v),channel(blue*v),channel(1)});
+                        continue;
+                    }
                     if(kind==Nordic||kind==Plaid){
                         float red=.43f,green=.014f,blue=.028f;
                         if(kind==Nordic){
@@ -96,6 +107,8 @@ struct Surfaces {
         unsigned rgb=(unsigned(c[0])<<16)|(unsigned(c[1])<<8)|c[2];
         int k=Plain;
         switch(rgb){
+        case 0xfa2385:k=Splash;m.colorRoughness={1,1,1,.31f};m.opticalLayers.x=.27f;break;
+        case 0xd29a88:m.colorRoughness.w=.16f;m.opticalLayers.x=.67f;break;
         case 0x193569:k=Knit;m.colorRoughness={.018f,.057f,.19f,.29f};m.opticalLayers.x=.32f;m.opticalLayers.z=.76f;break;
         case 0x9a5045:k=Plaid;m.colorRoughness={1,1,1,.8f};break;
         case 0x85acc5:k=Denim;m.colorRoughness.w=.88f;break;
@@ -130,7 +143,7 @@ struct Surfaces {
     }
     static XMFLOAT2 uv(int k,XMFLOAT3 p){
         if(k==Iris)return {.5f+(std::abs(p.x)-.031f)*29.f,.5f+(p.y-1.69385f)*29.f};
-        if(k==Nordic||k==Plaid)return {4.f*(p.x+.35f*p.z),4.f*p.y};
+        if(k==Splash||k==Nordic||k==Plaid)return {4.f*(p.x+.35f*p.z),4.f*p.y};
         float f=k==Skin?5.f:k==Strand?15.f:k==Knit?9.f:6.f;
         return {f*(p.x+.63f*p.z),f*(p.y-.38f*p.z)};
     }

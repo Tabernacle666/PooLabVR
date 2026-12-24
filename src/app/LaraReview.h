@@ -2,6 +2,7 @@
 #include "Assets.h"
 #include "LaraCloth.h"
 #include "LaraWalk.h"
+#include "LaraTalk.h"
 #include "LaraSurface.h"
 #include "LaraBreath.h"
 #include <nlohmann/json.hpp>
@@ -18,15 +19,15 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
-        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara17.bin");
+        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara18.bin");
     };
     auto word=[&](){uint32_t x;read(&x,4);return x;};
-    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara17.bin");};
-    check(word()==0x4137314cu);
+    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara18.bin");};
+    check(word()==0x4138314cu);
     auto rigFile=path;rigFile.replace_extension(".rig");
     std::ifstream rig(rigFile,std::ios::binary);
     auto take=[&](void* data,size_t n){check(bool(rig.read(static_cast<char*>(data),std::streamsize(n))));};
-    uint32_t magic;take(&magic,4);check(magic==0x41373152u);
+    uint32_t magic;take(&magic,4);check(magic==0x41383152u);
     for(auto& row:anchors)for(auto& a:row){
         float v[3];take(v,sizeof(v));a=metric*Vec(v[0],v[1],v[2]);
     }
@@ -47,12 +48,12 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             check(!facial);facial=true;
             auto side=path;side.replace_extension(".face");
             file.close();file.open(side,std::ios::binary);
-            check(word()==0x41373146u);
+            check(word()==0x41383146u);
             continue;
         }
         if(group==255){check(facial);break;}
         const unsigned kit=group>>2;group&=3;
-        check(kit<=6&&group<4 && parts.size()<256);
+        check(kit<=7&&group<4 && parts.size()<256);
         uint8_t color[4];read(color,4);
         const auto nv=word(),ni=word();
         check(nv && nv<=65535 && ni && ni<=600000 && ni%3==0);
@@ -116,9 +117,11 @@ struct Controls {
     bool visible(unsigned layer)const{return !layer||layer==kit;}
     bool walking=false,rbChord=false;
     Walk walk;
+    Talk talk;
     Tr lastBody[countBones];
     Controls(){for(auto& d:lastBody)d.setIdentity();}
     void setMode(int m){
+        talk.active=false;
         if(m==2){
             if(puppet){
                 auto here=puppet->transform(0).getOrigin()-base(0);
@@ -161,9 +164,9 @@ struct Controls {
             limits=!limits;
             if(puppet)puppet->setLimits(limits);
         }
-        if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){puppet.reset();walking=false;walk=Walk{};}
+        if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){puppet.reset();walking=false;walk=Walk{};talk.active=false;}
         if(modifier&&(buttons&(15|XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_LEFT_THUMB)))rbChord=true;
-        if(modifier&&(pressed&15)){puppet.reset();walking=false;walk=Walk{};}
+        if(modifier&&(pressed&15)){puppet.reset();walking=false;walk=Walk{};talk.active=false;}
         if(pressed&XINPUT_GAMEPAD_LEFT_THUMB)setMode(modifier&&(!puppet||!puppet->frozen)?1:0);
         const int mode=walking?2:puppet?(puppet->frozen?1:0):-1;
         if(pressed&XINPUT_GAMEPAD_LEFT_SHOULDER)setMode(mode<0?2:(mode+2)%3);
@@ -186,7 +189,7 @@ struct Controls {
         if(pose!=target && (now>=next || (pressed&15))){
             pose+=target>pose?1:-1;next=now+.095;
         }
-        if(pressed&XINPUT_GAMEPAD_A){kit=kit%6+1;}
+        if(pressed&XINPUT_GAMEPAD_A){kit=kit%7+1;}
 
         if(pressed&XINPUT_GAMEPAD_B)muted=!muted;
         if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){locked=0;target=0;brow=0;}
@@ -201,7 +204,7 @@ struct Controls {
         else {prev=0;mouth=locked;target=pose;}
         Grip rigid[2]={hands[0],hands[1]};
         const bool frozen=puppet&&puppet->frozen;
-        if(walking&&!mouth)mouth=20;
+
         const Vec facePoints[9]={{-.071f,1.653f,-.051f},{.071f,1.653f,-.051f},
             {-.042f,1.65f,-.119f},{.042f,1.65f,-.119f},{0,1.601f,-.139f},
             {-.074f,1.698f,-.049f},{.074f,1.698f,-.049f},
@@ -221,7 +224,22 @@ struct Controls {
             }
 
         }
-        if(puppet)puppet->step(input.focused?float(dt):0.f,rigid);
+        const float trigger=found?state.Gamepad.bRightTrigger/255.f:0.f;
+        auto hq=input.head.q;
+        btQuaternion orientation(hq.x,hq.y,hq.z,hq.w);
+        if(trigger<.11f)talk.latched=false;
+        if(input.focused&&trigger>.18f&&!talk.latched&&!talk.active&&orientation.length2()>.1f){
+            talk.latched=true;setMode(1);
+            talk.begin(*puppet,trigger);
+        }
+        if(talk.active&&puppet){
+            if(trigger>.18f)talk.speed=.64f+trigger*.78f;
+            if(input.focused&&orientation.length2()>.1f){
+                auto hp=input.head.p;
+                talk.update(*puppet,Tr(orientation.normalized(),Vec(hp.x,hp.y,hp.z)),pose,float(dt));
+                mouth=locked=0;brow=0;
+            }
+        }else if(puppet)puppet->step(input.focused?float(dt):0.f,rigid);
         if(input.focused)phase+=dt;
         const float t=float(phase);
         const Vec root=base(pose);
@@ -290,7 +308,7 @@ struct Controls {
         const float lift=std::sin(3.14159f*std::clamp((t-browAt)/.76f,0.f,1.f));
         for(int i=0;i<2;i++){
             const float offset=brow==1?.0045f:brow==2?-.003f:brow==3&&!i?.005f:brow==4&&i?.005f:0.f;
-            float curious=walking?(i?.0006f:.0024f):0.f;
+            float curious=0.f;
             delta[25+i]=delta[3]*at({0,offset+(brow==0?curious+lift*lift*browMotion:0.f),0});
             Vec center=root+metric*Vec(0,1.69385f,-.129f);
             delta[27+i]=delta[3]*at(center)*Tr(btQuaternion(Vec(1,0,0),blink*(i?.25f:-.63f)))*at(-center);
@@ -360,9 +378,9 @@ struct Controls {
     nlohmann::json snapshot(const FrameInput& in)const{
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
-        J j={{"asset","Lara17"},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
-             {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
+        J j={{"asset","Lara18"},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+             {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+             {"mode",talk.active?"travel":walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
         for(int i=0;i<countBones;i++){

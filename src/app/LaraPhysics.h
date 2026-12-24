@@ -139,6 +139,27 @@ public:
         }
         box({-2.24f,1.69f,3.18f},{.1f,3.06f,.1f});
     }
+    static bool talkUpper(int i){return !(i>=4&&i<=6)&&!(i>=10&&i<=12);}
+    void releaseHands(){release(0);release(1);wasDown[0]=wasDown[1]=false;}
+    void talkStep(float dt,const Tr* target){
+        // Bullet integrates both legs against the bench and the floor.
+        // Reconnect the hip chains after constraining the upper body.
+        for(auto& j:joints)j->setEnabled(true);
+        world.stepSimulation(dt,6,1.f/120);
+        for(int i=0;i<countBones;i++){
+            auto& b=*bodies[i];
+            Tr next=b.getWorldTransform();
+            if(talkUpper(i)){
+                next=target[i]*bind[i];b.setLinearVelocity({0,0,0});b.setAngularVelocity({0,0,0});
+            }else{
+                auto& j=static_cast<btGeneric6DofSpring2Constraint&>(*joints[i-1]);
+                Vec shift=(transform(parent[i])*j.getFrameOffsetA()).getOrigin()-(next*j.getFrameOffsetB()).getOrigin();
+                next.setOrigin(next.getOrigin()+shift);
+            }
+            b.setCenterOfMassTransform(next);b.setInterpolationWorldTransform(next);
+            world.updateSingleAabb(&b);
+        }
+    }
     void adopt(const Tr* pose){
         for(int i=0;i<countBones;i++){
             Tr t=pose[i]*bind[i];
