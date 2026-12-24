@@ -57,7 +57,7 @@ float anatomyLoadG(AnatomyRegionG r,uint3 p){
  return anatomyDistancesG[r.offset+(p.z*r.size.y+p.y)*r.size.x+p.x];
 }
 // Trilinear distance and its analytic gradient in bind coordinates.
-bool anatomySampleG(AnatomyRegionG r,float3 x,float clearance,float best,out float d,out float3 gradient){
+bool anatomySampleG(AnatomyRegionG r,float3 x,float clearance,float best,bool cranial,out float d,out float3 gradient){
  d=0;gradient=0;
  if(r.originSpacing.w<=0||any(r.size<2))return false;
  float3 p=(x-r.originSpacing.xyz)/r.originSpacing.w;
@@ -70,7 +70,7 @@ bool anatomySampleG(AnatomyRegionG r,float3 x,float clearance,float best,out flo
  float m=anatomyLoadG(r,k+uint3(0,1,1)),n=anatomyLoadG(r,k+uint3(1,1,1));
  d=lerp(lerp(lerp(a,b,f.x),lerp(c,e,f.x),f.y),
         lerp(lerp(h,j,f.x),lerp(m,n,f.x),f.y),f.z);
- if(d < -r.originSpacing.w*sqrt(3.0)||clearance-d<=best)return false;
+ if((!cranial&&d < -r.originSpacing.w*sqrt(3.0))||clearance-d<=best)return false;
  gradient=float3(
    lerp(lerp(b-a,e-c,f.y),lerp(j-h,n-m,f.y),f.z),
    lerp(lerp(c-a,e-b,f.x),lerp(m-h,n-j,f.x),f.z),
@@ -87,7 +87,7 @@ float3 anatomyProjectG(float3 x,float clearance,uint count){
     float4 p=float4(x,1);
     float3 local=float3(dot(r.rows[0],p),dot(r.rows[1],p),dot(r.rows[2],p));
     float d;float3 g;
-    if(!anatomySampleG(r,local,clearance,best,d,g))continue;
+    if(!anatomySampleG(r,local,clearance,best,i==3,d,g))continue;
     // A regional field is reliable near its own surface, not deep inside
     // another region's extrapolated signed volume.
     float depth=clearance-d;
@@ -104,10 +104,7 @@ float3 anatomyProjectG(float3 x,float clearance,uint count){
 float3 bodyG(float3 x,float pad,float3 radii,float strandRadius){
  if(anatomyCountG!=0){
     x=anatomyProjectG(x,strandRadius,anatomyCountG);
-    // Preserve the existing scalp layering, independent of body clearance.
-    float3 q=x/radii;
-    float limit=1+pad/.10;
-    if(dot(q,q)<limit*limit)x=safeG(q,float3(0,1,0))*limit*radii;
+    // Anatomical mode must not project onto the obsolete cranial ellipsoid.
  }else{
  float3 q=x/radii;
  float limit=1+pad/.10;
