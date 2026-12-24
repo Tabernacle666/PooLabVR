@@ -6,6 +6,7 @@
 #include <utility>
 #include <thread>
 #include <atomic>
+#include <map>
 namespace OASIS::Social::Review {
 struct Groom {
     struct Short {Vec p;unsigned char bone[4],weight[4];};
@@ -148,6 +149,16 @@ struct Groom {
             self(self,a);self(self,b);
         };
         if(!anatomyTree.empty())visit(visit,0);
+        if(region==3)for(const auto& t:cranialCaps){
+            const Vec& a=t.v[0].p;const Vec& b=t.v[1].p;const Vec& c=t.v[2].p;
+            Vec n=(b-a).cross(c-a);
+            if(n.length2()==0)continue;
+            Vec q=closestAnatomyPoint(p,a,b,c);
+            float d=(p-q).length2();
+            if(!result.valid||d<result.distance2){
+                result.point=q;result.normal=n.normalized();result.distance2=d;result.valid=true;
+            }
+        }
         return result;
     }
     // Mesh-derived distance samples in bind space. Resolution is supplied by
@@ -156,7 +167,60 @@ struct Groom {
     // open subset assigned to an individual articulation.
     // Parity along +X, using half-open projected triangle edges to count
     // shared edges once. BVH rejects nodes outside the ray.
-    bool anatomyInside(const Vec& p) const {
+    // Close the rigid head subset independently of the rest of the body.
+    std::vector<AnatomyTriangle> cranialCaps;
+    void closeCranialSurface(){
+        cranialCaps.clear();
+        using Key=std::array<float,3>;
+        using Edge=std::pair<Key,Key>;
+        std::map<Edge,unsigned> edges;
+        auto key=[](const Vec& p){return Key{p.x(),p.y(),p.z()};};
+        for(const auto& t:anatomy){
+            bool head=false;
+            for(const auto& v:t.v)for(unsigned j=0;j<4;j++)
+                head|=v.weight[j]&&v.bone[j]==3;
+            if(!head)continue;
+            for(unsigned j=0;j<3;j++){
+                Key a=key(t.v[j].p),b=key(t.v[(j+1)%3].p);
+                if(a==b)continue;
+                if(b<a)std::swap(a,b);
+                ++edges[{a,b}];
+            }
+        }
+        std::multimap<Key,Key> boundary;
+        for(const auto& e:edges)if(e.second%2){
+            boundary.emplace(e.first.first,e.first.second);
+            boundary.emplace(e.first.second,e.first.first);
+        }
+        auto vec=[](const Key& k){return Vec(k[0],k[1],k[2]);};
+        while(!boundary.empty()){
+            Key first=boundary.begin()->first,current=first;
+            std::vector<Key> loop;
+            do{
+                auto it=boundary.find(current);
+                if(it==boundary.end())throw AssetImportError("Lara cranial boundary is not closed");
+                Key next=it->second;
+                boundary.erase(it);
+                auto range=boundary.equal_range(next);
+                auto reverse=range.first;
+                while(reverse!=range.second&&reverse->second!=current)++reverse;
+                if(reverse==range.second)throw AssetImportError("Lara cranial boundary edge mismatch");
+                boundary.erase(reverse);
+                loop.push_back(current);
+                current=next;
+            }while(current!=first);
+            if(loop.size()<3)continue;
+            Vec center(0,0,0);
+            for(const auto& k:loop)center+=vec(k);
+            center=center/float(loop.size());
+            for(size_t j=0;j<loop.size();j++){
+                AnatomyTriangle t{};
+                t.v[0].p=vec(loop[j]);t.v[1].p=vec(loop[(j+1)%loop.size()]);t.v[2].p=center;
+                cranialCaps.push_back(t);
+            }
+        }
+    }
+    bool anatomyInside(const Vec& p,bool cranial=false) const {
         bool inside=false;
         auto edge=[](const Vec& a,const Vec& b,const Vec& q){
             return double(b.y()-a.y())*(q.z()-a.z())-double(b.z()-a.z())*(q.y()-a.y());
@@ -164,12 +228,7 @@ struct Groom {
         auto inclusive=[](const Vec& a,const Vec& b){
             return b.z()>a.z()||(b.z()==a.z()&&b.y()<a.y());
         };
-        auto visit=[&](auto&& self,size_t id)->void{
-            const auto& n=anatomyTree[id];const auto& box=n.bounds;
-            if(p.x()>=box.hi.x()||p.y()<box.lo.y()||p.y()>box.hi.y()||
-               p.z()<box.lo.z()||p.z()>box.hi.z())return;
-            if(n.end-n.begin>1){self(self,n.left);self(self,n.right);return;}
-            const auto& t=anatomy[anatomyOrder[n.begin]];
+        auto crossing=[&](const AnatomyTriangle& t){
             Vec a=t.v[0].p,b=t.v[1].p,c=t.v[2].p;
             double area=edge(a,b,c);
             if(area==0)return;
@@ -179,7 +238,17 @@ struct Groom {
             if((u==0&&!inclusive(b,c))||(v==0&&!inclusive(c,a))||(w==0&&!inclusive(a,b)))return;
             if(u*a.x()+v*b.x()+w*c.x()>area*p.x())inside=!inside;
         };
+        auto visit=[&](auto&& self,size_t id)->void{
+            const auto& n=anatomyTree[id];const auto& box=n.bounds;
+            if(cranial&&!(n.regions&(uint32_t(1)<<3)))return;
+            if(p.x()>=box.hi.x()||p.y()<box.lo.y()||p.y()>box.hi.y()||
+               p.z()<box.lo.z()||p.z()>box.hi.z())return;
+            if(n.end-n.begin>1){self(self,n.left);self(self,n.right);return;}
+            const auto& t=anatomy[anatomyOrder[n.begin]];
+            crossing(t);
+        };
         if(!anatomyTree.empty())visit(visit,0);
+        if(cranial)for(const auto& t:cranialCaps)crossing(t);
         return inside;
     }
     struct AnatomyField {
@@ -214,7 +283,7 @@ struct Groom {
                     float d=hit.valid?std::sqrt(hit.distance2):0.f;
                     // Local oriented distance; closed-surface sign validation
                     // is required before this field is used for collision.
-                    if(hit.valid&&anatomyInside(p))d=-d;
+                    if(hit.valid&&anatomyInside(p,region==3))d=-d;
                     field.distance[(size_t(z)*field.size[1]+y)*field.size[0]+x]=d;
                 }
             }
@@ -367,7 +436,7 @@ struct Groom {
         using namespace SocialGroom;
         if(patches.empty()||eyebrows.size()!=brows*5||pits.size()!=axilla*5)
             throw AssetImportError("Lara groom source count mismatch");
-        buildAnatomy();buildAnatomyTree();
+        buildAnatomy();buildAnatomyTree();closeCranialSurface();
         prepareAnatomyTransport(anatomySpacing());
         double total=0;
         for(auto& p:patches){total+=p.weight;p.end=total;}
