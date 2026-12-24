@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fstream>
 #include <cmath>
+#include "LaraGroom.h"
 
 namespace OASIS::Social::Review {
 struct Part { uint32_t mesh,material,group,kit; };
@@ -16,7 +17,7 @@ struct Part { uint32_t mesh,material,group,kit; };
 inline std::vector<Part> parts;
 inline std::vector<SceneNode> live;
 inline void Load(SceneData& s,const std::filesystem::path& path){
-    parts.clear();
+    parts.clear();groom.reset();
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
         if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara20.bin");
@@ -65,11 +66,19 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         material.colorRoughness={linear(color[0]),linear(color[1]),linear(color[2]),color[3]?.34f:.71f};
         material.emissionMetallic.w=color[3]?.9f:0.f;
         material.doubleSided=1;
+        const unsigned code=(unsigned(color[0])<<16)|(unsigned(color[1])<<8)|color[2];
+        // Restore skin at the ear rim and recess the first dark band.
+        bool ear=group==2&&nv==36;
+        if(ear&&(code==0x985844||code==0x733b32)){
+            color[0]=0xbd;color[1]=0x83;color[2]=0x5f;
+            material.colorRoughness={.57f,.29f,.20f,.51f};
+        }
         const int fabric=surfaces.apply(s,material,color);
         uint32_t count;take(&count,4);check(count==nv);
         std::vector<SkinVertex> skin(nv);
+        std::vector<unsigned char> raw(nv*8);size_t offset=0;
         for(auto& v:skin){
-            unsigned char w[8];take(w,8);
+            unsigned char w[8];take(w,8);std::memcpy(raw.data()+offset,w,8);offset+=8;
             for(int a=0;a<4;a++)check(w[a]<channels);
             float sum=float(w[4]+w[5]+w[6]+w[7]);check(sum>0);
             v.joints={w[0],w[1],w[2],w[3]};
@@ -81,6 +90,10 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         const unsigned samples=group==1?9u:group==2?21u:1u;
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
+            unsigned rgb=(unsigned(color[0])<<16)|(unsigned(color[1])<<8)|color[2];
+            if(!kit&&!group&&groom.read(rgb,nv,data.data(),raw.data())){
+                parts.pop_back();s.materials.pop_back();s.materialNames.pop_back();break;
+            }
             MeshRange r{};
             r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
             r.firstMeshlet=uint32_t(m.meshlets.size());
@@ -89,18 +102,58 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 std::memcpy(p,data.data()+k,6);std::memcpy(n,data.data()+k+6,3);
                 Vertex v{};
                 v.position={p[0]/16000.f,p[1]/16000.f,p[2]/16000.f};
+                auto& a=v.position;
+                if(group==2&&(code==0x983237||(code==0x501820&&nv==49))){
+                    // A descending tongue bed with a shallow central groove.
+                    float back=std::clamp((a.z+.143f)/.069f,0.f,1.f);
+                    float mid=std::exp(-a.x*a.x/.000091f);
+                    a.y-=.004f+back*.008f+mid*.0025f;
+                    a.y=std::min(a.y,1.628f-back*.019f-mid*.002f);
+                }
+                if(group==2&&(code==0xb86061||(code==0x501820&&nv==40))){
+                    if(a.y<1.624f&&a.z>-.135f)
+                        a.y-=.009f*std::clamp((a.z+.135f)/.033f,0.f,1.f);
+                }
+                if(group==0&&nv==80&&(code==0xbd6668||code==0xaf555c)){
+                    float floor=std::clamp((1.622f-a.y)/.017f,0.f,1.f);
+                    a.y-=.007f*floor*std::clamp((-a.z-.048f)/.032f,0.f,1.f);
+                }
+                if(ear&&code!=0xbd835f){
+                    float depth=std::clamp((.081f-std::abs(a.x))/.012f,0.f,1.f);
+                    a.x-=std::copysign(.002f*depth,a.x);
+                }
+                if(code==0x4e3123&&std::abs(a.x)>.04f)a.x-=std::copysign(.004f,a.x);
                 v.normal={n[0]/127.f,n[1]/127.f,n[2]/127.f};
                 v.uv=j?m.vertices[first+k/9].uv:Surfaces::uv(fabric,v.position);
                 auto rest=v.position;
                 if(j){auto r0=m.vertices[first+k/9].position;rest={r0.x/metric,r0.y/metric,r0.z/metric};}
                 if(material.unlit==62u)v.uv1={rest.x*1000.f,rest.z<-.13f?(rest.y-1.629f)*1000.f:100.f};
-                v.position={p[0]*metric/16000.f,p[1]*metric/16000.f,p[2]*metric/16000.f};
+                v.position={a.x*metric,a.y*metric,a.z*metric};
                 m.vertices.push_back(v);m.skin.push_back(skin[k/9]);
+            }
+            if(!j&&group==2&&code==0xb87956){
+                // Remove the blind end of the old oral pocket where it crosses the pharynx.
+                // Test in neutral space once, keeping the same topology for every viseme.
+                size_t written=0;
+                for(size_t k=0;k<idx.size();k+=3){
+                    Vec mid(0,0,0);
+                    for(int t=0;t<3;t++){
+                        auto v=m.vertices[first+idx[k+t]].position;mid+=Vec(v.x,v.y,v.z);
+                    }
+                    mid/=3*metric;
+                    Vec a(0,1.618f,-.075f),axis(0,-.013f,.028f);
+                    float u=std::clamp((mid-a).dot(axis)/axis.length2(),0.f,1.f);
+                    float clearance=.0155f-.0025f*u;
+                    if((mid-a-axis*u).length2()<clearance*clearance)continue;
+                    for(int t=0;t<3;t++)idx[written++]=idx[k+t];
+                }
+                idx.resize(written);
             }
             for(auto i:idx)m.indices.push_back(r.firstVertex+i);
             FinishRange(m,r);m.ranges.push_back(r);m.motions.push_back({0u,group==3?uint32_t(channels):0u,uint32_t(channels)});m.deformations.emplace_back();
         }
     }
+    groom.build();
     for(auto& pattern:patterns)pattern.read(take);
     check(!parts.empty());m.skin.resize(m.vertices.size());
 }
@@ -139,6 +192,9 @@ struct Controls {
         if(!puppet){
             puppet=std::make_unique<Puppet>(pose);
             if(walking)puppet->adopt(lastBody);
+            else if(m==1&&pose==0){
+                Walk upright;upright.animate(XINPUT_GAMEPAD{},0,lastBody);puppet->adopt(lastBody);
+            }
         }
         walking=false;
         puppet->setLimits(limits);puppet->freeze(m==1);
@@ -384,6 +440,7 @@ struct Controls {
             }
             delta[249+k]=at(lockOffset[k])*delta[3];
         }
+        groom.update(root,delta,input.focused?float(dt):0.f,hands);
         for(int bank=0;bank<2;bank++){
             Vec p=base(bank?0:pose);
             for(int i=0;i<channels;i++){
@@ -398,7 +455,7 @@ struct Controls {
     nlohmann::json snapshot(const FrameInput& in)const{
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
-        J j={{"asset","Lara20"},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+        J j={{"asset","Lara20"},{"hairFibres",SocialGroom::scalp},{"hairGuides",SocialGroom::guides},{"groomSegments",SocialGroom::segments},{"browFibres",SocialGroom::brows},{"underarmFibres",SocialGroom::axilla},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
              {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walk.approach?"approach":talk.active?"travel":walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};

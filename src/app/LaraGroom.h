@@ -1,0 +1,127 @@
+#pragma once
+#include "SocialGroom.h"
+#include "LaraPhysics.h"
+#include <cstring>
+namespace OASIS::Social::Review {
+struct Groom {
+    struct Short {Vec p;unsigned char bone[4],weight[4];};
+    struct Node {Vec rest,now,old;};
+    std::vector<Vec> paths;
+    std::vector<Node> points;
+    std::vector<Short> eyebrows,pits;
+    std::vector<SocialGroom::Point> out;
+    Vec last{0,0,0};
+    bool fresh=true;
+    void reset(){
+        fresh=true;paths.clear();eyebrows.clear();pits.clear();points.clear();
+        std::lock_guard lock(SocialGroom::mutex);SocialGroom::packet.clear();SocialGroom::active.store(false);
+    }
+    bool read(unsigned rgb,unsigned n,const unsigned char* data,const unsigned char* weights){
+        auto vertex=[&](unsigned k){
+            int16_t v[3];std::memcpy(v,data+9*k,6);
+            return Vec(v[0],v[1],v[2])*(metric/16000.f);
+        };
+        auto center=[&](unsigned k){return (vertex(k)+vertex(k+1)+vertex(k+2))/3.f;};
+        if(rgb==0x502c1a&&(n==2250||n==3540)){
+            auto& a=n==2250?eyebrows:pits;
+            for(unsigned k=0;k<n;k+=3){
+                Short b{};b.p=center(k);
+                std::memcpy(b.bone,weights+8*k,4);std::memcpy(b.weight,weights+8*k+4,4);
+                a.push_back(b);
+            }
+            return true;
+        }
+        if(n==34428||n==14478){
+            for(unsigned k=0;k<n;k+=3)paths.push_back(center(k));
+            return true;
+        }
+        return (rgb==0x44271c&&(n==54388||n==1216))||(rgb==0x74432c&&n==8736)||(rgb==0x301911&&n==5040);
+    }
+    void build(){
+        using namespace SocialGroom;
+        if(paths.size()!=1033*38||eyebrows.size()!=brows*5||pits.size()!=axilla*5)
+            throw AssetImportError("Lara groom source count mismatch");
+        unsigned seed=23461;
+        auto randf=[&](){seed=1664525u*seed+1013904223u;return float(seed>>8)/16777216.f-.5f;};
+        auto put=[&](Vec v){points.push_back({v,v,v});};
+        for(unsigned i=0;i<guides;i++){
+            auto p=paths.data()+38*((i*397)%1033);
+            float side=p[19].x()>0?1.f:-1.f;
+            float a=randf()*6.28f,amp=.0035f+randf()*.005f;
+            Vec offset(randf()*.006f,randf()*.005f,randf()*.005f);
+            bool braid=i>=guides-longGuides;
+            Vec tie=metric*Vec(.052f*side,1.676f,.044f);
+            for(int j=0;j<=16;j++){
+                float u=j/16.f,t=37*u;int k=std::min(36,int(t));
+                Vec v=p[k].lerp(p[k+1],t-k);
+                Vec normal=(v-metric*Vec(0,1.683f,-.05f)).normalized();
+                v+=offset+normal*(amp*std::sin(17*u+a)*std::sin(3.141593f*u));
+                v=v.lerp(tie+offset,std::clamp((u-.67f)*3.f,0.f,1.f));
+                put(v);
+            }
+            if(braid){
+                float phase=(i%3)*2.0943951f+randf()*.45f;
+                for(int j=1;j<=24;j++){
+                    float u=j/24.f,theta=phase+u*24.f;
+                    Vec v=metric*Vec(side*(.052f+.05f*u+.009f*std::sin(theta)),1.676f-.485f*u,
+                         .044f+.068f*std::min(1.f,4*u)+.007f*std::sin(2*theta));
+                    put(v+offset);
+                }
+            }
+        }
+        if(points.size()!=guidePoints)throw AssetImportError("Hair guide topology mismatch");
+        out.resize(nodes);
+    }
+    void update(Vec root,const Tr* delta,float dt,const Grip* hands){
+        using namespace SocialGroom;
+        if(points.empty())return;
+        const Vec head=delta[3]*(root+metric*Vec(0,1.688f,-.048f));
+        bool snap=fresh||(head-last).length2()>.0625f;
+        if(dt<=0&&!fresh)return;
+        last=head;fresh=false;
+        auto store=[&](unsigned i,Vec p,float r){out[i]={p.x(),p.y(),p.z(),r};};
+        unsigned idx=0;
+        float step=std::clamp(dt,.001f,.025f);
+        auto project=[](Vec& p,Vec c,float r){
+            Vec v=p-c;float d=v.length2();
+            if(d<r*r&&d>1.e-12f)p=c+v*(r/std::sqrt(d));
+        };
+        const Vec shoulderL=delta[7]*(root+anchors[0][7]),shoulderR=delta[13]*(root+anchors[0][13]);
+        for(unsigned i=0;i<guides;i++){
+            unsigned len=i<guides-longGuides?16:40;
+            Vec prev(0,0,0);
+            for(unsigned j=0;j<=len;j++,idx++){
+                auto& p=points[idx];Vec target=delta[3]*(root+p.rest);
+                if(j>16){
+                    float b=(j-16)*.17f;int k=std::min(3,int(b));
+                    target=(delta[16+k]*(root+p.rest)).lerp(delta[17+k]*(root+p.rest),std::min(1.f,b-k));
+                }
+                if(snap||j==0)p.now=p.old=target;
+                else{
+                    Vec v=(p.now-p.old)*std::exp(-14.f*step);p.old=p.now;
+                    float stiffness=j>16?470.f:1100.f;
+                    p.now+=(v+Vec(0,-9.81f*step*step,0)+(target-p.now)*(stiffness*step*step))/(1+stiffness*step*step);
+                    Vec link=p.now-points[idx-1].now;
+                    float size=link.length();
+                    if(size>.00001f)p.now-=link*((size-(target-prev).length())*.87f/size);
+                    project(p.now,head,.068f);
+                    if(j>=12){
+                        project(p.now,shoulderL,.059f);project(p.now,shoulderR,.059f);
+                        project(p.now,hands[0].p,.047f);project(p.now,hands[1].p,.047f);
+                    }
+                }
+                store(idx,p.now,.000047f);prev=target;
+            }
+        }
+        for(auto list:{&eyebrows,&pits})for(auto& s:*list){
+            Vec p(0,0,0);float total=0;
+            for(int j=0;j<4;j++)if(s.weight[j]){
+                p+=delta[s.bone[j]]*(root+s.p)*s.weight[j];total+=s.weight[j];
+            }
+            store(idx++,p/std::max(1.f,total),list==&eyebrows?.000095f:.000057f);
+        }
+        std::lock_guard lock(SocialGroom::mutex);SocialGroom::packet=out;SocialGroom::active.store(true,std::memory_order_release);
+    }
+};
+inline Groom groom;
+}

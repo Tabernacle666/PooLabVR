@@ -281,7 +281,9 @@ namespace graphics_internal {
 
 }
 using namespace graphics_internal;
+struct SocialGroomDX;
 struct Graphics::Impl : GpuDomainServices {
+    std::shared_ptr<SocialGroomDX> socialGroomDX;
     std::vector<ComPtr<ID3D12Resource>> xrColorTargets;
     OutputSurface outputSurface;
     bool outputConfigured{};

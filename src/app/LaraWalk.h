@@ -74,7 +74,11 @@ struct Walk {
         const Vec root=base(0);
         auto pivot=[&](int k){return root+anchors[0][k];};
         auto turn=[&](int k,Vec axis,float angle){return at(pivot(k))*Tr(btQuaternion(axis,angle))*at(-pivot(k));};
-        const Vec pelvis(.018f*sway,.006f-weight*(.064f+.009f*std::cos(stride*12.56637f))-.207f*crouch+.075f*toes,0);
+        // Standing hip height from the measured chain, leaving 0.1 mm of IK slack.
+        Vec span=pivot(6)-pivot(4);span.setX(span.x()+.027f);
+        float reach=(pivot(5)-pivot(4)).length()+(pivot(6)-pivot(5)).length()-.0001f;
+        float stand=std::sqrt(std::max(0.f,reach*reach-span.x()*span.x()-span.z()*span.z()))+span.y();
+        const Vec pelvis(.018f*sway,stand-weight*(.064f+.009f*std::cos(stride*12.56637f))-.207f*crouch+.075f*toes,0);
         d[0]=at(root+location)*Tr(facing)*at(pelvis-root)*turn(0,{0,0,1},.031f*sway)*turn(0,{0,1,0},.084f*sway);
         d[1]=d[0]*turn(1,{1,0,0},-.40f*crouch)*turn(1,{0,1,0},-.185f*sway+.18f*look)*turn(1,{0,0,1},-.064f*sway);
         d[2]=d[1]*turn(2,{0,1,0},look*.26f)*turn(2,{1,0,0},tilt*.32f+.14f*crouch);
