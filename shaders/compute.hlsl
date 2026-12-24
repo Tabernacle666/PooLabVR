@@ -927,6 +927,9 @@ void DeformMain(uint3 id:SV_DispatchThreadID) {
         if(motion.binding.z){
             StructuredBuffer<SkinVertex> influences=ResourceDescriptorHeap[Skin];StructuredBuffer<Bone> bones=ResourceDescriptorHeap[Bones];SkinVertex skin=influences[index];float3 position=0,normal=0;
             [unroll]for(uint i=0;i<4;i++){if(skin.weights[i]>0){Bone bone=bones[motion.binding.y+skin.joints[i]];position+=mul(float4(v.position,1),bone.transform).xyz*skin.weights[i];normal+=mul(float4(v.normal,0),bone.normalTransform).xyz*skin.weights[i];}if(skin.weights1[i]>0){Bone bone=bones[motion.binding.y+skin.joints1[i]];position+=mul(float4(v.position,1),bone.transform).xyz*skin.weights1[i];normal+=mul(float4(v.normal,0),bone.normalTransform).xyz*skin.weights1[i];}}
+            // Social cloth stores a post-skin displacement in a translation-only binding.
+            if(skin.weights1.w==-22.0 && skin.joints1.w<motion.binding.z)
+                position+=mul(float4(0,0,0,1),bones[motion.binding.y+skin.joints1.w].transform).xyz;
             v.position=position;v.normal=normalize(normal);
         }else{v.position=mul(float4(v.position,1),motion.transform).xyz;v.normal=normalize(mul(float4(v.normal,0),motion.normalTransform).xyz);}
     }else{

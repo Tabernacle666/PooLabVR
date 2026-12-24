@@ -10,6 +10,7 @@
 #include <fstream>
 #include <cmath>
 #include "LaraGroom.h"
+#include "LaraTextile.h"
 
 namespace OASIS::Social::Review {
 struct Part { uint32_t mesh,material,group,kit; };
@@ -33,7 +34,12 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         float v[3];take(v,sizeof(v));a=metric*Vec(v[0],v[1],v[2]);
     }
     check(s.nodes.empty()&&s.bones.empty());
-    s.nodes.resize(1+2*channels);
+    std::array<uint16_t,15696> trim{};
+    std::ifstream map(path.parent_path()/"Textile22.map",std::ios::binary);
+    bool bindings=bool(map.read(reinterpret_cast<char*>(trim.data()),sizeof trim));
+    for(auto n:trim)if(n>=11858)bindings=false;
+    unsigned sleeve=0;
+    s.nodes.resize(1+2*channels+(bindings?Textile::capacity:0));
     for(uint32_t j=0;j<s.nodes.size();++j){
         s.nodeOrder.push_back(j);
         if(j){BoneBinding bone{};bone.node=j;XMStoreFloat4x4(&bone.inverseBind,XMMatrixIdentity());s.bones.push_back(bone);}
@@ -83,6 +89,17 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             float sum=float(w[4]+w[5]+w[6]+w[7]);check(sum>0);
             v.joints={w[0],w[1],w[2],w[3]};
             v.weights={w[4]/sum,w[5]/sum,w[6]/sum,w[7]/sum};
+        }
+        bool simulated=bindings&&(((kit==2||kit==3)&&(nv==23716||nv==15696))||
+            (kit==3&&nv==5879)||(kit==9&&(nv==8970||nv==4743)));
+        if(simulated){
+            unsigned start=nv==4743?2990+(sleeve++/2)*1581:0;
+            for(unsigned i=0;i<nv;i++){
+                unsigned id=kit==9?start+i/3:nv==5879?11858+i:nv==15696?trim[i]:i%11858;
+                check(id<Textile::capacity);
+                skin[i].joints1={0,0,0,Textile::first+id};
+                skin[i].weights1={0,0,0,-22.f};
+            }
         }
         const auto first=m.vertices.size();
         s.materials.push_back(material);s.materialNames.emplace_back("Social / Lara 09");
@@ -150,7 +167,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 idx.resize(written);
             }
             for(auto i:idx)m.indices.push_back(r.firstVertex+i);
-            FinishRange(m,r);m.ranges.push_back(r);m.motions.push_back({0u,group==3?uint32_t(channels):0u,uint32_t(channels)});m.deformations.emplace_back();
+            FinishRange(m,r);m.ranges.push_back(r);m.motions.push_back({0u,group==3?uint32_t(channels):0u,simulated?Textile::first+Textile::capacity:uint32_t(channels)});m.deformations.emplace_back();
         }
     }
     groom.build();
@@ -167,7 +184,8 @@ struct Controls {
     int brow=0;
     bool limits=true,muted=false;
     unsigned kit=1;
-    bool visible(unsigned layer)const{return !layer||layer==kit;}
+    unsigned original()const{return kit==10?9:kit==11?3:kit==12?2:kit;}
+    bool visible(unsigned layer)const{return !layer||layer==original();}
     bool walking=false,rbChord=false;
     Walk walk;
     Talk talk;
@@ -250,7 +268,7 @@ struct Controls {
         if(pose!=target && (now>=next || (pressed&15))){
             pose+=target>pose?1:-1;next=now+.095;
         }
-        if(pressed&XINPUT_GAMEPAD_A){kit=kit%9+1;}
+        if(pressed&XINPUT_GAMEPAD_A){kit=kit%12+1;}
 
         if(pressed&XINPUT_GAMEPAD_B){sound.profile=(sound.profile+1)%11;muted=sound.profile==0;}
         if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){locked=0;target=0;brow=0;}
@@ -422,7 +440,7 @@ struct Controls {
         for(int i=0;i<4;i++){
             auto& p=patterns[i];
             for(int k=0;k<p.cols*p.rows;k++)delta[p.first+k]=Tr::getIdentity();
-            cloth[i].advance(p,pose,delta,input.focused?float(dt):0.f,i==0?(kit==4||kit==6):i==1?kit!=1:(kit==3||kit==8||kit==9));
+            cloth[i].advance(p,pose,delta,input.focused?float(dt):0.f,i==0?(kit==4||kit==6):i==1?kit!=1:(original()==3||kit==8||original()==9));
         }
         const Vec head=delta[3]*(root+anchors[pose][3]);
         Vec move=hadHead?head-previousHead:Vec(0,0,0);
@@ -441,6 +459,7 @@ struct Controls {
             delta[249+k]=at(lockOffset[k])*delta[3];
         }
         groom.update(root,delta,input.focused?float(dt):0.f,hands);
+        if(live.size()>1+2*channels)textile.tick(kit,pose,delta,root,live);
         for(int bank=0;bank<2;bank++){
             Vec p=base(bank?0:pose);
             for(int i=0;i<channels;i++){
@@ -456,10 +475,10 @@ struct Controls {
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
         J j={{"asset","Lara20"},{"hairFibres",SocialGroom::scalp},{"hairGuides",SocialGroom::guides},{"groomSegments",SocialGroom::segments},{"browFibres",SocialGroom::brows},{"underarmFibres",SocialGroom::axilla},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+             {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"vbdParticles",textile.used},{"outfit",kit==10?"forest-vbd":kit==11?"noel-vbd":kit==12?"classic-vbd":kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walk.approach?"approach":talk.active?"travel":walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
-        for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
+        for(size_t i=1;i<=2*channels;i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
         for(int i=0;i<countBones;i++){
             Vec v=base(pose)+anchors[pose][i];auto q=btQuaternion::getIdentity();
             if(puppet||walking){auto d=lastBody[i];v=d*v;q=d.getRotation();}
@@ -475,7 +494,7 @@ struct Controls {
             o.material=part.material;o.flags=DynamicObject|NoCollision|DeformedObject;
             o.id=0x4c090000u+uint32_t(&part-parts.data());
             auto p=base(part.group==3?0:pose)+shift;
-            o.current.p={p.x(),p.y()+(kit==2?.0133f:0.f),p.z()};
+            o.current.p={p.x(),p.y()+(original()==2?.0133f:0.f),p.z()};
             o.previous=o.current;scene.objects.push_back(o);
         }
         scene.count=uint32_t(scene.objects.size());

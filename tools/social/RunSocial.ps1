@@ -12,12 +12,36 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara20.rig'))) { throw 'Missing art/social/Lara20.rig' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara20.face'))) { throw 'Missing art/social/Lara20.face' }
         Write-Host 'Lara 20 | Xbox RT talk, hold right stick vertically to change stance | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/hold to steer | VR trigger pinch, grip hold | A outfit, B breath 1-10/off, RB+Back limits, D-pad brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back reset'
+        $cloth=$null
+        try {
+            $env:OASIS_TEXTILE22='OasisTextile'+[Guid]::NewGuid().ToString('N')
+            $dir=Join-Path $localDir 'vbd-1.9.0-warp-1.20.1'
+            $runtime=Join-Path $dir 'Scripts\python.exe'
+            $ready=Join-Path $dir 'installed'
+            if (!(Test-Path $ready)) {
+                if (Get-Command py.exe -ErrorAction SilentlyContinue) { & py.exe -3 -m venv $dir }
+                else { & python.exe -m venv $dir }
+                if ($LASTEXITCODE) {throw 'Python venv failed'}
+                & $runtime -m pip install --only-binary=:all: newton==1.9.0 warp-lang==1.20.1
+                if ($LASTEXITCODE) {throw 'Newton installation failed'}
+                New-Item -ItemType File -Force -Path $ready | Out-Null
+            }
+            $worker=Join-Path $PSScriptRoot 'textile22.py'
+            $log=Join-Path $localDir ("vbd-{0}" -f $PID)
+            $cloth=Start-Process -FilePath $runtime -ArgumentList @('-u',('"'+$worker+'"'),$env:OASIS_TEXTILE22,('"'+$env:OASIS_LARA_BIN+'"')) -WindowStyle Hidden -RedirectStandardOutput "$log.log" -RedirectStandardError "$log.err" -PassThru
+            Write-Host "A 10 knit / 11 Christmas / 12 classic | Newton warmup on selection | $log.log / $log.err"
+        } catch {
+            Write-Warning "VBD unavailable, original drape only. $_"
+            Remove-Item Env:OASIS_TEXTILE22 -ErrorAction SilentlyContinue
+        }
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
         Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | ForEach-Object { Write-Host $_ }
         Write-Host "SOCIAL GPU exit=$code log=$env:OASIS_SOCIAL_GPU_LOG"
         exit $code
     } finally {
+        if ($cloth -and !$cloth.HasExited) { & taskkill.exe /PID $cloth.Id /T /F | Out-Null }
+        Remove-Item Env:OASIS_TEXTILE22 -ErrorAction SilentlyContinue
         Remove-Item Env:OASIS_LARA_BIN,Env:OASIS_SOCIAL_ASSETS,Env:OASIS_SOCIAL_GPU_LOG -ErrorAction SilentlyContinue
     }
 }
