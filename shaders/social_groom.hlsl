@@ -71,6 +71,26 @@ void GroomPrimary(uint3 id:SV_DispatchThreadID){
  if(q.CommittedStatus()==COMMITTED_NOTHING){primaryOut[addr]=uint2(0,0);return;}
  primaryOut[addr]=uint2(q.CommittedPrimitiveIndex()+1,asuint(q.CommittedRayT()));
 }
+// Only lanes with a valid hit can trace a shadow. Bit 31 records occlusion.
+[numthreads(8,8,1)]
+void GroomShadow(uint3 id:SV_DispatchThreadID){
+ if(any(id>=extent.xyz))return;
+ uint addr=addressG(id.xy,id.z);
+ uint2 recordG=primaryOut[addr];
+ if(recordG.x==0u||recordG.x>3122144u)return;
+ float distanceG=asfloat(recordG.y);
+ if(!isfinite(distanceG)||distanceG<=0)return;
+ float3 hit=eyes[id.z].xyz+directionG(id.xy,id.z)*distanceG;
+ float3 toLamp=lamp.xyz-hit;
+ float len=length(toLamp);
+ if(!isfinite(len)||len<=.00032)return;
+ RayDesc r;
+ r.Origin=hit;r.Direction=toLamp/len;r.TMin=.00032;r.TMax=min(.19,len);
+ RayQuery<RAY_FLAG_FORCE_OPAQUE|RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> shadow;
+ shadow.TraceRayInline(groom,0,255,r);while(shadow.Proceed()){}
+ if(shadow.CommittedStatus()!=COMMITTED_NOTHING)
+    primaryOut[addr]=uint2(recordG.x|0x80000000u,recordG.y);
+}
 struct VOut{float4 pos:SV_Position;nointerpolation uint view:TEXCOORD1;};
 VOut GroomVS(uint v:SV_VertexID,uint eye:SV_ViewID){
  VOut o;o.view=eye;o.pos=float4(float2((v<<1)&2,v&2)*float2(2,-2)+float2(-1,1),0,1);return o;
@@ -82,12 +102,13 @@ OutputG GroomPS(VOut f){
  uint eye=min(f.view,extent.z-1u);
  uint2 safePixel=min(px,extent.xy-1u);
  uint2 sampleG=primaryIn[addressG(safePixel,eye)];
+ uint segmentId=sampleG.x&0x7fffffffu;
  OutputG miss=(OutputG)0;
- if(any(px>=extent.xy)||f.view!=eye||sampleG.x==0u||sampleG.x>3122144u){
+ if(any(px>=extent.xy)||f.view!=eye||segmentId==0u||segmentId>3122144u){
     discard;
     return miss;
  }
- uint i=clamp(sampleG.x,1u,3122144u)-1u;
+ uint i=clamp(segmentId,1u,3122144u)-1u;
  uint fibre=i<1920000?i/16:i<3120000?120000+(i-1920000)/40:150000+(i-3120000)/4;
  uint k=i+fibre;
  float3 v=-directionG(safePixel,eye);
@@ -109,11 +130,7 @@ OutputG GroomPS(VOut f){
  float hue=randomG(fibre+837);
  float3 dye=lerp(float3(.044,.014,.006),float3(.305,.131,.046),hue*hue*hue);
  if(fibre>=150000)dye*=.45;
- RayDesc r;
- r.Origin=hit;r.Direction=l;r.TMin=.00032;r.TMax=min(.19,length(lamp.xyz-hit)+.001);
- RayQuery<RAY_FLAG_FORCE_OPAQUE|RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> shadow;
- shadow.TraceRayInline(groom,0,255,r);while(shadow.Proceed()){}
- float vis=shadow.CommittedStatus()==COMMITTED_NOTHING?1:.24;
+ float vis=(sampleG.x&0x80000000u)!=0u?.24:1.;
  float3 light=(dye*(.72+.65*glint)+sqrt(dye)*through*.43+float3(.27,.21,.155)*refl)*sinL;
  OutputG result;result.depth=clipPos.z/clipPos.w;result.color=float4(.22*dye+light*vis,1);return result;
 }

@@ -11,23 +11,12 @@ void DumpRemovedDevice(ID3D12Device* device) noexcept {
     if(SUCCEEDED(reason))return;
     static std::atomic<bool> reported{};
     if(reported.exchange(true))return;
-    // The launcher collects this log even when normal diagnostics are disabled.
-    auto emit=[](const char* message) noexcept {
-        DiagnosticLine(message);
-        wchar_t path[4096]{};
-        const DWORD len=GetEnvironmentVariableW(L"OASIS_SOCIAL_GPU_LOG",path,4096);
-        FILE* fp=nullptr;
-        if(len&&len<4096&&_wfopen_s(&fp,path,L"ab")==0){
-            std::fputs(message,fp);
-            std::fclose(fp);
-        }
-    };
     char line[1024];
     std::snprintf(line,sizeof(line),"dred_begin reason=0x%08lx\r\n",static_cast<unsigned long>(reason));
-    emit(line);
+    DiagnosticLine(line);
     ComPtr<ID3D12DeviceRemovedExtendedData> dred;
     if(FAILED(device->QueryInterface(IID_PPV_ARGS(&dred)))){
-        emit("dred_unavailable\r\n");return;
+        DiagnosticLine("dred_unavailable\r\n");return;
     }
     D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT crumbs{};
     if(SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&crumbs))){
@@ -40,7 +29,7 @@ void DumpRemovedDevice(ID3D12Device* device) noexcept {
                 n->pCommandQueueDebugNameA?n->pCommandQueueDebugNameA:"?",
                 n->pCommandListDebugNameA?n->pCommandListDebugNameA:"?",
                 done,n->BreadcrumbCount,unsigned(n->pLastBreadcrumbValue!=nullptr));
-            emit(line);
+            DiagnosticLine(line);
             if(n->pCommandHistory){
                 const UINT pivot=std::min(done,n->BreadcrumbCount);
                 const UINT first=pivot>6?pivot-6:0;
@@ -48,27 +37,27 @@ void DumpRemovedDevice(ID3D12Device* device) noexcept {
                 for(UINT i=first;i<last;++i){
                     std::snprintf(line,sizeof(line),"dred_op index=%u operation=%u completed=%u\r\n",
                         i,unsigned(n->pCommandHistory[i]),unsigned(i<done));
-                    emit(line);
+                    DiagnosticLine(line);
                 }
             }
         }
-        std::snprintf(line,sizeof(line),"dred_nodes_examined=%u\r\n",nodes);emit(line);
-    }else emit("dred_breadcrumbs_unavailable\r\n");
+        std::snprintf(line,sizeof(line),"dred_nodes_examined=%u\r\n",nodes);DiagnosticLine(line);
+    }else DiagnosticLine("dred_breadcrumbs_unavailable\r\n");
     D3D12_DRED_PAGE_FAULT_OUTPUT fault{};
     if(SUCCEEDED(dred->GetPageFaultAllocationOutput(&fault))){
         std::snprintf(line,sizeof(line),"dred_page_fault_va=0x%llx\r\n",
-            static_cast<unsigned long long>(fault.PageFaultVA));emit(line);
+            static_cast<unsigned long long>(fault.PageFaultVA));DiagnosticLine(line);
         auto allocations=[&](const D3D12_DRED_ALLOCATION_NODE* node,const char* kind){
             for(unsigned i=0;node&&i<32;++i,node=node->pNext){
                 std::snprintf(line,sizeof(line),"dred_allocation kind=%s type=%u name=%.240s\r\n",
                     kind,unsigned(node->AllocationType),node->ObjectNameA?node->ObjectNameA:"?");
-                emit(line);
+                DiagnosticLine(line);
             }
         };
         allocations(fault.pHeadExistingAllocationNode,"existing");
         allocations(fault.pHeadRecentFreedAllocationNode,"freed");
-    }else emit("dred_page_fault_unavailable\r\n");
-    emit("dred_end\r\n");
+    }else DiagnosticLine("dred_page_fault_unavailable\r\n");
+    DiagnosticLine("dred_end\r\n");
 }
 namespace graphics_internal {
 thread_local TextureDependencies textureDependencies;

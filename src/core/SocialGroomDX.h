@@ -9,7 +9,7 @@ struct SocialGroomDX {
     Resource endpoints,scratch,blas,tlas,indices,upload[3],hits[3];
     UINT64 capacity[3]{};
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> expand,primary,draw;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> expand,primary,shadowPass,draw;
     NVAPI_D3D12_RAYTRACING_GEOMETRY_DESC_EX geom{};
     NVAPI_D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC_EX bottom{};
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC top{};
@@ -72,8 +72,12 @@ struct SocialGroomDX {
         auto trace=load(L"GroomPrimary");
         compute.CS={trace.data(),trace.size()};
         auto traceHr=dev->CreateComputePipelineState(&compute,IID_PPV_ARGS(&primary));
-        auto hr=dev->CreatePipelineState(&stream,IID_PPV_ARGS(&draw));
+        auto shadowCode=load(L"GroomShadow");
+        compute.CS={shadowCode.data(),shadowCode.size()};
+        auto shadowHr=dev->CreateComputePipelineState(&compute,IID_PPV_ARGS(&shadowPass));
         opt.flags=0;nv(NvAPI_D3D12_SetCreatePipelineStateOptions(dev,&opt),"pipeline reset");
+        check(shadowHr,"Groom LSS shadow pipeline");
+        auto hr=dev->CreatePipelineState(&stream,IID_PPV_ARGS(&draw));
         check(traceHr,"Groom LSS primary pipeline");check(hr,"Groom LSS pipeline");
         currentViews=views;currentSamples=samples;
         UINT64 bytes=0;
@@ -291,10 +295,12 @@ struct SocialGroomDX {
         l->SetComputeRootShaderResourceView(2,tlas->GetGPUVirtualAddress());
         l->SetComputeRootUnorderedAccessView(5,hits[slot]->GetGPUVirtualAddress());
         l->Dispatch((width+7)/8,(height+7)/8,views);
-        hitTransition(true);stamp(4);
+        sync();stamp(4);
+        l->SetPipelineState(shadowPass.Get());
+        l->Dispatch((width+7)/8,(height+7)/8,views);
+        hitTransition(true);
         l->OMSetRenderTargets(1,&color,FALSE,&depth);l->SetGraphicsRootSignature(root.Get());l->SetPipelineState(draw.Get());
         l->SetGraphicsRootConstantBufferView(0,u->GetGPUVirtualAddress());
-        l->SetGraphicsRootShaderResourceView(2,tlas->GetGPUVirtualAddress());
         l->SetGraphicsRootShaderResourceView(3,endpoints->GetGPUVirtualAddress());
         l->SetGraphicsRootShaderResourceView(6,hits[slot]->GetGPUVirtualAddress());
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
