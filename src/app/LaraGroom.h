@@ -52,13 +52,17 @@ struct Groom {
         }
     }
     // Conservative triangle BVH for exact nearest-surface queries.
-    struct AnatomyNode { AnatomyBounds bounds; size_t begin=0,end=0,left=0,right=0; };
+    struct AnatomyNode { AnatomyBounds bounds; size_t begin=0,end=0,left=0,right=0; uint32_t regions=0; };
     std::vector<size_t> anatomyOrder;
     std::vector<AnatomyNode> anatomyTree;
     size_t buildAnatomyNode(size_t begin,size_t end){
         size_t id=anatomyTree.size();anatomyTree.emplace_back();
         AnatomyBounds bounds;
-        for(size_t i=begin;i<end;i++)for(const auto& v:anatomy[anatomyOrder[i]].v)bounds.include(v.p);
+        for(size_t i=begin;i<end;i++)for(const auto& v:anatomy[anatomyOrder[i]].v){
+            bounds.include(v.p);
+            for(unsigned j=0;j<4;j++)if(v.weight[j]&&v.bone[j]<countBones)
+                anatomyTree[id].regions|=uint32_t(1)<<v.bone[j];
+        }
         anatomyTree[id].bounds=bounds;anatomyTree[id].begin=begin;anatomyTree[id].end=end;
         if(end-begin<=1)return id;
         Vec extent=bounds.hi-bounds.lo;
@@ -136,6 +140,7 @@ struct Groom {
         };
         auto visit=[&](auto&& self,size_t id)->void{
             const auto& n=anatomyTree[id];
+            if(region>=0&&!(n.regions&(uint32_t(1)<<region)))return;
             if(result.valid&&anatomyBoxDistance2(n.bounds,p)>=result.distance2)return;
             if(n.end-n.begin<=1){visitTriangle(anatomy[anatomyOrder[n.begin]]);return;}
             size_t a=n.left,b=n.right;
@@ -228,10 +233,18 @@ struct Groom {
         return field;
     }
     // Explicit preparation entry point; caller supplies the approved resolution.
-    // Existing textile clearance is the geometric error budget. A cubic
-    // cell diagonal must not exceed that clearance.
     float anatomySpacing() const {
-        return .002f/std::sqrt(3.f);
+        // Use the head mesh's area-weighted characteristic edge length.
+        double area=0,weighted=0;
+        for(const auto& t:anatomy){
+            bool head=false;
+            for(const auto& v:t.v)for(unsigned j=0;j<4;j++)head|=v.weight[j]&&v.bone[j]==3;
+            if(!head)continue;
+            Vec a=t.v[1].p-t.v[0].p,b=t.v[2].p-t.v[0].p;
+            double w=a.cross(b).length();
+            area+=w;weighted+=w*(a.length()+b.length()+(a-b).length())/3;
+        }
+        return area>0?float(weighted/area):0.f;
     }
     // Exact dense transport footprint, before allocating or sampling.
     size_t anatomySampleCount(float spacing) const {
@@ -253,6 +266,7 @@ struct Groom {
     void prepareAnatomyTransport(float spacing){
         std::vector<SocialGroom::AnatomyRegion> regions(countBones);
         std::vector<float> samples;
+        if(!(spacing>0))throw AssetImportError("Lara head anatomy missing");
         const size_t expected=anatomySampleCount(spacing);
         if(expected>UINT32_MAX)throw AssetImportError("Lara anatomy field exceeds GPU index range");
         samples.reserve(expected);
