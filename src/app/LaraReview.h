@@ -485,8 +485,14 @@ struct Controls {
         }else if(!puppet){
             const Vec pivot=root+anchors[pose][2];
             Tr nod=at(pivot)*Tr(btQuaternion(Vec(1,0,0),.014f*(breath-.5f)))*at(-pivot);
-            delta[2]=delta[3]=nod;
-            for(int i=16;i<21;i++)delta[i]=nod;
+            // Restore lumbar extension in the authored static poses, without moving the pelvis or legs.
+            // Reuse the existing walking posture's 0.14 rad spinal articulation.
+            const Vec lumbar=root+anchors[pose][1];
+            const Tr extension=at(lumbar)*Tr(btQuaternion(Vec(1,0,0),.14f))*at(-lumbar);
+            delta[1]=extension;
+            delta[2]=delta[3]=extension*nod;
+            for(int i:{7,8,9,13,14,15})delta[i]=extension;
+            for(int i=16;i<21;i++)delta[i]=extension*nod;
         }
         for(int i=0;i<countBones;i++)lastBody[i]=delta[i];
         const Vec viewer(input.head.p.x,input.head.p.y,input.head.p.z);
