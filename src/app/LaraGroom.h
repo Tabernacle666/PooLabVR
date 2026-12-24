@@ -2,6 +2,8 @@
 #include "SocialGroom.h"
 #include "LaraPhysics.h"
 #include <cstring>
+#include <algorithm>
+#include <utility>
 namespace OASIS::Social::Review {
 struct Groom {
     struct Short {Vec p;unsigned char bone[4],weight[4];};
@@ -12,25 +14,49 @@ struct Groom {
             int16_t v[3];std::memcpy(v,data+9*k,6);
             return Vec(v[0],v[1],v[2])/16000.f;
         };
-        for(size_t k=0;k+2<idx.size();k+=3){
-            Vec a=vertex(idx[k]),b=vertex(idx[k+1]),c=vertex(idx[k+2]);
-            Vec p=(a+b+c)/3.f;
-            float x=std::abs(p.x()),z=p.z(),y=p.y();
-            if(y<1.59f||x>.093f)continue;
-            // Forehead, temporal recess, arch over pinna and nape, in asset space.
-            float border=z<-.105f?1.741f+7.f*x*x:
+        // Clip the actual skin triangles against the existing artistic hairline.
+        // Keep the authored boundary, but do not discard a whole triangle
+        // merely because its centroid lies outside the scalp.
+        auto border=[](Vec p){
+            float x=std::abs(p.x()),z=p.z();
+            return z<-.105f?1.741f+7.f*x*x:
                 z<-.075f?1.697f+(.044f+7.f*x*x)*(-.075f-z)/.030f:
                 z<.004f?1.697f+.014f*std::sin(39.f*(z+.075f)):
                 std::max(1.596f,1.697f-2.65f*(z-.004f));
-            if(y<border|| (x>.076f&&y<1.715f&&z<.008f))continue;
-            float temple=std::clamp((x-.045f)*30.f,0.f,1.f)*std::clamp((1.77f-y)*20.f,0.f,1.f);
-            // Move sampling weight from the lower occiput toward the crown.
-            float crown=std::clamp((y-1.741f)/(1.806f-1.741f),0.f,1.f);
-            float rear=std::clamp(z/.048f,0.f,1.f)*(1-crown);
-            double w=(1.f+crown*crown)*(1.f-.32f*rear)*(b-a).cross(c-a).length()*(1-.32f*temple)*std::clamp((y-border)*85.f,.12f,1.f);
-            // Recover the lost temple weight at the front only.
-            double front=z<-.075f ? w*(.32f*temple)/(1.f-.32f*temple) : 0.;
-            if(w>0)patches.push_back({a,b,c,w,front,w*rear,0.});
+        };
+        auto clip=[](std::vector<Vec> poly,auto field){
+            std::vector<Vec> result;
+            if(poly.empty())return result;
+            Vec a=poly.back();float da=field(a);
+            for(Vec b:poly){
+                float db=field(b);
+                if((da>=0)!=(db>=0))result.push_back(a.lerp(b,da/(da-db)));
+                if(db>=0)result.push_back(b);
+                a=b;da=db;
+            }
+            return result;
+        };
+        for(size_t k=0;k+2<idx.size();k+=3){
+            std::vector<Vec> poly={vertex(idx[k]),vertex(idx[k+1]),vertex(idx[k+2])};
+            poly=clip(std::move(poly),[](Vec p){return p.y()-1.59f;});
+            poly=clip(std::move(poly),[](Vec p){return .093f-std::abs(p.x());});
+            poly=clip(std::move(poly),[&](Vec p){return p.y()-border(p);});
+            poly=clip(std::move(poly),[](Vec p){
+                return std::max({.076f-std::abs(p.x()),p.y()-1.715f,p.z()-.008f});
+            });
+            for(size_t j=1;j+1<poly.size();++j){
+                Vec a=poly[0],b=poly[j],c=poly[j+1];
+                Vec p=(a+b+c)/3.f;
+                float x=std::abs(p.x()),z=p.z(),y=p.y();
+                float temple=std::clamp((x-.045f)*30.f,0.f,1.f)*std::clamp((1.77f-y)*20.f,0.f,1.f);
+                float crown=std::clamp((y-1.741f)/(1.806f-1.741f),0.f,1.f);
+                float rear=std::clamp(z/.048f,0.f,1.f)*(1-crown);
+                // The frontal boundary must not be thinned by the old edge fade.
+                float edge=z<-.075f?1.f:std::clamp((y-border(p))*85.f,.12f,1.f);
+                double w=(1.f+crown*crown)*(1.f-.32f*rear)*(b-a).cross(c-a).length()*(1-.32f*temple)*edge;
+                double front=z<-.075f?w*(.32f*temple)/(1.f-.32f*temple):0.;
+                if(w>0)patches.push_back({a,b,c,w,front,w*rear,0.});
+            }
         }
     }
     std::vector<Short> eyebrows,pits;
