@@ -2264,7 +2264,7 @@ float Halton(uint32_t index,uint32_t base){
                     if(drawSocialGroom){
                         if(!socialGroomDX)socialGroomDX=std::make_shared<SocialGroomDX>();
                         socialGroomDX->record(device.Get(),direct.queue.Get(),l,[this](const wchar_t* name){return Shader(name);},
-                            viewCount,MsaaSamples,*f.constants,baseLights,unsigned(&f-frames.data()),targets[0],depthHandle);
+                            viewCount,MsaaSamples,*f.constants,baseLights,unsigned(&f-frames.data()),targets[0],depthHandle,depth.resource.Get(),Gpu(Physical(depthSRV)));
                     }
                     timeDirectPass(l,DirectGpuPass::Opaque,true);
                     timeDirectPass(l,DirectGpuPass::OpaqueResident);

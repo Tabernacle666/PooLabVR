@@ -40,14 +40,16 @@ struct Walk {
     void animate(const XINPUT_GAMEPAD& pad,float dt,Tr* d){
         const float gain=1-std::exp(-11.f*dt);
         float steer=-axis(pad.sThumbRX);
+        float vertical=axis(pad.sThumbRY);
+        // A circular stick cannot reach both axis stops on the diagonal.
+        bool rise=stance==3&&vertical>.50f&&std::hypot(steer,vertical)>.81f;
         if(std::abs(steer)<.84f||steer*steerEdge<0){steerEdge=0;steerTime=0;}
         if(std::abs(steer)>.965f)steerEdge=steer>0?1:-1;
         if(steerEdge)steerTime+=dt;
-        if(!approach)turnSpeed+=gain*((steerTime>.34f?-1.72f*steer:0.f)-turnSpeed);
+        if(!approach)turnSpeed+=gain*((rise&&toes>.12f?-2.05f*steer:steerTime>.34f?-1.72f*steer:0.f)-turnSpeed);
         look+=gain*(-std::clamp(steer*.82f,-.7854f,.7854f)-look);
-        float vertical=axis(pad.sThumbRY);
-        posture(vertical,dt);
-        tilt+=gain*(std::clamp(vertical* .82f,-.7854f,.7854f)-tilt);
+        posture(rise?1.f:vertical,dt);
+        tilt+=gain*(std::clamp((rise?1.f:vertical)* .82f,-.7854f,.7854f)-tilt);
         float low=1-smooth(level-1),prone=1-smooth(level);
         float crouch=1-smooth(level-2);
         heading=std::remainder(heading+turnSpeed*dt*(1-.62f*low),6.2831853f);
@@ -68,7 +70,7 @@ struct Walk {
         location+=quatRotate(facing,velocity)*dt;
         const float speed=velocity.length();
         weight+=gain*(std::min(1.f,speed*3.f+std::abs(turnSpeed)*.23f)-weight);
-        const float rate=.88f+.54f*prone+.36f*speed;
+        const float rate=.88f+.48f*toes*std::abs(turnSpeed)+.54f*prone+.36f*speed;
         stride=std::fmod(stride+dt*rate,1.f);
         const float sway=weight*std::sin(stride*6.2831853f);
         const Vec root=base(0);
@@ -78,9 +80,11 @@ struct Walk {
         Vec span=pivot(6)-pivot(4);span.setX(span.x()+.027f);
         float reach=(pivot(5)-pivot(4)).length()+(pivot(6)-pivot(5)).length()-.0001f;
         float stand=std::sqrt(std::max(0.f,reach*reach-span.x()*span.x()-span.z()*span.z()))+span.y();
-        const Vec pelvis(.018f*sway,stand-weight*(.064f+.009f*std::cos(stride*12.56637f))-.207f*crouch+.075f*toes,0);
-        d[0]=at(root+location)*Tr(facing)*at(pelvis-root)*turn(0,{0,0,1},.031f*sway)*turn(0,{0,1,0},.084f*sway);
-        d[1]=d[0]*turn(1,{1,0,0},-.40f*crouch)*turn(1,{0,1,0},-.185f*sway+.18f*look)*turn(1,{0,0,1},-.064f*sway);
+        const float glide=(1-crouch)*(1-toes)*std::min(1.f,std::abs(velocity.z())*2);
+        const float twist=weight*std::cos(stride*6.2831853f);
+        const Vec pelvis(-(.018f+.017f*glide)*sway,stand-weight*((.024f+.040f*crouch)*(1-.8f*toes)+.012f*std::cos(stride*12.56637f))-.207f*crouch+.075f*toes,0);
+        d[0]=at(root+location)*Tr(facing)*at(pelvis-root)*turn(0,{0,0,1},-(.031f+.055f*glide)*sway)*turn(0,{0,1,0},-(.084f+.056f*glide)*twist);
+        d[1]=d[0]*turn(1,{1,0,0},-.40f*crouch)*turn(1,{0,1,0},(.185f+.066f*glide)*twist+.18f*look)*turn(1,{0,0,1},(.042f+.055f*glide)*sway);
         d[2]=d[1]*turn(2,{0,1,0},look*.26f)*turn(2,{1,0,0},tilt*.32f+.14f*crouch);
         d[3]=d[2]*turn(3,{0,1,0},look*.56f)*turn(3,{1,0,0},tilt*.68f+.13f*crouch);
         for(int side=0;side<2;side++){
@@ -92,7 +96,7 @@ struct Walk {
             // Hold world-space ankle and yaw for the entire support interval.
             auto& pin=feet[side];
             Vec rest=pivot(leg+2)-root;
-            rest.setX(rest.x()-.027f*sign);
+            rest.setX(rest.x()-(.027f+.033f*glide)*sign);
             Vec foot=root+location+quatRotate(facing,rest);
             if(low>.001f)pin.down=pin.moving=false;
             if(!pin.down){pin.point=foot;pin.rot=facing;pin.down=true;}
@@ -105,7 +109,7 @@ struct Walk {
                 if(pin.moving){pin.moving=false;pin.point=pin.landing;pin.rot=facing;}
                 foot=pin.point;
             }
-            foot.setY(foot.y()+.075f*toes+weight*.064f*std::pow(std::sin(swing*3.14159265f),2.f));
+            foot.setY(foot.y()+.075f*toes+weight*(.064f-.041f*toes)*std::pow(std::sin(swing*3.14159265f),2.f));
             Vec hip=d[0]*pivot(leg);
             Vec line=foot-hip;
             float upper=(pivot(leg+1)-pivot(leg)).length(),lower=(pivot(leg+2)-pivot(leg+1)).length();
@@ -121,9 +125,9 @@ struct Walk {
             };
             d[leg]=align(leg,hip,knee);d[leg+1]=align(leg+1,knee,ankle);
             d[leg+2]=at(ankle)*Tr(pin.rot.slerp(facing,smooth(swing))*btQuaternion(Vec(1,0,0),-.55f*toes))*at(-pivot(leg+2));
-            d[arm]=d[1]*turn(arm,{0,0,1},.035f*sign)*turn(arm,{1,0,0},-.066f+along*velocity.z()*.83f);
-            d[arm+1]=d[arm]*turn(arm+1,{1,0,0},-.139f+.04f*weight);
-            d[arm+2]=d[arm+1]*turn(arm+2,{0,1,0},sign*.15f);
+            d[arm]=d[1]*turn(arm,{0,0,1},.035f*sign)*turn(arm,{1,0,0},-.042f+along*velocity.z()*.99f);
+            d[arm+1]=d[arm]*turn(arm+1,{1,0,0},-.16f+.034f*twist*sign);
+            d[arm+2]=d[arm+1]*turn(arm+2,{0,1,0},sign*(.15f+.05f*sway));
         }
         if(low>0){
             // Floor-relative targets, followed by forward reconstruction to keep bone lengths.

@@ -1,15 +1,21 @@
-// 2,400 coarse and 600 fine dynamic guides. Each owns fifty unique curves.
+// Each fibre owns a surface root and references an adaptive guide by point offset.
 StructuredBuffer<float4> guides : register(t0);
 RWStructuredBuffer<float4> build : register(u0);
 RaytracingAccelerationStructure groom : register(t1);
 StructuredBuffer<float4> endpoints : register(t2);
 RWStructuredBuffer<uint2> primaryOut : register(u1);
 StructuredBuffer<uint2> primaryIn : register(t3);
+Texture2DArray<float> opaqueZ : register(t4);
+Texture2DMSArray<float> opaqueMS : register(t5);
+RWStructuredBuffer<uint2> historyG : register(u2);
 cbuffer Camera : register(b0){
  row_major float4x4 viewProj[4],invProj[4];
  float4 eyes[4];float4 lamp;
  float4 frameRows[3]; uint4 extent;
- float4 boxes[6];
+ float4 boxes[16];
+ uint4 temporal;
+ row_major float4x4 previousVP[4];
+ float4 previousEye[4];
 };
 uint hashG(uint v){v^=v>>16;v*=0x7feb352du;v^=v>>15;v*=0x846ca68bu;return v^(v>>16);}
 float randomG(uint v){return (hashG(v)>>8)*5.96046448e-8f;}
@@ -20,12 +26,8 @@ float4 splineG(uint start,uint j,uint fibre,uint count){
  float3 arc=float3(randomG(fibre*5),randomG(fibre*5+1),randomG(fibre*5+2))-.5;
  float phase=randomG(fibre*5+3)*6.2831853;
  float width=randomG(fibre*5+4);
- // Spread each follicle cluster in the local scalp tangent plane.
- float3 normalG=normalize(guides[start].xyz/float3(.007921,.014161,.011664));
- float3 axisG=normalize(cross(normalG,abs(normalG.y)<.9?float3(0,1,0):float3(1,0,0)));
- float3 diskG=axisG*cos(phase)+cross(normalG,axisG)*sin(phase);
- float3 rootG=.0036*sqrt(saturate(arc.x+.5))*diskG-.00035*normalG;
- p.xyz+=lerp(rootG,arc*.007,smoothstep(0.,.28,u))+.0014*sin(float3(21,23,17)*u+phase)*saturate(5*u);
+ float3 rootG=guides[temporal.z+min(fibre,149999u)].xyz-guides[start].xyz;
+ p.xyz+=lerp(rootG,arc*.008,smoothstep(0.,.42,u))+.0014*sin(float3(21,23,17)*u+phase)*saturate(5*u);
  p.w*=(.72+.56*width)*(1-.78*smoothstep(.76,1.,float(j)/count));
  return p;
 }
@@ -35,8 +37,9 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
  uint len=i<1920000?16:i<3120000?40:4;
  uint local=i-(len==16?0:len==40?1920000:3120000);
  uint strand=local/len,j=local%len;
- uint start=len==4?65400+strand*5:(len==40?40800:0)+(strand/50)*(len+1);
  uint fibre=strand+(len==16?0:len==40?120000:150000);
+ uint start=temporal.w+strand*5;
+ [branch] if(len!=4)start=uint(guides[temporal.z+min(fibre,149999u)].w);
  uint k=extent.w!=0 ? i+fibre : 2u*i;
  build[k]=splineG(start,j,fibre,len);
  if(extent.w==0||j+1==len)build[k+1]=splineG(start,j+1,fibre,len);
@@ -63,11 +66,22 @@ void GroomPrimary(uint3 id:SV_DispatchThreadID){
  float3 d=localG(r.Direction);
  float3 invD=rcp(d+step(abs(d),1.e-10)*1.e-8);
  float enter=1.e20,leave=0;
- [unroll]for(uint b=0;b<3;b++){
+ [unroll]for(uint b=0;b<8;b++){
+    if(boxes[2*b].x>boxes[2*b+1].x)continue;
     float3 lo=(boxes[2*b].xyz-o)*invD, hi=(boxes[2*b+1].xyz-o)*invD;
     float3 a=min(lo,hi),z=max(lo,hi);
     float t0=max(.001,max(a.x,max(a.y,a.z))),t1=min(z.x,min(z.y,z.z));
     if(t0<t1){enter=min(enter,t0);leave=max(leave,t1);}
+ }
+ if(enter>=leave){primaryOut[addr]=uint2(0,0);return;}
+ // Reversed depth. Use the farthest covered sample to preserve silhouette edges.
+ float zScene=1.;
+ [branch] if(temporal.x==1)zScene=opaqueZ.Load(int4(id,0));
+ else for(uint s=0;s<temporal.x;s++)zScene=min(zScene,opaqueMS.Load(int3(id),s));
+ if(zScene>0){
+    float2 uv=(float2(id.xy)+.5)/float2(extent.xy);
+    float4 world=mul(float4(uv*float2(2,-2)+float2(-1,1),zScene,1),invProj[id.z]);
+    if(world.w>1.e-8)leave=min(leave,dot(world.xyz/world.w-r.Origin,r.Direction)+.00025);
  }
  if(enter>=leave){primaryOut[addr]=uint2(0,0);return;}
  r.TMin=enter;r.TMax=leave;
@@ -86,6 +100,21 @@ void GroomShadow(uint3 id:SV_DispatchThreadID){
  float distanceG=asfloat(recordG.y);
  if(!isfinite(distanceG)||distanceG<=0)return;
  float3 hit=eyes[id.z].xyz+directionG(id.xy,id.z)*distanceG;
+ // Reproject per eye. Reject motion, disocclusion and any change of primitive.
+ [branch] if(temporal.y!=0){
+    float4 oldClip=mul(float4(hit,1),previousVP[id.z]);
+    if(oldClip.w>0){
+        float2 oldPx=(oldClip.xy/oldClip.w*float2(.5,-.5)+.5)*extent.xy;
+        if(all(oldPx>=0)&&all(oldPx<extent.xy)){
+            uint2 oldHit=historyG[addressG(uint2(oldPx),id.z)];
+            if((oldHit.x&0x7fffffffu)==recordG.x&&
+               abs(asfloat(oldHit.y)-length(hit-previousEye[id.z].xyz))<.00025){
+                primaryOut[addr]=uint2(oldHit.x,recordG.y);
+                return;
+            }
+        }
+    }
+ }
  float3 toLamp=lamp.xyz-hit;
  float len=length(toLamp);
  if(!isfinite(len)||len<=.00032)return;
@@ -132,7 +161,7 @@ OutputG GroomPS(VOut f){
  float refl=exp(-115*(nh-.072)*(nh-.072))*sqrt(saturate(.5+.5*az));
  float through=exp(-32*(nh+.036)*(nh+.036))*pow(saturate(.5-.5*az),3);
  float glint=exp(-48*(nh+.105)*(nh+.105))*(.65+.35*az);
- float hue=fibre<150000?.76*randomG(fibre/50+837)+.24*randomG(fibre+837):randomG(fibre+837);
+ float hue=randomG(fibre+837);
  float3 dye=lerp(float3(.037,.012,.006),float3(.266,.112,.044),hue*hue*hue);
  if(fibre>=150000)dye*=.45;
  float vis=(sampleG.x&0x80000000u)!=0u?.39:1.;

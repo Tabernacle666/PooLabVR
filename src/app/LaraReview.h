@@ -233,6 +233,9 @@ struct Controls {
     unsigned seed=0x4c415241u;
     float blinkAt=1.65f,browAt=3.f,browMotion=.002f;
     float random01(){seed=1664525u*seed+1013904223u;return float(seed>>8)/16777216.f;}
+    unsigned padPage=0;
+    Vec bustOffset{0,0,0},bustSpeed{0,0,0},prevChest{0,0,0},prevSpeed{0,0,0};
+    bool chestReady=false;
     WORD prev=0;
     double next=0;
     void sample(const XINPUT_GAMEPAD& pad,double now){
@@ -244,9 +247,11 @@ struct Controls {
             limits=!limits;
             if(puppet)puppet->setLimits(limits);
         }
-        if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){puppet.reset();walking=false;walk=Walk{};talk.active=false;walk.approach=false;}
+        if(!modifier&&(pressed&XINPUT_GAMEPAD_BACK))padPage=(padPage+2)%3;
+        if(pressed&XINPUT_GAMEPAD_START)padPage=(padPage+1)%3;
+        const bool poses=modifier||padPage==1;
         if(modifier&&(buttons&(15|XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_LEFT_THUMB)))rbChord=true;
-        if(modifier&&(pressed&15)){puppet.reset();walking=false;walk=Walk{};talk.active=false;walk.approach=false;}
+        if(poses&&(pressed&15)){puppet.reset();walking=false;walk=Walk{};talk.active=false;walk.approach=false;}
         if(pressed&XINPUT_GAMEPAD_LEFT_THUMB)setMode(modifier&&(!puppet||!puppet->frozen)?1:0);
         const int mode=walking?2:puppet?(puppet->frozen?1:0):-1;
         if(pressed&XINPUT_GAMEPAD_LEFT_SHOULDER)setMode(mode<0?2:(mode+2)%3);
@@ -254,7 +259,12 @@ struct Controls {
             if(!rbChord)setMode((mode+1)%3);
             rbChord=false;
         }
-        if(modifier){
+        if(!modifier&&padPage==2){
+            int hair=int(bool(pressed&8))-int(bool(pressed&4));
+            int outfit=int(bool(pressed&1))-int(bool(pressed&2));
+            if(hair){groom.style=(int(groom.style)+8+hair)%8;groom.fresh=true;}
+            if(outfit)kit=1+(int(kit)+11+outfit)%12;
+        }else if(poses){
             if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)target=8;
             if(pressed&XINPUT_GAMEPAD_DPAD_UP)target=0;
             if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)target=std::max(0,pose-1);
@@ -272,7 +282,7 @@ struct Controls {
         if(pressed&XINPUT_GAMEPAD_A){kit=kit%12+1;}
 
         if(pressed&XINPUT_GAMEPAD_B){sound.profile=(sound.profile+1)%11;muted=sound.profile==0;}
-        if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){locked=0;target=0;brow=0;}
+        if(padPage==1&&(pressed&XINPUT_GAMEPAD_DPAD_UP)){locked=0;brow=0;}
         mouth=locked;
     }
     void update(const FrameInput& input,const Grip* hands,double now){
@@ -408,7 +418,27 @@ struct Controls {
             Vec center=root+metric*Vec(0,1.69385f,-.129f);
             delta[27+i]=delta[3]*at(center)*Tr(btQuaternion(Vec(1,0,0),blink*(i?.25f:-.63f)))*at(-center);
         }
-        delta[23]=delta[1]*at({0,.0047f*breath,-.007f*breath});
+        // Chest acceleration in world space drives the existing weighted tissue channel.
+        Vec chest=delta[1]*(root+metric*Vec(0,1.36f,-.14f));
+        float bh=float(dt);
+        if(!input.focused||bh<=0||bh>.08f||(chest-prevChest).length2()>.0225f){
+            chestReady=false;bustOffset=bustSpeed=prevSpeed=Vec(0,0,0);
+        }else if(chestReady){
+            Vec speed=(chest-prevChest)/std::max(.001f,bh);
+            Vec impulse=delta[1].getBasis().transpose()*(prevSpeed-speed);
+            prevSpeed=speed;
+            if(impulse.length2()>.64f)impulse=impulse.normalized()*.8f;
+            bustSpeed+=impulse*Vec(.33f,.66f,.44f);
+            int steps=int(std::ceil(bh*144));
+            float h=bh/steps;
+            for(int j=0;j<steps;j++){
+                bustSpeed-=(bustOffset*255.f+bustSpeed*15.f)*h;
+                bustOffset+=bustSpeed*h;
+                if(bustOffset.length2()>.000324f)bustOffset=bustOffset.normalized()*.018f;
+            }
+        }else chestReady=true;
+        prevChest=chest;
+        delta[23]=delta[1]*at(Vec(0,.0047f*breath,-.007f*breath)+bustOffset);
         delta[24]=delta[3]*at({0,mouth==3?.0025f:0.f,mouth?-.001f:0.f});
         Vec goal[6]={{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
         if(frozen)for(int k=0;k<6;k++)goal[k]=stretch[k];
