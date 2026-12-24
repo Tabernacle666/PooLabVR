@@ -105,7 +105,19 @@ struct Surfaces {
                         t.bytes.insert(t.bytes.end(),{channel(red*v),channel(green*v),channel(blue*v),channel(1)});
                         continue;
                     }
-                    if(kind==Skin)v=.93f+.035f*std::sin(x*.0490874f+2*std::sin(y*.0245437f))+h*.39f+.024f*noise(x/64,y/64);
+                    if(kind==Skin){
+                        // Smooth, tileable pigmentation without directional bands.
+                        auto pigment=[&](unsigned cell,unsigned seed){
+                            unsigned mask=2048/cell-1;
+                            auto value=[&](unsigned i,unsigned j){return noise((i&mask)+seed,j&mask);};
+                            auto fade=[](float t){return t*t*(3.f-2.f*t);};
+                            unsigned i=x/cell,j=y/cell;
+                            float u=fade(float(x%cell)/cell),w=fade(float(y%cell)/cell);
+                            return (1-w)*((1-u)*value(i,j)+u*value(i+1,j))+
+                                w*((1-u)*value(i,j+1)+u*value(i+1,j+1));
+                        };
+                        v=.93f+h*.39f+.028f*pigment(128,157)+.014f*pigment(32,41);
+                    }
                     if(kind==Iris)v=.74f+.23f*std::sin(110.f*std::atan2(float(y)-256,float(x)-256))+.12f*r;
                     t.bytes.insert(t.bytes.end(),{channel(v),channel(v+(kind==Skin?r*.045f:0)),channel(v),channel(1)});
                 }
