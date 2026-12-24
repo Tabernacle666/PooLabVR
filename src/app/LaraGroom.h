@@ -99,6 +99,38 @@ struct Groom {
         }
         return result;
     }
+    // Mesh-derived distance samples in bind space. Resolution is supplied by
+    // the consumer's geometric error requirement, not a fixed voxel count.
+    struct AnatomyField {
+        Vec origin{0,0,0};
+        float spacing=0;
+        std::array<unsigned,3> size{};
+        std::vector<float> distance;
+    };
+    AnatomyField makeAnatomyField(float spacing) const {
+        AnatomyField field;
+        if(!(spacing>0)||anatomy.empty())return field;
+        AnatomyBounds bounds;
+        for(const auto& t:anatomy)for(const auto& v:t.v)bounds.include(v.p);
+        field.spacing=spacing;
+        field.origin=bounds.lo-Vec(spacing,spacing,spacing);
+        for(unsigned axis=0;axis<3;axis++)
+            field.size[axis]=unsigned(std::ceil((bounds.hi[axis]-field.origin[axis])/spacing))+2;
+        const size_t count=size_t(field.size[0])*field.size[1]*field.size[2];
+        field.distance.resize(count);
+        for(unsigned z=0;z<field.size[2];z++)
+            for(unsigned y=0;y<field.size[1];y++)
+                for(unsigned x=0;x<field.size[0];x++){
+                    Vec p=field.origin+spacing*Vec(float(x),float(y),float(z));
+                    auto hit=nearestAnatomy(p);
+                    float d=hit.valid?std::sqrt(hit.distance2):0.f;
+                    // Local oriented distance; closed-surface sign validation
+                    // is required before this field is used for collision.
+                    if(hit.valid&&(p-hit.point).dot(hit.normal)<0)d=-d;
+                    field.distance[(size_t(z)*field.size[1]+y)*field.size[0]+x]=d;
+                }
+        return field;
+    }
     void sampleSkin(const unsigned char* data,const std::vector<uint16_t>& idx){
         auto vertex=[&](unsigned k){
             int16_t v[3];std::memcpy(v,data+9*k,6);
