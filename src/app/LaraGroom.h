@@ -19,8 +19,8 @@ struct Groom {
         // merely because its centroid lies outside the scalp.
         auto border=[](Vec p){
             float x=std::abs(p.x()),z=p.z();
-            return z<-.105f?1.715f+7.f*x*x:
-                z<-.075f?1.697f+(1.715f-1.697f+7.f*x*x)*(-.075f-z)/.030f:
+            return z<-.105f?1.741f+7.f*x*x:
+                z<-.075f?1.697f+(1.741f-1.697f+7.f*x*x)*(-.075f-z)/.030f:
                 z<.004f?1.697f+.014f*std::sin(39.f*(z+.075f)):
                 std::max(1.596f,1.697f-2.65f*(z-.004f));
         };
@@ -46,16 +46,9 @@ struct Groom {
             });
             for(size_t j=1;j+1<poly.size();++j){
                 Vec a=poly[0],b=poly[j],c=poly[j+1];
-                Vec p=(a+b+c)/3.f;
-                float x=std::abs(p.x()),z=p.z(),y=p.y();
-                float temple=std::clamp((x-.045f)*30.f,0.f,1.f)*std::clamp((1.77f-y)*20.f,0.f,1.f);
-                float crown=std::clamp((y-1.741f)/(1.806f-1.741f),0.f,1.f);
-                float rear=std::clamp(z/.048f,0.f,1.f)*(1-crown);
-                // The frontal boundary must not be thinned by the old edge fade.
-                float edge=1.f;
-                double w=(1.f-.32f*rear)*(b-a).cross(c-a).length()*(1-.32f*temple)*edge;
-                double front=z<-.075f?w*(.32f*temple)/(1.f-.32f*temple):0.;
-                if(w>0)patches.push_back({a,b,c,w,front,w*rear,0.});
+                // Equal follicle density per actual scalp surface area.
+                double w=(b-a).cross(c-a).length();
+                if(w>0)patches.push_back({a,b,c,w,0.,0.,0.});
             }
         }
     }
@@ -99,14 +92,8 @@ struct Groom {
         using namespace SocialGroom;
         if(patches.empty()||eyebrows.size()!=brows*5||pits.size()!=axilla*5)
             throw AssetImportError("Lara groom source count mismatch");
-        double wanted=0,available=0,total=0;
-        for(const auto& p:patches){wanted+=p.front;available+=p.rear;}
-        const double transfer=std::min(wanted,available);
-        for(auto& p:patches){
-            p.end=p.weight;
-            if(transfer>0)p.end+=transfer*(p.front/wanted-p.rear/available);
-            total+=p.end;p.end=total;
-        }
+        double total=0;
+        for(auto& p:patches){total+=p.weight;p.end=total;}
         unsigned seed=23461;
         auto randf=[&](){seed=1664525u*seed+1013904223u;return float(seed>>8)/16777216.f-.5f;};
         out.resize(nodes);
