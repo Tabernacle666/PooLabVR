@@ -43,7 +43,7 @@ struct Textile {
         if(kit<10)return;
         auto out=mem+4096;
         unsigned seq=InterlockedCompareExchange(out,0,0);
-        unsigned n=kit==10?6152u:kit==11?capacity:11858u;
+        unsigned n=kit==10?1598u:kit==11?capacity:11858u;
         if(seq&&seq!=received&&!(seq&1)&&unsigned(out[1])==kit&&unsigned(out[2])==epoch&&unsigned(out[3])==n){
             static std::array<float,capacity*3> xyz;
             std::memcpy(xyz.data(),out+4,n*12);
