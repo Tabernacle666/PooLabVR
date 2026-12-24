@@ -24,6 +24,39 @@ struct Groom {
             anatomy.push_back(t);
         }
     }
+    // Rest-pose anatomical bounds per rigid region, derived from actual skin.
+    // These are broad-phase bounds only, never the collision surface.
+    struct AnatomyBounds {
+        Vec lo{0,0,0},hi{0,0,0};
+        bool valid=false;
+        void include(const Vec& p){
+            if(!valid){lo=hi=p;valid=true;}
+            else {lo.setMin(p);hi.setMax(p);}
+        }
+    };
+    std::array<AnatomyBounds,countBones> anatomyBounds{};
+    void buildAnatomy(){
+        anatomyBounds={};
+        for(const auto& t:anatomy){
+            for(const auto& v:t.v){
+                for(unsigned j=0;j<4;j++){
+                    if(v.weight[j]&&v.bone[j]<countBones){
+                        auto& bounds=anatomyBounds[v.bone[j]];
+                        // Include the entire incident triangle for conservative bounds.
+                        for(const auto& p:t.v)bounds.include(p.p);
+                    }
+                }
+            }
+        }
+    }
+    static Vec deformAnatomy(const AnatomyVertex& v,Vec root,const Tr* delta){
+        Vec p(0,0,0);float sum=0;
+        for(unsigned j=0;j<4;j++)if(v.weight[j]){
+            p+=(delta[v.bone[j]]*(root+v.p))*v.weight[j];
+            sum+=v.weight[j];
+        }
+        return sum>0?p/sum:root+v.p;
+    }
     void sampleSkin(const unsigned char* data,const std::vector<uint16_t>& idx){
         auto vertex=[&](unsigned k){
             int16_t v[3];std::memcpy(v,data+9*k,6);
@@ -105,6 +138,7 @@ struct Groom {
         using namespace SocialGroom;
         if(patches.empty()||eyebrows.size()!=brows*5||pits.size()!=axilla*5)
             throw AssetImportError("Lara groom source count mismatch");
+        buildAnatomy();
         double total=0;
         for(auto& p:patches){total+=p.weight;p.end=total;}
         unsigned seed=23461;
