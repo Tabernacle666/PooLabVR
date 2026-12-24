@@ -4,6 +4,8 @@
 #include <cstring>
 #include <algorithm>
 #include <utility>
+#include <thread>
+#include <atomic>
 namespace OASIS::Social::Review {
 struct Groom {
     struct Short {Vec p;unsigned char bone[4],weight[4];};
@@ -195,7 +197,11 @@ struct Groom {
             field.size[axis]=unsigned(std::ceil((bounds.hi[axis]-field.origin[axis])/spacing))+2;
         const size_t count=size_t(field.size[0])*field.size[1]*field.size[2];
         field.distance.resize(count);
-        for(unsigned z=0;z<field.size[2];z++)
+        std::atomic<unsigned> next{0};
+        auto sample=[&](){
+            for(;;){
+                unsigned z=next.fetch_add(1,std::memory_order_relaxed);
+                if(z>=field.size[2])break;
             for(unsigned y=0;y<field.size[1];y++)
                 for(unsigned x=0;x<field.size[0];x++){
                     Vec p=field.origin+spacing*Vec(float(x),float(y),float(z));
@@ -206,6 +212,19 @@ struct Groom {
                     if(hit.valid&&anatomyInside(p))d=-d;
                     field.distance[(size_t(z)*field.size[1]+y)*field.size[0]+x]=d;
                 }
+            }
+        };
+        const unsigned workers=std::min(field.size[2],std::max(1u,std::thread::hardware_concurrency()));
+        std::vector<std::thread> jobs;
+        jobs.reserve(workers-1);
+        try{
+            for(unsigned i=1;i<workers;i++)jobs.emplace_back(sample);
+        }catch(...){
+            for(auto& job:jobs)job.join();
+            throw;
+        }
+        sample();
+        for(auto& job:jobs)job.join();
         return field;
     }
     // Explicit preparation entry point; caller supplies the approved resolution.
