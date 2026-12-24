@@ -32,9 +32,9 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
  uint strand=local/len,j=local%len;
  uint start=len==4?65400+strand*5:(len==40?40800:0)+(strand/50)*(len+1);
  uint fibre=strand+(len==16?0:len==40?120000:150000);
- uint k=i+fibre;
+ uint k=2u*i;
  build[k]=splineG(start,j,fibre,len);
- if(j+1==len)build[k+1]=splineG(start,len,fibre,len);
+ build[k+1]=splineG(start,j+1,fibre,len);
 }
 uint addressG(uint2 px,uint eye){return (eye*extent.y+px.y)*extent.x+px.x;}
 float3 directionG(uint2 px,uint eye){
@@ -110,7 +110,7 @@ OutputG GroomPS(VOut f){
  }
  uint i=clamp(segmentId,1u,3122144u)-1u;
  uint fibre=i<1920000?i/16:i<3120000?120000+(i-1920000)/40:150000+(i-3120000)/4;
- uint k=i+fibre;
+ uint k=2u*i;
  float3 v=-directionG(safePixel,eye);
  float3 hit=eyes[eye].xyz-v*asfloat(sampleG.y);
  float4 clipPos=mul(float4(hit,1),viewProj[eye]);
@@ -127,10 +127,10 @@ OutputG GroomPS(VOut f){
  float refl=exp(-115*(nh-.072)*(nh-.072))*sqrt(saturate(.5+.5*az));
  float through=exp(-32*(nh+.036)*(nh+.036))*pow(saturate(.5-.5*az),3);
  float glint=exp(-48*(nh+.105)*(nh+.105))*(.65+.35*az);
- float hue=randomG(fibre+837);
- float3 dye=lerp(float3(.044,.014,.006),float3(.305,.131,.046),hue*hue*hue);
+ float hue=fibre<150000?.76*randomG(fibre/50+837)+.24*randomG(fibre+837):randomG(fibre+837);
+ float3 dye=lerp(float3(.037,.012,.006),float3(.266,.112,.044),hue*hue*hue);
  if(fibre>=150000)dye*=.45;
- float vis=(sampleG.x&0x80000000u)!=0u?.24:1.;
- float3 light=(dye*(.72+.65*glint)+sqrt(dye)*through*.43+float3(.27,.21,.155)*refl)*sinL;
+ float vis=(sampleG.x&0x80000000u)!=0u?.39:1.;
+ float3 light=(dye*(.72+.65*glint)+sqrt(dye)*through*.43+float3(.18,.136,.092)*refl)*sinL;
  OutputG result;result.depth=clipPos.z/clipPos.w;result.color=float4(.22*dye+light*vis,1);return result;
 }

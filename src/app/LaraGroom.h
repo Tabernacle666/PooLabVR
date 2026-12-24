@@ -54,14 +54,27 @@ struct Groom {
             float radius=std::sqrt(randf()+.5f)*.0125f;
             Vec bundle(radius*std::cos(angle),0,radius*std::sin(angle));
             bool braid=i>=guides-longGuides;
-            Vec tie=metric*Vec(.052f*side,1.676f,.044f);
+            const bool loose=!braid&&i%5==0;
+            Vec tie=metric*Vec(.055f*side,1.627f,.051f);
             for(int j=0;j<=16;j++){
                 float u=j/16.f,t=37*u;int k=std::min(36,int(t));
                 Vec v=p[k].lerp(p[k+1],t-k);
                 Vec normal=(v-metric*Vec(0,1.683f,-.05f)).normalized();
                 v+=offset+normal*(amp*std::sin(17*u+a)*std::sin(3.141593f*u));
                 float crown=std::sin(3.141593f*u);
-                v+=normal*(crown*(.009f+.0045f*std::sin(a+12*u)));
+                v+=normal*(crown*(.0035f+.002f*std::sin(a+12*u)));
+                // Sweep over the ear instead of forming a wide loop around it.
+                float sweep=std::clamp((u-.26f)/.39f,0.f,1.f);
+                float lateral=std::min(std::abs(v.x()),metric*(.103f+.003f*std::sin(a)));
+                v.setX(v.x()*(1-sweep)+side*lateral*sweep);
+                if(loose&&j>8){
+                    float tFall=(j-8)/8.f;
+                    Vec from=points[points.size()-(j-8)].rest;
+                    Vec tip=metric*Vec(side*(.096f+.009f*std::sin(a)),1.50f+.042f*std::cos(a),-.052f+.042f*std::sin(a));
+                    v=from.lerp(tip,tFall)+Vec(.005f*std::sin(6*tFall+a),0,.009f*side)*std::sin(3.141593f*tFall);
+                    put(v);
+                    continue;
+                }
                 float gather=std::clamp((u-.72f)/.28f,0.f,1.f);
                 v=v.lerp(tie+bundle,gather*gather*(3.f-2.f*gather));
                 put(v);
@@ -70,8 +83,8 @@ struct Groom {
                 float phase=(i%3)*2.0943951f+randf()*.45f;
                 for(int j=1;j<=24;j++){
                     float u=j/24.f,theta=phase+u*24.f;
-                    Vec v=metric*Vec(side*(.052f+.05f*u+.009f*std::sin(theta)),1.676f-.485f*u,
-                         .044f+.068f*std::min(1.f,4*u)+.007f*std::sin(2*theta));
+                    Vec v=metric*Vec(side*(.052f+.05f*u+.009f*std::sin(theta)),1.627f-.436f*u,
+                         .051f+.061f*std::min(1.f,4*u)+.007f*std::sin(2*theta));
                     put(v+bundle*(1.f-.64f*u)+offset*.35f);
                 }
             }
@@ -100,6 +113,7 @@ struct Groom {
         const Vec shoulderL=delta[7]*(root+anchors[0][7]),shoulderR=delta[13]*(root+anchors[0][13]);
         for(unsigned i=0;i<guides;i++){
             unsigned len=i<guides-longGuides?16:40;
+            const bool loose=len==16&&i%5==0;
             Vec prev(0,0,0);
             for(unsigned j=0;j<=len;j++,idx++){
                 auto& p=points[idx];Vec target=delta[3]*(root+p.rest);
@@ -107,10 +121,17 @@ struct Groom {
                     float b=(j-16)*.17f;int k=std::min(3,int(b));
                     target=(delta[16+k]*(root+p.rest)).lerp(delta[17+k]*(root+p.rest),std::min(1.f,b-k));
                 }
+                if(loose&&j>8){
+                    // Keep the temple anchored. Blend the tail toward world gravity.
+                    Vec origin=delta[3]*(root+points[idx-(j-8)].rest);
+                    float fraction=(j-8)/8.f;
+                    Vec down=origin-Vec(0,(target-origin).length(),0);
+                    target=target.lerp(down,.78f*fraction);
+                }
                 if(snap||j==0)p.now=p.old=target;
                 else{
                     Vec v=(p.now-p.old)*std::exp(-14.f*step);p.old=p.now;
-                    float stiffness=j>16?470.f:1100.f;
+                    float stiffness=loose&&j>8?170.f:j>16?310.f:1100.f;
                     p.now+=(v+Vec(0,-9.81f*step*step,0)+(target-p.now)*(stiffness*step*step))/(1+stiffness*step*step);
                     Vec link=p.now-points[idx-1].now;
                     float size=link.length();

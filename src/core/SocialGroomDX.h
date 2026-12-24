@@ -6,7 +6,7 @@ namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
 struct SocialGroomDX {
     using Resource=Microsoft::WRL::ComPtr<ID3D12Resource>;
-    Resource endpoints,scratch,blas,tlas,indices,upload[3],hits[3];
+    Resource endpoints,scratch,blas,tlas,upload[3],hits[3];
     UINT64 capacity[3]{};
     Microsoft::WRL::ComPtr<ID3D12RootSignature> root;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> expand,primary,shadowPass,draw;
@@ -93,26 +93,18 @@ struct SocialGroomDX {
             bytes+=size;
         };
         for(auto& u:upload)buffer(u,1024+sizeof(Point)*nodes,D3D12_RESOURCE_STATE_GENERIC_READ);
-        constexpr unsigned vertices=segments+scalp+brows+axilla;
-        std::vector<unsigned> starts(segments);
-        for(unsigned i=0;i<segments;++i){
-            unsigned fibre=i<1920000?i/16:i<3120000?120000+(i-1920000)/40:150000+(i-3120000)/4;
-            starts[i]=i+fibre;
-        }
-        buffer(indices,UINT64(segments)*4,D3D12_RESOURCE_STATE_GENERIC_READ);
-        write(indices.Get(),starts.data(),starts.size()*4);
+        // Keep the complete LSS input GPU-local, including both ends of every segment.
+        constexpr unsigned vertices=2*segments;
         buffer(endpoints,UINT64(vertices)*16,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         geom.type=NVAPI_D3D12_RAYTRACING_GEOMETRY_TYPE_LSS_EX;
         geom.flags=D3D12_RAYTRACING_GEOMETRY_FLAG_OPAQUE;
         endpoints->SetName(L"Social Groom LSS endpoints");
-        indices->SetName(L"Social Groom LSS indices");
         auto& g=geom.lss;g.vertexCount=vertices;
-        g.indexBuffer={indices->GetGPUVirtualAddress(),4};g.indexCount=segments;
-        g.indexFormat=DXGI_FORMAT_R32_UINT;g.primitiveCount=segments;
+        g.primitiveCount=segments;
         g.vertexPositionBuffer={endpoints->GetGPUVirtualAddress(),16};g.vertexPositionFormat=DXGI_FORMAT_R32G32B32_FLOAT;
         g.vertexRadiusBuffer={endpoints->GetGPUVirtualAddress()+12,16};g.vertexRadiusFormat=DXGI_FORMAT_R32_FLOAT;
         g.endcapMode=NVAPI_D3D12_RAYTRACING_LSS_ENDCAP_MODE_CHAINED;
-        g.primitiveFormat=NVAPI_D3D12_RAYTRACING_LSS_PRIMITIVE_FORMAT_SUCCESSIVE_IMPLICIT;
+        g.primitiveFormat=NVAPI_D3D12_RAYTRACING_LSS_PRIMITIVE_FORMAT_LIST;
         auto& input=bottom.inputs;input.type=D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
         input.numDescs=1;input.pGeometryDescs=&geom;input.geometryDescStrideInBytes=sizeof geom;
         input.flags=static_cast<decltype(input.flags)>(
