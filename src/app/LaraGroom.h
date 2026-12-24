@@ -9,6 +9,21 @@ struct Groom {
     struct Short {Vec p;unsigned char bone[4],weight[4];};
     struct Patch {Vec a,b,c; double weight,front,rear,end;};
     std::vector<Patch> patches;
+    struct AnatomyVertex { Vec p; unsigned char bone[4],weight[4]; };
+    struct AnatomyTriangle { AnatomyVertex v[3]; };
+    std::vector<AnatomyTriangle> anatomy;
+    void captureAnatomy(const unsigned char* data,const unsigned char* weights,const std::vector<uint16_t>& idx){
+        for(size_t k=0;k+2<idx.size();k+=3){
+            AnatomyTriangle t{};
+            for(unsigned j=0;j<3;j++){
+                unsigned i=idx[k+j];int16_t p[3];std::memcpy(p,data+9*i,6);
+                t.v[j].p=metric*Vec(p[0],p[1],p[2])/16000.f;
+                std::memcpy(t.v[j].bone,weights+8*i,4);
+                std::memcpy(t.v[j].weight,weights+8*i+4,4);
+            }
+            anatomy.push_back(t);
+        }
+    }
     void sampleSkin(const unsigned char* data,const std::vector<uint16_t>& idx){
         auto vertex=[&](unsigned k){
             int16_t v[3];std::memcpy(v,data+9*k,6);
@@ -56,7 +71,7 @@ struct Groom {
     unsigned style=6; // high, low, single, double, short, medium, long, extra long
     bool fresh=true;
     void reset(){
-        fresh=true;patches.clear();eyebrows.clear();pits.clear();out.clear();
+        fresh=true;anatomy.clear();patches.clear();eyebrows.clear();pits.clear();out.clear();
         std::lock_guard lock(SocialGroom::mutex);SocialGroom::packet.clear();SocialGroom::active.store(false);
     }
     bool read(unsigned rgb,unsigned n,const unsigned char* data,const unsigned char* weights){
