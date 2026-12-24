@@ -676,7 +676,7 @@ float Visibility(float3 p,float3 n,Light light,uint index,uint opticalSample=Opt
     if(!sun && receiverMaterial!=0xffffffffu){
         StructuredBuffer<Surface> contactSurfaces=ResourceDescriptorHeap[Materials];
         uint tagSocial=contactSurfaces[receiverMaterial].extra.w;
-        if(tagSocial==61u||tagSocial==62u||tagSocial==63u)shadowBias=.0012f;
+        if(tagSocial==61u||tagSocial==62u||tagSocial==63u||tagSocial==64u)shadowBias=.0012f;
     }
     ray.Origin=p+visibilityNormal*shadowBias;ray.Direction=normalize(direction);ray.TMin=shadowBias;ray.TMax=max(0.0873786407f,distance-0.291262136f);
     if(solarSun.w>0.f&&sphereScene.z==0u){
@@ -1007,6 +1007,16 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     const float3 solarNormal=diffuseTransmission>0.f&&HasGlobalSun&&dot(n,SolarDirection(i.world))<0.f?-n:n;
     const float pixelAngle=max(length(ddx(v)),length(ddy(v)));
     float2 surfaceUV=i.uv;
+    // Woven satin: reconstruct weft from the deformed UV chart in each eye.
+    if(s.extra.w==64u){
+        float3 weft17=ddx(i.world)*ddy(i.uv.y)-ddy(i.world)*ddx(i.uv.y);
+        weft17-=n*dot(weft17,n);
+        weft17*=rsqrt(max(dot(weft17,weft17),1.e-20f));
+        float along17=dot(v,weft17);
+        float sheen17=pow(1.f-saturate(abs(dot(v,n))),3.f);
+        roughness=clamp(.24f+.18f*along17*along17-.052f*sheen17,.18f,.44f);
+        base=lerp(base,float3(.098f,.224f,.36f),sheen17*(1.f-.58f*along17*along17));
+    }
     // SOCIAL eye. Only the iris plane shifts with the view. Keep the corneal
     // normal on the curved shell for an independent moving highlight.
     if(s.extra.w==61u){

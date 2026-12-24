@@ -96,6 +96,7 @@ struct Surfaces {
         unsigned rgb=(unsigned(c[0])<<16)|(unsigned(c[1])<<8)|c[2];
         int k=Plain;
         switch(rgb){
+        case 0x193569:k=Knit;m.colorRoughness={.018f,.057f,.19f,.29f};m.opticalLayers.x=.32f;m.opticalLayers.z=.76f;break;
         case 0x9a5045:k=Plaid;m.colorRoughness={1,1,1,.8f};break;
         case 0x85acc5:k=Denim;m.colorRoughness.w=.88f;break;
         case 0xefeee9:k=Knit;m.colorRoughness.w=.45f;m.opticalLayers.x=.14f;break;
@@ -122,8 +123,9 @@ struct Surfaces {
             for(int i=0;i<2;i++)if(!maps[k][i]){
                 scene.textures.push_back(tile(k,i!=0));maps[k][i]=uint32_t(scene.textures.size());
             }
-            m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=k==Skin?.53f:k==Strand?.59f:.93f;if(k==Iris)m.normal=Invalid;
+            m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=rgb==0x193569?.19f:k==Skin?.53f:k==Strand?.59f:.93f;if(k==Iris)m.normal=Invalid;
         }
+        if(rgb==0x193569)m.unlit=64;
         return k;
     }
     static XMFLOAT2 uv(int k,XMFLOAT3 p){

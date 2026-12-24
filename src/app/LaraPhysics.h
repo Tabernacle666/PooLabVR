@@ -139,6 +139,15 @@ public:
         }
         box({-2.24f,1.69f,3.18f},{.1f,3.06f,.1f});
     }
+    void adopt(const Tr* pose){
+        for(int i=0;i<countBones;i++){
+            Tr t=pose[i]*bind[i];
+            bodies[i]->setCenterOfMassTransform(t);
+            bodies[i]->setInterpolationWorldTransform(t);
+            world.updateSingleAabb(bodies[i].get());
+        }
+        stop();
+    }
     ~Puppet(){
         release(0);release(1);
         for(auto& j:joints)world.removeConstraint(j.get());
