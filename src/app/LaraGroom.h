@@ -14,15 +14,14 @@ struct Groom {
             int16_t v[3];std::memcpy(v,data+9*k,6);
             return Vec(v[0],v[1],v[2])/16000.f;
         };
-        // Clip the actual skin triangles against the existing artistic hairline.
-        // Keep the authored boundary, but do not discard a whole triangle
-        // merely because its centroid lies outside the scalp.
+        // Piecewise linear scalp boundary using existing anatomical landmarks.
+        // No lateral parabola: the crown is included across its full width.
         auto border=[](Vec p){
-            float x=std::abs(p.x()),z=p.z();
-            return z<-.105f?1.741f+7.f*x*x:
-                z<-.075f?1.697f+(1.741f-1.697f+7.f*x*x)*(-.075f-z)/.030f:
-                z<.004f?1.697f+.014f*std::sin(39.f*(z+.075f)):
-                std::max(1.596f,1.697f-2.65f*(z-.004f));
+            float z=p.z();
+            if(z<-.105f)return 1.741f;
+            if(z<-.075f)return 1.697f+(1.741f-1.697f)*(-.075f-z)/.030f;
+            if(z<.004f)return 1.697f;
+            return std::max(1.596f,1.697f-2.65f*(z-.004f));
         };
         auto clip=[](std::vector<Vec> poly,auto field){
             std::vector<Vec> result;
@@ -39,7 +38,6 @@ struct Groom {
         for(size_t k=0;k+2<idx.size();k+=3){
             std::vector<Vec> poly={vertex(idx[k]),vertex(idx[k+1]),vertex(idx[k+2])};
             poly=clip(std::move(poly),[](Vec p){return p.y()-1.59f;});
-            poly=clip(std::move(poly),[](Vec p){return .093f-std::abs(p.x());});
             poly=clip(std::move(poly),[&](Vec p){return p.y()-border(p);});
             poly=clip(std::move(poly),[](Vec p){
                 return std::max({.076f-std::abs(p.x()),p.y()-1.715f,p.z()-.008f});
