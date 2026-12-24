@@ -14,4 +14,6 @@ struct Point { float x,y,z,r; };
 inline std::mutex mutex;
 inline std::atomic_bool active{false};
 inline std::vector<Point> packet;
+// DXR instance transform, row-major 3x4. Protected by the packet mutex.
+inline float headFrame[12]{};
 }

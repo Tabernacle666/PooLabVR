@@ -47,8 +47,12 @@ struct Groom {
         for(unsigned i=0;i<guides;i++){
             auto p=paths.data()+38*((i*397)%1033);
             float side=p[19].x()>0?1.f:-1.f;
-            float a=randf()*6.28f,amp=.0035f+randf()*.005f;
-            Vec offset(randf()*.006f,randf()*.005f,randf()*.005f);
+            float a=randf()*6.28f,amp=.004f+randf()*.005f;
+            Vec offset(randf()*.012f,randf()*.009f,randf()*.01f);
+            // Distribute the lock around the braid axis instead of a pinched point.
+            float angle=2.39996323f*i;
+            float radius=std::sqrt(randf()+.5f)*.0125f;
+            Vec bundle(radius*std::cos(angle),0,radius*std::sin(angle));
             bool braid=i>=guides-longGuides;
             Vec tie=metric*Vec(.052f*side,1.676f,.044f);
             for(int j=0;j<=16;j++){
@@ -56,7 +60,10 @@ struct Groom {
                 Vec v=p[k].lerp(p[k+1],t-k);
                 Vec normal=(v-metric*Vec(0,1.683f,-.05f)).normalized();
                 v+=offset+normal*(amp*std::sin(17*u+a)*std::sin(3.141593f*u));
-                v=v.lerp(tie+offset,std::clamp((u-.67f)*3.f,0.f,1.f));
+                float crown=std::sin(3.141593f*u);
+                v+=normal*(crown*(.009f+.0045f*std::sin(a+12*u)));
+                float gather=std::clamp((u-.72f)/.28f,0.f,1.f);
+                v=v.lerp(tie+bundle,gather*gather*(3.f-2.f*gather));
                 put(v);
             }
             if(braid){
@@ -65,7 +72,7 @@ struct Groom {
                     float u=j/24.f,theta=phase+u*24.f;
                     Vec v=metric*Vec(side*(.052f+.05f*u+.009f*std::sin(theta)),1.676f-.485f*u,
                          .044f+.068f*std::min(1.f,4*u)+.007f*std::sin(2*theta));
-                    put(v+offset);
+                    put(v+bundle*(1.f-.64f*u)+offset*.35f);
                 }
             }
         }
@@ -79,7 +86,11 @@ struct Groom {
         bool snap=fresh||(head-last).length2()>.0625f;
         if(dt<=0&&!fresh)return;
         last=head;fresh=false;
-        auto store=[&](unsigned i,Vec p,float r){out[i]={p.x(),p.y(),p.z(),r};};
+        const Tr frame=delta[3]*at(root+metric*Vec(0,1.688f,-.048f));
+        const Tr inverse=frame.inverse();
+        auto store=[&](unsigned i,Vec p,float r){
+            Vec local=inverse*p;out[i]={local.x(),local.y(),local.z(),r};
+        };
         unsigned idx=0;
         float step=std::clamp(dt,.001f,.025f);
         auto project=[](Vec& p,Vec c,float r){
@@ -120,7 +131,12 @@ struct Groom {
             }
             store(idx++,p/std::max(1.f,total),list==&eyebrows?.000095f:.000057f);
         }
-        std::lock_guard lock(SocialGroom::mutex);SocialGroom::packet=out;SocialGroom::active.store(true,std::memory_order_release);
+        std::lock_guard lock(SocialGroom::mutex);
+        for(int r=0;r<3;r++){
+            for(int c=0;c<3;c++)SocialGroom::headFrame[4*r+c]=frame.getBasis()[r][c];
+            SocialGroom::headFrame[4*r+3]=frame.getOrigin()[r];
+        }
+        SocialGroom::packet=out;SocialGroom::active.store(true,std::memory_order_release);
     }
 };
 inline Groom groom;

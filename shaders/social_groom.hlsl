@@ -3,9 +3,13 @@ StructuredBuffer<float4> guides : register(t0);
 RWStructuredBuffer<float4> build : register(u0);
 RaytracingAccelerationStructure groom : register(t1);
 StructuredBuffer<float4> endpoints : register(t2);
+RWStructuredBuffer<uint2> primaryOut : register(u1);
+StructuredBuffer<uint2> primaryIn : register(t3);
 cbuffer Camera : register(b0){
  row_major float4x4 viewProj[4],invProj[4];
  float4 eyes[4];float4 lamp;
+ float4 frameRows[3]; uint4 extent;
+ float4 boxes[6];
 };
 uint hashG(uint v){v^=v>>16;v*=0x7feb352du;v^=v>>15;v*=0x846ca68bu;return v^(v>>16);}
 float randomG(uint v){return (hashG(v)>>8)*5.96046448e-8f;}
@@ -28,38 +32,81 @@ void GroomExpand(uint3 id:SV_DispatchThreadID){
  uint strand=local/len,j=local%len;
  uint start=len==4?65400+strand*5:(len==40?40800:0)+(strand/50)*(len+1);
  uint fibre=strand+(len==16?0:len==40?120000:150000);
- build[i*2]=splineG(start,j,fibre,len);
- build[i*2+1]=splineG(start,j+1,fibre,len);
+ uint k=i+fibre;
+ build[k]=splineG(start,j,fibre,len);
+ if(j+1==len)build[k+1]=splineG(start,len,fibre,len);
 }
-struct VOut{float4 pos:SV_Position;float2 uv:TEXCOORD0;nointerpolation uint view:TEXCOORD1;};
+uint addressG(uint2 px,uint eye){return (eye*extent.y+px.y)*extent.x+px.x;}
+float3 directionG(uint2 px,uint eye){
+ // Two homogeneous points retain asymmetric VR projections and infinite far planes.
+ float2 ndc=(float2(px)+.5)/float2(extent.xy)*float2(2,-2)+float2(-1,1);
+ float4 farH=mul(float4(ndc,0,1),invProj[eye]);
+ float4 nearH=farH+invProj[eye][2];
+ return normalize(farH.xyz*nearH.w-nearH.xyz*farH.w);
+}
+float3 localG(float3 v){
+ return v.x*frameRows[0].xyz+v.y*frameRows[1].xyz+v.z*frameRows[2].xyz;
+}
+[numthreads(8,8,1)]
+void GroomPrimary(uint3 id:SV_DispatchThreadID){
+ if(any(id>=extent.xyz))return;
+ uint addr=addressG(id.xy,id.z);
+ RayDesc r;
+ r.Origin=eyes[id.z].xyz;
+ r.Direction=directionG(id.xy,id.z);
+ float3 o=localG(r.Origin-float3(frameRows[0].w,frameRows[1].w,frameRows[2].w));
+ float3 d=localG(r.Direction);
+ float3 invD=rcp(d+step(abs(d),1.e-10)*1.e-8);
+ float enter=1.e20,leave=0;
+ [unroll]for(uint b=0;b<3;b++){
+    float3 lo=(boxes[2*b].xyz-o)*invD, hi=(boxes[2*b+1].xyz-o)*invD;
+    float3 a=min(lo,hi),z=max(lo,hi);
+    float t0=max(.001,max(a.x,max(a.y,a.z))),t1=min(z.x,min(z.y,z.z));
+    if(t0<t1){enter=min(enter,t0);leave=max(leave,t1);}
+ }
+ if(enter>=leave){primaryOut[addr]=uint2(0,0);return;}
+ r.TMin=enter;r.TMax=leave;
+ RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
+ q.TraceRayInline(groom,0,255,r);while(q.Proceed()){}
+ if(q.CommittedStatus()==COMMITTED_NOTHING){primaryOut[addr]=uint2(0,0);return;}
+ primaryOut[addr]=uint2(q.CommittedPrimitiveIndex()+1,asuint(q.CommittedRayT()));
+}
+struct VOut{float4 pos:SV_Position;nointerpolation uint view:TEXCOORD1;};
 VOut GroomVS(uint v:SV_VertexID,uint eye:SV_ViewID){
- VOut o;o.view=eye;o.uv=float2((v<<1)&2,v&2);o.pos=float4(o.uv*float2(2,-2)+float2(-1,1),0,1);return o;
+ VOut o;o.view=eye;o.pos=float4(float2((v<<1)&2,v&2)*float2(2,-2)+float2(-1,1),0,1);return o;
 }
 struct OutputG{float4 color:SV_Target0;float depth:SV_Depth;};
 OutputG GroomPS(VOut f){
- float4 p=mul(float4(f.uv*float2(2,-2)+float2(-1,1),.5,1),invProj[f.view]);
- RayDesc r;r.Origin=eyes[f.view].xyz;r.Direction=normalize(p.xyz/p.w-r.Origin);r.TMin=.009;r.TMax=100;
- RayQuery<RAY_FLAG_FORCE_OPAQUE> q;
- q.TraceRayInline(groom,0,255,r);while(q.Proceed()){}
- if(q.CommittedStatus()==COMMITTED_NOTHING)discard;
- uint i=q.CommittedPrimitiveIndex();
- float3 hit=r.Origin+r.Direction*q.CommittedRayT();
- float3 a=endpoints[2*i].xyz,b=endpoints[2*i+1].xyz;
- float3 t=(b-a)*rsqrt(max(dot(b-a,b-a),1e-16));
- float3 l=normalize(lamp.xyz-hit),v=-r.Direction;
- float3 h=normalize(l+v);
- float sinL=sqrt(saturate(1-dot(t,l)*dot(t,l)));
- float nh=dot(t,h);
- float spec=exp(-95*(nh-.09)*(nh-.09))+.43*exp(-36*(nh+.19)*(nh+.19));
+ uint2 px=uint2(f.pos.xy);
+ uint2 sampleG=primaryIn[addressG(px,f.view)];
+ if(!sampleG.x)discard;
+ uint i=sampleG.x-1;
  uint fibre=i<1920000?i/16:i<3120000?120000+(i-1920000)/40:150000+(i-3120000)/4;
- float k=randomG(fibre+837);
- float3 dye=lerp(float3(.034,.011,.004),float3(.27,.119,.039),k*k*k);
- if(fibre>=150000)dye*=.5;
- RayQuery<RAY_FLAG_FORCE_OPAQUE|RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> shadow;
- r.Origin=hit;r.Direction=l;r.TMin=.00036;r.TMax=.19;
- shadow.TraceRayInline(groom,0,255,r);while(shadow.Proceed()){}
- float visibility=shadow.CommittedStatus()==COMMITTED_NOTHING?1:.21;
- float3 light=(dye*sinL+spec*float3(.22,.165,.119))*visibility;
+ uint k=i+fibre;
+ float3 v=-directionG(px,f.view);
+ float3 hit=eyes[f.view].xyz-v*asfloat(sampleG.y);
  float4 clipPos=mul(float4(hit,1),viewProj[f.view]);
- OutputG o;o.depth=clipPos.z/clipPos.w;o.color=float4(.18*dye+light,1);return o;
+ if(clipPos.w<=0||clipPos.z<0||clipPos.z>clipPos.w)discard;
+ float3 axis=endpoints[k+1].xyz-endpoints[k].xyz;
+ float3 t=float3(dot(axis,frameRows[0].xyz),dot(axis,frameRows[1].xyz),dot(axis,frameRows[2].xyz));
+ t*=rsqrt(max(dot(t,t),1.e-16));
+ float3 l=normalize(lamp.xyz-hit);
+ float tl=dot(t,l),tv=dot(t,v);
+ float sinL=sqrt(saturate(1-tl*tl));
+ float az=clamp((dot(l,v)-tl*tv)*rsqrt(max(.0001,(1-tl*tl)*(1-tv*tv))),-1.,1.);
+ float nh=(tl+tv)*.5;
+ // Approximate longitudinal reflection, transmission and coloured internal reflection.
+ float refl=exp(-115*(nh-.072)*(nh-.072))*sqrt(saturate(.5+.5*az));
+ float through=exp(-32*(nh+.036)*(nh+.036))*pow(saturate(.5-.5*az),3);
+ float glint=exp(-48*(nh+.105)*(nh+.105))*(.65+.35*az);
+ float hue=randomG(fibre+837);
+ float3 dye=lerp(float3(.044,.014,.006),float3(.305,.131,.046),hue*hue*hue);
+ if(fibre>=150000)dye*=.45;
+ RayDesc r;
+ r.Origin=hit;r.Direction=l;r.TMin=.00032;r.TMax=min(.19,length(lamp.xyz-hit)+.001);
+ RayQuery<RAY_FLAG_FORCE_OPAQUE|RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> shadow;
+ shadow.TraceRayInline(groom,0,255,r);while(shadow.Proceed()){}
+ float vis=shadow.CommittedStatus()==COMMITTED_NOTHING?1:.24;
+ float3 light=(dye*(.72+.65*glint)+sqrt(dye)*through*.43+float3(.27,.21,.155)*refl)*sinL;
+ OutputG result;result.depth=clipPos.z/clipPos.w;result.color=float4(.22*dye+light*vis,1);return result;
 }
