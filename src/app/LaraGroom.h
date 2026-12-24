@@ -214,9 +214,29 @@ struct Groom {
     float anatomySpacing() const {
         return .002f/std::sqrt(3.f);
     }
+    // Exact dense transport footprint, before allocating or sampling.
+    size_t anatomySampleCount(float spacing) const {
+        if(!(spacing>0))return 0;
+        size_t total=0;
+        for(const auto& bounds:anatomyBounds){
+            if(!bounds.valid)continue;
+            size_t count=1;
+            for(int axis=0;axis<3;axis++){
+                size_t n=size_t(std::ceil((bounds.hi[axis]-bounds.lo[axis]+spacing)/spacing))+2;
+                if(n>SIZE_MAX/count)throw AssetImportError("Lara anatomy field size overflow");
+                count*=n;
+            }
+            if(count>SIZE_MAX-total)throw AssetImportError("Lara anatomy field total overflow");
+            total+=count;
+        }
+        return total;
+    }
     void prepareAnatomyTransport(float spacing){
         std::vector<SocialGroom::AnatomyRegion> regions(countBones);
         std::vector<float> samples;
+        const size_t expected=anatomySampleCount(spacing);
+        if(expected>UINT32_MAX)throw AssetImportError("Lara anatomy field exceeds GPU index range");
+        samples.reserve(expected);
         for(int i=0;i<countBones;i++){
             auto f=makeAnatomyField(spacing,i);
             auto& r=regions[i];
