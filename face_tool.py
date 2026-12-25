@@ -787,6 +787,13 @@ if marker not in s:
     p.write_text(s)
 print("Official ignore_mica neutral initialization enabled without MICA files")
 PIXEL_NO_MICA_PY
+if ! command -v ffmpeg >/dev/null 2>&1; then
+    "$python" -m pip install imageio-ffmpeg
+    ffmpeg_bin=$("$python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
+    ln -sf "$ffmpeg_bin" "$base/runtime/bin/ffmpeg"
+fi
+ffmpeg -version | head -n 1
+find "$base/tracking" -type f | tail -40
 "$python" scripts/track.py video_name=input batch_size=2 iters=100 global_iters=1500 include_neck=False w_exp=0.1 use_mouth_lmk=False w_shape=0.01 w_shape_general=0.001 normal_super=2000.0 sil_super=1000.0 use_flame2023=True ignore_mica=True is_discontinuous=True
 find "$base/tracking" -type f | tail -40
 echo 'Pixel3DMM multiview tracking returned successfully'
