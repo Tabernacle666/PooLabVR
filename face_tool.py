@@ -647,6 +647,19 @@ for version in FLAME2020 FLAME2023; do
     "$python" -m zipfile -e "$archives/$version.zip" "$dest"
 done
 echo 'FLAME archives extracted'
+cd "$base/source"
+export FORCE_CUDA=1
+export CC="$base/runtime/bin/x86_64-conda-linux-gnu-gcc"
+export CXX="$base/runtime/bin/x86_64-conda-linux-gnu-g++"
+"$python" -m pip install ninja wheel packaging 'numpy==1.23.5' 'opencv-python<4.12' 'opencv-python-headless<4.12'
+if ! "$python" -c 'from pytorch3d import _C'; then
+    "$python" -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/pytorch3d.git@stable'
+fi
+if ! "$python" -c 'import nvdiffrast.torch'; then
+    "$python" -m pip install --no-build-isolation 'git+https://github.com/NVlabs/nvdiffrast.git'
+fi
+"$python" -c 'from pytorch3d import _C; import nvdiffrast.torch as dr; print("Extensions imported"); dr.RasterizeCudaContext(); print("CUDA rasterizer ready")'
+
 
 """
                 with subprocess.Popen(['wsl.exe','-d','Ubuntu','--','bash','-s'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
@@ -654,7 +667,7 @@ echo 'FLAME archives extracted'
                     proc.stdin.close()
                     for line in proc.stdout: events.put(line.decode('utf-8',errors='replace').rstrip())
                     if proc.wait(): raise RuntimeError('WSL exit '+str(proc.returncode))
-                events.put('Pixel3DMM : runtime CUDA et archives FLAME préparés ; extensions et inférence restent à installer.')
+                events.put('Pixel3DMM : runtime CUDA, archives FLAME et extensions vérifiés ; prétraitement et inférence restent à installer.')
             except Exception as exc:
                 events.put('ERREUR Pixel3DMM : '+str(exc))
             finally:
