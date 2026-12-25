@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import messagebox
 import workshops as ws
 import quest_usb as quest
+import face_tool
 
 INK, PANEL, PAPER, MINT, GOLD = '#0d1e21', '#203f40', '#f3f0d7', '#92cdb4', '#fbbc3d'
 NAMES = {'capacites': 'Capacité', 'vegetation': 'Végétation', 'vehicules': 'Véhicules',
@@ -80,6 +81,7 @@ class Launcher:
         for key in ('solo', 'split'):
             self.button(row, key, key.upper(), 15).pack(side='left', expand=True, fill='both', padx=4)
         self.button(row, 'fairlady', 'FAIRLADY', 15).pack(side='left', expand=True, fill='both', padx=4)
+        self.button(row, 'face', 'VISAGE', 15).pack(side='left', expand=True, fill='both', padx=4)
         self.settings = self.label('', 10)
         self.button(self.body, 'packaging', "90's simulator · Jaquettes DVD", 10).pack(anchor='w', pady=(0, 3))
         vr_header = tk.Frame(self.body, bg=INK)
@@ -158,7 +160,7 @@ class Launcher:
         for key, button in self.buttons.items():
             if key == ws.MAIN or key.startswith('team/'):
                 button.grid_forget()
-        self.visible = ['solo', 'split', 'fairlady']
+        self.visible = ['solo', 'split', 'fairlady', 'face']
         if 'quest' not in self.buttons:
             self.button(self.grid, 'quest', '')
         version = '  ·  ' + self.quest_version if self.quest_version else ''
@@ -200,7 +202,7 @@ class Launcher:
                             or (self.active is not None and state.action == 'Jouer'))
             elif key in ('quest', 'rubin', 'museum', 'voxel', 'race-report'):
                 disabled = self.active is not None or self.scanning
-            elif key == 'fairlady':
+            elif key in ('fairlady', 'face'):
                 disabled = self.active is not None
             elif key in ('prev', 'next'):
                 disabled = not self.last
@@ -380,6 +382,9 @@ class Launcher:
         if key in ('prev', 'next'):
             self.page = (self.page + (1 if key == 'next' else -1)) % (self.last+1)
             self.draw()
+            return
+        if key == 'face':
+            face_tool.open_window(self.root, self.states.get('team/social'))
             return
         if key == 'fairlady':
             self.active = key
