@@ -668,6 +668,25 @@ if not target.is_file():
         raise RuntimeError("Expected official flame2023_no_jaw.pkl missing or ambiguous")
 print("FLAME2023 model located:", target, flush=True)
 FLAME_ASSET_PY
+"$python" - "$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2020" "$archives/../mica/MICA/data/FLAME2020" <<'FLAME2020_ASSETS_PY'
+from pathlib import Path
+import sys, shutil
+import numpy as np
+root, previous = map(Path, sys.argv[1:])
+for name in ("landmark_embedding.npy", "head_template.obj"):
+    target = root / name
+    if not target.is_file():
+        matches = list(root.rglob(name))
+        if len(matches) == 1:
+            shutil.copy2(matches[0], target)
+        elif not matches and (previous / name).is_file():
+            shutil.copy2(previous / name, target)
+        else:
+            raise RuntimeError("Missing or ambiguous FLAME asset: " + name)
+    if name.endswith(".npy"):
+        np.load(target, allow_pickle=True, encoding="latin1")
+    print("FLAME asset verified:", target, flush=True)
+FLAME2020_ASSETS_PY
 echo 'FLAME archives extracted'
 cd "$base/source"
 if ! "$base/runtime/bin/x86_64-conda-linux-gnu-g++" -dumpversion | grep -q '^13'; then
