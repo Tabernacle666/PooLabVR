@@ -37,7 +37,8 @@ def preview(source):
                 raise ValueError('Indice facial invalide')
             raw = read(nv * 9)
             f.seek(nv * 9 * ({1: 9, 2: 21}.get(group, 1) - 1), 1)
-            if kit or group != 2:
+            print(f'Bloc facial: kit={kit} groupe={group} couleur={color} sommets={nv} indices={ni}',flush=True)
+            if kit:
                 continue
             vertices = np.ndarray((nv, 3), dtype='<i2', buffer=raw, strides=(9, 2)).astype(float) / 16000
             parts.append((vertices, idx, color))
@@ -132,8 +133,9 @@ def open_window(parent, social):
             return
         busy = True
         yaw = angle.get()
-        width = max(view.winfo_width(), right.winfo_width())
-        height = max(view.winfo_height(), width)
+        win.update_idletasks()
+        width = max(view.winfo_width(), right.winfo_width(), win.winfo_width() // 2)
+        height = max(view.winfo_height(), win.winfo_height() - log.winfo_height())
         def worker():
             try:
                 python = root / 'runtime' / 'Scripts' / 'python.exe'
@@ -170,7 +172,7 @@ def open_window(parent, social):
                 log.insert('end',event+'\n')
             log.see('end')
         win.after(100,tick)
-    win.after_idle(request)
+    win.after(100,request)
     tick()
 
 if __name__ == '__main__':
