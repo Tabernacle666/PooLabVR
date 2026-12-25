@@ -1,4 +1,3 @@
-#include "SocialGroom.h"
 #include "GraphicsInternal.h"
 #include <cmath>
 #include <cstdio>
@@ -90,7 +89,6 @@ namespace OASIS {
     }
 
     void Graphics::Impl::CollectGpuTimings(){
-        static thread_local uint64_t lastHairFrame=0;
         std::array<QueueState*,GraphQueueCount> queues{&copy,&compute,&direct};
         for(auto& sample:timerSamples){
             if(!sample.pending)continue;
@@ -200,12 +198,6 @@ namespace OASIS {
                         if(a.second<=b.second)++d;else ++c;
                     }
                     timings.directComputeOverlapMs=float(overlap);
-                }
-                if(SocialGroom::testing.load()&&sample.renderFrame>=SocialGroom::measureFrom&&gpuMs>0)
-                    SocialGroom::measured.push_back(calibrated&&timings.gpuFrameSpanMs>0?double(timings.gpuFrameSpanMs):gpuMs);
-                if(SocialGroom::active.load()&&sample.renderFrame>=lastHairFrame){
-                    lastHairFrame=sample.renderFrame;
-                    SocialGroom::frameMs.store(calibrated&&timings.gpuFrameSpanMs>0?timings.gpuFrameSpanMs:float(gpuMs));
                 }
                 if(diagnosticSample){
                     dlssDiagnostic.gpuFrame=sample.diagnosticFrame;
