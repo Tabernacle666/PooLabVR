@@ -298,6 +298,10 @@ def open_window(parent, social):
         refresh()
     tk.Button(left, text='Ajouter les photographies', command=add).pack(fill='x')
     source = social.path / 'art/social' if social else None
+    if source is None:
+        candidate = Path(__file__).resolve().parent.parent / 'OASIS-SOCIAL' / 'art/social'
+        if (candidate/'Lara20.bin').is_file():
+            source = candidate
     tk.Label(right, text=str(source or 'Atelier social non installé'), wraplength=430).pack()
     for suffix in ('bin','face','rig'):
         p = source / ('Lara20.' + suffix) if source else None
@@ -474,11 +478,21 @@ if [ ! -f "$base/mica-deps-ready" ]; then
 fi
 models="$HOME/.insightface/models"
 mkdir -p "$models/antelopev2"
-if ! find "$models/antelopev2" -maxdepth 1 -name '*.onnx' | grep -q .; then
-    "$base/runtime/bin/gdown" 16PWKI_RjjbE4_kqpElG-YFqe8FpXjads -O "$base/antelopev2.zip"
+if ! find "$models/antelopev2" -name '*.onnx' | grep -q .; then
+    if [ ! -s "$base/antelopev2.zip" ]; then
+        "$base/runtime/bin/gdown" 16PWKI_RjjbE4_kqpElG-YFqe8FpXjads -O "$base/antelopev2.zip"
+    fi
     "$python" -m zipfile -e "$base/antelopev2.zip" "$models/antelopev2"
-    find "$models/antelopev2" -mindepth 2 -name '*.onnx' -exec mv -n {} "$models/antelopev2/" \\;
 fi
+"$python" - <<'PY'
+from pathlib import Path
+import shutil
+root=Path.home()/'.insightface/models/antelopev2'
+for p in list(root.rglob('*.onnx')):
+    if p.parent != root and not (root/p.name).exists():
+        shutil.move(str(p),str(root/p.name))
+print('ONNX:', [p.name for p in root.glob('*.onnx')],flush=True)
+PY
 mkdir -p "$base/input"
 cp "$refs/2001-frontale-studio.jpg" "$base/input/"
 # Official demo, CPU ONNX detector with CUDA PyTorch reconstruction.
