@@ -347,12 +347,43 @@ def open_window(parent, social):
                 events.put('ERREUR analyse : '+str(exc))
         threading.Thread(target=worker,daemon=True).start()
     tk.Button(right,text='Analyser toutes les vues',command=analyze).pack(fill='x')
+    def prepare_mica():
+        mica_button.configure(state='disabled')
+        def worker():
+            try:
+                import shutil
+                folder = root/'mica'
+                checkout = folder/'MICA'
+                folder.mkdir(exist_ok=True)
+                if not checkout.exists():
+                    run(['git','clone','https://github.com/Zielon/MICA.git',str(checkout)])
+                if not (checkout/'environment.yml').is_file():
+                    raise RuntimeError('Dépôt MICA incomplet')
+                events.put('MICA source : '+str(checkout))
+                conda = shutil.which('conda') or shutil.which('conda.exe')
+                events.put('Conda : '+str(conda or 'absent du PATH'))
+                events.put('Runtime MediaPipe conservé : '+str(root/'runtime'))
+                for asset in ('data/pretrained/mica.tar','data/pretrained/FLAME2020/generic_model.pkl'):
+                    path=checkout/asset
+                    events.put(('Présent : ' if path.is_file() else 'Manquant : ')+str(path))
+                events.put('FLAME2020 : https://flame.is.tue.mpg.de/ (compte requis par le fournisseur)')
+                events.put('Instructions officielles : '+str(checkout/'README.md'))
+                events.put('Préparation MICA terminée ; inférence non exécutée.')
+            except Exception as exc:
+                events.put('ERREUR MICA : '+str(exc))
+            finally:
+                events.put(('mica-ready',None))
+        threading.Thread(target=worker,daemon=True).start()
+    mica_button = tk.Button(right,text='Préparer MICA (runtime séparé)',command=prepare_mica)
+    mica_button.pack(fill='x')
     def tick():
         nonlocal busy
         while not events.empty():
             event = events.get()
             if isinstance(event,tuple):
-                if event[0]=='references':
+                if event[0]=='mica-ready':
+                    mica_button.configure(state='normal')
+                elif event[0]=='references':
                     refresh()
                 elif event[0]=='reference':
                     photo_view.image = tk.PhotoImage(data=event[1],format='png')
