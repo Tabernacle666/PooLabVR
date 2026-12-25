@@ -646,6 +646,13 @@ for version in FLAME2020 FLAME2023; do
     mkdir -p "$dest"
     "$python" -m zipfile -e "$archives/$version.zip" "$dest"
 done
+mask="$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2020/FLAME_masks/FLAME_masks.pkl"
+mkdir -p "$(dirname "$mask")"
+if [ ! -s "$mask" ]; then
+    git -C "$archives/../mica/MICA" show HEAD:data/FLAME2020/FLAME_masks/FLAME_masks.pkl > "$mask.tmp"
+    mv "$mask.tmp" "$mask"
+fi
+"$python" -c 'import numpy as np,sys; print("FLAME masks validated:",list(np.load(sys.argv[1],allow_pickle=True,encoding="latin1")))' "$mask"
 echo 'FLAME archives extracted'
 cd "$base/source"
 if ! "$base/runtime/bin/x86_64-conda-linux-gnu-g++" -dumpversion | grep -q '^13'; then
