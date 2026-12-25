@@ -8,7 +8,88 @@ import threading
 import tkinter as tk
 from tkinter import filedialog
 
+
+def preview(source):
+    """Read the original neutral facial triangles, without runtime groom or edits."""
+    import struct
+    from PIL import Image, ImageDraw, ImageTk
+    import numpy as np
+    parts = []
+    with (source / 'Lara20.face').open('rb') as f:
+        def read(n):
+            b = f.read(n)
+            if len(b) != n:
+                raise ValueError('Lara20.face tronqué')
+            return b
+        if struct.unpack('<I', read(4))[0] != 0x41303246:
+            raise ValueError('Signature Lara20.face invalide')
+        while True:
+            tag = read(1)[0]
+            if tag == 255:
+                break
+            kit, group = tag >> 2, tag & 3
+            color = tuple(read(4)[:3])
+            nv, ni = struct.unpack('<II', read(8))
+            if not (0 < nv <= 65535 and 0 < ni <= 600000 and ni % 3 == 0 and kit <= 9):
+                raise ValueError('Bloc facial invalide')
+            idx = np.frombuffer(read(ni * 2), dtype='<u2').reshape(-1, 3)
+            if idx.max() >= nv:
+                raise ValueError('Indice facial invalide')
+            raw = read(nv * 9)
+            f.seek(nv * 9 * ({1: 9, 2: 21}.get(group, 1) - 1), 1)
+            if kit or group != 2:
+                continue
+            vertices = np.ndarray((nv, 3), dtype='<i2', buffer=raw, strides=(9, 2)).astype(float) / 16000
+            parts.append((vertices, idx, color))
+    if not parts:
+        raise ValueError('Aucun groupe facial')
+    return parts
+
+def show_mesh(parent, source):
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageTk
+    parts = preview(source)
+    all_points = np.concatenate([p for p, _, _ in parts])
+    center = (all_points.min(0) + all_points.max(0)) / 2
+    label = tk.Label(parent)
+    label.pack(fill='both', expand=True)
+    angle = tk.DoubleVar(value=0)
+    def render(*_):
+        w, h = max(1, label.winfo_width()), max(1, label.winfo_height())
+        a = np.deg2rad(angle.get())
+        rotation = np.array([[np.cos(a),0,np.sin(a)],[0,1,0],[-np.sin(a),0,np.cos(a)]])
+        scale = min(w,h) / np.linalg.norm(np.ptp(all_points, axis=0))
+        triangles = []
+        for points, idx, color in parts:
+            p = (points-center) @ rotation.T
+            screen = p[:, :2] * [-scale,-scale] + [w/2,h/2]
+            for tri in idx:
+                q = p[tri]
+                n = np.cross(q[1]-q[0],q[2]-q[0])
+                length = np.linalg.norm(n)
+                if not length:
+                    continue
+                shade = abs(n[2])/length
+                rgb = tuple(round(c*shade) for c in color)
+                triangles.append((q[:,2].mean(), screen[tri], rgb))
+        image = Image.new('RGB',(w,h),'#203f40')
+        draw = ImageDraw.Draw(image)
+        for _, coords, rgb in sorted(triangles,key=lambda t:-t[0]):
+            draw.polygon([tuple(x) for x in coords],fill=rgb)
+        label.image = ImageTk.PhotoImage(image)
+        label.configure(image=label.image)
+    tk.Scale(parent,from_=-180,to=180,orient='horizontal',variable=angle,command=render,label='Rotation (degrés)').pack(fill='x')
+    label.bind('<Configure>',render)
+    return sum(len(i) for _,i,_ in parts)
+
 def open_window(parent, social):
+    if not os.environ.get('OASIS_FACE_PREVIEW'):
+        root = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'OASIS' / 'faces'
+        python = root / 'runtime' / 'Scripts' / 'python.exe'
+        if python.is_file():
+            env = dict(os.environ, OASIS_FACE_PREVIEW='1')
+            subprocess.Popen([str(python), str(Path(__file__).resolve()), str(social.path) if social else ''], env=env, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+            return
     win = tk.Toplevel(parent)
     win.title('OASIS / VISAGE')
     win.geometry('1000x650')
@@ -63,5 +144,21 @@ def open_window(parent, social):
             log.insert('end', events.get() + '\n')
             log.see('end')
         win.after(100, tick)
-    threading.Thread(target=bootstrap, daemon=True).start()
+    if os.environ.get('OASIS_FACE_PREVIEW'):
+        try:
+            count = show_mesh(right, source)
+            events.put(f'Mesh facial original : {count} triangles, échantillon 0, sans groom.')
+        except Exception as exc:
+            events.put('ERREUR aperçu : ' + str(exc))
+    else:
+        threading.Thread(target=bootstrap, daemon=True).start()
     tick()
+
+if __name__ == '__main__':
+    from types import SimpleNamespace
+    app = tk.Tk()
+    app.withdraw()
+    open_window(app, SimpleNamespace(path=Path(sys.argv[1])) if sys.argv[1] else None)
+    for child in app.winfo_children():
+        child.protocol('WM_DELETE_WINDOW', app.destroy)
+    app.mainloop()
