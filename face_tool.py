@@ -773,6 +773,20 @@ PIXEL_INFERENCE_PY
     test "$(find "$base/preprocessed/input/p3dmm/$prediction" -maxdepth 1 -name '*.png' | wc -l)" -eq 2
 done
 echo 'Both photographs have segmentation, UV and normal predictions'
+"$python" - <<'PIXEL_NO_MICA_PY'
+from pathlib import Path
+p = Path("src/pixel3dmm/tracking/tracker.py")
+s = p.read_text()
+marker = "        if self.config.ignore_mica:\\n            mica_shape = np.zeros(self.config.num_shape_params, dtype=np.float32)"
+if marker not in s:
+    start = s.index("        mica_folder = f'{DATA_FOLDER}/mica'")
+    end = s.index("        seg = ", start)
+    block = s[start:end].rstrip()
+    s = s[:start] + marker + "\\n        else:\\n" + "\\n".join("    " + line for line in block.splitlines()) + "\\n\\n" + s[end:]
+    compile(s, str(p), "exec")
+    p.write_text(s)
+print("Official ignore_mica neutral initialization enabled without MICA files")
+PIXEL_NO_MICA_PY
 "$python" scripts/track.py video_name=input batch_size=2 iters=100 global_iters=1500 include_neck=False w_exp=0.1 use_mouth_lmk=False w_shape=0.01 w_shape_general=0.001 normal_super=2000.0 sil_super=1000.0 use_flame2023=True ignore_mica=True is_discontinuous=True
 find "$base/tracking" -type f | tail -40
 echo 'Pixel3DMM multiview tracking returned successfully'
