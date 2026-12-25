@@ -9,7 +9,6 @@
 #include <cstring>
 #include <fstream>
 #include <cmath>
-#include "LaraGroom.h"
 #include "LaraTextile.h"
 
 namespace OASIS::Social::Review {
@@ -18,7 +17,7 @@ struct Part { uint32_t mesh,material,group,kit; };
 inline std::vector<Part> parts;
 inline std::vector<SceneNode> live;
 inline void Load(SceneData& s,const std::filesystem::path& path){
-    parts.clear();groom.reset();
+    parts.clear();
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
         if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara17.bin");
@@ -111,11 +110,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             read(data.data(),data.size());
             unsigned rgb=(unsigned(color[0])<<16)|(unsigned(color[1])<<8)|color[2];
             if(!kit&&!j&&(code==0xb87956||ear))
-                groom.captureAnatomy(data.data(),raw.data(),idx);
-            if(!kit&&!j&&code==0xb87956)groom.sampleSkin(data.data(),idx);
-            if(!kit&&!group&&groom.read(rgb,nv,data.data(),raw.data())){
-                parts.pop_back();s.materials.pop_back();s.materialNames.pop_back();break;
-            }
             MeshRange r{};
             r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
             r.firstMeshlet=uint32_t(m.meshlets.size());
@@ -256,7 +250,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         addHead(center+radial*(.026f*(1-t)),Vec(std::cos(a),.38f,std::sin(a)/.38f).normalized());
     });
     finishPiece(band,0);
-    groom.build();
     for(auto& pattern:patterns)pattern.read(take);
     check(!parts.empty());m.skin.resize(m.vertices.size());
 }
@@ -315,8 +308,6 @@ struct Controls {
     Vec stretch[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
     float jaw=0,eyeTouch=-2.f;
     ClothPanel cloth[4];
-    Vec lockOffset[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}},lockSpeed[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}},previousHead{0,0,0};
-    bool hadHead=false;
     BreathSound sound;
     bool inhaleSnapshot=false;
     float cycle=0,duration=4.65f,swallowAt=6.f,strength=.85f;
@@ -350,23 +341,9 @@ struct Controls {
             if(!rbChord)setMode((mode+1)%3);
             rbChord=false;
         }
-        {
-            std::lock_guard guard(SocialGroom::mutex);
-            auto& lab=SocialGroom::lab;
-            lab.visible=padPage==3;
-            SocialGroom::showLab.store(lab.visible);
-            if(!modifier&&lab.visible){
-                auto before=lab.serial;
-                lab.edit(int(bool(pressed&2))-int(bool(pressed&1)),int(bool(pressed&8))-int(bool(pressed&4)));
-                if(before!=lab.serial&&lab.cursor==0&&lab.tested==0)groom.fresh=true;
-            }
-        }
         if(!modifier&&padPage==3){
-            // Consumed by the groom lab.
         }else if(!modifier&&padPage==2){
-            int hair=int(bool(pressed&8))-int(bool(pressed&4));
             int outfit=int(bool(pressed&1))-int(bool(pressed&2));
-            if(hair){groom.style=(int(groom.style)+8+hair)%8;groom.fresh=true;}
             if(outfit)cycleKit(outfit);
         }else if(poses){
             if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)target=8;
@@ -383,7 +360,6 @@ struct Controls {
         if(pose!=target && (now>=next || (pressed&15))){
             pose+=target>pose?1:-1;next=now+.095;
         }
-        if((pressed&XINPUT_GAMEPAD_X)&&!SocialGroom::testing.load())SocialGroom::requestRun.store(true);
         if(pressed&XINPUT_GAMEPAD_A){cycleKit(1);}
 
         if(pressed&XINPUT_GAMEPAD_B){sound.profile=(sound.profile+1)%11;muted=sound.profile==0;}
@@ -584,23 +560,6 @@ struct Controls {
             for(int k=0;k<p.cols*p.rows;k++)delta[p.first+k]=Tr::getIdentity();
             cloth[i].advance(p,pose,delta,input.focused?float(dt):0.f,i==0?(kit==4||kit==6):i==1?kit!=1:(original()==3||kit==8||original()==9));
         }
-        const Vec head=delta[3]*(root+anchors[pose][3]);
-        Vec move=hadHead?head-previousHead:Vec(0,0,0);
-        previousHead=head;hadHead=true;
-        for(int k=0;k<6;k++){
-            const float h=input.focused?float(dt):0.f;
-            if(h>0){
-                if(move.length2()<.01f)lockOffset[k]-=move*(.52f+.12f*(k%3));
-                else lockOffset[k].setZero();
-                Vec gravity=Vec(0,-1,0)-delta[3].getBasis()*Vec(0,-1,0);
-                lockSpeed[k]+=(gravity*3.2f-lockOffset[k]*(180.f+35.f*(k%3)))*h;
-                lockSpeed[k]*=std::exp(-12.f*h);
-                lockOffset[k]+=lockSpeed[k]*h;
-                if(lockOffset[k].length2()>.0004f)lockOffset[k]=lockOffset[k].normalized()*.02f;
-            }
-            delta[249+k]=at(lockOffset[k])*delta[3];
-        }
-        groom.update(root,delta,input.focused?float(dt):0.f,hands,kit==13,original()==2?.0133f:0.f);
         if(live.size()>1+2*channels)textile.tick(kit,pose,delta,root,live);
         for(int bank=0;bank<2;bank++){
             Vec p=base(bank?0:pose);
@@ -616,7 +575,7 @@ struct Controls {
     nlohmann::json snapshot(const FrameInput& in)const{
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
-        J j={{"asset","Lara17"},{"hairFibres",SocialGroom::scalp},{"hairGuides",SocialGroom::guides},{"groomSegments",SocialGroom::segments},{"browFibres",SocialGroom::brows},{"underarmFibres",SocialGroom::axilla},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+        J j={{"asset","Lara17"},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
              {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"vbdParticles",textile.particles},{"vbdOffsetSlots",textile.used},{"outfit",kit==13?"midnight":kit==10?"forest-vbd":kit==11?"noel-vbd":kit==12?"classic-vbd":kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walk.approach?"approach":talk.active?"travel":walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
@@ -625,13 +584,6 @@ struct Controls {
             Vec v=base(pose)+anchors[pose][i];auto q=btQuaternion::getIdentity();
             if(puppet||walking){auto d=lastBody[i];v=d*v;q=d.getRotation();}
             j["worldJointDeltaRotation"][names[i]]={v.x(),v.y(),v.z(),q.x(),q.y(),q.z(),q.w()};
-        }
-        {
-            std::lock_guard guard(SocialGroom::mutex);
-            auto& lab=SocialGroom::lab;
-            auto& a=j["hairLab"];
-            a={{"serial",lab.serial},{"page",padPage},{"row",lab.cursor},{"tested",lab.tested},{"style",SocialGroom::styleIndex},{"gpuMs",SocialGroom::frameMs.load()}};
-            for(int i=0;i<lab.count-1;++i)a[lab.labels[i]]=lab.value[i];
         }
         return j;
     }
