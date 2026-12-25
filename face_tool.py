@@ -169,7 +169,7 @@ def sculpt_preview(source, refs, analysis, output, angle, width, height, amount)
     parts = preview(source)
     base = json.loads((analysis/'Lara-0.landmarks.json').read_text(encoding='utf-8'))
     candidates = json.loads((analysis/'Lara-0-candidates.json').read_text(encoding='utf-8'))
-    target = json.loads((refs/'2001-face.landmarks.json').read_text(encoding='utf-8'))
+    target = json.loads((refs/'2001-frontale-studio.landmarks.json').read_text(encoding='utf-8'))
     if not base['faces'] or not target['faces']:
         raise ValueError('Détection frontale manquante')
     def coords(data):
@@ -249,7 +249,9 @@ def open_window(parent, social):
         for p in files:
             listing.insert('end',p.name)
         if files:
-            listing.selection_set(0)
+            index = next((i for i,p in enumerate(files) if p.name == '2001-frontale-studio.jpg'),0)
+            listing.selection_set(index)
+            listing.see(index)
             show_reference()
     def show_reference(*_):
         selected = listing.curselection()
@@ -370,6 +372,7 @@ def open_window(parent, social):
     def preload():
         import urllib.request, urllib.parse, json
         entries = [
+            ('2001-frontale-studio.jpg','https://www.tombraiderchronicles.com/images/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot-10.jpg','https://www.tombraiderchronicles.com/trmovie/aj_tr1_01.html'),
             ('2001-face.jpg','https://celebmafia.com/wp-content/uploads/2021/02/angelina-jolie-lara-croft-tomb-raider-promoshoot-2001-9.jpg','https://celebmafia.com/angelina-jolie-lara-croft-tomb-raider-promoshoot-2001-2704420/'),
             ('2001-profil.jpg','https://images3.alphacoders.com/566/thumb-1920-566773.jpg','https://wall.alphacoders.com/big.php?i=566773'),
             ('2001-trois-quarts.jpg','https://www.slashfilm.com/img/gallery/why-angelina-jolie-nearly-passed-on-tomb-raider/l-intro-1649797391.jpg','https://www.slashfilm.com/830363/why-angelina-jolie-nearly-passed-on-tomb-raider/'),
