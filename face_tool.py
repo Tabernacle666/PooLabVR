@@ -653,6 +653,21 @@ if [ ! -s "$mask" ]; then
     mv "$mask.tmp" "$mask"
 fi
 "$python" -c 'import numpy as np,sys; print("FLAME masks validated:",list(np.load(sys.argv[1],allow_pickle=True,encoding="latin1")))' "$mask"
+"$python" - "$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2023" "$archives/FLAME2023.zip" <<'FLAME_ASSET_PY'
+from pathlib import Path
+import sys, shutil, zipfile
+root = Path(sys.argv[1])
+target = root / "flame2023_no_jaw.pkl"
+if not target.is_file():
+    matches = list(root.rglob(target.name))
+    if len(matches) == 1:
+        shutil.copy2(matches[0], target)
+    else:
+        with zipfile.ZipFile(sys.argv[2]) as archive:
+            print("FLAME2023 archive contents:", archive.namelist(), flush=True)
+        raise RuntimeError("Expected official flame2023_no_jaw.pkl missing or ambiguous")
+print("FLAME2023 model located:", target, flush=True)
+FLAME_ASSET_PY
 echo 'FLAME archives extracted'
 cd "$base/source"
 if ! "$base/runtime/bin/x86_64-conda-linux-gnu-g++" -dumpversion | grep -q '^13'; then
