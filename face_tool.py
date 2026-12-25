@@ -700,6 +700,24 @@ mkdir -p pretrained_weights
 if [ ! -s pretrained_weights/uv.ckpt ]; then "$python" -m gdown 1SDV_8_qWTe__rX_8e4Fi-BE3aES0YzJY -O pretrained_weights/uv.ckpt; fi
 if [ ! -s pretrained_weights/normals.ckpt ]; then "$python" -m gdown 1KYYlpN-KGrYMVcAOT22NkVQC0UAfycMD -O pretrained_weights/normals.ckpt; fi
 echo 'Pixel3DMM preprocessing dependencies and weights ready'
+export PIXEL3DMM_CODE_BASE="$base/source"
+export PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed"
+export PIXEL3DMM_TRACKING_OUTPUT="$base/tracking"
+export WANDB_MODE=disabled
+export MPLBACKEND=Agg
+mkdir -p "$base/preprocessed" "$base/tracking"
+cd "$base/source"
+"$python" scripts/run_cropping.py --video-or-images-path "$archives/input"
+"$python" scripts/run_facer_segmentation.py --video-name input
+for folder in cropped seg_og; do
+    test "$(find "$base/preprocessed/input/$folder" -maxdepth 1 -type f | wc -l)" -eq 2
+done
+for prediction in normals uv_map; do
+    "$python" scripts/network_inference.py model.prediction_type="$prediction" video_name=input
+    test "$(find "$base/preprocessed/input/p3dmm/$prediction" -maxdepth 1 -name '*.png' | wc -l)" -eq 2
+done
+echo 'Both photographs have segmentation, UV and normal predictions'
+
 
 
 
@@ -709,7 +727,7 @@ echo 'Pixel3DMM preprocessing dependencies and weights ready'
                     proc.stdin.close()
                     for line in proc.stdout: events.put(line.decode('utf-8',errors='replace').rstrip())
                     if proc.wait(): raise RuntimeError('WSL exit '+str(proc.returncode))
-                events.put('Pixel3DMM : runtime, extensions et poids de prétraitement installés ; exécution multivue reste à intégrer.')
+                events.put('Pixel3DMM : prétraitement et prédictions UV/normales des deux photos vérifiés ; optimisation multivue reste à intégrer.')
             except Exception as exc:
                 events.put('ERREUR Pixel3DMM : '+str(exc))
             finally:
