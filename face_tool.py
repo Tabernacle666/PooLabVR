@@ -83,7 +83,7 @@ def open_window(parent, social):
     win.geometry('1000x650')
     root = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'OASIS' / 'faces'
     root.mkdir(parents=True, exist_ok=True)
-    refs = root / 'references'
+    refs = root / 'references-2001'
     refs.mkdir(exist_ok=True)
     panels = tk.Frame(win)
     panels.pack(fill='both', expand=True, side='top')
@@ -207,19 +207,20 @@ def open_window(parent, social):
         win.after(100,tick)
     def preload():
         import urllib.request, urllib.parse, json
-        names = ['Angelina Jolie ComicCon.jpg','Angelina Jolie ComicCon2.jpg','Angelina Jolie in Jaffna.JPG','Angelina Jolie Sam Brownback 2003.jpg','030620 armitage-jo 600.jpg']
-        for name in names:
+        entries = [
+            ('2001-face.jpg','https://celebmafia.com/wp-content/uploads/2021/02/angelina-jolie-lara-croft-tomb-raider-promoshoot-2001-9.jpg','https://celebmafia.com/angelina-jolie-lara-croft-tomb-raider-promoshoot-2001-2704420/'),
+            ('2001-profil.jpg','https://images3.alphacoders.com/566/thumb-1920-566773.jpg','https://wall.alphacoders.com/big.php?i=566773'),
+            ('2001-trois-quarts.jpg','https://www.slashfilm.com/img/gallery/why-angelina-jolie-nearly-passed-on-tomb-raider/l-intro-1649797391.jpg','https://www.slashfilm.com/830363/why-angelina-jolie-nearly-passed-on-tomb-raider/'),
+            ('2001-autre-angle.jpg','https://fr.web.img4.acsta.net/pictures/14/02/12/10/54/333382.jpg','https://www.allocine.fr/film/fichefilm-27429/photos/detail/?cmediafile=21079689')]
+        for name,url,page in entries:
             try:
                 target = refs/name
-                page = 'https://commons.wikimedia.org/wiki/File:'+urllib.parse.quote(name.replace(' ','_'))
                 if not target.exists():
-                    url = 'https://commons.wikimedia.org/w/api.php?'+urllib.parse.urlencode({'action':'query','titles':'File:'+name,'prop':'imageinfo','iiprop':'url|extmetadata','format':'json'})
-                    def get(url):
-                        return urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'OASIS-VISAGE/1.0 (https://github.com/Tabernacle666/PooLabVR)'}),timeout=30).read()
-                    info = next(iter(json.loads(get(url))['query']['pages'].values()))['imageinfo'][0]
-                    data = get(info['url'])
+                    request = urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':page})
+                    with urllib.request.urlopen(request,timeout=30) as response:
+                        data = response.read()
+                    target.with_suffix('.source.json').write_text(json.dumps({'page':page,'url':url,'rights':'Not verified; local reference only'},indent=2),encoding='utf-8')
                     target.write_bytes(data)
-                    target.with_suffix('.source.json').write_text(json.dumps({'page':page,'imageinfo':info},ensure_ascii=False,indent=2),encoding='utf-8')
                 events.put('Référence : '+page)
             except Exception as exc:
                 events.put('ERREUR téléchargement '+name+' : '+str(exc))
