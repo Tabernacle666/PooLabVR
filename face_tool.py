@@ -455,9 +455,16 @@ fi
                 events.put('Installation du runtime MICA isolé dans Ubuntu WSL2')
                 import shlex
                 def linux_path(path):
-                    return subprocess.check_output(['wsl.exe','-d','Ubuntu','--','wslpath','-a',str(path)],creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).decode('utf-8').strip()
+                    # Forward slashes survive WSL's Windows argument translation.
+                    from pathlib import PureWindowsPath
+                    p = PureWindowsPath(path)
+                    if not p.drive or not p.is_absolute():
+                        raise ValueError('Chemin Windows absolu requis : '+str(path))
+                    return '/mnt/'+p.drive[0].lower()+'/'+ '/'.join(p.parts[1:])
                 script += '\\ncheckout='+shlex.quote(linux_path(checkout))+'\\nrefs='+shlex.quote(linux_path(refs))+'\\n'
                 script += r'''
+test -d "$checkout" || { echo "Dossier MICA inaccessible : $checkout"; exit 1; }
+test -d "$refs" || { echo "Références inaccessibles : $refs"; exit 1; }
 cd "$checkout"
 mkdir -p data/FLAME2020
 cp -n data/pretrained/FLAME2020/generic_model.pkl data/FLAME2020/generic_model.pkl
