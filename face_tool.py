@@ -461,7 +461,7 @@ fi
                     if not p.drive or not p.is_absolute():
                         raise ValueError('Chemin Windows absolu requis : '+str(path))
                     return '/mnt/'+p.drive[0].lower()+'/'+ '/'.join(p.parts[1:])
-                script += '\\ncheckout='+shlex.quote(linux_path(checkout))+'\\nrefs='+shlex.quote(linux_path(refs))+'\\n'
+                script += '\ncheckout='+shlex.quote(linux_path(checkout))+'\nrefs='+shlex.quote(linux_path(refs))+'\n'
                 script += r'''
 test -d "$checkout" || { echo "Dossier MICA inaccessible : $checkout"; exit 1; }
 test -d "$refs" || { echo "Références inaccessibles : $refs"; exit 1; }
