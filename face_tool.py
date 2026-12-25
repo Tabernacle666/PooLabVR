@@ -337,7 +337,7 @@ def open_window(parent, social):
         amount = morph.get() / 100
         win.update_idletasks()
         width = max(view.winfo_width(), right.winfo_width(), win.winfo_width() // 2)
-        height = max(view.winfo_height(), 1)
+        height = max(view.winfo_height(), panels.winfo_height() - (right.winfo_height()-view.winfo_height()), win.winfo_height()-log.winfo_height()-view.winfo_reqheight())
         width = max(1, min(width, height))
         def worker():
             try:
@@ -453,7 +453,16 @@ fi
 "$python" -c 'import torch; print(torch.__version__,torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))'
 '''
                 events.put('Installation du runtime MICA isolé dans Ubuntu WSL2')
-                run(['wsl.exe','-d','Ubuntu','--','bash','-lc',script])
+                # Pass shell source over stdin, not through Windows command-line quoting.
+                args = ['wsl.exe','-d','Ubuntu','--','bash','-s']
+                events.put('> '+subprocess.list2cmdline(args)+' (script via stdin)')
+                with subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+                    proc.stdin.write(script.encode('utf-8'))
+                    proc.stdin.close()
+                    for line in proc.stdout:
+                        events.put(line.decode('utf-8',errors='replace').rstrip())
+                    if proc.wait():
+                        raise RuntimeError(f'WSL exit {proc.returncode}')
                 events.put('Runtime PyTorch CUDA vérifié ; dépendances MICA et inférence restent à intégrer.')
                 events.put('Préparation MICA terminée ; inférence non exécutée.')
             except Exception as exc:
