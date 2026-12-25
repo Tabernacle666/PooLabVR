@@ -673,7 +673,7 @@ from pathlib import Path
 import sys, shutil
 import numpy as np
 root, previous = map(Path, sys.argv[1:])
-for name in ("landmark_embedding.npy", "head_template.obj"):
+for name in ("landmark_embedding.npy", "head_template.obj", "generic_model.pkl"):
     target = root / name
     if not target.is_file():
         matches = list(root.rglob(name))
