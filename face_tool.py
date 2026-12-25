@@ -453,6 +453,32 @@ fi
 "$python" -c 'import torch; print(torch.__version__,torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))'
 '''
                 events.put('Installation du runtime MICA isolé dans Ubuntu WSL2')
+                import shlex
+                def linux_path(path):
+                    return subprocess.check_output(['wsl.exe','-d','Ubuntu','--','wslpath','-a',str(path)],creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)).decode('utf-8').strip()
+                script += '\\ncheckout='+shlex.quote(linux_path(checkout))+'\\nrefs='+shlex.quote(linux_path(refs))+'\\n'
+                script += r'''
+cd "$checkout"
+mkdir -p data/FLAME2020
+cp -n data/pretrained/FLAME2020/generic_model.pkl data/FLAME2020/generic_model.pkl
+if [ ! -f "$base/mica-deps-ready" ]; then
+    "$python" -m pip install 'numpy<2' 'opencv-python-headless<4.12' scipy scikit-image trimesh loguru tqdm yacs easydict face-alignment onnxruntime insightface gdown matplotlib albumentations prettytable tensorboard chumpy --no-build-isolation
+    touch "$base/mica-deps-ready"
+fi
+models="$HOME/.insightface/models"
+mkdir -p "$models/antelopev2"
+if ! find "$models/antelopev2" -maxdepth 1 -name '*.onnx' | grep -q .; then
+    "$base/runtime/bin/gdown" 16PWKI_RjjbE4_kqpElG-YFqe8FpXjads -O "$base/antelopev2.zip"
+    "$python" -m zipfile -e "$base/antelopev2.zip" "$models/antelopev2"
+    find "$models/antelopev2" -mindepth 2 -name '*.onnx' -exec mv -n {} "$models/antelopev2/" \\;
+fi
+mkdir -p "$base/input"
+cp "$refs/2001-frontale-studio.jpg" "$base/input/"
+# Official demo, CPU ONNX detector with CUDA PyTorch reconstruction.
+"$python" -u demo.py -i "$base/input" -o "$checkout/demo/oasis-output" -a "$base/arcface"
+test -s "$checkout/demo/oasis-output/2001-frontale-studio/mesh.ply"
+echo "MICA mesh exported"
+'''
                 # Pass shell source over stdin, not through Windows command-line quoting.
                 args = ['wsl.exe','-d','Ubuntu','--','bash','-s']
                 events.put('> '+subprocess.list2cmdline(args)+' (script via stdin)')
@@ -463,8 +489,8 @@ fi
                         events.put(line.decode('utf-8',errors='replace').rstrip())
                     if proc.wait():
                         raise RuntimeError(f'WSL exit {proc.returncode}')
-                events.put('Runtime PyTorch CUDA vérifié ; dépendances MICA et inférence restent à intégrer.')
-                events.put('Préparation MICA terminée ; inférence non exécutée.')
+                events.put('MICA : commande officielle terminée, mesh PLY présent.')
+                events.put('MICA : résultat dans demo/oasis-output.')
             except Exception as exc:
                 events.put('ERREUR MICA : '+str(exc))
             finally:
