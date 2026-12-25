@@ -77,6 +77,90 @@ def render_mesh(source, output, angle, width, height):
     image.save(output)
     print(f'Mesh facial original : {len(triangles)} triangles rendus',flush=True)
 
+def detect_photo(input_path, output_path):
+    from PIL import Image, ImageOps, ImageDraw
+    import numpy as np
+    import mediapipe as mp
+    from mediapipe.tasks import python
+    from mediapipe.tasks.python import vision
+    import urllib.request
+    root = Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'OASIS'/'faces'
+    model = root/'face_landmarker.task'
+    if not model.is_file():
+        url = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
+        print('Téléchargement modèle : '+url,flush=True)
+        temp = model.with_suffix('.download')
+        urllib.request.urlretrieve(url,temp)
+        temp.replace(model)
+    with Image.open(input_path) as original:
+        image = ImageOps.exif_transpose(original).convert('RGB')
+    options = vision.FaceLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(model)),running_mode=vision.RunningMode.IMAGE)
+    with vision.FaceLandmarker.create_from_options(options) as detector:
+        result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=np.array(image)))
+    import json
+    path = Path(input_path)
+    landmarks = [[{'x':p.x,'y':p.y,'z':p.z} for p in face] for face in result.face_landmarks]
+    path.with_suffix('.landmarks.json').write_text(json.dumps({'image':path.name,'width':image.width,'height':image.height,'model':'face_landmarker/float16/1','faces':landmarks}),encoding='utf-8')
+    image.thumbnail((400,240))
+    draw = ImageDraw.Draw(image)
+    for face in result.face_landmarks:
+        for p in face:
+            x,y = p.x*image.width,p.y*image.height
+            draw.ellipse((x-1,y-1,x+1,y+1),fill='#00ffcc')
+    print(f'{path.name}: {len(result.face_landmarks)} visage(s), {sum(map(len,result.face_landmarks))} repères détectés',flush=True)
+    image.save(output_path)
+
+
+def analyze_all(source, refs, output):
+    import json
+    import tempfile
+    from PIL import Image
+    import numpy as np
+    output.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory() as folder:
+        tmp = Path(folder)
+        for path in sorted(refs.iterdir()):
+            if path.suffix.lower() not in ('.jpg','.jpeg','.png','.webp'):
+                continue
+            try:
+                detect_photo(path,tmp/'photo.png')
+            except Exception as exc:
+                print(f'ERREUR {path.name}: {exc}',flush=True)
+        # Render at the native reference image dimensions, using the same
+        # projection as the existing preview, then detect the same landmarks.
+        photos = sorted(refs.glob('*.landmarks.json'))
+        dimensions = [json.loads(p.read_text(encoding='utf-8')) for p in photos]
+        if not dimensions:
+            raise ValueError('Aucune référence détectée')
+        width = max(p['width'] for p in dimensions)
+        height = max(p['height'] for p in dimensions)
+        for yaw in (0,-45,45):
+            path = output/f'Lara-{yaw}.png'
+            render_mesh(source,path,yaw,width,height)
+            detect_photo(path,output/f'Lara-{yaw}-repères.png')
+            data = json.loads(path.with_suffix('.landmarks.json').read_text(encoding='utf-8'))
+            if not data['faces']:
+                print(f'Lara {yaw}: aucune détection, correspondance impossible sur cette vue',flush=True)
+                continue
+            parts = preview(source)
+            points = np.concatenate([p for p,_,_ in parts])
+            center = (points.min(0)+points.max(0))/2
+            a = np.deg2rad(yaw)
+            rotation = np.array([[np.cos(a),0,np.sin(a)],[0,1,0],[-np.sin(a),0,np.cos(a)]])
+            scale = min(width,height)/np.linalg.norm(np.ptp(points,axis=0))
+            rotated = (points-center)@rotation.T
+            screen = rotated[:,:2]*[-scale,-scale]+[width/2,height/2]
+            matches=[]
+            for i,p in enumerate(data['faces'][0]):
+                pixel=np.array([p['x']*width,p['y']*height])
+                # Candidate only: nearest projected vertex, not a verified
+                # anatomical match or visibility-tested surface intersection.
+                d=np.linalg.norm(screen-pixel,axis=1)
+                j=int(np.argmin(d))
+                matches.append({'landmark':i,'candidate_xyz':points[j].tolist(),'pixel_error':float(d[j])})
+            (output/f'Lara-{yaw}-candidates.json').write_text(json.dumps(matches),encoding='utf-8')
+            print(f'Lara {yaw}: {len(matches)} candidats projetés (non validés)',flush=True)
+
 def open_window(parent, social):
     win = tk.Toplevel(parent)
     win.title('OASIS / VISAGE')
@@ -183,6 +267,15 @@ def open_window(parent, social):
         threading.Thread(target=worker,daemon=True).start()
     tk.Scale(right,from_=-180,to=180,orient='horizontal',variable=angle,label='Rotation (degrés)').pack(fill='x')
     tk.Button(right,text='Afficher / actualiser',command=request).pack(fill='x')
+    def analyze():
+        def worker():
+            try:
+                run([str(root/'runtime'/'Scripts'/'python.exe'),'-u',str(Path(__file__).resolve()),'--analyze',str(source),str(refs),str(root/'analysis')])
+                events.put('Analyse terminée : '+str(root/'analysis'))
+            except Exception as exc:
+                events.put('ERREUR analyse : '+str(exc))
+        threading.Thread(target=worker,daemon=True).start()
+    tk.Button(right,text='Analyser toutes les vues',command=analyze).pack(fill='x')
     def tick():
         nonlocal busy
         while not events.empty():
@@ -231,38 +324,11 @@ def open_window(parent, social):
     tick()
 
 if __name__ == '__main__':
+    if len(sys.argv)==5 and sys.argv[1]=='--analyze':
+        analyze_all(Path(sys.argv[2]),Path(sys.argv[3]),Path(sys.argv[4]))
+        raise SystemExit(0)
     if len(sys.argv)==4 and sys.argv[1]=='--photo':
-        from PIL import Image, ImageOps, ImageDraw
-        import numpy as np
-        import mediapipe as mp
-        from mediapipe.tasks import python
-        from mediapipe.tasks.python import vision
-        import urllib.request
-        root = Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'OASIS'/'faces'
-        model = root/'face_landmarker.task'
-        if not model.is_file():
-            url = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
-            print('Téléchargement modèle : '+url,flush=True)
-            temp = model.with_suffix('.download')
-            urllib.request.urlretrieve(url,temp)
-            temp.replace(model)
-        with Image.open(sys.argv[2]) as original:
-            image = ImageOps.exif_transpose(original).convert('RGB')
-        options = vision.FaceLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(model)),running_mode=vision.RunningMode.IMAGE)
-        with vision.FaceLandmarker.create_from_options(options) as detector:
-            result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=np.array(image)))
-        import json
-        path = Path(sys.argv[2])
-        landmarks = [[{'x':p.x,'y':p.y,'z':p.z} for p in face] for face in result.face_landmarks]
-        path.with_suffix('.landmarks.json').write_text(json.dumps({'image':path.name,'width':image.width,'height':image.height,'model':'face_landmarker/float16/1','faces':landmarks}),encoding='utf-8')
-        image.thumbnail((400,240))
-        draw = ImageDraw.Draw(image)
-        for face in result.face_landmarks:
-            for p in face:
-                x,y = p.x*image.width,p.y*image.height
-                draw.ellipse((x-1,y-1,x+1,y+1),fill='#00ffcc')
-        print(f'{path.name}: {len(result.face_landmarks)} visage(s), {sum(map(len,result.face_landmarks))} repères détectés',flush=True)
-        image.save(sys.argv[3])
+        detect_photo(sys.argv[2],sys.argv[3])
         raise SystemExit(0)
     if len(sys.argv) != 7 or sys.argv[1] != '--mesh':
         raise SystemExit('Usage: face_tool.py --mesh source output angle width height')
