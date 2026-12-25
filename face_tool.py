@@ -79,6 +79,26 @@ def render_mesh(source, output, angle, width, height):
 
 def detect_photo(input_path, output_path):
     from PIL import Image, ImageOps, ImageDraw
+    import json
+    path = Path(input_path)
+    cache = path.with_suffix('.landmarks.json')
+    if cache.is_file() and cache.stat().st_mtime_ns >= path.stat().st_mtime_ns:
+        try:
+            data = json.loads(cache.read_text(encoding='utf-8'))
+            with Image.open(path) as original:
+                image = ImageOps.exif_transpose(original).convert('RGB')
+            if data['model']=='face_landmarker/float16/1' and (data['width'],data['height'])==image.size:
+                image.thumbnail((400,240))
+                draw = ImageDraw.Draw(image)
+                for face in data['faces']:
+                    for p in face:
+                        x,y=p['x']*image.width,p['y']*image.height
+                        draw.ellipse((x-1,y-1,x+1,y+1),fill='#00ffcc')
+                image.save(output_path)
+                print(f'{path.name}: repères réutilisés (cache)',flush=True)
+                return
+        except (ValueError,KeyError,TypeError,OSError):
+            pass
     import numpy as np
     import mediapipe as mp
     from mediapipe.tasks import python
@@ -284,6 +304,10 @@ def open_window(parent, social):
         tk.Label(right, text=(p.name + ' : ' + str(p.stat().st_size) + ' octets') if p and p.is_file() else 'Lara20.' + suffix + ' absent').pack(anchor='w')
     log = tk.Text(win, height=12, wrap='word')
     log.pack(side='bottom', fill='x', padx=8, pady=8, before=panels)
+    def copy_log():
+        win.clipboard_clear()
+        win.clipboard_append(log.get('1.0','end-1c'))
+    tk.Button(win,text='Copier le journal complet',command=copy_log).pack(side='bottom',fill='x',before=log)
     events = queue.Queue()
     def run(args):
         events.put('> ' + subprocess.list2cmdline(args))
@@ -484,7 +508,8 @@ fi
             except Exception as exc:
                 events.put('ERREUR téléchargement '+name+' : '+str(exc))
         events.put(('references',None))
-    refresh()
+    # Populate once after preload; cached landmarks avoid repeated inference.
+
     threading.Thread(target=preload,daemon=True).start()
     win.after(100,request)
     tick()
