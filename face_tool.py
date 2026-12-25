@@ -407,6 +407,30 @@ def open_window(parent, social):
                     events.put(('Présent : ' if path.is_file() else 'Manquant : ')+str(path))
                 events.put('FLAME2020 : https://flame.is.tue.mpg.de/ (compte requis par le fournisseur)')
                 events.put('Instructions officielles : '+str(checkout/'README.md'))
+                if not target.is_file() or not checkpoint.is_file():
+                    raise RuntimeError('FLAME2020 ou mica.tar manquant')
+                script = r'''set -eu
+base="$HOME/.local/share/oasis-mica"
+mkdir -p "$base"
+cd "$base"
+if [ ! -x "$base/conda/bin/conda" ]; then
+    curl -fL https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -o miniconda.sh
+    bash miniconda.sh -b -p "$base/conda"
+fi
+conda="$base/conda/bin/conda"
+export CONDA_PLUGINS_AUTO_ACCEPT_TOS=yes
+if [ ! -x "$base/runtime/bin/python" ]; then
+    "$conda" create -y -p "$base/runtime" --override-channels -c conda-forge python=3.10 pip
+fi
+python="$base/runtime/bin/python"
+if ! "$python" -c 'import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))'; then
+    "$python" -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+fi
+"$python" -c 'import torch; print(torch.__version__,torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))'
+'''
+                events.put('Installation du runtime MICA isolé dans Ubuntu WSL2')
+                run(['wsl.exe','-d','Ubuntu','--','bash','-lc',script])
+                events.put('Runtime PyTorch CUDA vérifié ; dépendances MICA et inférence restent à intégrer.')
                 events.put('Préparation MICA terminée ; inférence non exécutée.')
             except Exception as exc:
                 events.put('ERREUR MICA : '+str(exc))
