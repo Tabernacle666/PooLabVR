@@ -1,5 +1,4 @@
 #include "GraphicsInternal.h"
-#include "SocialGroomDX.h"
 #include "Fireflies.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
@@ -40,7 +39,7 @@ float Halton(uint32_t index,uint32_t base){
         const bool basaltTiming=cutDustOnly&&(frameNumber%36u==0u||
             (outputFrame.laserCut&&frameNumber%6u==0u)||(cutLampStrokeOpen&&!outputFrame.laserHeld)||
             cutLampSnapshotPending||cutLampRetirementPending);
-        const bool measureRender=SocialGroom::testing.load()||SocialGroom::showLab.load()||developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||basaltTiming;
+        const bool measureRender=developerMode||dlssDiagnosticEnabled||sphereBaselineTiming||depthDiagnosticEnabled||basaltTiming;
         // CPU clocks remain active; no query heaps, EndQuery, ResolveQueryData
         // or timing-tail command lists when the timestamp experiment is off.
         const bool measureGpu=measureRender&&gpuTimestampTiming;
@@ -2232,9 +2231,8 @@ float Halton(uint32_t index,uint32_t base){
                 (reflectedMode?sceneHybridVariantPSO:sceneDirectHybridVariantPSO):
                 (reflectedMode?sceneVariantPSO:sceneDirectVariantPSO);
 
-            const bool drawSocialGroom=SocialGroom::active.load(std::memory_order_acquire);
             auto opaqueNode=frameGraph.AddPass("Opaque",GraphQueue::Direct,60,
-                [&,cpuOpaqueArguments,cpuOpaqueCount,publishedOpaqueArguments,publishedOpaqueCount,drawSocialGroom]
+                [&,cpuOpaqueArguments,cpuOpaqueCount,publishedOpaqueArguments,publishedOpaqueCount]
                 (const CompiledNode&,ID3D12GraphicsCommandList7* l){
                     timeDirectPass(l,DirectGpuPass::Opaque);
                     Bind(l,f,true);
@@ -2261,11 +2259,6 @@ float Halton(uint32_t index,uint32_t base){
                             uint64_t(run.first)*16,cpuOpaqueCount,uint64_t(i)*4);
                     }
                     if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
-                    if(drawSocialGroom){
-                        if(!socialGroomDX)socialGroomDX=std::make_shared<SocialGroomDX>();
-                        socialGroomDX->record(device.Get(),direct.queue.Get(),l,[this](const wchar_t* name){return Shader(name);},
-                            viewCount,MsaaSamples,*f.constants,baseLights,unsigned(&f-frames.data()),frameNumber+1u,targets[0],depthHandle,depth.resource.Get(),Gpu(Physical(depthSRV)));
-                    }
                     timeDirectPass(l,DirectGpuPass::Opaque,true);
                     timeDirectPass(l,DirectGpuPass::OpaqueResident);
                 });
@@ -2560,7 +2553,7 @@ float Halton(uint32_t index,uint32_t base){
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(passPlan.rayQueries&&f.rayInstanceCount)waitRayBuild(opaqueNode);
-            if(passPlan.rayQueries&&f.rayInstanceCount)useBuffer(opaqueNode,f.tlas.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);if(passPlan.shadowAtlas)useTexture(opaqueNode,shadow,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useTexture(opaqueNode,depth,(hybridDepth||drawSocialGroom)?GraphMode::ReadWrite:GraphMode::Read,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,D3D12_BARRIER_SYNC_DEPTH_STENCIL,(hybridDepth||drawSocialGroom)?(D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ|D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE):D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ);useTexture(opaqueNode,hdr,drawContinental?GraphMode::ReadWrite:GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);if(passPlan.reflections)useTexture(opaqueNode,reflections,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
+            if(passPlan.rayQueries&&f.rayInstanceCount)useBuffer(opaqueNode,f.tlas.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);if(passPlan.shadowAtlas)useTexture(opaqueNode,shadow,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useTexture(opaqueNode,depth,(hybridDepth)?GraphMode::ReadWrite:GraphMode::Read,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,D3D12_BARRIER_SYNC_DEPTH_STENCIL,(hybridDepth)?(D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ|D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE):D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ);useTexture(opaqueNode,hdr,drawContinental?GraphMode::ReadWrite:GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);if(passPlan.reflections)useTexture(opaqueNode,reflections,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
 
 
             if(f.rayInstanceCount)useBuffer(opaqueTileNode,f.rayInstanceMap.Get(),GraphMode::Read,
