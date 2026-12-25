@@ -281,6 +281,7 @@ def open_window(parent, social):
     root.mkdir(parents=True, exist_ok=True)
     refs = root / 'references-2001'
     refs.mkdir(exist_ok=True)
+    win.minsize(900, 600)
     panels = tk.Frame(win)
     panels.pack(fill='both', expand=True, side='top')
     left = tk.LabelFrame(panels, text='Angelina Jolie / références')
@@ -290,7 +291,7 @@ def open_window(parent, social):
     listing = tk.Listbox(left,height=5,exportselection=False)
     listing.pack(fill='x')
     photo_view = tk.Label(left)
-    photo_view.pack(fill='both',expand=True)
+
     files = []
     def refresh():
         listing.delete(0,'end')
@@ -326,6 +327,7 @@ def open_window(parent, social):
             if not target.exists(): shutil.copy2(p, target)
         refresh()
     tk.Button(left, text='Ajouter les photographies', command=add).pack(fill='x')
+    photo_view.pack(fill='both',expand=True)
     source = social.path / 'art/social' if social else None
     if source is None:
         candidate = Path(__file__).resolve().parent.parent / 'OASIS-SOCIAL' / 'art/social'
@@ -335,7 +337,7 @@ def open_window(parent, social):
     for suffix in ('bin','face','rig'):
         p = source / ('Lara20.' + suffix) if source else None
         tk.Label(right, text=(p.name + ' : ' + str(p.stat().st_size) + ' octets') if p and p.is_file() else 'Lara20.' + suffix + ' absent').pack(anchor='w')
-    log = tk.Text(win, height=12, wrap='word')
+    log = tk.Text(win, height=6, wrap='word')
     log.pack(side='bottom', fill='x', padx=8, pady=8, before=panels)
     def copy_log():
         win.clipboard_clear()
@@ -356,7 +358,7 @@ def open_window(parent, social):
             events.put('Dépendances de base installées. Reconstruction et aperçu 3D non encore intégrés.')
         except Exception as exc: events.put('ERREUR : ' + str(exc))
     view = tk.Label(right)
-    view.pack(fill='both',expand=True)
+
     angle = tk.DoubleVar(value=0)
     busy = False
     mode = tk.StringVar(value='Lara')
@@ -371,9 +373,8 @@ def open_window(parent, social):
         selected_mode = mode.get()
         amount = morph.get() / 100
         win.update_idletasks()
-        width = max(view.winfo_width(), right.winfo_width(), win.winfo_width() // 2)
-        height = max(view.winfo_height(), panels.winfo_height() - (right.winfo_height()-view.winfo_height()), win.winfo_height()-log.winfo_height()-view.winfo_reqheight())
-        width = max(1, min(width, height))
+        width = max(1, view.winfo_width())
+        height = max(1, view.winfo_height())
         def worker():
             try:
                 python = root / 'runtime' / 'Scripts' / 'python.exe'
@@ -826,12 +827,74 @@ echo 'Pixel3DMM multiview tracking returned successfully'
         threading.Thread(target=worker,daemon=True).start()
     pixel_button=tk.Button(right,text='Préparer FLAME multivue (Pixel3DMM)',command=prepare_pixel)
     pixel_button.pack(fill='x')
+    def inspect_pixel():
+        import base64
+        dialog = tk.Toplevel(win)
+        dialog.title('Pixel3DMM — prédictions existantes')
+        dialog.geometry(win.geometry())
+        from tkinter import ttk
+        tabs = ttk.Notebook(dialog)
+        tabs.pack(fill='both', expand=True)
+        status = tk.Label(dialog, text='Lecture des fichiers existants…')
+        status.pack(fill='x')
+        def worker():
+            try:
+                code = """from pathlib import Path
+import base64, json, io
+from PIL import Image
+root = Path.home()/'.local/share/oasis-pixel3dmm/preprocessed/input'
+result = []
+for name in ('cropped','seg_og','p3dmm/normals','p3dmm/uv_map'):
+    for p in sorted((root/name).glob('*')):
+        if not p.is_file(): continue
+        try:
+            with Image.open(p) as im:
+                buf = io.BytesIO()
+                im.convert('RGB').save(buf,format='PNG')
+                result.append([name,p.name,im.size,base64.b64encode(buf.getvalue()).decode('ascii')])
+        except OSError: continue
+print(json.dumps(result))
+"""
+                import json
+                result = subprocess.check_output(['wsl.exe','-d','Ubuntu','--','bash','-lc','exec "$HOME/.local/share/oasis-pixel3dmm/runtime/bin/python" -c '+__import__('shlex').quote(code)], creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                events.put(('inspection', (dialog,tabs,status,json.loads(result))))
+            except Exception as exc:
+                events.put(('inspection-error',(dialog,status,str(exc))))
+        threading.Thread(target=worker,daemon=True).start()
+    tk.Button(right,text='Inspecter Pixel3DMM (cache)',command=inspect_pixel).pack(fill='x')
+    view.pack(fill='both',expand=True)
     def tick():
         nonlocal busy
         while not events.empty():
             event = events.get()
             if isinstance(event,tuple):
-                if event[0]=='pixel-ready':
+                if event[0]=='inspection':
+                    dialog,tabs,status,items = event[1]
+                    if dialog.winfo_exists():
+                        for kind in ('cropped','seg_og','p3dmm/normals','p3dmm/uv_map'):
+                            tab = tk.Frame(tabs)
+                            tabs.add(tab,text=kind)
+                            for _,name,size,data in (item for item in items if item[0]==kind):
+                                panel = tk.Frame(tab)
+                                panel.pack(side='left',fill='both',expand=True)
+                                tk.Label(panel,text=f'{name} — {size[0]} × {size[1]}').pack()
+                                image = tk.PhotoImage(data=data,format='png')
+                                canvas = tk.Canvas(panel)
+                                canvas.pack(fill='both',expand=True)
+                                canvas.image = image
+                                def fit(e,c=canvas,im=image):
+                                    import math
+                                    factor=max(1,math.ceil(max(im.width()/max(1,e.width),im.height()/max(1,e.height))))
+                                    c.scaled=im.subsample(factor,factor)
+                                    c.delete('all')
+                                    c.create_image(e.width//2,e.height//2,image=c.scaled)
+                                canvas.bind('<Configure>',fit)
+                        status.configure(text=f'{len(items)} images lues — aucun recalcul')
+                elif event[0]=='inspection-error':
+                    dialog,status,message=event[1]
+                    if dialog.winfo_exists(): status.configure(text=message)
+                    log.insert('end','ERREUR inspection : '+message+'\n')
+                elif event[0]=='pixel-ready':
                     pixel_button.configure(state='normal')
                 elif event[0]=='mica-ready':
                     mica_button.configure(state='normal')
