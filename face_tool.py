@@ -51,7 +51,7 @@ def preview(source):
         raise ValueError('Aucun groupe facial')
     return parts
 
-def render_mica(path, output, angle, width, height):
+def render_mica(path, output, angle, width, height, flame=False):
     import numpy as np
     from PIL import Image, ImageDraw
     vertices, faces = [], []
@@ -76,9 +76,9 @@ def render_mica(path, output, angle, width, height):
     for k in np.argsort(q[:,:,2].mean(1)):
         if lengths[k]:
             shade=abs(n[k,2])/lengths[k]
-            draw.polygon([tuple(x) for x in screen[idx[k]]],fill=tuple(round(c*shade) for c in (220,200,185)))
+            draw.polygon([tuple(x) for x in screen[idx[k]]],fill=tuple(round(c*shade) for c in ((184,121,86) if flame else (220,200,185))))
     image.save(output)
-    print(f'MICA : {len(p)} sommets, {len(idx)} triangles',flush=True)
+    print(f'{"FLAME" if flame else "MICA"} : {len(p)} sommets, {len(idx)} triangles',flush=True)
 
 def render_mesh(source, output, angle, width, height):
     import numpy as np
@@ -379,11 +379,21 @@ def open_window(parent, social):
                 python = root / 'runtime' / 'Scripts' / 'python.exe'
                 if not python.is_file():
                     bootstrap()
-                if source is None and selected_mode!='MICA':
+                if source is None and selected_mode=='Lara':
                     raise RuntimeError('Atelier social non installé')
                 with tempfile.TemporaryDirectory(dir=root) as folder:
                     output = Path(folder) / 'preview.png'
-                    if selected_mode=='MICA':
+                    if selected_mode=='FLAME':
+                        mesh=Path(folder)/'canonical.obj'
+                        from pathlib import PureWindowsPath
+                        wp=PureWindowsPath(mesh)
+                        linux='/mnt/'+wp.drive[0].lower()+'/'+ '/'.join(wp.parts[1:])
+                        code='from pathlib import Path; import sys,trimesh,numpy as np; p=Path.home()/".local/share/oasis-pixel3dmm/tracking/input_nV1_noPho_noMICA_uv2000.0_n2000.0/mesh/canonical.ply"; m=trimesh.load(p,process=False); assert len(m.vertices) and len(m.faces) and np.isfinite(m.vertices).all(); m.export(sys.argv[1]); print("FLAME canonical:",len(m.vertices),len(m.faces))'
+                        import shlex
+                        cmd='exec "$HOME/.local/share/oasis-pixel3dmm/runtime/bin/python" -c '+shlex.quote(code)+' '+shlex.quote(linux)
+                        run(['wsl.exe','-d','Ubuntu','--','bash','-lc',cmd])
+                        run([str(python),'-u',str(Path(__file__).resolve()),'--flame-mesh',str(mesh),str(output),str(yaw),str(width),str(height)])
+                    elif selected_mode=='MICA':
                         mesh=root/'mica/MICA/demo/oasis-output/2001-frontale-studio/mesh.obj'
                         run([str(python),'-u',str(Path(__file__).resolve()),'--mica-mesh',str(mesh),str(output),str(yaw),str(width),str(height)])
                     elif amount:
@@ -397,7 +407,7 @@ def open_window(parent, social):
             finally:
                 events.put(('done', yaw))
         threading.Thread(target=worker,daemon=True).start()
-    tk.Radiobutton(right,text='Mesh MICA reconstruit',variable=mode,value='MICA',command=request).pack(anchor='w')
+    tk.Radiobutton(right,text='FLAME multivue — mesh canonique',variable=mode,value='FLAME',command=request).pack(anchor='w')
     tk.Radiobutton(right,text='Mesh Lara original / expérimental',variable=mode,value='Lara',command=request).pack(anchor='w')
     tk.Scale(right,from_=-180,to=180,orient='horizontal',variable=angle,label='Rotation (degrés)').pack(fill='x')
     tk.Scale(right,from_=0,to=100,orient='horizontal',variable=morph,label='Morphologie expérimentale (%)').pack(fill='x')
@@ -870,6 +880,9 @@ echo 'Pixel3DMM multiview tracking returned successfully'
     tick()
 
 if __name__ == '__main__':
+    if len(sys.argv)==7 and sys.argv[1]=='--flame-mesh':
+        render_mica(Path(sys.argv[2]),Path(sys.argv[3]),float(sys.argv[4]),int(sys.argv[5]),int(sys.argv[6]),flame=True)
+        raise SystemExit(0)
     if len(sys.argv)==7 and sys.argv[1]=='--mica-mesh':
         render_mica(Path(sys.argv[2]),Path(sys.argv[3]),float(sys.argv[4]),int(sys.argv[5]),int(sys.argv[6]))
         raise SystemExit(0)
