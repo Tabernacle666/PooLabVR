@@ -689,15 +689,16 @@ cp replacement_code/facer_transform.py facer/facer/transform.py
 "$python" -m pip install -e facer
 if [ ! -d PIPNet/.git ]; then git clone https://github.com/jhb86253817/PIPNet.git; fi
 cd PIPNet/FaceBoxesV2/utils
+"$python" -m pip install "Cython<3"
 PATH="$base/runtime/bin:$PATH" sh make.sh
 cd ../..
 weights="snapshots/WFLW/pip_32_16_60_r18_l2_l1_10_1_nb10"
 mkdir -p "$weights"
-if [ ! -s "$weights/epoch59.pth" ]; then "$python" -m gdown --id 1nVkaSbxy3NeqblwMTGvLg4nF49cI_99C -O "$weights/epoch59.pth"; fi
+if [ ! -s "$weights/epoch59.pth" ]; then "$python" -m gdown 1nVkaSbxy3NeqblwMTGvLg4nF49cI_99C -O "$weights/epoch59.pth"; fi
 cd "$base/source"
 mkdir -p pretrained_weights
-if [ ! -s pretrained_weights/uv.ckpt ]; then "$python" -m gdown --id 1SDV_8_qWTe__rX_8e4Fi-BE3aES0YzJY -O pretrained_weights/uv.ckpt; fi
-if [ ! -s pretrained_weights/normals.ckpt ]; then "$python" -m gdown --id 1KYYlpN-KGrYMVcAOT22NkVQC0UAfycMD -O pretrained_weights/normals.ckpt; fi
+if [ ! -s pretrained_weights/uv.ckpt ]; then "$python" -m gdown 1SDV_8_qWTe__rX_8e4Fi-BE3aES0YzJY -O pretrained_weights/uv.ckpt; fi
+if [ ! -s pretrained_weights/normals.ckpt ]; then "$python" -m gdown 1KYYlpN-KGrYMVcAOT22NkVQC0UAfycMD -O pretrained_weights/normals.ckpt; fi
 echo 'Pixel3DMM preprocessing dependencies and weights ready'
 
 
