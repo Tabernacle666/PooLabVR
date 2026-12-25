@@ -707,6 +707,8 @@ export WANDB_MODE=disabled
 export MPLBACKEND=Agg
 mkdir -p "$base/preprocessed" "$base/tracking"
 cd "$base/source"
+"$python" -m pip install "scipy==1.13.1"
+"$python" -c "from scipy.integrate import simps; print('PIPNet scipy API ready')"
 "$python" scripts/run_cropping.py --video-or-images-path "$archives/input"
 "$python" scripts/run_facer_segmentation.py --video-name input
 for folder in cropped seg_og; do
