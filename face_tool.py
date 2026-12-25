@@ -161,6 +161,69 @@ def analyze_all(source, refs, output):
             (output/f'Lara-{yaw}-candidates.json').write_text(json.dumps(matches),encoding='utf-8')
             print(f'Lara {yaw}: {len(matches)} candidats projetés (non validés)',flush=True)
 
+def sculpt_preview(source, refs, analysis, output, angle, width, height, amount):
+    """Experimental landmark-driven deformation, not a metric reconstruction."""
+    import numpy as np
+    import json
+    from PIL import Image, ImageDraw
+    parts = preview(source)
+    base = json.loads((analysis/'Lara-0.landmarks.json').read_text(encoding='utf-8'))
+    candidates = json.loads((analysis/'Lara-0-candidates.json').read_text(encoding='utf-8'))
+    target = json.loads((refs/'2001-face.landmarks.json').read_text(encoding='utf-8'))
+    if not base['faces'] or not target['faces']:
+        raise ValueError('Détection frontale manquante')
+    def coords(data):
+        return np.array([[p['x']*data['width'],-p['y']*data['height'],-p['z']*data['width']] for p in data['faces'][0]])
+    x,y = coords(base),coords(target)
+    # Similarity registration: remove translation, rotation and global scale.
+    xc,yc=x-x.mean(0),y-y.mean(0)
+    u,d,vt=np.linalg.svd(yc.T@xc)
+    sign=np.ones(3)
+    sign[-1]=np.linalg.det(u@vt)
+    rot=u@np.diag(sign)@vt
+    aligned=yc@rot*(d@sign/np.sum(yc*yc))+x.mean(0)
+    anchors=np.array([p['candidate_xyz'] for p in candidates])
+    points=np.concatenate([p for p,_,_ in parts])
+    scale=min(base['width'],base['height'])/np.linalg.norm(np.ptp(points,axis=0))
+    # Only observed image-plane displacement; depth is not metric.
+    delta=(aligned-x)/scale
+    delta[:,0]*=-1
+    delta[:,2]=0
+    unique,inv=np.unique(anchors,axis=0,return_inverse=True)
+    sums=np.zeros_like(unique)
+    np.add.at(sums,inv,delta)
+    delta=sums/np.bincount(inv)[:,None]
+    # Thin plate spline in 3D: radial kernel r and affine polynomial.
+    distance=np.linalg.norm(unique[:,None]-unique[None,:],axis=2)
+    poly=np.column_stack([np.ones(len(unique)),unique])
+    system=np.block([[distance,poly],[poly.T,np.zeros((4,4))]])
+    weights=np.linalg.lstsq(system,np.vstack([delta,np.zeros((4,3))]),rcond=None)[0]
+    center=(points.min(0)+points.max(0))/2
+    a=np.deg2rad(angle)
+    rotation=np.array([[np.cos(a),0,np.sin(a)],[0,1,0],[-np.sin(a),0,np.cos(a)]])
+    scale=min(width,height)/np.linalg.norm(np.ptp(points,axis=0))
+    triangles=[]
+    for p,idx,color in parts:
+        # Preserve source assets; only deform preview coordinates.
+        field=np.empty_like(p)
+        for i in range(0,len(p),len(unique)):
+            q=p[i:i+len(unique)]
+            field[i:i+len(q)]=np.linalg.norm(q[:,None]-unique[None,:],axis=2)@weights[:-4]+np.column_stack([np.ones(len(q)),q])@weights[-4:]
+        p=(p+amount*field-center)@rotation.T
+        q=p[idx]
+        n=np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0])
+        lengths=np.linalg.norm(n,axis=1)
+        screen=p[:,:2]*[-scale,-scale]+[width/2,height/2]
+        for k in np.flatnonzero(lengths):
+            shade=abs(n[k,2])/lengths[k]
+            triangles.append((q[k,:,2].mean(),screen[idx[k]],tuple(round(c*shade) for c in color)))
+    image=Image.new('RGB',(width,height),'#203f40')
+    draw=ImageDraw.Draw(image)
+    for _,coords,rgb in sorted(triangles,key=lambda t:-t[0]):
+        draw.polygon([tuple(x) for x in coords],fill=rgb)
+    image.save(output)
+    print(f'Aperçu expérimental : {len(unique)} ancres, interpolation {amount:.0%}, déplacement frontal uniquement',flush=True)
+
 def open_window(parent, social):
     win = tk.Toplevel(parent)
     win.title('OASIS / VISAGE')
@@ -237,6 +300,7 @@ def open_window(parent, social):
     view.pack(fill='both',expand=True)
     angle = tk.DoubleVar(value=0)
     busy = False
+    morph = tk.DoubleVar(value=0)
     import tempfile
     def request():
         nonlocal busy
@@ -244,6 +308,7 @@ def open_window(parent, social):
             return
         busy = True
         yaw = angle.get()
+        amount = morph.get() / 100
         win.update_idletasks()
         width = max(view.winfo_width(), right.winfo_width(), win.winfo_width() // 2)
         height = max(view.winfo_height(), 1)
@@ -257,7 +322,10 @@ def open_window(parent, social):
                     raise RuntimeError('Atelier social non installé')
                 with tempfile.TemporaryDirectory(dir=root) as folder:
                     output = Path(folder) / 'preview.png'
-                    run([str(python), '-u', str(Path(__file__).resolve()), '--mesh', str(source), str(output), str(yaw), str(width), str(height)])
+                    if amount:
+                        run([str(python),'-u',str(Path(__file__).resolve()),'--sculpt',str(source),str(refs),str(root/'analysis'),str(output),str(yaw),str(width),str(height),str(amount)])
+                    else:
+                        run([str(python), '-u', str(Path(__file__).resolve()), '--mesh', str(source), str(output), str(yaw), str(width), str(height)])
                     import base64
                     events.put(('image', base64.b64encode(output.read_bytes()).decode('ascii')))
             except Exception as exc:
@@ -266,6 +334,7 @@ def open_window(parent, social):
                 events.put(('done', yaw))
         threading.Thread(target=worker,daemon=True).start()
     tk.Scale(right,from_=-180,to=180,orient='horizontal',variable=angle,label='Rotation (degrés)').pack(fill='x')
+    tk.Scale(right,from_=0,to=100,orient='horizontal',variable=morph,label='Morphologie expérimentale (%)').pack(fill='x')
     tk.Button(right,text='Afficher / actualiser',command=request).pack(fill='x')
     def analyze():
         def worker():
@@ -324,6 +393,9 @@ def open_window(parent, social):
     tick()
 
 if __name__ == '__main__':
+    if len(sys.argv)==10 and sys.argv[1]=='--sculpt':
+        sculpt_preview(Path(sys.argv[2]),Path(sys.argv[3]),Path(sys.argv[4]),Path(sys.argv[5]),float(sys.argv[6]),int(sys.argv[7]),int(sys.argv[8]),float(sys.argv[9]))
+        raise SystemExit(0)
     if len(sys.argv)==5 and sys.argv[1]=='--analyze':
         analyze_all(Path(sys.argv[2]),Path(sys.argv[3]),Path(sys.argv[4]))
         raise SystemExit(0)
