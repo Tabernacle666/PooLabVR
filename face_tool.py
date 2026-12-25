@@ -169,7 +169,7 @@ def analyze_all(source, refs, output):
     with tempfile.TemporaryDirectory() as folder:
         tmp = Path(folder)
         for path in sorted(refs.iterdir()):
-            if path.suffix.lower() not in ('.jpg','.jpeg','.png','.webp'):
+            if path.suffix.lower() not in ('.jpg','.jpeg','.png','.webp','.jfif'):
                 continue
             try:
                 detect_photo(path,tmp/'photo.png')
@@ -294,7 +294,7 @@ def open_window(parent, social):
     files = []
     def refresh():
         listing.delete(0,'end')
-        files[:] = sorted(p for p in refs.iterdir() if p.suffix.lower() in ('.jpg','.jpeg','.png','.webp'))
+        files[:] = [refs/n for n in ('ffface.jfif','ppprofil.jfif') if (refs/n).is_file()]
         for p in files:
             listing.insert('end',p.name)
         if files:
@@ -320,7 +320,7 @@ def open_window(parent, social):
     listing.bind('<<ListboxSelect>>',show_reference)
     def add():
         import shutil
-        for name in filedialog.askopenfilenames(parent=win, filetypes=[('Images','*.jpg *.jpeg *.png *.webp')]):
+        for name in filedialog.askopenfilenames(parent=win, filetypes=[('Images','*.jpg *.jpeg *.png *.webp *.jfif')]):
             p = Path(name)
             target = refs / p.name
             if not target.exists(): shutil.copy2(p, target)
@@ -638,7 +638,7 @@ echo "MICA mesh exported"
         events.put(('references',None))
     # Populate once after preload; cached landmarks avoid repeated inference.
 
-    threading.Thread(target=preload,daemon=True).start()
+    refresh()
     win.after(100,request)
     tick()
 
