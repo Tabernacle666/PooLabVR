@@ -675,6 +675,31 @@ if ! "$python" -c 'import nvdiffrast.torch'; then
     "$python" -m pip install --no-build-isolation 'git+https://github.com/NVlabs/nvdiffrast.git'
 fi
 "$python" -c 'import torch; from pytorch3d import _C; import nvdiffrast.torch as dr; print("Extensions imported"); dr.RasterizeCudaContext(); print("CUDA rasterizer ready")'
+export PIP_CONSTRAINT="$base/constraints.txt"
+printf 'numpy==1.23.5\\nopencv-python<4.12\\nopencv-python-headless<4.12\\n' > "$PIP_CONSTRAINT"
+sed 's/^numpy==1.23$/numpy==1.23.5/; /^chumpy$/d' requirements.txt > "$base/requirements.txt"
+"$python" -m pip install -r "$base/requirements.txt" gdown
+"$python" -m pip install --no-build-isolation chumpy
+"$python" -m pip install --no-deps -e .
+pre="$base/source/src/pixel3dmm/preprocessing"
+cd "$pre"
+if [ ! -d facer/.git ]; then git clone https://github.com/FacePerceiver/facer.git; fi
+cp replacement_code/farl.py facer/facer/face_parsing/farl.py
+cp replacement_code/facer_transform.py facer/facer/transform.py
+"$python" -m pip install -e facer
+if [ ! -d PIPNet/.git ]; then git clone https://github.com/jhb86253817/PIPNet.git; fi
+cd PIPNet/FaceBoxesV2/utils
+PATH="$base/runtime/bin:$PATH" sh make.sh
+cd ../..
+weights="snapshots/WFLW/pip_32_16_60_r18_l2_l1_10_1_nb10"
+mkdir -p "$weights"
+if [ ! -s "$weights/epoch59.pth" ]; then "$python" -m gdown --id 1nVkaSbxy3NeqblwMTGvLg4nF49cI_99C -O "$weights/epoch59.pth"; fi
+cd "$base/source"
+mkdir -p pretrained_weights
+if [ ! -s pretrained_weights/uv.ckpt ]; then "$python" -m gdown --id 1SDV_8_qWTe__rX_8e4Fi-BE3aES0YzJY -O pretrained_weights/uv.ckpt; fi
+if [ ! -s pretrained_weights/normals.ckpt ]; then "$python" -m gdown --id 1KYYlpN-KGrYMVcAOT22NkVQC0UAfycMD -O pretrained_weights/normals.ckpt; fi
+echo 'Pixel3DMM preprocessing dependencies and weights ready'
+
 
 
 """
@@ -683,7 +708,7 @@ fi
                     proc.stdin.close()
                     for line in proc.stdout: events.put(line.decode('utf-8',errors='replace').rstrip())
                     if proc.wait(): raise RuntimeError('WSL exit '+str(proc.returncode))
-                events.put('Pixel3DMM : runtime CUDA, archives FLAME et extensions vérifiés ; prétraitement et inférence restent à installer.')
+                events.put('Pixel3DMM : runtime, extensions et poids de prétraitement installés ; exécution multivue reste à intégrer.')
             except Exception as exc:
                 events.put('ERREUR Pixel3DMM : '+str(exc))
             finally:
