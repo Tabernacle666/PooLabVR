@@ -15,33 +15,38 @@ def preview(source):
     import struct
     import numpy as np
     parts = []
-    with (source / 'Lara20.face').open('rb') as f:
-        def read(n):
-            b = f.read(n)
-            if len(b) != n:
-                raise ValueError('Lara20.face tronqué')
-            return b
-        if struct.unpack('<I', read(4))[0] != 0x41303246:
-            raise ValueError('Signature Lara20.face invalide')
-        while True:
-            tag = read(1)[0]
-            if tag == 255:
-                break
-            kit, group = tag >> 2, tag & 3
-            color = tuple(read(4)[:3])
-            nv, ni = struct.unpack('<II', read(8))
-            if not (0 < nv <= 65535 and 0 < ni <= 600000 and ni % 3 == 0 and kit <= 9):
-                raise ValueError('Bloc facial invalide')
-            idx = np.frombuffer(read(ni * 2), dtype='<u2').reshape(-1, 3)
-            if idx.max() >= nv:
-                raise ValueError('Indice facial invalide')
-            raw = read(nv * 9)
-            f.seek(nv * 9 * ({1: 9, 2: 21}.get(group, 1) - 1), 1)
-            print(f'Bloc facial: kit={kit} groupe={group} couleur={color} sommets={nv} indices={ni}',flush=True)
-            if kit:
-                continue
-            vertices = np.ndarray((nv, 3), dtype='<i2', buffer=raw, strides=(9, 2)).astype(float) / 16000
-            parts.append((vertices, idx, color))
+    for filename, magic in [('Lara20.bin',0x4130324c),('Lara20.face',0x41303246)]:
+        with (source / filename).open('rb') as f:
+            def read(n):
+                b = f.read(n)
+                if len(b) != n:
+                    raise ValueError(filename+' tronqué')
+                return b
+            if struct.unpack('<I',read(4))[0] != magic:
+                raise ValueError('Signature invalide : '+filename)
+            while True:
+                tag = read(1)[0]
+                if tag in (254,255):
+                    break
+                kit, group = tag >> 2, tag & 3
+                color = tuple(read(4)[:3])
+                nv, ni = struct.unpack('<II',read(8))
+                if not (0 < nv <= 65535 and 0 < ni <= 600000 and ni % 3 == 0 and kit <= 9):
+                    raise ValueError('Bloc invalide : '+filename)
+                idx = np.frombuffer(read(ni*2),dtype='<u2').reshape(-1,3)
+                if idx.max() >= nv:
+                    raise ValueError('Indice invalide')
+                raw = read(nv*9)
+                f.seek(nv*9*({1:9,2:21}.get(group,1)-1),1)
+                if kit or not (color == (0xb8,0x79,0x56) or group == 2):
+                    continue
+                vertices = np.ndarray((nv,3),dtype='<i2',buffer=raw,strides=(9,2)).astype(float)/16000
+                # Existing engine neckline cutoff from LaraReview.h.
+                idx = idx[np.all(vertices[idx,1] > 1.565,axis=1)]
+                if len(idx):
+                    used, inverse = np.unique(idx,return_inverse=True)
+                    parts.append((vertices[used],inverse.reshape(-1,3),color))
+                    print(f'{filename}: groupe={group} couleur={color} triangles={len(idx)}',flush=True)
     if not parts:
         raise ValueError('Aucun groupe facial')
     return parts
@@ -81,7 +86,7 @@ def open_window(parent, social):
     refs = root / 'references'
     refs.mkdir(exist_ok=True)
     panels = tk.Frame(win)
-    panels.pack(fill='both', expand=True)
+    panels.pack(fill='both', expand=True, side='top')
     left = tk.LabelFrame(panels, text='Angelina Jolie / références')
     right = tk.LabelFrame(panels, text='Lara / source réelle')
     for panel in (left, right):
@@ -107,7 +112,7 @@ def open_window(parent, social):
         p = source / ('Lara20.' + suffix) if source else None
         tk.Label(right, text=(p.name + ' : ' + str(p.stat().st_size) + ' octets') if p and p.is_file() else 'Lara20.' + suffix + ' absent').pack(anchor='w')
     log = tk.Text(win, height=12, wrap='word')
-    log.pack(fill='both', padx=8, pady=8)
+    log.pack(side='bottom', fill='x', padx=8, pady=8, before=panels)
     events = queue.Queue()
     def run(args):
         events.put('> ' + subprocess.list2cmdline(args))
@@ -135,7 +140,8 @@ def open_window(parent, social):
         yaw = angle.get()
         win.update_idletasks()
         width = max(view.winfo_width(), right.winfo_width(), win.winfo_width() // 2)
-        height = max(view.winfo_height(), win.winfo_height() - log.winfo_height())
+        height = max(view.winfo_height(), 1)
+        width = max(1, min(width, height))
         def worker():
             try:
                 python = root / 'runtime' / 'Scripts' / 'python.exe'
