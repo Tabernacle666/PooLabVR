@@ -591,12 +591,51 @@ echo "MICA mesh exported"
         threading.Thread(target=worker,daemon=True).start()
     mica_button = tk.Button(right,text='Préparer MICA (runtime séparé)',command=prepare_mica)
     mica_button.pack(fill='x')
+    def prepare_pixel():
+        pixel_button.configure(state='disabled')
+        def worker():
+            try:
+                python=root/'runtime/Scripts/python.exe'
+                inputs=root/'pixel3dmm/input'
+                inputs.mkdir(parents=True,exist_ok=True)
+                for name in ('ffface','ppprofil'):
+                    photo=refs/(name+'.jfif')
+                    if not photo.is_file(): raise FileNotFoundError(photo)
+                    run([str(python),'-c','from PIL import Image,ImageOps; import sys; ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB").save(sys.argv[2])',str(photo),str(inputs/(name+'.png'))])
+                script = """set -eu
+base="$HOME/.local/share/oasis-pixel3dmm"
+mkdir -p "$base"
+if [ ! -d "$base/source/.git" ]; then
+    git clone https://github.com/SimonGiebenhain/pixel3dmm.git "$base/source"
+fi
+cd "$base/source"
+git rev-parse HEAD
+test -f scripts/track.py
+test -f scripts/run_preprocessing.py
+test -f scripts/network_inference.py
+echo 'Pixel3DMM source ready'
+"""
+                with subprocess.Popen(['wsl.exe','-d','Ubuntu','--','bash','-s'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+                    proc.stdin.write(script.encode('utf-8'))
+                    proc.stdin.close()
+                    for line in proc.stdout: events.put(line.decode('utf-8',errors='replace').rstrip())
+                    if proc.wait(): raise RuntimeError('WSL exit '+str(proc.returncode))
+                events.put('Pixel3DMM : deux PNG préparés ; sources officielles présentes. Runtime et inférence non installés.')
+            except Exception as exc:
+                events.put('ERREUR Pixel3DMM : '+str(exc))
+            finally:
+                events.put(('pixel-ready',None))
+        threading.Thread(target=worker,daemon=True).start()
+    pixel_button=tk.Button(right,text='Préparer FLAME multivue (Pixel3DMM)',command=prepare_pixel)
+    pixel_button.pack(fill='x')
     def tick():
         nonlocal busy
         while not events.empty():
             event = events.get()
             if isinstance(event,tuple):
-                if event[0]=='mica-ready':
+                if event[0]=='pixel-ready':
+                    pixel_button.configure(state='normal')
+                elif event[0]=='mica-ready':
                     mica_button.configure(state='normal')
                 elif event[0]=='references':
                     refresh()
