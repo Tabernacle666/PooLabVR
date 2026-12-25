@@ -11,12 +11,12 @@ namespace OASIS::Social::Review {
 using Vec=btVector3;
 using Tr=btTransform;
 inline Tr at(Vec p){return Tr(btQuaternion::getIdentity(),p);}
-// Bare soles to scalp, excluding hair. The shelter floor is at 0.16 m.
+// Bare soles to scalp. The shelter floor is at 0.16 m.
 inline constexpr float metric=1.6002f/(1.806f-.0159375f);
 inline Vec base(int pose){return {0,.16f-metric*(.0159375f+.305f*pose/8),5.707f+metric*.383f*pose/8};}
-inline constexpr int countBones=21, channels=255;
-inline constexpr int parent[]={-1,0,1,2,0,4,5,1,7,8,0,10,11,1,13,14,3,16,17,18,19};
-inline constexpr const char* names[]={"pelvis","chest","neck","head","thigh.L","shin.L","foot.L","arm.L","forearm.L","hand.L","thigh.R","shin.R","foot.R","arm.R","forearm.R","hand.R","braid1","braid2","braid3","braid4","braid5"};
+inline constexpr int countBones=16, channels=255;
+inline constexpr int parent[]={-1,0,1,2,0,4,5,1,7,8,0,10,11,1,13,14};
+inline constexpr const char* names[]={"pelvis","chest","neck","head","thigh.L","shin.L","foot.L","arm.L","forearm.L","hand.L","thigh.R","shin.R","foot.R","arm.R","forearm.R","hand.R"};
 inline Vec anchors[9][countBones];
 struct Grip {bool down=false;Vec p{0,0,0};btQuaternion q{0,0,0,1};bool pinch=false;};
 class Puppet {
@@ -54,7 +54,6 @@ class Puppet {
         case 3:return p+metric*Vec(0,.058f,0);
         case 6:case 12:return p+metric*Vec(0,-.03f,-.135f);
         case 9:case 15:return p+metric*Vec(0,-.116f,-.061f);
-        case 20:return p+metric*Vec(0,-.085f,0);
         default:return anchors[pose][i+1];
         }
     }
@@ -101,8 +100,8 @@ public:
     explicit Puppet(int pose){
         world.setGravity({0,-9.81f,0});
         world.getSolverInfo().m_numIterations=32;
-        const float widths[]={.107f,.118f,.043f,.094f,.075f,.054f,.054f,.045f,.037f,.035f,.075f,.054f,.054f,.045f,.037f,.035f,.018f,.017f,.016f,.015f,.013f};
-        const float mass[]={10,16,1.2f,4.6f,6,3,1,1.9f,1.35f,.5f,6,3,1,1.9f,1.35f,.5f,.15f,.14f,.13f,.12f,.10f};
+        const float widths[]={.107f,.118f,.043f,.094f,.075f,.054f,.054f,.045f,.037f,.035f,.075f,.054f,.054f,.045f,.037f,.035f};
+        const float mass[]={10,16,1.2f,4.6f,6,3,1,1.9f,1.35f,.5f,6,3,1,1.9f,1.35f,.5f};
         std::array<Tr,countBones> rest;
         for(int i=0;i<countBones;i++){
             Vec a=anchors[pose][i],z=end(pose,i);
@@ -123,7 +122,6 @@ public:
             if(i==5||i==11){lo={-.04f,-.08f,-.055f};hi={2.56f,.08f,.055f};}
             if(i==7||i==13){lo={-2.55f,-1.1f,-1.65f};hi={1.2f,1.1f,1.65f};}
             if(i==8||i==14){lo={-2.1f,-.6f,-.15f};hi={.36f,.6f,.15f};}
-            if(i>=16){lo={-.55f,-.35f,-.55f};hi={.55f,.35f,.55f};}
             lower[i]=lo;upper[i]=hi;
             joint->setAngularLowerLimit(lo);joint->setAngularUpperLimit(hi);
             world.addConstraint(joint.get(),true);joints.emplace_back(std::move(joint));
@@ -225,7 +223,7 @@ public:
                 Vec error=(transform(a)*j.getFrameOffsetA()).getOrigin()-(transform(b)*j.getFrameOffsetB()).getOrigin();
                 int id=seen[a]?b:a;
                 if(id==a)error=-error;
-                float d=error.length(),slack=i>=16?.001f:.0025f;
+                float d=error.length(),slack=.0025f;
                 if(d>slack){
                     auto& link=*bodies[id];Tr next=transform(id);
                     next.setOrigin(next.getOrigin()+error*((d-slack)/d));
