@@ -91,12 +91,35 @@ def open_window(parent, social):
     right = tk.LabelFrame(panels, text='Lara / source réelle')
     for panel in (left, right):
         panel.pack(side='left', fill='both', expand=True, padx=8, pady=8)
-    listing = tk.Listbox(left)
-    listing.pack(fill='both', expand=True)
+    listing = tk.Listbox(left,height=5,exportselection=False)
+    listing.pack(fill='x')
+    photo_view = tk.Label(left)
+    photo_view.pack(fill='both',expand=True)
+    files = []
     def refresh():
-        listing.delete(0, 'end')
-        for p in sorted(refs.iterdir()):
-            if p.is_file(): listing.insert('end', p.name)
+        listing.delete(0,'end')
+        files[:] = sorted(p for p in refs.iterdir() if p.suffix.lower() in ('.jpg','.jpeg','.png','.webp'))
+        for p in files:
+            listing.insert('end',p.name)
+        if files:
+            listing.selection_set(0)
+            show_reference()
+    def show_reference(*_):
+        selected = listing.curselection()
+        if not selected:
+            return
+        path = files[selected[0]]
+        def worker():
+            try:
+                import tempfile, base64
+                with tempfile.TemporaryDirectory(dir=root) as folder:
+                    output = Path(folder)/'reference.png'
+                    run([str(root/'runtime'/'Scripts'/'python.exe'),str(Path(__file__).resolve()),'--photo',str(path),str(output)])
+                    events.put(('reference',base64.b64encode(output.read_bytes()).decode('ascii')))
+            except Exception as exc:
+                events.put('ERREUR référence : '+str(exc))
+        threading.Thread(target=worker,daemon=True).start()
+    listing.bind('<<ListboxSelect>>',show_reference)
     def add():
         import shutil
         for name in filedialog.askopenfilenames(parent=win, filetypes=[('Images','*.jpg *.jpeg *.png *.webp')]):
@@ -105,7 +128,6 @@ def open_window(parent, social):
             if not target.exists(): shutil.copy2(p, target)
         refresh()
     tk.Button(left, text='Ajouter les photographies', command=add).pack(fill='x')
-    refresh()
     source = social.path / 'art/social' if social else None
     tk.Label(right, text=str(source or 'Atelier social non installé'), wraplength=430).pack()
     for suffix in ('bin','face','rig'):
@@ -166,7 +188,12 @@ def open_window(parent, social):
         while not events.empty():
             event = events.get()
             if isinstance(event,tuple):
-                if event[0]=='image':
+                if event[0]=='references':
+                    refresh()
+                elif event[0]=='reference':
+                    photo_view.image = tk.PhotoImage(data=event[1],format='png')
+                    photo_view.configure(image=photo_view.image)
+                elif event[0]=='image':
                     try:
                         view.image = tk.PhotoImage(data=event[1],format='png')
                         view.configure(image=view.image)
@@ -178,10 +205,38 @@ def open_window(parent, social):
                 log.insert('end',event+'\n')
             log.see('end')
         win.after(100,tick)
+    def preload():
+        import urllib.request, urllib.parse, json
+        names = ['Angelina Jolie ComicCon.jpg','Angelina Jolie ComicCon2.jpg','Angelina Jolie in Jaffna.JPG','Angelina Jolie Sam Brownback 2003.jpg','030620 armitage-jo 600.jpg']
+        for name in names:
+            try:
+                target = refs/name
+                page = 'https://commons.wikimedia.org/wiki/File:'+urllib.parse.quote(name.replace(' ','_'))
+                if not target.exists():
+                    url = 'https://commons.wikimedia.org/w/api.php?'+urllib.parse.urlencode({'action':'query','titles':'File:'+name,'prop':'imageinfo','iiprop':'url|extmetadata','format':'json'})
+                    def get(url):
+                        return urllib.request.urlopen(urllib.request.Request(url,headers={'User-Agent':'OASIS-VISAGE/1.0 (https://github.com/Tabernacle666/PooLabVR)'}),timeout=30).read()
+                    info = next(iter(json.loads(get(url))['query']['pages'].values()))['imageinfo'][0]
+                    data = get(info['url'])
+                    target.write_bytes(data)
+                    target.with_suffix('.source.json').write_text(json.dumps({'page':page,'imageinfo':info},ensure_ascii=False,indent=2),encoding='utf-8')
+                events.put('Référence : '+page)
+            except Exception as exc:
+                events.put('ERREUR téléchargement '+name+' : '+str(exc))
+        events.put(('references',None))
+    refresh()
+    threading.Thread(target=preload,daemon=True).start()
     win.after(100,request)
     tick()
 
 if __name__ == '__main__':
+    if len(sys.argv)==4 and sys.argv[1]=='--photo':
+        from PIL import Image, ImageOps
+        with Image.open(sys.argv[2]) as original:
+            image = ImageOps.exif_transpose(original).convert('RGB')
+            image.thumbnail((400,240))
+            image.save(sys.argv[3])
+        raise SystemExit(0)
     if len(sys.argv) != 7 or sys.argv[1] != '--mesh':
         raise SystemExit('Usage: face_tool.py --mesh source output angle width height')
     render_mesh(Path(sys.argv[2]),Path(sys.argv[3]),float(sys.argv[4]),int(sys.argv[5]),int(sys.argv[6]))
