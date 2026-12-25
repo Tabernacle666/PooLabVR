@@ -84,12 +84,26 @@ def show_mesh(parent, source):
 
 def open_window(parent, social):
     if not os.environ.get('OASIS_FACE_PREVIEW'):
+        from tkinter import messagebox
         root = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'OASIS' / 'faces'
         python = root / 'runtime' / 'Scripts' / 'python.exe'
         if python.is_file():
-            env = dict(os.environ, OASIS_FACE_PREVIEW='1')
-            subprocess.Popen([str(python), str(Path(__file__).resolve()), str(social.path) if social else ''], env=env, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-            return
+            try:
+                env = dict(os.environ, OASIS_FACE_PREVIEW='1')
+                journal = root / 'preview-startup.log'
+                with journal.open('w', encoding='utf-8') as out:
+                    proc = subprocess.Popen([str(python), '-u', str(Path(__file__).resolve()), str(social.path) if social else ''], env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+                def monitor():
+                    code = proc.poll()
+                    if code is None:
+                        parent.after(500, monitor)
+                    elif code:
+                        messagebox.showerror('VISAGE', f'Python exit {code}: {journal}\n'+journal.read_text(encoding='utf-8',errors='replace'), parent=parent)
+                parent.after(500, monitor)
+                return
+            except Exception as exc:
+                messagebox.showerror('VISAGE', str(exc), parent=parent)
+                return
     win = tk.Toplevel(parent)
     win.title('OASIS / VISAGE')
     win.geometry('1000x650')
@@ -157,8 +171,10 @@ def open_window(parent, social):
 if __name__ == '__main__':
     from types import SimpleNamespace
     app = tk.Tk()
-    app.withdraw()
     open_window(app, SimpleNamespace(path=Path(sys.argv[1])) if sys.argv[1] else None)
+    app.withdraw()
     for child in app.winfo_children():
+        child.deiconify()
+        child.lift()
         child.protocol('WM_DELETE_WINDOW', app.destroy)
     app.mainloop()
