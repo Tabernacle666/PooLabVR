@@ -493,6 +493,21 @@ for p in list(root.rglob('*.onnx')):
         shutil.move(str(p),str(root/p.name))
 print('ONNX:', [p.name for p in root.glob('*.onnx')],flush=True)
 PY
+# Restore exact upstream bytes, bypassing Windows Git autocrlf.
+git show HEAD:data/FLAME2020/FLAME_masks/FLAME_masks.pkl > data/FLAME2020/FLAME_masks/FLAME_masks.pkl
+"$python" - <<'PY'
+import pickle
+from pathlib import Path
+import numpy as np
+# Chumpy 0.70 uses aliases removed in NumPy 1.24.
+for name, value in dict(bool=bool,int=int,float=float,complex=complex,object=object,str=str,unicode=str).items():
+    if name not in np.__dict__:
+        setattr(np,name,value)
+p=Path('data/FLAME2020/FLAME_masks/FLAME_masks.pkl')
+with p.open('rb') as f:
+    masks=pickle.load(f,encoding='latin1')
+print('FLAME masks validated:',list(masks),flush=True)
+PY
 mkdir -p "$base/input"
 cp "$refs/2001-frontale-studio.jpg" "$base/input/"
 # Official demo, CPU ONNX detector with CUDA PyTorch reconstruction.
