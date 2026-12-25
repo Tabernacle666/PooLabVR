@@ -232,11 +232,37 @@ def open_window(parent, social):
 
 if __name__ == '__main__':
     if len(sys.argv)==4 and sys.argv[1]=='--photo':
-        from PIL import Image, ImageOps
+        from PIL import Image, ImageOps, ImageDraw
+        import numpy as np
+        import mediapipe as mp
+        from mediapipe.tasks import python
+        from mediapipe.tasks.python import vision
+        import urllib.request
+        root = Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'OASIS'/'faces'
+        model = root/'face_landmarker.task'
+        if not model.is_file():
+            url = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task'
+            print('Téléchargement modèle : '+url,flush=True)
+            temp = model.with_suffix('.download')
+            urllib.request.urlretrieve(url,temp)
+            temp.replace(model)
         with Image.open(sys.argv[2]) as original:
             image = ImageOps.exif_transpose(original).convert('RGB')
-            image.thumbnail((400,240))
-            image.save(sys.argv[3])
+        options = vision.FaceLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(model)),running_mode=vision.RunningMode.IMAGE)
+        with vision.FaceLandmarker.create_from_options(options) as detector:
+            result = detector.detect(mp.Image(image_format=mp.ImageFormat.SRGB,data=np.array(image)))
+        import json
+        path = Path(sys.argv[2])
+        landmarks = [[{'x':p.x,'y':p.y,'z':p.z} for p in face] for face in result.face_landmarks]
+        path.with_suffix('.landmarks.json').write_text(json.dumps({'image':path.name,'width':image.width,'height':image.height,'model':'face_landmarker/float16/1','faces':landmarks}),encoding='utf-8')
+        image.thumbnail((400,240))
+        draw = ImageDraw.Draw(image)
+        for face in result.face_landmarks:
+            for p in face:
+                x,y = p.x*image.width,p.y*image.height
+                draw.ellipse((x-1,y-1,x+1,y+1),fill='#00ffcc')
+        print(f'{path.name}: {len(result.face_landmarks)} visage(s), {sum(map(len,result.face_landmarks))} repères détectés',flush=True)
+        image.save(sys.argv[3])
         raise SystemExit(0)
     if len(sys.argv) != 7 or sys.argv[1] != '--mesh':
         raise SystemExit('Usage: face_tool.py --mesh source output angle width height')
