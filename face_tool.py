@@ -602,7 +602,18 @@ echo "MICA mesh exported"
                     photo=refs/(name+'.jfif')
                     if not photo.is_file(): raise FileNotFoundError(photo)
                     run([str(python),'-c','from PIL import Image,ImageOps; import sys; ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB").save(sys.argv[2])',str(photo),str(inputs/(name+'.png'))])
-                script = """set -eu
+                import shutil
+                archives=root/'pixel3dmm'
+                for name in ('FLAME2020.zip','FLAME2023.zip'):
+                    src=Path.home()/'Downloads'/name
+                    dst=archives/name
+                    if src.is_file() and not dst.is_file(): shutil.copy2(src,dst)
+                    if not dst.is_file(): raise FileNotFoundError(src)
+                import shlex
+                from pathlib import PureWindowsPath
+                wp=PureWindowsPath(archives)
+                linux='/mnt/'+wp.drive[0].lower()+'/'+ '/'.join(wp.parts[1:])
+                script = "archives="+shlex.quote(linux)+"\n"+"""set -eu
 base="$HOME/.local/share/oasis-pixel3dmm"
 mkdir -p "$base"
 if [ ! -d "$base/source/.git" ]; then
@@ -614,13 +625,36 @@ test -f scripts/track.py
 test -f scripts/run_preprocessing.py
 test -f scripts/network_inference.py
 echo 'Pixel3DMM source ready'
+conda="$HOME/.local/share/oasis-mica/conda/bin/conda"
+if [ ! -x "$base/runtime/bin/python" ]; then
+    "$conda" create -y -p "$base/runtime" --override-channels -c conda-forge python=3.10 pip
+fi
+python="$base/runtime/bin/python"
+if ! "$python" -c 'import torch; assert torch.cuda.is_available(); print(torch.ones(1,device="cuda"))'; then
+    "$python" -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
+fi
+"$python" -c 'import torch; print(torch.__version__,torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))'
+if [ ! -x "$base/runtime/bin/nvcc" ]; then
+    "$conda" install -y -p "$base/runtime" -c nvidia/label/cuda-12.8.1 -c conda-forge cuda-toolkit
+fi
+export CUDA_HOME="$base/runtime"
+export PATH="$CUDA_HOME/bin:$PATH"
+export TORCH_CUDA_ARCH_LIST="12.0"
+nvcc --version
+for version in FLAME2020 FLAME2023; do
+    dest="$base/source/src/pixel3dmm/preprocessing/MICA/data/$version"
+    mkdir -p "$dest"
+    "$python" -m zipfile -e "$archives/$version.zip" "$dest"
+done
+echo 'FLAME archives extracted'
+
 """
                 with subprocess.Popen(['wsl.exe','-d','Ubuntu','--','bash','-s'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
                     proc.stdin.write(script.encode('utf-8'))
                     proc.stdin.close()
                     for line in proc.stdout: events.put(line.decode('utf-8',errors='replace').rstrip())
                     if proc.wait(): raise RuntimeError('WSL exit '+str(proc.returncode))
-                events.put('Pixel3DMM : deux PNG préparés ; sources officielles présentes. Runtime et inférence non installés.')
+                events.put('Pixel3DMM : runtime CUDA et archives FLAME préparés ; extensions et inférence restent à installer.')
             except Exception as exc:
                 events.put('ERREUR Pixel3DMM : '+str(exc))
             finally:
