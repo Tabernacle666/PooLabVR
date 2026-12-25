@@ -511,7 +511,28 @@ PY
 mkdir -p "$base/input"
 cp "$refs/2001-frontale-studio.jpg" "$base/input/"
 # Official demo, CPU ONNX detector with CUDA PyTorch reconstruction.
-"$python" -u demo.py -i "$base/input" -o "$checkout/demo/oasis-output" -a "$base/arcface"
+"$python" -u - "$base/input" "$checkout/demo/oasis-output" "$base/arcface" <<'PY'
+import sys
+import runpy
+import numpy as np
+for name, value in dict(bool=bool,int=int,float=float,complex=complex,object=object,str=str,unicode=str).items():
+    if name not in np.__dict__:
+        setattr(np,name,value)
+import chumpy
+import torch
+# MICA's original checkpoint loader predates the weights_only default.
+# Limit legacy loading to the official local checkpoint in this process.
+original_load = torch.load
+from pathlib import Path
+checkpoint = Path('data/pretrained/mica.tar').resolve()
+def load_local(file, *args, **kwargs):
+    if isinstance(file,(str,Path)) and Path(file).resolve()==checkpoint:
+        kwargs.setdefault('weights_only',False)
+    return original_load(file,*args,**kwargs)
+torch.load=load_local
+sys.argv=['demo.py','-i',sys.argv[1],'-o',sys.argv[2],'-a',sys.argv[3]]
+runpy.run_path('demo.py',run_name='__main__')
+PY
 test -s "$checkout/demo/oasis-output/2001-frontale-studio/mesh.ply"
 echo "MICA mesh exported"
 '''
