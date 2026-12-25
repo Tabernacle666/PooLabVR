@@ -51,6 +51,35 @@ def preview(source):
         raise ValueError('Aucun groupe facial')
     return parts
 
+def render_mica(path, output, angle, width, height):
+    import numpy as np
+    from PIL import Image, ImageDraw
+    vertices, faces = [], []
+    for line in path.read_text(encoding='utf-8').splitlines():
+        fields = line.split()
+        if not fields: continue
+        if fields[0]=='v': vertices.append([float(x) for x in fields[1:4]])
+        elif fields[0]=='f': faces.append([int(x.split('/')[0])-1 for x in fields[1:4]])
+    p=np.asarray(vertices)
+    idx=np.asarray(faces)
+    if not len(p) or not len(idx): raise ValueError('Mesh MICA vide')
+    p -= (p.min(0)+p.max(0))/2
+    a=np.deg2rad(angle)
+    p=p @ np.array([[np.cos(a),0,-np.sin(a)],[0,1,0],[np.sin(a),0,np.cos(a)]])
+    scale=min(width,height)/np.linalg.norm(np.ptp(p,axis=0))
+    screen=p[:,:2]*[scale,-scale]+[width/2,height/2]
+    q=p[idx]
+    n=np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0])
+    lengths=np.linalg.norm(n,axis=1)
+    image=Image.new('RGB',(width,height),'#203f40')
+    draw=ImageDraw.Draw(image)
+    for k in np.argsort(q[:,:,2].mean(1)):
+        if lengths[k]:
+            shade=abs(n[k,2])/lengths[k]
+            draw.polygon([tuple(x) for x in screen[idx[k]]],fill=tuple(round(c*shade) for c in (220,200,185)))
+    image.save(output)
+    print(f'MICA : {len(p)} sommets, {len(idx)} triangles',flush=True)
+
 def render_mesh(source, output, angle, width, height):
     import numpy as np
     from PIL import Image, ImageDraw
@@ -330,6 +359,7 @@ def open_window(parent, social):
     view.pack(fill='both',expand=True)
     angle = tk.DoubleVar(value=0)
     busy = False
+    mode = tk.StringVar(value='MICA' if (root/'mica/MICA/demo/oasis-output/2001-frontale-studio/mesh.obj').is_file() else 'Lara')
     morph = tk.DoubleVar(value=0)
     import tempfile
     def request():
@@ -338,6 +368,7 @@ def open_window(parent, social):
             return
         busy = True
         yaw = angle.get()
+        selected_mode = mode.get()
         amount = morph.get() / 100
         win.update_idletasks()
         width = max(view.winfo_width(), right.winfo_width(), win.winfo_width() // 2)
@@ -348,11 +379,14 @@ def open_window(parent, social):
                 python = root / 'runtime' / 'Scripts' / 'python.exe'
                 if not python.is_file():
                     bootstrap()
-                if source is None:
+                if source is None and selected_mode!='MICA':
                     raise RuntimeError('Atelier social non installé')
                 with tempfile.TemporaryDirectory(dir=root) as folder:
                     output = Path(folder) / 'preview.png'
-                    if amount:
+                    if selected_mode=='MICA':
+                        mesh=root/'mica/MICA/demo/oasis-output/2001-frontale-studio/mesh.obj'
+                        run([str(python),'-u',str(Path(__file__).resolve()),'--mica-mesh',str(mesh),str(output),str(yaw),str(width),str(height)])
+                    elif amount:
                         run([str(python),'-u',str(Path(__file__).resolve()),'--sculpt',str(source),str(refs),str(root/'analysis'),str(output),str(yaw),str(width),str(height),str(amount)])
                     else:
                         run([str(python), '-u', str(Path(__file__).resolve()), '--mesh', str(source), str(output), str(yaw), str(width), str(height)])
@@ -363,6 +397,8 @@ def open_window(parent, social):
             finally:
                 events.put(('done', yaw))
         threading.Thread(target=worker,daemon=True).start()
+    tk.Radiobutton(right,text='Mesh MICA reconstruit',variable=mode,value='MICA',command=request).pack(anchor='w')
+    tk.Radiobutton(right,text='Mesh Lara original / expérimental',variable=mode,value='Lara',command=request).pack(anchor='w')
     tk.Scale(right,from_=-180,to=180,orient='horizontal',variable=angle,label='Rotation (degrés)').pack(fill='x')
     tk.Scale(right,from_=0,to=100,orient='horizontal',variable=morph,label='Morphologie expérimentale (%)').pack(fill='x')
     tk.Button(right,text='Afficher / actualiser',command=request).pack(fill='x')
@@ -607,6 +643,9 @@ echo "MICA mesh exported"
     tick()
 
 if __name__ == '__main__':
+    if len(sys.argv)==7 and sys.argv[1]=='--mica-mesh':
+        render_mica(Path(sys.argv[2]),Path(sys.argv[3]),float(sys.argv[4]),int(sys.argv[5]),int(sys.argv[6]))
+        raise SystemExit(0)
     if len(sys.argv)==10 and sys.argv[1]=='--sculpt':
         sculpt_preview(Path(sys.argv[2]),Path(sys.argv[3]),Path(sys.argv[4]),Path(sys.argv[5]),float(sys.argv[6]),int(sys.argv[7]),int(sys.argv[8]),float(sys.argv[9]))
         raise SystemExit(0)
