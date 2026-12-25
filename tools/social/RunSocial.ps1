@@ -1,17 +1,17 @@
 param([string]$Exe,[string]$Repo,[string]$Bin)
 $ErrorActionPreference='Stop'
 if ($env:OASIS_SOCIAL_AGENT -ne '1') {
-    $env:OASIS_LARA_BIN=Join-Path $Repo 'art/social/Lara20.bin'
+    $env:OASIS_LARA_BIN=Join-Path $Repo 'art/social/Lara17.bin'
     $env:OASIS_SOCIAL_ASSETS=Join-Path $Repo 'assets/packs/oasis_mg2_v1/geometry'
     $localDir=Join-Path $Repo '.oasis-local'
     New-Item -ItemType Directory -Force -Path $localDir | Out-Null
     $env:OASIS_SOCIAL_GPU_LOG=Join-Path $localDir ("social-gpu-{0}.log" -f $PID)
     Set-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG -Encoding ASCII -Value "social_gpu_session=$(Get-Date -Format o)"
     try {
-        if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara20.bin' }
-        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara20.rig'))) { throw 'Missing art/social/Lara20.rig' }
-        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara20.face'))) { throw 'Missing art/social/Lara20.face' }
-        Write-Host 'Lara 20 | Xbox RT talk, hold right stick vertically to change stance | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/hold to steer | VR trigger pinch, grip hold | A outfit, B breath 1-10/off, RB+Back limits, D-pad brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back/Start pages: face, pose, style, hair lab. Lab up/down row, left/right value, star tested, Reset All right'
+        if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara17.bin' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.rig'))) { throw 'Missing art/social/Lara17.rig' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.face'))) { throw 'Missing art/social/Lara17.face' }
+        Write-Host 'Lara 17 | Xbox RT talk, hold right stick vertically to change stance | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/hold to steer | VR trigger pinch, grip hold | A outfit, B breath 1-10/off, RB+Back limits, D-pad brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back/Start pages: face, pose'
         $cloth=$null
         try {
             $env:OASIS_TEXTILE22='OasisTextile'+[Guid]::NewGuid().ToString('N')

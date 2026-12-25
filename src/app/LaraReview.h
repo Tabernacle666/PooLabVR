@@ -153,24 +153,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 v.position={a.x*metric,a.y*metric,a.z*metric};
                 m.vertices.push_back(v);m.skin.push_back(skin[k/9]);
             }
-            if(!j&&group==2&&code==0xb87956){
-                // Remove the blind end of the old oral pocket where it crosses the pharynx.
-                // Test in neutral space once, keeping the same topology for every viseme.
-                size_t written=0;
-                for(size_t k=0;k<idx.size();k+=3){
-                    Vec mid(0,0,0);
-                    for(int t=0;t<3;t++){
-                        auto v=m.vertices[first+idx[k+t]].position;mid+=Vec(v.x,v.y,v.z);
-                    }
-                    mid/=3*metric;
-                    Vec a(0,1.618f,-.075f),axis(0,-.013f,.028f);
-                    float u=std::clamp((mid-a).dot(axis)/axis.length2(),0.f,1.f);
-                    float clearance=.0155f-.0025f*u;
-                    if((mid-a-axis*u).length2()<clearance*clearance)continue;
-                    for(int t=0;t<3;t++)idx[written++]=idx[k+t];
-                }
-                idx.resize(written);
-            }
             if(!kit&&code==0xb87956&&(group!=2||!j))
                 panels.push_back({r.firstVertex,nv,group==2?0u:unsigned(group),idx});
             for(auto i:idx)m.indices.push_back(r.firstVertex+i);
