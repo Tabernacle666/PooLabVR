@@ -21,15 +21,15 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();groom.reset();
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
-        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara20.bin");
+        if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara17.bin");
     };
     auto word=[&](){uint32_t x;read(&x,4);return x;};
-    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara20.bin");};
-    check(word()==0x4130324cu);
+    auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara17.bin");};
+    check(word()==0x4137314cu);
     auto rigFile=path;rigFile.replace_extension(".rig");
     std::ifstream rig(rigFile,std::ios::binary);
     auto take=[&](void* data,size_t n){check(bool(rig.read(static_cast<char*>(data),std::streamsize(n))));};
-    uint32_t magic;take(&magic,4);check(magic==0x41303252u);
+    uint32_t magic;take(&magic,4);check(magic==0x41373152u);
     for(auto& row:anchors)for(auto& a:row){
         float v[3];take(v,sizeof(v));a=metric*Vec(v[0],v[1],v[2]);
     }
@@ -57,7 +57,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             check(!facial);facial=true;
             auto side=path;side.replace_extension(".face");
             file.close();file.open(side,std::ios::binary);
-            check(word()==0x41303246u);
+            check(word()==0x41373146u);
             continue;
         }
         if(group==255){check(facial);break;}
@@ -616,7 +616,7 @@ struct Controls {
     nlohmann::json snapshot(const FrameInput& in)const{
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
-        J j={{"asset","Lara20"},{"hairFibres",SocialGroom::scalp},{"hairGuides",SocialGroom::guides},{"groomSegments",SocialGroom::segments},{"browFibres",SocialGroom::brows},{"underarmFibres",SocialGroom::axilla},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+        J j={{"asset","Lara17"},{"hairFibres",SocialGroom::scalp},{"hairGuides",SocialGroom::guides},{"groomSegments",SocialGroom::segments},{"browFibres",SocialGroom::brows},{"underarmFibres",SocialGroom::axilla},{"breathProfile",sound.profile},{"breathIn",inhaleSnapshot},{"frame",in.frameId},{"time",in.time},{"phase",phase},
              {"stance",walk.stance},{"heightBlend",walk.level},{"heading",walk.heading},{"stride",walk.stride},{"vbdParticles",textile.particles},{"vbdOffsetSlots",textile.used},{"outfit",kit==13?"midnight":kit==10?"forest-vbd":kit==11?"noel-vbd":kit==12?"classic-vbd":kit==9?"forest":kit==8?"campus":kit==7?"retro":kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walk.approach?"approach":talk.active?"travel":walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
