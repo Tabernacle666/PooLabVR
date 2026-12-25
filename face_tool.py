@@ -5,14 +5,14 @@ import queue
 import subprocess
 import sys
 import threading
-import tkinter as tk
-from tkinter import filedialog
+if __name__ != '__main__':
+    import tkinter as tk
+    from tkinter import filedialog
 
 
 def preview(source):
     """Read the original neutral facial triangles, without runtime groom or edits."""
     import struct
-    from PIL import Image, ImageDraw, ImageTk
     import numpy as np
     parts = []
     with (source / 'Lara20.face').open('rb') as f:
@@ -45,65 +45,33 @@ def preview(source):
         raise ValueError('Aucun groupe facial')
     return parts
 
-def show_mesh(parent, source):
+def render_mesh(source, output, angle, width, height):
     import numpy as np
-    from PIL import Image, ImageDraw, ImageTk
+    from PIL import Image, ImageDraw
     parts = preview(source)
-    all_points = np.concatenate([p for p, _, _ in parts])
-    center = (all_points.min(0) + all_points.max(0)) / 2
-    label = tk.Label(parent)
-    label.pack(fill='both', expand=True)
-    angle = tk.DoubleVar(value=0)
-    def render(*_):
-        w, h = max(1, label.winfo_width()), max(1, label.winfo_height())
-        a = np.deg2rad(angle.get())
-        rotation = np.array([[np.cos(a),0,np.sin(a)],[0,1,0],[-np.sin(a),0,np.cos(a)]])
-        scale = min(w,h) / np.linalg.norm(np.ptp(all_points, axis=0))
-        triangles = []
-        for points, idx, color in parts:
-            p = (points-center) @ rotation.T
-            screen = p[:, :2] * [-scale,-scale] + [w/2,h/2]
-            for tri in idx:
-                q = p[tri]
-                n = np.cross(q[1]-q[0],q[2]-q[0])
-                length = np.linalg.norm(n)
-                if not length:
-                    continue
-                shade = abs(n[2])/length
-                rgb = tuple(round(c*shade) for c in color)
-                triangles.append((q[:,2].mean(), screen[tri], rgb))
-        image = Image.new('RGB',(w,h),'#203f40')
-        draw = ImageDraw.Draw(image)
-        for _, coords, rgb in sorted(triangles,key=lambda t:-t[0]):
-            draw.polygon([tuple(x) for x in coords],fill=rgb)
-        label.image = ImageTk.PhotoImage(image)
-        label.configure(image=label.image)
-    tk.Scale(parent,from_=-180,to=180,orient='horizontal',variable=angle,command=render,label='Rotation (degrés)').pack(fill='x')
-    label.bind('<Configure>',render)
-    return sum(len(i) for _,i,_ in parts)
+    points = np.concatenate([p for p, _, _ in parts])
+    center = (points.min(0) + points.max(0)) / 2
+    a = np.deg2rad(angle)
+    rotation = np.array([[np.cos(a),0,np.sin(a)],[0,1,0],[-np.sin(a),0,np.cos(a)]])
+    scale = min(width,height) / np.linalg.norm(np.ptp(points,axis=0))
+    triangles = []
+    for p, idx, color in parts:
+        p = (p-center) @ rotation.T
+        q = p[idx]
+        n = np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0])
+        lengths = np.linalg.norm(n,axis=1)
+        screen = p[:,:2]*[-scale,-scale]+[width/2,height/2]
+        for k in np.flatnonzero(lengths):
+            shade = abs(n[k,2])/lengths[k]
+            triangles.append((q[k,:,2].mean(),screen[idx[k]],tuple(round(c*shade) for c in color)))
+    image = Image.new('RGB',(width,height),'#203f40')
+    draw = ImageDraw.Draw(image)
+    for _,coords,rgb in sorted(triangles,key=lambda t:-t[0]):
+        draw.polygon([tuple(x) for x in coords],fill=rgb)
+    image.save(output)
+    print(f'Mesh facial original : {len(triangles)} triangles rendus',flush=True)
 
 def open_window(parent, social):
-    if not os.environ.get('OASIS_FACE_PREVIEW'):
-        from tkinter import messagebox
-        root = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'OASIS' / 'faces'
-        python = root / 'runtime' / 'Scripts' / 'python.exe'
-        if python.is_file():
-            try:
-                env = dict(os.environ, OASIS_FACE_PREVIEW='1')
-                journal = root / 'preview-startup.log'
-                with journal.open('w', encoding='utf-8') as out:
-                    proc = subprocess.Popen([str(python), '-u', str(Path(__file__).resolve()), str(social.path) if social else ''], env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-                def monitor():
-                    code = proc.poll()
-                    if code is None:
-                        parent.after(500, monitor)
-                    elif code:
-                        messagebox.showerror('VISAGE', f'Python exit {code}: {journal}\n'+journal.read_text(encoding='utf-8',errors='replace'), parent=parent)
-                parent.after(500, monitor)
-                return
-            except Exception as exc:
-                messagebox.showerror('VISAGE', str(exc), parent=parent)
-                return
     win = tk.Toplevel(parent)
     win.title('OASIS / VISAGE')
     win.geometry('1000x650')
@@ -153,28 +121,59 @@ def open_window(parent, social):
             run([str(python), '-m', 'pip', 'install', 'numpy', 'pillow', 'opencv-python', 'mediapipe'])
             events.put('Dépendances de base installées. Reconstruction et aperçu 3D non encore intégrés.')
         except Exception as exc: events.put('ERREUR : ' + str(exc))
+    view = tk.Label(right)
+    view.pack(fill='both',expand=True)
+    angle = tk.DoubleVar(value=0)
+    busy = False
+    import tempfile
+    def request():
+        nonlocal busy
+        if busy:
+            return
+        busy = True
+        yaw = angle.get()
+        width = max(view.winfo_width(), right.winfo_width())
+        height = max(view.winfo_height(), width)
+        def worker():
+            try:
+                python = root / 'runtime' / 'Scripts' / 'python.exe'
+                if not python.is_file():
+                    bootstrap()
+                if source is None:
+                    raise RuntimeError('Atelier social non installé')
+                with tempfile.TemporaryDirectory(dir=root) as folder:
+                    output = Path(folder) / 'preview.png'
+                    run([str(python), '-u', str(Path(__file__).resolve()), '--mesh', str(source), str(output), str(yaw), str(width), str(height)])
+                    import base64
+                    events.put(('image', base64.b64encode(output.read_bytes()).decode('ascii')))
+            except Exception as exc:
+                events.put('ERREUR aperçu : ' + str(exc))
+            finally:
+                events.put(('done', yaw))
+        threading.Thread(target=worker,daemon=True).start()
+    tk.Scale(right,from_=-180,to=180,orient='horizontal',variable=angle,label='Rotation (degrés)').pack(fill='x')
+    tk.Button(right,text='Afficher / actualiser',command=request).pack(fill='x')
     def tick():
+        nonlocal busy
         while not events.empty():
-            log.insert('end', events.get() + '\n')
+            event = events.get()
+            if isinstance(event,tuple):
+                if event[0]=='image':
+                    try:
+                        view.image = tk.PhotoImage(data=event[1],format='png')
+                        view.configure(image=view.image)
+                    except Exception as exc:
+                        log.insert('end','ERREUR image : '+str(exc)+'\n')
+                elif event[0]=='done':
+                    busy=False
+            else:
+                log.insert('end',event+'\n')
             log.see('end')
-        win.after(100, tick)
-    if os.environ.get('OASIS_FACE_PREVIEW'):
-        try:
-            count = show_mesh(right, source)
-            events.put(f'Mesh facial original : {count} triangles, échantillon 0, sans groom.')
-        except Exception as exc:
-            events.put('ERREUR aperçu : ' + str(exc))
-    else:
-        threading.Thread(target=bootstrap, daemon=True).start()
+        win.after(100,tick)
+    win.after_idle(request)
     tick()
 
 if __name__ == '__main__':
-    from types import SimpleNamespace
-    app = tk.Tk()
-    open_window(app, SimpleNamespace(path=Path(sys.argv[1])) if sys.argv[1] else None)
-    app.withdraw()
-    for child in app.winfo_children():
-        child.deiconify()
-        child.lift()
-        child.protocol('WM_DELETE_WINDOW', app.destroy)
-    app.mainloop()
+    if len(sys.argv) != 7 or sys.argv[1] != '--mesh':
+        raise SystemExit('Usage: face_tool.py --mesh source output angle width height')
+    render_mesh(Path(sys.argv[2]),Path(sys.argv[3]),float(sys.argv[4]),int(sys.argv[5]),int(sys.argv[6]))
