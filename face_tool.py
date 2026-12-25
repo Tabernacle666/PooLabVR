@@ -648,9 +648,14 @@ for version in FLAME2020 FLAME2023; do
 done
 echo 'FLAME archives extracted'
 cd "$base/source"
+if ! "$base/runtime/bin/x86_64-conda-linux-gnu-g++" -dumpversion | grep -q '^13'; then
+    "$conda" install -y -p "$base/runtime" --override-channels -c nvidia/label/cuda-12.8.1 -c conda-forge 'gcc_linux-64=13' 'gxx_linux-64=13'
+fi
 export FORCE_CUDA=1
 export CC="$base/runtime/bin/x86_64-conda-linux-gnu-gcc"
 export CXX="$base/runtime/bin/x86_64-conda-linux-gnu-g++"
+export CUDAHOSTCXX="$CXX"
+"$CXX" --version
 "$python" -m pip install ninja wheel packaging 'numpy==1.23.5' 'opencv-python<4.12' 'opencv-python-headless<4.12'
 if ! "$python" -c 'from pytorch3d import _C'; then
     "$python" -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/pytorch3d.git@stable'
