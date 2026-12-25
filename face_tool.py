@@ -732,6 +732,10 @@ PIXEL_INFERENCE_PY
     test "$(find "$base/preprocessed/input/p3dmm/$prediction" -maxdepth 1 -name '*.png' | wc -l)" -eq 2
 done
 echo 'Both photographs have segmentation, UV and normal predictions'
+"$python" scripts/track.py video_name=input batch_size=2 iters=100 global_iters=1500 include_neck=False w_exp=0.1 use_mouth_lmk=False w_shape=0.01 w_shape_general=0.001 normal_super=2000.0 sil_super=1000.0 use_flame2023=True ignore_mica=True is_discontinuous=True
+find "$base/tracking" -type f | tail -40
+echo 'Pixel3DMM multiview tracking returned successfully'
+
 
 
 
@@ -742,7 +746,7 @@ echo 'Both photographs have segmentation, UV and normal predictions'
                     proc.stdin.close()
                     for line in proc.stdout: events.put(line.decode('utf-8',errors='replace').rstrip())
                     if proc.wait(): raise RuntimeError('WSL exit '+str(proc.returncode))
-                events.put('Pixel3DMM : prétraitement et prédictions UV/normales des deux photos vérifiés ; optimisation multivue reste à intégrer.')
+                events.put('Pixel3DMM : optimisation multivue exécutée ; vérifier les meshes exportés dans le journal.')
             except Exception as exc:
                 events.put('ERREUR Pixel3DMM : '+str(exc))
             finally:
