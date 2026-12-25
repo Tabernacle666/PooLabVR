@@ -715,7 +715,7 @@ for folder in cropped seg_og; do
     test "$(find "$base/preprocessed/input/$folder" -maxdepth 1 -type f | wc -l)" -eq 2
 done
 for prediction in normals uv_map; do
-    "$python" scripts/network_inference.py model.prediction_type="$prediction" video_name=input
+    "$python" -c 'import runpy,sys,torch; from pathlib import Path; original=torch.load; allowed={Path("pretrained_weights/uv.ckpt").resolve(),Path("pretrained_weights/normals.ckpt").resolve()}; exec("def load(f,*a,**kw):\\n    if isinstance(f,(str,Path)) and Path(f).resolve() in allowed: kw[\"weights_only\"]=False\\n    elif hasattr(f,\"name\") and isinstance(f.name,str) and Path(f.name).resolve() in allowed: kw[\"weights_only\"]=False\\n    return original(f,*a,**kw)"); torch.load=load; sys.argv=["scripts/network_inference.py",*sys.argv[1:]]; runpy.run_path(sys.argv[0],run_name="__main__")' model.prediction_type="$prediction" video_name=input
     test "$(find "$base/preprocessed/input/p3dmm/$prediction" -maxdepth 1 -name '*.png' | wc -l)" -eq 2
 done
 echo 'Both photographs have segmentation, UV and normal predictions'
