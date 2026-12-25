@@ -384,12 +384,14 @@ def open_window(parent, social):
                     raise RuntimeError('Atelier social non installé')
                 with tempfile.TemporaryDirectory(dir=root) as folder:
                     output = Path(folder) / 'preview.png'
-                    if selected_mode=='FLAME':
+                    if selected_mode in ('FLAME','FLAME512'):
                         mesh=Path(folder)/'canonical.obj'
                         from pathlib import PureWindowsPath
                         wp=PureWindowsPath(mesh)
                         linux='/mnt/'+wp.drive[0].lower()+'/'+ '/'.join(wp.parts[1:])
                         code='from pathlib import Path; import sys,trimesh,numpy as np; p=Path.home()/".local/share/oasis-pixel3dmm/tracking/input_nV1_noPho_noMICA_uv2000.0_n2000.0/mesh/canonical.ply"; m=trimesh.load(p,process=False); assert len(m.vertices) and len(m.faces) and np.isfinite(m.vertices).all(); m.export(sys.argv[1]); print("FLAME canonical:",len(m.vertices),len(m.faces))'
+                        if selected_mode=='FLAME512':
+                            code=code.replace('/tracking/','/tracking-512/')
                         import shlex
                         cmd='exec "$HOME/.local/share/oasis-pixel3dmm/runtime/bin/python" -c '+shlex.quote(code)+' '+shlex.quote(linux)
                         run(['wsl.exe','-d','Ubuntu','--','bash','-lc',cmd])
@@ -409,6 +411,7 @@ def open_window(parent, social):
                 events.put(('done', yaw))
         threading.Thread(target=worker,daemon=True).start()
     tk.Radiobutton(right,text='FLAME multivue — mesh canonique',variable=mode,value='FLAME',command=request).pack(anchor='w')
+    tk.Radiobutton(right,text='FLAME multivue — 512 × 512',variable=mode,value='FLAME512',command=request).pack(anchor='w')
     tk.Radiobutton(right,text='Mesh Lara original / expérimental',variable=mode,value='Lara',command=request).pack(anchor='w')
     tk.Scale(right,from_=-180,to=180,orient='horizontal',variable=angle,label='Rotation (degrés)').pack(fill='x')
     tk.Scale(right,from_=0,to=100,orient='horizontal',variable=morph,label='Morphologie expérimentale (%)').pack(fill='x')
@@ -827,6 +830,32 @@ echo 'Pixel3DMM multiview tracking returned successfully'
         threading.Thread(target=worker,daemon=True).start()
     pixel_button=tk.Button(right,text='Préparer FLAME multivue (Pixel3DMM)',command=prepare_pixel)
     pixel_button.pack(fill='x')
+    def track_512():
+        track512_button.configure(state='disabled')
+        def worker():
+            try:
+                script = """set -eu
+base="$HOME/.local/share/oasis-pixel3dmm"
+export PIXEL3DMM_CODE_BASE="$base/source"
+export PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed"
+export PIXEL3DMM_TRACKING_OUTPUT="$base/tracking-512"
+export WANDB_MODE=disabled
+export MPLBACKEND=Agg
+export PATH="$base/runtime/bin:$PATH"
+mkdir -p "$PIXEL3DMM_TRACKING_OUTPUT"
+cd "$base/source"
+"$base/runtime/bin/python" scripts/track.py video_name=input batch_size=2 iters=100 global_iters=1500 include_neck=False w_exp=0.1 use_mouth_lmk=False w_shape=0.01 w_shape_general=0.001 normal_super=2000.0 sil_super=1000.0 use_flame2023=True ignore_mica=True is_discontinuous=True size=512 'image_size=[512,512]' output_folder="$PIXEL3DMM_TRACKING_OUTPUT"
+test -s "$PIXEL3DMM_TRACKING_OUTPUT/input_nV1_noPho_noMICA_uv2000.0_n2000.0/mesh/canonical.ply"
+"""
+                import shlex
+                run(['wsl.exe','-d','Ubuntu','--','bash','-lc',script])
+                events.put(('track512-done',True))
+            except Exception as exc:
+                events.put('ERREUR FLAME 512 : '+str(exc))
+                events.put(('track512-done',False))
+        threading.Thread(target=worker,daemon=True).start()
+    track512_button=tk.Button(right,text='Reconstruire FLAME 512 (cache)',command=track_512)
+    track512_button.pack(fill='x')
     def inspect_pixel():
         import base64
         dialog = tk.Toplevel(win)
@@ -868,7 +897,12 @@ print(json.dumps(result))
         while not events.empty():
             event = events.get()
             if isinstance(event,tuple):
-                if event[0]=='inspection':
+                if event[0]=='track512-done':
+                    track512_button.configure(state='normal')
+                    if event[1]:
+                        mode.set('FLAME512')
+                        request()
+                elif event[0]=='inspection':
                     dialog,tabs,status,items = event[1]
                     if dialog.winfo_exists():
                         for kind in ('cropped','seg_og','p3dmm/normals','p3dmm/uv_map'):
