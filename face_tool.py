@@ -655,6 +655,16 @@ export FORCE_CUDA=1
 export CC="$base/runtime/bin/x86_64-conda-linux-gnu-gcc"
 export CXX="$base/runtime/bin/x86_64-conda-linux-gnu-g++"
 export CUDAHOSTCXX="$CXX"
+cuda_header=$(find "$CUDA_HOME/targets" -name cuda_runtime_api.h -print -quit)
+test -n "$cuda_header"
+cuda_inc=$(dirname "$cuda_header")
+cuda_lib=$(dirname "$cuda_inc")/lib
+export CPATH="$cuda_inc:$CUDA_HOME/include${CPATH:+:$CPATH}"
+export LIBRARY_PATH="$cuda_lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
+export LD_LIBRARY_PATH="$cuda_lib:$CUDA_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+printf '#include <cuda_runtime_api.h>\\n#include <cublas_v2.h>\\n#include <cusparse.h>\\n' | "$CXX" -x c++ -E - >/dev/null
+echo "CUDA headers verified: $cuda_inc"
+
 "$CXX" --version
 "$python" -m pip install ninja wheel packaging 'numpy==1.23.5' 'opencv-python<4.12' 'opencv-python-headless<4.12'
 if ! "$python" -c 'from pytorch3d import _C'; then
