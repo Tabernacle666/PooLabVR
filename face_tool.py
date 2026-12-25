@@ -363,6 +363,45 @@ def open_window(parent, social):
                 conda = shutil.which('conda') or shutil.which('conda.exe')
                 events.put('Conda : '+str(conda or 'absent du PATH'))
                 events.put('Runtime MediaPipe conservé : '+str(root/'runtime'))
+                import zipfile
+                import webbrowser
+                import winreg
+                downloads = Path.home()/'Downloads'
+                try:
+                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') as key:
+                        downloads = Path(os.path.expandvars(winreg.QueryValueEx(key,'{374DE290-123F-4565-9164-39C4925E467B}')[0]))
+                except OSError:
+                    pass
+                target = checkout/'data/pretrained/FLAME2020/generic_model.pkl'
+                if not target.is_file():
+                    for archive in downloads.glob('*.zip'):
+                        if 'flame' not in archive.name.lower():
+                            continue
+                        try:
+                            with zipfile.ZipFile(archive) as z:
+                                matches = [n for n in z.namelist() if Path(n).name=='generic_model.pkl']
+                                if not matches:
+                                    continue
+                                if '2020' not in archive.name and not any('2020' in n for n in matches):
+                                    events.put('Archive ignorée (version 2020 non confirmée) : '+str(archive))
+                                    continue
+                                target.parent.mkdir(parents=True,exist_ok=True)
+                                with z.open(matches[0]) as src, target.open('wb') as dst:
+                                    shutil.copyfileobj(src,dst)
+                                events.put('FLAME2020 importé : '+str(archive))
+                                break
+                        except Exception as exc:
+                            events.put('ERREUR archive : '+str(exc))
+                    if not target.is_file():
+                        events.put('Télécharger FLAME 2020 (154 MB) dans '+str(downloads)+' puis relancer Préparer MICA.')
+                        webbrowser.open('https://flame.is.tue.mpg.de/')
+                checkpoint = checkout/'data/pretrained/mica.tar'
+                if not checkpoint.is_file() and (downloads/'mica.tar').is_file():
+                    checkpoint.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copy2(downloads/'mica.tar',checkpoint)
+                    events.put('Checkpoint MICA importé.')
+                if not checkpoint.is_file():
+                    events.put('Checkpoint officiel MICA : https://drive.google.com/file/d/1bYsI_spptzyuFmfLYqYkcJA6GZWZViNt/view')
                 for asset in ('data/pretrained/mica.tar','data/pretrained/FLAME2020/generic_model.pkl'):
                     path=checkout/asset
                     events.put(('Présent : ' if path.is_file() else 'Manquant : ')+str(path))
