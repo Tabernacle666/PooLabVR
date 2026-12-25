@@ -359,7 +359,7 @@ def open_window(parent, social):
     view.pack(fill='both',expand=True)
     angle = tk.DoubleVar(value=0)
     busy = False
-    mode = tk.StringVar(value='MICA' if (root/'mica/MICA/demo/oasis-output/2001-frontale-studio/mesh.obj').is_file() else 'Lara')
+    mode = tk.StringVar(value='Lara')
     morph = tk.DoubleVar(value=0)
     import tempfile
     def request():
@@ -635,7 +635,7 @@ if ! "$python" -c 'import torch; assert torch.cuda.is_available(); print(torch.o
 fi
 "$python" -c 'import torch; print(torch.__version__,torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))'
 if [ ! -x "$base/runtime/bin/nvcc" ]; then
-    "$conda" install -y -p "$base/runtime" -c nvidia/label/cuda-12.8.1 -c conda-forge cuda-toolkit
+    "$conda" install -y -p "$base/runtime" --override-channels -c nvidia/label/cuda-12.8.1 -c conda-forge cuda-toolkit
 fi
 export CUDA_HOME="$base/runtime"
 export PATH="$CUDA_HOME/bin:$PATH"
