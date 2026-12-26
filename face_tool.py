@@ -276,12 +276,12 @@ def sculpt_preview(source, refs, analysis, output, angle, width, height, amount)
 def open_window(parent, social):
     win = tk.Toplevel(parent)
     win.title('OASIS / VISAGE')
-    win.geometry('1000x650')
+    win.geometry('1200x900')
     root = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'OASIS' / 'faces'
     root.mkdir(parents=True, exist_ok=True)
     refs = root / 'references-2001'
     refs.mkdir(exist_ok=True)
-    win.minsize(900, 600)
+    win.minsize(900, 800)
     panels = tk.Frame(win)
     panels.pack(fill='both', expand=True, side='top')
     left = tk.LabelFrame(panels, text='Angelina Jolie / références')
@@ -848,7 +848,12 @@ cd "$base/source"
 test -s "$PIXEL3DMM_TRACKING_OUTPUT/input_nV1_noPho_noMICA_uv2000.0_n2000.0/mesh/canonical.ply"
 """
                 import shlex
-                run(['wsl.exe','-d','Ubuntu','--','bash','-lc',script])
+                with subprocess.Popen(['wsl.exe','-d','Ubuntu','--','bash','-s'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+                    proc.stdin.write(script.encode('utf-8'))
+                    proc.stdin.close()
+                    for line in proc.stdout:
+                        events.put(line.decode('utf-8',errors='replace').rstrip())
+                    if proc.wait(): raise RuntimeError('WSL exit '+str(proc.returncode))
                 events.put(('track512-done',True))
             except Exception as exc:
                 events.put('ERREUR FLAME 512 : '+str(exc))
