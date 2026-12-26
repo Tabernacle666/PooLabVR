@@ -779,20 +779,43 @@ def research_script(run_id,dst):
             assign('result_dir',linux_path(dst))+RESEARCH_PIPELINE+
             published_tracking('example_multi_images')+RESEARCH_FINISH)
 
-PORTRAIT_FILES = {'01.png': 'e6ef89f28a69753f02e96a25e9eabea75195c8ab38d74ee784153f5c9ae2fbee', '02.png': '003cec23acd3a4e3b6dae92e47e04d795dd7731ccab8078ec61f67586badb08c', '03.jpg': '4af62f4a9a8d64f99c02e99f3490e051dbd9b0344190a6aa53385c076370feed', '04.jpg': 'cd6b405c9f0d02cbc559ae6f676cb7b6fc6c79c6950bbae3c704e493c75f647c'}
+PORTRAIT_BANK = [('01-face.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-MartinSchoeller-005.jpg', 'b779eb9357944d9ac96627e06294a08f1714c99bb16e989f1160fc449638a092'), ('02-profil.jpg', 'https://www.tombraiderchronicles.com/images/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot-6.jpg', '371b601df5f2435e48fcf612afa7508b3cf5b66a4cc5713b9d1b1ab484a1dd59')]
 
-def prepare_portrait_pack(archive,dst):
-    import zipfile
+def prepare_portrait_bank(bank,dst):
+    bank.mkdir(exist_ok=True,parents=True)
     sample=dst/'references'/'example_multi_images'
     sample.mkdir(parents=True)
-    with zipfile.ZipFile(archive) as z:
-        for name,digest in PORTRAIT_FILES.items():
-            if z.getinfo(name).file_size not in (447499,435616,43549,40643): raise ValueError('Archive inattendue')
-            data=z.read(name)
-            if hashlib.sha256(data).hexdigest()!=digest: raise ValueError('Photo différente du pack vérifié : '+name)
-            (sample/name).write_bytes(data)
-    json_write(dst/'research-inputs.json',[dict(name=n,sha256=h) for n,h in PORTRAIT_FILES.items()])
+    records=[]
+    for name,url,digest in PORTRAIT_BANK:
+        src=bank/name
+        if not src.exists():
+            req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'})
+            with urllib.request.urlopen(req,timeout=30) as r: data=r.read()
+            if hashlib.sha256(data).hexdigest()!=digest: raise ValueError('Source modifiée : '+name)
+            tmp=src.with_suffix('.part');tmp.write_bytes(data);tmp.replace(src)
+        if sha(src)!=digest: raise ValueError('Photo locale différente : '+name)
+        records.append(dict(name=name,url=url,sha256=digest))
+    json_write(dst/'research-inputs.json',records)
     return sample
+
+# Manual image annotations on these two specific originals. Match vertical
+# eye-to-chin distances by an isotropic resize and crop, never warp a face.
+BANK_FRAME = """from PIL import Image
+from pathlib import Path
+import sys,json
+bank,out=map(Path,sys.argv[1:])
+eye0,chin0=740,1300
+eye1,chin1=530,892
+with Image.open(bank/'01-face.jpg') as front,Image.open(bank/'02-profil.jpg') as side:
+    scale=(chin1-eye1)/(chin0-eye0)
+    w,h=round(front.width*scale),round(front.height*scale)
+    left=round(660-w/2)
+    top=round(eye1-eye0*scale)
+    assert left>=0 and top>=0 and left+w<=side.width and top+h<=side.height
+    front.convert('RGB').resize((w,h),Image.Resampling.LANCZOS).save(out/'01-face.png')
+    side.convert('RGB').crop((left,top,left+w,top+h)).save(out/'02-profil.png')
+    (out.parent/'framing.json').write_text(json.dumps(dict(front_scale=scale,profile_crop=[left,top,left+w,top+h])))
+"""
 
 def portrait_pack_script(run_id,dst,sample):
     # Same pinned runtime, shared crop and tracker as the successful control.
@@ -874,7 +897,7 @@ for manifest in runs.glob('*/manifest.json'):
         for fn in ['manifest.json','config-effective.yaml','result.mp4','research-inputs.json']:
             if (folder/fn).is_file():shutil.copyfile(folder/fn,out/fn)
         ds=rec.get('dataset','')
-        mode='tracking-research' if rec.get('experiment_type') in ('research','portraits-2001') else 'tracking-experiments'
+        mode='tracking-research' if rec.get('experiment_type') in ('research','portraits-valides','portraits-2001') else 'tracking-experiments'
         raw=list((base/mode/name).glob('*/mesh/canonical.ply'))
         if len(raw)==1:
             w=np.asarray(trimesh.load(raw[0],process=False).vertices)
@@ -968,7 +991,7 @@ def open_window(parent, social):
     top.columnconfigure(0,weight=1)
     ttk.Label(top,text='VISAGE',style='FaceTitle.TLabel').grid(row=0,column=0,sticky='w')
     ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
-    pack_button=ttk.Button(top,text='Tester ZIP 2001 · 4 vues',command=lambda:run_pack())
+    pack_button=ttk.Button(top,text='Face + profil · contrôle',command=lambda:run_pack())
     pack_button.grid(row=1,column=1,sticky='ew',padx=6,pady=(4,0))
     run_button=ttk.Button(top,text='Reconstruire · portraits',style='FaceRun.TButton',command=lambda:launch())
     run_button.grid(row=1,column=2,sticky='ew',pady=(4,0))
@@ -1198,19 +1221,17 @@ def open_window(parent, social):
     def run_pack():
         nonlocal last_run_id,auto_export
         if busy: return
-        archive=Path.home()/'Downloads'/'VISAGE-2001.zip'
-        if not archive.is_file():
-            name=filedialog.askopenfilename(parent=win,title='Choisir VISAGE-2001.zip',filetypes=[('ZIP','*.zip')])
-            if not name: return
-            archive=Path(name)
+        bank=root/'portraits-valides'
         run_id='portraits-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
         dst=runs/run_id; dst.mkdir()
         last_run_id=run_id; auto_export=True
-        manifest=dict(id=run_id,experiment_type='portraits-2001',settings={'size':256,'crop':'shared'},
+        manifest=dict(id=run_id,experiment_type='portraits-valides',settings={'size':256,'crop':'shared'},
                       status='running',records=[],command=RESEARCH_ARGS,upstream_commit=RESEARCH_COMMIT)
         def worker():
             try:
-                sample=prepare_portrait_pack(archive,dst)
+                stage('Vérification des deux originaux')
+                sample=prepare_portrait_bank(bank,dst)
+                stream([str(python),'-c',BANK_FRAME,str(bank),str(sample)],log_output=False)
                 manifest['records']=json.loads((dst/'research-inputs.json').read_text())
                 json_write(dst/'manifest.json',manifest)
                 stream(WSL,portrait_pack_script(run_id,dst,sample))
@@ -1220,7 +1241,7 @@ def open_window(parent, social):
             except Exception as exc:
                 manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
             finally: events.put(('save_log',dst/'journal.txt'))
-        job('Pack 2001 · recadrage commun et paramètres du contrôle',worker)
+        job('Frontale et profil · configuration du contrôle',worker)
     def import_photos():
         names=filedialog.askopenfilenames(parent=win,filetypes=[('Photographies','*.jpg *.jpeg *.png *.webp *.jfif'),('Tous les fichiers','*.*')])
         if not names: return
