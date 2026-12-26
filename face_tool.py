@@ -779,7 +779,7 @@ def research_script(run_id,dst):
             assign('result_dir',linux_path(dst))+RESEARCH_PIPELINE+
             published_tracking('example_multi_images')+RESEARCH_FINISH)
 
-PORTRAIT_BANK = [('01-face.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-MartinSchoeller-005.jpg', 'b779eb9357944d9ac96627e06294a08f1714c99bb16e989f1160fc449638a092'), ('02-profil.jpg', 'https://www.tombraiderchronicles.com/images/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot-6.jpg', '371b601df5f2435e48fcf612afa7508b3cf5b66a4cc5713b9d1b1ab484a1dd59')]
+PORTRAIT_BANK = [('01-face.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-MartinSchoeller-005.jpg', 'b779eb9357944d9ac96627e06294a08f1714c99bb16e989f1160fc449638a092'), ('02-profil.jpg', 'https://www.tombraiderchronicles.com/images/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot-6.jpg', '371b601df5f2435e48fcf612afa7508b3cf5b66a4cc5713b9d1b1ab484a1dd59'), ('03-gauche.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-FiroozZahedi-Set1-006.jpg', '3c2dca75473676098317099245fcd49c5c5ef32d0f0b0c8810e9037905db2ef4'), ('04-droite.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-GautierDeblonde-002.jpg', '9ada787ac9b0251f6a43da3b2ebf654c8c0a8356b18af78a9a39e2dfcd55f822')]
 
 def prepare_portrait_bank(bank,dst):
     bank.mkdir(exist_ok=True,parents=True)
@@ -790,7 +790,12 @@ def prepare_portrait_bank(bank,dst):
         src=bank/name
         if not src.exists():
             req=urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0'})
-            with urllib.request.urlopen(req,timeout=30) as r: data=r.read()
+            for attempt in range(2):
+                try:
+                    with urllib.request.urlopen(req,timeout=30) as r: data=r.read()
+                    if hashlib.sha256(data).hexdigest()==digest: break
+                except OSError:
+                    if attempt: raise
             if hashlib.sha256(data).hexdigest()!=digest: raise ValueError('Source modifiée : '+name)
             tmp=src.with_suffix('.part');tmp.write_bytes(data);tmp.replace(src)
         if sha(src)!=digest: raise ValueError('Photo locale différente : '+name)
@@ -798,7 +803,7 @@ def prepare_portrait_bank(bank,dst):
     json_write(dst/'research-inputs.json',records)
     return sample
 
-# Manual image annotations on these two specific originals. Match vertical
+# Manual image annotations on these four specific originals. Match vertical
 # eye-to-chin distances by an isotropic resize and crop, never warp a face.
 BANK_FRAME = """from PIL import Image
 from pathlib import Path
@@ -814,7 +819,14 @@ with Image.open(bank/'01-face.jpg') as front,Image.open(bank/'02-profil.jpg') as
     assert left>=0 and top>=0 and left+w<=side.width and top+h<=side.height
     front.convert('RGB').resize((w,h),Image.Resampling.LANCZOS).save(out/'01-face.png')
     side.convert('RGB').crop((left,top,left+w,top+h)).save(out/'02-profil.png')
-    (out.parent/'framing.json').write_text(json.dumps(dict(front_scale=scale,profile_crop=[left,top,left+w,top+h])))
+# Crop boxes measured on the two approved studio files. Retain aspect ratio.
+boxes={'03-gauche.jpg':(192,0,992,994),'04-droite.jpg':(0,78,700,948)}
+for name,box in boxes.items():
+    with Image.open(bank/name) as im:
+        assert box[2]<=im.width and box[3]<=im.height
+        im.convert('RGB').crop(box).resize((w,h),Image.Resampling.LANCZOS).save(out/(Path(name).stem+'.png'))
+(out.parent/'framing.json').write_text(json.dumps(dict(front_scale=scale,profile_crop=[left,top,left+w,top+h],obliques=boxes)))
+assert len(list(out.glob('*.png')))==4
 """
 
 def portrait_pack_script(run_id,dst,sample):
@@ -991,7 +1003,7 @@ def open_window(parent, social):
     top.columnconfigure(0,weight=1)
     ttk.Label(top,text='VISAGE',style='FaceTitle.TLabel').grid(row=0,column=0,sticky='w')
     ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
-    pack_button=ttk.Button(top,text='Face + profil · contrôle',command=lambda:run_pack())
+    pack_button=ttk.Button(top,text='Angelina · 4 vues',command=lambda:run_pack())
     pack_button.grid(row=1,column=1,sticky='ew',padx=6,pady=(4,0))
     run_button=ttk.Button(top,text='Reconstruire · portraits',style='FaceRun.TButton',command=lambda:launch())
     run_button.grid(row=1,column=2,sticky='ew',pady=(4,0))
@@ -1229,7 +1241,7 @@ def open_window(parent, social):
                       status='running',records=[],command=RESEARCH_ARGS,upstream_commit=RESEARCH_COMMIT)
         def worker():
             try:
-                stage('Vérification des deux originaux')
+                stage('Vérification des quatre originaux')
                 sample=prepare_portrait_bank(bank,dst)
                 stream([str(python),'-c',BANK_FRAME,str(bank),str(sample)],log_output=False)
                 manifest['records']=json.loads((dst/'research-inputs.json').read_text())
@@ -1241,7 +1253,7 @@ def open_window(parent, social):
             except Exception as exc:
                 manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
             finally: events.put(('save_log',dst/'journal.txt'))
-        job('Frontale et profil · configuration du contrôle',worker)
+        job('Angelina · quatre vues · configuration du contrôle',worker)
     def import_photos():
         names=filedialog.askopenfilenames(parent=win,filetypes=[('Photographies','*.jpg *.jpeg *.png *.webp *.jfif'),('Tous les fichiers','*.*')])
         if not names: return
