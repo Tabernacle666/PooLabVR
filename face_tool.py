@@ -779,7 +779,7 @@ def research_script(run_id,dst):
             assign('result_dir',linux_path(dst))+RESEARCH_PIPELINE+
             published_tracking('example_multi_images')+RESEARCH_FINISH)
 
-PORTRAIT_BANK = [('01-face.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-MartinSchoeller-005.jpg', 'b779eb9357944d9ac96627e06294a08f1714c99bb16e989f1160fc449638a092'), ('03-gauche.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-FiroozZahedi-Set1-006.jpg', '3c2dca75473676098317099245fcd49c5c5ef32d0f0b0c8810e9037905db2ef4'), ('04-droite.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-GautierDeblonde-002.jpg', '9ada787ac9b0251f6a43da3b2ebf654c8c0a8356b18af78a9a39e2dfcd55f822')]
+PORTRAIT_BANK = [('01-face.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-MartinSchoeller-005.jpg', 'b779eb9357944d9ac96627e06294a08f1714c99bb16e989f1160fc449638a092'), ('02-agius.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-LorenzoAgius-Set4-009.jpg', 'd33c691bf0274a8b55ef1e194a400b555a6ec91012797b05523800f7dc024b1d'), ('03-gauche.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-FiroozZahedi-Set1-006.jpg', '3c2dca75473676098317099245fcd49c5c5ef32d0f0b0c8810e9037905db2ef4'), ('04-droite.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-GautierDeblonde-002.jpg', '9ada787ac9b0251f6a43da3b2ebf654c8c0a8356b18af78a9a39e2dfcd55f822')]
 
 def prepare_portrait_bank(bank,dst):
     bank.mkdir(exist_ok=True,parents=True)
@@ -814,14 +814,24 @@ w,h=1041,1293
 with Image.open(bank/'01-face.jpg') as front:
     scale=w/front.width
     front.convert('RGB').resize((w,h),Image.Resampling.LANCZOS).save(out/'01-face.png')
+# Agius 009: match eye and chin heights, extending only above the photograph.
+profile_box=(145,-90,935,891)
+with Image.open(bank/'02-agius.jpg') as im:
+    assert im.size==(935,1200)
+    x,y,right,bottom=profile_box
+    source=im.convert('RGB').crop((x,0,right,bottom))
+    frame=Image.new('RGB',(right-x,bottom-y))
+    frame.paste(source.crop((0,0,right-x,1)).resize((right-x,-y)),(0,0))
+    frame.paste(source,(0,-y))
+    frame.resize((w,h),Image.Resampling.LANCZOS).save(out/'02-agius.png')
 # Crop boxes measured on the two approved studio files. Retain aspect ratio.
 boxes={'03-gauche.jpg':(192,0,992,994),'04-droite.jpg':(0,78,700,948)}
 for name,box in boxes.items():
     with Image.open(bank/name) as im:
         assert box[2]<=im.width and box[3]<=im.height
         im.convert('RGB').crop(box).resize((w,h),Image.Resampling.LANCZOS).save(out/(Path(name).stem+'.png'))
-(out.parent/'framing.json').write_text(json.dumps(dict(front_scale=scale,obliques=boxes)))
-assert len(list(out.glob('*.png')))==3
+(out.parent/'framing.json').write_text(json.dumps(dict(front_scale=scale,profile_crop=profile_box,obliques=boxes)))
+assert len(list(out.glob('*.png')))==4
 """
 
 PORTRAIT_CROP = r'''
@@ -832,7 +842,7 @@ import numpy as np
 # Only for the pre-aligned portraits. Keep the upstream acceptance threshold.
 sample,dst=map(Path,sys.argv[1:])
 names=sorted(p.name for p in sample.glob('*.png'))
-assert len(names)==3
+assert len(names)==4
 src=Path('src/pixel3dmm/preprocessing/pipnet_utils.py')
 code=src.read_text()
 start=code.index('                if detections[0][1] < 0.75:')
@@ -865,11 +875,15 @@ exec(compile(code,str(src),'exec'),mod.__dict__)
 sys.argv=['scripts/run_cropping.py','--video-or-images-path',str(sample)]
 runpy.run_path(sys.argv[0],run_name='__main__')
 data=Path(env_paths.PREPROCESSED_DATA)/sample.name
-assert len(reports)==3
+assert len(reports)==4
 for i,item in enumerate(reports):
     assert (data/'cropped'/f'{i:05d}.jpg').is_file()
     item['landmarks']=(data/'PIPnet_landmarks'/f'{i:05d}.npy').is_file()
 save()
+profile=next(r for r in reports if r['file']=='02-agius.png')
+if not profile['accepted'] or not profile['landmarks']:
+    raise RuntimeError('Profil Agius refusé avant reconstruction — FaceBoxes %s, repères PIPNet %s' % (profile['score'],profile['landmarks']))
+print('Profil Agius accepté avec repères PIPNet',flush=True)
 CROP4
 '''
 
@@ -894,7 +908,7 @@ records=json.loads((dst/'research-inputs.json').read_text())
 with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['ffmpeg','-loglevel','error','-i',str(dst/'result.mp4'),'-fps_mode','passthrough',tmp+'/%05d.png'],check=True)
     frames=sorted(Path(tmp).glob('*.png'))
-    assert len(frames)==len(records)==len(reports)==3
+    assert len(frames)==len(records)==len(reports)==4
     for i,r in enumerate(records):
         assert Path(r['name']).stem==Path(reports[i]['file']).stem
         reports[i]['checkpoint']=bool(list(tracking.glob(f'*/checkpoint/{i:05d}.frame')))
@@ -1086,7 +1100,7 @@ def open_window(parent, social):
     top.columnconfigure(0,weight=1)
     ttk.Label(top,text='VISAGE',style='FaceTitle.TLabel').grid(row=0,column=0,sticky='w')
     ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
-    pack_button=ttk.Button(top,text='Angelina · 3 vues',command=lambda:run_pack())
+    pack_button=ttk.Button(top,text='Angelina · 4 vues',command=lambda:run_pack())
     pack_button.grid(row=1,column=1,sticky='ew',padx=6,pady=(4,0))
     run_button=ttk.Button(top,text='Reconstruire · portraits',style='FaceRun.TButton',command=lambda:launch())
     run_button.grid(row=1,column=2,sticky='ew',pady=(4,0))
@@ -1324,7 +1338,7 @@ def open_window(parent, social):
                       status='running',records=[],command=RESEARCH_ARGS,upstream_commit=RESEARCH_COMMIT)
         def worker():
             try:
-                stage('Vérification des trois originaux')
+                stage('Vérification des quatre originaux')
                 sample=prepare_portrait_bank(bank,dst)
                 stream([str(python),'-c',BANK_FRAME,str(bank),str(sample)],log_output=False)
                 manifest['records']=json.loads((dst/'research-inputs.json').read_text())
@@ -1336,7 +1350,7 @@ def open_window(parent, social):
             except Exception as exc:
                 manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
             finally: events.put(('save_log',dst/'journal.txt'))
-        job('Angelina · trois vues · configuration du contrôle',worker)
+        job('Angelina · quatre vues · configuration du contrôle',worker)
     def import_photos():
         names=filedialog.askopenfilenames(parent=win,filetypes=[('Photographies','*.jpg *.jpeg *.png *.webp *.jfif'),('Tous les fichiers','*.*')])
         if not names: return
