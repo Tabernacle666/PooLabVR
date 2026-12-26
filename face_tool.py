@@ -631,6 +631,131 @@ print('OASIS : mesh final vérifié',len(m.vertices),'sommets',len(m.faces),'tri
 OASIS_EXPORT
 '''
 
+# Published multi-image control, isolated from every OASIS experiment.
+RESEARCH_COMMIT = 'fcd1fa973c7715b02a8948dfc679dff53cf85924'
+RESEARCH_ARGS = 'video_name=example_multi_images iters=100 iters=1500 include_neck=False w_exp=0.1 use_mouth_lmk=False w_shape=0.01 w_shape_general=0.001 normal_super=2000.0 sil_super=1000.0 use_flame2023=True ignore_mica=True is_discontinuous=True'
+RESEARCH_PIPELINE = r'''
+test "$(git rev-parse HEAD)" = "$research_commit" || {
+    echo "OASIS_ERROR|Version Pixel3DMM différente de celle du contrôle publié."; exit 1;
+}
+git diff --exit-code HEAD -- configs/tracking.yaml scripts/run_cropping.py scripts/run_facer_segmentation.py scripts/network_inference.py scripts/track.py media/example_multi_images media/multi_image_result.jpg
+export PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed-research/$run_id"
+export PIXEL3DMM_TRACKING_OUTPUT="$base/tracking-research/$run_id"
+mkdir -p "$PIXEL3DMM_PREPROCESSED_DATA" "$PIXEL3DMM_TRACKING_OUTPUT"
+sample="$PIXEL3DMM_CODE_BASE/media/example_multi_images"
+echo "OASIS_STAGE|Contrôle des sources officielles"
+"$python" - "$sample" "$result_dir" <<'RESEARCH_INPUT'
+from pathlib import Path
+import sys, json, hashlib, shutil, subprocess
+from PIL import Image
+sample,dst=map(Path,sys.argv[1:])
+tracked=subprocess.check_output(['git','ls-files','--','media/example_multi_images'],text=True).splitlines()
+files=sorted(sample.iterdir())
+assert files and all(p.is_file() and p.suffix.lower() in ('.jpg','.jpeg','.png') for p in files), 'Example directory missing or contains non-images'
+assert {p.name for p in files}=={Path(p).name for p in tracked}, 'Example images differ from tracked files'
+refs=dst/'references'; refs.mkdir(exist_ok=True)
+records=[]
+for p in files:
+    with Image.open(p) as im: im.verify()
+    shutil.copy2(p,refs/p.name)
+    records.append({'name':p.name,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
+(dst/'research-inputs.json').write_text(json.dumps(records,indent=2))
+with Image.open('media/multi_image_result.jpg') as im: im.convert('RGB').save(dst/'expected.png')
+shutil.copy2('media/multi_image_result.jpg',dst/'expected.jpg')
+(dst/'source-diff.txt').write_text(subprocess.check_output(['git','diff','HEAD'],text=True))
+print('Official example:',len(records),'images',flush=True)
+RESEARCH_INPUT
+echo "OASIS_STAGE|Recadrage officiel de toutes les vues"
+"$python" scripts/run_cropping.py --video-or-images-path "$sample"
+echo "OASIS_STAGE|Segmentation officielle"
+"$python" scripts/run_facer_segmentation.py --video-name example_multi_images
+for prediction in normals uv_map; do
+    echo "OASIS_STAGE|Prédiction officielle : $prediction"
+    "$python" - "$prediction" <<'RESEARCH_PREDICT'
+import runpy, sys
+from pathlib import Path
+from pixel3dmm.lightning.p3dmm_system import system
+original=system.load_from_checkpoint
+allowed={Path('pretrained_weights/uv.ckpt').resolve(),Path('pretrained_weights/normals.ckpt').resolve()}
+def load(checkpoint_path,*args,**kwargs):
+    if Path(checkpoint_path).resolve() in allowed: kwargs['weights_only']=False
+    return original(checkpoint_path,*args,**kwargs)
+system.load_from_checkpoint=staticmethod(load)
+sys.argv=['scripts/network_inference.py','model.prediction_type='+sys.argv[1],'video_name=example_multi_images']
+runpy.run_path(sys.argv[0],run_name='__main__')
+RESEARCH_PREDICT
+done
+"$python" - "$result_dir" <<'RESEARCH_DIAGNOSTICS'
+from pathlib import Path
+import os,sys,json,shutil
+dst=Path(sys.argv[1]); data=Path(os.environ['PIXEL3DMM_PREPROCESSED_DATA'])/'example_multi_images'
+records=json.loads((dst/'research-inputs.json').read_text())
+for folder,ext in [('cropped','.jpg'),('seg_og','.png'),('p3dmm/normals','.png'),('p3dmm/uv_map','.png')]:
+    for i in range(len(records)):
+        p=data/folder/(f'{i:05d}'+ext)
+        assert p.is_file() and p.stat().st_size, f'Missing official preprocessing output: {p}'
+        target=dst/'diagnostics'/folder/p.name
+        target.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(p,target)
+RESEARCH_DIAGNOSTICS
+grep -q 'mica_shape = np.zeros(self.config.num_shape_params' src/pixel3dmm/tracking/tracker.py || {
+    echo "OASIS_ERROR|Adaptation existante ignore_mica absente; contrôle arrêté."; exit 1;
+}
+echo "OASIS_STAGE|Optimisation exacte du README"
+# The README repeats iters; preserve it literally, including OmegaConf's last-value behavior.
+# FLAME2023 uses ignore_mica=True, so the unused FLAME2020 MICA stage is not run.
+'''
+RESEARCH_FINISH = r'''
+echo "OASIS_STAGE|Production des preuves de comparaison"
+"$python" - "$result_dir" "$PIXEL3DMM_TRACKING_OUTPUT" <<'RESEARCH_RESULT'
+from pathlib import Path
+import sys, shutil, json
+import mediapy
+from PIL import Image
+dst,tracking=map(Path,sys.argv[1:])
+mesh=list(tracking.glob('*/mesh/canonical.ply'))
+assert len(mesh)==1
+shutil.copy2(mesh[0],dst/'canonical.ply')
+frames=mediapy.read_video(str(dst/'result.mp4'))
+assert len(frames), 'No rendered frames'
+rows=[Image.fromarray(f).convert('RGB') for f in frames]
+# One row per official output frame, with no resizing or retouching.
+sheet=Image.new('RGB',(max(im.width for im in rows),sum(im.height for im in rows)))
+y=0
+for im in rows:
+    sheet.paste(im,(0,y)); y+=im.height
+sheet.save(dst/'reproduced.png')
+print('Official rendering:',len(rows),'frames',flush=True)
+RESEARCH_RESULT
+'''
+
+def research_script(run_id,dst):
+    args=shlex.split(RESEARCH_ARGS)
+    config_code="""from omegaconf import OmegaConf
+from pathlib import Path
+import sys
+cfg=OmegaConf.merge(OmegaConf.load('configs/tracking.yaml'),OmegaConf.from_cli(sys.argv[2:]))
+OmegaConf.save(cfg,Path(sys.argv[1])/'config-effective.yaml')
+print('Configuration effective:', 'iters=',cfg.iters,'global_iters=',cfg.global_iters,'batch_size=',cfg.batch_size,'size=',cfg.size,flush=True)
+"""
+    assign=lambda k,v:k+'='+shlex.quote(str(v))+'\n'
+    return (BASE+assign('research_commit',RESEARCH_COMMIT)+assign('run_id',run_id)+
+            assign('result_dir',linux_path(dst))+RESEARCH_PIPELINE+
+            '"$python" -c '+shlex.quote(config_code)+' "$result_dir" '+shlex.join(args)+'\n'+
+            '"$python" scripts/track.py '+shlex.join(args)+'\n'+EXPORT+RESEARCH_FINISH)
+
+def make_report_zip(target, run_dir, capture, journal, extra_dir=None):
+    import zipfile
+    with zipfile.ZipFile(target,'w',compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr('journal.txt',journal)
+        if capture.is_file(): z.write(capture,'capture.png')
+        if run_dir and run_dir.is_dir():
+            for p in sorted(run_dir.rglob('*')):
+                if p.is_file(): z.write(p,'essai/'+p.relative_to(run_dir).as_posix())
+        if extra_dir:
+            for p in sorted(extra_dir.glob('mesh-*.png')):
+                z.write(p,p.name)
+
+
 def legacy_export(folder, target):
     code = r'''from pathlib import Path
 import sys,trimesh,numpy as np
@@ -673,6 +798,9 @@ def open_window(parent, social):
     mesh_token=0
     mesh_pending=None
     closed=False
+    last_run_id=None
+    auto_export=False
+    exporting=False
 
     style=ttk.Style(win)
     style.configure('FaceTitle.TLabel',font=('Segoe UI',17,'bold'))
@@ -685,9 +813,13 @@ def open_window(parent, social):
     ttk.Label(top,text='VISAGE',style='FaceTitle.TLabel').grid(row=0,column=0,sticky='w')
     ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
     pack_button=ttk.Button(top,text=f'Pack 2001 · {len(PACK)} photos',command=lambda:download_pack())
-    pack_button.grid(row=0,column=1,rowspan=2,padx=6)
+    pack_button.grid(row=1,column=1,sticky='ew',padx=6,pady=(4,0))
     run_button=ttk.Button(top,text='Reconstruire',style='FaceRun.TButton',command=lambda:launch())
-    run_button.grid(row=0,column=2,rowspan=2)
+    run_button.grid(row=1,column=2,sticky='ew',pady=(4,0))
+    research_button=ttk.Button(top,text='Contrôle chercheurs',style='FaceRun.TButton',command=lambda:research())
+    research_button.grid(row=0,column=1,sticky='ew',padx=6)
+    export_button=ttk.Button(top,text='ZIP capture + journal',command=lambda:export_zip())
+    export_button.grid(row=0,column=2,sticky='ew')
     banner=tk.Frame(win,bg='#e3eef4',padx=12,pady=7)
     banner.grid(row=1,column=0,sticky='ew',padx=12,pady=(0,8))
     banner.columnconfigure(0,weight=1)
@@ -700,6 +832,19 @@ def open_window(parent, social):
     notebook=ttk.Notebook(win); notebook.grid(row=2,column=0,sticky='nsew',padx=12,pady=(0,10))
     compare=ttk.Frame(notebook,padding=8); settings_tab=ttk.Frame(notebook); logs_tab=ttk.Frame(notebook,padding=8)
     notebook.add(compare,text='Comparaison')
+    research_tab=ttk.Frame(notebook,padding=8)
+    notebook.add(research_tab,text='Contrôle chercheurs')
+    research_tab.rowconfigure(2,weight=1)
+    research_label=ttk.Label(research_tab,text='Lancer le contrôle chercheurs pour comparer au résultat publié.')
+    research_label.grid(row=0,column=0,columnspan=2,sticky='ew',pady=(0,8))
+    research_canvases=[]
+    for i,label in enumerate(('Résultat publié','Résultat reproduit ici')):
+        research_tab.columnconfigure(i,weight=1,uniform='research')
+        ttk.Label(research_tab,text=label,style='FaceSection.TLabel').grid(row=1,column=i,sticky='w')
+        c=tk.Canvas(research_tab,bg='#202b34',highlightthickness=0)
+        c.grid(row=2,column=i,sticky='nsew',padx=3)
+        c.bind('<Configure>',lambda _e,c=c:fit(c))
+        research_canvases.append(c)
     notebook.add(settings_tab,text='Réglages')
     notebook.add(logs_tab,text='Journal')
     compare.rowconfigure(0,weight=1)
@@ -857,7 +1002,7 @@ def open_window(parent, social):
     def set_busy(flag):
         nonlocal busy
         busy=flag
-        for b in (pack_button,run_button,add_button,toggle_button,setup_button): b.configure(state='disabled' if flag else 'normal')
+        for b in (pack_button,run_button,research_button,export_button,add_button,toggle_button,setup_button): b.configure(state='disabled' if flag else 'normal')
         for w in settings_widgets:
             if isinstance(w,ttk.Combobox): w.configure(state='disabled' if flag else 'readonly')
             else: w.configure(state='disabled' if flag else 'normal')
@@ -933,7 +1078,7 @@ def open_window(parent, social):
         if paths:
             tree.selection_set(old if old in tree.get_children() else paths[0].name)
             show_photo()
-        else: display(photo_canvas,message='Le pack 2001 sera téléchargé ici.')
+        else: display(photo_canvas,message='Importer des références si nécessaire. Le contrôle chercheurs est indépendant.')
         n=sum(p.name not in excluded for p in paths)
         selection_info.configure(text=f'{n} / {len(paths)} vues incluses · double-clic pour exclure ou réinclure.')
     def toggle_ref():
@@ -987,6 +1132,7 @@ def open_window(parent, social):
                 rec=json.loads(manifest.read_text(encoding='utf-8'))
                 if rec.get('status')!='done' or not (manifest.parent/'canonical.obj').is_file(): continue
                 label=f"{rec['id']} · {rec['settings']['size']}px · {len(rec['records'])} vues"
+                if rec.get('experiment_type')=='research': label='Contrôle chercheurs · '+rec['id']
                 run_map[label]={**rec,'kind':'run','mesh':manifest.parent/'canonical.obj'}
                 if result==rec['id']: choices[1][0].set(label)
             except (OSError,ValueError,KeyError): continue
@@ -1030,7 +1176,85 @@ def open_window(parent, social):
             events.put(('render_done',None))
         threading.Thread(target=worker,daemon=True).start()
         show_photo()
+    def show_research(run_id):
+        dst=runs/run_id
+        for c,name in zip(research_canvases,('expected.png','reproduced.png')):
+            p=dst/name
+            display(c,base64.b64encode(p.read_bytes()).decode() if p.is_file() else None,
+                    message='Image non disponible — voir le journal.')
+        research_label.configure(text=run_id+' · contrôle visuel, non encore validé')
+        notebook.select(research_tab)
+    def research():
+        nonlocal last_run_id,auto_export
+        if busy: return
+        run_id='research-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
+        last_run_id=run_id; auto_export=True
+        dst=runs/run_id; dst.mkdir()
+        manifest={'id':run_id,'experiment_type':'research','status':'running',
+                  'settings':{'size':256},'records':[], 'upstream_commit':RESEARCH_COMMIT,
+                  'published_command':'python scripts/track.py '+RESEARCH_ARGS,
+                  'notes':'README repeats iters; config-effective.yaml is authoritative. MICA skipped because ignore_mica=True. Existing neutral-init and checkpoint compatibility adaptations only.'}
+        json_write(dst/'manifest.json',manifest)
+        append('=== CONTRÔLE CHERCHEURS : '+run_id+' ===')
+        def worker():
+            try:
+                stream(WSL,research_script(run_id,dst))
+                for file in ('canonical.obj','canonical.ply','expected.png','reproduced.png','result.mp4','config-effective.yaml'):
+                    if not (dst/file).is_file(): raise RuntimeError('Preuve manquante : '+file)
+                manifest['records']=json.loads((dst/'research-inputs.json').read_text())
+                manifest['status']='done'; json_write(dst/'manifest.json',manifest)
+                return ('research',run_id)
+            except Exception as exc:
+                manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
+            finally: events.put(('save_log',dst/'journal.txt'))
+        job('Contrôle chercheurs',worker)
+    def export_zip(run_id=None):
+        nonlocal exporting
+        if busy or exporting: return
+        selected=run_map.get(choices[1][0].get(),{})
+        run_id=run_id or last_run_id or selected.get('id')
+        dst=runs/run_id if run_id else None
+        directory=root/'exports'; directory.mkdir(exist_ok=True)
+        target=directory/('VISAGE-'+(run_id or 'journal')+'-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(2).hex()+'.zip')
+        journal='\n'.join(log_lines)
+        win.deiconify(); win.lift(); win.update_idletasks()
+        import ctypes
+        hwnd=ctypes.windll.user32.GetAncestor(win.winfo_id(),2) or win.winfo_id()
+        exporting=True; set_busy(True)
+        # Keep the terminal state visible in the captured window.
+        def worker():
+            errors=[]
+            try:
+                with tempfile.TemporaryDirectory(dir=root) as tmp:
+                    td=Path(tmp); capture=td/'capture.png'
+                    shot="""from PIL import ImageGrab
+import ctypes,sys
+from ctypes import wintypes
+hwnd=int(sys.argv[1])
+try:
+    im=ImageGrab.grab(window=hwnd)
+except (TypeError,OSError):
+    rect=wintypes.RECT()
+    if not ctypes.windll.user32.GetWindowRect(hwnd,ctypes.byref(rect)): raise OSError('Window rectangle unavailable')
+    im=ImageGrab.grab(bbox=(rect.left,rect.top,rect.right,rect.bottom),all_screens=True)
+im.save(sys.argv[2])
+"""
+                    try: stream([str(python),'-c',shot,str(hwnd),str(capture)],log_output=False)
+                    except Exception as exc: errors.append('Capture : '+str(exc))
+                    if dst and (dst/'canonical.obj').is_file():
+                        for name,yaw in [('face',0),('profil',-90),('trois-quarts',-45),('profil-droit',90)]:
+                            try:
+                                stream([str(python),str(tool),'--flame-mesh',str(dst/'canonical.obj'),str(td/('mesh-'+name+'.png')),str(yaw),'512','512'],log_output=False)
+                            except Exception as exc: errors.append('Rendu '+name+' : '+str(exc))
+                    make_report_zip(target,dst,capture,journal+'\n'+'\n'.join(errors),td)
+                events.put(('export_done',(target,errors)))
+            except Exception as exc: events.put(('export_error',str(exc)))
+        win.after(250,lambda:threading.Thread(target=worker,daemon=True).start())
+
     def launch():
+        nonlocal last_run_id,auto_export
+        if busy: return
+        last_run_id=None; auto_export=False
         files=[p for p in paths if p.name not in excluded]
         try: cfg=settings_from({k:v.get() for k,v in vars.items()},len(files))
         except Exception as exc:
@@ -1050,6 +1274,7 @@ def open_window(parent, social):
                 if sha(p)!=records[i]['sha256']: raise RuntimeError('La référence a changé pendant la préparation : '+p.name)
             run_id=time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
             dst=runs/run_id; dst.mkdir()
+            events.put(('run_started',run_id))
             manifest={'id':run_id,'dataset':key,'records':records,'settings':cfg,'status':'running','upstream_config':UPSTREAM}
             json_write(dst/'manifest.json',manifest)
             def assign(k,v): return k+'='+shlex.quote(str(v))+'\n'
@@ -1066,7 +1291,7 @@ def open_window(parent, social):
             return ('run',run_id)
         job('Reconstruction',worker)
     def tick():
-        nonlocal stage_text,render_in_flight,render_again
+        nonlocal stage_text,render_in_flight,render_again,last_run_id,auto_export,exporting
         if closed: return
         while not events.empty():
             k,v=events.get()
@@ -1076,18 +1301,38 @@ def open_window(parent, social):
                 if busy: state.configure(text='EN COURS — '+v); detail.configure(text='Attendre…')
             elif k=='progress_text':
                 if busy: detail.configure(text=v)
+            elif k=='run_started': last_run_id=v
+            elif k=='export_done':
+                exporting=False; set_busy(False)
+                path,errors=v
+                append('ZIP : '+str(path))
+                if errors: append('ZIP incomplet : '+'; '.join(errors))
+                detail.configure(text=('ZIP prêt (preuves partielles) : ' if errors else 'ZIP prêt à transmettre : ')+path.name)
+                try: subprocess.Popen(['explorer.exe','/select,'+str(path)])
+                except OSError as exc: append('Ouverture dossier ZIP : '+str(exc))
+                win.bell()
+            elif k=='export_error':
+                exporting=False; set_busy(False); append('ÉCHEC ZIP : '+v)
+                detail.configure(text='ZIP non créé : '+v); win.bell()
             elif k=='job_done':
                 progress.stop(); set_busy(False)
                 if v[0]=='run':
                     refresh_runs(v[1]); notebook.select(compare); request_mesh()
                     msg='Mesh canonique vérifié. Nouvel essai sélectionné en B.'
+                elif v[0]=='research':
+                    refresh_runs(v[1]); show_research(v[1]); request_mesh()
+                    msg='Contrôle exécuté. Comparaison visuelle à valider. ZIP automatique en préparation.'
                 else: refresh_refs(); msg=v[1]
                 color_state('TERMINÉ ✓',msg,'#dff1e6','#1b623a')
                 append('TERMINÉ : '+msg); win.bell()
+                if v[0]=='research':
+                    auto_export=False; export_zip(v[1])
             elif k=='job_error':
                 progress.stop(); set_busy(False); refresh_refs()
                 color_state('ÉCHEC — action requise',v,'#fce7e7','#8a2020')
                 append('ERREUR : '+v); win.bell()
+                if auto_export:
+                    auto_export=False; notebook.select(logs_tab); export_zip(last_run_id)
             elif k=='save_log':
                 try: v.write_text('\n'.join(log_lines),encoding='utf-8')
                 except OSError as exc: append('Journal non sauvegardé : '+str(exc))
@@ -1102,7 +1347,7 @@ def open_window(parent, social):
             elif k=='render_done':
                 render_in_flight=False
                 if render_again: render_again=False; request_mesh()
-        if busy:
+        if busy and not exporting:
             elapsed=int(time.monotonic()-started)
             state.configure(text=f'EN COURS — {stage_text} · {elapsed//60}:{elapsed%60:02d}')
         win.after(100,tick)
@@ -1118,8 +1363,7 @@ def open_window(parent, social):
     refresh_runs(); refresh_refs()
     win.after(200,request_mesh)
     tick()
-    if not all((refs/name).is_file() for name,*_ in PACK):
-        win.after(300,download_pack)
+    # Research control never depends on the optional OASIS photo pack.
 
 if __name__ == '__main__':
     if len(sys.argv)==7 and sys.argv[1]=='--flame-mesh':
