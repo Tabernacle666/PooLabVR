@@ -437,46 +437,101 @@ stamp = fingerprint.hexdigest()
 files = sorted(source.glob('*.png'))
 assert len(files)==n, f'Entrée incomplète : {len(files)}/{n}'
 expected = [f'{i:05d}' for i in range(n)]
+def valid_image(p):
+    if not p.is_file() or not p.stat().st_size: return False
+    try:
+        with Image.open(p) as im: im.verify()
+        return True
+    except Exception: return False
 def complete(folder,ext):
-    for f in expected:
-        p = data/folder/(f+ext)
-        if not p.is_file() or not p.stat().st_size:
-            return False
-        try:
-            with Image.open(p) as im: im.verify()
-        except Exception:
-            return False
-    return True
+    return all(valid_image(data/folder/(f+ext)) for f in expected)
 def stage(msg): print('OASIS_STAGE|'+msg,flush=True)
 def call(*args): subprocess.run([sys.executable,'-u',*args],check=True)
 marker=pre/'ready.txt'
+crop_stamp=pre/'crop-source.txt'
 if not (marker.is_file() and marker.read_text()==stamp and all(complete(f,e) for f,e in
         [('cropped','.jpg'),('seg_og','.png'),('p3dmm/normals','.png'),('p3dmm/uv_map','.png')])):
-    # Incomplete caches can make upstream skip steps based purely on file count.
+    # Reassemble the dataset, but keep valid individual crops after an interrupted run.
+    # The previous version did not create a crop stamp; allow migration only for
+    # the pinned upstream checkout and matching original/crop artifacts.
+    old_stamp=crop_stamp.read_text() if crop_stamp.is_file() else (
+        marker.read_text() if marker.is_file() else None)
+    migrate=old_stamp is None and subprocess.check_output(
+        ['git','rev-parse','HEAD'],text=True).strip()=='fcd1fa973c7715b02a8948dfc679dff53cf85924'
+    reuse=(old_stamp==stamp or migrate)
     marker.unlink(missing_ok=True)
-    for path in [data,pre/'single',*[pre/f'view{i:05d}' for i in range(n)]]:
-        if path.exists(): shutil.rmtree(path)
+    if data.exists(): shutil.rmtree(data)
+    if not reuse:
+        for path in [pre/'single',*[pre/f'view{i:05d}' for i in range(n)]]:
+            if path.exists(): shutil.rmtree(path)
+    crop_stamp.write_text(stamp)
     single=pre/'single'
     for i, src in enumerate(files):
         stage(f'Recadrage individuel : vue {i+1}/{n}')
-        # Single directory, same name as upstream dataset output. Separate temporary root.
         inp=single/'originals'/f'view{i:05d}'
-        inp.mkdir(parents=True,exist_ok=True)
-        shutil.copy2(src,inp/'photo.png')
-        # No landmarks may be returned for a real profile. Only the specific final
-        # empty-stack error is tolerated, provided the crop actually exists.
-        wrapper = """import runpy,sys; from pathlib import Path
+        view=pre/inp.name
+        original_photo=inp/'photo.png'
+        cached=(reuse and original_photo.is_file() and
+                hashlib.sha256(original_photo.read_bytes()).digest()==hashlib.sha256(src.read_bytes()).digest() and
+                valid_image(view/'rgb/00000.jpg') and valid_image(view/'cropped/00000.jpg') and
+                (view/'crop_ymin_ymax_xmin_xmax.npy').is_file())
+        if cached:
+            print(f'OASIS : recadrage {i+1}/{n} validé, repris du cache',flush=True)
+        else:
+            if view.exists(): shutil.rmtree(view)
+            inp.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(src,original_photo)
+            # Missing landmarks are permitted by the tracker. When FaceBoxes
+            # cannot detect a face at all, try the same RetinaFace detector
+            # already used for segmentation; do not fabricate landmarks.
+            wrapper = """import runpy,sys,traceback
+from pathlib import Path
 from pixel3dmm import env_paths
 p=Path(sys.argv[1])
+view=Path(env_paths.PREPROCESSED_DATA)/p.name
+crop=view/'cropped/00000.jpg'
 sys.argv=['scripts/run_cropping.py','--video-or-images-path',str(p)]
 try:
     runpy.run_path(sys.argv[0],run_name='__main__')
-except ValueError as e:
-    if str(e)!='need at least one array to stack' or not (Path(env_paths.PREPROCESSED_DATA)/p.name/'cropped/00000.jpg').is_file(): raise
-    print('OASIS : aucun repère PIPNet pour cette vue; le tracker prévoit ce cas.')
+except (IndexError,ValueError) as e:
+    if isinstance(e,ValueError) and str(e)=='need at least one array to stack' and crop.is_file():
+        print('OASIS : aucun repère PIPNet pour cette vue; le tracker prévoit ce cas.')
+    else:
+        frame=traceback.extract_tb(e.__traceback__)[-1]
+        no_face=(frame.name=='demo_image' and frame.filename.endswith('pipnet_utils.py') and
+                 ((isinstance(e,IndexError) and 'detections[0]' in (frame.line or '')) or
+                  (isinstance(e,ValueError) and 'too low detections confidence' in str(e))))
+        if not no_face or crop.exists(): raise
+        print('OASIS : FaceBoxes sans détection utilisable; tentative RetinaFace (FACER).',flush=True)
+        import math, torch, facer, numpy as np
+        from PIL import Image
+        with Image.open(p/'photo.png') as im: image=im.convert('RGB')
+        device='cuda' if torch.cuda.is_available() else 'cpu'
+        detector=facer.face_detector('retinaface/mobilenet',device=device)
+        tensor=facer.hwc2bchw(torch.from_numpy(np.array(image))).to(device=device)
+        with torch.inference_mode(): faces=detector(tensor)
+        if not len(faces['rects']):
+            raise RuntimeError('Aucun visage détecté par FaceBoxes ni RetinaFace. Exclure cette vue ou importer une autre photographie.') from e
+        # Match FACER's own highest-score convention. Use the upstream
+        # Pixel3DMM crop expansion (1.42) and resolution (512), not a
+        # tuned threshold. PIL pads only pixels outside the source image.
+        best=int(faces['scores'].argmax().item())
+        x1,y1,x2,y2=map(float,faces['rects'][best].detach().cpu().tolist())
+        if not all(map(math.isfinite,(x1,y1,x2,y2))) or x2<=x1 or y2<=y1:
+            raise RuntimeError('Boîte RetinaFace invalide')
+        side=math.ceil(max(x2-x1,y2-y1)*1.42)
+        left=math.floor((x1+x2-side)/2); top=math.floor((y1+y2-side)/2)
+        box=(left,top,left+side,top+side)
+        image_crop=image.crop(box).resize((512,512),Image.Resampling.BILINEAR)
+        crop.parent.mkdir(parents=True,exist_ok=True)
+        image_crop.save(crop,quality=95)
+        np.save(view/'crop_ymin_ymax_xmin_xmax.npy',np.array([top,top+side,left,left+side]))
+        print('OASIS : recadrage RetinaFace, score',float(faces['scores'][best]),'boîte',box,'— sans repères PIPNet.',flush=True)
 """
-        call('-c',wrapper,str(inp))
-        view=pre/inp.name
+            try: call('-c',wrapper,str(inp))
+            except subprocess.CalledProcessError as err:
+                print(f'OASIS_ERROR|Recadrage impossible : vue {i+1}/{n}. Exclure la vue ou importer une autre photo.',flush=True)
+                raise RuntimeError(f'Recadrage impossible : vue {i+1}/{n}') from err
         for folder,ext,required in [('rgb','.jpg',True),('cropped','.jpg',True),
                                      ('PIPnet_landmarks','.npy',False),('PIPnet_annotated_images','.jpg',False)]:
             original=view/folder/('00000'+ext)
@@ -488,7 +543,10 @@ except ValueError as e:
     if not complete('cropped','.jpg'): raise RuntimeError('Recadrages invalides')
     stage('Segmentation des visages')
     call('scripts/run_facer_segmentation.py','--video-name','input')
-    if not complete('seg_og','.png'): raise RuntimeError('Segmentation incomplète : '+str([i for i in expected if not (data/'seg_og'/(i+'.png')).is_file()]))
+    if not complete('seg_og','.png'):
+        missing=', '.join(str(i+1) for i,k in enumerate(expected) if not valid_image(data/'seg_og'/(k+'.png')))
+        print(f'OASIS_ERROR|Segmentation impossible pour les vues {missing}. Exclure ces vues ou changer leurs photos.',flush=True)
+        raise RuntimeError('Segmentation incomplète : '+missing)
     for prediction,label in [('normals','Normales — estimation du relief'),('uv_map','Correspondances UV')]:
         stage(label)
         wrapper="""import sys, runpy
@@ -738,6 +796,7 @@ def open_window(parent, social):
     photo_canvas.bind('<Configure>',lambda _e:fit(photo_canvas))
     def stream(args,script=None,log_output=True):
         if log_output: events.put(('log','> '+subprocess.list2cmdline(args)))
+        error_detail=None
         with subprocess.Popen(args,stdin=subprocess.PIPE if script is not None else None,
                 stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as p:
@@ -747,14 +806,17 @@ def open_window(parent, social):
             for line in io.TextIOWrapper(p.stdout,encoding='utf-8',errors='replace',newline=None):
                 line=line.rstrip()
                 if log_output:
-                    if line.startswith('OASIS_STAGE|'): events.put(('stage',line.split('|',1)[1]))
+                    if line.startswith('OASIS_ERROR|'):
+                        error_detail=line.split('|',1)[1]
+                        events.put(('log',error_detail))
+                    elif line.startswith('OASIS_STAGE|'): events.put(('stage',line.split('|',1)[1]))
                     elif 'STARTING ONLINE TRACKING PHASE' in line: events.put(('stage','Optimisation de chaque vue'))
                     elif 'STARTING GLOBAL TRACKING PHASE' in line: events.put(('stage','Optimisation globale de l’identité'))
                     else:
                         events.put(('log',line))
                         if '%|' in line or re.search(r'\b\d+/\d+\s*\[',line):
                             events.put(('progress_text',line[:130]))
-            if p.wait()!=0: raise RuntimeError('Commande échouée (code '+str(p.returncode)+') : '+args[0])
+            if p.wait()!=0: raise RuntimeError(error_detail or ('Commande échouée (code '+str(p.returncode)+') : '+args[0]))
     def stage(s): events.put(('stage',s))
     def color_state(title,desc,background,foreground):
         for w in (banner,state,detail): w.configure(bg=background)
