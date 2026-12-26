@@ -273,713 +273,758 @@ def sculpt_preview(source, refs, analysis, output, angle, width, height, amount)
     image.save(output)
     print(f'Aperçu expérimental : {len(unique)} ancres, interpolation {amount:.0%}, déplacement frontal uniquement',flush=True)
 
-def open_window(parent, social):
-    win = tk.Toplevel(parent)
-    win.title('OASIS / VISAGE')
-    win.geometry('1200x900')
-    root = Path(os.environ.get('LOCALAPPDATA', str(Path.home()))) / 'OASIS' / 'faces'
-    root.mkdir(parents=True, exist_ok=True)
-    refs = root / 'references-2001'
-    refs.mkdir(exist_ok=True)
-    win.minsize(900, 800)
-    panels = tk.Frame(win)
-    panels.pack(fill='both', expand=True, side='top')
-    left = tk.LabelFrame(panels, text='Angelina Jolie / références')
-    right = tk.LabelFrame(panels, text='Lara / source réelle')
-    for panel in (left, right):
-        panel.pack(side='left', fill='both', expand=True, padx=8, pady=8)
-    listing = tk.Listbox(left,height=5,exportselection=False)
-    listing.pack(fill='x')
-    photo_view = tk.Label(left)
 
-    files = []
-    def refresh():
-        listing.delete(0,'end')
-        files[:] = [refs/n for n in ('ffface.jfif','ppprofil.jfif') if (refs/n).is_file()]
-        for p in files:
-            listing.insert('end',p.name)
-        if files:
-            index = next((i for i,p in enumerate(files) if p.name == '2001-frontale-studio.jpg'),0)
-            listing.selection_set(index)
-            listing.see(index)
-            show_reference()
-    def show_reference(*_):
-        selected = listing.curselection()
-        if not selected:
-            return
-        path = files[selected[0]]
-        def worker():
-            try:
-                import tempfile, base64
-                with tempfile.TemporaryDirectory(dir=root) as folder:
-                    output = Path(folder)/'reference.png'
-                    run([str(root/'runtime'/'Scripts'/'python.exe'),str(Path(__file__).resolve()),'--photo',str(path),str(output)])
-                    events.put(('reference',base64.b64encode(output.read_bytes()).decode('ascii')))
-            except Exception as exc:
-                events.put('ERREUR référence : '+str(exc))
-        threading.Thread(target=worker,daemon=True).start()
-    listing.bind('<<ListboxSelect>>',show_reference)
-    def add():
-        import shutil
-        for name in filedialog.askopenfilenames(parent=win, filetypes=[('Images','*.jpg *.jpeg *.png *.webp *.jfif')]):
-            p = Path(name)
-            target = refs / p.name
-            if not target.exists(): shutil.copy2(p, target)
-        refresh()
-    tk.Button(left, text='Ajouter les photographies', command=add).pack(fill='x')
-    photo_view.pack(fill='both',expand=True)
-    source = social.path / 'art/social' if social else None
-    if source is None:
-        candidate = Path(__file__).resolve().parent.parent / 'OASIS-SOCIAL' / 'art/social'
-        if (candidate/'Lara20.bin').is_file():
-            source = candidate
-    tk.Label(right, text=str(source or 'Atelier social non installé'), wraplength=430).pack()
-    for suffix in ('bin','face','rig'):
-        p = source / ('Lara20.' + suffix) if source else None
-        tk.Label(right, text=(p.name + ' : ' + str(p.stat().st_size) + ' octets') if p and p.is_file() else 'Lara20.' + suffix + ' absent').pack(anchor='w')
-    log = tk.Text(win, height=6, wrap='word')
-    log.pack(side='bottom', fill='x', padx=8, pady=8, before=panels)
-    def copy_log():
-        win.clipboard_clear()
-        win.clipboard_append(log.get('1.0','end-1c'))
-    tk.Button(win,text='Copier le journal complet',command=copy_log).pack(side='bottom',fill='x',before=log)
-    events = queue.Queue()
-    def run(args):
-        events.put('> ' + subprocess.list2cmdline(args))
-        with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors='replace', creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
-            for line in proc.stdout: events.put(line.rstrip())
-            if proc.wait(): raise RuntimeError('Commande échouée')
-    def bootstrap():
-        try:
-            env = root / 'runtime'
-            python = env / 'Scripts' / 'python.exe'
-            if not python.exists(): run([sys.executable, '-m', 'venv', str(env)])
-            run([str(python), '-m', 'pip', 'install', 'numpy', 'pillow', 'opencv-python', 'mediapipe'])
-            events.put('Dépendances de base installées. Reconstruction et aperçu 3D non encore intégrés.')
-        except Exception as exc: events.put('ERREUR : ' + str(exc))
-    view = tk.Label(right)
-
-    angle = tk.DoubleVar(value=0)
-    busy = False
-    mode = tk.StringVar(value='Lara')
-    morph = tk.DoubleVar(value=0)
-    import tempfile
-    def request():
-        nonlocal busy
-        if busy:
-            return
-        busy = True
-        yaw = angle.get()
-        selected_mode = mode.get()
-        amount = morph.get() / 100
-        win.update_idletasks()
-        width = max(1, view.winfo_width())
-        height = max(1, view.winfo_height())
-        def worker():
-            try:
-                python = root / 'runtime' / 'Scripts' / 'python.exe'
-                if not python.is_file():
-                    bootstrap()
-                if source is None and selected_mode=='Lara':
-                    raise RuntimeError('Atelier social non installé')
-                with tempfile.TemporaryDirectory(dir=root) as folder:
-                    output = Path(folder) / 'preview.png'
-                    if selected_mode in ('FLAME','FLAME512'):
-                        mesh=Path(folder)/'canonical.obj'
-                        from pathlib import PureWindowsPath
-                        wp=PureWindowsPath(mesh)
-                        linux='/mnt/'+wp.drive[0].lower()+'/'+ '/'.join(wp.parts[1:])
-                        code='from pathlib import Path; import sys,trimesh,numpy as np; p=Path.home()/".local/share/oasis-pixel3dmm/tracking/input_nV1_noPho_noMICA_uv2000.0_n2000.0/mesh/canonical.ply"; m=trimesh.load(p,process=False); assert len(m.vertices) and len(m.faces) and np.isfinite(m.vertices).all(); m.export(sys.argv[1]); print("FLAME canonical:",len(m.vertices),len(m.faces))'
-                        if selected_mode=='FLAME512':
-                            code=code.replace('/tracking/','/tracking-512/')
-                        import shlex
-                        cmd='exec "$HOME/.local/share/oasis-pixel3dmm/runtime/bin/python" -c '+shlex.quote(code)+' '+shlex.quote(linux)
-                        run(['wsl.exe','-d','Ubuntu','--','bash','-lc',cmd])
-                        run([str(python),'-u',str(Path(__file__).resolve()),'--flame-mesh',str(mesh),str(output),str(yaw),str(width),str(height)])
-                    elif selected_mode=='MICA':
-                        mesh=root/'mica/MICA/demo/oasis-output/2001-frontale-studio/mesh.obj'
-                        run([str(python),'-u',str(Path(__file__).resolve()),'--mica-mesh',str(mesh),str(output),str(yaw),str(width),str(height)])
-                    elif amount:
-                        run([str(python),'-u',str(Path(__file__).resolve()),'--sculpt',str(source),str(refs),str(root/'analysis'),str(output),str(yaw),str(width),str(height),str(amount)])
-                    else:
-                        run([str(python), '-u', str(Path(__file__).resolve()), '--mesh', str(source), str(output), str(yaw), str(width), str(height)])
-                    import base64
-                    events.put(('image', base64.b64encode(output.read_bytes()).decode('ascii')))
-            except Exception as exc:
-                events.put('ERREUR aperçu : ' + str(exc))
-            finally:
-                events.put(('done', yaw))
-        threading.Thread(target=worker,daemon=True).start()
-    tk.Radiobutton(right,text='FLAME multivue — mesh canonique',variable=mode,value='FLAME',command=request).pack(anchor='w')
-    tk.Radiobutton(right,text='FLAME multivue — 512 × 512',variable=mode,value='FLAME512',command=request).pack(anchor='w')
-    tk.Radiobutton(right,text='Mesh Lara original / expérimental',variable=mode,value='Lara',command=request).pack(anchor='w')
-    tk.Scale(right,from_=-180,to=180,orient='horizontal',variable=angle,label='Rotation (degrés)').pack(fill='x')
-    tk.Scale(right,from_=0,to=100,orient='horizontal',variable=morph,label='Morphologie expérimentale (%)').pack(fill='x')
-    tk.Button(right,text='Afficher / actualiser',command=request).pack(fill='x')
-    def analyze():
-        def worker():
-            try:
-                run([str(root/'runtime'/'Scripts'/'python.exe'),'-u',str(Path(__file__).resolve()),'--analyze',str(source),str(refs),str(root/'analysis')])
-                events.put('Analyse terminée : '+str(root/'analysis'))
-            except Exception as exc:
-                events.put('ERREUR analyse : '+str(exc))
-        threading.Thread(target=worker,daemon=True).start()
-    tk.Button(right,text='Analyser toutes les vues',command=analyze).pack(fill='x')
-    def prepare_mica():
-        mica_button.configure(state='disabled')
-        def worker():
-            try:
-                import shutil
-                folder = root/'mica'
-                checkout = folder/'MICA'
-                folder.mkdir(exist_ok=True)
-                if not checkout.exists():
-                    run(['git','clone','https://github.com/Zielon/MICA.git',str(checkout)])
-                if not (checkout/'environment.yml').is_file():
-                    raise RuntimeError('Dépôt MICA incomplet')
-                events.put('MICA source : '+str(checkout))
-                conda = shutil.which('conda') or shutil.which('conda.exe')
-                events.put('Conda : '+str(conda or 'absent du PATH'))
-                events.put('Runtime MediaPipe conservé : '+str(root/'runtime'))
-                import zipfile
-                import webbrowser
-                import winreg
-                downloads = Path.home()/'Downloads'
-                try:
-                    with winreg.OpenKey(winreg.HKEY_CURRENT_USER,r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') as key:
-                        downloads = Path(os.path.expandvars(winreg.QueryValueEx(key,'{374DE290-123F-4565-9164-39C4925E467B}')[0]))
-                except OSError:
-                    pass
-                target = checkout/'data/pretrained/FLAME2020/generic_model.pkl'
-                if not target.is_file():
-                    for archive in downloads.glob('*.zip'):
-                        if 'flame' not in archive.name.lower():
-                            continue
-                        try:
-                            with zipfile.ZipFile(archive) as z:
-                                matches = [n for n in z.namelist() if Path(n).name=='generic_model.pkl']
-                                if not matches:
-                                    continue
-                                if '2020' not in archive.name and not any('2020' in n for n in matches):
-                                    events.put('Archive ignorée (version 2020 non confirmée) : '+str(archive))
-                                    continue
-                                target.parent.mkdir(parents=True,exist_ok=True)
-                                with z.open(matches[0]) as src, target.open('wb') as dst:
-                                    shutil.copyfileobj(src,dst)
-                                events.put('FLAME2020 importé : '+str(archive))
-                                break
-                        except Exception as exc:
-                            events.put('ERREUR archive : '+str(exc))
-                    if not target.is_file():
-                        events.put('Télécharger FLAME 2020 (154 MB) dans '+str(downloads)+' puis relancer Préparer MICA.')
-                        webbrowser.open('https://flame.is.tue.mpg.de/')
-                checkpoint = checkout/'data/pretrained/mica.tar'
-                if not checkpoint.is_file() and (downloads/'mica.tar').is_file():
-                    checkpoint.parent.mkdir(parents=True,exist_ok=True)
-                    shutil.copy2(downloads/'mica.tar',checkpoint)
-                    events.put('Checkpoint MICA importé.')
-                if not checkpoint.is_file():
-                    events.put('Checkpoint officiel MICA : https://drive.google.com/file/d/1bYsI_spptzyuFmfLYqYkcJA6GZWZViNt/view')
-                for asset in ('data/pretrained/mica.tar','data/pretrained/FLAME2020/generic_model.pkl'):
-                    path=checkout/asset
-                    events.put(('Présent : ' if path.is_file() else 'Manquant : ')+str(path))
-                events.put('FLAME2020 : https://flame.is.tue.mpg.de/ (compte requis par le fournisseur)')
-                events.put('Instructions officielles : '+str(checkout/'README.md'))
-                if not target.is_file() or not checkpoint.is_file():
-                    raise RuntimeError('FLAME2020 ou mica.tar manquant')
-                script = r'''set -eu
-base="$HOME/.local/share/oasis-mica"
-mkdir -p "$base"
-cd "$base"
-if [ ! -x "$base/conda/bin/conda" ]; then
-    curl -fL https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -o miniconda.sh
-    bash miniconda.sh -b -p "$base/conda"
-fi
-conda="$base/conda/bin/conda"
-export CONDA_PLUGINS_AUTO_ACCEPT_TOS=yes
-if [ ! -x "$base/runtime/bin/python" ]; then
-    "$conda" create -y -p "$base/runtime" --override-channels -c conda-forge python=3.10 pip
-fi
-python="$base/runtime/bin/python"
-if ! "$python" -c 'import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))'; then
-    "$python" -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
-fi
-"$python" -c 'import torch; print(torch.__version__,torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))'
-'''
-                events.put('Installation du runtime MICA isolé dans Ubuntu WSL2')
-                import shlex
-                def linux_path(path):
-                    # Forward slashes survive WSL's Windows argument translation.
-                    from pathlib import PureWindowsPath
-                    p = PureWindowsPath(path)
-                    if not p.drive or not p.is_absolute():
-                        raise ValueError('Chemin Windows absolu requis : '+str(path))
-                    return '/mnt/'+p.drive[0].lower()+'/'+ '/'.join(p.parts[1:])
-                script += '\ncheckout='+shlex.quote(linux_path(checkout))+'\nrefs='+shlex.quote(linux_path(refs))+'\n'
-                script += r'''
-test -d "$checkout" || { echo "Dossier MICA inaccessible : $checkout"; exit 1; }
-test -d "$refs" || { echo "Références inaccessibles : $refs"; exit 1; }
-cd "$checkout"
-mkdir -p data/FLAME2020
-cp -n data/pretrained/FLAME2020/generic_model.pkl data/FLAME2020/generic_model.pkl
-if [ ! -f "$base/mica-deps-ready" ]; then
-    "$python" -m pip install 'numpy<2' 'opencv-python-headless<4.12' scipy scikit-image trimesh loguru tqdm yacs easydict face-alignment onnxruntime insightface gdown matplotlib albumentations prettytable tensorboard chumpy --no-build-isolation
-    touch "$base/mica-deps-ready"
-fi
-models="$HOME/.insightface/models"
-mkdir -p "$models/antelopev2"
-if ! find "$models/antelopev2" -name '*.onnx' | grep -q .; then
-    if [ ! -s "$base/antelopev2.zip" ]; then
-        "$base/runtime/bin/gdown" 16PWKI_RjjbE4_kqpElG-YFqe8FpXjads -O "$base/antelopev2.zip"
-    fi
-    "$python" -m zipfile -e "$base/antelopev2.zip" "$models/antelopev2"
-fi
-"$python" - <<'PY'
-from pathlib import Path
+"""OASIS face laboratory: independent views, reproducible Pixel3DMM experiments."""
+from pathlib import Path, PureWindowsPath
+import base64
+import hashlib
+import json
+import math
+import os
+import queue
+import re
+import shlex
 import shutil
-root=Path.home()/'.insightface/models/antelopev2'
-for p in list(root.rglob('*.onnx')):
-    if p.parent != root and not (root/p.name).exists():
-        shutil.move(str(p),str(root/p.name))
-print('ONNX:', [p.name for p in root.glob('*.onnx')],flush=True)
-PY
-# Restore exact upstream bytes, bypassing Windows Git autocrlf.
-git show HEAD:data/FLAME2020/FLAME_masks/FLAME_masks.pkl > data/FLAME2020/FLAME_masks/FLAME_masks.pkl
-"$python" - <<'PY'
-import pickle
-from pathlib import Path
-import numpy as np
-# Chumpy 0.70 uses aliases removed in NumPy 1.24.
-for name, value in dict(bool=bool,int=int,float=float,complex=complex,object=object,str=str,unicode=str).items():
-    if name not in np.__dict__:
-        setattr(np,name,value)
-p=Path('data/FLAME2020/FLAME_masks/FLAME_masks.pkl')
-with p.open('rb') as f:
-    masks=pickle.load(f,encoding='latin1')
-print('FLAME masks validated:',list(masks),flush=True)
-PY
-mkdir -p "$base/input"
-cp "$refs/2001-frontale-studio.jpg" "$base/input/"
-# Official demo, CPU ONNX detector with CUDA PyTorch reconstruction.
-"$python" -u - "$base/input" "$checkout/demo/oasis-output" "$base/arcface" <<'PY'
+import subprocess
 import sys
-import runpy
-import numpy as np
-for name, value in dict(bool=bool,int=int,float=float,complex=complex,object=object,str=str,unicode=str).items():
-    if name not in np.__dict__:
-        setattr(np,name,value)
-import chumpy
-import torch
-# MICA's original checkpoint loader predates the weights_only default.
-# Limit legacy loading to the official local checkpoint in this process.
-original_load = torch.load
-from pathlib import Path
-checkpoint = Path('data/pretrained/mica.tar').resolve()
-def load_local(file, *args, **kwargs):
-    if isinstance(file,(str,Path)) and Path(file).resolve()==checkpoint:
-        kwargs.setdefault('weights_only',False)
-    return original_load(file,*args,**kwargs)
-torch.load=load_local
-sys.argv=['demo.py','-i',sys.argv[1],'-o',sys.argv[2],'-a',sys.argv[3]]
-runpy.run_path('demo.py',run_name='__main__')
-PY
-test -s "$checkout/demo/oasis-output/2001-frontale-studio/mesh.ply"
-echo "MICA mesh exported"
-'''
-                # Pass shell source over stdin, not through Windows command-line quoting.
-                args = ['wsl.exe','-d','Ubuntu','--','bash','-s']
-                events.put('> '+subprocess.list2cmdline(args)+' (script via stdin)')
-                with subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
-                    proc.stdin.write(script.encode('utf-8'))
-                    proc.stdin.close()
-                    for line in proc.stdout:
-                        events.put(line.decode('utf-8',errors='replace').rstrip())
-                    if proc.wait():
-                        raise RuntimeError(f'WSL exit {proc.returncode}')
-                events.put('MICA : commande officielle terminée, mesh PLY présent.')
-                events.put('MICA : résultat dans demo/oasis-output.')
-            except Exception as exc:
-                events.put('ERREUR MICA : '+str(exc))
-            finally:
-                events.put(('mica-ready',None))
-        threading.Thread(target=worker,daemon=True).start()
-    mica_button = tk.Button(right,text='Préparer MICA (runtime séparé)',command=prepare_mica)
-    mica_button.pack(fill='x')
-    def prepare_pixel():
-        pixel_button.configure(state='disabled')
-        def worker():
-            try:
-                python=root/'runtime/Scripts/python.exe'
-                inputs=root/'pixel3dmm/input'
-                inputs.mkdir(parents=True,exist_ok=True)
-                for name in ('ffface','ppprofil'):
-                    photo=refs/(name+'.jfif')
-                    if not photo.is_file(): raise FileNotFoundError(photo)
-                    run([str(python),'-c','from PIL import Image,ImageOps; import sys; ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB").save(sys.argv[2])',str(photo),str(inputs/(name+'.png'))])
-                import shutil
-                archives=root/'pixel3dmm'
-                for name in ('FLAME2020.zip','FLAME2023.zip'):
-                    src=Path.home()/'Downloads'/name
-                    dst=archives/name
-                    if src.is_file() and not dst.is_file(): shutil.copy2(src,dst)
-                    if not dst.is_file(): raise FileNotFoundError(src)
-                import shlex
-                from pathlib import PureWindowsPath
-                wp=PureWindowsPath(archives)
-                linux='/mnt/'+wp.drive[0].lower()+'/'+ '/'.join(wp.parts[1:])
-                script = "archives="+shlex.quote(linux)+"\n"+"""set -eu
+import tempfile
+import threading
+import time
+import urllib.request
+
+UPSTREAM = 'https://github.com/SimonGiebenhain/pixel3dmm/blob/fcd1fa973c7715b02a8948dfc679dff53cf85924/configs/tracking.yaml'
+GALLERY = 'https://www.tombraiderchronicles.com/trmovie/aj_tr1_01.html'
+STEM = 'https://www.tombraiderchronicles.com/images/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot-'
+CELEB = 'https://celebmafia.com/angelina-jolie-lara-croft-tomb-raider-promoshoot-2001-2704420/'
+CELEB_STEM = 'https://celebmafia.com/wp-content/uploads/2021/02/angelina-jolie-lara-croft-tomb-raider-promoshoot-2001-'
+# Same published 2001 promotional gallery; two studio setups, not a calibrated scan.
+# Alternate URLs are the same pose, checked against the published gallery.
+PACK = [
+    ('01-face.jpg', 'Face — tenue grise', STEM+'10.jpg', GALLERY, None),
+    ('02-oblique.jpg', 'Léger oblique — tenue grise', STEM+'9.jpg', GALLERY, None),
+    ('03-profil.jpg', 'Profil — tenue noire', CELEB_STEM+'4.jpg', CELEB, STEM+'6.jpg'),
+    ('04-oblique-noir.jpg', 'Oblique — tenue noire', CELEB_STEM+'9.jpg', CELEB, STEM+'5.jpg'),
+    ('05-plongee.jpg', 'Face inclinée — tenue noire', STEM+'1.jpg', GALLERY, None),
+    ('06-epaule.jpg', 'Trois-quarts par-dessus épaule', 'https://p2.trrsf.com/image/fget/cf/1200/1600/middle/images.terra.com/2023/04/20/1508299228-c3173d737766bd255fbacac73d2ae876.jpg', 'https://www.terra.com.br/diversao/entre-telas/filmes/angelina-jolie-nao-ficou-satisfeita-com-o-primeiro-tomb-raider-entenda%2C1b0d9f446320fe16ada8f4962d4a3d1beeugtzbw.html', STEM+'2.jpg'),
+    ('07-face-distance.jpg', 'Face à distance — tenue noire', CELEB_STEM+'3.jpg', CELEB, STEM+'7.jpg'),
+]
+# Existing OASIS settings and the upstream YAML; no newly invented numerical fitting values.
+DEFAULTS = dict(size=512, iters=100, global_iters=1500, batch_size=2,
+                uv_map_super=2000.0, normal_super=2000.0, sil_super=1000.0,
+                w_shape=0.01, w_shape_general=0.001, w_exp=0.1,
+                delta_n=0.33, normal_mask_ksize=13, early_stopping_delta=5.0,
+                global_camera=True, extra_cam_steps=False, big_normal_mask=False,
+                no_lm=False, use_mouth_lmk=False, occ_filter=True,
+                draw_uv_corresp=True)
+PRESETS = {
+    'OASIS 512 (actuel)': {},
+    'OASIS 256': {'size':256},
+    '512 — convergence amont': {'iters':500, 'global_iters':5000},
+    '512 — caméras indépendantes': {'global_camera':False},
+    '512 — poids amont': {'uv_map_super':2000.0, 'normal_super':1000.0,
+                         'sil_super':500.0, 'w_shape':0.2,'w_shape_general':0.05,
+                         'w_exp':0.05,'iters':200,'global_iters':5000},
+}
+NUMBERS = [
+    ('size','Résolution du rendu'), ('iters','Itérations par vue'),
+    ('global_iters','Itérations globales'), ('batch_size','Vues par lot GPU'),
+    ('normal_super','Poids des normales (relief)'), ('uv_map_super','Poids UV'),
+    ('sil_super','Poids de silhouette'), ('w_shape','Régularisation de forme'),
+    ('w_shape_general','Régularisation générale'), ('w_exp','Régularisation expression'),
+    ('delta_n','Seuil de rejet normales'), ('normal_mask_ksize','Noyau du masque normales'),
+    ('early_stopping_delta','Seuil arrêt anticipé'),
+]
+FLAGS = [
+    ('global_camera','Caméra commune aux photos'),
+    ('extra_cam_steps','Étapes caméra supplémentaires'),
+    ('big_normal_mask','Normales : inclure oreilles et cou'),
+    ('no_lm','Désactiver les repères 2D'),
+    ('use_mouth_lmk','Utiliser les repères de bouche'),
+    ('occ_filter','Filtrer les occultations'),
+    ('draw_uv_corresp','Exporter les cartes d’erreur dans la vidéo'),
+]
+
+def linux_path(path):
+    p = PureWindowsPath(path)
+    if not p.is_absolute() or not p.drive or len(p.drive)!=2:
+        raise ValueError('Chemin Windows absolu requis : '+str(path))
+    return '/mnt/'+p.drive[0].lower()+'/'+'/'.join(p.parts[1:])
+
+def settings_from(raw, count):
+    result = {}
+    for key, default in DEFAULTS.items():
+        value = raw[key]
+        if isinstance(default,bool):
+            result[key] = bool(value)
+        elif isinstance(default,int):
+            result[key] = int(value)
+        else:
+            result[key] = float(value)
+            if not math.isfinite(result[key]):
+                raise ValueError(key+' : valeur non finie')
+        if not isinstance(default,bool) and result[key] < 0:
+            raise ValueError(key+' : valeur négative')
+    if result['size'] not in (256,512):
+        raise ValueError('Résolution : 256 ou 512')
+    for key in ('iters','global_iters','batch_size','normal_mask_ksize'):
+        if result[key] < 1: raise ValueError(key+' doit être positif')
+    if result['normal_mask_ksize'] % 2 != 1:
+        raise ValueError('Le noyau de masque doit être impair')
+    if count < 2:
+        raise ValueError('Sélectionner au moins deux photographies distinctes')
+    if result['batch_size'] > count:
+        raise ValueError('Le lot GPU ne peut dépasser le nombre de vues incluses')
+    return result
+
+def tracking_args(settings):
+    fixed = dict(video_name='input', num_views=1, include_neck=False,
+                 use_flame2023=True, ignore_mica=True, is_discontinuous=True,
+                 save_meshes=True, delete_preprocessing=False)
+    args = {**fixed, **settings}
+    args['image_size'] = '[{0},{0}]'.format(settings['size'])
+    return ' '.join(shlex.quote(f'{k}={v}') for k,v in args.items())
+
+def json_write(path,data):
+    path.parent.mkdir(parents=True,exist_ok=True)
+    tmp = path.with_suffix(path.suffix+'.tmp')
+    tmp.write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding='utf-8')
+    tmp.replace(path)
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+def make_dataset(files):
+    records = [{'name':p.name,'sha256':sha(p)} for p in files]
+    if len({i['sha256'] for i in records}) != len(records):
+        raise ValueError('Photographies identiques dans la sélection')
+    # Crop algorithm/cache schema, not a fitting constant.
+    key = hashlib.sha256(json.dumps(['individual-crop-v1',records],sort_keys=True).encode()).hexdigest()
+    return key,records
+
+WSL = ['wsl.exe','-d','Ubuntu','--','bash','-s']
+BASE = r'''set -eu
 base="$HOME/.local/share/oasis-pixel3dmm"
-mkdir -p "$base"
-if [ ! -d "$base/source/.git" ]; then
-    git clone https://github.com/SimonGiebenhain/pixel3dmm.git "$base/source"
-fi
+python="$base/runtime/bin/python"
+export PIXEL3DMM_CODE_BASE="$base/source"
+export WANDB_MODE=disabled MPLBACKEND=Agg PYTHONUNBUFFERED=1
+export PATH="$base/runtime/bin:$PATH"
+test -x "$python" || { echo "Runtime Pixel3DMM absent. Voir Réglages > Maintenance."; exit 1; }
 cd "$base/source"
 git rev-parse HEAD
-test -f scripts/track.py
-test -f scripts/run_preprocessing.py
-test -f scripts/network_inference.py
-echo 'Pixel3DMM source ready'
-conda="$HOME/.local/share/oasis-mica/conda/bin/conda"
-if [ ! -x "$base/runtime/bin/python" ]; then
-    "$conda" create -y -p "$base/runtime" --override-channels -c conda-forge python=3.10 pip
-fi
-python="$base/runtime/bin/python"
-if ! "$python" -c 'import torch; assert torch.cuda.is_available(); print(torch.ones(1,device="cuda"))'; then
-    "$python" -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
-fi
-"$python" -c 'import torch; print(torch.__version__,torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))'
-if [ ! -x "$base/runtime/bin/nvcc" ]; then
-    "$conda" install -y -p "$base/runtime" --override-channels -c nvidia/label/cuda-12.8.1 -c conda-forge cuda-toolkit
-fi
-export CUDA_HOME="$base/runtime"
-export PATH="$CUDA_HOME/bin:$PATH"
-export TORCH_CUDA_ARCH_LIST="12.0"
-nvcc --version
-for version in FLAME2020 FLAME2023; do
-    dest="$base/source/src/pixel3dmm/preprocessing/MICA/data/$version"
-    mkdir -p "$dest"
-    "$python" -m zipfile -e "$archives/$version.zip" "$dest"
-done
-mask="$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2020/FLAME_masks/FLAME_masks.pkl"
-mkdir -p "$(dirname "$mask")"
-if [ ! -s "$mask" ]; then
-    git -C "$archives/../mica/MICA" show HEAD:data/FLAME2020/FLAME_masks/FLAME_masks.pkl > "$mask.tmp"
-    mv "$mask.tmp" "$mask"
-fi
-"$python" -c 'import numpy as np,sys; print("FLAME masks validated:",list(np.load(sys.argv[1],allow_pickle=True,encoding="latin1")))' "$mask"
-"$python" - "$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2023" "$archives/FLAME2023.zip" <<'FLAME_ASSET_PY'
+'''
+# The upstream runner uses static_crop=True, i.e. one shared bbox for all frames.
+# Run the exact single-image crop independently, merge files by index afterward.
+PIPELINE = r'''
+export PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed-experiments/$dataset"
+export PIXEL3DMM_TRACKING_OUTPUT="$base/tracking-experiments/$run_id"
+mkdir -p "$PIXEL3DMM_PREPROCESSED_DATA" "$PIXEL3DMM_TRACKING_OUTPUT"
+echo "OASIS_STAGE|Vérification du cache et des composants"
+"$python" - "$input_dir" "$export_dir" "$count" <<'OASIS_PREP'
+import os, sys, subprocess, shutil, hashlib
 from pathlib import Path
-import sys, shutil, zipfile
-root = Path(sys.argv[1])
-target = root / "flame2023_no_jaw.pkl"
-if not target.is_file():
-    matches = list(root.rglob(target.name))
-    if len(matches) == 1:
-        shutil.copy2(matches[0], target)
-    else:
-        with zipfile.ZipFile(sys.argv[2]) as archive:
-            print("FLAME2023 archive contents:", archive.namelist(), flush=True)
-        raise RuntimeError("Expected official flame2023_no_jaw.pkl missing or ambiguous")
-print("FLAME2023 model located:", target, flush=True)
-FLAME_ASSET_PY
-"$python" - "$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2020" "$archives/../mica/MICA/data/FLAME2020" <<'FLAME2020_ASSETS_PY'
-from pathlib import Path
-import sys, shutil
+from PIL import Image
 import numpy as np
-root, previous = map(Path, sys.argv[1:])
-for name in ("landmark_embedding.npy", "head_template.obj", "generic_model.pkl"):
-    target = root / name
-    if not target.is_file():
-        matches = list(root.rglob(name))
-        if len(matches) == 1:
-            shutil.copy2(matches[0], target)
-        elif not matches and (previous / name).is_file():
-            shutil.copy2(previous / name, target)
-        else:
-            raise RuntimeError("Missing or ambiguous FLAME asset: " + name)
-    if name.endswith(".npy"):
-        np.load(target, allow_pickle=True, encoding="latin1")
-    print("FLAME asset verified:", target, flush=True)
-FLAME2020_ASSETS_PY
-echo 'FLAME archives extracted'
-cd "$base/source"
-if ! "$base/runtime/bin/x86_64-conda-linux-gnu-g++" -dumpversion | grep -q '^13'; then
-    "$conda" install -y -p "$base/runtime" --override-channels -c nvidia/label/cuda-12.8.1 -c conda-forge 'gcc_linux-64=13' 'gxx_linux-64=13'
-fi
-export FORCE_CUDA=1
-export CC="$base/runtime/bin/x86_64-conda-linux-gnu-gcc"
-export CXX="$base/runtime/bin/x86_64-conda-linux-gnu-g++"
-export CUDAHOSTCXX="$CXX"
-cuda_header=$(find "$CUDA_HOME/targets" -name cuda_runtime_api.h -print -quit)
-test -n "$cuda_header"
-cuda_inc=$(dirname "$cuda_header")
-cuda_lib=$(dirname "$cuda_inc")/lib
-export CPATH="$cuda_inc:$CUDA_HOME/include${CPATH:+:$CPATH}"
-export LIBRARY_PATH="$cuda_lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
-torch_lib=$("$python" -c 'import torch; from pathlib import Path; print(Path(torch.__file__).parent / "lib")')
-export LD_LIBRARY_PATH="$torch_lib:$cuda_lib:$CUDA_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-printf '#include <cuda_runtime_api.h>\\n#include <cublas_v2.h>\\n#include <cusparse.h>\\n' | "$CXX" -x c++ -E - >/dev/null
-echo "CUDA headers verified: $cuda_inc"
-
-"$CXX" --version
-"$python" -m pip install ninja wheel packaging 'numpy==1.23.5' 'opencv-python<4.12' 'opencv-python-headless<4.12'
-if ! "$python" -c 'import torch; from pytorch3d import _C'; then
-    "$python" -m pip install --no-build-isolation 'git+https://github.com/facebookresearch/pytorch3d.git@stable'
-fi
-if ! "$python" -c 'import nvdiffrast.torch'; then
-    "$python" -m pip install --no-build-isolation 'git+https://github.com/NVlabs/nvdiffrast.git'
-fi
-"$python" -c 'import torch; from pytorch3d import _C; import nvdiffrast.torch as dr; print("Extensions imported"); dr.RasterizeCudaContext(); print("CUDA rasterizer ready")'
-export PIP_CONSTRAINT="$base/constraints.txt"
-printf 'numpy==1.23.5\\nopencv-python<4.12\\nopencv-python-headless<4.12\\n' > "$PIP_CONSTRAINT"
-sed 's/^numpy==1.23$/numpy==1.23.5/; /^chumpy$/d' requirements.txt > "$base/requirements.txt"
-"$python" -m pip install -r "$base/requirements.txt" gdown
-"$python" -m pip install --no-build-isolation chumpy
-"$python" -m pip install --no-deps -e .
-pre="$base/source/src/pixel3dmm/preprocessing"
-cd "$pre"
-if [ ! -d facer/.git ]; then git clone https://github.com/FacePerceiver/facer.git; fi
-cp replacement_code/farl.py facer/facer/face_parsing/farl.py
-cp replacement_code/facer_transform.py facer/facer/transform.py
-"$python" -m pip install -e facer
-if [ ! -d PIPNet/.git ]; then git clone https://github.com/jhb86253817/PIPNet.git; fi
-cd PIPNet/FaceBoxesV2/utils
-"$python" -m pip install "Cython<3"
-PATH="$base/runtime/bin:$PATH" sh make.sh
-cd ../..
-weights="snapshots/WFLW/pip_32_16_60_r18_l2_l1_10_1_nb10"
-mkdir -p "$weights"
-if [ ! -s "$weights/epoch59.pth" ]; then "$python" -m gdown 1nVkaSbxy3NeqblwMTGvLg4nF49cI_99C -O "$weights/epoch59.pth"; fi
-cd "$base/source"
-mkdir -p pretrained_weights
-if [ ! -s pretrained_weights/uv.ckpt ]; then "$python" -m gdown 1SDV_8_qWTe__rX_8e4Fi-BE3aES0YzJY -O pretrained_weights/uv.ckpt; fi
-if [ ! -s pretrained_weights/normals.ckpt ]; then "$python" -m gdown 1KYYlpN-KGrYMVcAOT22NkVQC0UAfycMD -O pretrained_weights/normals.ckpt; fi
-echo 'Pixel3DMM preprocessing dependencies and weights ready'
-export PIXEL3DMM_CODE_BASE="$base/source"
-export PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed"
-export PIXEL3DMM_TRACKING_OUTPUT="$base/tracking"
-export WANDB_MODE=disabled
-export MPLBACKEND=Agg
-mkdir -p "$base/preprocessed" "$base/tracking"
-cd "$base/source"
-"$python" -m pip install "scipy==1.13.1"
-"$python" -c "from scipy.integrate import simps; print('PIPNet scipy API ready')"
-"$python" scripts/run_cropping.py --video-or-images-path "$archives/input"
-"$python" scripts/run_facer_segmentation.py --video-name input
-for folder in cropped seg_og; do
-    test "$(find "$base/preprocessed/input/$folder" -maxdepth 1 -type f | wc -l)" -eq 2
-done
-for prediction in normals uv_map; do
-    "$python" - "$prediction" <<'PIXEL_INFERENCE_PY'
-import sys, runpy
+source, export = map(Path,sys.argv[1:3])
+n = int(sys.argv[3])
+pre = Path(os.environ['PIXEL3DMM_PREPROCESSED_DATA'])
+data = pre/'input'
+# Different runtime/source code must not silently reuse stale predictions.
+fingerprint = hashlib.sha256()
+for p in ('scripts/run_cropping.py','scripts/run_facer_segmentation.py','scripts/network_inference.py',
+          'src/pixel3dmm/preprocessing/pipnet_utils.py'):
+    fingerprint.update(Path(p).read_bytes())
+stamp = fingerprint.hexdigest()
+files = sorted(source.glob('*.png'))
+assert len(files)==n, f'Entrée incomplète : {len(files)}/{n}'
+expected = [f'{i:05d}' for i in range(n)]
+def complete(folder,ext):
+    for f in expected:
+        p = data/folder/(f+ext)
+        if not p.is_file() or not p.stat().st_size:
+            return False
+        try:
+            with Image.open(p) as im: im.verify()
+        except Exception:
+            return False
+    return True
+def stage(msg): print('OASIS_STAGE|'+msg,flush=True)
+def call(*args): subprocess.run([sys.executable,'-u',*args],check=True)
+marker=pre/'ready.txt'
+if not (marker.is_file() and marker.read_text()==stamp and all(complete(f,e) for f,e in
+        [('cropped','.jpg'),('seg_og','.png'),('p3dmm/normals','.png'),('p3dmm/uv_map','.png')])):
+    # Incomplete caches can make upstream skip steps based purely on file count.
+    marker.unlink(missing_ok=True)
+    for path in [data,pre/'single',*[pre/f'view{i:05d}' for i in range(n)]]:
+        if path.exists(): shutil.rmtree(path)
+    single=pre/'single'
+    for i, src in enumerate(files):
+        stage(f'Recadrage individuel : vue {i+1}/{n}')
+        # Single directory, same name as upstream dataset output. Separate temporary root.
+        inp=single/'originals'/f'view{i:05d}'
+        inp.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(src,inp/'photo.png')
+        # No landmarks may be returned for a real profile. Only the specific final
+        # empty-stack error is tolerated, provided the crop actually exists.
+        wrapper = """import runpy,sys; from pathlib import Path
+from pixel3dmm import env_paths
+p=Path(sys.argv[1])
+sys.argv=['scripts/run_cropping.py','--video-or-images-path',str(p)]
+try:
+    runpy.run_path(sys.argv[0],run_name='__main__')
+except ValueError as e:
+    if str(e)!='need at least one array to stack' or not (Path(env_paths.PREPROCESSED_DATA)/p.name/'cropped/00000.jpg').is_file(): raise
+    print('OASIS : aucun repère PIPNet pour cette vue; le tracker prévoit ce cas.')
+"""
+        call('-c',wrapper,str(inp))
+        view=pre/inp.name
+        for folder,ext,required in [('rgb','.jpg',True),('cropped','.jpg',True),
+                                     ('PIPnet_landmarks','.npy',False),('PIPnet_annotated_images','.jpg',False)]:
+            original=view/folder/('00000'+ext)
+            if original.is_file():
+                dest=data/folder/(expected[i]+ext)
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(original,dest)
+            elif required: raise RuntimeError('Recadrage absent : '+src.name)
+    if not complete('cropped','.jpg'): raise RuntimeError('Recadrages invalides')
+    stage('Segmentation des visages')
+    call('scripts/run_facer_segmentation.py','--video-name','input')
+    if not complete('seg_og','.png'): raise RuntimeError('Segmentation incomplète : '+str([i for i in expected if not (data/'seg_og'/(i+'.png')).is_file()]))
+    for prediction,label in [('normals','Normales — estimation du relief'),('uv_map','Correspondances UV')]:
+        stage(label)
+        wrapper="""import sys, runpy
 from pathlib import Path
 from pixel3dmm.lightning.p3dmm_system import system
-original = system.load_from_checkpoint
-allowed = {Path("pretrained_weights/uv.ckpt").resolve(), Path("pretrained_weights/normals.ckpt").resolve()}
-def load(checkpoint_path, *args, **kwargs):
-    if Path(checkpoint_path).resolve() in allowed:
-        kwargs["weights_only"] = False
-    return original(checkpoint_path, *args, **kwargs)
-system.load_from_checkpoint = staticmethod(load)
-sys.argv = ["scripts/network_inference.py", "model.prediction_type=" + sys.argv[1], "video_name=input"]
-runpy.run_path(sys.argv[0], run_name="__main__")
-PIXEL_INFERENCE_PY
-    test "$(find "$base/preprocessed/input/p3dmm/$prediction" -maxdepth 1 -name '*.png' | wc -l)" -eq 2
-done
-echo 'Both photographs have segmentation, UV and normal predictions'
-"$python" - <<'PIXEL_NO_MICA_PY'
+original=system.load_from_checkpoint
+allowed={Path('pretrained_weights/uv.ckpt').resolve(),Path('pretrained_weights/normals.ckpt').resolve()}
+def load(checkpoint_path,*args,**kwargs):
+    if Path(checkpoint_path).resolve() in allowed: kwargs['weights_only']=False
+    return original(checkpoint_path,*args,**kwargs)
+system.load_from_checkpoint=staticmethod(load)
+sys.argv=['scripts/network_inference.py','model.prediction_type='+sys.argv[1],'video_name=input']
+runpy.run_path(sys.argv[0],run_name='__main__')
+"""
+        call('-c',wrapper,prediction)
+        if not complete('p3dmm/'+prediction,'.png'): raise RuntimeError('Prédictions incomplètes : '+prediction)
+    marker.write_text(stamp)
+else:
+    print('OASIS : réutilisation du cache de prédictions vérifié',flush=True)
+stage('Export des diagnostics')
+diag=export/'diagnostics'
+diag.mkdir(parents=True,exist_ok=True)
+for i in expected:
+    for folder,label,ext in [('cropped','crop','.jpg'),('seg_non_crop_annotations','seg','.png'),
+                            ('p3dmm/normals','normals','.png'),('p3dmm/uv_map','uv','.png'),
+                            ('PIPnet_annotated_images','landmarks','.jpg')]:
+        name=('color_' if label=='seg' else '')+i+ext
+        p=data/folder/name
+        if p.is_file():
+            with Image.open(p) as im: im.convert('RGB').save(diag/(i+'-'+label+'.png'))
+    print('OASIS : vue',i,'repères PIPNet', (data/'PIPnet_landmarks'/(i+'.npy')).is_file(),flush=True)
+OASIS_PREP
+# Validate the neutral initialization patch from the existing installer.
+grep -q 'mica_shape = np.zeros(self.config.num_shape_params' src/pixel3dmm/tracking/tracker.py || {
+    echo "Patch d’initialisation neutre absent; voir Réglages > Maintenance."; exit 1;
+}
+echo "OASIS_STAGE|Optimisation locale et conjointe"
+'''
+EXPORT = r'''
+echo "OASIS_STAGE|Validation et export du mesh final"
+"$python" - "$PIXEL3DMM_TRACKING_OUTPUT" "$result_dir" <<'OASIS_EXPORT'
 from pathlib import Path
-p = Path("src/pixel3dmm/tracking/tracker.py")
-s = p.read_text()
-marker = "        if self.config.ignore_mica:\\n            mica_shape = np.zeros(self.config.num_shape_params, dtype=np.float32)"
-if marker not in s:
-    start = s.index("        mica_folder = f'{DATA_FOLDER}/mica'")
-    end = s.index("        seg = ", start)
-    block = s[start:end].rstrip()
-    s = s[:start] + marker + "\\n        else:\\n" + "\\n".join("    " + line for line in block.splitlines()) + "\\n\\n" + s[end:]
-    compile(s, str(p), "exec")
-    p.write_text(s)
-print("Official ignore_mica neutral initialization enabled without MICA files")
-PIXEL_NO_MICA_PY
-if ! command -v ffmpeg >/dev/null 2>&1; then
-    "$python" -m pip install imageio-ffmpeg
-    ffmpeg_bin=$("$python" -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')
-    ln -sf "$ffmpeg_bin" "$base/runtime/bin/ffmpeg"
-fi
-ffmpeg -version | head -n 1
-find "$base/tracking" -type f | tail -40
-"$python" scripts/track.py video_name=input batch_size=2 iters=100 global_iters=1500 include_neck=False w_exp=0.1 use_mouth_lmk=False w_shape=0.01 w_shape_general=0.001 normal_super=2000.0 sil_super=1000.0 use_flame2023=True ignore_mica=True is_discontinuous=True
-find "$base/tracking" -type f | tail -40
-echo 'Pixel3DMM multiview tracking returned successfully'
+import sys, shutil, trimesh, numpy as np
+src,dst=map(Path,sys.argv[1:])
+meshes=list(src.glob('*/mesh/canonical.ply'))
+assert len(meshes)==1, f'Mesh canonique absent ou ambigu : {meshes}'
+m=trimesh.load(meshes[0],process=False)
+assert len(m.vertices) and len(m.faces) and np.isfinite(m.vertices).all()
+dst.mkdir(parents=True,exist_ok=True)
+m.export(dst/'canonical.obj')
+video=meshes[0].parent.parent/'result.mp4'
+if video.is_file(): shutil.copy2(video,dst/'result.mp4')
+print('OASIS : mesh final vérifié',len(m.vertices),'sommets',len(m.faces),'triangles',flush=True)
+OASIS_EXPORT
+'''
 
+def legacy_export(folder, target):
+    code = r'''from pathlib import Path
+import sys,trimesh,numpy as np
+p=Path.home()/'.local/share/oasis-pixel3dmm'/sys.argv[1]/'input_nV1_noPho_noMICA_uv2000.0_n2000.0/mesh/canonical.ply'
+m=trimesh.load(p,process=False)
+assert len(m.vertices) and len(m.faces) and np.isfinite(m.vertices).all()
+m.export(sys.argv[2])
+'''
+    return BASE+'\n"$python" -c '+shlex.quote(code)+' '+shlex.quote(folder)+' '+shlex.quote(linux_path(target))+'\n'
 
+INSTALL_SCRIPT = 'set -eu\nbase="$HOME/.local/share/oasis-pixel3dmm"\nmkdir -p "$base"\nif [ ! -d "$base/source/.git" ]; then\n    git clone https://github.com/SimonGiebenhain/pixel3dmm.git "$base/source"\nfi\ncd "$base/source"\ngit rev-parse HEAD\ntest -f scripts/track.py\ntest -f scripts/run_preprocessing.py\ntest -f scripts/network_inference.py\necho \'Pixel3DMM source ready\'\nconda="$HOME/.local/share/oasis-mica/conda/bin/conda"\nif [ ! -x "$base/runtime/bin/python" ]; then\n    "$conda" create -y -p "$base/runtime" --override-channels -c conda-forge python=3.10 pip\nfi\npython="$base/runtime/bin/python"\nif ! "$python" -c \'import torch; assert torch.cuda.is_available(); print(torch.ones(1,device="cuda"))\'; then\n    "$python" -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128\nfi\n"$python" -c \'import torch; print(torch.__version__,torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))\'\nif [ ! -x "$base/runtime/bin/nvcc" ]; then\n    "$conda" install -y -p "$base/runtime" --override-channels -c nvidia/label/cuda-12.8.1 -c conda-forge cuda-toolkit\nfi\nexport CUDA_HOME="$base/runtime"\nexport PATH="$CUDA_HOME/bin:$PATH"\nexport TORCH_CUDA_ARCH_LIST="12.0"\nnvcc --version\nfor version in FLAME2020 FLAME2023; do\n    dest="$base/source/src/pixel3dmm/preprocessing/MICA/data/$version"\n    mkdir -p "$dest"\n    "$python" -m zipfile -e "$archives/$version.zip" "$dest"\ndone\nmask="$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2020/FLAME_masks/FLAME_masks.pkl"\nmkdir -p "$(dirname "$mask")"\nif [ ! -s "$mask" ]; then\n    git -C "$archives/../mica/MICA" show HEAD:data/FLAME2020/FLAME_masks/FLAME_masks.pkl > "$mask.tmp"\n    mv "$mask.tmp" "$mask"\nfi\n"$python" -c \'import numpy as np,sys; print("FLAME masks validated:",list(np.load(sys.argv[1],allow_pickle=True,encoding="latin1")))\' "$mask"\n"$python" - "$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2023" "$archives/FLAME2023.zip" <<\'FLAME_ASSET_PY\'\nfrom pathlib import Path\nimport sys, shutil, zipfile\nroot = Path(sys.argv[1])\ntarget = root / "flame2023_no_jaw.pkl"\nif not target.is_file():\n    matches = list(root.rglob(target.name))\n    if len(matches) == 1:\n        shutil.copy2(matches[0], target)\n    else:\n        with zipfile.ZipFile(sys.argv[2]) as archive:\n            print("FLAME2023 archive contents:", archive.namelist(), flush=True)\n        raise RuntimeError("Expected official flame2023_no_jaw.pkl missing or ambiguous")\nprint("FLAME2023 model located:", target, flush=True)\nFLAME_ASSET_PY\n"$python" - "$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2020" "$archives/../mica/MICA/data/FLAME2020" <<\'FLAME2020_ASSETS_PY\'\nfrom pathlib import Path\nimport sys, shutil\nimport numpy as np\nroot, previous = map(Path, sys.argv[1:])\nfor name in ("landmark_embedding.npy", "head_template.obj", "generic_model.pkl"):\n    target = root / name\n    if not target.is_file():\n        matches = list(root.rglob(name))\n        if len(matches) == 1:\n            shutil.copy2(matches[0], target)\n        elif not matches and (previous / name).is_file():\n            shutil.copy2(previous / name, target)\n        else:\n            raise RuntimeError("Missing or ambiguous FLAME asset: " + name)\n    if name.endswith(".npy"):\n        np.load(target, allow_pickle=True, encoding="latin1")\n    print("FLAME asset verified:", target, flush=True)\nFLAME2020_ASSETS_PY\necho \'FLAME archives extracted\'\ncd "$base/source"\nif ! "$base/runtime/bin/x86_64-conda-linux-gnu-g++" -dumpversion | grep -q \'^13\'; then\n    "$conda" install -y -p "$base/runtime" --override-channels -c nvidia/label/cuda-12.8.1 -c conda-forge \'gcc_linux-64=13\' \'gxx_linux-64=13\'\nfi\nexport FORCE_CUDA=1\nexport CC="$base/runtime/bin/x86_64-conda-linux-gnu-gcc"\nexport CXX="$base/runtime/bin/x86_64-conda-linux-gnu-g++"\nexport CUDAHOSTCXX="$CXX"\ncuda_header=$(find "$CUDA_HOME/targets" -name cuda_runtime_api.h -print -quit)\ntest -n "$cuda_header"\ncuda_inc=$(dirname "$cuda_header")\ncuda_lib=$(dirname "$cuda_inc")/lib\nexport CPATH="$cuda_inc:$CUDA_HOME/include${CPATH:+:$CPATH}"\nexport LIBRARY_PATH="$cuda_lib${LIBRARY_PATH:+:$LIBRARY_PATH}"\ntorch_lib=$("$python" -c \'import torch; from pathlib import Path; print(Path(torch.__file__).parent / "lib")\')\nexport LD_LIBRARY_PATH="$torch_lib:$cuda_lib:$CUDA_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nprintf \'#include <cuda_runtime_api.h>\\n#include <cublas_v2.h>\\n#include <cusparse.h>\\n\' | "$CXX" -x c++ -E - >/dev/null\necho "CUDA headers verified: $cuda_inc"\n\n"$CXX" --version\n"$python" -m pip install ninja wheel packaging \'numpy==1.23.5\' \'opencv-python<4.12\' \'opencv-python-headless<4.12\'\nif ! "$python" -c \'import torch; from pytorch3d import _C\'; then\n    "$python" -m pip install --no-build-isolation \'git+https://github.com/facebookresearch/pytorch3d.git@stable\'\nfi\nif ! "$python" -c \'import nvdiffrast.torch\'; then\n    "$python" -m pip install --no-build-isolation \'git+https://github.com/NVlabs/nvdiffrast.git\'\nfi\n"$python" -c \'import torch; from pytorch3d import _C; import nvdiffrast.torch as dr; print("Extensions imported"); dr.RasterizeCudaContext(); print("CUDA rasterizer ready")\'\nexport PIP_CONSTRAINT="$base/constraints.txt"\nprintf \'numpy==1.23.5\\nopencv-python<4.12\\nopencv-python-headless<4.12\\n\' > "$PIP_CONSTRAINT"\nsed \'s/^numpy==1.23$/numpy==1.23.5/; /^chumpy$/d\' requirements.txt > "$base/requirements.txt"\n"$python" -m pip install -r "$base/requirements.txt" gdown\n"$python" -m pip install --no-build-isolation chumpy\n"$python" -m pip install --no-deps -e .\npre="$base/source/src/pixel3dmm/preprocessing"\ncd "$pre"\nif [ ! -d facer/.git ]; then git clone https://github.com/FacePerceiver/facer.git; fi\ncp replacement_code/farl.py facer/facer/face_parsing/farl.py\ncp replacement_code/facer_transform.py facer/facer/transform.py\n"$python" -m pip install -e facer\nif [ ! -d PIPNet/.git ]; then git clone https://github.com/jhb86253817/PIPNet.git; fi\ncd PIPNet/FaceBoxesV2/utils\n"$python" -m pip install "Cython<3"\nPATH="$base/runtime/bin:$PATH" sh make.sh\ncd ../..\nweights="snapshots/WFLW/pip_32_16_60_r18_l2_l1_10_1_nb10"\nmkdir -p "$weights"\nif [ ! -s "$weights/epoch59.pth" ]; then "$python" -m gdown 1nVkaSbxy3NeqblwMTGvLg4nF49cI_99C -O "$weights/epoch59.pth"; fi\ncd "$base/source"\nmkdir -p pretrained_weights\nif [ ! -s pretrained_weights/uv.ckpt ]; then "$python" -m gdown 1SDV_8_qWTe__rX_8e4Fi-BE3aES0YzJY -O pretrained_weights/uv.ckpt; fi\nif [ ! -s pretrained_weights/normals.ckpt ]; then "$python" -m gdown 1KYYlpN-KGrYMVcAOT22NkVQC0UAfycMD -O pretrained_weights/normals.ckpt; fi\necho \'Pixel3DMM preprocessing dependencies and weights ready\'\nexport PIXEL3DMM_CODE_BASE="$base/source"\nexport PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed"\nexport PIXEL3DMM_TRACKING_OUTPUT="$base/tracking"\nexport WANDB_MODE=disabled\nexport MPLBACKEND=Agg\nmkdir -p "$base/preprocessed" "$base/tracking"\ncd "$base/source"\n"$python" -m pip install "scipy==1.13.1"\n"$python" -c "from scipy.integrate import simps; print(\'PIPNet scipy API ready\')"\n"$python" - <<\'PIXEL_NO_MICA_PY\'\nfrom pathlib import Path\np = Path("src/pixel3dmm/tracking/tracker.py")\ns = p.read_text()\nmarker = "        if self.config.ignore_mica:\\n            mica_shape = np.zeros(self.config.num_shape_params, dtype=np.float32)"\nif marker not in s:\n    start = s.index("        mica_folder = f\'{DATA_FOLDER}/mica\'")\n    end = s.index("        seg = ", start)\n    block = s[start:end].rstrip()\n    s = s[:start] + marker + "\\n        else:\\n" + "\\n".join("    " + line for line in block.splitlines()) + "\\n\\n" + s[end:]\n    compile(s, str(p), "exec")\n    p.write_text(s)\nprint("Official ignore_mica neutral initialization enabled without MICA files")\nPIXEL_NO_MICA_PY\nif ! command -v ffmpeg >/dev/null 2>&1; then\n    "$python" -m pip install imageio-ffmpeg\n    ffmpeg_bin=$("$python" -c \'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())\')\n    ln -sf "$ffmpeg_bin" "$base/runtime/bin/ffmpeg"\nfi\nffmpeg -version | head -n 1\n'
 
+def open_window(parent, social):
+    import tkinter as tk
+    from tkinter import ttk, filedialog
+    win=tk.Toplevel(parent)
+    win.title('OASIS · VISAGE | Laboratoire de reconstruction')
+    win.geometry('1280x790')
+    win.minsize(850,560)
+    root=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'OASIS'/'faces'
+    refs=root/'references-2001-v2'
+    runs=root/'experiments'
+    for p in (refs,runs): p.mkdir(parents=True,exist_ok=True)
+    python=root/'runtime'/'Scripts'/'python.exe'
+    tool=Path(__file__).with_name('face_tool.py').resolve()
+    source=Path(social.path)/'art/social' if social else tool.parent.parent/'OASIS-SOCIAL'/'art/social'
+    events=queue.Queue()
+    busy=False
+    started=0
+    stage_text=''
+    log_lines=[]
+    paths=[]
+    excluded=set()
+    run_map={}
+    photo_token=0
+    mesh_token=0
+    mesh_pending=None
+    closed=False
 
+    style=ttk.Style(win)
+    style.configure('FaceTitle.TLabel',font=('Segoe UI',17,'bold'))
+    style.configure('FaceSection.TLabel',font=('Segoe UI',11,'bold'))
+    style.configure('FaceRun.TButton',font=('Segoe UI',11,'bold'),padding=8)
+    win.columnconfigure(0,weight=1)
+    win.rowconfigure(2,weight=1)
+    top=ttk.Frame(win,padding=(12,9)); top.grid(row=0,column=0,sticky='ew')
+    top.columnconfigure(0,weight=1)
+    ttk.Label(top,text='VISAGE',style='FaceTitle.TLabel').grid(row=0,column=0,sticky='w')
+    ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
+    pack_button=ttk.Button(top,text='Pack 2001 · 7 photos',command=lambda:download_pack())
+    pack_button.grid(row=0,column=1,rowspan=2,padx=6)
+    run_button=ttk.Button(top,text='Reconstruire',style='FaceRun.TButton',command=lambda:launch())
+    run_button.grid(row=0,column=2,rowspan=2)
+    banner=tk.Frame(win,bg='#e3eef4',padx=12,pady=7)
+    banner.grid(row=1,column=0,sticky='ew',padx=12,pady=(0,8))
+    banner.columnconfigure(0,weight=1)
+    state=tk.Label(banner,text='PRÊT',bg='#e3eef4',fg='#173a51',font=('Segoe UI',12,'bold'),anchor='w')
+    state.grid(row=0,column=0,sticky='ew')
+    detail=tk.Label(banner,text='Sélectionner vos références et lancer une reconstruction.',bg='#e3eef4',fg='#173a51',anchor='w')
+    detail.grid(row=1,column=0,sticky='ew')
+    progress=ttk.Progressbar(banner,mode='indeterminate',length=150)
+    progress.grid(row=0,column=1,rowspan=2,padx=8)
+    notebook=ttk.Notebook(win); notebook.grid(row=2,column=0,sticky='nsew',padx=12,pady=(0,10))
+    compare=ttk.Frame(notebook,padding=8); settings_tab=ttk.Frame(notebook); logs_tab=ttk.Frame(notebook,padding=8)
+    notebook.add(compare,text='Comparaison')
+    notebook.add(settings_tab,text='Réglages')
+    notebook.add(logs_tab,text='Journal')
+    compare.rowconfigure(0,weight=1)
+    for j in range(3): compare.columnconfigure(j,weight=1,uniform='views')
+    left=ttk.Frame(compare,padding=(0,0,8,0)); left.grid(row=0,column=0,sticky='nsew')
+    left.rowconfigure(4,weight=1); left.columnconfigure(0,weight=1)
+    ttk.Label(left,text='Références actives',style='FaceSection.TLabel').grid(row=0,column=0,sticky='w')
+    tree=ttk.Treeview(left,columns=('use','name'),show='headings',height=7,selectmode='browse')
+    tree.heading('use',text='Incl.'); tree.column('use',width=48,minwidth=44,stretch=False,anchor='center')
+    tree.heading('name',text='Photographie'); tree.column('name',width=170,minwidth=70)
+    tree.grid(row=1,column=0,sticky='ew',pady=(5,3))
+    ref_actions=ttk.Frame(left); ref_actions.grid(row=2,column=0,sticky='ew')
+    add_button=ttk.Button(ref_actions,text='Importer',command=lambda:import_photos())
+    add_button.pack(side='left')
+    toggle_button=ttk.Button(ref_actions,text='Inclure / exclure',command=lambda:toggle_ref())
+    toggle_button.pack(side='left',padx=4)
+    modes=['Photo originale','Recadrage','Segmentation','Normales','UV','Repères']
+    photo_mode=tk.StringVar(value=modes[0])
+    photo_combo=ttk.Combobox(left,textvariable=photo_mode,values=modes,state='readonly')
+    photo_combo.grid(row=3,column=0,sticky='ew',pady=5)
+    photo_canvas=tk.Canvas(left,bg='#202b34',highlightthickness=0)
+    photo_canvas.grid(row=4,column=0,sticky='nsew')
+    selection_info=ttk.Label(left,text='',wraplength=230)
+    selection_info.grid(row=5,column=0,sticky='ew',pady=3)
 
-"""
-                with subprocess.Popen(['wsl.exe','-d','Ubuntu','--','bash','-s'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
-                    proc.stdin.write(script.encode('utf-8'))
-                    proc.stdin.close()
-                    for line in proc.stdout: events.put(line.decode('utf-8',errors='replace').rstrip())
-                    if proc.wait(): raise RuntimeError('WSL exit '+str(proc.returncode))
-                events.put('Pixel3DMM : optimisation multivue exécutée ; vérifier les meshes exportés dans le journal.')
-            except Exception as exc:
-                events.put('ERREUR Pixel3DMM : '+str(exc))
-            finally:
-                events.put(('pixel-ready',None))
-        threading.Thread(target=worker,daemon=True).start()
-    pixel_button=tk.Button(right,text='Préparer FLAME multivue (Pixel3DMM)',command=prepare_pixel)
-    pixel_button.pack(fill='x')
-    def track_512():
-        track512_button.configure(state='disabled')
-        def worker():
-            try:
-                script = """set -eu
-base="$HOME/.local/share/oasis-pixel3dmm"
-export PIXEL3DMM_CODE_BASE="$base/source"
-export PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed"
-export PIXEL3DMM_TRACKING_OUTPUT="$base/tracking-512"
-export WANDB_MODE=disabled
-export MPLBACKEND=Agg
-export PATH="$base/runtime/bin:$PATH"
-mkdir -p "$PIXEL3DMM_TRACKING_OUTPUT"
-cd "$base/source"
-"$base/runtime/bin/python" scripts/track.py video_name=input batch_size=2 iters=100 global_iters=1500 include_neck=False w_exp=0.1 use_mouth_lmk=False w_shape=0.01 w_shape_general=0.001 normal_super=2000.0 sil_super=1000.0 use_flame2023=True ignore_mica=True is_discontinuous=True size=512 'image_size=[512,512]' output_folder="$PIXEL3DMM_TRACKING_OUTPUT"
-test -s "$PIXEL3DMM_TRACKING_OUTPUT/input_nV1_noPho_noMICA_uv2000.0_n2000.0/mesh/canonical.ply"
-"""
-                import shlex
-                with subprocess.Popen(['wsl.exe','-d','Ubuntu','--','bash','-s'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
-                    proc.stdin.write(script.encode('utf-8'))
-                    proc.stdin.close()
-                    for line in proc.stdout:
-                        events.put(line.decode('utf-8',errors='replace').rstrip())
-                    if proc.wait(): raise RuntimeError('WSL exit '+str(proc.returncode))
-                events.put(('track512-done',True))
-            except Exception as exc:
-                events.put('ERREUR FLAME 512 : '+str(exc))
-                events.put(('track512-done',False))
-        threading.Thread(target=worker,daemon=True).start()
-    track512_button=tk.Button(right,text='Reconstruire FLAME 512 (cache)',command=track_512)
-    track512_button.pack(fill='x')
-    def inspect_pixel():
-        import base64
-        dialog = tk.Toplevel(win)
-        dialog.title('Pixel3DMM — prédictions existantes')
-        dialog.geometry(win.geometry())
-        from tkinter import ttk
-        tabs = ttk.Notebook(dialog)
-        tabs.pack(fill='both', expand=True)
-        status = tk.Label(dialog, text='Lecture des fichiers existants…')
-        status.pack(fill='x')
-        def worker():
-            try:
-                code = """from pathlib import Path
-import base64, json, io
-from PIL import Image
-root = Path.home()/'.local/share/oasis-pixel3dmm/preprocessed/input'
-result = []
-for name in ('cropped','seg_og','p3dmm/normals','p3dmm/uv_map'):
-    for p in sorted((root/name).glob('*')):
-        if not p.is_file(): continue
-        try:
-            with Image.open(p) as im:
-                buf = io.BytesIO()
-                im.convert('RGB').save(buf,format='PNG')
-                result.append([name,p.name,im.size,base64.b64encode(buf.getvalue()).decode('ascii')])
-        except OSError: continue
-print(json.dumps(result))
-"""
-                import json
-                result = subprocess.check_output(['wsl.exe','-d','Ubuntu','--','bash','-lc','exec "$HOME/.local/share/oasis-pixel3dmm/runtime/bin/python" -c '+__import__('shlex').quote(code)], creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-                events.put(('inspection', (dialog,tabs,status,json.loads(result))))
-            except Exception as exc:
-                events.put(('inspection-error',(dialog,status,str(exc))))
-        threading.Thread(target=worker,daemon=True).start()
-    tk.Button(right,text='Inspecter Pixel3DMM (cache)',command=inspect_pixel).pack(fill='x')
-    view.pack(fill='both',expand=True)
-    def tick():
+    choices=[]
+    canvases=[]
+    for j,label in enumerate(('Résultat A','Résultat B'),1):
+        panel=ttk.Frame(compare,padding=(4,0,4,0))
+        panel.grid(row=0,column=j,sticky='nsew')
+        panel.columnconfigure(0,weight=1); panel.rowconfigure(2,weight=1)
+        ttk.Label(panel,text=label,style='FaceSection.TLabel').grid(row=0,column=0,sticky='w')
+        var=tk.StringVar(value='Lara originale' if j==1 else 'FLAME 512 — historique')
+        combo=ttk.Combobox(panel,textvariable=var,state='readonly')
+        combo.grid(row=1,column=0,sticky='ew',pady=5)
+        combo.bind('<<ComboboxSelected>>',lambda _e:request_mesh())
+        canvas=tk.Canvas(panel,bg='#203f40',highlightthickness=0)
+        canvas.grid(row=2,column=0,sticky='nsew')
+        canvas.bind('<Configure>',lambda _e:request_mesh())
+        choices.append((var,combo)); canvases.append(canvas)
+    control=ttk.Frame(compare); control.grid(row=1,column=1,columnspan=2,sticky='ew',pady=(8,0))
+    control.columnconfigure(1,weight=1)
+    angle=tk.DoubleVar(value=0); degrees=tk.StringVar(value='0°')
+    ttk.Label(control,text='Rotation commune').grid(row=0,column=0,padx=(0,8))
+    def angle_change(v):
+        degrees.set(f'{float(v):.0f}°')
+        request_mesh()
+    ttk.Scale(control,from_=-180,to=180,variable=angle,command=angle_change).grid(row=0,column=1,sticky='ew')
+    ttk.Label(control,textvariable=degrees,width=6).grid(row=0,column=2)
+    quick=ttk.Frame(control); quick.grid(row=1,column=0,columnspan=3,pady=(4,0))
+    for v in (-90,-45,0,45,90):
+        ttk.Button(quick,text=f'{v}°',width=6,command=lambda a=v:(angle.set(a),angle_change(a))).pack(side='left',padx=2)
+
+    # Scroll settings rather than making controls compete with preview height.
+    settings_tab.columnconfigure(0,weight=1); settings_tab.rowconfigure(0,weight=1)
+    sc=tk.Canvas(settings_tab,highlightthickness=0)
+    sb=ttk.Scrollbar(settings_tab,orient='vertical',command=sc.yview)
+    sc.configure(yscrollcommand=sb.set); sc.grid(row=0,column=0,sticky='nsew'); sb.grid(row=0,column=1,sticky='ns')
+    sf=ttk.Frame(sc,padding=14); item=sc.create_window((0,0),window=sf,anchor='nw')
+    sf.bind('<Configure>',lambda _e:sc.configure(scrollregion=sc.bbox('all')))
+    sc.bind('<Configure>',lambda e:sc.itemconfigure(item,width=e.width))
+    def wheel(e): sc.yview_scroll(-int(e.delta/120),'units')
+    sc.bind('<Enter>',lambda _e:sc.bind_all('<MouseWheel>',wheel))
+    sc.bind('<Leave>',lambda _e:sc.unbind_all('<MouseWheel>'))
+    sf.columnconfigure(1,weight=1)
+    preset=tk.StringVar(value='OASIS 512 (actuel)')
+    ttk.Label(sf,text='Préréglage',style='FaceSection.TLabel').grid(row=0,column=0,sticky='w')
+    pc=ttk.Combobox(sf,textvariable=preset,values=list(PRESETS),state='readonly')
+    pc.grid(row=0,column=1,sticky='ew',padx=8)
+    vars={}
+    settings_widgets=[pc]
+    for i,(key,label) in enumerate(NUMBERS,1):
+        row=i+1
+        ttk.Label(sf,text=label).grid(row=row,column=0,sticky='w',pady=3)
+        var=tk.StringVar(value=str(DEFAULTS[key])); vars[key]=var
+        if key=='size': w=ttk.Combobox(sf,textvariable=var,values=(256,512),state='readonly',width=12)
+        else: w=ttk.Entry(sf,textvariable=var,width=18)
+        w.grid(row=row,column=1,sticky='w',padx=8)
+        settings_widgets.append(w)
+    off=len(NUMBERS)+2
+    ttk.Separator(sf).grid(row=off,column=0,columnspan=2,sticky='ew',pady=8)
+    for i,(key,label) in enumerate(FLAGS,off+1):
+        var=tk.BooleanVar(value=DEFAULTS[key]); vars[key]=var
+        w=ttk.Checkbutton(sf,text=label,variable=var)
+        w.grid(row=i,column=0,columnspan=2,sticky='w',pady=3)
+        settings_widgets.append(w)
+    off+=len(FLAGS)+1
+    ttk.Label(sf,text='Les poids proviennent du test OASIS existant ou de tracking.yaml amont. Le lot GPU reste à 2 par défaut pour isoler les changements.',wraplength=620).grid(row=off,column=0,columnspan=2,sticky='w',pady=7)
+    ttk.Label(sf,text='FLAME 2023 · initialisation neutre · photos discontinues · recadrages indépendants. Les repères sont facultatifs sur un profil.',wraplength=620).grid(row=off+1,column=0,columnspan=2,sticky='w')
+    ttk.Separator(sf).grid(row=off+2,column=0,columnspan=2,sticky='ew',pady=10)
+    ttk.Label(sf,text='Maintenance',style='FaceSection.TLabel').grid(row=off+3,column=0,sticky='w')
+    repair=ttk.Button(sf,text='Ouvrir dossier de travail',command=lambda:os.startfile(root))
+    repair.grid(row=off+3,column=1,sticky='w')
+    setup_button=ttk.Button(sf,text='Réparer le runtime existant',command=lambda:repair_runtime())
+    setup_button.grid(row=off+4,column=1,sticky='w',pady=4)
+    ttk.Label(sf,text='Le runtime WSL installé est réutilisé. Aucune installation pendant les essais. La réparation seule reprend le bootstrap historique.',wraplength=600).grid(row=off+5,column=0,columnspan=2,sticky='w')
+    def apply_preset(_e=None):
+        data={**DEFAULTS,**PRESETS[preset.get()]}
+        for k,v in data.items(): vars[k].set(v if isinstance(v,bool) else str(v))
+    pc.bind('<<ComboboxSelected>>',apply_preset)
+
+    logs_tab.columnconfigure(0,weight=1); logs_tab.rowconfigure(1,weight=1)
+    ttk.Button(logs_tab,text='Copier le journal complet',command=lambda:(win.clipboard_clear(),win.clipboard_append('\n'.join(log_lines)))).grid(row=0,column=0,sticky='w',pady=(0,6))
+    log=tk.Text(logs_tab,wrap='word',font=('Consolas',10),state='disabled')
+    y=ttk.Scrollbar(logs_tab,command=log.yview); log.configure(yscrollcommand=y.set)
+    log.grid(row=1,column=0,sticky='nsew'); y.grid(row=1,column=1,sticky='ns')
+
+    def append(line):
+        log_lines.append(line)
+        log.configure(state='normal'); log.insert('end',line+'\n'); log.see('end'); log.configure(state='disabled')
+    def display(c,data=None,message=None):
+        if data: c.original=tk.PhotoImage(data=data,format='png')
+        else: c.original=None
+        c.message=message
+        fit(c)
+    def fit(c):
+        c.delete('all')
+        w,h=max(1,c.winfo_width()),max(1,c.winfo_height())
+        im=getattr(c,'original',None)
+        if im:
+            factor=max(1,math.ceil(max(im.width()/w,im.height()/h)))
+            c.scaled=im.subsample(factor,factor)
+            c.create_image(w//2,h//2,image=c.scaled)
+        elif getattr(c,'message',None):
+            c.create_text(w//2,h//2,text=c.message,fill='white',width=max(1,w-20),justify='center')
+    photo_canvas.bind('<Configure>',lambda _e:fit(photo_canvas))
+    def stream(args,script=None,log_output=True):
+        if log_output: events.put(('log','> '+subprocess.list2cmdline(args)))
+        with subprocess.Popen(args,stdin=subprocess.PIPE if script is not None else None,
+                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as p:
+            if script is not None:
+                p.stdin.write(script.encode('utf-8')); p.stdin.close()
+            import io
+            for line in io.TextIOWrapper(p.stdout,encoding='utf-8',errors='replace',newline=None):
+                line=line.rstrip()
+                if log_output:
+                    if line.startswith('OASIS_STAGE|'): events.put(('stage',line.split('|',1)[1]))
+                    elif 'STARTING ONLINE TRACKING PHASE' in line: events.put(('stage','Optimisation de chaque vue'))
+                    elif 'STARTING GLOBAL TRACKING PHASE' in line: events.put(('stage','Optimisation globale de l’identité'))
+                    else:
+                        events.put(('log',line))
+                        if '%|' in line or re.search(r'\b\d+/\d+\s*\[',line):
+                            events.put(('progress_text',line[:130]))
+            if p.wait()!=0: raise RuntimeError('Commande échouée (code '+str(p.returncode)+') : '+args[0])
+    def stage(s): events.put(('stage',s))
+    def color_state(title,desc,background,foreground):
+        for w in (banner,state,detail): w.configure(bg=background)
+        for w in (state,detail): w.configure(fg=foreground)
+        state.configure(text=title); detail.configure(text=desc)
+    def set_busy(flag):
         nonlocal busy
-        while not events.empty():
-            event = events.get()
-            if isinstance(event,tuple):
-                if event[0]=='track512-done':
-                    track512_button.configure(state='normal')
-                    if event[1]:
-                        mode.set('FLAME512')
-                        request()
-                elif event[0]=='inspection':
-                    dialog,tabs,status,items = event[1]
-                    if dialog.winfo_exists():
-                        for kind in ('cropped','seg_og','p3dmm/normals','p3dmm/uv_map'):
-                            tab = tk.Frame(tabs)
-                            tabs.add(tab,text=kind)
-                            for _,name,size,data in (item for item in items if item[0]==kind):
-                                panel = tk.Frame(tab)
-                                panel.pack(side='left',fill='both',expand=True)
-                                tk.Label(panel,text=f'{name} — {size[0]} × {size[1]}').pack()
-                                image = tk.PhotoImage(data=data,format='png')
-                                canvas = tk.Canvas(panel)
-                                canvas.pack(fill='both',expand=True)
-                                canvas.image = image
-                                def fit(e,c=canvas,im=image):
-                                    import math
-                                    factor=max(1,math.ceil(max(im.width()/max(1,e.width),im.height()/max(1,e.height))))
-                                    c.scaled=im.subsample(factor,factor)
-                                    c.delete('all')
-                                    c.create_image(e.width//2,e.height//2,image=c.scaled)
-                                canvas.bind('<Configure>',fit)
-                        status.configure(text=f'{len(items)} images lues — aucun recalcul')
-                elif event[0]=='inspection-error':
-                    dialog,status,message=event[1]
-                    if dialog.winfo_exists(): status.configure(text=message)
-                    log.insert('end','ERREUR inspection : '+message+'\n')
-                elif event[0]=='pixel-ready':
-                    pixel_button.configure(state='normal')
-                elif event[0]=='mica-ready':
-                    mica_button.configure(state='normal')
-                elif event[0]=='references':
-                    refresh()
-                elif event[0]=='reference':
-                    photo_view.image = tk.PhotoImage(data=event[1],format='png')
-                    photo_view.configure(image=photo_view.image)
-                elif event[0]=='image':
+        busy=flag
+        for b in (pack_button,run_button,add_button,toggle_button,setup_button): b.configure(state='disabled' if flag else 'normal')
+        for w in settings_widgets:
+            if isinstance(w,ttk.Combobox): w.configure(state='disabled' if flag else 'readonly')
+            else: w.configure(state='disabled' if flag else 'normal')
+    def job(label,fn):
+        nonlocal started,stage_text
+        if busy: return
+        set_busy(True); started=time.monotonic(); stage_text=label
+        color_state('EN COURS — '+label,'Attendre la fin de cette opération.','#fff1cc','#6b4710')
+        progress.start()
+        def worker():
+            try: result=fn(); events.put(('job_done',result))
+            except Exception as exc: events.put(('job_error',str(exc)))
+        threading.Thread(target=worker,daemon=True).start()
+    def repair_runtime():
+        def worker():
+            if not python.is_file():
+                stage('Installation Python Visage')
+                stream([sys.executable,'-m','venv',str(root/'runtime')])
+            stream([str(python),'-m','pip','install','numpy','pillow','opencv-python','mediapipe'])
+            archives=root/'pixel3dmm'; archives.mkdir(exist_ok=True)
+            for name in ('FLAME2020.zip','FLAME2023.zip'):
+                src=Path.home()/'Downloads'/name; dst=archives/name
+                if src.is_file() and not dst.is_file(): shutil.copy2(src,dst)
+                if not dst.is_file(): raise FileNotFoundError('Archive officielle manquante : '+str(dst))
+            stage('Réparation Pixel3DMM / WSL')
+            stream(WSL,'archives='+shlex.quote(linux_path(archives))+'\n'+INSTALL_SCRIPT)
+            return ('pack','Runtime réparé. Aucun résultat historique modifié.')
+        job('Maintenance du runtime',worker)
+    def valid_image(path):
+        stream([str(python),'-c','from PIL import Image; import sys; im=Image.open(sys.argv[1]); im.verify()',str(path)],log_output=False)
+    def download_pack():
+        def worker():
+            if not python.is_file(): raise RuntimeError('Runtime Python Visage absent : '+str(python))
+            for i,(name,label,url,page,fallback) in enumerate(PACK,1):
+                target=refs/name
+                stage(f'Pack 2001 : photo {i}/{len(PACK)}')
+                if target.is_file():
+                    try: valid_image(target); continue
+                    except Exception: target.unlink()
+                error=None
+                for link,ref_page in [(url,page)]+([(fallback,GALLERY)] if fallback else []):
+                    tmp=target.with_suffix('.download')
                     try:
-                        view.image = tk.PhotoImage(data=event[1],format='png')
-                        view.configure(image=view.image)
+                        req=urllib.request.Request(link,headers={'User-Agent':'Mozilla/5.0','Referer':ref_page})
+                        with urllib.request.urlopen(req,timeout=30) as res: tmp.write_bytes(res.read())
+                        valid_image(tmp); tmp.replace(target)
+                        json_write(target.with_suffix('.source.json'),{'page':ref_page,'url':link,'label':label,'rights':'Local research reference; rights not verified'})
+                        error=None; break
                     except Exception as exc:
-                        log.insert('end','ERREUR image : '+str(exc)+'\n')
-                elif event[0]=='done':
-                    busy=False
-            else:
-                log.insert('end',event+'\n')
-            log.see('end')
-        win.after(100,tick)
-    def preload():
-        import urllib.request, urllib.parse, json
-        entries = [
-            ('2001-frontale-studio.jpg','https://www.tombraiderchronicles.com/images/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot-10.jpg','https://www.tombraiderchronicles.com/trmovie/aj_tr1_01.html'),
-            ('2001-face.jpg','https://celebmafia.com/wp-content/uploads/2021/02/angelina-jolie-lara-croft-tomb-raider-promoshoot-2001-9.jpg','https://celebmafia.com/angelina-jolie-lara-croft-tomb-raider-promoshoot-2001-2704420/'),
-            ('2001-profil.jpg','https://images3.alphacoders.com/566/thumb-1920-566773.jpg','https://wall.alphacoders.com/big.php?i=566773'),
-            ('2001-trois-quarts.jpg','https://www.slashfilm.com/img/gallery/why-angelina-jolie-nearly-passed-on-tomb-raider/l-intro-1649797391.jpg','https://www.slashfilm.com/830363/why-angelina-jolie-nearly-passed-on-tomb-raider/'),
-            ('2001-autre-angle.jpg','https://fr.web.img4.acsta.net/pictures/14/02/12/10/54/333382.jpg','https://www.allocine.fr/film/fichefilm-27429/photos/detail/?cmediafile=21079689')]
-        for name,url,page in entries:
+                        error=exc; tmp.unlink(missing_ok=True)
+                if error: events.put(('log',f'Photo manquante : {name}: {error}'))
+            missing=[n for n,*_ in PACK if not (refs/n).is_file()]
+            if missing: raise RuntimeError('Pack incomplet : '+', '.join(missing)+'. Réessayer ou importer des images.')
+            return ('pack','7 photographies disponibles. Sélectionnez les vues à utiliser.')
+        job('Téléchargement des références',worker)
+    def import_photos():
+        names=filedialog.askopenfilenames(parent=win,filetypes=[('Photographies','*.jpg *.jpeg *.png *.webp *.jfif'),('Tous les fichiers','*.*')])
+        if not names: return
+        def worker():
+            for name in names:
+                p=Path(name); valid_image(p)
+                target=refs/('import-'+sha(p)[:12]+p.suffix.lower())
+                if not target.exists(): shutil.copy2(p,target)
+            return ('pack',f'{len(names)} photographie(s) importée(s).')
+        job('Import des références',worker)
+    def refresh_refs():
+        prev=tree.selection()
+        old=prev[0] if prev else None
+        tree.delete(*tree.get_children())
+        paths[:]=[p for p in sorted(refs.iterdir()) if p.suffix.lower() in ('.jpg','.jpeg','.png','.webp','.jfif') and p.is_file()]
+        labels={n:l for n,l,*_ in PACK}
+        for p in paths: tree.insert('','end',iid=p.name,values=('✓' if p.name not in excluded else '—',labels.get(p.name,p.name)))
+        if paths:
+            tree.selection_set(old if old in tree.get_children() else paths[0].name)
+            show_photo()
+        else: display(photo_canvas,message='Le pack 2001 sera téléchargé ici.')
+        n=sum(p.name not in excluded for p in paths)
+        selection_info.configure(text=f'{n} / {len(paths)} vues incluses · double-clic pour exclure ou réinclure.')
+    def toggle_ref():
+        if busy or not tree.selection(): return
+        name=tree.selection()[0]
+        if name in excluded: excluded.remove(name)
+        else: excluded.add(name)
+        refresh_refs()
+    tree.bind('<Double-1>',lambda _e:toggle_ref())
+    tree.bind('<<TreeviewSelect>>',lambda _e:show_photo())
+    photo_combo.bind('<<ComboboxSelected>>',lambda _e:show_photo())
+    def selected_dataset():
+        # Prefer the dataset belonging to B, otherwise A; current selections do not
+        # relabel a historical dataset.
+        for v,_ in reversed(choices):
+            rec=run_map.get(v.get(),{})
+            if rec.get('dataset'): return rec
+        return None
+    def show_photo():
+        nonlocal photo_token
+        sel=tree.selection()
+        if not sel: return
+        photo_token+=1; token=photo_token
+        name=sel[0]; p=refs/name
+        mode=photo_mode.get()
+        if mode!=modes[0]:
+            rec=selected_dataset()
+            if not rec: display(photo_canvas,message='Choisir un nouvel essai en A ou B pour ses diagnostics.'); return
+            index=next((i for i,x in enumerate(rec['records']) if x['name']==name and p.is_file() and x['sha256']==sha(p)),None)
+            if index is None: display(photo_canvas,message='Cette photographie ne fait pas partie de cet essai.'); return
+            suffix=dict(zip(modes[1:],('crop','seg','normals','uv','landmarks')))[mode]
+            p=runs/'datasets'/rec['dataset']/'diagnostics'/f'{index:05d}-{suffix}.png'
+        if not p.is_file(): display(photo_canvas,message='Diagnostic non disponible pour cette vue.'); return
+        display(photo_canvas,message='Chargement…')
+        width=max(1,photo_canvas.winfo_width()); height=max(1,photo_canvas.winfo_height())
+        def worker():
             try:
-                target = refs/name
-                if not target.exists():
-                    request = urllib.request.Request(url,headers={'User-Agent':'Mozilla/5.0','Referer':page})
-                    with urllib.request.urlopen(request,timeout=30) as response:
-                        data = response.read()
-                    target.with_suffix('.source.json').write_text(json.dumps({'page':page,'url':url,'rights':'Not verified; local reference only'},indent=2),encoding='utf-8')
-                    target.write_bytes(data)
-                events.put('Référence : '+page)
+                with tempfile.TemporaryDirectory(dir=root) as tmp:
+                    target=Path(tmp)/'photo.png'
+                    stream([str(python),'-c','from PIL import Image,ImageOps; import sys; im=ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB"); im.thumbnail((int(sys.argv[3]),int(sys.argv[4]))); im.save(sys.argv[2])',str(p),str(target),str(max(width,768)),str(max(height,768))],log_output=False)
+                    events.put(('photo',(token,base64.b64encode(target.read_bytes()).decode())))
+            except Exception as exc: events.put(('photo_error',(token,str(exc))))
+        threading.Thread(target=worker,daemon=True).start()
+    def refresh_runs(result=None):
+        run_map.clear()
+        run_map.update({'Lara originale':{'kind':'lara'},'FLAME 256 — historique':{'kind':'legacy','folder':'tracking'},
+                        'FLAME 512 — historique':{'kind':'legacy','folder':'tracking-512'}})
+        for manifest in sorted(runs.glob('*/manifest.json'),reverse=True):
+            try:
+                rec=json.loads(manifest.read_text(encoding='utf-8'))
+                if rec.get('status')!='done' or not (manifest.parent/'canonical.obj').is_file(): continue
+                label=f"{rec['id']} · {rec['settings']['size']}px · {len(rec['records'])} vues"
+                run_map[label]={**rec,'kind':'run','mesh':manifest.parent/'canonical.obj'}
+                if result==rec['id']: choices[1][0].set(label)
+            except (OSError,ValueError,KeyError): continue
+        for v,c in choices:
+            c.configure(values=list(run_map))
+            if v.get() not in run_map: v.set('Lara originale')
+    def request_mesh():
+        nonlocal mesh_pending
+        if mesh_pending is not None: win.after_cancel(mesh_pending)
+        mesh_pending=win.after(230,render_meshes)
+    render_in_flight=False
+    render_again=False
+    def render_meshes():
+        nonlocal mesh_token,mesh_pending,render_in_flight,render_again
+        mesh_pending=None
+        if render_in_flight: render_again=True; return
+        mesh_token+=1; token=mesh_token
+        render_in_flight=True; render_again=False
+        selections=[(v.get(),run_map.get(v.get()),max(1,c.winfo_width()),max(1,c.winfo_height())) for (v,_),c in zip(choices,canvases)]
+        yaw=angle.get()
+        def worker():
+            for i,(name,rec,w,h) in enumerate(selections):
+                try:
+                    if not rec: raise RuntimeError('Résultat inconnu')
+                    if min(w,h)<10: continue
+                    with tempfile.TemporaryDirectory(dir=root) as tmp:
+                        out=Path(tmp)/'mesh.png'
+                        if rec['kind']=='lara':
+                            if not (source/'Lara20.bin').is_file(): raise RuntimeError('Atelier social absent')
+                            cmd='--mesh'; mesh=source
+                        else:
+                            cmd='--flame-mesh'
+                            if rec['kind']=='legacy':
+                                cache=root/'legacy-preview'; cache.mkdir(exist_ok=True)
+                                mesh=cache/(rec['folder']+'.obj')
+                                if not mesh.is_file(): stream(WSL,legacy_export(rec['folder'],mesh),log_output=False)
+                            else: mesh=rec['mesh']
+                        stream([str(python),str(tool),cmd,str(mesh),str(out),str(yaw),str(w),str(h)],log_output=False)
+                        events.put(('mesh',(token,i,base64.b64encode(out.read_bytes()).decode())))
+                except Exception as exc: events.put(('mesh_error',(token,i,str(exc))))
+            events.put(('render_done',None))
+        threading.Thread(target=worker,daemon=True).start()
+        show_photo()
+    def launch():
+        files=[p for p in paths if p.name not in excluded]
+        try: cfg=settings_from({k:v.get() for k,v in vars.items()},len(files))
+        except Exception as exc:
+            color_state('À CORRIGER',str(exc),'#fce7e7','#8a2020'); notebook.select(settings_tab); return
+        def worker():
+            if not python.is_file(): raise RuntimeError('Runtime Python Visage absent : '+str(python))
+            stage('Préparation du jeu de photographies')
+            key,records=make_dataset(files)
+            dataset=runs/'datasets'/key
+            inp=dataset/'input'; inp.mkdir(parents=True,exist_ok=True)
+            for i,p in enumerate(files):
+                out=inp/f'{i:05d}.png'
+                if not out.is_file():
+                    tmp=out.with_suffix('.tmp.png')
+                    stream([str(python),'-c','from PIL import Image,ImageOps; import sys; ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB").save(sys.argv[2])',str(p),str(tmp)])
+                    tmp.replace(out)
+                if sha(p)!=records[i]['sha256']: raise RuntimeError('La référence a changé pendant la préparation : '+p.name)
+            run_id=time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
+            dst=runs/run_id; dst.mkdir()
+            manifest={'id':run_id,'dataset':key,'records':records,'settings':cfg,'status':'running','upstream_config':UPSTREAM}
+            json_write(dst/'manifest.json',manifest)
+            def assign(k,v): return k+'='+shlex.quote(str(v))+'\n'
+            script=BASE+assign('dataset',key)+assign('run_id',run_id)+assign('input_dir',linux_path(inp))+assign('export_dir',linux_path(dataset))+assign('result_dir',linux_path(dst))+assign('count',len(files))+PIPELINE
+            script+='\n"$python" scripts/track.py '+tracking_args(cfg)+'\n'+EXPORT
+            try:
+                stream(WSL,script)
+                if not (dst/'canonical.obj').is_file(): raise RuntimeError('Export canonique absent')
+                manifest['status']='done'; json_write(dst/'manifest.json',manifest)
             except Exception as exc:
-                events.put('ERREUR téléchargement '+name+' : '+str(exc))
-        events.put(('references',None))
-    # Populate once after preload; cached landmarks avoid repeated inference.
-
-    refresh()
-    win.after(100,request)
+                manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
+            finally:
+                events.put(('save_log',dst/'journal.txt'))
+            return ('run',run_id)
+        job('Reconstruction',worker)
+    def tick():
+        nonlocal stage_text,render_in_flight,render_again
+        if closed: return
+        while not events.empty():
+            k,v=events.get()
+            if k=='log': append(v)
+            elif k=='stage':
+                stage_text=v; append('=== '+v+' ===')
+                if busy: state.configure(text='EN COURS — '+v); detail.configure(text='Attendre…')
+            elif k=='progress_text':
+                if busy: detail.configure(text=v)
+            elif k=='job_done':
+                progress.stop(); set_busy(False)
+                if v[0]=='run':
+                    refresh_runs(v[1]); notebook.select(compare); request_mesh()
+                    msg='Mesh canonique vérifié. Nouvel essai sélectionné en B.'
+                else: refresh_refs(); msg=v[1]
+                color_state('TERMINÉ ✓',msg,'#dff1e6','#1b623a')
+                append('TERMINÉ : '+msg); win.bell()
+            elif k=='job_error':
+                progress.stop(); set_busy(False); refresh_refs()
+                color_state('ÉCHEC — action requise',v,'#fce7e7','#8a2020')
+                append('ERREUR : '+v); win.bell()
+            elif k=='save_log':
+                try: v.write_text('\n'.join(log_lines),encoding='utf-8')
+                except OSError as exc: append('Journal non sauvegardé : '+str(exc))
+            elif k=='photo':
+                if v[0]==photo_token: display(photo_canvas,v[1])
+            elif k=='photo_error':
+                if v[0]==photo_token: display(photo_canvas,message=v[1])
+            elif k=='mesh':
+                if v[0]==mesh_token: display(canvases[v[1]],v[2])
+            elif k=='mesh_error':
+                if v[0]==mesh_token: display(canvases[v[1]],message=v[2])
+            elif k=='render_done':
+                render_in_flight=False
+                if render_again: render_again=False; request_mesh()
+        if busy:
+            elapsed=int(time.monotonic()-started)
+            state.configure(text=f'EN COURS — {stage_text} · {elapsed//60}:{elapsed%60:02d}')
+        win.after(100,tick)
+    def close():
+        nonlocal closed
+        if busy:
+            detail.configure(text='Attendre la fin du calcul avant de fermer cette fenêtre.')
+            win.bell(); return
+        closed=True
+        sc.unbind_all('<MouseWheel>')
+        win.destroy()
+    win.protocol('WM_DELETE_WINDOW',close)
+    refresh_runs(); refresh_refs()
+    win.after(200,request_mesh)
     tick()
+    if not all((refs/name).is_file() for name,*_ in PACK):
+        win.after(300,download_pack)
 
 if __name__ == '__main__':
     if len(sys.argv)==7 and sys.argv[1]=='--flame-mesh':
@@ -1000,3 +1045,4 @@ if __name__ == '__main__':
     if len(sys.argv) != 7 or sys.argv[1] != '--mesh':
         raise SystemExit('Usage: face_tool.py --mesh source output angle width height')
     render_mesh(Path(sys.argv[2]),Path(sys.argv[3]),float(sys.argv[4]),int(sys.argv[5]),int(sys.argv[6]))
+
