@@ -779,6 +779,30 @@ def research_script(run_id,dst):
             assign('result_dir',linux_path(dst))+RESEARCH_PIPELINE+
             published_tracking('example_multi_images')+RESEARCH_FINISH)
 
+PORTRAIT_FILES = {'01.png': 'e6ef89f28a69753f02e96a25e9eabea75195c8ab38d74ee784153f5c9ae2fbee', '02.png': '003cec23acd3a4e3b6dae92e47e04d795dd7731ccab8078ec61f67586badb08c', '03.jpg': '4af62f4a9a8d64f99c02e99f3490e051dbd9b0344190a6aa53385c076370feed', '04.jpg': 'cd6b405c9f0d02cbc559ae6f676cb7b6fc6c79c6950bbae3c704e493c75f647c'}
+
+def prepare_portrait_pack(archive,dst):
+    import zipfile
+    sample=dst/'references'/'example_multi_images'
+    sample.mkdir(parents=True)
+    with zipfile.ZipFile(archive) as z:
+        for name,digest in PORTRAIT_FILES.items():
+            if z.getinfo(name).file_size not in (447499,435616,43549,40643): raise ValueError('Archive inattendue')
+            data=z.read(name)
+            if hashlib.sha256(data).hexdigest()!=digest: raise ValueError('Photo différente du pack vérifié : '+name)
+            (sample/name).write_bytes(data)
+    json_write(dst/'research-inputs.json',[dict(name=n,sha256=h) for n,h in PORTRAIT_FILES.items()])
+    return sample
+
+def portrait_pack_script(run_id,dst,sample):
+    # Same pinned runtime, shared crop and tracker as the successful control.
+    prefix,rest=RESEARCH_PIPELINE.split('sample="$PIXEL3DMM_CODE_BASE/media/example_multi_images"',1)
+    common=rest.split('\nRESEARCH_INPUT\n',1)[1]
+    assign=lambda k,v:k+'='+shlex.quote(str(v))+'\n'
+    return (BASE+assign('research_commit',RESEARCH_COMMIT)+assign('run_id',run_id)+
+            assign('result_dir',linux_path(dst))+prefix+assign('sample',linux_path(sample))+
+            common+published_tracking('example_multi_images'))
+
 def make_report_zip(target, run_dir, capture, journal, extra_dir=None):
     import zipfile
     with zipfile.ZipFile(target,'w',compression=zipfile.ZIP_DEFLATED) as z:
@@ -857,7 +881,7 @@ def open_window(parent, social):
     top.columnconfigure(0,weight=1)
     ttk.Label(top,text='VISAGE',style='FaceTitle.TLabel').grid(row=0,column=0,sticky='w')
     ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
-    pack_button=ttk.Button(top,text=f'Pack 2001 · {len(PACK)} photos',command=lambda:download_pack())
+    pack_button=ttk.Button(top,text='Tester ZIP 2001 · 4 vues',command=lambda:run_pack())
     pack_button.grid(row=1,column=1,sticky='ew',padx=6,pady=(4,0))
     run_button=ttk.Button(top,text='Reconstruire · portraits',style='FaceRun.TButton',command=lambda:launch())
     run_button.grid(row=1,column=2,sticky='ew',pady=(4,0))
@@ -1082,31 +1106,32 @@ def open_window(parent, social):
         job('Maintenance du runtime',worker)
     def valid_image(path):
         stream([str(python),'-c','from PIL import Image; import sys; im=Image.open(sys.argv[1]); im.verify()',str(path)],log_output=False)
-    def download_pack():
+    def run_pack():
+        nonlocal last_run_id,auto_export
+        if busy: return
+        archive=Path.home()/'Downloads'/'VISAGE-2001.zip'
+        if not archive.is_file():
+            name=filedialog.askopenfilename(parent=win,title='Choisir VISAGE-2001.zip',filetypes=[('ZIP','*.zip')])
+            if not name: return
+            archive=Path(name)
+        run_id='portraits-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
+        dst=runs/run_id; dst.mkdir()
+        last_run_id=run_id; auto_export=True
+        manifest=dict(id=run_id,experiment_type='portraits-2001',settings={'size':256,'crop':'shared'},
+                      status='running',records=[],command=RESEARCH_ARGS,upstream_commit=RESEARCH_COMMIT)
         def worker():
-            if not python.is_file(): raise RuntimeError('Runtime Python Visage absent : '+str(python))
-            for i,(name,label,url,page,fallback) in enumerate(PACK,1):
-                target=refs/name
-                stage(f'Pack 2001 : photo {i}/{len(PACK)}')
-                if target.is_file():
-                    try: valid_image(target); continue
-                    except Exception: target.unlink()
-                error=None
-                for link,ref_page in [(url,page)]+([(fallback,GALLERY)] if fallback else []):
-                    tmp=target.with_suffix('.download')
-                    try:
-                        req=urllib.request.Request(link,headers={'User-Agent':'Mozilla/5.0','Referer':ref_page})
-                        with urllib.request.urlopen(req,timeout=30) as res: tmp.write_bytes(res.read())
-                        valid_image(tmp); tmp.replace(target)
-                        json_write(target.with_suffix('.source.json'),{'page':ref_page,'url':link,'label':label,'rights':'Local research reference; rights not verified'})
-                        error=None; break
-                    except Exception as exc:
-                        error=exc; tmp.unlink(missing_ok=True)
-                if error: events.put(('log',f'Photo manquante : {name}: {error}'))
-            missing=[n for n,*_ in PACK if not (refs/n).is_file()]
-            if missing: raise RuntimeError('Pack incomplet : '+', '.join(missing)+'. Réessayer ou importer des images.')
-            return ('pack',f'{len(PACK)} photographies disponibles. Sélectionnez les vues à utiliser.')
-        job('Téléchargement des références',worker)
+            try:
+                sample=prepare_portrait_pack(archive,dst)
+                manifest['records']=json.loads((dst/'research-inputs.json').read_text())
+                json_write(dst/'manifest.json',manifest)
+                stream(WSL,portrait_pack_script(run_id,dst,sample))
+                if not (dst/'canonical.obj').is_file(): raise RuntimeError('Mesh absent')
+                manifest['status']='done'; json_write(dst/'manifest.json',manifest)
+                return ('run',run_id)
+            except Exception as exc:
+                manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
+            finally: events.put(('save_log',dst/'journal.txt'))
+        job('Pack 2001 · recadrage commun et paramètres du contrôle',worker)
     def import_photos():
         names=filedialog.askopenfilenames(parent=win,filetypes=[('Photographies','*.jpg *.jpeg *.png *.webp *.jfif'),('Tous les fichiers','*.*')])
         if not names: return
