@@ -300,14 +300,16 @@ CELEB_STEM = 'https://celebmafia.com/wp-content/uploads/2021/02/angelina-jolie-l
 # Same published 2001 promotional gallery; two studio setups, not a calibrated scan.
 # Alternate URLs are the same pose, checked against the published gallery.
 PACK = [
-    ('01-face.jpg', 'Face — tenue grise', STEM+'10.jpg', GALLERY, None),
     ('02-oblique.jpg', 'Léger oblique — tenue grise', STEM+'9.jpg', GALLERY, None),
     ('03-profil.jpg', 'Profil — tenue noire', CELEB_STEM+'4.jpg', CELEB, STEM+'6.jpg'),
     ('04-oblique-noir.jpg', 'Oblique — tenue noire', CELEB_STEM+'9.jpg', CELEB, STEM+'5.jpg'),
-    ('05-plongee.jpg', 'Face inclinée — tenue noire', STEM+'1.jpg', GALLERY, None),
     ('06-epaule.jpg', 'Trois-quarts par-dessus épaule', 'https://p2.trrsf.com/image/fget/cf/1200/1600/middle/images.terra.com/2023/04/20/1508299228-c3173d737766bd255fbacac73d2ae876.jpg', 'https://www.terra.com.br/diversao/entre-telas/filmes/angelina-jolie-nao-ficou-satisfeita-com-o-primeiro-tomb-raider-entenda%2C1b0d9f446320fe16ada8f4962d4a3d1beeugtzbw.html', STEM+'2.jpg'),
     ('07-face-distance.jpg', 'Face à distance — tenue noire', CELEB_STEM+'3.jpg', CELEB, STEM+'7.jpg'),
 ]
+# User review: retire the plunging close-up that FaceBoxes rejected and the
+# downward-tilted front portrait. Keep the old originals and run manifests
+# intact for historical comparisons, but never silently put them back in PACK.
+RETIRED_REFERENCES = frozenset(('01-face.jpg','05-plongee.jpg'))
 # Existing OASIS settings and the upstream YAML; no newly invented numerical fitting values.
 DEFAULTS = dict(size=512, iters=100, global_iters=1500, batch_size=2,
                 uv_map_super=2000.0, normal_super=2000.0, sil_super=1000.0,
@@ -315,7 +317,7 @@ DEFAULTS = dict(size=512, iters=100, global_iters=1500, batch_size=2,
                 delta_n=0.33, normal_mask_ksize=13, early_stopping_delta=5.0,
                 global_camera=True, extra_cam_steps=False, big_normal_mask=False,
                 no_lm=False, use_mouth_lmk=False, occ_filter=True,
-                draw_uv_corresp=True)
+                draw_uv_corresp=False)
 PRESETS = {
     'OASIS 512 (actuel)': {},
     'OASIS 256': {'size':256},
@@ -400,6 +402,32 @@ def make_dataset(files):
     # Crop algorithm/cache schema, not a fitting constant.
     key = hashlib.sha256(json.dumps(['individual-crop-v1',records],sort_keys=True).encode()).hexdigest()
     return key,records
+
+
+def tracking_command(settings):
+    wrapper = """import runpy, sys
+from pixel3dmm.utils import drawing
+original_plot = drawing.plot_points
+original_render = drawing.get_img_from_fig
+def plot_at_input_resolution(image, pts, pts2):
+    h,w = image.shape[:2]
+    def render(fig, *args, **kwargs):
+        kwargs.update(w=w,h=h)
+        return original_render(fig, *args, **kwargs)
+    drawing.get_img_from_fig = render
+    try:
+        result = original_plot(image, pts, pts2)
+        if result.shape[:2] != (h,w):
+            raise RuntimeError('Dimensions du diagnostic UV incompatibles')
+        return result
+    finally:
+        drawing.get_img_from_fig = original_render
+drawing.plot_points = plot_at_input_resolution
+sys.argv = ['scripts/track.py'] + sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+    return '"$python" -c '+shlex.quote(wrapper)+' '+tracking_args(settings)
+
 
 WSL = ['wsl.exe','-d','Ubuntu','--','bash','-s']
 BASE = r'''set -eu
@@ -635,7 +663,11 @@ def open_window(parent, social):
     stage_text=''
     log_lines=[]
     paths=[]
-    excluded=set()
+    exclusion_path=refs/'excluded.json'
+    try:
+        excluded=set(json.loads(exclusion_path.read_text(encoding='utf-8')))
+    except (OSError,ValueError,TypeError):
+        excluded=set()
     run_map={}
     photo_token=0
     mesh_token=0
@@ -652,7 +684,7 @@ def open_window(parent, social):
     top.columnconfigure(0,weight=1)
     ttk.Label(top,text='VISAGE',style='FaceTitle.TLabel').grid(row=0,column=0,sticky='w')
     ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
-    pack_button=ttk.Button(top,text='Pack 2001 · 7 photos',command=lambda:download_pack())
+    pack_button=ttk.Button(top,text=f'Pack 2001 · {len(PACK)} photos',command=lambda:download_pack())
     pack_button.grid(row=0,column=1,rowspan=2,padx=6)
     run_button=ttk.Button(top,text='Reconstruire',style='FaceRun.TButton',command=lambda:launch())
     run_button.grid(row=0,column=2,rowspan=2)
@@ -879,7 +911,7 @@ def open_window(parent, social):
                 if error: events.put(('log',f'Photo manquante : {name}: {error}'))
             missing=[n for n,*_ in PACK if not (refs/n).is_file()]
             if missing: raise RuntimeError('Pack incomplet : '+', '.join(missing)+'. Réessayer ou importer des images.')
-            return ('pack','7 photographies disponibles. Sélectionnez les vues à utiliser.')
+            return ('pack',f'{len(PACK)} photographies disponibles. Sélectionnez les vues à utiliser.')
         job('Téléchargement des références',worker)
     def import_photos():
         names=filedialog.askopenfilenames(parent=win,filetypes=[('Photographies','*.jpg *.jpeg *.png *.webp *.jfif'),('Tous les fichiers','*.*')])
@@ -895,7 +927,7 @@ def open_window(parent, social):
         prev=tree.selection()
         old=prev[0] if prev else None
         tree.delete(*tree.get_children())
-        paths[:]=[p for p in sorted(refs.iterdir()) if p.suffix.lower() in ('.jpg','.jpeg','.png','.webp','.jfif') and p.is_file()]
+        paths[:]=[p for p in sorted(refs.iterdir()) if p.name not in RETIRED_REFERENCES and p.suffix.lower() in ('.jpg','.jpeg','.png','.webp','.jfif') and p.is_file()]
         labels={n:l for n,l,*_ in PACK}
         for p in paths: tree.insert('','end',iid=p.name,values=('✓' if p.name not in excluded else '—',labels.get(p.name,p.name)))
         if paths:
@@ -909,6 +941,7 @@ def open_window(parent, social):
         name=tree.selection()[0]
         if name in excluded: excluded.remove(name)
         else: excluded.add(name)
+        json_write(exclusion_path,sorted(excluded))
         refresh_refs()
     tree.bind('<Double-1>',lambda _e:toggle_ref())
     tree.bind('<<TreeviewSelect>>',lambda _e:show_photo())
@@ -1021,7 +1054,7 @@ def open_window(parent, social):
             json_write(dst/'manifest.json',manifest)
             def assign(k,v): return k+'='+shlex.quote(str(v))+'\n'
             script=BASE+assign('dataset',key)+assign('run_id',run_id)+assign('input_dir',linux_path(inp))+assign('export_dir',linux_path(dataset))+assign('result_dir',linux_path(dst))+assign('count',len(files))+PIPELINE
-            script+='\n"$python" scripts/track.py '+tracking_args(cfg)+'\n'+EXPORT
+            script+='\n'+tracking_command(cfg)+'\n'+EXPORT
             try:
                 stream(WSL,script)
                 if not (dst/'canonical.obj').is_file(): raise RuntimeError('Export canonique absent')
