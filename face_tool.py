@@ -1,4 +1,4 @@
-"""Face reconstruction workspace; first stage: isolated bootstrap and source discovery."""
+"""OASIS VISAGE · independent reconstruction and read-only MakeHuman reference."""
 import os
 from pathlib import Path
 import queue
@@ -436,7 +436,7 @@ python="$base/runtime/bin/python"
 export PIXEL3DMM_CODE_BASE="$base/source"
 export WANDB_MODE=disabled MPLBACKEND=Agg PYTHONUNBUFFERED=1
 export PATH="$base/runtime/bin:$PATH"
-test -x "$python" || { echo "Runtime Pixel3DMM absent. Voir Réglages > Maintenance."; exit 1; }
+test -x "$python" || { echo "Runtime Pixel3DMM absent dans Ubuntu."; exit 1; }
 cd "$base/source"
 git rev-parse HEAD
 '''
@@ -1047,508 +1047,507 @@ AUDIT_PY
 '''
 
 
-def open_window(parent, social):
-    import tkinter as tk
-    from tkinter import ttk, filedialog
-    win=tk.Toplevel(parent)
-    win.title('OASIS · VISAGE | Laboratoire de reconstruction')
-    win.geometry('1280x790')
-    win.minsize(850,560)
-    root=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'OASIS'/'faces'
-    refs=root/'references-2001-v2'
-    runs=root/'experiments'
-    for p in (refs,runs): p.mkdir(parents=True,exist_ok=True)
-    python=root/'runtime'/'Scripts'/'python.exe'
-    tool=Path(__file__).with_name('face_tool.py').resolve()
-    source=Path(social.path)/'art/social' if social else tool.parent.parent/'OASIS-SOCIAL'/'art/social'
-    events=queue.Queue()
-    busy=False
-    started=0
-    stage_text=''
-    log_lines=[]
-    paths=[]
-    exclusion_path=refs/'excluded.json'
-    try:
-        excluded=set(json.loads(exclusion_path.read_text(encoding='utf-8')))
-    except (OSError,ValueError,TypeError):
-        excluded=set()
-    # Initial portrait selection only; respect subsequent user overrides.
-    portrait_selection=refs/'portrait-selection.json'
-    if portrait_selection.is_file():
-        try: excluded=set(json.loads(portrait_selection.read_text(encoding='utf-8')))
-        except (ValueError,OSError,TypeError): pass
+# Fixed control from the successful export. Never select by folder ordering.
+AGIUS_ID = 'portraits-20261226-115835-9aabf2'
+AGIUS_SHA = '822439e071555513a1128bd743878d6de3c477899b048a672d867e521facf75a'
+MICA_ARGS = RESEARCH_ARGS.replace('use_flame2023=True','use_flame2023=False').replace(
+    'ignore_mica=True','ignore_mica=False')
+MICA_KIND = 'agius-flame2020-mica'
+PHOTO_NAMES = ('Face','Profil Agius','Trois quarts gauche','Trois quarts droit')
+
+
+def agius_reference(root):
+    """Pin the exact previous result, including when only the exported ZIP remains."""
+    import zipfile
+    experiment=root/'experiments'/AGIUS_ID
+    cache=root/'comparison'/AGIUS_ID
+    for folder in (experiment,cache):
+        mesh=folder/'canonical.obj'
+        if mesh.is_file() and sha(mesh)==AGIUS_SHA:
+            return folder
+    for path in (root/'exports').glob('VISAGE-'+AGIUS_ID+'-*.zip'):
+        try:
+            with zipfile.ZipFile(path) as z:
+                mesh=z.read('essai/canonical.obj')
+                if hashlib.sha256(mesh).hexdigest()!=AGIUS_SHA: continue
+                cache.mkdir(exist_ok=True,parents=True)
+                for item in ['config-effective.yaml','research-inputs.json','result.mp4']+[
+                        f'diagnostics/cropped/{i:05d}.jpg' for i in range(len(PORTRAIT_BANK))]:
+                    if 'essai/'+item in z.namelist():
+                        (cache/item).parent.mkdir(exist_ok=True,parents=True)
+                        (cache/item).write_bytes(z.read('essai/'+item))
+                (cache/'canonical.obj').write_bytes(mesh)
+                return cache
+        except (OSError,KeyError,zipfile.BadZipFile):
+            continue
+    return None
+
+
+def latest_lara(root):
+    # Only a completed, verified MICA run can supersede the Agius baseline.
+    for folder in sorted((root/'experiments').glob('mica20-*'),reverse=True):
+        try:
+            rec=json.loads((folder/'manifest.json').read_text(encoding='utf8'))
+            if (rec.get('status')=='done' and rec.get('experiment_type')==MICA_KIND
+                    and rec.get('control_sha256')==AGIUS_SHA
+                    and [r['sha256'] for r in rec['records']]==[p[2] for p in PORTRAIT_BANK]
+                    and (folder/'VISAGE-3D.html').is_file()
+                    and sha(folder/'canonical.obj')==rec['mesh_sha256']):
+                return folder
+        except (ValueError,OSError,TypeError,KeyError):
+            continue
+    return agius_reference(root)
+
+
+def preserve_control(root,dst):
+    control=agius_reference(root)
+    if not control: raise FileNotFoundError('Référence Agius absente du dossier experiments et des exports')
+    target=dst/'reference-2023'
+    target.mkdir()
+    for name in ('canonical.obj','config-effective.yaml','research-inputs.json','result.mp4'):
+        if (control/name).is_file(): shutil.copyfile(control/name,target/name)
+    if sha(target/'canonical.obj')!=AGIUS_SHA: raise ValueError('Référence Agius modifiée')
+    frames=control/'diagnostics'/'cropped'
+    for i in range(len(PORTRAIT_BANK)):
+        p=frames/f'{i:05d}.jpg'
+        if p.is_file(): shutil.copyfile(p,target/p.name)
+
+
+# Use the existing Zielon/MICA installation under its own interpreter, so neither
+# the Pixel3DMM checkout nor its dependencies have to be modified.
+MICA_SETUP = r"""
+mica_python="$HOME/.local/share/oasis-mica/runtime/bin/python"
+data="$PIXEL3DMM_PREPROCESSED_DATA/example_multi_images"
+for asset in "$mica_python" "$checkout/demo.py" "$checkout/data/pretrained/mica.tar" \
+    "$checkout/data/FLAME2020/generic_model.pkl" \
+    "$PIXEL3DMM_CODE_BASE/src/pixel3dmm/preprocessing/MICA/data/FLAME2020/generic_model.pkl"; do
+    test -s "$asset" || { echo "OASIS_ERROR|Fichier MICA / FLAME 2020 absent : $asset"; exit 1; }
+done
+echo "MICA $(git -C "$checkout" rev-parse HEAD || echo local)"
+"""
+
+MICA_PREDICT = r"""
+echo "OASIS_STAGE|MICA · estimation de l’identité sur les portraits recadrés"
+(
+cd "$checkout"
+"$mica_python" -u - "$data" "$result_dir" <<'MICA_RUN'
+from pathlib import Path
+import numpy as np
+import sys,runpy,json,hashlib
+for name,value in dict(bool=bool,int=int,float=float,complex=complex,object=object,str=str,unicode=str).items():
+    if name not in np.__dict__: setattr(np,name,value)
+import chumpy,torch
+from PIL import Image
+data,dst=map(Path,sys.argv[1:])
+reports=json.loads((dst/'detections.json').read_text())
+if not all(r['accepted'] and r['landmarks'] for r in reports):
+    raise ValueError('Détection ou repères manquants sur le jeu Agius')
+names=[f'{i:05d}' for i in range(len(reports))]
+if sorted(p.name for p in (data/'cropped').glob('*.*'))!=[n+'.jpg' for n in names]:
+    raise ValueError('Recadrages inattendus')
+for item,name in zip(reports,names):
+    crop=data/'cropped'/(name+'.jpg')
+    old=dst/'reference-2023'/crop.name
+    item['crop_sha256']=hashlib.sha256(crop.read_bytes()).hexdigest()
+    if old.is_file() and not np.array_equal(np.asarray(Image.open(old)),np.asarray(Image.open(crop))):
+        raise ValueError('Cadrage différent de la référence : '+item['file'])
+checkpoint=Path('data/pretrained/mica.tar').resolve()
+original=torch.load
+def local_load(path,*args,**kwargs):
+    if isinstance(path,(str,Path)) and Path(path).resolve()==checkpoint:
+        kwargs.setdefault('weights_only',False)
+        weights=original(path,*args,**kwargs)
+        if not {'arcface','flameModel'}<=weights.keys(): raise ValueError('Poids MICA incomplets')
+        return weights
+    return original(path,*args,**kwargs)
+torch.load=local_load
+sys.argv=['demo.py','-i',str(data/'cropped'),'-o',str(data/'mica'),'-a',str(data/'arcface')]
+runpy.run_path('demo.py',run_name='__main__')
+for item,name in zip(reports,names):
+    p=data/'mica'/name/'identity.npy'
+    item['mica']=p.is_file()
+    if p.is_file():
+        item['mica_sha256']=hashlib.sha256(p.read_bytes()).hexdigest()
+    print('MICA',item['file'],item['mica'],flush=True)
+(dst/'detections.json').write_text(json.dumps(reports,indent=2))
+if not any(r['mica'] for r in reports):
+    raise RuntimeError('Aucune identité MICA détectée')
+MICA_RUN
+)
+"""
+
+# Observe the real Tracker input, without replacing the upstream averaging or losses.
+MICA_TRACK = r"""
+echo "OASIS_STAGE|Pixel3DMM · FLAME 2020 et identité MICA"
+"$python" - "$result_dir" @TRACK_ARGS@ <<'TRACK20'
+import json,sys,os,runpy,hashlib
+from pathlib import Path
+import numpy as np
+from omegaconf import OmegaConf
+from pixel3dmm.tracking.tracker import Tracker
+dst=Path(sys.argv.pop(1))
+sys.argv[0]='scripts/track.py'
+cfg=OmegaConf.merge(OmegaConf.load('configs/tracking.yaml'),OmegaConf.from_cli(sys.argv[1:]))
+OmegaConf.save(cfg,dst/'config-effective.yaml')
+assert not cfg.ignore_mica and not cfg.use_flame2023 and not cfg.early_exit and cfg.is_discontinuous
+reports=json.loads((dst/'detections.json').read_text())
+folder=Path(os.environ['PIXEL3DMM_PREPROCESSED_DATA'])/cfg.video_name/'mica'
+keys=os.listdir(folder)
+assert sorted(keys)==[f'{i:05d}' for i,r in enumerate(reports) if r['mica']]
+codes=np.stack([np.load(folder/k/'identity.npy',allow_pickle=False).squeeze() for k in keys])
+assert codes.shape==(len(keys),cfg.num_shape_params) and np.isfinite(codes).all()
+expected=codes.mean(axis=0)
+assert np.any(expected)
+create=Tracker.create_parameters
+def verified(self,timestep,mica_shape):
+    result=create(self,timestep,mica_shape)
+    actual=self.mica_shape.detach().cpu().numpy().reshape(-1)
+    np.testing.assert_allclose(actual,expected)
+    np.testing.assert_array_equal(self.shape.detach().cpu().numpy().reshape(-1),actual)
+    assert self.MAX_STEPS==len(reports) and self.BATCH_SIZE==len(reports)
+    assert not self.config.ignore_mica and not self.config.use_flame2023
+    proof=dict(mica_files=keys,mean_verified=True,parameters=int(actual.size),
+               mica_sha256=hashlib.sha256(actual.tobytes()).hexdigest(),
+               pixel_views=self.MAX_STEPS,batch=int(self.BATCH_SIZE),flame='2020',
+               weight=float(cfg.w_shape),global_iters=int(cfg.global_iters))
+    (dst/'mica.json').write_text(json.dumps(proof,indent=2))
+    print('Identité MICA vérifiée dans Pixel3DMM',proof,flush=True)
+    return result
+Tracker.create_parameters=verified
+runpy.run_path(sys.argv[0],run_name='__main__')
+assert (dst/'mica.json').is_file()
+TRACK20
+"""
+
+MICA_VERIFY = r"""
+"$python" - "$result_dir" "$PIXEL3DMM_TRACKING_OUTPUT" <<'CHECK20'
+import sys,subprocess,json
+from pathlib import Path
+dst,tracking=map(Path,sys.argv[1:])
+items=json.loads((dst/'detections.json').read_text())
+out=dst/'diagnostics'/'projection'
+out.mkdir(exist_ok=True)
+subprocess.run(['ffmpeg','-loglevel','error','-i',str(dst/'result.mp4'),'-fps_mode','passthrough',
+                '-start_number','0',str(out/'%05d.png')],check=True)
+for i,item in enumerate(items):
+    item['checkpoint']=len(list(tracking.glob(f'*/checkpoint/{i:05d}.frame')))==1
+    item['video_frame']=i
+(dst/'detections.json').write_text(json.dumps(items,indent=2))
+assert all(r['checkpoint'] for r in items) and len(list(out.glob('*.png')))==len(items)
+CHECK20
+"""
+
+
+def mica_script(dst,sample):
+    prefix,rest=RESEARCH_PIPELINE.split('sample="$PIXEL3DMM_CODE_BASE/media/example_multi_images"',1)
+    process=rest.split('\nRESEARCH_INPUT\n',1)[1].split("grep -q 'mica_shape")[0]
+    crop='"$python" scripts/run_cropping.py --video-or-images-path "$sample"'
+    assert process.count(crop)==1
+    process=process.replace(crop,PORTRAIT_CROP+MICA_PREDICT)
+    assignments=dict(research_commit=RESEARCH_COMMIT,run_id=dst.name,result_dir=linux_path(dst),
+                     sample=linux_path(sample),checkout=linux_path(dst.parent.parent/'mica'/'MICA'))
+    settings=''.join(k+'='+shlex.quote(v)+'\n' for k,v in assignments.items())
+    return (BASE+settings+prefix+MICA_SETUP+process+
+            MICA_TRACK.replace('@TRACK_ARGS@',shlex.join(shlex.split(MICA_ARGS)))+EXPORT+MICA_VERIFY)
+
+
+# Measured half-height of the archived Agius OBJ, in metres.
+VIEW_TOP = 0.15175243
+
+
+def view_geometry(path,original=False):
+    """Display space only. The solver never receives a MakeHuman vertex."""
+    import numpy as np
+    if original:
+        parts=preview(path)
+        vertices=[]
+        triangles=[]
+        offset=0
+        for p,t,_ in parts:
+            vertices.append(p)
+            triangles.append(t.astype(np.int32)+offset)
+            offset+=len(p)
+        v=np.concatenate(vertices)*[-1,1,-1]
+        f=np.concatenate(triangles)
     else:
-        excluded.update(('03-profil.jpg','06-epaule.jpg','07-face-distance.jpg'))
-    exclusion_path=portrait_selection
-    run_map={}
-    photo_token=0
-    mesh_token=0
-    mesh_pending=None
-    closed=False
-    last_run_id=None
-    auto_export=False
-    exporting=False
-    pending_report=None
+        lines=path.read_bytes().splitlines()
+        v=np.array([l.split()[1:4] for l in lines if l.startswith(b'v ')],float)
+        f=np.array([[x.split(b'/')[0] for x in l.split()[1:4]] for l in lines if l.startswith(b'f ')],int)-1
+    if not v.size or not f.size or not np.isfinite(v).all() or f.min()<0 or f.max()>=len(v):
+        raise ValueError('Mesh invalide')
+    v-=(v.max(0)+v.min(0))/2
+    # Align the crowns instead of centering heads on very different neck cuts.
+    # The orthographic framing is the same in metres for every model.
+    v[:,1]+=VIEW_TOP-v[:,1].max()
+    a,b,c=v[f].transpose(1,0,2)
+    n=np.zeros_like(v)
+    cross=np.cross(b-a,c-a)
+    for i in range(3): np.add.at(n,f[:,i],cross)
+    n/=np.maximum(np.linalg.norm(n,axis=1,keepdims=True),np.finfo(float).eps)
+    return v,n,f
 
-    style=ttk.Style(win)
-    style.configure('FaceTitle.TLabel',font=('Segoe UI',17,'bold'))
-    style.configure('FaceSection.TLabel',font=('Segoe UI',11,'bold'))
-    style.configure('FaceRun.TButton',font=('Segoe UI',11,'bold'),padding=8)
-    win.columnconfigure(0,weight=1)
-    win.rowconfigure(2,weight=1)
-    top=ttk.Frame(win,padding=(12,9)); top.grid(row=0,column=0,sticky='ew')
-    top.columnconfigure(0,weight=1)
-    ttk.Label(top,text='VISAGE',style='FaceTitle.TLabel').grid(row=0,column=0,sticky='w')
-    ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
-    pack_button=ttk.Button(top,text='Angelina · 4 vues',command=lambda:run_pack())
-    pack_button.grid(row=1,column=1,sticky='ew',padx=6,pady=(4,0))
-    run_button=ttk.Button(top,text='Reconstruire · portraits',style='FaceRun.TButton',command=lambda:launch())
-    run_button.grid(row=1,column=2,sticky='ew',pady=(4,0))
-    research_button=ttk.Button(top,text='Contrôle chercheurs',style='FaceRun.TButton',command=lambda:research())
-    research_button.grid(row=0,column=1,sticky='ew',padx=6)
-    export_button=ttk.Button(top,text='ZIP capture + journal',command=lambda:export_zip())
-    export_button.grid(row=0,column=2,sticky='ew')
-    audit_button=ttk.Button(top,text='Diagnostic des essais',command=lambda:audit_runs())
-    audit_button.grid(row=0,column=0,sticky='e',padx=5)
-    banner=tk.Frame(win,bg='#e3eef4',padx=12,pady=7)
-    banner.grid(row=1,column=0,sticky='ew',padx=12,pady=(0,8))
-    banner.columnconfigure(0,weight=1)
-    state=tk.Label(banner,text='PRÊT',bg='#e3eef4',fg='#173a51',font=('Segoe UI',12,'bold'),anchor='w')
-    state.grid(row=0,column=0,sticky='ew')
-    detail=tk.Label(banner,text='Sélectionner vos références et lancer une reconstruction.',bg='#e3eef4',fg='#173a51',anchor='w')
-    detail.grid(row=1,column=0,sticky='ew')
-    progress=ttk.Progressbar(banner,mode='indeterminate',length=150)
-    progress.grid(row=0,column=1,rowspan=2,padx=8)
-    notebook=ttk.Notebook(win); notebook.grid(row=2,column=0,sticky='nsew',padx=12,pady=(0,10))
-    compare=ttk.Frame(notebook,padding=8); settings_tab=ttk.Frame(notebook); logs_tab=ttk.Frame(notebook,padding=8)
-    notebook.add(compare,text='Comparaison')
-    research_tab=ttk.Frame(notebook,padding=8)
-    notebook.add(research_tab,text='Contrôle chercheurs')
-    research_tab.rowconfigure(2,weight=1)
-    research_label=ttk.Label(research_tab,text='Lancer le contrôle chercheurs pour comparer au résultat publié.')
-    research_label.grid(row=0,column=0,columnspan=2,sticky='ew',pady=(0,8))
-    research_canvases=[]
-    for i,label in enumerate(('Résultat publié','Résultat reproduit ici')):
-        research_tab.columnconfigure(i,weight=1,uniform='research')
-        ttk.Label(research_tab,text=label,style='FaceSection.TLabel').grid(row=1,column=i,sticky='w')
-        c=tk.Canvas(research_tab,bg='#202b34',highlightthickness=0)
-        c.grid(row=2,column=i,sticky='nsew',padx=3)
-        c.bind('<Configure>',lambda _e,c=c:fit(c))
-        research_canvases.append(c)
-    notebook.add(settings_tab,text='Réglages')
-    notebook.add(logs_tab,text='Journal')
-    compare.rowconfigure(0,weight=1)
-    for j in range(3): compare.columnconfigure(j,weight=1,uniform='views')
-    left=ttk.Frame(compare,padding=(0,0,8,0)); left.grid(row=0,column=0,sticky='nsew')
-    left.rowconfigure(4,weight=1); left.columnconfigure(0,weight=1)
-    ttk.Label(left,text='Références actives',style='FaceSection.TLabel').grid(row=0,column=0,sticky='w')
-    tree=ttk.Treeview(left,columns=('use','name'),show='headings',height=7,selectmode='browse')
-    tree.heading('use',text='Incl.'); tree.column('use',width=48,minwidth=44,stretch=False,anchor='center')
-    tree.heading('name',text='Photographie'); tree.column('name',width=170,minwidth=70)
-    tree.grid(row=1,column=0,sticky='ew',pady=(5,3))
-    ref_actions=ttk.Frame(left); ref_actions.grid(row=2,column=0,sticky='ew')
-    add_button=ttk.Button(ref_actions,text='Importer',command=lambda:import_photos())
-    add_button.pack(side='left')
-    toggle_button=ttk.Button(ref_actions,text='Inclure / exclure',command=lambda:toggle_ref())
-    toggle_button.pack(side='left',padx=4)
-    modes=['Photo originale','Recadrage','Segmentation','Normales','UV','Repères']
-    photo_mode=tk.StringVar(value=modes[0])
-    photo_combo=ttk.Combobox(left,textvariable=photo_mode,values=modes,state='readonly')
-    photo_combo.grid(row=3,column=0,sticky='ew',pady=5)
-    photo_canvas=tk.Canvas(left,bg='#202b34',highlightthickness=0)
-    photo_canvas.grid(row=4,column=0,sticky='nsew')
-    selection_info=ttk.Label(left,text='',wraplength=230)
-    selection_info.grid(row=5,column=0,sticky='ew',pady=3)
 
-    choices=[]
-    canvases=[]
-    for j,label in enumerate(('Résultat A','Résultat B'),1):
-        panel=ttk.Frame(compare,padding=(4,0,4,0))
-        panel.grid(row=0,column=j,sticky='nsew')
-        panel.columnconfigure(0,weight=1); panel.rowconfigure(2,weight=1)
-        ttk.Label(panel,text=label,style='FaceSection.TLabel').grid(row=0,column=0,sticky='w')
-        var=tk.StringVar(value='Lara originale' if j==1 else 'FLAME 512 — historique')
-        combo=ttk.Combobox(panel,textvariable=var,state='readonly')
-        combo.grid(row=1,column=0,sticky='ew',pady=5)
-        combo.bind('<<ComboboxSelected>>',lambda _e:request_mesh())
-        canvas=tk.Canvas(panel,bg='#203f40',highlightthickness=0)
-        canvas.grid(row=2,column=0,sticky='nsew')
-        canvas.bind('<Configure>',lambda _e:request_mesh())
-        choices.append((var,combo)); canvases.append(canvas)
-    control=ttk.Frame(compare); control.grid(row=1,column=1,columnspan=2,sticky='ew',pady=(8,0))
-    control.columnconfigure(1,weight=1)
-    angle=tk.DoubleVar(value=0); degrees=tk.StringVar(value='0°')
-    ttk.Label(control,text='Rotation commune').grid(row=0,column=0,padx=(0,8))
-    def angle_change(v):
-        degrees.set(f'{float(v):.0f}°')
-        request_mesh()
-    ttk.Scale(control,from_=-180,to=180,variable=angle,command=angle_change).grid(row=0,column=1,sticky='ew')
-    ttk.Label(control,textvariable=degrees,width=6).grid(row=0,column=2)
-    quick=ttk.Frame(control); quick.grid(row=1,column=0,columnspan=3,pady=(4,0))
-    for v in (-90,-45,0,45,90):
-        ttk.Button(quick,text=f'{v}°',width=6,command=lambda a=v:(angle.set(a),angle_change(a))).pack(side='left',padx=2)
+def render_still(model,angle,output,size=640):
+    """Orthographic preview with interpolated normals and a depth buffer."""
+    import numpy as np
+    from PIL import Image
+    v,n,f=model
+    a=np.deg2rad(angle)
+    rot=np.array([[np.cos(a),0,-np.sin(a)],[0,1,0],[np.sin(a),0,np.cos(a)]])
+    p=v@rot
+    p[:,:2]=p[:,:2]*[size/.33,-size/.33]+size/2
+    light=n@rot@np.array([-.37,.42,.82])
+    brightness=62+175*np.maximum(0,light)
+    rgb=np.full((size*size,3),[27,39,44],dtype=np.uint8)
+    z=np.full(size*size,-np.inf)
+    # Vectorize fragments in chunks to bound temporary memory on high-poly heads.
+    for start in range(0,len(f),1024):
+        indices=f[start:start+1024]
+        q=p[indices]
+        lo=np.maximum(0,np.ceil(q[:,:,:2].min(axis=1)).astype(int))
+        hi=np.minimum(size-1,np.floor(q[:,:,:2].max(axis=1)).astype(int))
+        width,height=np.maximum(hi-lo+1,0).T
+        count=width*height
+        which=np.repeat(np.arange(len(q)),count)
+        if not which.size: continue
+        j=np.arange(len(which))-np.repeat(count.cumsum()-count,count)
+        x=lo[which,0]+j%width[which]
+        y=lo[which,1]+j//width[which]
+        a,b,c=q.transpose(1,0,2)
+        u,vv=(b-a).T[:2]
+        r,s=(c-a).T[:2]
+        det=(u*s-vv*r)[which]
+        dx=x-a[which,0]; dy=y-a[which,1]
+        with np.errstate(invalid='ignore',divide='ignore'):
+            e=(dx*s[which]-dy*r[which])/det
+            h=(dy*u[which]-dx*vv[which])/det
+            good=(e>=0)&(h>=0)&(e+h<=1)&(det!=0)
+        w=which[good]; pixel=(y*size+x)[good]
+        weights=np.column_stack((1-e[good]-h[good],e[good],h[good]))
+        depth=(weights*q[w,:,2]).sum(axis=1)
+        np.maximum.at(z,pixel,depth)
+        visible=depth==z[pixel]
+        values=(weights[visible]*brightness[indices[w[visible]]]).sum(axis=1)
+        rgb[pixel[visible]]=np.clip(values[:,None]*[1,.96,.9],0,255).astype(np.uint8)
+    Image.fromarray(rgb.reshape(size,size,3)).save(output)
 
-    # Scroll settings rather than making controls compete with preview height.
-    settings_tab.columnconfigure(0,weight=1); settings_tab.rowconfigure(0,weight=1)
-    sc=tk.Canvas(settings_tab,highlightthickness=0)
-    sb=ttk.Scrollbar(settings_tab,orient='vertical',command=sc.yview)
-    sc.configure(yscrollcommand=sb.set); sc.grid(row=0,column=0,sticky='nsew'); sb.grid(row=0,column=1,sticky='ns')
-    sf=ttk.Frame(sc,padding=14); item=sc.create_window((0,0),window=sf,anchor='nw')
-    sf.bind('<Configure>',lambda _e:sc.configure(scrollregion=sc.bbox('all')))
-    sc.bind('<Configure>',lambda e:sc.itemconfigure(item,width=e.width))
-    def wheel(e): sc.yview_scroll(-int(e.delta/120),'units')
-    sc.bind('<Enter>',lambda _e:sc.bind_all('<MouseWheel>',wheel))
-    sc.bind('<Leave>',lambda _e:sc.unbind_all('<MouseWheel>'))
-    sf.columnconfigure(1,weight=1)
-    preset=tk.StringVar(value='OASIS 512 (actuel)')
-    ttk.Label(sf,text='Préréglage',style='FaceSection.TLabel').grid(row=0,column=0,sticky='w')
-    pc=ttk.Combobox(sf,textvariable=preset,values=list(PRESETS),state='readonly')
-    pc.grid(row=0,column=1,sticky='ew',padx=8)
-    vars={}
-    settings_widgets=[pc]
-    for i,(key,label) in enumerate(NUMBERS,1):
-        row=i+1
-        ttk.Label(sf,text=label).grid(row=row,column=0,sticky='w',pady=3)
-        var=tk.StringVar(value=str(DEFAULTS[key])); vars[key]=var
-        if key=='size': w=ttk.Combobox(sf,textvariable=var,values=(256,512),state='readonly',width=12)
-        else: w=ttk.Entry(sf,textvariable=var,width=18)
-        w.grid(row=row,column=1,sticky='w',padx=8)
-        settings_widgets.append(w)
-    off=len(NUMBERS)+2
-    ttk.Separator(sf).grid(row=off,column=0,columnspan=2,sticky='ew',pady=8)
-    for i,(key,label) in enumerate(FLAGS,off+1):
-        var=tk.BooleanVar(value=DEFAULTS[key]); vars[key]=var
-        w=ttk.Checkbutton(sf,text=label,variable=var)
-        w.grid(row=i,column=0,columnspan=2,sticky='w',pady=3)
-        settings_widgets.append(w)
-    off+=len(FLAGS)+1
-    ttk.Label(sf,text='Les poids proviennent du test OASIS existant ou de tracking.yaml amont. Le lot GPU reste à 2 par défaut pour isoler les changements.',wraplength=620).grid(row=off,column=0,columnspan=2,sticky='w',pady=7)
-    ttk.Label(sf,text='FLAME 2023 · initialisation neutre · photos discontinues · recadrages indépendants. Les repères sont facultatifs sur un profil.',wraplength=620).grid(row=off+1,column=0,columnspan=2,sticky='w')
-    ttk.Separator(sf).grid(row=off+2,column=0,columnspan=2,sticky='ew',pady=10)
-    ttk.Label(sf,text='Maintenance',style='FaceSection.TLabel').grid(row=off+3,column=0,sticky='w')
-    repair=ttk.Button(sf,text='Ouvrir dossier de travail',command=lambda:os.startfile(root))
-    repair.grid(row=off+3,column=1,sticky='w')
-    setup_button=ttk.Button(sf,text='Réparer le runtime existant',command=lambda:repair_runtime())
-    setup_button.grid(row=off+4,column=1,sticky='w',pady=4)
-    ttk.Label(sf,text='Le runtime WSL installé est réutilisé. Aucune installation pendant les essais. La réparation seule reprend le bootstrap historique.',wraplength=600).grid(row=off+5,column=0,columnspan=2,sticky='w')
-    custom_button=ttk.Button(sf,text='Essai manuel avec ces réglages',command=lambda:launch(True))
-    custom_button.grid(row=off+6,column=0,columnspan=2,sticky='w',pady=8)
-    ttk.Label(sf,text='Le bouton Portraits utilise toujours la configuration du contrôle chercheurs.',wraplength=520).grid(row=off+7,column=0,columnspan=2,sticky='w')
-    settings_widgets.append(custom_button)
-    def apply_preset(_e=None):
-        data={**DEFAULTS,**PRESETS[preset.get()]}
-        for k,v in data.items(): vars[k].set(v if isinstance(v,bool) else str(v))
-    pc.bind('<<ComboboxSelected>>',apply_preset)
 
-    logs_tab.columnconfigure(0,weight=1); logs_tab.rowconfigure(1,weight=1)
-    ttk.Button(logs_tab,text='Copier le journal complet',command=lambda:(win.clipboard_clear(),win.clipboard_append('\n'.join(log_lines)))).grid(row=0,column=0,sticky='w',pady=(0,6))
-    log=tk.Text(logs_tab,wrap='word',font=('Consolas',10),state='disabled')
-    y=ttk.Scrollbar(logs_tab,command=log.yview); log.configure(yscrollcommand=y.set)
-    log.grid(row=1,column=0,sticky='nsew'); y.grid(row=1,column=1,sticky='ns')
+ANGLES=(0,-90,-45,45,90)
 
-    def append(line):
-        log_lines.append(line)
-        log.configure(state='normal'); log.insert('end',line+'\n'); log.see('end'); log.configure(state='disabled')
-    def display(c,data=None,message=None):
-        if data: c.original=tk.PhotoImage(data=data,format='png')
-        else: c.original=None
-        c.message=message
-        fit(c)
-    def fit(c):
-        c.delete('all')
-        w,h=max(1,c.winfo_width()),max(1,c.winfo_height())
-        im=getattr(c,'original',None)
-        if im:
-            factor=max(1,math.ceil(max(im.width()/w,im.height()/h)))
-            c.scaled=im.subsample(factor,factor)
-            c.create_image(w//2,h//2,image=c.scaled)
-        elif getattr(c,'message',None):
-            c.create_text(w//2,h//2,text=c.message,fill='white',width=max(1,w-20),justify='center')
-    photo_canvas.bind('<Configure>',lambda _e:fit(photo_canvas))
-    def stream(args,script=None,log_output=True):
-        if log_output: events.put(('log','> '+subprocess.list2cmdline(args)))
-        error_detail=None
-        with subprocess.Popen(args,stdin=subprocess.PIPE if script is not None else None,
-                stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
-                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as p:
-            if script is not None:
-                p.stdin.write(script.encode('utf-8')); p.stdin.close()
-            import io
-            for line in io.TextIOWrapper(p.stdout,encoding='utf-8',errors='replace',newline=None):
-                line=line.rstrip()
-                if log_output:
-                    if line.startswith('OASIS_ERROR|'):
-                        error_detail=line.split('|',1)[1]
-                        events.put(('log',error_detail))
-                    elif line.startswith('OASIS_STAGE|'): events.put(('stage',line.split('|',1)[1]))
-                    elif 'STARTING ONLINE TRACKING PHASE' in line: events.put(('stage','Optimisation de chaque vue'))
-                    elif 'STARTING GLOBAL TRACKING PHASE' in line: events.put(('stage','Optimisation globale de l’identité'))
-                    else:
-                        events.put(('log',line))
-                        if '%|' in line or re.search(r'\b\d+/\d+\s*\[',line):
-                            events.put(('progress_text',line[:130]))
-            if p.wait()!=0: raise RuntimeError(error_detail or ('Commande échouée (code '+str(p.returncode)+') : '+args[0]))
-    def stage(s): events.put(('stage',s))
-    def color_state(title,desc,background,foreground):
-        for w in (banner,state,detail): w.configure(bg=background)
-        for w in (state,detail): w.configure(fg=foreground)
-        state.configure(text=title); detail.configure(text=desc)
-    def set_busy(flag):
-        nonlocal busy
-        busy=flag
-        for b in (audit_button,pack_button,run_button,research_button,export_button,add_button,toggle_button,setup_button): b.configure(state='disabled' if flag else 'normal')
-        for w in settings_widgets:
-            if isinstance(w,ttk.Combobox): w.configure(state='disabled' if flag else 'readonly')
-            else: w.configure(state='disabled' if flag else 'normal')
-    def job(label,fn):
-        nonlocal started,stage_text
-        if busy: return
-        set_busy(True); started=time.monotonic(); stage_text=label
-        color_state('EN COURS — '+label,'Attendre la fin de cette opération.','#fff1cc','#6b4710')
-        progress.start()
-        def worker():
-            try: result=fn(); events.put(('job_done',result))
-            except Exception as exc: events.put(('job_error',str(exc)))
-        threading.Thread(target=worker,daemon=True).start()
-    def repair_runtime():
-        def worker():
-            if not python.is_file():
-                stage('Installation Python Visage')
-                stream([sys.executable,'-m','venv',str(root/'runtime')])
-            stream([str(python),'-m','pip','install','numpy','pillow','opencv-python','mediapipe'])
-            archives=root/'pixel3dmm'; archives.mkdir(exist_ok=True)
-            for name in ('FLAME2020.zip','FLAME2023.zip'):
-                src=Path.home()/'Downloads'/name; dst=archives/name
-                if src.is_file() and not dst.is_file(): shutil.copy2(src,dst)
-                if not dst.is_file(): raise FileNotFoundError('Archive officielle manquante : '+str(dst))
-            stage('Réparation Pixel3DMM / WSL')
-            stream(WSL,'archives='+shlex.quote(linux_path(archives))+'\n'+INSTALL_SCRIPT)
-            return ('pack','Runtime réparé. Aucun résultat historique modifié.')
-        job('Maintenance du runtime',worker)
-    def valid_image(path):
-        stream([str(python),'-c','from PIL import Image; import sys; im=Image.open(sys.argv[1]); im.verify()',str(path)],log_output=False)
-    def run_pack():
-        nonlocal last_run_id,auto_export
-        if busy: return
-        bank=root/'portraits-valides'
-        run_id='portraits-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
-        dst=runs/run_id; dst.mkdir()
-        last_run_id=run_id; auto_export=True
-        manifest=dict(id=run_id,experiment_type='portraits-valides',settings={'size':256,'crop':'shared'},
-                      status='running',records=[],command=RESEARCH_ARGS,upstream_commit=RESEARCH_COMMIT)
-        def worker():
-            try:
-                stage('Vérification des quatre originaux')
-                sample=prepare_portrait_bank(bank,dst)
-                stream([str(python),'-c',BANK_FRAME,str(bank),str(sample)],log_output=False)
-                manifest['records']=json.loads((dst/'research-inputs.json').read_text())
-                json_write(dst/'manifest.json',manifest)
-                stream(WSL,portrait_pack_script(run_id,dst,sample))
-                if not (dst/'canonical.obj').is_file(): raise RuntimeError('Mesh absent')
-                manifest['status']='done'; json_write(dst/'manifest.json',manifest)
-                return ('run',run_id)
-            except Exception as exc:
-                manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
-            finally: events.put(('save_log',dst/'journal.txt'))
-        job('Angelina · quatre vues · configuration du contrôle',worker)
-    def import_photos():
-        names=filedialog.askopenfilenames(parent=win,filetypes=[('Photographies','*.jpg *.jpeg *.png *.webp *.jfif'),('Tous les fichiers','*.*')])
-        if not names: return
-        def worker():
-            for name in names:
-                p=Path(name); valid_image(p)
-                target=refs/('import-'+sha(p)[:12]+p.suffix.lower())
-                if not target.exists(): shutil.copy2(p,target)
-            return ('pack',f'{len(names)} photographie(s) importée(s).')
-        job('Import des références',worker)
-    def refresh_refs():
-        prev=tree.selection()
-        old=prev[0] if prev else None
-        tree.delete(*tree.get_children())
-        paths[:]=[p for p in sorted(refs.iterdir()) if p.name not in RETIRED_REFERENCES and p.suffix.lower() in ('.jpg','.jpeg','.png','.webp','.jfif') and p.is_file()]
-        labels={n:l for n,l,*_ in PACK}
-        for p in paths: tree.insert('','end',iid=p.name,values=('✓' if p.name not in excluded else '—',labels.get(p.name,p.name)))
-        if paths:
-            tree.selection_set(old if old in tree.get_children() else paths[0].name)
-            show_photo()
-        else: display(photo_canvas,message='Importer des références si nécessaire. Le contrôle chercheurs est indépendant.')
-        n=sum(p.name not in excluded for p in paths)
-        selection_info.configure(text=f'{n} / {len(paths)} vues incluses · double-clic pour exclure ou réinclure.')
-    def toggle_ref():
-        if busy or not tree.selection(): return
-        name=tree.selection()[0]
-        if name in excluded: excluded.remove(name)
-        else: excluded.add(name)
-        json_write(exclusion_path,sorted(excluded))
-        refresh_refs()
-    tree.bind('<Double-1>',lambda _e:toggle_ref())
-    tree.bind('<<TreeviewSelect>>',lambda _e:show_photo())
-    photo_combo.bind('<<ComboboxSelected>>',lambda _e:show_photo())
-    def selected_dataset():
-        # Prefer the dataset belonging to B, otherwise A; current selections do not
-        # relabel a historical dataset.
-        for v,_ in reversed(choices):
-            rec=run_map.get(v.get(),{})
-            if rec.get('dataset'): return rec
-        return None
-    def show_photo():
-        nonlocal photo_token
-        sel=tree.selection()
-        if not sel: return
-        photo_token+=1; token=photo_token
-        name=sel[0]; p=refs/name
-        mode=photo_mode.get()
-        if mode!=modes[0]:
-            rec=selected_dataset()
-            if not rec: display(photo_canvas,message='Choisir un nouvel essai en A ou B pour ses diagnostics.'); return
-            index=next((i for i,x in enumerate(rec['records']) if x['name']==name and p.is_file() and x['sha256']==sha(p)),None)
-            if index is None: display(photo_canvas,message='Cette photographie ne fait pas partie de cet essai.'); return
-            suffix=dict(zip(modes[1:],('crop','seg','normals','uv','landmarks')))[mode]
-            p=runs/'datasets'/rec['dataset']/'diagnostics'/f'{index:05d}-{suffix}.png'
-        if not p.is_file(): display(photo_canvas,message='Diagnostic non disponible pour cette vue.'); return
-        display(photo_canvas,message='Chargement…')
-        width=max(1,photo_canvas.winfo_width()); height=max(1,photo_canvas.winfo_height())
-        def worker():
-            try:
-                with tempfile.TemporaryDirectory(dir=root) as tmp:
-                    target=Path(tmp)/'photo.png'
-                    stream([str(python),'-c','from PIL import Image,ImageOps; import sys; im=ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB"); im.thumbnail((int(sys.argv[3]),int(sys.argv[4]))); im.save(sys.argv[2])',str(p),str(target),str(max(width,768)),str(max(height,768))],log_output=False)
-                    events.put(('photo',(token,base64.b64encode(target.read_bytes()).decode())))
-            except Exception as exc: events.put(('photo_error',(token,str(exc))))
-        threading.Thread(target=worker,daemon=True).start()
-    def refresh_runs(result=None):
-        run_map.clear()
-        run_map.update({'Lara originale':{'kind':'lara'},'FLAME 256 — historique':{'kind':'legacy','folder':'tracking'},
-                        'FLAME 512 — historique':{'kind':'legacy','folder':'tracking-512'}})
-        for manifest in sorted(runs.glob('*/manifest.json'),reverse=True):
-            try:
-                rec=json.loads(manifest.read_text(encoding='utf-8'))
-                if rec.get('status')!='done' or not (manifest.parent/'canonical.obj').is_file(): continue
-                label=f"{rec['id']} · {rec['settings']['size']}px · {len(rec['records'])} vues"
-                if rec.get('experiment_type')=='research': label='Contrôle chercheurs · '+rec['id']
-                run_map[label]={**rec,'kind':'run','mesh':manifest.parent/'canonical.obj'}
-                if result==rec['id']: choices[1][0].set(label)
-            except (OSError,ValueError,KeyError): continue
-        for v,c in choices:
-            c.configure(values=list(run_map))
-            if v.get() not in run_map: v.set('Lara originale')
-    def request_mesh():
-        nonlocal mesh_pending
-        if mesh_pending is not None: win.after_cancel(mesh_pending)
-        mesh_pending=win.after(230,render_meshes)
-    render_in_flight=False
-    render_again=False
-    def render_meshes():
-        nonlocal mesh_token,mesh_pending,render_in_flight,render_again
-        mesh_pending=None
-        if render_in_flight: render_again=True; return
-        mesh_token+=1; token=mesh_token
-        render_in_flight=True; render_again=False
-        selections=[(v.get(),run_map.get(v.get()),max(1,c.winfo_width()),max(1,c.winfo_height())) for (v,_),c in zip(choices,canvases)]
-        yaw=angle.get()
-        def worker():
-            for i,(name,rec,w,h) in enumerate(selections):
+
+def preview_set(path,folder,original=False):
+    folder.mkdir(exist_ok=True,parents=True)
+    model=view_geometry(path,original)
+    for angle in ANGLES:
+        render_still(model,angle,folder/f'mesh-{angle}.png')
+    return model
+
+
+def view_data(model):
+    v,n,f=model
+    def pack(arr,dtype):
+        return base64.b64encode(arr.astype(dtype).tobytes()).decode('ascii')
+    return [pack(v,'<f4'),pack(n,'<f4'),pack(f,'<u4')]
+
+
+def build_comparison(dst,source,bank,baseline=None):
+    # This runs only AFTER the independent FLAME reconstruction is on disk.
+    def uri(p,mime):
+        return 'data:'+mime+';base64,'+base64.b64encode(p.read_bytes()).decode('ascii')
+    def flame(p,model):
+        return dict(mesh=view_data(model),obj=uri(p,'application/octet-stream'),hash=sha(p))
+    final=dst/'canonical.obj'
+    reference=final if baseline else dst/'reference-2023'/'canonical.obj'
+    if sha(reference)!=AGIUS_SHA: raise ValueError('Mauvais témoin Agius')
+    dest=baseline or dst
+    latest=flame(final,preview_set(final,dest/'preview'))
+    agius=None if baseline else flame(reference,view_geometry(reference))
+    makehuman=None
+    try:
+        makehuman=dict(mesh=view_data(preview_set(source,dest/'makehuman',True)))
+    except Exception as exc:
+        print('Témoin MakeHuman indisponible :',exc,flush=True)
+    if baseline and not makehuman: raise ValueError('Témoin MakeHuman absent')
+    images=[]
+    for i,(name,_,digest) in enumerate(PORTRAIT_BANK):
+        photo=bank/name
+        if sha(photo)!=digest: raise ValueError('Original modifié : '+name)
+        if baseline:
+            # The previous viewer already contains the exact four solver frames.
+            if i==0:
+                old=(dst/'VISAGE-3D.html').read_text(encoding='utf8')
+                originals=json.JSONDecoder().raw_decode(old.split(',images=',1)[1])[0]
+            if originals[i][0]!=uri(photo,'image/jpeg'): raise ValueError('Mauvais original')
+            images.append([PHOTO_NAMES[i],*originals[i]])
+        else:
+            images.append([PHOTO_NAMES[i],uri(photo,'image/jpeg'),
+                uri(dst/'diagnostics'/'cropped'/f'{i:05d}.jpg','image/jpeg'),
+                uri(dst/'diagnostics'/'projection'/f'{i:05d}.png','image/png')])
+    data=dict(baseline=bool(baseline),models=[makehuman,agius,latest],images=images)
+    html=COMPARISON_HTML.replace('@@DATA@@',json.dumps(data,separators=(',',':')))
+    tmp=dest/'VISAGE-3D.html.tmp'
+    tmp.write_text(html,encoding='utf8')
+    tmp.replace(dest/'VISAGE-3D.html')
+
+
+COMPARISON_HTML=r"""<!doctype html>
+<html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VISAGE · Lara</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1340px;background:#10191e;color:#f0f6f4;font:16px system-ui;padding:1.5vw}
+header,nav{display:flex;gap:9px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}
+section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+article{min-width:0}h1{font-size:24px}h2{font-size:17px;margin:14px 0 8px}
+p,small{color:#b6c7ca}button,a{border:0;border-radius:6px;background:#283b43;color:white;padding:10px;font:inherit;text-decoration:none;cursor:pointer}
+button.active{background:#8de4cd;color:#102524}nav{margin:12px 0}canvas{display:block;width:100%;height:auto;touch-action:none;background:#1b272c;cursor:grab}
+button img{width:64px;display:block;margin:auto auto 5px}#photo,#projection{display:block;width:100%;max-height:52vh;object-fit:contain}#projection{max-height:none}
+summary{cursor:pointer}details{margin:18px 0;overflow-wrap:anywhere}input{max-width:120px}
+@media(max-width:680px){body{font-size:14px}section{gap:4px}h2{font-size:14px}button,a{padding:7px}}
+</style>
+<header><h1>VISAGE &nbsp; / &nbsp; Lara</h1><nav><button id="mh">MakeHuman</button><button id="old">Agius · FLAME 2023</button></nav></header>
+<section><article><h2 id="left"></h2><canvas width="730" height="730" id="a"></canvas></article>
+<article><h2><span id="right"></span></h2><canvas width="730" height="730" id="b"></canvas></article></section>
+<nav id="poses"></nav>
+<nav><label>Zoom commun <input id="zoom" type="range" min="60" max="185" value="100"></label>
+<label><input type="checkbox" id="flat"> Facettes</label><small>Glisser sur une tête pour tourner les deux. Même échelle et même lumière.</small></nav>
+<nav><a id="obj" download="last_lara.obj">OBJ · dernière Lara</a><a id="control" download="Agius-2023.obj">OBJ · Agius 2023</a></nav>
+<p>MakeHuman sert de témoin visuel uniquement. La géométrie de Lara provient des quatre portraits.</p>
+<h2>Sources et superpositions de la reconstruction</h2><nav id="photos"></nav>
+<nav><button id="crop">Voir le recadrage</button><a id="orig">Photo originale</a></nav>
+<img id="photo" alt="Portrait"><p>Vue traitée, projection et normales de Pixel3DMM. La tête canonique est au repos.</p>
+<img id="projection" alt="Sortie du solveur">
+<details><summary>Empreintes SHA-256 des fichiers OBJ</summary><p id="hash"></p></details>
+<script>
+const {baseline,models,images}=@@DATA@@;
+const el=id=>document.getElementById(id);
+function unpack(data,T){const bytes=Uint8Array.from(atob(data),ch=>ch.charCodeAt(0));return new T(bytes.buffer)}
+for(const model of models)if(model){
+ const [v,n,f]=model.mesh;model.v=unpack(v,Float32Array);model.n=unpack(n,Float32Array);model.f=unpack(f,Uint32Array);delete model.mesh;
+}
+let yaw=0,pitch=0,ref=models[0]?0:(baseline?2:1),index=0,cropped=false;
+function render(canvas,m){
+ const ctx=canvas.getContext('2d'),W=canvas.width,D=ctx.createImageData(W,W),Z=new Float32Array(W*W);
+ const {v,n,f}=m,P=new Float32Array(v.length),L=new Float32Array(v.length/3);
+ const a=yaw*Math.PI/180,b=pitch*Math.PI/180,c=Math.cos(a),s=Math.sin(a),u=Math.cos(b),t=Math.sin(b),k=W/.33*el('zoom').value/100;
+ for(let i=0;i<v.length;i+=3){
+  const h=c*v[i+2]-s*v[i],j=c*n[i+2]-s*n[i];
+  P[i]=W/2+k*(c*v[i]+s*v[i+2]);P[i+1]=W/2-k*(u*v[i+1]+t*h);P[i+2]=u*h-t*v[i+1];
+  L[i/3]=62+175*Math.max(0,-.37*(c*n[i]+s*n[i+2])+.42*(u*n[i+1]+t*j)+.82*(u*j-t*n[i+1]));
+ }
+ Z.fill(-Infinity);const flat=el('flat').checked;
+ for(let z=0;z<f.length;z+=3){
+  const i=f[z],j=f[z+1],l=f[z+2],x=P[3*i],y=P[3*i+1],X=P[3*j],Y=P[3*j+1],U=P[3*l],T=P[3*l+1];
+  const a=X-x,b=Y-y,r=U-x,q=T-y,d=a*q-r*b;if(!d)continue;
+  const maxX=Math.min(W-1,Math.floor(Math.max(x,X,U))),minX=Math.max(0,Math.ceil(Math.min(x,X,U))),maxY=Math.min(W-1,Math.floor(Math.max(y,Y,T)));
+  for(let h=Math.max(0,Math.ceil(Math.min(y,Y,T)));h<=maxY;h++)for(let w=minX;w<=maxX;w++){
+   const e=((w-x)*q-(h-y)*r)/d,g=((h-y)*a-(w-x)*b)/d,o=1-e-g;if(e<0||g<0||o<0)continue;
+   let p=h*W+w;const dep=o*P[3*i+2]+e*P[3*j+2]+g*P[3*l+2];if(dep<=Z[p])continue;Z[p]=dep;
+   const val=flat?(L[i]+L[j]+L[l])/3:o*L[i]+e*L[j]+g*L[l];p*=4;
+   D.data[p]=val;D.data[p+1]=val*.96;D.data[p+2]=val*.9;D.data[p+3]=255;
+  }
+ }
+ ctx.putImageData(D,0,0);
+}
+function draw(){render(el('a'),models[ref]);render(el('b'),models[2])}
+function choose(i){
+ if(!models[i])return;
+ ref=i;el('left').textContent=i?'Agius · FLAME 2023':'MakeHuman · original';
+ el('mh').className=i?'':'active';el('old').className=i?'active':'';draw();
+}
+el('right').textContent='last_lara · '+(baseline?'Agius · FLAME 2023':'FLAME 2020 + MICA');
+el('old').hidden=baseline;el('control').hidden=baseline;
+el('mh').hidden=!models[0];el('mh').onclick=()=>choose(0);el('old').onclick=()=>choose(1);
+el('obj').href=models[2].obj;if(!baseline)el('control').href=models[1].obj;
+el('hash').textContent=(baseline?'':'Agius 2023 · '+models[1].hash+' / ')+'last_lara · '+models[2].hash;
+for(const [name,y,p] of [['Face',0,0],['−90°',-90,0],['−45°',-45,0],['+45°',45,0],['+90°',90,0],['Menton levé',0,25],['Dos',180,0]]){
+ const b=document.createElement('button');b.textContent=name;b.onclick=()=>{yaw=y;pitch=p;draw()};el('poses').append(b)
+}
+for(const C of [el('a'),el('b')]){
+ let last,pending=false;C.onpointerdown=e=>{C.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};
+ C.onpointermove=e=>{if(!C.hasPointerCapture(e.pointerId))return;yaw+=(e.clientX-last[0])*.6;pitch=Math.max(-90,Math.min(90,pitch-(e.clientY-last[1])*.6));last=[e.clientX,e.clientY];
+ if(!pending){pending=true;requestAnimationFrame(()=>{pending=false;draw()})}};
+}
+el('flat').onchange=el('zoom').oninput=draw;
+function view(i){index=i;const pic=images[i];el('photo').src=pic[cropped?2:1];el('projection').src=pic[3];el('orig').href=pic[1];el('orig').download=pic[0]+'.jpg';
+ el('crop').textContent=cropped?'Voir l’original':'Voir le recadrage';Array.from(el('photos').children).forEach((b,j)=>b.className=i===j?'active':'')}
+images.forEach(([title,,src],i)=>{const b=document.createElement('button'),pic=document.createElement('img');pic.src=src;
+ b.append(pic,title);b.onclick=()=>view(i);el('photos').append(b)});
+el('crop').onclick=()=>{cropped=!cropped;view(index)};view(0);choose(ref);
+</script></html>"""
+
+
+def run_logged(args,emit,script=None,quiet=False):
+    import io
+    if not quiet: emit('log','> '+(subprocess.list2cmdline(args) if script else args[0]+' '+args[1]))
+    error=None
+    with subprocess.Popen(args,stdin=subprocess.PIPE if script else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)) as proc:
+        if script:
+            # Drain stdout while feeding the heredocs to bash to avoid blocking both pipes.
+            def feed():
                 try:
-                    if not rec: raise RuntimeError('Résultat inconnu')
-                    if min(w,h)<10: continue
-                    with tempfile.TemporaryDirectory(dir=root) as tmp:
-                        out=Path(tmp)/'mesh.png'
-                        if rec['kind']=='lara':
-                            if not (source/'Lara20.bin').is_file(): raise RuntimeError('Atelier social absent')
-                            cmd='--mesh'; mesh=source
-                        else:
-                            cmd='--flame-mesh'
-                            if rec['kind']=='legacy':
-                                cache=root/'legacy-preview'; cache.mkdir(exist_ok=True)
-                                mesh=cache/(rec['folder']+'.obj')
-                                if not mesh.is_file(): stream(WSL,legacy_export(rec['folder'],mesh),log_output=False)
-                            else: mesh=rec['mesh']
-                        stream([str(python),str(tool),cmd,str(mesh),str(out),str(yaw),str(w),str(h)],log_output=False)
-                        events.put(('mesh',(token,i,base64.b64encode(out.read_bytes()).decode())))
-                except Exception as exc: events.put(('mesh_error',(token,i,str(exc))))
-            events.put(('render_done',None))
-        threading.Thread(target=worker,daemon=True).start()
-        show_photo()
-    def show_research(run_id):
-        dst=runs/run_id
-        for c,name in zip(research_canvases,('expected.png','reproduced.png')):
-            p=dst/name
-            display(c,base64.b64encode(p.read_bytes()).decode() if p.is_file() else None,
-                    message='Image non disponible — voir le journal.')
-        research_label.configure(text=run_id+' · contrôle visuel, non encore validé')
-        notebook.select(research_tab)
-    def audit_runs():
-        nonlocal last_run_id,auto_export
-        if busy: return
-        run_id='audit-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
-        dst=runs/run_id; dst.mkdir()
-        last_run_id=run_id; auto_export=True
-        def worker():
-            stream(WSL,BASE+'audit_dir='+shlex.quote(linux_path(dst))+'\nruns='+shlex.quote(linux_path(runs))+'\n'+AUDIT)
-            report=json.loads((dst/'audit.json').read_text())
-            return ('audit',run_id,len(report['runs']),len(report['errors']))
-        job('Diagnostic sans reconstruction',worker)
-    def research():
-        nonlocal last_run_id,auto_export
-        if busy: return
-        pending=recoverable_research(runs)
-        if pending:
-            dst,manifest=pending
-            run_id=manifest['id']
-            last_run_id=run_id; auto_export=True
-            append('=== RÉCUPÉRATION DU CONTRÔLE : '+run_id+' — aucun recalcul GPU ===')
-            def repair_worker():
-                prior=dst/'journal.txt'
-                if prior.is_file() and not (dst/'journal-calcul.txt').is_file():
-                    shutil.copy2(prior,dst/'journal-calcul.txt')
-                try:
-                    stream(WSL,research_recovery_script(run_id,dst))
-                    manifest['postprocess_recovered_from']=manifest.pop('error',None)
-                    research_finalize_manifest(dst,manifest)
-                    return ('research',run_id)
-                except Exception as exc:
-                    manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
-                finally: events.put(('save_log',dst/'journal.txt'))
-            job('Récupération du résultat existant',repair_worker)
-            return
-        run_id='research-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
-        last_run_id=run_id; auto_export=True
-        dst=runs/run_id; dst.mkdir()
-        manifest={'id':run_id,'experiment_type':'research','status':'running',
-                  'settings':{'size':256},'records':[], 'upstream_commit':RESEARCH_COMMIT,
-                  'published_command':'python scripts/track.py '+RESEARCH_ARGS,
-                  'notes':'README repeats iters; config-effective.yaml is authoritative. MICA skipped because ignore_mica=True. Existing neutral-init and checkpoint compatibility adaptations only.'}
+                    with proc.stdin: proc.stdin.write(script.encode('utf8'))
+                except BrokenPipeError: pass
+            writer=threading.Thread(target=feed,daemon=True)
+            writer.start()
+        for raw in io.TextIOWrapper(proc.stdout,encoding='utf8',errors='replace',newline=None):
+            line=raw.rstrip()
+            if line.startswith('OASIS_ERROR|'): error=line.partition('|')[2]
+            if line.startswith('OASIS_STAGE|'): emit('stage',line.partition('|')[2])
+            elif 'STARTING ONLINE TRACKING PHASE' in line: emit('stage','Optimisation des quatre poses')
+            elif 'STARTING GLOBAL TRACKING PHASE' in line: emit('stage','Optimisation globale de la forme')
+            elif not quiet:
+                emit('log',line)
+                if '%|' in line:
+                    m=re.search(r'(\d+)/(\d+)\s*\[',line)
+                    if m: emit('progress',m.groups())
+            if line and quiet: error=line
+        if script: writer.join()
+        if proc.wait(): raise RuntimeError(error or 'Échec de '+args[0]+' · code '+str(proc.returncode))
+
+
+def reconstruct(root,dst,source,python,tool,emit):
+    bank=root/'portraits-valides'
+    manifest=dict(id=dst.name,experiment_type=MICA_KIND,status='running',control_id=AGIUS_ID,
+                  control_sha256=AGIUS_SHA,upstream_commit=RESEARCH_COMMIT,command=MICA_ARGS,
+                  settings={'size':256,'crop':'shared'},records=[])
+    dst.mkdir(parents=True)
+    log=[]
+    def record(kind,value):
+        if kind in ('stage','log'): log.append(value)
+        emit(kind,value)
+    try:
         json_write(dst/'manifest.json',manifest)
-        append('=== CONTRÔLE CHERCHEURS : '+run_id+' ===')
-        def worker():
-            try:
-                stream(WSL,research_script(run_id,dst))
-                research_finalize_manifest(dst,manifest)
-                return ('research',run_id)
-            except Exception as exc:
-                manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
-            finally: events.put(('save_log',dst/'journal.txt'))
-        job('Contrôle chercheurs',worker)
-    def export_zip(run_id=None):
-        nonlocal exporting
-        if busy or exporting: return
-        selected=run_map.get(choices[1][0].get(),{})
-        run_id=run_id or selected.get('id') or last_run_id
-        dst=runs/run_id if run_id else None
-        directory=root/'exports'; directory.mkdir(exist_ok=True)
-        target=directory/('VISAGE-'+(run_id or 'journal')+'-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(2).hex()+'.zip')
-        journal='\n'.join(log_lines)
-        win.deiconify(); win.lift(); win.update_idletasks()
-        import ctypes
-        hwnd=ctypes.windll.user32.GetAncestor(win.winfo_id(),2) or win.winfo_id()
-        exporting=True; set_busy(True)
-        # Keep the terminal state visible in the captured window.
-        def worker():
-            errors=[]
-            try:
-                with tempfile.TemporaryDirectory(dir=root) as tmp:
-                    td=Path(tmp); capture=td/'capture.png'
-                    shot="""from PIL import ImageGrab
+        record('stage','Préparation des quatre portraits et de la référence Agius')
+        preserve_control(root,dst)
+        sample=prepare_portrait_bank(bank,dst)
+        manifest['records']=json.loads((dst/'research-inputs.json').read_text())
+        json_write(dst/'manifest.json',manifest)
+        run_logged([str(python),'-c',BANK_FRAME,str(bank),str(sample)],record)
+        record('stage','Chargement de FLAME 2020 et de MICA')
+        run_logged(WSL,record,mica_script(dst,sample))
+        proof=json.loads((dst/'mica.json').read_text())
+        if not proof['mean_verified'] or proof['pixel_views']!=len(PORTRAIT_BANK):
+            raise RuntimeError('Contrôle MICA incomplet')
+        manifest['mica_count']=len(proof['mica_files'])
+        manifest['mesh_sha256']=sha(dst/'canonical.obj')
+        record('stage','Création de la visionneuse et des vues synchronisées')
+        run_logged([str(python),str(tool),'--comparison',str(dst),str(source),str(bank)],record)
+        if not (dst/'VISAGE-3D.html').stat().st_size: raise RuntimeError('Visionneuse vide')
+        manifest['status']='done'
+        record('log',f"Calcul terminé · Pixel3DMM 4/4 · MICA {manifest['mica_count']}/4")
+    except Exception as exc:
+        import traceback
+        manifest.update(status='failed',error=str(exc))
+        record('log',traceback.format_exc())
+    finally:
+        (dst/'journal.txt').write_text('\n'.join(log),encoding='utf8')
+        json_write(dst/'manifest.json',manifest)
+    return manifest
+
+
+CAPTURE_CODE="""from PIL import ImageGrab
 import ctypes,sys
 from ctypes import wintypes
 hwnd=int(sys.argv[1])
@@ -1556,165 +1555,297 @@ try:
     im=ImageGrab.grab(window=hwnd)
 except (TypeError,OSError):
     rect=wintypes.RECT()
-    if not ctypes.windll.user32.GetWindowRect(hwnd,ctypes.byref(rect)): raise OSError('Window rectangle unavailable')
+    if not ctypes.windll.user32.GetWindowRect(hwnd,ctypes.byref(rect)): raise OSError('Fenêtre absente')
     im=ImageGrab.grab(bbox=(rect.left,rect.top,rect.right,rect.bottom),all_screens=True)
 im.save(sys.argv[2])
 """
-                    try: stream([str(python),'-c',shot,str(hwnd),str(capture)],log_output=False)
-                    except Exception as exc: errors.append('Capture : '+str(exc))
-                    if dst and (dst/'canonical.obj').is_file():
-                        for name,yaw in [('face',0),('profil',-90),('trois-quarts',-45),('profil-droit',90)]:
-                            try:
-                                stream([str(python),str(tool),'--flame-mesh',str(dst/'canonical.obj'),str(td/('mesh-'+name+'.png')),str(yaw),'512','512'],log_output=False)
-                            except Exception as exc: errors.append('Rendu '+name+' : '+str(exc))
-                    make_report_zip(target,dst,capture,journal+'\n'+'\n'.join(errors),td)
-                events.put(('export_done',(target,errors)))
-            except Exception as exc: events.put(('export_error',str(exc)))
-        win.after(250,lambda:threading.Thread(target=worker,daemon=True).start())
 
-    def launch(manual=False):
-        nonlocal last_run_id,auto_export
-        if busy: return
-        last_run_id=None; auto_export=False
-        files=[p for p in paths if p.name not in excluded]
-        if not files:
-            color_state('AUCUN PORTRAIT','Importer ou inclure une vue du visage.','#fff1cc','#6b4710'); return
-        try: cfg=settings_from({k:v.get() for k,v in vars.items()},len(files)) if manual else {'size':256,'recipe':'published','crop':'individual'}
+
+def export_comparison(root,dst,python,hwnd):
+    directory=root/'exports'
+    directory.mkdir(exist_ok=True)
+    target=directory/('VISAGE-'+dst.name+'.zip')
+    journal=(dst/'journal.txt').read_text(encoding='utf8')
+    with tempfile.TemporaryDirectory(dir=directory) as tmp:
+        shot=Path(tmp)/'capture.png'
+        archive=Path(tmp)/target.name
+        try:
+            run_logged([str(python),'-c',CAPTURE_CODE,str(hwnd),str(shot)],lambda *_:None,quiet=True)
         except Exception as exc:
-            color_state('À CORRIGER',str(exc),'#fce7e7','#8a2020'); notebook.select(settings_tab); return
-        auto_export=not manual
-        append('Vues incluses : '+', '.join(p.name for p in files))
-        def worker():
-            if not python.is_file(): raise RuntimeError('Runtime Python Visage absent : '+str(python))
-            stage('Préparation du jeu de photographies')
-            key,records=make_dataset(files)
-            dataset=runs/'datasets'/key
-            inp=dataset/'input'; inp.mkdir(parents=True,exist_ok=True)
-            for i,p in enumerate(files):
-                out=inp/f'{i:05d}.png'
-                if not out.is_file():
-                    tmp=out.with_suffix('.tmp.png')
-                    stream([str(python),'-c','from PIL import Image,ImageOps; import sys; ImageOps.exif_transpose(Image.open(sys.argv[1])).convert("RGB").save(sys.argv[2])',str(p),str(tmp)])
-                    tmp.replace(out)
-                if sha(p)!=records[i]['sha256']: raise RuntimeError('La référence a changé pendant la préparation : '+p.name)
-            run_id=time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
-            dst=runs/run_id; dst.mkdir()
-            events.put(('run_started',run_id))
-            manifest={'id':run_id,'dataset':key,'records':records,'settings':cfg,'status':'running','upstream_config':UPSTREAM}
-            json_write(dst/'manifest.json',manifest)
-            def assign(k,v): return k+'='+shlex.quote(str(v))+'\n'
-            script=BASE+assign('dataset',key)+assign('run_id',run_id)+assign('input_dir',linux_path(inp))+assign('export_dir',linux_path(dataset))+assign('result_dir',linux_path(dst))+assign('count',len(files))+PIPELINE
-            if manual:
-                script+='\n'+tracking_command(cfg)+'\n'+EXPORT
-            else:
-                manifest['command']=RESEARCH_ARGS.replace('example_multi_images','input')
-                json_write(dst/'manifest.json',manifest)
-                script+='\ntest "$(git rev-parse HEAD)" = '+RESEARCH_COMMIT+' || { echo "OASIS_ERROR|Version Pixel3DMM différente du contrôle"; exit 1; }\n'
-                script+='git diff --exit-code HEAD -- configs/tracking.yaml scripts/track.py\n'
-                script+=published_tracking('input')
+            journal+='\nCapture indisponible : '+str(exc)
+        make_report_zip(archive,dst,shot,journal)
+        archive.replace(target)
+    return target
+
+
+def open_window(parent,social):
+    import tkinter as tk
+    from tkinter import ttk
+    import ctypes
+    root=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'OASIS'/'faces'
+    runs=root/'experiments'
+    runs.mkdir(exist_ok=True,parents=True)
+    tool=Path(__file__).resolve()
+    python=root/'runtime'/'Scripts'/'python.exe'
+    source=Path(social.path)/'art/social' if social else tool.parent.parent/'OASIS-SOCIAL'/'art/social'
+    win=tk.Toplevel(parent)
+    win.title('OASIS  /  VISAGE')
+    win.geometry(f'{min(1160,win.winfo_screenwidth()-40)}x{min(800,win.winfo_screenheight()-90)}')
+    win.minsize(680,460)
+    bg='#10191e'; panel='#1b272c'; fg='#eef5f4'; dim='#b8c9cc'; teal='#89e0cc'; warn='#ffad91'
+    win.configure(bg=bg)
+    win.columnconfigure(0,weight=1)
+    win.rowconfigure(2,weight=1)
+    events=queue.Queue()
+    busy=False; start=0; phase=''; progress=''; closed=False
+    current=latest_lara(root)
+    active=None; archive=None; angle=0
+    journal=[]
+    mh=None; latest=None; photos=[]
+    cache=root/'comparison'/'display'
+    cache.mkdir(exist_ok=True,parents=True)
+
+    def label(owner,text='',points=10,color=fg,bold=False,background=bg,**kw):
+        return tk.Label(owner,text=text,font=('Segoe UI',points,'bold' if bold else 'normal'),
+                        bg=background,fg=color,anchor='w',**kw)
+    def button(owner,text,command,primary=False):
+        return tk.Button(owner,text=text,command=command,font=('Segoe UI',10,'bold'),
+                         relief='flat',borderwidth=0,cursor='hand2',padx=12,pady=7,
+                         bg=teal if primary else '#293c44',fg=bg if primary else fg,
+                         activebackground='#aff4e2',activeforeground=bg,disabledforeground='#7c9298')
+    header=tk.Frame(win,bg=bg)
+    header.grid(row=0,column=0,sticky='ew',padx=15,pady=(10,6))
+    label(header,'VISAGE',16,fg,True).pack(side='left')
+    action=button(header,'Reconstruire Lara  +  ZIP',lambda:launch(),True)
+    action.pack(side='right')
+    subtitle=label(header,'FLAME 2020  /  MICA  /  Pixel3DMM',10,dim)
+    subtitle.pack(side='left',padx=14)
+    def header_size(event):
+        if event.width<subtitle.winfo_reqwidth()+action.winfo_reqwidth()+165:
+            subtitle.pack_forget()
+        elif not subtitle.winfo_manager():
+            subtitle.pack(side='left',padx=14)
+    header.bind('<Configure>',header_size)
+    banner=tk.Frame(win,bg=panel,padx=12,pady=6)
+    banner.grid(row=1,column=0,sticky='ew',padx=15,pady=(0,6))
+    banner.columnconfigure(0,weight=1)
+    status=label(banner,'PRÊT',11,teal,True,panel)
+    status.grid(row=0,column=0,sticky='ew')
+    info=label(banner,'Un clic lance le calcul et ouvre le dossier du ZIP à la fin.',10,dim,False,panel)
+    info.grid(row=1,column=0,sticky='ew')
+    meter=ttk.Progressbar(banner,length=124,mode='indeterminate')
+    meter.grid(row=0,column=1,rowspan=2,padx=6)
+    meter.grid_remove()
+    area=tk.Frame(win,bg=bg)
+    area.grid(row=2,column=0,sticky='nsew',padx=12)
+    area.rowconfigure(1,weight=1)
+    canvases=[]
+    for i,title in enumerate(('MakeHuman   /   témoin','last_lara')):
+        area.columnconfigure(i,weight=1,uniform='model')
+        caption=label(area,title,11,fg,True)
+        caption.grid(row=0,column=i,sticky='ew',padx=4,pady=3)
+        canv=tk.Canvas(area,bg=panel,highlightthickness=0,width=1,height=1)
+        canv.grid(row=1,column=i,sticky='nsew',padx=4)
+        canvases.append(canv)
+    bottom=tk.Frame(win,bg=bg)
+    bottom.grid(row=3,column=0,sticky='ew',padx=15,pady=8)
+    nav=tk.Frame(bottom,bg=bg);nav.pack()
+    poses={}
+    def set_angle(value):
+        nonlocal angle
+        angle=value
+        for a,b in poses.items(): b.configure(bg=teal if a==angle else '#293c44',fg=bg if a==angle else fg)
+        paint()
+    for a in sorted(ANGLES):
+        poses[a]=button(nav,'Face' if not a else f'{a:+}°',lambda a=a:set_angle(a))
+        poses[a].pack(side='left',padx=2)
+    def viewer_path():
+        if not current: return None
+        if current.name==AGIUS_ID:
+            pair=cache/AGIUS_ID/'VISAGE-3D.html'
+            if pair.is_file(): return pair
+        return current/'VISAGE-3D.html'
+    viewer=button(nav,'Visionneuse 3D',lambda:os.startfile(str(viewer_path())))
+    viewer.pack(side='left',padx=(12,0))
+    footer=tk.Frame(win,bg=bg)
+    footer.grid(row=4,column=0,sticky='ew',padx=15,pady=(0,10))
+    strip=tk.Frame(footer,bg=bg);strip.pack(side='left')
+    for title in PHOTO_NAMES:
+        tile=tk.Frame(strip,bg=bg);tile.pack(side='left',padx=(0,8))
+        c=tk.Canvas(tile,width=78,height=64,bg=panel,highlightthickness=0);c.pack()
+        label(tile,title,9,dim).pack()
+        photos.append(c)
+    def reveal():
+        if archive:
+            try: subprocess.Popen(['explorer.exe','/select,',str(archive)])
+            except OSError: info.configure(text=str(archive))
+    zip_button=button(footer,'Voir le ZIP',reveal)
+    zip_button.pack(side='right')
+    zip_button.configure(state='disabled')
+    def show_log():
+        popup=tk.Toplevel(win);popup.title('VISAGE · Journal')
+        t=tk.Text(popup,bg=panel,fg=fg,wrap='word')
+        t.pack(expand=True,fill='both')
+        t.insert('end','\n'.join(journal)); t.see('end');t.configure(state='disabled')
+    button(footer,'Journal',show_log).pack(side='right',padx=6)
+
+    def emit(kind,value): events.put((kind,value))
+    def background(fn,event):
+        def work():
+            try: emit(event,fn())
+            except Exception as exc: emit(event+'_error',str(exc))
+        threading.Thread(target=work,daemon=True).start()
+
+    def picture(canvas,path,placeholder):
+        canvas.delete('all')
+        w,h=canvas.winfo_width(),canvas.winfo_height()
+        if min(w,h)<2: return
+        if path and path.is_file():
             try:
-                stream(WSL,script)
-                if not (dst/'canonical.obj').is_file(): raise RuntimeError('Export canonique absent')
-                manifest['status']='done'; json_write(dst/'manifest.json',manifest)
-            except Exception as exc:
-                manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
-            finally:
-                events.put(('save_log',dst/'journal.txt'))
-                if not manual and (dataset/'diagnostics').is_dir():
-                    shutil.copytree(dataset/'diagnostics',dst/'diagnostics',dirs_exist_ok=True)
-            return ('run',run_id)
-        job('Reconstruction',worker)
+                im=tk.PhotoImage(master=win,file=str(path))
+                size=min(w,h)
+                if size>=im.width():
+                    target=im
+                else:
+                    # Separate operations: Tk otherwise subsamples before zoom,
+                    # throwing away most facial details.
+                    num,den=max(((i,math.ceil(i*im.width()/size)) for i in range(1,5)),
+                                key=lambda pair:pair[0]/pair[1])
+                    target=(im if num==1 else im.zoom(num)).subsample(den)
+                canvas.image=target
+                canvas.create_image(w//2,h//2,image=target)
+                return
+            except tk.TclError: pass
+        canvas.create_text(w//2,h//2,text=placeholder,fill=dim,width=w-20,justify='center')
+    resize=None
+    def paint():
+        nonlocal resize
+        resize=None
+        for c,folder,message in zip(canvases,(mh,latest),('Témoin MakeHuman indisponible','Aucune reconstruction disponible')):
+            picture(c,folder/f'mesh-{angle}.png' if folder else None,message)
+    def resize_canvas(event):
+        nonlocal resize
+        if resize: win.after_cancel(resize)
+        resize=win.after(100,paint)
+    for c in canvases: c.bind('<Configure>',resize_canvas)
+    def update_current(folder):
+        nonlocal current,latest,mh
+        current=folder
+        if current and (current/'preview').is_dir(): latest=current/'preview'
+        if current and (current/'makehuman'/'mesh-0.png').is_file(): mh=current/'makehuman'
+        name='Agius · FLAME 2023' if current and current.name==AGIUS_ID else 'FLAME 2020 + MICA'
+        caption.configure(text='last_lara   /   '+(name if current else 'en attente'))
+        viewer.configure(state='normal' if current and viewer_path().is_file() else 'disabled')
+        paint()
+    def initial_display(ref=current):
+        if ref:
+            # Decode only the four actual cropped inputs, never references-2001.
+            run_logged([str(python),'-c',
+                "from PIL import Image;from pathlib import Path;import sys;src,dst=map(Path,sys.argv[1:]);"+
+                "[Image.open(p).convert('RGB').resize((64,64),Image.Resampling.LANCZOS).save(dst/(p.stem+'.png')) for p in src.glob('*.jpg')]",
+                str(ref/'diagnostics'/'cropped'),str(cache)],emit,quiet=True)
+            emit('photos',None)
+            if ref.name==AGIUS_ID:
+                path=cache/AGIUS_ID
+                path.mkdir(parents=True,exist_ok=True)
+                if (ref/'VISAGE-3D.html').is_file() and not (path/'VISAGE-3D.html').is_file():
+                    try:
+                        run_logged([str(python),str(tool),'--comparison',str(ref),str(source),
+                                    str(root/'portraits-valides'),str(path)],emit,quiet=True)
+                    except Exception as exc: emit('log','Visionneuse de référence : '+str(exc))
+                if not all((path/'preview'/f'mesh-{a}.png').is_file() for a in ANGLES):
+                    run_logged([str(python),str(tool),'--preview-set',str(ref/'canonical.obj'),str(path/'preview')],emit,quiet=True)
+                emit('baseline',(ref,path/'preview'))
+                if (path/'makehuman'/'mesh-0.png').is_file(): return path/'makehuman'
+            elif (ref/'makehuman'/'mesh-0.png').is_file():
+                return ref/'makehuman'
+        folder=cache/'makehuman'
+        run_logged([str(python),str(tool),'--preview-original',str(source),str(folder)],emit,quiet=True)
+        return folder
+
+    def loading(message):
+        nonlocal phase,progress
+        phase=message; progress=''
+        meter.stop();meter.configure(mode='indeterminate');meter.grid();meter.start()
+    def launch():
+        nonlocal active,archive,busy,start
+        if busy: return
+        busy=True; journal.clear();start=time.monotonic();archive=None
+        active=runs/('mica20-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex())
+        action.configure(state='disabled',bg=panel)
+        zip_button.configure(state='disabled')
+        status.configure(text='EN COURS',fg=teal)
+        info.configure(text='Calcul en cours. Le ZIP sera préparé automatiquement.')
+        loading('Préparation')
+        background(lambda:reconstruct(root,active,source,python,tool,emit),'result')
+    def stop():
+        nonlocal busy
+        busy=False;meter.stop();meter.grid_remove()
+        action.configure(state='normal',bg=teal)
+    def capture():
+        hwnd=win.winfo_id()
+        if os.name=='nt': hwnd=ctypes.windll.user32.GetAncestor(hwnd,2) or hwnd
+        background(lambda:export_comparison(root,active,python,hwnd),'export')
+    success=False
     def tick():
-        nonlocal stage_text,render_in_flight,render_again,last_run_id,auto_export,exporting,pending_report
+        nonlocal mh,latest,success,archive,progress
         if closed: return
-        while not events.empty():
-            k,v=events.get()
-            if k=='log': append(v)
-            elif k=='stage':
-                stage_text=v; append('=== '+v+' ===')
-                if busy: state.configure(text='EN COURS — '+v); detail.configure(text='Attendre…')
-            elif k=='progress_text':
-                if busy: detail.configure(text=v)
-            elif k=='run_started': last_run_id=v
-            elif k=='export_done':
-                exporting=False; set_busy(False)
-                path,errors=v
-                append('ZIP : '+str(path))
-                if errors: append('ZIP incomplet : '+'; '.join(errors))
-                detail.configure(text=('ZIP prêt (preuves partielles) : ' if errors else 'ZIP prêt à transmettre : ')+path.name)
-                try: subprocess.Popen(['explorer.exe','/select,'+str(path)])
-                except OSError as exc: append('Ouverture dossier ZIP : '+str(exc))
-                win.bell()
-            elif k=='export_error':
-                exporting=False; set_busy(False); append('ÉCHEC ZIP : '+v)
-                detail.configure(text='ZIP non créé : '+v); win.bell()
-            elif k=='job_done':
-                progress.stop(); set_busy(False)
-                if v[0]=='audit':
-                    auto_export=False
-                    msg=f'{v[2]} meshes analysés · {v[3]} erreurs. Préparation du ZIP.'
-                    color_state('DIAGNOSTIC TERMINÉ' if v[2] else 'AUCUN MESH COMPARABLE',msg,'#e3eef4','#173a51')
-                    append(msg); notebook.select(logs_tab); export_zip(v[1]); continue
-                if v[0]=='run':
-                    refresh_runs(v[1]); notebook.select(compare); request_mesh()
-                    msg='Mesh canonique vérifié. Nouvel essai sélectionné en B.'
-                elif v[0]=='research':
-                    refresh_runs(v[1]); show_research(v[1]); request_mesh()
-                    msg='Contrôle exécuté. Comparaison visuelle à valider. ZIP automatique en préparation.'
-                else: refresh_refs(); msg=v[1]
-                color_state('TERMINÉ ✓',msg,'#dff1e6','#1b623a')
-                append('TERMINÉ : '+msg); win.bell()
-                if auto_export and v[0] in ('research','run'):
-                    auto_export=False
-                    if v[0]=='run':
-                        pending_report=v[1]; set_busy(True); stage_text='Rendu du portrait pour le ZIP'
-                    else: export_zip(v[1])
-            elif k=='job_error':
-                progress.stop(); set_busy(False); refresh_refs()
-                color_state('ÉCHEC — action requise',v,'#fce7e7','#8a2020')
-                append('ERREUR : '+v); win.bell()
-                if auto_export:
-                    auto_export=False; notebook.select(logs_tab); export_zip(last_run_id)
-            elif k=='save_log':
-                try: v.write_text('\n'.join(log_lines),encoding='utf-8')
-                except OSError as exc: append('Journal non sauvegardé : '+str(exc))
-            elif k=='photo':
-                if v[0]==photo_token: display(photo_canvas,v[1])
-            elif k=='photo_error':
-                if v[0]==photo_token: display(photo_canvas,message=v[1])
-            elif k=='mesh':
-                if v[0]==mesh_token: display(canvases[v[1]],v[2])
-            elif k=='mesh_error':
-                if v[0]==mesh_token: display(canvases[v[1]],message=v[2])
-            elif k=='render_done':
-                render_in_flight=False
-                if render_again: render_again=False; request_mesh()
-                elif pending_report and mesh_pending is None:
-                    report=pending_report; pending_report=None; set_busy(False)
-                    color_state('TERMINÉ ✓','Portrait en B. Préparation du ZIP.','#dff1e6','#1b623a')
-                    export_zip(report)
-        if busy and not exporting:
-            elapsed=int(time.monotonic()-started)
-            state.configure(text=f'EN COURS — {stage_text} · {elapsed//60}:{elapsed%60:02d}')
+        for _ in range(300):
+            try: event,value=events.get_nowait()
+            except queue.Empty: break
+            if event=='log': journal.append(value)
+            elif event=='stage':
+                journal.append('=== '+value+' ===');loading(value)
+            elif event=='progress':
+                done,count=map(int,value)
+                meter.stop();meter.configure(mode='determinate',maximum=max(1,count),value=done)
+                progress=f'  ·  {done}/{count}'
+            elif event=='photos':
+                for i,c in enumerate(photos): picture(c,cache/f'{i:05d}.png',PHOTO_NAMES[i])
+            elif event=='baseline':
+                if current==value[0]: latest=value[1];update_current(current)
+            elif event=='original':
+                mh=value;paint()
+            elif event=='original_error':
+                journal.append('Aperçu : '+value)
+            elif event=='result':
+                success=value['status']=='done'
+                if success:
+                    set_angle(0);update_current(active)
+                    n=value['mica_count']
+                    info.configure(text=f'Pixel3DMM 4/4   ·   Identités MICA {n}/4   ·   Visionneuse prête')
+                else: info.configure(text=value['error'][:94])
+                loading('Export du ZIP' if success else 'Calcul interrompu · export du diagnostic')
+                win.deiconify();win.lift();win.update_idletasks();win.after(300,capture)
+            elif event=='export':
+                stop();archive=value
+                status.configure(text='TERMINÉ   /   ZIP PRÊT' if success else 'ÉCHEC   /   ZIP DE DIAGNOSTIC PRÊT',fg=teal if success else warn)
+                journal.append('ZIP · '+str(value));zip_button.configure(state='normal')
+                reveal()
+            elif event.endswith('_error'):
+                stop();journal.append(value);status.configure(text='ERREUR',fg=warn);info.configure(text=value[:94])
+        if busy:
+            elapsed=int(time.monotonic()-start)
+            status.configure(text=f'{elapsed//60:02d}:{elapsed%60:02d}   ·   {phase}'+progress)
         win.after(100,tick)
+
     def close():
         nonlocal closed
-        if busy:
-            detail.configure(text='Attendre la fin du calcul avant de fermer cette fenêtre.')
-            win.bell(); return
-        closed=True
-        sc.unbind_all('<MouseWheel>')
-        win.destroy()
+        if busy: win.iconify();return
+        closed=True;win.destroy()
     win.protocol('WM_DELETE_WINDOW',close)
-    refresh_runs(); refresh_refs()
-    win.after(200,request_mesh)
+    update_current(current);set_angle(0)
+    background(initial_display,'original')
     tick()
-    # Repair a complete GPU result with failed presentation automatically.
-    if recoverable_research(runs):
-        win.after(300,research)
-    # Research control never depends on the optional OASIS photo pack.
+
 
 if __name__ == '__main__':
+    if len(sys.argv) in (5,6) and sys.argv[1]=='--comparison':
+        build_comparison(*map(Path,sys.argv[2:]))
+        raise SystemExit(0)
+    if len(sys.argv)==4 and sys.argv[1] in ('--preview-set','--preview-original'):
+        preview_set(Path(sys.argv[2]),Path(sys.argv[3]),sys.argv[1]=='--preview-original')
+        raise SystemExit(0)
     if len(sys.argv)==7 and sys.argv[1]=='--flame-mesh':
         render_mica(Path(sys.argv[2]),Path(sys.argv[3]),float(sys.argv[4]),int(sys.argv[5]),int(sys.argv[6]),flame=True)
         raise SystemExit(0)
