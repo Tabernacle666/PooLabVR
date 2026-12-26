@@ -1578,6 +1578,170 @@ def export_comparison(root,dst,python,hwnd):
     return target
 
 
+# Read the exact FLAME model used by the tracker. No optimization, CUDA or inference.
+EXTRACT_NEUTRAL = r"""
+export PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed"
+export PIXEL3DMM_TRACKING_OUTPUT="$base/tracking"
+"$python" - "$out" <<'NEUTRAL20'
+import pickle,sys,hashlib,json
+from pathlib import Path
+import numpy as np
+from pixel3dmm import env_paths
+dst=Path(sys.argv[1])
+model=Path(env_paths.FLAME_ASSETS)/'FLAME2020/generic_model.pkl'
+with model.open('rb') as f: raw=pickle.load(f,encoding='latin1')
+zero=np.asarray(raw['v_template'],dtype=np.float32).astype(float)
+faces=np.asarray(raw['f'],dtype=int)
+def read(p):
+    lines=p.read_bytes().splitlines()
+    v=np.array([l.split()[1:4] for l in lines if l.startswith(b'v ')],float)
+    t=np.array([l.split()[1:4] for l in lines if l.startswith(b'f ')],int)-1
+    return v,t
+target,t=read(dst/'canonical.obj')
+def topology(f):
+    a=np.sort(f,axis=1)
+    return a[np.lexsort(a.T)]
+assert zero.shape==target.shape==(5023,3) and np.array_equal(topology(faces),topology(t))
+assert np.isfinite(target).all() and np.isfinite(zero).all()
+proof=json.loads((dst/'mica.json').read_text())
+assert proof['flame']=='2020' and proof['parameters']==300 and proof['mean_verified']
+delta=(target-zero)*1000
+# Canonical output lies in the identity span. Report residual as a cross-check.
+basis=np.asarray(raw['shapedirs'],dtype=np.float32)[:,:,:proof['parameters']].reshape(-1,proof['parameters']).astype(float)
+coeff=np.linalg.lstsq(basis,delta.ravel(),rcond=None)[0]
+residual=(basis@coeff).reshape(-1,3)-delta
+def save(p,v):
+    with p.open('w') as f:
+        np.savetxt(f,v,fmt='v %.10f %.10f %.10f')
+        np.savetxt(f,t+1,fmt='f %d %d %d')
+save(dst/'neutral.obj',zero)
+def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
+report=dict(model_sha256=digest(model),target_sha256=digest(dst/'canonical.obj'),
+    neutral_sha256=digest(dst/'neutral.obj'),identity_basis_residual_rms_mm=float(np.sqrt(np.mean(np.sum(residual**2,axis=1)))),
+    units='mm',coordinates='native FLAME xyz, no alignment, no scaling')
+(dst/'neutral.json').write_text(json.dumps(report,indent=2))
+print(report)
+NEUTRAL20
+"""
+
+# Paired anatomical samples annotated on the verified Agius 2020 reconstruction.
+# FLAME vertex indices (zero based). No fitting weights or shape modifications.
+SAMPLES={
+    'Lèvre supérieure':[3541], 'Lèvre inférieure':[3503],
+    'Joues':[3118,2083], 'Pommettes':[3123,2096],
+    'Mâchoire latérale':[3383,3579], 'Menton':[3401]}
+
+
+def neutral_page(dst):
+    import numpy as np
+    def coords(path):
+        return np.array([l.split()[1:4] for l in path.read_bytes().splitlines() if l.startswith(b'v ')],float)
+    raw=coords(dst/'canonical.obj')
+    neutral=coords(dst/'neutral.obj')
+    delta=(raw-neutral)*1000
+    report=json.loads((dst/'neutral.json').read_text())
+    assert report['target_sha256']==sha(dst/'canonical.obj') and report['neutral_sha256']==sha(dst/'neutral.obj')
+    # Recover presentation translation ONCE. Never center the two meshes separately.
+    def pack(name,v):
+        path=dst/name
+        _,normals,tri=view_geometry(path)
+        return dict(mesh=view_data((v+offset,normals,tri)),
+                    obj='data:application/octet-stream;base64,'+base64.b64encode(path.read_bytes()).decode(),
+                    hash=sha(path))
+    offset=view_geometry(dst/'canonical.obj')[0][0]-raw[0]
+    report['samples']={}
+    rows=[]
+    for name,ids in SAMPLES.items():
+        d=delta[ids]
+        metrics={'indices':ids,'delta_xyz_mm':d.tolist(),'mean_depth_mm':float(d[:,2].mean())}
+        width='—'
+        if len(ids)==2:
+            dx=float(d[1,0]-d[0,0])
+            metrics['width_change_mm']=dx
+            width=f'{dx:+.2f}'
+        report['samples'][name]=metrics
+        rows.append(f"<tr><td>{name}</td><td>{width}</td><td>{d[:,1].mean():+.2f}</td><td>{d[:,2].mean():+.2f}</td></tr>")
+    json_write(dst/'neutral.json',report)
+    np.savetxt(dst/'deplacements.csv',np.column_stack([np.arange(len(delta)),delta,np.linalg.norm(delta,axis=1)]),
+               delimiter=',',header='vertex,dx_mm,dy_mm,dz_mm,distance_mm',comments='',fmt=['%d']+['%.6f']*4)
+    original=(dst/'VISAGE-3D.html').read_text(encoding='utf8')
+    prev=json.JSONDecoder().raw_decode(original.split('const {baseline,models,images}=',1)[1])[0]
+    assert prev['models'][2]['hash']==report['target_sha256']
+    data=dict(baseline=False,models=[None,pack('neutral.obj',neutral),pack('canonical.obj',raw)],images=prev['images'])
+    controls="""<nav><button id="color">Voir en relief</button><label>Couleurs
+    <select id="mode"><option>Profondeur</option><option>Largeur vers l’extérieur</option><option>Hauteur</option></select></label>
+    <span id="scale"></span></nav><p id="read">Survoler le visage de droite pour mesurer un déplacement.</p>"""
+    table="""<h2>Déplacement depuis FLAME 2020 neutre · mm</h2>
+    <table><tr><th>Repère</th><th>Largeur</th><th>Vers le haut</th><th>Vers l’avant</th></tr>"""+''.join(rows)+"""</table>
+    <p>Échantillons de surface, sans recalage. Largeur = variation de la distance horizontale entre deux points.
+    Pour les paires, hauteur et profondeur sont les moyennes des deux déplacements signés.
+    Ces valeurs décrivent la déformation du modèle. Elles ne mesurent ni une erreur par rapport à Angelina ni l’effet de chaque photo isolée.</p>"""
+    js="""
+const delta=@@DELTA@@,mode=el('mode'),probe=el('b');
+let heat=true,field=[],limit=1;
+function mapField(){
+ field=delta.map(([x,y,z],i)=>[z,x*Math.sign(models[1].v[3*i]),y][mode.selectedIndex]);
+ limit=Math.max(...field.map(Math.abs))||1;
+ el('scale').innerHTML='<b style="color:#60b8ff">−'+limit.toFixed(2)+'</b> · 0 · <b style="color:#ffa054">+'+limit.toFixed(2)+'</b> mm';
+}
+mapField();
+mode.onchange=()=>{mapField();heat=true;el('color').textContent='Voir en relief';draw()};
+el('color').onclick=()=>{heat=!heat;el('color').textContent=heat?'Voir en relief':'Voir les déplacements';draw()};
+probe.onmousemove=e=>{
+ const box=probe.getBoundingClientRect(),x=Math.floor((e.clientX-box.left)*probe.width/box.width),y=Math.floor((e.clientY-box.top)*probe.height/box.height);
+ const id=probe.ids[y*probe.width+x];if(!(id>=0))return;
+ const [dx,dy,dz]=delta[id];
+ el('read').textContent='Sommet '+id+' · X '+dx.toFixed(2)+' mm · Y '+dy.toFixed(2)+' mm · Z '+dz.toFixed(2)+' mm';
+};
+""".replace('@@DELTA@@',json.dumps(delta.round(6).tolist()))
+    shade="""
+   if(canvas===probe){
+    probe.ids[p/4]=o>=e&&o>=g?i:e>=g?j:l;
+    if(heat){
+     const value=(o*field[i]+e*field[j]+g*field[l])/limit;
+     const rgb=value>=0?[255,138,50]:[50,163,255];
+     for(let ch=0;ch<3;ch++)D.data[p+ch]=(211+(rgb[ch]-211)*Math.abs(value))*(.48+.52*val/237);
+    }
+   }"""
+    html=COMPARISON_HTML.replace('Agius · FLAME 2023','FLAME 2020 · neutre').replace('Agius-2023','FLAME-2020-neutre').replace('Agius 2023','FLAME neutre').replace('OBJ · Agius 2023','OBJ · FLAME neutre')
+    html=html.replace('<section>',controls+'<section>').replace('</style>','th,td{padding:5px 12px;text-align:right}td:first-child{text-align:left}select{padding:7px}</style>')
+    html=html.replace('let yaw=0',js+'let yaw=0').replace('Z.fill(-Infinity);','if(canvas===probe)probe.ids=new Int32Array(W*W).fill(-1);Z.fill(-Infinity);')
+    html=html.replace('D.data[p+3]=255;','D.data[p+3]=255;'+shade)
+    html=html.replace('<p>MakeHuman sert de témoin visuel uniquement. La géométrie de Lara provient des quatre portraits.</p>',table)
+    html=html.replace('@@DATA@@',json.dumps(data,separators=(',',':')))
+    (dst/'FLAME-2020-neutre.html').write_text(html,encoding='utf8')
+
+
+def neutral_export(root,current,python,tool):
+    import zipfile
+    dest=root/'comparison'/('neutral-'+current.name)
+    dest.mkdir(parents=True,exist_ok=True)
+    archive=root/'exports'/('VISAGE-neutre-'+current.name+'.zip')
+    archive.parent.mkdir(exist_ok=True)
+    page=dest/'FLAME-2020-neutre.html'
+    log=[]
+    try:
+        for name in ['canonical.obj','mica.json','manifest.json','VISAGE-3D.html','detections.json','config-effective.yaml']:
+            shutil.copyfile(current/name,dest/name)
+        record=lambda event,line:log.append(str(line))
+        script=BASE+'out='+shlex.quote(linux_path(dest))+'\n'+EXTRACT_NEUTRAL
+        run_logged(WSL,record,script)
+        run_logged([str(python),str(tool),'--neutral-page',str(dest)],record)
+        status='ok'
+    except Exception as exc:
+        import traceback
+        log.append(traceback.format_exc())
+        status=str(exc)
+    tmp=archive.with_suffix('.tmp')
+    with zipfile.ZipFile(tmp,'w',compression=zipfile.ZIP_DEFLATED) as z:
+        z.writestr('journal.txt','\n'.join(log))
+        if status=='ok':
+            for item in dest.iterdir():
+                if item.is_file() and item.name!='VISAGE-3D.html': z.write(item,item.name)
+    tmp.replace(archive)
+    return status,archive,page
+
+
 def open_window(parent,social):
     import tkinter as tk
     from tkinter import ttk
@@ -1667,6 +1831,18 @@ def open_window(parent,social):
         return current/'VISAGE-3D.html'
     viewer=button(nav,'Visionneuse 3D',lambda:os.startfile(str(viewer_path())))
     viewer.pack(side='left',padx=(12,0))
+    neutral=button(nav,'FLAME neutre',lambda:inspect_zero())
+    neutral.pack(side='left',padx=3)
+    def inspect_zero():
+        nonlocal busy,start,archive
+        if busy or not current or current.name==AGIUS_ID: return
+        busy=True;start=time.monotonic();archive=None
+        action.configure(state='disabled',bg=panel)
+        neutral.configure(state='disabled')
+        zip_button.configure(state='disabled')
+        loading('Extraction FLAME 2020')
+        info.configure(text='Comparaison sommet par sommet · aucun nouveau calcul des photos')
+        background(lambda:neutral_export(root,current,python,tool),'neutral')
     footer=tk.Frame(win,bg=bg)
     footer.grid(row=4,column=0,sticky='ew',padx=15,pady=(0,10))
     strip=tk.Frame(footer,bg=bg);strip.pack(side='left')
@@ -1734,6 +1910,7 @@ def open_window(parent,social):
         if current and (current/'preview').is_dir(): latest=current/'preview'
         if current and (current/'makehuman'/'mesh-0.png').is_file(): mh=current/'makehuman'
         name='Agius · FLAME 2023' if current and current.name==AGIUS_ID else 'FLAME 2020 + MICA'
+        neutral.configure(state='normal' if current and current.name!=AGIUS_ID else 'disabled')
         caption.configure(text='last_lara   /   '+(name if current else 'en attente'))
         viewer.configure(state='normal' if current and viewer_path().is_file() else 'disabled')
         paint()
@@ -1781,6 +1958,7 @@ def open_window(parent,social):
     def stop():
         nonlocal busy
         busy=False;meter.stop();meter.grid_remove()
+        neutral.configure(state='normal' if current and current.name!=AGIUS_ID else 'disabled')
         action.configure(state='normal',bg=teal)
     def capture():
         hwnd=win.winfo_id()
@@ -1817,6 +1995,20 @@ def open_window(parent,social):
                 else: info.configure(text=value['error'][:94])
                 loading('Export du ZIP' if success else 'Calcul interrompu · export du diagnostic')
                 win.deiconify();win.lift();win.update_idletasks();win.after(300,capture)
+            elif event=='neutral':
+                stop()
+                result,archive,page=value
+                zip_button.configure(state='normal')
+                journal.append('ZIP · '+str(archive))
+                if result=='ok':
+                    status.configure(text='TERMINÉ   /   FLAME 2020 NEUTRE',fg=teal)
+                    info.configure(text='Carte des déplacements prête · ZIP disponible')
+                    try: os.startfile(str(page))
+                    except OSError: pass
+                else:
+                    status.configure(text='ÉCHEC   /   ZIP DE DIAGNOSTIC PRÊT',fg=warn)
+                    info.configure(text=result[:94])
+                reveal()
             elif event=='export':
                 stop();archive=value
                 status.configure(text='TERMINÉ   /   ZIP PRÊT' if success else 'ÉCHEC   /   ZIP DE DIAGNOSTIC PRÊT',fg=teal if success else warn)
@@ -1836,10 +2028,15 @@ def open_window(parent,social):
     win.protocol('WM_DELETE_WINDOW',close)
     update_current(current);set_angle(0)
     background(initial_display,'original')
+    if current and current.name!=AGIUS_ID and not (root/'comparison'/('neutral-'+current.name)/'FLAME-2020-neutre.html').is_file():
+        win.after(250,inspect_zero)
     tick()
 
 
 if __name__ == '__main__':
+    if len(sys.argv)==3 and sys.argv[1]=='--neutral-page':
+        neutral_page(Path(sys.argv[2]))
+        raise SystemExit(0)
     if len(sys.argv) in (5,6) and sys.argv[1]=='--comparison':
         build_comparison(*map(Path,sys.argv[2:]))
         raise SystemExit(0)
