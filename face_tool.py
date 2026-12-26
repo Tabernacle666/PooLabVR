@@ -708,25 +708,57 @@ RESEARCH_FINISH = r'''
 echo "OASIS_STAGE|Production des preuves de comparaison"
 "$python" - "$result_dir" "$PIXEL3DMM_TRACKING_OUTPUT" <<'RESEARCH_RESULT'
 from pathlib import Path
-import sys, shutil, json
-import mediapy
+import sys, shutil, subprocess, tempfile, json
 from PIL import Image
 dst,tracking=map(Path,sys.argv[1:])
-mesh=list(tracking.glob('*/mesh/canonical.ply'))
-assert len(mesh)==1
-shutil.copy2(mesh[0],dst/'canonical.ply')
-frames=mediapy.read_video(str(dst/'result.mp4'))
-assert len(frames), 'No rendered frames'
-rows=[Image.fromarray(f).convert('RGB') for f in frames]
-# One row per official output frame, with no resizing or retouching.
-sheet=Image.new('RGB',(max(im.width for im in rows),sum(im.height for im in rows)))
-y=0
-for im in rows:
-    sheet.paste(im,(0,y)); y+=im.height
-sheet.save(dst/'reproduced.png')
+if not (dst/'canonical.ply').is_file():
+    mesh=list(tracking.glob('*/mesh/canonical.ply'))
+    assert len(mesh)==1
+    shutil.copy2(mesh[0],dst/'canonical.ply')
+# FFmpeg 9 removed -vsync, still passed by mediapy.read_video.
+# Decode the already written MP4 without calling mediapy's reader.
+with tempfile.TemporaryDirectory() as tmp:
+    subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-i',str(dst/'result.mp4'),
+                    '-fps_mode','passthrough',str(Path(tmp)/'%05d.png')],check=True)
+    files=sorted(Path(tmp).glob('*.png'))
+    rows=[]
+    for p in files:
+        with Image.open(p) as im: rows.append(im.convert('RGB'))
+    count=len(json.loads((dst/'research-inputs.json').read_text()))
+    assert len(rows)==count, f'Expected {count} rendered frames, got {len(rows)}'
+    w,h=rows[0].size
+    assert all(im.size==(w,h) for im in rows)
+    with Image.open(dst/'expected.png') as expected:
+        cols=expected.width//w
+        assert cols and expected.width%w==0, 'Unexpected published montage dimensions'
+    sheet=Image.new('RGB',(cols*w,((len(rows)+cols-1)//cols)*h))
+    for i,im in enumerate(rows): sheet.paste(im,((i%cols)*w,(i//cols)*h))
+    sheet.save(dst/'reproduced.png')
 print('Official rendering:',len(rows),'frames',flush=True)
 RESEARCH_RESULT
 '''
+
+def research_recovery_script(run_id,dst):
+    assign=lambda k,v:k+'='+shlex.quote(str(v))+'\n'
+    return (BASE+assign('run_id',run_id)+assign('result_dir',linux_path(dst))+
+            'export PIXEL3DMM_TRACKING_OUTPUT="$base/tracking-research/$run_id"\n'+RESEARCH_FINISH)
+
+def recoverable_research(runs):
+    required=('canonical.obj','canonical.ply','expected.png','result.mp4','config-effective.yaml','research-inputs.json')
+    for p in sorted(runs.glob('research-*/manifest.json'),reverse=True):
+        try:
+            m=json.loads(p.read_text(encoding='utf-8'))
+            if m.get('experiment_type')=='research' and m.get('status')=='failed' and all((p.parent/f).is_file() and (p.parent/f).stat().st_size for f in required):
+                return p.parent,m
+        except (OSError,ValueError): continue
+    return None
+
+def research_finalize_manifest(dst,manifest):
+    for file in ('canonical.obj','canonical.ply','expected.png','reproduced.png','result.mp4','config-effective.yaml'):
+        if not (dst/file).is_file(): raise RuntimeError('Preuve manquante : '+file)
+    manifest['records']=json.loads((dst/'research-inputs.json').read_text())
+    manifest['status']='done'
+    json_write(dst/'manifest.json',manifest)
 
 def research_script(run_id,dst):
     args=shlex.split(RESEARCH_ARGS)
@@ -1187,6 +1219,26 @@ def open_window(parent, social):
     def research():
         nonlocal last_run_id,auto_export
         if busy: return
+        pending=recoverable_research(runs)
+        if pending:
+            dst,manifest=pending
+            run_id=manifest['id']
+            last_run_id=run_id; auto_export=True
+            append('=== RÉCUPÉRATION DU CONTRÔLE : '+run_id+' — aucun recalcul GPU ===')
+            def repair_worker():
+                prior=dst/'journal.txt'
+                if prior.is_file() and not (dst/'journal-calcul.txt').is_file():
+                    shutil.copy2(prior,dst/'journal-calcul.txt')
+                try:
+                    stream(WSL,research_recovery_script(run_id,dst))
+                    manifest['postprocess_recovered_from']=manifest.pop('error',None)
+                    research_finalize_manifest(dst,manifest)
+                    return ('research',run_id)
+                except Exception as exc:
+                    manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
+                finally: events.put(('save_log',dst/'journal.txt'))
+            job('Récupération du résultat existant',repair_worker)
+            return
         run_id='research-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
         last_run_id=run_id; auto_export=True
         dst=runs/run_id; dst.mkdir()
@@ -1199,10 +1251,7 @@ def open_window(parent, social):
         def worker():
             try:
                 stream(WSL,research_script(run_id,dst))
-                for file in ('canonical.obj','canonical.ply','expected.png','reproduced.png','result.mp4','config-effective.yaml'):
-                    if not (dst/file).is_file(): raise RuntimeError('Preuve manquante : '+file)
-                manifest['records']=json.loads((dst/'research-inputs.json').read_text())
-                manifest['status']='done'; json_write(dst/'manifest.json',manifest)
+                research_finalize_manifest(dst,manifest)
                 return ('research',run_id)
             except Exception as exc:
                 manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
@@ -1363,6 +1412,9 @@ im.save(sys.argv[2])
     refresh_runs(); refresh_refs()
     win.after(200,request_mesh)
     tick()
+    # Repair a complete GPU result with failed presentation automatically.
+    if recoverable_research(runs):
+        win.after(300,research)
     # Research control never depends on the optional OASIS photo pack.
 
 if __name__ == '__main__':
