@@ -779,7 +779,7 @@ def research_script(run_id,dst):
             assign('result_dir',linux_path(dst))+RESEARCH_PIPELINE+
             published_tracking('example_multi_images')+RESEARCH_FINISH)
 
-PORTRAIT_BANK = [('01-face.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-MartinSchoeller-005.jpg', 'b779eb9357944d9ac96627e06294a08f1714c99bb16e989f1160fc449638a092'), ('02-profil.jpg', 'https://www.tombraiderchronicles.com/images/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot/lara-croft-tomb-raider-motion-picture-angelina-jolie-lara-croft-photo-shoot-6.jpg', '371b601df5f2435e48fcf612afa7508b3cf5b66a4cc5713b9d1b1ab484a1dd59'), ('03-gauche.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-FiroozZahedi-Set1-006.jpg', '3c2dca75473676098317099245fcd49c5c5ef32d0f0b0c8810e9037905db2ef4'), ('04-droite.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-GautierDeblonde-002.jpg', '9ada787ac9b0251f6a43da3b2ebf654c8c0a8356b18af78a9a39e2dfcd55f822')]
+PORTRAIT_BANK = [('01-face.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-MartinSchoeller-005.jpg', 'b779eb9357944d9ac96627e06294a08f1714c99bb16e989f1160fc449638a092'), ('03-gauche.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-FiroozZahedi-Set1-006.jpg', '3c2dca75473676098317099245fcd49c5c5ef32d0f0b0c8810e9037905db2ef4'), ('04-droite.jpg', 'https://angelinajoliebrasil.com.br/gallery/albums/userpics/10001/Photoshoots-2003-GautierDeblonde-002.jpg', '9ada787ac9b0251f6a43da3b2ebf654c8c0a8356b18af78a9a39e2dfcd55f822')]
 
 def prepare_portrait_bank(bank,dst):
     bank.mkdir(exist_ok=True,parents=True)
@@ -803,30 +803,25 @@ def prepare_portrait_bank(bank,dst):
     json_write(dst/'research-inputs.json',records)
     return sample
 
-# Manual image annotations on these four specific originals. Match vertical
+# Manual image annotations on these specific originals. Match vertical
 # eye-to-chin distances by an isotropic resize and crop, never warp a face.
 BANK_FRAME = """from PIL import Image
 from pathlib import Path
 import sys,json
 bank,out=map(Path,sys.argv[1:])
-eye0,chin0=740,1300
-eye1,chin1=530,892
-with Image.open(bank/'01-face.jpg') as front,Image.open(bank/'02-profil.jpg') as side:
-    scale=(chin1-eye1)/(chin0-eye0)
-    w,h=round(front.width*scale),round(front.height*scale)
-    left=round(660-w/2)
-    top=round(eye1-eye0*scale)
-    assert left>=0 and top>=0 and left+w<=side.width and top+h<=side.height
+# Preserve the existing input resolution.
+w,h=1041,1293
+with Image.open(bank/'01-face.jpg') as front:
+    scale=w/front.width
     front.convert('RGB').resize((w,h),Image.Resampling.LANCZOS).save(out/'01-face.png')
-    side.convert('RGB').crop((left,top,left+w,top+h)).save(out/'02-profil.png')
 # Crop boxes measured on the two approved studio files. Retain aspect ratio.
 boxes={'03-gauche.jpg':(192,0,992,994),'04-droite.jpg':(0,78,700,948)}
 for name,box in boxes.items():
     with Image.open(bank/name) as im:
         assert box[2]<=im.width and box[3]<=im.height
         im.convert('RGB').crop(box).resize((w,h),Image.Resampling.LANCZOS).save(out/(Path(name).stem+'.png'))
-(out.parent/'framing.json').write_text(json.dumps(dict(front_scale=scale,profile_crop=[left,top,left+w,top+h],obliques=boxes)))
-assert len(list(out.glob('*.png')))==4
+(out.parent/'framing.json').write_text(json.dumps(dict(front_scale=scale,obliques=boxes)))
+assert len(list(out.glob('*.png')))==3
 """
 
 PORTRAIT_CROP = r'''
@@ -834,10 +829,10 @@ PORTRAIT_CROP = r'''
 from pathlib import Path
 import sys,runpy,json,os
 import numpy as np
-# Only for the four pre-aligned portraits. Keep the upstream acceptance threshold.
+# Only for the pre-aligned portraits. Keep the upstream acceptance threshold.
 sample,dst=map(Path,sys.argv[1:])
 names=sorted(p.name for p in sample.glob('*.png'))
-assert len(names)==4
+assert len(names)==3
 src=Path('src/pixel3dmm/preprocessing/pipnet_utils.py')
 code=src.read_text()
 start=code.index('                if detections[0][1] < 0.75:')
@@ -870,7 +865,7 @@ exec(compile(code,str(src),'exec'),mod.__dict__)
 sys.argv=['scripts/run_cropping.py','--video-or-images-path',str(sample)]
 runpy.run_path(sys.argv[0],run_name='__main__')
 data=Path(env_paths.PREPROCESSED_DATA)/sample.name
-assert len(reports)==4
+assert len(reports)==3
 for i,item in enumerate(reports):
     assert (data/'cropped'/f'{i:05d}.jpg').is_file()
     item['landmarks']=(data/'PIPnet_landmarks'/f'{i:05d}.npy').is_file()
@@ -899,14 +894,14 @@ records=json.loads((dst/'research-inputs.json').read_text())
 with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(['ffmpeg','-loglevel','error','-i',str(dst/'result.mp4'),'-fps_mode','passthrough',tmp+'/%05d.png'],check=True)
     frames=sorted(Path(tmp).glob('*.png'))
-    assert len(frames)==len(records)==len(reports)==4
+    assert len(frames)==len(records)==len(reports)==3
     for i,r in enumerate(records):
         assert Path(r['name']).stem==Path(reports[i]['file']).stem
         reports[i]['checkpoint']=bool(list(tracking.glob(f'*/checkpoint/{i:05d}.frame')))
         reports[i]['video_frame']=i
         imgs.append([jpg(bank/r['name']),jpg(dst/'diagnostics/cropped'/f'{i:05d}.jpg'),'data:image/png;base64,'+enc(frames[i].read_bytes())])
 (dst/'detections.json').write_text(json.dumps(reports,indent=2))
-html='<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>VISAGE · Contrôle 3D</title>\n<style>body{margin:auto;max-width:1160px;background:#101619;color:#f0f6f4;font:16px system-ui;padding:1.5vw}h1{font-size:25px;margin:8px 0}p,small{color:#b6c7ca}section,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}section{align-items:start}article{flex:1;min-width:min(330px,100%)}canvas,#photo{width:100%;height:min(57vh,580px);object-fit:contain;background:#1b272c;display:block}canvas{touch-action:none;cursor:grab}button,a{background:#25383e;color:white;border:0;padding:10px;border-radius:6px;cursor:pointer;font:inherit}button.active,a{background:#89e0cc;color:#102524}nav{margin:12px 0}button img{width:60px;display:block}h2{font-size:17px}#video{width:100%;max-width:768px}details{margin:18px 0;overflow-wrap:anywhere}summary{cursor:pointer}input{max-width:100px}</style>\n<h1>VISAGE · Contrôle Pixel3DMM</h1>\n<small>RUNNAME · MESHCOUNT</small>\n<section><article><h2 id="label">Photographie originale</h2><img id="photo"><nav id="photos"></nav><nav><button id="crop">Voir le recadrage</button><a id="orig">Ouvrir la photo</a></nav></article>\n<article><h2>Mesh canonique sans texture · glisser pour tourner</h2><canvas width="730" height="730"></canvas>\n<nav id="poses"></nav><nav><label>Zoom <input type=range min=60 max=185 value=100 id="zoom"></label><label><input type=checkbox id="flat"> Facettes</label><a download="canonical.obj" href="data:application/octet-stream;base64,OBJDATA">OBJ original</a></nav></article></section>\n<p>La pose et l’expression de chaque photo sont différentes. La tête canonique reste au repos. Les angles proposés servent à l’inspection et ne reproduisent pas les caméras estimées.</p>\n<details open><summary>Sortie du solveur pour la photo choisie · result.mp4</summary><p>Recadrage, superposition et rendu en couleurs de normales. Ces images viennent de la vidéo de cet essai.</p><img id="video"></details>\n<details><summary>Provenance et limites</summary><p>RUNNAME · essai/canonical.obj · SHA-256 OBJHASH</p><p>La géométrie affichée est centrée pour la rotation. Le lissage interpole seulement l’éclairage. Les quatre originaux proviennent de la banque locale. Les images publiées expected.jpg et expected.png ne sont jamais chargées. Le ZIP ne fournit ni scan de référence ni coefficients de caméra permettant de mesurer l’erreur anatomique.</p></details>\n<script>\nconst V=VERTICES,N=NORMALS,F=FACES,images=IMAGES;\nconst el=id=>document.getElementById(id),C=document.querySelector(\'canvas\'),ctx=C.getContext(\'2d\'),W=C.width,D=ctx.createImageData(W,W),Z=new Float32Array(W*W);\nlet yaw=0,pitch=0,index=0,cropped=false;\nfunction view(i){index=i;el(\'photo\').src=images[i][+cropped];el(\'video\').src=images[i][2];el(\'label\').textContent=(cropped?\'Recadrage\':\'Photographie originale\')+\' · \'+(i+1)+\'/4\';el(\'crop\').textContent=cropped?\'Voir l’original\':\'Voir le recadrage\';el(\'orig\').href=images[i][0];el(\'orig\').download=\'0000\'+i+\'.jpg\';Array.from(el(\'photos\').children).forEach((b,j)=>b.className=i===j?\'active\':\'\')}\nimages.forEach((a,i)=>{let b=document.createElement(\'button\');b.innerHTML=\'<img src="\'+a[1]+\'">\';b.onclick=()=>view(i);el(\'photos\').append(b)});el(\'crop\').onclick=()=>{cropped=!cropped;view(index)};view(0)\nfunction draw(){\nlet a=yaw*Math.PI/180,b=pitch*Math.PI/180,c=Math.cos(a),s=Math.sin(a),u=Math.cos(b),t=Math.sin(b),k=W/.33*el(\'zoom\').value/100;\nfunction rot([x,y,z]){let h=c*z-s*x;return [c*x+s*z,u*y+t*h,u*h-t*y]}\nlet P=V.map(v=>{let [x,y,z]=rot(v);return [W/2+k*x,W/2-k*y,z]}),L=N.map(n=>{let [x,y,z]=rot(n);return 62+175*Math.max(0,-.37*x+.42*y+.82*z)});\nZ.fill(-Infinity);D.data.fill(0);\nfor(let [i,j,l] of F){let [x,y,z]=P[i],[X,Y,B]=P[j],[U,T,H]=P[l],m=X-x,n=Y-y,r=U-x,q=T-y,d=m*q-r*n;if(!d)continue;\nlet xmax=Math.min(W-1,Math.floor(Math.max(x,X,U))),xmin=Math.max(0,Math.ceil(Math.min(x,X,U))),ymax=Math.min(W-1,Math.floor(Math.max(y,Y,T))),flat=el(\'flat\').checked;\nfor(let h=Math.max(0,Math.ceil(Math.min(y,Y,T)));h<=ymax;h++)for(let w=xmin;w<=xmax;w++){let e=((w-x)*q-(h-y)*r)/d,f=((h-y)*m-(w-x)*n)/d,g=1-e-f;if(e<0||f<0||g<0)continue;let o=h*W+w,dep=g*z+e*B+f*H;if(dep<=Z[o])continue;Z[o]=dep;let val=flat?(L[i]+L[j]+L[l])/3:g*L[i]+e*L[j]+f*L[l];o*=4;D.data[o]=val;D.data[o+1]=val*.96;D.data[o+2]=val*.9;D.data[o+3]=255}}\nctx.putImageData(D,0,0)}\nfor(let [name,y,p] of [[\'Face\',0,0],[\'−90°\',-90,0],[\'−45°\',-45,0],[\'+45°\',45,0],[\'+90°\',90,0],[\'Menton levé\',0,25],[\'Dos\',180,0]]){let b=document.createElement(\'button\');b.textContent=name;b.onclick=()=>{yaw=y;pitch=p;draw()};el(\'poses\').append(b)}\nlet last;C.onpointerdown=e=>{C.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};C.onpointermove=e=>{if(!C.hasPointerCapture(e.pointerId))return;yaw+=(e.clientX-last[0])*.6;pitch=Math.max(-90,Math.min(90,pitch-(e.clientY-last[1])*.6));last=[e.clientX,e.clientY];draw()};el(\'flat\').onchange=el(\'zoom\').oninput=draw;draw()\n</script></html>\n'
+html='<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>VISAGE · Contrôle 3D</title>\n<style>body{margin:auto;max-width:1160px;background:#101619;color:#f0f6f4;font:16px system-ui;padding:1.5vw}h1{font-size:25px;margin:8px 0}p,small{color:#b6c7ca}section,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}section{align-items:start}article{flex:1;min-width:min(330px,100%)}canvas,#photo{width:100%;height:min(57vh,580px);object-fit:contain;background:#1b272c;display:block}canvas{touch-action:none;cursor:grab}button,a{background:#25383e;color:white;border:0;padding:10px;border-radius:6px;cursor:pointer;font:inherit}button.active,a{background:#89e0cc;color:#102524}nav{margin:12px 0}button img{width:60px;display:block}h2{font-size:17px}#video{width:100%;max-width:768px}details{margin:18px 0;overflow-wrap:anywhere}summary{cursor:pointer}input{max-width:100px}</style>\n<h1>VISAGE · Contrôle Pixel3DMM</h1>\n<small>RUNNAME · MESHCOUNT</small>\n<section><article><h2 id="label">Photographie originale</h2><img id="photo"><nav id="photos"></nav><nav><button id="crop">Voir le recadrage</button><a id="orig">Ouvrir la photo</a></nav></article>\n<article><h2>Mesh canonique sans texture · glisser pour tourner</h2><canvas width="730" height="730"></canvas>\n<nav id="poses"></nav><nav><label>Zoom <input type=range min=60 max=185 value=100 id="zoom"></label><label><input type=checkbox id="flat"> Facettes</label><a download="canonical.obj" href="data:application/octet-stream;base64,OBJDATA">OBJ original</a></nav></article></section>\n<p>La pose et l’expression de chaque photo sont différentes. La tête canonique reste au repos. Les angles proposés servent à l’inspection et ne reproduisent pas les caméras estimées.</p>\n<details open><summary>Sortie du solveur pour la photo choisie · result.mp4</summary><p>Recadrage, superposition et rendu en couleurs de normales. Ces images viennent de la vidéo de cet essai.</p><img id="video"></details>\n<details><summary>Provenance et limites</summary><p>RUNNAME · essai/canonical.obj · SHA-256 OBJHASH</p><p>La géométrie affichée est centrée pour la rotation. Le lissage interpole seulement l’éclairage. Les originaux proviennent de la banque locale. Les images publiées expected.jpg et expected.png ne sont jamais chargées. Le ZIP ne fournit ni scan de référence ni coefficients de caméra permettant de mesurer l’erreur anatomique.</p></details>\n<script>\nconst V=VERTICES,N=NORMALS,F=FACES,images=IMAGES;\nconst el=id=>document.getElementById(id),C=document.querySelector(\'canvas\'),ctx=C.getContext(\'2d\'),W=C.width,D=ctx.createImageData(W,W),Z=new Float32Array(W*W);\nlet yaw=0,pitch=0,index=0,cropped=false;\nfunction view(i){index=i;el(\'photo\').src=images[i][+cropped];el(\'video\').src=images[i][2];el(\'label\').textContent=(cropped?\'Recadrage\':\'Photographie originale\')+\' · \'+(i+1)+\'/\'+images.length;el(\'crop\').textContent=cropped?\'Voir l’original\':\'Voir le recadrage\';el(\'orig\').href=images[i][0];el(\'orig\').download=\'0000\'+i+\'.jpg\';Array.from(el(\'photos\').children).forEach((b,j)=>b.className=i===j?\'active\':\'\')}\nimages.forEach((a,i)=>{let b=document.createElement(\'button\');b.innerHTML=\'<img src="\'+a[1]+\'">\';b.onclick=()=>view(i);el(\'photos\').append(b)});el(\'crop\').onclick=()=>{cropped=!cropped;view(index)};view(0)\nfunction draw(){\nlet a=yaw*Math.PI/180,b=pitch*Math.PI/180,c=Math.cos(a),s=Math.sin(a),u=Math.cos(b),t=Math.sin(b),k=W/.33*el(\'zoom\').value/100;\nfunction rot([x,y,z]){let h=c*z-s*x;return [c*x+s*z,u*y+t*h,u*h-t*y]}\nlet P=V.map(v=>{let [x,y,z]=rot(v);return [W/2+k*x,W/2-k*y,z]}),L=N.map(n=>{let [x,y,z]=rot(n);return 62+175*Math.max(0,-.37*x+.42*y+.82*z)});\nZ.fill(-Infinity);D.data.fill(0);\nfor(let [i,j,l] of F){let [x,y,z]=P[i],[X,Y,B]=P[j],[U,T,H]=P[l],m=X-x,n=Y-y,r=U-x,q=T-y,d=m*q-r*n;if(!d)continue;\nlet xmax=Math.min(W-1,Math.floor(Math.max(x,X,U))),xmin=Math.max(0,Math.ceil(Math.min(x,X,U))),ymax=Math.min(W-1,Math.floor(Math.max(y,Y,T))),flat=el(\'flat\').checked;\nfor(let h=Math.max(0,Math.ceil(Math.min(y,Y,T)));h<=ymax;h++)for(let w=xmin;w<=xmax;w++){let e=((w-x)*q-(h-y)*r)/d,f=((h-y)*m-(w-x)*n)/d,g=1-e-f;if(e<0||f<0||g<0)continue;let o=h*W+w,dep=g*z+e*B+f*H;if(dep<=Z[o])continue;Z[o]=dep;let val=flat?(L[i]+L[j]+L[l])/3:g*L[i]+e*L[j]+f*L[l];o*=4;D.data[o]=val;D.data[o+1]=val*.96;D.data[o+2]=val*.9;D.data[o+3]=255}}\nctx.putImageData(D,0,0)}\nfor(let [name,y,p] of [[\'Face\',0,0],[\'−90°\',-90,0],[\'−45°\',-45,0],[\'+45°\',45,0],[\'+90°\',90,0],[\'Menton levé\',0,25],[\'Dos\',180,0]]){let b=document.createElement(\'button\');b.textContent=name;b.onclick=()=>{yaw=y;pitch=p;draw()};el(\'poses\').append(b)}\nlet last;C.onpointerdown=e=>{C.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};C.onpointermove=e=>{if(!C.hasPointerCapture(e.pointerId))return;yaw+=(e.clientX-last[0])*.6;pitch=Math.max(-90,Math.min(90,pitch-(e.clientY-last[1])*.6));last=[e.clientX,e.clientY];draw()};el(\'flat\').onchange=el(\'zoom\').oninput=draw;draw()\n</script></html>\n'
 html=html.replace('VERTICES',json.dumps(v.tolist())).replace('NORMALS',json.dumps(n.round(6).tolist())).replace('FACES',json.dumps(f.tolist())).replace('IMAGES',json.dumps(imgs)).replace('OBJHASH',hashlib.sha256(obj).hexdigest()).replace('OBJDATA',enc(obj)).replace('RUNNAME',dst.name).replace('MESHCOUNT',f'{len(v)} sommets · {len(f)} triangles')
 (dst/'VISAGE-3D.html').write_text(html,encoding='utf8')
 print('Visionneuse 3D prête',reports,flush=True)
@@ -1091,7 +1086,7 @@ def open_window(parent, social):
     top.columnconfigure(0,weight=1)
     ttk.Label(top,text='VISAGE',style='FaceTitle.TLabel').grid(row=0,column=0,sticky='w')
     ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
-    pack_button=ttk.Button(top,text='Angelina · 4 vues',command=lambda:run_pack())
+    pack_button=ttk.Button(top,text='Angelina · 3 vues',command=lambda:run_pack())
     pack_button.grid(row=1,column=1,sticky='ew',padx=6,pady=(4,0))
     run_button=ttk.Button(top,text='Reconstruire · portraits',style='FaceRun.TButton',command=lambda:launch())
     run_button.grid(row=1,column=2,sticky='ew',pady=(4,0))
@@ -1329,7 +1324,7 @@ def open_window(parent, social):
                       status='running',records=[],command=RESEARCH_ARGS,upstream_commit=RESEARCH_COMMIT)
         def worker():
             try:
-                stage('Vérification des quatre originaux')
+                stage('Vérification des trois originaux')
                 sample=prepare_portrait_bank(bank,dst)
                 stream([str(python),'-c',BANK_FRAME,str(bank),str(sample)],log_output=False)
                 manifest['records']=json.loads((dst/'research-inputs.json').read_text())
@@ -1341,7 +1336,7 @@ def open_window(parent, social):
             except Exception as exc:
                 manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
             finally: events.put(('save_log',dst/'journal.txt'))
-        job('Angelina · quatre vues · configuration du contrôle',worker)
+        job('Angelina · trois vues · configuration du contrôle',worker)
     def import_photos():
         names=filedialog.askopenfilenames(parent=win,filetypes=[('Photographies','*.jpg *.jpeg *.png *.webp *.jfif'),('Tous les fichiers','*.*')])
         if not names: return
