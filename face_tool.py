@@ -760,8 +760,9 @@ def research_finalize_manifest(dst,manifest):
     manifest['status']='done'
     json_write(dst/'manifest.json',manifest)
 
-def research_script(run_id,dst):
+def published_tracking(video_name):
     args=shlex.split(RESEARCH_ARGS)
+    args[0]='video_name='+video_name
     config_code="""from omegaconf import OmegaConf
 from pathlib import Path
 import sys
@@ -769,11 +770,14 @@ cfg=OmegaConf.merge(OmegaConf.load('configs/tracking.yaml'),OmegaConf.from_cli(s
 OmegaConf.save(cfg,Path(sys.argv[1])/'config-effective.yaml')
 print('Configuration effective:', 'iters=',cfg.iters,'global_iters=',cfg.global_iters,'batch_size=',cfg.batch_size,'size=',cfg.size,flush=True)
 """
+    return ('"$python" -c '+shlex.quote(config_code)+' "$result_dir" '+shlex.join(args)+'\n'+
+            '"$python" scripts/track.py '+shlex.join(args)+'\n'+EXPORT)
+
+def research_script(run_id,dst):
     assign=lambda k,v:k+'='+shlex.quote(str(v))+'\n'
     return (BASE+assign('research_commit',RESEARCH_COMMIT)+assign('run_id',run_id)+
             assign('result_dir',linux_path(dst))+RESEARCH_PIPELINE+
-            '"$python" -c '+shlex.quote(config_code)+' "$result_dir" '+shlex.join(args)+'\n'+
-            '"$python" scripts/track.py '+shlex.join(args)+'\n'+EXPORT+RESEARCH_FINISH)
+            published_tracking('example_multi_images')+RESEARCH_FINISH)
 
 def make_report_zip(target, run_dir, capture, journal, extra_dir=None):
     import zipfile
@@ -825,6 +829,14 @@ def open_window(parent, social):
         excluded=set(json.loads(exclusion_path.read_text(encoding='utf-8')))
     except (OSError,ValueError,TypeError):
         excluded=set()
+    # Initial portrait selection only; respect subsequent user overrides.
+    portrait_selection=refs/'portrait-selection.json'
+    if portrait_selection.is_file():
+        try: excluded=set(json.loads(portrait_selection.read_text(encoding='utf-8')))
+        except (ValueError,OSError,TypeError): pass
+    else:
+        excluded.update(('03-profil.jpg','06-epaule.jpg','07-face-distance.jpg'))
+    exclusion_path=portrait_selection
     run_map={}
     photo_token=0
     mesh_token=0
@@ -833,6 +845,7 @@ def open_window(parent, social):
     last_run_id=None
     auto_export=False
     exporting=False
+    pending_report=None
 
     style=ttk.Style(win)
     style.configure('FaceTitle.TLabel',font=('Segoe UI',17,'bold'))
@@ -846,7 +859,7 @@ def open_window(parent, social):
     ttk.Label(top,text='Pixel3DMM / FLAME 2023 — laboratoire indépendant').grid(row=1,column=0,sticky='w')
     pack_button=ttk.Button(top,text=f'Pack 2001 · {len(PACK)} photos',command=lambda:download_pack())
     pack_button.grid(row=1,column=1,sticky='ew',padx=6,pady=(4,0))
-    run_button=ttk.Button(top,text='Reconstruire',style='FaceRun.TButton',command=lambda:launch())
+    run_button=ttk.Button(top,text='Reconstruire · portraits',style='FaceRun.TButton',command=lambda:launch())
     run_button.grid(row=1,column=2,sticky='ew',pady=(4,0))
     research_button=ttk.Button(top,text='Contrôle chercheurs',style='FaceRun.TButton',command=lambda:research())
     research_button.grid(row=0,column=1,sticky='ew',padx=6)
@@ -973,6 +986,10 @@ def open_window(parent, social):
     setup_button=ttk.Button(sf,text='Réparer le runtime existant',command=lambda:repair_runtime())
     setup_button.grid(row=off+4,column=1,sticky='w',pady=4)
     ttk.Label(sf,text='Le runtime WSL installé est réutilisé. Aucune installation pendant les essais. La réparation seule reprend le bootstrap historique.',wraplength=600).grid(row=off+5,column=0,columnspan=2,sticky='w')
+    custom_button=ttk.Button(sf,text='Essai manuel avec ces réglages',command=lambda:launch(True))
+    custom_button.grid(row=off+6,column=0,columnspan=2,sticky='w',pady=8)
+    ttk.Label(sf,text='Le bouton Portraits utilise toujours la configuration du contrôle chercheurs.',wraplength=520).grid(row=off+7,column=0,columnspan=2,sticky='w')
+    settings_widgets.append(custom_button)
     def apply_preset(_e=None):
         data={**DEFAULTS,**PRESETS[preset.get()]}
         for k,v in data.items(): vars[k].set(v if isinstance(v,bool) else str(v))
@@ -1300,14 +1317,18 @@ im.save(sys.argv[2])
             except Exception as exc: events.put(('export_error',str(exc)))
         win.after(250,lambda:threading.Thread(target=worker,daemon=True).start())
 
-    def launch():
+    def launch(manual=False):
         nonlocal last_run_id,auto_export
         if busy: return
         last_run_id=None; auto_export=False
         files=[p for p in paths if p.name not in excluded]
-        try: cfg=settings_from({k:v.get() for k,v in vars.items()},len(files))
+        if not files:
+            color_state('AUCUN PORTRAIT','Importer ou inclure une vue du visage.','#fff1cc','#6b4710'); return
+        try: cfg=settings_from({k:v.get() for k,v in vars.items()},len(files)) if manual else {'size':256,'recipe':'published','crop':'individual'}
         except Exception as exc:
             color_state('À CORRIGER',str(exc),'#fce7e7','#8a2020'); notebook.select(settings_tab); return
+        auto_export=not manual
+        append('Vues incluses : '+', '.join(p.name for p in files))
         def worker():
             if not python.is_file(): raise RuntimeError('Runtime Python Visage absent : '+str(python))
             stage('Préparation du jeu de photographies')
@@ -1328,7 +1349,14 @@ im.save(sys.argv[2])
             json_write(dst/'manifest.json',manifest)
             def assign(k,v): return k+'='+shlex.quote(str(v))+'\n'
             script=BASE+assign('dataset',key)+assign('run_id',run_id)+assign('input_dir',linux_path(inp))+assign('export_dir',linux_path(dataset))+assign('result_dir',linux_path(dst))+assign('count',len(files))+PIPELINE
-            script+='\n'+tracking_command(cfg)+'\n'+EXPORT
+            if manual:
+                script+='\n'+tracking_command(cfg)+'\n'+EXPORT
+            else:
+                manifest['command']=RESEARCH_ARGS.replace('example_multi_images','input')
+                json_write(dst/'manifest.json',manifest)
+                script+='\ntest "$(git rev-parse HEAD)" = '+RESEARCH_COMMIT+' || { echo "OASIS_ERROR|Version Pixel3DMM différente du contrôle"; exit 1; }\n'
+                script+='git diff --exit-code HEAD -- configs/tracking.yaml scripts/track.py\n'
+                script+=published_tracking('input')
             try:
                 stream(WSL,script)
                 if not (dst/'canonical.obj').is_file(): raise RuntimeError('Export canonique absent')
@@ -1337,10 +1365,12 @@ im.save(sys.argv[2])
                 manifest.update(status='failed',error=str(exc)); json_write(dst/'manifest.json',manifest); raise
             finally:
                 events.put(('save_log',dst/'journal.txt'))
+                if not manual and (dataset/'diagnostics').is_dir():
+                    shutil.copytree(dataset/'diagnostics',dst/'diagnostics',dirs_exist_ok=True)
             return ('run',run_id)
         job('Reconstruction',worker)
     def tick():
-        nonlocal stage_text,render_in_flight,render_again,last_run_id,auto_export,exporting
+        nonlocal stage_text,render_in_flight,render_again,last_run_id,auto_export,exporting,pending_report
         if closed: return
         while not events.empty():
             k,v=events.get()
@@ -1374,8 +1404,11 @@ im.save(sys.argv[2])
                 else: refresh_refs(); msg=v[1]
                 color_state('TERMINÉ ✓',msg,'#dff1e6','#1b623a')
                 append('TERMINÉ : '+msg); win.bell()
-                if v[0]=='research':
-                    auto_export=False; export_zip(v[1])
+                if auto_export and v[0] in ('research','run'):
+                    auto_export=False
+                    if v[0]=='run':
+                        pending_report=v[1]; set_busy(True); stage_text='Rendu du portrait pour le ZIP'
+                    else: export_zip(v[1])
             elif k=='job_error':
                 progress.stop(); set_busy(False); refresh_refs()
                 color_state('ÉCHEC — action requise',v,'#fce7e7','#8a2020')
@@ -1396,6 +1429,10 @@ im.save(sys.argv[2])
             elif k=='render_done':
                 render_in_flight=False
                 if render_again: render_again=False; request_mesh()
+                elif pending_report and mesh_pending is None:
+                    report=pending_report; pending_report=None; set_busy(False)
+                    color_state('TERMINÉ ✓','Portrait en B. Préparation du ZIP.','#dff1e6','#1b623a')
+                    export_zip(report)
         if busy and not exporting:
             elapsed=int(time.monotonic()-started)
             state.configure(text=f'EN COURS — {stage_text} · {elapsed//60}:{elapsed%60:02d}')
