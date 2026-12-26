@@ -829,14 +829,102 @@ for name,box in boxes.items():
 assert len(list(out.glob('*.png')))==4
 """
 
+PORTRAIT_CROP = r'''
+"$python" - "$sample" "$result_dir" <<'CROP4'
+from pathlib import Path
+import sys,runpy,json,os
+import numpy as np
+# Only for the four pre-aligned portraits. Keep the upstream acceptance threshold.
+sample,dst=map(Path,sys.argv[1:])
+names=sorted(p.name for p in sample.glob('*.png'))
+assert len(names)==4
+src=Path('src/pixel3dmm/preprocessing/pipnet_utils.py')
+code=src.read_text()
+start=code.index('                if detections[0][1] < 0.75:')
+end=code.index('                all_images.append(image)',start)
+code=code[:start]+"""                valid=bool(detections) and detections[0][1]>=0.75
+                score=float(detections[0][1]) if detections else None
+                _reports.append(dict(file=_names[int(file_name.split('.')[0])],score=score,accepted=valid))
+                print('FaceBoxes',_reports[-1],flush=True)
+                all_detections.append(detections[0] if valid else None)
+"""+code[end:]
+anchor="        assert static_crop,"
+assert code.count(anchor)==1
+code=code.replace(anchor,"""        _save()
+        _good=[x for x in all_detections if x is not None]
+        if not _good: raise RuntimeError('Aucune détection utilisable pour le cadrage commun')
+        if len(_good)!=len(files):
+            # Compute shared statistics from accepted boxes only, then apply to every image.
+            all_detections=_good
+"""+anchor)
+anchor="            for i, det in enumerate(all_detections):"
+assert anchor in code
+code=code.replace(anchor,"            for i, det in enumerate([_good[0]]*len(files)):",1)
+from pixel3dmm import env_paths
+sys.path.append(str(Path(env_paths.CODE_BASE)/'src/pixel3dmm/preprocessing/PIPNet/FaceBoxesV2'))
+from pixel3dmm.preprocessing import pipnet_utils as mod
+reports=[]
+def save(): (dst/'detections.json').write_text(json.dumps(reports,indent=2))
+mod.__dict__.update(_reports=reports,_names=names,_save=save)
+exec(compile(code,str(src),'exec'),mod.__dict__)
+sys.argv=['scripts/run_cropping.py','--video-or-images-path',str(sample)]
+runpy.run_path(sys.argv[0],run_name='__main__')
+data=Path(env_paths.PREPROCESSED_DATA)/sample.name
+assert len(reports)==4
+for i,item in enumerate(reports):
+    assert (data/'cropped'/f'{i:05d}.jpg').is_file()
+    item['landmarks']=(data/'PIPnet_landmarks'/f'{i:05d}.npy').is_file()
+save()
+CROP4
+'''
+
+PORTRAIT_VIEW = r'''
+"$python" - "$result_dir" "$PIXEL3DMM_TRACKING_OUTPUT" "$originals" <<'VIEW4'
+from pathlib import Path
+import json,sys,numpy as np,subprocess,tempfile,hashlib,base64
+dst,tracking,bank=map(Path,sys.argv[1:])
+obj=(dst/'canonical.obj').read_bytes()
+v=np.array([l.split()[1:4] for l in obj.splitlines() if l.startswith(b'v ')],float)
+f=np.array([l.split()[1:4] for l in obj.splitlines() if l.startswith(b'f ')],int)-1
+v-=(v.max(0)+v.min(0))/2
+a,b,c=v[f].transpose(1,0,2)
+n=np.zeros_like(v)
+for i in range(3):np.add.at(n,f[:,i],np.cross(b-a,c-a))
+n/=np.maximum(np.linalg.norm(n,axis=1,keepdims=True),np.finfo(float).eps)
+def enc(b):return base64.b64encode(b).decode()
+def jpg(p):return 'data:image/jpeg;base64,'+enc(p.read_bytes())
+imgs=[]
+reports=json.loads((dst/'detections.json').read_text())
+records=json.loads((dst/'research-inputs.json').read_text())
+with tempfile.TemporaryDirectory() as tmp:
+    subprocess.run(['ffmpeg','-loglevel','error','-i',str(dst/'result.mp4'),'-fps_mode','passthrough',tmp+'/%05d.png'],check=True)
+    frames=sorted(Path(tmp).glob('*.png'))
+    assert len(frames)==len(records)==len(reports)==4
+    for i,r in enumerate(records):
+        assert Path(r['name']).stem==Path(reports[i]['file']).stem
+        reports[i]['checkpoint']=bool(list(tracking.glob(f'*/checkpoint/{i:05d}.frame')))
+        reports[i]['video_frame']=i
+        imgs.append([jpg(bank/r['name']),jpg(dst/'diagnostics/cropped'/f'{i:05d}.jpg'),'data:image/png;base64,'+enc(frames[i].read_bytes())])
+(dst/'detections.json').write_text(json.dumps(reports,indent=2))
+html='<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>VISAGE · Contrôle 3D</title>\n<style>body{margin:auto;max-width:1160px;background:#101619;color:#f0f6f4;font:16px system-ui;padding:1.5vw}h1{font-size:25px;margin:8px 0}p,small{color:#b6c7ca}section,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}section{align-items:start}article{flex:1;min-width:min(330px,100%)}canvas,#photo{width:100%;height:min(57vh,580px);object-fit:contain;background:#1b272c;display:block}canvas{touch-action:none;cursor:grab}button,a{background:#25383e;color:white;border:0;padding:10px;border-radius:6px;cursor:pointer;font:inherit}button.active,a{background:#89e0cc;color:#102524}nav{margin:12px 0}button img{width:60px;display:block}h2{font-size:17px}#video{width:100%;max-width:768px}details{margin:18px 0;overflow-wrap:anywhere}summary{cursor:pointer}input{max-width:100px}</style>\n<h1>VISAGE · Contrôle Pixel3DMM</h1>\n<small>RUNNAME · MESHCOUNT</small>\n<section><article><h2 id="label">Photographie originale</h2><img id="photo"><nav id="photos"></nav><nav><button id="crop">Voir le recadrage</button><a id="orig">Ouvrir la photo</a></nav></article>\n<article><h2>Mesh canonique sans texture · glisser pour tourner</h2><canvas width="730" height="730"></canvas>\n<nav id="poses"></nav><nav><label>Zoom <input type=range min=60 max=185 value=100 id="zoom"></label><label><input type=checkbox id="flat"> Facettes</label><a download="canonical.obj" href="data:application/octet-stream;base64,OBJDATA">OBJ original</a></nav></article></section>\n<p>La pose et l’expression de chaque photo sont différentes. La tête canonique reste au repos. Les angles proposés servent à l’inspection et ne reproduisent pas les caméras estimées.</p>\n<details open><summary>Sortie du solveur pour la photo choisie · result.mp4</summary><p>Recadrage, superposition et rendu en couleurs de normales. Ces images viennent de la vidéo de cet essai.</p><img id="video"></details>\n<details><summary>Provenance et limites</summary><p>RUNNAME · essai/canonical.obj · SHA-256 OBJHASH</p><p>La géométrie affichée est centrée pour la rotation. Le lissage interpole seulement l’éclairage. Les quatre originaux proviennent de la banque locale. Les images publiées expected.jpg et expected.png ne sont jamais chargées. Le ZIP ne fournit ni scan de référence ni coefficients de caméra permettant de mesurer l’erreur anatomique.</p></details>\n<script>\nconst V=VERTICES,N=NORMALS,F=FACES,images=IMAGES;\nconst el=id=>document.getElementById(id),C=document.querySelector(\'canvas\'),ctx=C.getContext(\'2d\'),W=C.width,D=ctx.createImageData(W,W),Z=new Float32Array(W*W);\nlet yaw=0,pitch=0,index=0,cropped=false;\nfunction view(i){index=i;el(\'photo\').src=images[i][+cropped];el(\'video\').src=images[i][2];el(\'label\').textContent=(cropped?\'Recadrage\':\'Photographie originale\')+\' · \'+(i+1)+\'/4\';el(\'crop\').textContent=cropped?\'Voir l’original\':\'Voir le recadrage\';el(\'orig\').href=images[i][0];el(\'orig\').download=\'0000\'+i+\'.jpg\';Array.from(el(\'photos\').children).forEach((b,j)=>b.className=i===j?\'active\':\'\')}\nimages.forEach((a,i)=>{let b=document.createElement(\'button\');b.innerHTML=\'<img src="\'+a[1]+\'">\';b.onclick=()=>view(i);el(\'photos\').append(b)});el(\'crop\').onclick=()=>{cropped=!cropped;view(index)};view(0)\nfunction draw(){\nlet a=yaw*Math.PI/180,b=pitch*Math.PI/180,c=Math.cos(a),s=Math.sin(a),u=Math.cos(b),t=Math.sin(b),k=W/.33*el(\'zoom\').value/100;\nfunction rot([x,y,z]){let h=c*z-s*x;return [c*x+s*z,u*y+t*h,u*h-t*y]}\nlet P=V.map(v=>{let [x,y,z]=rot(v);return [W/2+k*x,W/2-k*y,z]}),L=N.map(n=>{let [x,y,z]=rot(n);return 62+175*Math.max(0,-.37*x+.42*y+.82*z)});\nZ.fill(-Infinity);D.data.fill(0);\nfor(let [i,j,l] of F){let [x,y,z]=P[i],[X,Y,B]=P[j],[U,T,H]=P[l],m=X-x,n=Y-y,r=U-x,q=T-y,d=m*q-r*n;if(!d)continue;\nlet xmax=Math.min(W-1,Math.floor(Math.max(x,X,U))),xmin=Math.max(0,Math.ceil(Math.min(x,X,U))),ymax=Math.min(W-1,Math.floor(Math.max(y,Y,T))),flat=el(\'flat\').checked;\nfor(let h=Math.max(0,Math.ceil(Math.min(y,Y,T)));h<=ymax;h++)for(let w=xmin;w<=xmax;w++){let e=((w-x)*q-(h-y)*r)/d,f=((h-y)*m-(w-x)*n)/d,g=1-e-f;if(e<0||f<0||g<0)continue;let o=h*W+w,dep=g*z+e*B+f*H;if(dep<=Z[o])continue;Z[o]=dep;let val=flat?(L[i]+L[j]+L[l])/3:g*L[i]+e*L[j]+f*L[l];o*=4;D.data[o]=val;D.data[o+1]=val*.96;D.data[o+2]=val*.9;D.data[o+3]=255}}\nctx.putImageData(D,0,0)}\nfor(let [name,y,p] of [[\'Face\',0,0],[\'−90°\',-90,0],[\'−45°\',-45,0],[\'+45°\',45,0],[\'+90°\',90,0],[\'Menton levé\',0,25],[\'Dos\',180,0]]){let b=document.createElement(\'button\');b.textContent=name;b.onclick=()=>{yaw=y;pitch=p;draw()};el(\'poses\').append(b)}\nlet last;C.onpointerdown=e=>{C.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};C.onpointermove=e=>{if(!C.hasPointerCapture(e.pointerId))return;yaw+=(e.clientX-last[0])*.6;pitch=Math.max(-90,Math.min(90,pitch-(e.clientY-last[1])*.6));last=[e.clientX,e.clientY];draw()};el(\'flat\').onchange=el(\'zoom\').oninput=draw;draw()\n</script></html>\n'
+html=html.replace('VERTICES',json.dumps(v.tolist())).replace('NORMALS',json.dumps(n.round(6).tolist())).replace('FACES',json.dumps(f.tolist())).replace('IMAGES',json.dumps(imgs)).replace('OBJHASH',hashlib.sha256(obj).hexdigest()).replace('OBJDATA',enc(obj)).replace('RUNNAME',dst.name).replace('MESHCOUNT',f'{len(v)} sommets · {len(f)} triangles')
+(dst/'VISAGE-3D.html').write_text(html,encoding='utf8')
+print('Visionneuse 3D prête',reports,flush=True)
+VIEW4
+'''
+
 def portrait_pack_script(run_id,dst,sample):
     # Same pinned runtime, shared crop and tracker as the successful control.
     prefix,rest=RESEARCH_PIPELINE.split('sample="$PIXEL3DMM_CODE_BASE/media/example_multi_images"',1)
     common=rest.split('\nRESEARCH_INPUT\n',1)[1]
+    crop_line='"$python" scripts/run_cropping.py --video-or-images-path "$sample"'
+    assert common.count(crop_line)==1
+    common=common.replace(crop_line,PORTRAIT_CROP)
+    common=common.replace('Recadrage officiel de toutes les vues','Recadrage commun · détection par vue')
     assign=lambda k,v:k+'='+shlex.quote(str(v))+'\n'
     return (BASE+assign('research_commit',RESEARCH_COMMIT)+assign('run_id',run_id)+
             assign('result_dir',linux_path(dst))+prefix+assign('sample',linux_path(sample))+
-            common+published_tracking('example_multi_images'))
+            assign('originals',linux_path(dst.parent.parent/'portraits-valides'))+common+published_tracking('example_multi_images')+PORTRAIT_VIEW)
 
 def make_report_zip(target, run_dir, capture, journal, extra_dir=None):
     import zipfile
