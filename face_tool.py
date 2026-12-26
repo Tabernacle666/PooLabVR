@@ -1,4 +1,4 @@
-"""OASIS VISAGE · independent reconstruction and read-only MakeHuman reference."""
+"""OASIS VISAGE · portraits automatiques de face et de profil."""
 import os
 from pathlib import Path
 import queue
@@ -1740,273 +1740,255 @@ def neutral_export(root,current,python,tool):
     return status,archive,page
 
 
+# The observations below are manual correspondences on these specific crops.
+# Never apply them to another subject, crop, or vertex order.
+PORTRAIT_INPUTS = {
+    'canonical.obj':'0a269aa341fd06dcdd2fe9189144dbdb7908423beb309535d888cf739edb02f7',
+    'neutral.obj':'86bd121d4d07a265bd2a8ea9e99fc658302baee93724700bfb36e6adfa6db5e3',
+    'diagnostics/cropped/00000.jpg':'0e1eb760543451c87ff7224186d9e8d8937cb737b5aa91865cca3cbaa1e6f3b5',
+    'diagnostics/cropped/00001.jpg':'fa88970cc2019d3eca4bbfd305b05212e390aaa7e12a36c499c760ad05990048',
+}
+PORTRAIT_NAMES = ('Face.png','Profil.png')
+
+
+def portrait_sources(root,work):
+    import zipfile
+    for name,digest in PORTRAIT_INPUTS.items():
+        neutral=name=='neutral.obj'
+        folder='comparison' if neutral else 'experiments'
+        prefix='neutral-mica20-*' if neutral else 'mica20-*'
+        target=work/Path(name).name
+        for path in sorted((root/folder).glob(prefix+'/'+name),reverse=True):
+            if sha(path)==digest:
+                shutil.copyfile(path,target)
+                break
+        else:
+            pattern='VISAGE-neutre-mica20-*.zip' if neutral else 'VISAGE-mica20-*.zip'
+            for archive in sorted((root/'exports').glob(pattern),reverse=True):
+                try:
+                    with zipfile.ZipFile(archive) as z:
+                        data=z.read(name if neutral else 'essai/'+name)
+                    if hashlib.sha256(data).hexdigest()==digest:
+                        target.write_bytes(data)
+                        break
+                except (OSError,zipfile.BadZipFile,KeyError):
+                    continue
+            else:
+                raise FileNotFoundError('Source Agius / MICA 2020 introuvable ou modifiée — '+name)
+
+
+def fit_portrait(work):
+    """Interpolate paired anatomical observations with a 3D biharmonic spline."""
+    import numpy as np
+    base=work/'canonical.obj'
+    v,_,faces=view_geometry(base)
+    # Annotation frame of the original orthographic render, independent of UI size.
+    scale=np.array([1,-1,1])*640/.33
+    p=v*scale+320
+    # Frontal crop aligned at the pupils, profile at the nasion and eye line.
+    # (vertex, frontal x, frontal y, profile x). None leaves that axis at the prior.
+    marks=[
+        (3553,None,None,332),(3564,None,291,370),(3507,None,316,346),
+        (2755,215,311,None),(1638,268,311,None),
+        (3791,192,355,None),(3914,290,355,None),
+        (2775,231,346,356),(1658,251,346,356),
+        (3538,None,328,350),(3541,242,349,357),(3543,242,358,352),(3546,242,361,349),
+        (2774,None,357,351),(1657,None,357,351),
+        (2811,None,358,None),(1694,None,358,None),
+        (2896,None,359,None),(1696,None,359,None),
+        (2864,None,357,None),(1749,None,357,None),
+        (2906,None,366,None),(1803,None,366,None),
+        (2897,None,363,None),(1794,None,363,None),
+        (3506,242,366,355),(3503,242,377,359),(3511,242,385,354),
+        (3790,None,390,346),(3401,242,414,354),(3399,242,439,328),
+        (3414,None,439,308),(3457,None,433,270),
+        # Zygoma, cheek, ramus and lower mandibular outline.
+        (3057,114,267,None),(2009,369,267,None),
+        (3484,126,307,None),(3754,356,307,None),
+        (3480,129,334,None),(3742,353,334,None),
+        (3386,137,371,None),(3582,345,371,None),
+        (3385,151,390,None),(3581,331,390,None),
+        (3389,178,412,None),(3637,304,412,None),
+        (3392,198,427,None),(3594,284,427,None),
+        (3395,215,436,None),(3598,267,436,None),
+    ]
+    # Keep sockets, temples, occiput and neck anchored.
+    pins=[3567,3517,3321,3216,1931,552,1035,260,3519,3545,3505,3550,3495,2145,646,1961,566,3494,3276,2256,797,
+          4533,3940,2549,1412,2602,1189,4597,4051,3123,2096]
+    indices=pins+[m[0] for m in marks]
+    centers=p[indices]
+    delta=np.zeros_like(centers)
+    for j,(_,x,y,z) in enumerate(marks,len(pins)):
+        for axis,(value,offset) in enumerate(zip((x,y,z),(77,14,160))):
+            if value is not None:
+                delta[j,axis]=value+offset-centers[j,axis]
+    def basis(points):
+        radial=np.linalg.norm(points[:,None]-centers,axis=2)
+        return np.column_stack((radial,points,np.ones(len(points))))
+    matrix=basis(centers)
+    system=np.vstack((matrix,np.column_stack((matrix[:,-4:].T,np.zeros((4,4))))))
+    weights=np.linalg.solve(system,np.vstack((delta,np.zeros((4,3)))))
+    change=basis(p)@weights/scale
+    def area(mesh):
+        a,b,c=mesh[faces].transpose(1,0,2)
+        return np.cross(b-a,c-a)
+    if not np.isfinite(change).all() or (np.sum(area(v)*area(v+change),axis=1)<=0).any():
+        raise ValueError('Déformation invalide — vérifier les repères anatomiques')
+    lines=base.read_text().splitlines()
+    result=work/'Lara.obj'
+    with result.open('w',encoding='ascii') as out:
+        it=iter(change)
+        for line in lines:
+            if line.startswith('v '):
+                point=np.array(line.split()[1:4],float)+next(it)
+                line='v %.10f %.10f %.10f'%tuple(point)
+            print(line,file=out)
+    return v+change,view_geometry(result)[1],faces
+
+
+def portraits(root):
+    import tempfile
+    from PIL import Image,ImageDraw,ImageFont
+    dest=root/'portraits'
+    dest.mkdir(exist_ok=True,parents=True)
+    with tempfile.TemporaryDirectory(dir=dest) as tmp:
+        work=Path(tmp)
+        portrait_sources(root,work)
+        print('OASIS_STAGE|Ajustement 3D de la face et du profil',flush=True)
+        model=fit_portrait(work)
+        neutral=view_geometry(work/'neutral.obj')
+        try: font=ImageFont.truetype('segoeuib.ttf',25)
+        except OSError: font=ImageFont.truetype('DejaVuSans-Bold.ttf',24)
+        for i,(filename,angle,title) in enumerate(zip(PORTRAIT_NAMES,(0,90),('Face','Profil Agius'))):
+            print('OASIS_STAGE|Rendu — '+title,flush=True)
+            board=Image.new('RGB',(1920,700),'#10191e')
+            draw=ImageDraw.Draw(board)
+            for j,label in enumerate((title+'  /  photo','FLAME 2020  /  neutre','Lara  /  ajustement par repères')):
+                left=640*j
+                draw.text((left+20,14),label,font=font,fill='#eff5f6')
+                draw.rectangle((left+4,56,left+635,695),fill='#1b272c')
+                if j:
+                    render_still(neutral if j==1 else model,angle,work/'mesh.png')
+                    with Image.open(work/'mesh.png') as mesh:
+                        board.paste(mesh.crop((4,0,636,640)),(left+4,56))
+                else:
+                    with Image.open(work/f'{i:05}.jpg') as photo:
+                        board.paste(photo.crop((0,0,476 if i else 512,512)),(160 if i else 77,73 if i else 70))
+                    draw.rectangle((636,56,639,695),fill='#10191e')
+            board.save(work/filename)
+        for name in ('Lara.obj',*PORTRAIT_NAMES):
+            (work/name).replace(dest/name)
+
+
 def open_window(parent,social):
     import tkinter as tk
-    from tkinter import ttk
-    import ctypes
+    previous=getattr(parent,'_visage',None)
+    if previous is not None and previous.winfo_exists():
+        previous.deiconify()
+        previous.lift()
+        return
     root=Path(os.environ.get('LOCALAPPDATA',str(Path.home())))/'OASIS'/'faces'
-    runs=root/'experiments'
-    runs.mkdir(exist_ok=True,parents=True)
-    tool=Path(__file__).resolve()
     python=root/'runtime'/'Scripts'/'python.exe'
-    win=tk.Toplevel(parent)
-    win.title('OASIS  /  VISAGE')
-    win.geometry(f'{min(1160,win.winfo_screenwidth()-40)}x{min(800,win.winfo_screenheight()-90)}')
-    win.minsize(680,460)
-    bg='#10191e'; panel='#1b272c'; fg='#eef5f4'; dim='#b8c9cc'; teal='#89e0cc'; warn='#ffad91'
-    win.configure(bg=bg)
-    win.columnconfigure(0,weight=1)
-    win.rowconfigure(2,weight=1)
+    tool=Path(__file__).resolve()
+    win=parent._visage=tk.Toplevel(parent)
+    win.title('VISAGE  /  Face et profil')
+    win.geometry(f'{min(1340,win.winfo_screenwidth()-40)}x{min(1020,win.winfo_screenheight()-90)}')
+    bg='#10191e'
+    status=tk.Label(win,bg=bg,fg='#89e0cc',font=('Segoe UI',11,'bold'),
+                    text='EN COURS   /   Chargement des sources Agius et FLAME 2020',pady=6)
+    status.pack(fill='x')
+    canvas=tk.Canvas(win,bg=bg,highlightthickness=0)
+    canvas.pack(fill='both',expand=True)
     events=queue.Queue()
-    busy=False; start=0; phase=''; progress=''; closed=False
-    current=latest_lara(root)
-    active=None; archive=None; angle=0
-    journal=[]
-    base_view=None; latest=None; display_dir=None; photo_idx=0
+    ready=False
+    pending=None
+    generation=0
 
-    def label(owner,text='',points=10,color=fg,bold=False,background=bg,**kw):
-        return tk.Label(owner,text=text,font=('Segoe UI',points,'bold' if bold else 'normal'),
-                        bg=background,fg=color,anchor='w',**kw)
-    def button(owner,text,command,primary=False):
-        return tk.Button(owner,text=text,command=command,font=('Segoe UI',10,'bold'),
-                         relief='flat',borderwidth=0,cursor='hand2',padx=12,pady=7,
-                         bg=teal if primary else '#293c44',fg=bg if primary else fg,
-                         activebackground='#aff4e2',activeforeground=bg,disabledforeground='#7c9298')
-    header=tk.Frame(win,bg=bg)
-    header.grid(row=0,column=0,sticky='ew',padx=15,pady=(10,6))
-    label(header,'VISAGE',16,fg,True).pack(side='left')
-    action=button(header,'Reconstruire Lara  +  ZIP',lambda:launch(),True)
-    action.pack(side='right')
-    subtitle=label(header,'FLAME 2020  /  MICA  /  Pixel3DMM',10,dim)
-    subtitle.pack(side='left',padx=14)
-    def header_size(event):
-        if event.width<subtitle.winfo_reqwidth()+action.winfo_reqwidth()+165:
-            subtitle.pack_forget()
-        elif not subtitle.winfo_manager():
-            subtitle.pack(side='left',padx=14)
-    header.bind('<Configure>',header_size)
-    banner=tk.Frame(win,bg=panel,padx=12,pady=6)
-    banner.grid(row=1,column=0,sticky='ew',padx=15,pady=(0,6))
-    banner.columnconfigure(0,weight=1)
-    status=label(banner,'PRÊT',11,teal,True,panel)
-    status.grid(row=0,column=0,sticky='ew')
-    info=label(banner,'Un clic lance le calcul et ouvre le dossier du ZIP à la fin.',10,dim,False,panel)
-    info.grid(row=1,column=0,sticky='ew')
-    meter=ttk.Progressbar(banner,length=124,mode='indeterminate')
-    meter.grid(row=0,column=1,rowspan=2,padx=6)
-    meter.grid_remove()
-    area=tk.Frame(win,bg=bg)
-    area.grid(row=2,column=0,sticky='nsew',padx=12)
-    area.rowconfigure(1,weight=1)
-    canvases=[]
-    for i,title in enumerate(('Portrait   /   Face','FLAME 2020   /   neutre','last_lara')):
-        area.columnconfigure(i,weight=1,uniform='model')
-        caption=label(area,title,11,fg,True)
-        if i==0: photo_caption=caption
-        caption.grid(row=0,column=i,sticky='ew',padx=4,pady=3)
-        canv=tk.Canvas(area,bg=panel,highlightthickness=0,width=1,height=1)
-        canv.grid(row=1,column=i,sticky='nsew',padx=4)
-        canvases.append(canv)
-    bottom=tk.Frame(win,bg=bg)
-    bottom.grid(row=3,column=0,sticky='ew',padx=15,pady=8)
-    nav=tk.Frame(bottom,bg=bg);nav.pack()
-    poses={}
-    def set_angle(value):
-        nonlocal angle,photo_idx
-        angle=value
-        photo_idx={0:0,90:1,-90:2,-45:2,45:3}[angle]
+    def scale_in_worker(token,width,height):
+        try:
+            data=subprocess.check_output(
+                [str(python),'-X','utf8',str(tool),'--panel',str(root),str(width),str(height)],
+                creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0),stderr=subprocess.PIPE)
+            events.put(('panel',(token,data)))
+        except subprocess.CalledProcessError as exc:
+            events.put(('failed',(token,exc.stderr.decode('utf8','replace').strip().splitlines()[-1:])))
+        except OSError as exc:
+            events.put(('failed',(token,[str(exc)])))
 
-        for a,b in poses.items(): b.configure(bg=teal if a==angle else '#293c44',fg=bg if a==angle else fg)
-        paint()
-    for a in sorted(ANGLES):
-        poses[a]=button(nav,'Face' if not a else f'{a:+}°',lambda a=a:set_angle(a))
-        poses[a].pack(side='left',padx=2)
-    def viewer_path():
-        return display_dir/('VISAGE-3D.html' if display_dir==current else 'FLAME-2020-neutre.html')
-    viewer=button(nav,'3D et déplacements',lambda:os.startfile(str(viewer_path())))
-    viewer.pack(side='left',padx=(12,0))
-    def inspect_zero():
-        nonlocal busy,start,archive
-        if busy or not current: return
-        busy=True;start=time.monotonic();archive=None
-        action.configure(state='disabled',bg=panel)
-        zip_button.configure(state='disabled')
-        loading('Préparation du comparatif FLAME 2020')
-        info.configure(text='Résultat existant · aucun nouveau calcul des photos')
-        background(lambda:neutral_export(root,current,python,tool),'neutral')
-    footer=tk.Frame(win,bg=bg)
-    footer.grid(row=4,column=0,sticky='ew',padx=15,pady=(0,10))
-    strip=tk.Frame(footer,bg=bg);strip.pack(side='left')
-    def photo_select(i):
-        nonlocal photo_idx
-        photo_idx=i
-        paint()
-    tabs=[]
-    for i,title in enumerate(('Face','Profil','¾ gauche','¾ droit')):
-        tab=button(strip,title,lambda i=i:photo_select(i))
-        tab.pack(side='left',padx=(0,3));tabs.append(tab)
-    def reveal():
-        if archive:
-            try: subprocess.Popen(['explorer.exe','/select,',str(archive)])
-            except OSError: info.configure(text=str(archive))
-    zip_button=button(footer,'Voir le ZIP',reveal)
-    zip_button.pack(side='right')
-    zip_button.configure(state='disabled')
-    def show_log():
-        popup=tk.Toplevel(win);popup.title('VISAGE · Journal')
-        t=tk.Text(popup,bg=panel,fg=fg,wrap='word')
-        t.pack(expand=True,fill='both')
-        t.insert('end','\n'.join(journal)); t.see('end');t.configure(state='disabled')
-    button(footer,'Journal',show_log).pack(side='right',padx=6)
+    def draw():
+        nonlocal pending,generation
+        pending=None
+        width,height=canvas.winfo_width(),canvas.winfo_height()
+        if not ready or width<2 or height<2: return
+        generation+=1
+        threading.Thread(target=scale_in_worker,args=(generation,width,height),daemon=True).start()
 
-    def emit(kind,value): events.put((kind,value))
-    def background(fn,event):
-        def work():
-            try: emit(event,fn())
-            except Exception as exc: emit(event+'_error',str(exc))
-        threading.Thread(target=work,daemon=True).start()
+    def resize(event):
+        nonlocal pending
+        status.configure(wraplength=max(1,event.width-20))
+        if pending is not None: win.after_cancel(pending)
+        pending=win.after(100,draw)
 
-    def picture(canvas,path,placeholder):
-        canvas.delete('all')
-        w,h=canvas.winfo_width(),canvas.winfo_height()
-        if min(w,h)<2: return
-        if path and path.is_file():
-            try:
-                im=tk.PhotoImage(master=win,file=str(path))
-                size=min(w,h)
-                if size>=im.width():
-                    target=im
-                else:
-                    # Separate operations: Tk otherwise subsamples before zoom,
-                    # throwing away most facial details.
-                    num,den=max(((i,math.ceil(i*im.width()/size)) for i in range(1,5)),
-                                key=lambda pair:pair[0]/pair[1])
-                    target=(im if num==1 else im.zoom(num)).subsample(den)
-                canvas.image=target
-                canvas.create_image(w//2,h//2,image=target)
+    def worker():
+        try:
+            run_logged([str(python),'-X','utf8',str(tool),'--portraits',str(root)],
+                       lambda event,line:events.put((event,line)),quiet=True)
+            events.put(('done',None))
+        except Exception as exc:
+            events.put(('error',str(exc)))
+
+    def poll():
+        nonlocal ready
+        if not win.winfo_exists(): return
+        while not events.empty():
+            kind,line=events.get_nowait()
+            if kind=='stage':
+                status.configure(text='EN COURS   /   '+line)
+            elif kind=='done':
+                ready=True
+                draw()
+            elif kind in ('panel','failed'):
+                token,data=line
+                if token!=generation: continue
+                if kind=='failed':
+                    status.configure(text='ÉCHEC   /   '+' '.join(data),fg='#ffad91')
+                    continue
+                try:
+                    canvas.frame=tk.PhotoImage(master=canvas,data=data,format='png')
+                    canvas.delete('all')
+                    canvas.create_image(canvas.winfo_width()//2,canvas.winfo_height()//2,image=canvas.frame)
+                    status.configure(text='TERMINÉ   /   Face.png et Profil.png   •   '+str(root/'portraits'),fg='#89e0cc')
+                except tk.TclError as exc:
+                    status.configure(text='ÉCHEC   /   '+str(exc),fg='#ffad91')
+            else:
+                status.configure(text='ÉCHEC   /   '+line,fg='#ffad91')
                 return
-            except tk.TclError: pass
-        canvas.create_text(w//2,h//2,text=placeholder,fill=dim,width=w-20,justify='center')
-    resize=None
-    def paint():
-        nonlocal resize
-        resize=None
-        for i,tab in enumerate(tabs):
-            tab.configure(bg=teal if i==photo_idx else '#293c44',fg=bg if i==photo_idx else fg)
-        photo_caption.configure(text=PHOTO_NAMES[photo_idx]+'   /   photo')
-        picture(canvases[0],display_dir/f'photo-{photo_idx}.png' if display_dir else None,'Portrait')
-        for c,folder,message in zip(canvases[1:],(base_view,latest),('FLAME neutre','Dernière reconstruction')):
-            picture(c,folder/f'mesh-{angle}.png' if folder else None,message)
-    def resize_canvas(event):
-        nonlocal resize
-        if resize: win.after_cancel(resize)
-        resize=win.after(100,paint)
-    for c in canvases: c.bind('<Configure>',resize_canvas)
-    def update_current(folder):
-        nonlocal current,latest,base_view,display_dir,archive
-        current=folder
-        display_dir=latest=base_view=None
-        if current:
-            for d in [current,root/'comparison'/('neutral-'+current.name)]:
-                if not (d/'photo-0.png').is_file(): continue
-                if not all((d/k/f'mesh-{a}.png').is_file() for a in ANGLES for k in ('preview','neutral-preview')): continue
-                if not (d/('VISAGE-3D.html' if d==current else 'FLAME-2020-neutre.html')).is_file(): continue
-                if sha(d/'canonical.obj')!=sha(current/'canonical.obj'): continue
-                display_dir=d
-                base_view=d/'neutral-preview'
-                latest=d/'preview'
-                break
-            if not busy:
-                path=root/'exports'/('VISAGE-'+('' if display_dir==current else 'neutre-')+current.name+'.zip')
-                if path.is_file():
-                    archive=path
-                    zip_button.configure(state='normal')
-        caption.configure(text='Lara   /   FLAME 2020 + MICA')
-        viewer.configure(state='normal' if display_dir else 'disabled')
-        paint()
+        win.after(100,poll)
 
-    def loading(message):
-        nonlocal phase,progress
-        phase=message; progress=''
-        meter.stop();meter.configure(mode='indeterminate');meter.grid();meter.start()
-    def launch():
-        nonlocal active,archive,busy,start
-        if busy: return
-        busy=True; journal.clear();start=time.monotonic();archive=None
-        active=runs/('mica20-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex())
-        action.configure(state='disabled',bg=panel)
-        zip_button.configure(state='disabled')
-        status.configure(text='EN COURS',fg=teal)
-        info.configure(text='Calcul en cours. Le ZIP sera préparé automatiquement.')
-        loading('Préparation')
-        background(lambda:reconstruct(root,active,python,tool,emit),'result')
-    def stop():
-        nonlocal busy
-        busy=False;meter.stop();meter.grid_remove()
-        action.configure(state='normal',bg=teal)
-    def capture():
-        hwnd=win.winfo_id()
-        if os.name=='nt': hwnd=ctypes.windll.user32.GetAncestor(hwnd,2) or hwnd
-        background(lambda:export_comparison(root,active,python,hwnd),'export')
-    success=False
-    def tick():
-        nonlocal success,archive,progress
-        if closed: return
-        for _ in range(300):
-            try: event,value=events.get_nowait()
-            except queue.Empty: break
-            if event=='log': journal.append(value)
-            elif event=='stage':
-                journal.append('=== '+value+' ===');loading(value)
-            elif event=='progress':
-                done,count=map(int,value)
-                meter.stop();meter.configure(mode='determinate',maximum=max(1,count),value=done)
-                progress=f'  ·  {done}/{count}'
-            elif event=='result':
-                success=value['status']=='done'
-                if success:
-                    set_angle(0);update_current(active)
-                    n=value['mica_count']
-                    info.configure(text=f'Pixel3DMM 4/4   ·   Identités MICA {n}/4   ·   Visionneuse prête')
-                else: info.configure(text=value['error'][:94])
-                loading('Export du ZIP' if success else 'Calcul interrompu · export du diagnostic')
-                win.deiconify();win.lift();win.update_idletasks();win.after(300,capture)
-            elif event=='neutral':
-                stop()
-                result,archive,page=value
-                zip_button.configure(state='normal')
-                journal.append('ZIP · '+str(archive))
-                if result=='ok':
-                    status.configure(text='TERMINÉ   /   FLAME 2020 NEUTRE',fg=teal)
-                    info.configure(text='Carte des déplacements prête · ZIP disponible')
-                    update_current(current)
-                else:
-                    status.configure(text='ÉCHEC   /   ZIP DE DIAGNOSTIC PRÊT',fg=warn)
-                    info.configure(text=result[:94])
-                    reveal()
-            elif event=='export':
-                stop();archive=value
-                status.configure(text='TERMINÉ   /   ZIP PRÊT' if success else 'ÉCHEC   /   ZIP DE DIAGNOSTIC PRÊT',fg=teal if success else warn)
-                journal.append('ZIP · '+str(value));zip_button.configure(state='normal')
-                reveal()
-            elif event.endswith('_error'):
-                stop();journal.append(value);status.configure(text='ERREUR',fg=warn);info.configure(text=value[:94])
-        if busy:
-            elapsed=int(time.monotonic()-start)
-            status.configure(text=f'{elapsed//60:02d}:{elapsed%60:02d}   ·   {phase}'+progress)
-        win.after(100,tick)
+    canvas.bind('<Configure>',resize)
+    threading.Thread(target=worker,daemon=True).start()
+    win.after(80,poll)
 
-    def close():
-        nonlocal closed
-        if busy: win.iconify();return
-        closed=True;win.destroy()
-    win.protocol('WM_DELETE_WINDOW',close)
-    update_current(current);set_angle(0)
-    if current and not display_dir: inspect_zero()
-    tick()
+
+def portrait_panel(root,width,height):
+    from PIL import Image
+    with Image.open(root/'portraits'/PORTRAIT_NAMES[0]) as first:
+        w,h=first.size
+        panel=Image.new('RGB',(w,h*2))
+        panel.paste(first,(0,0))
+    with Image.open(root/'portraits'/PORTRAIT_NAMES[1]) as second:
+        panel.paste(second,(0,h))
+    panel.thumbnail((width,height),Image.Resampling.LANCZOS)
+    panel.save(sys.stdout.buffer,format='PNG')
 
 
 if __name__ == '__main__':
+    if len(sys.argv)==5 and sys.argv[1]=='--panel':
+        portrait_panel(Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]))
+        raise SystemExit(0)
+    if len(sys.argv)==3 and sys.argv[1]=='--portraits':
+        portraits(Path(sys.argv[2]))
+        raise SystemExit(0)
     if len(sys.argv)==3 and sys.argv[1]=='--neutral-page':
         neutral_page(Path(sys.argv[2]))
         raise SystemExit(0)
