@@ -842,7 +842,7 @@ src=Path('src/pixel3dmm/preprocessing/pipnet_utils.py')
 code=src.read_text()
 start=code.index('                if detections[0][1] < 0.75:')
 end=code.index('                all_images.append(image)',start)
-code=code[:start]+"""                valid=bool(detections) and detections[0][1]>=0.75
+code=code[:start]+"""                valid=bool(detections) and bool(detections[0][1]>=0.75)
                 score=float(detections[0][1]) if detections else None
                 _reports.append(dict(file=_names[int(file_name.split('.')[0])],score=score,accepted=valid))
                 print('FaceBoxes',_reports[-1],flush=True)
