@@ -828,6 +828,93 @@ m.export(sys.argv[2])
 
 INSTALL_SCRIPT = 'set -eu\nbase="$HOME/.local/share/oasis-pixel3dmm"\nmkdir -p "$base"\nif [ ! -d "$base/source/.git" ]; then\n    git clone https://github.com/SimonGiebenhain/pixel3dmm.git "$base/source"\nfi\ncd "$base/source"\ngit rev-parse HEAD\ntest -f scripts/track.py\ntest -f scripts/run_preprocessing.py\ntest -f scripts/network_inference.py\necho \'Pixel3DMM source ready\'\nconda="$HOME/.local/share/oasis-mica/conda/bin/conda"\nif [ ! -x "$base/runtime/bin/python" ]; then\n    "$conda" create -y -p "$base/runtime" --override-channels -c conda-forge python=3.10 pip\nfi\npython="$base/runtime/bin/python"\nif ! "$python" -c \'import torch; assert torch.cuda.is_available(); print(torch.ones(1,device="cuda"))\'; then\n    "$python" -m pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128\nfi\n"$python" -c \'import torch; print(torch.__version__,torch.cuda.get_device_name(0)); print(torch.ones(1,device="cuda"))\'\nif [ ! -x "$base/runtime/bin/nvcc" ]; then\n    "$conda" install -y -p "$base/runtime" --override-channels -c nvidia/label/cuda-12.8.1 -c conda-forge cuda-toolkit\nfi\nexport CUDA_HOME="$base/runtime"\nexport PATH="$CUDA_HOME/bin:$PATH"\nexport TORCH_CUDA_ARCH_LIST="12.0"\nnvcc --version\nfor version in FLAME2020 FLAME2023; do\n    dest="$base/source/src/pixel3dmm/preprocessing/MICA/data/$version"\n    mkdir -p "$dest"\n    "$python" -m zipfile -e "$archives/$version.zip" "$dest"\ndone\nmask="$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2020/FLAME_masks/FLAME_masks.pkl"\nmkdir -p "$(dirname "$mask")"\nif [ ! -s "$mask" ]; then\n    git -C "$archives/../mica/MICA" show HEAD:data/FLAME2020/FLAME_masks/FLAME_masks.pkl > "$mask.tmp"\n    mv "$mask.tmp" "$mask"\nfi\n"$python" -c \'import numpy as np,sys; print("FLAME masks validated:",list(np.load(sys.argv[1],allow_pickle=True,encoding="latin1")))\' "$mask"\n"$python" - "$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2023" "$archives/FLAME2023.zip" <<\'FLAME_ASSET_PY\'\nfrom pathlib import Path\nimport sys, shutil, zipfile\nroot = Path(sys.argv[1])\ntarget = root / "flame2023_no_jaw.pkl"\nif not target.is_file():\n    matches = list(root.rglob(target.name))\n    if len(matches) == 1:\n        shutil.copy2(matches[0], target)\n    else:\n        with zipfile.ZipFile(sys.argv[2]) as archive:\n            print("FLAME2023 archive contents:", archive.namelist(), flush=True)\n        raise RuntimeError("Expected official flame2023_no_jaw.pkl missing or ambiguous")\nprint("FLAME2023 model located:", target, flush=True)\nFLAME_ASSET_PY\n"$python" - "$base/source/src/pixel3dmm/preprocessing/MICA/data/FLAME2020" "$archives/../mica/MICA/data/FLAME2020" <<\'FLAME2020_ASSETS_PY\'\nfrom pathlib import Path\nimport sys, shutil\nimport numpy as np\nroot, previous = map(Path, sys.argv[1:])\nfor name in ("landmark_embedding.npy", "head_template.obj", "generic_model.pkl"):\n    target = root / name\n    if not target.is_file():\n        matches = list(root.rglob(name))\n        if len(matches) == 1:\n            shutil.copy2(matches[0], target)\n        elif not matches and (previous / name).is_file():\n            shutil.copy2(previous / name, target)\n        else:\n            raise RuntimeError("Missing or ambiguous FLAME asset: " + name)\n    if name.endswith(".npy"):\n        np.load(target, allow_pickle=True, encoding="latin1")\n    print("FLAME asset verified:", target, flush=True)\nFLAME2020_ASSETS_PY\necho \'FLAME archives extracted\'\ncd "$base/source"\nif ! "$base/runtime/bin/x86_64-conda-linux-gnu-g++" -dumpversion | grep -q \'^13\'; then\n    "$conda" install -y -p "$base/runtime" --override-channels -c nvidia/label/cuda-12.8.1 -c conda-forge \'gcc_linux-64=13\' \'gxx_linux-64=13\'\nfi\nexport FORCE_CUDA=1\nexport CC="$base/runtime/bin/x86_64-conda-linux-gnu-gcc"\nexport CXX="$base/runtime/bin/x86_64-conda-linux-gnu-g++"\nexport CUDAHOSTCXX="$CXX"\ncuda_header=$(find "$CUDA_HOME/targets" -name cuda_runtime_api.h -print -quit)\ntest -n "$cuda_header"\ncuda_inc=$(dirname "$cuda_header")\ncuda_lib=$(dirname "$cuda_inc")/lib\nexport CPATH="$cuda_inc:$CUDA_HOME/include${CPATH:+:$CPATH}"\nexport LIBRARY_PATH="$cuda_lib${LIBRARY_PATH:+:$LIBRARY_PATH}"\ntorch_lib=$("$python" -c \'import torch; from pathlib import Path; print(Path(torch.__file__).parent / "lib")\')\nexport LD_LIBRARY_PATH="$torch_lib:$cuda_lib:$CUDA_HOME/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\nprintf \'#include <cuda_runtime_api.h>\\n#include <cublas_v2.h>\\n#include <cusparse.h>\\n\' | "$CXX" -x c++ -E - >/dev/null\necho "CUDA headers verified: $cuda_inc"\n\n"$CXX" --version\n"$python" -m pip install ninja wheel packaging \'numpy==1.23.5\' \'opencv-python<4.12\' \'opencv-python-headless<4.12\'\nif ! "$python" -c \'import torch; from pytorch3d import _C\'; then\n    "$python" -m pip install --no-build-isolation \'git+https://github.com/facebookresearch/pytorch3d.git@stable\'\nfi\nif ! "$python" -c \'import nvdiffrast.torch\'; then\n    "$python" -m pip install --no-build-isolation \'git+https://github.com/NVlabs/nvdiffrast.git\'\nfi\n"$python" -c \'import torch; from pytorch3d import _C; import nvdiffrast.torch as dr; print("Extensions imported"); dr.RasterizeCudaContext(); print("CUDA rasterizer ready")\'\nexport PIP_CONSTRAINT="$base/constraints.txt"\nprintf \'numpy==1.23.5\\nopencv-python<4.12\\nopencv-python-headless<4.12\\n\' > "$PIP_CONSTRAINT"\nsed \'s/^numpy==1.23$/numpy==1.23.5/; /^chumpy$/d\' requirements.txt > "$base/requirements.txt"\n"$python" -m pip install -r "$base/requirements.txt" gdown\n"$python" -m pip install --no-build-isolation chumpy\n"$python" -m pip install --no-deps -e .\npre="$base/source/src/pixel3dmm/preprocessing"\ncd "$pre"\nif [ ! -d facer/.git ]; then git clone https://github.com/FacePerceiver/facer.git; fi\ncp replacement_code/farl.py facer/facer/face_parsing/farl.py\ncp replacement_code/facer_transform.py facer/facer/transform.py\n"$python" -m pip install -e facer\nif [ ! -d PIPNet/.git ]; then git clone https://github.com/jhb86253817/PIPNet.git; fi\ncd PIPNet/FaceBoxesV2/utils\n"$python" -m pip install "Cython<3"\nPATH="$base/runtime/bin:$PATH" sh make.sh\ncd ../..\nweights="snapshots/WFLW/pip_32_16_60_r18_l2_l1_10_1_nb10"\nmkdir -p "$weights"\nif [ ! -s "$weights/epoch59.pth" ]; then "$python" -m gdown 1nVkaSbxy3NeqblwMTGvLg4nF49cI_99C -O "$weights/epoch59.pth"; fi\ncd "$base/source"\nmkdir -p pretrained_weights\nif [ ! -s pretrained_weights/uv.ckpt ]; then "$python" -m gdown 1SDV_8_qWTe__rX_8e4Fi-BE3aES0YzJY -O pretrained_weights/uv.ckpt; fi\nif [ ! -s pretrained_weights/normals.ckpt ]; then "$python" -m gdown 1KYYlpN-KGrYMVcAOT22NkVQC0UAfycMD -O pretrained_weights/normals.ckpt; fi\necho \'Pixel3DMM preprocessing dependencies and weights ready\'\nexport PIXEL3DMM_CODE_BASE="$base/source"\nexport PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed"\nexport PIXEL3DMM_TRACKING_OUTPUT="$base/tracking"\nexport WANDB_MODE=disabled\nexport MPLBACKEND=Agg\nmkdir -p "$base/preprocessed" "$base/tracking"\ncd "$base/source"\n"$python" -m pip install "scipy==1.13.1"\n"$python" -c "from scipy.integrate import simps; print(\'PIPNet scipy API ready\')"\n"$python" - <<\'PIXEL_NO_MICA_PY\'\nfrom pathlib import Path\np = Path("src/pixel3dmm/tracking/tracker.py")\ns = p.read_text()\nmarker = "        if self.config.ignore_mica:\\n            mica_shape = np.zeros(self.config.num_shape_params, dtype=np.float32)"\nif marker not in s:\n    start = s.index("        mica_folder = f\'{DATA_FOLDER}/mica\'")\n    end = s.index("        seg = ", start)\n    block = s[start:end].rstrip()\n    s = s[:start] + marker + "\\n        else:\\n" + "\\n".join("    " + line for line in block.splitlines()) + "\\n\\n" + s[end:]\n    compile(s, str(p), "exec")\n    p.write_text(s)\nprint("Official ignore_mica neutral initialization enabled without MICA files")\nPIXEL_NO_MICA_PY\nif ! command -v ffmpeg >/dev/null 2>&1; then\n    "$python" -m pip install imageio-ffmpeg\n    ffmpeg_bin=$("$python" -c \'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())\')\n    ln -sf "$ffmpeg_bin" "$base/runtime/bin/ffmpeg"\nfi\nffmpeg -version | head -n 1\n'
 
+AUDIT = r'''
+export PIXEL3DMM_PREPROCESSED_DATA="$base/preprocessed"
+export PIXEL3DMM_TRACKING_OUTPUT="$base/tracking"
+echo "OASIS_STAGE|Comparaison des essais enregistrés avec FLAME neutre"
+"$python" - "$audit_dir" "$runs" "$base" <<'AUDIT_PY'
+from pathlib import Path
+import sys,json,hashlib,shutil
+import numpy as np,trimesh
+from omegaconf import OmegaConf
+from pixel3dmm.tracking.flame.FLAME import FLAME
+dst,runs,base=map(Path,sys.argv[1:])
+cfg=OmegaConf.load('configs/tracking.yaml')
+cfg.use_flame2023=True
+model=FLAME(cfg)
+neutral=model.v_template.detach().cpu().numpy().astype(float)
+faces=model.faces.detach().cpu().numpy()
+basis=model.shapedirs.detach().cpu().numpy()[:,:,:cfg.num_shape_params].reshape(-1,cfg.num_shape_params)
+trimesh.Trimesh(neutral,faces,process=False).export(dst/'neutral.obj')
+def topology(f):
+    x=np.sort(f,axis=1)
+    return x[np.lexsort(x.T)]
+def stats(x):
+    return dict(rms=float(np.sqrt(np.mean(x*x))),median=float(np.median(x)),maximum=float(x.max()))
+def norm(x):return np.linalg.norm(x,axis=1)
+report={'units':'native FLAME coordinates','model':'FLAME2023','runs':{},'errors':{},'pairs':[]}
+data={}
+def add(name,p):
+    m=trimesh.load(p,process=False)
+    v=np.asarray(m.vertices)
+    if v.shape!=neutral.shape or not np.isfinite(v).all() or not np.array_equal(topology(m.faces),topology(faces)):
+        raise ValueError('Topologie ou coordonnées incompatibles')
+    data[name]=v
+    report['runs'][name]=dict(source=p.name,sha256=hashlib.sha256(p.read_bytes()).hexdigest(),
+        displacement=stats(norm(v-neutral)),depth=stats(abs(v[:,2]-neutral[:,2])))
+for manifest in runs.glob('*/manifest.json'):
+    name=manifest.parent.name
+    try:
+        rec=json.loads(manifest.read_text(encoding='utf-8'))
+        folder=manifest.parent
+        src=folder/'canonical.obj'
+        if not src.is_file():continue
+        add(name,src)
+        out=dst/name;out.mkdir(exist_ok=True)
+        for fn in ['manifest.json','config-effective.yaml','result.mp4','research-inputs.json']:
+            if (folder/fn).is_file():shutil.copyfile(folder/fn,out/fn)
+        ds=rec.get('dataset','')
+        mode='tracking-research' if rec.get('experiment_type') in ('research','portraits-2001') else 'tracking-experiments'
+        raw=list((base/mode/name).glob('*/mesh/canonical.ply'))
+        if len(raw)==1:
+            w=np.asarray(trimesh.load(raw[0],process=False).vertices)
+            report['runs'][name]['export_max_abs']=float(abs(w-data[name]).max())
+        if len(ds)==64 and all(c in '0123456789abcdef' for c in ds):
+            pre=base/'preprocessed-experiments'/ds/'input'
+        else: pre=base/'preprocessed-research'/name/'example_multi_images'
+        views=[]
+        for photo in sorted((pre/'cropped').glob('*.jpg')):
+            shutil.copyfile(photo,out/photo.name)
+            lmk=pre/'PIPnet_landmarks'/(photo.stem+'.npy')
+            info={'frame':photo.stem,'landmarks':lmk.exists()}
+            if lmk.exists():
+                pts=np.load(lmk,allow_pickle=False)
+                info['points']=pts.tolist()
+            views.append(info)
+        report['runs'][name]['views']=views
+    except Exception as e: report['errors'][name]=str(e)
+for folder in ['tracking','tracking-512']:
+    for p in (base/folder).glob('input_*/mesh/canonical.ply'):
+        name=folder+'-'+p.parent.parent.name
+        try:add(name,p)
+        except Exception as e:report['errors'][name]=str(e)
+if data:
+    names=list(data)
+    delta=np.stack([(data[n]-neutral).ravel() for n in names],axis=1)
+    coef,_,rank,_=np.linalg.lstsq(basis,delta,rcond=None)
+    residual=basis@coef-delta
+    for i,name in enumerate(names):
+        report['runs'][name]['identity_basis_residual']=stats(norm(residual[:,i].reshape(-1,3)))
+        print(name,'RMS vs FLAME',report['runs'][name]['displacement']['rms'],flush=True)
+        for other in names[:i]:
+            report['pairs'].append(dict(a=name,b=other,delta=stats(norm(data[name]-data[other]))))
+    np.savez_compressed(dst/'geometry.npz',names=np.array(names),delta=delta,coefficients=coef)
+(dst/'audit.json').write_text(json.dumps(report,indent=2))
+print('Meshes analysés :',len(data),'Erreurs :',report['errors'],flush=True)
+AUDIT_PY
+'''
+
+
 def open_window(parent, social):
     import tkinter as tk
     from tkinter import ttk, filedialog
@@ -889,6 +976,8 @@ def open_window(parent, social):
     research_button.grid(row=0,column=1,sticky='ew',padx=6)
     export_button=ttk.Button(top,text='ZIP capture + journal',command=lambda:export_zip())
     export_button.grid(row=0,column=2,sticky='ew')
+    audit_button=ttk.Button(top,text='Diagnostic des essais',command=lambda:audit_runs())
+    audit_button.grid(row=0,column=0,sticky='e',padx=5)
     banner=tk.Frame(win,bg='#e3eef4',padx=12,pady=7)
     banner.grid(row=1,column=0,sticky='ew',padx=12,pady=(0,8))
     banner.columnconfigure(0,weight=1)
@@ -1075,7 +1164,7 @@ def open_window(parent, social):
     def set_busy(flag):
         nonlocal busy
         busy=flag
-        for b in (pack_button,run_button,research_button,export_button,add_button,toggle_button,setup_button): b.configure(state='disabled' if flag else 'normal')
+        for b in (audit_button,pack_button,run_button,research_button,export_button,add_button,toggle_button,setup_button): b.configure(state='disabled' if flag else 'normal')
         for w in settings_widgets:
             if isinstance(w,ttk.Combobox): w.configure(state='disabled' if flag else 'readonly')
             else: w.configure(state='disabled' if flag else 'normal')
@@ -1258,6 +1347,17 @@ def open_window(parent, social):
                     message='Image non disponible — voir le journal.')
         research_label.configure(text=run_id+' · contrôle visuel, non encore validé')
         notebook.select(research_tab)
+    def audit_runs():
+        nonlocal last_run_id,auto_export
+        if busy: return
+        run_id='audit-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(3).hex()
+        dst=runs/run_id; dst.mkdir()
+        last_run_id=run_id; auto_export=True
+        def worker():
+            stream(WSL,BASE+'audit_dir='+shlex.quote(linux_path(dst))+'\nruns='+shlex.quote(linux_path(runs))+'\n'+AUDIT)
+            report=json.loads((dst/'audit.json').read_text())
+            return ('audit',run_id,len(report['runs']),len(report['errors']))
+        job('Diagnostic sans reconstruction',worker)
     def research():
         nonlocal last_run_id,auto_export
         if busy: return
@@ -1303,7 +1403,7 @@ def open_window(parent, social):
         nonlocal exporting
         if busy or exporting: return
         selected=run_map.get(choices[1][0].get(),{})
-        run_id=run_id or last_run_id or selected.get('id')
+        run_id=run_id or selected.get('id') or last_run_id
         dst=runs/run_id if run_id else None
         directory=root/'exports'; directory.mkdir(exist_ok=True)
         target=directory/('VISAGE-'+(run_id or 'journal')+'-'+time.strftime('%Y%m%d-%H%M%S')+'-'+os.urandom(2).hex()+'.zip')
@@ -1420,6 +1520,11 @@ im.save(sys.argv[2])
                 detail.configure(text='ZIP non créé : '+v); win.bell()
             elif k=='job_done':
                 progress.stop(); set_busy(False)
+                if v[0]=='audit':
+                    auto_export=False
+                    msg=f'{v[2]} meshes analysés · {v[3]} erreurs. Préparation du ZIP.'
+                    color_state('DIAGNOSTIC TERMINÉ' if v[2] else 'AUCUN MESH COMPARABLE',msg,'#e3eef4','#173a51')
+                    append(msg); notebook.select(logs_tab); export_zip(v[1]); continue
                 if v[0]=='run':
                     refresh_runs(v[1]); notebook.select(compare); request_mesh()
                     msg='Mesh canonique vérifié. Nouvel essai sélectionné en B.'
