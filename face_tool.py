@@ -915,7 +915,7 @@ with tempfile.TemporaryDirectory() as tmp:
         reports[i]['video_frame']=i
         imgs.append([jpg(bank/r['name']),jpg(dst/'diagnostics/cropped'/f'{i:05d}.jpg'),'data:image/png;base64,'+enc(frames[i].read_bytes())])
 (dst/'detections.json').write_text(json.dumps(reports,indent=2))
-html='<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>VISAGE · Contrôle 3D</title>\n<style>body{margin:auto;max-width:1160px;background:#101619;color:#f0f6f4;font:16px system-ui;padding:1.5vw}h1{font-size:25px;margin:8px 0}p,small{color:#b6c7ca}section,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}section{align-items:start}article{flex:1;min-width:min(330px,100%)}canvas,#photo{width:100%;height:min(57vh,580px);object-fit:contain;background:#1b272c;display:block}canvas{touch-action:none;cursor:grab}button,a{background:#25383e;color:white;border:0;padding:10px;border-radius:6px;cursor:pointer;font:inherit}button.active,a{background:#89e0cc;color:#102524}nav{margin:12px 0}button img{width:60px;display:block}h2{font-size:17px}#video{width:100%;max-width:768px}details{margin:18px 0;overflow-wrap:anywhere}summary{cursor:pointer}input{max-width:100px}</style>\n<h1>VISAGE · Contrôle Pixel3DMM</h1>\n<small>RUNNAME · MESHCOUNT</small>\n<section><article><h2 id="label">Photographie originale</h2><img id="photo"><nav id="photos"></nav><nav><button id="crop">Voir le recadrage</button><a id="orig">Ouvrir la photo</a></nav></article>\n<article><h2>Mesh canonique sans texture · glisser pour tourner</h2><canvas width="730" height="730"></canvas>\n<nav id="poses"></nav><nav><label>Zoom <input type=range min=60 max=185 value=100 id="zoom"></label><label><input type=checkbox id="flat"> Facettes</label><a download="canonical.obj" href="data:application/octet-stream;base64,OBJDATA">OBJ original</a></nav></article></section>\n<p>La pose et l’expression de chaque photo sont différentes. La tête canonique reste au repos. Les angles proposés servent à l’inspection et ne reproduisent pas les caméras estimées.</p>\n<details open><summary>Sortie du solveur pour la photo choisie · result.mp4</summary><p>Recadrage, superposition et rendu en couleurs de normales. Ces images viennent de la vidéo de cet essai.</p><img id="video"></details>\n<details><summary>Provenance et limites</summary><p>RUNNAME · essai/canonical.obj · SHA-256 OBJHASH</p><p>La géométrie affichée est centrée pour la rotation. Le lissage interpole seulement l’éclairage. Les originaux proviennent de la banque locale. Les images publiées expected.jpg et expected.png ne sont jamais chargées. Le ZIP ne fournit ni scan de référence ni coefficients de caméra permettant de mesurer l’erreur anatomique.</p></details>\n<script>\nconst V=VERTICES,N=NORMALS,F=FACES,images=IMAGES;\nconst el=id=>document.getElementById(id),C=document.querySelector(\'canvas\'),ctx=C.getContext(\'2d\'),W=C.width,D=ctx.createImageData(W,W),Z=new Float32Array(W*W);\nlet yaw=0,pitch=0,index=0,cropped=false;\nfunction view(i){index=i;el(\'photo\').src=images[i][+cropped];el(\'video\').src=images[i][2];el(\'label\').textContent=(cropped?\'Recadrage\':\'Photographie originale\')+\' · \'+(i+1)+\'/\'+images.length;el(\'crop\').textContent=cropped?\'Voir l’original\':\'Voir le recadrage\';el(\'orig\').href=images[i][0];el(\'orig\').download=\'0000\'+i+\'.jpg\';Array.from(el(\'photos\').children).forEach((b,j)=>b.className=i===j?\'active\':\'\')}\nimages.forEach((a,i)=>{let b=document.createElement(\'button\');b.innerHTML=\'<img src="\'+a[1]+\'">\';b.onclick=()=>view(i);el(\'photos\').append(b)});el(\'crop\').onclick=()=>{cropped=!cropped;view(index)};view(0)\nfunction draw(){\nlet a=yaw*Math.PI/180,b=pitch*Math.PI/180,c=Math.cos(a),s=Math.sin(a),u=Math.cos(b),t=Math.sin(b),k=W/.33*el(\'zoom\').value/100;\nfunction rot([x,y,z]){let h=c*z-s*x;return [c*x+s*z,u*y+t*h,u*h-t*y]}\nlet P=V.map(v=>{let [x,y,z]=rot(v);return [W/2+k*x,W/2-k*y,z]}),L=N.map(n=>{let [x,y,z]=rot(n);return 62+175*Math.max(0,-.37*x+.42*y+.82*z)});\nZ.fill(-Infinity);D.data.fill(0);\nfor(let [i,j,l] of F){let [x,y,z]=P[i],[X,Y,B]=P[j],[U,T,H]=P[l],m=X-x,n=Y-y,r=U-x,q=T-y,d=m*q-r*n;if(!d)continue;\nlet xmax=Math.min(W-1,Math.floor(Math.max(x,X,U))),xmin=Math.max(0,Math.ceil(Math.min(x,X,U))),ymax=Math.min(W-1,Math.floor(Math.max(y,Y,T))),flat=el(\'flat\').checked;\nfor(let h=Math.max(0,Math.ceil(Math.min(y,Y,T)));h<=ymax;h++)for(let w=xmin;w<=xmax;w++){let e=((w-x)*q-(h-y)*r)/d,f=((h-y)*m-(w-x)*n)/d,g=1-e-f;if(e<0||f<0||g<0)continue;let o=h*W+w,dep=g*z+e*B+f*H;if(dep<=Z[o])continue;Z[o]=dep;let val=flat?(L[i]+L[j]+L[l])/3:g*L[i]+e*L[j]+f*L[l];o*=4;D.data[o]=val;D.data[o+1]=val*.96;D.data[o+2]=val*.9;D.data[o+3]=255}}\nctx.putImageData(D,0,0)}\nfor(let [name,y,p] of [[\'Face\',0,0],[\'−90°\',-90,0],[\'−45°\',-45,0],[\'+45°\',45,0],[\'+90°\',90,0],[\'Menton levé\',0,25],[\'Dos\',180,0]]){let b=document.createElement(\'button\');b.textContent=name;b.onclick=()=>{yaw=y;pitch=p;draw()};el(\'poses\').append(b)}\nlet last;C.onpointerdown=e=>{C.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};C.onpointermove=e=>{if(!C.hasPointerCapture(e.pointerId))return;yaw+=(e.clientX-last[0])*.6;pitch=Math.max(-90,Math.min(90,pitch-(e.clientY-last[1])*.6));last=[e.clientX,e.clientY];draw()};el(\'flat\').onchange=el(\'zoom\').oninput=draw;draw()\n</script></html>\n'
+html='<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>VISAGE · Contrôle 3D</title>\n<style>body{margin:auto;max-width:1160px;background:#101619;color:#f0f6f4;font:16px system-ui;padding:1.5vw}h1{font-size:25px;margin:8px 0}p,small{color:#b6c7ca}section,nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}section{align-items:start}article{flex:1;min-width:min(330px,100%)}canvas,#photo{width:100%;height:min(57vh,580px);object-fit:contain;background:#1b272c;display:block}canvas{touch-action:none;cursor:grab}button,a{background:#25383e;color:white;border:0;padding:10px;border-radius:6px;cursor:pointer;font:inherit}button.active,a{background:#89e0cc;color:#102524}nav{margin:12px 0}button img{width:60px;display:block}h2{font-size:17px}#video{width:100%;max-width:768px}details{margin:18px 0;overflow-wrap:anywhere}summary{cursor:pointer}input{max-width:100px}</style>\n<h1>VISAGE · Contrôle Pixel3DMM</h1>\n<small>RUNNAME · MESHCOUNT</small>\n<section><article><h2 id="label">Photographie originale</h2><img id="photo"><nav id="photos"></nav><nav><button id="crop">Voir le recadrage</button><a id="orig">Ouvrir la photo</a></nav></article>\n<article><h2>Mesh canonique sans texture · glisser pour tourner</h2><canvas width="730" height="730"></canvas>\n<nav id="poses"></nav><nav><label>Zoom <input type=range min=60 max=185 value=100 id="zoom"></label><label><input type=checkbox id="flat"> Facettes</label><a download="canonical.obj" href="data:application/octet-stream;base64,OBJDATA">OBJ original</a></nav></article></section>\n<p>La pose et l’expression de chaque photo sont différentes. La tête canonique reste au repos. Les angles proposés servent à l’inspection et ne reproduisent pas les caméras estimées.</p>\n<details open><summary>Sortie du solveur pour la photo choisie · result.mp4</summary><p>Recadrage, superposition et rendu en couleurs de normales. Ces images viennent de la vidéo de cet essai.</p><img id="video"></details>\n<details><summary>Provenance et limites</summary><p>RUNNAME · essai/canonical.obj · SHA-256 OBJHASH</p><p>La géométrie affichée est centrée pour la rotation. Le lissage interpole seulement l’éclairage. Les originaux proviennent de la banque locale. Les images publiées expected.jpg et expected.png ne sont jamais chargées. Le ZIP ne fournit ni scan de référence ni coefficients de caméra permettant de mesurer l’erreur anatomique.</p></details>\n<script>\nconst V=VERTICES,N=NORMALS,F=FACES,images=IMAGES;\nconst el=id=>document.getElementById(id),C=document.querySelector(\'canvas\'),ctx=C.getContext(\'2d\'),W=C.width,D=ctx.createImageData(W,W),Z=new Float32Array(W*W);\nlet yaw=0,pitch=0,index=0,cropped=false;\nfunction view(i){index=i;el(\'photo\').src=images[i][+cropped];el(\'video\').src=images[i][2];el(\'label\').textContent=(cropped?\'Recadrage\':\'Photographie originale\')+\' · \'+(i+1)+\'/\'+images.length;el(\'crop\').textContent=cropped?\'Voir l’original\':\'Voir le recadrage\';el(\'orig\').href=images[i][0];el(\'orig\').download=\'0000\'+i+\'.jpg\';Array.from(el(\'photos\').children).forEach((b,j)=>b.className=i===j?\'active\':\'\')}\nimages.forEach((a,i)=>{let b=document.createElement(\'button\');b.innerHTML=\'<img src="\'+a[1]+\'">\';b.onclick=()=>view(i);el(\'photos\').append(b)});el(\'crop\').onclick=()=>{cropped=!cropped;view(index)};view(0)\nfunction draw(){\nlet a=yaw*Math.PI/180,b=pitch*Math.PI/180,c=Math.cos(a),s=Math.sin(a),u=Math.cos(b),t=Math.sin(b),k=W/.33*el(\'zoom\').value/100;\nfunction rot([x,y,z]){let h=c*z-s*x;return [c*x+s*z,u*y+t*h,u*h-t*y]}\nlet P=V.map(v=>{let [x,y,z]=rot(v);return [W/2+k*x,W/2-k*y,z]}),L=N.map(n=>{let [x,y,z]=rot(n);return 62+175*Math.max(0,-.37*x+.42*y+.82*z)});\nZ.fill(-Infinity);D.data.fill(0);\nfor(let [i,j,l] of F){let [x,y,z]=P[i],[X,Y,B]=P[j],[U,T,H]=P[l],m=X-x,n=Y-y,r=U-x,q=T-y,d=m*q-r*n;if(!d)continue;\nlet xmax=Math.min(W-1,Math.floor(Math.max(x,X,U))),xmin=Math.max(0,Math.ceil(Math.min(x,X,U))),ymax=Math.min(W-1,Math.floor(Math.max(y,Y,T))),flat=el(\'flat\').checked;\nfor(let h=Math.max(0,Math.ceil(Math.min(y,Y,T)));h<=ymax;h++)for(let w=xmin;w<=xmax;w++){let e=((w-x)*q-(h-y)*r)/d,f=((h-y)*m-(w-x)*n)/d,g=1-e-f;if(e<0||f<0||g<0)continue;let o=h*W+w,dep=g*z+e*B+f*H;if(dep<=Z[o])continue;Z[o]=dep;let val=flat?(L[i]+L[j]+L[l])/3:g*L[i]+e*L[j]+f*L[l];o*=4;D.data[o]=val;D.data[o+1]=val*.96;D.data[o+2]=val*.9;D.data[o+3]=255}}\nctx.putImageData(D,0,0)}\nfor(let [name,y,p] of [[\'Face\',0,0],[\'−90°\',-90,0],[\'−45°\',-45,0],[\'+45°\',45,0],[\'+90°\',90,0],[\'Menton levé\',0,25],[\'Dos\',180,0]]){let b=document.createElement(\'button\');b.textContent=name;b.onclick=()=>{yaw=y;pitch=p;if(y!==180)view(y<0?2:y===45?3:y===90?1:0);draw()};el(\'poses\').append(b)}\nlet last;C.onpointerdown=e=>{C.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};C.onpointermove=e=>{if(!C.hasPointerCapture(e.pointerId))return;yaw+=(e.clientX-last[0])*.6;pitch=Math.max(-90,Math.min(90,pitch-(e.clientY-last[1])*.6));last=[e.clientX,e.clientY];draw()};el(\'flat\').onchange=el(\'zoom\').oninput=draw;draw()\n</script></html>\n'
 html=html.replace('VERTICES',json.dumps(v.tolist())).replace('NORMALS',json.dumps(n.round(6).tolist())).replace('FACES',json.dumps(f.tolist())).replace('IMAGES',json.dumps(imgs)).replace('OBJHASH',hashlib.sha256(obj).hexdigest()).replace('OBJDATA',enc(obj)).replace('RUNNAME',dst.name).replace('MESHCOUNT',f'{len(v)} sommets · {len(f)} triangles')
 (dst/'VISAGE-3D.html').write_text(html,encoding='utf8')
 print('Visionneuse 3D prête',reports,flush=True)
@@ -1096,12 +1096,12 @@ def latest_lara(root):
                 return folder
         except (ValueError,OSError,TypeError,KeyError):
             continue
-    return agius_reference(root)
+    return None
 
 
 def preserve_control(root,dst):
     control=agius_reference(root)
-    if not control: raise FileNotFoundError('Référence Agius absente du dossier experiments et des exports')
+    if not control: return  # Historical comparison is optional.
     target=dst/'reference-2023'
     target.mkdir()
     for name in ('canonical.obj','config-effective.yaml','research-inputs.json','result.mp4'):
@@ -1350,44 +1350,17 @@ def view_data(model):
     return [pack(v,'<f4'),pack(n,'<f4'),pack(f,'<u4')]
 
 
-def build_comparison(dst,source,bank,baseline=None):
-    # This runs only AFTER the independent FLAME reconstruction is on disk.
+def build_comparison(dst,bank):
     def uri(p,mime):
         return 'data:'+mime+';base64,'+base64.b64encode(p.read_bytes()).decode('ascii')
-    def flame(p,model):
-        return dict(mesh=view_data(model),obj=uri(p,'application/octet-stream'),hash=sha(p))
-    final=dst/'canonical.obj'
-    reference=final if baseline else dst/'reference-2023'/'canonical.obj'
-    if sha(reference)!=AGIUS_SHA: raise ValueError('Mauvais témoin Agius')
-    dest=baseline or dst
-    latest=flame(final,preview_set(final,dest/'preview'))
-    agius=None if baseline else flame(reference,view_geometry(reference))
-    makehuman=None
-    try:
-        makehuman=dict(mesh=view_data(preview_set(source,dest/'makehuman',True)))
-    except Exception as exc:
-        print('Témoin MakeHuman indisponible :',exc,flush=True)
-    if baseline and not makehuman: raise ValueError('Témoin MakeHuman absent')
     images=[]
     for i,(name,_,digest) in enumerate(PORTRAIT_BANK):
         photo=bank/name
         if sha(photo)!=digest: raise ValueError('Original modifié : '+name)
-        if baseline:
-            # The previous viewer already contains the exact four solver frames.
-            if i==0:
-                old=(dst/'VISAGE-3D.html').read_text(encoding='utf8')
-                originals=json.JSONDecoder().raw_decode(old.split(',images=',1)[1])[0]
-            if originals[i][0]!=uri(photo,'image/jpeg'): raise ValueError('Mauvais original')
-            images.append([PHOTO_NAMES[i],*originals[i]])
-        else:
-            images.append([PHOTO_NAMES[i],uri(photo,'image/jpeg'),
-                uri(dst/'diagnostics'/'cropped'/f'{i:05d}.jpg','image/jpeg'),
-                uri(dst/'diagnostics'/'projection'/f'{i:05d}.png','image/png')])
-    data=dict(baseline=bool(baseline),models=[makehuman,agius,latest],images=images)
-    html=COMPARISON_HTML.replace('@@DATA@@',json.dumps(data,separators=(',',':')))
-    tmp=dest/'VISAGE-3D.html.tmp'
-    tmp.write_text(html,encoding='utf8')
-    tmp.replace(dest/'VISAGE-3D.html')
+        images.append([PHOTO_NAMES[i],uri(photo,'image/jpeg'),
+            uri(dst/'diagnostics'/'cropped'/f'{i:05d}.jpg','image/jpeg'),
+            uri(dst/'diagnostics'/'projection'/f'{i:05d}.png','image/png')])
+    neutral_page(dst,images)
 
 
 COMPARISON_HTML=r"""<!doctype html>
@@ -1396,7 +1369,7 @@ COMPARISON_HTML=r"""<!doctype html>
 <style>
 *{box-sizing:border-box}body{margin:auto;max-width:1340px;background:#10191e;color:#f0f6f4;font:16px system-ui;padding:1.5vw}
 header,nav{display:flex;gap:9px;align-items:center;flex-wrap:wrap}header{justify-content:space-between}
-section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
 article{min-width:0}h1{font-size:24px}h2{font-size:17px;margin:14px 0 8px}
 p,small{color:#b6c7ca}button,a{border:0;border-radius:6px;background:#283b43;color:white;padding:10px;font:inherit;text-decoration:none;cursor:pointer}
 button.active{background:#8de4cd;color:#102524}nav{margin:12px 0}canvas{display:block;width:100%;height:auto;touch-action:none;background:#1b272c;cursor:grab}
@@ -1405,7 +1378,7 @@ summary{cursor:pointer}details{margin:18px 0;overflow-wrap:anywhere}input{max-wi
 @media(max-width:680px){body{font-size:14px}section{gap:4px}h2{font-size:14px}button,a{padding:7px}}
 </style>
 <header><h1>VISAGE &nbsp; / &nbsp; Lara</h1><nav><button id="mh">MakeHuman</button><button id="old">Agius · FLAME 2023</button></nav></header>
-<section><article><h2 id="left"></h2><canvas width="730" height="730" id="a"></canvas></article>
+<section><article><h2 id="sourceTitle"></h2><img id="study" style="width:100%;display:block" alt="Portrait de référence"></article><article><h2 id="left"></h2><canvas width="730" height="730" id="a"></canvas></article>
 <article><h2><span id="right"></span></h2><canvas width="730" height="730" id="b"></canvas></article></section>
 <nav id="poses"></nav>
 <nav><label>Zoom commun <input id="zoom" type="range" min="60" max="185" value="100"></label>
@@ -1455,12 +1428,12 @@ function choose(i){
  el('mh').className=i?'':'active';el('old').className=i?'active':'';draw();
 }
 el('right').textContent='last_lara · '+(baseline?'Agius · FLAME 2023':'FLAME 2020 + MICA');
-el('old').hidden=baseline;el('control').hidden=baseline;
+el('old').hidden=true;el('control').hidden=baseline;
 el('mh').hidden=!models[0];el('mh').onclick=()=>choose(0);el('old').onclick=()=>choose(1);
 el('obj').href=models[2].obj;if(!baseline)el('control').href=models[1].obj;
 el('hash').textContent=(baseline?'':'Agius 2023 · '+models[1].hash+' / ')+'last_lara · '+models[2].hash;
 for(const [name,y,p] of [['Face',0,0],['−90°',-90,0],['−45°',-45,0],['+45°',45,0],['+90°',90,0],['Menton levé',0,25],['Dos',180,0]]){
- const b=document.createElement('button');b.textContent=name;b.onclick=()=>{yaw=y;pitch=p;draw()};el('poses').append(b)
+ const b=document.createElement('button');b.textContent=name;b.onclick=()=>{yaw=y;pitch=p;if(y!==180)view(y<0?2:y===45?3:y===90?1:0);draw()};el('poses').append(b)
 }
 for(const C of [el('a'),el('b')]){
  let last,pending=false;C.onpointerdown=e=>{C.setPointerCapture(e.pointerId);last=[e.clientX,e.clientY]};
@@ -1468,7 +1441,7 @@ for(const C of [el('a'),el('b')]){
  if(!pending){pending=true;requestAnimationFrame(()=>{pending=false;draw()})}};
 }
 el('flat').onchange=el('zoom').oninput=draw;
-function view(i){index=i;const pic=images[i];el('photo').src=pic[cropped?2:1];el('projection').src=pic[3];el('orig').href=pic[1];el('orig').download=pic[0]+'.jpg';
+function view(i){index=i;const pic=images[i];el('study').src=pic[2];el('sourceTitle').textContent=pic[0]+' · photo';el('photo').src=pic[cropped?2:1];el('projection').src=pic[3];el('orig').href=pic[1];el('orig').download=pic[0]+'.jpg';
  el('crop').textContent=cropped?'Voir l’original':'Voir le recadrage';Array.from(el('photos').children).forEach((b,j)=>b.className=i===j?'active':'')}
 images.forEach(([title,,src],i)=>{const b=document.createElement('button'),pic=document.createElement('img');pic.src=src;
  b.append(pic,title);b.onclick=()=>view(i);el('photos').append(b)});
@@ -1507,7 +1480,7 @@ def run_logged(args,emit,script=None,quiet=False):
         if proc.wait(): raise RuntimeError(error or 'Échec de '+args[0]+' · code '+str(proc.returncode))
 
 
-def reconstruct(root,dst,source,python,tool,emit):
+def reconstruct(root,dst,python,tool,emit):
     bank=root/'portraits-valides'
     manifest=dict(id=dst.name,experiment_type=MICA_KIND,status='running',control_id=AGIUS_ID,
                   control_sha256=AGIUS_SHA,upstream_commit=RESEARCH_COMMIT,command=MICA_ARGS,
@@ -1533,7 +1506,8 @@ def reconstruct(root,dst,source,python,tool,emit):
         manifest['mica_count']=len(proof['mica_files'])
         manifest['mesh_sha256']=sha(dst/'canonical.obj')
         record('stage','Création de la visionneuse et des vues synchronisées')
-        run_logged([str(python),str(tool),'--comparison',str(dst),str(source),str(bank)],record)
+        run_logged(WSL,record,BASE+'out='+shlex.quote(linux_path(dst))+'\n'+EXTRACT_NEUTRAL)
+        run_logged([str(python),str(tool),'--comparison',str(dst),str(bank)],record)
         if not (dst/'VISAGE-3D.html').stat().st_size: raise RuntimeError('Visionneuse vide')
         manifest['status']='done'
         record('log',f"Calcul terminé · Pixel3DMM 4/4 · MICA {manifest['mica_count']}/4")
@@ -1632,7 +1606,7 @@ SAMPLES={
     'Mâchoire latérale':[3383,3579], 'Menton':[3401]}
 
 
-def neutral_page(dst):
+def neutral_page(dst,images=None):
     import numpy as np
     def coords(path):
         return np.array([l.split()[1:4] for l in path.read_bytes().splitlines() if l.startswith(b'v ')],float)
@@ -1664,11 +1638,26 @@ def neutral_page(dst):
     json_write(dst/'neutral.json',report)
     np.savetxt(dst/'deplacements.csv',np.column_stack([np.arange(len(delta)),delta,np.linalg.norm(delta,axis=1)]),
                delimiter=',',header='vertex,dx_mm,dy_mm,dz_mm,distance_mm',comments='',fmt=['%d']+['%.6f']*4)
-    original=(dst/'VISAGE-3D.html').read_text(encoding='utf8')
-    prev=json.JSONDecoder().raw_decode(original.split('const {baseline,models,images}=',1)[1])[0]
-    assert prev['models'][2]['hash']==report['target_sha256']
-    data=dict(baseline=False,models=[None,pack('neutral.obj',neutral),pack('canonical.obj',raw)],images=prev['images'])
-    controls="""<nav><button id="color">Voir en relief</button><label>Couleurs
+    cached=images is None
+    if cached:
+        original=(dst/'VISAGE-3D.html').read_text(encoding='utf8')
+        prev=json.JSONDecoder().raw_decode(original.split('const {baseline,models,images}=',1)[1])[0]
+        assert prev['models'][2]['hash']==report['target_sha256']
+        images=prev['images']
+    data=dict(baseline=False,models=[None,pack('neutral.obj',neutral),pack('canonical.obj',raw)],images=images)
+    # Both panels share the same translation, scale and view transform.
+    from PIL import Image
+    import io
+    for i,pic in enumerate(images):
+        with Image.open(io.BytesIO(base64.b64decode(pic[2].split(',')[1]))) as photo:
+            photo.convert('RGB').save(dst/f'photo-{i}.png')
+    for name,coords,index in [('neutral-preview',neutral,1),('preview',raw,2)]:
+        directory=dst/name
+        directory.mkdir(exist_ok=True)
+        _,n,f=view_geometry(dst/('neutral.obj' if index==1 else 'canonical.obj'))
+        for angle in ANGLES:
+            render_still((coords+offset,n,f),angle,directory/f'mesh-{angle}.png')
+    controls="""<nav><button id="color">Voir les déplacements</button><label>Couleurs
     <select id="mode"><option>Profondeur</option><option>Largeur vers l’extérieur</option><option>Hauteur</option></select></label>
     <span id="scale"></span></nav><p id="read">Survoler le visage de droite pour mesurer un déplacement.</p>"""
     table="""<h2>Déplacement depuis FLAME 2020 neutre · mm</h2>
@@ -1678,7 +1667,7 @@ def neutral_page(dst):
     Ces valeurs décrivent la déformation du modèle. Elles ne mesurent ni une erreur par rapport à Angelina ni l’effet de chaque photo isolée.</p>"""
     js="""
 const delta=@@DELTA@@,mode=el('mode'),probe=el('b');
-let heat=true,field=[],limit=1;
+let heat=false,field=[],limit=1;
 function mapField(){
  field=delta.map(([x,y,z],i)=>[z,x*Math.sign(models[1].v[3*i]),y][mode.selectedIndex]);
  limit=Math.max(...field.map(Math.abs))||1;
@@ -1709,7 +1698,11 @@ probe.onmousemove=e=>{
     html=html.replace('D.data[p+3]=255;','D.data[p+3]=255;'+shade)
     html=html.replace('<p>MakeHuman sert de témoin visuel uniquement. La géométrie de Lara provient des quatre portraits.</p>',table)
     html=html.replace('@@DATA@@',json.dumps(data,separators=(',',':')))
-    (dst/'FLAME-2020-neutre.html').write_text(html,encoding='utf8')
+    html=html.replace('<button id="mh">MakeHuman</button>', '<button id="mh" hidden></button>').replace('<button id="old">','<button id="old" hidden>')
+    page=dst/('FLAME-2020-neutre.html' if cached else 'VISAGE-3D.html')
+    tmp=page.with_suffix('.tmp')
+    tmp.write_text(html,encoding='utf8')
+    tmp.replace(page)
 
 
 def neutral_export(root,current,python,tool):
@@ -1724,8 +1717,13 @@ def neutral_export(root,current,python,tool):
         for name in ['canonical.obj','mica.json','manifest.json','VISAGE-3D.html','detections.json','config-effective.yaml']:
             shutil.copyfile(current/name,dest/name)
         record=lambda event,line:log.append(str(line))
-        script=BASE+'out='+shlex.quote(linux_path(dest))+'\n'+EXTRACT_NEUTRAL
-        run_logged(WSL,record,script)
+        try:
+            meta=json.loads((dest/'neutral.json').read_text(encoding='utf8'))
+            valid=(meta['neutral_sha256']==sha(dest/'neutral.obj') and meta['target_sha256']==sha(dest/'canonical.obj'))
+        except (ValueError,KeyError,OSError): valid=False
+        if not valid:
+            script=BASE+'out='+shlex.quote(linux_path(dest))+'\n'+EXTRACT_NEUTRAL
+            run_logged(WSL,record,script)
         run_logged([str(python),str(tool),'--neutral-page',str(dest)],record)
         status='ok'
     except Exception as exc:
@@ -1751,7 +1749,6 @@ def open_window(parent,social):
     runs.mkdir(exist_ok=True,parents=True)
     tool=Path(__file__).resolve()
     python=root/'runtime'/'Scripts'/'python.exe'
-    source=Path(social.path)/'art/social' if social else tool.parent.parent/'OASIS-SOCIAL'/'art/social'
     win=tk.Toplevel(parent)
     win.title('OASIS  /  VISAGE')
     win.geometry(f'{min(1160,win.winfo_screenwidth()-40)}x{min(800,win.winfo_screenheight()-90)}')
@@ -1765,9 +1762,7 @@ def open_window(parent,social):
     current=latest_lara(root)
     active=None; archive=None; angle=0
     journal=[]
-    mh=None; latest=None; photos=[]
-    cache=root/'comparison'/'display'
-    cache.mkdir(exist_ok=True,parents=True)
+    base_view=None; latest=None; display_dir=None; photo_idx=0
 
     def label(owner,text='',points=10,color=fg,bold=False,background=bg,**kw):
         return tk.Label(owner,text=text,font=('Segoe UI',points,'bold' if bold else 'normal'),
@@ -1804,9 +1799,10 @@ def open_window(parent,social):
     area.grid(row=2,column=0,sticky='nsew',padx=12)
     area.rowconfigure(1,weight=1)
     canvases=[]
-    for i,title in enumerate(('MakeHuman   /   témoin','last_lara')):
+    for i,title in enumerate(('Portrait   /   Face','FLAME 2020   /   neutre','last_lara')):
         area.columnconfigure(i,weight=1,uniform='model')
         caption=label(area,title,11,fg,True)
+        if i==0: photo_caption=caption
         caption.grid(row=0,column=i,sticky='ew',padx=4,pady=3)
         canv=tk.Canvas(area,bg=panel,highlightthickness=0,width=1,height=1)
         canv.grid(row=1,column=i,sticky='nsew',padx=4)
@@ -1816,41 +1812,39 @@ def open_window(parent,social):
     nav=tk.Frame(bottom,bg=bg);nav.pack()
     poses={}
     def set_angle(value):
-        nonlocal angle
+        nonlocal angle,photo_idx
         angle=value
+        photo_idx={0:0,90:1,-90:2,-45:2,45:3}[angle]
+
         for a,b in poses.items(): b.configure(bg=teal if a==angle else '#293c44',fg=bg if a==angle else fg)
         paint()
     for a in sorted(ANGLES):
         poses[a]=button(nav,'Face' if not a else f'{a:+}°',lambda a=a:set_angle(a))
         poses[a].pack(side='left',padx=2)
     def viewer_path():
-        if not current: return None
-        if current.name==AGIUS_ID:
-            pair=cache/AGIUS_ID/'VISAGE-3D.html'
-            if pair.is_file(): return pair
-        return current/'VISAGE-3D.html'
-    viewer=button(nav,'Visionneuse 3D',lambda:os.startfile(str(viewer_path())))
+        return display_dir/('VISAGE-3D.html' if display_dir==current else 'FLAME-2020-neutre.html')
+    viewer=button(nav,'3D et déplacements',lambda:os.startfile(str(viewer_path())))
     viewer.pack(side='left',padx=(12,0))
-    neutral=button(nav,'FLAME neutre',lambda:inspect_zero())
-    neutral.pack(side='left',padx=3)
     def inspect_zero():
         nonlocal busy,start,archive
-        if busy or not current or current.name==AGIUS_ID: return
+        if busy or not current: return
         busy=True;start=time.monotonic();archive=None
         action.configure(state='disabled',bg=panel)
-        neutral.configure(state='disabled')
         zip_button.configure(state='disabled')
-        loading('Extraction FLAME 2020')
-        info.configure(text='Comparaison sommet par sommet · aucun nouveau calcul des photos')
+        loading('Préparation du comparatif FLAME 2020')
+        info.configure(text='Résultat existant · aucun nouveau calcul des photos')
         background(lambda:neutral_export(root,current,python,tool),'neutral')
     footer=tk.Frame(win,bg=bg)
     footer.grid(row=4,column=0,sticky='ew',padx=15,pady=(0,10))
     strip=tk.Frame(footer,bg=bg);strip.pack(side='left')
-    for title in PHOTO_NAMES:
-        tile=tk.Frame(strip,bg=bg);tile.pack(side='left',padx=(0,8))
-        c=tk.Canvas(tile,width=78,height=64,bg=panel,highlightthickness=0);c.pack()
-        label(tile,title,9,dim).pack()
-        photos.append(c)
+    def photo_select(i):
+        nonlocal photo_idx
+        photo_idx=i
+        paint()
+    tabs=[]
+    for i,title in enumerate(('Face','Profil','¾ gauche','¾ droit')):
+        tab=button(strip,title,lambda i=i:photo_select(i))
+        tab.pack(side='left',padx=(0,3));tabs.append(tab)
     def reveal():
         if archive:
             try: subprocess.Popen(['explorer.exe','/select,',str(archive)])
@@ -1897,7 +1891,11 @@ def open_window(parent,social):
     def paint():
         nonlocal resize
         resize=None
-        for c,folder,message in zip(canvases,(mh,latest),('Témoin MakeHuman indisponible','Aucune reconstruction disponible')):
+        for i,tab in enumerate(tabs):
+            tab.configure(bg=teal if i==photo_idx else '#293c44',fg=bg if i==photo_idx else fg)
+        photo_caption.configure(text=PHOTO_NAMES[photo_idx]+'   /   photo')
+        picture(canvases[0],display_dir/f'photo-{photo_idx}.png' if display_dir else None,'Portrait')
+        for c,folder,message in zip(canvases[1:],(base_view,latest),('FLAME neutre','Dernière reconstruction')):
             picture(c,folder/f'mesh-{angle}.png' if folder else None,message)
     def resize_canvas(event):
         nonlocal resize
@@ -1905,40 +1903,27 @@ def open_window(parent,social):
         resize=win.after(100,paint)
     for c in canvases: c.bind('<Configure>',resize_canvas)
     def update_current(folder):
-        nonlocal current,latest,mh
+        nonlocal current,latest,base_view,display_dir,archive
         current=folder
-        if current and (current/'preview').is_dir(): latest=current/'preview'
-        if current and (current/'makehuman'/'mesh-0.png').is_file(): mh=current/'makehuman'
-        name='Agius · FLAME 2023' if current and current.name==AGIUS_ID else 'FLAME 2020 + MICA'
-        neutral.configure(state='normal' if current and current.name!=AGIUS_ID else 'disabled')
-        caption.configure(text='last_lara   /   '+(name if current else 'en attente'))
-        viewer.configure(state='normal' if current and viewer_path().is_file() else 'disabled')
+        display_dir=latest=base_view=None
+        if current:
+            for d in [current,root/'comparison'/('neutral-'+current.name)]:
+                if not (d/'photo-0.png').is_file(): continue
+                if not all((d/k/f'mesh-{a}.png').is_file() for a in ANGLES for k in ('preview','neutral-preview')): continue
+                if not (d/('VISAGE-3D.html' if d==current else 'FLAME-2020-neutre.html')).is_file(): continue
+                if sha(d/'canonical.obj')!=sha(current/'canonical.obj'): continue
+                display_dir=d
+                base_view=d/'neutral-preview'
+                latest=d/'preview'
+                break
+            if not busy:
+                path=root/'exports'/('VISAGE-'+('' if display_dir==current else 'neutre-')+current.name+'.zip')
+                if path.is_file():
+                    archive=path
+                    zip_button.configure(state='normal')
+        caption.configure(text='Lara   /   FLAME 2020 + MICA')
+        viewer.configure(state='normal' if display_dir else 'disabled')
         paint()
-    def initial_display(ref=current):
-        if ref:
-            # Decode only the four actual cropped inputs, never references-2001.
-            run_logged([str(python),'-c',
-                "from PIL import Image;from pathlib import Path;import sys;src,dst=map(Path,sys.argv[1:]);"+
-                "[Image.open(p).convert('RGB').resize((64,64),Image.Resampling.LANCZOS).save(dst/(p.stem+'.png')) for p in src.glob('*.jpg')]",
-                str(ref/'diagnostics'/'cropped'),str(cache)],emit,quiet=True)
-            emit('photos',None)
-            if ref.name==AGIUS_ID:
-                path=cache/AGIUS_ID
-                path.mkdir(parents=True,exist_ok=True)
-                if (ref/'VISAGE-3D.html').is_file() and not (path/'VISAGE-3D.html').is_file():
-                    try:
-                        run_logged([str(python),str(tool),'--comparison',str(ref),str(source),
-                                    str(root/'portraits-valides'),str(path)],emit,quiet=True)
-                    except Exception as exc: emit('log','Visionneuse de référence : '+str(exc))
-                if not all((path/'preview'/f'mesh-{a}.png').is_file() for a in ANGLES):
-                    run_logged([str(python),str(tool),'--preview-set',str(ref/'canonical.obj'),str(path/'preview')],emit,quiet=True)
-                emit('baseline',(ref,path/'preview'))
-                if (path/'makehuman'/'mesh-0.png').is_file(): return path/'makehuman'
-            elif (ref/'makehuman'/'mesh-0.png').is_file():
-                return ref/'makehuman'
-        folder=cache/'makehuman'
-        run_logged([str(python),str(tool),'--preview-original',str(source),str(folder)],emit,quiet=True)
-        return folder
 
     def loading(message):
         nonlocal phase,progress
@@ -1954,11 +1939,10 @@ def open_window(parent,social):
         status.configure(text='EN COURS',fg=teal)
         info.configure(text='Calcul en cours. Le ZIP sera préparé automatiquement.')
         loading('Préparation')
-        background(lambda:reconstruct(root,active,source,python,tool,emit),'result')
+        background(lambda:reconstruct(root,active,python,tool,emit),'result')
     def stop():
         nonlocal busy
         busy=False;meter.stop();meter.grid_remove()
-        neutral.configure(state='normal' if current and current.name!=AGIUS_ID else 'disabled')
         action.configure(state='normal',bg=teal)
     def capture():
         hwnd=win.winfo_id()
@@ -1966,7 +1950,7 @@ def open_window(parent,social):
         background(lambda:export_comparison(root,active,python,hwnd),'export')
     success=False
     def tick():
-        nonlocal mh,latest,success,archive,progress
+        nonlocal success,archive,progress
         if closed: return
         for _ in range(300):
             try: event,value=events.get_nowait()
@@ -1978,14 +1962,6 @@ def open_window(parent,social):
                 done,count=map(int,value)
                 meter.stop();meter.configure(mode='determinate',maximum=max(1,count),value=done)
                 progress=f'  ·  {done}/{count}'
-            elif event=='photos':
-                for i,c in enumerate(photos): picture(c,cache/f'{i:05d}.png',PHOTO_NAMES[i])
-            elif event=='baseline':
-                if current==value[0]: latest=value[1];update_current(current)
-            elif event=='original':
-                mh=value;paint()
-            elif event=='original_error':
-                journal.append('Aperçu : '+value)
             elif event=='result':
                 success=value['status']=='done'
                 if success:
@@ -2003,12 +1979,11 @@ def open_window(parent,social):
                 if result=='ok':
                     status.configure(text='TERMINÉ   /   FLAME 2020 NEUTRE',fg=teal)
                     info.configure(text='Carte des déplacements prête · ZIP disponible')
-                    try: os.startfile(str(page))
-                    except OSError: pass
+                    update_current(current)
                 else:
                     status.configure(text='ÉCHEC   /   ZIP DE DIAGNOSTIC PRÊT',fg=warn)
                     info.configure(text=result[:94])
-                reveal()
+                    reveal()
             elif event=='export':
                 stop();archive=value
                 status.configure(text='TERMINÉ   /   ZIP PRÊT' if success else 'ÉCHEC   /   ZIP DE DIAGNOSTIC PRÊT',fg=teal if success else warn)
@@ -2027,9 +2002,7 @@ def open_window(parent,social):
         closed=True;win.destroy()
     win.protocol('WM_DELETE_WINDOW',close)
     update_current(current);set_angle(0)
-    background(initial_display,'original')
-    if current and current.name!=AGIUS_ID and not (root/'comparison'/('neutral-'+current.name)/'FLAME-2020-neutre.html').is_file():
-        win.after(250,inspect_zero)
+    if current and not display_dir: inspect_zero()
     tick()
 
 
@@ -2037,7 +2010,7 @@ if __name__ == '__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--neutral-page':
         neutral_page(Path(sys.argv[2]))
         raise SystemExit(0)
-    if len(sys.argv) in (5,6) and sys.argv[1]=='--comparison':
+    if len(sys.argv)==4 and sys.argv[1]=='--comparison':
         build_comparison(*map(Path,sys.argv[2:]))
         raise SystemExit(0)
     if len(sys.argv)==4 and sys.argv[1] in ('--preview-set','--preview-original'):
