@@ -50,12 +50,32 @@ inline std::vector<double> WheelProfileCuts(Tangent2 center,Tangent2 direction,d
 inline SoilWheelSupport WheelSupport(const SoilSurface& surface,Tangent2 center,
         double heading,double radius,double width,double cell) {
     const Tangent2 forward{std::cos(heading),std::sin(heading)};
+    // The three profiles query the same triangle vertices repeatedly.
+    // Cache exactly this wheel's bounding grid for the read-only pass.
+    // Never retain samples across a contact, edit or physics tick.
+    const double sideEps=std::min(cell*.25,width*.25);
+    const auto bounds=[&](double p,double a,double b){
+        const double extent=radius*std::abs(a)+sideEps*std::abs(b);
+        const auto lo=std::int64_t(std::floor((p-extent)/cell));
+        const auto hi=std::int64_t(std::floor((p+extent)/cell))+1;
+        return std::pair{lo,hi};
+    };
+    const auto [x0,x1]=bounds(center.x,forward.x,forward.y);
+    const auto [y0,y1]=bounds(center.y,forward.y,forward.x);
+    const auto stride=x1-x0+1;
+    struct Sample {double height{};bool ready{};};
+    std::vector<Sample> grid(stride*(y1-y0+1));
+    const auto vertex=[&](SoilCellKey k){
+        if(k.x<x0||k.x>x1||k.y<y0||k.y>y1)return surface.GridHeight(k);
+        auto& value=grid[(k.y-y0)*stride+k.x-x0];
+        if(!value.ready)value={surface.GridHeight(k),true};
+        return value.height;
+    };
     const auto envelope=[&](double side){
         const Tangent2 p{center.x-forward.y*side,center.y+forward.x*side};
         const auto cuts=WheelProfileCuts(p,forward,radius,cell);
-        return CircleEnvelope([&](double t){return surface.Height({p.x+forward.x*t,p.y+forward.y*t});},radius,cuts);
+        return CircleEnvelope([&](double t){return surface.SampleHeight({p.x+forward.x*t,p.y+forward.y*t},vertex);},radius,cuts);
     };
-    const double sideEps=std::min(cell*.25,width*.25);
     const auto h=envelope(0.);
     // The longitudinal derivative is the tire normal at the supporting
     // point, including a sharp rut lip. The transverse derivative uses

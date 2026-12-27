@@ -5,6 +5,8 @@
 namespace OASIS::Matter {
 
 struct SoilWheelState {
+    Tangent2 bankVelocity{};
+    double bankDepthM{};
     std::map<SoilCellKey, SoilContactState> contacts;
 };
 struct SoilWheelResult {
@@ -76,6 +78,21 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
     SoilWheelResult result{};
     std::map<SoilCellKey,SoilContactState> current;
     std::vector<SoilTransfer> moves,bearingMoves;
+    bearingMoves.reserve(areas.size()*3); // two flanks and leading edge
+    // Transport the previous bank velocity in chart coordinates for the
+    // gravitational settling time of the engaged depth. A turning footprint
+    // leaves an outward component even when its tyres have no side slip.
+    const double tau=wheel.contacts.empty()?0.:std::sqrt(wheel.bankDepthM/9.81);
+    const double memory=tau/(tau+dt);
+    auto& bank=wheel.bankVelocity;
+    bank={std::lerp(centerVelocityMps.x,bank.x,memory),
+          std::lerp(centerVelocityMps.y,bank.y,memory)};
+    const double axial=bank.x*forward.x+bank.y*forward.y;
+    const double lateral=bank.x*side.x+bank.y*side.y;
+    const double speed2=axial*axial+lateral*lateral;
+    const double total=std::abs(axial)+std::abs(lateral);
+    const double frontShare=total>0.?std::abs(axial)/total:0.;
+    wheel.bankDepthM=0.;
     double weightedSinkage=0.,weightedStrength=0.;
     Tangent2 exitSum{};
     for(const auto& [key,area]:areas) {
@@ -83,6 +100,8 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         const double share=std::min(1.,area/(cellM*cellM));
         const double punch=landingJm2>0.?patch.FractureSnow(key,soil,landingJm2*share):0.;
         if(punch>0.)soil=patch.Read(key);
+        if((pressure>SoilPatch::SnowHardnessPa||SoilPatch::PackedGravel(soil))&&
+            patch.YieldBed(key,soil,pressure))soil=patch.Read(key);
         if(SoilPatch::PackedSnow(soil))continue; // firm elastic contact
         if(soil.thicknessM<=0.){
             if(patch.SlipperyBase(key))result.slipperyFirmLoadN+=pressure*area;
@@ -133,7 +152,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         if(onBank){
             const auto c=patch.Read(key);
             const auto& history=SoilPatch::ActiveHistory(c);
-            const auto mat=patch.ContactMaterial(material,history);
+            const auto mat=patch.ColumnMaterial(c,material);
             const double intact=std::exp(-history.plasticTravelM/mat.remouldingLengthM);
             const auto root=patch.ContactRoot(c.cover);
             const bool rooted=patch.RootSupports(c);
@@ -161,16 +180,13 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         // If the basal shear also yields here, only the larger swept volume
         // is used below: these are overlapping portions of the same soil.
         const double faceCut=std::min(movable,lug.faceAreaM2*lug.plasticM/(cellM*cellM));
-        // Bearing is a separate normal-load mechanism. Incompressible wet
-        // earth moves sideways under the tire until the pressure-supported
-        // indentation is reached. Only previous load-set displacement
-        // supports it; an eroded hole by itself is not consolidated soil.
+        // Pressure-driven indentation is distinct from tread shear.
+        // Only previous load-set displacement supports it; an eroded hole by itself is not consolidated soil.
         if(response.rootedSupport&&after.rooted){weightedSinkage+=response.sinkageM*load;continue;}
         const double indentation=soil.bearingSetM;
         const double remaining=std::max(0.,response.sinkageM-indentation);
         const double rate=std::sqrt(9.81*remaining);
-        // An impact displaces the broken snow through the same conservative
-        // two-flank flow as bearing settlement, without deleting the column.
+        // Keep the unmodified shallow split through the lug depth.
         const double depth=std::max(punch,std::min({remaining,rate*dt,movable})*share);
         if(depth>0.){
             const Tangent2 source{(double(key.x)+.5)*cellM,(double(key.y)+.5)*cellM};
@@ -179,11 +195,27 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
                 const double delta=sign*(widthM*.5+cellM)-across;
                 return patch.Key({source.x+delta*side.x,source.y+delta*side.y});
             };
-            // Split normal displacement toward both free flanks; the closer
-            // free flank receives more. This is independent of wheel slip.
             const double right=std::clamp(.5+across/widthM,0.,1.);
-            bearingMoves.push_back({key,shift(1.),depth*right,true});
-            bearingMoves.push_back({key,shift(-1.),depth*(1.-right),true});
+            const double engaged=indentation+depth;
+            const double deep=std::max(0.,engaged-mobilizedDepthM);
+            wheel.bankDepthM+=deep*area/(lengthM*widthM);
+            const double fraction=deep/engaged;
+            const double compact=after.looseM>0.&&after.looseHistory.snowFraction>0.?
+                patch.CompactSnow(key,after,depth*fraction*after.looseHistory.snowFraction):0.;
+            const double displaced=depth-compact;
+            // Dynamic head versus gravitational head. No speed switch.
+            const double directed=displaced*fraction*speed2/(speed2+9.81*engaged);
+            const double diffuse=displaced-directed;
+            const double front=directed*frontShare;
+            const double flank=directed-front;
+            if(front>0.){
+                const double along=(source.x-center.x)*forward.x+(source.y-center.y)*forward.y;
+                const double delta=std::copysign(lengthM*.5+cellM,axial)-along;
+                const auto to=patch.Key({source.x+delta*forward.x,source.y+delta*forward.y});
+                bearingMoves.push_back({key,to,front,true});
+            }
+            bearingMoves.push_back({key,shift(1.),diffuse*right+(lateral>0.?flank:0.),true});
+            bearingMoves.push_back({key,shift(-1.),diffuse*(1.-right)+(lateral<0.?flank:0.),true});
             result.bearingVolumeM3+=depth*cellM*cellM;
         }
         // Report only the remaining penetration below the modified ground;

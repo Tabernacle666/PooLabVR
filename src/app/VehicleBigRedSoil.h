@@ -103,7 +103,7 @@ class AtcSoilDrive {
         const bool root=patch_->RootSupports(soil);
         const auto material=patch_->BearingMaterial(soil,material_);
         const double indent=root?soil.coverCompressionM:soil.bearingSetM;
-        const double depth=root?soil.coverM:Matter::SoilPatch::ActiveDepth(soil);
+        const double depth=root?soil.coverM:indent+Matter::SoilPatch::ActiveDepth(soil);
         if(depth<=indent)return stiffness*target;
         const double a=std::exp(-Matter::SoilPatch::ActiveHistory(soil).plasticTravelM/material.remouldingLengthM);
         const double modulus=std::lerp(material.remouldedBearingPa,material.intactBearingPa,a);
@@ -369,7 +369,7 @@ public:
                 const auto key=patch_->Key({hub.x+std::cos(f.heading)*supports[i].contactForeM,
                     hub.y+std::sin(f.heading)*supports[i].contactForeM});const auto c=patch_->Read(key);
                 const auto b=Matter::SolveSoilBearing(patch_->BearingMaterial(c,material_),Matter::SoilPatch::ActiveHistory(c),f.normal,Radius(i),f.width,f.length);
-                rest[i]=supports[i].heightM-(c.thicknessM>0.&&!Matter::SoilPatch::PackedGravel(c)?std::max(0.,std::min(Matter::SoilPatch::ActiveDepth(c),b.sinkageM)-(patch_->RootSupports(c)?c.coverCompressionM:c.bearingSetM)):0.);
+                rest[i]=supports[i].heightM-(c.thicknessM>0.&&!Matter::SoilPatch::PackedGravel(c)?std::max(0.,std::min(c.bearingSetM+Matter::SoilPatch::ActiveDepth(c),b.sinkageM)-(patch_->RootSupports(c)?c.coverCompressionM:c.bearingSetM)):0.);
             }
             const double rear=(rest[1]+rest[2])*.5;
             const double front=s.fourWheel?(rest[0]+rest[3])*.5:rest[0];
@@ -502,10 +502,9 @@ public:
         undersideLoadN=NormalLoad(patch_?patch_->Key(c):Matter::SoilCellKey{},-undersideGapM,gx*wx+gz*wz-heaveRate_-fore*pitchRate_,
             s.undersideStiffnessNPerM,s.undersideDampingNsPerM,0.,s.undersideWidthM,s.undersideLengthM);
         if(undersideLoadN>0.){
-            // FourTrax: support the differential and retain sliding drag,
-            // but only the four tyre contacts may displace soil.
+            // The housing displaces material only while actually loaded.
             Matter::SoilWheelResult contact{};
-            if(patch_&&!s.fourWheel)
+            if(patch_)
                 contact=Matter::StepSoilWheel(*patch_,material_,underside_,c,std::numbers::pi/2.-m.yaw,
                     s.undersideLengthM,s.undersideWidthM,0.,undersideLoadN,{wx,wz},0.,dt,mobility_);
             const double firm=std::max(0.,undersideLoadN-contact.mudLoadN),v=std::hypot(wx,wz);

@@ -166,6 +166,9 @@ struct SoilColumn {
     bool layered{};
     double looseM{};
     SoilHistory looseHistory{};
+    // Reference thickness and transported volume include pores. Only the
+    // support/render height loses this strain. Excavated snow loosens again.
+    double snowCompressionM{};
 };
 struct SoilTransfer {
     SoilCellKey from{}, to{};
@@ -291,6 +294,7 @@ class SoilPatch {
         const double bulk=depth-cap-loose;
         auto coverHistory=CoverHistory(c.cover);coverHistory.forgivingMudFraction=c.history.forgivingMudFraction;
         const auto history=MixSoilHistory(MixSoilHistory(c.history,bulk,coverHistory,cap),bulk+cap,c.looseHistory,loose);
+        if(loose>0.)c.snowCompressionM*=1.-loose/c.looseM;
         c.looseM-=loose;
         if(c.layered&&loose>0.&&c.looseM<=0.)c.looseHistory={};
         c.overburdenM-=top;
@@ -332,7 +336,8 @@ class SoilPatch {
         return h.forgivingMudFraction>=.5?4u:0u;
     }
     void NotifyChange(SoilCellKey key,const SoilColumn& before,const SoilColumn& after){
-        const bool relief=before.thicknessM-before.coverCompressionM!=after.thicknessM-after.coverCompressionM;
+        const bool relief=before.thicknessM-before.coverCompressionM-before.snowCompressionM!=
+                          after.thicknessM-after.coverCompressionM-after.snowCompressionM;
         if(relief||SurfaceKindOf(key,before)!=SurfaceKindOf(key,after)){
             surfaceChanges_.insert(key);
             ++surfaceRevision_;
@@ -459,7 +464,7 @@ public:
     }
     double SurfaceRelief(SoilCellKey k)const{
         const auto it=edited_.find(k);
-        return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-InitialDepth(k);
+        return it==edited_.end()?0.:it->second.thicknessM-it->second.coverCompressionM-it->second.snowCompressionM-InitialDepth(k);
     }
     double BaseVertexHeight(SoilCellKey k)const noexcept{return FieldHeight(k.x*cellM_,k.y*cellM_);}
     // This reception has a rigid, slippery basal layer. It is not a change
@@ -506,10 +511,38 @@ public:
         NotifyChange(key,before,c);
         return std::min(c.thicknessM,(impactJm2-work)/SnowHardnessPa);
     }
+    // Static failure of a bonded layer. Compare stress to the
+    // existing slab hardness or full-depth bearing resistance, never mass.
+    bool YieldBed(SoilCellKey key,const SoilColumn& before,double pressurePa){
+        const bool snow=before.layered&&before.history.snowFraction==1.&&
+            before.thicknessM>before.looseM;
+        if(!snow&&!PackedGravel(before))return false;
+        const auto m=snow?PowderSnow:MaterialForHistory(Gravel,before.history);
+        const double strength=snow?SnowHardnessPa:m.intactBearingPa*
+            (m.bearingExponent==1.?before.thicknessM:std::pow(before.thicknessM,m.bearingExponent));
+        if(pressurePa<=strength||!InMatterDomain(key))return false;
+        auto& c=Edit(key);
+        const double bed=c.thicknessM-c.looseM;
+        c.looseHistory=MixSoilHistory(c.looseHistory,c.looseM,c.history,bed);
+        c.history={};
+        c.looseM=c.overburdenM=c.thicknessM;c.bearingSetM=0.;
+        NotifyChange(key,before,c);
+        return true;
+    }
+    double CompactSnow(SoilCellKey key,const SoilColumn& before,double request){
+        if(request<=0.||before.looseM<=0.||!InMatterDomain(key))return 0.;
+        const double free=before.looseM-before.snowCompressionM;
+        const double amount=free*(request/(before.looseM+request));
+        auto& c=Edit(key);
+        c.snowCompressionM+=amount;
+        c.bearingSetM+=amount;
+        NotifyChange(key,before,c);
+        return amount;
+    }
     static double ActiveDepth(const SoilColumn& c){
         if(PackedSnow(c))return 0.;
         if(c.layered){
-            if(c.looseM>0.)return c.looseM;
+            if(c.looseM>0.)return c.looseM-c.snowCompressionM;
             if(c.coverM>0.)return c.coverM;
         }
         return c.thicknessM;
@@ -526,7 +559,7 @@ public:
         return c.rooted?c.overburdenM:c.thicknessM;
     }
     // A compacted gravel bed supports the tire on its load-bearing skeleton.
-    // Only protruding surface stones can overturn under this contact model.
+    // Below bulk failure only protruding stones can overturn.
     // 12 mm nominal gravel, exposed fraction of one surface grain layer.
     static constexpr double GravelGrainRadiusM=.006;
     double GravelExposedDepth(SoilCellKey key)const{
@@ -568,8 +601,25 @@ public:
         r.fractureJm2*=cohesionScale_;
         return r;
     }
+    SoilMaterial ColumnMaterial(const SoilColumn& c,SoilMaterial base)const{
+        auto m=ContactMaterial(base,ActiveHistory(c));
+        if(c.snowCompressionM>0.&&c.looseM>0.){
+            // Recover part of the remoulded strength, bounded by the
+            // original recipe. Plastic shear history is never reset.
+            const double strain=c.snowCompressionM/c.looseM;
+            // Scale normal resistance by relative bulk density. The
+            // reference volume is unchanged when the pores collapse.
+            const double free=c.looseM-c.snowCompressionM;
+            const double densityRatio=free>0.?c.looseM/free:1.;
+            m.remouldedBearingPa=std::lerp(m.remouldedBearingPa,m.intactBearingPa,strain)*densityRatio;
+            m.intactBearingPa*=densityRatio;
+            m.residualCohesionPa=std::lerp(m.residualCohesionPa,m.peakCohesionPa,strain);
+            m.residualFrictionTan=std::lerp(m.residualFrictionTan,m.peakFrictionTan,strain);
+        }
+        return m;
+    }
     SoilMaterial BearingMaterial(const SoilColumn& c,SoilMaterial m)const{
-        m=ContactMaterial(m,ActiveHistory(c));
+        m=ColumnMaterial(c,m);
         if(PackedGravel(c)){
             m.intactBearingPa=m.remouldedBearingPa=Gravel.intactBearingPa;
         }
@@ -656,10 +706,12 @@ public:
             column.rooted=false;contact={};
         }
         auto& active=ActiveHistory(column);
-        auto result = StepSoilContact(ContactMaterial(material,active), active, contact,
+        auto result = StepSoilContact(ColumnMaterial(column,material), active, contact,
                                       normalN, areaM2, slipMps, dt);
         active.pressureTimeS+=std::max(0.,dt);
-        result.sinkageM = std::min(result.sinkageM, ActiveDepth(column));
+        // Sinkage is measured from the original bearing surface. Subtract
+        // the previous settlement once, in the wheel, not again here.
+        result.sinkageM = std::min(result.sinkageM, column.bearingSetM+ActiveDepth(column));
         NotifyChange(key,c,column);
         return result;
     }
@@ -727,8 +779,8 @@ public:
             const auto before=c;
             const double bearing=c.bearingSetM;
             RemoveFrom(c,d.outgoing);AddTo(c,{d.incoming,d.incomingHistory});
-            c.bearingSetM=c.thicknessM>0.?std::min(ActiveDepth(c),std::max(0.,bearing+d.bearingOutgoing-
-                (d.outgoing-d.bearingOutgoing)-d.incoming)):0.;
+            c.bearingSetM=ActiveDepth(c)>0.?std::max(0.,bearing+d.bearingOutgoing-
+                (d.outgoing-d.bearingOutgoing)-d.incoming):0.;
             NotifyChange(key,before,c);
         }
     }

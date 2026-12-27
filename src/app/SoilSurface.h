@@ -38,14 +38,18 @@ public:
     double BackgroundHeight(Tangent2 p)const{return background_?background_(backgroundContext_,p):0.;}
     double GridHeight(SoilCellKey vertex) const { return VertexHeight(vertex); }
     double Height(Tangent2 p) const {
+        return SampleHeight(p,[this](SoilCellKey v){return VertexHeight(v);});
+    }
+    template<class VertexSample>
+    double SampleHeight(Tangent2 p,VertexSample vertex) const {
         const auto k=patch_.Key(p);
         const double cell=patch_.CellSize();
         const double u=std::clamp(p.x/cell-double(k.x),0.,1.);
         const double v=std::clamp(p.y/cell-double(k.y),0.,1.);
-        const double a=VertexHeight(k),d=VertexHeight({k.x+1,k.y+1});
+        const double a=vertex(k),d=vertex({k.x+1,k.y+1});
         const double base=BackgroundHeight(p);
-        if(u<=v)return base+(1.-v)*a+(v-u)*VertexHeight({k.x,k.y+1})+u*d;
-        return base+(1.-u)*a+(u-v)*VertexHeight({k.x+1,k.y})+v*d;
+        if(u<=v)return base+(1.-v)*a+(v-u)*vertex({k.x,k.y+1})+u*d;
+        return base+(1.-u)*a+(u-v)*vertex({k.x+1,k.y})+v*d;
     }
     std::set<SoilCellKey> AffectedPages(const std::set<SoilCellKey>& cells,int halo=1) const {
         std::set<SoilCellKey> pages;
