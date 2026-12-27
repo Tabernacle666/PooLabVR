@@ -4,7 +4,7 @@ namespace OASIS {
     void DumpRemovedDevice(ID3D12Device* device) noexcept;
     void Graphics::Impl::Bind(ID3D12GraphicsCommandList7* l,Frame& f,bool graphics){if(!f.uploadGeneration)Fail("frame upload generation missing");ID3D12DescriptorHeap* heaps[]={descriptors.Get(),samplers.Get()};l->SetDescriptorHeaps(2,heaps);auto address=f.uploadGeneration->resource->GetGPUVirtualAddress()+f.constantsOffset;if(graphics){l->SetGraphicsRootSignature(root.Get());l->SetGraphicsRootConstantBufferView(0,address);l->SetGraphicsRoot32BitConstant(1,0,4);}else{l->SetComputeRootSignature(root.Get());l->SetComputeRootConstantBufferView(0,address);}}
 
-    const GpuInstance& Graphics::Impl::CpuInstance(const Frame& f,uint32_t index)const{uint32_t staticCount=sceneCache.StaticCount();if(index<staticCount)return sceneCache.StaticInstances()[index];index-=staticCount;if(index>=f.snapshotCount)Fail("CPU instance index");return f.objects[f.PacketIndex(index)];}
+    const GpuInstance& Graphics::Impl::CpuInstance(const Frame& f,uint32_t index)const{uint32_t staticCount=sceneCache.StaticCount();if(index<staticCount)return sceneCache.StaticInstances()[index];index-=staticCount;if(index>=f.dynamicCount)Fail("CPU instance index");return f.objects[index];}
 
     void Graphics::Impl::BuildDynamic(ID3D12GraphicsCommandList7* list,Frame& f) {
 
@@ -58,9 +58,11 @@ namespace OASIS {
         const GpuSceneCache* tileCatalog=contributions.residentTiles?
             contributions.residentTiles(contributions.context):nullptr;
         const uint64_t residentCount=tileCatalog?tileCatalog->ResidentSlotCount():0u;
-        const uint64_t outputs=snapshot.count+snapshot.rigidParts.size()+snapshot.rigidBlocks.size()*OASIS_RIGID_SPAN;
-        uint64_t totalCpu=uint64_t(sceneCache.StaticCount())+outputs+residentCount;if(totalCpu>=Invalid)Fail("CPU scene instance address space exhausted");
+        uint64_t totalCpu=uint64_t(sceneCache.StaticCount())+snapshot.count+residentCount;if(totalCpu>=Invalid)Fail("CPU scene instance address space exhausted");
         auto& f=*active;
+        // Keep inputs with the frame slot until its direct queue has consumed them.
+        f.continentalWork.parts.swap(visualFrame.rigidParts);
+        f.continentalWork.formations.swap(visualFrame.rigidBlocks);
         f.transferOverflow.clear();
         f.transferBump=0;
         UINT64 uploadRequired=UINT64(snapshot.count)*sizeof(GpuInstance)+animation.Motions().size()*sizeof(GpuMotion)+animation.Bones().size()*sizeof(GpuBone)+animation.Weights().size()*sizeof(float)+sizeof(Constants)+UINT64(snapshot.lightCount)*sizeof(Light)+8192;
@@ -69,40 +71,18 @@ namespace OASIS {
             UINT64 capacity=upload->chunk;while(capacity<uploadRequired)capacity*=2;auto next=NewUploadGeneration(capacity);std::atomic_store_explicit(&uploadGeneration,next,std::memory_order_release);upload=std::move(next);
         }
         f.uploadGeneration=upload;f.base=UINT64(&f-frames.data())*upload->chunk;auto* mapped=upload->mapped;
-        f.bump=0;f.simulationTime=sceneTimeOriginValid?snapshot.time-sceneTimeOrigin:0;animation.Evaluate(f.simulationTime);auto uploadAnimation=[&](const auto& values){using Value=typename std::decay_t<decltype(values)>::value_type;auto offset=Reserve(f,std::max(size_t(1),values.size())*sizeof(Value));if(!values.empty())memcpy(mapped+offset,values.data(),values.size()*sizeof(Value));else memset(mapped+offset,0,sizeof(Value));return offset;};f.motionOffset=uploadAnimation(animation.Motions());f.boneOffset=uploadAnimation(animation.Bones());f.weightOffset=uploadAnimation(animation.Weights());f.constantsOffset=Reserve(f,sizeof(Constants));f.constants=reinterpret_cast<Constants*>(mapped+f.constantsOffset);f.snapshotCount=uint32_t(outputs);f.residentCount=uint32_t(residentCount);
-        f.rigidParts=uint32_t(snapshot.rigidParts.size());
-        f.rigidBlocks=uint32_t(snapshot.rigidBlocks.size());
-        f.dynamicCount=snapshot.count+f.rigidParts+f.rigidBlocks;
+        f.bump=0;f.simulationTime=sceneTimeOriginValid?snapshot.time-sceneTimeOrigin:0;animation.Evaluate(f.simulationTime);auto uploadAnimation=[&](const auto& values){using Value=typename std::decay_t<decltype(values)>::value_type;auto offset=Reserve(f,std::max(size_t(1),values.size())*sizeof(Value));if(!values.empty())memcpy(mapped+offset,values.data(),values.size()*sizeof(Value));else memset(mapped+offset,0,sizeof(Value));return offset;};f.motionOffset=uploadAnimation(animation.Motions());f.boneOffset=uploadAnimation(animation.Bones());f.weightOffset=uploadAnimation(animation.Weights());f.constantsOffset=Reserve(f,sizeof(Constants));f.constants=reinterpret_cast<Constants*>(mapped+f.constantsOffset);f.snapshotCount=snapshot.count;f.residentCount=uint32_t(residentCount);
+        f.dynamicCount=f.snapshotCount;
         f.cpuCount=uint32_t(totalCpu);f.instanceCount=f.cpuCount;f.additionalCount=0;
-        f.objectsOffset=Reserve(f,std::max(1u,snapshot.count)*sizeof(GpuInstance));
+        f.objectsOffset=Reserve(f,std::max(1u,f.snapshotCount)*sizeof(GpuInstance));
         f.cpuObjects.resize(f.dynamicCount);f.objects=f.cpuObjects.data();
         struct Work {Impl* self;Frame* frame;const RenderScene* snapshot;float alpha;};double tickPhase=f.simulationTime/PhysicsDt;Work work{this,&f,&snapshot,std::clamp(float(tickPhase-std::floor(tickPhase)),0.f,1.f)};
 
 
-        const uint32_t conversionGrain=std::max(256u,(snapshot.count+11u)/12u);
-        jobs->ParallelFor(snapshot.count,conversionGrain,[](void* context,uint32_t begin,uint32_t end){auto& work=*static_cast<Work*>(context);auto& self=*work.self;auto& f=*work.frame;for(uint32_t i=begin;i<end;i++)f.objects[i]=self.ConvertObject(work.snapshot->objects[i],work.alpha,work.snapshot->Origin(i));},&work);
+        const uint32_t conversionGrain=std::max(256u,(f.snapshotCount+11u)/12u);
+        jobs->ParallelFor(f.snapshotCount,conversionGrain,[](void* context,uint32_t begin,uint32_t end){auto& work=*static_cast<Work*>(context);auto& self=*work.self;auto& f=*work.frame;for(uint32_t i=begin;i<end;i++)f.objects[i]=self.ConvertObject(work.snapshot->objects[i],work.alpha,work.snapshot->Origin(i));},&work);
 
 
-        if(f.rigidParts||f.rigidBlocks){
-            if(!rigidTable)Fail("Missing rigid MG2 table");
-            auto* dst=f.objects+snapshot.count;
-            auto packet=[&](const RigidPacket& p){
-                RenderObject o{};
-                o.mesh=p.mesh;o.material=p.material;o.id=p.id;o.flags=DynamicObject|NoCollision;
-                o.scale={p.scale,p.scale,p.scale};o.current.q=p.rotation;o.previous=o.current;
-                auto instance=ConvertObject(o,0.f,&p.anchor);
-                instance.positionRadius.w=p.radius;instance.visualData=p.recipe;
-                *dst++=instance;
-            };
-            for(const auto& p:snapshot.rigidParts)packet(p);
-            for(const auto& p:snapshot.rigidBlocks)packet(p);
-            const auto n=f.rigidParts+f.rigidBlocks;
-            const auto bytes=UINT64(n)*sizeof(GpuInstance);
-            auto slice=StageFrameTransfer(f,bytes+sizeof(GpuInstance)-1);
-            const auto start=(slice.offset+sizeof(GpuInstance)-1)/sizeof(GpuInstance);
-            std::memcpy(slice.data+(start*sizeof(GpuInstance)-slice.offset),f.objects+snapshot.count,bytes);
-            f.rigidPacketsSRV=Srv(slice.resource,n,sizeof(GpuInstance),f.rigidPacketsSRV,start);
-        }
         f.deformationWork.BeginFrame();f.blasWork.BeginFrame();
         auto deformationRevision=[&](uint32_t dynamicIndex){uint32_t mesh=dynamicMeshes[dynamicIndex];uint64_t revision=1469598103934665603ull;const auto& motion=animation.Motions()[mesh];if(motion.binding.x!=Invalid){revision=HashMemory(&motion,sizeof(motion),revision);if(motion.binding.z){uint32_t first=motion.binding.y,count=motion.binding.z;if(uint64_t(first)+count>animation.Bones().size())Fail("animation bone revision range");if(count)revision=HashMemory(animation.Bones().data()+first,size_t(count)*sizeof(GpuBone),revision);}if(motion.morph.x){uint32_t first=motion.morph.y,count=motion.morph.x;if(uint64_t(first)+count>animation.Weights().size())Fail("animation weight revision range");if(count)revision=HashMemory(animation.Weights().data()+first,size_t(count)*sizeof(float),revision);}}else{const auto& d=meshes.deformations[mesh];revision=HashMemory(&d,sizeof(d),revision);if(d.axisAmplitude.w!=0&&d.frequencyPhase.x!=0){float stretch=1+d.axisAmplitude.w*std::sin(float(f.simulationTime)*d.frequencyPhase.x+d.frequencyPhase.y);revision=HashMemory(&stretch,sizeof(stretch),revision);}}return revision?revision:1ull;};
         auto requestDeformation=[&](uint32_t dynamicIndex,bool rayVisible){if(dynamicIndex==Invalid||dynamicIndex>=dynamicMeshes.size())Fail("DeformedObject references mesh without dynamic deformation capability");uint64_t revision=deformationRevision(dynamicIndex);f.pendingDynamicRevision[dynamicIndex]=revision;if(f.dynamicGeometryRevision[dynamicIndex]!=revision&&!f.deformationWork.Activate(dynamicIndex))Fail("deformation work index");if(diagnosticDxrEnabled&&rayVisible&&f.dynamicBlasRevision[dynamicIndex]!=revision&&!f.blasWork.Activate(dynamicIndex))Fail("dynamic BLAS work index");};
@@ -127,7 +107,7 @@ namespace OASIS {
             std::copy(staticMaterialBits.begin(),staticMaterialBits.end(),visibleMaterialBits.begin());
             auto markMaterial=[&](uint32_t material){if(material>=surfaceData.size())Fail("material residency index");visibleMaterialBits[material>>6]|=uint64_t(1)<<(material&63);};
             for(uint32_t i=0;i<f.dynamicCount;i++) {
-                const auto& object=f.objects[i];if(i>=f.Ordinary()){markMaterial(object.material);continue;}const auto& range=meshes.ranges[object.mesh];
+                const auto& object=f.objects[i];const auto& range=meshes.ranges[object.mesh];
                 XMVECTOR local=XMVectorMultiply(XMLoadFloat4(&range.bounds),XMVectorSet(object.scale.x,object.scale.y,object.scale.z,0.f));
                 XMVECTOR center=XMVectorAdd(XMVector3Rotate(local,XMLoadFloat4(reinterpret_cast<const XMFLOAT4*>(&object.rotation))),XMLoadFloat4(reinterpret_cast<const XMFLOAT4*>(&object.positionRadius)));
                 center=XMVectorSetW(center,1);bool visible=(object.flags&DeformedObject)!=0;

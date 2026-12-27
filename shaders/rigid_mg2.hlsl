@@ -1,57 +1,53 @@
-#include "common.hlsli"
-#include "../src/core/Mg2Error.h"
+// Expand motion only. ForestSelect, ForestAssignBlas and the continental
+// hit-feedback passes own all geometry decisions.
+#include "../src/core/GpuInstanceVisual.h"
+#include "forest_pose.hlsli"
+struct Packet {float3 anchor;float scale;float4 rotation;uint recipe;};
+cbuffer Mobile : register(b0){uint firstPartition,firstModel,individuals,liveSlots;};
+StructuredBuffer<Packet> packets:register(t0);
+StructuredBuffer<uint4> recipes:register(t1);
+RWStructuredBuffer<Instance> poses:register(u0);
+RWStructuredBuffer<Partition> payload:register(u1);
 
-// The table is ordered coarse to fine and always ends with the zero-error
-// reference. Use the closest eye and the larger of the two focal lengths.
-// param1 is focal / targetPixels, calculated from the actual render extent.
-GpuInstance RigidSelect(GpuInstance pose,uint first){
-    StructuredBuffer<uint4> catalog=ResourceDescriptorHeap[param0];
-    float depth=asfloat(0x7f7fffffu);
-    [loop]for(uint v=0;v<ViewCount;++v){
-        precise float3 delta=(pose.positionRadius.xyz-eye[v].xyz)+(pose.positionLow.xyz-eyeLow[v].xyz);
-        depth=min(depth,length(delta));
+[numthreads(256,1,1)]
+void ForestMobilePoses(uint3 block:SV_GroupID,uint lane:SV_GroupIndex){
+    uint partition=firstPartition+block.x;
+    uint slot=block.x*256u+lane;
+    if(lane==0u){
+        Partition p=(Partition)0;
+        p.range=uint4(partition*256u,256u,0u,0u);
+        // Reclassify all slots, including the retired tail on a shrinking frame.
+        p.lo.w=block.x*256u<liveSlots?256.f:0.f;
+        p.state.x=1u;
+        payload[partition]=p;
     }
-    float radius=asfloat(catalog[first].z)*pose.scale.x;
-    depth=max(0.f,depth-radius);
-    uint4 cut=catalog[first];
-    [loop]while(Mg2Refine(asfloat(cut.y)*pose.scale.x,depth,asfloat(param1),1.f)){
-        ++first;
-        cut=catalog[first];
-    }
-    pose.positionRadius.w=radius;
-    pose.mesh=cut.x;
-    pose.visualData=0u;
-    return pose;
-}
-
-// Input contains close or partial parts first, followed by one packet per
-// complete formation. The GPU writes ordinary instances once for all passes.
-[numthreads(OASIS_RIGID_BLOCK,1,1)]
-void RigidMg2Main(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
-    StructuredBuffer<GpuInstance> packets=ResourceDescriptorHeap[passIndex];
-    RWStructuredBuffer<GpuInstance> outputInstances=ResourceDescriptorHeap[InstanceUAV];
-    uint individualGroups=(param2+OASIS_RIGID_BLOCK-1u)/OASIS_RIGID_BLOCK;
-    if(group.x<individualGroups){
-        uint i=group.x*OASIS_RIGID_BLOCK+lane;
-        if(i<param2){
-            GpuInstance pose=packets[i];
-            outputInstances[objectIndex+i]=RigidSelect(pose,pose.visualData);
+    Instance i=(Instance)0;
+    i.data.z=partition;
+    i.transform.z=1.f;
+    if(slot<liveSlots){
+        bool individual=slot<individuals;
+        uint sub=individual?0u:slot-individuals;
+        uint inputSlot=individual?slot:individuals+sub/OASIS_RIGID_SPAN;
+        Packet packet=packets[inputSlot];
+        uint model=packet.recipe;
+        i.data.y=ForestMobileId;
+        i.data.w=asuint(packet.rotation.w);
+        i.transform.w=packet.rotation.x;i.pitch=packet.rotation.y;i.roll=packet.rotation.z;
+        float3 anchor=packet.anchor;
+        float scale=packet.scale;
+        if(!individual){
+            uint member=sub%OASIS_RIGID_BLOCK;
+            bool gait=(sub%OASIS_RIGID_SPAN)>=OASIS_RIGID_BLOCK;
+            uint offset=packet.recipe+2u*member;
+            float4 pos=asfloat(recipes[offset]);
+            uint4 ids=recipes[offset+1u];
+            model=gait?ids.y:ids.x;
+            scale=pos.w;
+            anchor+=ForestRotate(i,float3(pos.x,gait?0.f:pos.y,pos.z));
         }
-        return;
+        i.data.x=firstModel+model;
+        i.transform.xyz=float3(anchor.x,anchor.z,scale);
+        i.y=anchor.y;
     }
-    uint formation=group.x-individualGroups;
-    GpuInstance part=packets[param2+formation];
-    StructuredBuffer<uint4> catalog=ResourceDescriptorHeap[param0];
-    uint recipe=part.visualData+2u*lane;
-    float4 local=asfloat(catalog[recipe]);
-    uint4 parts=catalog[recipe+1u];
-    part.scale=local.www;
-    part.id+=parts.z;
-    part.positionLow.xyz+=Rotate(float3(local.x,0.f,local.z),part.rotation);
-    uint dst=objectIndex+param2+formation*OASIS_RIGID_SPAN+lane;
-    GpuInstance torso=part;
-    torso.positionLow.xyz+=Rotate(float3(0.f,local.y,0.f),part.rotation);
-    outputInstances[dst]=RigidSelect(torso,parts.x);
-    part.id++;
-    outputInstances[dst+OASIS_RIGID_BLOCK]=RigidSelect(part,parts.y);
+    poses[partition*256u+lane]=i;
 }

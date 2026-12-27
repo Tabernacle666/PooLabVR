@@ -111,6 +111,7 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(valid){
         uint2 previous=previousBlas[id];changed=any(tagged!=previous);
         rewrite=changed&&(all(previous==0u)||((previous.x^tagged.x)&1u)!=0);
+        if(enabled&&instances[id].data.y==ForestMobileId){changed=true;rewrite=true;}
         if(herdClock.z!=0.f&&enabled&&instances[id].data.x==14u){changed=true;rewrite=true;}
     }
     uint slot=0;

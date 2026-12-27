@@ -317,7 +317,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
         texel.rgb=lerp(tint*tint,float3(.41,.29,.14),fogOptics.w)*grain*(1.f+.085f*gust);
     }else if(lowGrass&&shade){texel.rgb*=float3(.64,.78,.59);roughness=min(roughness,.34);}
     HitSurface result;result.texel=texel;result.normal=normal;result.geo=geoId;
-    result.roughness=roughness;result.transmission=living?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;
+    result.roughness=roughness;result.transmission=living&&i.data.y!=ForestMobileId?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;
     result.f0=lowGrass?.065:clamp(m.opticalPolicy.y,.02,.08);return result;
 }
 // Trace only the direct term. Use the same resident cluster geometry and

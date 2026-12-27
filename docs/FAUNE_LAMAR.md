@@ -1,12 +1,12 @@
 # Faune terrestre · Sweni et Lamar
 
-Par défaut, le départ se fait à Sweni en vol libre, face au lion. Depuis la clairière, une pression sur **B** (manette droite) lance le voyage de six secondes. La caméra s’élève et pivote vers le sol pendant 1,1 s. Elle suit le relief à 100 m pendant 3,4 s. Les 1,5 s finales la descendent sur la colline et relèvent progressivement le regard vers le troupeau. Le suivi de tête et le vol libre reprennent en arrivant. La perte du suivi ou du focus suspend le trajet. La commande de réapparition du menu ramène au départ de la session.
+Sur la branche `team/faune`, lancer `run.bat`. Le départ se fait à Sweni en vol libre, face au lion. Depuis la clairière, une pression sur **B** (manette droite) lance le voyage de six secondes. La caméra s’élève et pivote vers le sol pendant 1,1 s. Elle suit le relief à 100 m pendant 3,4 s. Les 1,5 s finales la descendent sur la colline et relèvent progressivement le regard vers le troupeau. Le suivi de tête et le vol libre reprennent en arrivant. La perte du suivi ou du focus suspend le trajet. La commande de réapparition du menu ramène au départ de la session.
 
 La colline se situe dans le secteur de Lamar, Yellowstone (44,910° N, 110,220° O). Les versants viennent de l’atlas OASIS. La butte d’observation, la prairie, les plaques sèches et les lisières sont aménagées pour ce test. La population et le gabarit sont volontairement exagérés. La scène n’est pas une reconstitution historique.
 
 | Commande | Essai |
 | --- | --- |
-| `run.bat` ou `run.bat sweni` | Sweni en vol libre, puis **B** pour rejoindre les 218 000 bisons |
+| `run.bat` | Sweni en vol libre, puis **B** pour rejoindre les 218 000 bisons |
 | `run.bat faune` | Départ direct sur la colline de Lamar en vol libre avec 218 000 bisons |
 | `run.bat faune 2000000` | Deux millions d’identités, même caméra et mêmes premières rangées |
 | `run.bat faune 1` | Un seul bison pour l’inspection en vol |
@@ -39,9 +39,11 @@ Les identités déterministes persistent lorsque la caméra tourne. Le front ond
 
 Le bison source compte 53 713 triangles. Le corps et le pelage (47 425) suivent le rebond. Les pattes et la queue (6 288) utilisent 72 poses partagées. Chaque partie passe par le constructeur de clusters MG2 de la forêt et par `Forest::BuildCuts`. Les erreurs proviennent du simplificateur. La focale stéréo, le rayon de la source et l’échelle de l’animal alimentent `Mg2Refine` avec la cible de 1,1 pixel. Cette cible reste à vérifier en casque.
 
-La passe de calcul `MG2.Rigid` développe chaque formation en deux plages de 64 instances, corps puis pattes. Pour les contacts proches et les formations incomplètes, le CPU transmet les poses individuelles. Le shader choisit chaque coupe à partir de l’œil le plus proche et de la plus grande focale des vues. La visibilité, les ombres et les rayons consomment le même résultat. Les adresses de ray tracing sont mises à jour même en pause lorsque la tête peut bouger.
+Les sources de Lamar entrent dans le catalogue continental de la végétation. Le corps et les 72 poses des pattes partagent le même gestionnaire de résidence, les arènes CLAS et le PTLAS des plantes. Aucun maillage de bison n’est publié dans la liste de BLAS natifs. Les particules suivent leur chemin habituel.
 
-Une pose conserve un seul jeu de sommets pour toutes ses coupes. Les indices, meshlets et BLAS des coupes restent résidents. Le streaming de pages de la forêt ne participe pas à cette passe mobile. Les formations contiennent uniquement les décalages, échelles et références des poses. Les trajectoires restent approximées par la tangente de la formation hors contact. Contrôler la transition lors d’un survol proche.
+`ForestMobilePoses` déploie les poses dans les partitions réservées au troupeau. Les contacts proches et les formations incomplètes reçoivent des poses individuelles. Les autres formations utilisent la tangente locale et une recette de 64 membres. `ForestSelect` détermine les coupes puis `ForestAssignBlas` écrit les transformations mobiles. Le tableau de demande globale contient toutes les poses. Les masques de 32 modèles par partition restent réservés aux plantes fixes.
+
+Les groupes terminaux sont disponibles au départ. Les demandes de détail passent par le retour des intersections et `ApplyFeedback`. La politique commune de `Residency::Advance` conserve les groupes déjà admis pour la durée du catalogue. Le remplacement d’un BLAS fusionné suit les clôtures de la file Direct. Les ombres des bisons suivent le PTLAS continental. Vérifier en casque les interactions d’ombre avec les objets du TLAS natif et la transition des formations à l’approche.
 
 Le sol technique reçoit les deux onglons d’un appui proche et redistribue la terre sur les côtés. Les contacts matérialisés sont dédoublonnés par animal, pied et cycle. La prairie calcule le trafic cumulé à chaque emplacement à partir du temps de migration. Les brins se couchent rapidement. Le travail transmis aux racines croît avec les passages et varie selon la sécheresse et la densité locale. Lorsque les racines cèdent, le sol expose sa couche de boue. À l’arrivée tardive, la dernière foulée de chaque file reconstitue les empreintes proches. La pause et les relectures du même emplacement ne rajoutent aucun passage. Les feuilles sont des particules de lisière. La poussière dépend du champ de sécheresse.
 
@@ -49,7 +51,7 @@ Le moteur audio synthétise quatre secteurs et quatre retours retardés selon le
 
 Les lignes `lamar` du journal donnent la population logique, les animaux soumis au rendu, les animaux groupés, le nombre de paquets CPU et les instances GPU prévues, la focale, les impacts et le temps CPU de préparation des poses. Comparer les mêmes points de vue en mouvement puis en pause. Ce compteur exclut le calcul du sol et le GPU. Vérifier séparément les temps d’image et les images manquées à 72 Hz.
 
-Au démarrage, `lamar_mg2` indique la taille du catalogue des bisons, avant les particules et la taille séparée des recettes de formation. Les décomptes de sommets et triangles excluent les structures d’accélération.
+Le journal `lamar_mg2_gpu` donne les emplacements mobiles soumis, les groupes mobiles résidents sur le total du catalogue mobile, les BLAS mobiles prêts et les octets supplémentaires du masque de demande par partition. Comparer Sweni, le départ avec **B**, l’approche du premier rang, la pause et le départ du troupeau. Le nombre de BLAS prêts peut changer même si les groupes déjà admis restent en mémoire.
 
 ## Test autonome
 

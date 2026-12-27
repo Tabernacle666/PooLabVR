@@ -333,7 +333,7 @@ void DiagnosticLine(const char*) noexcept;
          cs(L"SolarSpatialClearMain",solarSpatialClearPSO);
          cs(L"SolarSpatialBuildMain",solarSpatialBuildPSO);
         PrepareSolarRayGen();
-         cs(L"LightBvhRefitParents",lightBvhParentsPSO);cs(L"DenoiseMain",denoisePSO);cs(L"MergeReflection",mergeReflectionPSO);cs(L"FxaaMain",fxaaPSO);cs(L"DeformMain",deformPSO);cs(L"DeformBoundsMain",deformBoundsPSO);cs(L"HotDataMain",hotDataPSO);cs(L"RigidMg2Main",rigidMg2PSO);cs(L"RayBuildMain",rayBuildPSO);cs(L"PtlasPackMain",ptlasPackPSO);cs(L"RayMapFillMain",rayMapFillPSO);
+         cs(L"LightBvhRefitParents",lightBvhParentsPSO);cs(L"DenoiseMain",denoisePSO);cs(L"MergeReflection",mergeReflectionPSO);cs(L"FxaaMain",fxaaPSO);cs(L"DeformMain",deformPSO);cs(L"DeformBoundsMain",deformBoundsPSO);cs(L"HotDataMain",hotDataPSO);cs(L"RayBuildMain",rayBuildPSO);cs(L"PtlasPackMain",ptlasPackPSO);cs(L"RayMapFillMain",rayMapFillPSO);
         // Prepare the cut PSOs at scene startup, never on the first VR trigger.
         EnsureCutPipelines();
         ContinentalPipelines(views);
@@ -736,7 +736,6 @@ void DiagnosticLine(const char*) noexcept;
         textures.clear();surfaceData.clear();baseSurfaceData.clear();materialSlots.clear();materialSurfacesBySlot.clear();staticOpaqueOrder.clear();shadowSurfaceRevision.clear();dirtySurfaces.clear();release(aaSourceArraySrv);aaSource={};aaSourceLease.reset();visibleMaterialBits.clear();materialResidencyOffsets.clear();materialResidencyPages.clear();residencyPageSeen.clear();requiredResidencyPages.clear();residencyPageGeneration=1;
         for(auto* handle:{&skinSRV,&morphSRV,&indicesSRV,&verticesSRV,&meshletsSRV,&remapSRV,&trianglesSRV,&rangesSRV,&materialsSRV,&deformationsSRV,&triangleSolidsSRV,&triangleSolidsUAV})release(*handle);
         release(nativeMeshletBoundsSRV);resetResource(nativeMeshletBounds);
-        release(rigidTableSRV);resetResource(rigidTable);
         release(nativeCameraBoxesSRV);resetResource(nativeCameraBoxes);
         release(buildingCameraBoxesSRV);resetResource(buildingCameraBoxes);
         for(auto& handle:geometryUAVs)release(handle);
@@ -768,7 +767,7 @@ void DiagnosticLine(const char*) noexcept;
             f.opticalSampleFence=f.opticalSampleFrame=0;
             release(f.depthStatsUAV);resetResource(f.depthStats);f.depthStatsReadback.Reset();
             f.depthSampleFence=f.depthSampleFrame=0;
-            for(auto* handle:{&f.motionSRV,&f.boneSRV,&f.weightSRV,&f.deformedBoundsSRV,&f.deformedBoundsUAV,&f.dynamicSRV,&f.dynamicUAV,&f.blasAddressesSRV,&f.rayMapSRV,&f.rayMapUAV,&f.rigidPacketsSRV,&f.opaqueOrderSRV,&f.residentWorkSRV,&f.worldInstanceSRV,&f.worldInstanceUAV,&f.publishedInstanceSRV,&f.instanceRangesSRV,&f.lightsSRV,&f.clusterSRV,&f.clusterUAV,
+            for(auto* handle:{&f.motionSRV,&f.boneSRV,&f.weightSRV,&f.deformedBoundsSRV,&f.deformedBoundsUAV,&f.dynamicSRV,&f.dynamicUAV,&f.blasAddressesSRV,&f.rayMapSRV,&f.rayMapUAV,&f.opaqueOrderSRV,&f.residentWorkSRV,&f.worldInstanceSRV,&f.worldInstanceUAV,&f.publishedInstanceSRV,&f.instanceRangesSRV,&f.lightsSRV,&f.clusterSRV,&f.clusterUAV,
                 &f.clusterIndicesSRV,&f.clusterIndicesUAV,
                 &f.clusterGroupCountsSRV,&f.clusterGroupCountsUAV,
                 &f.clusterGroupOffsetsSRV,&f.clusterGroupOffsetsUAV,
@@ -807,7 +806,7 @@ void DiagnosticLine(const char*) noexcept;
             if(f.instanceRanges&&f.instanceRangeData){f.instanceRanges->Unmap(0,nullptr);f.instanceRangeData=nullptr;}
             f.instanceRanges.Reset();f.instanceRangeCapacity=2;f.worldInstanceCapacity=f.publishedInstanceCapacity=0;
             f.tileTransfers.clear();f.heldTileSources.clear();
-            f.dynamicCount=f.rigidParts=f.rigidBlocks=f.snapshotCount=f.residentCount=0;
+            f.snapshotCount=f.residentCount=0;
             f.rayMapSegments.clear();f.committedRayMapSegments.clear();f.dirtyRayMapSegments.clear();
             f.ordinaryRayRanges.clear();f.nextOrdinaryRayRanges.clear();f.orderedOrdinaryRayRanges.clear();f.rayBindingDirty.clear();
             f.rayMapSlots=0;f.rayMapCommitPending=false;
@@ -1052,10 +1051,6 @@ void DiagnosticLine(const char*) noexcept;
                     half.z=std::max(half.z,std::abs(pos.z-range.bounds.z));
                 }
                 half.w=valid?(writableSceneMeshes?2.f:1.f):-1.f;boxes.push_back(half);
-            }
-            if(!assets.rigidMg2.empty()){
-                rigidTable=UploadVector(assets.rigidMg2);
-                rigidTableSRV=Srv(rigidTable.Get(),uint32_t(assets.rigidMg2.size()),sizeof(XMUINT4),rigidTableSRV);
             }
             nativeCameraBoxes=UploadVector(boxes);
             nativeCameraBoxesSRV=Srv(nativeCameraBoxes.Get(),uint32_t(boxes.size()),sizeof(XMFLOAT4),nativeCameraBoxesSRV);

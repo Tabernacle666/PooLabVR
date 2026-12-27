@@ -50,6 +50,8 @@ struct ForestRayFrame {
 };
 static_assert(sizeof(ForestRayFrame)==544);
 struct FrameWork {
+    std::vector<RigidPacket> parts,formations;
+    uint32_t mobileCount{};
     Publication publication;
     ComPtr<ID3D12Resource> feedback,grassFeedback;
     uint32_t grassFeedbackCount{};
@@ -111,6 +113,11 @@ class GpuForest {
     std::vector<std::array<uint32_t,4>> publishedBlasMetadata_;
     std::vector<uint8_t> loaded_;
     std::vector<ComPtr<ID3D12Resource>> sharedBlas_;
+    ComputePasses mobilePass_;
+    ComPtr<ID3D12Resource> mobileRecipes_;
+    uint32_t mobileFirst_{},mobileCapacity_{},mobilePrevious_{};
+    uint32_t DemandSize()const{return std::max(ModelSlots,catalog_.modelCount);}
+    void ExpandMobile(ID3D12GraphicsCommandList4*,FrameWork&,uint32_t);
     ComputePasses allocator_,select_,assign_,hit_;
     ComPtr<ID3D12Resource> scratch_,temporary_,sizes_,temporaryAddresses_,clasAddresses_,ranges_,gaps_,refs_,
         blasScratch_,blasAddresses_,blasSizes_;

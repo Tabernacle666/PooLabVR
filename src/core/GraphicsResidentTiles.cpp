@@ -194,7 +194,7 @@ namespace OASIS {
             std::copy(staticOpaqueOrder.begin(),staticOpaqueOrder.end(),orderedInstances);
             std::span dynamicOrder(orderedInstances+staticCount,f.snapshotCount);
             std::iota(dynamicOrder.begin(),dynamicOrder.end(),staticCount);
-            sortOpaque(dynamicOrder.first(f.Ordinary()),entry);
+            sortOpaque(dynamicOrder,entry);
         }
         uint32_t first=worldCount;
         f.instanceRangeData[0]={0,worldCount,worldCount?Physical(f.worldInstanceSRV):Invalid,
@@ -422,12 +422,7 @@ namespace OASIS {
                     opaqueRuns.back().first+opaqueRuns.back().count),1u,mask});
             else ++opaqueRuns.back().count;
         };
-        const auto ordinaryEnd=sceneCache.StaticCount()+f.Ordinary();
-        for(uint32_t i=0;i<ordinaryEnd;++i)appendMaterial(CpuInstance(f,orderedInstances?orderedInstances[i]:i));
-        for(uint32_t i=f.Ordinary();i<f.dynamicCount;++i){
-            appendMaterial(f.objects[i]);
-            if(i>=f.dynamicCount-f.rigidBlocks)opaqueRuns.back().count+=OASIS_RIGID_SPAN-1;
-        }
+        for(uint32_t i=0;i<worldCount;++i)appendMaterial(CpuInstance(f,orderedInstances?orderedInstances[i]:i));
         if(worldCount){
             if(opaqueRuns.empty()||
                opaqueRuns.back().first+opaqueRuns.back().count!=worldCount)

@@ -275,14 +275,12 @@ namespace OASIS {
                     };
                     f.movingCenters.assign((f.snapshotCount+255u)/256u,XMFLOAT4{});
                     for(uint32_t j=0;j<f.snapshotCount;++j){
-                        const auto& object=f.objects[f.PacketIndex(j)];
+                        const auto& object=f.objects[j];
                         if(object.positionLow.w==0.f||(object.flags&NoRayTracing))continue;
                         auto& anchor=f.movingCenters[j/256u];
                         if(anchor.w!=0.f)continue;
                         const auto& p=object.positionRadius;
                         anchor={axis(p.x),axis(p.y),axis(p.z),1.f};
-                        // The first anchored instance fixes this whole PTLAS partition.
-                        j|=255u;
                     }
                     for(uint32_t j=0;j<f.movingCenters.size();++j){
                         const uint32_t id=firstMoving/256u+j;
@@ -297,9 +295,6 @@ namespace OASIS {
                 addSegment(firstStatic,worldCount,0u,{0,0,0,0});
             }
             const auto slotFor=[&](uint32_t i){return i<staticCount?firstStatic+i:firstMoving+i-staticCount;};
-            // GPU cuts can change on head motion even when animation is paused.
-            if(f.snapshotCount>f.Ordinary())
-                result.cpuDirty.push_back({firstMoving+f.Ordinary(),f.snapshotCount-f.Ordinary()});
             const bool dynamicWork=partitionedTlas&&!f.blasWork.Empty();
             const bool staticWork=dynamicWork&&std::ranges::any_of(staticDeformedRtMeshes,[&](uint32_t index){
                 return std::ranges::find(f.blasWork.Active(),index)!=f.blasWork.Active().end();
@@ -307,7 +302,7 @@ namespace OASIS {
             if(f.forestRayReset||dynamicWork||maskDelta){
                 const auto statics=sceneCache.StaticInstances();
                 const uint32_t start=(f.forestRayReset||staticWork||maskDelta)?0u:staticCount;
-                for(uint32_t i=start;i<staticCount+f.Ordinary();++i){
+                for(uint32_t i=start;i<worldCount;++i){
                     const auto& object=i<statics.size()?statics[i]:f.objects[i-statics.size()];
                     if(f.forestRayReset)addForestDirty(slotFor(i));
                     if(maskChanged(object.flags)||dynamicDirty(object.mesh,object.flags))
@@ -378,7 +373,7 @@ namespace OASIS {
                 const auto& route=change.key;
                 uint32_t slot=Invalid;
                 if(route[2]&Mg2ResidentKeyBit)slot=residentSlot(route);
-                else if(route[0]<staticCount+f.Ordinary()){
+                else if(route[0]<worldCount){
                     const auto i=route[0];
                     const auto& object=i<statics.size()?statics[i]:f.objects[i-statics.size()];
                     if(object.id==route[1]&&object.mesh==route[2]&&

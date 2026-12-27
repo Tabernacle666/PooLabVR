@@ -9,10 +9,8 @@ struct Geometry {uint4 a,b;float4 sphere,color;float alphaCutoff;uint alphaMask;
 struct Node {float4 sphere;float error;uint group,firstChild,escape;};
 #include "forest_pose.hlsli"
 #include "forest_fog.hlsli"
-static const uint ModelSlots=32;
 static const uint TreeModels=8;
 static const uint GrassModel=14;
-struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;float4 classifiedEyes[2];};
 cbuffer ForestFrame : register(b0){
     row_major float4x4 vp[2];
     float4 eyes[2]; // world xyz, projection scale in pixels
@@ -265,6 +263,10 @@ void ClassifyBlas(uint id,Instance i,uint bands){
     const bool edited=state.z!=0u;
     uint affectedBase=Invalid;float poseEnvelope=0.0;
     if(edited){affectedBase=(state.z-1u)*asuint(flora.x);poseEnvelope=asfloat(grassAffected[affectedBase]);sphere.w+=poseEnvelope;}
+    // Moving slots are always dirty and need no cached plant mask.
+    // Their feedback targets the same global demand vector as the aggregate.
+    const bool mobile=i.data.y==ForestMobileId;
+    if(mobile)bands=16u|(16u<<5u);
     float4 w=worldSphere(i,sphere);
     float2 distances=max(float2(length(w.xyz-eyes[0].xyz),length(w.xyz-eyes[1].xyz))-w.w,.04);
     float p0=eyes[0].w/distances.x;
@@ -305,13 +307,14 @@ void ClassifyBlas(uint id,Instance i,uint bands){
         if(blasCache[offset+range.z].y!=0)chosen=range.z;
         RequestMerged(i,model,0.0,Invalid,bands);
     }else{
-        InterlockedMax(localDemand[model],desired+1);
+        if(mobile)InterlockedMax(speciesDemand[model],desired+1);
+        else InterlockedMax(localDemand[model],desired+1);
         if(chosen!=desired&&range.z!=Invalid&&blasCache[offset+range.z].y!=0&&
            asfloat(blasCache[offset+range.z].x)<asfloat(blasCache[offset+chosen].x))chosen=range.z;
     }
     // A fallback is still a valid cached assignment until a cut becomes
     // available or the geometric threshold changes. Record its dependencies.
-    if(merged||(chosen!=desired&&range.z!=Invalid))InterlockedOr(localMergedModels,1u<<model);
+    if(!mobile&&(merged||(chosen!=desired&&range.z!=Invalid)))InterlockedOr(localMergedModels,1u<<(model%ModelSlots));
     if(merged)InterlockedOr(localFlags,PartitionMergedDemand);
     instanceBlas[id]=chosen;
     InterlockedAdd(localRefs,blasCache[offset+chosen].w);
@@ -336,7 +339,9 @@ void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(offset<b.y){uint id=b.x+offset;ClassifyBlas(id,instances[id],b.w);}
     GroupMemoryBarrierWithGroupSync();
     uint partitionId=b.z;
-    if(lane<counts.w&&localDemand[lane]!=0)InterlockedMax(partitions[partitionId].demand[lane],localDemand[lane]);
+    if(lane<min(ModelSlots,counts.w)){
+        if(localDemand[lane]!=0)InterlockedMax(partitions[partitionId].demand[lane],localDemand[lane]);
+    }
     if(lane==0){
         InterlockedMin(partitions[partitionId].state.w,localMargin);
         InterlockedOr(partitions[partitionId].state.x,localFlags);
@@ -349,7 +354,7 @@ void ForestSelect(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
 void ForestPartitionAggregate(uint3 tid:SV_DispatchThreadID){
     uint id=tid.x;if(id>=ptlas.z)return;
     Partition p=partitions[id];
-    for(uint i=0;i<counts.w;++i)if(p.demand[i]!=0)InterlockedMax(speciesDemand[i],p.demand[i]);
+    for(uint i=0;i<min(ModelSlots,counts.w);++i)if(p.demand[i]!=0)InterlockedMax(speciesDemand[i],p.demand[i]);
     if((p.state.x&PartitionMergedDemand)!=0){
         // Reduce 32 groups per atomic operation; no instance traversal.
         for(uint word=0;word<DemandWords();++word){

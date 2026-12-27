@@ -287,6 +287,16 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
         DiagnosticLine(line);
     }
     population_=BuildPartitions(*source_,cuts_,0x1000000u);
+    mobileCapacity_=scene.mobileCapacity;
+    mobileFirst_=population_.blocks;
+    if(mobileCapacity_){
+        Check(!scene.rigidMg2.empty()&&catalog_.mobileGroups,"missing mobile catalogue");
+        const auto free=population_.freeBlocks.size();
+        const auto size=PartitionedPopulation::BlockSize;
+        population_.Grow(size_t(mobileFirst_)+(mobileCapacity_+size-1u)/size);
+        // Those slots stay in the same PTLAS, but are not plant page leases.
+        population_.freeBlocks.resize(free);
+    }
     // A renderer reconfiguration must not undo a session's mutations.
     for(const auto& [id,pose]:source_->orientations)SetOrientation(source_->handles.Handle(id),pose.yaw,pose.pitch,pose.roll);
     dirtyPoses_.clear(); // the initial uploads below already contain the poses
@@ -311,7 +321,13 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     auto zero=[&](uint64_t bytes,D3D12_RESOURCE_STATES state=Uav){return init(bytes,nullptr,state,true);};
     auto scratch=[&](uint64_t bytes,D3D12_RESOURCE_STATES state=Uav){return Buffer(device_,bytes,state,D3D12_HEAP_TYPE_DEFAULT,true);};
     geometry_=immutable(catalog_.geometry);groups_=immutable(catalog_.groups);clusters_=immutable(catalog_.clusters);
-    nodes_=immutable(catalog_.nodes);instances_=immutable(population_.instances);groupGeometry_=immutable(cuts_.groupGeometry);
+    nodes_=immutable(catalog_.nodes);instances_=init(population_.instances.size()*sizeof(Instance),
+        population_.instances.data(),Read,mobileCapacity_!=0);
+    if(mobileCapacity_){
+        mobileRecipes_=immutable(scene.rigidMg2);
+        mobilePass_=Pipeline(device_,shader,2,2,false,false,{L"ForestMobilePoses"});
+    }
+    groupGeometry_=immutable(cuts_.groupGeometry);
     links_=immutable(BuildHitLinks(catalog_));
     vertexArena_.Init(device_,uint64_t(residency_.VertexCapacity())*sizeof(Vertex),Read,D3D12_RESOURCE_FLAG_NONE);
     indexArena_.Init(device_,uint64_t(residency_.IndexCapacity())*sizeof(uint32_t),Read,D3D12_RESOURCE_FLAG_NONE);
@@ -341,7 +357,7 @@ Publication GpuForest::Initialize(ID3D12Device5* device,ID3D12CommandQueue* queu
     grassMergedArena_.Init(device_,mergedWords*4,Uav,D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
     blocks_=scratch(uint64_t(population_.blocks)*16);dispatch_=zero(16);status_=zero(16);
     const uint64_t demandWords=(uint64_t(ng)+31u)/32u;
-    assignments_=scratch(uint64_t(ni)*4);groupDemand_=zero((uint64_t(ng)+demandWords)*4);speciesDemand_=zero(ModelSlots*4);
+    assignments_=scratch(uint64_t(ni)*4);groupDemand_=zero((uint64_t(ng)+demandWords)*4);speciesDemand_=zero(DemandSize()*4);
     mergedDemand_=scratch(uint64_t(population_.blocks)*demandWords*4);
     previous_=scratch(uint64_t(ni)*8);
     ptlasStorage_=scratch(ptlas_.requirements.resultDataMaxSizeInBytes,As);ptlasScratch_=scratch(ptlas_.requirements.scratchDataSizeInBytes);
@@ -365,6 +381,9 @@ Publication GpuForest::Publish(ID3D12CommandQueue* queue,ID3D12GraphicsCommandLi
     const auto changed=RefreshMergedCuts(catalog_,cuts_,residency_,hitCut_);
     const auto invalidate=[&](uint32_t i,bool retiring){
         const auto& v=cuts_.variants[i];const auto& m=cuts_.models[v.species];
+        // Every mobile partition is reclassified on expansion. Only plants
+        // have cached per-partition masks in the stationary 32-model ABI.
+        if(v.species>=catalog_.plantModels)return;
         if(v.merged){out.changedMergedModels|=1u<<v.species;return;}
         // Disabled slots also hold the persistent base BLAS. Only a real
         // replacement of that base can require a global address refresh.
@@ -841,7 +860,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
     f.readbackPending=false;
     if(f.serial<=lastFeedbackSerial_||f.serial<lastPublicationSerial_)return;
     const uint32_t ng=uint32_t(catalog_.groups.size());
-    const uint64_t bytes=uint64_t(8+ModelSlots+2*ng)*4;
+    const uint64_t bytes=uint64_t(8+DemandSize()+2*ng)*4;
     void* mapped{};D3D12_RANGE range{0,SIZE_T(bytes)};
     Hr(f.feedback->Map(0,&range,&mapped),"forest feedback map");
     const auto* data=static_cast<const uint32_t*>(mapped);
@@ -849,7 +868,7 @@ void GpuForest::CollectFeedback(FrameWork& f){
     const uint32_t failure=data[1]|data[5];
     highWater_=data[2];
     if(failure){f.feedback->Unmap(0,nullptr);Fail("Continental forest GPU allocator or selection overflow");}
-    const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,ModelSlots},{data+8+ModelSlots,ng},{data+8+ModelSlots+ng,ng},hitCut_,grassGroupUse_);
+    const auto feedback=ApplyFeedback(cuts_,residency_,{data+8,DemandSize()},{data+8+DemandSize(),ng},{data+8+DemandSize()+ng,ng},hitCut_,grassGroupUse_);
     if(f.grassFeedbackCount){
         const auto& model=cuts_.models[14];
         void* raw{};D3D12_RANGE read{0,(SIZE_T(f.grassFeedbackCount)+1)*4};
@@ -884,6 +903,18 @@ void GpuForest::CollectFeedback(FrameWork& f){
             static_cast<unsigned long long>(poseWrites_),static_cast<unsigned long long>(posePartitions_),
             static_cast<unsigned long long>(poseWrites_*40u+posePartitions_*36u),double(poseRecordNs_)/1000.,population_.live,source_->pages.size(),source_->wanted.size(),source_->prepared.size(),population_.retiring,population_.freeBlocks.size());
         DiagnosticLine(line);lastReportSerial_=f.serial;
+        if(mobileCapacity_){
+            uint32_t loaded=0,ready=0;
+            for(uint32_t i=catalog_.plantModels;i<catalog_.modelCount;++i)
+                for(auto g:cuts_.models[i].groups)loaded+=loaded_[g]!=0;
+            for(size_t i=0;i<sharedBlas_.size();++i)
+                if(cuts_.variants[i].species>=catalog_.plantModels&&sharedBlas_[i])++ready;
+            const auto words=[](uint32_t n){return (n+31u)/32u;};
+            std::snprintf(line,sizeof(line),"lamar_mg2_gpu frame=%llu slots=%u resident_groups=%u/%u ready_blas=%u extra_bytes_per_partition=%u\r\n",
+                static_cast<unsigned long long>(f.serial),f.mobileCount,loaded,catalog_.mobileGroups,ready,
+                (words(ng)-words(ng-catalog_.mobileGroups))*4u);
+            DiagnosticLine(line);
+        }
         poseWrites_=posePartitions_=poseRecordNs_=0;
     }
     cutChanged_|=feedback.cutChanged;
@@ -932,7 +963,7 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
     // Model-space spheres include the offset from the root. Apply the
     // producer's largest authored scale and allow for cell jitter/grade.
     double reach=0;
-    for(size_t i=0;i<cuts_.models.size();++i){
+    for(size_t i=0;i<catalog_.plantModels;++i){
         const auto& sphere=cuts_.models[i].sphere;
         const double scale=i<2?2.7:i<8?1.15*1.5:i<11?2.:i<14?1.333*3.:1.68;
         reach=std::max(reach,scale*(std::hypot(double(sphere[0]),double(sphere[1]),double(sphere[2]))+sphere[3]));
@@ -962,7 +993,7 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
     };
     const uint64_t n=population_.instances.size();
     pub.previousInstances=instances_;pub.previousPartitions=partitions_;pub.previousOverrides=grassOverrides_;
-    replace(instances_,n*sizeof(Instance),Dst,false);
+    replace(instances_,n*sizeof(Instance),Dst,mobileCapacity_!=0);
     replace(partitions_,population_.partitions.size()*sizeof(Partition),Dst);
     // The new stride is the new partition capacity. The mandatory initial
     // PTLAS selection below repopulates every cache row before it is read.
@@ -1033,7 +1064,10 @@ bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoin
     // A spare partition satisfies the NVAPI capacity contract but is not a
     // forest. Keep streaming, and commit removals once before going idle.
     // A first arrival will rebase and build the PTLAS on that very frame.
-    if(!population_.live&&population_.changed.empty())return false;
+    const auto mobileCount=work.parts.size()+work.formations.size()*OASIS_RIGID_SPAN;
+    Check(mobileCount<=mobileCapacity_,"MG2 mobile instance capacity");
+    work.mobileCount=uint32_t(mobileCount);
+    if(!population_.live&&population_.changed.empty()&&!mobileCount&&!mobilePrevious_)return false;
     WorldFrame origins{player,accelerationOrigin_};
     const auto delta=RelativeTo(focus,accelerationOrigin_);
     const float distance=std::max({std::abs(delta.x),std::abs(delta.y),std::abs(delta.z)});
@@ -1041,6 +1075,10 @@ bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoin
     const bool rebase=!built_||std::nextafter(distance,FLT_MAX)-distance>nearPixel;
     if(rebase||!population_.changed.empty()){
         if(rebase)accelerationOrigin_=origins.acceleration=focus;
+        if(rebase&&mobileCapacity_){
+            const auto n=(mobileCapacity_+PartitionedPopulation::BlockSize-1)/PartitionedPopulation::BlockSize;
+            std::fill_n(population_.centers.begin()+mobileFirst_,n,accelerationOrigin_);
+        }
         std::vector<PtlasTranslation> shifts(rebase?population_.centers.size():population_.changed.size());
         for(uint32_t j=0;j<shifts.size();++j){
             const auto id=rebase?j:population_.changed[j];
@@ -1054,7 +1092,7 @@ bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoin
     centers.reserve(population_.centers.size());
     for(const auto center:population_.centers)centers.push_back(origins.Render(center));
     work.publication.renderCenters=Upload(device_,centers.data(),centers.size()*sizeof(RelativePoint));
-    if(!work.feedback)work.feedback=Buffer(device_,uint64_t(8+ModelSlots+2*catalog_.groups.size())*4,Dst,D3D12_HEAP_TYPE_READBACK);
+    if(!work.feedback)work.feedback=Buffer(device_,uint64_t(8+DemandSize()+2*catalog_.groups.size())*4,Dst,D3D12_HEAP_TYPE_READBACK);
     work.grassFeedbackCount=grassRows_.empty()?0u:uint32_t(grassStands_.size());
     const uint64_t grassBytes=(uint64_t(work.grassFeedbackCount)+1)*4;
     if(work.grassFeedbackCount&&(!work.grassFeedback||work.grassFeedback->GetDesc().Width<grassBytes))
@@ -1075,6 +1113,29 @@ bool GpuForest::PrepareFrame(FrameWork& work,const ForestRayFrame& ray,WorldPoin
     auto rayUpload=Upload(device_,&rayData,sizeof(rayData));work.rayConstants=Address(rayUpload.Get());
     work.publication.uploads.push_back(std::move(rayUpload));work.serial=ray.dimensions[3];
     return true;
+}
+void GpuForest::ExpandMobile(ID3D12GraphicsCommandList4* l,FrameWork& work,uint32_t blocks){
+    struct Packet {RelativePoint anchor;float scale;XMFLOAT4 rotation;uint32_t recipe;};
+    static_assert(sizeof(Packet)==36);
+    std::vector<Packet> packets;
+    packets.reserve(work.parts.size()+work.formations.size());
+    const auto append=[&](const RigidPacket& p){
+        packets.push_back({RelativeTo(p.anchor,accelerationOrigin_),p.scale,p.rotation,p.recipe});
+    };
+    for(const auto& p:work.parts)append(p);
+    for(const auto& p:work.formations)append(p);
+    if(packets.empty())packets.emplace_back(); // last mask clear after leaving Lamar
+    auto poses=Upload(device_,packets.data(),packets.size()*sizeof(Packet));
+    const uint32_t constants[]{mobileFirst_,catalog_.plantModels,uint32_t(work.parts.size()),work.mobileCount};
+    auto cb=Upload(device_,constants,sizeof(constants));
+    static_assert(PartitionedPopulation::BlockSize==256);
+    State(l,instances_.Get(),Read,Uav);
+    Bind(l,mobilePass_,{poses.Get(),mobileRecipes_.Get()},{instances_.Get(),partitions_.Get()},Address(cb.Get()));
+    l->SetPipelineState(mobilePass_.pso[0].Get());
+    l->Dispatch(blocks,1,1);
+    Order(l);State(l,instances_.Get(),Uav,Read);
+    work.publication.uploads.push_back(std::move(poses));
+    work.publication.uploads.push_back(std::move(cb));
 }
 void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4* l,FrameWork& work,
     const ForestRayFrame& ray){
@@ -1108,7 +1169,10 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     if(masksChanged)frame.params[3]=1.f;
     // Mirror ForestPartitionSetup. Live prefixes can change BLAS. Empty
     // blocks emit no operations except on retirement or a fresh AS build.
-    uint64_t operations=population_.live,rewrites=dirtyPoses_.size();
+    constexpr uint32_t block=PartitionedPopulation::BlockSize;
+    const uint32_t mobileBlocks=(std::max(work.mobileCount,mobilePrevious_)+block-1)/block;
+    const uint64_t mobileSlots=uint64_t(mobileBlocks)*block;
+    uint64_t operations=population_.live+mobileSlots,rewrites=dirtyPoses_.size()+mobileSlots;
     for(auto id:population_.changed){
         const auto live=population_.partitions[id].range[2];
         if(!live)operations+=PartitionedPopulation::BlockSize;
@@ -1122,6 +1186,8 @@ void GpuForest::BeginFrame(ID3D12CommandQueue* queue,ID3D12GraphicsCommandList4*
     PublishPages(l,work.publication);
     PublishPoses(l,work.publication);
     PublishGrass(queue,l,work.publication,work.serial);
+    if(mobileBlocks)ExpandMobile(l,work,mobileBlocks);
+    mobilePrevious_=work.mobileCount;
     SelectAndBuild(l,frame,work.publication);
     Bind(l,hit_,{groups_.Get(),clusters_.Get(),resident_.Get(),links_.Get(),links_.Get()},{samples_.Get(),history_.Get(),eligible_.Get()},work.hitConstants);
     l->SetPipelineState(hit_.pso[0].Get());l->Dispatch((uint32_t(catalog_.groups.size())+127)/128,1,1);Order(l);
@@ -1147,7 +1213,7 @@ void GpuForest::FinishFrame(ID3D12GraphicsCommandList4* l,FrameWork& work){
     l->SetPipelineState(hit_.pso[2].Get());l->Dispatch((ng+127)/128,1,1);Order(l);
     State(l,groupDemand_.Get(),Read,Uav);
     struct Readback {ID3D12Resource* resource;uint64_t bytes;};
-    const Readback items[]={{ranges_.Get(),16},{status_.Get(),16},{speciesDemand_.Get(),ModelSlots*4},
+    const Readback items[]={{ranges_.Get(),16},{status_.Get(),16},{speciesDemand_.Get(),DemandSize()*4},
         {groupDemand_.Get(),uint64_t(ng)*4},{eligible_.Get(),uint64_t(ng)*4}};
     uint64_t offset=0;
     for(const auto& item:items){

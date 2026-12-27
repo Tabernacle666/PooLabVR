@@ -170,8 +170,8 @@ struct RenderOriginRange {size_t first{},end{};WorldPoint origin{};};
 struct RigidPacket {
     WorldPoint anchor;
     XMFLOAT4 rotation;
-    uint32_t mesh,material,id,recipe;
-    float scale,radius;
+    uint32_t id,recipe;
+    float scale;
 };
 struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;std::vector<MicroLight> microLights; XMFLOAT4 lightbeamOptics{},lightbeamAim{}; float shuttleAirImpurity{}; XMFLOAT4 shuttleBeamTuning{}; std::array<uint32_t,128> lightbeamHeat{};XMFLOAT3 shuttleOrigin{},roadOrigin{};XMFLOAT3 lampOffsets[2]{},roadLamp{};uint32_t roadLampNode{Invalid};
     // Transient origin ranges follow append order; authored asset records stay unchanged.

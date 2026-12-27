@@ -316,7 +316,7 @@ namespace OASIS {
                         HashMemory(&object,sizeof(object),f.shadowKeys[slot]),object.material);
             };
             for(const auto& object:sceneCache.StaticInstances())includeCaster(object);
-            for(uint32_t i=0;i<f.dynamicCount;++i)includeCaster(f.objects[i]);
+            for(uint32_t i=0;i<f.snapshotCount;++i)includeCaster(f.objects[i]);
             if(tiles)for(const auto& [tileKey,tile]:tiles->ResidentTiles())
                 for(uint32_t cell=0;cell<GpuResidentTile::Cells;++cell){
                     if(!tile.shadowCasterCounts[cell])continue;

@@ -1117,7 +1117,7 @@ void Graphics::Impl::InvalidateForestShadows(Frame& f,const GpuSceneCache* tiles
             considerResident(o);
         }else{
             const uint32_t i=route[0];
-            if(i>=statics.size()+f.Ordinary())return;
+            if(i>=statics.size()+f.snapshotCount)return;
             const auto& o=i<statics.size()?statics[i]:f.objects[i-statics.size()];
             if(o.id!=route[1]||o.mesh!=route[2])return;
             consider(o.mesh,o.flags,o.positionRadius.x,o.positionRadius.z,o.scale.x,o.scale.y,o.scale.z);

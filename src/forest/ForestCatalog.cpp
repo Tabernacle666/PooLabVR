@@ -45,7 +45,7 @@ struct Source {
 template<class T> void Bounds(T& out,const clodBounds& b){
     std::memcpy(out.center,b.center,sizeof(out.center));out.radius=b.radius;
 }
-void Build(Catalog& data,Source source,uint32_t species,bool interactive=false,std::vector<uint32_t>* provenance=nullptr){
+void Build(Catalog& data,Source source,uint32_t species,bool interactive=false){
     Geometry geo;geo.species=species;geo.material=source.material;geo.foliage=source.foliage;
     std::memcpy(geo.baseColor,source.color,sizeof(geo.baseColor));geo.alphaMask=source.alphaMask;geo.alphaCutoff=source.alphaCutoff;
     geo.pad[0]=source.fixedUv;
@@ -101,7 +101,6 @@ void Build(Catalog& data,Source source,uint32_t species,bool interactive=false,s
             Check(unique==src.vertex_count&&unique<=256,"cluster vertex limit");c.vertexCount=U(unique);
             for(size_t v=0;v<unique;++v){
                 data.vertices.push_back(source.vertices.at(localVertices[v]));
-                if(provenance)provenance->push_back(localVertices[v]);
                 if(interactive)data.grassProvenance.push_back(localVertices[v]);
             }
             for(auto v:triangles){Check(v<unique,"cluster local index");data.indices.push_back(v);}
@@ -329,15 +328,6 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
     std::vector<uint32_t>().swap(data.grassProvenance);
 }
 }
-Catalog BuildRigidCatalog(std::vector<Vertex> vertices,std::vector<uint32_t> indices,std::vector<uint32_t>& provenance){
-    Check(!vertices.empty()&&!indices.empty()&&indices.size()%3==0,"MG2 rigid source");
-    for(auto i:indices)Check(i<vertices.size(),"MG2 rigid vertex");
-    Catalog data;data.modelCount=1;
-    Source source;source.vertices=std::move(vertices);source.indices=std::move(indices);
-    provenance.clear();
-    Build(data,std::move(source),0,false,&provenance);
-    return data;
-}
 Catalog BuildCatalog(const SceneData& scene){
     Catalog data;
     data.modelCount=U(scene.canopy.assemblies.size());
@@ -350,6 +340,25 @@ Catalog BuildCatalog(const SceneData& scene){
         }
     }
     const uint32_t treeModels=data.modelCount;
+    data.plantModels=U(size_t(treeModels)+scene.forestUnderstory.size());
+    // Keep grass as the last source before its auxiliary groups. Mobile
+    // species follow the plant IDs even though their geometry precedes grass.
+    const auto firstMobileGroup=U(data.groups.size());
+    for(uint32_t i=0;i<scene.mobileSources.size();++i){
+        const auto& donor=scene.mobileSources[i];
+        Check(!donor.vertices.empty()&&!donor.indices.empty()&&donor.indices.size()%3==0,
+              "empty mobile geometry");
+        Source source;source.material=donor.material;source.fixedUv=1;
+        source.vertices.reserve(donor.vertices.size());
+        for(const auto& v:donor.vertices)
+            source.vertices.push_back({{v.position.x,v.position.y,v.position.z},
+                {v.normal.x,v.normal.y,v.normal.z},{v.uv.x,v.uv.y}});
+        source.indices=donor.indices;
+        for(auto index:source.indices)Check(index<source.vertices.size(),"mobile vertex range");
+        data.sourceMeshes.push_back(Invalid);
+        Build(data,std::move(source),data.plantModels+i);
+    }
+    data.mobileGroups=U(data.groups.size())-firstMobileGroup;
     for(uint32_t i=0;i<scene.forestUnderstory.size();++i){
         const auto& source=scene.forestUnderstory[i];
         Check(source.meshes[0]!=Invalid,"understory source empty");
@@ -361,6 +370,7 @@ Catalog BuildCatalog(const SceneData& scene){
     }
     data.modelCount=U(size_t(treeModels)+scene.forestUnderstory.size());
     AddInteractiveGrass(data,scene);
+    data.modelCount+=U(scene.mobileSources.size());
     Check(!data.groups.empty()&&!data.clusters.empty()&&data.geometry.size()==data.sourceMeshes.size(),"forest catalogue incomplete");
     return data;
 }

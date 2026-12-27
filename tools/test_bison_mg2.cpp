@@ -1,44 +1,72 @@
 // C++20, link with Core. No headset, atlas or D3D device required.
 #include "../src/app/BisonMg2.h"
 #include "../src/core/GpuInstanceVisual.h"
+#include "../src/forest/ForestCuts.h"
 #include <cassert>
 #include <cstdio>
 using namespace OASIS::Lamar;
 int main(){
     static_assert(block*block==OASIS_RIGID_BLOCK);
     std::vector<std::array<unsigned,4>> table;
-    unsigned meshes=0;
-    size_t triangles=0,vertices=0;
-    auto compile=[&](const Model& m){
-        vertices+=m.vertices.size();
-        auto part=CompilePart(m,table,[&](const auto& indices){
-            assert(!indices.empty()&&indices.size()%3==0);
-            for(auto i:indices)assert(i<m.vertices.size());
-            triangles+=indices.size()/3;
-            return meshes++;
-        });
-        assert(part.count&&part.triangles==m.indices.size()/3);
-        assert(table.back()[1]==0&&table.back()[0]==part.reference);
-        for(unsigned i=1;i<part.count;++i)
-            assert(table[part.first+i-1][1]>table[part.first+i][1]);
-        return part;
-    };
-    auto value=[](unsigned bits){return std::bit_cast<float>(bits);};
-    auto select=[&](unsigned first,float distance,float scale){
-        const float depth=std::max(0.f,distance-value(table.at(first)[2])*scale);
-        auto i=first;
-        while(OASIS::Mg2Refine(value(table.at(i)[1])*scale,depth,1200.,1.1))++i;
-        assert(i<meshes&&table[i][0]<meshes);
-        return table[i][3];
-    };
+    namespace F=OASIS::Forest;
+    OASIS::SceneData scene;
+    // A stationary triangle fixture shares the very same catalogue.
+    scene.materials.resize(2);
+    scene.meshes.vertices.resize(3);
+    scene.meshes.vertices[1].position.x=1;
+    scene.meshes.vertices[2].position.y=1;
+    for(auto& v:scene.meshes.vertices)v.normal.z=1;
+    scene.meshes.indices={0,1,2};
+    auto& r=scene.meshes.ranges.emplace_back();
+    r.vertexCount=3;r.indexCount=3;
+    auto& plant=scene.canopy.assemblies.emplace_back();
+    plant.meshes={0,0};plant.materials={0,0};
     Model body;body.Body();body.Coat(12400);
-    const auto coat=compile(body);
-    assert(coat.count>1);
+    const auto coat=RegisterMobile(scene,std::move(body),1);
     Part legs[72];
     for(unsigned j=0;j<72;++j){
-        Model gait;gait.Legs(j/72.);legs[j]=compile(gait);
-        assert(legs[j].triangles+coat.triangles==53713);
+        Model gait;gait.Legs(j/72.);legs[j]=RegisterMobile(scene,std::move(gait),1);
     }
+    assert(scene.meshes.indices.size()==3&&scene.meshes.ranges.size()==1);
+    const auto catalog=F::BuildCatalog(scene);
+    F::Residency residency;
+    residency.Init(catalog.groups,catalog.clusters,unsigned(catalog.vertices.size()),unsigned(catalog.indices.size()));
+    auto cuts=F::BuildCuts(catalog,residency);
+    assert(cuts.models.size()==74);
+    auto full=[&](Part part){
+        auto& m=cuts.models.at(catalog.plantModels+part.model);
+        unsigned triangles=0;
+        for(auto id:cuts.variants.at(m.first+m.count-1).clusters)
+            triangles+=catalog.clusters.at(id).indexCount/3;
+        return triangles;
+    };
+    for(auto leg:legs)assert(full(coat)+full(leg)==53713);
+    unsigned mobileResident=0;
+    for(unsigned m=catalog.plantModels;m<catalog.modelCount;++m)
+        for(auto g:cuts.models[m].groups)mobileResident+=residency.Table()[g].Loaded();
+    assert(mobileResident&&mobileResident<catalog.mobileGroups);
+    residency.Published();
+    std::vector<unsigned> demand(cuts.models.size()),groups(catalog.groups.size()),hits(groups),hitCut(groups);
+    const auto& last=cuts.models.back();
+    demand.back()=last.first+last.count;
+    F::ApplyFeedback(cuts,residency,demand,groups,hits,hitCut);
+    assert(residency.Pending().empty());
+    residency.Published();
+    for(auto g:last.groups)hits[g]=1;
+    F::ApplyFeedback(cuts,residency,demand,groups,hits,hitCut);
+    assert(!residency.Pending().empty());
+    F::RefreshMergedCuts(catalog,cuts,residency,hitCut);
+    assert(last.mergedIndex!=F::Invalid);
+    assert(cuts.variants.at(last.mergedIndex).error==0.f);
+    const auto metadata=cuts.Metadata();
+    assert(metadata.size()==4*cuts.models.size()+cuts.variants.size());
+    for(auto g:last.groups)assert(residency.Table()[g].Loaded());
+    const auto admitted=residency.Resident();
+    residency.Published();
+    demand.back()=0;
+    F::ApplyFeedback(cuts,residency,demand,groups,hits,hitCut);
+    assert(residency.Resident()==admitted&&residency.Unloaded()==0);
+    auto value=[](unsigned bits){return std::bit_cast<float>(bits);};
     Formation recipes[patterns][72];
     for(unsigned p=0;p<patterns;++p)for(unsigned frame=0;frame<72;++frame){
         const auto recipe=FormationRecipe(table,p,frame,coat,legs);
@@ -48,14 +76,7 @@ int main(){
             auto pos=table.at(recipe.first+2*k),parts=table.at(recipe.first+2*k+1);
             assert(value(pos[0])==float(a.x)&&value(pos[2])==float(a.z));
             assert(parts[2]==2*(k/block*lanes+k%block));
-            const auto scale=value(pos[3]);
-            unsigned last=53713;
-            for(float d:{0.f,1.f,10.f,100.f,1000.f,10000.f}){
-                const auto n=select(parts[0],d,scale)+select(parts[1],d,scale);
-                assert(n<=last&&n>0);
-                if(d==0)assert(n==53713);
-                last=n;
-            }
+            assert(parts[0]==coat.model&&parts[1]>0&&parts[1]<=72);
         }
     }
     for(unsigned n:{1u,63u,64u,511u,512u,513u,218000u,2000000u}){
@@ -79,5 +100,14 @@ int main(){
         assert(batch==groups&&direct==individual);
         std::printf("population=%u parts=%u headers=%u\n",n,n*2,groups+individual);
     }
-    std::printf("cuts=%u triangles=%zu vertices=%zu table_bytes=%zu\n",meshes,triangles,vertices,table.size()*sizeof(table[0]));
+    // A shrinking or empty frame still processes the old tail once so that
+    // no previous animal can remain visible through an enabled PTLAS mask.
+    unsigned previous=0;
+    for(unsigned current:{436000u,2u,0u,0u,436000u}){
+        const unsigned partitions=(std::max(current,previous)+255u)/256u;
+        assert(partitions*256u>=current&&partitions*256u>=previous);
+        previous=current;
+    }
+    std::printf("mobile groups=%u initial=%u mask bytes per partition=%u..%u\n",
+        catalog.mobileGroups,mobileResident,4*(catalog.mobileGroups/32),4*((catalog.mobileGroups+31)/32));
 }

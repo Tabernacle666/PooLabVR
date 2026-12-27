@@ -7,8 +7,7 @@
 #include <chrono>
 
 namespace OASIS::Lamar {
-// Static mesh/BLAS library, shared across every member. The resident dynamic
-// stream contains poses, never an individual skeleton, collider or hair buffer.
+// Geometry belongs to the continental MG2 catalogue. Only poses change per frame.
 class Herd {
     static_assert(block*block==OASIS_RIGID_BLOCK);
     static constexpr unsigned frames=72;
@@ -79,11 +78,6 @@ class Herd {
         Vertices(scene,m);
         return Range(scene,first,m.indices);
     }
-    static Part Compile(SceneData& scene,const Model& m){
-        const unsigned first=unsigned(scene.meshes.vertices.size());
-        Vertices(scene,m);
-        return CompilePart(m,scene.rigidMg2,[&](const auto& indices){return Range(scene,first,indices);});
-    }
     static unsigned Palette(SceneData& scene){
         constexpr unsigned colors[]{0x573520,0x39231a,0x291c17,0x573626,0x885f3b,0x372e2a,0x110e0c,0xb69c73,
                                    0x211c19,0x73482e,0x46302a,0xd4b687,0xbd9868,0x94833b,0x231a18,0x514333};
@@ -118,7 +112,7 @@ class Herd {
         // always runs on the GPU, even for partial formations and close-ups.
         constexpr double contactReach=17.,particleReach=1200.;
         auto packet=[&](WorldPoint at,XMFLOAT4 q,const Formation& batch,unsigned id){
-            scene.rigidBlocks.push_back({at,q,coat.reference,skin,herdId+id*2,batch.first,1.f,float(batch.radius)});
+            scene.rigidBlocks.push_back({at,q,herdId+id*2,batch.first,1.f});
         };
         const auto first=scene.objects.size();
         double time=clock.seconds;
@@ -187,8 +181,7 @@ class Herd {
                 const auto facing=Rotation(tile.x+tile.z*Slope(bx,seed+m.phase),tile.z);
                 const auto body=at+v.up*(Bounce(phase)*m.scale);
                 auto submit=[&](WorldPoint anchor,const Part& part,unsigned identity){
-                    scene.rigidParts.push_back({anchor,facing,part.reference,skin,identity,part.first,
-                        float(m.scale),float(part.radius*m.scale)});
+                    scene.rigidParts.push_back({anchor,facing,identity,part.model,float(m.scale)});
                 };
                 submit(body,coat,key);submit(at,legs[step],key+1);
             }
@@ -235,23 +228,15 @@ public:
             for(double d=-32.;d<=80.;d+=16.)ground.SampleAt(x+d,strip);
         });
         skin=Palette(scene);
-        const auto firstIndex=scene.meshes.indices.size();
-        const auto firstVertex=scene.meshes.vertices.size();
+        scene.mobileCapacity=population*2;
         Model body;body.Body();body.Coat(12400);
-        coat=Compile(scene,body);
-        size_t gaitCuts=0;
+        coat=RegisterMobile(scene,std::move(body),skin);
         for(unsigned j=0;j<frames;++j){
             Model gait;gait.Legs(double(j)/frames);
-            legs[j]=Compile(scene,gait);
-            gaitCuts+=legs[j].count;
+            legs[j]=RegisterMobile(scene,std::move(gait),skin);
         }
         for(unsigned p=0;p<patterns;++p)for(unsigned j=0;j<frames;++j)
             groups[p][j]=FormationRecipe(scene.rigidMg2,p,j,coat,legs);
-        char line[256];
-        std::snprintf(line,sizeof(line),"lamar_mg2 source_triangles=%u body_cuts=%u gait_poses=%u gait_cuts=%zu recipe_bytes=%zu catalog_triangles=%zu catalog_vertices=%zu\r\n",
-            coat.triangles+legs[0].triangles,coat.count,frames,gaitCuts,scene.rigidMg2.size()*sizeof(XMUINT4),
-            (scene.meshes.indices.size()-firstIndex)/3,scene.meshes.vertices.size()-firstVertex);
-        DiagnosticLine(line);
         Model cloud;
         for(unsigned j=0;j<13;++j){
             auto k=j*713;

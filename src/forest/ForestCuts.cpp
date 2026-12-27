@@ -1,7 +1,6 @@
 // Discrete DAG cuts and spatial partitions: adapted from the pinned Vulkan
 // ForestBlas.cpp and ForestTlas.cpp. No per-frame CPU instance classification.
 #include "ForestCuts.h"
-#include "RigidCuts.h"
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -17,7 +16,7 @@ void IndexGrassOwners(Variant& cut,const Catalog& catalog){
 }
 }
 Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
-    Check(catalog.modelCount>0&&catalog.modelCount<=ModelSlots,"forest model demand ABI");
+    Check(catalog.modelCount>0&&(catalog.mobileGroups?catalog.plantModels:catalog.modelCount)<=ModelSlots,"forest model demand ABI");
     Cuts result;
     result.models.resize(catalog.modelCount);
     result.groupGeometry.assign(catalog.groups.size(),Invalid);
@@ -93,28 +92,6 @@ Cuts BuildCuts(const Catalog& catalog,const Residency& residency){
         sp.mergedIndex=uint32_t(result.variants.size());result.variants.push_back(std::move(v));
     }
     Check(std::find(result.groupGeometry.begin(),result.groupGeometry.end(),Invalid)==result.groupGeometry.end(),"forest hit material mapping");
-    return result;
-}
-std::vector<RigidCut> BuildRigidCuts(std::vector<Vertex> vertices,std::vector<uint32_t> indices){
-    const auto reference=indices.size();
-    std::vector<uint32_t> provenance;
-    auto catalog=BuildRigidCatalog(std::move(vertices),std::move(indices),provenance);
-    Residency residency;
-    residency.Init(catalog.groups,catalog.clusters,uint32_t(catalog.vertices.size()),uint32_t(catalog.indices.size()));
-    const auto cuts=BuildCuts(catalog,residency);
-    const auto& model=cuts.models.front();
-    std::vector<RigidCut> result;
-    for(uint32_t i=0;i<model.count;++i){
-        const auto& v=cuts.variants[model.first+i];
-        auto& out=result.emplace_back();
-        out.error=v.error;
-        for(auto id:v.clusters){
-            const auto& c=catalog.clusters.at(id);
-            for(uint32_t j=0;j<c.indexCount;++j)
-                out.indices.push_back(provenance.at(c.firstVertex+catalog.indices.at(c.firstIndex+j)));
-        }
-    }
-    Check(result.back().indices.size()==reference,"MG2 rigid reference lost triangles");
     return result;
 }
 std::vector<std::array<uint32_t,4>> Cuts::Metadata()const{

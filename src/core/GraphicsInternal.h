@@ -466,8 +466,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     ComPtr<ID3D12Resource> nativeMeshletBounds;
     DescriptorHandle nativeMeshletBoundsSRV;
     ComPtr<ID3D12Resource> nativeCameraBoxes;
-    DescriptorHandle nativeCameraBoxesSRV,rigidTableSRV;
-    ComPtr<ID3D12Resource> rigidTable;
+    DescriptorHandle nativeCameraBoxesSRV;
     ComPtr<ID3D12Resource> buildingCameraBoxes;
     DescriptorHandle buildingCameraBoxesSRV;
     std::vector<ComPtr<ID3D12Resource>> blas;std::vector<uint32_t> dynamicMeshes,meshDynamicIndex;
@@ -516,7 +515,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     ComPtr<ID3D12PipelineState> scenePSO,sceneDirectPSO,cutScenePSO,cutSceneDirectPSO,cutDepthPSO,cutShadowPSO,transparentPSO,transparentDirectPSO,depthPSO,depthSeedPSO,rasterOcclusionPSO,shadowPSO,presentPSO,dlssPresentPSO,cullPSO,depthResolvePSO,hizPSO,clusterCountPSO,clusterOffsetsPSO,clusterFillPSO,
         lightBvhPartialPSO,lightBvhBoundsPSO,lightBvhMortonPSO,
         lightBvhSortPSO,lightBvhLeavesPSO,lightBvhParentsPSO,roomProbesPSO,
-        denoisePSO,mergeReflectionPSO,deformPSO,deformBoundsPSO,hotDataPSO,rigidMg2PSO,rayBuildPSO,batchOpaquePSO,rayMapFillPSO,residentBatchPSO,tileBatchMarkPSO,tileBatchScanPSO,tileBatchOffsetScanPSO,tileBatchOffsetFinalizePSO,tileBatchEmitPSO;
+        denoisePSO,mergeReflectionPSO,deformPSO,deformBoundsPSO,hotDataPSO,rayBuildPSO,batchOpaquePSO,rayMapFillPSO,residentBatchPSO,tileBatchMarkPSO,tileBatchScanPSO,tileBatchOffsetScanPSO,tileBatchOffsetFinalizePSO,tileBatchEmitPSO;
     struct Frame;
     // CLAS storage is independent of raster generations. A BLAS retains
     // every immutable CLAS allocation that it references, even after eviction.
@@ -1105,14 +1104,6 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         } residentDrawCache;
         Commands dlssEvaluation;
         std::array<std::vector<std::unique_ptr<Commands>>,GraphQueueCount> batchCommands;std::array<UINT64,GraphQueueCount> queueFences{};UINT64 fenceValue{},base{},bump{};std::shared_ptr<UploadGeneration> uploadGeneration;Constants* constants{};std::vector<GpuInstance> cpuObjects;GpuInstance* objects{};UINT64 constantsOffset{},objectsOffset{};
-        // dynamicCount counts uploaded poses, snapshotCount counts GPU output slots.
-        uint32_t rigidParts{},rigidBlocks{};
-        DescriptorHandle rigidPacketsSRV;
-        uint32_t Ordinary()const{return dynamicCount-rigidParts-rigidBlocks;}
-        uint32_t PacketIndex(uint32_t i)const{
-            const uint32_t first=dynamicCount-rigidBlocks;
-            return i<first?i:first+(i-first)/OASIS_RIGID_SPAN;
-        }
         uint32_t cpuCount{},dynamicCount{},snapshotCount{},residentCount{},rayInstanceCount{},rayMapCapacity{};
         std::vector<RayMapSegment> rayMapSegments,committedRayMapSegments,dirtyRayMapSegments;
         std::vector<RayMapSegment> ordinaryRayRanges,nextOrdinaryRayRanges,orderedOrdinaryRayRanges;

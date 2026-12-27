@@ -1,5 +1,10 @@
 #ifndef OASIS_FOREST_POSE_HLSLI
 #define OASIS_FOREST_POSE_HLSLI
+// PlantHandles excludes UINT_MAX. Mobile transforms use the same 44-byte
+// payload, with xyzw in the three orientation fields and the attribute.
+static const uint ForestMobileId=0xffffffffu;
+static const uint ModelSlots=32;
+struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;float4 classifiedEyes[2];};
 // ForestData.h, 44 bytes. Height and tilt never alias a partition or plant attribute.
 struct Instance {float4 transform;uint4 data;float y,pitch,roll;};
 uint ForestPartitionId(Instance i){return i.data.z;}
@@ -12,6 +17,12 @@ float3 ForestRotateY(float3 p,float a){
 }
 // Column-vector form of Ry(yaw), then Rx(pitch), then Rz(roll).
 float3x3 ForestRotation(Instance i){
+    if(i.data.y==ForestMobileId){
+        float x=i.transform.w,y=i.pitch,z=i.roll,w=asfloat(i.data.w);
+        return float3x3(1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w),
+                        2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w),
+                        2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y));
+    }
     float sy=sin(i.transform.w),cy=cos(i.transform.w);
     if(i.pitch==0 && i.roll==0)
         return float3x3(cy,0,sy,0,1,0,-sy,0,cy);
@@ -22,11 +33,11 @@ float3x3 ForestRotation(Instance i){
                     -cp*sy,sp,cp*cy);
 }
 float3 ForestRotate(Instance i,float3 p){
-    if(i.pitch==0 && i.roll==0)return ForestRotateY(p,i.transform.w);
+    if(i.data.y!=ForestMobileId&&i.pitch==0 && i.roll==0)return ForestRotateY(p,i.transform.w);
     return mul(ForestRotation(i),p);
 }
 float3 ForestInverseRotate(Instance i,float3 p){
-    if(i.pitch==0 && i.roll==0)return ForestRotateY(p,-i.transform.w);
+    if(i.data.y!=ForestMobileId&&i.pitch==0 && i.roll==0)return ForestRotateY(p,-i.transform.w);
     return mul(transpose(ForestRotation(i)),p);
 }
 #endif

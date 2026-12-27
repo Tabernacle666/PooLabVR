@@ -216,7 +216,7 @@ float Halton(uint32_t index,uint32_t base){
         // contributor must not turn on the native scene graph.
         bool snapshotVisible=f.snapshotCount!=0;
         if(sphereProxy&&solarBodies){
-            snapshotVisible=std::any_of(f.objects,f.objects+f.dynamicCount,[&](const GpuInstance& object){
+            snapshotVisible=std::any_of(f.objects,f.objects+f.snapshotCount,[&](const GpuInstance& object){
                 if(object.flags&(DeformedObject|ShuttleSpeedDust))return true;
                 const auto sphere=InstanceCameraSphere(object,object.mesh);
                 for(uint32_t eye=0;eye<xr.viewCount;++eye)
@@ -1455,7 +1455,7 @@ float Halton(uint32_t index,uint32_t base){
         if(coreSceneWork){
             auto uploadNode=frameGraph.AddPass("Upload",GraphQueue::Copy,10,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
                 if(!f.uploadGeneration)Fail("frame upload generation missing");auto uploadResource=f.uploadGeneration->resource.Get();auto copyAnimation=[&](ID3D12Resource* destination,UINT64 offset){l->CopyBufferRegion(destination,0,uploadResource,offset,destination->GetDesc().Width);};copyAnimation(f.motionBuffer.Get(),f.motionOffset);copyAnimation(f.boneBuffer.Get(),f.boneOffset);copyAnimation(f.weightBuffer.Get(),f.weightOffset);if(f.lightCount)l->CopyBufferRegion(f.lights.Get(),0,uploadResource,f.lightsOffset,UINT64(f.lightCount)*sizeof(Light));
-                if(copyStatic){if(!residentStaticInstances)Fail("persistent static scene source missing");for(const auto& range:pendingStatic){UINT64 offset=UINT64(range.first)*sizeof(GpuInstance),bytes=UINT64(range.count)*sizeof(GpuInstance);l->CopyBufferRegion(f.worldInstances.Get(),offset,residentStaticInstances.Get(),offset,bytes);}}if(f.Ordinary())l->CopyBufferRegion(f.worldInstances.Get(),UINT64(staticCount)*sizeof(GpuInstance),uploadResource,f.objectsOffset,UINT64(f.Ordinary())*sizeof(GpuInstance));
+                if(copyStatic){if(!residentStaticInstances)Fail("persistent static scene source missing");for(const auto& range:pendingStatic){UINT64 offset=UINT64(range.first)*sizeof(GpuInstance),bytes=UINT64(range.count)*sizeof(GpuInstance);l->CopyBufferRegion(f.worldInstances.Get(),offset,residentStaticInstances.Get(),offset,bytes);}}if(f.snapshotCount)l->CopyBufferRegion(f.worldInstances.Get(),UINT64(staticCount)*sizeof(GpuInstance),uploadResource,f.objectsOffset,UINT64(f.snapshotCount)*sizeof(GpuInstance));
 
 
                 for(const auto& transfer:f.tileTransfers){
@@ -1472,7 +1472,7 @@ float Halton(uint32_t index,uint32_t base){
                 }
 
             });
-            for(auto* resource:{f.motionBuffer.Get(),f.boneBuffer.Get(),f.weightBuffer.Get()})if(resource)useBuffer(uploadNode,resource,GraphMode::Write,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);if(copyStatic||f.Ordinary())useBuffer(uploadNode,f.worldInstances.Get(),GraphMode::Write,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);if(copyStatic)useBuffer(uploadNode,residentStaticInstances.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_SOURCE,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_SOURCE);
+            for(auto* resource:{f.motionBuffer.Get(),f.boneBuffer.Get(),f.weightBuffer.Get()})if(resource)useBuffer(uploadNode,resource,GraphMode::Write,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);if(copyStatic||f.snapshotCount)useBuffer(uploadNode,f.worldInstances.Get(),GraphMode::Write,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_DEST);if(copyStatic)useBuffer(uploadNode,residentStaticInstances.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_SOURCE,D3D12_BARRIER_SYNC_COPY,D3D12_BARRIER_ACCESS_COPY_SOURCE);
             std::set<ID3D12Resource*> writtenResidentPages;
             for(const auto& transfer:f.tileTransfers)
                 if(writtenResidentPages.insert(transfer.buffer.Get()).second)
@@ -1541,30 +1541,6 @@ float Halton(uint32_t index,uint32_t base){
             timeGpuPass(list,GraphQueue::Direct,pass,end);
         };
 
-        if(coreSceneWork&&(f.rigidParts||f.rigidBlocks)){
-            float focal=0.f;
-            for(uint32_t view=0;view<xr.viewCount;++view){
-                const auto& lens=xr.fov[view];
-                const float w=std::tan(lens.angleRight)-std::tan(lens.angleLeft);
-                const float h=std::tan(lens.angleUp)-std::tan(lens.angleDown);
-                focal=std::max({focal,w>0.f?float(renderWidth)/w:float(renderWidth)*.5f,
-                    h>0.f?float(renderHeight)/h:float(renderHeight)*.5f});
-            }
-            const std::array<uint32_t,5> args{staticCount+f.Ordinary(),Physical(f.rigidPacketsSRV),
-                Physical(rigidTableSRV),std::bit_cast<uint32_t>(focal/atmosphere.mg2PixelError),f.rigidParts};
-            const uint32_t groups=(f.rigidParts+OASIS_RIGID_BLOCK-1u)/OASIS_RIGID_BLOCK+f.rigidBlocks;
-            if(groups>D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION)Fail("Rigid MG2 dispatch overflow");
-            auto node=frameGraph.AddPass("MG2.Rigid",GraphQueue::Compute,14,
-                [&,args,groups](const CompiledNode&,ID3D12GraphicsCommandList7* l){
-                    Bind(l,f,false);
-                    l->SetComputeRoot32BitConstants(1,5,args.data(),0);
-                    l->SetPipelineState(rigidMg2PSO.Get());
-                    l->Dispatch(groups,1,1);
-                });
-            useBuffer(node,f.worldInstances.Get(),GraphMode::ReadWrite,
-                D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,
-                D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
-        }
         if(coreSceneWork&&!f.deformationWork.Empty()){
             auto deformNode=frameGraph.AddPass("Deform",GraphQueue::Compute,15,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
                 Bind(l,f,false);l->SetComputeRoot32BitConstants(1,4,params,0);
