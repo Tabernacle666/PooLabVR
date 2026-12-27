@@ -148,15 +148,7 @@ class SurfaceSupply {
         }
         for(const auto& leaf:changes){
             const auto owner=GpuTileKey::At(leaf->Mid()-surface_.Origin(),PlanetSurface::Page);
-            if(leaf->retireFilm){
-                auto it=detail_.find({owner,Group(*leaf)});
-                if(it!=detail_.end()){
-                    it->second.leaves.erase(LeafId{leaf->region,leaf->key.x,leaf->key.y});
-                    if(it->second.leaves.empty())detail_.erase(it);
-                }
-                continue;
-            }
-            if(pressureCenter_&&!detail_.contains({owner,Group(*leaf)})&&leaf->substrate!=Matter::FieldMaterial::Water)
+            if(pressureCenter_&&!detail_.contains({owner,Group(*leaf)}))
                 technical_->VisitGroup(*leaf,[&](const LeafPtr& other){remember(other,revision_);});
             else remember(leaf,revision_);
         }
@@ -557,14 +549,9 @@ class SurfaceSupply {
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
                     const float biome=EarthDetailClass(EarthSample{leaf->biome,0.f,1.f,leaf->facies},leaf->cover[cell]);
-                    // Use the wheel's categorical shore recipe at an atlas
-                    // boundary. Resampling shared corners as ocean otherwise
-                    // suppresses the imprint on the entire dry triangle.
-                    std::optional<float> coast;
-                    if(leaf->substrate==Matter::FieldMaterial::Strand)coast=-100.f;
-                    AppendVertex(surface,batch,a.point,biome,a.normal,coast);
-                    AppendVertex(surface,batch,b.point,biome,b.normal,coast);
-                    AppendVertex(surface,batch,c.point,biome,c.normal,coast);
+                    AppendVertex(surface,batch,a.point,biome,a.normal);
+                    AppendVertex(surface,batch,b.point,biome,b.normal);
+                    AppendVertex(surface,batch,c.point,biome,c.normal);
                     if(!leaf->print)return;
                     const auto& mark=(*leaf->print)[cell];
                     if(!mark.code)return;

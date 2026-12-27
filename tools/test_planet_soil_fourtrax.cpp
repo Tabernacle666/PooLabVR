@@ -14,9 +14,9 @@ int main(int argc,char** argv){
     const auto& atlas=*ActiveEarthAtlas;
     PlanetSurface surface{{{0,-Planet::Radius,0}}};
     EarthSoilAdmission admission(atlas,surface);
-    for(const auto site:{EarthGeo::Coord{4116.5/60.,-3112.5/60.},EarthGeo::Coord{24.,15.},EarthGeo::Coord{-85.,40.},
+    for(const auto site:{EarthGeo::Coord{24.,15.},EarthGeo::Coord{-85.,40.},
                          EarthGeo::Coord{-3.,-63.},EarthGeo::Coord{62.,-106.}}){
-        const bool snow=site.lat==-85.,sand=site.lat==24.,strand=site.lat>62.;
+        const bool snow=site.lat==-85.,sand=site.lat==24.;
         const auto up=EarthGeo::Direction(site.lat,site.lon);
         const auto east=EarthGeo::LongitudeEast(site.lon);
         assert(std::abs(EarthGeo::Dot(up,east))<1.e-10&&std::abs(east.Length()-1.)<1.e-10);
@@ -27,8 +27,7 @@ int main(int argc,char** argv){
             assert(!geo.Grass()&&geo.TreeWeight()==0.);
             assert(!atlas.MayContainVegetation(rel,7000.));
             assert(!atlas.MayContainVegetation(rel,50000.));
-        }else if(strand)assert(geo.facies==EarthFacies::Strand);
-        else assert(geo.Grass());
+        }else assert(geo.Grass());
         const auto contact=surface.RadialContact(surface.body.center+rel);
         assert(contact);
         auto r=admission.Acquire(*contact);
@@ -36,7 +35,7 @@ int main(int argc,char** argv){
         const auto p=r->Local(*contact);
         const auto key=r->patch.Key(p);
         const auto virgin=r->patch.Read(key);
-        if(sand||snow||strand){
+        if(sand||snow){
             assert(virgin.cover==SoilCover::Bare&&std::abs(virgin.thicknessM-(snow?.60:.30))<1.e-9);
             assert(!r->patch.SlipperyBase(key));
             assert(r->patch.SurfaceKind(key)==(snow?8u:5u));
@@ -48,14 +47,10 @@ int main(int argc,char** argv){
         }
         r->drive.setup=FourTraxSoilSetup();
         FourTraxDynamics d;d.soilDrive=&r->drive;
-        d.x=p.x;d.z=p.y;d.speed=.8;
-        // This single-chart exercise starts close to a Greenland chart edge.
-        // Aim inland within the owner, as the fixture has no session handoff.
-        if(strand)d.yaw=std::atan2(EarthSoilAdmission::Side*.5-p.x,EarthSoilAdmission::Side*.5-p.y);d.SetEngine(true);
+        d.x=p.x;d.z=p.y;d.speed=.8;d.SetEngine(true);
         for(int i=0;i<90;++i){
             d.Step({0.,.55,0.,0.,AtcGear::First},0.,64.,0.,64.);
             r->Tick(FourTraxDynamics::Tick);
-            if(strand)admission.SnapshotChanges();
             assert(std::isfinite(d.speed)&&std::isfinite(r->drive.BodyWorldHeight()));
         }
         assert(r->drive.HasBodyPose());
@@ -77,16 +72,12 @@ int main(int argc,char** argv){
             });
         }
         assert(tris&&relief>.0001);
-        if(strand){
-            assert(report.marks>0);
-            std::cout<<"Greenland marks="<<report.marks<<" relief="<<relief<<std::endl;
-        }
         const auto& leaves=r->Leaves();
         const auto old=leaves.begin()->second;
         r->Tick(0.);r->Snapshot();
         assert(r->Leaves().begin()->second==old);
         assert(admission.Floor(r->Position({d.x,d.z},r->Ground({d.x,d.z}))));
-        std::cout<<(strand?"Greenland":snow?"Antarctica":sand?"Sahara":site.lat<0.?"Amazon":"Canada")<<": "<<r->patch.Edits().size()
+        std::cout<<(snow?"Antarctica":sand?"Sahara":site.lat<0.?"Amazon":"Canada")<<": "<<r->patch.Edits().size()
             <<" physical columns, "<<tris<<" triangles, relief "<<relief<<" m\n";
     }
     const auto montreal=EarthGeo::Direction(45.505,-73.587)*Planet::Radius;

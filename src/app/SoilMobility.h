@@ -201,7 +201,7 @@ public:
         for(auto& p:parcels_)if(p.wheel){p.wheel=0;p.flightAge=0.;}
     }
     void MarkContact(SoilCellKey k){
-        if(!patch_.WheelSettlement(k)||(patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh))return;
+        if(!patch_.WheelSettlement()||(patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh))return;
         for(auto y=k.y-1;y<=k.y+1;++y){
             const auto bit=unsigned(k.x&63);
             auto& row=footprint_[{k.x>>6,y}];
@@ -462,7 +462,7 @@ public:
         for(const auto k:work){
             double sleepRelief=passiveThreshold;
             if(patch_.IslandTrace()&&patch_.FieldAt(k)!=FieldMaterial::PlanetMarsh)continue;
-            if(patch_.WheelSettlement(k)){
+            if(patch_.WheelSettlement()){
                 const auto row=footprint.find({k.x>>6,k.y});
                 const bool loaded=row!=footprint.end()&&(row->second&(uint64_t(1)<<(k.x&63)));
                 if(loaded)sleepRelief=patch_.IslandTrace()?.001:.0001;

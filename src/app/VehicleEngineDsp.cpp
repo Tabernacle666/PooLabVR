@@ -204,11 +204,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     // Estimate the trapped charge from these signals before applying Fairlady's
     // fuel-energy -> cylinder pressure -> piston force conversion.
     const float running = std::clamp((rpm - 100.f) / 350.f, 0.f, 1.f);
-    const bool atv=p.overrunIdleRpm>0.f;
-    // A back-driven crank can hold the governor shut even at full trigger.
-    // Keep the pilot and compression pulses when indicated torque vanishes.
-    const float coasting=atv&&rpm>=p.redlineRpm?1.f-Unit(target.combustionLoad/p.idleCharge):0.f;
-    const float charge = running * (p.idleCharge * std::max(1.f-throttle,coasting) + .98f * Unit(target.combustionLoad));
+    const float charge = running * (p.idleCharge * (1.f - throttle) + .98f * Unit(target.combustionLoad));
     const float cylinderVolume = engine.displacementL * .001f / float(engine.count);
     const float fuelPerFullCharge = cylinderVolume * AirDensity / StoichiometricAfr;
     const float peakPressure = fuelPerFullCharge * FuelEnergy * CombustionEfficiency *
@@ -259,7 +255,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         firePhase[sequence] = float(sequence) * inverseCount + engine.ignitionTrimDegrees[cylinder] / 720.f;
     }
 
-
+    const bool atv=p.overrunIdleRpm>0.f;
     // An abrupt closure leaves charge in the intake film. Accumulate the
     // difference against the smoothed throttle even across several XR frames.
     if(atv){
@@ -294,7 +290,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         // Closed throttle still pumps air. Valve events excite the block and
         // the travelling pressure wave still crosses the pipes and chambers.
         const float idle=atv?p.overrunIdleRpm:900.f;
-        const float overrun=std::max(coasting,(1.f-throttle_)*(1.f-throttle_))*running*
+        const float overrun=(1.f-throttle_)*(1.f-throttle_)*running*
             std::clamp((rpm_-idle)/(p.redlineRpm-idle),0.f,1.f);
         // Thermal proxy, not a measured pipe temperature. Use the existing
         // exhaust transient window as the integration time.
@@ -320,7 +316,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         valveRattle_*=.986f;
         // Pilot jet stays active on overrun. Keep the firing cadence and
         // radiate the pumping pulses through each ATV's own muffler.
-        const float pilot=atv?p.idleCharge*std::max(coasting,1.f-throttle_)*running:0.f;
+        const float pilot=atv?p.idleCharge*(1.f-throttle_)*running:0.f;
         const float exhaustCharge=std::max(charge_,pilot)+.10f*overrun;
         const float exhaustAmplitude = swept * pressureScale * exhaustCharge *
             (.62f + .65f * (throttle_+(atv?std::sqrt(overrun):0.f)));

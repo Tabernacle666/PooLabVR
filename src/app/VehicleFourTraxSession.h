@@ -355,7 +355,7 @@ public:
         if(!road_||Mounted())return;
         if(!rider_.Running())rider_.StartParked();
         vehicle_.SetEngine(true);
-        Simulate({},automatic_.FollowPedals(vehicle_,pedals,dt),false,dt,true);
+        Simulate({},pedals,false,dt,true);
     }
     void EndFollow(){
         if(!Mounted())RestoreParking(Parking());

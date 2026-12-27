@@ -18,7 +18,7 @@ template<class D> void run(AtcSoilSetup setup,bool curve){
         WorldPoint delta{lead.x-q.x,0.,lead.z-q.z},right{std::cos(q.yaw),0.,-std::sin(q.yaw)},f{std::sin(q.yaw),0.,std::cos(q.yaw)};
         auto pedals=driver.Control(dt,{q.x,0,q.z},lead,course,speed,right,f,q.speed,setup);
         assert(driver.Gap()>=9.&&driver.Gap()<=11.&&driver.Delay()>=.2&&driver.Delay()<=2.);
-        auto c=box.Select(q,box.FollowPedals(q,pedals,dt),false,q.Reduction(q.gear));
+        auto c=box.Select(q,pedals,false,q.Reduction(q.gear));
         q.Step(c,-500,500,-500,500,0.);
         gap=delta.Length();
         if(t>15.&&t<29.){mean+=gap;++count;maxGap=std::max(maxGap,gap);}

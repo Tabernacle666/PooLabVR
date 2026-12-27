@@ -2962,7 +2962,6 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const auto head=mappings.EarthHead();
             const auto& planet=building->Territory().Body();
             const auto here=EarthGeo::Geographic(head-planet.center);
-            const auto terrain=ActiveEarthAtlas->At(head-planet.center);
             const auto rider=vehicles->RiderState();
             const auto metrics=graphics.GetMetrics();
             const auto gpu=graphics.GetOrbitGpuMetrics();
@@ -2982,9 +2981,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             std::ofstream out(path);
             out<<std::setprecision(15)<<"report="<<traceIndex+1<<" tick_ms="<<GetTickCount64()
                <<" vehicle="<<vehicles->TraceRider()<<" rpm="<<rider.rpm<<" gear="<<rider.gear
-               <<" speed_mps="<<rider.speed<<" lat="<<here.lat<<" lon="<<here.lon<<" returned="<<bool(site)
-               <<" biome="<<unsigned(terrain.biome)<<" facies="<<unsigned(terrain.facies)
-               <<" strand="<<(terrain.facies==EarthFacies::Strand)<<" water="<<terrain.Water();
+               <<" speed_mps="<<rider.speed<<" lat="<<here.lat<<" lon="<<here.lon<<" returned="<<bool(site);
             if(site){
                 const auto mark=EarthGeo::Geographic(site->site-planet.center);
                 out<<" marker_lat="<<mark.lat<<" marker_lon="<<mark.lon<<" marker_alt_m="<<planet.Altitude(site->site);
