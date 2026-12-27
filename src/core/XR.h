@@ -75,6 +75,12 @@ struct XRFrame {
     std::array<LaserAfterimage,LaserAfterimageCount> laserAfterimages{};
     uint32_t laserAfterimageCount{};
     OrbitDisplay orbit;
+    struct TourSign {
+        WorldPoint origin{};
+        XMFLOAT4X4 model{};
+        std::array<XMUINT4,6> lines{}; // three rows of 32 ASCII glyphs
+        bool visible{};
+    } tourSign;
     std::array<XMFLOAT4,HandCount*2u> membraneHandPulses{};
     std::array<XMFLOAT4,MembranePassagePulseCount> membranePassagePulses{};
     std::array<XMFLOAT4,HandCount> membraneStrokeStart{},membraneStrokeEnd{};

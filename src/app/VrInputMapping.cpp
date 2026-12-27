@@ -1,4 +1,7 @@
 #include "VrInputMapping.h"
+#include "XR.h"
+#include "EarthTourWindows.h"
+#include <cstring>
 #include "SessionLaunch.h"
 #include "BuildingCampus.h"
 #include "OrbitTool.h"
@@ -99,6 +102,56 @@ void StandardVrInput::PrepareArrival(){
         "earth_arrival=begin seconds=3 vehicle=fourtrax idle=1\r\n");
 }
 
+bool StandardVrInput::ReadTourPad(const Pose& raw){
+    const auto pad=Tour::PadEdges();
+    const int x=int(bool(pad&XINPUT_GAMEPAD_DPAD_RIGHT))-int(bool(pad&XINPUT_GAMEPAD_DPAD_LEFT));
+    const int y=int(bool(pad&XINPUT_GAMEPAD_DPAD_UP))-int(bool(pad&XINPUT_GAMEPAD_DPAD_DOWN));
+    if(!x&&!y)return false;
+    selection_.Step(x,y);
+    const auto* site=selection_.Site();
+    const auto& body=building_->Territory().Body();
+    const auto head=solarPassage_.WorldHead();
+    const auto target=site?EarthGeo::Direction(site->lat,site->lon):body.Up(head);
+    const double floor=site?EarthFloor(body.center+target*Planet::Radius):0.;
+    if(!EarthInHand())solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(raw)));
+    tour_.Start(body,head,earthFlight_,target,EarthGeo::LongitudeEast(site?site->lon:0.),
+                floor,site?site->widthMetres:0.,EarthFloor(head));
+    if(!tour_.Moving())solarPassage_.SetWorldHead(tour_.Advance(body,earthFlight_,0.));
+    Tour::Narration::Say(y?selection_.Category().spoken:site?site->spoken:L"Cosmos");
+    char line[320];
+    std::snprintf(line,sizeof(line),"earth_tour group=%d slot=%d site=%s lat=%.6f lon=%.6f floor_m=%.2f agl_m=%.2f\r\n",
+        selection_.group+1,selection_.slot,site?site->title:"COSMOS",site?site->lat:0.,site?site->lon:0.,
+        floor,site?earthFlight_.TourClearance(site->widthMetres):earthFlight_.Fit());
+    DiagnosticLine(line);
+    return true;
+}
+
+void StandardVrInput::PlaceTourSign(XRFrame& frame)const{
+    auto& sign=frame.tourSign;
+    sign={};
+    if(!tour_.active||tour_.Moving())return;
+    const auto& category=selection_.Category();
+    const auto* site=selection_.Site();
+    char header[33];
+    std::snprintf(header,sizeof(header),"%d  %s  %d",selection_.group+1,category.title,selection_.slot);
+    const char* rows[]={header,site?site->title:"COSMOS",site?site->region:"GAUCHE   LIEUX   DROITE"};
+    for(unsigned i=0;i<3;++i){
+        const auto n=std::min<size_t>(32,std::strlen(rows[i]));
+        auto* row=reinterpret_cast<unsigned char*>(sign.lines.data()+2*i);
+        std::memcpy(row+(32-n)/2,rows[i],n);
+    }
+    // Same orbital basis as the gloves, independent of head rotation.
+    const auto view=XMMatrixRotationX(XM_PIDIV2)*XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
+    const float depth=float(PedestrianEyeHeight);
+    const float extent=float(earthFlight_.GloveSide(depth));
+    const auto offset=TransformDirection({0,-extent*.5f,depth},view);
+    sign.origin=EarthHead()+WorldPoint{offset.x,offset.y,offset.z};
+    auto model=XMMatrixScaling(extent,extent,extent)*view;
+    model.r[3]=XMVectorSet(float(sign.origin.x),float(sign.origin.y),float(sign.origin.z),1.f);
+    XMStoreFloat4x4(&sign.model,model);
+    sign.visible=true;
+}
+
 void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){
     const auto& a=StandardVrActions();
     const auto local=XMMatrixRotationY(-earthFlight_.Heading())*XMMatrixRotationX(-earthFlight_.NeutralPitch());
@@ -113,6 +166,7 @@ void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){
     const auto n=TransformDirection({0,0,1},tangent);
     const auto next=earthFlight_.Manipulate(building_->Territory().Body(),solarPassage_.WorldHead(),
         {r.x,r.y,r.z},{n.x,n.y,n.z},hands,elapsed,[this](WorldPoint p){return EarthFloor(p);});
+    if(earthFlight_.HoldingGlobe())tour_.active=false;
     solarPassage_.SetWorldHead(next);
     solarPassage_.RebaseHeading(float(earthFlight_.Twist()));
     if(input.Vector(a.move).y>0.){
@@ -121,6 +175,7 @@ void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){
     }
     if(!EarthInHand()){
         building_->ResetVrBody();
+        tour_.active=false;
         DiagnosticLine("earth_flight=return forward=down\r\n");
     }
 }
@@ -302,7 +357,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
     const auto move=input.Vector(StandardVrActions().move);
     if(move.x==0.f&&move.y==0.f)solarEntryBrake_=false;
     const bool earth=EarthFreeRoam()&&building_&&!buildingGravity_&&!aboard&&!benchmarkForward_&&!lodTour_;
-    if(!earth)earthFlight_.Reset();
+    if(!earth){tour_.active=false;earthFlight_.Reset();}
     bool framed=false;
     if(raw){
         const double elapsed=input.solarTime-lastSolarTime_;
@@ -329,6 +384,9 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             if(orbit_)orbit_->Suspend();
             framed=true;
             ++trackingRevision_;
+        }else if(continuous&&earth&&tour_.Moving()){
+            solarPassage_.SetWorldHead(tour_.Advance(building_->Territory().Body(),earthFlight_,elapsed));
+            locomotionTime_=input.targetDisplayTime;
         }else if(continuous&&earthFlight_.Landing()){
             // The route owns locomotion. OpenXR still applies the live head
             // orientation and the stereo eye offsets on the descending rig.
@@ -654,9 +712,12 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     }
     // Menu is handled after XR input mapping; apply the request at the
     // beginning of the next valid frame before any seat/climbing owns the rig.
-    if((respawnPending_||globeRequested_)&&raw&&input.focused){
+    const bool visit=tourEnabled_&&raw&&input.focused&&anchored_&&building_&&!globeStartPending_&&
+        !respawnPending_&&!globeRequested_&&earthFlight_.Fit()>0.&&ReadTourPad(*raw);
+    if((respawnPending_||globeRequested_||visit)&&raw&&input.focused){
+        if(!visit)tour_.active=false;
         if(shuttle_)shuttle_->ReleaseForRespawn();
-        if(vehicles_)vehicles_->ReleaseForRespawn(globeRequested_);
+        if(vehicles_)vehicles_->ReleaseForRespawn(globeRequested_||visit);
         pc_={};pc_.waitRelease=true;
         climbing_.ReleaseForRespawn();
         shuttleSeatTransition_=shuttleReturn_=shuttleCancel_=false;
@@ -665,7 +726,10 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         if(building_)building_->ResetVrBody();
         if(orbit_){orbit_->Suspend();orbit_->SetOrganicContext(false);}
         const bool globe=globeRequested_;
-        if(globe){
+        if(visit){
+            buildingGravity_=landingRelease_=false;
+            ++trackingRevision_;
+        }else if(globe){
             earthFlight_.Reset();
             globeStartPending_=true;globeRequested_=false;
             landingRelease_=false;buildingGravity_=false;
@@ -680,7 +744,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         }
         input.controlContext=ControlContext::Pedestrian;input.crossingCount=0;
         SolarFrame(input,raw,trackingToWorld,{},false,false,0);
-        DiagnosticLine("beta_menu=respawn master_spawn\\r\\n");
+        if(!visit)DiagnosticLine("beta_menu=respawn master_spawn\\r\\n");
         return false;
     }
     if(tubeEnabled_){

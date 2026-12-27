@@ -2470,6 +2470,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaMugGun> mugGun;
     auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
     const bool planetaryProjector=betaMode&&EarthFreeRoam()&&!automated&&!mg2Review&&!planetBenchmark;
+    mappings.EnableTourPad(planetaryProjector);
     if(soilProjector||planetaryProjector)orbit.EnableSoilProjector();
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
@@ -3190,6 +3191,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             }
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
             if(mappings.EarthInHand()&&!frame.input.pauseFrame){
+                mappings.PlaceTourSign(frame);
                 mappings.PlaceEarthGloves(frame.glovePoses,frame.gloveLow);
                 frame.earthInHand=true;
                 frame.rightTool=RightHandTool::Empty;

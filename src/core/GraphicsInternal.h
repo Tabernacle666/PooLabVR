@@ -765,9 +765,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         uint32_t firstIndex{},indexCount{};
     };
     struct VrViewModelDraws {
-        D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{},spectatorOrbit{};
+        D3D12_GPU_VIRTUAL_ADDRESS left{},right{},orbit{},spectatorOrbit{},tourSign{};
         RightHandTool rightTool{RightHandTool::Empty};
-        explicit operator bool()const{return left||right||orbit;}
+        explicit operator bool()const{return left||right||orbit||tourSign;}
     };
     struct PhosphorOrbitGpu {
         ComPtr<ID3D12Resource> vertices,indices;

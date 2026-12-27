@@ -258,6 +258,11 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?WorldPoint{p.x,p.y,p.z}:gloveOrigin(1));
         constants.gpuTiming.y=0.f;
     }
+    if(xr.earthInHand&&xr.tourSign.visible){
+        OrbitConstants board{};
+        board.buildingText=xr.tourSign.lines;
+        result.tourSign=write(XMLoadFloat4x4(&xr.tourSign.model),board,xr.tourSign.origin);
+    }
     if((!left||xr.earthInHand)&&spectator.mode!=2u)return result;
 
     const auto& hud=frame.constants->hud;
@@ -329,6 +334,8 @@ void Graphics::Impl::DrawVrViewModels(ID3D12GraphicsCommandList7* list,const VrV
     const auto& right=models.rightTool==RightHandTool::Basalt?phosphorOrbit.basalt:
         models.rightTool==RightHandTool::Scoria?phosphorOrbit.scoria:phosphorOrbit.rightGlove;
     draw(models.right,right);
+    // UINT_MAX selects the procedural six-vertex tourist sign.
+    draw(models.tourSign,{UINT_MAX,6u});
     if(!models.orbit)return;
     draw(models.orbit,{0,phosphorOrbit.opaqueIndexCount});
     list->SetPipelineState(phosphorOrbit.glassPSO.Get());

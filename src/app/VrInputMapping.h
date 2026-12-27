@@ -1,7 +1,7 @@
 #pragma once
 #include "InputSystem.h"
 #include "SolarPassage.h"
-#include "EarthFlight.h"
+#include "EarthTour.h"
 #include "OrganicTube.h"
 #include "TreeClimbing.h"
 #include "BuildingSession.h"
@@ -25,7 +25,12 @@ class OrbitTool;
 class BuildingCampus;
 class ShuttlePilot;
 class BetaVehicleManager;
+struct XRFrame;
 class StandardVrInput {
+    Tour::Selection selection_;
+    Tour::Route tour_;
+    bool tourEnabled_{};
+    bool ReadTourPad(const Pose& raw);
     LocomotionSettings locomotion_;
     OrbitTool* orbit_{};
     BuildingCampus* building_{};
@@ -124,6 +129,8 @@ public:
     void ApplyClimbingGloves(std::array<std::optional<Pose>,HandCount>& gloves)const{climbing_.ApplyGloves(gloves);}
     template<class Eyes>
     void SetEarthFov(const Eyes& eyes,unsigned count){earthFlight_.SetFov(eyes,count);}
+    void EnableTourPad(bool enabled){tourEnabled_=enabled;}
+    void PlaceTourSign(XRFrame&)const;
     WorldPoint EarthHead()const{return solarPassage_.WorldHead();}
     bool EarthInHand()const{return earthFlight_.Active();}
     void PlaceEarthGloves(std::array<std::optional<Pose>,HandCount>& gloves,
@@ -132,6 +139,7 @@ public:
     bool GlobeMenuActive()const{return globeRequested_||globeStartPending_||(EarthInHand()&&!earthFlight_.Landing());}
     void RequestRespawn(const Pose& pose)noexcept{respawnPending_=pose;}
     void SetInitialPose(const Pose& pose)noexcept{
+        tour_.active=false;
         earthFlight_.Reset();
         initialPose_=pose;initialPosePending_=anchorPending_=true;
     }

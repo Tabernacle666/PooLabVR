@@ -73,6 +73,15 @@ float2 Rotate(float2 p,float2 direction){
 }
 
 OrbitFragment PhosphorOrbitVertex(uint vertexId : SV_VertexID, uint view : SV_ViewID) {
+    [branch] if(firstIndex==0xffffffffu){
+        OrbitFragment board=(OrbitFragment)0;
+        board.uv=float2(vertexId==1u||vertexId==4u||vertexId==5u?1.f:0.f,
+                        vertexId==2u||vertexId==3u||vertexId==5u?1.f:0.f);
+        board.position=mul(float4(board.uv.x-.5f,(.5f-board.uv.y)*.2f,0,1),viewProjection[view]);
+        board.surface=0xffffffffu;
+        board.view=view;
+        return board;
+    }
     StructuredBuffer<VertexData> vertices = ResourceDescriptorHeap[vertexDescriptor];
     StructuredBuffer<uint> indices = ResourceDescriptorHeap[indexDescriptor];
     const VertexData vertex = vertices[indices[firstIndex + vertexId]];
@@ -772,6 +781,19 @@ float PointerGlow(float3 at,float3 normal){
 }
 
 float4 PhosphorOrbitPixel(OrbitFragment i) : SV_Target0 {
+    [branch] if(i.surface==0xffffffffu){
+        // Three rows of two 16-character words in the existing 5x7 font.
+        float2 p=i.uv*float2(200,40);
+        float edge=min(min(p.x,200-p.x),min(p.y,40-p.y));
+        float3 cream=float3(1,.91,.68);
+        if(edge<1)return float4(cream,1);
+        uint row=min(2u,uint(p.y/13));
+        float2 q=p-float2(4,4+13*row);
+        float ink=max(Word(q,float2(0,0),buildingText[2*row],1),
+                      Word(q,float2(96,0),buildingText[2*row+1],1));
+        float3 paper=row==1u?float3(.23,.068,.02):float3(.025,.067,.056);
+        return float4(lerp(paper,row==1u?float3(1,1,1):cream,ink),1);
+    }
     [branch] if(i.surface==2u)return float4(Hologram(i.uv),1.f);
     const float3 n=normalize(i.normal);
     const float3 view=normalize(localEye[i.view].xyz-i.local);

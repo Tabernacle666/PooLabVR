@@ -68,6 +68,15 @@ public:
         if(previousPitch>=Nadir||pitch_<=previousPitch)return 0.f;
         return CenterOn(front,(pitch_-previousPitch)/(Nadir-previousPitch));
     }
+    bool HoldingGlobe()const{return mode_==Mode::Held;}
+    double TourClearance(double span)const{return std::max(eyeHeight_,span/(2.*std::tan(half_)));}
+    void BeginTour(){
+        Interrupt();
+        mode_=Mode::OpenHands;
+        returning_=radial_=false;
+        time_=twist_=returnHeight_=0.;
+    }
+    void TourPitch(double angle){pitch_=angle;}
     double Fit()const{return fit_;}
     double Exit()const{return exit_;}
     double Reach(unsigned i)const{return reach_[i];}
