@@ -10,7 +10,7 @@ constexpr double FourTraxReduction(AtcGear gear){
     return (65./27.)*(19./13.)*(35./9.)*ratios[static_cast<unsigned>(gear)];
 }
 inline AtcSoilSetup FourTraxSoilSetup(){
-    AtcSoilSetup s{};s.fourWheel=true;s.massKg=385.;s.wheelRadiusM=.3048;s.frontRadiusM=.2921;
+    AtcSoilSetup s{};s.fourWheel=true;s.massKg=325.;s.wheelRadiusM=.3048;s.frontRadiusM=.2921;
     s.frontOffsetM=.619;s.rearOffsetM=-.619;s.frontTrackM=s.rearTrackM=.84;
     s.frontWidthM=.2032;s.rearWidthM=.2286;s.frontLoadFraction=.48;
     s.frontInertia=2.0;s.rearInertia=2.4;s.pitchInertia=145.;s.rollInertia=100.;s.yawInertia=145.;
