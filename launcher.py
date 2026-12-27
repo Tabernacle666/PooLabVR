@@ -1,10 +1,12 @@
 """OASIS • Centre de développement"""
 import ctypes as ct
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 import json
 import os
 import queue
 import sys
+import time
 import tkinter as tk
 from tkinter import messagebox
 import workshops as ws
@@ -74,6 +76,12 @@ class Launcher:
         self.lag = None
         self.restart = self.closing = False
         self.scanning = False
+        self.hover = None
+        self.sync_note = ''
+        self.started = {}
+        self.failures = {}
+        self.touched = set()
+        self.targets = {}
         self.pads = Pads()
         self.material = self.profile = 0
         self.cursor = 'solo'
@@ -160,6 +168,9 @@ class Launcher:
         self.status = tk.Label(self.body, bg=INK, fg=PAPER, anchor='w', justify='left',
                                font=('Segoe UI', -16), height=2)
         self.status.pack(side='bottom', fill='x')
+        self.activity = tk.Label(self.body, width=1, bg='#102638', fg=GOLD, anchor='w', padx=6,
+                                 font=('Segoe UI', -15, 'bold'))
+        self.activity.pack(side='bottom', fill='x')
         self.view = tk.Canvas(self.body, bg=INK, highlightthickness=0, height=1, width=1)
         self.view.pack(fill='both', expand=True)
         self.scroll = tk.Scrollbar(self.body, command=self.view.yview)
@@ -180,6 +191,7 @@ class Launcher:
             root.bind('<'+name+'>', lambda _, d=delta: self.move(d))
         self.refresh()
         self.tick()
+        self.clock()
         root.after(120000, self.periodic)
 
     def show_titles(self):
@@ -250,7 +262,50 @@ class Launcher:
                       bg=PANEL, fg=PAPER, activebackground=MINT, activeforeground=INK,
                       disabledforeground='#b9cedb', command=lambda: self.invoke(key))
         self.buttons[key] = b
+        b.bind('<Enter>', lambda _: self.point(key))
+        b.bind('<Leave>', lambda _: self.point(None))
         return b
+
+    def point(self, key):
+        previous, self.hover = self.hover, key
+        self.paint({k for k in (previous, key) if k in self.visible})
+        self.show_activity()
+
+    def clock(self):
+        self.show_activity()
+        self.root.after(250, self.clock)
+
+    def show_activity(self):
+        now = time.monotonic()
+        notes = []
+        if self.hover in self.buttons:
+            key = self.hover.removeprefix('pull:')
+            branch = ws.FLAT if key in ('solo','split') else key
+            state = self.states.get(branch)
+            error = self.failures.get(branch) or (state.error if state else '')
+            label = self.buttons[self.hover]['text'].replace('\n', ' ')
+            if state:
+                label = team(branch) + ' · ' + label
+            if error:
+                label += ' · ' + error.replace('\n', ' ')[-85:]
+            elif self.buttons[self.hover]['state'] == 'disabled' and branch not in self.busy:
+                if state and self.hover.startswith('pull:') and not state.next_commit:
+                    label += ' · Aucun commit à tirer'
+                elif self.active:
+                    label += ' · ' + team(self.active) + ' en cours'
+                elif self.scanning:
+                    label += ' · Synchronisation en cours'
+                else:
+                    label += ' · Indisponible'
+            notes.append(label)
+        for key, action in self.busy.items():
+            elapsed = int(now - self.started.setdefault(key, now))
+            notes.append(f'{team(key)} · {action} {elapsed}s')
+        if self.scanning:
+            notes.append(f'{self.sync_note} · {now-self.sync_start:.1f}s')
+        elif self.sync_note:
+            notes.append(self.sync_note)
+        self.activity.config(text='     |     '.join(notes))
 
     def labels(self, branch):
         state = self.states.get(branch)
@@ -286,6 +341,7 @@ class Launcher:
         profiles = ('Complet', 'Sans immeuble', 'Sans arbres', 'Sans végétation', 'Terrain et véhicules')
         self.settings.config(text=f'Solo et Split · Manette requise      X   {mats[self.material]}      Y   {profiles[self.profile]}      Start   Mode en jeu')
         pages, reserve = paginate(self.states, self.parked, self.rows*3, self.plays)
+        self.has_reserve = bool(reserve)
         self.last = len(pages)-1
         self.page = self.last if self.on_reserve and reserve else min(self.page, self.last)
         self.on_reserve = bool(reserve) and self.page == self.last
@@ -324,7 +380,9 @@ class Launcher:
                     self.buttons[k].pack(side='left', expand=True, fill='both', padx=1)
             tile, title = self.tiles[key]
             local, remote, lag = self.labels(key)
-            title.config(text=f'{team(key)}   ·   Retard {lag}')
+            problem = key in self.failures or self.states[key].error
+            tag = 'Échec · ' if problem else ''
+            title.config(text=f'{tag}{team(key)}   ·   Retard {lag}', fg='#ffadad' if problem else MINT)
             size = min(21, max(16, width//60), max(16, extent//rows//5))
             for k, label in ((key, local), ('pull:'+key, remote)):
                 self.buttons[k].config(text=label.replace(' #', '\n#'), font=('Segoe UI', -size, 'bold'))
@@ -338,13 +396,20 @@ class Launcher:
         self.visible.extend(['pull:solo', 'pull:split', 'pull:'+ws.MAIN])
         if self.cursor not in self.visible:
             self.cursor = cards[0] if cards else 'solo'
-        for key in self.visible:
+        self.started = {k:v for k,v in self.started.items() if k in self.busy}
+        if self.hover not in self.visible:
+            self.hover = None
+        self.paint()
+        self.show_activity()
+
+    def paint(self, keys=None):
+        for key in (self.visible if keys is None else keys):
             base = key.removeprefix('pull:')
             branch = ws.FLAT if base in ('solo', 'split') else base
             disabled = False
             if branch in (ws.MAIN, ws.FLAT) or branch in self.states:
                 state = self.states.get(branch)
-                disabled = (not state or self.scanning or branch in self.busy
+                disabled = (not state or branch in self.busy
                             or (not state.next_commit if key.startswith('pull:') else
                                 self.active is not None and state.action == 'Jouer'))
             elif key in ('quest','rubin','museum','voxel','race-report'):
@@ -354,7 +419,7 @@ class Launcher:
             elif key in ('prev','next'):
                 disabled = not self.last
             elif key == 'park':
-                disabled = not reserve or not self.last
+                disabled = not self.has_reserve or not self.last
             elif key in ('update','refresh'):
                 disabled = self.scanning or bool(self.busy)
             disabled = disabled or 'update' in self.busy
@@ -362,8 +427,19 @@ class Launcher:
                       'museum':'#352e53','voxel':'#352e53','race-report':'#352e53','usb-log':'#352e53'}.get(key,PANEL)
             if key.startswith('pull:'):
                 accent = '#493b25'
+            running = branch in self.busy and (key.startswith('pull:') == (self.busy[branch] == 'Pull…'))
+            if branch in self.failures or (branch in self.states and self.states[branch].error):
+                accent = '#853648'
+            if running:
+                accent = '#995607'
             selected = self.cursor == key and not disabled
-            self.buttons[key].config(bg=MINT if selected else accent, fg=INK if selected else PAPER,
+            color = MINT if selected else accent
+            if key == self.hover and not running:
+                color = '#405263' if disabled else GOLD
+            self.buttons[key].config(bg=color, fg=INK if color in (MINT, GOLD) else PAPER,
+                                     activebackground=GOLD, activeforeground=INK,
+                                     disabledforeground=PAPER if running else '#b9cedb',
+                                     cursor='hand2' if not disabled else 'arrow',
                                      state='disabled' if disabled else 'normal')
 
     def submit(self, job, done):
@@ -379,42 +455,94 @@ class Launcher:
         if self.scanning or self.busy:
             return
         self.scanning = True
-        self.status.config(text='Vérification des branches…')
+        self.sync_start = time.monotonic()
+        self.sync_note = 'Lecture locale'
+        self.local_elapsed = None
+        self.failures.clear()
+        self.status.config(text='A  Choisir     B  Quitter     F5  Actualiser     Clic droit / P / RB  Changer le mandat')
+        self.touched.clear()
+        self.targets.clear()
+        previous = self.states.copy()
         self.draw()
+
+        def publish(data):
+            fresh, stage = data
+            for key in self.touched:
+                if key in self.states:
+                    fresh[key] = self.states[key]
+            changed = self.states != fresh
+            self.states = fresh
+            self.sync_note = stage
+            if changed and self.scanning:
+                self.draw()
+            else:
+                self.show_activity()
+            if self.local_elapsed is None:
+                self.local_elapsed = time.monotonic() - self.sync_start
+
         def scan():
-            teams = ws.catalog()
-            if not teams:
+            paths = ws.local_heads()
+            refs = ws.remote_refs()
+            refs.pop(quest.BRANCH, None)
+            local = ws.snapshot(refs, paths, previous)
+            self.events.put((publish, (local.copy(), 'Git · réseau')))
+            if self.closing:
+                return
+            ws.sync_refs()
+            refs = ws.remote_refs()
+            if not refs:
                 raise RuntimeError('Aucune équipe trouvée')
-            target = teams.pop(quest.BRANCH, (None, None))[1]
+            target = refs.pop(quest.BRANCH, None)
+            changes = {k:v for k,v in refs.items() if k not in local or local[k].target != v}
+            fresh = {k:v for k,v in local.items() if k in refs}
+            if changes:
+                self.events.put((publish, (local.copy(), f'Git · {len(changes)} branche(s) modifiée(s)')))
+                fresh.update(ws.snapshot(changes, paths, local))
             version = ''
             if target:
                 try:
                     version = quest.revision(target)
                 except (RuntimeError, OSError):
                     pass
-            fresh = {}
-            # A single worker owns the full scan. User-triggered builds keep their pool.
-            for key, (path, rev) in teams.items():
-                if self.closing:
-                    break
-                try:
-                    fresh[key] = ws.inspect(key, path, rev)
-                except Exception as exc:
-                    fresh[key] = ws.State(path, rev, None, 'Bloqué', str(exc))
-            return fresh, ws.launcher_lag(), target, version
+            return fresh, ws.launcher_lag(), target, version, len(changes)
 
         def complete(f):
             self.scanning = False
+            if self.closing:
+                return
+            elapsed = time.monotonic() - self.sync_start
             if f.exception():
+                self.sync_note = f'Synchro échouée · {elapsed:.2f}s · données locales'
                 self.status.config(text=str(f.exception())[-180:])
             else:
-                self.states, self.lag, target, self.quest_version = f.result()
+                fresh, self.lag, target, self.quest_version, count = f.result()
                 if target != self.quest_target:
                     self.quest_label = 'Mise à jour USB' if self.quest_sent and self.quest_sent != target else ''
                 self.quest_target = target
-                self.status.config(text='A  Choisir     B  Quitter     F5  Actualiser     Clic droit / P / RB  Changer le mandat')
+                self.targets = {k:state.target for k,state in fresh.items()}
+                publish((fresh, f'Local {self.local_elapsed*1000:.0f} ms · Synchro {elapsed:.2f} s · {count} modifiée(s)'))
+                for key in self.touched:
+                    self.reconcile(key)
             self.draw()
         self.submit(scan, complete)
+
+    def reconcile(self, key):
+        # A local click and a fetch can finish in either order. Recompute only
+        # this branch, using the new local HEAD and the latest remote tip.
+        current = self.states.get(key)
+        target = self.targets.get(key)
+        if not current or not target or target == current.target or key in self.busy or self.scanning:
+            return
+
+        def finish(f):
+            if self.states.get(key) is current and key not in self.busy and self.targets.get(key) == target:
+                if f.exception():
+                    self.failures[key] = str(f.exception())
+                else:
+                    self.states[key] = f.result()
+                self.draw()
+
+        self.submit(lambda: ws.inspect(key, current.path, target), finish)
 
     def update_launcher(self):
         def stage(name):
@@ -566,6 +694,9 @@ class Launcher:
         if state.error:
             self.status.config(text=state.error[-180:])
             return
+        if self.scanning:
+            self.touched.add(key)
+        self.failures.pop(key, None)
         action = 'Pull' if pulling else state.action
         play = action == 'Jouer'
         choice = None
@@ -596,7 +727,10 @@ class Launcher:
             if play:
                 self.active = None
             if f.exception():
-                self.status.config(text=f'{team(key)} · {str(f.exception())[-165:]}')
+                self.failures[key] = str(f.exception())
+                if isinstance(f.exception(), ws.InvalidBuild):
+                    self.states[key] = replace(state, action='Compiler')
+                self.status.config(text=f'Échec · {team(key)} · {str(f.exception())[-165:]}')
                 if play and key == ws.FLAT:
                     messagebox.showerror('OASIS · Flat', str(f.exception()), parent=self.root)
             else:
@@ -607,7 +741,8 @@ class Launcher:
                     pages, _ = paginate(self.states, self.parked, self.rows*3, self.plays)
                     if self.cursor == key:
                         self.page = next(i for i, page in enumerate(pages) if key in page)
-                self.status.config(text=f'{team(key)} · {state.path}')
+                self.status.config(text=f'{team(key)} · {action} terminé · {state.path}')
+            self.reconcile(key)
             self.draw()
         self.progress(key, action)
         self.submit(work, done)

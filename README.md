@@ -12,9 +12,19 @@ Sur une équipe VR, clic droit, P ou RB à la manette bascule son mandat.
 à la barre de défilement ou à la manette. Les équipes y restent utilisables.
 Les préférences sont locales à cette installation dans `.oasis-local/dashboard.json`.
 
-F5 et le contrôle périodique inspectent une seule équipe à la fois en arrière-plan.
-La vérification SHA-256 est réutilisée pour l’affichage si les métadonnées du binaire
-restent identiques. Jouer vérifie à nouveau le fichier complet.
+Au survol, le bouton passe au jaune et la barre du bas précise son action.
+Le vert indique la sélection à la manette ou au clavier, l’orange une tâche en cours
+et le rouge une erreur. La barre affiche aussi le temps écoulé et l’étape de synchro.
+
+F5 et le contrôle périodique affichent d’abord les révisions locales et les dernières
+cibles connues. Les commandes des équipes restent accessibles pendant la requête
+réseau commune. **Local** mesure le délai jusqu’à la mise à disposition des données
+locales, **Synchro** la durée totale. En cas d’échec réseau, les cartes locales restent
+disponibles. Le compteur de changements concerne les cibles détectées par le fetch.
+
+L’aperçu utilise les références Git et les métadonnées de compilation. Les commandes
+vérifient la branche, les modifications suivies et l’origine avant d’agir. Jouer vérifie
+aussi le SHA-256 complet et propose Compiler si l’exécutable ne correspond plus.
 
 Dans OASIS-INTEGRATION, ouvrir `run.bat` avec Git et Python 3.10+ (Tk)
 sous Windows 10 ou 11. `pull_compile_run.bat` actualise aussi le lanceur

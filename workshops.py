@@ -1,5 +1,6 @@
 """OASIS worktrees. No window calls here. All operations run on workers."""
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -92,33 +93,87 @@ def update_launcher(progress):
                            invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
 
 
-def catalog():
-    # Some installations only track main and a fixed list of old workshops.
-    git(ROOT, 'fetch', '--no-tags', '--no-write-fetch-head', '--prune', '--refmap=',
-        'origin', '+refs/heads/main:refs/remotes/origin/main',
+def sync_refs():
+    # One network operation for all teams. Do not run maintenance on UI refresh.
+    git(ROOT, 'fetch', '--no-auto-maintenance', '--no-tags', '--no-write-fetch-head',
+        '--prune', '--refmap=', 'origin', '+refs/heads/main:refs/remotes/origin/main',
         '+refs/heads/team/*:refs/remotes/origin/team/*', LAUNCHER_REF)
+
+
+def remote_refs():
+    lines = git(ROOT, 'for-each-ref', '--format=%(refname:strip=3) %(objectname)',
+                'refs/remotes/origin/main', 'refs/remotes/origin/team/')
+    return {k:v for k,v in (line.split() for line in lines.splitlines()) if VALID.fullmatch(k)}
+
+
+@lru_cache(maxsize=1)
+def sibling_repos(parent, directory_stamp):
+    # Only re-enumerate siblings when the parent directory changes.
+    with os.scandir(parent) as entries:
+        return tuple(Path(e.path) for e in entries
+                     if e.name[:6].upper() == 'OASIS-' and e.is_dir()
+                     and os.path.exists(os.path.join(e.path, '.git')) and Path(e.path) != ROOT)
+
+
+def local_heads():
     paths = {}
     for line in git(ROOT, 'worktree', 'list', '--porcelain', '-z').split('\0'):
         if line.startswith('worktree '):
             folder = Path(line[9:])
+            head = ''
+        elif line.startswith('HEAD '):
+            head = line[5:]
         elif line.startswith('branch refs/heads/'):
             branch = line.removeprefix('branch refs/heads/')
             if VALID.fullmatch(branch):
-                paths[branch] = folder
-    # Include independent clones and worktrees with nonstandard directory names.
-    for folder in ROOT.parent.glob('OASIS-*'):
-        if (folder / '.git').exists() and folder not in paths.values() and folder != ROOT:
-            try:
-                paths.setdefault(git(folder, 'branch', '--show-current'), folder)
-            except RuntimeError:
+                paths[branch] = folder, head
+    known = {path for path, _ in paths.values()}
+    for folder in sibling_repos(ROOT.parent, stamp(ROOT.parent)):
+        if folder in known:
+            continue
+        # Independent clones normally have loose refs. Let Git handle packed
+        # refs, linked worktrees and nonstandard ref storage.
+        repo = folder / '.git'
+        try:
+            ref = (repo / 'HEAD').read_text().strip()
+            branch = ref.removeprefix('ref: refs/heads/')
+            if not VALID.fullmatch(branch):
                 continue
-    refs = git(ROOT, 'for-each-ref', '--format=%(refname:strip=3) %(objectname)',
-               'refs/remotes/origin/main', 'refs/remotes/origin/team/')
-    result = {}
-    for line in refs.splitlines():
-        branch, revision = line.split()
+            head = (repo / 'refs/heads' / branch).read_text().strip()
+            if not re.fullmatch('[a-f0-9]{40,64}', head):
+                raise ValueError
+        except (OSError, ValueError):
+            try:
+                branch = git(folder, 'branch', '--show-current')
+                head = git(folder, 'rev-parse', 'HEAD')
+            except (OSError, RuntimeError):
+                continue
         if VALID.fullmatch(branch):
-            result[branch] = (paths.get(branch, ROOT.parent / ('OASIS-' + branch.removeprefix('team/').upper())), revision)
+            paths.setdefault(branch, (folder, head))
+    return paths
+
+
+def snapshot(refs, paths, previous):
+    result = {}
+    for key, target in refs.items():
+        path, head = paths.get(key, (ROOT.parent / ('OASIS-' + key.removeprefix('team/').upper()), ''))
+        old = previous.get(key)
+        try:
+            if not head:
+                if path.exists():
+                    raise RuntimeError(f'Dossier occupé ou branche différente · {path}')
+                state = State(path, target, None, 'Installer')
+            elif not (path / '.git').exists():
+                raise RuntimeError(f'Copie manquante · {path}')
+            else:
+                signature = build_signature(path)
+                if old and (old.target, old.head, old.path, old.signature) == (target, head, path, signature) and not old.error:
+                    state = old
+                else:
+                    state = describe(path, target, head, signature)
+            result[key] = state
+        except Exception as exc:
+            result[key] = State(path, target, None, 'Bloqué', str(exc))
     return result
 
 
@@ -131,6 +186,7 @@ class State:
     error: str = ''
     head: str = ''
     next_commit: str = ''
+    signature: tuple = ()
 
 
 def binary(path):
@@ -149,25 +205,24 @@ def identity(path):
     return binary(path).with_name('OASIS.session-revision.json')
 
 
-# Cache only for the dashboard. execute() always verifies the actual bytes.
-_scan_hashes = {}
-
-
-def scan_digest(exe):
-    info = exe.stat()
-    signature = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-    previous = _scan_hashes.get(exe)
-    if previous and previous[0] == signature:
-        return previous[1]
-    value = digest(exe)
-    _scan_hashes[exe] = (signature, value)
-    return value
+def build_signature(path):
+    def info(file):
+        try:
+            st = file.stat()
+            return st.st_mtime_ns, st.st_size, st.st_ino
+        except OSError:
+            return None
+    return info(identity(path)), info(binary(path))
 
 
 def ready(path, head, *, scanning=False):
     try:
         meta = json.loads(identity(path).read_text('utf-8-sig'))
-        return meta['revision'] == head and meta['sha256'].lower() == (scan_digest if scanning else digest)(binary(path))
+        if meta['revision'] != head or not binary(path).is_file():
+            return False
+        # A card is a preview. Never trust the preview to start a process.
+        checksum = meta['sha256'].lower()
+        return bool(re.fullmatch('[a-f0-9]{64}', checksum)) if scanning else checksum == digest(binary(path))
     except (OSError, KeyError, ValueError, TypeError, AttributeError):
         return False
 
@@ -181,16 +236,17 @@ def inspect(branch, path, target):
     if git(path, 'remote', 'get-url', 'origin') != git(ROOT, 'remote', 'get-url', 'origin'):
         raise RuntimeError(f'Origine différente · {path}')
     head = git(path, 'rev-parse', 'HEAD')
+    return describe(path, target, head, build_signature(path))
+
+
+def describe(path, target, head, signature):
     action = 'Jouer' if ready(path, head, scanning=True) else 'Compiler'
     if head == target:
-        return State(path, target, 0, action, head=head)
-    try:
-        git(path, 'cat-file', '-e', target + '^{commit}')
-    except RuntimeError:
-        git(path, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', 'refs/heads/' + branch)
+        return State(path, target, 0, action, head=head, signature=signature)
+    # The central repo already has the remote history, even for separate clones.
     # Count playable steps, keeping a merge and its side history together.
     span = head + '..' + target
-    rows = git(path, 'rev-list', '--ancestry-path', '--parents', span).splitlines()
+    rows = git(ROOT, 'rev-list', '--ancestry-path', '--parents', span).splitlines()
     parents = {}
     for row in rows:
         commit, *links = row.split()
@@ -202,7 +258,7 @@ def inspect(branch, path, target):
     while current != head:
         steps.append(current)
         current = next(p for p in parents[current] if p == head or p in parents)
-    return State(path, target, len(steps), action, head=head, next_commit=steps[-1])
+    return State(path, target, len(steps), action, head=head, next_commit=steps[-1], signature=signature)
 
 
 def advance(branch, state):
@@ -218,7 +274,11 @@ def advance(branch, state):
     validate(branch, state)
     if not target or target == state.head:
         raise RuntimeError('Aucun commit à tirer')
-    # The fetch was done during discovery. Only advance to that exact revision.
+    try:
+        git(path, 'cat-file', '-e', target + '^{commit}')
+    except RuntimeError:
+        git(path, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', 'refs/heads/' + branch)
+        validate(branch, state)
     git(path, 'merge', '--ff-only', target)
     if git(path, 'rev-parse', 'HEAD') != target:
         raise RuntimeError(f'Révision locale différente · {path}')
@@ -226,6 +286,8 @@ def advance(branch, state):
 
 def validate(branch, state):
     check(state.path, branch)
+    if git(state.path, 'remote', 'get-url', 'origin') != git(ROOT, 'remote', 'get-url', 'origin'):
+        raise RuntimeError(f'Origine différente · {state.path}')
     if git(state.path, 'rev-parse', 'HEAD') != state.head:
         raise RuntimeError('Révision modifiée, actualiser les équipes')
 
@@ -289,6 +351,10 @@ def run_flat(command, options, path, log, progress):
         raise RuntimeError(f'{reason}\n{detail}\n{log}')
 
 
+class InvalidBuild(RuntimeError):
+    pass
+
+
 def execute(branch, state, playing, choice=None, progress=None):
     validate(branch, state)
     path = state.path
@@ -297,7 +363,7 @@ def execute(branch, state, playing, choice=None, progress=None):
         env.pop(key, None)
     if playing:
         if not ready(path, state.head):
-            raise RuntimeError('Exécutable à recompiler')
+            raise InvalidBuild('Exécutable à recompiler')
         if branch == FLAT:
             env['OASIS_FLAT_CHOICE'] = str(choice)
         script = 'run.bat'

@@ -80,3 +80,71 @@ class DashboardTest(unittest.TestCase):
         pages, _ = launcher.paginate({'team/a':None, 'team/b':None, self.branch:None},
                                     {'team/b'}, 2, {'team/b':10, self.branch:2})
         self.assertEqual(pages, [[self.branch, 'team/a'], ['team/b']])
+
+    def test_snapshot_only_queries_changed_history(self):
+        tip = self.commit()
+        self.git('reset', '--hard', self.start)
+        paths = ws.local_heads()
+        self.assertEqual(paths[self.branch], (self.path, self.start))
+        refs = {self.branch: self.start}
+        with patch.object(ws, 'git', wraps=ws.git) as calls:
+            previous = ws.snapshot(refs, paths, {})
+            self.assertEqual(calls.call_count, 0)
+            refs[self.branch] = tip
+            fresh = ws.snapshot(refs, paths, previous)
+            self.assertEqual(fresh[self.branch].next_commit, tip)
+            self.assertEqual(calls.call_count, 1)
+            self.assertIs(ws.snapshot(refs, paths, fresh)[self.branch], fresh[self.branch])
+            self.assertEqual(calls.call_count, 1)
+
+    def test_preview_cannot_launch_an_invalid_binary(self):
+        exe = ws.binary(self.path)
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'wrong')
+        ws.identity(self.path).write_text(json.dumps(dict(revision=self.start, sha256='0'*64)))
+        with patch.object(ws, 'digest', side_effect=AssertionError):
+            state = ws.snapshot({self.branch:self.start}, ws.local_heads(), {})[self.branch]
+        self.assertEqual(state.action, 'Jouer')
+        with self.assertRaises(ws.InvalidBuild):
+            ws.execute(self.branch, state, True)
+
+    def test_refresh_and_click(self):
+        from concurrent.futures import Future
+        from queue import SimpleQueue
+        one, two = self.commit(), self.commit()
+        self.git('reset', '--hard', self.start)
+        ui = launcher.Launcher.__new__(launcher.Launcher)
+        ui.scanning = ui.closing = False
+        ui.states, ui.busy, ui.targets, ui.failures = {}, {}, {}, {}
+        ui.events, ui.touched = SimpleQueue(), set()
+        ui.draw = ui.show_activity = ui.status = Mock()
+        ui.quest_target = None
+        jobs = []
+        ui.submit = lambda work, done: jobs.append((work, done))
+
+        def finish():
+            work, done = jobs.pop(0)
+            future = Future()
+            future.set_result(work())
+            while not ui.events.empty():
+                callback, value = ui.events.get()
+                callback(value)
+            done(future)
+
+        def during_fetch():
+            publish, data = ui.events.get_nowait()
+            publish(data)
+            self.assertTrue(ui.scanning)
+            state = ui.states[self.branch]
+            self.assertEqual(state.next_commit, one)
+            ui.touched.add(self.branch)
+            ws.advance(self.branch, state)
+            ui.states[self.branch] = self.inspect(one)
+
+        with patch.object(ws, 'remote_refs', side_effect=[{self.branch:one}, {self.branch:two}]), \
+             patch.object(ws, 'sync_refs', side_effect=during_fetch), patch.object(ws, 'launcher_lag', return_value=0):
+            ui.refresh()
+            finish()
+            finish()
+        result = ui.states[self.branch]
+        self.assertEqual((result.head, result.next_commit, result.behind), (one, two, 1))
