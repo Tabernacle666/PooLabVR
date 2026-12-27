@@ -133,7 +133,7 @@ public:
     bool openDifferential{};
     double differentialOmega{}, resistanceN{}, gradeN{};
     double RearOffset(unsigned i)const{return i==1?-differentialOmega:differentialOmega;}
-    struct WetContact {Matter::Tangent2 point;double speed,depth;};
+    struct WetContact {Matter::Tangent2 point;double speed,depth,width;Matter::Tangent2 velocity;};
     std::array<WetContact,4> wetContacts{};
     double wakeClock{};
     std::array<double,4> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
@@ -431,7 +431,8 @@ public:
                 r=Matter::StepSoilWheel(*patch_,material_,wheel_[i],center,f.heading,
                     contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope,landingJm2);
                 tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
-                    Radius(i),contactLength,r.sinkageM,std::abs(along-peripheral)+std::abs(across),
+                    Radius(i),contactLength,patch_->FieldAt(key)==Matter::FieldMaterial::Strand?
+                        std::max(r.sinkageM,soil.bearingSetM):r.sinkageM,std::abs(along-peripheral)+std::abs(across),
                     std::abs(along),r.mudLoadN>0.);
                 // Compaction work per unit of travel.
                 rolling+=r.mudLoadN*r.sinkageM/((patch_->BearingMaterial(soil,material_).bearingExponent+1.)*contactLength);
@@ -476,8 +477,11 @@ public:
             if(water>0.){
                 const double immersion=std::clamp(water,0.,2.*Radius(i));
                 const double speed=std::hypot(wx,wz);
-                if(load>0.)wetContacts[i]={center,std::max(speed,std::abs(peripheral)),water};
-                const double drag=.5*1000.*1.1*f.width*immersion*speed;
+                if(load>0.)wetContacts[i]={center,std::max(speed,std::abs(peripheral)),water,f.width,{wx,wz}};
+                // Gameplay: discount the thin planetary film to air drag.
+                // Retain the entire wetted section for spray and displacement.
+                const double density=patch_->PlanetFilm(key)?1.18:1000.;
+                const double drag=.5*density*1.1*f.width*immersion*speed;
                 fx-=drag*wx;fz-=drag*wz;
                 moment+=f.offset.y*(-drag*wx)-f.offset.x*(-drag*wz);
             }

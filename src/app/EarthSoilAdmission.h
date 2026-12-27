@@ -75,6 +75,7 @@ public:
         uint8_t biome{};
         EarthFacies facies{};
         FourTraxPrint::Image print;
+        bool retireFilm{};
         Matter::Tangent2 Local(WorldPoint p)const{
             const auto q=p-center;const double scale=Planet::Radius/Dot(q,up);
             return {Dot(q,east)*scale+Side*.5,Dot(q,north)*scale+Side*.5};
@@ -175,6 +176,12 @@ public:
         }
         std::map<Matter::SoilCellKey,std::shared_ptr<const Leaf>> leaves_;
 
+        // Transient water geometry never enters the soil edit history.
+        struct FilmPage {
+            std::shared_ptr<const Leaf> base;
+            std::array<float,441> depression{};
+        };
+        std::map<CellKey,FilmPage> film_;
         static double Background(const void* context,Matter::Tangent2 p){
             return static_cast<const Region*>(context)->Ground(p);
         }
@@ -282,7 +289,56 @@ public:
         WorldPoint Position(Matter::Tangent2 p,double altitude)const{
             return surface_.body.center+Unit(Radial(p))*(Planet::Radius+altitude);
         }
+        bool HasFilm()const{return !film_.empty();}
+        void Displace(const VehicleLab::AtcSoilDrive::WetContact& wet,double dt){
+            if(dt<=0.||wet.depth<=0.||wet.speed<=.08)return;
+            const double radius=wet.width*.5;
+            const double dx=wet.velocity.x*dt,dy=wet.velocity.y*dt;
+            const int steps=std::max(1,int(std::ceil(std::hypot(dx,dy)/Cell)));
+            // Gravity wave speed sqrt(g*h). The wheel sweeps the full interval
+            // between display frames, independently of splash packet cadence.
+            const double depth=wet.depth*std::min(1.,wet.speed/std::sqrt(drive.setup.gravity*wet.depth));
+            for(int i=0;i<=steps;++i){
+                const double t=double(i)/steps;
+                const double x=wet.point.x-t*dx,y=wet.point.y-t*dy;
+                for(int j=int(std::ceil((y-radius)/Cell));j*Cell<=y+radius;++j)
+                for(int k=int(std::ceil((x-radius)/Cell));k*Cell<=x+radius;++k){
+                    if(k<=0||j<=0||j>=Cells||k>=Cells)continue;
+                    const double u=(k*Cell-x)/radius,v=(j*Cell-y)/radius;
+                    const double shape=1.-u*u-v*v;
+                    if(shape<=0.)continue;
+                    for(int b=(j-1)/N;b<=j/N;++b)for(int a=(k-1)/N;a<=k/N;++a){
+                        if(patch.FieldTile(a,b)!=Matter::FieldMaterial::Water)continue;
+                        auto& h=film_[{a,b}].depression[(j-b*N)*(N+1)+k-a*N];
+                        h=std::max(h,float(depth*shape));
+                    }
+                }
+            }
+        }
+        void PublishFilm(LeafList& changes){
+            for(auto it=film_.begin();it!=film_.end();){
+                auto& page=it->second;
+                auto history=leaves_.find(it->first);
+                if(history!=leaves_.end())page.base=history->second;
+                if(!page.base){
+                    auto base=std::make_shared<Leaf>();
+                    FillLeaf(it->first,*base);page.base=base;
+                }
+                auto l=std::make_shared<Leaf>(*page.base);
+                bool depressed=false;
+                for(size_t i=0;i<l->height.size();++i){
+                    l->height[i]-=page.depression[i];
+                    depressed|=page.depression[i]>0.f;
+                }
+                l->retireFilm=!depressed&&history==leaves_.end();
+                changes.push_back(std::move(l));
+                if(!depressed)it=film_.erase(it);else ++it;
+            }
+        }
         void Tick(double dt){
+            const float refill=float(dt*std::sqrt(drive.setup.gravity*EarthFilmDepth()));
+            for(auto& [cell,page]:film_)
+                for(auto& h:page.depression)h=std::max(0.f,h-refill);
             // Only marsh levelling uses the publication clock. Contact,
             // ejection and parcel flight still use their real physical step.
             if(dt<=0.)return;
@@ -413,7 +469,7 @@ private:
     }
     bool Idle(const std::shared_ptr<Region>& r)const{
         return r.get()!=active_&&r.use_count()==1&&r->mobility.Parcels().empty()&&
-               !r->mobility.ActiveCells()&&!r->patch.PendingMobility();
+               !r->mobility.ActiveCells()&&!r->patch.PendingMobility()&&!r->HasFilm();
     }
     void Prune(){
         for(auto i=working_.begin();i!=working_.end();){
@@ -534,6 +590,7 @@ private:
     std::vector<Wake> wakes_;
     uint32_t seed_{};
     void WheelWater(Region& region,VehicleLab::AtcSoilDrive& drive,double dt){
+        for(const auto& wet:drive.wetContacts)region.Displace(wet,dt);
         drive.wakeClock=std::max(0.,drive.wakeClock-dt);
         if(drive.wakeClock>0.){drive.wetContacts={};return;}
         for(auto& wet:drive.wetContacts){
@@ -571,6 +628,7 @@ public:
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             region->Publish(changes,stats_,region.get()==active_||region.use_count()>1);
+            region->PublishFilm(changes);
         }
         Prune();
         return changes;

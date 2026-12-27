@@ -37,7 +37,20 @@ constexpr AtcGear AtcShift(AtcGear gear,int step,double speed) {
 struct AtcAutomatic {
     static constexpr double reverseDelay=.325,forwardDelay=.125,stopped=.05;
     int pending{};
-    double neutralTime{},shiftWait{};
+    double neutralTime{},shiftWait{},followerGas{};
+    // The following rider rolls the lever on over the selector's settling
+    // interval. Ease off when tread slip outruns the vehicle. Never filter
+    // the player's lever, or delay the following rider's brake request.
+    template<class Dynamics> AtcCommand FollowPedals(const Dynamics& q,AtcCommand request,double dt){
+        const double wheel=q.rearOmega*q.radius;
+        const double slip=std::max(0.,wheel-std::max(0.,q.speed));
+        const double launchSpeed=Dynamics::clutchStart*q.radius/(RpmPerRadSecond*q.Reduction(AtcGear::SuperLow));
+        const double grip=launchSpeed/(launchSpeed+slip);
+        followerGas=std::min(request.throttle*grip,followerGas+dt/shiftSettle);
+        request.throttle=followerGas;
+        return request;
+    }
+    static constexpr double shiftSettle=.5;
     template<class Dynamics> AtcCommand Select(const Dynamics& q,AtcCommand pedals,bool allowReverse,double reduction){
         using G=AtcGear;
         constexpr double dt=Dynamics::Tick;
@@ -54,8 +67,12 @@ struct AtcAutomatic {
         // Evaluate the candidate on ground speed, independent of wheel spin.
         const auto available=[&](G gear,double opening,bool launch){
             const double ratio=q.Reduction(gear);
-            const double rpm=std::abs(q.speed)*ratio*RpmPerRadSecond/Dynamics::radius;
-            const double crank=launch?std::max(rpm,Dynamics::clutchStart+1200.):rpm;
+            const double rpm=std::max(0.,gear==G::Reverse?-q.speed:q.speed)*ratio*RpmPerRadSecond/Dynamics::radius;
+            // At take-up only enough clutch pressure to carry the road
+            // load is needed. Full lock overstates pumping loss at low gas.
+            const double required=launch?q.Resistance(gear==G::Reverse?-1:1)*Dynamics::radius/ratio:0.;
+            const double takeUp=Dynamics::clutchStart+1200.*Clamp(required/q.Tuning().clutchNm,0.,1.);
+            const double crank=launch?std::max(rpm,takeUp):rpm;
             const double capacity=q.Tuning().clutchNm*Clamp((crank-Dynamics::clutchStart)/1200.,0.,1.);
             const double closed=1.-opening;
             const auto free=FreeCrank(crank/RpmPerRadSecond,q.Tuning().idleRpm/RpmPerRadSecond,
@@ -64,22 +81,35 @@ struct AtcAutomatic {
             const double net=(free.speed-crank/RpmPerRadSecond)*q.Tuning().inertia/dt;
             // Do not upshift into sustained clutch slip at the requested load.
             if(gear>q.gear&&!launch&&capacity<net)return 0.;
-            return std::min(capacity,net)*ratio;
+            return std::min(launch?double(q.Tuning().clutchNm):capacity,net)*ratio;
         };
+        // Only a slope that can overcome rolling resistance on its own
+        // warrants the reduction gear. Ignore suspension load noise.
+        const bool climb=intent>0&&q.Resistance(-1)==0.&&q.Resistance(1)>0.;
         if(intent&&intent!=direction){
             // Brake first. A held front brake becomes a proportional reverse
             // pedal only after the neutral dwell. Keep the rear pedal independent.
             // The left lever never commands the rear caliper. Opposing
             // throttle while reversing also slows through the front brake.
             if(intent>0&&q.speed<0.)out.front=std::max(brake,gas);
-            if(!rest&&q.speed*intent<0.){neutralTime=0.;return out;}
+            // Rolling back during take-up on a grade must not keep
+            // resetting the forward selector. A reverse gear still has
+            // to come to rest before changing direction.
+            const bool uphill=climb&&direction==0;
+            if(!rest&&q.speed*intent<0.&&!uphill){neutralTime=0.;return out;}
             out.gear=G::Neutral;
             neutralTime+=dt;
             if(neutralTime<=(intent<0?reverseDelay:forwardDelay)+1.e-9)return out;
-            const G launch=intent<0?G::Reverse:G::First;
+            G launch=intent<0?G::Reverse:G::First;
+            // Prefer the reduction gear on a climb until first can
+            // actually pull with the clutch fully engaged.
+            if(uphill&&
+               available(G::SuperLow,gas,true)>q.Resistance(1)*Dynamics::radius&&
+               q.speed*q.Reduction(G::First)*RpmPerRadSecond/Dynamics::radius<Dynamics::clutchStart)
+                launch=G::SuperLow;
             if(available(launch,intent<0?brake:gas,true)<=q.Resistance(intent)*Dynamics::radius)return out;
             out.gear=launch;
-            neutralTime=0.;shiftWait=.5;
+            neutralTime=0.;shiftWait=shiftSettle;
         }else if(!intent&&rest){
             out.gear=G::Neutral;
             return out;
@@ -95,6 +125,8 @@ struct AtcAutomatic {
         const double roadRpm=std::max(0.,q.speed)*reduction*RpmPerRadSecond/Dynamics::radius;
         if(q.gear<G::Fourth&&intent>0&&available(higher,gas,false)>demand)
             out.gear=higher;
+        else if(q.gear==G::First&&climb&&roadRpm<Dynamics::clutchStart&&
+                available(G::SuperLow,gas,true)>demand)out.gear=G::SuperLow;
         else if(q.gear>G::First&&(roadRpm<=Dynamics::clutchStart||
                 (gas>0.&&available(q.gear,gas,false)<=demand&&available(lower,gas,false)>demand)))
             out.gear=lower;

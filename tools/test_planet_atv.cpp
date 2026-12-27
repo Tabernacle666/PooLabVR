@@ -73,6 +73,13 @@ void deceleration(EngineModel model){
     }
     std::cout<<"overrun delta dB="<<10.*std::log10(now/before)<<std::endl;
     assert(now>before&&before>0.);
+    double downhill=0.;
+    for(int block=0;block<200;++block){
+        actual.Render(a,{profile.redlineRpm+1000.f,1.f,0.f});
+        if(block>=150)for(float sample:a)downhill+=sample*sample;
+    }
+    std::cout<<"downhill RMS="<<std::sqrt(downhill/(50*a.size()))<<std::endl;
+    assert(std::isfinite(downhill)&&downhill>0.);
 }
 int main(){
     static_assert(OASIS::VehicleInteraction::ExitDefaultMs==700);

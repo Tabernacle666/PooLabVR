@@ -25,12 +25,15 @@ int main(int argc,char** argv){
         assert(std::abs(column.thicknessM-thickness)<1.e-6);
         assert(EarthDetailClass(s,r->patch.SurfaceKind(k))==EarthClass(s));
         assert(EarthClass(s)==22.f+float(expected));
-        if(expected==EarthFacies::Strand)assert(column.history.sandFraction==.78);
+        if(expected==EarthFacies::Strand){
+            assert(column.history.sandFraction==.78&&column.looseHistory.sandFraction==1.);
+            assert(std::abs(column.thicknessM-column.looseM-.12)<1.e-9);
+        }
         if(expected==EarthFacies::Scree)assert(column.history.gravelFraction==.85);
         if(expected==EarthFacies::Outcrop)assert(r->patch.SurfaceKind(k)==3u);
         std::cout<<c.lat<<","<<c.lon<<" bed="<<unsigned(s.facies)<<" mobile="<<column.thicknessM<<" m\n";
     };
-    check({15.99166667,-16.525},EarthFacies::Strand,.12);
+    check({15.99166667,-16.525},EarthFacies::Strand,.30);
     check({-7.94166667,-14.30833333},EarthFacies::Scree,.09);
     check({61.10833333,6.00833333},EarthFacies::Outcrop,0.);
     unsigned island=0;

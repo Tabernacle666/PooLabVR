@@ -211,8 +211,11 @@ class SoilPatch {
         case FieldMaterial::Mud:c.thicknessM=.01;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
         case FieldMaterial::Outcrop:break; // rigid mineral support, no mobile mass
         case FieldMaterial::Strand:
-            // Packed sand with fines. Both fractions travel with excavated soil.
-            c.thicknessM=.12;c.history.sandFraction=.78;c.history.dryEarthFraction=.22;break;
+            // Same total mobile depth and loose tread contact as dune sand.
+            // Preserve the original 12 cm of packed sand with fines beneath.
+            c.thicknessM=.30;c.looseM=c.overburdenM=c.thicknessM-.12;
+            c.looseHistory=BedHistory(Bed::Sand);
+            c.history.sandFraction=.78;c.history.dryEarthFraction=.22;break;
         case FieldMaterial::Scree:
             c.thicknessM=.09;c.history.gravelFraction=.85;c.history.sandFraction=.15;break;
         case FieldMaterial::Asphalt:break;
@@ -427,6 +430,14 @@ public:
         settledSnow_=kind==FieldMaterial::PlanetSnow;
     }
     bool WheelSettlement()const noexcept{return wheelSettlement_;}
+    // Strand and dune sand retain the settled footprint outside the wheels.
+    // A shore chart commonly also contains grass, rock or open water.
+    bool WheelSettlement(SoilCellKey k)const{
+        if(wheelSettlement_)return true;
+        if(!nativeRelief_)return false;
+        const auto m=FieldAt(k);
+        return m==FieldMaterial::Strand||m==FieldMaterial::PlanetSand;
+    }
     bool IslandTrace()const noexcept{return islandMud_;}
     bool SnowAtRest(const SoilColumn& c)const{return settledSnow_&&ActiveHistory(c).snowFraction>=.5;}
     bool MosaicField()const noexcept{return HasField();}
@@ -474,6 +485,7 @@ public:
         const double cover=std::clamp(depthM/treadDepthM,0.,1.);
         return IceBaseFriction+.48*cover*cover;
     }
+    bool PlanetFilm(SoilCellKey k)const{return nativeRelief_&&FieldAt(k)==FieldMaterial::Water;}
     double WaterDepth(SoilCellKey k)const{
         if(HasField())return FieldWet(FieldAt(k))?std::max(0.,-SurfaceDelta(k)):0.;
         const auto* s=Section(k);return s&&s->bed==Bed::Pool?std::max(0.,-SurfaceDelta(k)):0.;

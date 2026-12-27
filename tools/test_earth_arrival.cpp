@@ -119,7 +119,22 @@ int main(int argc,char** argv){
     }
     std::cout<<"17 biomes, coast, mountain, Montreal, woods, pole, ocean, wet tires="<<tires<<" ripples="<<rings<<" splashes="<<sprays<<std::endl;
     assert(tires==4&&rings>=4&&sprays>=4);
-    assert(soil.SnapshotChanges().empty()&&region->Leaves().empty());
+    auto wake=soil.SnapshotChanges();
+    assert(!wake.empty()&&region->Leaves().empty());
+    double depression=0.;
+    for(const auto& page:wake){
+        EarthSoilAdmission::Leaf still;
+        region->FillLeaf(page->key,still);
+        for(size_t i=0;i<still.height.size();++i)
+            depression=std::max(depression,double(still.height[i]-page->height[i]));
+    }
+    std::cout<<"wake depth="<<depression<<std::endl;
+    assert(depression>0.&&depression<=EarthFilmDepth()+1.e-5);
     assert(!soil.ContactLeaf(wet+body.Up(wet)*1.52,1200.));
     soil.Tick(2.);assert(soil.Wakes().empty());
+    const auto retired=soil.SnapshotChanges();
+    const auto active=std::count_if(wake.begin(),wake.end(),[](const auto& l){return !l->retireFilm;});
+    assert(retired.size()==size_t(active));
+    for(const auto& page:retired)assert(page->retireFilm);
+    assert(!region->HasFilm()&&region->Leaves().empty());
 }
