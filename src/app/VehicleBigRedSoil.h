@@ -10,7 +10,7 @@ namespace OASIS::VehicleLab {
 
 // The existing chassis/rig wheel locations, with initial (unmeasured) loaded
 // inertia, footprint and weight distribution. These are tuning inputs, not
-// constants of the soil law. The rear wheels share one angular velocity.
+// constants of the soil law. The stock rear axle is locked.
 struct AtcSoilSetup {
     double massKg{266.}, gravity{9.81}, wheelRadiusM{.3175};
     double frontOffsetM{.6085}, rearOffsetM{-.6285}, rearTrackM{.84};
@@ -128,6 +128,11 @@ class AtcSoilDrive {
 public:
     AtcSoilSetup setup{};
     FourTraxPrint tirePrint;
+    // The carrier holds mean wheel speed. The other degree of freedom
+    // receives only the difference of contact torques (equal drive torque).
+    bool openDifferential{};
+    double differentialOmega{}, resistanceN{}, gradeN{};
+    double RearOffset(unsigned i)const{return i==1?-differentialOmega:differentialOmega;}
     struct WetContact {Matter::Tangent2 point;double speed,depth;};
     std::array<WetContact,4> wetContacts{};
     double wakeClock{};
@@ -155,9 +160,9 @@ public:
         if(mobility_)mobility_->SetBackground(height&&(reliefBackground_||!patch_->LocalReception())?this:nullptr,
             height&&(reliefBackground_||!patch_->LocalReception())?&Background:nullptr);
     }
-    void AdvanceTread(const AtcSoilMotion& m,double steer,double frontDelta,double rearDelta){
+    void AdvanceTread(const AtcSoilMotion& m,double steer,double frontDelta,double rearDelta,double treadTick=0.){
         for(unsigned i=0;i<WheelCount();++i)
-            treadPhase_[i]=std::remainder(treadPhase_[i]+(Front(i)?frontDelta:rearDelta),2.*std::numbers::pi);
+            treadPhase_[i]=std::remainder(treadPhase_[i]+(Front(i)?frontDelta:rearDelta+RearOffset(i)*treadTick),2.*std::numbers::pi);
         if(!mobility_)return;
         const auto footprints=Footprints(m.yaw,steer);
         const auto& s=setup;
@@ -170,7 +175,7 @@ public:
                 {sn*m.forwardMps+cs*m.lateralMps+m.yawRate*f.offset.y+s.centerOfMassHeightM*(sn*pitchRate_+cs*rollRate_),
                  cs*m.forwardMps-sn*m.lateralMps-m.yawRate*f.offset.x+s.centerOfMassHeightM*(cs*pitchRate_-sn*rollRate_)},
                 heave_+fore*pitch_+side*roll_+Radius(i),heaveRate_+fore*pitchRate_+side*rollRate_,
-                f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],Front(i)?m.frontOmega:m.rearOmega,0.});
+                f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],Front(i)?m.frontOmega:m.rearOmega+RearOffset(i),0.});
         }
     }
 
@@ -300,14 +305,14 @@ public:
         .5*setup.pitchInertia*pitchRate_*pitchRate_+.5*setup.rollInertia*rollRate_*rollRate_+setup.massKg*setup.gravity*heave_;}
     std::array<double,4> supportHeightM{},supportSlope{},supportForceN{};
     double undersideLoadN{},undersideGapM{};
-    void ClearContacts(){wetContacts={};wakeClock=0.;tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
+    void ClearContacts(){differentialOmega=resistanceN=gradeN=0.;wetContacts={};wakeClock=0.;tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
 
     // Only soil contact keys and tread registrations belong to a region.
     // Keep the body in its vertical datum and rotate tire strain into the new axes.
     void ContinueFrom(const AtcSoilDrive& old,double yawChange){
         if(this==&old)return;
         ClearContacts();
-        treadPhase_=old.treadPhase_;
+        treadPhase_=old.treadPhase_;differentialOmega=old.differentialOmega;
         if(!old.supported_)return;
         supported_=true;
         heave_=old.heave_+old.datum_-datum_;heaveRate_=old.heaveRate_;
@@ -329,6 +334,11 @@ public:
         const double sinY=std::sin(m.yaw),cosY=std::cos(m.yaw);
         double vx=sinY*m.forwardMps+cosY*m.lateralMps;
         double vz=cosY*m.forwardMps-sinY*m.lateralMps;
+        double splitTorque=0.;
+        if(!openDifferential||rearBrake>=1.)differentialOmega=0.;
+        if(frontBrake>=1.)m.frontOmega=0.;
+        if(rearBrake>=1.)m.rearOmega=0.;
+        gradeN=0.;
         double fx=0.,fz=0.,moment=0.,rearTorque=0.,frontTorque=0.,rolling=38.+.58*(vx*vx+vz*vz);
         const auto footprints=Footprints(m.yaw,steer);
         std::optional<Matter::SoilSurface> surface;
@@ -396,7 +406,7 @@ public:
             const double along=tf[0]*wx+tf[1]*wy+tf[2]*wz,across=ts[0]*wx+ts[1]*wy+ts[2]*wz;
             const Matter::Tangent2 tangentVelocity{dx*along-dz*across,dz*along+dx*across};
             const double normalLoad=load*normalNorm;
-            const double omega=Front(i)?m.frontOmega:m.rearOmega;
+            const double omega=Front(i)?m.frontOmega:m.rearOmega+RearOffset(i);
             const double peripheral=omega*Radius(i);
             Matter::SoilWheelResult r{};
             if(patch_){
@@ -443,13 +453,14 @@ public:
             const double totalX=tf[0]*traction+ts[0]*lateral+supportX;
             const double totalZ=tf[2]*traction+ts[2]*lateral+supportZ;
             const double totalY=tf[1]*traction+ts[1]*lateral+load;
+            gradeN-=supportX*sinY+supportZ*cosY;
             fx+=totalX;fz+=totalZ;
             moment+=f.offset.y*totalX-f.offset.x*totalZ;
             vertical+=totalY;
             pitchMoment+=fore*totalY+s.centerOfMassHeightM*(sinY*totalX+cosY*totalZ);
             rollMoment+=side*totalY+s.centerOfMassHeightM*(cosY*totalX-sinY*totalZ);
             const double torque=-traction*Radius(i);
-            if(Front(i))frontTorque+=torque;else rearTorque+=torque;
+            if(Front(i))frontTorque+=torque;else {rearTorque+=torque;splitTorque+=i==1?-torque:torque;}
             wetContacts[i]={};
             const double water=patch_?patch_->WaterDepth(key):0.;
             if(water>0.){
@@ -498,17 +509,33 @@ public:
             pitchMoment+=fore*undersideLoadN+lever*(sinY*x+cosY*z);
             rollMoment+=lever*(cosY*x-sinY*z);
         }else underside_.contacts.clear();
-        m.frontOmega=Brake(m.frontOmega+frontTorque*dt/s.frontInertia,
+        m.frontOmega=frontBrake>=1.?0.:Brake(m.frontOmega+frontTorque*dt/s.frontInertia,
                            frontBrake*1400.*Radius(0),s.frontInertia,dt);
-        m.rearOmega=Brake(m.rearOmega+rearTorque*dt/s.rearInertia,
-                          rearBrake*850.*s.wheelRadiusM,s.rearInertia,dt);
+        const auto stopRear=[&](double w){return rearBrake>=1.?0.:Brake(w,rearBrake*850.*s.wheelRadiusM,s.rearInertia,dt);};
+        const double mean=m.rearOmega+rearTorque*dt/s.rearInertia;
+        if(openDifferential){
+            const double split=differentialOmega+splitTorque*dt/s.rearInertia;
+            const double left=stopRear(mean-split),right=stopRear(mean+split);
+            m.rearOmega=(left+right)*.5;
+            differentialOmega=(right-left)*.5;
+        }else m.rearOmega=stopRear(mean);
         plowFloatM=0.;
         if(bladeWidth>0.){
             rolling+=PlowSweep(m,bladeFore,bladeHeight,bladeWidth,dt,false);
             // Sliding shoe on the firm substrate, not excavation of asphalt.
             if(plowFloatM>0.)rolling+=80.;
         }
+        resistanceN=rolling;
         vx+=fx*dt/s.massKg;vz+=fz*dt/s.massKg;
+        // A locked brake can dissipate a stop impulse, never launch the
+        // chassis backwards on the next elastic contact sample.
+        if(frontBrake>=1.&&rearBrake>=1.){
+            const double next=vx*sinY+vz*cosY;
+            if(next*m.forwardMps<=0.&&std::abs(gradeN)<=rolling){
+                vx-=next*sinY;vz-=next*cosY;
+                firmElastic_={};
+            }
+        }
         const double speed=std::hypot(vx,vz);
         if(speed>0.){
             const double factor=std::max(0.,1.-rolling*dt/(s.massKg*speed));

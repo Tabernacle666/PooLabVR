@@ -48,9 +48,25 @@ struct AtcAutomatic {
         const int intent=brake>0.?(canBack&&gas==0.?-1:0):gas>0.?1:0;
         AtcCommand out{pedals.steering,0.,brake,pedals.rear,q.gear};
         if(intent!=pending){pending=intent;neutralTime=0.;}
+        out.rear=std::max(out.rear,brake);
         if(!q.engineRunning){*this={};out.gear=G::Neutral;return out;}
         const bool rest=std::abs(q.speed)<=stopped;
         const int direction=q.gear==G::Neutral?0:q.gear==G::Reverse?-1:1;
+        // Evaluate the candidate on ground speed, independent of wheel spin.
+        const auto available=[&](G gear,double opening,bool launch){
+            const double ratio=q.Reduction(gear);
+            const double rpm=std::abs(q.speed)*ratio*RpmPerRadSecond/Dynamics::radius;
+            const double crank=launch?std::max(rpm,Dynamics::clutchStart+1200.):rpm;
+            const double capacity=q.Tuning().clutchNm*Clamp((crank-Dynamics::clutchStart)/1200.,0.,1.);
+            const double closed=1.-opening;
+            const auto free=FreeCrank(crank/RpmPerRadSecond,q.Tuning().idleRpm/RpmPerRadSecond,
+                opening,TorqueAt(q.Curve(),crank),q.Tuning().inertia,1.15,.006,.24*closed*closed*closed,
+                .34,Dynamics::redlineRpm/RpmPerRadSecond,dt);
+            const double net=(free.speed-crank/RpmPerRadSecond)*q.Tuning().inertia/dt;
+            // Do not upshift into sustained clutch slip at the requested load.
+            if(gear>q.gear&&!launch&&capacity<net)return 0.;
+            return std::min(capacity,net)*ratio;
+        };
         if(intent&&intent!=direction){
             // Brake first. A held front brake becomes a proportional reverse
             // pedal only after the neutral dwell. Keep the rear pedal independent.
@@ -59,7 +75,9 @@ struct AtcAutomatic {
             out.gear=G::Neutral;
             neutralTime+=dt;
             if(neutralTime<=(intent<0?reverseDelay:forwardDelay)+1.e-9)return out;
-            out.gear=intent<0?G::Reverse:G::First;
+            const G launch=intent<0?G::Reverse:G::First;
+            if(available(launch,intent<0?brake:gas,true)<=q.Resistance(intent)*Dynamics::radius)return out;
+            out.gear=launch;
             neutralTime=0.;shiftWait=.5;
         }else if(!intent&&rest){
             out.gear=G::Neutral;
@@ -70,14 +88,15 @@ struct AtcAutomatic {
             out.front=0.;out.rear=pedals.rear;
         }
         if(out.gear<G::SuperLow||shiftWait>0.)return out;
-        // Ground speed keeps spinning wheels from climbing the gearbox.
-        const double roadRpm=std::max(0.,q.speed)*reduction*
-                             RpmPerRadSecond/Dynamics::radius;
-        if(q.gear<G::Fourth&&q.Rpm()>4000.+1850.*gas&&roadRpm>3500.+1600.*gas&&gas>0.){
-            out.gear=AtcShift(q.gear,1,q.speed);
-        }else if(q.gear>G::First&&roadRpm<2200.+850.*gas){
-            out.gear=AtcShift(q.gear,-1,q.speed);
-        }
+        const double demand=q.Resistance(1)*Dynamics::radius;
+        const auto higher=AtcShift(q.gear,1,q.speed);
+        const auto lower=AtcShift(q.gear,-1,q.speed);
+        const double roadRpm=std::max(0.,q.speed)*reduction*RpmPerRadSecond/Dynamics::radius;
+        if(q.gear<G::Fourth&&intent>0&&available(higher,gas,false)>demand)
+            out.gear=higher;
+        else if(q.gear>G::First&&(roadRpm<=Dynamics::clutchStart||
+                (gas>0.&&available(q.gear,gas,false)<=demand&&available(lower,gas,false)>demand)))
+            out.gear=lower;
         if(out.gear!=q.gear)shiftWait=.45;
         return out;
     }
@@ -105,6 +124,20 @@ struct AtcDynamics {
     const BigRedTuning* settings{};
     const BigRedTuning& Tuning()const{return settings?*settings:FactoryBigRed;}
 
+    bool unlocked{};
+    static constexpr auto Reduction=AtcReduction;
+    static constexpr double clutchStart=1250.;
+    auto Curve()const{
+        const double low=Tuning().lowTorque*.01;
+        return std::array{
+            TorquePoint{1200.,std::min(22.,15.5*low)}, TorquePoint{2200.,std::min(22.,17.*low)}, TorquePoint{3000.,std::min(22.,18.*low)},
+            TorquePoint{4700.,22.}, TorquePoint{6300.,21.}, TorquePoint{7750.,18.}
+        };
+    }
+    double Resistance(int direction)const{
+        const auto* d=soilDrive;
+        return d?std::max(0.,d->resistanceN+direction*d->gradeN):38.+.58*speed*speed;
+    }
     // Timers count only while operating in their respective range.
     struct Ignition {
         std::uint32_t seed{0x9e3779b9u};
@@ -159,11 +192,7 @@ struct AtcDynamics {
         const double inertia=tune.inertia;
         const double idle=tune.idleRpm/RpmPerRadSecond;
         constexpr double limit=redlineRpm/RpmPerRadSecond;
-        const double low=tune.lowTorque*.01;
-        const std::array curve{
-            TorquePoint{1200.,std::min(22.,15.5*low)}, TorquePoint{2200.,std::min(22.,17.*low)}, TorquePoint{3000.,std::min(22.,18.*low)},
-            TorquePoint{4700.,22.}, TorquePoint{6300.,21.}, TorquePoint{7750.,18.}
-        };
+        const auto curve=Curve();
         if(gear!=input.gear){
             neutralTakeUp=gear==AtcGear::Neutral&&
                 (input.gear==AtcGear::Reverse||input.gear==AtcGear::SuperLow||input.gear==AtcGear::First);
@@ -221,6 +250,7 @@ struct AtcDynamics {
             if(soft)motion.rearOmega=driveSpeed/radius;else speed=driveSpeed;
         }
         if(soft){
+            soilDrive->openDifferential=unlocked;
             soilDrive->Resolve(motion,input.steering,input.front,input.rear,Tick);
             rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;
             rearWheelDelta=(beforeRear+rearOmega)*.5*Tick;
@@ -228,7 +258,7 @@ struct AtcDynamics {
             if(motion.x<minX||motion.x>maxX||motion.z<minZ||motion.z>maxZ){
                 speed=lateralSpeed=yawRate=0.;return rearWheelDelta;
             }
-            soilDrive->AdvanceTread(motion,input.steering,frontWheelDelta,rearWheelDelta);
+            soilDrive->AdvanceTread(motion,input.steering,frontWheelDelta,rearWheelDelta,Tick);
             x=motion.x;z=motion.z;yaw=motion.yaw;
             speed=motion.forwardMps;lateralSpeed=motion.lateralMps;yawRate=motion.yawRate;
             return rearWheelDelta;
@@ -245,8 +275,10 @@ struct AtcDynamics {
         x=nextX;
         z=nextZ;
         yaw=std::remainder(yaw+turn,2.*Pi);
-        rearOmega=frontOmega=speed/radius;
-        rearWheelDelta=frontWheelDelta=distance/radius;
+        rearOmega=input.rear>=1.?0.:speed/radius;
+        frontOmega=input.front>=1.?0.:speed/radius;
+        rearWheelDelta=input.rear>=1.?0.:distance/radius;
+        frontWheelDelta=input.front>=1.?0.:distance/radius;
         return rearWheelDelta;
     }
     double Rpm() const {return engine*30./Pi;}

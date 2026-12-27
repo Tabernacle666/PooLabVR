@@ -96,7 +96,7 @@ struct Inputs {
     bool triggerDrive{};
 };
 struct Vehicle {
-    double speedKmh{}, frontWheelDelta{}, rearAxleDelta{};
+    double speedKmh{}, frontWheelDelta{}, rearAxleDelta{}, differentialDelta{};
     double frontTravelM{}, rearTravelM{}, localGroundYM{};
     std::array<double,3> tireSquashM{};
     bool handLampPowered{};
@@ -142,7 +142,7 @@ class Rig {
     bool lampOnMount_=true, capOpen_{}, serviceOpen_{}, lastService_{};
     int lampHand_=-1, capHand_=-1, lastShift_{};
     Pose lamp_{Dock,{}}, lampOffset_{}, cap_{CapRest,{}}, capOffset_{}, capStart_{};
-    double capAngle_{}, capLastTwist_{}, serviceAmount_{}, steering_{}, frontAngle_{}, rearAngle_{},
+    double capAngle_{}, capLastTwist_{}, serviceAmount_{}, steering_{}, frontAngle_{}, rearAngle_{}, differentialAngle_{},
            shiftPedal_{}, fallSpeed_{};
 
     static bool Active(const Inputs& input,int hand) {
@@ -410,14 +410,16 @@ public:
         const double swing=initialAngle-std::asin((std::sin(initialAngle)*swingRadius+rear)/swingRadius);
         frontAngle_=std::remainder(frontAngle_-vehicle.frontWheelDelta,2*Pi);
         rearAngle_=std::remainder(rearAngle_-vehicle.rearAxleDelta,2*Pi);
+        differentialAngle_=std::remainder(differentialAngle_-vehicle.differentialDelta,2*Pi);
         Turn(sink,"ATC_STEERING",Up,controls.steering);
         Turn(sink,"ATC_SWINGARM",Up,swing);
         sink.LocalOffset("ATC_FORK_SLIDE",Up*fork);
         for (auto name : {"ATC_FORK_GAITER_L","ATC_FORK_GAITER_R"})
             sink.LocalScale(name,{1,1-fork/.155,1});
         for (auto name : {"ATC_WHEEL_FRONT","ATC_TIRE_SPIN_FRONT"}) Turn(sink,name,Up,frontAngle_);
-        for (auto name : {"ATC_WHEEL_REAR_L","ATC_WHEEL_REAR_R","ATC_LIVE_REAR_AXLE","ATC_TIRE_SPIN_REAR_L","ATC_TIRE_SPIN_REAR_R"})
-            Turn(sink,name,Up,rearAngle_);
+        Turn(sink,"ATC_LIVE_REAR_AXLE",Up,rearAngle_);
+        for(auto name:{"ATC_WHEEL_REAR_L","ATC_TIRE_SPIN_REAR_L"})Turn(sink,name,Up,rearAngle_-differentialAngle_);
+        for(auto name:{"ATC_WHEEL_REAR_R","ATC_TIRE_SPIN_REAR_R"})Turn(sink,name,Up,rearAngle_+differentialAngle_);
         constexpr std::array<std::string_view,3> tires{"ATC_TIRE_FLEX_FRONT","ATC_TIRE_FLEX_REAR_L","ATC_TIRE_FLEX_REAR_R"};
         for (int i=0; i<3; ++i) {
             const double s=std::clamp(vehicle.tireSquashM[i],0.,.036);

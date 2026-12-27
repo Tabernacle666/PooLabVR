@@ -17,6 +17,7 @@ struct EngineTelemetry {
     int gear{-1};
     float rollingSpeed{},braking{},slipSpeed{},steer{},contact{1.f},pavement{1.f};
     float headSide{},headForward{1.f};
+    bool transferOpen{};
 };
 
 struct CylinderSound {
@@ -74,6 +75,7 @@ struct EngineSoundProfile {
     float intakeGain;
     float exhaustGain;
     float redlineRpm;
+    bool trxCdi{};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -118,6 +120,8 @@ private:
     int lastGear_{-1};
     float gearHit_{},gearPhase_{};
     float previousThrottle_{};
+    bool transferOpen_{};
+    unsigned transferCycles_{};
     bool missedPending_{},missedPrevious_{},skipCycle_{};
     std::uint32_t pulseSeed_{0x19a7235du};
 };

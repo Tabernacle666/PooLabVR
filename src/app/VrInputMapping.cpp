@@ -303,7 +303,19 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         const bool starting=!anchored_||initialPosePending_;
         const bool continuous=input.focused&&!starting&&!boardShuttle&&!anchorPending_&&!solarRecenterPending_&&trackingContinuous_&&
             elapsed>0.&&elapsed<=.25;
-        if(continuous&&earthFlight_.Landing()){
+        // The first valid stereo FOV arrives after the initial tracking anchor.
+        if(continuous&&globeStartPending_&&EarthFreeRoam()&&building_&&!aboard&&
+           !benchmarkForward_&&!lodTour_&&earthFlight_.Fit()>0.){
+            globeStartPending_=false;
+            buildingGravity_=false;
+            building_->ResetVrBody();
+            const auto& body=building_->Territory().Body();
+            solarPassage_.SetWorldHead(earthFlight_.OpenGlobe(body,solarPassage_.WorldHead()));
+            solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(*raw)));
+            if(orbit_)orbit_->Suspend();
+            framed=true;
+            ++trackingRevision_;
+        }else if(continuous&&earthFlight_.Landing()){
             // The route owns locomotion. OpenXR still applies the live head
             // orientation and the stereo eye offsets on the descending rig.
             const auto& body=building_->Territory().Body();

@@ -2,8 +2,8 @@
 #include "VehicleBigRedDynamics.h"
 namespace OASIS::VehicleLab {
 inline constexpr BigRedTuning FactoryFourTrax=[](){
-    BigRedTuning t{};t.idleRpm=1150.f;t.inertia=.080f;t.clutchNm=32.f;
-    t.volumeX1=1150.f;t.volumeX3=7200.f;return t;
+    BigRedTuning t{};t.idleRpm=1400.f;t.inertia=.080f;t.clutchNm=32.f;
+    t.volumeX1=1400.f;t.volumeX3=7200.f;return t;
 }();
 constexpr double FourTraxReduction(AtcGear gear){
     constexpr std::array ratios{(34./12.)*(40./21.),0.,49./12.,43./18.,37./23.,33./28.,28./33.};
@@ -20,7 +20,7 @@ struct FourTraxDynamics {
     static constexpr double Pi=3.14159265358979323846;
     static constexpr double Tick=1./120.;
     static constexpr double radius=.3048;
-    static constexpr double idleRpm=1150.;
+    static constexpr double idleRpm=1400.;
     static constexpr double redlineRpm=7200.;
     static constexpr double idle=idleRpm/RpmPerRadSecond;
     double x{},z{},yaw{},speed{},engine{idle},combustionLoad{};
@@ -57,6 +57,21 @@ struct FourTraxDynamics {
     const BigRedTuning* settings{};
     const BigRedTuning& Tuning()const{return settings?*settings:FactoryFourTrax;}
 
+    bool unlocked{};
+    static constexpr auto Reduction=FourTraxReduction;
+    static constexpr double clutchStart=1450.;
+    auto Curve()const{
+        const double low=Tuning().lowTorque*.01;
+        return std::array{
+            TorquePoint{1000.,13.5*low},TorquePoint{1400.,16.*low},TorquePoint{2200.,19.*low},
+            TorquePoint{3000.,21.*low},TorquePoint{4300.,23.},TorquePoint{5200.,22.},
+            TorquePoint{6200.,20.5},TorquePoint{7000.,17.},TorquePoint{7200.,15.5}
+        };
+    }
+    double Resistance(int direction)const{
+        const auto* d=&Drive();
+        return d?std::max(0.,d->resistanceN+direction*d->gradeN):38.+.58*speed*speed;
+    }
     // Timers count only while operating in their respective range.
     struct Ignition {
         std::uint32_t seed{0x9e3779b9u};
@@ -91,6 +106,12 @@ struct FourTraxDynamics {
         }
     } ignition;
 
+    void ToggleTransfer(){
+        unlocked=!unlocked;
+        shiftClutch=0.;
+        // Two skipped firing opportunities on the four-stroke single.
+        ignition.missedCycle=2.*120./std::max(Rpm(),double(Tuning().idleRpm));
+    }
     void SetEngine(bool enabled) {
         if (engineRunning != enabled) {
             engineRunning = enabled;
@@ -112,12 +133,7 @@ struct FourTraxDynamics {
         const double inertia=tune.inertia;
         const double idle=tune.idleRpm/RpmPerRadSecond;
         constexpr double limit=redlineRpm/RpmPerRadSecond;
-        const double low=tune.lowTorque*.01;
-        const std::array curve{
-            TorquePoint{1000.,13.5*low},TorquePoint{1400.,16.*low},TorquePoint{2200.,19.*low},
-            TorquePoint{3000.,21.*low},TorquePoint{4300.,23.},TorquePoint{5200.,22.},
-            TorquePoint{6200.,20.5},TorquePoint{7000.,17.},TorquePoint{7200.,15.5}
-        };
+        const auto curve=Curve();
         if(gear!=input.gear){
             neutralTakeUp=gear==AtcGear::Neutral&&
                 (input.gear==AtcGear::Reverse||input.gear==AtcGear::SuperLow||input.gear==AtcGear::First);
@@ -135,10 +151,11 @@ struct FourTraxDynamics {
         if(!axlesInitialized){
             if(rearOmega==0.&&frontOmega==0.){
                 motion.rearOmega=speed/radius;
-                motion.frontOmega=motion.rearOmega*FrontRatio;
+                motion.frontOmega=unlocked?speed/drive.setup.frontRadiusM:motion.rearOmega*FrontRatio;
             }
             axlesInitialized=true;
         }
+        if(!unlocked)LockAxles(motion,drive.setup);
         const double beforeRear=motion.rearOmega,beforeFront=motion.frontOmega;
         if(engineRunning){
             const double rpm=Rpm();
@@ -162,16 +179,16 @@ struct FourTraxDynamics {
             const double engagement=Clamp((std::max(Rpm(),backDrivenRpm)-1450.)/1200.,0.,1.);
             // The physical-contact solver uses axle inertia on every surface.
             // Crank coupling uses the reflected inertia of both linked axles.
-            const double drivenMass=(drive.setup.rearInertia+drive.setup.frontInertia*FrontRatio*FrontRatio)/(radius*radius);
+            const double drivenMass=(drive.setup.rearInertia+(unlocked?0.:drive.setup.frontInertia*FrontRatio*FrontRatio))/(radius*radius);
             const double beforeCouple=engine;
             clutchSlipRadS=engine-driveSpeed*reduction/radius;
             CoupleCrank(engine,driveSpeed,reduction,radius,inertia,drivenMass,tune.clutchNm*engagement*shiftClutch,Tick);
             transmittedClutchNm=(beforeCouple-engine)*inertia/Tick;
             transmittedAxleNm=transmittedClutchNm*reduction;
-            motion.rearOmega=driveSpeed/radius;motion.frontOmega=motion.rearOmega*FrontRatio;
+            motion.rearOmega=driveSpeed/radius;if(!unlocked)motion.frontOmega=motion.rearOmega*FrontRatio;
         }
         drive.Resolve(motion,input.steering,input.front,input.rear,Tick);
-        LockAxles(motion,drive.setup);
+        if(!unlocked)LockAxles(motion,drive.setup);
         rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;
         rearWheelDelta=(beforeRear+rearOmega)*.5*Tick;
         frontWheelDelta=(beforeFront+frontOmega)*.5*Tick;

@@ -1,5 +1,7 @@
 #include "EarthGust.h"
 #include "AppSession.h"
+#include "PlanetTraceReport.h"
+#include <fstream>
 #include <cwchar>
 #include "OasisMetric.h"
 #include "SessionLaunch.h"
@@ -279,6 +281,8 @@ std::atomic<unsigned> spectatorRequested{};
 bool spectatorHomeDown=false; // window thread only
 std::atomic<unsigned> bigRedViewPresses{};
 bool bigRedViewDown=false; // window thread only
+std::atomic<unsigned> tracePresses{};
+bool traceDown=false;
 std::atomic<unsigned> vehicleResetPresses{};
 bool vehicleResetDown=false; // window thread only
 void CycleSpectator(){
@@ -2850,6 +2854,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     float bigRedOrbitYaw=0.f,bigRedOrbitPitch=.38f;
     bigRedViewPresses.exchange(0u,std::memory_order_relaxed);
     vehicleResetPresses.exchange(0u,std::memory_order_relaxed);
+    tracePresses.store(0,std::memory_order_relaxed);
+    bool traceHeld=(GetAsyncKeyState(VK_SPACE)&0x8000)!=0;
+    const auto traceRun=std::to_string(GetCurrentProcessId())+"-"+std::to_string(QpcCounter());
+    uint64_t traceIndex=0;
+    struct TraceMemory {int64_t allocated{},resident{},vram{},payload{};};
+    TraceMemory previousTrace{};
     bool vehicleResetFallbackHeld=(GetAsyncKeyState('X')&0x8000)!=0;
     std::optional<Pose> observationHeadAnchor;
     // One continuous pedestrian eye path along the same meridian as the
@@ -2936,6 +2946,57 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             const bool down=(GetAsyncKeyState('X')&0x8000)!=0;
             if(down&&!vehicleResetFallbackHeld)++resetPresses;
             vehicleResetFallbackHeld=down;
+        }
+        unsigned reports=tracePresses.exchange(0,std::memory_order_relaxed);
+        if(!continentRawKeyboard){
+            const bool pressed=(GetAsyncKeyState(VK_SPACE)&0x8000)!=0;
+            if(pressed&&!traceHeld)++reports;
+            traceHeld=pressed;
+        }
+        while(reports&&planetaryProjector&&vehicles&&ActivePlanetSoil&&!exitInitiated&&!mappings.EarthInHand()){
+            --reports;
+            const auto head=mappings.EarthHead();
+            const auto& planet=building->Territory().Body();
+            const auto here=EarthGeo::Geographic(head-planet.center);
+            const auto rider=vehicles->RiderState();
+            const auto metrics=graphics.GetMetrics();
+            const auto gpu=graphics.GetOrbitGpuMetrics();
+            const auto mg2=graphics.GetMg2ClusterStatus();
+            PROCESS_MEMORY_COUNTERS_EX mem{};mem.cb=sizeof(mem);
+            const bool measured=K32GetProcessMemoryInfo(GetCurrentProcess(),
+                reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&mem),sizeof(mem))!=FALSE;
+            PlanetTraceReport census;
+            census.Read(*ActivePlanetSoil);
+            const TraceMemory now{int64_t(mem.PrivateUsage),int64_t(mem.WorkingSetSize),
+                                  int64_t(metrics.vramUsed),int64_t(census.Payload())};
+            const auto* site=vehicles->TraceReturn(*building,head);
+            const auto dir=profileFolder/"planet-traces";
+            std::error_code error;
+            std::filesystem::create_directories(dir,error);
+            const auto path=dir/(traceRun+"-"+std::to_string(traceIndex+1)+".txt");
+            std::ofstream out(path);
+            out<<std::setprecision(15)<<"report="<<traceIndex+1<<" tick_ms="<<GetTickCount64()
+               <<" vehicle="<<vehicles->TraceRider()<<" rpm="<<rider.rpm<<" gear="<<rider.gear
+               <<" speed_mps="<<rider.speed<<" lat="<<here.lat<<" lon="<<here.lon<<" returned="<<bool(site);
+            if(site){
+                const auto mark=EarthGeo::Geographic(site->site-planet.center);
+                out<<" marker_lat="<<mark.lat<<" marker_lon="<<mark.lon<<" marker_alt_m="<<planet.Altitude(site->site);
+            }
+            out<<"\nprocess_measured="<<measured<<" private_bytes="<<now.allocated<<" working_set_bytes="<<now.resident
+               <<" vram_bytes="<<now.vram<<" budget_bytes="<<metrics.vramBudget<<" fps="<<metrics.fps
+               <<" gpu_frame="<<gpu.frame<<" frame_ms="<<gpu.frameSpanMs<<" direct_ms="<<gpu.directMs
+               <<" compute_ms="<<gpu.computeMs<<" mg2_source_bytes="<<mg2.sourceGeometryBytes
+               <<" mg2_raster_bytes="<<mg2.rasterCacheBytes<<" mg2_accel_bytes="<<mg2.accelerationCacheBytes<<"\n";
+            census.Write(out);
+            if(traceIndex)out<<"delta_private_bytes="<<now.allocated-previousTrace.allocated
+                <<" delta_working_set_bytes="<<now.resident-previousTrace.resident<<" delta_vram_bytes="<<now.vram-previousTrace.vram
+                <<" delta_counted_payload_bytes="<<now.payload-previousTrace.payload<<"\n";
+            out.close();
+            if(out){
+                previousTrace=now;++traceIndex;
+                DiagnosticLine(("planet_trace="+path.string()+"\r\n").c_str());
+            }else DiagnosticLine("planet_trace=write_failure\r\n");
+            if(!site)DiagnosticLine("planet_trace=parking_unavailable\r\n");
         }
         if(resetPresses&&vehicles&&!automated&&!exitInitiated)vehicles->ResetCurrentVehicle();
         xr.SetImmersion(orbit.Immersion());
@@ -4059,7 +4120,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
         // Skip the entire botanical catalogue and population in Earth free roam.
         PlanetComposition=ReceptionComposition::Ground;
         ReceptionTreeProfile=ReceptionTrees::None;
-        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes water_cm=14 arrival_s=3 plants=0 spawn=Montreal boost=agl_200m orbit=stereo_90pct\r\n");
+        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes water_cm=14 arrival_s=3 plants=0 spawn=globe boost=agl_200m orbit=stereo_90pct\r\n");
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;
@@ -4446,6 +4507,9 @@ LRESULT CALLBACK OutputWindowProcedure(HWND window,UINT message,WPARAM wparam,LP
             }else if(raw.data.keyboard.VKey=='V'){
                 if(down&&!bigRedViewDown)bigRedViewPresses.fetch_add(1u,std::memory_order_relaxed);
                 bigRedViewDown=down;
+            }else if(raw.data.keyboard.VKey==VK_SPACE){
+                if(down&&!traceDown)tracePresses.fetch_add(1u,std::memory_order_relaxed);
+                traceDown=down;
             }else if(raw.data.keyboard.VKey=='X'){
                 if(down&&!vehicleResetDown)vehicleResetPresses.fetch_add(1u,std::memory_order_relaxed);
                 vehicleResetDown=down;

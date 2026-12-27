@@ -77,6 +77,10 @@ int main(int argc,char** argv){
     assert(std::abs(std::tan(std::asin(Planet::Radius/(Planet::Radius+fit)))-.90)<1.e-9);
     assert(fit>f.Exit());
     const auto spawn=surface.RadialContact(body.center+WorldPoint{0,Planet::Radius,0}).value();
+    auto start=f;
+    const auto globe=start.OpenGlobe(body,spawn);
+    assert(start.Active()&&start.Pitch()==EarthFlight::Nadir);
+    assert(std::abs(body.Altitude(globe)-fit)<1.e-7);
     auto p=spawn+body.Up(spawn)*1.52;
     constexpr double dt=1./72;
     assert(!f.Travel(1.52,0,1.,0,0,dt).radial);

@@ -1,3 +1,4 @@
+#include "../src/app/PlanetTraceReport.h"
 // Portable end-to-end CPU regression: actual atlas -> same native support
 // triangles -> CAPACITES FourTrax -> column edits -> published 10 cm mesh.
 #include "../src/app/EarthSoilMesh.h"
@@ -56,6 +57,9 @@ int main(int argc,char** argv){
         assert(std::abs(r->drive.BodyWorldHeight()-r->Ground({d.x,d.z}))<2.);
         assert(!r->patch.Edits().empty());
         r->Snapshot();
+        PlanetTraceReport report;report.Read(admission);report.Write(std::cout);
+        assert(report.columns>=r->patch.Edits().size()&&report.leaves>=r->Leaves().size());
+        assert(report.packedPrintBytes<=report.pages*sizeof(FourTraxPrint::Page));
         size_t tris=0;double relief=0.;
         for(const auto& [k,l]:r->Leaves()){
             EarthSoilCut(l).Detail([&](WorldPoint a,WorldPoint b,WorldPoint c,unsigned kind){

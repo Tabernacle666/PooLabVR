@@ -124,13 +124,14 @@ public:
         if(radial_&&forward>0.)forward=std::min(forward,std::max(0.,clearance-eyeHeight_));
         return {step*x,forward,radial_};
     }
+    WorldPoint OpenGlobe(const Planet& body,WorldPoint head){
+        mode_=Mode::OpenHands;returning_=false;
+        pitch_=Nadir;
+        return body.Surface(head,fit_);
+    }
     WorldPoint AfterTravel(const Planet& body,WorldPoint head,double clearance,double dt){
         const double h=body.Altitude(head);
-        if(fit_>0.&&h>=fit_){
-            mode_=Mode::OpenHands;returning_=false;
-            pitch_=Nadir;
-            return body.center+body.Up(head)*(Planet::Radius+fit_);
-        }
+        if(fit_>0.&&h>=fit_)return OpenGlobe(body,head);
         const double start=returnHeight_>0.?returnHeight_:fit_;
         const auto progress=[&](double hAboveGround){
             return std::log1p(std::max(0.,hAboveGround-eyeHeight_)/SlowHeight);

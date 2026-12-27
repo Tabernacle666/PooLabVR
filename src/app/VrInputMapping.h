@@ -72,6 +72,7 @@ class StandardVrInput {
     double lastSolarTime_{-1.};
     Pose lastSolarRaw_{};
     SolarPassage solarPassage_;
+    bool globeStartPending_{true};
     EarthFlight earthFlight_{PedestrianEyeHeight};
     double EarthFloor(WorldPoint point)const;
     bool landingRelease_{};
@@ -122,6 +123,7 @@ public:
     void ApplyClimbingGloves(std::array<std::optional<Pose>,HandCount>& gloves)const{climbing_.ApplyGloves(gloves);}
     template<class Eyes>
     void SetEarthFov(const Eyes& eyes,unsigned count){earthFlight_.SetFov(eyes,count);}
+    WorldPoint EarthHead()const{return solarPassage_.WorldHead();}
     bool EarthInHand()const{return earthFlight_.Active();}
     void PlaceEarthGloves(std::array<std::optional<Pose>,HandCount>& gloves,
                           std::array<RelativePoint,HandCount>& low)const;

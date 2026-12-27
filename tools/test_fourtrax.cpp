@@ -13,7 +13,7 @@ int main(){
         d.Step({},-100,100,-100,100);missed|=d.misfiring;
         minRpm=std::min(minRpm,d.Rpm());maxRpm=std::max(maxRpm,d.Rpm());
     }
-    assert(missed&&minRpm>700.&&maxRpm<1400.);
+    assert(missed&&minRpm>700.&&maxRpm<=FourTraxDynamics::idleRpm+100.);
     std::cout<<"worn idle "<<minRpm<<".."<<maxRpm<<" rpm\n";
     auto s=FourTraxSoilSetup();AtcSoilMotion axle{};axle.rearOmega=10.;
     FourTraxDynamics::LockAxles(axle,s);

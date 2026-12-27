@@ -614,6 +614,7 @@ public:
         if(!r.Owns(p))return {};
         return r.Position(p,r.soil.Height(p));
     }
+    template<class F> void VisitRegions(F visit)const{for(const auto& entry:regions_)visit(*entry.second);}
     Region* Active()const{return active_;}
     size_t ResidentRegions()const{return regions_.size();}
 };

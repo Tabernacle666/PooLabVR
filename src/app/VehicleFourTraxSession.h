@@ -204,6 +204,7 @@ class FourTraxSession final {
             const bool seated=active&&rider_.Seated();
             const bool handsOn=seated&&(leftGrip||rightGrip);
             const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
+            if(seated&&frame.Pressed(actions.noclip,1))vehicle_.ToggleTransfer();
             const bool rear=seated&&frame.Down(actions.vehicleRearBrake,1);
             const double front=seated&&left.tracked?frame.Analog(actions.primary,0):0.;
             const bool driving=handsOn&&vehicle_.engineRunning;
@@ -301,7 +302,7 @@ public:
         mudCollision_=std::make_unique<VehicleMudCollision>(source,soil.MudWorldOrigin());
         mudCollision_->Update(poses_,true);
         soil.SetMudImpactQuery(mudCollision_.get(),&VehicleMudCollision::Query);
-        char line[160];std::snprintf(line,sizeof(line),"capacites_fourtrax wheels=4 idle=1150 blade=absent collision_triangles=%zu\r\n",mudCollision_->TriangleCount());DiagnosticLine(line);
+        char line[160];std::snprintf(line,sizeof(line),"capacites_fourtrax wheels=4 idle=1400 blade=absent collision_triangles=%zu\r\n",mudCollision_->TriangleCount());DiagnosticLine(line);
     }
     void SwitchSoil(AtcSoilDrive& soil){
         if(vehicle_.soilDrive==&soil)return;
@@ -444,6 +445,7 @@ public:
     void Start(){running_=true;}
     bool Complete()const{return false;}
     double Elapsed()const{return ticks_*FourTraxDynamics::Tick;}
+    bool TransferDisconnected()const{return vehicle_.unlocked;}
     static constexpr EngineModel SoundModel=EngineModel::FourTrax300;
     EngineTelemetry EngineSound()const{
         return {float(vehicle_.Rpm()),float(command_.throttle),float(vehicle_.combustionLoad),

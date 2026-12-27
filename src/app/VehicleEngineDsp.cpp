@@ -40,7 +40,7 @@ constexpr EngineSoundProfile FourTrax300{
     {.22f, .032f, .0032f, .085f, .036f, .82f},
     {.20f, .031f, .00035f, .065f, .031f, .22f},
     .88f, .031f, {.18f, .11f, .70f}, .05f, .031f, {.14f, .10f, .78f},
-    .085f, .034f, 640.f, .016f, .74f, .72f, 16.5f, 7200.f
+    .085f, .034f, 640.f, .016f, .74f, .72f, 16.5f, 7200.f, true
 };
 constexpr EngineSoundProfile L6_japan{
     {6, {1, 5, 3, 6, 2, 4}, {}, {.15f, .07f, .01f, .02f, .08f, .16f},
@@ -217,7 +217,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const float exhaustSamplesM = SampleRate / exhaustSpeed;
     const float intakeSamples = p.intake.runnerLengthM * SampleRate / AirSpeed;
     const float intakeLoss = std::exp(-p.intake.runnerLengthM * p.intake.wallLoss);
-    if(target.gear>=0&&lastGear_>=0&&target.gear!=lastGear_){
+    const bool transfer=p.trxCdi&&target.transferOpen!=transferOpen_;
+    transferOpen_=target.transferOpen;
+    if(transfer)transferCycles_=2;
+    if(transfer||(target.gear>=0&&lastGear_>=0&&target.gear!=lastGear_)){
         gearHit_=target.gear==1?.082f:.115f;gearPhase_=0.f;
     }
     lastGear_=target.gear;
@@ -233,6 +236,13 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const float tailT = Transmission(p.secondChamber.diameterM, p.tailpipeDiameterM);
     const float firstFilter=ChamberFilterStep(p.firstChamber,p.interconnectDiameterM,p.interconnectM,exhaustSpeed);
     const float secondFilter=ChamberFilterStep(p.secondChamber,p.tailpipeDiameterM,p.tailpipeM,exhaustSpeed);
+    // PATCH-026: DC CDI advance in crank degrees BTDC. Interpolate between
+    // documented endpoints. Valve timing stays referenced to mechanical TDC.
+    const float advance=p.trxCdi?std::lerp(13.f,31.f,Unit((rpm-1400.f)/(4500.f-1400.f)))/720.f:0.f;
+    // Pressure alone cancels displacement in the charge equation. Scale
+    // the TRX gas volume pulses against the calibrated ATC single at equal
+    // speed and filling. Leave the piston force tied to the actual bore.
+    const float swept=p.trxCdi?engine.displacementL/BigRed250.engine.displacementL:1.f;
     const float valveExhaust = engine.exhaustOpenAfterFire / 720.f;
     const float valveIntake = 1.f - engine.intakeOpenBeforeFire / 720.f;
     const float inverseCount = 1.f / float(engine.count);
@@ -250,7 +260,7 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     previousThrottle_=throttle;
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
     constexpr float dcPole = .99935f; // Approximately 5 Hz to retain mono-cylinder idle.
-    if(target.misfire&&!missedPrevious_)missedPending_=true;
+    if(!transferCycles_&&target.misfire&&!missedPrevious_)missedPending_=true;
     missedPrevious_=target.misfire;
     if(!running)missedPending_=skipCycle_=false;
     for (float& sample : out) {
@@ -261,7 +271,11 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float lastPhase=phase_;
         phase_ = Wrap(phase_ + rpm_ / (120.f * SampleRate));
 
-        if(phase_<lastPhase){skipCycle_=missedPending_;missedPending_=false;}
+        if(phase_<lastPhase){
+            skipCycle_=missedPending_||transferCycles_>0;
+            if(transferCycles_)--transferCycles_;
+            missedPending_=false;
+        }
         const float firing=skipCycle_?0.f:1.f;
         // Closed throttle still pumps air. Valve events excite the block and
         // the travelling pressure wave still crosses the pipes and chambers.
@@ -278,14 +292,14 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         afterfireWindow_=std::max(0.f,afterfireWindow_-1.f/SampleRate);
         afterfire_*=.981f;
         valveRattle_*=.986f;
-        const float exhaustAmplitude = pressureScale * (charge_+.10f*overrun) * (.62f + .65f * throttle_);
-        const float intakeAmplitude = pressureScale * charge_ * (.20f + .82f * throttle_);
+        const float exhaustAmplitude = swept * pressureScale * (charge_+.10f*overrun) * (.62f + .65f * throttle_);
+        const float intakeAmplitude = swept * pressureScale * charge_ * (.20f + .82f * throttle_);
         float blockForce = 0.f;
         float intake = 0.f;
         float exhaust = 0.f;
         for (std::size_t i = 0; i < engine.count; ++i) {
             const float phase = phase_ - firePhase[i];
-            blockForce += Wave(pressure_, phase)*firing;
+            blockForce += Wave(pressure_, phase+advance)*firing;
             const float intakeSource = -Wave(intakePulse_, phase - valveIntake) * intakeAmplitude;
             intake += intakeRunners_[i].Process(intakeSource, intakeSamples) * intakeLoss;
             const float exhaustSource = Wave(pressure_, phase - valveExhaust) * exhaustAmplitude*firing;

@@ -251,11 +251,11 @@ class BigRedSession final : private ATC::RigSink {
         std::snprintf(line,sizeof(line),"bigred_headlamp optics filament_parts=%u lens_parts=%u tail_parts=%u\r\n",filamentCount,lensCount,tailCount);
         DiagnosticLine(line);
     }
-    ATC::Vehicle Feedback(double frontRadians=0.,double rearRadians=0.) const {
+    ATC::Vehicle Feedback(double frontRadians=0.,double rearRadians=0.,double split=0.) const {
         ATC::Vehicle state;
         state.speedKmh=vehicle_.speed*3.6;
         state.frontWheelDelta=frontRadians;
-        state.rearAxleDelta=rearRadians;
+        state.rearAxleDelta=rearRadians;state.differentialDelta=split;
         state.neutral=vehicle_.gear==AtcGear::Neutral;
         state.reverse=vehicle_.gear==AtcGear::Reverse;
         state.ignition=Ignition();
@@ -265,14 +265,14 @@ class BigRedSession final : private ATC::RigSink {
         state.braking=Ignition()&&(command_.front>.03||command_.rear>.03);
         return state;
     }
-    void Apply(const ATC::Inputs& input,double frontRadians,double dt,AtcGear previous,double rearRadians=0.) {
+    void Apply(const ATC::Inputs& input,double frontRadians,double dt,AtcGear previous,double rearRadians=0.,double split=0.) {
         if(road_)road_->Sample(vehicle_.yaw,footprint,groundContext_,ground_);
         const auto support=Contact();
         auto& root=poses_[root_].pose;
         if(road_){const auto p=RootPosition();root.p={float(p.x),float(p.y),float(-p.z)};const auto q=FromMatrix(RootRotation()).q;root.q={-q.x,-q.y,q.z,q.w};}
         else{const auto body=BodyPosition();root.p={body.x,body.y,-body.z};root.q=support.GltfRotation(float(vehicle_.yaw));}
         const int gearStep=(int(vehicle_.gear)>int(previous))-(int(vehicle_.gear)<int(previous));
-        rig_.ApplyFrame(input,Feedback(frontRadians,rearRadians),
+        rig_.ApplyFrame(input,Feedback(frontRadians,rearRadians,split),
             {-command_.steering,command_.throttle,command_.front,command_.rear,gearStep,
              vehicle_.gear==AtcGear::Reverse},dt,*this);
         if(gearStep&&demo_){
@@ -344,6 +344,7 @@ class BigRedSession final : private ATC::RigSink {
             if(seated&&frame.Pressed(actions.gravity,0))headlampOn_=!headlampOn_;
             const bool handsOn=seated&&(leftGrip||rightGrip);
             const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
+            if(seated&&frame.Pressed(actions.noclip,1))vehicle_.unlocked=!vehicle_.unlocked;
             const bool rear=seated&&frame.Down(actions.vehicleRearBrake,1);
             const double front=seated&&left.tracked?frame.Analog(actions.primary,0):0.;
             const bool driving=handsOn&&vehicle_.engineRunning;
@@ -353,7 +354,7 @@ class BigRedSession final : private ATC::RigSink {
             if(!driving)automatic_={};
         }
         accumulated_+=((rider_.Seated()&&rider_.Running())||demo_)?dt:0.;
-        double frontRadians=0.,rearRadians=0.;
+        double frontRadians=0.,rearRadians=0.,split=0.;
         while(accumulated_>=AtcDynamics::Tick&&!Complete()){
             accumulated_-=AtcDynamics::Tick;
             if(demo_)command_=AtcDemo(Elapsed());
@@ -365,9 +366,10 @@ class BigRedSession final : private ATC::RigSink {
             if(planetSoil_)ExitChart();else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
             frontRadians+=vehicle_.frontWheelDelta;
             rearRadians+=vehicle_.rearWheelDelta;
+            if(vehicle_.soilDrive)split+=vehicle_.soilDrive->differentialOmega*AtcDynamics::Tick;
             ++ticks_;
         }
-        Apply(hands,frontRadians,dt,before,rearRadians);
+        Apply(hands,frontRadians,dt,before,rearRadians,split);
         if(mudCollision_)mudCollision_->Update(poses_,false,dt);
         const bool mounted=demo_||rider_.Occupied();
         const auto posture=camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},

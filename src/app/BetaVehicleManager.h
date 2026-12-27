@@ -260,6 +260,8 @@ class BetaVehicleManager {
                     sound.rollingSpeed=float(std::abs(w[0]));
                     sound.braking=float(w[1]);sound.slipSpeed=float(w[2]);
                     sound.gear=session_.Telemetry().gear;
+                    if constexpr(requires{session_.TransferDisconnected();})
+                        sound.transferOpen=session_.TransferDisconnected();
                     sound.steer=session_.Steering();
                     float footprint=0.f,supported=0.f;
                     for(const auto& wheel:session_.GrassWheels()){
@@ -285,6 +287,42 @@ class BetaVehicleManager {
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
+    std::optional<EarthArrival> traceSite_;
+    uint32_t markerMesh_{Invalid},markerDark_{},markerBright_{};
+    void AppendMarker(RenderScene& render)const{
+        if(!traceSite_)return;
+        const auto& a=*traceSite_;
+        const auto right=XMVectorSet(float(a.right.x),float(a.right.y),float(a.right.z),0.f);
+        const auto up=XMVectorSet(float(markerUp_.x),float(markerUp_.y),float(markerUp_.z),0.f);
+        const auto forward=XMVector3Normalize(XMVector3Cross(right,up));
+        const XMMATRIX basis(XMVector3Cross(up,forward),up,forward,XMVectorSet(0,0,0,1));
+        uint32_t id=0x65000000u;
+        const auto box=[&](float height,XMFLOAT3 size,uint32_t material){
+            RenderObject o{};
+            o.id=id++;o.mesh=markerMesh_;o.material=material;
+            o.flags=DynamicObject|NoShadow|NoCollision;
+            o.scale=size;
+            XMStoreFloat3(&o.current.p,XMVectorScale(up,height));
+            XMStoreFloat4(&o.current.q,XMQuaternionRotationMatrix(basis));
+            o.previous=o.current;
+            render.AttachOrigin(render.objects.size(),a.site);
+            render.objects.push_back(o);
+        };
+        // Crossed panels show a black-bordered fluorescent cross from every azimuth.
+        constexpr float unit=float(ParkingClearance);
+        // Keep the sight line clear when the first survey is taken on foot.
+        box(4*unit,{unit/4,4*unit,unit/4},markerDark_);
+        for(bool crosswise:{false,true}){
+            const auto panel=[&](float width,float height,float depth,uint32_t material){
+                box(6*unit,crosswise?XMFLOAT3{depth,height,width}:XMFLOAT3{width,height,depth},material);
+            };
+            panel(4*unit,2*unit,unit/8,markerDark_);
+            panel(3*unit,unit/2,unit/4,markerBright_);
+            panel(unit/2,1.5f*unit,unit/3,markerBright_);
+        }
+        render.count=uint32_t(render.objects.size());
+    }
+    WorldPoint markerUp_{};
     unsigned earthResetCycle_{};
     RenderContributions base_{};
     XMFLOAT4X4 boardFrom_{};
@@ -336,6 +374,16 @@ public:
             }
         }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
         if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
+        if(EarthFreeRoam()){
+            markerMesh_=AppendBuildingBox(scene);
+            if(!scene.triangleSolids.empty())scene.triangleSolids.resize(scene.meshes.indices.size()/3,Invalid);
+            const auto paint=[&](XMFLOAT4 color){
+                AssetMaterial m{};m.unlit=1;m.colorRoughness=color;
+                scene.materials.push_back(m);scene.materialNames.emplace_back("Planet trace marker");
+                return uint32_t(scene.materials.size()-1);
+            };
+            markerDark_=paint({0,0,0,1});markerBright_=paint({1,0,1,1});
+        }
         poses_=scene.nodes;weights_=scene.weights;
         for(const auto& slot:slots_)slot->Publish(poses_);
         scene.liveNodePoses=&poses_;scene.liveMorphWeights=&weights_;
@@ -381,11 +429,40 @@ public:
                 trike_->Publish(poses_);
             }
             slots_.front()->Publish(poses_);
+            traceSite_.reset();
             releaseBeforeBoard_=true;
             earthResetCycle_=0;
             return true;
         }}
         return false;
+    }
+    const char* TraceRider()const{return !rider_?"foot":rider_==trike_?"bigred":"fourtrax";}
+    const EarthArrival* TraceReturn(const BuildingCampus& building,WorldPoint head){
+        if(markerMesh_==Invalid||!ActiveEarthAtlas||slots_.empty()||(rider_&&!rider_->Seated()))return nullptr;
+        const auto& body=building.Territory().Body();
+        if(!traceSite_){
+            const auto ground=[&](WorldPoint p){
+                if(const auto floor=building.LocalMatterFloor(p))return body.Altitude(*floor);
+                const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
+                if(const auto q=surface.RadialContact(p))return body.Altitude(*q);
+                return double(ActiveEarthAtlas->At(p-body.center).height);
+            };
+            const auto clear=[&](WorldPoint p,double r){return ArrivalClear(building,p,r);};
+            const auto east=EarthGeo::LongitudeEast(EarthGeo::Geographic(head-body.center).lon);
+            traceSite_=EarthArrival::Plan(body,*ActiveEarthAtlas,head,east,ground,clear,
+                [&](EarthArrival& a){return ParkPartner(body,a,ground,clear);});
+            if(!traceSite_)return nullptr;
+            markerUp_=body.Up(traceSite_->site);
+        }
+        const auto& a=*traceSite_;
+        const auto park=[&](Slot* slot,WorldPoint p,WorldPoint right){
+            if(!slot->RestoreParking({body.Up(p)*Planet::Radius,right,0.}))return false;
+            slot->Publish(poses_);
+            return true;
+        };
+        if(!park(slots_.front().get(),a.parking,a.right)||
+           (trike_&&!park(trike_,a.secondParking,a.secondRight)))return nullptr;
+        return &a;
     }
     VehicleLab::RoadPose BigRedParking()const{return slots_.front()->Parking();}
     bool RestoreBigRed(const VehicleLab::RoadPose& p){
@@ -521,6 +598,7 @@ public:
             auto& self=*static_cast<BetaVehicleManager*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,frame,time);
             for(const auto& slot:self.slots_)slot->Append(render);
+            self.AppendMarker(render);
             for(auto* mud:self.mudSites_)mud->AppendClods(render);
         };
         base.lightContext=[](void* p,SceneLight& light,double time){
