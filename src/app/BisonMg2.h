@@ -1,30 +1,22 @@
 #pragma once
 #include "BisonModel.h"
 #include "../forest/RigidCuts.h"
-#include <limits>
+#include <bit>
 #include <utility>
 
 namespace OASIS::Lamar {
-struct Cut {
-    unsigned mesh{},triangles{};
-    double error{};
-};
 struct Part {
-    std::vector<Cut> cuts;
+    unsigned first{},reference{},triangles{},count{};
     double radius{};
-    const Cut& Select(double distance,double scale,double focal,double pixels)const{
-        const double depth=std::max(0.,distance-radius*scale);
-        for(const auto& c:cuts)
-            if(!Mg2Refine(c.error*scale,depth,focal,pixels))return c;
-        return cuts.back();
-    }
 };
 inline double Radius(Vec p){return std::sqrt(p.x*p.x+p.y*p.y+p.z*p.z);}
+inline unsigned Bits(double x){return std::bit_cast<unsigned>(float(x));}
 
-// Retain only referenced vertices in each shared BLAS. The terminal mesh
-// is temporary input for batching, never a second authored animal.
-template<class Bake> Part CompilePart(const Model& source,Model& terminal,Bake bake){
+// Only indices differ between cuts. All cuts address the same source vertices.
+// The GPU walks coarse to fine until the projected error fits both eyes.
+template<class Table,class Bake> Part CompilePart(const Model& source,Table& table,Bake bake){
     Part part;
+    part.first=unsigned(table.size());
     std::vector<Forest::Vertex> vertices;
     vertices.reserve(source.vertices.size());
     for(const auto& v:source.vertices){
@@ -32,36 +24,33 @@ template<class Bake> Part CompilePart(const Model& source,Model& terminal,Bake b
         vertices.push_back({{float(v.p.x),float(v.p.y),float(v.p.z)},
             {float(v.n.x),float(v.n.y),float(v.n.z)},{(float(v.color)+.5f)/16.f,.5f}});
     }
-    for(const auto& cut:Forest::BuildRigidCuts(std::move(vertices),source.indices)){
-        // An equally accurate coarser cut always wins the same pixel test.
-        if(!part.cuts.empty()&&cut.error>=part.cuts.back().error&&cut.error>0)continue;
-        Model m;
-        constexpr auto unused=std::numeric_limits<unsigned>::max();
-        std::vector<unsigned> remap(source.vertices.size(),unused);
-        m.indices.reserve(cut.indices.size());
-        for(auto index:cut.indices){
-            auto& local=remap.at(index);
-            if(local==unused){
-                local=unsigned(m.vertices.size());
-                m.vertices.push_back(source.vertices[index]);
-            }
-            m.indices.push_back(local);
-        }
-        part.cuts.push_back({bake(m),unsigned(m.indices.size()/3),cut.error});
-        if(part.cuts.size()==1)terminal=std::move(m);
+    auto cuts=Forest::BuildRigidCuts(std::move(vertices),source.indices);
+    float previous=0;
+    for(const auto& cut:cuts){
+        if(&cut!=&cuts.back()&&(cut.error==0||(part.count&&cut.error>=previous)))continue;
+        previous=cut.error;
+        part.reference=bake(cut.indices);
+        part.triangles=unsigned(cut.indices.size()/3);
+        ++part.count;
+        table.push_back({part.reference,Bits(cut.error),Bits(part.radius),part.triangles});
     }
     return part;
 }
-inline void AppendPart(Model& out,const Model& part,Vec origin,double scale){
-    const unsigned base=unsigned(out.vertices.size());
-    for(auto v:part.vertices)out.vertices.push_back({origin+v.p*scale,v.n,v.color});
-    for(auto i:part.indices)out.indices.push_back(base+i);
-}
-struct Formation {
-    unsigned mesh{},triangles{};
-    double radius{},error{};
-    bool Fits(double distance,double focal,double pixels)const{
-        return !Mg2Refine(error,std::max(0.,distance-radius),focal,pixels);
+struct Formation {unsigned first{};double radius{};};
+// Two uint4 records per member. No vertex, triangle, meshlet or BLAS per formation.
+template<class Table,size_t N> Formation FormationRecipe(Table& table,unsigned pattern,unsigned frame,
+        const Part& coat,const Part (&legs)[N]){
+    Formation out{unsigned(table.size())};
+    for(unsigned k=0;k<block*block;++k){
+        const auto a=Member(pattern,k);
+        const double phase=Frac(double(frame)/N+a.phase);
+        const auto& gait=legs[unsigned(phase*N+.5)%N];
+        const double y=Bounce(phase)*a.scale;
+        table.push_back({Bits(a.x),Bits(y),Bits(a.z),Bits(a.scale)});
+        table.push_back({coat.first,gait.first,2u*(k/block*lanes+k%block),0u});
+        out.radius=std::max({out.radius,Radius({a.x,y,a.z})+coat.radius*a.scale,
+            Radius({a.x,0,a.z})+gait.radius*a.scale});
     }
-};
+    return out;
+}
 }

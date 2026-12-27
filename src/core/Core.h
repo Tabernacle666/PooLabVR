@@ -167,9 +167,16 @@ enum class MicroFamily : uint32_t { Firefly, Vehicle, Other, Count };
 struct MicroLight {XMFLOAT3 position{};float range{.75f};XMFLOAT3 color{1,1,1};float power{};XMFLOAT3 direction{0,0,1};float outerCos{-1.f};float innerCos{1.f},emitterRadius{.003f};MicroFamily family{MicroFamily::Other};};
 inline constexpr uint32_t MicroLightCapacity=32u;
 struct RenderOriginRange {size_t first{},end{};WorldPoint origin{};};
+struct RigidPacket {
+    WorldPoint anchor;
+    XMFLOAT4 rotation;
+    uint32_t mesh,material,id,recipe;
+    float scale,radius;
+};
 struct RenderScene {uint64_t inputFrameId{},simulationTick{};double time{};uint32_t count{},lightCount{};std::vector<SceneLight> lights;std::vector<RenderObject> objects;std::vector<MicroLight> microLights; XMFLOAT4 lightbeamOptics{},lightbeamAim{}; float shuttleAirImpurity{}; XMFLOAT4 shuttleBeamTuning{}; std::array<uint32_t,128> lightbeamHeat{};XMFLOAT3 shuttleOrigin{},roadOrigin{};XMFLOAT3 lampOffsets[2]{},roadLamp{};uint32_t roadLampNode{Invalid};
     // Transient origin ranges follow append order; authored asset records stay unchanged.
     std::vector<RenderOriginRange> localOrigins;
+    std::vector<RigidPacket> rigidParts,rigidBlocks;
     void AttachOrigin(size_t index,WorldPoint origin){
         if(!localOrigins.empty()){
             auto& last=localOrigins.back();

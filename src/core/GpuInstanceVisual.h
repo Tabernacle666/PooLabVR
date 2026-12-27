@@ -4,6 +4,9 @@
 // Shared by CPU producers and HLSL consumers of GpuInstance.
 #define OASIS_INSTANCE_COCKPIT_DISPLAY (1u << 14u)
 #define OASIS_INSTANCE_SPEED_DUST      (1u << 15u)
+// One thread per animal, with separate body and gait instance spans.
+#define OASIS_RIGID_BLOCK 64u
+#define OASIS_RIGID_SPAN (2u*OASIS_RIGID_BLOCK)
 #define OASIS_RESOURCE_ABI_VERSION    8u
 
 #define OASIS_INSTANCE_BUILDING (1u << 18u)

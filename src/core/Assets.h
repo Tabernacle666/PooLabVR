@@ -155,6 +155,8 @@ struct SceneData {
     uint32_t forestFogTexture{Invalid};
     XMFLOAT4 forestFogBounds{}; // min X,Z; inverse extent X,Z
     XMFLOAT2 forestFogHeight{}; // minimum world Y, world Y span
+    // Runtime MG2 cut and formation records, uploaded once per scene.
+    std::vector<XMUINT4> rigidMg2;
 };
 std::wstring AssetPath(const wchar_t* name);
 std::vector<std::byte> ReadBytes(const std::wstring&);

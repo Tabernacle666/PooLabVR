@@ -10,7 +10,8 @@ namespace OASIS::Lamar {
 // Static mesh/BLAS library, shared across every member. The resident dynamic
 // stream contains poses, never an individual skeleton, collider or hair buffer.
 class Herd {
-    static constexpr unsigned frames=72,groupFrames=16;
+    static_assert(block*block==OASIS_RIGID_BLOCK);
+    static constexpr unsigned frames=72;
     // MT2 keeps the moving root continuous. Only the terrain basis and gait
     // selection are sampled. An offscreen group has no missed ticks to play.
     struct Batch{
@@ -22,7 +23,7 @@ class Herd {
     std::vector<Batch> motion;
     static constexpr unsigned herdId=0x59000000u;
     Part coat,legs[frames];
-    Formation groups[patterns][groupFrames];
+    Formation groups[patterns][frames];
     unsigned skin{},dust{},dustMat{},leaf{};
     RenderContributions base{};
     Ground ground;
@@ -54,21 +55,34 @@ class Herd {
             float(z.x),float(z.y),float(z.z),0,0,0,0,1)));
         return result;
     }
-    static unsigned Bake(SceneData& scene,const Model& m){
+    static void Vertices(SceneData& scene,const Model& m){
         auto& mesh=scene.meshes;
-        MeshRange r{};
-        r.firstIndex=unsigned(mesh.indices.size());r.firstVertex=unsigned(mesh.vertices.size());
-        r.firstMeshlet=unsigned(mesh.meshlets.size());
         for(const auto& v:m.vertices){
             const auto p=v.p,n=v.n;
             mesh.vertices.push_back({{float(p.x),float(p.y),float(p.z)},{float(n.x),float(n.y),float(n.z)},
                 {(float(v.color)+.5f)/16.f,.5f}});
         }
-        for(auto k:m.indices)mesh.indices.push_back(r.firstVertex+k);
+    }
+    static unsigned Range(SceneData& scene,unsigned first,const std::vector<unsigned>& indices){
+        auto& mesh=scene.meshes;
+        MeshRange r{};
+        r.firstIndex=unsigned(mesh.indices.size());r.firstVertex=first;
+        r.firstMeshlet=unsigned(mesh.meshlets.size());
+        for(auto k:indices)mesh.indices.push_back(first+k);
         FinishRange(mesh,r);
         auto id=unsigned(mesh.ranges.size());mesh.ranges.push_back(r);
         mesh.deformations.emplace_back();mesh.motions.emplace_back();
         return id;
+    }
+    static unsigned Bake(SceneData& scene,const Model& m){
+        const unsigned first=unsigned(scene.meshes.vertices.size());
+        Vertices(scene,m);
+        return Range(scene,first,m.indices);
+    }
+    static Part Compile(SceneData& scene,const Model& m){
+        const unsigned first=unsigned(scene.meshes.vertices.size());
+        Vertices(scene,m);
+        return CompilePart(m,scene.rigidMg2,[&](const auto& indices){return Range(scene,first,indices);});
     }
     static unsigned Palette(SceneData& scene){
         constexpr unsigned colors[]{0x573520,0x39231a,0x291c17,0x573626,0x885f3b,0x372e2a,0x110e0c,0xb69c73,
@@ -100,7 +114,12 @@ class Herd {
         const double maxExtent=focal*86./pixelError+60.;
         const auto startCpu=std::chrono::steady_clock::now();
         unsigned grouped=0,submitted=0;
-        unsigned long long triangles=0;
+        // Only terrain contact needs individual CPU poses. Geometry selection
+        // always runs on the GPU, even for partial formations and close-ups.
+        constexpr double contactReach=17.,particleReach=1200.;
+        auto packet=[&](WorldPoint at,XMFLOAT4 q,const Formation& batch,unsigned id){
+            scene.rigidBlocks.push_back({at,q,coat.reference,skin,herdId+id*2,batch.first,1.f,float(batch.radius)});
+        };
         const auto first=scene.objects.size();
         double time=clock.seconds;
         unsigned refreshed=0;
@@ -118,10 +137,10 @@ class Herd {
                 const auto center=cache.at+cache.velocity*(time-cache.sample);
                 const auto d=center-eye;
                 const auto& batch=groups[pattern][cache.step];
-                if(batch.Fits(d.Length(),focal,pixelError)){
+                if(d.Length()>batch.radius+particleReach){
                     if(!Visible(d,batch.radius))return;
-                    Emit(scene,center,cache.rotation,batch.mesh,herdId+id*2,1);
-                    triangles+=batch.triangles;grouped+=count;submitted+=count;
+                    packet(center,cache.rotation,batch,id);
+                    grouped+=count;submitted+=count;
                     return;
                 }
             }
@@ -138,9 +157,9 @@ class Herd {
             // Rotate the shared distant formation around its centre, not a corner.
             const auto center=origin+tile.z*(bend+3.5*spacing*PrairieSlope(float(mid)))+
                 tile.x*(4.*breadth*PrairieSlope(float(mid)));
-            const unsigned batchStep=unsigned(Frac(cycle)*groupFrames+.5)%groupFrames;
+            const unsigned batchStep=unsigned(Frac(cycle)*frames+.5)%frames;
             const auto& batch=groups[pattern][batchStep];
-            if(count==block*block&&batch.Fits((center-eye).Length(),focal,pixelError)){
+            if(count==block*block&&(center-eye).Length()>batch.radius+contactReach){
                 const double cadence=Rate(dist,focal,pixelError);
                 // Stagger strips on the same clock. Scheduling from the previous
                 // render frame would re-synchronize all 31k groups after a hitch.
@@ -148,8 +167,8 @@ class Herd {
                 const double due=(std::floor(time*cadence+offset)+1.-offset)/cadence;
                 cache={due,time,center,tangent*speed,q,batchStep};
                 ++refreshed;
-                Emit(scene,center,q,batch.mesh,herdId+id*2,1);
-                triangles+=batch.triangles;grouped+=count;submitted+=count;
+                packet(center,q,batch,id);
+                grouped+=count;submitted+=count;
             }else for(unsigned i=0;i<count;++i){
                 const auto m=Member(pattern,i);
                 const double bx=x+m.x,bz=Across(bx,z+m.z,seed+m.phase);
@@ -157,7 +176,7 @@ class Herd {
                 const auto d=(at-eye).Length();
                 if(!Visible(at-eye,3.3))continue;
                 ++submitted;
-                if(d<17.){
+                if(d<contactReach){
                     at=ground.Floor(bx,bz);
                     if(d<14.&&ActivePlanetSoil)
                         if(auto foot=ActivePlanetSoil->Floor(at))at=*foot;
@@ -167,13 +186,13 @@ class Herd {
                 const auto step=unsigned(phase*frames+.5)%frames;
                 const auto facing=Rotation(tile.x+tile.z*Slope(bx,seed+m.phase),tile.z);
                 const auto body=at+v.up*(Bounce(phase)*m.scale);
-                const auto& c=coat.Select((body-eye).Length(),m.scale,focal,pixelError);
-                const auto& gait=legs[step].Select((at-eye).Length(),m.scale,focal,pixelError);
-                Emit(scene,body,facing,c.mesh,key,float(m.scale));
-                Emit(scene,at,facing,gait.mesh,key+1,float(m.scale));
-                triangles+=c.triangles+gait.triangles;
+                auto submit=[&](WorldPoint anchor,const Part& part,unsigned identity){
+                    scene.rigidParts.push_back({anchor,facing,part.reference,skin,identity,part.first,
+                        float(m.scale),float(part.radius*m.scale)});
+                };
+                submit(body,coat,key);submit(at,legs[step],key+1);
             }
-            if(dist>1200.)return;
+            if(dist>particleReach)return;
             const double dry=Dry(x,z);
             const unsigned key=0x5a000000u+id*4;
             auto up=ground.surface.body.Up(center);
@@ -201,8 +220,8 @@ class Herd {
         if(input.time-report>2.){
             const auto cpu=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startCpu).count();
             char line[380];
-            std::snprintf(line,sizeof(line),"lamar population=%u submitted=%u poses=%zu mg2_grouped=%u triangles=%llu focal=%.1f target_px=%.2f time=%.3f paused=%d impacts=%u nearest=%.2f draw_cpu_ms=%.3f mt2_refreshed=%u\r\n",
-                population,submitted,scene.objects.size()-first,grouped,triangles,
+            std::snprintf(line,sizeof(line),"lamar population=%u submitted=%u particles=%zu mg2_grouped=%u gpu_parts=%u packets=%zu focal=%.1f target_px=%.2f time=%.3f paused=%d impacts=%u nearest=%.2f draw_cpu_ms=%.3f mt2_refreshed=%u\r\n",
+                population,submitted,scene.objects.size()-first,grouped,submitted*2,scene.rigidParts.size()+scene.rigidBlocks.size(),
                 focal,pixelError,time,int(clock.paused),impacts,nearest,cpu,refreshed);
             DiagnosticLine(line);report=input.time;
         }
@@ -218,38 +237,19 @@ public:
         skin=Palette(scene);
         const auto firstIndex=scene.meshes.indices.size();
         const auto firstVertex=scene.meshes.vertices.size();
-        auto bake=[&](const Model& m){return Bake(scene,m);};
-        Model body,terminal,feet[frames];
-        body.Body();body.Coat(12400);
-        coat=CompilePart(body,terminal,bake);
+        Model body;body.Body();body.Coat(12400);
+        coat=Compile(scene,body);
         size_t gaitCuts=0;
         for(unsigned j=0;j<frames;++j){
             Model gait;gait.Legs(double(j)/frames);
-            legs[j]=CompilePart(gait,feet[j],bake);
-            gaitCuts+=legs[j].cuts.size();
+            legs[j]=Compile(scene,gait);
+            gaitCuts+=legs[j].count;
         }
-        // Amortize instance submission only when every member can use its
-        // terminal MG2 cut. Bound the full source, including the body bounce.
-        for(unsigned p=0;p<patterns;++p)for(unsigned j=0;j<groupFrames;++j){
-            Model m;
-            auto& batch=groups[p][j];
-            for(unsigned k=0;k<block*block;++k){
-                const auto a=Member(p,k);
-                const double phase=Frac(double(j)/groupFrames+a.phase);
-                const unsigned step=unsigned(phase*frames+.5)%frames;
-                const Vec base{a.x,0,a.z},torso{a.x,Bounce(phase)*a.scale,a.z};
-                AppendPart(m,terminal,torso,a.scale);
-                AppendPart(m,feet[step],base,a.scale);
-                batch.radius=std::max({batch.radius,Radius(torso)+coat.radius*a.scale,
-                    Radius(base)+legs[step].radius*a.scale});
-                batch.error=std::max(batch.error,a.scale*std::max(coat.cuts.front().error,
-                    legs[step].cuts.front().error));
-            }
-            batch.mesh=bake(m);batch.triangles=unsigned(m.indices.size()/3);
-        }
+        for(unsigned p=0;p<patterns;++p)for(unsigned j=0;j<frames;++j)
+            groups[p][j]=FormationRecipe(scene.rigidMg2,p,j,coat,legs);
         char line[256];
-        std::snprintf(line,sizeof(line),"lamar_mg2 source_triangles=%u body_cuts=%zu gait_poses=%u gait_cuts=%zu batch_triangles=%u catalog_triangles=%zu catalog_vertices=%zu\r\n",
-            coat.cuts.back().triangles+legs[0].cuts.back().triangles,coat.cuts.size(),frames,gaitCuts,groups[0][0].triangles,
+        std::snprintf(line,sizeof(line),"lamar_mg2 source_triangles=%u body_cuts=%u gait_poses=%u gait_cuts=%zu recipe_bytes=%zu catalog_triangles=%zu catalog_vertices=%zu\r\n",
+            coat.triangles+legs[0].triangles,coat.count,frames,gaitCuts,scene.rigidMg2.size()*sizeof(XMUINT4),
             (scene.meshes.indices.size()-firstIndex)/3,scene.meshes.vertices.size()-firstVertex);
         DiagnosticLine(line);
         Model cloud;

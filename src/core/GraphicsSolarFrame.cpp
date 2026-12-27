@@ -2,9 +2,9 @@
 
 namespace OASIS {
     void Graphics::Impl::PublishFrameObjects(Frame& f){
-        rayScene.UpdateDynamic(sceneCache.StaticCount(),std::span<const GpuInstance>(f.objects,f.dynamicCount),{});
-        if(f.snapshotCount)
-            std::memcpy(f.uploadGeneration->mapped+f.objectsOffset,f.objects,size_t(f.snapshotCount)*sizeof(GpuInstance));
+        rayScene.UpdateDynamic(sceneCache.StaticCount(),std::span<const GpuInstance>(f.objects,f.Ordinary()),{});
+        if(f.Ordinary())
+            std::memcpy(f.uploadGeneration->mapped+f.objectsOffset,f.objects,size_t(f.Ordinary())*sizeof(GpuInstance));
     }
 
     void Graphics::Impl::RebaseSolarFrame(Frame& f,XRFrame& frame,FXMMATRIX bodyToCosmos,CXMMATRIX cosmosToBody){
@@ -29,7 +29,7 @@ namespace OASIS {
         for(uint32_t i=0;i<frame.laserAfterimageCount;++i)ray(frame.laserAfterimages[i].ray);
         // Visual-only contributors publish cosmos poses before the native body is selected.
         const auto rotation=XMQuaternionRotationMatrix(cosmosToBody);
-        for(uint32_t i=0;i<f.snapshotCount;++i){
+        for(uint32_t i=0;i<f.dynamicCount;++i){
             auto& object=f.objects[i];
             if((object.flags&SolarWorldVisual)==0u)continue;
             const auto p=TransformPoint({object.positionRadius.x,object.positionRadius.y,
