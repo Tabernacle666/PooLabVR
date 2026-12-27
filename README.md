@@ -1,4 +1,20 @@
-# OASIS • Montréal 1994
+# 90's simulator · Centre de développement
+
+**Titres** ou F2 permet de modifier les deux lignes. Un champ vide rétablit sa valeur initiale.
+Les trois groupes restent visibles sur toutes les pages.
+
+- **Jouer** regroupe Solo, Split et les déploiements Quest 3S et Rubin.
+- **Ateliers** donne accès à Audio (Fairlady), Visage, Jaquettes DVD et MAIN.
+- **Rapports** regroupe Musée, Rubin, Voxel et Journal USB.
+
+Sur une équipe VR, clic droit, P ou RB à la manette bascule son mandat.
+**Sans mandat** ouvre directement la dernière page, qui défile à la molette,
+à la barre de défilement ou à la manette. Les équipes y restent utilisables.
+Les préférences sont locales à cette installation dans `.oasis-local/dashboard.json`.
+
+F5 et le contrôle périodique inspectent une seule équipe à la fois en arrière-plan.
+La vérification SHA-256 est réutilisée pour l’affichage si les métadonnées du binaire
+restent identiques. Jouer vérifie à nouveau le fichier complet.
 
 Dans OASIS-INTEGRATION, ouvrir `run.bat` avec Git et Python 3.10+ (Tk)
 sous Windows 10 ou 11. `pull_compile_run.bat` actualise aussi le lanceur
@@ -7,7 +23,7 @@ en avance rapide. Les jeux se compilent dans les copies des équipes.
 ## Mettre à jour le lanceur
 
 Depuis Solo ou Split, appuyer sur Haut puis A, ou cliquer sur
-**Lanceur · Pull | Compile | Restart**. Le nombre précédé de + indique
+**Lanceur · Mettre à jour**. Le nombre précédé de + indique
 les commits manquants sur `integration`. Un seul appui récupère le code,
 vérifie les imports Python, avance la branche, compile le lanceur et le
 redémarre. Les copies Flat et VR restent inchangées.
@@ -17,7 +33,7 @@ le lanceur reste ouvert et affiche la cause.
 
 ## 90's simulator · Jaquettes DVD
 
-Le bouton **90's simulator · Jaquettes DVD** ouvre le dossier **90s-simulator-assets/edition-photographique**
+Le bouton **Jaquettes DVD** ouvre le dossier **90s-simulator-assets/edition-photographique**
 à côté de la copie OASIS-INTEGRATION. Au premier clic, il y copie les SVG
 modifiables (jaquette extérieure/intérieure, disque, feuillet quatre pages), les photographies
 liées dans `photos/` et le guide d'impression. L'ancien dossier de travail est conservé. Les clics suivants ajoutent uniquement les fichiers
@@ -26,13 +42,13 @@ sont dans `packaging/90s-simulator` sur integration. Aucun moteur n'est lancé.
 
 ## MAIN · OASIS
 
-Dans **VR Solo**, **MAIN · OASIS** reste en haut à droite de chaque page, à côté de Quest 3S et Rubin. Depuis Solo à la manette, appuyer deux fois sur Droite puis sur Bas. Appuyer sur A ou cliquer pour effectuer l’action indiquée. Après chaque opération, le bouton passe à la suivante jusqu’à **Jouer**.
+Dans **Ateliers**, **MAIN · OASIS** reste visible sur chaque page. Depuis Solo à la manette, appuyer trois fois sur Droite puis sur Bas. Appuyer sur A ou cliquer pour effectuer l’action indiquée. Après chaque opération, le bouton passe à la suivante jusqu’à **Jouer**.
 
 Le lanceur retrouve le dossier de la branche `main`, généralement `OASIS-CREATEUR`. Si aucune copie n’existe, **Installer** crée `OASIS-MAIN` à côté du lanceur. Les autres ateliers restent sur leurs branches. Les journaux sont dans `.oasis-local/main-build.bat.log` et `.oasis-local/main-run.bat.log`.
 
 ## Quest 3S · Déploiement autonome
 
-Dans **VR Solo**, le premier bouton **Quest 3S** reste visible sur chaque page. Depuis Solo, appuyer sur Bas puis A ou cliquer sur **Déployer par USB**. La version affichée vient de la dernière actualisation. Le clic vérifie de nouveau `team/quest3s`, récupère l’APK ARM64 signé de cette révision et contrôle son contenu. Aucune copie de travail de l’équipe n’est requise. Les modifications locales et les autres branches restent en place.
+Dans **Jouer**, le bouton **Quest 3S** reste visible sur chaque page. Depuis Solo, appuyer sur Bas puis A ou cliquer sur **Déployer USB**. La version affichée vient de la dernière actualisation. Le clic vérifie de nouveau `team/quest3s`, récupère l’APK ARM64 signé de cette révision et contrôle son contenu. Aucune copie de travail de l’équipe n’est requise. Les modifications locales et les autres branches restent en place.
 
 1. Sur le casque, quitter Quest Link. Fermer le jeu en cours. Terra et Nacre sauvegardent automatiquement à la suspension.
 2. Si le casque manque, brancher le câble USB, autoriser le débogage sur le Quest puis choisir **OK** sur le PC. Une interruption après installation reprend le démarrage ou la vérification. **Annuler** rend la main au lanceur et conserve toute installation terminée.
@@ -56,7 +72,7 @@ Le portail OASIS réunit Stratégie, Planète, Musée, Strates et Bench voxel. L
 
 ## Fairlady · Studio audio
 
-Le bouton **Fairlady** ouvre directement les 25 instruments. La compilation Windows x64 demande CMake 3.21 ou plus récent, les outils C++ de Visual Studio et le SDK Windows. La banque ne charge aucun habillage de véhicule. Le lanceur reconstruit le programme lorsque ses sources changent.
+Le bouton **Audio · Fairlady** ouvre directement les 25 instruments. La compilation Windows x64 demande CMake 3.21 ou plus récent, les outils C++ de Visual Studio et le SDK Windows. La banque ne charge aucun habillage de véhicule. Le lanceur reconstruit le programme lorsque ses sources changent.
 
 | Commande | Fonction |
 |---|---|

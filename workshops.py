@@ -147,10 +147,25 @@ def identity(path):
     return binary(path).with_name('OASIS.session-revision.json')
 
 
-def ready(path, head):
+# Cache only for the dashboard. execute() always verifies the actual bytes.
+_scan_hashes = {}
+
+
+def scan_digest(exe):
+    info = exe.stat()
+    signature = (info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+    previous = _scan_hashes.get(exe)
+    if previous and previous[0] == signature:
+        return previous[1]
+    value = digest(exe)
+    _scan_hashes[exe] = (signature, value)
+    return value
+
+
+def ready(path, head, *, scanning=False):
     try:
         meta = json.loads(identity(path).read_text('utf-8-sig'))
-        return meta['revision'] == head and meta['sha256'].lower() == digest(binary(path))
+        return meta['revision'] == head and meta['sha256'].lower() == (scan_digest if scanning else digest)(binary(path))
     except (OSError, KeyError, ValueError, TypeError, AttributeError):
         return False
 
@@ -163,17 +178,19 @@ def inspect(branch, path, target):
     check(path, branch)
     if git(path, 'remote', 'get-url', 'origin') != git(ROOT, 'remote', 'get-url', 'origin'):
         raise RuntimeError(f'Origine différente · {path}')
-    if git(path, 'rev-parse', '--path-format=absolute', '--git-common-dir') != git(
-            ROOT, 'rev-parse', '--path-format=absolute', '--git-common-dir'):
-        git(path, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', 'refs/heads/' + branch)
     head = git(path, 'rev-parse', 'HEAD')
     if head != target:
+        # Independent clones only need a fetch when they lack this commit.
+        try:
+            git(path, 'cat-file', '-e', target + '^{commit}')
+        except RuntimeError:
+            git(path, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', 'refs/heads/' + branch)
         ahead, behind = map(int, git(path, 'rev-list', '--left-right', '--count',
                                      head + '...' + target).split())
         if ahead:
             return State(path, target, behind, 'Bloqué', f'{ahead} commit(s) locaux · {path}')
         return State(path, target, behind, 'Pull')
-    return State(path, target, 0, 'Jouer' if ready(path, head) else 'Compiler')
+    return State(path, target, 0, 'Jouer' if ready(path, head, scanning=True) else 'Compiler')
 
 
 def advance(branch, state):
