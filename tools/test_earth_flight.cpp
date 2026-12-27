@@ -160,7 +160,7 @@ int main(int argc,char** argv){
     hands[0].pressure=hands[1].pressure=0.;run();
     f.ResumeDescent(body.Altitude(p)-ground(p));
     assert(!f.Active());
-    static_assert(EarthFlight::ArrivalHeight==50000.);
+    static_assert(EarthFlight::ArrivalHeight==20000.);
     const auto selected=body.Up(p);
     int descent=0;
     while(body.Altitude(p)-ground(p)>1.52001){

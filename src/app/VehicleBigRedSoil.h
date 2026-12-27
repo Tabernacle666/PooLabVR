@@ -99,7 +99,7 @@ class AtcSoilDrive {
         if(compression<=0.||target<=0.)return 0.;
         if(!patch_)return stiffness*target;
         const auto soil=patch_->Read(key);
-        if(Matter::SoilPatch::PackedGravel(soil))return stiffness*target;
+        if(Matter::SoilPatch::PackedGravel(soil)||Matter::SoilPatch::PackedSnow(soil))return stiffness*target;
         const bool root=patch_->RootSupports(soil);
         const auto material=patch_->BearingMaterial(soil,material_);
         const double indent=root?soil.coverCompressionM:soil.bearingSetM;
@@ -315,6 +315,7 @@ public:
     void ContinueFrom(const AtcSoilDrive& old,double yawChange){
         if(this==&old)return;
         ClearContacts();
+        normalLoadN=old.normalLoadN;
         treadPhase_=old.treadPhase_;differentialOmega=old.differentialOmega;
         if(!old.supported_)return;
         supported_=true;
@@ -414,15 +415,21 @@ public:
             Matter::SoilWheelResult r{};
             if(patch_){
                 const auto soil=patch_->Read(key);
-                const bool firmBase=soil.thicknessM<=0.||Matter::SoilPatch::PackedGravel(soil);
+                const bool firmBase=soil.thicknessM<=0.||Matter::SoilPatch::PackedGravel(soil)||Matter::SoilPatch::PackedSnow(soil);
                 const auto bearing=firmBase?Matter::SoilBearing{}:Matter::SolveSoilBearing(
                     patch_->BearingMaterial(soil,material_),Matter::SoilPatch::ActiveHistory(soil),normalLoad,Radius(i),f.width,f.length);
                 const double contactLength=bearing.contactLengthM>0.?bearing.contactLengthM:f.length;
                 const Matter::TreadFrame tread{treadId_[i],hub,{wx,wz},
                     heave_+fore*pitch_+side*roll_+Radius(i),wy,
                     f.heading,Radius(i),f.width,s.treadShearDepthM,s.treadPitchM,treadPhase_[i],omega,support.contactForeM};
+                // First loaded tick only. The share of chassis mass carried
+                // by this wheel supplies kinetic energy normal to the surface.
+                // Neither spinning wheels nor sustained throttle add to it.
+                const double down=std::max(0.,std::min(-wy,compressionRate/normalNorm));
+                const double landingJm2=normalLoadN[i]==0.&&normalLoad>0.?
+                    .5*(staticLoad/s.gravity)*down*down/(contactLength*f.width):0.;
                 r=Matter::StepSoilWheel(*patch_,material_,wheel_[i],center,f.heading,
-                    contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope);
+                    contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope,landingJm2);
                 tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
                     Radius(i),contactLength,r.sinkageM,std::abs(along-peripheral)+std::abs(across),
                     std::abs(along),r.mudLoadN>0.);

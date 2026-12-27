@@ -222,7 +222,9 @@ class SoilPatch {
         case FieldMaterial::PlanetMud:c.thicknessM=.12;c.history=BedHistory(Bed::Forgiving);c.layered=false;break;
         case FieldMaterial::PlanetMarsh:c.thicknessM=.60;c.history=BedHistory(Bed::Fatal);c.layered=false;break;
         case FieldMaterial::PlanetSand:c.thicknessM=.30;c.history=BedHistory(Bed::Sand);break;
-        case FieldMaterial::PlanetSnow:c.thicknessM=c.looseM=c.overburdenM=.60;c.looseHistory.snowFraction=1.;break;
+        case FieldMaterial::PlanetSnow:
+            c.thicknessM=.60;c.looseM=c.overburdenM=.20;
+            c.history.snowFraction=c.looseHistory.snowFraction=1.;break;
         case FieldMaterial::Gravel:c.thicknessM=.20;c.history=BedHistory(Bed::Gravel);break;
         case FieldMaterial::Dry:c.thicknessM=.15;c.history=BedHistory(Bed::Dry);break;
         case FieldMaterial::Water:
@@ -483,7 +485,29 @@ public:
     bool MatterBoundary(SoilCellKey k)const noexcept{return !InMatterDomain(k);}
     static const SoilHistory& ActiveHistory(const SoilColumn& c){return c.layered&&c.looseM>0.?c.looseHistory:c.history;}
     static SoilHistory& ActiveHistory(SoilColumn& c){return c.layered&&c.looseM>0.?c.looseHistory:c.history;}
+    // Snow in the substrate stays bonded. Transported snow always lands
+    // in looseHistory, including the fragments of a failed slab.
+    static bool PackedSnow(const SoilColumn& c){
+        return c.layered&&c.history.snowFraction==1.&&c.looseM<=0.&&c.thicknessM>0.;
+    }
+    // 100 kPa reference hardness (Moldestad, 1999, p.150, ski tracks).
+    // Work per area = penetration resistance times remaining slab depth.
+    // This is a gameplay approximation, not a measured local profile.
+    static constexpr double SnowHardnessPa=1.e5;
+    double FractureSnow(SoilCellKey key,const SoilColumn& before,double impactJm2){
+        if(!before.layered||before.history.snowFraction!=1.||!InMatterDomain(key))return 0.;
+        const double bonded=before.thicknessM-before.looseM;
+        const double work=SnowHardnessPa*bonded;
+        if(bonded<=0.||impactJm2<=work)return 0.;
+        auto& c=Edit(key);
+        c.looseHistory=MixSoilHistory(c.looseHistory,c.looseM,c.history,bonded);
+        c.history={};c.looseM=c.overburdenM=c.thicknessM;
+        c.bearingSetM=0.;
+        NotifyChange(key,before,c);
+        return std::min(c.thicknessM,(impactJm2-work)/SnowHardnessPa);
+    }
     static double ActiveDepth(const SoilColumn& c){
+        if(PackedSnow(c))return 0.;
         if(c.layered){
             if(c.looseM>0.)return c.looseM;
             if(c.coverM>0.)return c.coverM;
@@ -494,6 +518,7 @@ public:
         return c.layered&&c.coverM<=0.&&c.looseM<=0.&&c.thicknessM>0.&&c.history.gravelFraction>=.5;
     }
     static double Movable(const SoilColumn& c){
+        if(PackedSnow(c))return 0.;
         if(c.layered){
             if(c.looseM>0.)return c.looseM;
             if(c.coverM>0.)return c.rooted?0.:c.coverM;

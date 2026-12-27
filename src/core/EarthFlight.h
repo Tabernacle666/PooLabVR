@@ -13,7 +13,7 @@ public:
     struct Hand { WorldPoint position{}; double pressure{}; bool tracked{}; };
     using Hands=std::array<Hand,2>;
     static constexpr double SlowHeight=200.;
-    static constexpr double ArrivalHeight=50000.,ArrivalSeconds=3.;
+    static constexpr double ArrivalHeight=20000.,ArrivalSeconds=3.;
     static constexpr double Nadir=std::numbers::pi/2.;
 private:
     enum class Mode { Flight, OpenHands, Ready, Held, Landing };

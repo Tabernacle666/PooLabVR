@@ -2776,13 +2776,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     DiagnosticLine("etape=attente_image\r\n");FlushDiagnostic();
     int64_t menuClick=0;bool finishCapture=false,exitInitiated=false;
     auto handleMenu=[&](const FrameInput& input){
+        const bool globe=EarthFreeRoam()&&building&&scene.solarSystem;
+        if(globe&&!mappings.GlobeMenuActive())menuClick=0;
         if(!input.Pressed(StandardVrActions().quit,0))return;
         const int64_t now=QpcCounter();
-        if(menuClick&&now-menuClick<=2*QpcFrequency()){
+        if(menuClick&&(globe?mappings.GlobeMenuActive():now-menuClick<=2*QpcFrequency())){
             stop.store(true,std::memory_order_relaxed);if(rtxVerbose)DiagnosticLine("rtx_stop_request source=vr_menu\r\n");menuClick=0;
         }else{
             menuClick=now;
-            if(betaSpawn)mappings.RequestRespawn(*betaSpawn);
+            if(globe)mappings.RequestGlobe();
+            else if(betaSpawn)mappings.RequestRespawn(*betaSpawn);
             else if(mappings.OrganicInside())mappings.ExitOrganicTube();
         }
     };

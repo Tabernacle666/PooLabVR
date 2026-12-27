@@ -53,7 +53,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
     SoilWheelState& wheel, Tangent2 center, double headingRad,
     double lengthM, double widthM, double mobilizedDepthM, double normalN,
     Tangent2 centerVelocityMps, double peripheralSpeedMps, double dt, SoilMobility* mobility=nullptr,const TreadFrame* tread=nullptr,
-    double supportSlope=0.) {
+    double supportSlope=0.,double landingJm2=0.) {
     if (lengthM <= 0. || widthM <= 0. || normalN <= 0. || dt <= 0.) {
         wheel.contacts.clear(); return {};
     }
@@ -79,7 +79,11 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
     double weightedSinkage=0.,weightedStrength=0.;
     Tangent2 exitSum{};
     for(const auto& [key,area]:areas) {
-        const auto soil=patch.Read(key);
+        auto soil=patch.Read(key);
+        const double share=std::min(1.,area/(cellM*cellM));
+        const double punch=landingJm2>0.?patch.FractureSnow(key,soil,landingJm2*share):0.;
+        if(punch>0.)soil=patch.Read(key);
+        if(SoilPatch::PackedSnow(soil))continue; // firm elastic contact
         if(soil.thicknessM<=0.){
             if(patch.SlipperyBase(key))result.slipperyFirmLoadN+=pressure*area;
             continue;
@@ -165,7 +169,9 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         const double indentation=soil.bearingSetM;
         const double remaining=std::max(0.,response.sinkageM-indentation);
         const double rate=std::sqrt(9.81*remaining);
-        const double depth=std::min({remaining,rate*dt,movable})*std::min(1.,area/(cellM*cellM));
+        // An impact displaces the broken snow through the same conservative
+        // two-flank flow as bearing settlement, without deleting the column.
+        const double depth=std::max(punch,std::min({remaining,rate*dt,movable})*share);
         if(depth>0.){
             const Tangent2 source{(double(key.x)+.5)*cellM,(double(key.y)+.5)*cellM};
             const double across=(source.x-center.x)*side.x+(source.y-center.y)*side.y;

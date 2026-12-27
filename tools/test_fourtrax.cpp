@@ -46,7 +46,10 @@ int main(){
         assert(marks==15u);
         const SoilCellKey bottom{10,10};
         bed.Extract(bottom,1.);
-        assert(bed.Read(bottom).thicknessM==0.&&bed.SurfaceDelta(bottom)==-depth&&!bed.SlipperyBase(bottom));
+        if(kind==FieldMaterial::PlanetSnow){
+            assert(std::abs(bed.SurfaceDelta(bottom)+.20)<1.e-9);
+            assert(SoilPatch::PackedSnow(bed.Read(bottom))&&bed.Extract(bottom,1.).thicknessM==0.);
+        }else assert(bed.Read(bottom).thicknessM==0.&&bed.SurfaceDelta(bottom)==-depth&&!bed.SlipperyBase(bottom));
     }
     SoilPatch patch(.1,2000,.25);AtcSoilDrive drive(patch,PowderSnow,0.,0.);
     drive.setup=s;

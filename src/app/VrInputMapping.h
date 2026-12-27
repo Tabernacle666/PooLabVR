@@ -61,6 +61,7 @@ class StandardVrInput {
     float betaPostureOffset_{};
     Pose initialPose_{};
     std::optional<Pose> respawnPending_;
+    bool globeRequested_{};
     bool respawnGripLock_{};
     bool initialPosePending_{};
     bool locomotionFocused_{},anchored_{},anchorPending_{true},locomotionEnabled_{},heightAdjustEnabled_{};
@@ -127,6 +128,8 @@ public:
     bool EarthInHand()const{return earthFlight_.Active();}
     void PlaceEarthGloves(std::array<std::optional<Pose>,HandCount>& gloves,
                           std::array<RelativePoint,HandCount>& low)const;
+    void RequestGlobe()noexcept{globeRequested_=true;}
+    bool GlobeMenuActive()const{return globeRequested_||globeStartPending_||(EarthInHand()&&!earthFlight_.Landing());}
     void RequestRespawn(const Pose& pose)noexcept{respawnPending_=pose;}
     void SetInitialPose(const Pose& pose)noexcept{
         earthFlight_.Reset();

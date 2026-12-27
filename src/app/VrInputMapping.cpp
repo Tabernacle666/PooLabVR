@@ -310,7 +310,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         const bool continuous=input.focused&&!starting&&!boardShuttle&&!anchorPending_&&!solarRecenterPending_&&trackingContinuous_&&
             elapsed>0.&&elapsed<=.25;
         // The first valid stereo FOV arrives after the initial tracking anchor.
-        if(continuous&&globeStartPending_&&EarthFreeRoam()&&building_&&!aboard&&
+        if(input.focused&&!starting&&globeStartPending_&&EarthFreeRoam()&&building_&&!aboard&&
            !benchmarkForward_&&!lodTour_&&earthFlight_.Fit()>0.){
             globeStartPending_=false;
             buildingGravity_=false;
@@ -654,9 +654,9 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     }
     // Menu is handled after XR input mapping; apply the request at the
     // beginning of the next valid frame before any seat/climbing owns the rig.
-    if(respawnPending_&&raw&&input.focused){
+    if((respawnPending_||globeRequested_)&&raw&&input.focused){
         if(shuttle_)shuttle_->ReleaseForRespawn();
-        if(vehicles_)vehicles_->ReleaseForRespawn();
+        if(vehicles_)vehicles_->ReleaseForRespawn(globeRequested_);
         pc_={};pc_.waitRelease=true;
         climbing_.ReleaseForRespawn();
         shuttleSeatTransition_=shuttleReturn_=shuttleCancel_=false;
@@ -664,7 +664,13 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         betaPosture_=0;betaPostureOffset_=0.f;buildingGravity_=true;
         if(building_)building_->ResetVrBody();
         if(orbit_){orbit_->Suspend();orbit_->SetOrganicContext(false);}
-        SetInitialPose(*respawnPending_);respawnPending_.reset();
+        const bool globe=globeRequested_;
+        if(globe){
+            earthFlight_.Reset();
+            globeStartPending_=true;globeRequested_=false;
+            landingRelease_=false;buildingGravity_=false;
+        }else SetInitialPose(*respawnPending_);
+        respawnPending_.reset();
         respawnGripLock_=true;
         input.organicTubeMode=tubeEnabled_?1u:0u;
         if(tubeEnabled_){

@@ -263,6 +263,10 @@ class BetaVehicleManager {
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 auto sound=session_.EngineSound();
+                if constexpr(requires{session_.Follow(VehicleLab::AtcCommand{},0.);}){
+                    if(EarthFreeRoam()&&!session_.Mounted()&&session_.Telemetry().gear==int(VehicleLab::AtcGear::Neutral))
+                        gain*=std::sqrt(VehicleLab::EngineProfile(Session::SoundModel).idleCharge);
+                }
                 sound.gain*=gain;
                 if constexpr(requires{session_.TyreWork();}){
                     const auto w=session_.TyreWork();
@@ -299,9 +303,10 @@ class BetaVehicleManager {
     Slot* following_{};
     int64_t followTime_{};
     VehicleLab::AtvFollower driver_{std::random_device{}()};
+    void ClearDriver(){following_=nullptr;followTime_=0;driver_.Reset();}
     void ResetFollow(){
         if(following_){following_->EndFollow();following_->Publish(poses_);}
-        following_=nullptr;followTime_=0;driver_.Reset();
+        ClearDriver();
     }
     void FollowRider(const FrameInput& frame){
         if(!trike_)return;
@@ -314,7 +319,7 @@ class BetaVehicleManager {
         if(partner!=following_){ResetFollow();following_=partner;}
         const double dt=followTime_?std::clamp(double(frame.targetDisplayTime-followTime_)*1.e-9,0.,.1):0.;
         followTime_=frame.targetDisplayTime;
-        if(dt<=0.)return;
+        if(dt<=0.||driver_.Waiting())return;
         const auto lead=rider_->Parking(),trail=partner->Parking();
         const auto heading=[](const VehicleLab::RoadPose& p,double angle){
             const auto up=p.radial*(1./Planet::Radius),r=p.right;
@@ -325,7 +330,10 @@ class BetaVehicleManager {
         const auto pedals=driver_.Control(dt,trail.radial,lead.radial,heading(lead,lead.yaw),
             rider_->BigRedState().speed,heading(trail,trail.yaw+std::numbers::pi/2.),heading(trail,trail.yaw),
             partner->BigRedState().speed,setup);
-        partner->Follow(pedals,dt);
+        if(driver_.Waiting()){
+            partner->AwaitRider(trail);
+            DiagnosticLine("planet_follower=stuck neutral_idle=1\r\n");
+        }else partner->Follow(pedals,dt);
     }
     std::optional<EarthArrival> traceSite_;
     uint32_t markerMesh_{Invalid},markerDark_{},markerBright_{};
@@ -528,10 +536,13 @@ public:
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
     VehicleLab::BigRedTelemetry BikeState()const{return trike_||slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
-    void ReleaseForRespawn(){
+    void ReleaseForRespawn(bool globe=false){
         ResetFollow();
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
-        if(EarthFreeRoam()&&!slots_.empty()){
+        if(globe){
+            traceSite_.reset();
+            earthResetCycle_=0;
+        }else if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
             if(trike_){trike_->ResetParking();trike_->Publish(poses_);}
             slots_.front()->ResetParking();
@@ -609,6 +620,10 @@ public:
                     frame.trackingResidual=origin-WorldPoint{out._41,out._42,out._43};
                 }
             }else if(was){
+                if(seated&&trike_){
+                    ClearDriver();
+                    for(auto* parked:{slots_.front().get(),trike_})parked->AwaitRider(parked->Parking());
+                }
                 rider_=nullptr;releaseBeforeBoard_=true;owns=true;
                 if(!seated){
                     out=boardFrom_;

@@ -12,20 +12,36 @@ class AtvFollower {
     std::deque<Sighting> history_;
     static constexpr double minDelay=.2,maxDelay=2.;
     double now_{},elapsed_{},duration_{},from_{10.},to_{10.},lag_{},nextLag_{},trim_{};
+    WorldPoint attemptOrigin_{};
+    double attemptSeconds_{};
+    bool waiting_{};
     double RandomDelay(){return std::uniform_real_distribution<double>(minDelay,maxDelay)(random_);}
     double Fraction()const{return duration_>0.?elapsed_/duration_:0.;}
     static double Dot(WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 public:
     explicit AtvFollower(unsigned seed):random_(seed){}
     void Reset(){
-        history_.clear();
+        history_.clear();waiting_=false;attemptSeconds_=0.;
         now_=elapsed_=duration_=lag_=nextLag_=trim_=0.;
         from_=to_=10.;
+    }
+    bool Waiting()const{return waiting_;}
+    // Measure chassis progress, not wheel spin. Use the existing maximum
+    // reaction interval and one tread pitch as the observation window.
+    void ObserveProgress(WorldPoint position,double gas,double dt,double pitch){
+        if(waiting_)return;
+        if(gas<=0.){attemptSeconds_=0.;return;}
+        if(attemptSeconds_==0.||(position-attemptOrigin_).Length()>=pitch){
+            attemptOrigin_=position;attemptSeconds_=0.;
+        }
+        attemptSeconds_+=dt;
+        if(attemptSeconds_>=maxDelay){waiting_=true;trim_=0.;history_.clear();}
     }
     double Gap()const{return std::lerp(from_,to_,Fraction());}
     double Delay()const{return std::lerp(lag_,nextLag_,Fraction());}
     AtcCommand Control(double dt,WorldPoint position,WorldPoint leader,WorldPoint course,double leaderSpeed,
                        WorldPoint right,WorldPoint forward,double speed,const AtcSoilSetup& setup){
+        if(waiting_)return {};
         now_+=dt;elapsed_+=dt;
         if(elapsed_>=duration_){
             lag_=duration_>0.?nextLag_:RandomDelay();
@@ -66,7 +82,10 @@ public:
         else trim_=Clamp(trim_+(target-speed)*dt/gap,0.,1.);
         const double demand=target==0.?-1.:Clamp(trim_+2.*(target-speed)/scale,-1.,1.);
         const double brake=target==0.&&speed<=AtcAutomatic::stopped?1.:std::max(0.,-demand);
-        return {steering,brake>0.?0.:std::max(0.,demand),brake,brake};
+        const double gas=brake>0.?0.:std::max(0.,demand);
+        ObserveProgress(position,gas,dt,setup.treadPitchM);
+        if(waiting_)return {};
+        return {steering,gas,brake,brake};
     }
 };
 }

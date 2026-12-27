@@ -52,4 +52,13 @@ int main(){
         }
     }
     assert(reacted);
+    AtvFollower stuck(42);
+    bool tried=false;
+    for(int i=0;i<1200;++i){
+        const auto pedals=stuck.Control(dt,{},{0,0,30+i*dt},{0,0,1},1.,{1,0,0},{0,0,1},0.,FourTraxSoilSetup());
+        tried|=pedals.throttle>0.;
+        if(i>=600)assert(stuck.Waiting()&&pedals.throttle==0.);
+    }
+    assert(tried);
+    stuck.Reset();assert(!stuck.Waiting());
 }
