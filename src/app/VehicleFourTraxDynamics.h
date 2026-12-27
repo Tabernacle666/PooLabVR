@@ -188,7 +188,11 @@ struct FourTraxDynamics {
             motion.rearOmega=driveSpeed/radius;if(!unlocked)motion.frontOmega=motion.rearOmega*FrontRatio;
         }
         drive.Resolve(motion,input.steering,input.front,input.rear,Tick);
-        if(!unlocked)LockAxles(motion,drive.setup);
+        if(!unlocked){
+            // With the shaft connected the front stop constrains both axles.
+            if(input.front>=1.)motion.frontOmega=motion.rearOmega=0.;
+            else LockAxles(motion,drive.setup);
+        }
         rearOmega=motion.rearOmega;frontOmega=motion.frontOmega;
         rearWheelDelta=(beforeRear+rearOmega)*.5*Tick;
         frontWheelDelta=(beforeFront+frontOmega)*.5*Tick;

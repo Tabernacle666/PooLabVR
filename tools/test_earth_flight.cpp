@@ -126,7 +126,7 @@ int main(int argc,char** argv){
     assert(std::abs(body.Up(p).x+std::sin(.30*.975))<1.e-9);
     auto still=p;run(72);assert((still-p).Length()<1.e-5);
     hands[0].pressure=0.;run(20);
-    assert(f.Active()&&std::abs(body.Altitude(p)-fit)<1.e-6);
+    assert(f.Active()&&std::abs(body.Altitude(p)-fit*.975)<1.e-6);
     hands[1].pressure=1.;run(15);
     hands[1].tracked=false;run();still=p;
     hands[1].position.y-=.7;hands[1].tracked=true;run(20);
@@ -146,7 +146,21 @@ int main(int argc,char** argv){
     hands[0].pressure=0.;run(10);
     assert(std::abs(body.Altitude(p)-pulled)<1.e-5);
     hands[1].pressure=0.;run(16);
-    assert(!f.Active()&&std::abs(body.Altitude(p)-pulled*1.13)<1.e-5);
+    assert(f.Active()&&std::abs(body.Altitude(p)-pulled)<1.e-5);
+    hands[0].pressure=hands[1].pressure=1.;run(20);
+    assert(std::abs(body.Altitude(p)-pulled)<1.e-5);
+    for(auto& hand:hands)hand.position.z+=.02;
+    run();
+    assert(body.Altitude(p)>pulled);
+    const auto fixed=body.Up(p),previousAxis=f.GripAxis();
+    hands[0].position.y-=.1;hands[1].position.y+=.1;
+    run();
+    assert(f.Twist()>0.&&f.GripAxis().y>previousAxis.y&&(body.Up(p)-fixed).Length()<1.e-8);
+    run();assert(f.Twist()==0.);
+    hands[0].pressure=hands[1].pressure=0.;run();
+    f.ResumeDescent(body.Altitude(p)-ground(p));
+    assert(!f.Active());
+    static_assert(EarthFlight::ArrivalHeight==50000.);
     const auto selected=body.Up(p);
     int descent=0;
     while(body.Altitude(p)-ground(p)>1.52001){

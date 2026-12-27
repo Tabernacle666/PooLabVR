@@ -512,7 +512,15 @@ public:
         active_->FillLeaf(key,*leaf);
         return leaf;
     }
-    std::shared_ptr<Region> Acquire(WorldPoint point){
+    std::shared_ptr<Region> Acquire(WorldPoint point,bool follower=false){
+        if(follower){
+            // Keep the player's active chart and the projector focus intact.
+            const auto rel=point-surface_.body.center;
+            if(!EarthMatter::Technical(rel,atlas_)||!std::isfinite(Clearance(point)))return {};
+            const auto key=Locate(rel);
+            Ensure(key);working_.insert(key);
+            return regions_.at(key);
+        }
         auto* region=Admit(point);
         return region?regions_.at(region->key):nullptr;
     }

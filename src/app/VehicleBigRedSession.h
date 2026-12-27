@@ -43,17 +43,17 @@ class BigRedSession final : private ATC::RigSink {
         const auto h=road_->right*std::sin(vehicle_.yaw)+road_->forward*std::cos(vehicle_.yaw);
         return std::atan2(PlanetRoad::Dot3(h,region.east),PlanetRoad::Dot3(h,region.north));
     }
-    void SelectPlanetSoil(){
+    void SelectPlanetSoil(bool following){
         if(!road_||!ActivePlanetSoil)return;
         if(planetSoil_&&planetSoil_->Owns(planetSoil_->Local(road_->origin)))return;
         const auto rel=road_->origin-road_->surface.body.center;
         const bool technical=EarthMatter::Technical(rel,*ActiveEarthAtlas);
         const auto p=technical?road_->surface.RadialContact(road_->origin).value_or(road_->Position()):road_->Position();
-        auto next=technical?ActivePlanetSoil->Acquire(p):nullptr;
+        auto next=technical?ActivePlanetSoil->Acquire(p,following):nullptr;
         if(next==planetSoil_)return;
         if(planetSoil_){
             if(next)next->TrikeDrive().ContinueFrom(*vehicle_.soilDrive,ChartYaw(*next)-planetYaw_);
-            planetSoil_->mobility.ReleaseTreads();
+            vehicle_.soilDrive->ReleaseTreads();
             vehicle_.soilDrive->ClearContacts();
         }
         vehicle_.soilDrive=next?&next->TrikeDrive():nullptr;
@@ -282,6 +282,27 @@ class BigRedSession final : private ATC::RigSink {
             DiagnosticLine(line);
         }
     }
+    void Simulate(const ATC::Inputs& hands,AtcCommand pedals,bool allowReverse,double dt,bool following){
+        const auto before=vehicle_.gear;
+        accumulated_+=dt;
+        double frontRadians=0.,rearRadians=0.,split=0.;
+        while(accumulated_>=AtcDynamics::Tick&&!Complete()){
+            accumulated_-=AtcDynamics::Tick;
+            if(demo_)command_=AtcDemo(Elapsed());
+            if(road_&&ActivePlanetSoil){SelectPlanetSoil(following);if(planetSoil_)EnterChart();}
+            const auto previousX=vehicle_.x,previousZ=vehicle_.z;
+            const double edge=road_?std::numeric_limits<double>::infinity():terrain_.w-1.5;
+            if(!demo_)command_=automatic_.Select(vehicle_,pedals,allowReverse,AtcReduction(vehicle_.gear));
+            vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge,road_?road_->waterDepth:0.);
+            if(planetSoil_)ExitChart();else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
+            frontRadians+=vehicle_.frontWheelDelta;
+            rearRadians+=vehicle_.rearWheelDelta;
+            if(vehicle_.soilDrive)split+=vehicle_.soilDrive->differentialOmega*AtcDynamics::Tick;
+            ++ticks_;
+        }
+        Apply(hands,frontRadians,dt,before,rearRadians,split);
+        if(mudCollision_)mudCollision_->Update(poses_,false,dt);
+    }
     bool Frame(FrameInput& frame,const Pose* raw,XMFLOAT4X4& trackingToWorld, const XMFLOAT4X4* walking = nullptr) {
         const auto& actions=StandardVrActions();
         const bool active=running_&&raw&&frame.focused;
@@ -336,7 +357,6 @@ class BigRedSession final : private ATC::RigSink {
                 hand.grip={{p.p.x,p.p.y,-p.p.z},{-p.q.x,-p.q.y,p.q.z,p.q.w}};
             }
         }
-        const auto before=vehicle_.gear;
         AtcCommand pedals{};
         bool allowReverse=false;
         if(!demo_){
@@ -353,24 +373,7 @@ class BigRedSession final : private ATC::RigSink {
                     front,rear?1.:0.,vehicle_.gear};
             if(!driving)automatic_={};
         }
-        accumulated_+=((rider_.Seated()&&rider_.Running())||demo_)?dt:0.;
-        double frontRadians=0.,rearRadians=0.,split=0.;
-        while(accumulated_>=AtcDynamics::Tick&&!Complete()){
-            accumulated_-=AtcDynamics::Tick;
-            if(demo_)command_=AtcDemo(Elapsed());
-            if(road_&&ActivePlanetSoil){SelectPlanetSoil();if(planetSoil_)EnterChart();}
-            const auto previousX=vehicle_.x,previousZ=vehicle_.z;
-            const double edge=road_?std::numeric_limits<double>::infinity():terrain_.w-1.5;
-            if(!demo_)command_=automatic_.Select(vehicle_,pedals,allowReverse,AtcReduction(vehicle_.gear));
-            vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge,road_?road_->waterDepth:0.);
-            if(planetSoil_)ExitChart();else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
-            frontRadians+=vehicle_.frontWheelDelta;
-            rearRadians+=vehicle_.rearWheelDelta;
-            if(vehicle_.soilDrive)split+=vehicle_.soilDrive->differentialOmega*AtcDynamics::Tick;
-            ++ticks_;
-        }
-        Apply(hands,frontRadians,dt,before,rearRadians,split);
-        if(mudCollision_)mudCollision_->Update(poses_,false,dt);
+        Simulate(hands,pedals,allowReverse,((rider_.Seated()&&rider_.Running())||demo_)?dt:0.,false);
         const bool mounted=demo_||rider_.Occupied();
         const auto posture=camera_.Body(!demo_&&mounted&&active?frame.Vector(actions.move):XMFLOAT2{},
                                         .79f,dt,recenter||!mounted);
@@ -469,6 +472,15 @@ public:
         };
         return {{wheel({0.f,0.f,.6085f},.10f),wheel({-.42f,0.f,-.6285f},.15f),wheel({.42f,0.f,-.6285f},.15f)}};
     }
+    void Follow(AtcCommand pedals,double dt){
+        if(!road_||Mounted())return;
+        if(!rider_.Running())rider_.StartParked();
+        vehicle_.SetEngine(true);
+        Simulate({},pedals,false,dt,true);
+    }
+    void EndFollow(){
+        if(!Mounted())RestoreParking(Parking());
+    }
     void IdleInteraction(const FrameInput& frame){
         const auto& a=StandardVrActions();
         rider_.Update(frame.focused,false,frame.Analog(a.grab,0),frame.Analog(a.grab,1),false,frame.targetDisplayTime);
@@ -487,7 +499,7 @@ public:
         const auto up=road_->surface.body.Up(origin);
         if(!(std::abs(PlanetRoad::Dot3(p.right,up))<1.e-6))return false;
         if(planetSoil_){
-            planetSoil_->mobility.ReleaseTreads();
+            vehicle_.soilDrive->ReleaseTreads();
             vehicle_.soilDrive->ClearContacts();vehicle_.soilDrive=nullptr;planetSoil_.reset();
         }
         vehicle_.soilDriving=false;vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;
@@ -519,7 +531,7 @@ public:
     void Relocate(float x,float z,float yaw=0.f) {
         if(!Mounted()&&rider_.Running()){rider_.ResetSeat();vehicle_.SetEngine(false);}
         automatic_={};throttle_={};reverseArm_={};
-        if(planetSoil_){planetSoil_->mobility.ReleaseTreads();vehicle_.soilDrive->ClearContacts();vehicle_.soilDrive=nullptr;planetSoil_.reset();}
+        if(planetSoil_){vehicle_.soilDrive->ReleaseTreads();vehicle_.soilDrive->ClearContacts();vehicle_.soilDrive=nullptr;planetSoil_.reset();}
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}
         ++grassRelocation_;
         if(vehicle_.soilDrive)vehicle_.soilDrive->ClearContacts();

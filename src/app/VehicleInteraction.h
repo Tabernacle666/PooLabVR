@@ -7,7 +7,7 @@ namespace OASIS {
 class VehicleInteraction {
 public:
     enum class Event { None, Board, Cancel, Start, Feature, Leave };
-    static constexpr int ExitDefaultMs=1400,ExitMinMs=50,ExitMaxMs=2000;
+    static constexpr int ExitDefaultMs=700,ExitMinMs=50,ExitMaxMs=2000;
     static void SetExitMilliseconds(int ms) noexcept {exitMilliseconds_=std::clamp(ms,ExitMinMs,ExitMaxMs);}
     static int ExitMilliseconds() noexcept {return exitMilliseconds_;}
     static int64_t ExitHoldNs() noexcept {return int64_t(exitMilliseconds_)*1'000'000ll;}

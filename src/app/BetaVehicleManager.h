@@ -1,6 +1,7 @@
 #pragma once
 #include "TerrBench.h"
 #include "EarthArrival.h"
+#include "AtvFollower.h"
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
 #include "VehicleBikeSession.h"
@@ -56,6 +57,8 @@ class BetaVehicleManager {
         virtual bool SupportsHandLamp()const=0;
         virtual void Tick(FrameInput&,const Pose*,XMFLOAT4X4&,const XMFLOAT4X4*)=0;
         virtual void Idle(const FrameInput&)=0;
+        virtual void Follow(VehicleLab::AtcCommand,double)=0;
+        virtual void EndFollow()=0;
         virtual void ToggleLamp()=0;
         virtual void HandLamp(const PoseActionState&,FXMMATRIX)=0;
         virtual void Append(RenderScene&)=0;
@@ -167,6 +170,12 @@ class BetaVehicleManager {
                 }
             }
             session_.Tick(f,raw,transform,walking);
+        }
+        void Follow(VehicleLab::AtcCommand pedals,double dt)override{
+            if constexpr(requires{session_.Follow(pedals,dt);})session_.Follow(pedals,dt);
+        }
+        void EndFollow()override{
+            if constexpr(requires{session_.EndFollow();})session_.EndFollow();
         }
         void Idle(const FrameInput& f)override{session_.IdleInteraction(f);}
         void ToggleLamp()override{session_.ToggleHandLamp();}
@@ -287,6 +296,37 @@ class BetaVehicleManager {
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
     Slot* rider_{};
+    Slot* following_{};
+    int64_t followTime_{};
+    VehicleLab::AtvFollower driver_{std::random_device{}()};
+    void ResetFollow(){
+        if(following_){following_->EndFollow();following_->Publish(poses_);}
+        following_=nullptr;followTime_=0;driver_.Reset();
+    }
+    void FollowRider(const FrameInput& frame){
+        if(!trike_)return;
+        if(!rider_||!rider_->Seated()){
+            if(following_)ResetFollow();
+            return;
+        }
+        if(!frame.focused){followTime_=0;return;}
+        auto* partner=rider_==trike_?slots_.front().get():trike_;
+        if(partner!=following_){ResetFollow();following_=partner;}
+        const double dt=followTime_?std::clamp(double(frame.targetDisplayTime-followTime_)*1.e-9,0.,.1):0.;
+        followTime_=frame.targetDisplayTime;
+        if(dt<=0.)return;
+        const auto lead=rider_->Parking(),trail=partner->Parking();
+        const auto heading=[](const VehicleLab::RoadPose& p,double angle){
+            const auto up=p.radial*(1./Planet::Radius),r=p.right;
+            const WorldPoint f{r.y*up.z-r.z*up.y,r.z*up.x-r.x*up.z,r.x*up.y-r.y*up.x};
+            return r*std::sin(angle)+f*std::cos(angle);
+        };
+        const auto setup=partner==trike_?VehicleLab::AtcSoilSetup{}:VehicleLab::FourTraxSoilSetup();
+        const auto pedals=driver_.Control(dt,trail.radial,lead.radial,heading(lead,lead.yaw),
+            rider_->BigRedState().speed,heading(trail,trail.yaw+std::numbers::pi/2.),heading(trail,trail.yaw),
+            partner->BigRedState().speed,setup);
+        partner->Follow(pedals,dt);
+    }
     std::optional<EarthArrival> traceSite_;
     uint32_t markerMesh_{Invalid},markerDark_{},markerBright_{};
     void AppendMarker(RenderScene& render)const{
@@ -420,6 +460,7 @@ public:
     }
     bool AwaitArrival(const Planet& body,const EarthArrival& arrival){
         if(rider_||slots_.empty())return false;
+        ResetFollow();
         switch(arrival.vehicle){
         case ArrivalVehicle::FourTrax:{
             const VehicleLab::RoadPose pose{body.Up(arrival.parking)*Planet::Radius,arrival.right,0.};
@@ -454,6 +495,7 @@ public:
             if(!traceSite_)return nullptr;
             markerUp_=body.Up(traceSite_->site);
         }
+        ResetFollow();
         const auto& a=*traceSite_;
         const auto park=[&](Slot* slot,WorldPoint p,WorldPoint right){
             if(!slot->RestoreParking({body.Up(p)*Planet::Radius,right,0.}))return false;
@@ -487,6 +529,7 @@ public:
     VehicleLab::BigRedTelemetry BikeState()const{return trike_||slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     void ReleaseForRespawn(){
+        ResetFollow();
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
@@ -573,6 +616,7 @@ public:
                 }
             }
         }
+        FollowRider(frame);
         for(const auto& slot:slots_){
             if(slot.get()!=target)slot->Idle(frame);
             if(slot->HandLampActive())slot->HandLamp(frame.PoseState(a.aimPose,1),owns?XMLoadFloat4x4(&out):walk);

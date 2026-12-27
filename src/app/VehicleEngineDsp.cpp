@@ -31,7 +31,7 @@ constexpr EngineSoundProfile BigRed250{
     {.20f, .028f, .0018f, .095f, .031f, .88f},
     {.23f, .026f, .00033f, .078f, .034f, .22f},
     .57f, .034f, {.28f, .112f, .76f}, .14f, .031f, {.22f, .100f, .82f},
-    .17f, .024f, 640.f, .015f, .72f, .67f, 17.f, 7800.f
+    .17f, .024f, 640.f, .015f, .72f, .67f, 17.f, 7800.f, false, 920.f
 };
 // PATCH-026 TRX300FW 1994: displacement, carburetor and measured/estimated
 // pipe dimensions from trx300fw-1994-dsp.json; separate mono-cylinder voice.
@@ -40,7 +40,7 @@ constexpr EngineSoundProfile FourTrax300{
     {.22f, .032f, .0032f, .085f, .036f, .82f},
     {.20f, .031f, .00035f, .065f, .031f, .22f},
     .88f, .031f, {.18f, .11f, .70f}, .05f, .031f, {.14f, .10f, .78f},
-    .085f, .034f, 640.f, .016f, .74f, .72f, 16.5f, 7200.f, true
+    .085f, .034f, 640.f, .016f, .74f, .72f, 16.5f, 7200.f, true, 1400.f
 };
 constexpr EngineSoundProfile L6_japan{
     {6, {1, 5, 3, 6, 2, 4}, {}, {.15f, .07f, .01f, .02f, .08f, .16f},
@@ -255,7 +255,17 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         firePhase[sequence] = float(sequence) * inverseCount + engine.ignitionTrimDegrees[cylinder] / 720.f;
     }
 
-    if(previousThrottle_>.45f&&throttle<.12f&&rpm_>.94f*p.redlineRpm)
+    const bool atv=p.overrunIdleRpm>0.f;
+    // An abrupt closure leaves charge in the intake film. Accumulate the
+    // difference against the smoothed throttle even across several XR frames.
+    if(atv){
+        const float drop=std::max(0.f,throttle_-throttle);
+        if(running&&drop>.45f-.12f&&throttle<.12f){
+            unburnt_=std::max(unburnt_,drop*charge_);
+            afterfireWindow_=.30f;
+        }
+        if(!running)unburnt_=afterfireWindow_=0.f;
+    }else if(previousThrottle_>.45f&&throttle<.12f&&rpm_>.94f*p.redlineRpm)
         afterfireWindow_=.30f;
     previousThrottle_=throttle;
     constexpr float smooth = .00116f; // 18 ms at 48 kHz.
@@ -279,12 +289,24 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         const float firing=skipCycle_?0.f:1.f;
         // Closed throttle still pumps air. Valve events excite the block and
         // the travelling pressure wave still crosses the pipes and chambers.
+        const float idle=atv?p.overrunIdleRpm:900.f;
         const float overrun=(1.f-throttle_)*(1.f-throttle_)*running*
-            std::clamp((rpm_-900.f)/(p.redlineRpm-900.f),0.f,1.f);
+            std::clamp((rpm_-idle)/(p.redlineRpm-idle),0.f,1.f);
+        // Thermal proxy, not a measured pipe temperature. Use the existing
+        // exhaust transient window as the integration time.
+        if(atv){
+            exhaustHeat_=Approach(exhaustHeat_,running*charge_,1.f/(.30f*SampleRate));
+            if(afterfireWindow_<=0.f)unburnt_=0.f;
+            if(lastPhase<valveExhaust&&phase_>=valveExhaust&&unburnt_>0.f&&overrun>0.f){
+                const float heat=Unit(exhaustHeat_/std::max(p.idleCharge,charge_));
+                afterfire_=.85f*unburnt_*heat*overrun;
+                unburnt_=afterfireWindow_=0.f;
+            }
+        }
         if(int(lastPhase*float(engine.count))!=int(phase_*float(engine.count))||phase_<lastPhase){
             pulseSeed_=pulseSeed_*1664525u+1013904223u;
             valveRattle_=.35f+.65f*float((pulseSeed_>>16u)&255u)/255.f;
-            if(afterfireWindow_>0.f&&overrun>.20f&&(pulseSeed_>>26u)==0u){
+            if(!atv&&afterfireWindow_>0.f&&overrun>.20f&&(pulseSeed_>>26u)==0u){
                 afterfire_=.85f;
                 afterfireWindow_=0.f;
             }
@@ -292,7 +314,12 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
         afterfireWindow_=std::max(0.f,afterfireWindow_-1.f/SampleRate);
         afterfire_*=.981f;
         valveRattle_*=.986f;
-        const float exhaustAmplitude = swept * pressureScale * (charge_+.10f*overrun) * (.62f + .65f * throttle_);
+        // Pilot jet stays active on overrun. Keep the firing cadence and
+        // radiate the pumping pulses through each ATV's own muffler.
+        const float pilot=atv?p.idleCharge*(1.f-throttle_)*running:0.f;
+        const float exhaustCharge=std::max(charge_,pilot)+.10f*overrun;
+        const float exhaustAmplitude = swept * pressureScale * exhaustCharge *
+            (.62f + .65f * (throttle_+(atv?std::sqrt(overrun):0.f)));
         const float intakeAmplitude = swept * pressureScale * charge_ * (.20f + .82f * throttle_);
         float blockForce = 0.f;
         float intake = 0.f;
@@ -306,7 +333,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
             exhaust += exhaustRunners_[i].Process(exhaustSource, exhaustSamples[i]) * exhaustLoss[i];
         }
 
-        const float blockAir = block_.Process(blockForce * pistonForce * (charge_+.045f*overrun) * inverseCount *
+        // Add the pressure amplitude of the pilot charge under compression
+        // before the block resonance, keeping the calibrated gains intact.
+        const float compression=atv?std::sqrt(pilot*overrun):0.f;
+        const float blockAir = block_.Process(blockForce * pistonForce * (charge_+.045f*overrun+compression) * inverseCount *
                                                engineMassScale) * p.blockGain;
         intake *= inverseCount;
         const float intakeAir = (.45f * intake * intakeDirect + .85f * plenum_.Process(intake)) * p.intakeGain;

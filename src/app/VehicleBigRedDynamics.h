@@ -45,10 +45,9 @@ struct AtcAutomatic {
         const double gas=pedals.throttle>.05?pedals.throttle:0.;
         const double brake=pedals.front>.05?pedals.front:0.;
         const bool canBack=allowReverse&&pedals.rear==0.;
-        const int intent=brake>0.?(canBack&&gas==0.?-1:0):gas>0.?1:0;
+        const int intent=gas>0.?1:brake>0.&&canBack?-1:0;
         AtcCommand out{pedals.steering,0.,brake,pedals.rear,q.gear};
         if(intent!=pending){pending=intent;neutralTime=0.;}
-        out.rear=std::max(out.rear,brake);
         if(!q.engineRunning){*this={};out.gear=G::Neutral;return out;}
         const bool rest=std::abs(q.speed)<=stopped;
         const int direction=q.gear==G::Neutral?0:q.gear==G::Reverse?-1:1;
@@ -70,7 +69,9 @@ struct AtcAutomatic {
         if(intent&&intent!=direction){
             // Brake first. A held front brake becomes a proportional reverse
             // pedal only after the neutral dwell. Keep the rear pedal independent.
-            out.front=out.rear=intent>0?gas:brake;
+            // The left lever never commands the rear caliper. Opposing
+            // throttle while reversing also slows through the front brake.
+            if(intent>0&&q.speed<0.)out.front=std::max(brake,gas);
             if(!rest&&q.speed*intent<0.){neutralTime=0.;return out;}
             out.gear=G::Neutral;
             neutralTime+=dt;
@@ -85,7 +86,7 @@ struct AtcAutomatic {
         }
         if(intent){
             out.throttle=intent>0?gas:brake;
-            out.front=0.;out.rear=pedals.rear;
+            out.front=intent>0?brake:0.;
         }
         if(out.gear<G::SuperLow||shiftWait>0.)return out;
         const double demand=q.Resistance(1)*Dynamics::radius;

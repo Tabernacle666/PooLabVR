@@ -1,6 +1,7 @@
 #include "../src/app/VehicleFourTraxDynamics.h"
 #include "../src/app/VehicleEngineDsp.h"
 #include "../src/app/ATC250ES85Rig.h"
+#include "VehicleInteraction.h"
 #include <cassert>
 #include <iostream>
 using namespace OASIS::VehicleLab;
@@ -11,11 +12,15 @@ template<class T> void automatic(){
     const auto select=[&](double gas,double brake){
         return box.Select(d,{0.,gas,brake,0.,d.gear},true,d.Reduction(d.gear));
     };
+    if constexpr(requires{d.ToggleTransfer();})d.ToggleTransfer();
     auto c=select(0.,.35);
-    assert(c.front==.35&&c.rear==.35);
+    assert(c.front==.35&&c.rear==0.);
     c=select(0.,1.);
     d.Step(c,-100.,100.,-100.,100.);
-    assert(d.rearOmega==0.&&d.frontOmega==0.&&d.speed>0.);
+    assert(d.rearOmega!=0.&&d.frontOmega==0.&&d.speed>0.);
+    c=select(1.,1.);
+    assert(c.throttle==1.&&c.front==1.&&c.rear==0.&&c.gear>=AtcGear::First);
+    box={};
     d.speed=0.;
     for(int i=0;i<60&&d.gear!=AtcGear::Reverse;++i)d.gear=select(0.,1.).gear;
     assert(d.gear==AtcGear::Reverse);
@@ -34,7 +39,47 @@ template<class T> void automatic(){
     for(int i=0;i<60;++i)d.gear=select(0.,1.).gear;
     assert(d.gear==AtcGear::Neutral);
 }
+template<class D> void burnout(AtcSoilSetup setup){
+    D q;AtcAutomatic box;
+    AtcSoilDrive floor(setup);
+    q.soilDrive=&floor;
+    if constexpr(requires{q.ToggleTransfer();})q.ToggleTransfer();
+    double torque=0.,slip=0.;
+    for(int t=0;t<240;++t){
+        const auto c=box.Select(q,{0.,1.,1.,0.},true,q.Reduction(q.gear));
+        assert(c.front==1.&&c.rear==0.);
+        q.Step(c,-100,100,-100,100);
+        assert(q.frontOmega==0.);
+        torque=std::max(torque,q.transmittedAxleNm);
+        slip=std::max(slip,q.rearOmega*q.radius-q.speed);
+    }
+    std::cout<<"front locked, peak axle Nm="<<torque<<" rear slip m/s="<<slip<<std::endl;
+    assert(torque>0.&&slip>0.);
+}
+
+void deceleration(EngineModel model){
+    const auto profile=EngineProfile(model);
+    auto baseline=profile;baseline.overrunIdleRpm=0.f;
+    VehicleEngineDsp actual(profile),original(baseline);
+    std::array<float,480> a{},b{};
+    double now=0.,before=0.;
+    for(int block=0;block<200;++block){
+        const float gas=block<100?1.f:0.f;
+        const EngineTelemetry state{4500.f,gas,gas};
+        actual.Render(a,state);original.Render(b,state);
+        if(block>=150)for(size_t j=0;j<a.size();++j){
+            now+=a[j]*a[j];before+=b[j]*b[j];
+        }
+    }
+    std::cout<<"overrun delta dB="<<10.*std::log10(now/before)<<std::endl;
+    assert(now>before&&before>0.);
+}
 int main(){
+    static_assert(OASIS::VehicleInteraction::ExitDefaultMs==700);
+    burnout<AtcDynamics>({});
+    burnout<FourTraxDynamics>(FourTraxSoilSetup());
+    deceleration(EngineModel::BigRed250);
+    deceleration(EngineModel::FourTrax300);
     automatic<FourTraxDynamics>();automatic<AtcDynamics>();
     FourTraxDynamics d;
     d.ToggleTransfer();

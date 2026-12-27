@@ -114,6 +114,11 @@ void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){
     const auto next=earthFlight_.Manipulate(building_->Territory().Body(),solarPassage_.WorldHead(),
         {r.x,r.y,r.z},{n.x,n.y,n.z},hands,elapsed,[this](WorldPoint p){return EarthFloor(p);});
     solarPassage_.SetWorldHead(next);
+    solarPassage_.RebaseHeading(float(earthFlight_.Twist()));
+    if(input.Vector(a.move).y>0.){
+        const auto& body=building_->Territory().Body();
+        earthFlight_.ResumeDescent(body.Altitude(next)-EarthFloor(next));
+    }
     if(!EarthInHand()){
         building_->ResetVrBody();
         DiagnosticLine("earth_flight=return forward=down\r\n");
@@ -129,7 +134,8 @@ void StandardVrInput::PlaceEarthGloves(std::array<std::optional<Pose>,HandCount>
         const double weight=earthFlight_.Reach(i);
         if(!gloves[i]||weight==0.)continue;
         const float x=float(earthFlight_.GloveSide(depth))*(i?1.f:-1.f);
-        const auto d=TransformDirection({x,-.06f,depth},view);
+        const auto offset=earthFlight_.GripAxis()*x;
+        const auto d=TransformDirection({float(offset.x),-.06f+float(offset.y),depth+float(offset.z)},view);
         const auto target=solarPassage_.WorldHead()+WorldPoint{d.x,d.y,d.z};
         auto& pos=gloves[i]->p;
         const auto real=WorldPoint{pos.x,pos.y,pos.z}+WorldPoint{low[i].x,low[i].y,low[i].z};
@@ -310,8 +316,16 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             buildingGravity_=false;
             building_->ResetVrBody();
             const auto& body=building_->Territory().Body();
-            solarPassage_.SetWorldHead(earthFlight_.OpenGlobe(body,solarPassage_.WorldHead()));
-            solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(*raw)));
+            // Earth's mean obliquity (NASA Earth Fact Sheet). Show the north
+            // pole towards the viewer, with geographic north up on screen.
+            const auto up=EarthGeo::Direction(23.44,0.);
+            solarPassage_.SetWorldHead(earthFlight_.OpenGlobe(body,body.center+up*Planet::Radius));
+            solarPassage_.FollowUp({float(up.x),float(up.y),float(up.z)});
+            earthFlight_.CenterOn(PoseForwardRay(*raw));
+            const auto east=EarthGeo::LongitudeEast(0.);
+            const auto local=TransformDirection({float(east.x),float(east.y),float(east.z)},
+                XMMatrixTranspose(solarPassage_.RigRotation()));
+            solarPassage_.RebaseHeading(std::atan2(-local.z,local.x)-earthFlight_.Heading());
             if(orbit_)orbit_->Suspend();
             framed=true;
             ++trackingRevision_;

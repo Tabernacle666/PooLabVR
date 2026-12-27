@@ -151,6 +151,9 @@ public:
         mobility_=&m;for(auto& id:treadId_)id=m.RegisterWheel();
         if(groundHeight_&&(reliefBackground_||!patch_->LocalReception()))m.SetBackground(this,&Background);
     }
+    void ReleaseTreads(){
+        if(mobility_)for(unsigned i=0;i<WheelCount();++i)mobility_->ReleaseWheel(treadId_[i]);
+    }
     Matter::MudVec MudWorldOrigin()const{return {originX_,datum_,originZ_};}
     void SetMudImpactQuery(const void* context,Matter::MudImpactQuery query){
         if(mobility_)mobility_->SetImpactQuery(context,query);

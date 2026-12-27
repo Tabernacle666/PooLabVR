@@ -76,6 +76,7 @@ struct EngineSoundProfile {
     float exhaustGain;
     float redlineRpm;
     bool trxCdi{};
+    float overrunIdleRpm{};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -119,7 +120,7 @@ private:
     float afterfireWindow_{}, afterfire_{}, valveRattle_{};
     int lastGear_{-1};
     float gearHit_{},gearPhase_{};
-    float previousThrottle_{};
+    float previousThrottle_{},unburnt_{},exhaustHeat_{};
     bool transferOpen_{};
     unsigned transferCycles_{};
     bool missedPending_{},missedPrevious_{},skipCycle_{};

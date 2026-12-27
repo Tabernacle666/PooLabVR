@@ -194,6 +194,9 @@ public:
             ++it;
         }
     }
+    void ReleaseWheel(uint64_t wheel){
+        for(auto& p:parcels_)if(p.wheel==wheel){p.wheel=0;p.flightAge=0.;}
+    }
     void ReleaseTreads(){
         for(auto& p:parcels_)if(p.wheel){p.wheel=0;p.flightAge=0.;}
     }

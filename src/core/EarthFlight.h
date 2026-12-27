@@ -13,15 +13,16 @@ public:
     struct Hand { WorldPoint position{}; double pressure{}; bool tracked{}; };
     using Hands=std::array<Hand,2>;
     static constexpr double SlowHeight=200.;
-    static constexpr double ArrivalHeight=100000.,ArrivalSeconds=3.;
+    static constexpr double ArrivalHeight=50000.,ArrivalSeconds=3.;
     static constexpr double Nadir=std::numbers::pi/2.;
 private:
-    enum class Mode { Flight, OpenHands, Ready, Held, Recoil, Landing };
+    enum class Mode { Flight, OpenHands, Ready, Held, Landing };
     Mode mode_=Mode::Flight;
     unsigned held_{};
     WorldPoint last_{};
     double half_{},fit_{},exit_{},pitch_{},returnHeight_{};
-    double pulse_{},time_{},recoilFrom_{};
+    double pulse_{},time_{},twist_{};
+    WorldPoint span_{};
     bool radial_{},returning_{};
     WorldPoint launch_{},touchdown_{};
     double eyeHeight_;
@@ -39,6 +40,7 @@ private:
 public:
     explicit EarthFlight(double eyeHeight):eyeHeight_(eyeHeight){}
     bool Active()const{return mode_!=Mode::Flight;}
+    double Twist()const{return twist_;}
     double Pitch()const{return pitch_;}
     float Heading()const{return float(heading_);}
     float NeutralPitch()const{return float(neutralPitch_);}
@@ -70,6 +72,10 @@ public:
     double Exit()const{return exit_;}
     double Reach(unsigned i)const{return reach_[i];}
     double GloveSide(double depth)const{return depth*.90*std::tan(half_);}
+    WorldPoint GripAxis()const{
+        const double length=span_.Length();
+        return held_==3&&length>0.?span_*(1./length):WorldPoint{1,0,0};
+    }
     // Common inscribed disc, using positive angular extents of BOTH eyes.
     template<class Eyes>
     void SetFov(const Eyes& eyes,unsigned count){
@@ -95,7 +101,7 @@ public:
         mode_=Mode::Flight;
         held_=0;reach_={};last_={};
         radial_=returning_=false;
-        pitch_=returnHeight_=pulse_=time_=recoilFrom_=0.;
+        pitch_=returnHeight_=pulse_=time_=twist_=0.;
         heading_=neutralPitch_=0.;
     }
     void Interrupt(){
@@ -141,6 +147,11 @@ public:
         pitch_+=std::clamp(target-pitch_,-dt*2.,dt*2.);
         return head;
     }
+    void ResumeDescent(double clearance){
+        if(mode_!=Mode::Ready||clearance>=exit_)return;
+        mode_=Mode::Flight;returning_=radial_=true;
+        returnHeight_=clearance;
+    }
     bool Returning()const{return returning_;}
     void CancelArrival(){returning_=false;Interrupt();}
     bool Landing()const{return mode_==Mode::Landing;}
@@ -174,6 +185,7 @@ public:
     template<class Floor>
     WorldPoint Manipulate(const Planet& body,WorldPoint head,WorldPoint right,WorldPoint north,
                           const Hands& hands,double dt,Floor floor){
+        twist_=0.;
         double h=body.Altitude(head);
         auto up=body.Up(head);
         if(mode_==Mode::Flight||Landing())return head;
@@ -181,7 +193,7 @@ public:
             if(hands[0].pressure<.06&&hands[1].pressure<.06)mode_=Mode::Ready;
             return head;
         }
-        if(mode_!=Mode::Recoil){
+        {
             unsigned mask=0;
             for(unsigned i=0;i<2;++i){
                 const auto& hand=hands[i];
@@ -199,30 +211,31 @@ public:
                 if(mask){
                     mode_=Mode::Held;
                     last_=Center(hands,mask);
-                    pulse_=mask==3?.91:(first&&h>fit_*.975?fit_*.975/h:1.);
+                    span_=hands[1].position-hands[0].position;
+                    pulse_=h<exit_?1.:mask==3?.91:(first&&h>fit_*.975?fit_*.975/h:1.);
                 }else{
-                    mode_=Mode::Recoil;
+                    // Release freezes the chosen distance, including below
+                    // the old recoil threshold. A re-grip establishes a new origin.
+                    mode_=Mode::Ready;
                     reach_={};
-                    recoilFrom_=h;
                 }
             }
         }
-        if(mode_==Mode::Recoil){
-            time_+=dt;
-            const double end=std::min(fit_,recoilFrom_*1.13);
-            h=recoilFrom_+(end-recoilFrom_)*Smooth(time_/.20);
-            if(time_>=.20){
-                if(h<exit_){
-                    mode_=Mode::Flight;returning_=true;
-                    radial_=true;
-                    returnHeight_=h-floor(head);
-                }else mode_=Mode::OpenHands;
-            }
-        }else if(mode_==Mode::Held){
+        if(mode_==Mode::Held){
             const auto now=Center(hands,held_);
             const auto d=now-last_;
             last_=now;
-            const auto tangent=right*(-d.x)+north*(-d.y);
+            auto tangent=right*(-d.x)+north*(-d.y);
+            if(held_==3){
+                const auto span=hands[1].position-hands[0].position;
+                const double prev=std::hypot(span_.x,span_.y),next=std::hypot(span.x,span.y);
+                if(prev>0.&&next>0.){
+                    twist_=std::atan2(span_.x*span.y-span_.y*span.x,span_.x*span.x+span_.y*span.y);
+                    const double tilt=std::atan2(span.z,next)-std::atan2(span_.z,prev);
+                    tangent=tangent-(right*span.x+north*span.y)*(tilt/(6.*next));
+                }
+                span_=span;
+            }
             const double length=tangent.Length();
             if(length>0.){
                 // A small aiming correction should not sweep a continent
