@@ -53,7 +53,6 @@ int main(int argc,char** argv){
         assert(local==reference);
     }
     assert(Rate(0.,1000.)>72.&&Rate(4000.,1000.)==24.);
-    assert(Detail(1.,1000.)==0&&Detail(4000.,1000.)==5);
     auto check=[](const Model& m){
         assert(!m.indices.empty()&&m.indices.size()%3==0);
         for(const auto& v:m.vertices){
@@ -62,18 +61,10 @@ int main(int argc,char** argv){
         }
         for(auto i:m.indices)assert(i<m.vertices.size());
     };
-    for(unsigned tier=0;tier<4;++tier){
-        Model m;m.Body(tier);
-        if(tier<3)m.Coat(tier==0?12400:tier==1?1300:160);
-        check(m);
-        for(int j=0;j<72;++j){
-            Model gait;gait.Legs(tier,j/72.);
-            check(gait);
-            if(j==0)std::cout<<"Individual tier "<<tier<<" triangles "<<(m.indices.size()+gait.indices.size())/3<<"\n";
-        }
-    }
-    for(int j=0;j<16;++j)for(bool tiny:{false,true}){
-        Model m;m.Distant(j/16.,tiny);check(m);
+    Model m;m.Body();m.Coat(12400);check(m);
+    for(int j=0;j<72;++j){
+        Model gait;gait.Legs(j/72.);check(gait);
+        assert((m.indices.size()+gait.indices.size())/3==53713);
     }
     Clock clock;clock.Advance(0,true,false);clock.Advance(.01,true,false);clock.Advance(.02,true,true);
     clock.Advance(200,true,false);clock.Advance(201,true,true);assert(clock.seconds==.01);

@@ -22,9 +22,8 @@ struct SkinPoint {Vec p,n;unsigned color;};
 struct Model {
     std::vector<SkinPoint> vertices;
     std::vector<unsigned> indices;
-    Vec offset{};double size=1.;
     unsigned Add(Vec p,Vec n,unsigned col){
-        vertices.push_back({offset+p*size,n,col});
+        vertices.push_back({p,n,col});
         return unsigned(vertices.size()-1);
     }
     void Face(unsigned a,unsigned b,unsigned c){indices.insert(indices.end(),{a,b,c});}
@@ -106,7 +105,7 @@ struct Model {
         return p;
     }
     void Skull(unsigned n){
-        const unsigned first=unsigned(vertices.size()),steps=n>20?36:12;
+        const unsigned first=unsigned(vertices.size()),steps=36;
         for(unsigned j=0;j<=steps;++j){
             const double t=12.*j/steps;
             for(unsigned i=0;i<n;++i){
@@ -122,9 +121,9 @@ struct Model {
             auto k=first+steps*n;Face(k,k+i,k+i+1);
         }
     }
-    void Body(unsigned tier){
-        const unsigned sides=tier==0?44:tier==1?18:tier==2?10:6;
-        const unsigned sections=tier==0?42:tier==1?14:tier==2?8:5;
+    void Body(){
+        const unsigned sides=44;
+        const unsigned sections=42;
         unsigned first=unsigned(vertices.size());
         for(unsigned j=0;j<=sections;++j){
             double t=14.*j/sections;auto r=Section(t);
@@ -133,7 +132,7 @@ struct Model {
                 auto p=Surface(r,a);
                 auto n=(Surface(r,a+.01)-Surface(r,a-.01)).Cross(
                     Surface(Section(std::min(14.,t+.55)),a)-Surface(Section(std::max(0.,t-.55)),a)).Normal();
-                if(tier==0)p=p+n*(.007*std::sin(23*a+4*t)*std::sin(5*a-2*t));
+                p=p+n*(.007*std::sin(23*a+4*t)*std::sin(5*a-2*t));
                 Add(p,n,r.x<-.56?Hind:r.x<-.14?Hide:Chest);
             }
             if(j)Stitch(first+(j-1)*sides,sides);
@@ -142,29 +141,26 @@ struct Model {
             Face(first,first+k+1,first+k);
             const auto last=first+sections*sides;Face(last,last+k,last+k+1);
         }
-        const unsigned n=tier==0?28:tier==1?16:tier==2?9:6;
+        const unsigned n=28;
         Skull(n);
         Shaft({1.58,1.,0},{1.53,.48,0},.215,.018,n,Forehead);
         for(double s:{-1.,1.}){
             Vec last{1.45,1.69,.333*s};
-            const int steps=tier==0?12:tier==1?6:3;
+            const int steps=12;
             for(int j=1;j<=steps;++j){
                 double t=double(j)/steps;
                 Vec q{1.45+.134*t*t,1.69+.405*t*t-.08*std::sin(t*3.14),s*(.333+.39*std::sin(2.05*t))};
                 Shaft(last,q,.115*(1.-(t-1./steps)*.976),.115*(1.-t*.976),std::max(4u,n/2),t>.80?Tip:Horn);
                 last=q;
             }
-            if(tier>=3)continue;
             Shaft({1.32,1.61,.378*s},{1.028,1.538,.681*s},.103,.035,n,Ear);
             Oval({1.784,1.448,.364*s},{.062,.031,.031},n,Eye);
             Oval({2.302,1.069,.157*s},{.024,.047,.062},n,Eye);
-            if(tier<2){
-                Oval({1.791,1.456,.394*s},{.004,.003,.003},8,Glint);
-                Shaft({1.657,1.491,.425*s},{1.88,1.528,.316*s},.055,.024,10,Forehead);
-                Shaft({2.006,.906,.251*s},{2.21,.905,.226*s},.009,.011,8,Eye);
-                Shaft({2.21,.905,.226*s},{2.314,.93,.105*s},.011,.008,8,Eye);
-                Shaft({2.314,.93,.105*s},{2.329,.94,0},.008,.009,8,Eye);
-            }
+            Oval({1.791,1.456,.394*s},{.004,.003,.003},8,Glint);
+            Shaft({1.657,1.491,.425*s},{1.88,1.528,.316*s},.055,.024,10,Forehead);
+            Shaft({2.006,.906,.251*s},{2.21,.905,.226*s},.009,.011,8,Eye);
+            Shaft({2.21,.905,.226*s},{2.314,.93,.105*s},.011,.008,8,Eye);
+            Shaft({2.314,.93,.105*s},{2.329,.94,0},.008,.009,8,Eye);
         }
     }
     void Coat(unsigned count){
@@ -202,8 +198,8 @@ struct Model {
             Face(k,k+1,k+2);Face(k+2,k+1,k+3);Face(k+2,k+3,k+4);
         }
     }
-    void Legs(unsigned tier,double phase){
-        const unsigned n=tier==0?12:tier==1?7:4;
+    void Legs(double phase){
+        const unsigned n=12;
         for(unsigned leg=0;leg<4;++leg){
             double u=Frac(phase-Lead(leg)),z=FootZ(leg,1.);
             bool fore=leg<2;
@@ -212,72 +208,31 @@ struct Model {
             const double flex=Lift(u)/.39;
             Vec joint=root*.49+toe*.51+Vec{fore?.055+.23*flex:-.195-.14*flex,.04*flex,0};
             Vec ankle=toe+Vec{-.092,.205,0};
-            if(tier<2){
-                Oval(root+Vec{0,-.072,0},{fore?.327:.36,.50,.246},n*2,fore?Chest:Hind);
-                Vec elbow=root*.63+joint*.37+Vec{fore?-.14:.12,0,0};
-                Shaft(root,elbow,.239,.19,n,fore?Chest:Hide);
-                Shaft(elbow,joint,.20,.116,n,fore?Chest:Hide);
-                Oval(joint,{.118,.136,.119},n,Chest);
-                Shaft(joint,ankle,.117,.067,n,Chest);
-                Shaft(ankle,toe,.076,.085,n,Chest);
-                for(double s:{-.056,.056})Oval(toe+Vec{.018,-.013,s},{.149,.089,.058},n,Hoof);
-                if(fore&&tier==0)for(unsigned j=0;j<70;++j){
-                    const double a=Unit(j+561)*tau;
-                    const Vec d{std::cos(a),0,std::sin(a)};
-                    const auto p=elbow+d*.166;
-                    Shaft(p,joint+d*(.132+.04*Unit(j+634))+Vec{-.08,-.09*Unit(j+335),0},.031,.001,3,Locks);
-                }
-            }else{
-                Shaft(root,joint,.233,.116,n,Chest);
-                Shaft(joint,toe-Vec{0,.08,0},.119,.101,n,Hoof);
+            Oval(root+Vec{0,-.072,0},{fore?.327:.36,.50,.246},n*2,fore?Chest:Hind);
+            Vec elbow=root*.63+joint*.37+Vec{fore?-.14:.12,0,0};
+            Shaft(root,elbow,.239,.19,n,fore?Chest:Hide);
+            Shaft(elbow,joint,.20,.116,n,fore?Chest:Hide);
+            Oval(joint,{.118,.136,.119},n,Chest);
+            Shaft(joint,ankle,.117,.067,n,Chest);
+            Shaft(ankle,toe,.076,.085,n,Chest);
+            for(double s:{-.056,.056})Oval(toe+Vec{.018,-.013,s},{.149,.089,.058},n,Hoof);
+            if(fore)for(unsigned j=0;j<70;++j){
+                const double a=Unit(j+561)*tau;
+                const Vec d{std::cos(a),0,std::sin(a)};
+                const auto p=elbow+d*.166;
+                Shaft(p,joint+d*(.132+.04*Unit(j+634))+Vec{-.08,-.09*Unit(j+335),0},.031,.001,3,Locks);
             }
         }
         const auto tail=Vec{-1.82,.98+.22*std::cos(phase*tau),.31*std::sin(phase*tau)};
         const Vec root{-1.39,1.77+Bounce(phase),0};
         const auto middle=(root+tail)*.5+Vec{-.084,.071,.031};
         Shaft(root,middle,.048,.035,n,Hide);Shaft(middle,tail,.038,.036,n,Hide);
-        if(tier<2){
-            Oval(tail+Vec{-.039,-.104,0},{.061,.173,.068},n,Chest);
-            for(unsigned j=0;j<(tier==0?88u:12u);++j){
-                const auto a=Unit(j+89)*tau;
-                const Vec o{std::cos(a)*.048,0,std::sin(a)*.057};
-                Shaft(tail+o*.6,tail+o*1.14+Vec{-.12,-.239-.123*Unit(j+35),-.069*std::sin(phase*tau)},.021,.002,3,Chest);
-            }
-        }
-    }
-    // Instanced distance bank. The support stride and phase match individual limbs.
-    void Distant(double phase,bool tiny){
-        const double b=Bounce(phase);
-        const auto origin=offset;
-        offset.y+=b*size;
-        if(tiny){
-            Oval({.19,1.39,0},{1.93,1.12,.706},5,Hide);
-        }else{
-            Oval({-.26,1.39,0},{1.45,.748,.572},6,Hind);
-            Oval({.638,1.574,0},{.873,1.046,.65},6,Chest);
-            Oval({1.643,1.285,0},{.702,.677,.487},5,Forehead);
-        }
-        offset=origin;
-        if(!tiny)for(unsigned leg=0;leg<4;++leg){
-            const double u=Frac(phase-Lead(leg)),z=FootZ(leg,1.);
-            const double x=FootX(leg,1.,u);
-            auto k=Add({x,Lift(u),z},{1,0,0},Hoof);
-            for(int j=0;j<3;++j){
-                double a=j*tau/3.;
-                Add({(leg<2?.86:-.89)+.285*std::cos(a),1.22,z+.232*std::sin(a)},{std::cos(a),0,std::sin(a)},Chest);
-            }
-            Face(k,k+1,k+2);Face(k,k+2,k+3);Face(k,k+3,k+1);
+        Oval(tail+Vec{-.039,-.104,0},{.061,.173,.068},n,Chest);
+        for(unsigned j=0;j<88u;++j){
+            const auto a=Unit(j+89)*tau;
+            const Vec o{std::cos(a)*.048,0,std::sin(a)*.057};
+            Shaft(tail+o*.6,tail+o*1.14+Vec{-.12,-.239-.123*Unit(j+35),-.069*std::sin(phase*tau)},.021,.002,3,Chest);
         }
     }
 };
-inline unsigned Detail(double depth,double focal,double target=1.1){
-    // Estimated displacement of the next coarser source, in metres.
-    // These source errors are calibration estimates, not measured Hausdorff bounds.
-    unsigned tier=0;
-    for(double error:{.042,.115,.24,.51,1.12}){
-        if(Mg2Refine(error,std::max(.01,depth),focal,target))break;
-        ++tier;
-    }
-    return tier;
-}
 }

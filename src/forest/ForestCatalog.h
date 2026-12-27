@@ -25,5 +25,6 @@ struct Catalog {
     std::vector<std::array<float,Grass::States>> grassTuftPoseDisplacement;
     std::vector<std::vector<uint32_t>> grassTuftGroups;
 };
+Catalog BuildRigidCatalog(std::vector<Vertex>,std::vector<uint32_t>,std::vector<uint32_t>& provenance);
 Catalog BuildCatalog(const SceneData&);
 }

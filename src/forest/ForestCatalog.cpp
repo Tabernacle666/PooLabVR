@@ -45,7 +45,7 @@ struct Source {
 template<class T> void Bounds(T& out,const clodBounds& b){
     std::memcpy(out.center,b.center,sizeof(out.center));out.radius=b.radius;
 }
-void Build(Catalog& data,Source source,uint32_t species,bool interactive=false){
+void Build(Catalog& data,Source source,uint32_t species,bool interactive=false,std::vector<uint32_t>* provenance=nullptr){
     Geometry geo;geo.species=species;geo.material=source.material;geo.foliage=source.foliage;
     std::memcpy(geo.baseColor,source.color,sizeof(geo.baseColor));geo.alphaMask=source.alphaMask;geo.alphaCutoff=source.alphaCutoff;
     geo.pad[0]=source.fixedUv;
@@ -101,6 +101,7 @@ void Build(Catalog& data,Source source,uint32_t species,bool interactive=false){
             Check(unique==src.vertex_count&&unique<=256,"cluster vertex limit");c.vertexCount=U(unique);
             for(size_t v=0;v<unique;++v){
                 data.vertices.push_back(source.vertices.at(localVertices[v]));
+                if(provenance)provenance->push_back(localVertices[v]);
                 if(interactive)data.grassProvenance.push_back(localVertices[v]);
             }
             for(auto v:triangles){Check(v<unique,"cluster local index");data.indices.push_back(v);}
@@ -327,6 +328,15 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
     data.grassInteractiveIndices=U(data.indices.size())-firstI;
     std::vector<uint32_t>().swap(data.grassProvenance);
 }
+}
+Catalog BuildRigidCatalog(std::vector<Vertex> vertices,std::vector<uint32_t> indices,std::vector<uint32_t>& provenance){
+    Check(!vertices.empty()&&!indices.empty()&&indices.size()%3==0,"MG2 rigid source");
+    for(auto i:indices)Check(i<vertices.size(),"MG2 rigid vertex");
+    Catalog data;data.modelCount=1;
+    Source source;source.vertices=std::move(vertices);source.indices=std::move(indices);
+    provenance.clear();
+    Build(data,std::move(source),0,false,&provenance);
+    return data;
 }
 Catalog BuildCatalog(const SceneData& scene){
     Catalog data;

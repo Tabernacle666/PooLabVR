@@ -1,5 +1,6 @@
 #pragma once
 #include "LamarGround.h"
+#include "BisonMg2.h"
 #include "Assets.h"
 #include "RenderContributions.h"
 #include <cstdio>
@@ -20,7 +21,8 @@ class Herd {
     };
     std::vector<Batch> motion;
     static constexpr unsigned herdId=0x59000000u;
-    unsigned coat[4]{},legs[4][frames]{},groups[2][patterns][groupFrames]{};
+    Part coat,legs[frames];
+    Formation groups[patterns][groupFrames];
     unsigned skin{},dust{},dustMat{},leaf{};
     RenderContributions base{};
     Ground ground;
@@ -97,7 +99,8 @@ class Herd {
         const auto local=v.Local(eye-ground.surface.body.center);
         const double maxExtent=focal*86./pixelError+60.;
         const auto startCpu=std::chrono::steady_clock::now();
-        unsigned counts[6]{},submitted=0;
+        unsigned grouped=0,submitted=0;
+        unsigned long long triangles=0;
         const auto first=scene.objects.size();
         double time=clock.seconds;
         unsigned refreshed=0;
@@ -111,14 +114,14 @@ class Herd {
             if(d2>16000000.&&!Visible(v.along*dx+v.across*dz+v.up*(2350.-local.y),2450.))return;
             // Match the strip-major traversal so consecutive groups share cache lines.
             auto& cache=motion[(id%lanes)/block*(population/(block*lanes)+1)+id/(block*lanes)];
-            if(d2>1250.*1250.&&cache.sample>=0.&&time<cache.due&&count==64&&(!clock.paused||cache.sample==time)){
+            if(cache.sample>=0.&&time<cache.due&&count==block*block&&(!clock.paused||cache.sample==time)){
                 const auto center=cache.at+cache.velocity*(time-cache.sample);
                 const auto d=center-eye;
-                if(!Visible(d,76.))return;
-                const auto tier=Detail((d-v.along*(3.5*spacing)+v.across*(4*breadth)).Length()-43.,focal,pixelError);
-                if(tier>=4){
-                    Emit(scene,center,cache.rotation,groups[tier-4][pattern][cache.step],herdId+id*2,1);
-                    counts[tier]+=count;submitted+=count;
+                const auto& batch=groups[pattern][cache.step];
+                if(batch.Fits(d.Length(),focal,pixelError)){
+                    if(!Visible(d,batch.radius))return;
+                    Emit(scene,center,cache.rotation,batch.mesh,herdId+id*2,1);
+                    triangles+=batch.triangles;grouped+=count;submitted+=count;
                     return;
                 }
             }
@@ -129,25 +132,24 @@ class Herd {
             const auto delta=tile.center+tile.z*bend-eye;
             const auto dist=delta.Length();
             if(!Visible(delta,46.))return; // wide stereo + late pose guard
-            unsigned tier=Detail(std::max(0.,dist-43.),focal,pixelError);
             const auto q=Rotation(tangent,tile.z);
             const double cycle=time*speed/stride+seed;
             const auto origin=tile.center-tile.z*(4*breadth)+tile.x*(3.5*spacing);
             // Rotate the shared distant formation around its centre, not a corner.
             const auto center=origin+tile.z*(bend+3.5*spacing*PrairieSlope(float(mid)))+
                 tile.x*(4.*breadth*PrairieSlope(float(mid)));
-            if(tier>=4&&count==64){
-                const unsigned bank=tier-4;
-                const unsigned step=unsigned(Frac(cycle)*groupFrames+.5)%groupFrames;
+            const unsigned batchStep=unsigned(Frac(cycle)*groupFrames+.5)%groupFrames;
+            const auto& batch=groups[pattern][batchStep];
+            if(count==block*block&&batch.Fits((center-eye).Length(),focal,pixelError)){
                 const double cadence=Rate(dist,focal,pixelError);
                 // Stagger strips on the same clock. Scheduling from the previous
                 // render frame would re-synchronize all 31k groups after a hitch.
                 const double offset=Unit(id%lanes+792u);
                 const double due=(std::floor(time*cadence+offset)+1.-offset)/cadence;
-                cache={due,time,center,tangent*speed,q,step};
+                cache={due,time,center,tangent*speed,q,batchStep};
                 ++refreshed;
-                Emit(scene,center,q,groups[bank][pattern][step],herdId+id*2,1);
-                counts[tier]+=count;submitted+=count;
+                Emit(scene,center,q,batch.mesh,herdId+id*2,1);
+                triangles+=batch.triangles;grouped+=count;submitted+=count;
             }else for(unsigned i=0;i<count;++i){
                 const auto m=Member(pattern,i);
                 const double bx=x+m.x,bz=Across(bx,z+m.z,seed+m.phase);
@@ -160,14 +162,16 @@ class Herd {
                     if(d<14.&&ActivePlanetSoil)
                         if(auto foot=ActivePlanetSoil->Floor(at))at=*foot;
                 }
-                const auto t=std::min(3u,Detail(d-2.7,focal,pixelError));
                 const auto key=herdId+2*(id+i/block*lanes+i%block);
                 const double phase=Frac(cycle+m.phase);
-                const unsigned phases=t==0?frames:frames/2;
-                const auto step=unsigned(phase*phases+.5)%phases;
+                const auto step=unsigned(phase*frames+.5)%frames;
                 const auto facing=Rotation(tile.x+tile.z*Slope(bx,seed+m.phase),tile.z);
-                Emit(scene,at+v.up*(Bounce(phase)*m.scale),facing,coat[t],key,float(m.scale));
-                Emit(scene,at,facing,legs[t][step],key+1,float(m.scale));++counts[t];
+                const auto body=at+v.up*(Bounce(phase)*m.scale);
+                const auto& c=coat.Select((body-eye).Length(),m.scale,focal,pixelError);
+                const auto& gait=legs[step].Select((at-eye).Length(),m.scale,focal,pixelError);
+                Emit(scene,body,facing,c.mesh,key,float(m.scale));
+                Emit(scene,at,facing,gait.mesh,key+1,float(m.scale));
+                triangles+=c.triangles+gait.triangles;
             }
             if(dist>1200.)return;
             const double dry=Dry(x,z);
@@ -197,8 +201,8 @@ class Herd {
         if(input.time-report>2.){
             const auto cpu=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-startCpu).count();
             char line[380];
-            std::snprintf(line,sizeof(line),"lamar population=%u submitted=%u poses=%zu tiers=%u/%u/%u/%u/%u/%u focal=%.1f target_px=%.2f time=%.3f paused=%d impacts=%u nearest=%.2f draw_cpu_ms=%.3f mt2_refreshed=%u\r\n",
-                population,submitted,scene.objects.size()-first,counts[0],counts[1],counts[2],counts[3],counts[4],counts[5],
+            std::snprintf(line,sizeof(line),"lamar population=%u submitted=%u poses=%zu mg2_grouped=%u triangles=%llu focal=%.1f target_px=%.2f time=%.3f paused=%d impacts=%u nearest=%.2f draw_cpu_ms=%.3f mt2_refreshed=%u\r\n",
+                population,submitted,scene.objects.size()-first,grouped,triangles,
                 focal,pixelError,time,int(clock.paused),impacts,nearest,cpu,refreshed);
             DiagnosticLine(line);report=input.time;
         }
@@ -212,24 +216,42 @@ public:
             for(double d=-32.;d<=80.;d+=16.)ground.SampleAt(x+d,strip);
         });
         skin=Palette(scene);
-        for(unsigned t=0;t<4;++t){
-            Model m;m.Body(t);
-            if(t<3)m.Coat(t==0?12400:t==1?1300:160);
-            coat[t]=Bake(scene,m);
-            const unsigned phases=t==0?frames:frames/2;
-            for(unsigned j=0;j<phases;++j){
-                Model gait;gait.Legs(t,double(j)/phases);legs[t][j]=Bake(scene,gait);
-            }
+        const auto firstIndex=scene.meshes.indices.size();
+        const auto firstVertex=scene.meshes.vertices.size();
+        auto bake=[&](const Model& m){return Bake(scene,m);};
+        Model body,terminal,feet[frames];
+        body.Body();body.Coat(12400);
+        coat=CompilePart(body,terminal,bake);
+        size_t gaitCuts=0;
+        for(unsigned j=0;j<frames;++j){
+            Model gait;gait.Legs(double(j)/frames);
+            legs[j]=CompilePart(gait,feet[j],bake);
+            gaitCuts+=legs[j].cuts.size();
         }
-        for(unsigned t=0;t<2;++t)for(unsigned p=0;p<patterns;++p)for(unsigned j=0;j<groupFrames;++j){
+        // Amortize instance submission only when every member can use its
+        // terminal MG2 cut. Bound the full source, including the body bounce.
+        for(unsigned p=0;p<patterns;++p)for(unsigned j=0;j<groupFrames;++j){
             Model m;
-            for(unsigned k=0;k<64;++k){
+            auto& batch=groups[p][j];
+            for(unsigned k=0;k<block*block;++k){
                 const auto a=Member(p,k);
-                m.offset={a.x,0,a.z};m.size=a.scale;
-                m.Distant(Frac(double(j)/groupFrames+a.phase),t!=0);
+                const double phase=Frac(double(j)/groupFrames+a.phase);
+                const unsigned step=unsigned(phase*frames+.5)%frames;
+                const Vec base{a.x,0,a.z},torso{a.x,Bounce(phase)*a.scale,a.z};
+                AppendPart(m,terminal,torso,a.scale);
+                AppendPart(m,feet[step],base,a.scale);
+                batch.radius=std::max({batch.radius,Radius(torso)+coat.radius*a.scale,
+                    Radius(base)+legs[step].radius*a.scale});
+                batch.error=std::max(batch.error,a.scale*std::max(coat.cuts.front().error,
+                    legs[step].cuts.front().error));
             }
-            groups[t][p][j]=Bake(scene,m);
+            batch.mesh=bake(m);batch.triangles=unsigned(m.indices.size()/3);
         }
+        char line[256];
+        std::snprintf(line,sizeof(line),"lamar_mg2 source_triangles=%u body_cuts=%zu gait_poses=%u gait_cuts=%zu batch_triangles=%u catalog_triangles=%zu catalog_vertices=%zu\r\n",
+            coat.cuts.back().triangles+legs[0].cuts.back().triangles,coat.cuts.size(),frames,gaitCuts,groups[0][0].triangles,
+            (scene.meshes.indices.size()-firstIndex)/3,scene.meshes.vertices.size()-firstVertex);
+        DiagnosticLine(line);
         Model cloud;
         for(unsigned j=0;j<13;++j){
             auto k=j*713;
