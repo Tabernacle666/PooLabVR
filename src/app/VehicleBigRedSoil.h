@@ -96,7 +96,7 @@ class AtcSoilDrive {
     // bearing law. Solve penetration directly; no lagged normal-load feedback.
     double NormalLoad(Matter::SoilCellKey key,double compression,double rate,
         double stiffness,double damping,double radius,double width,double length)const{
-        const double target=compression+damping/stiffness*rate;
+        double target=compression+damping/stiffness*rate;
         if(compression<=0.||target<=0.)return 0.;
         if(!patch_)return stiffness*target;
         const auto soil=patch_->Read(key);
@@ -113,8 +113,28 @@ class AtcSoilDrive {
             const double chord=radius>0.?std::max(length,2.*std::sqrt(std::max(0.,q*(2.*radius-q)))):length;
             return modulus*(material.bearingExponent==1.?z:std::pow(z,material.bearingExponent))*chord*width;
         };
-        if(force(indent)>=stiffness*target)return stiffness*target;
-        if(force(depth)/stiffness+depth-indent<=target)
+        const double preload=force(indent);
+        const double snow=Matter::SoilPatch::ActiveHistory(soil).snowFraction;
+        const double bottom=force(depth)/stiffness;
+        if(setup.fourWheel&&radius>0.&&snow>0.&&rate!=0.){
+            // In series the tyre and yielding bed transmit only
+            // kBed/(kTyre+kBed) of both spring and damper increments.
+            // Preserve the suspension damping ratio (c/sqrt(k)) over
+            // the compliant part of travel. No force when separated.
+            // Estimate dF/dz at the trial depth, including the changing
+            // chord. All current snow recipes have a linear pressure law.
+            const double z=std::min(depth,indent+target);
+            const double q=std::min(z,radius);
+            const double chord=2.*std::sqrt(q*(2.*radius-q));
+            const double slope=chord>length?4.*(radius-q)/chord:0.;
+            const double k=modulus*width*(std::max(chord,length)+z*slope);
+            const double begin=preload/stiffness,end=(depth-indent)+bottom;
+            const double yielding=std::clamp(target,begin,end)-std::clamp(compression,begin,end);
+            target+=snow*yielding*(std::sqrt(1.+stiffness/k)-1.);
+            if(target<=0.)return 0.;
+        }
+        if(preload>=stiffness*target)return stiffness*target;
+        if(bottom+depth-indent<=target)
             return stiffness*(target-depth+indent);
         double lo=indent,hi=std::min(depth,indent+target);
         for(int j=0;j<22;++j){
