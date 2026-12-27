@@ -129,6 +129,8 @@ class State:
     behind: int | None
     action: str
     error: str = ''
+    head: str = ''
+    next_commit: str = ''
 
 
 def binary(path):
@@ -179,29 +181,43 @@ def inspect(branch, path, target):
     if git(path, 'remote', 'get-url', 'origin') != git(ROOT, 'remote', 'get-url', 'origin'):
         raise RuntimeError(f'Origine différente · {path}')
     head = git(path, 'rev-parse', 'HEAD')
-    if head != target:
-        # Independent clones only need a fetch when they lack this commit.
-        try:
-            git(path, 'cat-file', '-e', target + '^{commit}')
-        except RuntimeError:
-            git(path, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', 'refs/heads/' + branch)
-        ahead, behind = map(int, git(path, 'rev-list', '--left-right', '--count',
-                                     head + '...' + target).split())
-        if ahead:
-            return State(path, target, behind, 'Bloqué', f'{ahead} commit(s) locaux · {path}')
-        return State(path, target, behind, 'Pull')
-    return State(path, target, 0, 'Jouer' if ready(path, head, scanning=True) else 'Compiler')
+    action = 'Jouer' if ready(path, head, scanning=True) else 'Compiler'
+    if head == target:
+        return State(path, target, 0, action, head=head)
+    try:
+        git(path, 'cat-file', '-e', target + '^{commit}')
+    except RuntimeError:
+        git(path, 'fetch', '--no-tags', '--no-write-fetch-head', 'origin', 'refs/heads/' + branch)
+    # Count playable steps, keeping a merge and its side history together.
+    span = head + '..' + target
+    rows = git(path, 'rev-list', '--ancestry-path', '--parents', span).splitlines()
+    parents = {}
+    for row in rows:
+        commit, *links = row.split()
+        parents[commit] = links
+    if target not in parents:
+        return State(path, target, None, 'Bloqué', f'Historique divergent · {path}')
+    steps = []
+    current = target
+    while current != head:
+        steps.append(current)
+        current = next(p for p in parents[current] if p == head or p in parents)
+    return State(path, target, len(steps), action, head=head, next_commit=steps[-1])
 
 
 def advance(branch, state):
-    path, target = state.path, state.target
+    path = state.path
+    target = state.next_commit
     if state.action == 'Installer':
         local = git(ROOT, 'branch', '--list', '--format=%(refname:short)', branch)
         if local:
             git(ROOT, 'worktree', 'add', str(path), branch)
         else:
             git(ROOT, 'worktree', 'add', '-b', branch, str(path), 'origin/' + branch)
-    check(path, branch)
+        return
+    validate(branch, state)
+    if not target or target == state.head:
+        raise RuntimeError('Aucun commit à tirer')
     # The fetch was done during discovery. Only advance to that exact revision.
     git(path, 'merge', '--ff-only', target)
     if git(path, 'rev-parse', 'HEAD') != target:
@@ -210,7 +226,7 @@ def advance(branch, state):
 
 def validate(branch, state):
     check(state.path, branch)
-    if git(state.path, 'rev-parse', 'HEAD') != state.target:
+    if git(state.path, 'rev-parse', 'HEAD') != state.head:
         raise RuntimeError('Révision modifiée, actualiser les équipes')
 
 
@@ -280,7 +296,7 @@ def execute(branch, state, playing, choice=None, progress=None):
     for key in ('OASIS_COOP', 'OASIS_NEW_MATCH', 'OASIS_FLAT_CHOICE'):
         env.pop(key, None)
     if playing:
-        if not ready(path, state.target):
+        if not ready(path, state.head):
             raise RuntimeError('Exécutable à recompiler')
         if branch == FLAT:
             env['OASIS_FLAT_CHOICE'] = str(choice)
@@ -301,15 +317,10 @@ def execute(branch, state, playing, choice=None, progress=None):
     if not playing:
         validate(branch, state)
         # Same identity contract as RunSession.ps1 -Build, without starting a game.
-        meta = dict(revision=state.target, sha256=digest(binary(path)))
+        meta = dict(revision=state.head, sha256=digest(binary(path)))
         with tempfile.NamedTemporaryFile('w', dir=binary(path).parent, delete=False) as f:
             json.dump(meta, f)
         os.replace(f.name, identity(path))
-
-
-def order(item):
-    branch, state = item
-    return (-(state.behind if state.behind is not None else -1), branch)
 
 
 def fairlady_cmake():

@@ -15,10 +15,12 @@ INK, PANEL, PAPER, MINT, GOLD = '#07121c', '#193245', '#f2faff', '#60ffc1', '#ff
 DEFAULTS = ("90's simulator", "Centre de développement")
 
 
-def paginate(states, parked, capacity):
-    teams = sorted(((k,v) for k,v in states.items() if k not in (ws.MAIN, ws.FLAT, quest.BRANCH)), key=ws.order)
-    active = [k for k,_ in teams if k not in parked]
-    reserve = [k for k,_ in teams if k in parked]
+def paginate(states, parked, capacity, plays=None):
+    plays = plays or {}
+    teams = sorted((k for k in states if k not in (ws.MAIN, ws.FLAT, quest.BRANCH)),
+                   key=lambda k: (-plays.get(k, 0), k))
+    active = [k for k in teams if k not in parked]
+    reserve = [k for k in teams if k in parked]
     pages = [active[i:i+capacity] for i in range(0,len(active),capacity)]
     if reserve:
         pages.append(reserve)
@@ -89,6 +91,9 @@ class Launcher:
                        for k, default in zip(('title', 'subtitle'), DEFAULTS)]
         parked = config.get('parked')
         self.parked = {k for k in parked if isinstance(k, str)} if isinstance(parked, list) else set()
+        counts = config.get('plays')
+        self.plays = {k:v for k,v in counts.items() if type(v) is int and v > 0} if isinstance(counts, dict) else {}
+        self.tiles = {}
         self.dialog = None
         self.rows = 3
         self.cards = []
@@ -130,6 +135,14 @@ class Launcher:
                      font=('Segoe UI', -16, 'bold')).grid(row=0, column=0, columnspan=2, sticky='ew')
             for i, (key, name) in enumerate(entries):
                 group.columnconfigure(i%2, weight=1, uniform='pair')
+                if key in ('solo', 'split', ws.MAIN):
+                    pair = tk.Frame(group, bg=INK)
+                    pair.grid(row=1+i//2, column=i%2, sticky='nsew', padx=3, pady=3)
+                    self.button(pair, key, name, 15).pack(fill='both', expand=True)
+                    self.button(pair, 'pull:'+key, '', 14).pack(fill='x', pady=(2,0))
+                    for k in (key, 'pull:'+key):
+                        self.buttons[k].config(pady=2, padx=1, width=1)
+                    continue
                 b = self.button(group, key, name)
                 b.config(height=2, width=1, pady=3)
                 b.grid(row=1+i//2, column=i%2, sticky='nsew', padx=3, pady=3)
@@ -179,7 +192,7 @@ class Launcher:
             self.prefs.parent.mkdir(exist_ok=True)
             tmp = self.prefs.with_suffix('.tmp')
             tmp.write_text(json.dumps(dict(title=titles[0], subtitle=titles[1],
-                                           parked=sorted(parked)), ensure_ascii=False), 'utf-8')
+                                           parked=sorted(parked), plays=self.plays), ensure_ascii=False), 'utf-8')
             tmp.replace(self.prefs)
         except OSError as exc:
             messagebox.showerror('Préférences', str(exc), parent=self.dialog or self.root)
@@ -217,15 +230,17 @@ class Launcher:
         fields[0].selection_range(0, 'end')
 
     def toggle(self, key):
+        key = key.removeprefix("pull:")
         if key in self.cards and self.save(self.titles, self.parked ^ {key}):
             self.draw()
             self.status.config(text=team(key) + (' · Sans mandat' if key in self.parked else ' · Réactivée'))
 
     def resize(self, event):
         self.rows = max(1, event.height // 80)
-        if self.cursor in self.cards and not self.on_reserve:
-            pages, _ = paginate(self.states, self.parked, self.rows*3)
-            self.page = next((i for i,p in enumerate(pages) if self.cursor in p), self.page)
+        current = self.cursor.removeprefix('pull:')
+        if current in self.cards and not self.on_reserve:
+            pages, _ = paginate(self.states, self.parked, self.rows*3, self.plays)
+            self.page = next((i for i,p in enumerate(pages) if current in p), self.page)
         self.status.config(wraplength=event.width)
         self.draw()
 
@@ -237,27 +252,31 @@ class Launcher:
         self.buttons[key] = b
         return b
 
-    def action_text(self, branch):
+    def labels(self, branch):
         state = self.states.get(branch)
         if not state:
-            return '…'
+            return '…', '…', '?'
         action = self.busy.get(branch, state.action)
-        return f'+{state.behind} · {action}' if state.behind else action
+        if action == 'Pull…':
+            action = state.action
+        revision = state.head or (state.target if state.action == 'Installer' else '')
+        local = f'{action} #{revision[:7]}' if revision else action
+        pull = ('Pull…' if self.busy.get(branch) == 'Pull…' else 'Pull')
+        remote = f'{pull} #{state.next_commit[:7]}' if state.next_commit else 'À jour' if state.behind == 0 else '—'
+        return local, remote, str(state.behind) if state.behind is not None else '—'
 
     def draw(self):
         lag = f' +{self.lag}' if self.lag else ''
         self.buttons['update'].config(text=f'Lanceur{lag}\n' + self.busy.get('update','Mettre à jour'))
         self.buttons['refresh'].config(text='En cours…' if self.scanning else 'Actualiser')
         self.buttons['fairlady'].config(text='Audio\n' + self.busy.get('fairlady','Fairlady'))
-        for mode in ('solo', 'split'):
-            action = self.action_text(ws.FLAT)
-            if self.view.winfo_width() < 1150:
-                action = action.split(' · ')[-1]
-            self.buttons[mode].config(text=mode.title() + '\n' + action)
-        main_action = self.action_text(ws.MAIN)
-        if self.view.winfo_width() < 1150:
-            main_action = main_action.split(' · ')[-1]
-        self.buttons[ws.MAIN].config(text='MAIN · OASIS\n' + main_action)
+        for mode in ('solo', 'split', ws.MAIN):
+            branch = ws.MAIN if mode == ws.MAIN else ws.FLAT
+            local, remote, lag = self.labels(branch)
+            name = 'MAIN' if branch == ws.MAIN else mode.title()
+            size = 13 if self.view.winfo_width() < 1100 else 15
+            self.buttons[mode].config(text=f'{name} · Retard {lag}\n{local}', font=('Segoe UI', -size, 'bold'))
+            self.buttons['pull:'+mode].config(text=remote)
         usb = self.busy.get('quest') or self.quest_label or 'Déployer USB'
         if self.view.winfo_width() < 1150:
             usb = usb.replace(' par USB', '').replace('Stéréo OK · ', '')
@@ -266,7 +285,7 @@ class Launcher:
         mats = ('Boue', 'Neige', 'Eau', 'Mousse')
         profiles = ('Complet', 'Sans immeuble', 'Sans arbres', 'Sans végétation', 'Terrain et véhicules')
         self.settings.config(text=f'Solo et Split · Manette requise      X   {mats[self.material]}      Y   {profiles[self.profile]}      Start   Mode en jeu')
-        pages, reserve = paginate(self.states, self.parked, self.rows*3)
+        pages, reserve = paginate(self.states, self.parked, self.rows*3, self.plays)
         self.last = len(pages)-1
         self.page = self.last if self.on_reserve and reserve else min(self.page, self.last)
         self.on_reserve = bool(reserve) and self.page == self.last
@@ -276,7 +295,7 @@ class Launcher:
         self.buttons['park'].config(text='Équipes actives' if self.on_reserve else f'Sans mandat  ·  {len(reserve)}')
         if cards != self.cards:
             for key in self.cards:
-                self.buttons[key].grid_forget()
+                self.tiles[key][0].grid_forget()
             self.view.yview_moveto(0)
             self.cards = cards
         width, height = self.view.winfo_width(), self.view.winfo_height()
@@ -293,28 +312,41 @@ class Launcher:
         for i in range(max(rows, self.grid.grid_size()[1])):
             self.grid.rowconfigure(i, weight=int(i < rows), uniform='row' if i < rows else '')
         for i, key in enumerate(cards):
-            if key not in self.buttons:
-                b = self.button(self.grid, key, '')
-                b.bind('<Button-3>', lambda _, k=key: self.toggle(k))
-            b = self.buttons[key]
-            b.config(text=f'{team(key)}\n{self.action_text(key)}', width=1, height=1,
-                     font=('Segoe UI', -min(23, max(17, width//55), max(17, extent//rows//4)), 'bold'))
-            b.grid(row=i//3, column=i%3, sticky='nsew', padx=3, pady=3)
+            if key not in self.tiles:
+                tile = tk.Frame(self.grid, bg='#102638')
+                title = tk.Label(tile, bg='#102638', fg=MINT, font=('Segoe UI', -16, 'bold'))
+                title.pack(fill='x')
+                self.tiles[key] = tile, title
+                for widget in (title, self.button(tile, key, ''), self.button(tile, 'pull:'+key, '')):
+                    widget.bind('<Button-3>', lambda _, k=key: self.toggle(k))
+                for k in (key, 'pull:'+key):
+                    self.buttons[k].config(width=1, height=2, pady=0, padx=1)
+                    self.buttons[k].pack(side='left', expand=True, fill='both', padx=1)
+            tile, title = self.tiles[key]
+            local, remote, lag = self.labels(key)
+            title.config(text=f'{team(key)}   ·   Retard {lag}')
+            size = min(21, max(16, width//60), max(16, extent//rows//5))
+            for k, label in ((key, local), ('pull:'+key, remote)):
+                self.buttons[k].config(text=label.replace(' #', '\n#'), font=('Segoe UI', -size, 'bold'))
+            tile.grid(row=i//3, column=i%3, sticky='nsew', padx=3, pady=3)
         self.nav = [['edit','update','refresh','quit']]
         for row in (0, 2):
             self.nav.append([k for _,_,entries in self.groups for k,_ in entries[row:row+2]])
         self.nav.append(['park','prev','next'])
-        self.nav.extend(cards[i:i+3] for i in range(0,len(cards),3))
+        self.nav.extend([k for card in cards[i:i+3] for k in (card, 'pull:'+card)] for i in range(0,len(cards),3))
         self.visible = [k for row in self.nav for k in row]
+        self.visible.extend(['pull:solo', 'pull:split', 'pull:'+ws.MAIN])
         if self.cursor not in self.visible:
             self.cursor = cards[0] if cards else 'solo'
         for key in self.visible:
-            branch = ws.FLAT if key in ('solo', 'split') else key
+            base = key.removeprefix('pull:')
+            branch = ws.FLAT if base in ('solo', 'split') else base
             disabled = False
             if branch in (ws.MAIN, ws.FLAT) or branch in self.states:
                 state = self.states.get(branch)
                 disabled = (not state or self.scanning or branch in self.busy
-                            or (self.active is not None and state.action == 'Jouer'))
+                            or (not state.next_commit if key.startswith('pull:') else
+                                self.active is not None and state.action == 'Jouer'))
             elif key in ('quest','rubin','museum','voxel','race-report'):
                 disabled = self.active is not None or self.scanning
             elif key in ('fairlady','face'):
@@ -328,6 +360,8 @@ class Launcher:
             disabled = disabled or 'update' in self.busy
             accent = {'quest':'#144a49','rubin':'#144a49',ws.MAIN:'#174664',
                       'museum':'#352e53','voxel':'#352e53','race-report':'#352e53','usb-log':'#352e53'}.get(key,PANEL)
+            if key.startswith('pull:'):
+                accent = '#493b25'
             selected = self.cursor == key and not disabled
             self.buttons[key].config(bg=MINT if selected else accent, fg=INK if selected else PAPER,
                                      state='disabled' if disabled else 'normal')
@@ -523,6 +557,8 @@ class Launcher:
             stage('Préparation…')
             self.submit(lambda: ws.run_fairlady(lambda label: self.events.put((stage, label))), done)
             return
+        pulling = key.startswith('pull:')
+        key = key.removeprefix('pull:')
         mode = key
         if mode in ('solo', 'split'):
             key = ws.FLAT
@@ -530,7 +566,8 @@ class Launcher:
         if state.error:
             self.status.config(text=state.error[-180:])
             return
-        play = state.action == 'Jouer'
+        action = 'Pull' if pulling else state.action
+        play = action == 'Jouer'
         choice = None
         if play:
             if self.active:
@@ -545,9 +582,9 @@ class Launcher:
             self.active = key
 
         def work():
-            if state.action in ('Installer', 'Pull'):
+            if action in ('Installer', 'Pull'):
                 ws.advance(key, state)
-            elif state.action in ('Compiler', 'Jouer'):
+            elif action in ('Compiler', 'Jouer'):
                 ws.execute(key, state, play, choice,
                            lambda update: self.events.put((self.flat_progress, update)))
             else:
@@ -564,9 +601,15 @@ class Launcher:
                     messagebox.showerror('OASIS · Flat', str(f.exception()), parent=self.root)
             else:
                 self.states[key] = f.result()
+                if play and key not in (ws.FLAT, ws.MAIN):
+                    self.plays[key] = self.plays.get(key, 0) + 1
+                    self.save(self.titles, self.parked)
+                    pages, _ = paginate(self.states, self.parked, self.rows*3, self.plays)
+                    if self.cursor == key:
+                        self.page = next(i for i, page in enumerate(pages) if key in page)
                 self.status.config(text=f'{team(key)} · {state.path}')
             self.draw()
-        self.progress(key, state.action)
+        self.progress(key, action)
         self.submit(work, done)
 
     def flat_progress(self, update):
@@ -594,22 +637,34 @@ class Launcher:
         self.draw()
 
     def move(self, d):
-        row = next(i for i,keys in enumerate(self.nav) if self.cursor in keys)
-        col = self.nav[row].index(self.cursor)
-        if abs(d) == 3:
+        # Dock pairs are stacked. VR pairs share a row.
+        base = self.cursor.removeprefix('pull:')
+        stacked = ('solo', 'split', ws.MAIN)
+        current = base if base in stacked else self.cursor
+        row = next(i for i, keys in enumerate(self.nav) if current in keys)
+        col = self.nav[row].index(current)
+        if d == 3 and current in stacked and self.cursor == current:
+            self.cursor = 'pull:' + current
+        elif d == -3 and current != self.cursor:
+            self.cursor = current
+        elif abs(d) == 3:
             new = max(0, min(row + d//3, len(self.nav)-1))
             col = int((col+0.5)*len(self.nav[new])/len(self.nav[row]))
-            if self.cursor == 'solo' and d < 0:
+            if current == 'solo' and d < 0:
                 col = 1
-            if self.cursor == 'update' and d > 0:
+            if current == 'update' and d > 0:
                 col = 0
-            row = new
+            self.cursor = self.nav[new][col]
+            if d < 0 and self.cursor in stacked:
+                self.cursor = 'pull:' + self.cursor
         else:
-            col = max(0,min(col+d,len(self.nav[row])-1))
-        self.cursor = self.nav[row][col]
+            col = max(0, min(col+d, len(self.nav[row])-1))
+            target = self.nav[row][col]
+            self.cursor = 'pull:'+target if current != self.cursor and target in stacked else target
         self.draw()
-        if self.cursor in self.cards and len(self.cards) > self.rows*3:
-            y = self.cards.index(self.cursor)//3 * 80
+        current = self.cursor.removeprefix('pull:')
+        if current in self.cards and len(self.cards) > self.rows*3:
+            y = self.cards.index(current)//3 * 80
             top = self.view.canvasy(0)
             if y < top or y+80 > top+self.view.winfo_height():
                 self.view.yview_moveto(y/(80*((len(self.cards)+2)//3)))

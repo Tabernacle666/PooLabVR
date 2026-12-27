@@ -42,7 +42,7 @@ sont dans `packaging/90s-simulator` sur integration. Aucun moteur n'est lancé.
 
 ## MAIN · OASIS
 
-Dans **Ateliers**, **MAIN · OASIS** reste visible sur chaque page. Depuis Solo à la manette, appuyer trois fois sur Droite puis sur Bas. Appuyer sur A ou cliquer pour effectuer l’action indiquée. Après chaque opération, le bouton passe à la suivante jusqu’à **Jouer**.
+Dans **Ateliers**, **MAIN** reste visible sur chaque page. Depuis Solo à la manette, appuyer trois fois sur Droite puis sur Bas. Appuyer sur A ou cliquer pour effectuer l’action indiquée. La commande Pull se trouve sous la commande locale.
 
 Le lanceur retrouve le dossier de la branche `main`, généralement `OASIS-CREATEUR`. Si aucune copie n’existe, **Installer** crée `OASIS-MAIN` à côté du lanceur. Les autres ateliers restent sur leurs branches. Les journaux sont dans `.oasis-local/main-build.bat.log` et `.oasis-local/main-run.bat.log`.
 
@@ -111,8 +111,8 @@ ctest --test-dir .oasis-local/tests -C Release --output-on-failure
 
 Solo et Split affichent le retard de `team/multiplayer` et partagent la
 même copie et le même exécutable. Chaque clic effectue une seule étape.
-Si 18 commits manquent, choisir Pull sur l’un des boutons. Les deux passent
-à Compiler après la mise à jour, puis à Jouer après une compilation réussie.
+Les deux boutons Pull avancent la même copie d’un commit par clic.
+Solo et Split permettent de compiler ou de jouer à la révision locale même en retard.
 La manette est requise uniquement pour jouer. Choisir alors Solo ou Split
 pour lancer ce mode sans deuxième menu. F5 actualise le retard.
 
@@ -129,8 +129,16 @@ Confirmer un changement de matière ou de profil démarre une partie vierge.
 
 ## VR solo
 
-Les équipes team/* sauf multiplayer et quest3s sont classées par nombre de commits
-distants manquants, du plus grand au plus petit. F5 actualise le classement.
+Les équipes VR sont classées par nombre de parties terminées avec succès sur ce PC,
+puis par nom en cas d’égalité. Le compteur démarre à zéro et reste dans dashboard.json.
+Les équipes sans mandat conservent leur page et suivent le même classement.
+
+**Jouer** ou **Compiler** affiche le SHA court local. **Pull** affiche celui du
+prochain commit. Le retard indique le nombre de clics restants jusqu’à la dernière
+révision connue. Une fusion compte pour un pas, en privilégiant le premier parent.
+F5 et la vérification périodique actualisent la cible. Chaque Pull recalcule le retard.
+On peut compiler et jouer entre deux Pull ou continuer à avancer sans compiler.
+
 Une branche sans copie propose Installer. Le lanceur retrouve les chemins par
 git worktree list puis cherche les clones frères OASIS-*. À défaut, il
 crée OASIS-NOM à côté du lanceur. Installer peut télécharger les assets.
