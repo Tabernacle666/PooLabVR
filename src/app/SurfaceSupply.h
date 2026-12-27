@@ -14,6 +14,7 @@
 #include <deque>
 #include <cstring>
 #include <tuple>
+#include <utility>
 
 namespace OASIS {
 void DiagnosticLine(const char*) noexcept;
@@ -36,8 +37,19 @@ class SurfaceSupply {
         float radius{};
     };
     using Block=std::map<GpuTileKey,std::shared_ptr<const Cell>>;
+    // Only the last edit per resident page is cached. Off-road history
+    // must never retain expanded vertex buffers for the length of a trip.
+    struct DetailCache {
+        LeafPtr source;
+        std::array<LeafPtr,9> neighbours;
+        std::array<size_t,401> offsets{};
+        std::vector<Vertex> vertices;
+        float radius{};
+    };
+    using DetailHistory=std::map<LeafId,std::shared_ptr<const DetailCache>>;
     // The index and untouched blocks survive successive wheel contacts.
     struct Terrain {
+        DetailHistory recent;
         std::shared_ptr<const std::map<GpuTileKey,size_t>> index;
         std::vector<std::shared_ptr<const Block>> blocks;
         Leaves leaves;
@@ -63,6 +75,7 @@ class SurfaceSupply {
         GpuTileKey key{};
         Terrain terrain;
         std::vector<Batch> batches;
+        size_t rebuiltCells{},reusedCells{};
     };
     struct Edit {
         Batch batch;
@@ -93,6 +106,7 @@ class SurfaceSupply {
         }
         if(clear||!waterBlocks_.empty())graphics.SetSoilSpray(waterBlocks_);
     }
+    size_t rebuiltCells_{},reusedCells_{};
     size_t visibleLeaves_{},detailSlots_{},poolSlots_{};
     struct DetailGroup {
         Leaves leaves;
@@ -218,6 +232,12 @@ class SurfaceSupply {
                 (unsigned long long)reportWaiting_,triangleBudget_,(unsigned long long)reportReused_);
             DiagnosticLine(line);
         }
+        if(rebuiltCells_||reusedCells_){
+            char line[160];
+            std::snprintf(line,sizeof(line),"soil_geometry rebuilt_cells=%zu reused_cells=%zu\r\n",rebuiltCells_,reusedCells_);
+            DiagnosticLine(line);
+            rebuiltCells_=reusedCells_=0;
+        }
         if(reportSoilFrames_&&technical_){
             const auto traces=technical_->TakeTraceStats();
             char line[512];std::snprintf(line,sizeof(line),
@@ -342,6 +362,7 @@ class SurfaceSupply {
         const bool initial=!previous.index;
         std::set<GpuTileKey> changedCells;
         std::map<LeafId,bool> changedGroups;
+        std::set<LeafId> activeGroups;
         const auto change=[&](const Leaf& l,bool footprint,bool independent){
             if(footprint){
                 const auto cell=GpuTileKey::At(l.Mid()-surface.Origin(),PlanetSurface::Step);
@@ -356,7 +377,10 @@ class SurfaceSupply {
         for(const auto& [id,l]:leaves){
             const auto old=previous.leaves.find(id);
             if(old==previous.leaves.end())change(*l,true,false);
-            else if(old->second!=l)change(*l,false,SameBorder(*old->second,*l));
+            else if(old->second!=l){
+                activeGroups.insert(Group(*l));
+                change(*l,false,SameBorder(*old->second,*l));
+            }
         }
         for(const auto& [id,l]:previous.leaves)if(!leaves.contains(id))change(*l,true,false);
         std::vector<EarthSoilCut> cuts;
@@ -450,17 +474,78 @@ class SurfaceSupply {
             }
             result.batches.push_back(std::move(part));
         }
+        auto recent=std::exchange(state.recent,DetailHistory{});
         for(const auto& [group,independent]:changedGroups){
             batch.vertices.clear();batch.radius=0;
             batch.section.detail=group;batch.independent=independent;
+            // Re-entering a large area can restore many untouched groups at
+            // once. Only retain expanded data after a real revision.
+            const bool retain=activeGroups.contains(group);
             const auto& members=groups[group];
             for(const auto& leaf:members){
+                const LeafId id{leaf->region,leaf->key.x,leaf->key.y};
+                const auto found=recent.find(id);
+                const auto* prior=found==recent.end()?nullptr:found->second.get();
+                auto cache=std::make_shared<DetailCache>();
+                cache->source=leaf;
                 EarthSoilCut::Neighbours tiles{};
+                bool seamChanged=false;
                 for(int y=-1;y<=1;++y)for(int x=-1;x<=1;++x){
                     if(!x&&!y)continue;
                     const auto it=state.leaves.find({leaf->region,leaf->key.x+x,leaf->key.y+y});
-                    if(it!=state.leaves.end())tiles[4+3*y+x]=it->second.get();
+                    const auto n=4+3*y+x;
+                    if(it!=state.leaves.end())cache->neighbours[n]=it->second;
+                    tiles[n]=cache->neighbours[n].get();
+                    if(prior&&tiles[n]!=prior->neighbours[n].get())seamChanged=true;
                 }
+                if(prior&&prior->source==leaf&&!seamChanged){
+                    batch.vertices.insert(batch.vertices.end(),prior->vertices.begin(),prior->vertices.end());
+                    batch.radius=std::max(batch.radius,prior->radius);
+                    if(retain)state.recent.emplace(id,found->second);
+                    result.reusedCells+=leaf->cover.size();
+                    continue;
+                }
+                // Compare the actual published snapshots. Several simulation
+                // ticks can be coalesced while the previous group uploads.
+                std::array<bool,400> dirty{};
+                const auto start=batch.vertices.size();
+                const float earlierRadius=batch.radius;
+                batch.radius=0;
+                if(prior){
+                    const auto& old=*prior->source;
+                    if(old.biome!=leaf->biome||old.facies!=leaf->facies)dirty.fill(true);
+                    const auto invalidate=[&](int x,int y){
+                        for(int j=std::max(0,y-1);j<=std::min(19,y);++j)
+                            for(int i=std::max(0,x-1);i<=std::min(19,x);++i)dirty[j*20+i]=true;
+                    };
+                    if(seamChanged)for(int i=0;i<20;++i)
+                        dirty[i]=dirty[380+i]=dirty[20*i]=dirty[20*i+19]=true;
+                    if(&old!=leaf.get()){
+                        // A height affects its own position and four normal stencils.
+                        for(int y=0;y<=20;++y)for(int x=0;x<=20;++x){
+                            const int i=y*21+x;
+                            if(old.height[i]==leaf->height[i])continue;
+                            invalidate(x,y);invalidate(x-1,y);invalidate(x+1,y);
+                            invalidate(x,y-1);invalidate(x,y+1);
+                        }
+                        for(unsigned i=0;i<400;++i){
+                            if(old.cover[i]!=leaf->cover[i])dirty[i]=true;
+                            if(old.print!=leaf->print){
+                                const auto a=old.print?(*old.print)[i]:FourTraxPrint::Mark{};
+                                const auto b=leaf->print?(*leaf->print)[i]:FourTraxPrint::Mark{};
+                                if(a.side!=b.side||a.arc!=b.arc||a.fx!=b.fx||a.fy!=b.fy||a.code!=b.code)dirty[i]=true;
+                            }
+                        }
+                    }
+                }
+                // Copy contiguous runs once, retaining clipped cell boundaries.
+                unsigned run=0;
+                const auto flush=[&](unsigned end){
+                    if(run==end)return;
+                    const auto begin=prior->vertices.begin();
+                    batch.vertices.insert(batch.vertices.end(),begin+prior->offsets[run],begin+prior->offsets[end]);
+                    batch.radius=std::max(batch.radius,prior->radius);
+                };
                 using Sample=EarthSoilCut::Sample;
                 EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
                     const float biome=EarthDetailClass(EarthSample{leaf->biome,0.f,1.f,leaf->facies},leaf->cover[cell]);
@@ -481,7 +566,24 @@ class SurfaceSupply {
                         out.uv1={float(uv.x),biome+float(uv.y)};
                     };
                     imprint(v[0],a.point);imprint(v[1],b.point);imprint(v[2],c.point);
+                },[&](unsigned k){
+                    if(!prior||dirty[k]){
+                        flush(k);
+                        cache->offsets[k]=batch.vertices.size()-start;
+                        run=k+1;
+                        ++result.rebuiltCells;
+                        return false;
+                    }
+                    cache->offsets[k]=batch.vertices.size()-start+prior->offsets[k]-prior->offsets[run];
+                    ++result.reusedCells;
+                    return true;
                 });
+                flush(400);
+                cache->offsets.back()=batch.vertices.size()-start;
+                if(retain)cache->vertices.assign(batch.vertices.begin()+start,batch.vertices.end());
+                cache->radius=batch.radius;
+                batch.radius=std::max(batch.radius,earlierRadius);
+                if(retain)state.recent.emplace(id,std::move(cache));
             }
             auto& part=result.batches.emplace_back();
             part.key=key;part.anchor=batch.anchor;part.radius=batch.radius;
@@ -668,6 +770,8 @@ class SurfaceSupply {
         if(preparing_.valid()){
             if(!edits_.empty()||preparing_.wait_for(seconds(0))!=std::future_status::ready)return;
             for(auto& product:preparing_.get()){
+                rebuiltCells_+=product.rebuiltCells;
+                reusedCells_+=product.reusedCells;
                 if(catalogue_.contains(product.key)&&product.terrain.leaves.empty()){
                     // Restore the original MG2 sections atomically with removal
                     // of the last live cuts. Never release immutable GPU meshes.

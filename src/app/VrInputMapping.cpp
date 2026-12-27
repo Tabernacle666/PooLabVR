@@ -82,9 +82,10 @@ void StandardVrInput::PrepareArrival(){
     const auto up=body.Up(head);
     solarPassage_.FollowUp({float(up.x),float(up.y),float(up.z)});
     const auto f=TransformDirection({0,0,1},XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation());
-    const auto arrival=EarthArrival::Plan(body,*ActiveEarthAtlas,head,{f.x,f.y,f.z},
-        [this](WorldPoint p){return EarthFloor(p);},
-        [this](WorldPoint p,double r){return vehicles_&&vehicles_->ArrivalClear(*building_,p,r);});
+    const auto ground=[this](WorldPoint p){return EarthFloor(p);};
+    const auto clear=[this](WorldPoint p,double r){return vehicles_&&vehicles_->ArrivalClear(*building_,p,r);};
+    const auto arrival=EarthArrival::Plan(body,*ActiveEarthAtlas,head,{f.x,f.y,f.z},ground,clear,
+        [&](EarthArrival& plan){return vehicles_->ParkPartner(body,plan,ground,clear);});
     if(!arrival||!vehicles_->AwaitArrival(body,*arrival)){
         earthFlight_.CancelArrival();
         DiagnosticLine("earth_arrival=unavailable\r\n");
@@ -93,7 +94,9 @@ void StandardVrInput::PrepareArrival(){
     if(ActivePlanetSoil)ActivePlanetSoil->Admit(arrival->site);
     building_->ResetVrBody();
     earthFlight_.BeginLanding(body,head,arrival->site);
-    DiagnosticLine("earth_arrival=begin seconds=3 vehicle=fourtrax idle=1\r\n");
+    DiagnosticLine(arrival->secondRight.Length()>0.?
+        "earth_arrival=begin seconds=3 vehicle=fourtrax+bigred idle=1\r\n":
+        "earth_arrival=begin seconds=3 vehicle=fourtrax idle=1\r\n");
 }
 
 void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){

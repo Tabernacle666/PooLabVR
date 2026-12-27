@@ -1,4 +1,6 @@
 #include "VehicleEngineAudio.h"
+#include "VehicleCabin.h"
+#include <mutex>
 
 #include <windows.h>
 #include <objbase.h>
@@ -17,20 +19,8 @@ namespace {
 constexpr unsigned BlockFrames = 480;
 constexpr unsigned BufferCount = 3;
 
-struct AudioTarget {
-    float rpm{};
-    std::uint16_t throttle{};
-    std::uint16_t load{};
-};
-static_assert(std::atomic<AudioTarget>::is_always_lock_free);
-
-std::uint16_t EncodeUnit(float value) {
-    if (!std::isfinite(value)) return 0;
-    return static_cast<std::uint16_t>(65535.f * std::clamp(value, 0.f, 1.f) + .5f);
-}
-
 struct Buffer {
-    std::array<std::int16_t, BlockFrames> samples{};
+    std::array<std::int16_t, 2*BlockFrames> samples{};
     std::atomic<bool> inUse{};
 };
 
@@ -70,8 +60,8 @@ struct AudioDevice {
 
     bool Open(VoiceCallback& callback) {
         constexpr unsigned rate = VehicleEngineDsp::SampleRate;
-        constexpr unsigned frameBytes = sizeof(std::int16_t);
-        const WAVEFORMATEX format{WAVE_FORMAT_PCM, 1, rate, rate * frameBytes, frameBytes, 16, 0};
+        constexpr unsigned frameBytes = 2*sizeof(std::int16_t);
+        const WAVEFORMATEX format{WAVE_FORMAT_PCM, 2, rate, rate * frameBytes, frameBytes, 16, 0};
         return SUCCEEDED(com) &&
                SUCCEEDED(XAudio2Create(&engine)) &&
                SUCCEEDED(engine->CreateMasteringVoice(&output)) &&
@@ -82,9 +72,8 @@ struct AudioDevice {
 } // namespace
 
 struct VehicleEngineAudio::Stream {
-    std::atomic<AudioTarget> target{};
-    std::atomic<float> gain{1.f};
-    std::atomic<bool> misfire{};
+    std::mutex state;
+    EngineTelemetry target{};
     std::atomic<Status> status{Status::Starting};
     HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     std::jthread worker;
@@ -120,6 +109,8 @@ struct VehicleEngineAudio::Stream {
         }
 
         VehicleEngineDsp dsp(EngineProfile(model));
+        VehicleCabin cabin(model);
+        EngineTelemetry motor{};
         // Submit in ring order. The callback releases the buffer only after
         // XAudio2 finishes reading it. Three queued blocks cover 30 ms.
         std::array<float, BlockFrames> samples{};
@@ -131,10 +122,18 @@ struct VehicleEngineAudio::Stream {
                 if (WaitForSingleObject(wake, 50) == WAIT_FAILED) break;
                 continue;
             }
-            const auto commands = target.load(std::memory_order_relaxed);
-            dsp.Render(samples, {commands.rpm, commands.throttle / 65535.f, commands.load / 65535.f,gain.load(std::memory_order_relaxed),misfire.load(std::memory_order_relaxed)});
-            for (std::size_t i = 0; i < samples.size(); ++i)
-                slot.samples[i] = static_cast<std::int16_t>(samples[i] * 32767.f);
+            // One coherent physics/pose snapshot. Keep the last complete
+            // frame on contention, never stall the audio callback.
+            {
+                std::unique_lock lock(state,std::try_to_lock);
+                if(lock)motor=target;
+            }
+            dsp.Render(samples,motor);
+            for(std::size_t i=0;i<samples.size();++i){
+                const auto pair=cabin.Tick(motor,samples[i]);
+                for(unsigned ch=0;ch<2;++ch)
+                    slot.samples[2*i+ch]=static_cast<std::int16_t>(pair[ch]*32767.f);
+            }
             XAUDIO2_BUFFER buffer{};
             buffer.AudioBytes = static_cast<UINT32>(sizeof(slot.samples));
             buffer.pAudioData = reinterpret_cast<const BYTE*>(slot.samples.data());
@@ -156,10 +155,9 @@ VehicleEngineAudio::VehicleEngineAudio(EngineModel model) : stream_(std::make_un
 VehicleEngineAudio::~VehicleEngineAudio() = default;
 
 void VehicleEngineAudio::Update(EngineTelemetry telemetry) noexcept {
-    stream_->misfire.store(telemetry.misfire,std::memory_order_relaxed);
-    stream_->gain.store(std::clamp(telemetry.gain,0.f,5.f),std::memory_order_relaxed);
-    stream_->target.store({telemetry.rpm, EncodeUnit(telemetry.throttle),
-                          EncodeUnit(telemetry.combustionLoad)}, std::memory_order_relaxed);
+    telemetry.gain=std::clamp(telemetry.gain,0.f,5.f);
+    std::lock_guard lock(stream_->state);
+    stream_->target=telemetry;
 }
 
 VehicleEngineAudio::Status VehicleEngineAudio::CurrentStatus() const noexcept {

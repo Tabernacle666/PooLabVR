@@ -91,8 +91,8 @@ class FourTraxSession final {
 
     VehicleInteraction rider_;
     RiderCamera camera_;
-    StickShift shift_;
-    ThrottleArm throttle_;
+    AtcAutomatic automatic_;
+    ThrottleArm throttle_,reverseArm_;
     bool demo_{},running_{};
     int64_t previousTime_{};
     unsigned ticks_{};
@@ -198,17 +198,19 @@ class FourTraxSession final {
             }
         }
         const auto before=vehicle_.gear;
+        AtcCommand pedals{};
+        bool allowReverse=false;
         if(!demo_){
             const bool seated=active&&rider_.Seated();
             const bool handsOn=seated&&(leftGrip||rightGrip);
             const auto gestures=rig_.ReadDrive(hands,Feedback(),bind_);
-            const int step=shift_.Update(frame.Vector(actions.turn).x,handsOn);
             const bool rear=seated&&frame.Down(actions.vehicleRearBrake,1);
-            const double front=seated?frame.Analog(actions.primary,0):0.;
-            command_={-gestures.steering,
-                      throttle_.Update(frame.Analog(actions.secondary,1),handsOn&&vehicle_.engineRunning&&right.tracked),
-                      front,rear?1.:0.,
-                      AtcShift(command_.gear,step,vehicle_.speed)};
+            const double front=seated&&left.tracked?frame.Analog(actions.primary,0):0.;
+            const bool driving=handsOn&&vehicle_.engineRunning;
+            allowReverse=reverseArm_.Update(front,driving&&left.tracked)>.05;
+            pedals={-gestures.steering,throttle_.Update(frame.Analog(actions.secondary,1),driving&&right.tracked),
+                    front,rear?1.:0.,vehicle_.gear};
+            if(!driving)automatic_={};
         }
         accumulated_+=((rider_.Seated()&&rider_.Running())||demo_)?dt:0.;
         double frontRadians=0.,rearRadians=0.;
@@ -228,6 +230,7 @@ class FourTraxSession final {
             }
             steppedOnSoil=vehicle_.soilDrive!=nullptr;
             firstStep=false;
+            if(!demo_)command_=automatic_.Select(vehicle_,pedals,allowReverse,FourTraxReduction(vehicle_.gear));
             vehicle_.Step(command_,terrain_.x-edge,terrain_.x+edge,terrain_.y-edge,terrain_.y+edge);
             if(planetSoil_)ExitChart();
             else if(road_)road_->Move(vehicle_.x-previousX,vehicle_.z-previousZ);
@@ -309,8 +312,11 @@ public:
             soil.SetMudImpactQuery(mudCollision_.get(),&VehicleMudCollision::Query);
         }
     }
+    float Steering()const{return float(command_.steering);}
+    std::array<double,3> TyreWork()const{return {vehicle_.speed, std::max(command_.front,command_.rear), vehicle_.rearOmega*vehicle_.radius-vehicle_.speed};}
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),vehicle_.engineRunning,rider_.Seated(),vehicle_.misfiring};}
     void LeaveSeat(){
+        automatic_={};throttle_={};reverseArm_={};
         rider_={};vehicle_.SetEngine(false);vehicle_.speed=vehicle_.lateralSpeed=vehicle_.yawRate=0.;vehicle_.frontOmega=vehicle_.rearOmega=0.;
         command_={};command_.gear=vehicle_.gear;Apply({},0.,0.,vehicle_.gear);
     }
@@ -366,6 +372,7 @@ public:
         vehicle_.frontWheelDelta=vehicle_.rearWheelDelta=0.;
         vehicle_.shiftClutch=1.;vehicle_.neutralTakeUp=false;
         accumulated_=0.;previousTime_=0;frontSpin_=rearSpin_=0.;
+        automatic_={};throttle_={};reverseArm_={};
         // Start transport in the saved frame, including at the antipode.
         road_->up=up;
         road_->right=p.right;
@@ -386,6 +393,7 @@ public:
         return true;
     }
     void Relocate(float x,float z,float yaw=0.f) {
+        automatic_={};throttle_={};reverseArm_={};
         if(!Mounted()&&rider_.Running()){rider_.ResetSeat();vehicle_.SetEngine(false);}
         if(planetSoil_){planetSoil_->mobility.ReleaseTreads();planetSoil_->drive.ClearContacts();planetSoil_.reset();vehicle_.soilDrive=nullptr;}
         if(road_){const auto body=road_->surface.body;const auto half=road_->surface.gridHalfOffset;BindSurface(body,half);road_->Locate({x,body.TangentHeight(x,z),z});}

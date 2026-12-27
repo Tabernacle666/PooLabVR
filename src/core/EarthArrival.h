@@ -8,11 +8,17 @@ enum class ArrivalVehicle { FourTrax };
 struct EarthArrival {
     WorldPoint site,parking,right;
     ArrivalVehicle vehicle;
+    WorldPoint secondParking{},secondRight{};
     static ArrivalVehicle VehicleFor(EarthSample /*biome*/){return ArrivalVehicle::FourTrax;}
 
     template<class Ground,class Clear>
     static std::optional<EarthArrival> Plan(const Planet& body,const EarthAtlas& atlas,
                                            WorldPoint target,WorldPoint facing,Ground ground,Clear clear){
+        return Plan(body,atlas,target,facing,ground,clear,[](EarthArrival&){return true;});
+    }
+    template<class Ground,class Clear,class Partner>
+    static std::optional<EarthArrival> Plan(const Planet& body,const EarthAtlas& atlas,
+                                           WorldPoint target,WorldPoint facing,Ground ground,Clear clear,Partner partner){
         const auto unit=[](WorldPoint v){return v*(1./v.Length());};
         const auto cross=[](WorldPoint a,WorldPoint b){
             return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
@@ -57,7 +63,8 @@ struct EarthArrival {
                             wheels[countWheels++]=ground(wheel)-height;
                     }
                     if(countWheels!=4)continue;
-                    const EarthArrival plan{site,parked,side,VehicleFor(sample)};
+                    EarthArrival plan{site,parked,side,VehicleFor(sample)};
+                    if(!partner(plan))continue;
                     if(std::abs(height-body.Altitude(site))<=.40&&
                        std::all_of(wheels.begin(),wheels.end(),[](double h){return std::abs(h)<=.35;}))
                         return plan;

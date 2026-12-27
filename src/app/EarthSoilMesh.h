@@ -71,14 +71,20 @@ struct EarthSoilCut {
     }
     using Neighbours=std::array<const Leaf*,9>;
     template<class Emit> void SmoothDetail(Neighbours tiles,Emit emit)const{
+        SmoothDetail(tiles,emit,[](unsigned){return false;});
+    }
+    template<class Emit,class Reuse> void SmoothDetail(Neighbours tiles,Emit emit,Reuse reuse)const{
         // Only read immutable heights already admitted for this page.
         tiles[4]=leaf.get();
         const auto& h=leaf->height;
         constexpr double cell=EarthSoilAdmission::Cell;
         std::array<Sample,441> v;
         std::array<unsigned,441> outside{};
-        for(int y=0;y<=20;++y)for(int x=0;x<=20;++x){
+        std::array<bool,441> ready{};
+        const auto sample=[&](int x,int y){
             const auto i=y*21+x;
+            if(ready[i])return;
+            ready[i]=true;
             double dx=0.,dy=0.;
             if(x>0&&x<20&&y>0&&y<20){
                 dx=(double(h[i+1])-h[i-1])/(2.*cell);
@@ -103,9 +109,11 @@ struct EarthSoilCut {
             const auto n=(p-leaf->center)*(1./(Planet::Radius+h[i]))-leaf->east*dx-leaf->north*dy;
             v[i]={p,n*(1./n.Length())};
             for(unsigned j=4;j<planes.size();++j)if(Distance(j,p)<0.)outside[i]|=1u<<j;
-        }
+        };
         for(int y=0;y<20;++y)for(int x=0;x<20;++x){
             const auto i=y*21+x;const unsigned k=y*20+x;
+            if(reuse(k))continue;
+            sample(x,y);sample(x+1,y);sample(x,y+1);sample(x+1,y+1);
             const auto triangle=[&](int b,int c){
                 if(!(outside[i]|outside[b]|outside[c]))emit(v[i],v[b],v[c],k);
                 else if(!(outside[i]&outside[b]&outside[c]))

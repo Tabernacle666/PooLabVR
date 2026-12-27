@@ -217,6 +217,10 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
     const float exhaustSamplesM = SampleRate / exhaustSpeed;
     const float intakeSamples = p.intake.runnerLengthM * SampleRate / AirSpeed;
     const float intakeLoss = std::exp(-p.intake.runnerLengthM * p.intake.wallLoss);
+    if(target.gear>=0&&lastGear_>=0&&target.gear!=lastGear_){
+        gearHit_=target.gear==1?.082f:.115f;gearPhase_=0.f;
+    }
+    lastGear_=target.gear;
     const float intakeDirect = Transmission(p.intake.runnerDiameterM, p.intake.outletDiameterM);
     const float exhaustDirect = Transmission(p.exhaust.runnerDiameterM, p.exhaust.outletDiameterM);
     const float downpipeLoss = std::exp(-p.downpipeM * p.exhaust.wallLoss);
@@ -311,7 +315,13 @@ void VehicleEngineDsp::Render(std::span<float> out, EngineTelemetry target) {
 
         const float valveNoise=float((pulseSeed_>>8u)&127u)/63.5f-1.f;
         const float mechanical=overrun*valveRattle_*(.7f*valveNoise+.3f)*.045f;
-        const float mix = blockAir + intakeAir + tail + mechanical;
+        float shift=0.f;
+        if(gearHit_>.0001f){
+            gearPhase_+=TwoPi*(170.f+gearHit_*420.f)/SampleRate;
+            shift+=gearHit_*(std::sin(gearPhase_)+.35f*std::sin(gearPhase_*3.62f));
+            gearHit_*=.99875f;
+        }
+        const float mix = blockAir + intakeAir + tail + mechanical + shift;
         dc_ = mix - previous_ + dcPole * dc_;
         if (std::abs(dc_) < 1.e-20f) dc_ = 0.f;
         previous_ = mix;

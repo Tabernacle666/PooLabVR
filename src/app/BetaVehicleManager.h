@@ -255,6 +255,23 @@ class BetaVehicleManager {
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 auto sound=session_.EngineSound();
                 sound.gain*=gain;
+                if constexpr(requires{session_.TyreWork();}){
+                    const auto w=session_.TyreWork();
+                    sound.rollingSpeed=float(std::abs(w[0]));
+                    sound.braking=float(w[1]);sound.slipSpeed=float(w[2]);
+                    sound.gear=session_.Telemetry().gear;
+                    sound.steer=session_.Steering();
+                    float footprint=0.f,supported=0.f;
+                    for(const auto& wheel:session_.GrassWheels()){
+                        footprint+=wheel.halfWidth;
+                        if(wheel.touching)supported+=wheel.halfWidth;
+                    }
+                    sound.contact=footprint>0.f?supported/footprint:0.f;
+                    if(EarthFreeRoam()&&ActiveEarthAtlas){
+                        const auto rel=SeatPosition()-building_->Territory().Body().center;
+                        sound.pavement=EarthMatter::Technical(rel,*ActiveEarthAtlas)?0.f:1.f;
+                    }
+                }
                 audio_->Update(sound);
             }else if(!session_.Running())audio_.reset();
             else if(audio_)audio_->Update({});
@@ -262,6 +279,7 @@ class BetaVehicleManager {
     };
     const TerrBenchFlora& flora_;
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
+    Slot* trike_{};
     XMFLOAT3 bigRedSpawn_;
     std::vector<std::unique_ptr<Slot>> slots_;
     std::vector<SceneNode> poses_;
@@ -310,6 +328,12 @@ public:
         if(GetEnvironmentVariableW(L"OASIS_FOURTRAX_GLB",nullptr,0)){
             bigRedTuning_=VehicleLab::FactoryFourTrax;
             slots_.push_back(std::make_unique<Model<VehicleLab::FourTraxSession>>(scene,building,bigRedSpawn_,L"OASIS_FOURTRAX_GLB",0u,bigRedTuning_,night));
+            if(EarthFreeRoam()&&!mud_&&GetEnvironmentVariableW(L"OASIS_BIGRED_GLB",nullptr,0)){
+                auto site=bigRedSpawn_;
+                site.x+=float(2.*ParkingClearance);
+                auto trike=std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,site,L"OASIS_BIGRED_GLB",3u,VehicleLab::FactoryBigRed,night);
+                trike_=trike.get();slots_.push_back(std::move(trike));
+            }
         }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
         if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         poses_=scene.nodes;weights_=scene.weights;
@@ -320,12 +344,42 @@ public:
         if(!ReceptionHasTrees()||ReceptionTreeProfile==ReceptionTrees::None)return true;
         return flora_.VehicleSpawnClear(building,{float(p.x),float(p.y),float(p.z)},float(radius),2.1f);
     }
+    static constexpr double ParkingClearance=1.35; // EarthArrival::Plan
+    template<class Ground,class Clear>
+    bool ParkPartner(const Planet& body,EarthArrival& plan,Ground ground,Clear clear)const{
+        if(!trike_)return true;
+        // Same landing, opposite side. Check the actual three tyre centres
+        // before accepting the orientation, while Plan can still rotate it.
+        const auto at=body.Surface(plan.parking-plan.right*(2.*ParkingClearance));
+        const auto normal=body.Up(at);
+        const auto tangent=plan.right-normal*EarthGeo::Dot(plan.right,normal);
+        const auto side=tangent*(1./tangent.Length());
+        const WorldPoint axis{side.y*normal.z-side.z*normal.y,side.z*normal.x-side.x*normal.z,side.x*normal.y-side.y*normal.x};
+        const auto water=ActiveEarthAtlas->At(plan.site-body.center).Water();
+        if(ActiveEarthAtlas->At(at-body.center).Water()!=water)return false;
+        const double h=ground(at);
+        const auto parked=body.Surface(at,h);
+        if(!clear(parked,ParkingClearance))return false;
+        const VehicleLab::AtcSoilSetup setup{};
+        const auto supported=[&](double x,double z){
+            const auto p=body.Surface(at+side*x+axis*z);
+            return ActiveEarthAtlas->At(p-body.center).Water()==water&&std::abs(ground(p)-h)<=.35;
+        };
+        if(!supported(0.,setup.frontOffsetM)||!supported(-setup.rearTrackM*.5,setup.rearOffsetM)||
+           !supported(setup.rearTrackM*.5,setup.rearOffsetM))return false;
+        plan.secondParking=parked;plan.secondRight=side;
+        return true;
+    }
     bool AwaitArrival(const Planet& body,const EarthArrival& arrival){
         if(rider_||slots_.empty())return false;
         switch(arrival.vehicle){
         case ArrivalVehicle::FourTrax:{
             const VehicleLab::RoadPose pose{body.Up(arrival.parking)*Planet::Radius,arrival.right,0.};
             if(!slots_.front()->AwaitRider(pose))return false;
+            if(trike_){
+                if(!trike_->AwaitRider({body.Up(arrival.secondParking)*Planet::Radius,arrival.secondRight,0.}))return false;
+                trike_->Publish(poses_);
+            }
             slots_.front()->Publish(poses_);
             releaseBeforeBoard_=true;
             earthResetCycle_=0;
@@ -342,6 +396,10 @@ public:
     XMFLOAT3 BigRedSpawnSite()const{return bigRedSpawn_;}
     // Actual separate wheel footprints: front and two rear ATC; front and rear moto.
     std::array<VehicleLab::GrassWheel,5> GrassWheelContacts()const{
+        if(trike_&&rider_==trike_){
+            const auto w=trike_->GrassWheels();
+            return {w[0],w[1],w[2],{},{}};
+        }
         const auto atc=slots_[0]->GrassWheels();
         const auto bike=slots_.size()>1?slots_[1]->GrassWheels():std::array<VehicleLab::GrassWheel,4>{};
         if(atc[3].touching)return {atc[0],atc[1],atc[2],atc[3],{}};
@@ -349,12 +407,13 @@ public:
     }
     VehicleLab::BigRedTuning& BigRedSettings(){return bigRedTuning_;}
     VehicleLab::BigRedTuning& BikeSettings(){return bikeTuning_;}
-    VehicleLab::BigRedTelemetry BikeState()const{return slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
+    VehicleLab::BigRedTelemetry BikeState()const{return trike_||slots_.size()<2?VehicleLab::BigRedTelemetry{}:slots_[1]->BigRedState();}
     VehicleLab::BigRedTelemetry BigRedState()const{return slots_.empty()?VehicleLab::BigRedTelemetry{}:slots_.front()->BigRedState();}
     void ReleaseForRespawn(){
         if(rider_){rider_->LeaveSeat();rider_->Publish(poses_);rider_=nullptr;}
         if(EarthFreeRoam()&&!slots_.empty()){
             // Menu respawn works even after dismounting on another continent.
+            if(trike_){trike_->ResetParking();trike_->Publish(poses_);}
             slots_.front()->ResetParking();
             slots_.front()->Publish(poses_);
             earthResetCycle_=0;
@@ -382,7 +441,7 @@ public:
         return rider_->SeatPosition();
     }
     VehicleLab::BigRedTelemetry RiderState()const{return rider_?rider_->BigRedState():VehicleLab::BigRedTelemetry{};}
-    bool RiderBike()const{return slots_.size()>1&&rider_==slots_[1].get();}
+    bool RiderBike()const{return rider_!=trike_&&slots_.size()>1&&rider_==slots_[1].get();}
     bool HandLampActive()const{for(const auto& slot:slots_)if(slot->HandLampActive())return true;return false;}
     bool Frame(FrameInput& frame,const Pose* raw,const XMFLOAT4X4& walking,WorldPoint walkingOrigin,bool allowBoard,XMFLOAT4X4& out){
         const auto& a=StandardVrActions();

@@ -14,6 +14,9 @@ struct EngineTelemetry {
     float combustionLoad{}; // Positive simulated combustion torque / peak torque.
     float gain{1.f}; // Model-specific gain before existing soft limiter.
     bool misfire{}; // Physical missed combustion cycle (edge-triggered).
+    int gear{-1};
+    float rollingSpeed{},braking{},slipSpeed{},steer{},contact{1.f},pavement{1.f};
+    float headSide{},headForward{1.f};
 };
 
 struct CylinderSound {
@@ -112,6 +115,8 @@ private:
     float chamber1Filtered_{}, chamber2Filtered_{};
     float previous_{}, dc_{};
     float afterfireWindow_{}, afterfire_{}, valveRattle_{};
+    int lastGear_{-1};
+    float gearHit_{},gearPhase_{};
     float previousThrottle_{};
     bool missedPending_{},missedPrevious_{},skipCycle_{};
     std::uint32_t pulseSeed_{0x19a7235du};

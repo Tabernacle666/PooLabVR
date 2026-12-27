@@ -164,7 +164,10 @@ public:
                 }
                 if(!changed)continue;
                 if(!old)FillLeaf(k,next);
-                if(next.substrate!=Matter::FieldMaterial::PlanetMarsh)drive.tirePrint.Apply(next,old,&d.covers);
+                if(next.substrate!=Matter::FieldMaterial::PlanetMarsh){
+                    drive.tirePrint.Apply(next,old,&d.covers);
+                    if(trike)trike->tirePrint.Apply(next,static_cast<const Leaf*>(nullptr));
+                }
                 auto leaf=std::make_shared<const Leaf>(std::move(next));
                 leaves_[k]=leaf;
                 if(changes)changes->push_back(std::move(leaf));
@@ -229,6 +232,24 @@ public:
             },true);
             mobility.SetBackground(this,&Background);
         }
+        // Each chassis owns its suspension, wheel contacts and tread IDs.
+        // The patch and its mobile parcels remain common to both drivers.
+        std::unique_ptr<VehicleLab::AtcSoilDrive> trike;
+        VehicleLab::AtcSoilDrive& TrikeDrive(){
+            if(!trike){
+                trike=std::make_unique<VehicleLab::AtcSoilDrive>(patch,Matter::ReceptionMud,0.,0.,0.);
+                trike->BindMobility(mobility);
+                trike->SetGroundQuery(this,[](const void* r,double x,double z,double){
+                    return static_cast<const Region*>(r)->Ground({x,z});
+                },true);
+                mobility.SetBackground(this,&Background);
+            }
+            return *trike;
+        }
+        void FinishTracks(){
+            drive.tirePrint.Finish();
+            if(trike)trike->tirePrint.Finish();
+        }
         Region(const Region&)=delete;
         Region& operator=(const Region&)=delete;
         // Gnomonic tangent chart, locally metric independently of face or
@@ -283,7 +304,7 @@ public:
             const bool fresh=seenRevision_!=patch.SurfaceRevision();
             seenRevision_=patch.SurfaceRevision();
             if(fresh)++stats.changedFrames;
-            if(!patch.PendingSurface()){changing_=false;drive.tirePrint.Finish();return;}
+            if(!patch.PendingSurface()){changing_=false;FinishTracks();return;}
             // Finalize any unsampled tail on the first quiet frame or departure.
             // Until then the patch retains a union of keys, never old meshes.
             const bool take=!timed_||leaving||!fresh||
@@ -322,7 +343,7 @@ public:
                 l.cover[y*N+x]=uint8_t(patch.SurfaceKind({k.x*N+x,k.y*N+y}));
         }
         void Snapshot(LeafList* changes=nullptr){
-            if(timed_){SnapshotTrace(changes);drive.tirePrint.Finish();return;}
+            if(timed_){SnapshotTrace(changes);FinishTracks();return;}
             for(auto k:soil.AffectedPages(patch.TakeSurfaceChanges(),2)){
                 if(k.x<0||k.y<0||k.x>=Cells/N||k.y>=Cells/N)continue;
                 auto l=std::make_shared<Leaf>();
@@ -336,11 +357,14 @@ public:
                 }
                 const auto previous=leaves_.find(k);
                 if(l->substrate!=Matter::FieldMaterial::PlanetMarsh)
+                {
                     drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
+                    if(trike)trike->tirePrint.Apply(*l,static_cast<const Leaf*>(nullptr));
+                }
                 leaves_[k]=std::move(l);
                 if(changes)changes->push_back(leaves_.at(k));
             }
-            drive.tirePrint.Finish();
+            FinishTracks();
         }
         const auto& Leaves()const{return leaves_;}
         bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}
@@ -501,8 +525,7 @@ public:
 private:
     std::vector<Wake> wakes_;
     uint32_t seed_{};
-    void WheelWater(Region& region,double dt){
-        auto& drive=region.drive;
+    void WheelWater(Region& region,VehicleLab::AtcSoilDrive& drive,double dt){
         drive.wakeClock=std::max(0.,drive.wakeClock-dt);
         if(drive.wakeClock>0.){drive.wetContacts={};return;}
         for(auto& wet:drive.wetContacts){
@@ -527,7 +550,8 @@ public:
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
             region->Tick(dt);
-            WheelWater(*region,dt);
+            WheelWater(*region,region->drive,dt);
+            if(region->trike)WheelWater(*region,*region->trike,dt);
             stats_.passiveCells+=region->mobility.LastWork();
             stats_.snowTransfers+=region->mobility.LastSnowTransfers();
         }

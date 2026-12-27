@@ -150,7 +150,8 @@ try {
             } else {
                 $fourtrax = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle fourtrax
                 $env:OASIS_FOURTRAX_GLB = $fourtrax.Model
-                Remove-Item Env:OASIS_BIGRED_GLB -ErrorAction SilentlyContinue
+                $bigred = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle bigred
+                $env:OASIS_BIGRED_GLB = $bigred.Model
             }
             if (($PlanetBenchmarkKm -gt 0 -or $env:OASIS_EARTH_LEGACY -eq '1') -and $PlanetBenchmarkTree -notin @('empty','ground','grass','trees','offices')) {
                 $lamp = & (Join-Path $PSScriptRoot 'StageVehicle.ps1') -Vehicle lamp
