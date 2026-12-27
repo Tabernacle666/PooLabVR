@@ -23,9 +23,9 @@ private:
     double half_{},fit_{},exit_{},pitch_{},returnHeight_{};
     double pulse_{},time_{},twist_{};
     WorldPoint span_{};
-    bool radial_{},returning_{};
+    bool radial_{},returning_{},oblique_{};
     WorldPoint launch_{},touchdown_{};
-    double eyeHeight_;
+    double eyeHeight_,landingPitch_{Nadir};
     double heading_{},neutralPitch_{};
     std::array<double,2> reach_{};
 
@@ -44,7 +44,13 @@ public:
     double Pitch()const{return pitch_;}
     float Heading()const{return float(heading_);}
     float NeutralPitch()const{return float(neutralPitch_);}
-    float ViewPitch()const{return float(pitch_*(1.-neutralPitch_/Nadir));}
+    float ViewPitch()const{
+        if(oblique_)return float(pitch_-neutralPitch_);
+        return float(pitch_*(1.-neutralPitch_/Nadir));
+    }
+    bool Oblique()const{return oblique_;}
+    double HalfAngle()const{return half_;}
+    double EyeHeight()const{return eyeHeight_;}
     // At nadir, a yaw about the planet normal would be pure screen roll.
     float TurnGain()const{return float(std::cos(pitch_));}
 
@@ -76,7 +82,14 @@ public:
         returning_=radial_=false;
         time_=twist_=returnHeight_=0.;
     }
-    void TourPitch(double angle){pitch_=angle;}
+    void TourPitch(double angle,bool oblique=false){pitch_=angle;oblique_=oblique;}
+    void ReleaseTourView(){
+        if(!oblique_)return;
+        // Return control to the existing continuous pitch integrator.
+        const double scale=1.-neutralPitch_/Nadir;
+        pitch_=scale>0.?std::clamp(double(ViewPitch())/scale,0.,Nadir):Nadir;
+        oblique_=false;
+    }
     double Fit()const{return fit_;}
     double Exit()const{return exit_;}
     double Reach(unsigned i)const{return reach_[i];}
@@ -109,7 +122,7 @@ public:
     void Reset(){
         mode_=Mode::Flight;
         held_=0;reach_={};last_={};
-        radial_=returning_=false;
+        radial_=returning_=oblique_=false;
         pitch_=returnHeight_=pulse_=time_=twist_=0.;
         heading_=neutralPitch_=0.;
     }
@@ -169,9 +182,12 @@ public:
         return returning_&&!Landing()&&(mode_==Mode::Held||clearance<=ArrivalHeight+.001);
     }
     void BeginLanding(const Planet& body,WorldPoint head,WorldPoint site){
-        mode_=Mode::Landing;returning_=false;
+        const bool fromTour=oblique_;
+        ReleaseTourView();
+        landingPitch_=fromTour?pitch_:Nadir;
+        mode_=Mode::Landing;returning_=oblique_=false;
         launch_=head;touchdown_=site+body.Up(site)*eyeHeight_;
-        held_=0;reach_={};time_=0.;pitch_=Nadir;
+        held_=0;reach_={};time_=0.;pitch_=landingPitch_;
     }
     WorldPoint Descend(const Planet& body,double dt){
         time_=std::min(ArrivalSeconds,time_+dt);
@@ -186,7 +202,7 @@ public:
         const double progress=Smooth(t);
         const double start=body.Altitude(launch_),end=body.Altitude(touchdown_);
         const double height=end+std::expm1((1.-progress)*std::log1p(std::max(0.,start-end)));
-        pitch_=Nadir*(1.-Smooth((t-.64)/.36));
+        pitch_=landingPitch_*(1.-Smooth((t-.64)/.36));
         return body.Surface(launch_+(touchdown_-launch_)*progress,height);
     }
     // Hands are in the neutral tracking frame, before any locomotion or

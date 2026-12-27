@@ -64,7 +64,7 @@ class Narration {
             if(stop_)return;
             auto line=next_;next_=nullptr;
             lock.unlock();
-            voice->Speak(line,SPF_ASYNC|SPF_PURGEBEFORESPEAK|SPF_IS_NOT_XML,nullptr);
+            voice->Speak(*line?line:nullptr,SPF_ASYNC|SPF_PURGEBEFORESPEAK|SPF_IS_NOT_XML,nullptr);
         }
     }
 public:

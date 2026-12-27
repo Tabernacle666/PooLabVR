@@ -90,6 +90,7 @@ void StandardVrInput::PrepareArrival(){
     const auto arrival=EarthArrival::Plan(body,*ActiveEarthAtlas,head,{f.x,f.y,f.z},ground,clear,
         [&](EarthArrival& plan){return vehicles_->ParkPartner(body,plan,ground,clear);});
     if(!arrival||!vehicles_->AwaitArrival(body,*arrival)){
+        earthFlight_.ReleaseTourView();
         earthFlight_.CancelArrival();
         DiagnosticLine("earth_arrival=unavailable\r\n");
         return;
@@ -116,10 +117,22 @@ bool StandardVrInput::ReadTourPad(const Pose& raw){
     if(!EarthInHand())solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(raw)));
     tour_.Start(body,head,earthFlight_,target,EarthGeo::LongitudeEast(site?site->lon:0.),
                 floor,site?site->widthMetres:0.,EarthFloor(head));
-    if(!tour_.Moving())solarPassage_.SetWorldHead(tour_.Advance(body,earthFlight_,0.));
-    Tour::Narration::Say(y?selection_.Category().spoken:site?site->spoken:L"Cosmos");
+    Tour::Narration::Say(L""); // purge any previous announcement
+    if(site){
+        const auto view=Tour::Scout(body,earthFlight_,target,EarthGeo::LongitudeEast(site->lon),
+            EarthGeo::Direction(site->lat+90.,site->lon),floor,site->widthMetres,
+            [this](WorldPoint p){return EarthFloor(p);});
+        const auto tangent=XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
+        const auto right=TransformDirection({1,0,0},tangent);
+        const auto forward=TransformDirection({0,0,1},tangent);
+        tour_.Frame(view,{right.x,right.y,right.z},{forward.x,forward.y,forward.z});
+    }
+    if(!tour_.Moving()){
+        solarPassage_.SetWorldHead(tour_.Advance(body,earthFlight_,0.));
+        Tour::Narration::Say(selection_.Category().spoken);
+    }
     char line[320];
-    std::snprintf(line,sizeof(line),"earth_tour group=%d slot=%d site=%s lat=%.6f lon=%.6f floor_m=%.2f agl_m=%.2f\r\n",
+    std::snprintf(line,sizeof(line),"earth_tour group=%d slot=%d site=%s lat=%.6f lon=%.6f floor_m=%.2f range_m=%.2f\r\n",
         selection_.group+1,selection_.slot,site?site->title:"COSMOS",site?site->lat:0.,site?site->lon:0.,
         floor,site?earthFlight_.TourClearance(site->widthMetres):earthFlight_.Fit());
     DiagnosticLine(line);
@@ -141,7 +154,7 @@ void StandardVrInput::PlaceTourSign(XRFrame& frame)const{
         std::memcpy(row+(32-n)/2,rows[i],n);
     }
     // Same orbital basis as the gloves, independent of head rotation.
-    const auto view=XMMatrixRotationX(XM_PIDIV2)*XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
+    const auto view=XMMatrixRotationX(float(earthFlight_.Pitch()))*XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
     const float depth=float(PedestrianEyeHeight);
     const float extent=float(earthFlight_.GloveSide(depth));
     const auto offset=TransformDirection({0,-extent*.5f,depth},view);
@@ -166,7 +179,10 @@ void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){
     const auto n=TransformDirection({0,0,1},tangent);
     const auto next=earthFlight_.Manipulate(building_->Territory().Body(),solarPassage_.WorldHead(),
         {r.x,r.y,r.z},{n.x,n.y,n.z},hands,elapsed,[this](WorldPoint p){return EarthFloor(p);});
-    if(earthFlight_.HoldingGlobe())tour_.active=false;
+    if(earthFlight_.HoldingGlobe()){
+        tour_.active=false;
+        earthFlight_.ReleaseTourView();
+    }
     solarPassage_.SetWorldHead(next);
     solarPassage_.RebaseHeading(float(earthFlight_.Twist()));
     if(input.Vector(a.move).y>0.){
@@ -183,7 +199,7 @@ void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){
 void StandardVrInput::PlaceEarthGloves(std::array<std::optional<Pose>,HandCount>& gloves,
                                         std::array<RelativePoint,HandCount>& low)const{
     // Virtual hands use the same centred frame as the orbital controls.
-    const auto view=XMMatrixRotationX(XM_PIDIV2)*XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
+    const auto view=XMMatrixRotationX(float(earthFlight_.Pitch()))*XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
     constexpr float depth=.38f;
     for(unsigned i=0;i<2;++i){
         const double weight=earthFlight_.Reach(i);
@@ -385,7 +401,23 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             framed=true;
             ++trackingRevision_;
         }else if(continuous&&earth&&tour_.Moving()){
-            solarPassage_.SetWorldHead(tour_.Advance(building_->Territory().Body(),earthFlight_,elapsed));
+            const auto& body=building_->Territory().Body();
+            const double before=body.Altitude(solarPassage_.WorldHead());
+            const auto next=tour_.Advance(body,earthFlight_,elapsed);
+            solarPassage_.SetWorldHead(next);
+            solarPassage_.RebaseHeading(float(tour_.YawStep()));
+            if(tour_.TakeZoomIn(body.Altitude(next)<before))Tour::Narration::Say(selection_.Site()->spoken);
+            if(!tour_.Moving()){
+                if(!selection_.Site())Tour::Narration::Say(selection_.Category().spoken);
+                else{
+                    const auto coord=EarthGeo::Geographic(next-body.center);
+                    char info[256];
+                    std::snprintf(info,sizeof(info),"earth_tour_arrival site=%s camera_lat=%.7f camera_lon=%.7f pitch_deg=%.2f agl_m=%.2f\r\n",
+                        selection_.Site()->title,coord.lat,coord.lon,earthFlight_.Pitch()/EarthGeo::Rad,
+                        body.Altitude(next)-EarthFloor(next));
+                    DiagnosticLine(info);
+                }
+            }
             locomotionTime_=input.targetDisplayTime;
         }else if(continuous&&earthFlight_.Landing()){
             // The route owns locomotion. OpenXR still applies the live head
@@ -715,7 +747,10 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     const bool visit=tourEnabled_&&raw&&input.focused&&anchored_&&building_&&!globeStartPending_&&
         !respawnPending_&&!globeRequested_&&earthFlight_.Fit()>0.&&ReadTourPad(*raw);
     if((respawnPending_||globeRequested_||visit)&&raw&&input.focused){
-        if(!visit)tour_.active=false;
+        if(!visit&&tour_.active){
+            tour_.active=false;
+            Tour::Narration::Say(L"");
+        }
         if(shuttle_)shuttle_->ReleaseForRespawn();
         if(vehicles_)vehicles_->ReleaseForRespawn(globeRequested_||visit);
         pc_={};pc_.waitRelease=true;

@@ -8,7 +8,9 @@ Dans Planète, utiliser la croix directionnelle de la première manette XInput d
 
 Ce sont des points de reconnaissance. L’atlas peut manquer de résolution et les monuments ne sont pas ajoutés par le circuit. Vérifier le relief, la position et la présence des ouvrages dans le casque avant de valider chaque escale.
 
-Modifier [EarthDestinations.h](../../src/core/EarthDestinations.h) pour déplacer la cible ou ajuster la largeur en mètres. Réduire la largeur rapproche la caméra. La hauteur au-dessus du terrain vaut la demi-largeur divisée par la tangente du demi-angle commun aux deux yeux. Le champ `agl_m` des lignes `earth_tour` donne la hauteur visée. Les coordonnées sont en degrés, nord et est positifs. Les noms de panneaux utilisent les majuscules sans accents de la police embarquée.
+Modifier [EarthDestinations.h](../../src/core/EarthDestinations.h) pour déplacer la cible ou ajuster la largeur en mètres. Réduire la largeur rapproche la caméra. La distance à la cible vaut la demi-largeur divisée par la tangente du demi-angle commun aux deux yeux. À chaque sélection, huit directions sont comparées autour du lieu. Le trajet privilégie le côté où le relief masque le moins la cible et incline la vue pendant l’approche. Le champ `range_m` donne la distance prévue. Les lignes `earth_tour_arrival` donnent les coordonnées de la caméra, l’angle sous l’horizontale et la hauteur au-dessus du terrain sous la caméra. Les bâtiments et les arbres ne participent pas au calcul.
+
+Le nom du lieu est envoyé à la voix française au début du zoom vers la cible. Le groupe est annoncé une fois la vue du globe rétablie. Une nouvelle sélection interrompt l’annonce précédente. Les coordonnées sont en degrés, nord et est positifs. Les noms de panneaux utilisent les majuscules sans accents de la police embarquée.
 
 
 ## 1. Aventure
