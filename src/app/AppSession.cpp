@@ -45,6 +45,7 @@
 #include "ShuttlePilot.h"
 #include "ShuttleVisuals.h"
 #include "SurfaceContact.h"
+#include "EarthTourAlbum.h"
 #include <chrono>
 #include <psapi.h>
 #include <algorithm>
@@ -2470,7 +2471,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
     std::optional<BetaMugGun> mugGun;
     auto* soilProjector=betaMode&&building&&!automated&&!mg2Review&&!planetBenchmark?building->MudExperiment():nullptr;
     const bool planetaryProjector=betaMode&&EarthFreeRoam()&&!automated&&!mg2Review&&!planetBenchmark;
-    mappings.EnableTourPad(planetaryProjector);
+    const auto visitFolder=profileFolder/"planet-visits";
+    Tour::Album album(visitFolder);
+    mappings.EnableTourPad(planetaryProjector,visitFolder/"views");
     if(soilProjector||planetaryProjector)orbit.EnableSoilProjector();
     std::optional<BetaResidentLamp> streetLamp;
     std::optional<ReceptionContent> receptionContent;
@@ -3422,6 +3425,12 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 membraneHands[owner].Update(frame,local,*feedback,xr,liveInput&&!aboard);
             }
         }
+        if(const auto photo=album.Poll()){
+            if(album.Idle())mappings.PhotoResult(*photo);
+            DiagnosticLine(*photo?"earth_tour_photo=saved\r\n":"earth_tour_photo=write_failed\r\n");
+            if(*photo&&feedback&&!exitInitiated)
+                feedback->Emit(xr,frame.input.head,{FeedbackCue::CaptureSaved,0u,frame.input.time,frame.input.frameId});
+        }
         if(!sessionTour&&!prismTest)if(const auto saved=liveCapture.Poll()){
             if(*saved){
                 if(mg2Review)DiagnosticLine("capture_live=saved\r\n");
@@ -3673,6 +3682,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     (calibration&&calibration->CaptureReady()))&&!exitInitiated)
                     diagnostic.BeforeRender(graphics,automated,diagnostic.mg2&&building&&
                         frame.input.insideSphere==0u&&building->ResidentWorktops()>0u);
+                if(planetaryProjector&&building&&ActiveEarthAtlas&&!exitInitiated&&mappings.TourPhoto())
+                    album.Prepare(graphics,mappings,frame,building->Territory().Body(),*ActiveEarthAtlas,atmosphere);
                 if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated&&!exitInitiated)liveCapture.Prepare(graphics);
                 started=stamp();
                 if(sessionTraceEnabled||planetBenchmark)MarkSession(SessionStage::Render);
@@ -3686,6 +3697,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                     ++betaBootstrapCompleted;
                 }
                 if(sessionTraceEnabled&&!sessionTour&&!routeTest&&!benchTest)sessionTrace.LogDepthMode(graphics);
+                album.Submitted(graphics);
                 if((feedback||mg2Review)&&!sessionTour&&!prismTest&&!automated)liveCapture.Submitted(graphics);
                 timing.ms[DlssDiagnosticCapture::Render]=dlssTrace.Elapsed(started);
                 if(rtxTimeline)RtxCpuSpan("Graphics.Render",frame.input.frameId,started);
@@ -3948,6 +3960,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         std::array<SphereGpuTimings,12> remaining{};
         graphics.ReadSphereGpuTimings(remaining);
     }
+    album.Submitted(graphics);
+    while(const auto photo=album.Poll(true))
+        DiagnosticLine(*photo?"earth_tour_photo=saved\r\n":"earth_tour_photo=write_failed\r\n");
     if(reviewTraceEnabled){liveCapture.Finish(graphics);reviewTrace.Finish(graphics);}
     if(chokepointTest)collectChokepointGpu();
     if(calibration){calibration->Collect(graphics);diagnostic.sphereBaselineCompleted=calibration->Write();}

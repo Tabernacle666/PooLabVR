@@ -2,23 +2,82 @@
 #include "EarthDestinations.h"
 #include "EarthFlight.h"
 #include <iterator>
+#include <string_view>
 #include <numeric>
 #include <limits>
 
 namespace OASIS::Tour {
+struct Stop {int group{},slot{};};
+inline constexpr int Total=[]{
+    int n=0;
+    for(const auto& g:groups)n+=g.Count();
+    return n;
+}();
+using Order=std::array<Stop,Total>;
+inline const Place& At(Stop s){return groups[s.group].places[s.slot-1];}
+inline WorldPoint GlobePoint(const Place& site){
+    const double radians=std::numbers::pi/180.;
+    const double lat=site.lat*radians,lon=site.lon*radians;
+    return {std::cos(lat)*std::cos(lon),std::cos(lat)*std::sin(lon),std::sin(lat)};
+}
+inline const Order& Itinerary(){
+    static const Order circuit=[]{
+        Order order{};
+        int n=0,start=0;
+        for(int g=0;g<int(std::size(groups));++g)for(int i=1;i<=groups[g].Count();++i){
+            order[n]={g,i};
+            if(std::string_view(At(order[n]).title)=="CHUTES DE KAIETEUR")start=n;
+            ++n;
+        }
+        std::swap(order[0],order[start]);
+        // Chord and great-circle distance have the same order on a sphere.
+        for(int i=1;i<n;++i){
+            const auto last=GlobePoint(At(order[i-1]));
+            int best=i;
+            double distance=std::numeric_limits<double>::infinity();
+            for(int j=i;j<n;++j){
+                const double d=(GlobePoint(At(order[j]))-last).Length();
+                if(d<distance){distance=d;best=j;}
+            }
+            std::swap(order[i],order[best]);
+        }
+        return order;
+    }();
+    return circuit;
+}
 struct Selection {
-    int group{},slot{}; // zero is the distant globe
-    const Group& Category()const{return groups[group];}
-    const Place* Site()const{return slot?&Category().places[slot-1]:nullptr;}
+    static constexpr int Automatic=int(std::size(groups));
+    int group{},slot{};
+    bool Auto()const{return group==Automatic;}
+    Stop Current()const{return Auto()&&slot?Itinerary()[slot-1]:Stop{group,slot};}
+    const Group& Category()const{
+        static constexpr Group visit{L"Groupe visite automatique","VISITE AUTOMATIQUE",{}};
+        return Auto()?visit:groups[group];
+    }
+    const Place* Site()const{return slot?&At(Current()):nullptr;}
     void Step(int x,int y){
         if(y){
-            constexpr int n=int(std::size(groups));
+            constexpr int n=Automatic+1;
             group=(group+y+n)%n;
             slot=0;
         }else{
-            const int n=Category().Count()+1;
+            const int n=(Auto()?Total:Category().Count())+1;
             slot=(slot+x+n)%n;
         }
+    }
+};
+
+struct Playback {
+    double elapsed{};
+    bool paused{};
+    bool Tick(const Selection& choice,double dt){
+        if(!choice.Auto()||paused)return false;
+        elapsed+=dt;
+        // Allow the group one announcement, and each scene one round trip.
+        const double dwell=choice.slot?EarthFlight::ArrivalSeconds+EarthFlight::ArrivalSeconds:EarthFlight::ArrivalSeconds;
+        if(elapsed<dwell)return false;
+        elapsed=0.;
+        return true;
     }
 };
 
@@ -69,6 +128,7 @@ Framing Scout(const Planet& body,const EarthFlight& flight,WorldPoint up,WorldPo
 // Signed ground heights are kept separate from the positive zoom distances.
 class Route {
     Framing view_{};
+    bool custom_{};
     double yaw_{},yawApplied_{},yawStep_{};
     bool announced_{},hadView_{};
     WorldPoint from_{},to_{},tangent_{};
@@ -97,12 +157,17 @@ public:
         const auto initial=gaze+(tangent_-finish)*Inner(gaze,finish);
         yaw_=std::atan2(Inner(initial,right),Inner(initial,forward));
     }
+    void Restore(WorldPoint forward,double depression,double heightAboveFloor,WorldPoint right,WorldPoint facing){
+        Frame({forward*(-1.),depression},right,facing);
+        custom_=true;
+        clearance_=heightAboveFloor;
+    }
     bool Moving()const{return active&&elapsed_<end_;}
     void Start(const Planet& body,WorldPoint head,EarthFlight& flight,WorldPoint target,
                WorldPoint east,double ground,double span,double departureFloor=0.){
         hadView_=flight.Oblique();
         active=true;
-        view_={};yaw_=yawApplied_=yawStep_=0.;announced_=false;
+        custom_=false;view_={};yaw_=yawApplied_=yawStep_=0.;announced_=false;
         from_=body.Up(head);
         to_=span?target:from_;
         const double dot=from_.x*to_.x+from_.y*to_.y+from_.z*to_.z;
@@ -149,6 +214,10 @@ public:
         const double h=end_==turn_?fit_:ground_+Zoom(fit_-ground_,clearance_,Ease((elapsed_-turn_)/(end_-turn_)));
         if(elapsed_<=middle||view_.back.Length()==0.)return body.center+to_*(Planet::Radius+h);
         const double u=Ease((elapsed_-middle)/(end_-middle));
+        if(custom_){
+            flight.TourPitch(std::lerp(EarthFlight::Nadir,view_.depression,u),true);
+            return body.center+to_*(Planet::Radius+h);
+        }
         const double back=clearance_*std::cos(view_.depression)*u;
         const double above=h-ground_-clearance_*(1.-std::sin(view_.depression))*u;
         // Correct for local vertical at the displaced camera on the sphere.

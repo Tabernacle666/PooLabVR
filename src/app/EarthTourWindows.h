@@ -7,13 +7,23 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
-#include "EarthTour.h"
+#include "EarthTourCamera.h"
 #pragma comment(lib,"sapi.lib")
 #pragma comment(lib,"ole32.lib")
 
 namespace OASIS::Tour {
 // Cache a connected pad. Avoid polling empty XInput slots every VR frame.
-inline WORD PadEdges(){
+inline double StickAxis(SHORT value,int dead){
+    const int magnitude=std::abs(int(value));
+    if(magnitude<=dead)return 0.;
+    const double t=double(magnitude-dead)/double((value<0?32768:32767)-dead);
+    return std::copysign(t*t,double(value));
+}
+inline double TriggerAxis(BYTE value){
+    return double(std::max(0,int(value)-XINPUT_GAMEPAD_TRIGGER_THRESHOLD))/(255-XINPUT_GAMEPAD_TRIGGER_THRESHOLD);
+}
+inline WORD PadEdges(Controls& axes){
+    axes={};
     static DWORD index=XUSER_MAX_COUNT;
     static WORD last{};
     static ULONGLONG retry{};
@@ -28,6 +38,12 @@ inline WORD PadEdges(){
     }else if(XInputGetState(index,&state)!=ERROR_SUCCESS){
         index=XUSER_MAX_COUNT;last=0;return 0;
     }
+    const auto& pad=state.Gamepad;
+    axes={StickAxis(pad.sThumbLX,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE),
+          StickAxis(pad.sThumbLY,XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE),
+          StickAxis(pad.sThumbRX,XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE),
+          StickAxis(pad.sThumbRY,XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE),
+          TriggerAxis(pad.bRightTrigger)-TriggerAxis(pad.bLeftTrigger)};
     const WORD pressed=WORD(state.Gamepad.wButtons&~last);
     last=state.Gamepad.wButtons;
     return pressed;

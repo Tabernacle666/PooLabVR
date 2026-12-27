@@ -4,6 +4,24 @@ Dans Planète, utiliser la croix directionnelle de la première manette XInput d
 
 À l’arrivée, la pancarte est sous le centre du paysage. Reprendre le globe avec les mains pour changer le cadrage ou pousser le manche de déplacement vers l’avant pour demander l’atterrissage habituel. La narration utilise une voix française SAPI du PC, en priorité canadienne, et la sortie audio Windows par défaut.
 
+## Visite automatique
+
+Depuis Aventure, appuyer sur **bas**. La quinzième catégorie démarre aux chutes de Kaieteur au Guyana. Chaque étape rejoint le lieu encore inédit le plus proche à la surface du globe, toutes catégories confondues. Le calcul utilise les coordonnées des sites, même si la caméra a été déplacée. Le parcours [des 112 escales](Itineraire.md) se termine au cosmos. Le départ est un choix éditorial. Aucun classement de notoriété ne sert au tri.
+
+La vue d’ensemble laisse trois secondes pour l’annonce du groupe. Chaque arrêt dure six secondes, hors trajet. **Y** suspend ou reprend l’enchaînement après l’arrivée. Les directions gauche et droite permettent de parcourir cette même liste. Une retouche ou une sauvegarde suspend l’enchaînement.
+
+## Cadrer et enregistrer
+
+À l’arrêt, le manche gauche déplace la caméra horizontalement. Le manche droit règle la direction et l’inclinaison. RT monte, LT descend. Les petites déviations sont progressives. Regarder dans la direction à conserver puis appuyer sur **A**. La pancarte confirme l’écriture. Une nouvelle sauvegarde du même lieu remplace son cadrage et conserve les images précédentes. Un cadrage est commun à la visite manuelle et automatique. Le casque reste libre et le roulis physique ne devient pas permanent.
+
+Le dossier `planet-visits` se trouve dans le profil local, à côté de `controls.ini`.
+
+- `views/NOM.view` conserve la position et l’orientation. Déplacer ce fichier hors du dossier avant un lancement rétablit le cadrage calculé du lieu.
+- `captures/NOM_DATE.png` contient la vue gauche pleine résolution en compression sans perte, sans la pancarte. Le champ PNG `OASIS` contient les données de la prise.
+- `captures/NOM_DATE.txt` reprend ces données si une messagerie convertit le PNG ou supprime les métadonnées. Joindre ce texte à l’image convertie.
+
+La fiche inclut la position du site et celle de la caméra, la hauteur, le cap, l’inclinaison, la projection, les données de l’atlas, le sol, l’eau, l’indice de végétation, l’heure du ciel, la météo active et le réglage MG2. Les données de l’atlas décrivent le terrain prévu. La présence de végétation, d’ouvrages ou d’animaux à l’image reste à examiner.
+
 ## Réglage des visites
 
 Ce sont des points de reconnaissance. L’atlas peut manquer de résolution et les monuments ne sont pas ajoutés par le circuit. Vérifier le relief, la position et la présence des ouvrages dans le casque avant de valider chaque escale.

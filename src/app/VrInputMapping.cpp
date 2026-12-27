@@ -103,29 +103,82 @@ void StandardVrInput::PrepareArrival(){
         "earth_arrival=begin seconds=3 vehicle=fourtrax idle=1\r\n");
 }
 
+void StandardVrInput::EnableTourPad(bool enabled,const std::filesystem::path& folder){
+    tourEnabled_=enabled;
+    if(!enabled)return;
+    cameraFolder_=folder;
+    for(const auto& category:Tour::groups)for(int i=0;i<category.Count();++i){
+        const auto key=Tour::Key(category.places[i]);
+        std::ifstream file(cameraFolder_/(key+".view"));
+        if(auto value=Tour::Camera::Decode(file))cameras_[key]=*value;
+    }
+    (void)Tour::Itinerary();
+}
+
+void StandardVrInput::AdjustTour(double elapsed){
+    const auto& body=building_->Territory().Body();
+    const double angle=earthFlight_.HalfAngle()*elapsed/EarthFlight::ArrivalSeconds;
+    solarPassage_.RebaseHeading(float(axes_.yaw*angle));
+    earthFlight_.TourPitch(std::clamp(earthFlight_.Pitch()-axes_.tilt*angle,
+        -EarthFlight::Nadir,EarthFlight::Nadir),true);
+    const auto basis=XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
+    const auto r=TransformDirection({1,0,0},basis);
+    const auto f=TransformDirection({0,0,1},basis);
+    solarPassage_.SetWorldHead(Tour::Translate(body,EarthHead(),{r.x,r.y,r.z},{f.x,f.y,f.z},
+        axes_,elapsed,earthFlight_,[this](WorldPoint point){return EarthFloor(point);}));
+}
+
 bool StandardVrInput::ReadTourPad(const Pose& raw){
-    const auto pad=Tour::PadEdges();
+    const auto pad=Tour::PadEdges(axes_);
     const int x=int(bool(pad&XINPUT_GAMEPAD_DPAD_RIGHT))-int(bool(pad&XINPUT_GAMEPAD_DPAD_LEFT));
     const int y=int(bool(pad&XINPUT_GAMEPAD_DPAD_UP))-int(bool(pad&XINPUT_GAMEPAD_DPAD_DOWN));
-    if(!x&&!y)return false;
-    selection_.Step(x,y);
+    const bool settled=tour_.active&&!tour_.Moving();
+    if(tour_.active&&selection_.Auto()&&(pad&XINPUT_GAMEPAD_Y)){
+        playback_.paused=!playback_.paused;
+        playback_.elapsed=0.;advanceTour_=false;
+    }
+    if(settled&&selection_.Site()&&(axes_.Active()||(pad&XINPUT_GAMEPAD_A))){
+        playback_.paused=true;
+        advanceTour_=false;
+        if(pad&XINPUT_GAMEPAD_A){photoRequested_=true;photoState_=PhotoState::Pending;}
+        else if(photoState_==PhotoState::Saved)photoState_=PhotoState::None;
+    }
+    const bool advance=advanceTour_&&settled&&selection_.Auto()&&!playback_.paused;
+    advanceTour_=false;
+    if(!x&&!y&&!advance)return false;
+    photoRequested_=false;photoState_=PhotoState::None;
+    selection_.Step(x?x:1,y);
+    playback_={};
+    if(selection_.Auto()&&!y&&!selection_.slot)playback_.paused=true;
+    StartVisit(raw);
+    return true;
+}
+
+void StandardVrInput::StartVisit(const Pose& raw){
     const auto* site=selection_.Site();
     const auto& body=building_->Territory().Body();
     const auto head=solarPassage_.WorldHead();
-    const auto target=site?EarthGeo::Direction(site->lat,site->lon):body.Up(head);
+    const auto found=site?cameras_.find(Tour::Key(*site)):cameras_.end();
+    const auto* saved=found==cameras_.end()?nullptr:&found->second;
+    const auto target=saved?saved->up:site?EarthGeo::Direction(site->lat,site->lon):body.Up(head);
     const double floor=site?EarthFloor(body.center+target*Planet::Radius):0.;
     if(!EarthInHand())solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(raw)));
     tour_.Start(body,head,earthFlight_,target,EarthGeo::LongitudeEast(site?site->lon:0.),
                 floor,site?site->widthMetres:0.,EarthFloor(head));
     Tour::Narration::Say(L""); // purge any previous announcement
     if(site){
-        const auto view=Tour::Scout(body,earthFlight_,target,EarthGeo::LongitudeEast(site->lon),
-            EarthGeo::Direction(site->lat+90.,site->lon),floor,site->widthMetres,
-            [this](WorldPoint p){return EarthFloor(p);});
         const auto tangent=XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
         const auto right=TransformDirection({1,0,0},tangent);
         const auto forward=TransformDirection({0,0,1},tangent);
-        tour_.Frame(view,{right.x,right.y,right.z},{forward.x,forward.y,forward.z});
+        if(saved){
+            tour_.Restore(saved->forward,saved->pitch,std::max(earthFlight_.EyeHeight(),saved->altitude-floor),
+                {right.x,right.y,right.z},{forward.x,forward.y,forward.z});
+        }else{
+            const auto view=Tour::Scout(body,earthFlight_,target,EarthGeo::LongitudeEast(site->lon),
+                EarthGeo::Direction(site->lat+90.,site->lon),floor,site->widthMetres,
+                [this](WorldPoint p){return EarthFloor(p);});
+            tour_.Frame(view,{right.x,right.y,right.z},{forward.x,forward.y,forward.z});
+        }
     }
     if(!tour_.Moving()){
         solarPassage_.SetWorldHead(tour_.Advance(body,earthFlight_,0.));
@@ -136,7 +189,6 @@ bool StandardVrInput::ReadTourPad(const Pose& raw){
         selection_.group+1,selection_.slot,site?site->title:"COSMOS",site?site->lat:0.,site?site->lon:0.,
         floor,site?earthFlight_.TourClearance(site->widthMetres):earthFlight_.Fit());
     DiagnosticLine(line);
-    return true;
 }
 
 void StandardVrInput::PlaceTourSign(XRFrame& frame)const{
@@ -147,7 +199,13 @@ void StandardVrInput::PlaceTourSign(XRFrame& frame)const{
     const auto* site=selection_.Site();
     char header[33];
     std::snprintf(header,sizeof(header),"%d  %s  %d",selection_.group+1,category.title,selection_.slot);
-    const char* rows[]={header,site?site->title:"COSMOS",site?site->region:"GAUCHE   LIEUX   DROITE"};
+    if(selection_.Auto())std::snprintf(header,sizeof(header),"AUTO %d SUR %d  %s",selection_.slot,Tour::Total,
+        playback_.paused?"PAUSE  Y SUITE":"Y PAUSE");
+    const char* detail=site?site->region:"GAUCHE   LIEUX   DROITE";
+    if(photoState_==PhotoState::Pending)detail="ENREGISTREMENT";
+    if(photoState_==PhotoState::Saved)detail="VUE ET PNG ENREGISTRES";
+    if(photoState_==PhotoState::Failed)detail="ECHEC  A POUR REESSAYER";
+    const char* rows[]={header,site?site->title:"COSMOS",detail};
     for(unsigned i=0;i<3;++i){
         const auto n=std::min<size_t>(32,std::strlen(rows[i]));
         auto* row=reinterpret_cast<unsigned char*>(sign.lines.data()+2*i);
@@ -433,7 +491,9 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
                 DiagnosticLine("earth_arrival=landed\r\n");
             }
         }else if(continuous&&EarthInHand()){
-            MoveEarthView(input,elapsed);
+            if(tour_.active&&selection_.Site()&&axes_.Active())AdjustTour(elapsed);
+            else MoveEarthView(input,elapsed);
+            if(tour_.active&&playback_.Tick(selection_,elapsed))advanceTour_=true;
             solarPassage_.Advance({},Sub(raw->p,lastSolarRaw_.p),lastSolarTime_,input,false,true,
                                   earthFlight_.ViewPitch(),earthFlight_.Heading());
             locomotionTime_=input.targetDisplayTime;
@@ -747,6 +807,7 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
     const bool visit=tourEnabled_&&raw&&input.focused&&anchored_&&building_&&!globeStartPending_&&
         !respawnPending_&&!globeRequested_&&earthFlight_.Fit()>0.&&ReadTourPad(*raw);
     if((respawnPending_||globeRequested_||visit)&&raw&&input.focused){
+        if(!visit){advanceTour_=photoRequested_=false;axes_={};}
         if(!visit&&tour_.active){
             tour_.active=false;
             Tour::Narration::Say(L"");

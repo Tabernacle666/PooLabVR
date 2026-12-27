@@ -1,4 +1,5 @@
-#include "EarthTour.h"
+#include "EarthTourCamera.h"
+#include <set>
 #include <cassert>
 #include <cstring>
 #include <iostream>
@@ -66,8 +67,26 @@ int main(){
         assert(std::abs(body.Altitude(head)-flight.Fit())<1e-6);
         pick.Step(0,1);
     }
-    assert(!pick.group);
-    pick.Step(0,-1);assert(pick.group==int(std::size(Tour::groups))-1);
+    assert(pick.Auto()&&!pick.Site());
+    Tour::Playback play;
+    assert(play.Tick(pick,EarthFlight::ArrivalSeconds));
+    play.paused=true;
+    assert(!play.Tick(pick,100));
+    std::set<std::string> seen;
+    const auto& order=Tour::Itinerary();
+    for(int i=0;i<Tour::Total;++i){
+        pick.Step(1,0);
+        assert(pick.Site()==&Tour::At(order[i]));
+        assert(seen.insert(Tour::Key(*pick.Site())).second);
+        if(!i){assert(Tour::Key(*pick.Site())=="CHUTES_DE_KAIETEUR");continue;}
+        const auto last=Tour::GlobePoint(Tour::At(order[i-1]));
+        const double chosen=(Tour::GlobePoint(*pick.Site())-last).Length();
+        for(int j=i+1;j<Tour::Total;++j)assert(chosen<=(Tour::GlobePoint(Tour::At(order[j]))-last).Length());
+    }
+    assert(int(seen.size())==count);
+    pick.Step(1,0);assert(!pick.Site());
+    pick.Step(0,1);assert(!pick.group);
+    pick.Step(0,-1);assert(pick.Auto());
     head=body.center+WorldPoint{0,Planet::Radius+flight.Fit(),0};
     route.Start(body,head,flight,{0,-1,0},{1,0,0},0,480);
     head=route.Advance(body,flight,EarthFlight::ArrivalSeconds);
@@ -101,5 +120,24 @@ int main(){
         head=route.Advance(body,flight,1./72.);
         assert(!route.TakeZoomIn(true));
     }
+    const Tour::Camera custom{up,east,163.25,-.12};
+    std::istringstream record(custom.Encode());
+    const auto saved=Tour::Camera::Decode(record);
+    assert(saved&&saved->altitude==custom.altitude&&saved->pitch==custom.pitch);
+    std::istringstream bad("OASIS_TOUR_V1 0 0 0 1 0 0 0 1");
+    assert(!Tour::Camera::Decode(bad));
+    head=body.center+up*(Planet::Radius+flight.Fit());
+    route.Start(body,head,flight,saved->up,east,5.,480.);
+    route.Restore(saved->forward,saved->pitch,saved->altitude-5.,east,north);
+    double turn=0.;
+    while(route.Moving()){
+        head=route.Advance(body,flight,1./72.);
+        turn+=route.YawStep();
+    }
+    assert(std::abs(turn-EarthFlight::Nadir)<1e-9);
+    assert(std::abs(body.Altitude(head)-custom.altitude)<1e-7&&std::abs(flight.Pitch()-custom.pitch)<1e-9);
+    const auto translated=Tour::Translate(body,head,east,north,{1,1,0,0,-1},EarthFlight::ArrivalSeconds,flight,
+                                          [](WorldPoint){return 5.;});
+    assert(translated.x>head.x&&translated.z>head.z&&std::abs(body.Altitude(translated)-6.52)<1e-7);
     std::cout<<count<<" sites OK\n";
 }

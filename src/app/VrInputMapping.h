@@ -1,7 +1,8 @@
 #pragma once
 #include "InputSystem.h"
 #include "SolarPassage.h"
-#include "EarthTour.h"
+#include "EarthTourCamera.h"
+#include <map>
 #include "OrganicTube.h"
 #include "TreeClimbing.h"
 #include "BuildingSession.h"
@@ -29,7 +30,15 @@ struct XRFrame;
 class StandardVrInput {
     Tour::Selection selection_;
     Tour::Route tour_;
-    bool tourEnabled_{};
+    Tour::Playback playback_;
+    Tour::Controls axes_;
+    std::filesystem::path cameraFolder_;
+    std::map<std::string,Tour::Camera> cameras_;
+    bool tourEnabled_{},advanceTour_{},photoRequested_{};
+    enum class PhotoState {None,Pending,Saved,Failed};
+    PhotoState photoState_{};
+    void AdjustTour(double elapsed);
+    void StartVisit(const Pose& raw);
     bool ReadTourPad(const Pose& raw);
     LocomotionSettings locomotion_;
     OrbitTool* orbit_{};
@@ -129,7 +138,17 @@ public:
     void ApplyClimbingGloves(std::array<std::optional<Pose>,HandCount>& gloves)const{climbing_.ApplyGloves(gloves);}
     template<class Eyes>
     void SetEarthFov(const Eyes& eyes,unsigned count){earthFlight_.SetFov(eyes,count);}
-    void EnableTourPad(bool enabled){tourEnabled_=enabled;}
+    void EnableTourPad(bool enabled,const std::filesystem::path& folder);
+    const Tour::Selection* TourPhoto()const{
+        return photoRequested_&&tour_.active&&!tour_.Moving()&&selection_.Site()?&selection_:nullptr;
+    }
+    void PhotoResult(bool ok){
+        if(photoState_==PhotoState::Pending&&!photoRequested_)photoState_=ok?PhotoState::Saved:PhotoState::Failed;
+    }
+    void RememberCamera(const Tour::Camera& camera){
+        cameras_[Tour::Key(*selection_.Site())]=camera;
+        photoRequested_=false;
+    }
     void PlaceTourSign(XRFrame&)const;
     WorldPoint EarthHead()const{return solarPassage_.WorldHead();}
     bool EarthInHand()const{return earthFlight_.Active();}
