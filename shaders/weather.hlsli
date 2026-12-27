@@ -82,7 +82,15 @@ WeatherParticleFrame WeatherParticleBasis(Vertex v,GpuInstance inst){
         WeatherParticleFrame result=(WeatherParticleFrame)0;
         result.center=offset;
         result.axisX=up*visible*(kind==3u?.018f:.033f);
-        result.axisY=normalize(wind+across*.11f*sin(v.uv1.y*17.f))*visible*(kind==3u?.29f:.16f);
+        const float3 streak=normalize(wind+across*.11f*sin(v.uv1.y*17.f));
+        result.axisY=streak*visible*(kind==3u?.29f:.16f);
+        if(kind==4u){
+            // Keep the same world lattice and particle budget. Expand
+            // individual streaks into travelling sheets during peak gusts.
+            const float eddy=strength*v.uv1.y;
+            result.axisX=up*visible*lerp(.033f,groundHeight,eddy);
+            result.axisY=streak*visible*lerp(.16f,1.4f,eddy);
+        }
         return result;
     }
     const float reach=min(weatherParams.x,v.uv1.x<.5f?6.f:v.uv1.x<1.5f?18.f:v.uv1.x<2.5f?45.f:112.f);

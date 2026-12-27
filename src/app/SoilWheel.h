@@ -12,7 +12,7 @@ struct SoilWheelState {
 struct SoilWheelResult {
     Tangent2 forceN{}; // tangent-frame force on the wheel, not on the soil
     double mudLoadN{}, sinkageM{}, plasticVolumeM3{}, bearingVolumeM3{};
-    double slipperyFirmLoadN{};
+    double slipperyFirmLoadN{},snowSweptM3{},snowCrushedM3{};
 };
 // Reduced passive earth pressure on the projected lug faces. The basal
 // shear response already exists: only the excess face strength is new.
@@ -179,6 +179,7 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
         // into the existing tread/side-flow path, not the floor of the rut.
         // If the basal shear also yields here, only the larger swept volume
         // is used below: these are overlapping portions of the same soil.
+        const double snow=SoilPatch::ActiveHistory(after).snowFraction;
         const double faceCut=std::min(movable,lug.faceAreaM2*lug.plasticM/(cellM*cellM));
         // Pressure-driven indentation is distinct from tread shear.
         // Only previous load-set displacement supports it; an eroded hole by itself is not consolidated soil.
@@ -203,6 +204,8 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
             const double compact=after.looseM>0.&&after.looseHistory.snowFraction>0.?
                 patch.CompactSnow(key,after,depth*fraction*after.looseHistory.snowFraction):0.;
             const double displaced=depth-compact;
+            result.snowCrushedM3+=compact*cellM*cellM;
+            result.snowSweptM3+=snow*displaced*cellM*cellM;
             // Dynamic head versus gravitational head. No speed switch.
             const double directed=displaced*fraction*speed2/(speed2+9.81*engaged);
             const double diffuse=displaced-directed;
@@ -256,11 +259,13 @@ inline SoilWheelResult StepSoilWheel(SoilPatch& patch, const SoilMaterial& mater
                 const Tangent2 out{source.x+side.x*offset,source.y+side.y*offset};
                 const auto to=patch.Key(out);
                 if(to==key||depth<=0.)continue;
+                result.snowSweptM3+=snow*depth*cellM*cellM;
                 moves.push_back({key,to,depth});result.plasticVolumeM3+=depth*cellM*cellM;
                 exitSum.x+=out.x*depth;exitSum.y+=out.y*depth;
                 weightedStrength+=response.shearStrengthPa*depth;
             }
         }else if(dest!=key && shearDepth>0.){
+            result.snowSweptM3+=snow*shearDepth*cellM*cellM;
             moves.push_back({key,dest,shearDepth});
             result.plasticVolumeM3+=shearDepth*cellM*cellM;
             exitSum.x+=target.x*shearDepth;exitSum.y+=target.y*shearDepth;

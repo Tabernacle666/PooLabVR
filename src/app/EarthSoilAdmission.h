@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthMatter.h"
+#include "EarthGust.h"
 #include "EarthApproach.h"
 #include "../core/Mg2Error.h"
 #include "TraceCadence.h"
@@ -70,6 +71,33 @@ public:
         Matter::SoilCellKey key;
         WorldPoint center,up,east,north;
         std::array<float,441> height{};
+        // Positive snow relief only. Keep the unfiltered heights immutable.
+        std::array<uint32_t,21> snowBank{};
+        void MarkBank(int x,int y,bool raised){
+            const auto bit=1u<<x;
+            if(raised)snowBank[y]|=bit;else snowBank[y]&=~bit;
+        }
+        bool Bank(int x,int y)const{return (snowBank[y]&(1u<<x))!=0;}
+        double Crest(int x,int y)const{
+            const int i=y*21+x;
+            const double h=height[i];
+            if(!Bank(x,y))return h;
+            // Binomial smoothing along the ridge, not across the rut.
+            // On shared edges only the common edge samples are used.
+            const auto along=[&](int dx,int dy){
+                if(!Bank(x-dx,y-dy)||!Bank(x+dx,y+dy))return h;
+                const int stride=dy*21+dx;
+                return (height[i-stride]+2.*h+height[i+stride])*.25;
+            };
+            if(!x||x==20)return !y||y==20?h:along(0,1);
+            if(!y||y==20)return along(1,0);
+            const bool horizontal=Bank(x-1,y)&&Bank(x+1,y);
+            const bool vertical=Bank(x,y-1)&&Bank(x,y+1);
+            if(!horizontal)return vertical?along(0,1):h;
+            if(!vertical)return along(1,0);
+            const double u=along(1,0),v=along(0,1);
+            return std::abs(u-h)<std::abs(v-h)?u:v;
+        }
         std::array<uint8_t,400> cover{};
         Matter::FieldMaterial substrate{};
         uint8_t biome{};
@@ -153,6 +181,7 @@ public:
                         const float value=float(Ground({v.x*Cell,v.y*Cell})+h);
                         changed|=std::abs(value-old->height[i])>=.001f;
                         next.height[i]=value;
+                        next.MarkBank(x,y,h>0.&&patch.FieldAt(v)==Matter::FieldMaterial::PlanetSnow);
                     }
                 }
                 for(int y=0;y<N;++y)for(auto mask=d.covers[y];mask;mask&=mask-1){
@@ -337,7 +366,9 @@ public:
             l.biome=sample.biome;l.facies=sample.facies;
             for(int y=0;y<=N;++y)for(int x=0;x<=N;++x){
                 const CellKey v{k.x*N+x,k.y*N+y};
-                l.height[y*(N+1)+x]=float(Ground({v.x*Cell,v.y*Cell})+VisibleRelief(v));
+                const double relief=VisibleRelief(v);
+                l.height[y*(N+1)+x]=float(Ground({v.x*Cell,v.y*Cell})+relief);
+                l.MarkBank(x,y,relief>0.&&patch.FieldAt(v)==Matter::FieldMaterial::PlanetSnow);
             }
             for(int y=0;y<N;++y)for(int x=0;x<N;++x)
                 l.cover[y*N+x]=uint8_t(patch.SurfaceKind({k.x*N+x,k.y*N+y}));
@@ -531,8 +562,48 @@ public:
         uint32_t seed,effect;
     };
 private:
+    struct Powder {
+        WorldPoint origin,up,velocity;
+        double age,life,width,grain,gravity;
+        uint32_t seed,count;
+        WorldPoint Center()const{return origin+velocity*age-up*(gravity*age*age*.5);}
+    };
+    std::vector<Powder> powder_;
     std::vector<Wake> wakes_;
     uint32_t seed_{};
+    void WheelPowder(Region& region,VehicleLab::AtcSoilDrive& drive,WorldPoint eye){
+        auto wheels=std::exchange(drive.snowSpray,VehicleLab::SnowWheels{});
+        if(std::none_of(wheels.begin(),wheels.end(),[](const auto& w){return w.swept>0.&&w.travel>0.;}))return;
+        const auto& rig=drive.setup;
+        const auto rear=VehicleLab::RearPowder(wheels);
+        const auto source=[&](const VehicleLab::SnowContact& w){
+            return region.Position(w.point,region.Ground(w.point)+region.patch.SurfaceDelta(region.patch.Key(w.point)));
+        };
+        const auto tail=source(rear);
+        const auto emit=[&](const VehicleLab::SnowContact& w,WorldPoint at){
+            if(w.duration<=0.||w.travel<=0.||w.swept<=0.)return;
+            // A full packet samples one tread cavity. Stochastic rounding
+            // preserves small emissions; each group is three fines + one clump.
+            const double cavity=rig.treadPitchM*w.width*rig.treadShearDepthM;
+            if(cavity<=0.)return;
+            const auto id=++powderSeed_;
+            constexpr unsigned groups=64/4;
+            const unsigned count=4*unsigned(groups*std::min(1.,w.swept/cavity)+EarthGust::Random(id));
+            if(!count)return;
+            const auto up=region.up;
+            const auto back=region.east*w.back.x+region.north*w.back.y;
+            const double speed=w.travel/w.duration;
+            // Ejection height is bounded by the wheel radius. No material
+            // leaves the simulated column for this optical representation.
+            const double lift=std::min(speed,std::sqrt(2.*rig.gravity*w.radius));
+            const double flight=2.*lift/rig.gravity;
+            powder_.push_back({at+up*rig.treadShearDepthM,up,(back+up)*lift,
+                0.,flight,w.width,rig.treadShearDepthM,rig.gravity,id,count});
+        };
+        if((eye-tail).Length()>30.)emit(rear,tail);
+        else for(const auto& w:wheels)if(w.swept>0.&&w.travel>0.)emit(w,source(w));
+    }
+    uint32_t powderSeed_{};
     void WheelWater(Region& region,VehicleLab::AtcSoilDrive& drive,double dt){
         drive.wakeClock=std::max(0.,drive.wakeClock-dt);
         if(drive.wakeClock>0.){drive.wetContacts={};return;}
@@ -552,12 +623,16 @@ private:
     }
 public:
     const auto& Wakes()const{return wakes_;}
-    void Tick(double dt){
+    const auto& PowderClouds()const{return powder_;}
+    void Tick(double dt,WorldPoint eye={}){
+        std::erase_if(powder_,[&](Powder& w){w.age+=dt;return w.age>=w.life;});
         std::erase_if(wakes_,[&](Wake& w){w.age+=dt;return w.age>=w.life;});
         for(const auto& key:working_){
             const auto& region=regions_.at(key);
             if(Idle(region))continue;
             region->Tick(dt);
+            WheelPowder(*region,region->drive,eye);
+            if(region->trike)WheelPowder(*region,*region->trike,eye);
             WheelWater(*region,region->drive,dt);
             if(region->trike)WheelWater(*region,*region->trike,dt);
             stats_.passiveCells+=region->mobility.LastWork();

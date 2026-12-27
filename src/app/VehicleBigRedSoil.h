@@ -1,5 +1,6 @@
 #pragma once
 #include "SoilWheel.h"
+#include "SnowContact.h"
 #include "FourTraxPrint.h"
 #include "SoilWheelSupport.h"
 #include <array>
@@ -136,6 +137,7 @@ public:
     struct WetContact {Matter::Tangent2 point;double speed,depth;};
     std::array<WetContact,4> wetContacts{};
     double wakeClock{};
+    SnowWheels snowAudio{},snowSpray{};
     std::array<double,4> sinkageM{},normalLoadN{},shearVolumeM3{},bearingVolumeM3{};
     explicit AtcSoilDrive(AtcSoilSetup s):setup(s){}
     void SetRoadPlane(double height,double pitch,double roll,double yaw,double waterDepth){
@@ -308,7 +310,7 @@ public:
         .5*setup.pitchInertia*pitchRate_*pitchRate_+.5*setup.rollInertia*rollRate_*rollRate_+setup.massKg*setup.gravity*heave_;}
     std::array<double,4> supportHeightM{},supportSlope{},supportForceN{};
     double undersideLoadN{},undersideGapM{};
-    void ClearContacts(){differentialOmega=resistanceN=gradeN=0.;wetContacts={};wakeClock=0.;tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
+    void ClearContacts(){differentialOmega=resistanceN=gradeN=0.;wetContacts={};wakeClock=0.;snowAudio={};snowSpray={};tirePrint={};plowFloatM=0.;supported_=false;heave_=heaveRate_=pitch_=pitchRate_=roll_=rollRate_=0.;for(auto& w:wheel_)w.contacts.clear();firmElastic_={};sinkageM={};normalLoadN={};shearVolumeM3={};bearingVolumeM3={};underside_.contacts.clear();supportHeightM={};supportSlope={};supportForceN={};undersideLoadN=undersideGapM=0.;}
 
     // Only soil contact keys and tread registrations belong to a region.
     // Keep the body in its vertical datum and rotate tire strain into the new axes.
@@ -430,6 +432,15 @@ public:
                     .5*(staticLoad/s.gravity)*down*down/(contactLength*f.width):0.;
                 r=Matter::StepSoilWheel(*patch_,material_,wheel_[i],center,f.heading,
                     contactLength,f.width,s.treadShearDepthM,normalLoad,tangentVelocity,peripheral,dt,mobility_,&tread,support.longitudinalSlope,landingJm2);
+                const double snowSpeed=std::max(std::abs(peripheral),std::abs(along));
+                const double sign=std::copysign(1.,peripheral!=0.?peripheral:along);
+                const SnowContact snow{center,{-dx*sign,-dz*sign},contactLength*f.width,
+                    normalLoad,r.snowSweptM3,r.snowCrushedM3,dt,snowSpeed*dt,f.width,Radius(i)};
+                snowAudio[i].Add(snow);
+                snowSpray[i].Add(snow);
+                // The far emitter needs both axle positions even if only
+                // the front encountered powder this frame.
+                snowSpray[i].point=center;
                 tirePrint.Observe(i,center,{dx,dz},treadPhase_[i]+support.contactForeM/Radius(i),
                     Radius(i),contactLength,r.sinkageM,std::abs(along-peripheral)+std::abs(across),
                     std::abs(along),r.mudLoadN>0.);

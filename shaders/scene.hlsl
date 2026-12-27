@@ -1058,7 +1058,11 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
     // material optics, light-list traversal or PBR work.
     [branch]if(WeatherParticleId(i.receiver)&&prism==0u){
         if(i.receiver>=0x53000004u){
-            alpha*=weatherParams.y*saturate(1.f-abs(i.uv.y)*.85f);
+            if(i.receiver==0x53000005u){
+                const float gust=saturate(weatherParams.y);
+                alpha=lerp(alpha,1.f,gust)*gust;
+                alpha*=saturate(1.f-dot(i.uv,i.uv));
+            }else alpha*=weatherParams.y*saturate(1.f-abs(i.uv.y)*.85f);
             base*=max(.04f,SkyAmbient());
         }
         ColorOut weather;weather.direct=float4(base+emission,saturate(alpha));

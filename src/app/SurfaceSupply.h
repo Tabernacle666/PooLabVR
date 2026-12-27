@@ -90,21 +90,31 @@ class SurfaceSupply {
     std::vector<Edit> edits_;
     std::set<GpuTileKey> preparingKeys_;
     double soilTime_{};
-    std::vector<SoilSprayBlock> waterBlocks_;
-    void PublishWater(Graphics& graphics){
-        const bool clear=!waterBlocks_.empty();
-        waterBlocks_.clear();
+    std::vector<SoilSprayBlock> sprayBlocks_;
+    void PublishSpray(Graphics& graphics){
+        const bool clear=!sprayBlocks_.empty();
+        sprayBlocks_.clear();
         for(const auto& w:technical_->Wakes()){
             const auto p=SplitPosition(w.at);
             // Same packed planetary water, impact and ring flags as CAPACITES.
             const uint32_t code=3u|4u|8u|(w.effect<<4)|0xffdc9900u;
             const float grain=w.effect==3?.018f:.018f*float(w.radius);
-            waterBlocks_.push_back({{p.high.x,p.high.y,p.high.z,float(w.radius)},
+            sprayBlocks_.push_back({{p.high.x,p.high.y,p.high.z,float(w.radius)},
                 {float(w.up.x),float(w.up.y),float(w.up.z),float(w.age/w.life)},
                 {p.low.x,p.low.y,p.low.z,0.f},
                 {w.seed*2654435761u,64u,code,std::bit_cast<uint32_t>(grain)}});
         }
-        if(clear||!waterBlocks_.empty())graphics.SetSoilSpray(waterBlocks_);
+        for(const auto& cloud:technical_->PowderClouds()){
+            const auto p=SplitPosition(cloud.Center());
+            const auto velocity=cloud.velocity-cloud.up*(cloud.gravity*cloud.age);
+            // Bit 6 selects tyre powder; preserve the shared water packets.
+            constexpr uint32_t code=2u|8u|64u|0xffffff00u;
+            sprayBlocks_.push_back({{p.high.x,p.high.y,p.high.z,float(cloud.width*.5)},
+                {float(velocity.x),float(velocity.y),float(velocity.z),float(cloud.age)},
+                {p.low.x,p.low.y,p.low.z,float(cloud.age/cloud.life)},
+                {cloud.seed*2654435761u,cloud.count,code,std::bit_cast<uint32_t>(float(cloud.grain))}});
+        }
+        if(clear||!sprayBlocks_.empty())graphics.SetSoilSpray(sprayBlocks_);
     }
     size_t rebuiltCells_{},reusedCells_{};
     size_t visibleLeaves_{},detailSlots_{},poolSlots_{};
@@ -120,7 +130,7 @@ class SurfaceSupply {
     void UpdateTechnical(WorldPoint viewer,double time,double projection,bool residencyChanged,const EarthApproach& view,WorldPoint motion){
         if(!technical_)return;
         technical_->Update(viewer,view,motion);
-        technical_->Tick(soilTime_>0.?std::clamp(time-soilTime_,0.,.1):0.);
+        technical_->Tick(soilTime_>0.?std::clamp(time-soilTime_,0.,.1):0.,viewer);
         soilTime_=time;
         auto changes=technical_->SnapshotChanges();
         const auto eye=surface_.body.Surface(viewer);
@@ -524,7 +534,7 @@ class SurfaceSupply {
                         // A height affects its own position and four normal stencils.
                         for(int y=0;y<=20;++y)for(int x=0;x<=20;++x){
                             const int i=y*21+x;
-                            if(old.height[i]==leaf->height[i])continue;
+                            if(old.height[i]==leaf->height[i]&&old.Bank(x,y)==leaf->Bank(x,y))continue;
                             invalidate(x,y);invalidate(x-1,y);invalidate(x+1,y);
                             invalidate(x,y-1);invalidate(x,y+1);
                         }
@@ -962,7 +972,7 @@ public:
         demand_=std::move(desired);
         const auto soilStart=Clock::now();
         UpdateTechnical(viewer,time,projection,residencyChanged,view,dt>0.?displacement:WorldPoint{});
-        if(technical_)PublishWater(graphics);
+        if(technical_)PublishSpray(graphics);
         const auto now=Clock::now();
         if(technical_){
             const double ms=duration<double,std::milli>(now-soilStart).count();

@@ -49,10 +49,17 @@ class VehicleCabin {
     float Noise(){seed=seed*1664525u+1013904223u;return float(seed>>8)/8388608.f-1.f;}
     EngineModel model;
     Source motor;
+    std::array<Source,4> wheelSources{};
+    Source vehicleSource{};
+    std::array<SnowVoice,4> snow{};
+    Filter separateSnow,vehiclePan,vehicleFacing;
+    bool activeSnow{};
     Filter side,forward,road,paved,slip,wind,buffet,rubber[2],air[2],body;
     float tread[2]{};
 public:
-    explicit VehicleCabin(EngineModel m):model(m){}
+    explicit VehicleCabin(EngineModel m):model(m){
+        for(unsigned i=0;i<snow.size();++i)snow[i].state=seed+unsigned(m)*unsigned(snow.size())+i;
+    }
     std::array<float,2> Tick(const EngineTelemetry& t,float mono){
         const float pan=side.Tick(std::clamp(t.headSide,-1.f,1.f),.0014f);
         const float front=forward.Tick(std::clamp(t.headForward,-1.f,1.f),.0014f);
@@ -80,6 +87,27 @@ public:
             const float leak=air[i].Tick(white,.105f);
             const float breeze=windLevel*(.174f*leak+.26f*roadBody);
             (i?out.r:out.l)+=tyre+breeze;
+        }
+        // Keep engine, rolling, air and their random stream untouched.
+        // Crossfade between four head-relative paths and one summed path.
+        const auto& mix=t.snow;
+        if(activeSnow||mix.tyres[0].gain||mix.tyres[1].gain||mix.tyres[2].gain||mix.tyres[3].gain){
+            const float detail=separateSnow.Tick(mix.separate?1.f:0.f,.0014f);
+            activeSnow=false;
+            Stereo nearPair{};
+            float sum=0.f;
+            for(unsigned i=0;i<snow.size();++i){
+                auto& voice=snow[i];
+                const float sample=voice.Tick(mix.tyres[i],.0014f)*set.volume;
+                activeSnow|=voice.level>0.f;
+                sum+=sample;
+                const auto local=wheelSources[i].Tick(sample,voice.pan,voice.front,0.f,1.f);
+                nearPair.l+=local.l;nearPair.r+=local.r;
+            }
+            const auto farPair=vehicleSource.Tick(sum,vehiclePan.Tick(mix.pan,.0014f),
+                vehicleFacing.Tick(mix.front,.0014f),0.f,1.f);
+            out.l+=std::lerp(farPair.l,nearPair.l,detail);
+            out.r+=std::lerp(farPair.r,nearPair.r,detail);
         }
         const auto limit=[](float x){
             if(std::abs(x)<=.8f)return x;

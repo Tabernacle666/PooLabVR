@@ -433,6 +433,10 @@ public:
         char line[128];std::snprintf(line,sizeof(line),"capacites_mud vehicle_collision_triangles=%zu\r\n",mudCollision_->TriangleCount());DiagnosticLine(line);
     }
     float Steering()const{return float(command_.steering);}
+    const AtcSoilSetup& SnowSetup()const{return vehicle_.soilDrive->setup;}
+    SnowWheels TakeSnowAudio(){
+        return vehicle_.soilDrive?std::exchange(vehicle_.soilDrive->snowAudio,SnowWheels{}):SnowWheels{};
+    }
     std::array<double,3> TyreWork()const{return {vehicle_.speed, std::max(command_.front,command_.rear), vehicle_.rearOmega*vehicle_.radius-vehicle_.speed};}
     BigRedTelemetry Telemetry()const{return {float(vehicle_.Rpm()),int(vehicle_.gear),vehicle_.engineRunning,float(vehicle_.speed),0.f,0.f,float(std::max(command_.front,command_.rear)),headlampOn_,rider_.Seated(),false};}
     void LeaveSeat() {

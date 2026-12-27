@@ -105,8 +105,9 @@ struct EarthSoilCut {
                 }
                 dx/=nx*cell;dy/=ny*cell;
             }
-            const auto p=leaf->Position({leaf->key.x*2.+x*cell,leaf->key.y*2.+y*cell},h[i]);
-            const auto n=(p-leaf->center)*(1./(Planet::Radius+h[i]))-leaf->east*dx-leaf->north*dy;
+            const double elevation=leaf->Crest(x,y);
+            const auto p=leaf->Position({leaf->key.x*2.+x*cell,leaf->key.y*2.+y*cell},elevation);
+            const auto n=(p-leaf->center)*(1./(Planet::Radius+elevation))-leaf->east*dx-leaf->north*dy;
             v[i]={p,n*(1./n.Length())};
             for(unsigned j=4;j<planes.size();++j)if(Distance(j,p)<0.)outside[i]|=1u<<j;
         };

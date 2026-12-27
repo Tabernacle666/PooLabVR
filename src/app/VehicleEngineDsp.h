@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include "SnowCrunch.h"
 
 namespace OASIS::VehicleLab {
 
@@ -18,6 +19,7 @@ struct EngineTelemetry {
     float rollingSpeed{},braking{},slipSpeed{},steer{},contact{1.f},pavement{1.f};
     float headSide{},headForward{1.f};
     bool transferOpen{};
+    SnowMix snow{};
 };
 
 struct CylinderSound {

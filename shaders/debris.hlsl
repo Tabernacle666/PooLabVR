@@ -541,7 +541,13 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
         }
         if(water&&effect==1u)spread=noise*b.positionRadius.w*(.65f+age*2.1f);
     }
-    const float grain=asfloat(b.identityCountKind.w)*lerp(.52f,1.38f,Random(seed+4u))*(mist?1.f+age:1.f);
+    const bool powder=planet&&(b.identityCountKind.z&64u)!=0u;
+    // One group per four samples, sized from the physical tooth height.
+    // Limit clumps to the tooth, fines to a quarter of that diameter.
+    const bool fine=(grainIndex&3u)!=3u;
+    const float sizeNoise=Random(seed+4u);
+    const float snowGrain=asfloat(b.identityCountKind.w)*lerp(.25f,1.f,sizeNoise)*(fine?.25f:1.f);
+    const float grain=powder?snowGrain:asfloat(b.identityCountKind.w)*lerp(.52f,1.38f,Random(seed+4u))*(mist?1.f+age:1.f);
     const float3 center=b.positionRadius.xyz+spread;
     if(!planet&&center.y+grain<b.tintFloor.w)return o;
     float4 clip;
@@ -568,9 +574,9 @@ SoilSprayVertex SoilSprayVS(uint vertex:SV_VertexID,uint instance:SV_InstanceID,
     o.position=clip;
     o.position.xy+=(across*o.uv.x+along*o.uv.y*stretch)*halfSize*clip.w;
     const float coverage=saturate(projected*projected/(radiusPx*radiusPx));
-    const float opacity=splash?.90f*(1.f-age*age):water?.67f:mist?.19f*(1.f-age)*(1.f-age):(wet?.84f:.78f);
+    const float opacity=powder?saturate(1.f-b.tintFloor.w):splash?.90f*(1.f-age*age):water?.67f:mist?.19f*(1.f-age)*(1.f-age):(wet?.84f:.78f);
     o.tint=float4(tint*lerp(.72f,1.25f,Random(seed+5u)),coverage*opacity);
-    o.kind=water?6u:mist?4u:kind;
+    o.kind=water?6u:(mist||(powder&&fine))?4u:kind;
     return o;
 }
 float4 SoilSprayPS(SoilSprayVertex i):SV_Target0{

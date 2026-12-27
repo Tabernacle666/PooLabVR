@@ -66,7 +66,7 @@ class BetaVehicleManager {
         virtual void Publish(std::vector<SceneNode>&)=0;
         virtual void TrackingChanged(TrackingEvent)=0;
         virtual bool AwaitRider(const VehicleLab::RoadPose&)=0;
-        virtual void UpdateAudio(bool,float)=0;
+        virtual void UpdateAudio(bool,float,const FrameInput*,bool)=0;
         virtual void ResetParking()=0;
         virtual VehicleLab::BigRedTelemetry BigRedState()const{return {};}
     };
@@ -259,7 +259,9 @@ class BetaVehicleManager {
             if constexpr(requires{session_.AwaitRider(pose);})return session_.AwaitRider(pose);
             return false;
         }
-        void UpdateAudio(bool enabled,float gain)override{
+        void UpdateAudio(bool enabled,float gain,const FrameInput* listener,bool walking)override{
+            VehicleLab::SnowWheels work{};
+            if constexpr(requires{session_.TakeSnowAudio();})work=session_.TakeSnowAudio();
             if(enabled&&session_.Running()){
                 if(!audio_)audio_=std::make_unique<VehicleLab::VehicleEngineAudio>(Session::SoundModel);
                 auto sound=session_.EngineSound();
@@ -285,6 +287,38 @@ class BetaVehicleManager {
                     if(EarthFreeRoam()&&ActiveEarthAtlas){
                         const auto rel=SeatPosition()-building_->Territory().Body().center;
                         sound.pavement=EarthMatter::Technical(rel,*ActiveEarthAtlas)?0.f:1.f;
+                    }
+                }
+                if constexpr(requires{session_.TakeSnowAudio();}){
+                    if(listener&&std::any_of(work.begin(),work.end(),[](const auto& w){return w.swept+w.crushed>0.;})){
+                        const auto head=listener->head.p;
+                        const auto ear=WorldPoint{head.x,head.y,head.z}+listener->headResidual;
+                        const auto basis=Matrix(listener->head);
+                        const auto right=TransformDirection({1,0,0},basis),front=TransformDirection({0,0,1},basis);
+                        const auto project=[](WorldPoint d,XMFLOAT3 axis){
+                            const double r=d.Length();
+                            return r>0.?float(std::clamp((d.x*axis.x+d.y*axis.y+d.z*axis.z)/r,-1.,1.)):0.f;
+                        };
+                        auto& mix=sound.snow;
+                        const auto center=SeatPosition()-ear;
+                        mix.pan=project(center,right);mix.front=project(center,front);
+                        mix.separate=Mounted()||(walking&&center.Length()<1.);
+                        const auto wheels=session_.GrassWheels();
+                        const auto& setup=session_.SnowSetup();
+                        for(unsigned i=0;i<wheels.size();++i){
+                            const auto d=wheels[i].Position()-ear;
+                            if(walking&&d.Length()<1.)mix.separate=true;
+                            const auto& w=work[i];
+                            const double rho=Matter::PowderSnow.bulkDensityKgM3;
+                            auto& t=mix.tyres[i];
+                            t=VehicleLab::SnowExcitation((w.swept+w.crushed)*rho,w.duration,w.area,w.load,rho,
+                                setup.treadShearDepthM,w.width,setup.gravity,VehicleLab::VehicleEngineDsp::SampleRate);
+                            t.pan=project(d,right);t.front=project(d,front);
+                        }
+                        for(unsigned i=0;i<wheels.size();++i){
+                            const double distance=mix.separate?(wheels[i].Position()-ear).Length():center.Length();
+                            mix.tyres[i].gain*=float(1./std::max(1.,distance));
+                        }
                     }
                 }
                 audio_->Update(sound);
@@ -648,7 +682,7 @@ public:
                 const double d=(WorldPoint{p.x,p.y,p.z}+listener->headResidual-slot->SeatPosition()).Length();
                 gain=float(1.5/std::max(1.5,d));
             }
-            slot->UpdateAudio(enabled,gain);
+            slot->UpdateAudio(enabled,gain,listener,!rider_);
         }
     }
     RenderContributions Bind(RenderContributions base){
