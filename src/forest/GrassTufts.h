@@ -1,5 +1,6 @@
 #pragma once
 #include "GrassProjection.h"
+#include "GrassLayout.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -14,8 +15,6 @@
 #include <bit>
 
 namespace OASIS::Forest::Grass {
-inline constexpr unsigned TuftCount=9600u,BladesPerTuft=5u;
-inline constexpr float CellSize=10.f;
 struct Point {float x{},z{};};
 // Inverse of ForestRotation. Discard height only after undoing radial tilt.
 inline Point OnStand(float x,float y,float z,Orientation pose,float scale){
@@ -46,7 +45,25 @@ inline float Random(uint32_t n){
     return float(n&0x00ffffffu)/16777215.f;
 }
 inline float Variation(uint32_t seed,int a){return Random(seed^uint32_t(a+1)*0x9e3779b9u^19u*0x85ebca6bu^31u*0xc2b2ae35u);}
-inline Point Root(unsigned i){const auto seed=Seed(i);return {CellSize*(Variation(seed,1)-.5f),CellSize*(Variation(seed,2)-.5f)};}
+// A cubic partition of unity. Wrapped samples switch owners with
+// probability S(|u|). At a given location the neighbouring densities
+// 1-S(t) and 1-S(1-t) sum to one. No duplicated strip or hard footprint.
+// The same construction is invariant under the recipe's quarter turns.
+inline float Blend(float t){return t*t*(3.f-2.f*t);}
+inline Point Root(unsigned i,Layout layout=ActiveLayout()){
+    const auto seed=Seed(i);
+    const auto axis=[&](int channel){
+        float u=Variation(seed,channel)-.5f;
+        if(layout.meadow&&Variation(seed,channel+2)<Blend(std::abs(u)))
+            u-=std::copysign(1.f,u);
+        return layout.Step()*u;
+    };
+    return {axis(1),axis(2)};
+}
+inline constexpr float BladeHeight(float u){
+    // Preserve the old (.80 .. 1.05) mean, with the requested +/-15%.
+    return ((.80f+1.05f)*.5f)*(1.f+.15f*(2.f*u-1.f));
+}
 struct Contact {uint16_t tuft;uint8_t direction;};
 using Crushed=std::bitset<TuftCount>;
 using Directions=std::unordered_map<uint16_t,uint8_t>;
@@ -144,7 +161,7 @@ inline Crushed CutOwners(std::span<const uint32_t> cut,std::span<const CutCluste
     return owners;
 }
 inline std::vector<uint32_t> CutReferences(std::span<const uint32_t> cut,
-    std::span<const CutCluster> recipes,uint32_t first,const Directions& state){
+    std::span<const CutCluster> recipes,uint32_t first,const Directions& state,const Crushed* excluded=nullptr){
     std::vector<uint32_t> result;result.reserve(cut.size());
     for(auto id:cut){
         if(id<first||id-first>=recipes.size())throw std::runtime_error("grass CLOD cluster provenance");
@@ -153,16 +170,21 @@ inline std::vector<uint32_t> CutReferences(std::span<const uint32_t> cut,
         // Earlier fragments have known code zero. Never walk their owners twice.
         bool changed=false;
         for(const auto& fragment:recipe.fragments){
-            const auto code=fragment.Code(state);
+            // A simplified triangle can span several owners. Never bridge
+            // an excluded root, even at a coarser cut or after a tyre stroke.
+            bool skip=false;
+            if(excluded)for(unsigned j=0;j<fragment.count;++j)
+                skip|=excluded->test(fragment.owners[j]);
+            const auto code=skip?0u:fragment.Code(state);
             if(!changed){
-                if(!code)continue;
+                if(!code&&!skip)continue;
                 for(const auto& prior:recipe.fragments){
                     if(&prior==&fragment)break;
                     result.push_back(prior.variants.at(0));
                 }
                 changed=true;
             }
-            result.push_back(fragment.variants.at(code));
+            if(!skip)result.push_back(fragment.variants.at(code));
         }
         if(!changed)result.push_back(recipe.upright);
     }
@@ -173,9 +195,13 @@ class Roots {
     static constexpr int Side=20;
     std::array<Point,TuftCount> roots_{};
     std::array<std::vector<uint16_t>,Side*Side> bins_{};
-    static int Axis(float p){return std::clamp(int(std::floor((p+CellSize*.5f)*(Side/CellSize))),0,Side-1);}
+    Layout layout_;
+    int Axis(float p)const{
+        const float extent=layout_.HalfExtent();
+        return std::clamp(int(std::floor((p+extent)*(Side/(2.f*extent)))),0,Side-1);
+    }
 public:
-    Roots(){for(unsigned i=0;i<TuftCount;++i){const auto p=Root(i);roots_[i]=p;bins_[Axis(p.z)*Side+Axis(p.x)].push_back(uint16_t(i));}}
+    explicit Roots(Layout layout=ActiveLayout()):layout_(layout){for(unsigned i=0;i<layout_.Tufts();++i){const auto p=Root(i,layout_);roots_[i]=p;bins_[Axis(p.z)*Side+Axis(p.x)].push_back(uint16_t(i));}}
     // All tyres touching this stand share one broad phase. The mask
     // keeps the true contact order when their swept paths intersect.
     struct Segment {
@@ -224,7 +250,8 @@ public:
                    !std::isfinite(s.b.x)||!std::isfinite(s.b.z))continue;
                 const float x0=std::min(s.a.x,s.b.x)-r,x1=std::max(s.a.x,s.b.x)+r;
                 const float z0=std::min(s.a.z,s.b.z)-r,z1=std::max(s.a.z,s.b.z)+r;
-                if(x1<-5.f||x0>5.f||z1<-5.f||z0>5.f)continue;
+                const float extent=layout_.HalfExtent();
+                if(x1< -extent||x0>extent||z1< -extent||z0>extent)continue;
                 for(int z=Axis(z0);z<=Axis(z1);++z)for(int x=Axis(x0);x<=Axis(x1);++x){
                     const auto bin=uint16_t(z*Side+x);
                     if(!masks[bin])active[count++]=bin;

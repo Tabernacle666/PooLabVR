@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/WorldCoordinates.h"
 #include "ForestData.h"
+#include "GrassTufts.h"
 #include <algorithm>
 #include <array>
 #include <map>
@@ -16,6 +17,9 @@ struct PlantPage {
     std::vector<Instance> plants;
     GpuTileKey key{};
     WorldPoint origin{}; // stored instances are offsets from this anchor
+    // Only mixed banks carry a root exclusion mask. Keys are page ordinals,
+    // so asynchronous page admission never rebases them.
+    std::map<uint32_t,Grass::Crushed> grassExcluded;
     std::span<const Instance> Range(uint32_t first,uint32_t count)const{
         const auto less=[](const Instance& i,uint32_t id){return i.id<id;};
         auto begin=std::lower_bound(plants.begin(),plants.end(),first,less);

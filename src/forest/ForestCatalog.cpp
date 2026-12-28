@@ -172,7 +172,7 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
     constexpr uint32_t V=35,I=150;
     const auto& source=scene.forestUnderstory[6];
     const auto mesh=Extract(scene,source.meshes[0],source.materials[0],false,true);
-    Check(mesh.vertices.size()==Grass::TuftCount*V&&mesh.indices.size()==Grass::TuftCount*I,"interactive grass source layout");
+    Check(mesh.vertices.size()==Grass::ActiveLayout().Tufts()*V&&mesh.indices.size()==Grass::ActiveLayout().Tufts()*I,"interactive grass source layout");
     Check(data.grassSourceFirst!=Invalid&&data.grassSourceGroupCount,"interactive grass provenance missing");
     const uint32_t species=data.modelCount-1;
     Check(species==14,"interactive grass species");
@@ -184,7 +184,7 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
     const uint32_t sourceEnd=U(data.clusters.size());
     data.grassInteractiveFirst=sourceEnd;
     const uint32_t firstV=U(data.vertices.size()),firstI=U(data.indices.size());
-    data.grassTuftPoseDisplacement.resize(Grass::TuftCount);
+    data.grassTuftPoseDisplacement.resize(Grass::ActiveLayout().Tufts());
     std::array<std::vector<Vertex>,Grass::States> poses;
     poses[0]=mesh.vertices;
     for(unsigned state=1;state<Grass::States;++state){
@@ -219,7 +219,7 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
         }
     }
     // Preserve affected owners through the original refinement ancestry.
-    data.grassTuftGroups.resize(Grass::TuftCount);
+    data.grassTuftGroups.resize(Grass::ActiveLayout().Tufts());
     std::vector<std::vector<uint16_t>> ownersByGroup(data.grassSourceGroupCount);
     for(uint32_t g=data.grassSourceFirstGroup;g<data.grassSourceFirstGroup+data.grassSourceGroupCount;++g){
         const auto& group=data.groups[g];auto& owners=ownersByGroup[g-data.grassSourceFirstGroup];

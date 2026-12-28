@@ -39,9 +39,14 @@ inline double elevation(P p,double base){
     if(d>0.)return stage-depth(p);
     return mix(stage,base,smooth(-d/9.));
 }
-inline bool clearingAt(P p){
-    auto q=p-clearing;return std::max(std::abs(q.x),std::abs(q.z))<52.+1.6*std::sin(.15*q.x+.24*q.z);
+inline double clearingDistance(P p){
+    const auto q=p-clearing;
+    // Area-equivalent radius of the former square. Carry local variation
+    // around the boundary using the existing Sweni meander and ripple.
+    return std::hypot(q.x,q.z-centre(q.x))-
+        (52.+1.6*std::sin(.15*q.x+.24*q.z))*2./std::sqrt(std::numbers::pi);
 }
+inline bool clearingAt(P p){return clearingDistance(p)<0.;}
 inline bool edge(P p){
     const double d=std::hypot(p.x*.87,(p.z+35.)*.90);
     return d<205.&&d>54.&&bank(p)<-11.&&!clearingAt(p);
@@ -69,10 +74,17 @@ inline const auto& trees(){
     }();
     return data;
 }
+// Positive inside the wooded edge. The same contours as edge(), with
+// the existing bank transition width on either side of the interface.
+inline double dryWeight(P p){
+    const double d=std::hypot(p.x*.87,(p.z+35.)*.90);
+    const double inside=std::min({205.-d,d-54.,-11.-bank(p),clearingDistance(p)});
+    return smooth(.5-inside/10.);
+}
 inline double grass(P p,double random){
     const double a=smooth(((p-tree).norm()-4.)/8.)*smooth((-bank(p)-2.)/10.);
     const double field=.86+.115*std::sin(.18*p.x+.11*p.z)+.08*std::cos(.28*p.z-.07*p.x)+.11*random;
-    return mix(.13,clearingAt(p)?field:.33+.39*random,a);
+    return mix(.13,mix(field,.33+.39*random,smooth(.5+clearingDistance(p)/10.)),a);
 }
 inline bool NearSweni(double lat,double lon){
     return std::abs(lat-latitude)<.004&&std::abs(lon-longitude)<.0045;

@@ -116,7 +116,12 @@ struct PlanetSurface {
         return keys;
     }
     using CoastField=float(*)(WorldPoint);
-    std::optional<WorldPoint> RadialContact(WorldPoint p,CoastField coast=nullptr,float* shore=nullptr,WorldPoint* normal=nullptr)const{
+    // Optional page-local memo of the most recent native triangle. A new
+    // radial sample must intersect its interior, otherwise run the normal
+    // ordered search (including the exact tie-break on shared edges).
+    struct ContactFacet {WorldPoint a,b,c;bool valid{};};
+    std::optional<WorldPoint> RadialContact(WorldPoint p,CoastField coast=nullptr,float* shore=nullptr,WorldPoint* normal=nullptr,
+                                            ContactFacet* last=nullptr)const{
         const auto u=body.Up(p),q=body.center+u*Planet::Radius;
         const auto key=GpuTileKey::At(q-Origin(),Step);
         const auto dot=[](WorldPoint a,WorldPoint b){return a.x*b.x+a.y*b.y+a.z*b.z;};
@@ -124,14 +129,15 @@ struct PlanetSurface {
             return WorldPoint{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};
         };
         std::optional<WorldPoint> result;
-        auto hit=[&](WorldPoint a,WorldPoint b,WorldPoint c){
-            a=Warp(a);b=Warp(b);c=Warp(c);
+        const auto intersect=[&](WorldPoint a,WorldPoint b,WorldPoint c,bool cached){
             const auto e=b-a,f=c-a,h=cross(u,f);
             const auto det=dot(e,h);
             if(std::abs(det)<1e-14)return;
             const auto v=q-a,w=cross(v,e);
             const double s=dot(v,h)/det,t=dot(u,w)/det;
             if(s< -1e-9||t< -1e-9||s+t>1.+1e-9)return;
+            if(cached&&(s<=1e-9||t<=1e-9||s+t>=1.-1e-9))return;
+            if(last&&!cached)*last={a,b,c,true};
             result=q+u*(dot(f,w)/det);
             if(normal){auto n=cross(e,f);if(dot(n,u)<0.)n=n*(-1.);*normal=n*(1./n.Length());}
             // Narrow regional channels cut across this support triangle.
@@ -143,6 +149,11 @@ struct PlanetSurface {
             if(coast&&shore)*shore=float((1.-s-t)*coast(a-body.center)+
                 s*coast(b-body.center)+t*coast(c-body.center));
         };
+        if(last&&last->valid){
+            intersect(last->a,last->b,last->c,true);
+            if(result)return result;
+        }
+        auto hit=[&](WorldPoint a,WorldPoint b,WorldPoint c){intersect(Warp(a),Warp(b),Warp(c),false);};
         // The chord lies inward of q, sometimes across a cell boundary.
         for(int x:{0,-1,1})for(int y:{0,-1,1})for(int z:{0,-1,1}){
             const auto lo=Origin()+WorldPoint{double(key.x+x)*Step,double(key.y+y)*Step,double(key.z+z)*Step};

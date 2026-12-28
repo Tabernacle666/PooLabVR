@@ -104,6 +104,7 @@ class GpuForest {
     ComputePasses grassGather_;
     void SetGrassGroups(std::vector<uint32_t>&,std::vector<uint32_t>);
     void RecordGrassBatch(ID3D12GraphicsCommandList4*,Publication&,std::span<const std::shared_ptr<GrassBlas>>);
+    void RegisterGrassEdges(GpuTileKey,const PlantPage&);
     uint32_t RegisterGrassStand(uint32_t id);
     void PublishGrass(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,Publication&,uint64_t);
     AccelerationPlan acceleration_;
@@ -130,7 +131,7 @@ class GpuForest {
     uint64_t lastPublicationSerial_{},lastFeedbackSerial_{},lastReportSerial_{};
     uint64_t poseWrites_{},posePartitions_{},poseRecordNs_{};
     uint32_t highWater_{};
-    float lastPrairie_=-1.f;
+    float lastPrairie_=-1.f,lastMeadowMode_{};
     float lastError_{};
     std::array<float,4> lastFlora_{};
     bool cutChanged_{};

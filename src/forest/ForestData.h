@@ -42,6 +42,12 @@ inline constexpr uint32_t GrassAttribute(float height,bool low,uint32_t crop=0u)
     const uint32_t bits=std::bit_cast<uint32_t>(height);
     return (crop?((bits&~31u)|(crop&31u)):bits)|(low?LowGrassBit:0u);
 }
+// Fauna dry pigment uses the next byte above the cover code. Round to
+// nearest before packing, with less than 0.05% relative height error.
+inline constexpr uint32_t MeadowAttribute(float h,uint32_t cover,float dry){
+    const auto pigment=(uint32_t(dry*255.f+.5f)<<5)|(cover&31u);
+    return ((std::bit_cast<uint32_t>(h)+(1u<<12)-pigment)&~8191u)|pigment;
+}
 inline constexpr float GrassHeight(uint32_t attribute){
     return std::bit_cast<float>(attribute&~LowGrassBit);
 }

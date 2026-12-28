@@ -706,23 +706,21 @@ std::array<WorldObject,6> BuildContinentalUnderstorySources(SceneData& scene,uns
         }
         scene.forestUnderstory.push_back(source);MarkDiagnosticStartupProgress();
     }
-    // Seventh continental source: one shared, jointive 10 m grass cell.
-    // Random roots fill the entire square, not a circular clump. The
-    // population centres and quarter-turns this source on its own cell.
-    // Local Y remains normalized to one metre; curved blades naturally
-    // lean across the cell edge without overlapping entire stands.
+    // One shared botanical mesh. In fauna mode its outer roots mingle
+    // with adjacent instances, including across page boundaries.
     {
         Triangles grass;
-        constexpr unsigned tufts=Forest::Grass::TuftCount,blades=Forest::Grass::BladesPerTuft;
+        const auto layout=Forest::Grass::ActiveLayout();
+        const unsigned tufts=layout.Tufts(),blades=Forest::Grass::BladesPerTuft;
         for(unsigned i=0;i<tufts;++i){
             const uint32_t seed=Forest::Grass::Seed(i);
             // Same deterministic roots as the per-tuft contact catalogue.
-            const auto p=Forest::Grass::Root(i);
+            const auto p=Forest::Grass::Root(i,layout);
             const XMFLOAT3 root{p.x,0.f,p.z};
             for(unsigned k=0;k<blades;++k){
                 const float a=Tau*Variation(seed,k,3);
                 const auto radial=Radial(a),side=Radial(a+Pi*.5f);
-                const float h=.80f+.25f*Variation(seed,k,4),lean=.11f+.29f*Variation(seed,k,5);
+                const float h=Forest::Grass::BladeHeight(Variation(seed,k,4)),lean=.11f+.29f*Variation(seed,k,5);
                 const float width=.85f*.85f*(.010f+.012f*Variation(seed,k,6))*BotanicalGrassWidth(seed,k);
                 const auto base=Add(root,Scale(radial,.04f*Variation(seed,k,7)));
                 const auto mid=Add(base,Add(Scale(radial,lean*.30f),{0,h*.58f,0}));

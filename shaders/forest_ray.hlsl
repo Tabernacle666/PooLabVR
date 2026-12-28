@@ -11,6 +11,7 @@ struct Cluster {float4 sphere;uint refinedGroup,firstVertex,vertexCount,firstInd
 struct Vertex {float3 position,normal;float2 uv;};
 #include "forest_pose.hlsli"
 #include "forest_fog.hlsli"
+#include "../src/core/MeadowWind.h"
 // Legacy Surface ABI, 336 bytes (GraphicsInternal.h).
 struct TextureMapping {float4 offsetScale,rotationSet;};
 struct Surface {
@@ -28,11 +29,11 @@ cbuffer ForestRayFrame:register(b0){
     float4 illumination; // x lunar visibility, w ambient
     float4 flora,traceOrigin;
     float4 fogAir,fogOptics; // radial up/height; strength, altitude
-#ifdef OASIS_FOREST_SPOM
+    // The five SPOM slots are present in ForestRayFrame on both paths.
     uint4 spomNormal,spomHeight,spomHero;
     float4 spomBlend;
-    float4 spomMaterial; // x: source-derived moss displacement amplitude, metres
-#endif
+    float4 spomMaterial;
+    float4 herdX,herdZ,herdClock;
 };
 RaytracingAccelerationStructure forest:register(t0);
 StructuredBuffer<Geometry> geos:register(t1);
@@ -313,9 +314,12 @@ HitSurface SampleSurface(StructuredBuffer<Cluster> srcClusters,StructuredBuffer<
     const bool lowGrass=ForestGrass(i)&&(i.data.w&0x80000000u)!=0u;
     if(shade&&ForestGrass(i)&&fogOptics.w< -1.5f&&(i.data.w&31u)==21u){
         const float luma=dot(texel.rgb,float3(.23,.66,.11));
-        float ripe=saturate(.83f*a.position.y+.22f);
-        texel.rgb=lerp(float3(.24,.15,.047),float3(.78,.54,.19),ripe)*clamp(luma*3.1f,.31,1.36);
-        roughness=.78f;
+        const float dry=float((i.data.w>>5u)&255u)/255.f;
+        const float h=dot(weights,float3(a.position.y,b.position.y,c.position.y));
+        const float ripe=saturate(.83f*h+.22f);
+        const float3 straw=lerp(float3(.24,.15,.047),float3(.78,.54,.19),ripe)*clamp(luma*3.1f,.31,1.36);
+        texel.rgb=lerp(texel.rgb,straw,dry);
+        roughness=lerp(roughness,.78f,dry);
     }else if(shade&&ForestGrass(i)&&fogOptics.w>=0.f){
         uint rgb=0;
         switch(i.data.w&31u){
@@ -442,7 +446,19 @@ Primary TracePrimary(VOut i){
     const float3 toLight=sunPosition.xyz-(origin+direction*t);
     const float3 L=normalize(toLight);
     const float3 V=-direction;
-    const float3 N=h.normal;
+    float3 N=h.normal;
+    [branch]if(ForestGrass(inst)&&herdClock.y!=0.f){
+        // PTLAS moves the actual silhouette. Sample the same field at the
+        // hit for continuous light response within and between footprints.
+        const float3 pos=origin+direction*t;
+        const float x=dot(pos,herdX.xyz)+herdX.w,z=dot(pos,herdZ.xyz)+herdZ.w;
+        const float3 up=ForestRotate(inst,float3(0,1,0));
+        const float3 axis=MeadowAxis(up,herdX.xyz,herdZ.xyz,MeadowAt(x,z,herdClock.w,ForestScale(inst).y));
+        // Inverse transpose of I + (axis-up)*up^T; the normal already
+        // includes the ground and the authored blade pose.
+        N=normalize(N+up*((dot(N,up)-dot(N,axis))/dot(axis,up)));
+        if(dot(N,direction)>0.f)N=-N;
+    }
     const float nl=dot(N,L),nv=saturate(dot(N,V));
     const float daylight=saturate(sunPosition.w);
     const float lunar=saturate(illumination.x);

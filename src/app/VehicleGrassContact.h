@@ -44,11 +44,16 @@ class VehicleGrassContact {
                 x0=std::min(x0,point.x);x1=std::max(x1,point.x);
                 z0=std::min(z0,point.z);z1=std::max(z1,point.z);
             }
-            x0-=r;x1+=r;z0-=r;z1+=r;
+            const auto layout=Forest::Grass::ActiveLayout();
+            // A fringe root can lie outside its owner cell. The grid radius
+            // is half a patch beyond the last centre's nominal half-width.
+            const double pad=r+layout.HalfExtent()-layout.Step()*.5;
+            x0-=pad;x1+=pad;z0-=pad;z1+=pad;
             const auto axis=[](double p,double origin){return int(std::floor((p-origin)/TerritorialTileMeters));};
             for(int z=axis(z0,domain.front);z<=axis(z1,domain.front);++z)
-                for(int x=axis(x0,domain.left);x<=axis(x1,domain.left);++x){
-                    const uint32_t id=Forest::ContinentalGrassId(*population_,{x,z,face});
+                for(int x=axis(x0,domain.left);x<=axis(x1,domain.left);++x)
+                for(unsigned patch=0;patch<layout.Count();++patch){
+                    const uint32_t id=Forest::ContinentalGrassId(*population_,{x,z,face},patch);
                     const auto* stand=Forest::FindContinentalInstance(*population_,id);
                     if(!stand||stand->species!=14u)continue;
                     const auto pose=population_->OrientationOf(*stand);

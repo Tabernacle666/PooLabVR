@@ -1240,7 +1240,7 @@ float Halton(uint32_t index,uint32_t base){
                 };
                 wind(continentalRay.herd[0],SweniFrame().east,local.x);
                 wind(continentalRay.herd[1],SweniFrame().north,local.z);
-                wind(continentalRay.herd[2],{0.,2.,0.},std::floor(xr.input.faunaTime*24.)/24.);
+                wind(continentalRay.herd[2],{0.,2.,0.},xr.input.faunaTime);
             }else if(continentalForest&&xr.input.lamarActive){
                 const LamarValley valley;
                 const auto p=valley.Local(player-continentalForest->BodyCenter());
@@ -1251,7 +1251,7 @@ float Halton(uint32_t index,uint32_t base){
                     axis(continentalRay.herd[0],valley.along,p.x);
                     axis(continentalRay.herd[1],valley.across,p.z);
                     axis(continentalRay.herd[2],{double(Lamar::population),1.,0.},
-                         std::floor(xr.input.herdTime*24.)/24.);
+                         xr.input.herdTime);
                 }
             }
             continentalRay.flora[0]=atmosphere.fernReach;continentalRay.flora[1]=atmosphere.fruitReach;

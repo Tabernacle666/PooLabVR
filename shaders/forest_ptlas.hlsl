@@ -3,6 +3,7 @@
 // Pose edits invalidate only the affected sorted slots; geometry stays shared.
 #include "forest_pose.hlsli"
 #include "../src/core/PrairieWear.h"
+#include "../src/core/MeadowWind.h"
 cbuffer ForestFrame:register(b0){
     row_major float4x4 vp[2];float4 eyes[2];uint4 counts;float4 params;uint4 ptlas;
     float4 flora;uint4 changedFixedFrom[8];uint4 changedMergedModels;
@@ -49,11 +50,12 @@ void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
             const PrairieState history=PrairieAt(x,z,t,herdClock.x);
             flatten=history.folded;remain=1.f-history.bare;
         }
-        float gust=.19f+.14f*sin(.094f*x+.056f*z-1.86f*t)+.084f*sin(.29f*z-3.7f*t);
+        const float3 up=float3(rot[0].y,rot[1].y,rot[2].y);
+        const float3 axis=MeadowAxis(up,herdX.xyz,herdZ.xyz,MeadowAt(x,z,t,scale.y));
         const float3 flow=herdX.xyz+herdZ.xyz*PrairieSlope(x);
-        float3 tip=float3(m0.y,m1.y,m2.y)*(1.f-.89f*flatten)+
-            (herdX.xyz*gust*(1.f-flatten)+flow*.77f*flatten)*scale.y;
-        tip*=max(.01f,remain);
+        // Preserve the authored standing length and the original fully
+        // trampled pose. Only the Y column changes, so roots stay fixed.
+        float3 tip=lerp(axis,up*(1.f-.89f)+flow*.77f,flatten)*scale.y*max(.01f,remain);
         m0.y=tip.x;m1.y=tip.y;m2.y=tip.z;
     }
     uint b=slot*26u;
@@ -90,7 +92,13 @@ void ForestAssignBlas(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     if(valid){
         uint selected=instanceBlas[id];enabled=(selected&0x80000000u)==0;
         blas=blasAddresses[selected&0x7fffffffu];
-        if(ForestGrass(instances[id])){uint4 replacement=grassOverrides[id];if(replacement.z!=0u)blas=replacement.xy;}
+        if(ForestGrass(instances[id])){
+            uint4 replacement=grassOverrides[id];
+            if(replacement.z!=0u){
+                if(replacement.w!=0u)blas=replacement.xy;
+                else enabled=false; // no surviving roots in this cut
+            }
+        }
         if(enabled&&herdClock.y==1.f&&ForestGrass(instances[id])){
             const Instance plant=instances[id];
             const float3 p=ForestAnchor(plant)+renderCenters[ForestPartitionId(plant)];

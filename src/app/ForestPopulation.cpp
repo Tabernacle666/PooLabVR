@@ -132,7 +132,7 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
     std::array<float,7> coverRadius{};
     if(understory)for(size_t i=0;i<coverRadius.size();++i)coverRadius[i]=scene.forestUnderstory[i].radius;
     const auto recipe=[=,&territory](PlantPage& page,uint32_t base){
-        page.plants.clear();
+        page.plants.clear();page.grassExcluded.clear();
         // Include jitter, terrain grading and the entire creation box.
         // A straddling page is always resolved at the individual roots.
         const auto coast=OceanGeography::Coast(page.origin-stock.body.center);
@@ -232,70 +232,80 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
         }
         if(understory&&(!FirstPlanetReception||ReceptionHasGrass())){
             constexpr unsigned grassModel=ContinentalTreeModels+6u;
-            // Stand heights and quarter turns depend only on the creation cell.
+            const auto layout=Grass::ActiveLayout();
+            static_assert(TerritorialTileMeters==Grass::CellSize);
             for(int z=page.z;z<page.z+page.depth;++z)for(int x=page.x;x<page.x+page.width;++x){
                 const TerritorialCatalog::Cell cell{x,z,face};
                 if(!owns(x,z))continue;
-                const auto q=unsigned(x&1)+2u*unsigned(z&1);
-                const uint32_t id=base+GrassStart+LocalCell(cell.x,cell.z);
-                const bool low=q==LowQuadrant(x,z);
-                const auto seed=TerritorialCatalog::Seed(cell,0x47524153u);
                 const auto bounds=territory.Bounds(cell);
-                const double px=(bounds.left+bounds.right)*.5,pz=(bounds.front+bounds.back)*.5;
-                const double py=!face&&TerritorialCatalog::Valid(cell)?territory.Support(px,pz):stock.body.TangentHeight(px,pz);
-                const XMFLOAT3 pos{float(px),float(py),float(pz)};
-                if(!std::isfinite(pos.y)||(!FirstPlanetReception&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
-                EarthCover crop=EarthCover::None;
-                float prairieHeight=.15f;bool dryField=false;
-                if(EarthFreeRoam()){
-                    const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
-                    const auto geo=ActiveEarthAtlas->At(relative);
-                    if(!geo.Grass())continue;
-                    if(Lamar::population){
-                        static const LamarValley valley;
-                        const auto p=valley.Local(relative);
-                        if(std::abs(p.x)<26000.&&p.z> -750.&&p.z<Lamar::width+700.){
-                            dryField=true;
-                            prairieHeight=float(Lamar::PrairieHeight(p.x,p.z,random(seed,91u)));
+                const auto seedCell=TerritorialCatalog::Seed(cell,0x47524153u);
+                for(unsigned patch=0;patch<layout.Count();++patch){
+                    const uint32_t id=base+GrassStart+layout.Ordinal(LocalCell(x,z),patch);
+                    const bool low=!layout.meadow&&(unsigned(x&1)+2u*unsigned(z&1))==LowQuadrant(x,z);
+                    const auto seed=layout.meadow?PlantSeed(x,z,seedCell+patch):seedCell;
+                    const double px=(bounds.left+bounds.right)*.5+layout.Offset(patch%layout.Side());
+                    const double pz=(bounds.front+bounds.back)*.5+layout.Offset(patch/layout.Side());
+                    const double py=!face&&TerritorialCatalog::Valid(cell)?territory.Support(px,pz):stock.body.TangentHeight(px,pz);
+                    const XMFLOAT3 pos{float(px),float(py),float(pz)};
+                    if(!std::isfinite(pos.y)||(!FirstPlanetReception&&!EarthFreeRoam()&&habitat(pos,face,shore)==VisualHydrography::Lake))continue;
+                    EarthCover crop=EarthCover::None;
+                    float prairieHeight=.15f,dry=1.f;bool dryField=false;
+                    if(EarthFreeRoam()){
+                        const auto relative=PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
+                        const auto geo=ActiveEarthAtlas->At(relative);
+                        const auto sweni=sweniPage?SweniFrame().local(relative):Sweni::P{};
+                        const bool localMeadow=layout.meadow&&sweniPage&&std::hypot(sweni.x,sweni.z+35.)<260.;
+                        if(!geo.Grass()&&!localMeadow)continue;
+                        if(Lamar::population&&!localMeadow){
+                            static const LamarValley valley;
+                            const auto p=valley.Local(relative);
+                            if(std::abs(p.x)<26000.&&p.z> -750.&&p.z<Lamar::width+700.){
+                                dryField=true;
+                                prairieHeight=float(Lamar::PrairieHeight(p.x,p.z,BotanicalVariation::Field(float(p.x),float(p.z),Grass::CellSize,91u)));
+                            }
                         }
+                        if(localMeadow){
+                            // Let fringe roots reach dry ground even with a wet
+                            // centre. The exact bank test follows ground projection.
+                            dry=float(Sweni::dryWeight(sweni));dryField=dry>0.f;
+                            const float growth=BotanicalVariation::Field(float(sweni.x),float(sweni.z),Grass::CellSize,91u);
+                            prairieHeight=float(Sweni::grass(sweni,growth));
+                        }else if(sweniPage&&Sweni::bank(sweni)> -2.)continue;
+                        if(ReceptionHasCrops()){
+                            if(!KenogamiSurvey::InArea(relative)||geo.bank> -5.f)continue;
+                            if(KenoMode==KenoPass::Works){
+                                if(KenogamiSurvey::Works().Clearance(relative,1.))continue;
+                                if(!KenogamiSurvey::CropHeight(geo.land)&&!KenogamiSurvey::Meadow(geo))continue;
+                            }else if(!KenogamiSurvey::CropHeight(geo.land))continue;
+                            crop=geo.land;
+                        }
+                    }else if(FirstPlanetReception){
+                        const auto world=stock.body.center+PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
+                        if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+5.)continue;
                     }
-                    if(sweniPage&&geo.land==EarthCover::FieldDry){
-                        const auto q=SweniFrame().local(relative);
-                        dryField=std::hypot(q.x,q.z+35.)<260.;
-                        if(dryField)prairieHeight=float(Sweni::grass(q,random(seed,91u)));
-                    }
-                    if(sweniPage&&Sweni::bank(SweniFrame().local(relative))> -2.)continue;
-                    if(ReceptionHasCrops()){
-                        if(!KenogamiSurvey::InArea(relative)||geo.bank> -5.f)continue;
-                        if(KenoMode==KenoPass::Works){
-                            if(KenogamiSurvey::Works().Clearance(relative,1.))continue;
-                            if(!KenogamiSurvey::CropHeight(geo.land)&&!KenogamiSurvey::Meadow(geo))continue;
-                        }else if(!KenogamiSurvey::CropHeight(geo.land))continue;
-                        crop=geo.land;
-                    }
-                }else if(FirstPlanetReception){
-                    const auto world=stock.body.center+PlantStock::Global(WorldPoint{px,py,pz}-stock.body.center,face);
-                    if(ReceptionGrid::RoadDistance(world,stock.body)<ReceptionGrid::RoadHalf+5.)continue;
+                    // Keep the open glades tall and the understory below most shrub
+                    // crowns. The transition changes only height, never stand density.
+                    // This is a world-space habitat field, not a camera distance fade.
+                    constexpr float clearingHeight=1.68f,understoryHeight=.65f;
+                    const float forestWeight=FirstPlanetReception?0.f:std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
+                    const float coverHeight=KenogamiSurvey::CropHeight(crop);
+                    const float background=coverHeight>0.f?coverHeight:
+                        crop!=EarthCover::None?std::lerp(.22f,.69f,random(seed,0x42414e4bu)):
+                        FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
+                        forestWeight*forestWeight*(3.f-2.f*forestWeight));
+                    const float height=dryField?std::lerp(background,prairieHeight,dry):background;
+                    if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
+                    const float yaw=float(seed&3u)*XM_PIDIV2;
+                    const auto offset=RelativeTo({px,py,pz},anchor);
+                    const auto cover=uint32_t(dryField?EarthCover::FieldDry:crop);
+                    const auto attr=layout.meadow?MeadowAttribute(height,cover,dryField?dry:0.f):GrassAttribute(height,low,cover);
+                    plants.push_back({offset.x,offset.z,1.f,yaw,grassModel,id,0u,attr,offset.y});
                 }
-                // Keep the open glades tall and the understory below most shrub
-                // crowns. The transition changes only height, never stand density.
-                // This is a world-space habitat field, not a camera distance fade.
-                constexpr float clearingHeight=1.68f,understoryHeight=.65f;
-                const float forestWeight=std::clamp((densityAt({px,py,pz},face)-.15f)/.25f,0.f,1.f);
-                const float coverHeight=KenogamiSurvey::CropHeight(crop);
-                const float height=dryField?prairieHeight:coverHeight>0.f?coverHeight:
-                    crop!=EarthCover::None?std::lerp(.22f,.69f,random(seed,0x42414e4bu)):
-                    FirstPlanetReception?.15f:std::lerp(clearingHeight,understoryHeight,
-                    forestWeight*forestWeight*(3.f-2.f*forestWeight));
-                if(!FirstPlanetReception&&!allows(pos,coverRadius[6],face))continue;
-                const float yaw=float(seed&3u)*XM_PIDIV2;
-                const auto offset=RelativeTo({px,py,pz},anchor);
-                plants.push_back({offset.x,offset.z,1.f,yaw,
-                    grassModel,id,0u,GrassAttribute(height,low,dryField?uint32_t(EarthCover::FieldDry):uint32_t(crop)),offset.y});
             }
         }
         const auto& body=territory.Body();
         const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
+        PlanetSurface::ContactFacet facet{};
         for(auto& plant:plants){
             auto offset=PlantStock::Global({plant.x,plant.y,plant.z},face);
             // Keep creation cells, ordinals and habitat unchanged. Seat roots
@@ -303,7 +313,8 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             auto up=body.Up(page.origin+offset);
             if(FirstPlanetReception){
                 WorldPoint normal=up;
-                if(const auto contact=surface.RadialContact(page.origin+offset,nullptr,nullptr,&normal)){
+                const bool meadow=Grass::ActiveLayout().meadow&&plant.species==ContinentalTreeModels+6u;
+                if(const auto contact=surface.RadialContact(page.origin+offset,nullptr,nullptr,&normal,meadow?&facet:nullptr)){
                     offset=*contact-page.origin;
                     up=EarthFreeRoam()&&plant.species==ContinentalTreeModels+6u?normal:body.Up(*contact);
                 }
@@ -311,6 +322,34 @@ Population BuildPopulation(JobSystem& jobs,WorldPoint viewer,const SceneData& sc
             plant.x=float(offset.x);plant.y=float(offset.y);plant.z=float(offset.z);
             plant.pitch=float(std::asin(std::clamp(up.z,-1.,1.)));
             plant.roll=float(std::atan2(-up.x,up.y));
+        }
+        if(sweniPage&&Grass::ActiveLayout().meadow){
+            const auto& frame=SweniFrame();
+            const auto layout=Grass::ActiveLayout();
+            const Grass::Chart chart{stock,face};
+            std::erase_if(plants,[&](const Instance& plant){
+                if(plant.species!=ContinentalTreeModels+6u)return false;
+                const auto center=page.origin+WorldPoint{plant.x,plant.y,plant.z};
+                const auto relative=center-body.center;
+                const auto q=frame.local(relative);
+                // Reject distant supports using the analytic outer box of
+                // bank=-2, expanded by the two projected footprint columns.
+                const auto basis=Grass::Project(chart,center,InstanceOrientation(plant),plant.scale);
+                const double span=(basis.x.Length()+basis.z.Length())*layout.HalfExtent();
+                const double radius=Planet::Radius;
+                const double reach=span*(radius+q.norm())/(Sweni::Frame::dot(frame.up,relative)-span);
+                if(std::abs(q.x)>52.*(1.+2./16.)+reach||
+                   std::abs(q.z)>3.8+.91+(16.+1.65)*(1.+2./16.)+reach)return false;
+                Grass::Crushed excluded;
+                for(unsigned tuft=0;tuft<layout.Tufts();++tuft){
+                    const auto root=Grass::Root(tuft,layout);
+                    if(Sweni::bank(frame.local(relative+basis.x*root.x+basis.z*root.z))> -2.)
+                        excluded.set(tuft);
+                }
+                if(excluded.count()==layout.Tufts())return true;
+                if(excluded.any())page.grassExcluded.emplace(plant.id-base,excluded);
+                return false;
+            });
         }
         if(!std::is_sorted(plants.begin(),plants.end(),[](const Instance& a,const Instance& b){return a.id<b.id;}))
             Fail("Continental biology identity order");

@@ -1,5 +1,6 @@
 #pragma once
 #include "ForestPages.h"
+#include "GrassLayout.h"
 #include <optional>
 #include <tuple>
 
@@ -9,7 +10,7 @@ inline constexpr uint32_t PageArea=PageWidth*PageWidth;
 inline constexpr uint32_t FernStart=TreeSlotsPerCell*PageArea;
 inline constexpr uint32_t FruitStart=FernStart+FernSlotsPerCell*PageArea;
 inline constexpr uint32_t GrassStart=FruitStart+FruitSlotsPerCell*PageArea;
-inline constexpr uint32_t PageSlots=GrassStart+PageArea;
+inline constexpr uint32_t PageSlots=GrassStart+PageArea*Grass::Patches;
 static_assert(PageWidth%2==0);
 
 inline int PageAxis(int cell){return cell/PageWidth-int(cell%PageWidth<0);}

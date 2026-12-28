@@ -22,8 +22,8 @@ inline std::span<const Instance> ContinentalCellInstances(const Population& popu
     const auto first=PlantHandle(population,c,(fruit?FruitStart:0u)+count*LocalCell(c.x,c.z));
     return population.Range(first,count);
 }
-inline uint32_t ContinentalGrassId(const Population& p,TerritorialCatalog::Cell c){
-    return PlantHandle(p,c,GrassStart+LocalCell(c.x,c.z));
+inline uint32_t ContinentalGrassId(const Population& p,TerritorialCatalog::Cell c,unsigned patch=0){
+    return PlantHandle(p,c,GrassStart+Grass::ActiveLayout().Ordinal(LocalCell(c.x,c.z),patch));
 }
 inline Pose ContinentalPose(const Population& population,const Instance& plant){
     const auto a=population.OrientationOf(plant);
