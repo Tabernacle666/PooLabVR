@@ -189,11 +189,13 @@ class Launcher:
             return not self.active
         if key in ('usb-log','packaging','quit','edit'):
             return True
-        base = key.removeprefix('pull:')
+        base = key.removeprefix('pull:').removeprefix('compile:')
         branch = ws.FLAT if base in ('solo','split') else base
         state = self.states.get(branch)
         if not state or branch in self.busy:
             return False
+        if key.startswith('compile:'):
+            return state.needs_compile
         if key.startswith('pull:'):
             return bool(state.next_commit)
         return not (self.active and state.action == 'Jouer')
@@ -430,7 +432,8 @@ class Launcher:
             self.submit(lambda: ws.run_fairlady(lambda label: self.events.put((stage, label))), done)
             return
         pulling = key.startswith('pull:')
-        key = key.removeprefix('pull:')
+        compiling = key.startswith('compile:')
+        key = key.removeprefix('pull:').removeprefix('compile:')
         mode = key
         if mode in ('solo', 'split'):
             key = ws.FLAT
@@ -441,7 +444,7 @@ class Launcher:
         if self.scanning:
             self.touched.add(key)
         self.failures.pop(key, None)
-        action = 'Pull' if pulling else state.action
+        action = 'Pull' if pulling else 'Compiler' if compiling else state.action
         play = action == 'Jouer'
         choice = None
         if play:
@@ -460,8 +463,9 @@ class Launcher:
             if action in ('Installer', 'Pull'):
                 ws.advance(key, state)
             elif action in ('Compiler', 'Jouer'):
+                notify = self.flat_progress if key == ws.FLAT else lambda update: self.progress(key, update[0])
                 ws.execute(key, state, play, choice,
-                           lambda update: self.events.put((self.flat_progress, update)))
+                           lambda update: self.events.put((notify, update)))
             else:
                 raise RuntimeError(state.error)
             return ws.inspect(key, state.path, state.target)
@@ -472,8 +476,8 @@ class Launcher:
                 self.active = None
             if f.exception():
                 self.failures[key] = str(f.exception())
-                if isinstance(f.exception(), ws.InvalidBuild):
-                    self.states[key] = replace(state, action='Compiler')
+                if isinstance(f.exception(), ws.InvalidBuild) or action == 'Compiler':
+                    self.states[key] = replace(state, action='Compiler', built='')
                 self.status.config(text=f'Échec · {team(key)} · {str(f.exception())[-165:]}')
                 if play and key == ws.FLAT:
                     messagebox.showerror('OASIS · Flat', str(f.exception()), parent=self.root)
@@ -488,7 +492,7 @@ class Launcher:
                 self.status.config(text=f'{team(key)} · {action} terminé · {state.path}')
             self.reconcile(key)
             self.draw()
-        self.progress(key, action)
+        self.progress(key, 'Préparation…' if play and state.needs_compile else action)
         self.submit(work, done)
 
     def flat_progress(self, update):

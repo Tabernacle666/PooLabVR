@@ -51,7 +51,8 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual((state.behind, state.next_commit), (4-lag, expected))
             ws.advance(self.branch, state)
             state = self.inspect(tip)
-            self.assertEqual((state.head, state.action), (expected, 'Compiler'))
+            self.assertEqual((state.head, state.action, state.built), (expected, 'Jouer', self.start))
+            self.assertTrue(state.needs_compile)
         self.assertEqual((state.behind, state.next_commit), (0, ''))
 
     def test_merge(self):
@@ -143,3 +144,40 @@ class DashboardTest(unittest.TestCase):
             finish()
         result = ui.states[self.branch]
         self.assertEqual((result.head, result.next_commit, result.behind), (one, two, 1))
+
+    def test_play_old_build_after_pull_then_compile(self):
+        script = self.path / 'run.bat'
+        script.write_text('old')
+        self.git('add', script.name)
+        old = self.commit()
+        script.write_text('new')
+        self.git('add', script.name)
+        local = self.commit()
+        tip = self.commit()
+        self.git('reset','--hard',old)
+        exe = ws.binary(self.path)
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'old binary')
+        ws.identity(self.path).write_text(json.dumps(dict(revision=old, sha256=ws.digest(exe))))
+        ws.advance(self.branch, self.inspect(tip))
+        state = self.inspect(tip)
+        self.assertEqual((state.built,state.head,state.next_commit),(old,local,tip))
+        with ws.play_directory(self.branch,state) as session:
+            self.assertNotEqual(session,self.path)
+            self.assertEqual(ws.git(session,'branch','--show-current'),self.branch)
+            self.assertEqual(ws.git(session,'rev-parse','HEAD'),old)
+            self.assertEqual((session/'run.bat').read_text(),'old')
+            self.assertTrue(ws.binary(session).samefile(exe))
+            (session/'.oasis-local'/'log').write_text('test')
+            self.assertEqual(self.git('rev-parse','HEAD'),local)
+        self.assertFalse(session.exists())
+        self.assertEqual((self.path/'.oasis-local'/'log').read_text(),'test')
+        self.assertEqual(script.read_text(),'new')
+        self.assertEqual(exe.read_bytes(),b'old binary')
+        with patch.object(ws,'validate'), patch.object(ws.subprocess,'run',return_value=Mock(returncode=0)):
+            ws.execute(self.branch,state,False)
+        after = self.inspect(tip)
+        self.assertEqual((after.built,after.head,after.next_commit),(local,local,tip))
+        self.assertFalse(after.needs_compile)
+        with ws.play_directory(self.branch,after) as cwd:
+            self.assertEqual(cwd,self.path)

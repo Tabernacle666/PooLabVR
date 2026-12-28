@@ -204,3 +204,42 @@ class Screens(unittest.TestCase):
         self.a.parked.update(['team/moteur','team/faune'])
         self.paint()
         self.assertNotIn('rail-right',self.u.boxes)
+
+    def test_three_revisions(self):
+        from dataclasses import replace
+        key = 'team/planete'
+        for entry,owner,tab in [(key,key,0),('solo',ws.FLAT,2),('split',ws.FLAT,2)]:
+            self.u.tab = tab
+            self.u.selected[tab] = entry
+            self.a.states[owner] = replace(self.a.states[owner],built='c'*40,behind=1,next_commit='b'*40)
+            self.u.focus = None
+            self.paint()
+            self.assertEqual(self.u.rows[1],[entry,'compile:'+entry,'pull:'+entry])
+            self.press(4096)
+            self.a.invoke.assert_called_with(entry,1)
+            self.press(8,4096)
+            self.a.invoke.assert_called_with('compile:'+entry,1)
+            self.press(8,4096)
+            self.a.invoke.assert_called_with('pull:'+entry,1)
+            self.a.states[owner] = replace(self.a.states[owner],behind=0,next_commit='')
+            self.paint()
+            self.assertEqual(self.u.rows[1],[entry,'compile:'+entry])
+
+    def test_real_action_dispatch(self):
+        from dataclasses import replace
+        key = 'team/planete'
+        state = replace(self.a.states[key],built='c'*40)
+        for prefix,playing in [('',True),('compile:',False),('pull:',None)]:
+            self.a.states[key] = state
+            self.a.active = None
+            self.a.busy.clear()
+            self.a.status = Mock()
+            self.a.submit = lambda job,done: job()
+            with patch.object(ws,'execute') as execute, patch.object(ws,'advance') as advance, patch.object(ws,'inspect'):
+                launcher.Launcher.invoke(self.a,prefix+key)
+                if playing is None:
+                    advance.assert_called_once_with(key,state)
+                    execute.assert_not_called()
+                else:
+                    self.assertEqual(execute.call_args.args[:3],(key,state,playing))
+                    advance.assert_not_called()

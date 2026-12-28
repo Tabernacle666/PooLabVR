@@ -144,8 +144,20 @@ Les équipes VR sont classées par nombre de parties terminées avec succès sur
 avec priorité à Planète, Faune et Moteur en cas d’égalité puis ordre alphabétique. Le compteur démarre à zéro et reste dans dashboard.json.
 Le filtre Sans mandat dans Système suit le même classement.
 
-**Jouer** ou **Compiler** affiche le SHA court local. **Pull** affiche celui du
-prochain commit. Le retard indique le nombre de clics restants jusqu’à la dernière
+Trois commandes peuvent coexister, en VR comme en Flat.
+
+- **Jouer** affiche la révision du dernier exécutable identifié et vérifie son SHA-256.
+- **Compiler** affiche la révision des sources locales si elle diffère ou si le jeu
+  n’est pas encore compilé. Une compilation réussie remplace la version jouable.
+- **Pull** affiche le prochain commit à intégrer aux sources, sans recompiler.
+
+Si le binaire est plus ancien, Jouer prépare une copie locale temporaire de sa révision
+pour utiliser les scripts et ressources correspondants. Elle partage les objets Git,
+le dossier build et les données .oasis-local avec la copie de travail. Son extraction
+peut prendre du temps et de l’espace disque. Elle est supprimée à la fermeture du jeu.
+La branche de travail reste sur la révision choisie avec Pull.
+
+Le retard indique le nombre de clics restants jusqu’à la dernière
 révision connue. Une fusion compte pour un pas, en privilégiant le premier parent.
 F5 et la vérification périodique actualisent la cible. Chaque Pull recalcule le retard.
 On peut compiler et jouer entre deux Pull ou continuer à avancer sans compiler.

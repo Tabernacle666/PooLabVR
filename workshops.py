@@ -1,4 +1,5 @@
 """OASIS worktrees. No window calls here. All operations run on workers."""
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
@@ -187,6 +188,11 @@ class State:
     head: str = ''
     next_commit: str = ''
     signature: tuple = ()
+    built: str = ''
+
+    @property
+    def needs_compile(self):
+        return bool(self.built and self.head and self.built != self.head)
 
 
 def binary(path):
@@ -215,16 +221,20 @@ def build_signature(path):
     return info(identity(path)), info(binary(path))
 
 
-def ready(path, head, *, scanning=False):
+def built_revision(path, *, verify=False):
+    """Read the binary's own identity independently of the source checkout."""
     try:
         meta = json.loads(identity(path).read_text('utf-8-sig'))
-        if meta['revision'] != head or not binary(path).is_file():
-            return False
-        # A card is a preview. Never trust the preview to start a process.
-        checksum = meta['sha256'].lower()
-        return bool(re.fullmatch('[a-f0-9]{64}', checksum)) if scanning else checksum == digest(binary(path))
+        rev, checksum = meta['revision'].lower(), meta['sha256'].lower()
+        if not re.fullmatch('[a-f0-9]{40}', rev) or not binary(path).is_file():
+            return ''
+        if not re.fullmatch('[a-f0-9]{64}', checksum):
+            return ''
+        if verify and checksum != digest(binary(path)):
+            return ''
+        return rev
     except (OSError, KeyError, ValueError, TypeError, AttributeError):
-        return False
+        return ''
 
 
 def inspect(branch, path, target):
@@ -240,9 +250,10 @@ def inspect(branch, path, target):
 
 
 def describe(path, target, head, signature):
-    action = 'Jouer' if ready(path, head, scanning=True) else 'Compiler'
+    built = built_revision(path)
+    action = 'Jouer' if built else 'Compiler'
     if head == target:
-        return State(path, target, 0, action, head=head, signature=signature)
+        return State(path, target, 0, action, head=head, signature=signature, built=built)
     # The central repo already has the remote history, even for separate clones.
     # Count playable steps, keeping a merge and its side history together.
     span = head + '..' + target
@@ -258,7 +269,7 @@ def describe(path, target, head, signature):
     while current != head:
         steps.append(current)
         current = next(p for p in parents[current] if p == head or p in parents)
-    return State(path, target, len(steps), action, head=head, next_commit=steps[-1], signature=signature)
+    return State(path, target, len(steps), action, head=head, next_commit=steps[-1], signature=signature, built=built)
 
 
 def advance(branch, state):
@@ -355,6 +366,52 @@ class InvalidBuild(RuntimeError):
     pass
 
 
+def link_directory(source, dest):
+    if os.name == 'nt':
+        # NTFS junctions do not require Developer Mode or administrator rights.
+        import _winapi
+        _winapi.CreateJunction(str(source.resolve()), str(dest))
+    else:
+        dest.symlink_to(source, target_is_directory=True)
+
+
+@contextmanager
+def play_directory(branch, state):
+    path = state.path
+    if not state.built or built_revision(path, verify=True) != state.built:
+        raise InvalidBuild('Exécutable modifié · actualiser ou recompiler')
+    if state.built == state.head:
+        yield path
+        return
+    # RunSession checks both the named branch and HEAD. Keep the real checkout,
+    # index and refs untouched. The temporary clone borrows local Git objects.
+    git(path, 'merge-base', '--is-ancestor', state.built, state.head)
+    with tempfile.TemporaryDirectory(prefix='oasis-play-', dir=path.parent) as tmp:
+        session = Path(tmp)
+        git(session, 'clone', '--shared', '--no-checkout', '--single-branch',
+            '--branch', branch, '--', str(path), '.')
+        git(session, 'checkout', '-B', branch, state.built)
+        local = path / '.oasis-local'
+        local.mkdir(exist_ok=True)
+        # Link only generated directories. Never replace a tracked file.
+        links = []
+        try:
+            for name in ('build', '.oasis-local'):
+                dest = session / name
+                link_directory(path / name, dest)
+                links.append(dest)
+            validate(branch, state)
+            if build_signature(path) != state.signature:
+                raise InvalidBuild('Compilation modifiée pendant la préparation')
+            yield session
+        finally:
+            for dest in reversed(links):
+                if os.name == 'nt':
+                    dest.rmdir()
+                else:
+                    dest.unlink()
+
+
 def execute(branch, state, playing, choice=None, progress=None):
     validate(branch, state)
     path = state.path
@@ -362,8 +419,6 @@ def execute(branch, state, playing, choice=None, progress=None):
     for key in ('OASIS_COOP', 'OASIS_NEW_MATCH', 'OASIS_FLAT_CHOICE'):
         env.pop(key, None)
     if playing:
-        if not ready(path, state.head):
-            raise InvalidBuild('Exécutable à recompiler')
         if branch == FLAT:
             env['OASIS_FLAT_CHOICE'] = str(choice)
         script = 'run.bat'
@@ -373,11 +428,14 @@ def execute(branch, state, playing, choice=None, progress=None):
     log = ROOT / '.oasis-local' / (branch.removeprefix('team/') + '-' + script + '.log')
     log.parent.mkdir(exist_ok=True)
     command = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', script]
-    options = dict(cwd=path, env=env, stderr=subprocess.STDOUT, creationflags=FLAGS)
-    if playing and branch == FLAT:
-        return run_flat(command, options, path, log, progress)
-    with log.open('wb') as out:
-        result = subprocess.run(command, stdout=out, **options)
+    with (play_directory(branch, state) if playing else nullcontext(path)) as cwd:
+        options = dict(cwd=cwd, env=env, stderr=subprocess.STDOUT, creationflags=FLAGS)
+        if playing and branch == FLAT:
+            return run_flat(command, options, path, log, progress)
+        with log.open('wb') as out:
+            if playing and state.needs_compile and progress:
+                progress(('En jeu', None))
+            result = subprocess.run(command, stdout=out, **options)
     if result.returncode:
         raise RuntimeError(f"Échec {result.returncode} · {log}")
     if not playing:

@@ -637,8 +637,12 @@ class Dashboard:
         if state:
             detail = ('À jour' if state.behind == 0 else 'À installer' if state.behind is None
                       else f'{state.behind} commit{"s" if state.behind>1 else ""} en attente')
-            revision = state.head or state.target
+            revision = state.built or state.head or state.target
             actions.append((key,state.action,'#'+revision[:7],'▶' if state.action=='Jouer' else '↓'))
+            if state.needs_compile:
+                actions.append(('compile:'+key,'Compiler','#'+state.head[:7],'⚙'))
+                if state.behind == 0:
+                    detail = 'Sources à jour · Compilation disponible'
             if state.next_commit:
                 actions.append(('pull:'+key,'Pull','#'+state.next_commit[:7],'↓'))
             if state.error or a.failures.get(owner):
