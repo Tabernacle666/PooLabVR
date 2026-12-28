@@ -204,3 +204,15 @@ is flattened. Adjacent chart material transfer, airborne clod rendering,
 individual grass-root deformation and efficient settled block consolidation
 are not yet connected to this producer. Windows/OpenXR performance is not
 established by the portable smoke checks.
+
+## Panoramas de visite
+
+Les données de visits.bin sont découpées, rééchantillonnées sur une grille locale de 50 m, arrondies au mètre pour les hauteurs, et reclassées pour la couverture. Les bordures rejoignent le relief de l’atlas. Voir tools/bake_visit_sources.py et assets/earth/visits/index.csv.
+
+[Copernicus DEM GLO-30](https://registry.opendata.aws/copernicus-dem/)
+
+Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
+[Zanaga et al. (2022). ESA WorldCover 10 m 2021 v200](https://doi.org/10.5281/zenodo.7254221), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+© ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.

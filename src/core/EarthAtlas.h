@@ -48,6 +48,7 @@ struct EarthSample {
     float duneWeight{1.f};
     EarthFacies facies{};
     bool riverAxis{};
+    float proceduralWeight{1.f}; // measured DSM already contains ridges
     EarthBed Bed()const{
         switch(facies){
         case EarthFacies::Strand:return EarthBed::Strand;
@@ -87,7 +88,7 @@ class EarthAtlas {
             if(west==-180.&&east==180.)i=(i%int64_t(w)+int64_t(w))%int64_t(w);else i=std::clamp<int64_t>(i,0,w-1);
             return size_t(std::clamp<int64_t>(j,0,h-1))*w+size_t(i);
         }
-        EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
+        EarthSample At(EarthGeo::Coord c,bool resolveRiver=true,bool measured=false)const{
             const double x=(c.lon-west)*w/(east-west)-.5,y=(north-c.lat)*h/(north-south)-.5;
             const auto cell=Index(std::floor(x+.5),std::floor(y+.5));
             const auto raw=biomes[cell];
@@ -96,7 +97,7 @@ class EarthAtlas {
             const uint8_t b=river?16:uint8_t(raw&31);
             const double a=std::floor(x),d=std::floor(y),u=x-a,v=y-d;
             const auto z=[&](double i,double j){return float(heights[Index(i,j)]);};
-            EarthSample sample{b,b==0?0.f:std::lerp(std::lerp(z(a,d),z(a+1,d),float(u)),std::lerp(z(a,d+1),z(a+1,d+1),float(u)),float(v))};
+            EarthSample sample{b,!measured&&b==0?0.f:std::lerp(std::lerp(z(a,d),z(a+1,d),float(u)),std::lerp(z(a,d+1),z(a+1,d+1),float(u)),float(v))};
             sample.riverAxis=river;
             if(!river)sample.facies=EarthFacies((raw>>5)&3);
             if(sample.Desert()){
@@ -130,6 +131,72 @@ class EarthAtlas {
         }
     };
     Grid world_;std::vector<Grid> detail_;
+    std::vector<Grid> visits_;
+    // Latitude bins restrict the hot path to nearby charts. No allocations on lookup.
+    std::array<std::vector<unsigned>,180> bands_;
+    static int Band(double lat){return std::clamp(int(lat+90.),0,179);}
+    void LoadVisits(const std::filesystem::path& path){
+        if(!std::filesystem::exists(path))return;
+        std::ifstream in(path,std::ios::binary);
+        auto read=[&](auto& v){in.read(reinterpret_cast<char*>(&v),sizeof(v));};
+        char magic[8]{};uint32_t count=0;read(magic);read(count);
+        if(!in||std::string_view(magic,7)!="OASVIS1"||count>65535)throw std::runtime_error("Invalid visit archive");
+        for(unsigned i=0;i<count;++i){
+            auto& g=visits_.emplace_back();
+            read(g.w);read(g.h);read(g.west);read(g.south);read(g.east);read(g.north);
+            const auto n=size_t(g.w)*g.h;
+            if(!in||!n||n>100000000ull||!(g.west>=-180.&&g.west<g.east&&g.east<=180.&&
+                g.south>=-90.&&g.south<g.north&&g.north<=90.))throw std::runtime_error("Invalid visit chart");
+            g.biomes.resize(n);g.heights.resize(n);
+            in.read(reinterpret_cast<char*>(g.biomes.data()),std::streamsize(n));
+            in.read(reinterpret_cast<char*>(g.heights.data()),std::streamsize(n*sizeof(int16_t)));
+            if(!in||*std::max_element(g.biomes.begin(),g.biomes.end())>11)throw std::runtime_error("Invalid visit samples");
+            for(unsigned j=0;j<i;++j){
+                const auto& b=visits_[j];
+                if(g.west<b.east&&g.east>b.west&&g.south<b.north&&g.north>b.south)
+                    throw std::runtime_error("Overlapping visit charts must be co-baked");
+            }
+            for(int b=Band(g.south);b<=Band(g.north);++b)bands_[b].push_back(i);
+            Fingerprint(g);
+        }
+        if(in.peek()!=std::char_traits<char>::eof())throw std::runtime_error("Extra visit data");
+    }
+    EarthSample VisitAt(EarthGeo::Coord c,EarthSample base)const{
+        for(auto i:bands_[Band(c.lat)]){
+            const auto& g=visits_[i];
+            if(!g.Inside(c))continue;
+            const double dx=std::min(c.lon-g.west,g.east-c.lon)*std::cos((g.north+g.south)*.5*EarthGeo::Rad);
+            const double dy=std::min(c.lat-g.south,g.north-c.lat);
+            // One native world cell. Zero value and derivative of the correction
+            // on every exterior edge, also at corners, independent of residency.
+            const double t=std::clamp(std::min(dx,dy)*world_.h/180.,0.,1.);
+            const float weight=float(t*t*(3.-2.*t));
+            if(1.f-weight==1.f)return base; // identical float support at the chart boundary
+            auto d=g.At(c,false,true);
+            base.height=std::lerp(base.height,d.height,weight);
+            base.proceduralWeight=1.f-weight;
+            // WorldCover observations are categorical. Preserve the existing
+            // regional recipe when a class cannot identify its substrate.
+            if(!d.biome)return base;
+            auto assign=[&](uint8_t id){
+                base.biome=id;base.facies=EarthFacies::Native;base.riverAxis=false;
+            };
+            switch(d.biome){
+                case 1: if(!base.TreeWeight())assign(4);break; // canopy, no species data
+                case 2: case 4: case 5: case 6: // shrubs, crops, built, exposed
+                    if(base.Water()||base.Ice()||base.Grass())assign(10);
+                    break;
+                case 3: assign(8);break;
+                case 7: assign(15);break;
+                case 8: if(!base.Water())assign(d.height==0.f?0:16);break;
+                case 9: assign(9);break;
+                case 10: assign(14);break;
+                case 11: assign(11);break;
+            }
+            return base;
+        }
+        return base;
+    }
     EarthEnvironmentGrid environment_;
     MontrealDetail montreal_;
     void LoadCrust(const std::filesystem::path& path){
@@ -201,6 +268,7 @@ public:
         for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
         }
+        LoadVisits(dir/"visits.bin");
         fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
     double MaximumHeight()const{return std::max(maxHeight_,montreal_.MaximumHeight());}
@@ -226,6 +294,9 @@ public:
     }
 
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
+        return VisitAt(c,BaseAt(c,resolveRiver));
+    }
+    EarthSample BaseAt(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=world_.At(c,resolveRiver);
         for(const auto& g:detail_)if(g.Inside(c)){
             auto d=g.At(c);
@@ -298,6 +369,12 @@ public:
             return false;
         };
         if(intersects(world_))return true;
+        // Conservatively admit measured islands even in an old ocean cell.
+        for(int band=Band(c.lat-dlat);band<=Band(c.lat+dlat);++band)
+            for(auto index:bands_[band]){
+                const auto& g=visits_[index];
+                if(c.lat+dlat>=g.south&&c.lat-dlat<=g.north&&c.lon+dlon>=g.west&&c.lon-dlon<=g.east)return true;
+            }
         for(const auto& g:detail_)if(intersects(g))return true;
         // Montreal's measured island mask can override an atlas water pixel.
         if(vegetationOnly&&c.lat+dlat>=45.37&&c.lat-dlat<=45.74&&

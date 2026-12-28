@@ -46,7 +46,7 @@ struct PlanetSurface {
             const double a=n.x*.00235+n.y*.00133+n.z*.00182+drift;
             const double b=n.x*.00112-n.y*.00218+n.z*.00076+.4*drift;
             const double envelope=.83+.17*std::sin(n.x*.00047+n.y*.00032-n.z*.00068);
-            height+=SandAmplitude*sample.duneWeight*(envelope*(std::sin(a)+.18*std::sin(2.*a+.7))
+            height+=sample.proceduralWeight*SandAmplitude*sample.duneWeight*(envelope*(std::sin(a)+.18*std::sin(2.*a+.7))
                                                    +.35*std::sin(b));
         }else if(sample.Ice()){
             const auto n=body.Up(p)*Planet::Radius;
@@ -55,7 +55,7 @@ struct PlanetSurface {
             const double phase=n.x*.0107+n.y*.0083+n.z*.0131+warp;
             const double cross=n.x*.0051-n.y*.0097+n.z*.0043;
             const double envelope=.75+.25*std::sin(n.x*.0023+n.y*.0011-n.z*.0031);
-            height+=IceAmplitude*(envelope*(std::sin(phase)+.18*std::sin(2.*phase+.7))
+            height+=sample.proceduralWeight*IceAmplitude*(envelope*(std::sin(phase)+.18*std::sin(2.*phase+.7))
                                +.35*std::sin(cross));
         }
         return p+body.Up(p)*height;

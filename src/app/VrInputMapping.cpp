@@ -1,6 +1,7 @@
 #include "VrInputMapping.h"
 #include "XR.h"
 #include "EarthTourWindows.h"
+#include "EarthPanorama.h"
 #include <cstring>
 #include "SessionLaunch.h"
 #include "BuildingCampus.h"
@@ -159,8 +160,10 @@ void StandardVrInput::StartVisit(const Pose& raw){
     const auto& body=building_->Territory().Body();
     const auto head=solarPassage_.WorldHead();
     const auto found=site?cameras_.find(Tour::Key(*site)):cameras_.end();
-    const auto* saved=found==cameras_.end()?nullptr:&found->second;
-    const auto target=saved?saved->up:site?EarthGeo::Direction(site->lat,site->lon):body.Up(head);
+    Tour::Camera view{};
+    if(site)view=found!=cameras_.end()?found->second:Tour::Panorama(body,earthFlight_,*site,
+        [this](WorldPoint p){return EarthFloor(p);});
+    const auto target=site?view.up:body.Up(head);
     const double floor=site?EarthFloor(body.center+target*Planet::Radius):0.;
     if(!EarthInHand())solarPassage_.RebaseHeading(earthFlight_.CenterOn(PoseForwardRay(raw)));
     tour_.Start(body,head,earthFlight_,target,EarthGeo::LongitudeEast(site?site->lon:0.),
@@ -170,24 +173,17 @@ void StandardVrInput::StartVisit(const Pose& raw){
         const auto tangent=XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation();
         const auto right=TransformDirection({1,0,0},tangent);
         const auto forward=TransformDirection({0,0,1},tangent);
-        if(saved){
-            tour_.Restore(saved->forward,saved->pitch,std::max(earthFlight_.EyeHeight(),saved->altitude-floor),
-                {right.x,right.y,right.z},{forward.x,forward.y,forward.z});
-        }else{
-            const auto view=Tour::Scout(body,earthFlight_,target,EarthGeo::LongitudeEast(site->lon),
-                EarthGeo::Direction(site->lat+90.,site->lon),floor,site->widthMetres,
-                [this](WorldPoint p){return EarthFloor(p);});
-            tour_.Frame(view,{right.x,right.y,right.z},{forward.x,forward.y,forward.z});
-        }
+        tour_.Restore(view.forward,view.pitch,std::max(earthFlight_.EyeHeight(),view.altitude-floor),
+            {right.x,right.y,right.z},{forward.x,forward.y,forward.z});
     }
     if(!tour_.Moving()){
         solarPassage_.SetWorldHead(tour_.Advance(body,earthFlight_,0.));
         Tour::Narration::Say(selection_.Category().spoken);
     }
     char line[320];
-    std::snprintf(line,sizeof(line),"earth_tour group=%d slot=%d site=%s lat=%.6f lon=%.6f floor_m=%.2f range_m=%.2f\r\n",
+    std::snprintf(line,sizeof(line),"earth_tour group=%d slot=%d site=%s lat=%.6f lon=%.6f floor_m=%.2f camera_agl_m=%.2f\r\n",
         selection_.group+1,selection_.slot,site?site->title:"COSMOS",site?site->lat:0.,site?site->lon:0.,
-        floor,site?earthFlight_.TourClearance(site->widthMetres):earthFlight_.Fit());
+        floor,site?std::max(earthFlight_.EyeHeight(),view.altitude-floor):earthFlight_.Fit());
     DiagnosticLine(line);
 }
 

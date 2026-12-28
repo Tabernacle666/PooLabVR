@@ -91,6 +91,23 @@ private:
         for(double seam:{-180.,180.})if(b.west<seam&&b.east>seam)return Line{true,seam};
         const double shift=b.west>=180.?360.:b.east<=-180.?-360.:0.;
         b.west-=shift;b.east-=shift;
+        // Split measured label transitions in the same triangle as the original
+        // material cut. Unobserved cells still require the parent test below.
+        // The new labels are finer than the existing river subcells.
+        if(ResolveRiver(depth))
+        for(int band=EarthAtlas::Band(b.south);band<=EarthAtlas::Band(b.north);++band){
+            for(auto id:atlas.bands_[band]){
+                const auto& g=atlas.visits_[id];
+                if(b.west>=g.east||b.east<=g.west||b.south>=g.north||b.north<=g.south)continue;
+                if(auto label=Border(g,b,w>=h,x,y,false)){
+                    const double a=label->x?b.west:b.south,z=label->x?b.east:b.north;
+                    if(a<label->value&&label->value<z){
+                        if(label->x)label->value+=shift;
+                        return label;
+                    }
+                }
+            }
+        }
         const auto* grid=&atlas.world_;
         for(const auto& g:atlas.detail_){
             if(&g!=&atlas.detail_.front())break; // only Montreal overrides world classification
