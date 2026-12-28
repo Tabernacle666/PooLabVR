@@ -11,8 +11,16 @@ inline V cross(V a,V b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}
 inline float dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 inline V unit(V v){float l=sqrtf(dot(v,v));return l>0?v*(1/l):V{0,1,0};}
 struct Vertex {V p,c;float flex;};
+// Bound projected half-width, including shader wind, so two panels never
+// overlap from the centred seat. Each local frame faces the same observer.
+inline float halfWidth(const Trial& t,const Vertex& v){
+    float a=float(t.angle()*pi/180);
+    float z=t.distance()+v.p.z*cosf(a)-v.p.y*sinf(a);
+    return atan2f(fabsf(v.p.x)+v.flex*.16f*1.43f,z-v.flex*.05f*1.43f);
+}
 struct Scene {
     std::vector<Vertex> mesh;
+    size_t topVertices{},groundVertices{};
     void face(V a,V b,V c,V albedo,float bend=0){
         V n=unit(cross(b-a,c-a));if(n.y<0)n=n*(-1);
         float sun=std::max(0.f,dot(n,unit({-.65f,.7f,-.38f})));
@@ -51,11 +59,13 @@ struct Scene {
             face(a,b,c,color);face(c,b,e,color);
         }
 
+        topVertices=mesh.size();
         for(int edge=0;edge<4;++edge)for(int x=0;x<10;++x){
             auto border=[&](int i){return edge<2?ground(float(i),float(10*edge)):ground(float(10*(edge-2)),float(i));};
             V a=border(x),b=border(x+1),c={a.x,base,a.z},d={b.x,base,b.z};
             face(a,b,c,{.25f,.125f,.07f});face(b,c,d,{.25f,.125f,.07f});
         }
+        groundVertices=mesh.size();
         if(!t.cover())return;
         // Irregular tufts with a continuous height envelope, no cell boundaries.
         for(int i=0;i<10*10*32;++i){

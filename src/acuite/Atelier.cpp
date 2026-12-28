@@ -1,4 +1,5 @@
 #include "Rendu.h"
+#include "Visibility.h"
 #include <xinput.h>
 #include <mmsystem.h>
 #include <shellapi.h>
@@ -51,11 +52,14 @@ struct Session {
     Answer current{};
     fs::path file;
     std::string display;
-    enum Stage{Welcome,Watch,Decide,Paused,Thanks} stage=Welcome,beforePause=Welcome;
+    enum Stage{Welcome,Compare,Decide,Paused,Thanks} stage=Welcome,beforePause=Welcome;
     bool dirty=true,done=false,started=false;
     unsigned held{};
     XrTime last{};
     double elapsed{};
+    float focal{};
+    int shown{};
+    bool bothSeen{};
     XMMATRIX anchor=XMMatrixIdentity();
     Renderer& r;
     explicit Session(Renderer& renderer):r(renderer){
@@ -85,20 +89,21 @@ struct Session {
     void open(){
         speak(-1);
         if(!started)return;
+        for(auto& answer:study.log)visibility(answer,focal);
         save();
         if(INT_PTR(ShellExecuteW(nullptr,L"open",file.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
             MessageBoxW(nullptr,file.c_str(),L"Bilan enregistré",MB_OK);
     }
     void panel(){
-        if(!dirty||stage==Watch)return;
+        if(!dirty||stage==Compare)return;
         dirty=false;
         auto count=std::to_wstring(study.log.size());
-        if(stage==Welcome)r.art.paint(L"Perception du relief",L"Regarde les deux passages. Le terrain a-t-il changé ?",
+        if(stage==Welcome)r.art.paint(L"Perception du relief   ·   24 paysages",L"Côte à côte ou en alternance, vois-tu une différence ?",
             L"A  Commencer    ·    Menu  Pause     ·     Y  Réécouter",0,false);
         if(stage==Paused)r.art.paint(L"Pause   ·   "+count+L" réponses",L"A  Continuer      ·      B  Terminer et ouvrir le bilan",
             L"X  Recentrer     ·     Y  Réécouter",0,false);
         if(stage==Thanks)r.art.paint(L"Merci !",count+L" réponses enregistrées",L"Ton bilan va s’ouvrir sur le PC.",0,false);
-        if(stage==Decide)r.art.paint(L"Le relief a-t-il changé ?",L"Essai "+std::to_wstring(study.log.size()+1)+
+        if(stage==Decide)r.art.paint(L"La forme du sol est-elle différente ?",L"Essai "+std::to_wstring(study.log.size()+1)+L" / 24"+
             (current.reply==Pending?L"   ·   Prends ton temps":L"   ·   Suivant pour confirmer"),
             L"← / clic G   Précédent       → / clic D   Suivant       Menu   Pause",current.reply,true);
         r.updatePanel();
@@ -106,9 +111,21 @@ struct Session {
     void enter(Stage s,int voice){
         stage=s;dirty=true;elapsed=0;speak(voice);
     }
-    int prompt()const{return 1+int(study.log.size()%3);}
+    int prompt()const{
+        return current.trial.side()?(study.log.size()%2?3:1):(study.log.size()%2?7:2);
+    }
+    void compare(bool voice){
+        shown=0;bothSeen=current.trial.side();
+        enter(Compare,voice?prompt():-1);
+    }
     void load(Answer a){
-        current=a;r.scenes(a.trial);enter(Watch,-1);
+        current=a;r.scenes(a.trial);
+        // Guide the first two encounters with each format. Y brings back the
+        // spoken question whenever wanted, without spending another question.
+        auto previous=std::count_if(study.log.begin(),study.log.end(),[&](auto& entry){
+            return entry.trial.side()==a.trial.side();
+        });
+        compare(previous<2);
     }
     void center(const OASIS::XRFrame& f){
         auto m=OASIS::Matrix(f.input.head);
@@ -119,14 +136,15 @@ struct Session {
         if(stage==Thanks)return;
         if((k&Centre)||(stage==Paused&&(k&Doute))){
             center(f);
-            if(stage==Watch||stage==Decide){++current.restarts;enter(Watch,-1);}
+            if(stage==Compare||stage==Decide){++current.restarts;compare(false);}
             return;
         }
         if(stage==Paused){
             if(k&Non)enter(Thanks,6);
             else if(k&(Menu|Oui|Suite)){
-                if(beforePause==Watch)++current.replays;
-                enter(beforePause,beforePause==Welcome?0:beforePause==Decide?prompt():-1);
+                if(beforePause==Compare){++current.restarts;compare(false);}
+                else if(beforePause==Decide)enter(Decide,-1);
+                else enter(Welcome,0);
             }
             else if(k&Encore)speak(4);
             return;
@@ -141,10 +159,16 @@ struct Session {
             auto a=study.log.back();study.log.pop_back();save();
             ++a.replays;load(a);return;
         }
-        if(k&Encore){++current.replays;enter(Watch,5);return;}
+        if(k&Encore){++current.replays;compare(true);return;}
+        if(stage==Compare){
+            if(!bothSeen||!(k&(Oui|Non|Doute|Suite)))return;
+            enter(Decide,-1);
+            if(k&Suite)return;
+        }
         if(stage!=Decide)return;
         auto reply=(k&Oui)?Yes:(k&Non)?No:(k&Doute)?Unsure:Pending;
         if(reply!=Pending){
+            if(current.decisionSeconds<0)current.decisionSeconds=current.seconds;
             if(current.reply!=Pending&&current.reply!=reply)++current.edits;
             current.reply=reply;dirty=true;
         }else if((k&Suite)&&current.reply!=Pending){
@@ -153,10 +177,8 @@ struct Session {
         }
     }
     void observe(const OASIS::XRFrame& f,double dt){
-        const auto world=XMMatrixRotationX(-XMConvertToRadians(current.trial.angle()))*
-            XMMatrixTranslation(0,0,current.trial.distance())*XMMatrixRotationX(-XMConvertToRadians(4))*anchor;
-        auto inv=XMMatrixInverse(nullptr,world);
-        for(unsigned i=0;i<f.viewCount;++i){
+        for(unsigned i=0;i<f.viewCount;++i)for(int j=0;j<(current.trial.side()?2:1);++j){
+            auto inv=XMMatrixInverse(nullptr,r.placement(anchor,current.trial,j));
             auto p=XMVector3TransformCoord(XMLoadFloat3(&f.eyes[i]),inv);
             double d=XMVectorGetX(XMVector3Length(p));
             if(d<=0)continue;
@@ -175,41 +197,40 @@ struct Session {
             suspend();
             if(!started)center(f);
             // Submit a neutral stereo image while waiting for OpenXR focus.
-            r.draw(xr,f,anchor,current.trial,-1,0,0,0,false);return;
+            r.draw(xr,f,anchor,current.trial,-1,0,false);return;
         }
         unsigned b=buttons(in);
         if(!last){
             held=b;
             if(!started){
                 center(f);started=true;
+                auto& eye=f.fov[0];
+                focal=float(xr.Width())/(tanf(eye.angleRight)-tanf(eye.angleLeft));
                 std::ostringstream meta;
                 meta<<"OpenXR par œil "<<xr.Width()<<" × "<<xr.Height()<<"   cible "<<f.headsetTargetHz
-                    <<" Hz   écartement rendu "<<f.immersionObservation.renderedMm<<" mm\n";
+                    <<" Hz   focale de diagnostic "<<focal<<" px   écartement rendu "<<f.immersionObservation.renderedMm<<" mm\n";
                 display=meta.str();save();
-            }else if(stage==Watch)++current.restarts;
-            enter(stage,stage==Welcome?0:stage==Paused?4:stage==Decide?prompt():stage==Thanks?6:-1);
+            }else if(stage==Compare)++current.restarts;
+            if(stage==Compare)compare(false);
+            else enter(stage,stage==Welcome?0:stage==Paused?4:stage==Thanks?6:-1);
         }
         double dt=last?(f.displayTime-last)*1e-9:0;
         last=f.displayTime;elapsed+=dt;
-        if(stage==Watch||stage==Decide)current.seconds+=dt;
+        if(stage==Compare||stage==Decide)current.seconds+=dt;
         handle(b&~held,f);held=b;
-        int view=-1;float time=0,alpha=0,yaw=0;
-        if(stage==Watch){
-            constexpr double length=3,interval=.45,fade=.24;
-            double clock=elapsed-interval;
-            if(clock>=2*length+interval)enter(Decide,prompt());
-            else if(clock>=0){
-                view=clock>=length+interval;
-                double local=clock-view*(length+interval);
-                if(local<length){
-                    time=float(local);alpha=float(std::min({1.,local/fade,(length-local)/fade}));
-                    if(current.trial.motion)yaw=XMConvertToRadians(-9.f*float(cos(pi*local/length)));
-                    observe(f,dt);
-                }
-            }
+        int view=-1;
+        // Same total viewing time as the first protocol. The original
+        // response card has its own stage, never composed over either mesh.
+        constexpr double interval=1.5;
+        if(stage==Compare&&elapsed>=4*interval)enter(Decide,-1);
+        if(stage==Compare){
+            int now=current.trial.side()?0:int(fmod(elapsed,2*interval)>=interval);
+            if(now!=shown){++current.switches;bothSeen=true;shown=now;}
+            view=shown;
+            observe(f,dt);
         }
         if(stage==Thanks&&elapsed>=7.2)done=true;
-        panel();r.draw(xr,f,anchor,current.trial,view,time,alpha,yaw,stage!=Watch);
+        panel();r.draw(xr,f,anchor,current.trial,view,float(elapsed),stage!=Compare);
     }
 };
 int run(){

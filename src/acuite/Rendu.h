@@ -181,16 +181,25 @@ struct Renderer {
         void* dst=nullptr;D3D12_RANGE range{};
         Hr(resource->Map(0,&range,&dst),"Upload");std::memcpy(dst,bytes,len);resource->Unmap(0,nullptr);
     }
+    float spread{};
+    XMMATRIX placement(const XMMATRIX& anchor,const Trial& t,int part)const{
+        return XMMatrixRotationX(-XMConvertToRadians(t.angle()))*
+               XMMatrixTranslation(0,0,t.distance())*XMMatrixRotationY(part?spread:-spread)*
+               XMMatrixRotationX(-XMConvertToRadians(4))*anchor;
+    }
     void scenes(const Trial& t){
+        spread=0;
         Pair pair(t);
         for(int j=0;j<2;++j){
             Scene scene((j!=0)!=t.reverse?pair.alt:pair.ref,t,pair.base());
+            if(t.side())for(auto& vertex:scene.mesh)
+                spread=std::max(spread,halfWidth(t,vertex)+XMConvertToRadians(1));
             sizes[j]=unsigned(scene.mesh.size());
             upload(meshes[j],scene.mesh.data(),sizes[j]*sizeof(Vertex));
         }
     }
     void updatePanel(){upload(panel,art.bits,Panel::w*Panel::h*4);}
-    void draw(OASIS::XR& xr,OASIS::XRFrame& f,const XMMATRIX& anchor,const Trial& t,int view,float time,float alpha,float yaw,bool centre){
+    void draw(OASIS::XR& xr,OASIS::XRFrame& f,const XMMATRIX& anchor,const Trial& t,int view,float time,bool showPanel){
         Hr(allocator->Reset(),"Reset");Hr(list->Reset(allocator.Get(),pipeline.Get()),"Reset commands");
         list->SetGraphicsRootSignature(root.Get());list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         D3D12_VIEWPORT vp{0,0,float(xr.Width()),float(xr.Height()),0,1};
@@ -207,9 +216,7 @@ struct Renderer {
             barrier(xr.Depths()[f.depth].texture,D3D12_RESOURCE_STATE_DEPTH_WRITE,end);
         };
         states(false);
-        auto surface=XMMatrixRotationY(yaw)*XMMatrixRotationX(-XMConvertToRadians(t.angle()))*
-            XMMatrixTranslation(0,0,t.distance())*XMMatrixRotationX(-XMConvertToRadians(4))*anchor;
-        auto card=XMMatrixTranslation(0,0,1.76f)*XMMatrixRotationX(0.f)*anchor;
+        auto card=XMMatrixTranslation(0,0,1.76f)*anchor;
         for(UINT i=0;i<f.viewCount;++i){
             auto c=handle(rtv,f.color*xr.ViewCount()+i),z=handle(dsv,f.depth*xr.ViewCount()+i);
             list->OMSetRenderTargets(1,&c,FALSE,&z);list->ClearRenderTargetView(c,sand,0,nullptr);
@@ -217,12 +224,14 @@ struct Renderer {
             auto paint=[&](const XMMATRIX& m,ID3D12Resource* r,UINT n,bool ui){
                 struct {XMFLOAT4X4 matrix;float seconds,opacity,isPanel,pad;} data{};
                 XMStoreFloat4x4(&data.matrix,m*XMLoadFloat4x4(&f.vp[i]));
-                data.seconds=time;data.opacity=alpha;data.isPanel=ui?1.f:0.f;
+                data.seconds=time;data.opacity=1;data.isPanel=ui?1.f:0.f;
                 list->SetGraphicsRoot32BitConstants(0,20,&data,0);
                 list->SetGraphicsRootShaderResourceView(1,r->GetGPUVirtualAddress());list->DrawInstanced(n,1,0,0);
             };
-            if(view>=0&&alpha>0)paint(surface,meshes[view].Get(),sizes[view],false);
-            if(centre)paint(card,panel.Get(),6,true);
+            if(view>=0)for(int j=0;j<2;++j){
+                if(t.side()||j==view)paint(placement(anchor,t,j),meshes[j].Get(),sizes[j],false);
+            }
+            if(showPanel&&view<0)paint(card,panel.Get(),6,true);
         }
         states(true);Hr(list->Close(),"Close");
         ID3D12CommandList* work[]={list.Get()};queue->ExecuteCommandLists(1,work);

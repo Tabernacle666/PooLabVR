@@ -3,86 +3,73 @@ namespace Relief {
 std::string Study::report(bool complete)const{
     std::ostringstream f;
     f<<std::fixed<<std::setprecision(3);
-    f<<"OASIS   /   Perception du relief   /   protocole 1\n"
-     <<(complete?"Séance terminée":"Séance partielle")<<"   ·   "<<log.size()<<" réponses   ·   graine "<<seed<<"\n"
-     <<"Carrés de 10 × 10 m, relevés USGS 3DEP au pas de 1 m. Bordure conservée.\n"
-     <<"Le test mesure la détection visuelle en VR. Les résultats ne valident ni les contacts ni le drainage.\n"
-     <<"Les seuils sont des observations individuelles. Une limite extérieure à la gamme reste inconnue.\n\n";
-    struct Count {int same{},falseYes{},doubt{},pos{},noticed{},repeat{},match{},other{},stable{},motion{},unchanged{},yes[2]{},n[2]{};};
-    auto summarize=[&](int c){
-        Count n;
+    f<<"OASIS   /   Perception du relief   /   protocole 2\n"
+     <<(complete?"Séance terminée":"Séance partielle")<<"   ·   "<<log.size()<<"/"<<questions
+     <<" réponses   ·   graine "<<seed<<"\n"
+     <<"Chaque essai utilise une parcelle distincte de 10 × 10 m. Pas de 1 m, USGS 3DEP.\n"
+     <<"La question porte sur une différence de forme. Non = différence non perçue.\n"
+     <<"Mutualisation intégrale de l’intérieur = 40 points de bord gardés, aucune correction locale sur les 81 autres.\n"
+     <<"Le motif commun peut être tourné, réfléchi et mis à l’échelle. Bords seuls = interpolation sans motif.\n"
+     <<"Les nombres décrivent cet échantillon adaptatif. Ils ne prédisent ni des octets ni un taux mondial.\n";
+    auto summary=[&](int cover,int mode,int distance=0){
+        int replies[4]{},shared[4]{},nulls[4]{},order[2]{},hits[2]{};
         for(auto& a:log){
-            auto t=a.trial;
-            if(c>=0&&c!=t.cell)continue;
-            if(t.repeatOf>=0){
-                auto& original=log[t.repeatOf];
-                bool equal=a.reply==original.reply;
-                if(original.trial.patch!=t.patch){++n.other;n.stable+=equal;}
-                else if(original.trial.motion!=t.motion){++n.motion;n.unchanged+=equal;}
-                else{++n.repeat;n.match+=equal;}
-            }
-            else if(t.kind==Same){++n.same;n.falseYes+=a.reply==Yes;n.doubt+=a.reply==Unsure;}
-            else if(t.kind==Positive){++n.pos;n.noticed+=a.reply==Yes;}
-            else{++n.n[t.reverse];n.yes[t.reverse]+=a.reply==Yes;}
+            auto& t=a.trial;
+            if(distance&&int(t.distance())!=distance)continue;
+            if((cover>=0&&t.cover()!=cover)||(mode>=0&&t.side()!=bool(mode)))continue;
+            if(t.kind==Same){++nulls[a.reply];continue;}
+            ++replies[a.reply];++order[t.reverse];hits[t.reverse]+=a.reply==Yes;
+            if(t.shared())++shared[a.reply];
         }
-        f<<"Faux oui "<<n.falseYes<<"/"<<n.same<<" (hésitations sur identiques "<<n.doubt
-         <<")   |   témoin détecté "<<n.noticed<<"/"<<n.pos<<"   |   réponse stable après inversion "<<n.match<<"/"<<n.repeat
-         <<"\nStabilité avec ou sans rotation "<<n.unchanged<<"/"<<n.motion
-         <<"   |   même réponse sur une autre parcelle "<<n.stable<<"/"<<n.other
-         <<"   |   oui avec original en premier "<<n.yes[0]<<"/"<<n.n[0]<<" ou en second "<<n.yes[1]<<"/"<<n.n[1]<<"\n";
+        auto counts=[&](int* n){
+            int total=n[Yes]+n[Unsure]+n[No];
+            if(total)f<<n[No]<<" non, "<<n[Unsure]<<" hésitation(s), "<<n[Yes]<<" oui";
+            else f<<"aucun essai";
+        };
+        f<<"\n"<<(cover<0?"Ensemble":coverNames[cover])<<"   ·   "<<(mode<0?"deux présentations":modes[mode])<<(distance?"   ·   "+std::to_string(distance)+" m":"")
+         <<"\n  Modifications réelles     ";counts(replies);
+        f<<"\n  Dont intérieur mutualisé  ";counts(shared);
+        f<<"\n  Paires identiques         ";counts(nulls);
+        if(mode>=0&&order[0]&&order[1])f<<"\n  Détections selon la place de l’original   "
+            <<(mode?"gauche ":"premier ")<<hits[0]<<"/"<<order[0]<<"   "
+            <<(mode?"droite ":"second ")<<hits[1]<<"/"<<order[1];
+        f<<"\n";
     };
-    summarize(-1);
-    f<<"Une fraction avec dénominateur nul est sans observation. Les deux ordres peuvent avoir des difficultés différentes.\n"
-     <<"Niveaux du dictionnaire en nombre de corrections exactes sur 81, du plus fidèle au plus simplifié.\n";
-    for(int i:keep)f<<i<<" ";
-    f<<"\nDéplacements latéraux nominaux au centre en cm\n";
-    for(float m:moves)f<<m*100<<" ";
-    f<<"\n\nCONDITIONS   /   niveaux de 1 à 7, du plus discret au plus marqué\n";
-    f<<"Les répétitions et essais de transfert sont exclus des seuils. Une réponse isolée reste à confirmer.\n";
-    for(int c=0;c<cells;++c){
-        Trial q{};q.cell=c;
-        f<<"\n"<<coverNames[q.cover()]<<"   "<<int(q.distance())<<" m   "<<int(q.angle())<<"°\n";summarize(c);
-        for(auto k:{Dictionary,Displace}){
-            std::array<Reply,grades> observed{};
-            for(auto& a:log)if(a.trial.cell==c&&a.trial.kind==k&&a.trial.repeatOf<0)observed[a.trial.level]=a.reply;
-            f<<kinds[k]<<"  ";
-            bool inconsistent=false;int last=0;
-            for(int i=0;i<grades;++i)if(observed[i]){
-                f<<i+1<<"="<<labels[observed[i]]<<"  ";
-                inconsistent|=last>observed[i];last=observed[i];
-            }
-            if(!last)f<<"aucun essai";
-            else{
-                int invisible=-1,doubt=-1,visible=-1;
-                for(int i=0;i<grades;++i){
-                    if(observed[i]==No)invisible=i;
-                    if(observed[i]==Unsure&&doubt<0)doubt=i;
-                    if(observed[i]==Yes&&visible<0)visible=i;
-                }
-                auto describe=[&](int i){
-                    if(i<0)f<<"non observé";
-                    else if(k==Dictionary)f<<keep[i]<<" corrections";
-                    else f<<moves[i]*100<<" cm";
-                };
-                f<<"\n  Dernier non = ";describe(invisible);
-                f<<"   premier doute = ";describe(doubt);
-                f<<"   premier oui = ";describe(visible);
-            }
-            if(inconsistent)f<<"   ordre des réponses contradictoire";
-            f<<"\n";
-        }
+    summary(-1,-1);summary(-1,1,30);summary(-1,0,30);summary(-1,0,12);
+    for(int c=0;c<covers;++c)summary(c,-1);
+    f<<"\nCANDIDATS À REVÉRIFIER   /   différence non perçue, sans correction intérieure\n";
+    int candidates=0;
+    for(size_t i=0;i<log.size();++i){
+        auto& a=log[i];auto& t=a.trial;
+        if(a.reply!=No||!t.shared())continue;
+        ++candidates;Pair p(t);
+        f<<"#"<<i+1<<"  "<<coverNames[t.cover()]<<"  "<<modes[t.side()]<<"  "<<kinds[t.kind]
+         <<"  "<<int(t.distance())<<" m  "<<int(t.angle())<<"°  max "<<100*p.peak
+         <<" cm  normales RMS "<<p.normalRms<<"°";
+        if(a.exposed>=0)f<<"  sol apparent "<<std::lround(a.exposed)<<" %";
+        if(a.gaps||a.restarts)f<<"  (cadence ou reprise à vérifier)";
+        f<<"\n";
     }
-    f<<"\nDÉTAILS   /   unité des écarts verticaux = cm, normales = degrés, temps = secondes\n";
-    f<<"essai;milieu;distance_m;angle_deg;parcelle;site;UTM_N;est;nord;alt_centre;type;niveau;code;gain_mm;corrections;decalage_cm;rms_cm;max_cm;normale_rms;normale_max;original_second;rotation;reprise_de;réponse;relectures;recentrages_ou_reprises_XR;modifications;temps_actif;distance_min;distance_max;angle_min;angle_max;images;écarts_cadence\n";
+    if(!candidates)f<<"Aucun candidat observé.\n";
+    f<<"Ne pas extrapoler aux contacts, au drainage, aux routes ni aux déformations du sol.\n"
+     <<"Les angles de déplacement projeté sont des approximations au centre, en minutes d’arc.\n"
+     <<"Sol apparent = part du sol de référence visible après végétation, depuis le centre, au début du vent.\n"
+     <<"RMS apparent = erreur verticale sur ces pixels du sol. Estimation géométrique, sans suivi du regard. -1 = indisponible.\n"
+     <<"Les témoins identiques sont exclus des modifications. Les présentations utilisent des parcelles distinctes.\n"
+     <<"Les répartitions gauche/droite et premier/second ne suffisent pas pour isoler un biais.\n\n"
+     <<"essai;milieu;présentation;distance_m;angle_deg;parcelle;site;UTM_N;est;nord;alt_centre;type;code;gain_mm;corrections;sonde_sans_correction;"
+     <<"rms_cm;max_cm;normale_rms_deg;normale_max_deg;projection_arcmin;sol_apparent_pct;rms_apparent_cm;original;réponse;relectures;reprises;modifications;"
+     <<"premier_choix_s;temps_actif_s;alternances;distance_min;distance_max;angle_min;angle_max;images;écarts_cadence\n";
     int i=0;
     for(auto& a:log){
         auto t=a.trial;Pair p(t);auto& m=patches[t.patch];
-        f<<++i<<';'<<coverNames[t.cover()]<<';'<<t.distance()<<';'<<t.angle()<<';'<<t.patch<<';'<<m.site<<';'
-         <<m.zone<<';'<<m.easting<<';'<<m.northing<<';'<<m.elevation<<';'<<kinds[t.kind]<<';'<<(t.kind<Same?t.level+1:0)<<';'
-         <<p.code<<';'<<p.gainMm<<';'<<(t.kind==Dictionary?keep[t.level]:-1)<<';'<<p.displacement*100<<';'
-         <<p.rms*100<<';'<<p.peak*100<<';'<<p.normalRms<<';'<<p.normalMax<<';'<<t.reverse<<';'<<t.motion<<';'<<t.repeatOf+1
-         <<';'<<labels[a.reply]<<';'<<a.replays<<';'<<a.restarts<<';'<<a.edits<<';'<<a.seconds<<';'<<a.nearEye<<';'
-         <<a.farEye<<';'<<a.lowAngle<<';'<<a.highAngle<<';'<<a.frames<<';'<<a.gaps<<"\n";
+        f<<++i<<';'<<coverNames[t.cover()]<<';'<<modes[t.side()]<<';'<<t.distance()<<';'<<t.angle()<<';'
+         <<t.patch<<';'<<m.site<<';'<<m.zone<<';'<<m.easting<<';'<<m.northing<<';'<<m.elevation<<';'
+         <<kinds[t.kind]<<';'<<p.code<<';'<<p.gainMm<<';'<<(t.kind==Same?-1:t.preserve)<<';'<<t.probe<<';'
+         <<p.rms*100<<';'<<p.peak*100<<';'<<p.normalRms<<';'<<p.normalMax<<';'<<Cues::of(t,p).arcmin<<';'<<a.exposed<<';'<<a.exposedError<<';'
+         <<(t.kind==Same?"identiques":t.side()?(t.reverse?"droite":"gauche"):(t.reverse?"second":"premier"))<<';'
+         <<labels[a.reply]<<';'<<a.replays<<';'<<a.restarts<<';'<<a.edits<<';'<<a.decisionSeconds<<';'<<a.seconds
+         <<';'<<a.switches<<';'<<a.nearEye<<';'<<a.farEye<<';'<<a.lowAngle<<';'<<a.highAngle<<';'<<a.frames<<';'<<a.gaps<<"\n";
     }
     return f.str();
 }
