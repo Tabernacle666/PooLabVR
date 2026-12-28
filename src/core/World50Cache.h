@@ -57,7 +57,7 @@ public:
 #endif
     }
     static constexpr size_t Entry=12;
-    const WorldPixels& Get(const uint8_t* index,size_t length,unsigned w,unsigned h,unsigned x,unsigned y){
+    const WorldPixels& Get(const uint8_t* index,size_t length,unsigned w,unsigned h,unsigned x,unsigned y,bool pyramid){
         const unsigned nx=(w+WorldBlock-1)/WorldBlock,ny=(h+WorldBlock-1)/WorldBlock;
         const auto header=index+Entry*((y/WorldBlock)*nx+x/WorldBlock);
         struct Hot {uint64_t id{};const uint8_t* key{};Pixels pixels;};
@@ -74,8 +74,9 @@ public:
                 throw std::runtime_error("Invalid World50 block");
             Reclaim();
             Pixels pixels(new WorldPixels);
-            DecodeWorldGPU(index+pos,a,b,std::min(WorldBlock,w-x/WorldBlock*WorldBlock),
-                           std::min(WorldBlock,h-y/WorldBlock*WorldBlock),*pixels);
+            if(pyramid&&(a<2||index[pos]>=17*8))throw std::runtime_error("Invalid World50 Z3 header");
+            DecodeWorldGPU(index+pos+unsigned(pyramid),a-unsigned(pyramid),b,std::min(WorldBlock,w-x/WorldBlock*WorldBlock),
+                           std::min(WorldBlock,h-y/WorldBlock*WorldBlock),*pixels,pyramid?index[pos]:WorldLegacy);
             age_.push_front(header);
             it=decoded_.emplace(header,Item{pixels,age_.begin()}).first;
         }else age_.splice(age_.begin(),age_,it->second.position);

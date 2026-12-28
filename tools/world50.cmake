@@ -18,11 +18,25 @@ world50_sdk(W50_NV
     "https://files.pythonhosted.org/packages/3b/a1/7418c046b6e2c418d59e5eeb7cd032be52e438849a49be93879496402e54/nvidia_libnvcomp_cu12-6.1.0.15-py3-none-win_amd64.whl"
     7c0e5bd5314130fc50aa292fcc5a5fdc64ff4a6f6b263e6f49e54a6f497f8b6e)
 set(W50_NV "${W50_NV}/nvidia/libnvcomp")
-add_library(World50GPU STATIC src/core/World50Gpu.cpp)
+world50_sdk(W50_RTC
+    "https://files.pythonhosted.org/packages/52/de/823919be3b9d0ccbf1f784035423c5f18f4267fb0123558d58b813c6ec86/nvidia_cuda_nvrtc_cu12-12.9.86-py3-none-win_amd64.whl"
+    72972ebdcf504d69462d3bcd67e7b81edd25d0fb85a2c46d3ea3517666636349)
+set(W50_PTX "${CMAKE_BINARY_DIR}/World50PTX.h")
+add_custom_command(OUTPUT "${W50_PTX}"
+    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_ptx.py"
+        "${W50_RTC}/nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll"
+        "${CMAKE_SOURCE_DIR}/src/core/World50.cu" "${W50_PTX}"
+    DEPENDS src/core/World50.cu tools/world50_ptx.py VERBATIM)
+add_library(World50GPU STATIC src/core/World50Gpu.cpp "${W50_PTX}")
+target_include_directories(World50GPU PRIVATE "${CMAKE_BINARY_DIR}")
 target_compile_definitions(World50GPU PUBLIC OASIS_NVCOMP=1)
 target_include_directories(World50GPU PRIVATE "${W50_CUDA}" "${W50_NV}/include")
 target_link_libraries(World50GPU PUBLIC "${W50_NV}/lib/nvcomp.lib" "${W50_CUDA}/nvidia/cuda_runtime/lib/x64/cuda.lib")
 target_link_libraries(Core PUBLIC World50GPU)
+add_library(World50Pack SHARED tools/World50Pack.cpp)
+target_include_directories(World50Pack PRIVATE src/core)
+target_link_libraries(World50Pack PRIVATE World50GPU)
+set_target_properties(World50Pack PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_executable(World50Check tools/World50Check.cpp)
 target_include_directories(World50Check PRIVATE src/core)
 target_link_libraries(World50Check PRIVATE World50GPU)
@@ -32,6 +46,6 @@ set(W50_DEPLOY
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${W50_NV}/LICENSE" "$<TARGET_FILE_DIR:OASIS>/nvcomp-LICENSE.txt")
 add_custom_target(World50Bake
     ${W50_DEPLOY}
-    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_build.py" "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Check>"
+    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_build.py" "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Check>" "$<TARGET_FILE:World50Pack>"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    DEPENDS OASIS World50Check VERBATIM)
+    DEPENDS OASIS World50Check World50Pack VERBATIM)

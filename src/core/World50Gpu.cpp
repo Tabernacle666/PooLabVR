@@ -1,4 +1,5 @@
 #include "World50Gpu.h"
+#include "World50PTX.h"
 #include <nvidia/cuda_runtime/include/cuda.h>
 #include <nvcomp.h>
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace OASIS {
 namespace {
@@ -17,123 +19,223 @@ void Check(CUresult r){
 void Check(nvcompStatus_t r){
     if(r!=nvcompSuccess)throw std::runtime_error("World50 nvCOMP: "+std::to_string(r));
 }
-// One warp per scanline. Each lane accumulates the inclusive prefix of
-// signed metre deltas. Carry lane 31 across strips, including partial rows.
-constexpr char scan[]=R"ptx(
-.version 7.0
-.target sm_75
-.address_size 64
-.visible .entry restore(.param .u64 base, .param .u32 width){
-.reg .b64 %d<4>;
-.reg .b32 %r<15>;
-.reg .pred %p<3>;
-ld.param.u64 %d0,[base];
-ld.param.u32 %r0,[width];
-mov.u32 %r1,%tid.x;
-mov.u32 %r2,%ctaid.x;
-mul.lo.u32 %r3,%r0,%r2;
-mov.u32 %r4,0;
-mov.u32 %r5,0;
-strip:
-add.u32 %r6,%r1,%r4;
-add.u32 %r7,%r3,%r6;
-mul.wide.u32 %d1,%r7,2;
-add.u64 %d2,%d0,%d1;
-setp.lt.u32 %p0,%r6,%r0;
-mov.b32 %r8,0;
-@%p0 ld.global.s16 %r8,[%d2];
-mov.u32 %r9,1;
-prefix:
-shfl.sync.up.b32 %r10|%p1,%r8,%r9,0,0xffffffff;
-@%p1 add.s32 %r8,%r8,%r10;
-shl.b32 %r9,%r9,1;
-setp.lt.u32 %p2,%r9,32;
-@%p2 bra prefix;
-add.s32 %r8,%r8,%r5;
-@%p0 st.global.u16 [%d2],%r8;
-shfl.sync.idx.b32 %r5,%r8,31,31,0xffffffff;
-add.u32 %r4,%r4,32;
-setp.lt.u32 %p2,%r4,%r0;
-@%p2 bra strip;
-ret;
-}
-)ptx";
-
 struct Scope {
     explicit Scope(CUcontext ctx){Check(cuCtxPushCurrent(ctx));}
     ~Scope(){CUcontext ctx;cuCtxPopCurrent(&ctx);}
 };
-struct Channels {
-    CUdeviceptr src[2],dst[2];
-    size_t encoded[2],capacity[2],actual[2];
-    nvcompStatus_t status[2];
+constexpr size_t Channels=4;
+constexpr size_t PlaneBytes=sizeof(WorldPixels::height)+1;
+constexpr size_t Alignment=std::max(nvcompDeflateRequiredCompressionAlignment,
+                                    nvcompDeflateRequiredDecompressionAlignment);
+constexpr size_t aligned(size_t n){return (n+Alignment-1)&~(Alignment-1);}
+constexpr size_t Stride=aligned(PlaneBytes);
+static_assert(sizeof(CUdeviceptr)==8 && sizeof(size_t)==8 && Alignment>=8);
+struct Buffer {
+    CUdeviceptr ptr{};
+    size_t size{};
+    void grow(size_t n){
+        if(n<=size)return;
+        if(ptr)Check(cuMemFree(ptr));
+        ptr=0;size=0;
+        Check(cuMemAlloc(&ptr,n));size=n;
+    }
+    template<class T> T* as(size_t offset=0)const{return reinterpret_cast<T*>(ptr+offset);}
 };
-struct Decoder {
+struct Kernel {
+    CUfunction f{};
+    unsigned threads{};
+    void load(CUmodule mod,const char* name){
+        Check(cuModuleGetFunction(&f,mod,name));
+        int grid,block;
+        Check(cuOccupancyMaxPotentialBlockSize(&grid,&block,f,nullptr,0,0));
+        threads=unsigned(block);
+        if(threads<32||threads%32)throw std::runtime_error("Invalid World50 CUDA warp geometry");
+    }
+    template<class... T> void launch(CUstream stream,unsigned grid,T... values){
+        void* args[]={&values...};
+        Check(cuLaunchKernel(f,grid,1,1,threads,1,1,0,stream,args,nullptr));
+    }
+};
+struct Chunk {const uint8_t* bytes;unsigned z,c,tag;};
+struct Shape {
+    unsigned w,h,nx,blocks;
+    Shape(unsigned width,unsigned height):w(width),h(height),nx((w+WorldBlock-1)/WorldBlock),
+        blocks(nx*((h+WorldBlock-1)/WorldBlock)){}
+    size_t pixels()const{return size_t(w)*h;}
+    size_t cells(unsigned i)const{
+        return std::min(WorldBlock,w-(i%nx)*WorldBlock)*std::min(WorldBlock,h-(i/nx)*WorldBlock);
+    }
+};
+struct Codec {
     CUcontext context{};
     CUdevice device{};
     CUstream stream{};
     CUmodule module{};
-    CUfunction restore{};
-    CUdeviceptr arena{},scratch{};
-    uint8_t* pinned{};
-    size_t workspace{};
-    nvcompBatchedDeflateDecompressOpts_t opts=nvcompBatchedDeflateDecompressDefaultOpts;
-    std::mutex mutex;
-    static constexpr size_t align(size_t n){return (n+nvcompDeflateRequiredDecompressionAlignment-1)&~(nvcompDeflateRequiredDecompressionAlignment-1);}
-    // Both compressed byte counts are uint16 in the archive.
-    static constexpr size_t stride=1u<<16;
-    Decoder(){
+    Kernel restore,prepare,gather;
+    Buffer pixels,raw,encoded,work,meta,packed;
+    uint8_t* host{};
+    size_t hostSize{};
+    std::mutex lock;
+    nvcompBatchedDeflateDecompressOpts_t dec=nvcompBatchedDeflateDecompressDefaultOpts;
+    nvcompBatchedDeflateCompressOpts_t enc=nvcompBatchedDeflateCompressDefaultOpts;
+    Codec(){
         Check(cuInit(0));Check(cuDeviceGet(&device,0));
         Check(cuDevicePrimaryCtxRetain(&context,device));
         Scope scope(context);
         Check(cuStreamCreate(&stream,CU_STREAM_NON_BLOCKING));
-        Check(cuModuleLoadData(&module,scan));
-        Check(cuModuleGetFunction(&restore,module,"restore"));
-        opts.backend=NVCOMP_DECOMPRESS_BACKEND_CUDA;
-        Check(nvcompBatchedDeflateDecompressGetTempSize(2,sizeof(WorldPixels::height),opts,&workspace,sizeof(WorldPixels),stream));
-        if(workspace)Check(cuMemAlloc(&scratch,workspace));
-        Check(cuMemAlloc(&arena,2*stride+sizeof(WorldPixels)+sizeof(Channels)));
-        Check(cuMemAllocHost(reinterpret_cast<void**>(&pinned),2*stride+sizeof(WorldPixels)+sizeof(Channels)));
+        Check(cuModuleLoadData(&module,WorldPTX));
+        restore.load(module,"restore");prepare.load(module,"prepare");gather.load(module,"gather");
+        dec.backend=NVCOMP_DECOMPRESS_BACKEND_CUDA;
+        enc.algorithm=5; // nvCOMP Deflate highest-ratio preset
     }
-    ~Decoder(){
+    ~Codec(){
         if(cuCtxPushCurrent(context)!=CUDA_SUCCESS)return;
-        cuStreamDestroy(stream);cuMemFreeHost(pinned);cuMemFree(arena);if(scratch)cuMemFree(scratch);
+        cuStreamSynchronize(stream);cuStreamDestroy(stream);
+        for(auto b:{pixels,raw,encoded,work,meta,packed})if(b.ptr)cuMemFree(b.ptr);
+        if(host)cuMemFreeHost(host);
         cuModuleUnload(module);CUcontext old;cuCtxPopCurrent(&old);cuDevicePrimaryCtxRelease(device);
     }
-    void Run(const uint8_t* data,unsigned z,unsigned c,unsigned w,unsigned h,WorldPixels& out){
-        std::lock_guard lock(mutex);
-        Scope scope(context);
-        CUdeviceptr pixels=arena+2*stride;
-        const CUdeviceptr meta=pixels+sizeof(WorldPixels);
-        const size_t n=size_t(w)*h;
-        Channels host{{arena,arena+align(z)},{pixels,pixels+sizeof(out.height)},{z,c},{2*n,n},{},{}};
-        auto m=reinterpret_cast<Channels*>(meta);
-        auto results=pinned+2*stride;
-        auto params=results+sizeof(WorldPixels);
-        std::memcpy(pinned,data,z);
-        std::memcpy(pinned+align(z),data+z,c);
-        std::memcpy(params,&host,sizeof(host));
-        Check(cuMemcpyHtoDAsync(arena,pinned,align(z)+c,stream));
-        Check(cuMemcpyHtoDAsync(meta,params,sizeof(host),stream));
-        Check(nvcompBatchedDeflateDecompressAsync(
-            reinterpret_cast<const void* const*>(m->src),m->encoded,m->capacity,m->actual,2,
-            reinterpret_cast<void*>(scratch),workspace,reinterpret_cast<void* const*>(m->dst),opts,m->status,stream));
-        void* args[]={&pixels,&w};
-        Check(cuLaunchKernel(restore,h,1,1,32,1,1,0,stream,args,nullptr));
-        Check(cuMemcpyDtoHAsync(results,pixels,sizeof(WorldPixels)+sizeof(host),stream));
-        Check(cuStreamSynchronize(stream));
-        std::memcpy(&host,params,sizeof(host));
-        std::memcpy(out.height,results,2*n);
-        std::memcpy(out.cover,results+sizeof(out.height),n);
-        for(unsigned i=0;i<2;++i){
-            Check(host.status[i]);
-            if(host.actual[i]!=host.capacity[i])throw std::runtime_error("World50: incomplete GPU output");
+    void reserve(size_t bytes){
+        if(bytes<=hostSize)return;
+        if(host)Check(cuMemFreeHost(host));
+        host=nullptr;hostSize=0;
+        Check(cuMemAllocHost(reinterpret_cast<void**>(&host),bytes));
+        hostSize=bytes;
+    }
+    void sync(){Check(cuStreamSynchronize(stream));}
+    // Source pointers, output pointers, input sizes, output capacity/size,
+    // actual inflated sizes, statuses, tags. All arrays live on the device.
+    static size_t info(size_t k){return aligned(5*8*k+sizeof(nvcompStatus_t)*k+k);}
+    static size_t tagPos(size_t k){return (5*8+sizeof(nvcompStatus_t))*k;}
+    void decode(Shape s,const Chunk* chunks,uint8_t* out){
+        const size_t k=2*s.blocks,sz=info(k),n=s.pixels();
+        size_t input=0;
+        for(unsigned i=0;i<s.blocks;++i)input+=aligned(chunks[i].z)+aligned(chunks[i].c);
+        pixels.grow(3*n);raw.grow(k*Stride);encoded.grow(input);meta.grow(sz+k*8);
+        reserve(sz+std::max(input+k*8,3*n));
+        auto a=reinterpret_cast<size_t*>(host);
+        size_t pos=0,num=0;
+        for(unsigned i=0;i<s.blocks;++i){
+            const auto& block=chunks[i];
+            const size_t cells=s.cells(i);
+            const unsigned tag=block.tag;
+            const bool old=tag==WorldLegacy,planes=!old&&(tag&3)<2;
+            const size_t expected=planes?1+(cells*(tag>>3)+7)/8:2*cells;
+            if(!block.z||!block.c||(!old&&(tag>>3)>16))throw std::runtime_error("Invalid World50 mode");
+            host[tagPos(k)+i]=uint8_t(tag);
+            for(int j=0;j<2;++j){
+                size_t bytes=j?block.c:block.z;
+                size_t len=j?cells:expected;
+                auto src=encoded.ptr+pos;
+                auto dst=raw.ptr+(2*i+j)*Stride;
+                std::memcpy(host+sz+pos,block.bytes+(j?block.z:0),bytes);
+                pos+=aligned(bytes);
+                if(!old&&(j?(tag&4):((tag&3)==1))){
+                    if(bytes!=(j?1:len))throw std::runtime_error("Invalid literal in World50");
+                    dst=src;
+                }else{
+                    a[num]=src;a[k+num]=dst;a[2*k+num]=bytes;a[3*k+num]=len;++num;
+                }
+                // Independent table for the restoration kernel, including literals.
+                reinterpret_cast<size_t*>(host+sz+input)[2*i+j]=dst;
+            }
         }
+        size_t scratch=0;
+        if(num){
+            Check(nvcompBatchedDeflateDecompressGetTempSize(num,PlaneBytes,dec,&scratch,num*PlaneBytes,stream));
+            work.grow(scratch);
+        }
+        Check(cuMemcpyHtoDAsync(meta.ptr,host,sz,stream));
+        Check(cuMemcpyHtoDAsync(encoded.ptr,host+sz,input,stream));
+        Check(cuMemcpyHtoDAsync(meta.ptr+sz,host+sz+input,k*8,stream));
+        if(num)Check(nvcompBatchedDeflateDecompressAsync(
+            meta.as<const void* const>(),meta.as<size_t>(16*k),meta.as<size_t>(24*k),
+            meta.as<size_t>(32*k),num,work.as<void>(),scratch,meta.as<void* const>(8*k),dec,
+            meta.as<nvcompStatus_t>(40*k),stream));
+        restore.launch(stream,s.blocks,meta.ptr+sz,meta.ptr+tagPos(k),pixels.ptr,pixels.ptr+2*n,s.w,s.h);
+        Check(cuMemcpyDtoHAsync(host+32*k,meta.ptr+32*k,sz-32*k,stream));
+        if(out)Check(cuMemcpyDtoHAsync(host+sz,pixels.ptr,3*n,stream));
+        sync();
+        for(size_t i=0;i<num;++i){
+            Check(reinterpret_cast<nvcompStatus_t*>(host+40*k)[i]);
+            if(a[4*k+i]!=a[3*k+i])throw std::runtime_error("Incomplete World50 decode");
+        }
+        if(out)std::memcpy(out,host+sz,3*n);
+    }
+    size_t encode(Shape s,const uint8_t* in,size_t bytes,bool legacy,uint8_t* out,size_t capacity,int force){
+        const size_t n=s.pixels(),k=Channels*s.blocks,sz=info(k);
+        if(legacy){
+            std::vector<Chunk> chunks;
+            const size_t header=12*s.blocks;
+            if(bytes<header)throw std::runtime_error("Truncated Z2 tile");
+            for(unsigned i=0;i<s.blocks;++i){
+                uint32_t off;uint16_t z,c;
+                std::memcpy(&off,in+12*i,4);std::memcpy(&z,in+12*i+4,2);std::memcpy(&c,in+12*i+6,2);
+                if(header+off+z+c>bytes)throw std::runtime_error("Truncated Z2 block");
+                chunks.push_back({in+header+off,z,c,WorldLegacy});
+            }
+            decode(s,chunks.data(),nullptr);
+        }else{
+            if(bytes!=3*n)throw std::runtime_error("Invalid World50 source dimensions");
+            pixels.grow(3*n);
+        }
+        size_t maximum,scratch;
+        Check(nvcompBatchedDeflateCompressGetMaxOutputChunkSize(PlaneBytes,enc,&maximum));
+        maximum=aligned(maximum);
+        Check(nvcompBatchedDeflateCompressGetTempSize(k,PlaneBytes,enc,&scratch,k*PlaneBytes,stream));
+        work.grow(scratch);meta.grow(sz);raw.grow(k*Stride);encoded.grow(k*maximum);
+        packed.grow(capacity);reserve(sz+std::max(capacity,3*n));
+        auto a=reinterpret_cast<size_t*>(host);
+        for(size_t i=0;i<k;++i){a[i]=raw.ptr+i*Stride;a[k+i]=encoded.ptr+i*maximum;}
+        if(!legacy){
+            std::memcpy(host+sz,in+n,2*n);std::memcpy(host+sz+2*n,in,n);
+            Check(cuMemcpyHtoDAsync(pixels.ptr,host+sz,3*n,stream));
+        }
+        Check(cuMemcpyHtoDAsync(meta.ptr,host,16*k,stream));
+        prepare.launch(stream,s.blocks,pixels.ptr,pixels.ptr+2*n,s.w,s.h,meta.ptr,meta.ptr+16*k,meta.ptr+tagPos(k));
+        Check(nvcompBatchedDeflateCompressAsync(meta.as<const void* const>(),meta.as<size_t>(16*k),
+            PlaneBytes,k,work.as<void>(),scratch,meta.as<void* const>(8*k),meta.as<size_t>(24*k),
+            enc,meta.as<nvcompStatus_t>(40*k),stream));
+        Check(cuMemcpyDtoHAsync(host+16*k,meta.ptr+16*k,sz-16*k,stream));sync();
+        const size_t header=5*s.blocks;
+        size_t total=0;
+        for(unsigned i=0;i<s.blocks;++i){
+            size_t j=Channels*i;
+            for(size_t t=j;t<j+Channels;++t){
+                Check(reinterpret_cast<nvcompStatus_t*>(host+40*k)[t]);
+                if(!a[3*k+t]||a[3*k+t]>maximum)throw std::runtime_error("Invalid nvCOMP size");
+            }
+            const size_t sizes[]={a[3*k+j],a[2*k+j],a[3*k+j+1],a[3*k+j+2]};
+            int mode=force<0?int(std::min_element(sizes,sizes+4)-sizes):force;
+            const auto tag=uint8_t(host[tagPos(k)+i]|mode);
+            size_t z=sizes[mode],c=(tag&4)?1:a[3*k+j+3];
+            if(header+total+z+c>capacity||z>=65535||c>65535)throw std::runtime_error("World50 output size");
+            uint16_t lengths[]={uint16_t(z),uint16_t(c)};
+            std::memcpy(out+5*i,lengths,4);out[5*i+4]=tag;
+            a[2*i]=mode==1?raw.ptr+j*Stride:encoded.ptr+(j+(mode?mode-1:0))*maximum;
+            a[2*i+1]=(tag&4)?raw.ptr+(j+3)*Stride:encoded.ptr+(j+3)*maximum;
+            a[2*s.blocks+2*i]=total+=z;a[2*s.blocks+2*i+1]=total+=c;
+        }
+        Check(cuMemcpyHtoDAsync(meta.ptr,host,8*k,stream));
+        gather.launch(stream,2*s.blocks,meta.ptr,meta.ptr+16*s.blocks,packed.ptr);
+        Check(cuMemcpyDtoHAsync(host+sz,packed.ptr,total,stream));sync();
+        std::memcpy(out+header,host+sz,total);
+        return header+total;
     }
 };
+Codec& gpu(){static Codec instance;return instance;}
 }
-void DecodeWorldGPU(const uint8_t* data,unsigned z,unsigned c,unsigned w,unsigned h,WorldPixels& out){
-    static Decoder decoder;
-    decoder.Run(data,z,c,w,h,out);
+void DecodeWorldGPU(const uint8_t* data,unsigned z,unsigned c,unsigned w,unsigned h,WorldPixels& out,unsigned tag){
+    if(!w||!h||w>WorldBlock||h>WorldBlock)throw std::runtime_error("Invalid World50 block dimensions");
+    auto& g=gpu();std::lock_guard guard(g.lock);Scope scope(g.context);
+    Chunk chunk{data,z,c,tag};
+    g.decode({w,h},&chunk,reinterpret_cast<uint8_t*>(&out));
+    std::memmove(out.cover,reinterpret_cast<uint8_t*>(&out)+2*w*h,w*h);
+}
+size_t EncodeWorldGPU(const uint8_t* source,size_t bytes,bool legacy,unsigned w,unsigned h,
+                      uint8_t* output,size_t capacity,int force){
+    if(!w||!h||force>3)throw std::runtime_error("Invalid World50 encode parameters");
+    auto& g=gpu();std::lock_guard guard(g.lock);Scope scope(g.context);
+    return g.encode({w,h},source,bytes,legacy,output,capacity,force);
 }
 }

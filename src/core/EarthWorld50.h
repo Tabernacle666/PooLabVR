@@ -75,16 +75,17 @@ public:
         const uint8_t* biomes{};
         World50Cache* cache{};
         size_t bytes{};
+        bool pyramid{};
         unsigned Local(unsigned x,unsigned y)const{
             return (y%WorldBlock)*std::min(WorldBlock,w-x/WorldBlock*WorldBlock)+x%WorldBlock;
         }
         uint8_t Label(size_t cell)const{
             if(!cache)return biomes[cell];
             const auto x=unsigned(cell%w),y=unsigned(cell/w);
-            return cache->Get(biomes,bytes,w,h,x,y).cover[Local(x,y)];
+            return cache->Get(biomes,bytes,w,h,x,y,pyramid).cover[Local(x,y)];
         }
         float Z(int i,int j)const{
-            if(cache)return float(cache->Get(biomes,bytes,w,h,i,j).height[Local(i,j)]);
+            if(cache)return float(cache->Get(biomes,bytes,w,h,i,j,pyramid).height[Local(i,j)]);
             return float(Read<int16_t>(biomes+size_t(w)*h+2*(size_t(j)*w+i)));
         }
         // WorldCover labels don't encode river submasks.
@@ -116,7 +117,7 @@ public:
         const auto path=Path(dir);
         if(!std::filesystem::exists(path))return;
         file_.Open(path);
-        if(file_.length>=8&&!std::memcmp(file_.bytes,"OASW50Z2",8)){
+        if(file_.length>=8&&(!std::memcmp(file_.bytes,"OASW50Z2",8)||!std::memcmp(file_.bytes,"OASW50Z3",8))){
             LoadCompressed(fingerprint,maximum);
             return;
         }
@@ -154,14 +155,14 @@ public:
             const int lat=Read<int16_t>(p+8),lon=Read<int16_t>(p+10);
             const auto w=Read<uint32_t>(p+12),h=Read<uint32_t>(p+16);
             const auto length=Read<uint32_t>(p+24);
-            if(std::memcmp(p,"OASW50Z2",8)||lat< -90||lat>=90||lon< -180||lon>=180||!w||w>h||
+            if(std::memcmp(p,file_.bytes,8)||lat< -90||lat>=90||lon< -180||lon>=180||!w||w>h||
                h!=uint32_t(std::ceil(Planet::Radius*std::numbers::pi/180./50.))||
                Read<uint16_t>(p+22)!=WorldBlock||length>end-20-pos-36||
                length<World50Cache::Entry*((w+WorldBlock-1)/WorldBlock)*((h+WorldBlock-1)/WorldBlock))
                 throw std::runtime_error("Invalid World50 tile");
             auto& t=tiles_[Key(lat,lon)];
             if(t.biomes)throw std::runtime_error("Duplicate World50 tile");
-            t={w,h,double(lon),double(lat),lon+1.,lat+1.,p+36,&cache_,length};
+            t={w,h,double(lon),double(lat),lon+1.,lat+1.,p+36,&cache_,length,p[7]=='3'};
             for(unsigned i=0;i<36;++i){fingerprint^=p[i];fingerprint*=1099511628211ull;}
             maximum=std::max(maximum,double(Read<int16_t>(p+20)));
             pos+=36+size_t(length);++count;
