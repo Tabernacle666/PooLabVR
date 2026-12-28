@@ -26,7 +26,7 @@ add_custom_command(OUTPUT "${W50_PTX}"
     COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_ptx.py"
         "${W50_RTC}/nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll"
         "${CMAKE_SOURCE_DIR}/src/core/World50.cu" "${W50_PTX}"
-    DEPENDS src/core/World50.cu tools/world50_ptx.py VERBATIM)
+    DEPENDS src/core/World50.cu src/core/World50.ptx tools/world50_ptx.py VERBATIM)
 add_library(World50GPU STATIC src/core/World50Gpu.cpp "${W50_PTX}")
 target_include_directories(World50GPU PRIVATE "${CMAKE_BINARY_DIR}")
 target_compile_definitions(World50GPU PUBLIC OASIS_NVCOMP=1)

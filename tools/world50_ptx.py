@@ -1,4 +1,5 @@
-"""Compile the CUDA source once, at build time, with the pinned NVRTC wheel."""
+"""Embed the checked PTX, or regenerate it after a CUDA source edit."""
+import hashlib
 import ctypes as ct
 from pathlib import Path
 import sys, os
@@ -29,8 +30,18 @@ def compile_ptx(library, source):
 
 if __name__ == '__main__':
     lib, source, header = map(Path, sys.argv[1:])
-    if os.name=='nt':
-        with os.add_dll_directory(str(lib.resolve().parent)):
+    cache = source.with_suffix('.ptx')
+    digest = hashlib.sha256(source.read_bytes().replace(b'\r\n', b'\n')).hexdigest()
+    cached = cache.read_bytes().replace(b'\r\n', b'\n') if cache.exists() else b''
+    if cached.startswith(f'// World50.cu sha256 {digest}\n'.encode()):
+        ptx = cached
+    elif os.name=='nt':
+        folder = lib.resolve().parent
+        # NVRTC uses LoadLibrary by bare filename. Python's add_dll_directory
+        # alone does not cover that search. Keep the matching DLL resident.
+        os.environ['PATH'] = str(folder) + os.pathsep + os.environ.get('PATH', '')
+        with os.add_dll_directory(str(folder)):
+            builtins = ct.WinDLL(str(folder / 'nvrtc-builtins64_129.dll'))
             ptx = compile_ptx(lib, source)
     else:
         ptx = compile_ptx(lib, source)
