@@ -78,6 +78,7 @@ class EarthAtlas {
         std::vector<uint8_t> biomes;std::vector<int16_t> heights;
         std::vector<uint32_t> riverIds;
         std::vector<uint64_t> riverMasks;
+        uint8_t Label(size_t cell)const{return biomes[cell];}
         uint64_t River(size_t cell)const{
             const auto it=std::lower_bound(riverIds.begin(),riverIds.end(),uint32_t(cell));
             return riverMasks[size_t(it-riverIds.begin())];

@@ -52,7 +52,7 @@ private:
                 const int k=(lo+hi+2)/2+((i&1)?-(i+1)/2:i/2);
                 for(int j=x?y0:x0;j<=(x?y1:x1);++j){
                     const size_t a=x?size_t(j)*g.w+k:size_t(k)*g.w+j;
-                    const auto l=g.biomes[a],r=g.biomes[a-(x?1:g.w)];
+                    const auto l=g.Label(a),r=g.Label(a-(x?1:g.w));
                     if(((l^r)&127)||(resolveRiver&&((l|r)&128)))
                         return Line{x,x?g.west+k/dx:g.north-k/dy};
                 }
@@ -62,7 +62,7 @@ private:
         // Never paint the full coarse cell just because it contains an axis.
         if(resolveRiver&&x0==x1&&y0==y1){
             const auto cell=size_t(y0)*g.w+x0;
-            if(g.biomes[cell]&128){
+            if(g.Label(cell)&128){
                 const auto mask=g.River(cell);
                 const auto at=[&](int i,int j){return (mask>>(j*8+i))&1u;};
                 for(bool x:{firstX,!firstX}){

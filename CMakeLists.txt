@@ -483,7 +483,9 @@ target_link_libraries(OASIS PRIVATE Core xinput9_1_0 xaudio2 nlohmann_json::nloh
 add_dependencies(OASIS OASISShaders)
 target_link_options(OASIS PRIVATE /LTCG /INCREMENTAL:NO /OPT:REF /OPT:ICF)
 set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin" VS_DEBUGGER_WORKING_DIRECTORY "$<TARGET_FILE_DIR:OASIS>")
+include(tools/world50.cmake)
 set(OASIS_RUNTIME_STAGE_COMMANDS
+    ${W50_DEPLOY}
     # Purge the previously staged spherical-relief configuration.
     COMMAND ${CMAKE_COMMAND} -E rm -f "$<TARGET_FILE_DIR:OASIS>/spheres.ini"
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:OASIS>/D3D12" "$<TARGET_FILE_DIR:OASIS>/shaders"
@@ -546,6 +548,7 @@ add_custom_target(StageOASIS
     DEPENDS OASIS
     VERBATIM)
 
+add_dependencies(StageOASIS World50Bake)
 add_custom_target(OASISPackage)
 add_dependencies(OASISPackage OASIS StageOASIS)
 add_custom_target(OASISRuntime DEPENDS OASISPackage)

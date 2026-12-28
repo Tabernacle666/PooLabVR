@@ -5,6 +5,7 @@
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <stdexcept>
 #include <vector>
 #include <numbers>
@@ -23,10 +24,12 @@
 #include <unistd.h>
 #endif
 
+#include "World50Cache.h"
 namespace OASIS {
 // One immutable mapping. The OS pages in only the regions touched by the atlas.
-// Each completed record is independently usable after an interrupted bake.
+// A build publishes its locator only after the archive footer is committed.
 class EarthWorld50 {
+    World50Cache cache_;
     struct Mapping {
         const uint8_t* bytes{};
         size_t length{};
@@ -70,7 +73,18 @@ public:
         uint32_t w{},h{};
         double west{},south{},east{},north{};
         const uint8_t* biomes{};
+        World50Cache* cache{};
+        size_t bytes{};
+        unsigned Local(unsigned x,unsigned y)const{
+            return (y%WorldBlock)*std::min(WorldBlock,w-x/WorldBlock*WorldBlock)+x%WorldBlock;
+        }
+        uint8_t Label(size_t cell)const{
+            if(!cache)return biomes[cell];
+            const auto x=unsigned(cell%w),y=unsigned(cell/w);
+            return cache->Get(biomes,bytes,w,h,x,y).cover[Local(x,y)];
+        }
         float Z(int i,int j)const{
+            if(cache)return float(cache->Get(biomes,bytes,w,h,i,j).height[Local(i,j)]);
             return float(Read<int16_t>(biomes+size_t(w)*h+2*(size_t(j)*w+i)));
         }
         // WorldCover labels don't encode river submasks.
@@ -81,6 +95,10 @@ private:
     std::vector<Tile> tiles_;
     static int Key(int lat,int lon){return (lat+90)*360+(lon+540)%360;}
     static std::filesystem::path Path(const std::filesystem::path& dir){
+        std::ifstream locator(dir/"world50.path",std::ios::binary);
+        std::string name;
+        if(std::getline(locator,name)&&!name.empty())return std::filesystem::path(std::u8string(name.begin(),name.end()));
+        if(std::filesystem::exists(dir/"world50.gpu"))return dir/"world50.gpu";
         const auto local=dir/"world50.bin";
         if(std::filesystem::exists(local))return local;
 #ifdef _WIN32
@@ -98,6 +116,11 @@ public:
         const auto path=Path(dir);
         if(!std::filesystem::exists(path))return;
         file_.Open(path);
+        if(file_.length>=8&&!std::memcmp(file_.bytes,"OASW50Z2",8)){
+            LoadCompressed(fingerprint,maximum);
+            return;
+        }
+        if(path.extension()==".gpu")throw std::runtime_error("Invalid World50 archive");
         const auto rows=uint32_t(std::ceil(Planet::Radius*std::numbers::pi/180./50.));
         for(size_t pos=0;file_.length-pos>=32;){
             const auto p=file_.bytes+pos;
@@ -116,6 +139,34 @@ public:
             for(unsigned i=0;i<32;++i){fingerprint^=p[i];fingerprint*=1099511628211ull;}
             pos+=size;
         }
+    }
+    void LoadCompressed(uint64_t& fingerprint,double& maximum){
+        const auto end=file_.length;
+        if(end<20)throw std::runtime_error("Missing World50 footer");
+        const auto footer=file_.bytes+end-20;
+        if(std::memcmp(footer,"W50READY",8)||Read<uint64_t>(footer+12)!=end-20)
+            throw std::runtime_error("Incomplete World50 archive");
+        tiles_.resize(180*360);
+        unsigned count=0;
+        for(size_t pos=0;pos<end-20;){
+            if(end-20-pos<36)throw std::runtime_error("Truncated World50 header");
+            const auto p=file_.bytes+pos;
+            const int lat=Read<int16_t>(p+8),lon=Read<int16_t>(p+10);
+            const auto w=Read<uint32_t>(p+12),h=Read<uint32_t>(p+16);
+            const auto length=Read<uint32_t>(p+24);
+            if(std::memcmp(p,"OASW50Z2",8)||lat< -90||lat>=90||lon< -180||lon>=180||!w||w>h||
+               h!=uint32_t(std::ceil(Planet::Radius*std::numbers::pi/180./50.))||
+               Read<uint16_t>(p+22)!=WorldBlock||length>end-20-pos-36||
+               length<World50Cache::Entry*((w+WorldBlock-1)/WorldBlock)*((h+WorldBlock-1)/WorldBlock))
+                throw std::runtime_error("Invalid World50 tile");
+            auto& t=tiles_[Key(lat,lon)];
+            if(t.biomes)throw std::runtime_error("Duplicate World50 tile");
+            t={w,h,double(lon),double(lat),lon+1.,lat+1.,p+36,&cache_,length};
+            for(unsigned i=0;i<36;++i){fingerprint^=p[i];fingerprint*=1099511628211ull;}
+            maximum=std::max(maximum,double(Read<int16_t>(p+20)));
+            pos+=36+size_t(length);++count;
+        }
+        if(count!=Read<uint32_t>(footer+8))throw std::runtime_error("World50 count mismatch");
     }
     const Tile* Get(int lat,int lon)const{
         if(Empty()||lat< -90||lat>=90)return nullptr;
@@ -166,7 +217,7 @@ public:
         if(dy<edge&&!Get(b,i))edge=dy;
         if(std::max(dx,dy)<edge&&!Get(b,a))edge=std::max(dx,dy);
         const auto f=edge/parentDegrees;
-        return {height,float(f*f*(3.-2.*f)),t->biomes[cell]};
+        return {height,float(f*f*(3.-2.*f)),t->Label(cell)};
     }
 };
 }

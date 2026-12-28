@@ -1,0 +1,37 @@
+# Extract the pinned NVIDIA distribution wheels as ZIPs. No local Toolkit
+# or CUDA build customization is needed on the Windows build host.
+function(world50_sdk name url sha)
+    set(folder "${CMAKE_BINARY_DIR}/world50-sdk/${name}-${sha}")
+    if(NOT EXISTS "${folder}/complete")
+        file(MAKE_DIRECTORY "${folder}")
+        file(DOWNLOAD "${url}" "${folder}/package.zip" EXPECTED_HASH "SHA256=${sha}" TLS_VERIFY ON SHOW_PROGRESS)
+        file(ARCHIVE_EXTRACT INPUT "${folder}/package.zip" DESTINATION "${folder}")
+        file(REMOVE "${folder}/package.zip")
+        file(TOUCH "${folder}/complete")
+    endif()
+    set(${name} "${folder}" PARENT_SCOPE)
+endfunction()
+world50_sdk(W50_CUDA
+    "https://files.pythonhosted.org/packages/59/df/e7c3a360be4f7b93cee39271b792669baeb3846c58a4df6dfcf187a7ffab/nvidia_cuda_runtime_cu12-12.9.79-py3-none-win_amd64.whl"
+    8e018af8fa02363876860388bd10ccb89eb9ab8fb0aa749aaf58430a9f7c4891)
+world50_sdk(W50_NV
+    "https://files.pythonhosted.org/packages/3b/a1/7418c046b6e2c418d59e5eeb7cd032be52e438849a49be93879496402e54/nvidia_libnvcomp_cu12-6.1.0.15-py3-none-win_amd64.whl"
+    7c0e5bd5314130fc50aa292fcc5a5fdc64ff4a6f6b263e6f49e54a6f497f8b6e)
+set(W50_NV "${W50_NV}/nvidia/libnvcomp")
+add_library(World50GPU STATIC src/core/World50Gpu.cpp)
+target_compile_definitions(World50GPU PUBLIC OASIS_NVCOMP=1)
+target_include_directories(World50GPU PRIVATE "${W50_CUDA}" "${W50_NV}/include")
+target_link_libraries(World50GPU PUBLIC "${W50_NV}/lib/nvcomp.lib" "${W50_CUDA}/nvidia/cuda_runtime/lib/x64/cuda.lib")
+target_link_libraries(Core PUBLIC World50GPU)
+add_executable(World50Check tools/World50Check.cpp)
+target_include_directories(World50Check PRIVATE src/core)
+target_link_libraries(World50Check PRIVATE World50GPU)
+set_target_properties(World50Check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(W50_DEPLOY
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${W50_NV}/bin/nvcomp64_6.dll" "${W50_NV}/bin/nvcomp_cpu64_6.dll" "$<TARGET_FILE_DIR:OASIS>"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${W50_NV}/LICENSE" "$<TARGET_FILE_DIR:OASIS>/nvcomp-LICENSE.txt")
+add_custom_target(World50Bake
+    ${W50_DEPLOY}
+    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_build.py" "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Check>"
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    DEPENDS OASIS World50Check VERBATIM)

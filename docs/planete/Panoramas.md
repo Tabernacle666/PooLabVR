@@ -35,16 +35,16 @@ Comparer les captures en jeu seulement après validation du point de vue. Premie
 
 ## Relief mondial à 50 m
 
-Fermer le jeu et lancer `bake-world50.bat` sur Windows avec Python installé. La préparation parcourt intégralement le catalogue Copernicus GLO-30. Elle utilise les mêmes fonctions de prélèvement et de classification que les visites. Chaque carte couvre un degré, avec un nombre de colonnes adapté à la latitude. Les voisins partagent l’interpolation du relief, y compris au changement de date.
+Dans le lanceur, compiler Planète Visites. La première compilation prépare automatiquement le catalogue Copernicus GLO-30 et ESA WorldCover. Chaque carte couvre un degré avec un nombre de colonnes adapté à la latitude. L’interpolation se poursuit au changement de date. Montréal suit les mêmes règles de relief et de sol.
 
-Le catalogue consulté contient 26 450 fichiers pour environ 223 Go de données finales. Prévoir aussi de la place pour Python et ses dépendances. Le trafic de téléchargement est plus important. Le fichier est partagé par les compilations sur ce PC dans `%LOCALAPPDATA%\OASIS\world50.bin`. Pour choisir un autre disque, définir la variable utilisateur Windows `OASIS_WORLD50` avec le chemin complet du fichier avant la préparation et redémarrer le lanceur pour qu’il la reçoive. Exemple PowerShell pour le disque D
+Une fenêtre séparée indique les tuiles terminées, le téléchargement, l’espace libre, la taille écrite et une estimation du temps restant. Le pourcentage est pondéré par le nombre de cellules. Les estimations varient avec le relief, la latitude et le débit réseau. Les sources téléchargées peuvent représenter beaucoup plus que la taille finale. Le premier passage requiert Python 3 avec Tk et le lanceur py sur Windows.
 
-```powershell
-$env:OASIS_WORLD50 = 'D:\OASIS\world50.bin'
-[Environment]::SetEnvironmentVariable('OASIS_WORLD50', $env:OASIS_WORLD50, 'User')
-.\bake-world50.bat
-```
+Le bouton Annuler, Échap et la fermeture de la fenêtre arrêtent la préparation et suppriment le fichier partiel. La compilation peut se terminer avec l’atlas de base et ses 112 visites. Une compilation ultérieure relance la préparation si nécessaire. En cas d’erreur réseau, la fenêtre propose de garder les tuiles terminées pour reprendre à la prochaine compilation.
 
-Une interruption conserve les cartes terminées. Relancer la même commande pour reprendre. Le moteur ouvre le fichier local en lecture seule au démarrage. Un fichier placé directement dans le répertoire earth du jeu prend priorité pour les tests. Aucun téléchargement pendant le jeu.
+### Stockage et lecture
 
-Dans les zones sans carte complète, le moteur conserve les 112 grilles livrées et l’atlas de base. Une transition sur une cellule de l’atlas parent rejoint le relief existant en bord de couverture. La mer au large conserve sa représentation initiale. Les zones sans WorldCover gardent leur classe régionale. Montréal utilise les mêmes règles de relief et de sol. Le masque de l’île reste disponible pour les routes et les pages de départ.
+Le dossier `.oasis-local/world50` de la branche contient l’archive et l’environnement Python. Le jeu lit le chemin enregistré dans `earth/world50.path`. Les compilations suivantes réutilisent une archive terminée. Le fichier brut mondial n’est jamais produit. Une ancienne archive brute éventuelle reste intacte.
+
+Chaque bloc de 128 × 128 cellules (ou le reste aux bords) stocke deux flux DEFLATE sans enveloppe zlib. Les altitudes en mètres signés sont codées par différences le long de chaque ligne. Les classes WorldCover conservent leur octet. L’index contient position, longueurs et CRC32. Seule la fin valide de l’archive autorise la publication.
+
+La compilation récupère les dépendances NVIDIA épinglées et vérifie un aller-retour sur le GPU avant le téléchargement mondial. En jeu, nvCOMP décompresse les deux flux sur CUDA et un noyau GPU reconstruit les hauteurs. Le moteur récupère les blocs à la demande en mémoire vive pour le terrain et les contacts. Les lectures voisines réutilisent le bloc et le cache répond au signal de pression mémoire de Windows. Les outils de diagnostic portables sans CUDA peuvent toujours utiliser les données historiques.

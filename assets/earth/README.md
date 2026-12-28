@@ -219,4 +219,4 @@ Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defenc
 
 ## Extension mondiale
 
-world50.bin utilise les mêmes sources, transformations et crédits que visits.bin. La commande bake-world50.bat prépare localement les cartes du catalogue Copernicus. Voir docs/planete/Panoramas.md. Le traitement particulier de la boue et du relief de Montréal a été retiré de cette branche.
+world50.gpu utilise les mêmes sources, transformations et crédits que visits.bin. La compilation prépare directement les cartes compressées. Voir docs/planete/Panoramas.md pour la progression, l’annulation et la reprise. Montréal utilise les mêmes règles de relief et de sol que les autres destinations.

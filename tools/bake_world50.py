@@ -1,5 +1,5 @@
 """Bake all available GLO-30 land tiles and WorldCover, outside the game."""
-import hashlib, math, os, re, struct, sys, shutil
+import hashlib, math, os, re, struct, sys, time, zlib, json
 from pathlib import Path
 import numpy as np
 import requests
@@ -8,8 +8,14 @@ from urllib3.util.retry import Retry
 from bake_visit_sources import sample_grid, cover_labels, step
 
 catalogue='https://copernicus-dem-30m.s3.amazonaws.com/tileList.txt'
-magic=b'OASW50V1'
-record=struct.Struct('<8shhIIh2xQ')
+magic=b'OASW50Z2'
+record=struct.Struct('<8shhIIhHIQ')
+entry=struct.Struct('<IHHI')
+footer=struct.Struct('<8sIQ')
+block=128
+def report(**kwargs):
+    print(json.dumps(kwargs),flush=True)
+
 rows=math.ceil(math.pi*6371000/180/step)
 
 def tile_id(key):
@@ -36,13 +42,27 @@ class Sources:
     def read(self,url,start,size):
         kind='dem' if 'copernicus-dem-' in url else 'cover'
         if kind not in self.files or self.files[kind][0]!=url:
-            r=self.session.get(url,timeout=120)
-            if r.status_code==404 and kind=='cover':
-                self.files[kind]=(url,None)
-            else:
-                r.raise_for_status()
-                if r.status_code!=200:raise ValueError('Incomplete raster '+url)
-                self.files[kind]=(url,r.content)
+            # The HTTP adapter retries connection failures. A broken stream after
+            # headers also needs a fresh GET. Never encode a truncated TIFF.
+            retry=self.session.get_adapter(url).max_retries
+            while True:
+                try:
+                    with self.session.get(url,timeout=120,stream=True) as r:
+                        if r.status_code==404 and kind=='cover':
+                            self.files[kind]=(url,None)
+                            break
+                        r.raise_for_status()
+                        if r.status_code!=200:raise ValueError('Incomplete raster '+url)
+                        buf=bytearray()
+                        for chunk in r.iter_content(1<<20):
+                            buf.extend(chunk)
+                            report(source=kind,received=len(buf),expected=int(r.headers.get('Content-Length',0)),chunk=len(chunk))
+                        self.files[kind]=(url,buf)
+                        break
+                except (requests.exceptions.ChunkedEncodingError,requests.ConnectionError,requests.Timeout) as exc:
+                    retry=retry.increment(method='GET',url=url,error=exc)
+                    report(retrying=kind)
+                    retry.sleep()
         data=self.files[kind][1]
         if data is None:return None
         if start and start+size>len(data):raise ValueError('Truncated raster '+url)
@@ -57,61 +77,84 @@ def bake(lat,lon,read):
     z=np.rint(dem).astype('<i2')
     return cover_labels(cover).tobytes()+z.tobytes(),int(z.max())
 
-def existing(f):
+def deflate(data):
+    # RFC 1951 as required by nvCOMP. Integrity belongs to the block index.
+    stream=zlib.compressobj(wbits=-15)
+    return stream.compress(data)+stream.flush()
+
+def pack(lat,lon,data,peak):
+    w,h=dimensions(lat)
+    labels=np.frombuffer(data,'u1',w*h).reshape(h,w)
+    heights=np.frombuffer(data,'<i2',w*h,w*h).reshape(h,w)
+    index=bytearray()
+    body=bytearray()
+    for y in range(0,h,block):
+        for x in range(0,w,block):
+            z=heights[y:y+block,x:x+block]
+            diff=z.copy()
+            diff[:,1:]-=z[:,:-1]
+            a=deflate(diff.tobytes())
+            b=deflate(labels[y:y+block,x:x+block].tobytes())
+            index.extend(entry.pack(len(body),len(a),len(b),zlib.crc32(a+b)))
+            body.extend(a)
+            body.extend(b)
+    payload=index+body
+    digest=int.from_bytes(hashlib.sha256(payload).digest()[:8],'little')
+    return record.pack(magic,lat,lon,w,h,peak,block,len(payload),digest)+payload
+
+def existing(f,tiles):
     done=set()
     end=f.seek(0,os.SEEK_END)
     f.seek(0)
     while f.tell()<end:
         pos=f.tell()
         header=f.read(record.size)
-        if len(header)!=record.size:
-            f.truncate(pos);break
-        tag,lat,lon,w,h,_,_=record.unpack(header)
-        if tag!=magic or dimensions(lat)!=(w,h) or (lat,lon) in done:
+        if len(header)!=record.size:break
+        tag,lat,lon,w,h,_,side,length,digest=record.unpack(header)
+        if tag!=magic or side!=block or (lat,lon) not in tiles or dimensions(lat)!=(w,h) or (lat,lon) in done:
             raise ValueError(f'Invalid world50 record at {pos}')
-        if f.tell()+3*w*h>end:
-            f.truncate(pos);break
-        f.seek(3*w*h,os.SEEK_CUR)
+        if f.tell()+length>end:break
+        if int.from_bytes(hashlib.sha256(f.read(length)).digest()[:8],'little')!=digest:
+            raise ValueError(f'Corrupt world50 record at {pos}')
         done.add((lat,lon))
-    f.seek(0,os.SEEK_END)
+        report(verified=len(done),total=len(tiles))
+    else:
+        return done
+    f.truncate(pos)
+    f.seek(pos)
     return done
 
-def append(f,lat,lon,data,peak):
-    w,h=dimensions(lat)
-    if len(data)!=3*w*h:raise ValueError('Inconsistent chart')
-    digest=int.from_bytes(hashlib.sha256(data).digest()[:8],'little')
-    f.write(record.pack(magic,lat,lon,w,h,peak,digest))
-    f.write(data)
-    f.flush()
-    os.fsync(f.fileno())
-
-def main():
-    dest=Path(os.getenv('OASIS_WORLD50',str(Path(os.environ.get('LOCALAPPDATA',Path.home()))/'OASIS'/'world50.bin')))
-    dest.parent.mkdir(parents=True,exist_ok=True)
+def run(dest):
     sources=Sources()
     r=sources.session.get(catalogue,timeout=120)
     r.raise_for_status()
     tiles={tile_id(k.strip()) for k in r.text.splitlines() if k.strip()}
     if not tiles:raise ValueError('Empty DEM catalogue')
-    errors=[]
     with dest.open('a+b') as f:
-        done=existing(f)
+        done=existing(f,tiles)
         pending=sorted(tiles-done,key=lambda t:(t[0]//3,t[1]//3,t))
-        required=sum(3*math.prod(dimensions(lat))+record.size for lat,lon in pending)
-        print(dest,flush=True)
-        print(f'{len(pending)} / {len(tiles)} cartes restantes, {required:,} octets à écrire',flush=True)
-        if shutil.disk_usage(dest.parent).free<required:
-            raise SystemExit('Espace insuffisant pour le catalogue complet. Choisir un autre disque avec OASIS_WORLD50.')
+        raw=sum(3*math.prod(dimensions(lat))+record.size for lat,lon in tiles)
+        processed=sum(3*math.prod(dimensions(lat))+record.size for lat,lon in done)
+        start=time.monotonic()
+        initial=processed
+        def progress():
+            elapsed=time.monotonic()-start
+            report(done=len(done),total=len(tiles),output=f.tell(),raw=raw,processed=processed,
+                   eta=elapsed*(raw-processed)/(processed-initial) if processed>initial else None)
+        progress()
         for lat,lon in pending:
-            try:
-                data,peak=bake(lat,lon,sources.read)
-            except (requests.RequestException,ValueError) as exc:
-                errors.append((lat,lon))
-                print(lat,lon,exc,file=sys.stderr,flush=True)
-                continue
-            append(f,lat,lon,data,peak)
+            report(tile=[lat,lon])
+            data,peak=bake(lat,lon,sources.read)
+            report(packing=True)
+            f.write(pack(lat,lon,data,peak))
+            f.flush()
+            os.fsync(f.fileno())
+            processed+=len(data)+record.size
             done.add((lat,lon))
-            print(f'{len(done)}/{len(tiles)} {lat:+} {lon:+}',flush=True)
-    if errors:raise SystemExit(f'Relancer pour reprendre les {len(errors)} cartes en erreur.')
+            progress()
+        f.write(footer.pack(b'W50READY',len(done),f.tell()))
+        f.flush()
+        os.fsync(f.fileno())
 
-if __name__=='__main__':main()
+if __name__=='__main__':
+    run(Path(sys.argv[1]))
