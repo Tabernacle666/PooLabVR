@@ -10,8 +10,18 @@ int main(){
     std::vector<std::array<unsigned,4>> table;
     namespace F=OASIS::Forest;
     OASIS::SceneData scene;
-    // A stationary triangle fixture shares the very same catalogue.
+    // No plant geometry or population is required to build the herd.
     scene.materials.resize(2);
+    Model body;body.Body();body.Coat(12400);
+    const auto coat=RegisterMobile(scene,std::move(body),1);
+    Part legs[72];
+    for(unsigned j=0;j<72;++j){
+        Model gait;gait.Legs(j/72.);legs[j]=RegisterMobile(scene,std::move(gait),1);
+    }
+    assert(scene.meshes.indices.empty()&&scene.meshes.ranges.empty());
+    const auto catalog=F::BuildMobileCatalog(scene);
+    assert(catalog.plantModels==0&&catalog.mobileGroups==catalog.groups.size());
+    // A plant bake in the same scene must ignore all 73 mobile sources.
     scene.meshes.vertices.resize(3);
     scene.meshes.vertices[1].position.x=1;
     scene.meshes.vertices[2].position.y=1;
@@ -21,20 +31,14 @@ int main(){
     r.vertexCount=3;r.indexCount=3;
     auto& plant=scene.canopy.assemblies.emplace_back();
     plant.meshes={0,0};plant.materials={0,0};
-    Model body;body.Body();body.Coat(12400);
-    const auto coat=RegisterMobile(scene,std::move(body),1);
-    Part legs[72];
-    for(unsigned j=0;j<72;++j){
-        Model gait;gait.Legs(j/72.);legs[j]=RegisterMobile(scene,std::move(gait),1);
-    }
-    assert(scene.meshes.indices.size()==3&&scene.meshes.ranges.size()==1);
-    const auto catalog=F::BuildCatalog(scene);
+    const auto plants=F::BuildCatalog(scene);
+    assert(plants.modelCount==1&&plants.mobileGroups==0&&plants.geometry.size()==2);
     F::Residency residency;
     residency.Init(catalog.groups,catalog.clusters,unsigned(catalog.vertices.size()),unsigned(catalog.indices.size()));
     auto cuts=F::BuildCuts(catalog,residency);
-    assert(cuts.models.size()==74);
+    assert(cuts.models.size()==73);
     auto full=[&](Part part){
-        auto& m=cuts.models.at(catalog.plantModels+part.model);
+        auto& m=cuts.models.at(part.model);
         unsigned triangles=0;
         for(auto id:cuts.variants.at(m.first+m.count-1).clusters)
             triangles+=catalog.clusters.at(id).indexCount/3;
@@ -108,6 +112,6 @@ int main(){
         assert(partitions*256u>=current&&partitions*256u>=previous);
         previous=current;
     }
-    std::printf("mobile groups=%u initial=%u mask bytes per partition=%u..%u\n",
-        catalog.mobileGroups,mobileResident,4*(catalog.mobileGroups/32),4*((catalog.mobileGroups+31)/32));
+    std::printf("mobile groups=%u initial=%u mobile mask bytes per partition=%u\n",
+        catalog.mobileGroups,mobileResident,4*((catalog.mobileGroups+31)/32));
 }

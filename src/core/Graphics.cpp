@@ -394,9 +394,10 @@ void Graphics::WaitVrPresent(const XRFrame& frame){
     // Vulkan consumes feedback immediately after its render fence. Do the
     // same here, even if Present had completed before entering this method.
     // Do not reclaim the frame's uploads or retired BLAS at this point.
-    if(impl_->continentalForest){
+    if(impl_->continentalForest||impl_->mobileMg2){
         for(auto& slot:impl_->frames)if(slot.fenceValue==target){
-            impl_->continentalForest->CollectFeedback(slot.continentalWork);
+            if(impl_->continentalForest)impl_->continentalForest->CollectFeedback(slot.continentalWork);
+            if(impl_->mobileMg2)impl_->mobileMg2->CollectFeedback(slot.mobileWork);
             break;
         }
     }

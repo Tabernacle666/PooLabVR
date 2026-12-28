@@ -225,7 +225,7 @@ float Halton(uint32_t index,uint32_t base){
                 return false;
             });
         }
-        const bool coreSceneWork=bool(continentalForest)||snapshotVisible||
+        const bool coreSceneWork=bool(continentalForest)||bool(mobileMg2)||snapshotVisible||
             (!sphereProxy&&(f.cpuCount!=0||!meshDomain->Bindings().empty()));
         const bool proxyOnly=sphereProxy&&!coreSceneWork;
         const auto timingPath=coreSceneWork?TimingPath::Native:TimingPath::Sky;
@@ -628,7 +628,7 @@ float Halton(uint32_t index,uint32_t base){
         const bool splitDepth=coreSceneWork&&f.cpuCount&&passPlan.occlusion&&!depthBaselineRequested;
         // D6 is deliberately opt-in: unknown GPU consumers, live cuts and MSAA
         // retain the complete depth-before-color contract.
-        const bool hybridDepth=!continentalForest&&splitDepth&&depthHybridRequested&&prismProfile!=6u&&MsaaSamples==1u&&
+        const bool hybridDepth=!continentalForest&&!mobileMg2&&splitDepth&&depthHybridRequested&&prismProfile!=6u&&MsaaSamples==1u&&
             !cutWorkSubmitted&&!writableSceneMeshes&&externalDomains.empty()&&
             f.instanceCount==f.cpuCount&&meshDomain->Bindings().empty();
         const uint32_t solarOutput=uint32_t(frameNumber&1u),solarPrevious=solarOutput^1u;
@@ -1191,10 +1191,11 @@ float Halton(uint32_t index,uint32_t base){
                 Physical(cutCacheBlockSRVs[0]),Physical(cutCacheBlockSRVs[1]),
                 Physical(cutCachePoolSRV)};
         }
-        bool drawContinental=false;
+        bool drawPlants=false,drawMobile=false;
         Forest::ForestRayFrame continentalRay{};
-        if(coreSceneWork&&continentalForest){
-            continentalForest->CollectFrame(f.continentalWork);
+        if(coreSceneWork&&(continentalForest||mobileMg2)){
+            if(continentalForest)continentalForest->CollectFrame(f.continentalWork);
+            if(mobileMg2)mobileMg2->CollectFrame(f.mobileWork);
             const auto eyePoint=[&](uint32_t index){
                 const auto& eye=c.eye[index];
                 return xr.worldEyesValid?xr.worldEyes[index]:WorldPoint{eye.x,eye.y,eye.z};
@@ -1231,7 +1232,7 @@ float Halton(uint32_t index,uint32_t base){
             // survey palette for ordinary grass and all benchmark modes.
             continentalRay.fogOptics[2]=float(std::fmod(xr.input.floraTime,6.283185307179586));
             continentalRay.fogOptics[3]=ReceptionHasCrops()?xr.input.cropDormancy:-1.f;
-            if(SweniFrame().contains(player-continentalForest->BodyCenter(),1200.)){
+            if(continentalForest&&SweniFrame().contains(player-continentalForest->BodyCenter(),1200.)){
                 continentalRay.fogOptics[3]=-2.f;
                 const auto local=SweniFrame().local(player-continentalForest->BodyCenter());
                 const auto wind=[](float* v,WorldPoint a,double d){
@@ -1240,7 +1241,7 @@ float Halton(uint32_t index,uint32_t base){
                 wind(continentalRay.herd[0],SweniFrame().east,local.x);
                 wind(continentalRay.herd[1],SweniFrame().north,local.z);
                 wind(continentalRay.herd[2],{0.,2.,0.},std::floor(xr.input.faunaTime*24.)/24.);
-            }else if(xr.input.lamarActive){
+            }else if(continentalForest&&xr.input.lamarActive){
                 const LamarValley valley;
                 const auto p=valley.Local(player-continentalForest->BodyCenter());
                 if(std::abs(p.x)<26000.&&std::abs(p.z)<3500.){
@@ -1270,11 +1271,15 @@ float Halton(uint32_t index,uint32_t base){
                 std::copy(forestSpomBlend.begin(),forestSpomBlend.end(),continentalRay.spomBlend);
                 continentalRay.spomMaterial[0]=atmosphere.mossReliefMm*.001f;
             }
-            WorldPoint destination{};
-            if(xr.input.faunaStation)destination=continentalForest->BodyCenter()+FaunaFlight::Hill();
-            drawContinental=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player,
-                xr.input.faunaStation?&destination:nullptr);
+            if(continentalForest){
+                WorldPoint destination{};
+                if(xr.input.faunaStation)destination=continentalForest->BodyCenter()+FaunaFlight::Hill();
+                drawPlants=continentalForest->PrepareFrame(f.continentalWork,continentalRay,player,
+                    xr.input.faunaStation?&destination:nullptr);
+            }
+            if(mobileMg2)drawMobile=mobileMg2->PrepareFrame(f.mobileWork,continentalRay,player,nullptr);
         }
+        const bool drawContinental=drawPlants||drawMobile;
         frameGraph.BeginFrame();f.queueFences={};uint32_t params[4]{};
         auto dispatchScene64=[](ID3D12GraphicsCommandList7* list,uint32_t count){
             const uint32_t groups=uint32_t((uint64_t(count)+63u)/64u);
@@ -2029,7 +2034,8 @@ float Halton(uint32_t index,uint32_t base){
                 l->SetGraphicsRoot32BitConstant(1,0,4);
                 if(f.instanceCount>f.cpuCount)l->ExecuteIndirect(indirect.Get(),f.instanceCount-f.cpuCount,f.publishedVisibility.depthArguments.Get(),0,f.publishedVisibility.depthCount.Get(),0);
                 if(drawContinental){
-                    continentalForest->BeginFrame(direct.queue.Get(),l,f.continentalWork,continentalRay);
+                    if(drawPlants)continentalForest->BeginFrame(direct.queue.Get(),l,f.continentalWork,continentalRay);
+                    if(drawMobile)mobileMg2->BeginFrame(direct.queue.Get(),l,f.mobileWork,continentalRay);
                     if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
                     l->RSSetShadingRate(D3D12_SHADING_RATE_1X1,nullptr);
                     // Same depth visibility as before, but write the final
@@ -2039,9 +2045,13 @@ float Halton(uint32_t index,uint32_t base){
                     const float clear[]{.008f,.013f,.021f,1.f},black[]{0,0,0,0};
                     l->ClearRenderTargetView(targets[0],blendSky?black:clear,0,nullptr);
                     l->OMSetRenderTargets(solarSamplesActive?2u:1u,targets,FALSE,&depthHandle);
-                    continentalForest->BindRay(l,f.continentalWork,continentalRayRoot.Get(),materials.Get(),Gpu(Physical(continentalNvUAV)));
-                    const auto& forestPipelines=atmosphere.barkSpom>.5f?continentalRaySpomPSO:continentalRayPSO;
-                    l->SetPipelineState(forestPipelines[solarSamplesActive?1:0].Get());
+                    // Keep one visibility result and one feedback owner per eye ray.
+                    auto& primary=drawPlants?*continentalForest:*mobileMg2;
+                    auto& primaryWork=drawPlants?f.continentalWork:f.mobileWork;
+                    primary.BindRay(l,primaryWork,continentalRayRoot.Get(),materials.Get(),Gpu(Physical(continentalNvUAV)),
+                        drawPlants&&drawMobile?mobileMg2.get():nullptr,f.mobileWork);
+                    const auto& pipelines=drawPlants&&atmosphere.barkSpom>.5f?continentalRaySpomPSO:continentalRayPSO;
+                    l->SetPipelineState(pipelines[solarSamplesActive?1:0].Get());
                     l->DrawInstanced(3,1,0,0);
                     D3D12_RESOURCE_BARRIER b{};b.Type=D3D12_RESOURCE_BARRIER_TYPE_UAV;l->ResourceBarrier(1,&b);
                 }
@@ -2560,9 +2570,8 @@ float Halton(uint32_t index,uint32_t base){
                     if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
                     if(drawContinental){
                         l->RSSetShadingRate(D3D12_SHADING_RATE_1X1,nullptr);
-                        // Resolve/read back the original hit feedback only.
-                        // No second fullscreen draw and no depth equality replay.
-                        continentalForest->FinishFrame(l,f.continentalWork);
+                        if(drawPlants)continentalForest->FinishFrame(l,f.continentalWork);
+                        if(drawMobile)mobileMg2->FinishFrame(l,f.mobileWork);
                         Bind(l,f,true);l->SetGraphicsRoot32BitConstants(1,4,params,0);
                         l->SetGraphicsRoot32BitConstant(1,0,4);
                     }

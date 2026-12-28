@@ -27,4 +27,5 @@ struct Catalog {
     std::vector<std::vector<uint32_t>> grassTuftGroups;
 };
 Catalog BuildCatalog(const SceneData&);
+Catalog BuildMobileCatalog(const SceneData&);
 }

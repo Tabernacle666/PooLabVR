@@ -61,8 +61,8 @@ namespace OASIS {
         uint64_t totalCpu=uint64_t(sceneCache.StaticCount())+snapshot.count+residentCount;if(totalCpu>=Invalid)Fail("CPU scene instance address space exhausted");
         auto& f=*active;
         // Keep inputs with the frame slot until its direct queue has consumed them.
-        f.continentalWork.parts.swap(visualFrame.rigidParts);
-        f.continentalWork.formations.swap(visualFrame.rigidBlocks);
+        f.mobileWork.parts.swap(visualFrame.rigidParts);
+        f.mobileWork.formations.swap(visualFrame.rigidBlocks);
         f.transferOverflow.clear();
         f.transferBump=0;
         UINT64 uploadRequired=UINT64(snapshot.count)*sizeof(GpuInstance)+animation.Motions().size()*sizeof(GpuMotion)+animation.Bones().size()*sizeof(GpuBone)+animation.Weights().size()*sizeof(float)+sizeof(Constants)+UINT64(snapshot.lightCount)*sizeof(Light)+8192;
@@ -126,6 +126,8 @@ namespace OASIS {
             if(tileCatalog)for(const auto& [material,count]:tileCatalog->ResidentMaterials(campusVisible))
                 if(count)markMaterial(material);
             if(continentalForest)for(const auto& geometry:continentalForest->Source().geometry)
+                markMaterial(geometry.material);
+            if(mobileMg2)for(const auto& geometry:mobileMg2->Source().geometry)
                 markMaterial(geometry.material);
             for(uint32_t material:contributions.streamMaterials)markMaterial(material);
         }

@@ -58,6 +58,7 @@ struct FrameWork {
     uint64_t serial{};
     bool readbackPending{},publishDue{};
     UINT64 rayConstants{},hitConstants{};
+    RelativePoint rayOrigin{};
 };
 class GpuForest {
     ID3D12Device5* device_{};
@@ -115,7 +116,7 @@ class GpuForest {
     std::vector<ComPtr<ID3D12Resource>> sharedBlas_;
     ComputePasses mobilePass_;
     ComPtr<ID3D12Resource> mobileRecipes_;
-    uint32_t mobileFirst_{},mobileCapacity_{},mobilePrevious_{};
+    uint32_t mobileCapacity_{},mobilePrevious_{};
     uint32_t DemandSize()const{return std::max(ModelSlots,catalog_.modelCount);}
     void ExpandMobile(ID3D12GraphicsCommandList4*,FrameWork&,uint32_t);
     ComputePasses allocator_,select_,assign_,hit_;
@@ -137,6 +138,7 @@ class GpuForest {
     void PublishPoses(ID3D12GraphicsCommandList4*,Publication&);
 public:
     // Startup only. Caller submits the list and keeps Publication alive.
+    // A null plant population selects the independent mobile catalogue.
     Publication Initialize(ID3D12Device5*,ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,
         const SceneData&,std::shared_ptr<const Population>,const ShaderLoader&);
     // World-space Euler rotation about the existing root: Ry(yaw), then
@@ -157,7 +159,7 @@ public:
     void BeginFrame(ID3D12CommandQueue*,ID3D12GraphicsCommandList4*,FrameWork&,
         const ForestRayFrame&);
     void BindRay(ID3D12GraphicsCommandList4*,FrameWork&,ID3D12RootSignature*,
-        ID3D12Resource* materials,D3D12_GPU_DESCRIPTOR_HANDLE extension);
+        ID3D12Resource* materials,D3D12_GPU_DESCRIPTOR_HANDLE extension,GpuForest* mobile,const FrameWork& mobileWork);
     void FinishFrame(ID3D12GraphicsCommandList4*,FrameWork&);
     const Catalog& Source()const{return catalog_;}
     const PartitionedPopulation& PopulationData()const{return population_;}

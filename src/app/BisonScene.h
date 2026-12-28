@@ -7,7 +7,7 @@
 #include <chrono>
 
 namespace OASIS::Lamar {
-// Geometry belongs to the continental MG2 catalogue. Only poses change per frame.
+// Geometry belongs to the mobile MG2 catalogue. Only poses change per frame.
 class Herd {
     static_assert(block*block==OASIS_RIGID_BLOCK);
     static constexpr unsigned frames=72;

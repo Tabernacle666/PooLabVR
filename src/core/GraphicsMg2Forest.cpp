@@ -742,7 +742,7 @@ void Graphics::Impl::ConfigureForest(const SceneData& assets){
 }
 
 void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
-    if(!assets.forestPopulation)return;
+    if(!assets.forestPopulation&&!assets.mobileCapacity)return;
     static const NvapiSession nvapi;
     if(nvapi.status!=NVAPI_OK)Fail("Continental forest requires NVAPI");
     NVAPI_D3D12_RAYTRACING_CLUSTER_OPERATIONS_CAPS cluster{};
@@ -752,20 +752,36 @@ void Graphics::Impl::ConfigureContinentalForest(const SceneData& assets){
        NvAPI_D3D12_GetRaytracingCaps(device.Get(),NVAPI_D3D12_RAYTRACING_CAPS_TYPE_PARTITIONED_TLAS,&ptlas,sizeof(ptlas))!=NVAPI_OK||
        !(ptlas&NVAPI_D3D12_RAYTRACING_PARTITIONED_TLAS_CAP_STANDARD))Fail("Continental forest requires hardware CLAS and PTLAS");
     if(NvapiClusterPipelines(device.Get(),true)!=NVAPI_OK)Fail("Continental forest cluster pipeline support");
-    continentalForest=std::make_unique<Forest::GpuForest>();
     startup.Reset();
-    auto publication=continentalForest->Initialize(device.Get(),direct.queue.Get(),startup.list.Get(),assets,
-        assets.forestPopulation,[this](const wchar_t* name){return Shader(name);});
+    const auto shader=[this](const wchar_t* name){return Shader(name);};
+    Forest::Publication plants,mobile;
+    if(assets.forestPopulation){
+        continentalForest=std::make_unique<Forest::GpuForest>();
+        plants=continentalForest->Initialize(device.Get(),direct.queue.Get(),startup.list.Get(),assets,
+            assets.forestPopulation,shader);
+    }
+    if(assets.mobileCapacity){
+        mobileMg2=std::make_unique<Forest::GpuForest>();
+        mobile=mobileMg2->Initialize(device.Get(),direct.queue.Get(),startup.list.Get(),assets,nullptr,shader);
+    }
     startup.Submit(direct);WaitStartup(direct); // startup only, no render-frame wait
     Hr(device->GetDeviceRemovedReason(),"continental forest initial residency");
+    if(!continentalForest)return;
     const auto& pop=continentalForest->PopulationData();const auto& cat=continentalForest->Source();
     char line[320];std::snprintf(line,sizeof(line),"continental_forest density=organic instances=%zu slots=%zu partitions=%zu models=%u groups=%zu clusters=%zu\r\n",pop.live,pop.instances.size(),pop.partitions.size(),cat.modelCount,cat.groups.size(),cat.clusters.size());DiagnosticLine(line);
 }
 
 void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& views){
-    if(!continentalForest)return;
+    if(!continentalForest&&!mobileMg2)return;
     if(!continentalRayRoot){
-        std::array<D3D12_ROOT_PARAMETER1,14> params{};
+        std::array<D3D12_ROOT_PARAMETER1,26> params{};
+        // t11..t20 mirror the geometry bindings of the second PTLAS.
+        for(uint32_t i=0;i<10;++i){
+            params[14+i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+            params[14+i].Descriptor.ShaderRegister=11+i;
+        }
+        params[24].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;params[24].Descriptor.ShaderRegister=1;
+        params[25].ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;params[25].Constants={1,0,4};
         params[13].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[13].Descriptor.ShaderRegister=10;
         for(uint32_t i=0;i<10;++i){params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;params[i].Descriptor.ShaderRegister=i;}
         params[10].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;params[10].Descriptor.ShaderRegister=0;
@@ -813,10 +829,10 @@ void Graphics::Impl::ContinentalPipelines(const D3D12_VIEW_INSTANCING_DESC& view
 }
 void Graphics::Impl::ResetForest(){
     // The scene teardown callers have drained all render queues.
-    for(auto& f:frames)f.continentalWork={};
+    for(auto& f:frames){f.continentalWork={};f.mobileWork={};}
     for(auto& p:continentalRayPSO)p.Reset();for(auto& p:continentalRaySpomPSO)p.Reset();continentalRayRoot.Reset();
     if(continentalNvUAV.Valid())ReleaseDescriptor(continentalNvUAV);
-    const bool hadContinental=bool(continentalForest);continentalForest.reset();
+    const bool hadContinental=continentalForest||mobileMg2;continentalForest.reset();mobileMg2.reset();
     partitionedTlas=false;
     // A pending bake still reads the scene's immutable asset geometry. Never
     // release a scene while the worker might dereference it.

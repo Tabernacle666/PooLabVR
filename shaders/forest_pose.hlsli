@@ -9,8 +9,9 @@ struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;f
 struct Instance {float4 transform;uint4 data;float y,pitch,roll;};
 uint ForestPartitionId(Instance i){return i.data.z;}
 float3 ForestAnchor(Instance i){return float3(i.transform.x,i.y,i.transform.y);}
+bool ForestGrass(Instance i){return i.data.y!=ForestMobileId&&i.data.x==14u;}
 float3 ForestScale(Instance i){
-    return float3(i.transform.z,i.data.x==14u?asfloat(i.data.w&0x7fffffffu):i.transform.z,i.transform.z);
+    return float3(i.transform.z,ForestGrass(i)?asfloat(i.data.w&0x7fffffffu):i.transform.z,i.transform.z);
 }
 float3 ForestRotateY(float3 p,float a){
     float c=cos(a),s=sin(a);return float3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);

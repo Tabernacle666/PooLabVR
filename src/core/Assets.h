@@ -155,7 +155,7 @@ struct SceneData {
     uint32_t forestFogTexture{Invalid};
     XMFLOAT4 forestFogBounds{}; // min X,Z; inverse extent X,Z
     XMFLOAT2 forestFogHeight{}; // minimum world Y, world Y span
-    // Donors for the continental catalogue. Never added to native mesh ranges.
+    // Donors for the independent mobile MG2 catalogue. Never added to native mesh ranges.
     struct MobileSource {
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;

@@ -250,7 +250,8 @@ void ClassifyBlas(uint id,Instance i,uint bands){
     // All botanical instances are independent of viewer distance.
     // Fern/fruit density remains an explicit population control; projected
     // error alone determines the CLOD cut of the admitted vegetation.
-    if(model>=TreeModels&&model<GrassModel){
+    const bool mobile=i.data.y==ForestMobileId;
+    if(!mobile&&model>=TreeModels&&model<GrassModel){
         bool fern=model<TreeModels+3u;
         float density=fern?flora.z:flora.w;
         float random=float(i.data.w&0x00ffffffu)/16777215.0;
@@ -259,13 +260,12 @@ void ClassifyBlas(uint id,Instance i,uint bands){
             instanceBlas[id]=range.x|0x80000000u;return;
         }
     }
-    uint4 state=0;if(model==GrassModel)state=grassOverrides[id];
+    uint4 state=0;if(ForestGrass(i))state=grassOverrides[id];
     const bool edited=state.z!=0u;
     uint affectedBase=Invalid;float poseEnvelope=0.0;
     if(edited){affectedBase=(state.z-1u)*asuint(flora.x);poseEnvelope=asfloat(grassAffected[affectedBase]);sphere.w+=poseEnvelope;}
     // Moving slots are always dirty and need no cached plant mask.
     // Their feedback targets the same global demand vector as the aggregate.
-    const bool mobile=i.data.y==ForestMobileId;
     if(mobile)bands=16u|(16u<<5u);
     float4 w=worldSphere(i,sphere);
     float2 distances=max(float2(length(w.xyz-eyes[0].xyz),length(w.xyz-eyes[1].xyz))-w.w,.04);
@@ -274,7 +274,7 @@ void ClassifyBlas(uint id,Instance i,uint bands){
     float scale=max(p0,p1)*maxScale(i);
     const float transmission=edited?1.f:FogWeight(i,w,bands);
     uint chosen=range.x,desired=range.x+range.y-1,offset=counts.w*2;
-    if(model==GrassModel){
+    if(ForestGrass(i)){
         if(edited){
             // Conservative pose-aware error for the discrete cut; merged
             // refinement below localizes the correction to affected groups.

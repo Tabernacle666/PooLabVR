@@ -729,7 +729,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     ComPtr<ID3D12QueryHeap> forestBuildQueries;
     UINT64 forestTimestampHz{};
     D3D12_PIPELINE_STATE_FLAGS ForestPipelineFlags()const;
-    std::unique_ptr<Forest::GpuForest> continentalForest;
+    std::unique_ptr<Forest::GpuForest> continentalForest,mobileMg2;
     ComPtr<ID3D12RootSignature> continentalRayRoot;
     std::array<ComPtr<ID3D12PipelineState>,2> continentalRayPSO,continentalRaySpomPSO;
     DescriptorHandle continentalNvUAV;
@@ -1031,7 +1031,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         ComPtr<ID3D12Resource> soilSprayUpload;
         DescriptorHandle soilSpraySRV;
         uint32_t soilSprayCapacity{};
-        Forest::FrameWork continentalWork;
+        Forest::FrameWork continentalWork,mobileWork;
         std::shared_ptr<ForestGeneration> forestRaster,forestTlas,forestPreviousTlas;
         uint32_t rayMapSlots{};
         bool forestRayReset{};

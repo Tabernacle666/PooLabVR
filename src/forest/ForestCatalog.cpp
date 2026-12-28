@@ -328,6 +328,27 @@ void AddInteractiveGrass(Catalog& data,const SceneData& scene){
     std::vector<uint32_t>().swap(data.grassProvenance);
 }
 }
+Catalog BuildMobileCatalog(const SceneData& scene){
+    Catalog data;
+    data.modelCount=U(scene.mobileSources.size());
+    Check(data.modelCount!=0,"missing mobile geometry");
+    for(uint32_t i=0;i<scene.mobileSources.size();++i){
+        const auto& donor=scene.mobileSources[i];
+        Check(!donor.vertices.empty()&&!donor.indices.empty()&&donor.indices.size()%3==0,
+              "empty mobile geometry");
+        Source source;source.material=donor.material;source.fixedUv=1;
+        source.vertices.reserve(donor.vertices.size());
+        for(const auto& v:donor.vertices)
+            source.vertices.push_back({{v.position.x,v.position.y,v.position.z},
+                {v.normal.x,v.normal.y,v.normal.z},{v.uv.x,v.uv.y}});
+        source.indices=donor.indices;
+        for(auto index:source.indices)Check(index<source.vertices.size(),"mobile vertex range");
+        data.sourceMeshes.push_back(Invalid);
+        Build(data,std::move(source),i);
+    }
+    data.mobileGroups=U(data.groups.size());
+    return data;
+}
 Catalog BuildCatalog(const SceneData& scene){
     Catalog data;
     data.modelCount=U(scene.canopy.assemblies.size());
@@ -341,24 +362,6 @@ Catalog BuildCatalog(const SceneData& scene){
     }
     const uint32_t treeModels=data.modelCount;
     data.plantModels=U(size_t(treeModels)+scene.forestUnderstory.size());
-    // Keep grass as the last source before its auxiliary groups. Mobile
-    // species follow the plant IDs even though their geometry precedes grass.
-    const auto firstMobileGroup=U(data.groups.size());
-    for(uint32_t i=0;i<scene.mobileSources.size();++i){
-        const auto& donor=scene.mobileSources[i];
-        Check(!donor.vertices.empty()&&!donor.indices.empty()&&donor.indices.size()%3==0,
-              "empty mobile geometry");
-        Source source;source.material=donor.material;source.fixedUv=1;
-        source.vertices.reserve(donor.vertices.size());
-        for(const auto& v:donor.vertices)
-            source.vertices.push_back({{v.position.x,v.position.y,v.position.z},
-                {v.normal.x,v.normal.y,v.normal.z},{v.uv.x,v.uv.y}});
-        source.indices=donor.indices;
-        for(auto index:source.indices)Check(index<source.vertices.size(),"mobile vertex range");
-        data.sourceMeshes.push_back(Invalid);
-        Build(data,std::move(source),data.plantModels+i);
-    }
-    data.mobileGroups=U(data.groups.size())-firstMobileGroup;
     for(uint32_t i=0;i<scene.forestUnderstory.size();++i){
         const auto& source=scene.forestUnderstory[i];
         Check(source.meshes[0]!=Invalid,"understory source empty");
@@ -370,7 +373,6 @@ Catalog BuildCatalog(const SceneData& scene){
     }
     data.modelCount=U(size_t(treeModels)+scene.forestUnderstory.size());
     AddInteractiveGrass(data,scene);
-    data.modelCount+=U(scene.mobileSources.size());
     Check(!data.groups.empty()&&!data.clusters.empty()&&data.geometry.size()==data.sourceMeshes.size(),"forest catalogue incomplete");
     return data;
 }

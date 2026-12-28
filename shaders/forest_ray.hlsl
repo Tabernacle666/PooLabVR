@@ -46,6 +46,18 @@ StructuredBuffer<uint> groupGeometry:register(t8);
 StructuredBuffer<Surface> materials:register(t9);
 StructuredBuffer<float3> renderCenters:register(t10);
 RWStructuredBuffer<uint> hitSamples:register(u0);
+RaytracingAccelerationStructure mobileScene:register(t11);
+StructuredBuffer<Geometry> mobileGeos:register(t12);
+StructuredBuffer<Group> mobileGroups:register(t13);
+StructuredBuffer<Cluster> mobileClusters:register(t14);
+StructuredBuffer<uint4> mobileResident:register(t15);
+StructuredBuffer<Vertex> mobileVertices:register(t16);
+StructuredBuffer<uint> mobileIndices:register(t17);
+StructuredBuffer<Instance> mobileInstances:register(t18);
+StructuredBuffer<uint> mobileOwners:register(t19);
+StructuredBuffer<float3> mobileCenters:register(t20);
+RWStructuredBuffer<uint> mobileHits:register(u1);
+cbuffer SecondaryFrame:register(b1){float4 mobileOrigin;};
 struct VOut {
     float4 position:SV_Position;
     noperspective float3 ray:TEXCOORD0;
@@ -66,7 +78,6 @@ VOut ForestRayVS(uint id:SV_VertexID,uint eye:SV_ViewID){
     return o;
 }
 float MaxInstanceScale(Instance i){float3 s=ForestScale(i);return max(s.x,s.y);}
-float3 WorldPoint(Instance i,float3 p){return ForestRotate(i,p*ForestScale(i))+ForestAnchor(i)+renderCenters[ForestPartitionId(i)];}
 float2 MappedUV(TextureMapping m,float2 uv){
     uv*=m.offsetScale.zw;
     return float2(m.rotationSet.x*uv.x-m.rotationSet.y*uv.y,m.rotationSet.y*uv.x+m.rotationSet.x*uv.y)+m.offsetScale.xy;
@@ -191,15 +202,18 @@ float2 BarkSpomUV(Surface m,Instance inst,float2 uv,float3 e1,float3 e2,
 }
 #endif
 struct HitSurface {float4 texel;float3 normal;uint geo;float roughness;float transmission;float f0;};
-HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float t,float3 direction,uint eye,bool shade){
-    Cluster cluster=clusters[clusterId];uint4 storage=resident[cluster.group];
-    uint geoId=groupGeometry[cluster.group];Geometry geo=geos[geoId];Surface m=materials[geo.a.y];
+HitSurface SampleSurface(StructuredBuffer<Cluster> srcClusters,StructuredBuffer<uint4> srcResident,
+    StructuredBuffer<uint> srcGroupGeometry,StructuredBuffer<Geometry> srcGeos,StructuredBuffer<Vertex> srcVertices,
+    StructuredBuffer<uint> srcIndices,StructuredBuffer<Instance> srcInstances,
+    uint clusterId,uint tri,uint instanceId,float2 bary,float t,float3 direction,uint eye,bool shade){
+    Cluster cluster=srcClusters[clusterId];uint4 storage=srcResident[cluster.group];
+    uint geoId=srcGroupGeometry[cluster.group];Geometry geo=srcGeos[geoId];Surface m=materials[geo.a.y];
     uint first=storage.y+cluster.firstIndex-storage.w+tri*3u;
     uint base=storage.x+cluster.firstVertex-storage.z;
-    Vertex a=vertices[base+indices[first]],b=vertices[base+indices[first+1]],c=vertices[base+indices[first+2]];
+    Vertex a=srcVertices[base+srcIndices[first]],b=srcVertices[base+srcIndices[first+1]],c=srcVertices[base+srcIndices[first+2]];
     float3 weights=float3(1-bary.x-bary.y,bary);
     float2 uv=a.uv*weights.x+b.uv*weights.y+c.uv*weights.z;
-    Instance i=instances[instanceId];
+    Instance i=srcInstances[instanceId];
     float uvScale=geo.alphaMask==0&&geo.pad.x==0?i.transform.z:1;
     uv*=uvScale;
     float3 normal=normalize(ForestRotate(i,(a.normal*weights.x+b.normal*weights.y+c.normal*weights.z)/ForestScale(i)));
@@ -296,13 +310,13 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     if(m.tintGamma.w!=1)texel.rgb=pow(max(texel.rgb,0),rcp(m.tintGamma.w));
     // The formerly empty cells carry a separate stable botanical ID range.
     // Darker, waxy short grass: appearance only, no additional ray or terrain pass.
-    const bool lowGrass=i.data.x==14u&&(i.data.w&0x80000000u)!=0u;
-    if(shade&&i.data.x==14u&&fogOptics.w< -1.5f&&(i.data.w&31u)==21u){
+    const bool lowGrass=ForestGrass(i)&&(i.data.w&0x80000000u)!=0u;
+    if(shade&&ForestGrass(i)&&fogOptics.w< -1.5f&&(i.data.w&31u)==21u){
         const float luma=dot(texel.rgb,float3(.23,.66,.11));
         float ripe=saturate(.83f*a.position.y+.22f);
         texel.rgb=lerp(float3(.24,.15,.047),float3(.78,.54,.19),ripe)*clamp(luma*3.1f,.31,1.36);
         roughness=.78f;
-    }else if(shade&&i.data.x==14u&&fogOptics.w>=0.f){
+    }else if(shade&&ForestGrass(i)&&fogOptics.w>=0.f){
         uint rgb=0;
         switch(i.data.w&31u){
 #define COVER(id,name,color,bed) case id: rgb=color; break;
@@ -320,14 +334,33 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
     result.roughness=roughness;result.transmission=living&&i.data.y!=ForestMobileId?clamp(max(m.opticalLayers.w,foliage?.15:.09),0,.35):0;
     result.f0=lowGrass?.065:clamp(m.opticalPolicy.y,.02,.08);return result;
 }
+HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float t,float3 direction,uint eye,bool shade){
+    return SampleSurface(clusters,resident,groupGeometry,geos,vertices,indices,instances,
+        clusterId,tri,instanceId,bary,t,direction,eye,shade);
+}
 // Trace only the direct term. Use the same resident cluster geometry and
 // opacity test as the primary hit, including the backs of thin leaves.
 float BotanicalVisibility(float3 pointA,float3 L,float distance,float footprintT,uint eye){
     RayDesc shadow;
-    shadow.Origin=pointA;shadow.Direction=L;
-    const float magnitude=max(abs(pointA.x),max(abs(pointA.y),abs(pointA.z)));
+    shadow.Origin=traceOrigin.xyz+pointA;shadow.Direction=L;
+    const float3 extent=abs(shadow.Origin);
+    const float magnitude=max(extent.x,max(extent.y,extent.z));
     shadow.TMin=max(.0005f,magnitude*2.3841858e-7f);
     shadow.TMax=min(distance,params.y);
+    // Mobile donors are opaque. Keep the botanical alpha test in its own query.
+    if(mobileOrigin.w!=0.f){
+        RayDesc other=shadow;
+        other.Origin=mobileOrigin.xyz+pointA;
+        other.TMax=distance;
+        const float3 e=abs(other.Origin);
+        other.TMin=max(.0005f,max(e.x,max(e.y,e.z))*2.3841858e-7f);
+        if(other.TMax>other.TMin){
+            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> occluder;
+            occluder.TraceRayInline(mobileScene,RAY_FLAG_NONE,0xff,other);
+            while(occluder.Proceed()){}
+            if(occluder.CommittedStatus()==COMMITTED_TRIANGLE_HIT)return 0.f;
+        }
+    }
     if(shadow.TMax<=shadow.TMin)return 1.f;
     RayQuery<RAY_FLAG_NONE> q;
     q.TraceRayInline(forest,RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,0xff,shadow);
@@ -364,18 +397,48 @@ Primary TracePrimary(VOut i){
             q.CandidateTriangleBarycentrics(),q.CandidateTriangleRayT(),direction,eye,false);
         if(geos[h.geo].alphaMask==0||h.texel.a>=geos[h.geo].alphaCutoff)q.CommitNonOpaqueTriangleHit();
     }
-    if(q.CommittedStatus()!=COMMITTED_TRIANGLE_HIT)return result;
-    float t=q.CommittedRayT();uint id=NvRtGetCommittedClusterID(q),instanceId=q.CommittedInstanceID();
-    Cluster cluster=clusters[id];uint g=cluster.pad.x!=0?cluster.pad.x-1:cluster.group;
-    Instance inst=instances[instanceId];Group group=groups[cluster.group];
-    float3 center=WorldPoint(inst,group.sphere.xyz);
+    bool found=q.CommittedStatus()==COMMITTED_TRIANGLE_HIT;
+    float t=ray.TMax;
+    uint id=0,instanceId=0,tri=0;
+    float2 bary=0;
+    if(found){
+        t=q.CommittedRayT();id=NvRtGetCommittedClusterID(q);instanceId=q.CommittedInstanceID();
+        tri=q.CommittedPrimitiveIndex();bary=q.CommittedTriangleBarycentrics();
+    }
+    bool moving=false;
+    if(mobileOrigin.w!=0.f&&t>ray.TMin){
+        RayDesc other=ray;
+        other.Origin=mobileOrigin.xyz+origin;
+        other.TMax=t;
+        RayQuery<RAY_FLAG_NONE> herd;
+        herd.TraceRayInline(mobileScene,RAY_FLAG_NONE,0xff,other);
+        while(herd.Proceed()){}
+        if(herd.CommittedStatus()==COMMITTED_TRIANGLE_HIT){
+            moving=true;
+            t=herd.CommittedRayT();id=NvRtGetCommittedClusterID(herd);instanceId=herd.CommittedInstanceID();
+            tri=herd.CommittedPrimitiveIndex();bary=herd.CommittedTriangleBarycentrics();
+        }
+    }
+    if(!found&&!moving)return result;
+    Cluster cluster;Instance inst;Group group;float3 translation;
+    HitSurface h;
+    [branch]if(moving){
+        cluster=mobileClusters[id];inst=mobileInstances[instanceId];group=mobileGroups[cluster.group];
+        translation=mobileCenters[ForestPartitionId(inst)];
+        h=SampleSurface(mobileClusters,mobileResident,mobileOwners,mobileGeos,mobileVertices,mobileIndices,
+            mobileInstances,id,tri,instanceId,bary,t,direction,eye,true);
+    }else{
+        cluster=clusters[id];inst=instances[instanceId];group=groups[cluster.group];
+        translation=renderCenters[ForestPartitionId(inst)];
+        h=ReadSurface(id,tri,instanceId,bary,t,direction,eye,true);
+    }
+    uint g=cluster.pad.x!=0?cluster.pad.x-1:cluster.group;
+    float3 center=ForestRotate(inst,group.sphere.xyz*ForestScale(inst))+ForestAnchor(inst)+translation;
     float cone=params.x*max(length(center-origin)-group.sphere.w*MaxInstanceScale(inst),.04)/max(eyes[eye].w*MaxInstanceScale(inst),1e-6);
-    // The hit feedback must not request invisible detail again after
-    // selection. Use the same local optical law, at the actual hit.
-    const float transmission=ForestFogTransmission(fogAir,fogOptics.y,fogOptics.x,direction,t);
-    const float visibleCone=cone/max(transmission,1.f/16.f);
-    InterlockedMin(hitSamples[g],asuint(max(visibleCone,0.f)));
-    HitSurface h=ReadSurface(id,q.CommittedPrimitiveIndex(),instanceId,q.CommittedTriangleBarycentrics(),t,direction,eye,true);
+    const float transmission=inst.data.y==ForestMobileId?1.f:ForestFogTransmission(fogAir,fogOptics.y,fogOptics.x,direction,t);
+    const uint sampleBits=asuint(max(cone/max(transmission,1.f/16.f),0.f));
+    if(moving)InterlockedMin(mobileHits[g],sampleBits);
+    else InterlockedMin(hitSamples[g],sampleBits);
     const float3 toLight=sunPosition.xyz-(origin+direction*t);
     const float3 L=normalize(toLight);
     const float3 V=-direction;
@@ -401,8 +464,8 @@ Primary TracePrimary(VOut i){
         specular=min(1.0,D*G*F/max(4*nv,1e-4));
     }
     float visibility=1.f;
-    [branch]if(params.y>0.f&&(diffuse>0.f||specular>0.f))
-        visibility=BotanicalVisibility(ray.Origin+direction*t,L,length(toLight),t,eye);
+    [branch]if((params.y>0.f||mobileOrigin.w!=0.f)&&(diffuse>0.f||specular>0.f))
+        visibility=BotanicalVisibility(origin+direction*t,L,length(toLight),t,eye);
     float3 color=h.texel.rgb*ambient+visibility*direct*(h.texel.rgb*diffuse+specular);
     // Same finite reverse-Z projection as XR.cpp, evaluated in view space.
     // RayT is a distance; viewZ converts it to the camera's forward depth.
