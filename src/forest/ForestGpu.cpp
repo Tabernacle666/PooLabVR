@@ -797,7 +797,6 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     frame.flora[0]=std::bit_cast<float>(GrassAffectedStride());frame.flora[1]=std::bit_cast<float>(catalog_.grassSourceGroupCount);
     // At most one operation per slot. The two streams grow towards each
     // other. A full WRITE is needed only for new transforms or mask changes.
-    // Keep the build/density allocation alive only through its frame fence.
     const uint64_t slots=std::max<uint64_t>(1,p.operationSlots);
     const uint64_t writes=std::min(slots,std::max<uint64_t>(1,p.writeSlots));
     const uint64_t bytes=writes*sizeof(PtlasWrite)+(slots-writes)*sizeof(PtlasUpdate);
@@ -835,7 +834,10 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     State(l,ptlasArgs_.Get(),Uav,Read);State(l,operations_.Get(),Uav,Read);
     RecordPtlas(l,ptlas_,!built_,ptlasStorage_.Get(),ptlasScratch_.Get(),operations_.Get());built_=true;
     State(l,ptlasArgs_.Get(),Read,Uav);State(l,operations_.Get(),Read,Uav);
-    if(writes==slots&&p.operationSlots)p.uploads.push_back(std::move(ptlasArgs_));
+    // Full writes are routine for moving instances. The initial build covers
+    // the entire mobile capacity and Direct orders reuse after RecordPtlas.
+    // Only the plant catalogue retires its temporary full-build allocation.
+    if(!mobileCapacity_&&writes==slots&&p.operationSlots)p.uploads.push_back(std::move(ptlasArgs_));
     State(l,dispatch_.Get(),IndirectRead,Uav);State(l,blocks_.Get(),Read,Uav);
     State(l,assignments_.Get(),Read,Uav);State(l,blasAddresses_.Get(),Read,Uav);State(l,grassOverrides_.Get(),Read,Uav);
 }
