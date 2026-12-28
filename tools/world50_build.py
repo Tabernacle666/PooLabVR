@@ -1,5 +1,5 @@
-"""Build-owned window. Only this parent can publish or discard the new atlas."""
-import json, os, queue, shutil, struct, subprocess, sys, tempfile, threading, time, zlib
+"""Persistent lossless atlas. Closing the window only minimizes it."""
+import uuid, json, os, queue, shutil, struct, subprocess, sys, tempfile, threading, time, zlib
 from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
@@ -7,6 +7,8 @@ cache=root/'.oasis-local'/'world50'
 dest=cache/'world50.gpu'
 oldpart=cache/'world50.gpu.partial'
 part=cache/'world50.z3.partial'
+paused=cache/'pause.requested'
+pending=cache/'resume.pending'
 footer=struct.Struct('<8sIQ')
 
 def complete(path,version=b'OASW50Z3'):
@@ -50,7 +52,6 @@ class Window:
         self.stage,self.probe=stage,probe
         self.packer,self.old,self.full=packer,old,full
         self.q=queue.Queue()
-        self.keep=False
         self.stop=threading.Event()
         self.start=time.monotonic()
         self.eta=None
@@ -76,23 +77,20 @@ class Window:
         self.network=label('Conversion locale de l’archive existante' if full else 'Sources publiques • Copernicus GLO-30 et ESA WorldCover',11,'#aec5d4')
         self.action=label('',11,'#aec5d4')
         label(str(dest),10,'#aec5d4')
-        self.pause=tk.Button(w,text='Arrêter et garder les tuiles pour la prochaine compilation',
-                             command=lambda:self.cancel(True),font=('Segoe UI',12),bg='#67ead7',fg='#18242d',pady=6)
+        self.pause=tk.Button(w,text='Mettre en pause et conserver les tuiles sur disque',
+                             command=self.pause_bake,font=('Segoe UI',12),bg='#67ead7',fg='#18242d',pady=6)
         self.pause.pack(fill='x',pady=(18,0))
-        self.button=tk.Button(w,text='Annuler et effacer la planète partielle',command=self.cancel,
-                              font=('Segoe UI',13,'bold'),bg='#ffc58d',fg='#18242d',pady=8)
-        self.button.pack(fill='x',pady=(6,0))
-        w.protocol('WM_DELETE_WINDOW',self.cancel)
-        w.bind('<Escape>',lambda e:self.cancel())
+        label('Fermer ou Échap réduit cette fenêtre. La préparation continue.',11,'#aec5d4')
+        w.protocol('WM_DELETE_WINDOW',w.iconify)
+        w.bind('<Escape>',lambda e:w.iconify())
         w.lift()
         w.attributes('-topmost',True)
         w.after_idle(lambda:w.attributes('-topmost',False))
-    def cancel(self,keep=False):
+    def pause_bake(self):
         if self.stop.is_set():return
-        self.keep=keep
+        paused.touch()
         self.stop.set()
-        self.pause.config(state='disabled')
-        self.button.config(state='disabled',text='Arrêt en cours…' if keep else 'Arrêt et suppression en cours…')
+        self.pause.config(state='disabled',text='Arrêt en cours • les tuiles sont conservées')
     def launch(self,args):
         if self.stop.is_set():return
         # A regular file keeps the worker cancellable even during a blocked HTTP read.
@@ -169,25 +167,17 @@ class Window:
             if 'error' in m or 'finished' in m:
                 try:
                     if self.stop.is_set():
-                        if self.keep:
-                            print('World50 paused. Completed tiles retained.',flush=True)
-                        else:
-                            part.unlink(missing_ok=True)
-                            print('World50 cancelled. New partial archive deleted.',flush=True)
+                        print('World50 paused. Completed tiles retained.',flush=True)
                         if self.full:publish(self.stage)
                     else:
                         if 'error' in m:raise RuntimeError(m['error'])
                         if not complete(part):raise RuntimeError('Archive incomplète.')
-                        finish(self.stage,self.old)
+                        finish(self.stage)
                     self.code=0
                 except Exception as exc:
                     print(exc,flush=True)
-                    if self.stop.is_set():messagebox.showerror('Suppression impossible',str(exc))
-                    elif part.exists():
-                        if not messagebox.askyesno('Préparation interrompue',str(exc)+'\n\nConserver les tuiles terminées pour reprendre à la prochaine compilation ?'):
-                            try:part.unlink()
-                            except OSError as err:messagebox.showerror('Suppression impossible',str(err))
-                    else:messagebox.showerror('Préparation interrompue',str(exc))
+                    messagebox.showerror('Préparation interrompue',str(exc)+
+                        '\n\nLes tuiles sont conservées. La préparation reprendra au redémarrage du lanceur ou à la compilation.')
                 self.window.destroy()
                 return
             if 'stage' in m:self.count.set(m['stage'])
@@ -226,10 +216,15 @@ class Window:
         self.window.mainloop()
         return self.code
 
-def finish(stage,old):
+def finish(stage):
+    if not complete(part):raise ValueError('Archive incomplète.')
+    if dest.exists():
+        # Retain the previous generation without a second full write. If
+        # preservation fails, leave both files intact and refuse replacement.
+        os.link(dest,cache/('world50.previous-'+uuid.uuid4().hex+'.gpu'))
     part.replace(dest)
     publish(stage)
-    if old==oldpart:oldpart.unlink(missing_ok=True)
+    pending.unlink(missing_ok=True)
 
 def main(stage,probe,packer):
     cache.mkdir(parents=True,exist_ok=True)
@@ -238,13 +233,16 @@ def main(stage,probe,packer):
     with (cache/'writer.lock').open('a+b') as lock:
         lock.seek(0)
         msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+        paused.unlink(missing_ok=True)
         if complete(dest):
             publish(stage)
+            pending.unlink(missing_ok=True)
             return 0
+        pending.touch()
         full=complete(dest,b'OASW50Z2')
         old=dest if full else oldpart if oldpart.exists() else None
         if complete(part):
-            finish(stage,old)
+            finish(stage)
             return 0
         return Window(stage,probe,packer,old,full).run()
 

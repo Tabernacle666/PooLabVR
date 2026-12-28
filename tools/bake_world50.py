@@ -2,7 +2,7 @@
 WorldCover footprints. Only the consumer writes, in complete compressed tiles.
 """
 import ctypes as ct
-import hashlib, itertools, json, math, os, re, struct, sys, threading, time, zlib
+import tempfile, shutil, hashlib, itertools, json, math, os, re, struct, sys, threading, time, zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -186,6 +186,13 @@ def scan(f,version,complete=False):
         return offsets
     if complete:raise ValueError('Truncated Z2 archive')
     if version==magic:
+        # A process can die in the middle of the last write. Never truncate
+        # any verified record. Preserve even the torn bytes before recovery.
+        f.seek(pos)
+        with tempfile.NamedTemporaryFile(dir=Path(f.name).parent,prefix='world50.tail-',delete=False) as saved:
+            shutil.copyfileobj(f,saved)
+            saved.flush()
+            os.fsync(saved.fileno())
         f.truncate(pos)
         f.seek(pos)
     return offsets
@@ -250,4 +257,11 @@ def run(dest,encoder,old=None,full=False):
         os.fsync(f.fileno())
 
 if __name__=='__main__':
-    run(Path(sys.argv[1]),Encoder(Path(sys.argv[2])),Path(sys.argv[3]) if len(sys.argv)>3 else None,len(sys.argv)>4)
+    import msvcrt
+    dest=Path(sys.argv[1])
+    # A lost progress window may leave this process alive briefly. It must
+    # never overlap the next resumed writer, even if the old pipe is gone.
+    with (dest.parent/'tiles.lock').open('a+b') as lock:
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
+        run(dest,Encoder(Path(sys.argv[2])),Path(sys.argv[3]) if len(sys.argv)>3 else None,len(sys.argv)>4)
