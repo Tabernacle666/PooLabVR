@@ -468,7 +468,7 @@ class Launcher:
                            lambda update: self.events.put((notify, update)))
             else:
                 raise RuntimeError(state.error)
-            return ws.inspect(key, state.path, state.target)
+            return state if play else ws.inspect(key, state.path, state.target)
 
         def done(f):
             self.busy.pop(key)
@@ -492,7 +492,7 @@ class Launcher:
                 self.status.config(text=f'{team(key)} · {action} terminé · {state.path}')
             self.reconcile(key)
             self.draw()
-        self.progress(key, 'Préparation…' if play and state.needs_compile else action)
+        self.progress(key, action)
         self.submit(work, done)
 
     def flat_progress(self, update):

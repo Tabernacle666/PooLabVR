@@ -44,7 +44,7 @@ class DashboardTest(unittest.TestCase):
         state = self.inspect(tip)
         self.assertEqual(state.action, 'Jouer')
         ws.validate(self.branch, state)
-        with patch('workshops.subprocess.run', return_value=Mock(returncode=0)), patch.object(ws, 'validate'):
+        with patch('workshops.subprocess.run', return_value=Mock(returncode=0)), patch.object(ws, 'git',side_effect=AssertionError):
             ws.execute(self.branch, state, True)
         self.assertEqual(self.git('rev-parse', 'HEAD'), self.start)
         for lag, expected in enumerate((one, two, tip), 1):
@@ -162,22 +162,84 @@ class DashboardTest(unittest.TestCase):
         ws.advance(self.branch, self.inspect(tip))
         state = self.inspect(tip)
         self.assertEqual((state.built,state.head,state.next_commit),(old,local,tip))
-        with ws.play_directory(self.branch,state) as session:
-            self.assertNotEqual(session,self.path)
-            self.assertEqual(ws.git(session,'branch','--show-current'),self.branch)
-            self.assertEqual(ws.git(session,'rev-parse','HEAD'),old)
-            self.assertEqual((session/'run.bat').read_text(),'old')
-            self.assertTrue(ws.binary(session).samefile(exe))
-            (session/'.oasis-local'/'log').write_text('test')
-            self.assertEqual(self.git('rev-parse','HEAD'),local)
-        self.assertFalse(session.exists())
-        self.assertEqual((self.path/'.oasis-local'/'log').read_text(),'test')
+        with patch.object(ws, 'git', side_effect=AssertionError), patch.object(
+                ws.subprocess,'run',return_value=Mock(returncode=0)) as launch:
+            ws.execute(self.branch,state,True)
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.args[0],[str(exe),'--interactive'])
+            self.assertEqual(launch.call_args.kwargs['cwd'],exe.parent)
+            self.assertEqual(launch.call_args.kwargs['env']['OASIS_SOURCE_REVISION'],old)
+        self.assertEqual(self.git('rev-parse','HEAD'),local)
         self.assertEqual(script.read_text(),'new')
-        self.assertEqual(exe.read_bytes(),b'old binary')
         with patch.object(ws,'validate'), patch.object(ws.subprocess,'run',return_value=Mock(returncode=0)):
             ws.execute(self.branch,state,False)
         after = self.inspect(tip)
         self.assertEqual((after.built,after.head,after.next_commit),(local,local,tip))
         self.assertFalse(after.needs_compile)
-        with ws.play_directory(self.branch,after) as cwd:
-            self.assertEqual(cwd,self.path)
+
+    def test_staged_assets_survive_pulls(self):
+        exe = ws.binary(self.path)
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'game')
+        asset = exe.parent / 'model.glb'
+        asset.write_bytes(b'original')
+        next_rev, tip = self.commit(), self.commit()
+        self.git('reset','--hard',self.start)
+        ws.write_identity(self.path,dict(revision=self.start,sha256=ws.digest(exe),
+                          runtime={'OASIS_BIGRED_GLB':str(asset)}))
+        for _ in range(2):
+            ws.advance(self.branch,self.inspect(tip))
+        state = self.inspect(tip)
+        with patch.object(ws,'git',side_effect=AssertionError), patch.object(
+                ws.subprocess,'run',return_value=Mock(returncode=0)) as launch:
+            ws.execute(self.branch,state,True)
+        env = launch.call_args.kwargs['env']
+        self.assertEqual(Path(env['OASIS_BIGRED_GLB']).read_bytes(),b'original')
+        self.assertEqual(env['OASIS_SOURCE_REVISION'],self.start)
+
+    def test_flat_restart(self):
+        exe = ws.binary(self.path)
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'flat')
+        ws.write_identity(self.path,dict(revision=self.start,sha256=ws.digest(exe)))
+        state = self.inspect(self.start)
+        with patch.object(ws,'git',side_effect=AssertionError), patch.object(
+                ws,'flat_match',side_effect=[1003,0]) as match:
+            ws.execute(ws.FLAT,state,True,1040)
+        self.assertEqual(match.call_count,2)
+        command, options = match.call_args.args[:2]
+        self.assertEqual(command,[str(exe),'--interactive'])
+        self.assertEqual(options['env']['OASIS_COOP'],'1')
+        self.assertEqual(options['env']['OASIS_FLAT_CHOICE'],'1040')
+        self.assertEqual(options['env']['OASIS_NEW_MATCH'],'1003')
+
+    def test_old_build_without_manifest(self):
+        model = self.path / 'build/vehicle-lab' / ('fourtrax-'+'b'*64) / 'trx300fw-1994.glb'
+        model.parent.mkdir(parents=True)
+        model.write_bytes(b'cached')
+        self.assertEqual(ws.legacy_resources(self.branch,self.path)['OASIS_FOURTRAX_GLB'],str(model))
+
+    def test_compile_records_packaged_resource_not_source(self):
+        exe = ws.binary(self.path)
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'game')
+        tools = self.path / 'tools'
+        tools.mkdir()
+        for name in ('LaunchSession.ps1','RunSession.ps1'):
+            (tools / name).touch()
+        asset = exe.parent / 'buildings/guitar.gltf'
+        asset.parent.mkdir()
+        asset.write_bytes(b'packaged')
+        state = self.inspect(self.start)
+
+        def run(command, **kwargs):
+            if command[0] == 'powershell.exe':
+                Path(command[-1]).write_text(json.dumps({
+                    'OASIS_COOP_GUITAR':str(self.path / 'assets/buildings/guitar.gltf')
+                }),encoding='utf-8-sig')
+            return Mock(returncode=0)
+
+        with patch.object(ws,'validate'), patch.object(ws.subprocess,'run',side_effect=run):
+            ws.execute(self.branch,state,False)
+        saved = json.loads(ws.identity(self.path).read_text())
+        self.assertEqual(saved['runtime']['OASIS_COOP_GUITAR'], str(asset))

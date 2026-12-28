@@ -1,5 +1,4 @@
 """OASIS worktrees. No window calls here. All operations run on workers."""
-from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
@@ -321,6 +320,17 @@ def flat_tail(path):
 
 
 def run_flat(command, options, path, log, progress):
+    while True:
+        code = flat_match(command, options, path, log, progress)
+        if not 1000 <= code < 1200:
+            return
+        # Same restart protocol as the multiplayer session launcher.
+        options['env']['OASIS_NEW_MATCH'] = str(code)
+        if progress:
+            progress(('Préparation…', None))
+
+
+def flat_match(command, options, path, log, progress):
     journal = path / '.oasis-local' / 'basalt-latest.log'
     previous = last = stamp(journal)
     presented = False
@@ -353,98 +363,181 @@ def run_flat(command, options, path, log, progress):
             code = game.wait()
     lines = flat_tail(journal) if stamp(journal) != previous else []
     with log.open('ab') as out:
-        out.write(f'\n[OASIS] run.bat exit={code} (0x{code & 0xffffffff:08X})\n'.encode())
+        out.write(f'\n[OASIS] OASIS.exe exit={code} (0x{code & 0xffffffff:08X})\n'.encode())
         if lines:
             out.write(('\n'.join(lines[-32:]) + '\n').encode('utf-8'))
+    if 1000 <= code < 1200:
+        return code
     if code or not presented:
         reason = f'Échec 0x{code & 0xffffffff:08X}' if code else 'Fin avant la première image'
         detail = next((s for s in reversed(lines) if s.startswith(('coop startup=', 'erreur='))), '')
         raise RuntimeError(f'{reason}\n{detail}\n{log}')
+    return code
 
 
 class InvalidBuild(RuntimeError):
     pass
 
 
-def link_directory(source, dest):
-    if os.name == 'nt':
-        # NTFS junctions do not require Developer Mode or administrator rights.
-        import _winapi
-        _winapi.CreateJunction(str(source.resolve()), str(dest))
-    else:
-        dest.symlink_to(source, target_is_directory=True)
+def session_defaults(branch):
+    # Defaults previously set in the teams' run.bat and LaunchSession.ps1.
+    settings = {'OASIS_SOIL_SLEEP_MM':'10'}
+    mode = {'team/aventure':'aventure', 'team/marine':'marine', 'team/faune':'chantier',
+            'team/mm2':'plage', 'team/objets-1994':'chantier',
+            'team/moteur':'route', 'team/capacites':'route'}.get(branch)
+    if mode:
+        settings['OASIS_KENO'] = mode
+    if branch == FLAT:
+        settings['OASIS_COOP'] = '1'
+    if branch == 'team/social' or branch.startswith('team/hair'):
+        settings['OASIS_LSS_VRAM_INDICES'] = '1'
+    return settings
 
 
-@contextmanager
-def play_directory(branch, state):
+def legacy_resources(branch, path):
+    """Old builds have a SHA but no resource index. Use staged files only."""
+    models = {}
+    cache = path / 'build' / 'vehicle-lab'
+    if cache.is_dir():
+        for folder in sorted(cache.iterdir(), key=lambda f:f.stat().st_mtime_ns):
+            name, _, digest = folder.name.rpartition('-')
+            if not re.fullmatch('[a-fA-F0-9]{64}', digest):
+                continue
+            files = [p for p in folder.rglob('*') if p.suffix.lower() in ('.glb','.gltf')]
+            if len(files) > 1:
+                # Some kits include neighbouring street furniture in the same archive.
+                primary = {'library':'bibliotheque_clairsemee.gltf', 'bench':'banc_parc_fer_forge_patine.gltf',
+                           'shelter':'abribus_montreal_patine.gltf', 'mailbox':'boite_postale_communautaire_patine.gltf',
+                           'bin':'corbeille_verte_cerceaux_patine.gltf', 'regard':'tampon_plein.glb',
+                           'regard-cadre':'cadre_commun_810.glb'}
+                files = [p for p in files if p.name == primary.get(name)]
+            if len(files) == 1:
+                models[name] = str(files[0])
+    keys = {'book':'FABLES_ASSET', 'aventure':'90_GLB', 'regard-cadre':'REGARD_FRAME',
+            'bookcase':'CULTURE_BOOKCASE', 'sofa':'CULTURE_SOFA'}
+    for name in ('library','regard','bench','mailbox','bin','shelter','hydrant','shed','sidewalk'):
+        keys[name] = name.upper()+'_MODEL'
+    if branch == FLAT:
+        for name in ('spx','municipal','lamp','shelter','hydrant','shed','shovel','rockstar','library','bench','bin'):
+            keys[name] = 'COOP_'+name.upper()
+        guitar = binary(path).parent / 'buildings/oasis/urban-guitar.gltf'
+        if guitar.is_file():
+            models['guitar'],keys['guitar'] = str(guitar),'COOP_GUITAR'
+    return {'OASIS_'+keys.get(k,k.upper()+'_GLB'):v for k,v in models.items()}
+
+
+def runtime_environment(branch, state, choice):
     path = state.path
     if not state.built or built_revision(path, verify=True) != state.built:
         raise InvalidBuild('Exécutable modifié · actualiser ou recompiler')
-    if state.built == state.head:
-        yield path
-        return
-    # RunSession checks both the named branch and HEAD. Keep the real checkout,
-    # index and refs untouched. The temporary clone borrows local Git objects.
-    git(path, 'merge-base', '--is-ancestor', state.built, state.head)
-    with tempfile.TemporaryDirectory(prefix='oasis-play-', dir=path.parent) as tmp:
-        session = Path(tmp)
-        git(session, 'clone', '--shared', '--no-checkout', '--single-branch',
-            '--branch', branch, '--', str(path), '.')
-        git(session, 'checkout', '-B', branch, state.built)
-        local = path / '.oasis-local'
-        local.mkdir(exist_ok=True)
-        # Link only generated directories. Never replace a tracked file.
-        links = []
-        try:
-            for name in ('build', '.oasis-local'):
-                dest = session / name
-                link_directory(path / name, dest)
-                links.append(dest)
-            validate(branch, state)
-            if build_signature(path) != state.signature:
-                raise InvalidBuild('Compilation modifiée pendant la préparation')
-            yield session
-        finally:
-            for dest in reversed(links):
-                if os.name == 'nt':
-                    dest.rmdir()
-                else:
-                    dest.unlink()
+    meta = json.loads(identity(path).read_text('utf-8-sig'))
+    settings = meta.get('runtime')
+    if settings is None:
+        settings = legacy_resources(branch, path)
+    local = path / '.oasis-local'
+    local.mkdir(exist_ok=True)
+    env = ENV.copy()
+    for key in ('OASIS_COOP', 'OASIS_NEW_MATCH', 'OASIS_FLAT_CHOICE'):
+        env.pop(key,None)
+    env.update(session_defaults(branch))
+    if branch == 'team/marine':
+        env.pop('OASIS_EARTH_LEGACY',None)
+    for key, value in settings.items():
+        if not re.fullmatch('OASIS_[A-Z0-9_]+', key) or not isinstance(value,str):
+            raise InvalidBuild('Manifeste de ressources invalide')
+        env[key] = value
+    env.update(OASIS_SOURCE_REVISION=state.built, OASIS_SOURCE_DIRTY='0',
+               OASIS_SESSION_MODE='beta', OASIS_BETA_NIGHT='0', OASIS_BETA_SUN='0',
+               OASIS_BETA_MG2_REVIEW='0', OASIS_PLANET_BENCHMARK_KM='0',
+               OASIS_PLANET_BENCHMARK_TREE='low', OASIS_PLANET_BAKE_ONLY='0',
+               OASIS_BASALT_LOG=str(local / 'basalt-latest.log'))
+    env.setdefault('OASIS_WORLD_BAKE',str(local / 'world-bake'))
+    env.setdefault('OASIS_BAKE_CACHE',str(local / 'cache/session-bake'))
+    Path(env['OASIS_BAKE_CACHE']).mkdir(parents=True,exist_ok=True)
+    if branch == FLAT:
+        env['OASIS_FLAT_CHOICE'] = str(choice)
+    return env
+
+
+def play(branch, state, choice, progress, log):
+    env = runtime_environment(branch,state,choice)
+    exe = binary(state.path)
+    command = [str(exe), '--interactive']
+    options = dict(cwd=exe.parent, env=env, stderr=subprocess.STDOUT, creationflags=FLAGS)
+    Path(env['OASIS_BASALT_LOG']).write_text(
+        f'basalt_session revision={state.built} checkout={state.head}\n', encoding='utf-8')
+    if branch == FLAT:
+        return run_flat(command, options, state.path, log, progress)
+    with log.open('wb') as out:
+        result = subprocess.run(command, stdout=out, **options)
+    if result.returncode:
+        raise RuntimeError(f"Échec {result.returncode} · {log}")
+
+
+def stage_runtime(branch,path,log):
+    if not (path / 'tools/LaunchSession.ps1').is_file() or not (path / 'tools/RunSession.ps1').is_file():
+        return legacy_resources(branch,path)
+    adapter = Path(__file__).with_name('prepare_runtime.ps1')
+    output = binary(path).with_name('OASIS.runtime.json')
+    output.unlink(missing_ok=True)
+    command = ['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',
+               str(adapter),'-OutputFile',str(output)]
+    env = ENV.copy()
+    for name in list(env):
+        if name.startswith('OASIS_LAUNCH_') or name in ('OASIS_COOP','OASIS_NEW_MATCH','OASIS_FLAT_CHOICE'):
+            del env[name]
+    env.update(session_defaults(branch))
+    if branch == 'team/marine':
+        env.pop('OASIS_EARTH_LEGACY',None)
+        env['OASIS_LAUNCH_FIRST'] = 'beta'
+    with log.open('ab') as out:
+        result = subprocess.run(command,cwd=path,env=env,stdout=out,stderr=subprocess.STDOUT,creationflags=FLAGS)
+    if result.returncode or not output.is_file():
+        raise RuntimeError(f'Préparation des ressources échouée · {log}')
+    settings = json.loads(output.read_text('utf-8-sig'))
+    for key, value in settings.items():
+        # Refer to the packaged copy, never to a mutable checked-out asset.
+        resource = Path(value)
+        if resource.is_relative_to(path / 'assets'):
+            packaged = binary(path).parent / resource.relative_to(path / 'assets')
+            if not packaged.exists():
+                raise RuntimeError(f'Ressource absente du jeu compilé · {packaged}')
+            settings[key] = str(packaged)
+    return settings
+
+
+def write_identity(path,meta):
+    with tempfile.NamedTemporaryFile('w', dir=binary(path).parent, delete=False) as f:
+        json.dump(meta, f)
+    os.replace(f.name, identity(path))
 
 
 def execute(branch, state, playing, choice=None, progress=None):
-    validate(branch, state)
     path = state.path
-    env = ENV.copy()
-    for key in ('OASIS_COOP', 'OASIS_NEW_MATCH', 'OASIS_FLAT_CHOICE'):
-        env.pop(key, None)
-    if playing:
-        if branch == FLAT:
-            env['OASIS_FLAT_CHOICE'] = str(choice)
-        script = 'run.bat'
-    else:
-        script = 'build.bat'
-        identity(path).unlink(missing_ok=True)
-    log = ROOT / '.oasis-local' / (branch.removeprefix('team/') + '-' + script + '.log')
+    suffix = '-run.bat.log' if playing else '-build.bat.log'
+    log = ROOT / '.oasis-local' / (branch.removeprefix('team/') + suffix)
     log.parent.mkdir(exist_ok=True)
-    command = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', script]
-    with (play_directory(branch, state) if playing else nullcontext(path)) as cwd:
-        options = dict(cwd=cwd, env=env, stderr=subprocess.STDOUT, creationflags=FLAGS)
-        if playing and branch == FLAT:
-            return run_flat(command, options, path, log, progress)
-        with log.open('wb') as out:
-            if playing and state.needs_compile and progress:
-                progress(('En jeu', None))
-            result = subprocess.run(command, stdout=out, **options)
+    if playing:
+        return play(branch, state, choice, progress, log)
+
+    validate(branch,state)
+    identity(path).unlink(missing_ok=True)
+    command = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', 'build.bat']
+    with log.open('wb') as out:
+        result = subprocess.run(command,cwd=path,env=ENV,stdout=out,stderr=subprocess.STDOUT,creationflags=FLAGS)
     if result.returncode:
         raise RuntimeError(f"Échec {result.returncode} · {log}")
-    if not playing:
-        validate(branch, state)
-        # Same identity contract as RunSession.ps1 -Build, without starting a game.
-        meta = dict(revision=state.head, sha256=digest(binary(path)))
-        with tempfile.NamedTemporaryFile('w', dir=binary(path).parent, delete=False) as f:
-            json.dump(meta, f)
-        os.replace(f.name, identity(path))
+    validate(branch,state)
+    meta = dict(revision=state.head, sha256=digest(binary(path)))
+    # The team's packaging script verifies this identity before staging models.
+    write_identity(path,meta)
+    try:
+        meta['runtime'] = stage_runtime(branch,path,log)
+        validate(branch,state)
+        write_identity(path,meta)
+    except Exception:
+        identity(path).unlink(missing_ok=True)
+        raise
 
 
 def fairlady_cmake():

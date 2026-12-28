@@ -32,8 +32,7 @@ aux images d’origine de la sélection courante.
 
 F5 affiche les références locales avant la synchronisation réseau. Les actions locales
 restent disponibles. Système → Interface indique la durée de lecture et la durée totale.
-Les vérifications de branche, origine et modifications précèdent l’exécution. Jouer vérifie
-également le SHA-256 de l’exécutable.
+Pull et Compiler vérifient la branche, l’origine et les modifications. Jouer vérifie le SHA-256 de l’exécutable.
 
 ## Mettre à jour le lanceur
 
@@ -151,11 +150,15 @@ Trois commandes peuvent coexister, en VR comme en Flat.
   n’est pas encore compilé. Une compilation réussie remplace la version jouable.
 - **Pull** affiche le prochain commit à intégrer aux sources, sans recompiler.
 
-Si le binaire est plus ancien, Jouer prépare une copie locale temporaire de sa révision
-pour utiliser les scripts et ressources correspondants. Elle partage les objets Git,
-le dossier build et les données .oasis-local avec la copie de travail. Son extraction
-peut prendre du temps et de l’espace disque. Elle est supprimée à la fermeture du jeu.
-La branche de travail reste sur la révision choisie avec Pull.
+**Jouer** démarre directement `build/bin/Release/OASIS.exe --interactive` dans
+le dossier Release, quelle que soit la révision des sources. Le lancement ne requiert
+aucune commande Git. Compiler prépare les ressources et enregistre leurs chemins dans
+`OASIS.session-revision.json` avec l’identité du jeu. Garder ensemble le dossier build,
+ses modèles dans vehicle-lab et les caches de données du jeu.
+
+Pour les anciennes compilations sans inventaire, le lanceur recherche les modèles
+déjà préparés dans build/vehicle-lab. Si plusieurs versions existent, il utilise
+la plus récemment préparée. Une ressource jamais extraite nécessite une compilation.
 
 Le retard indique le nombre de clics restants jusqu’à la dernière
 révision connue. Une fusion compte pour un pas, en privilégiant le premier parent.
@@ -168,7 +171,7 @@ crée OASIS-NOM à côté du lanceur. Installer peut télécharger les assets.
 
 Pull avance seulement la branche sélectionnée jusqu'à la révision affichée.
 Compiler appelle son build.bat puis vérifie OASIS.exe et inscrit son identité.
-Jouer appelle son run.bat. Les tâches d'équipes différentes peuvent se
+Les tâches d'équipes différentes peuvent se
 chevaucher. Une partie à la fois dans le lanceur. Les journaux des scripts
 sont dans .oasis-local. Un clic sur Bloqué indique la raison.
 
