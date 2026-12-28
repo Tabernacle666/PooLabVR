@@ -1,5 +1,5 @@
 #pragma once
-#include "ForestData.h"
+#include "GrassProjection.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -25,6 +25,21 @@ inline Point OnStand(float x,float y,float z,Orientation pose,float scale){
     const float c=std::cos(pose.yaw),s=std::sin(pose.yaw);
     return {(c*u-s*v)/scale,(s*u+c*v)/scale};
 }
+// Distances in the stand's two grid coordinates, measured in world metres.
+struct Metric {
+    double xx=1,xz=0,zz=1;
+    Metric()=default;
+    explicit Metric(const Footprint& f):xx(Inner(f.x,f.x)),xz(Inner(f.x,f.z)),zz(Inner(f.z,f.z)){}
+    double Det()const{return xx*zz-xz*xz;}
+    Point Local(const Footprint& f,WorldPoint delta)const{
+        const double u=Inner(delta,f.x),v=Inner(delta,f.z);
+        return {float((zz*u-xz*v)/Det()),float((xx*v-xz*u)/Det())};
+    }
+    double Dot(double x,double z,double u,double v)const{
+        return x*(xx*u+xz*v)+z*(xz*u+zz*v);
+    }
+    float Reach(float r)const{return float(r*std::sqrt(std::max(xx,zz)/Det()));}
+};
 inline uint32_t Seed(unsigned i){return 0x47524153u^(i+1u)*0x9e3779b9u;}
 inline float Random(uint32_t n){
     n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;n^=n>>16;
@@ -165,17 +180,20 @@ public:
     // keeps the true contact order when their swept paths intersect.
     struct Segment {
         Point a,b;
-        float dx,dz,d2,radius;
+        float dx,dz,radius;
+        Metric metric;
+        double d2,radius2;
         uint64_t order;
         uint8_t direction;
-        Segment(Point start,Point end,float r,uint64_t rank,Point heading={0,1}):a(start),b(end),
-            dx(b.x-a.x),dz(b.z-a.z),d2(dx*dx+dz*dz),radius(r),order(rank),direction(Direction(a,b,heading)){}
+        Segment(Point start,Point end,float r,uint64_t rank,Point heading={0,1},Metric m={}):a(start),b(end),
+            dx(b.x-a.x),dz(b.z-a.z),radius(m.Reach(r)),metric(m),
+            d2(m.Dot(dx,dz,dx,dz)),radius2(double(r)*r),order(rank),direction(Direction(a,b,heading)){}
         bool Contains(Point p)const{
             if(p.x<std::min(a.x,b.x)-radius||p.x>std::max(a.x,b.x)+radius||
                p.z<std::min(a.z,b.z)-radius||p.z>std::max(a.z,b.z)+radius)return false;
-            const float t=d2>0.f?std::clamp(((p.x-a.x)*dx+(p.z-a.z)*dz)/d2,0.f,1.f):0.f;
-            const float ex=p.x-(a.x+t*dx),ez=p.z-(a.z+t*dz);
-            return ex*ex+ez*ez<=radius*radius;
+            const double t=d2>0.?std::clamp(metric.Dot(p.x-a.x,p.z-a.z,dx,dz)/d2,0.,1.):0.;
+            const double ex=p.x-(a.x+t*dx),ez=p.z-(a.z+t*dz);
+            return metric.Dot(ex,ez,ex,ez)<=radius2;
         }
     };
     template<class Hit> void Sweep(std::span<Segment> path,Crushed& state,Hit&& hit)const{
@@ -189,7 +207,7 @@ public:
                 auto& a=path[count-1];const auto& b=path[j];
                 if(a.radius==b.radius&&a.b.x==b.a.x&&a.b.z==b.a.z&&
                    double(a.dx)*b.dz==double(a.dz)*b.dx&&double(a.dx)*b.dx+double(a.dz)*b.dz>0.){
-                    a.b=b.b;a.dx=a.b.x-a.a.x;a.dz=a.b.z-a.a.z;a.d2=a.dx*a.dx+a.dz*a.dz;
+                    a.b=b.b;a.dx=a.b.x-a.a.x;a.dz=a.b.z-a.a.z;a.d2=a.metric.Dot(a.dx,a.dz,a.dx,a.dz);
                 }else path[count++]=b;
             }
             path=path.first(count);

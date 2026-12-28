@@ -216,7 +216,7 @@ HitSurface SampleSurface(StructuredBuffer<Cluster> srcClusters,StructuredBuffer<
     Instance i=srcInstances[instanceId];
     float uvScale=geo.alphaMask==0&&geo.pad.x==0?i.transform.z:1;
     uv*=uvScale;
-    float3 normal=normalize(ForestRotate(i,(a.normal*weights.x+b.normal*weights.y+c.normal*weights.z)/ForestScale(i)));
+    float3 normal=ForestNormal(i,(a.normal*weights.x+b.normal*weights.y+c.normal*weights.z)/ForestScale(i));
     float3 e1=b.position-a.position,e2=c.position-a.position;
     float2 u1=b.uv-a.uv,u2=c.uv-a.uv;
     float3 crossN=cross(e1,e2);float area2=dot(crossN,crossN),gradient=0;
@@ -226,7 +226,7 @@ HitSurface SampleSurface(StructuredBuffer<Cluster> srcClusters,StructuredBuffer<
         gradient=max(length(gu),length(gv));
     }
     float footprint=t/max(eyes[eye].w*i.transform.z,1e-5);
-    footprint/=max(abs(dot(ForestRotate(i,crossN*rsqrt(max(area2,1e-18))),direction)),.15);
+    footprint/=max(abs(dot(ForestGrass(i)?ForestNormal(i,crossN/ForestScale(i)):ForestRotate(i,crossN*rsqrt(max(area2,1e-18))),direction)),.15);
     const bool foliage=geo.b.w!=0;
     const bool living=foliage||geo.pad.x!=0;
     if(living&&dot(normal,direction)>0)normal=-normal;

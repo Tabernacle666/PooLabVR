@@ -28,7 +28,7 @@ class VehicleGrassContact {
                const VehicleLab::GrassWheel& b){
         const auto domain=territory.Domain();const float r=b.halfWidth;
         const auto& body=territory.Body();
-        const auto last=path.back().point-body.center;
+        const auto last=body.Surface(path.back().point)-body.center;
         double reach=0.;
         for(const auto& p:path)reach=std::max(reach,(p.point-path.back().point).Length());
         // The tyre footprint can straddle two or three recipe orientations.
@@ -40,7 +40,7 @@ class VehicleGrassContact {
             const auto end=q+body.center;
             double x0=end.x,x1=end.x,z0=end.z,z1=end.z;
             for(const auto& p:path.first(path.size()-1)){
-                const auto point=Forest::PlantStock::Local(p.point-body.center,face)+body.center;
+                const auto point=Forest::PlantStock::Local(body.Surface(p.point)-body.center,face)+body.center;
                 x0=std::min(x0,point.x);x1=std::max(x1,point.x);
                 z0=std::min(z0,point.z);z1=std::max(z1,point.z);
             }
@@ -53,15 +53,15 @@ class VehicleGrassContact {
                     if(!stand||stand->species!=14u)continue;
                     const auto pose=population_->OrientationOf(*stand);
                     const auto root=population_->Position(*stand);
-                    const auto local=[&](WorldPoint p){
-                        return Forest::Grass::OnStand(float(p.x-root.x),float(p.y-root.y),float(p.z-root.z),pose,stand->scale);
-                    };
-                    const auto heading=Forest::Grass::OnStand(b.heading.x,b.heading.y,b.heading.z,pose,1.f);
+                    const auto basis=Forest::Grass::Project({population_->stock,face},root,pose,stand->scale);
+                    const Forest::Grass::Metric metric(basis);
+                    const auto local=[&](WorldPoint p){return metric.Local(basis,p-root);};
+                    const auto heading=metric.Local(basis,{b.heading.x,b.heading.y,b.heading.z});
                     auto& segments=Path(id);
                     auto from=local(path.front().point);
                     for(const auto& knot:path.subspan(1)){
                         const auto to=local(knot.point);
-                        segments.emplace_back(from,to,r/stand->scale,knot.order,heading);from=to;
+                        segments.emplace_back(from,to,r,knot.order,heading,metric);from=to;
                     }
                 }
         }

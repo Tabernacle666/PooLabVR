@@ -203,7 +203,7 @@ PartitionedPopulation BuildPartitions(const Population& source,const Cuts& cuts,
     Check(used<=maxPartitions,"NVAPI partition count");
     // NVAPI requires a nonempty input even above an unpopulated surface.
     out.Grow(std::max<size_t>(used,1));
-    for(const auto& [key,page]:source.pages)out.Add(page,cuts.models);
+    for(const auto& [key,page]:source.pages)out.Add(page,cuts.models,{source.stock,page.key.layer});
     out.changed.clear();
     return out;
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "PlantAddress.h"
+#include "GrassProjection.h"
 
 namespace OASIS::Forest {
 inline constexpr uint32_t ModelSlots=32; // trees, understory and shared grass foot recipes
@@ -32,7 +33,7 @@ struct PartitionedPopulation {
         return freeBlocks.size();
     }
     void Grow(size_t count);
-    template<class Models> void Add(const PlantPage&,const Models&);
+    template<class Models> void Add(const PlantPage&,const Models&,Grass::Chart chart={});
     void Remove(const PlantPage&,std::vector<uint32_t>& retired);
     void Recycle(std::span<const uint32_t> retired){
         Validate(retired.size()<=retiring,"forest partition fence returned twice");
@@ -80,7 +81,7 @@ inline void PartitionedPopulation::Remove(const PlantPage& page,std::vector<uint
     }
     live-=page.plants.size();sectors.erase(slot);
 }
-template<class Models> inline void PartitionedPopulation::Add(const PlantPage& page,const Models& models){
+template<class Models> inline void PartitionedPopulation::Add(const PlantPage& page,const Models& models,Grass::Chart chart){
     if(page.plants.empty())return;
     auto& parts=sectors[(page.plants.front().id-1)/PageSlots];
     live+=page.plants.size();
@@ -111,8 +112,15 @@ template<class Models> inline void PartitionedPopulation::Add(const PlantPage& p
         // Same column transform as ForestRotation and the explicit tracing AABB.
         const float cy=std::cos(i.yaw),sy=std::sin(i.yaw),cp=std::cos(i.pitch),sp=std::sin(i.pitch);
         const float cr=std::cos(i.roll),sr=std::sin(i.roll);
-        const float rotation[3][3]{{cr*cy-sr*sp*sy,-sr*cp,cr*sy+sr*sp*cy},
+        float rotation[3][3]{{cr*cy-sr*sp*sy,-sr*cp,cr*sy+sr*sp*cy},
             {sr*cy+cr*sp*sy,cr*cp,sr*sy-cr*sp*cy},{-cp*sy,sp,cp*cy}};
+        if(i.species==14u){
+            const auto basis=Grass::Project(chart,page.origin+WorldPoint{i.x,i.y,i.z},InstanceOrientation(i),i.scale);
+            basis.Encode(i);
+            const auto x=basis.x*(1./i.scale),z=basis.z*(1./i.scale);
+            rotation[0][0]=float(x.x);rotation[1][0]=float(x.y);rotation[2][0]=float(x.z);
+            rotation[0][2]=float(z.x);rotation[1][2]=float(z.y);rotation[2][2]=float(z.z);
+        }
         const float scale[]{i.scale,vertical,i.scale};
         float low[]{i.x-.02f,i.y-.02f,i.z-.02f},high[]{i.x+.02f,i.y+.02f,i.z+.02f};
         for(unsigned axis=0;axis<3;++axis)for(unsigned k=0;k<3;++k){

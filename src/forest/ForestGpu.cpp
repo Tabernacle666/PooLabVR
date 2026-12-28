@@ -482,9 +482,15 @@ bool GpuForest::SetOrientation(uint32_t id,float yaw,float pitch,float roll){
     if(index==Invalid)return false;
     auto& instance=population_.instances[index];
     const uint32_t partition=InstancePartition(instance);
-    if(instance.yaw==yaw&&instance.pitch==pitch&&instance.roll==roll)return true;
-    instance.yaw=yaw;instance.pitch=pitch;instance.roll=roll;
-    source_->orientations.insert_or_assign(source_->handles.Address(id).value(),InstanceOrientation(instance));
+    if(instance.species!=14u&&instance.yaw==yaw&&instance.pitch==pitch&&instance.roll==roll)return true;
+    const auto address=source_->handles.Address(id).value();
+    Instance next=instance;
+    next.yaw=yaw;next.pitch=pitch;next.roll=roll;
+    if(next.species==14u)
+        Grass::Project({source_->stock,address.page.layer},source_->Position(*it),{yaw,pitch,roll},it->scale).Encode(next);
+    source_->orientations.insert_or_assign(address,Orientation{yaw,pitch,roll});
+    if(instance.yaw==next.yaw&&instance.pitch==next.pitch&&instance.roll==next.roll&&instance.scale==next.scale)return true;
+    instance=next;
     // Conservative union at the anchor, covering any rotation of this
     // model including nonuniform grass height. Only this partition grows.
     // It is safe to keep the union for the duration of the session.
@@ -938,7 +944,7 @@ void GpuForest::AdvancePages(Publication& pub,WorldPoint player,const ForestRayF
         population_.Remove(page,pub.retiredBlocks);
     };
     const auto add=[&](GpuTileKey key,const PlantPage& page){
-        population_.Add(page,cuts_.models);
+        population_.Add(page,cuts_.models,{source_->stock,page.key.layer});
         const auto& poses=source_->orientations;
         for(auto it=poses.lower_bound({key,0});it!=poses.end()&&it->first.page==key;++it){
             const auto& a=it->second;
