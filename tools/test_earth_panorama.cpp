@@ -8,6 +8,8 @@ int main(int argc,char** argv){
     const std::filesystem::path root=argv[1];
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(root);
     const auto& atlas=*ActiveEarthAtlas;
+    EarthWorld50 global;uint64_t fingerprint=0;double peak=0.;
+    global.Load(root,fingerprint,peak);
     std::ifstream in(root/"visits.bin",std::ios::binary);
     auto get=[&](auto& v){in.read(reinterpret_cast<char*>(&v),sizeof(v));assert(in);};
     char magic[8];get(magic);
@@ -20,7 +22,10 @@ int main(int argc,char** argv){
         auto edge=[&](double lat,double lon){
             const EarthGeo::Coord c{lat,lon};
             const auto a=atlas.At(c),b=atlas.BaseAt(c);
-            assert(a.height==b.height&&a.Bed()==b.Bed()&&a.biome==b.biome&&a.proceduralWeight==1.f);
+            const auto g=global.At(lat,lon,1./60.);
+            assert(a.height==std::lerp(b.height,g.height,g.weight));
+            assert(a.proceduralWeight==1.f-g.weight);
+            if(g.weight<1.f)assert(a.Bed()==b.Bed()&&a.biome==b.biome);
             ++checks;
         };
         for(unsigned i=0;i<=w;++i){
@@ -43,7 +48,7 @@ int main(int argc,char** argv){
     for(auto stop:Tour::Itinerary()){
         const auto& site=Tour::At(stop);
         auto subject=atlas.At(EarthGeo::Coord{site.lat,site.lon});
-        if(std::string_view(site.title)!="MONTREAL")assert(subject.proceduralWeight==0.f);
+        assert(subject.proceduralWeight==0.f);
         for(double half:{std::atan(2./3.),std::numbers::pi/4.}){
             EarthFlight flight(1.52);flight.SetHalfAngle(half);
             auto view=Tour::Panorama(s.body,flight,site,floor);

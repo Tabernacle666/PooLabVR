@@ -13,10 +13,9 @@ inline constexpr EarthStyle EarthBiomes[]{
 #define BIOME(id,rgb,bed) {id,rgb,EarthBed::bed},
 #include "EarthBiomes.inc"
 #undef BIOME
-    {17,0x724F35,EarthBed::BoueAmusante} // Montreal's local two-mud overlay
 };
 static_assert([]{
-    if(std::size(EarthBiomes)!=18)return false;
+    if(std::size(EarthBiomes)!=17)return false;
     for(unsigned i=0;i<std::size(EarthBiomes);++i)if(EarthBiomes[i].id!=i)return false;
     return true;
 }());

@@ -89,19 +89,23 @@ int main(int argc,char** argv){
     CheckPrint();
     assert(argc>=2);
     ActiveEarthAtlas=std::make_unique<EarthAtlas>(argv[1]);
-    // Find interior patches near home on the same noise field used in-game.
+    // Exercise real atlas wetlands instead of the retired Montreal noise.
     for(bool marsh:{false,true}){
         bool checked=false;
-        for(int x=24;x<700&&!checked;x+=32)for(int z=24;z<700&&!checked;z+=32){
-            const auto site=EarthGeo::Geographic({double(x),Planet::Radius,double(z)});
+        const auto target=marsh?Matter::FieldMaterial::PlanetMarsh:Matter::FieldMaterial::PlanetMud;
+        for(int y=-90*60;y<90*60&&!checked;y+=60)
+        for(int x=-180*60;x<180*60&&!checked;x+=60){
+            const EarthGeo::Coord site{(y+.5)/60.,(x+.5)/60.};
+            const auto p=EarthGeo::Direction(site.lat,site.lon)*Planet::Radius;
+            if(EarthMatter::RecipeAt(p,*ActiveEarthAtlas)!=target)continue;
+            const auto east=EarthGeo::LongitudeEast(site.lon);
+            const auto north=EarthGeo::Direction(site.lat+90.,site.lon);
             bool uniform=true;
-            for(int i=-6;i<=6;i+=2)for(int j=-6;j<=9;j+=2){
-                const auto weight=EarthMatter::MarshWeight(x+i,z+j);
-                uniform&=marsh?weight>.62:weight<.50;
-            }
+            for(int i=-6;i<=6;i+=2)for(int j=-6;j<=9;j+=2)
+                uniform&=EarthMatter::RecipeAt(p+east*i+north*j,*ActiveEarthAtlas)==target;
             if(!uniform)continue;
             const auto before=Run(site,false),after=Run(site,true);
-            std::cout<<(marsh?"Marsh":"Mud")<<" "<<x<<","<<z<<" versions "<<before.versions<<" -> "<<after.versions
+            std::cout<<(marsh?"Marsh":"Mud")<<" "<<site.lat<<","<<site.lon<<" versions "<<before.versions<<" -> "<<after.versions
                 <<", work "<<before.passive<<" -> "<<after.passive<<", tail "<<before.tailWork<<" -> "<<after.tailWork
                 <<", tail leaves "<<after.tailLeaves<<", prints "<<after.stamps<<std::endl;
             assert(after.versions>0&&after.versions<before.versions);

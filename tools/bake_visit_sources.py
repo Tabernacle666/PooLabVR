@@ -9,8 +9,8 @@ from pathlib import Path
 
 
 cache=Path(os.environ.get("VISIT_CACHE","visit-cache"))
-cache.mkdir(exist_ok=True)
-sites=re.findall(r'\{L"[^"]*","([^"]*)","[^"]*",([-.\d]+),([-.\d]+),([\d.]+)\}',Path("src/core/EarthDestinations.h").read_text(encoding="utf8"))
+if __name__=="__main__":cache.mkdir(exist_ok=True)
+sites=re.findall(r'\{L"[^"]*","([^"]*)","[^"]*",([-.\d]+),([-.\d]+),([\d.]+)\}',(Path(__file__).resolve().parents[1]/"src/core/EarthDestinations.h").read_text(encoding="utf8"))
 sites=[(name.replace(" ","_"),float(lat),float(lon),float(width)) for name,lat,lon,width in sites]
 step=50 # PlanetSurface::Step
 reach=7000 # PlanetSurface::Stock
@@ -52,7 +52,11 @@ def sample(site,kind):
     name=site[0]
     out=sampled_path(site,kind)
     if out.exists():return
-    X,Y=grid(site)
+    dest=sample_grid(*grid(site),kind,fetch)
+    np.save(out,dest)
+    print(name,kind,np.isfinite(dest).mean(),int(np.count_nonzero(dest)),flush=True)
+
+def sample_grid(X,Y,kind,fetch):
     dem=kind=='dem'
     size=1 if dem else 3
     dest=np.full((len(Y),len(X)),np.nan if dem else 0,dtype='float32' if dem else 'uint8')
@@ -84,20 +88,23 @@ def sample(site,kind):
                     block[(j-y0)*t:(j+1-y0)*t,(i-x0)*t:(i+1-x0)*t]=p.decode(data,idx)[0].squeeze()
             coords=np.meshgrid(y.clip(0,p.shape[0]-1)-y0*t,x.clip(0,p.shape[1]-1)-x0*t,indexing='ij')
             dest[np.ix_(rows,cols)]=map_coordinates(block,coords,order=int(dem),mode='nearest')
-    np.save(out,dest)
-    print(name,kind,np.isfinite(dest).mean(),int(np.count_nonzero(dest)),flush=True)
+    return dest
 def run(args):
     sample(*args)
 if __name__=='__main__':
     assert sites and len({s[0] for s in sites})==len(sites)
     with ThreadPoolExecutor(16) as workers:
-        list(workers.map(run,[(s,k) for s in sites if s[0]!='MONTREAL' for k in ('dem','cover')]))
+        list(workers.map(run,[(s,k) for s in sites for k in ('dem','cover')]))
 
-# Keep the native Montreal data, which have finer coverage.
+def cover_labels(cover):
+    labels=np.zeros_like(cover)
+    for i,c in enumerate([10,20,30,40,50,60,70,80,90,95,100],1):labels[cover==c]=i
+    return labels
+
 def pack():
     import struct,hashlib,lzma
     from io import BytesIO
-    charts_used=[s for s in sites if s[0]!='MONTREAL']
+    charts_used=sites
     stream=BytesIO()
     stream.write(struct.pack('<8sI',b'OASVIS1',len(charts_used)))
     index=['chart,samples,west,south,east,north,dem_min_m,dem_max_m,cover_percent,sha256']
@@ -123,8 +130,7 @@ def pack():
         z=np.rint(np.nan_to_num(dem)).astype('<i2')
         assert z.min()>-1000 and z.max()<10000
         # Keep categorical observations separate. Zero denotes inheritance.
-        labels=np.zeros_like(cover)
-        for i,c in enumerate([10,20,30,40,50,60,70,80,90,95,100],1):labels[cover==c]=i
+        labels=cover_labels(cover)
         dx=(x[-1]-x[0])/(len(x)-1)
         dy=(y[0]-y[-1])/(len(y)-1)
         bbox=x[0]-dx/2,y[-1]-dy/2,x[-1]+dx/2,y[0]+dy/2

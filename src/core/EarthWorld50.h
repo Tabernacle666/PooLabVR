@@ -1,0 +1,172 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <cstdlib>
+#include <filesystem>
+#include <stdexcept>
+#include <vector>
+#include <numbers>
+#include "WorldCoordinates.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
+namespace OASIS {
+// One immutable mapping. The OS pages in only the regions touched by the atlas.
+// Each completed record is independently usable after an interrupted bake.
+class EarthWorld50 {
+    struct Mapping {
+        const uint8_t* bytes{};
+        size_t length{};
+        Mapping()=default;
+        Mapping(const Mapping&)=delete;
+        void Open(const std::filesystem::path& path){
+            length=size_t(std::filesystem::file_size(path));
+            if(!length)return;
+#ifdef _WIN32
+            auto f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+            if(f==INVALID_HANDLE_VALUE)throw std::runtime_error("Cannot open world50.bin");
+            auto m=CreateFileMappingW(f,nullptr,PAGE_READONLY,0,0,nullptr);
+            CloseHandle(f);
+            if(m){
+                bytes=static_cast<const uint8_t*>(MapViewOfFile(m,FILE_MAP_READ,0,0,0));
+                CloseHandle(m);
+            }
+#else
+            const int f=open(path.c_str(),O_RDONLY);
+            if(f<0)throw std::runtime_error("Cannot open world50.bin");
+            auto p=mmap(nullptr,length,PROT_READ,MAP_PRIVATE,f,0);
+            close(f);
+            if(p!=MAP_FAILED)bytes=static_cast<const uint8_t*>(p);
+#endif
+            if(!bytes)throw std::runtime_error("Cannot map world50.bin");
+        }
+        ~Mapping(){
+            if(!bytes)return;
+#ifdef _WIN32
+            UnmapViewOfFile(bytes);
+#else
+            munmap(const_cast<uint8_t*>(bytes),length);
+#endif
+        }
+    } file_;
+    template<class T> static T Read(const uint8_t* p){
+        T v;std::memcpy(&v,p,sizeof(v));return v;
+    }
+public:
+    struct Tile {
+        uint32_t w{},h{};
+        double west{},south{},east{},north{};
+        const uint8_t* biomes{};
+        float Z(int i,int j)const{
+            return float(Read<int16_t>(biomes+size_t(w)*h+2*(size_t(j)*w+i)));
+        }
+        // WorldCover labels don't encode river submasks.
+        uint64_t River(size_t)const{return 0;}
+    };
+    struct Sample {float height,weight;uint8_t label;};
+private:
+    std::vector<Tile> tiles_;
+    static int Key(int lat,int lon){return (lat+90)*360+(lon+540)%360;}
+    static std::filesystem::path Path(const std::filesystem::path& dir){
+        const auto local=dir/"world50.bin";
+        if(std::filesystem::exists(local))return local;
+#ifdef _WIN32
+        if(const auto p=_wgetenv(L"OASIS_WORLD50"))return p;
+        if(const auto p=_wgetenv(L"LOCALAPPDATA"))return std::filesystem::path(p)/"OASIS"/"world50.bin";
+#else
+        if(const auto p=std::getenv("OASIS_WORLD50"))return p;
+        if(const auto p=std::getenv("HOME"))return std::filesystem::path(p)/"OASIS"/"world50.bin";
+#endif
+        return local;
+    }
+public:
+    bool Empty()const{return tiles_.empty();}
+    void Load(const std::filesystem::path& dir,uint64_t& fingerprint,double& maximum){
+        const auto path=Path(dir);
+        if(!std::filesystem::exists(path))return;
+        file_.Open(path);
+        const auto rows=uint32_t(std::ceil(Planet::Radius*std::numbers::pi/180./50.));
+        for(size_t pos=0;file_.length-pos>=32;){
+            const auto p=file_.bytes+pos;
+            const int lat=Read<int16_t>(p+8),lon=Read<int16_t>(p+10);
+            const auto w=Read<uint32_t>(p+12),h=Read<uint32_t>(p+16);
+            if(std::memcmp(p,"OASW50V1",8)||lat< -90||lat>=90||lon< -180||lon>=180||
+               !w||w>h||h!=rows)throw std::runtime_error("Invalid world50 record");
+            pos+=32;
+            const size_t size=3ull*w*h;
+            if(file_.length-pos<size)break;
+            if(Empty())tiles_.resize(180*360);
+            auto& t=tiles_[Key(lat,lon)];
+            if(t.biomes)throw std::runtime_error("Duplicate world50 tile");
+            t={w,h,double(lon),double(lat),lon+1.,lat+1.,file_.bytes+pos};
+            maximum=std::max(maximum,double(Read<int16_t>(p+20)));
+            for(unsigned i=0;i<32;++i){fingerprint^=p[i];fingerprint*=1099511628211ull;}
+            pos+=size;
+        }
+    }
+    const Tile* Get(int lat,int lon)const{
+        if(Empty()||lat< -90||lat>=90)return nullptr;
+        const auto& t=tiles_[Key(lat,lon)];
+        return t.biomes?&t:nullptr;
+    }
+    bool Intersects(double west,double south,double east,double north)const{
+        if(Empty())return false;
+        for(int j=std::max(-90,int(std::floor(south)));j<=std::min(89,int(std::floor(north)));++j)
+            for(int i=int(std::floor(west));i<=int(std::floor(east));++i)
+                if(Get(j,i))return true;
+        return false;
+    }
+    Sample At(double lat,double lon,double parentDegrees)const{
+        if(Empty())return {};
+        const int j=std::min(89,int(std::floor(lat))),i=int(std::floor(lon));
+        const auto* t=Get(j,i);
+        if(!t)return {};
+        const double u=lon-i,v=j+1.-lat;
+        const double x=u*t->w,y=v*t->h;
+        const auto cell=size_t(std::min(int(t->h)-1,int(y)))*t->w+size_t(std::min(int(t->w)-1,int(x)));
+        // Interpolate across degree boundaries in both directions. Adjacent
+        // latitude bands may have different numbers of columns.
+        const auto row=[&](int r){
+            const auto* g=t;
+            if(r<0||r>=int(t->h)){
+                if(auto other=Get(j+(r<0?1:-1),i)){
+                    g=other;r=r<0?int(g->h)-1:0;
+                }else r=std::clamp(r,0,int(g->h)-1);
+            }
+            const auto a=u*g->w-.5;
+            const int k=int(std::floor(a));
+            const auto z=[&](int col){
+                if(col>=0&&col<int(g->w))return g->Z(col,r);
+                if(auto other=Get(int(g->south),i+(col<0?-1:1)))
+                    return other->Z(col<0?int(other->w)-1:0,r);
+                return g->Z(col<0?0:int(g->w)-1,r);
+            };
+            return std::lerp(z(k),z(k+1),float(a-k));
+        };
+        const int k=int(std::floor(y-.5));
+        const float height=std::lerp(row(k),row(k+1),float(y-.5-k));
+        // Same one-parent-cell transition as visit charts, only where data end.
+        const double dx=std::min(u,1.-u)*std::cos(lat*std::numbers::pi/180.),dy=std::min(v,1.-v);
+        const int a=i+(u<.5?-1:1),b=j+(v<.5?1:-1);
+        double edge=parentDegrees;
+        if(dx<edge&&!Get(j,a))edge=dx;
+        if(dy<edge&&!Get(b,i))edge=dy;
+        if(std::max(dx,dy)<edge&&!Get(b,a))edge=std::max(dx,dy);
+        const auto f=edge/parentDegrees;
+        return {height,float(f*f*(3.-2.*f)),t->biomes[cell]};
+    }
+};
+}

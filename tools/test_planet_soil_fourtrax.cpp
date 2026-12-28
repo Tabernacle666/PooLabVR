@@ -82,6 +82,6 @@ int main(int argc,char** argv){
     }
     const auto montreal=EarthGeo::Direction(45.505,-73.587)*Planet::Radius;
     assert(atlas.MontrealPark(montreal)&&EarthMatter::Technical(montreal,atlas));
-    assert(IslandMud(EarthMatter::RecipeAt(montreal,atlas)));
+    assert(EarthMatter::RecipeAt(montreal,atlas)==EarthMatter::Recipe(atlas.At(montreal)));
     std::cout<<"Mont Royal destination material "<<unsigned(EarthMatter::RecipeAt(montreal,atlas))<<"\n";
 }

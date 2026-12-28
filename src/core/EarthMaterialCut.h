@@ -37,7 +37,7 @@ private:
     }
     // Search the source cells, including islands enclosed by three ocean
     // corners. Split at a real discontinuity nearest the middle of the span.
-    static std::optional<Line> Border(const EarthAtlas::Grid& g,Bounds b,bool firstX,bool scanX,bool scanY,bool resolveRiver){
+    template<class Grid> static std::optional<Line> Border(const Grid& g,Bounds b,bool firstX,bool scanX,bool scanY,bool resolveRiver){
         const double dx=g.w/(g.east-g.west),dy=g.h/(g.north-g.south);
         const auto column=[&](double x){return (x-g.west)*dx;};
         const auto row=[&](double y){return (g.north-y)*dy;};
@@ -91,6 +91,23 @@ private:
         for(double seam:{-180.,180.})if(b.west<seam&&b.east>seam)return Line{true,seam};
         const double shift=b.west>=180.?360.:b.east<=-180.?-360.:0.;
         b.west-=shift;b.east-=shift;
+        if(!atlas.global_.Empty()&&ResolveRiver(depth)){
+            // Separate adjacent charts before testing their categorical edges.
+            const auto& world=atlas.global_;
+            if(world.Intersects(b.west,b.south,b.east,b.north)){
+                const double meridian=std::floor(b.west)+1.,parallel=std::floor(b.south)+1.;
+                if(meridian<b.east&&meridian+shift>b.west+shift&&meridian+shift<b.east+shift)
+                    return Line{true,meridian+shift};
+                if(parallel<b.north)return Line{false,parallel};
+                if(auto g=world.Get(int(std::floor(b.south)),int(std::floor(b.west)))){
+                    if(auto line=Border(*g,b,w>=h,x,y,false)){
+                        if(line->x)line->value+=shift;
+                        const double lo=line->x?b.west+shift:b.south,hi=line->x?b.east+shift:b.north;
+                        if(lo<line->value&&line->value<hi)return line;
+                    }
+                }
+            }
+        }
         // Split measured label transitions in the same triangle as the original
         // material cut. Unobserved cells still require the parent test below.
         // The new labels are finer than the existing river subcells.
@@ -109,14 +126,7 @@ private:
             }
         }
         const auto* grid=&atlas.world_;
-        for(const auto& g:atlas.detail_){
-            if(&g!=&atlas.detail_.front())break; // only Montreal overrides world classification
-            if(b.west>=g.east||b.east<=g.west||b.south>=g.north||b.north<=g.south)continue;
-            for(double t:{g.west,g.east})if(b.west<t&&t<b.east)return Line{true,t+shift};
-            for(double t:{g.south,g.north})if(b.south<t&&t<b.north)return Line{false,t};
-            grid=&g;break;
-        }
-        if(grid==&atlas.world_&&b.south<EarthAtlas::PolarIceLatitude&&b.north>EarthAtlas::PolarIceLatitude)
+        if(b.south<EarthAtlas::PolarIceLatitude&&b.north>EarthAtlas::PolarIceLatitude)
             return Line{false,EarthAtlas::PolarIceLatitude};
         // An axis occupies a subcell, not a whole 1-minute pixel. Test
         // its diagonal with the same focal/error used for the face itself.

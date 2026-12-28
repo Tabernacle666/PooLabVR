@@ -216,3 +216,7 @@ Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defenc
 [Zanaga et al. (2022). ESA WorldCover 10 m 2021 v200](https://doi.org/10.5281/zenodo.7254221), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 © ESA WorldCover project 2021 / Contains modified Copernicus Sentinel data (2021) processed by ESA WorldCover consortium.
+
+## Extension mondiale
+
+world50.bin utilise les mêmes sources, transformations et crédits que visits.bin. La commande bake-world50.bat prépare localement les cartes du catalogue Copernicus. Voir docs/planete/Panoramas.md. Le traitement particulier de la boue et du relief de Montréal a été retiré de cette branche.

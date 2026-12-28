@@ -3,6 +3,7 @@
 #include "EarthBiomes.h"
 #include "EarthEnvironment.h"
 #include "MontrealDetail.h"
+#include "EarthWorld50.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -43,7 +44,6 @@ struct EarthGeo {
 // RESOLVE biome numbers are deliberately kept, with 0=ocean, 15=permanent
 // snow/ice (also high elevation), 16=inland water. The ID is not an RGB colour.
 struct EarthSample {
-    static constexpr uint8_t MontrealMud=17; // runtime override, never stored in the source atlas
     uint8_t biome{}; float height{};
     float duneWeight{1.f};
     EarthFacies facies{};
@@ -132,6 +132,7 @@ class EarthAtlas {
     };
     Grid world_;std::vector<Grid> detail_;
     std::vector<Grid> visits_;
+    EarthWorld50 global_;
     // Latitude bins restrict the hot path to nearby charts. No allocations on lookup.
     std::array<std::vector<unsigned>,180> bands_;
     static int Band(double lat){return std::clamp(int(lat+90.),0,179);}
@@ -175,25 +176,28 @@ class EarthAtlas {
             auto d=g.At(c,false,true);
             base.height=std::lerp(base.height,d.height,weight);
             base.proceduralWeight=1.f-weight;
-            // WorldCover observations are categorical. Preserve the existing
-            // regional recipe when a class cannot identify its substrate.
-            if(!d.biome)return base;
-            auto assign=[&](uint8_t id){
-                base.biome=id;base.facies=EarthFacies::Native;base.riverAxis=false;
-            };
-            switch(d.biome){
-                case 1: if(!base.TreeWeight())assign(4);break; // canopy, no species data
-                case 2: case 4: case 5: case 6: // shrubs, crops, built, exposed
-                    if(base.Water()||base.Ice()||base.Grass())assign(10);
-                    break;
-                case 3: assign(8);break;
-                case 7: assign(15);break;
-                case 8: if(!base.Water())assign(d.height==0.f?0:16);break;
-                case 9: assign(9);break;
-                case 10: assign(14);break;
-                case 11: assign(11);break;
-            }
-            return base;
+            return Cover(base,d.biome,d.height);
+        }
+        return base;
+    }
+    static EarthSample Cover(EarthSample base,uint8_t label,float height){
+        // WorldCover observations are categorical. Preserve the existing
+        // regional recipe when a class cannot identify its substrate.
+        if(!label)return base;
+        auto assign=[&](uint8_t id){
+            base.biome=id;base.facies=EarthFacies::Native;base.riverAxis=false;
+        };
+        switch(label){
+            case 1: if(!base.TreeWeight())assign(4);break; // canopy, no species data
+            case 2: case 4: case 5: case 6: // shrubs, crops, built, exposed
+                if(base.Water()||base.Ice()||base.Grass())assign(10);
+                break;
+            case 3: assign(8);break;
+            case 7: assign(15);break;
+            case 8: if(!base.Water())assign(height==0.f?0:16);break;
+            case 9: assign(9);break;
+            case 10: assign(14);break;
+            case 11: assign(11);break;
         }
         return base;
     }
@@ -265,13 +269,14 @@ public:
     explicit EarthAtlas(const std::filesystem::path& dir):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
         Fingerprint(world_);
         LoadCrust(dir/"crust.bin");
-        for(auto f:{"montreal.geo","grand_canyon.geo","alps.geo","himalaya.geo"}){
+        for(auto f:{"grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
         }
         LoadVisits(dir/"visits.bin");
+        global_.Load(dir,fingerprint_,maxHeight_);
         fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
-    double MaximumHeight()const{return std::max(maxHeight_,montreal_.MaximumHeight());}
+    double MaximumHeight()const{return maxHeight_;}
     uint64_t Fingerprint()const{return fingerprint_;}
     template<class Visit> void MeasuredLandRuns(Visit visit)const{montreal_.LandRuns(visit);}
     uint8_t MontrealZone(WorldPoint relative)const{
@@ -284,50 +289,28 @@ public:
     bool MontrealShore(WorldPoint relative)const{const auto z=MontrealZone(relative)&7u;return z>=1u&&z<=3u;}
     bool MontrealPark(WorldPoint relative)const{return (MontrealZone(relative)&8u)!=0u;}
     double TerrainHeight(WorldPoint,double original)const{return original;}
-    double MontrealSlope(WorldPoint relative)const{
-        const auto c=EarthGeo::Geographic(relative);
-        const double d=.00018,dx=d/std::max(.2,std::cos(c.lat*EarthGeo::Rad));
-        const auto a=montreal_.Height(c.lat-d,c.lon),b=montreal_.Height(c.lat+d,c.lon);
-        const auto l=montreal_.Height(c.lat,c.lon-dx),r=montreal_.Height(c.lat,c.lon+dx);
-        if(!a||!b||!l||!r)return 0.;
-        return std::hypot(*b-*a,*r-*l)/(2.*d*Planet::Radius*EarthGeo::Rad);
-    }
-
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
-        return VisitAt(c,BaseAt(c,resolveRiver));
+        auto base=BaseAt(c,resolveRiver);
+        const auto g=global_.At(c.lat,c.lon,180./world_.h);
+        if(g.weight==1.f){
+            base.height=g.height;
+            base.proceduralWeight=0.f;
+            return Cover(base,g.label,g.height);
+        }
+        base=VisitAt(c,base);
+        base.height=std::lerp(base.height,g.height,g.weight);
+        base.proceduralWeight*=1.f-g.weight;
+        return base;
     }
     EarthSample BaseAt(EarthGeo::Coord c,bool resolveRiver=true)const{
         auto s=world_.At(c,resolveRiver);
         for(const auto& g:detail_)if(g.Inside(c)){
             auto d=g.At(c);
-            // The old mountain grids have the same spacing. Only their
-            // measured relief takes priority over the new world field.
-            if(&g!=&detail_.front()){
-                if(s.biome!=0&&d.biome!=0){
-                    const double edge=std::min({c.lon-g.west,g.east-c.lon,c.lat-g.south,g.north-c.lat});
-                    s.height=std::lerp(s.height,d.height,float(std::clamp(edge/.1,0.,1.)));
-                }
-                return s;
+            if(s.biome!=0&&d.biome!=0){
+                const double edge=std::min({c.lon-g.west,g.east-c.lon,c.lat-g.south,g.north-c.lat});
+                s.height=std::lerp(s.height,d.height,float(std::clamp(edge/.1,0.,1.)));
             }
-            // Blend relief at the geographic overlay boundary, not at a
-            // residency/LOD boundary. Classification is always categorical.
-            const auto edge=std::min({c.lon-g.west,g.east-c.lon,c.lat-g.south,g.north-c.lat});
-            const auto t=float(std::clamp(edge/.1,0.,1.));
-            if((d.biome==0||d.biome==16)==(s.biome==0||s.biome==16))d.height=std::lerp(s.height,d.height,t);
-            if(d.Desert())d.duneWeight=std::lerp(s.Desert()?s.duneWeight:0.f,d.duneWeight,t);
-            if(&g==&detail_.front()){
-                const auto rel=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
-                const auto zone=MontrealZone(rel)&7u;
-                if(zone>=1u&&zone<=4u)d.biome=EarthSample::MontrealMud;
-                else if(zone==5u)d.biome=16u;
-                if(auto h=montreal_.Height(c.lat,c.lon)){
-                    const auto f=std::clamp(std::min({c.lon+74.03,-73.42-c.lon,c.lat-45.37,45.74-c.lat})/.025,0.,1.);
-                    // Water is a simple surface, not a bathymetric collision bottom.
-                    const double value=d.biome==16?std::clamp(*h,0.,30.):*h;
-                    d.height=float(std::lerp(double(d.height),value,zone>=1u&&zone<=4u?1.:f));
-                }
-            }
-            return d;
+            return s;
         }
         if(c.lat>=PolarIceLatitude&&s.biome==0)return {15,.25f}; // static polar sea-ice baseline, not a measured ice map
         return s;
@@ -368,7 +351,7 @@ public:
             }
             return false;
         };
-        if(intersects(world_))return true;
+        if(intersects(world_)||global_.Intersects(c.lon-dlon,c.lat-dlat,c.lon+dlon,c.lat+dlat))return true;
         // Conservatively admit measured islands even in an old ocean cell.
         for(int band=Band(c.lat-dlat);band<=Band(c.lat+dlat);++band)
             for(auto index:bands_[band]){
@@ -376,9 +359,6 @@ public:
                 if(c.lat+dlat>=g.south&&c.lat-dlat<=g.north&&c.lon+dlon>=g.west&&c.lon-dlon<=g.east)return true;
             }
         for(const auto& g:detail_)if(intersects(g))return true;
-        // Montreal's measured island mask can override an atlas water pixel.
-        if(vegetationOnly&&c.lat+dlat>=45.37&&c.lat-dlat<=45.74&&
-            c.lon+dlon>=-74.03&&c.lon-dlon<=-73.42)return true;
         return false;
     }
     bool MayContainVegetation(WorldPoint relative,double radius)const{return MayContainLand(relative,radius,true);}

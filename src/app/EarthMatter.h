@@ -47,31 +47,8 @@ public:
         }
         return Material::Dry;
     }
-    // Same 32-bit value noise as EarthPigment in earth_soil.hlsli. Sample
-    // only at recipe creation, never per wheel or per frame.
-    static double MarshWeight(double x,double z){
-        const auto octave=[&](double scale){
-            const double u=x/scale,v=z/scale;
-            const auto a=int32_t(std::floor(u)),b=int32_t(std::floor(v));
-            const auto corner=[](int32_t i,int32_t j){
-                uint32_t h=uint32_t(i)*0x9e3779b9u^uint32_t(j)*0x85ebca6bu;
-                h^=h>>16;h*=0x7feb352du;h^=h>>15;h*=0x846ca68bu;h^=h>>16;
-                return double(h&65535u)/65535.;
-            };
-            const auto fade=[](double f){return f*f*(3.-2.*f);};
-            const double t=fade(u-a);
-            return std::lerp(std::lerp(corner(a,b),corner(a+1,b),t),
-                             std::lerp(corner(a,b+1),corner(a+1,b+1),t),fade(v-b));
-        };
-        return .68*octave(105.)+.32*octave(32.);
-    }
     static Material RecipeAt(WorldPoint relative,const EarthAtlas& atlas){
-        const auto geo=atlas.At(relative);
-        if(geo.biome==EarthSample::MontrealMud){
-            const auto d=relative*(Planet::Radius/relative.Length());
-            return MarshWeight(d.x,d.z)>.56?Material::PlanetMarsh:Material::PlanetMud;
-        }
-        return Recipe(geo);
+        return Recipe(atlas.At(relative));
     }
     explicit EarthMatter(const EarthAtlas& atlas){
         for(unsigned face=0;face<pages_.size();++face){
@@ -98,7 +75,7 @@ inline std::unique_ptr<EarthMatter> ActiveEarthMatter;
 // per vertex would alias every triangle spanning more than one repeat.
 inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float biome){
     // EarthBarrenColor computes broad non-periodic pigment in world XZ.
-    if(biome==20.f||biome==22.f||(biome>=23.f&&biome<=26.f)||
+    if(biome==20.f||biome==22.f||(biome>=23.f&&biome<=25.f)||
        (biome>=1.f&&biome<=17.f&&(EarthBiomes[unsigned(biome)-1].bed==EarthBed::Sable||
                                    EarthBiomes[unsigned(biome)-1].bed==EarthBed::Neige)))
         return {float(p.x/2.1),float(p.z/2.1)};
@@ -112,7 +89,7 @@ inline std::array<float,2> EarthGroundUV(WorldPoint p,WorldPoint anchor,float bi
 // override it after excavation or deposition. Water never reveals the bed.
 inline float EarthClass(EarthSample geo){
     if(geo.facies!=EarthFacies::Native)return 22.f+float(geo.facies);
-    return geo.biome==EarthSample::MontrealMud?26.f:float(geo.biome)+1.f;
+    return float(geo.biome)+1.f;
 }
 inline float EarthTerrainClass(WorldPoint relative){return EarthClass(ActiveEarthAtlas->At(relative));}
 inline float EarthDetailClass(EarthSample geo,unsigned cover){
