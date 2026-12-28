@@ -11,6 +11,7 @@ from datetime import date
 import tkinter as tk
 from tkinter import messagebox
 import workshops as ws
+import world50_session as planet
 import quest_usb as quest
 import face_tool
 
@@ -22,7 +23,7 @@ def week_id():
     return list(date.today().isocalendar()[:2])
 
 
-NAMES = {'capacites': 'Capacité', 'vegetation': 'Végétation', 'vehicules': 'Véhicules',
+NAMES = {'acuite': 'Acuité', 'capacites': 'Capacité', 'vegetation': 'Végétation', 'vehicules': 'Véhicules',
          'planete': 'Planète', 'planete-visites': 'Planète visites', 'ergo': 'Ergonomie', 'urbanisme-reception': 'Urbanisme réception',
          'urbanisme-ilot': 'Urbanisme îlot'}
 
@@ -64,6 +65,9 @@ class Launcher:
         self.events = queue.SimpleQueue()
         self.states, self.busy = {}, {}
         self.active = None
+        self.planet_watched = False
+        self.planet_checked = False
+        self.planet_paused = False
         self.quest_version = ''
         self.quest_target = self.quest_sent = None
         self.quest_label = ''
@@ -182,7 +186,7 @@ class Launcher:
         if 'update' in self.busy:
             return False
         if key in ('update', 'refresh'):
-            return not self.scanning and not self.busy
+            return not self.scanning and not self.blocking_tasks()
         if key in ('quest','rubin','museum','voxel','race-report'):
             return not self.active and not self.scanning
         if key in ('audio','face'):
@@ -195,7 +199,7 @@ class Launcher:
         if not state or branch in self.busy:
             return False
         if key.startswith('compile:'):
-            return state.needs_compile
+            return state.needs_compile or (branch == planet.TEAM and self.planet_paused)
         if key.startswith('pull:'):
             return bool(state.next_commit)
         return not (self.active and state.action == 'Jouer')
@@ -204,13 +208,16 @@ class Launcher:
         future = self.pool.submit(job)
         future.add_done_callback(lambda f: self.events.put((done, f)))
 
+    def blocking_tasks(self):
+        return any(k != planet.TEAM or not self.planet_watched for k in self.busy)
+
     def periodic(self):
-        if not self.busy and not self.scanning:
+        if not self.blocking_tasks() and not self.scanning:
             self.refresh()
         self.root.after(120000, self.periodic)
 
     def refresh(self):
-        if self.scanning or self.busy:
+        if self.scanning or self.blocking_tasks():
             return
         self.scanning = True
         self.sync_start = time.monotonic()
@@ -229,6 +236,19 @@ class Launcher:
                     fresh[key] = self.states[key]
             changed = self.states != fresh
             self.states = fresh
+            # Run from the local snapshot, even if the remote fetch fails.
+            state = fresh.get(planet.TEAM)
+            if state and state.head and not state.error and not self.planet_checked:
+                self.planet_checked = True
+                try:
+                    self.planet_paused = planet.paused(state.path)
+                    if planet.active(state.path):
+                        self.watch_planet(state)
+                    elif planet.interrupted(state):
+                        self.watch_planet(state, start=True)
+                except OSError as exc:
+                    self.failures[planet.TEAM] = str(exc)
+                    self.status.config(text=str(exc))
             self.sync_note = stage
             if changed and self.scanning:
                 self.draw()
@@ -300,6 +320,65 @@ class Launcher:
                 self.draw()
 
         self.submit(lambda: ws.inspect(key, current.path, target), finish)
+
+    def watch_planet(self, state, start=False):
+        key = planet.TEAM
+        if self.planet_watched:
+            return
+        child = planet.start(state) if start else None
+        self.planet_watched = True
+        self.busy[key] = 'Préparation 50 m…'
+        if self.scanning:
+            self.touched.add(key)
+        self.draw()
+
+        def finished(f):
+            self.planet_watched = False
+            self.busy.pop(key, None)
+            if self.scanning:
+                self.touched.add(key)
+            try:
+                self.states[key], self.planet_paused, error = f.result()
+                if error:
+                    raise RuntimeError(error)
+                note = 'En pause · tuiles conservées' if self.planet_paused else 'Préparation terminée'
+                self.status.config(text=f'Planète visites · {note}')
+            except Exception as exc:
+                self.failures[key] = str(exc)
+                self.status.config(text=f'Planète visites · {str(exc)[-160:]}')
+            self.reconcile(key)
+            self.draw()
+
+        def poll():
+            if self.restart or self.closing:
+                return
+            if (child is not None and child.poll() is None) or planet.active(state.path):
+                self.root.after(1000, poll)
+                return
+            cache = planet.folder(state.path)
+            error = cache / 'compilation.error'
+            if child is None and not error.exists() and planet.interrupted(replace(state, built=ws.built_revision(state.path))):
+                # The previous owner died while the launcher was reattaching.
+                self.planet_watched = False
+                self.busy.pop(key, None)
+                try:
+                    self.watch_planet(state, start=True)
+                except OSError as exc:
+                    self.failures[key] = str(exc)
+                    self.status.config(text=str(exc))
+                    self.draw()
+                return
+            target = self.states.get(key, state).target
+
+            def inspect():
+                problem = error.read_text(encoding='utf-8') if error.is_file() else ''
+                if child is not None and child.returncode and not problem:
+                    problem = 'Voir ' + str(cache / 'supervision.log')
+                return ws.inspect(key, state.path, target), planet.paused(state.path), problem
+
+            self.submit(inspect, finished)
+
+        self.root.after(1000, poll)
 
     def update_launcher(self):
         def stage(name):
@@ -445,6 +524,12 @@ class Launcher:
             self.touched.add(key)
         self.failures.pop(key, None)
         action = 'Pull' if pulling else 'Compiler' if compiling else state.action
+        if key == planet.TEAM and action == 'Compiler':
+            try:
+                self.watch_planet(state, start=not planet.active(state.path))
+            except OSError as exc:
+                self.status.config(text=str(exc))
+            return
         play = action == 'Jouer'
         choice = None
         if play:
@@ -544,7 +629,7 @@ class Launcher:
         self.root.after(16, self.tick)
 
     def close(self):
-        if self.busy:
+        if self.blocking_tasks():
             self.status.config(text='Ferme la partie ou attends la fin des tâches avant de quitter.')
             return
         self.closing = True
