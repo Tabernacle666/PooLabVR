@@ -76,11 +76,6 @@ class DashboardTest(unittest.TestCase):
         self.git('commit', '--allow-empty', '-m', 'local')
         self.assertEqual(self.inspect(tip).action, 'Bloqué')
 
-    def test_order(self):
-        pages, _ = launcher.paginate({'team/a':None, 'team/b':None, self.branch:None},
-                                    {'team/b'}, 2, {'team/b':10, self.branch:2})
-        self.assertEqual(pages, [[self.branch, 'team/a'], ['team/b']])
-
     def test_snapshot_only_queries_changed_history(self):
         tip = self.commit()
         self.git('reset', '--hard', self.start)

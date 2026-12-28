@@ -402,7 +402,7 @@ def fairlady_cmake():
                                 capture_output=True, encoding='utf-8', creationflags=FLAGS)
         if result.stdout.strip():
             return result.stdout.strip().splitlines()[0]
-    raise RuntimeError('Fairlady requiert CMake et les outils C++ de Visual Studio.')
+    raise RuntimeError('Audio requiert CMake et les outils C++ de Visual Studio.')
 
 
 def run_fairlady(progress):
@@ -429,7 +429,7 @@ def run_fairlady(progress):
                 errors = [line.strip() for line in report.splitlines()
                           if re.search(r'\b(?:error|erreur)\b', line, re.I)]
                 detail = '\n'.join(errors[:5])[:1050] if errors else report[-1050:]
-                raise RuntimeError(f'Fairlady · code {result.returncode}\n{detail}\n{log}')
+                raise RuntimeError(f'Audio · code {result.returncode}\n{detail}\n{log}')
         if not (exe.is_file() and stamp_file.is_file() and
                 stamp_file.read_text().strip() == revision):
             progress('Compilation…')
@@ -438,7 +438,7 @@ def run_fairlady(progress):
             run([cmake, '-S', str(source), '-B', str(build), '-A', 'x64'])
             run([cmake, '--build', str(build), '--config', 'Release', '--target', 'FairladyLab', '--parallel'])
             if not exe.is_file():
-                raise RuntimeError(f'Exécutable Fairlady absent. Journal {log}')
+                raise RuntimeError(f'Exécutable audio absent. Journal {log}')
             stamp_file.write_text(revision)
         progress('Ouvert')
         run([str(exe), '--windowed'])

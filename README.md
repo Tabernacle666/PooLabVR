@@ -1,45 +1,43 @@
 # 90's simulator · Centre de développement
 
-**Titres** ou F2 permet de modifier les deux lignes. Un champ vide rétablit sa valeur initiale.
-Les trois groupes restent visibles sur toutes les pages.
+![Aperçu des quatre écrans du lanceur avec données de démonstration](docs/launcher.jpg)
 
-- **Jouer** regroupe Solo, Split et les déploiements Quest 3S et Rubin.
-- **Ateliers** donne accès à Audio (Fairlady), Visage, Jaquettes DVD et MAIN.
-- **Rapports** regroupe Musée, Rubin, Voxel et Journal USB.
+Ouvrir `run.bat` avec Git et Python 3.10+ (Tk et pip) sous Windows 10 ou 11.
+Au premier démarrage, les dépendances manquantes Pillow et tkinterdnd2
+s’installent dans `.oasis-local` avec pip. Prévoir une connexion pour cette installation.
+Les jeux se compilent dans les copies des équipes.
 
-Sur une équipe VR, clic droit, P ou RB à la manette bascule son mandat.
-**Sans mandat** ouvre directement la dernière page, qui défile à la molette,
-à la barre de défilement ou à la manette. Les équipes y restent utilisables.
-Les préférences sont locales à cette installation dans `.oasis-local/dashboard.json`.
+**L1 / R1** ou Page précédente / suivante changent d’onglet. Les flèches, le D-pad
+et le stick choisissent un bouton. A ou Entrée valide, B ou Échap revient. Start
+ouvre Système. Le contour lumineux indique le focus et le bouton inverse son contraste
+à l’appui. Système → Interface permet de couper les sons et de modifier les titres.
 
-Au survol, le bouton passe au jaune et la barre du bas précise son action.
-Le vert indique la sélection à la manette ou au clavier, l’orange une tâche en cours
-et le rouge une erreur. La barre affiche aussi le temps écoulé et l’étape de synchro.
+- **VR Solo** présente les trois équipes actives les plus jouées, les équipes utilisées
+  cette semaine, les mandats activés manuellement et les opérations en cours.
+  Désactiver « Favoris et mandats choisis » pour parcourir toutes les équipes actives.
+- **Quest 3S** regroupe le Musée Vulkan, Rubin, les rapports et le journal USB.
+- **Atelier** rassemble Audio, Visage, Flat Solo, Flat Split et Jaquettes DVD.
 
-F5 et le contrôle périodique affichent d’abord les révisions locales et les dernières
-cibles connues. Les commandes des équipes restent accessibles pendant la requête
-réseau commune. **Local** mesure le délai jusqu’à la mise à disposition des données
-locales, **Synchro** la durée totale. En cas d’échec réseau, les cartes locales restent
-disponibles. Le compteur de changements concerne les cibles détectées par le fetch.
+Dans **Système → Équipes**, L1 / R1 changent de filtre. A active ou retire un mandat.
+MAIN et les équipes sans copie commencent sans mandat. Activer une équipe la rend
+accessible dans VR Solo. Les préférences restent dans `.oasis-local/dashboard.json`.
 
-L’aperçu utilise les références Git et les métadonnées de compilation. Les commandes
-vérifient la branche, les modifications suivies et l’origine avant d’agir. Jouer vérifie
-aussi le SHA-256 complet et propose Compiler si l’exécutable ne correspond plus.
+Déposer un PNG sur le décor ou sur une vignette pour remplacer cette image uniquement.
+Le fichier est recadré au centre au format 16:9 et réencodé dans `.oasis-local/images`.
+L’original peut ensuite être déplacé ou supprimé. Système → Images permet de revenir
+aux images d’origine de la sélection courante.
 
-Dans OASIS-INTEGRATION, ouvrir `run.bat` avec Git et Python 3.10+ (Tk)
-sous Windows 10 ou 11. `pull_compile_run.bat` actualise aussi le lanceur
-en avance rapide. Les jeux se compilent dans les copies des équipes.
+F5 affiche les références locales avant la synchronisation réseau. Les actions locales
+restent disponibles. Système → Interface indique la durée de lecture et la durée totale.
+Les vérifications de branche, origine et modifications précèdent l’exécution. Jouer vérifie
+également le SHA-256 de l’exécutable.
 
 ## Mettre à jour le lanceur
 
-Depuis Solo ou Split, appuyer sur Haut puis A, ou cliquer sur
-**Lanceur · Mettre à jour**. Le nombre précédé de + indique
-les commits manquants sur `integration`. Un seul appui récupère le code,
-vérifie les imports Python, avance la branche, compile le lanceur et le
-redémarre. Les copies Flat et VR restent inchangées.
-
-Le bouton est grisé pendant une tâche ou une partie. En cas d’erreur,
-le lanceur reste ouvert et affiche la cause.
+Choisir **Système → Mettre à jour le lanceur**. Le compteur indique les commits
+manquants sur `integration`. L’opération vérifie les imports Python, avance la branche
+et redémarre le lanceur. Les copies Flat et VR restent inchangées.
+`pull_compile_run.bat` permet aussi une mise à jour en avance rapide.
 
 ## 90's simulator · Jaquettes DVD
 
@@ -52,13 +50,13 @@ sont dans `packaging/90s-simulator` sur integration. Aucun moteur n'est lancé.
 
 ## MAIN · OASIS
 
-Dans **Ateliers**, **MAIN** reste visible sur chaque page. Depuis Solo à la manette, appuyer trois fois sur Droite puis sur Bas. Appuyer sur A ou cliquer pour effectuer l’action indiquée. La commande Pull se trouve sous la commande locale.
+Activer le mandat de MAIN dans Système → Équipes pour l’afficher dans VR Solo.
 
 Le lanceur retrouve le dossier de la branche `main`, généralement `OASIS-CREATEUR`. Si aucune copie n’existe, **Installer** crée `OASIS-MAIN` à côté du lanceur. Les autres ateliers restent sur leurs branches. Les journaux sont dans `.oasis-local/main-build.bat.log` et `.oasis-local/main-run.bat.log`.
 
 ## Quest 3S · Déploiement autonome
 
-Dans **Jouer**, le bouton **Quest 3S** reste visible sur chaque page. Depuis Solo, appuyer sur Bas puis A ou cliquer sur **Déployer USB**. La version affichée vient de la dernière actualisation. Le clic vérifie de nouveau `team/quest3s`, récupère l’APK ARM64 signé de cette révision et contrôle son contenu. Aucune copie de travail de l’équipe n’est requise. Les modifications locales et les autres branches restent en place.
+Dans **Quest 3S**, sélectionner **Musée Vulkan** puis **Déployer par USB**. La version affichée vient de la dernière actualisation. Le clic vérifie de nouveau `team/quest3s`, récupère l’APK ARM64 signé de cette révision et contrôle son contenu. Aucune copie de travail de l’équipe n’est requise. Les modifications locales et les autres branches restent en place.
 
 1. Sur le casque, quitter Quest Link. Fermer le jeu en cours. Terra et Nacre sauvegardent automatiquement à la suspension.
 2. Si le casque manque, brancher le câble USB, autoriser le débogage sur le Quest puis choisir **OK** sur le PC. Une interruption après installation reprend le démarrage ou la vérification. **Annuler** rend la main au lanceur et conserve toute installation terminée.
@@ -80,9 +78,9 @@ Le portail OASIS réunit Stratégie, Planète, Musée, Strates et Bench voxel. L
 
 **Journal USB** ouvre `.oasis-local/quest3s.log` dans le dossier du lanceur. Il conserve les étapes horodatées, la révision, l’empreinte SHA-256 de l’APK, le modèle du casque, le résultat ADB et les messages de démarrage du jeu. Le fichier précédent est conservé lors de la rotation à 1 Mio.
 
-## Fairlady · Studio audio
+## Studio audio
 
-Le bouton **Audio · Fairlady** ouvre directement les 25 instruments. La compilation Windows x64 demande CMake 3.21 ou plus récent, les outils C++ de Visual Studio et le SDK Windows. La banque ne charge aucun habillage de véhicule. Le lanceur reconstruit le programme lorsque ses sources changent.
+Le bouton **Audio** ouvre directement les 25 instruments. La compilation Windows x64 demande CMake 3.21 ou plus récent, les outils C++ de Visual Studio et le SDK Windows. La banque ne charge aucun habillage de véhicule. Le lanceur reconstruit le programme lorsque ses sources changent.
 
 | Commande | Fonction |
 |---|---|
@@ -140,8 +138,8 @@ Confirmer un changement de matière ou de profil démarre une partie vierge.
 ## VR solo
 
 Les équipes VR sont classées par nombre de parties terminées avec succès sur ce PC,
-puis par nom en cas d’égalité. Le compteur démarre à zéro et reste dans dashboard.json.
-Les équipes sans mandat conservent leur page et suivent le même classement.
+avec priorité à Planète, Faune et Moteur en cas d’égalité puis ordre alphabétique. Le compteur démarre à zéro et reste dans dashboard.json.
+Le filtre Sans mandat dans Système suit le même classement.
 
 **Jouer** ou **Compiler** affiche le SHA court local. **Pull** affiche celui du
 prochain commit. Le retard indique le nombre de clics restants jusqu’à la dernière
@@ -159,5 +157,5 @@ Jouer appelle son run.bat. Les tâches d'équipes différentes peuvent se
 chevaucher. Une partie à la fois dans le lanceur. Les journaux des scripts
 sont dans .oasis-local. Un clic sur Bloqué indique la raison.
 
-Croix ou stick pour se déplacer, A pour choisir, B pour quitter le lanceur.
+Croix ou stick pour se déplacer, A pour choisir, B pour revenir. Choisir Quitter dans Système.
 Souris, flèches et Entrée fonctionnent aussi.
