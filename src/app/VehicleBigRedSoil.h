@@ -53,8 +53,21 @@ class AtcSoilDrive {
     const void* groundContext_{};
     bool reliefBackground_{};
     double(*groundHeight_)(const void*,double,double,double){};
+    using CavityQuery=bool(*)(const void*,Matter::Tangent2,double,double&,double&);
+    CavityQuery cavity_{};
+    bool InsideCut(Matter::Tangent2 p,double& floor,double& roof)const{
+        return cavity_&&supported_&&cavity_(groundContext_,p,BodyWorldHeight()+setup.centerOfMassHeightM,floor,roof);
+    }
+    bool InsideCut(Matter::Tangent2 p)const{
+        double floor,roof;return InsideCut(p,floor,roof);
+    }
     static double Background(const void* context,Matter::Tangent2 p){
         const auto& d=*static_cast<const AtcSoilDrive*>(context);
+        double floor,roof;
+        if(d.InsideCut(p,floor,roof)){
+            // SoilSurface adds the exterior relief after its background.
+            return floor-d.datum_-Matter::SoilSurface(*d.patch_,1).Height(p);
+        }
         if(!d.reliefBackground_&&d.patch_->FlatReceptionBase(d.patch_->Key(p)))return 0.;
         return d.groundHeight_?d.groundHeight_(d.groundContext_,d.originX_+p.x,d.originZ_+p.y,d.datum_)-d.datum_:0.;
     }
@@ -98,7 +111,7 @@ class AtcSoilDrive {
         double stiffness,double damping,double radius,double width,double length)const{
         double target=compression+damping/stiffness*rate;
         if(compression<=0.||target<=0.)return 0.;
-        if(!patch_)return stiffness*target;
+        if(!patch_||(cavity_&&InsideCut({(key.x+.5)*patch_->CellSize(),(key.y+.5)*patch_->CellSize()})))return stiffness*target;
         const auto soil=patch_->Read(key);
         if(Matter::SoilPatch::PackedGravel(soil)||Matter::SoilPatch::PackedSnow(soil))return stiffness*target;
         const bool root=patch_->RootSupports(soil);
@@ -180,6 +193,7 @@ public:
     void SetMudImpactQuery(const void* context,Matter::MudImpactQuery query){
         if(mobility_)mobility_->SetImpactQuery(context,query);
     }
+    void SetCavityQuery(CavityQuery query){cavity_=query;}
     void SetGroundQuery(const void* context,double(*height)(const void*,double,double,double),bool relief=false){
         groundContext_=context;groundHeight_=height;reliefBackground_=relief;
         if(mobility_)mobility_->SetBackground(height&&(reliefBackground_||!patch_->LocalReception())?this:nullptr,
@@ -435,7 +449,8 @@ public:
             const double omega=Front(i)?m.frontOmega:m.rearOmega+RearOffset(i);
             const double peripheral=omega*Radius(i);
             Matter::SoilWheelResult r{};
-            if(patch_){
+            const bool lower=cavity_&&InsideCut(center);
+            if(patch_&&!lower){
                 const auto soil=patch_->Read(key);
                 const bool firmBase=soil.thicknessM<=0.||Matter::SoilPatch::PackedGravel(soil)||Matter::SoilPatch::PackedSnow(soil);
                 const auto bearing=firmBase?Matter::SoilBearing{}:Matter::SolveSoilBearing(
@@ -503,7 +518,7 @@ public:
             const double torque=-traction*Radius(i);
             if(Front(i))frontTorque+=torque;else {rearTorque+=torque;splitTorque+=i==1?-torque:torque;}
             wetContacts[i]={};
-            const double water=patch_?patch_->WaterDepth(key):0.;
+            const double water=patch_&&!lower?patch_->WaterDepth(key):0.;
             if(water>0.){
                 const double immersion=std::clamp(water,0.,2.*Radius(i));
                 const double speed=std::hypot(wx,wz);
@@ -535,7 +550,7 @@ public:
         if(undersideLoadN>0.){
             // The housing displaces material only while actually loaded.
             Matter::SoilWheelResult contact{};
-            if(patch_)
+            if(patch_&&!InsideCut(c))
                 contact=Matter::StepSoilWheel(*patch_,material_,underside_,c,std::numbers::pi/2.-m.yaw,
                     s.undersideLengthM,s.undersideWidthM,0.,undersideLoadN,{wx,wz},0.,dt,mobility_);
             const double firm=std::max(0.,undersideLoadN-contact.mudLoadN),v=std::hypot(wx,wz);
@@ -560,6 +575,7 @@ public:
             differentialOmega=(right-left)*.5;
         }else m.rearOmega=stopRear(mean);
         plowFloatM=0.;
+        if(bladeWidth>0.&&InsideCut({m.x-originX_,m.z-originZ_}))bladeWidth=0.;
         if(bladeWidth>0.){
             rolling+=PlowSweep(m,bladeFore,bladeHeight,bladeWidth,dt,false);
             // Sliding shoe on the firm substrate, not excavation of asphalt.
@@ -590,6 +606,22 @@ public:
         rollRate_+=rollMoment*dt/s.rollInertia;roll_+=rollRate_*dt;
         m.yawRate+=moment*dt/s.yawInertia;
         if(!patch_)road_.height+=(road_.gx*vx+road_.gz*vz)*dt;
+        if(cavity_){
+            // Test wheel hubs and the rider against the finite free space.
+            const double level=BodyWorldHeight()+s.centerOfMassHeightM;
+            const double head=BodyWorldHeight()+(s.fourWheel?1.38:1.32);
+            const auto blocked=[&](Matter::Tangent2 p,double crown){
+                double floor,roof;
+                const bool inside=InsideCut(p);
+                p.x+=vx*dt;p.y+=vz*dt;
+                if(InsideCut(p,floor,roof))return roof<crown||floor>level;
+                return inside&&groundHeight_(groundContext_,p.x,p.y,datum_)>level;
+            };
+            bool hit=blocked({m.x-originX_,m.z-originZ_},head);
+            for(unsigned i=0;i<WheelCount()&&!hit;++i)
+                hit=blocked(Center(m,footprints[i]),BodyWorldHeight()+Radius(i)*2.);
+            if(hit){vx=vz=0.;m.yawRate=0.;}
+        }
         m.x+=vx*dt;m.z+=vz*dt;
         m.yaw=std::remainder(m.yaw+m.yawRate*dt,2.*std::numbers::pi);
         m.forwardMps=vx*std::sin(m.yaw)+vz*std::cos(m.yaw);

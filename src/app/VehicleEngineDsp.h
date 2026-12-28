@@ -7,7 +7,7 @@
 
 namespace OASIS::VehicleLab {
 
-enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300 };
+enum class EngineModel { XL500R, BigRed250, Ford300, L6_japan, FourTrax300, Turbo3900 };
 
 struct EngineTelemetry {
     float rpm{};
@@ -20,6 +20,7 @@ struct EngineTelemetry {
     float headSide{},headForward{1.f};
     bool transferOpen{};
     SnowMix snow{};
+    float toolLoad{};unsigned stoneSerial{};
 };
 
 struct CylinderSound {
@@ -79,6 +80,7 @@ struct EngineSoundProfile {
     float redlineRpm;
     bool trxCdi{};
     float overrunIdleRpm{};
+    bool diesel{};
 };
 
 const EngineSoundProfile& EngineProfile(EngineModel model);
@@ -123,6 +125,11 @@ private:
     int lastGear_{-1};
     float gearHit_{},gearPhase_{};
     float previousThrottle_{},unburnt_{},exhaustHeat_{};
+    float boost_{},turboPhase_{},pumpPhase_{};
+    float stoneHit_{},stonePhase_{},bladeLoad_{};
+    unsigned lastStone_{};
+    bool toolRunning_{};
+    std::uint32_t airSeed_{0x290210u};
     bool transferOpen_{};
     unsigned transferCycles_{};
     bool missedPending_{},missedPrevious_{},skipCycle_{};

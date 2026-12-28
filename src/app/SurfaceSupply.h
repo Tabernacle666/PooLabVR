@@ -523,7 +523,7 @@ class SurfaceSupply {
                 batch.radius=0;
                 if(prior){
                     const auto& old=*prior->source;
-                    if(old.biome!=leaf->biome||old.facies!=leaf->facies)dirty.fill(true);
+                    if(old.cuts!=leaf->cuts||old.biome!=leaf->biome||old.facies!=leaf->facies)dirty.fill(true);
                     const auto invalidate=[&](int x,int y){
                         for(int j=std::max(0,y-1);j<=std::min(19,y);++j)
                             for(int i=std::max(0,x-1);i<=std::min(19,x);++i)dirty[j*20+i]=true;
@@ -557,7 +557,8 @@ class SurfaceSupply {
                     batch.radius=std::max(batch.radius,prior->radius);
                 };
                 using Sample=EarthSoilCut::Sample;
-                EarthSoilCut(leaf).SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
+                const EarthSoilCut skin(leaf);
+                skin.SmoothDetail(tiles,[&](const Sample& a,const Sample& b,const Sample& c,unsigned cell){
                     const float biome=EarthDetailClass(EarthSample{leaf->biome,0.f,1.f,leaf->facies},leaf->cover[cell]);
                     AppendVertex(surface,batch,a.point,biome,a.normal);
                     AppendVertex(surface,batch,b.point,biome,b.normal);
@@ -582,6 +583,11 @@ class SurfaceSupply {
                         cache->offsets[k]=batch.vertices.size()-start;
                         run=k+1;
                         ++result.rebuiltCells;
+                        if(leaf->cuts&&skin.Interior(int(k%20),int(k/20),
+                            [&](const Sample& a,const Sample& b,const Sample& c){
+                                const float rock=EarthClass(EarthSample{leaf->biome,0.f,1.f,EarthFacies::Outcrop});
+                                for(auto v:{a,b,c})AppendVertex(surface,batch,v.point,rock,v.normal,-100.f);
+                            }))return true;
                         return false;
                     }
                     cache->offsets[k]=batch.vertices.size()-start+prior->offsets[k]-prior->offsets[run];

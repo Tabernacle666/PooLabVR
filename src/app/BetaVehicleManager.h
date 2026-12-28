@@ -4,6 +4,7 @@
 #include "AtvFollower.h"
 #include "VehicleBigRedSession.h"
 #include "VehicleFourTraxSession.h"
+#include "MunicipalSession.h"
 #include "VehicleBikeSession.h"
 #include "VehicleEngineAudio.h"
 #include <limits>
@@ -218,8 +219,12 @@ class BetaVehicleManager {
                 auto& object=render.objects[i];
                 const auto& motion=motions_.at(object.mesh);
                 if(motion.node!=Invalid&&!motion.boneCount){
-                    if(roadNodes_[motion.node])render.AttachOrigin(i,{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z});
-                    const auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    auto world=mirror*XMLoadFloat4x4(&world_[motion.node])*mirror;
+                    WorldPoint origin{render.roadOrigin.x,render.roadOrigin.y,render.roadOrigin.z};
+                    bool anchored=roadNodes_[motion.node]!=0;
+                    if constexpr(requires{session_.ParkedPart(motion.node,origin,world);})
+                        anchored=session_.ParkedPart(motion.node,origin,world)||anchored;
+                    if(anchored)render.AttachOrigin(i,origin);
                     XMVECTOR scale,rotation,translation;
                     if(!XMMatrixDecompose(&scale,&rotation,&translation,world))Fail("vehicle part transform");
                     XMStoreFloat3(&object.current.p,translation);
@@ -228,6 +233,8 @@ class BetaVehicleManager {
                     object.previous=object.current;
                     if(!motion.morphCount)object.flags&=~uint32_t(DeformedObject);
                 }
+                if constexpr(requires{session_.LoadMaterial(motion.node,object.material);})
+                    object.material=session_.LoadMaterial(motion.node,object.material);
                 object.mesh+=offsets_.mesh;object.material+=offsets_.material;
                 object.id=0x60000000u|object.mesh;
                 // Ground vehicles already publish native OASIS world metres.
@@ -330,6 +337,8 @@ class BetaVehicleManager {
     VehicleLab::BigRedTuning bigRedTuning_,bikeTuning_{VehicleLab::FactoryBike};
     Slot* trike_{};
     XMFLOAT3 bigRedSpawn_;
+    Slot* municipal_{};
+    const BuildingCampus* municipalBuilding_{};
     std::vector<std::unique_ptr<Slot>> slots_;
     std::vector<SceneNode> poses_;
     std::vector<float> weights_;
@@ -344,6 +353,7 @@ class BetaVehicleManager {
     }
     void FollowRider(const FrameInput& frame){
         if(!trike_)return;
+        if(rider_==municipal_&&municipal_){if(following_)ResetFollow();return;}
         if(!rider_||!rider_->Seated()){
             if(following_)ResetFollow();
             return;
@@ -455,6 +465,11 @@ public:
                 trike_=trike.get();slots_.push_back(std::move(trike));
             }
         }else slots_.push_back(std::make_unique<Model<VehicleLab::BigRedSession>>(scene,building,bigRedSpawn_,L"OASIS_BIGRED_GLB",0u,bigRedTuning_,night));
+        if(EarthFreeRoam()&&!mud_&&GetEnvironmentVariableW(L"OASIS_MUNICIPAL_GLB",nullptr,0)){
+            auto machine=std::make_unique<Model<VehicleLab::MunicipalSession>>(scene,building,
+                bigRedSpawn_,L"OASIS_MUNICIPAL_GLB",2u,bigRedTuning_,night);
+            municipalBuilding_=&building;municipal_=machine.get();slots_.push_back(std::move(machine));
+        }
         if(includeBike&&!mud_)slots_.push_back(std::make_unique<Model<VehicleLab::BikeSession>>(scene,building,BikeSpawn(building,flora,ship),L"OASIS_BIKE_GLB",1u,bikeTuning_,night));
         if(EarthFreeRoam()){
             markerMesh_=AppendBuildingBox(scene);
@@ -512,6 +527,27 @@ public:
                 trike_->Publish(poses_);
             }
             slots_.front()->Publish(poses_);
+            if(municipal_){
+                // Keep the two existing parking positions. Reserve the opposite side
+                // for the folded machine, outside the backhoe working radius.
+                const auto normal=body.Up(arrival.parking);
+                const auto side=arrival.right;
+                const WorldPoint axis{side.y*normal.z-side.z*normal.y,side.z*normal.x-side.x*normal.z,side.x*normal.y-side.y*normal.x};
+                const double reach=VehicleLab::MunicipalDynamics::ratedReachM;
+                auto at=arrival.parking+side*(reach+ParkingClearance);
+                const bool water=ActiveEarthAtlas->At(arrival.site-body.center).Water();
+                // Do not veto the player's landing if the forest is dense.
+                for(auto offset:{side,axis,axis*(-1.),side*(-1.)}){
+                    const auto q=body.Surface(arrival.site+offset*(reach+2.*ParkingClearance));
+                    if(ActiveEarthAtlas->At(q-body.center).Water()!=water)continue;
+                    const auto& building=*municipalBuilding_;
+                    const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
+                    const auto contact=surface.RadialContact(q);
+                    if(contact&&ArrivalClear(building,*contact,reach)){at=*contact;break;}
+                }
+                municipal_->AwaitRider({body.Up(at)*Planet::Radius,arrival.right,0.});
+                municipal_->Publish(poses_);
+            }
             traceSite_.reset();
             releaseBeforeBoard_=true;
             earthResetCycle_=0;
@@ -519,7 +555,7 @@ public:
         }}
         return false;
     }
-    const char* TraceRider()const{return !rider_?"foot":rider_==trike_?"bigred":"fourtrax";}
+    const char* TraceRider()const{return !rider_?"foot":rider_==municipal_?"municipal":rider_==trike_?"bigred":"fourtrax";}
     const EarthArrival* TraceReturn(const BuildingCampus& building,WorldPoint head){
         if(markerMesh_==Invalid||!ActiveEarthAtlas||slots_.empty()||(rider_&&!rider_->Seated()))return nullptr;
         const auto& body=building.Territory().Body();
@@ -632,7 +668,7 @@ public:
         Slot* target=rider_?rider_:(!releaseBeforeBoard_?closest:nullptr);
         bool owns=false;
         if(target){
-            if(target==rider_&&target->Seated()&&frame.Pressed(a.recenter,0))EarthResetCycle();
+            if(target!=municipal_&&target==rider_&&target->Seated()&&frame.Pressed(a.recenter,0))EarthResetCycle();
             const bool was=target->Mounted(),seated=target->Seated();
             FrameInput vehicleFrame=frame;vehicleFrame.trackingResidual={};out=walking;
             target->Tick(vehicleFrame,raw,out,was?nullptr:&walking);
@@ -654,7 +690,7 @@ public:
                     frame.trackingResidual=origin-WorldPoint{out._41,out._42,out._43};
                 }
             }else if(was){
-                if(seated&&trike_){
+                if(seated&&trike_&&target!=municipal_){
                     ClearDriver();
                     for(auto* parked:{slots_.front().get(),trike_})parked->AwaitRider(parked->Parking());
                 }
@@ -690,7 +726,13 @@ public:
         base.appendContext=[](void* p,RenderScene& render,const FrameInput& frame,double time){
             auto& self=*static_cast<BetaVehicleManager*>(p);
             if(self.base_.appendContext)self.base_.appendContext(self.base_.context,render,frame,time);
-            for(const auto& slot:self.slots_)slot->Append(render);
+            for(const auto& slot:self.slots_){
+                if(slot.get()!=self.municipal_){slot->Append(render);continue;}
+                // Mounted ATV lamps retain their own world origin.
+                const auto previous=render.roadOrigin;
+                slot->Append(render);
+                render.roadOrigin=previous;
+            }
             self.AppendMarker(render);
             for(auto* mud:self.mudSites_)mud->AppendClods(render);
         };

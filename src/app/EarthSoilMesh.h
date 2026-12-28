@@ -70,6 +70,55 @@ struct EarthSoilCut {
         Fan(poly,emit);
     }
     using Neighbours=std::array<const Leaf*,9>;
+    // Run only on changed underground cells. Emit the air/solid boundary,
+    // including the downward facing roof. Clip to the same ownership planes.
+    template<class Emit> bool Interior(int x,int y,Emit emit)const{
+        const auto* c=leaf->Column(x,y);
+        if(!c)return false;
+        const int i=y*21+x;
+        const double h[]={leaf->Crest(x,y),leaf->Crest(x,y+1),
+                          leaf->Crest(x+1,y+1),leaf->Crest(x+1,y)};
+        const auto top=(h[0]+h[2])*.5;
+        const auto central=leaf->Position({leaf->key.x*2.+(x+.5)*EarthSoilAdmission::Cell,
+                                          leaf->key.y*2.+(y+.5)*EarthSoilAdmission::Cell},top);
+        bool interior=true;
+        for(unsigned j=4;j<planes.size();++j)
+            interior&=Distance(j,central)>EarthSoilAdmission::Cell*planes[j].Length();
+        constexpr int X[]={0,0,1,1},Y[]={0,1,1,0};
+        const auto pt=[&](int j,double z){
+            return leaf->Position({leaf->key.x*2.+(x+X[j])*EarthSoilAdmission::Cell,
+                                   leaf->key.y*2.+(y+Y[j])*EarthSoilAdmission::Cell},z);
+        };
+        const auto quad=[&](WorldPoint a,WorldPoint b,WorldPoint d,WorldPoint e,WorldPoint normal){
+            const auto tri=[&](WorldPoint v,WorldPoint w){
+                if(interior)emit(Sample{a,normal},Sample{v,normal},Sample{w,normal});
+                else Inside(Sample{a,normal},Sample{v,normal},Sample{w,normal},emit);
+            };
+            tri(b,d);tri(d,e);
+        };
+        const Matter::SoilIntervals empty;
+        for(auto span:c->air){
+            if(span.floor>=top)break;
+            const double a=span.floor,b=span.roof;
+            quad(pt(0,a),pt(1,a),pt(2,a),pt(3,a),leaf->up);
+            const bool open=b>=top;
+            if(!open)quad(pt(0,b),pt(3,b),pt(2,b),pt(1,b),leaf->up*(-1.));
+            for(int j=0;j<4;++j){
+                const int k=(j+1)%4;
+                const int dx=X[j]+X[k]-1,dy=Y[j]+Y[k]-1;
+                auto adj=leaf->Column(x+dx,y+dy);
+                const double limit=open?std::max(h[j],h[k]):b;
+                (adj?*adj:empty).Solid(a,limit,[&](double lo,double hi){
+                    const auto u=open?std::clamp(h[j],lo,hi):hi;
+                    const auto v=open?std::clamp(h[k],lo,hi):hi;
+                    if(u<=lo&&v<=lo)return;
+                    quad(pt(j,lo),pt(j,u),pt(k,v),pt(k,lo),
+                         leaf->east*(-double(dx))+leaf->north*(-double(dy)));
+                });
+            }
+        }
+        return c->Open(top);
+    }
     template<class Emit> void SmoothDetail(Neighbours tiles,Emit emit)const{
         SmoothDetail(tiles,emit,[](unsigned){return false;});
     }

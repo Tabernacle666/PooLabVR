@@ -1,5 +1,6 @@
 #pragma once
 #include "EarthMatter.h"
+#include "SoilIntervals.h"
 #include "EarthGust.h"
 #include "EarthApproach.h"
 #include "../core/Mg2Error.h"
@@ -66,7 +67,14 @@ public:
     struct TraceStats {
         size_t changedFrames{},sampledFrames{},publishedLeaves{},passiveCells{},snowTransfers{};
     };
+    using Galleries=std::map<Matter::SoilCellKey,Matter::SoilIntervals>;
     struct Leaf {
+        std::shared_ptr<const Galleries> cuts;
+        const Matter::SoilIntervals* Column(int x,int y)const{
+            if(!cuts)return nullptr;
+            const auto i=cuts->find({key.x*20+x,key.y*20+y});
+            return i==cuts->end()?nullptr:&i->second;
+        }
         Key region;
         Matter::SoilCellKey key;
         WorldPoint center,up,east,north;
@@ -195,6 +203,7 @@ public:
                 if(!old)FillLeaf(k,next);
                 if(next.substrate!=Matter::FieldMaterial::PlanetMarsh){
                     drive.tirePrint.Apply(next,old,&d.covers);
+                    if(municipalPrint)municipalPrint->Apply(next,static_cast<const Leaf*>(nullptr),&d.covers);
                     if(trike)trike->tirePrint.Apply(next,static_cast<const Leaf*>(nullptr));
                 }
                 auto leaf=std::make_shared<const Leaf>(std::move(next));
@@ -208,6 +217,90 @@ public:
             return static_cast<const Region*>(context)->Ground(p);
         }
     public:
+        Galleries tunnels;
+        std::set<CellKey> excavated;
+        // Machine tyre state is absent on ordinary ATV-only charts.
+        std::unique_ptr<FourTraxPrint> municipalPrint;
+        FourTraxPrint& MachineTracks(){
+            if(!municipalPrint)municipalPrint=std::make_unique<FourTraxPrint>();
+            return *municipalPrint;
+        }
+        static bool Cavity(const void* ctx,Matter::Tangent2 p,double z,double& floor,double& roof){
+            const auto& r=*static_cast<const Region*>(ctx);
+            auto i=r.tunnels.find(r.patch.Key(p));
+            if(i==r.tunnels.end())return false;
+            const double h=r.soil.Height(p);
+            const auto gap=i->second.Space(h,z);
+            floor=gap.floor;roof=gap.roof;
+            return floor<h;
+        }
+        void Changed(CellKey k){
+            drive.SetCavityQuery(tunnels.empty()?nullptr:&Cavity);
+            if(trike)trike->SetCavityQuery(tunnels.empty()?nullptr:&Cavity);
+            for(auto y=std::max<int64_t>(0,k.y-1)/N;y<Cells/N&&y<=(k.y+1)/N;++y)
+            for(auto x=std::max<int64_t>(0,k.x-1)/N;x<Cells/N&&x<=(k.x+1)/N;++x)
+                excavated.insert({x,y});
+        }
+        double Bore(CellKey k,double lo,double hi,double top,double room){
+            if(!(room>0&&lo<top&&hi>lo)||!patch.InMatterDomain(k))return 0.;
+            auto& c=tunnels[k];
+            const auto amount=c.Cut(lo,hi,top,room);
+            if(amount>0)Changed(k);
+            else if(c.air.empty())tunnels.erase(k);
+            return amount;
+        }
+        double Backfill(CellKey k,double level,double depth){
+            auto i=tunnels.find(k);
+            if(i==tunnels.end())return 0.;
+            auto& c=i->second;
+            const double put=c.Fill(level,depth);
+            if(put>0)Changed(k);
+            if(c.air.empty()){
+                tunnels.erase(i);
+                if(tunnels.empty()){
+                    drive.SetCavityQuery(nullptr);
+                    if(trike)trike->SetCavityQuery(nullptr);
+                }
+            }
+            return put;
+        }
+        Matter::AirSpan Space(Matter::Tangent2 p,double level)const{
+            const double top=soil.Height(p);
+            if(!tunnels.empty()){
+                const auto i=tunnels.find(patch.Key(p));
+                if(i!=tunnels.end())return i->second.Space(top,level);
+            }
+            return {top,Matter::SoilIntervals::sky};
+        }
+        bool Lower(Matter::Tangent2 p,double level)const{
+            if(tunnels.empty())return false;
+            const auto i=tunnels.find(patch.Key(p));
+            if(i==tunnels.end())return false;
+            const auto top=soil.Height(p);
+            return i->second.Space(top,level).floor<top;
+        }
+        void Capture(CellKey k,Leaf& l)const{
+            if(tunnels.empty()){l.cuts.reset();return;}
+            auto snap=std::make_shared<Galleries>();
+            for(auto x=k.x*N-1;x<=(k.x+1)*N;++x){
+                auto i=tunnels.lower_bound({x,k.y*N-1});
+                while(i!=tunnels.end()&&i->first.x==x&&i->first.y<=(k.y+1)*N){
+                    snap->insert(*i);++i;
+                }
+            }
+            l.cuts=snap->empty()?nullptr:snap;
+        }
+        void PublishCuts(LeafList& changes){
+            for(auto k:excavated){
+                auto l=std::make_shared<Leaf>();
+                auto& previous=leaves_[k];
+                if(previous)*l=*previous;else FillLeaf(k,*l);
+                Capture(k,*l);
+                previous=l;
+                changes.push_back(l);
+            }
+            excavated.clear();
+        }
         const Key key;
         const WorldPoint up,east,north,anchor;
         Matter::SoilPatch patch{Cell,Cells,.01,Cells};
@@ -267,6 +360,7 @@ public:
         VehicleLab::AtcSoilDrive& TrikeDrive(){
             if(!trike){
                 trike=std::make_unique<VehicleLab::AtcSoilDrive>(patch,Matter::ReceptionMud,0.,0.,0.);
+                if(!tunnels.empty())trike->SetCavityQuery(&Cavity);
                 trike->BindMobility(mobility);
                 trike->SetGroundQuery(this,[](const void* r,double x,double z,double){
                     return static_cast<const Region*>(r)->Ground({x,z});
@@ -276,6 +370,7 @@ public:
             return *trike;
         }
         void FinishTracks(){
+            if(municipalPrint)municipalPrint->Finish();
             drive.tirePrint.Finish();
             if(trike)trike->tirePrint.Finish();
         }
@@ -328,6 +423,7 @@ public:
             }
         }
         void Publish(LeafList& changes,TraceStats& stats,bool held){
+            if(!excavated.empty())PublishCuts(changes);
             const bool leaving=held_&&!held;
             held_=held;
             const bool fresh=seenRevision_!=patch.SurfaceRevision();
@@ -359,6 +455,7 @@ public:
             return std::max(-.02,h);
         }
         void FillLeaf(CellKey k,Leaf& l)const{
+            if(!tunnels.empty())Capture(k,l);
             l.substrate=patch.FieldTile(k.x,k.y);
             l.key=k;l.region=key;l.center=surface_.body.center;l.up=up;l.east=east;l.north=north;
             // One geographic lookup per 2 m recipe instead of per triangle.
@@ -390,6 +487,7 @@ public:
                 if(l->substrate!=Matter::FieldMaterial::PlanetMarsh)
                 {
                     drive.tirePrint.Apply(*l,previous==leaves_.end()?nullptr:previous->second.get());
+                    if(municipalPrint)municipalPrint->Apply(*l,static_cast<const Leaf*>(nullptr));
                     if(trike)trike->tirePrint.Apply(*l,static_cast<const Leaf*>(nullptr));
                 }
                 leaves_[k]=std::move(l);
@@ -398,7 +496,7 @@ public:
             FinishTracks();
         }
         const auto& Leaves()const{return leaves_;}
-        bool Virgin()const{return patch.Edits().empty()&&mobility.MobileVolume()==0.;}
+        bool Virgin()const{return tunnels.empty()&&excavated.empty()&&patch.Edits().empty()&&mobility.MobileVolume()==0.;}
     };
 private:
     std::map<Key,std::shared_ptr<Region>> regions_;
@@ -676,6 +774,27 @@ public:
         }
         return out;
     }
+    Region* Resolve(Region& src,Matter::Tangent2& q){
+        if(src.patch.InMatterDomain(src.patch.Key(q)))return &src;
+        const auto at=src.Position(q,0.);
+        const auto id=Locate(at-surface_.body.center);
+        if(id==src.key)return nullptr;
+        auto target=Acquire(at,true);
+        if(!target)return nullptr;
+        q=target->Local(at);
+        return target->patch.InMatterDomain(target->patch.Key(q))?target.get():nullptr;
+    }
+    void Mist(WorldPoint at,double life,double radius){
+        wakes_.push_back({at,surface_.body.Up(at),0.,life,radius,++seed_,2});
+    }
+    bool Launch(WorldPoint at,WorldPoint v,double volume,const Matter::SoilHistory& h){
+        auto r=Acquire(at,true);
+        if(!r)return false;
+        auto q=r->Local(at);
+        const double level=surface_.body.Altitude(at);
+        if(r->Lower(q,level))return false;
+        return r->mobility.Supply(q,level,{Dot(v,r->east),Dot(v,r->north)},Dot(v,r->up),volume,h,.21);
+    }
     bool Project(WorldPoint point,WorldPoint direction,bool snow){
         auto* region=Admit(point);
         if(!region)return false;
@@ -689,13 +808,27 @@ public:
                 10.*Dot(direction,region->up)+(i&2?.55:-.55),.008,history,.25);
         return supplied;
     }
+    bool Blocked(WorldPoint from,WorldPoint to,double eyes)const{
+        const auto center=surface_.body.center;
+        const double z=surface_.body.Altitude(from);
+        const auto at=[&](WorldPoint p){
+            const auto it=regions_.find(Locate(p-center));
+            if(it==regions_.end())return Matter::AirSpan{-Matter::SoilIntervals::sky,Matter::SoilIntervals::sky};
+            const auto& r=*it->second;
+            return r.Space(r.Local(p),z);
+        };
+        if(!active_||active_->tunnels.empty())return false;
+        const auto gap=at(to);
+        if(gap.roof-gap.floor<eyes)return true;
+        return gap.floor>z&&at(from).floor<=z;
+    }
     std::optional<WorldPoint> Floor(WorldPoint world)const{
         const auto rel=world-surface_.body.center;
         if(!EarthMatter::Technical(rel,atlas_))return {};
         const auto it=regions_.find(Locate(rel));if(it==regions_.end())return {};
         const auto& r=*it->second;const auto p=r.Local(world);
         if(!r.Owns(p))return {};
-        return r.Position(p,r.soil.Height(p));
+        return r.Position(p,r.Space(p,surface_.body.Altitude(world)).floor);
     }
     template<class F> void VisitRegions(F visit)const{for(const auto& entry:regions_)visit(*entry.second);}
     Region* Active()const{return active_;}

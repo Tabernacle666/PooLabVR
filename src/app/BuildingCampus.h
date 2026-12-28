@@ -662,6 +662,8 @@ public:
         const auto proposed=head+toWorld(TransformDirection(lever,turn));
         const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
         if(!gravity)surfaceWalk_={};
+        if(gravity&&ActivePlanetSoil&&ActivePlanetSoil->Blocked(before,proposed,PedestrianEyeHeight))
+            return head+(before-proposed);
         const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
             OceanGeography::Coast,OceanGeography::Depth,LocalMatterFloor(proposed)):proposed;
         outerReference_=corrected;
