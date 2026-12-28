@@ -49,7 +49,7 @@ class Screens(unittest.TestCase):
             self.assertIn(self.u.focus,self.u.boxes)
 
     def test_order_and_teams(self):
-        self.assertEqual(self.u.entries(),list(self.a.plays))
+        self.assertEqual(self.u.entries(),[*self.a.plays,'team/extra'])
         self.assertTrue(self.a.reserved('main'))
         self.assertTrue(self.a.reserved('team/install0'))
         self.a.this_week.add('team/extra')
@@ -150,3 +150,57 @@ class Screens(unittest.TestCase):
                 self.assertTrue(canvas.return_value.drop_target_register.called)
                 self.assertEqual(canvas.return_value.dnd_bind.call_count,4)
                 self.assertEqual(app.ui.render(1280,720).size,(1280,720))
+
+    def test_continuous_ribbon(self):
+        with patch.object(ui.time,'monotonic',return_value=10) as clock:
+            self.press(2,8)
+            self.assertEqual(self.u.current,'team/faune')
+            self.assertEqual(self.u.rows[-1],['tile:team/faune','tile:team/moteur','tile:team/extra'])
+            start = self.u.boxes['tile:team/faune'][0]
+            clock.return_value += ui.STEP_SECONDS / 2
+            self.u.advance_ribbon([0,8])
+            self.paint()
+            self.assertLess(self.u.boxes['tile:team/faune'][0],start)
+            self.assertEqual(self.u.current,'team/faune')
+            for name in ('moteur','extra','planete'):
+                clock.return_value += 3*ui.STEP_SECONDS
+                self.u.advance_ribbon([0,8])
+                self.paint()
+                self.assertEqual(self.u.current,'team/'+name)
+            self.u.advance_ribbon([0,0])
+            self.assertIsNone(self.u.hold)
+            self.press(4)
+            self.assertEqual(self.u.current,'team/extra')
+            self.u.advance_ribbon([0,None])
+            self.assertIsNone(self.u.hold)
+            self.press(1,8)
+            self.assertEqual(self.u.focus,'pull:team/extra')
+            self.assertIsNone(self.u.hold)
+
+    def test_hold_mouse_arrow(self):
+        self.u.canvas = Mock()
+        with patch.object(ui.time,'monotonic',return_value=1) as clock:
+            box = self.u.boxes['rail-right']
+            event = Mock(x=box[0]+8,y=box[1]+8)
+            self.u.motion(event)
+            self.u.press(event)
+            self.paint()
+            self.assertEqual(self.u.current,'team/faune')
+            clock.return_value += 1
+            self.u.advance_ribbon([])
+            self.paint()
+            self.assertEqual(self.u.current,'team/moteur')
+            self.u.release(event)
+            self.assertIsNone(self.u.hold)
+            self.paint()
+            self.assertEqual(self.u.current,'team/moteur')
+
+    def test_hidden_and_three_card_wrap(self):
+        self.a.parked.add('team/extra')
+        self.paint()
+        self.press(2,4)
+        self.assertEqual(self.u.current,'team/moteur')
+        self.assertEqual(self.u.rows[-1],['tile:team/moteur','tile:team/planete','tile:team/faune'])
+        self.a.parked.update(['team/moteur','team/faune'])
+        self.paint()
+        self.assertNotIn('rail-right',self.u.boxes)

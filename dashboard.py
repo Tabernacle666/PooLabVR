@@ -10,6 +10,10 @@ import workshops as ws
 
 ART = ws.ROOT / 'dashboard_art'
 LOCAL = ws.ROOT / '.oasis-local' / 'images'
+# Share the existing press feedback duration with one carousel transition.
+FEEDBACK_MS = 140
+STEP_SECONDS = FEEDBACK_MS / 1000
+RAIL = {'rail-left':-1, 'rail-right':1}
 TABS = ('VR SOLO', 'QUEST 3S', 'ATELIER')
 QUEST = ('quest', 'rubin', 'museum', 'voxel')
 TOOLS = ('audio', 'face', 'solo', 'split', 'packaging')
@@ -136,7 +140,9 @@ class Dashboard:
         self.selected = [None, 'rubin', 'audio']
         self.panel = None
         self.filter = 0
-        self.offset = [0, 0, 0]
+        self.slide = None
+        self.hold = None
+        self.featured = set()
         self.scroll = 0
         self.focus = self.hover = self.pressed = self.dragging = None
         self.boxes, self.rows, self.keys = {}, [], set()
@@ -186,10 +192,9 @@ class Dashboard:
             return QUEST if self.tab == 1 else TOOLS
         a = self.app
         active = [k for k in self.teams() if not a.reserved(k)]
+        self.featured = set(active[:3]) | a.this_week | a.enabled | a.busy.keys()
         if a.weekly:
-            # Show the three most popular as a starting point until there is a weekly history.
-            recent = [k for k in active if k in a.this_week or k in a.enabled or k in a.busy]
-            active = [k for k in active if k in recent or k in active[:3]]
+            active.sort(key=lambda k: k not in self.featured)
         return active
 
     def toc(self, pressed=False):
@@ -219,6 +224,12 @@ class Dashboard:
     def press(self, event):
         self.canvas.focus_set()
         self.pressed = self.target(event)
+        if self.pressed in RAIL:
+            self.toc(True)
+            self.select_step(RAIL[self.pressed])
+            self.begin_hold(None, RAIL[self.pressed])
+            self.invalidate()
+            return
         if self.pressed:
             box = self.boxes[self.pressed]
             self.click_left = event.x < (box[0]+box[2])/2
@@ -228,7 +239,9 @@ class Dashboard:
 
     def release(self, event):
         key, self.pressed = self.pressed, None
-        if key and self.target(event) == key:
+        if key in RAIL:
+            self.hold = None
+        elif key and self.target(event) == key:
             self.activate(key, mouse=True)
         self.invalidate()
 
@@ -292,10 +305,39 @@ class Dashboard:
             elif key in ('Prior','Next'): self.cycle(-1 if key=='Prior' else 1)
             elif key in ('x','y'): self.flat_setting(key)
 
+    def begin_hold(self, port, direction):
+        self.hold = (port, direction, time.monotonic()+2*STEP_SECONDS)
+
+    def advance_ribbon(self, held):
+        # Called from the XInput tick, including frames without a new button edge.
+        if self.panel or self.tab or self.app.closing:
+            self.hold = self.slide = None
+            return
+        if self.slide:
+            self.invalidate()
+        if not self.hold:
+            return
+        port, direction, due = self.hold
+        if port is None:
+            down = self.pressed == self.hover and RAIL.get(self.pressed) == direction
+        else:
+            down = port < len(held) and ((held[port] or 0) & 15) == (8 if direction>0 else 4)
+        if not down or not (self.focus or '').startswith('tile:'):
+            self.hold = None
+        elif time.monotonic() >= due:
+            self.select_step(direction)
+            self.hold = port, direction, time.monotonic()+STEP_SECONDS
+            self.toc()
+            self.invalidate()
+
     def pad(self, port, edges):
+        self.hold = None
         for mask, x, y in ((1,0,-1),(2,0,1),(4,-1,0),(8,1,0)):
             if edges & mask:
-                return self.move(x,y)
+                self.move(x,y)
+                if x and not self.tab and not self.panel and (self.focus or '').startswith('tile:'):
+                    self.begin_hold(port,x)
+                return
         if edges & 0x1000: self.activate(self.focus, port)
         elif edges & 0x2000: self.back()
         elif edges & 0x10: self.activate('system')
@@ -343,13 +385,18 @@ class Dashboard:
         if self.panel == 'teams':
             self.scroll += step
         elif not self.panel and self.current:
+            self.hover = None
             self.select_step(step)
+            self.toc()
         self.invalidate()
 
     def select_step(self, step):
         entries = self.entries()
-        if self.current in entries:
-            key = entries[(entries.index(self.current)+step)%len(entries)]
+        current = self.selected[self.tab]
+        if current in entries:
+            key = entries[(entries.index(current)+step)%len(entries)]
+            if self.tab == 0 and len(entries) >= 3:
+                self.slide = (key, step, time.monotonic())
             self.selected[self.tab] = key
             self.focus = 'tile:'+key
 
@@ -410,7 +457,7 @@ class Dashboard:
             self.hover = None
             self.toc(True)
         self.flash = key
-        self.app.root.after(140, lambda:self.unflash(key))
+        self.app.root.after(FEEDBACK_MS, lambda:self.unflash(key))
         a = self.app
         if key in ('prev','next'):
             self.cycle(-1 if key == 'prev' else 1)
@@ -573,7 +620,8 @@ class Dashboard:
         top = (480,538,580)[self.tab]
         self.shelf = round(top*self.sy)
         self.d.rectangle((0,self.shelf,*self.size),fill='#00171bf6')
-        self.text(36,top+32,('Cette semaine' if a.weekly else 'Équipes','Quest 3S','Atelier')[self.tab],41,610)
+        title = 'Cette semaine' if a.weekly and key in self.featured else 'Équipes'
+        self.text(36,top+32,(title,'Quest 3S','Atelier')[self.tab],41,610)
         self.rows = [['prev','next','refresh','system']]
         if not key:
             self.text(52,225,'VR Solo',86,800)
@@ -628,23 +676,44 @@ class Dashboard:
             self.control('usb-log',1110,top+4,300,53,'Journal USB  ↗',29,plain=True)
             self.rows.append(['usb-log'])
         count = (3,4,5)[self.tab]
-        start = min(self.offset[self.tab], max(0,len(cards)-count))
         idx = cards.index(key)
-        start = self.offset[self.tab] = min(idx,max(start,idx-count+1))
-        if len(cards)>count:
-            self.text(1340,top+32,f'{idx+1} / {len(cards)}',23,140,WHITE,True)
+        if self.tab == 0 and len(cards)>1:
+            self.control('rail-left',1152,top+6,74,51,'‹',43)
+            self.text(1280,top+32,f'{idx+1} / {len(cards)}',23,102,WHITE,True)
+            self.control('rail-right',1334,top+6,74,51,'›',43)
         width = (1440-64-16*(count-1))/count
         height = min(width*9/16*self.sx/self.sy,810-top-76)
         width = min(width,height*16/9*self.sy/self.sx)
         origin = (1440-count*width-(count-1)*16)/2
-        for i,entry in enumerate(cards[start:start+count]):
-            self.tile(entry,origin+(width+16)*i,top+64,width,height)
-        self.rows.append(['tile:'+entry for entry in cards[start:start+count]])
+        # The selected team anchors the left edge. Move the outgoing image
+        # through the viewport as the next one enters from the opposite side.
+        ring = self.tab == 0 and len(cards) >= count
+        visible = [cards[(idx+i)%len(cards)] for i in range(count)] if ring else cards
+        self.rows.append(['tile:'+entry for entry in visible])
+        shift = 0
+        if self.slide and ring and self.slide[0] == key:
+            _, direction, began = self.slide
+            remaining = max(0, 1-(time.monotonic()-began)/STEP_SECONDS)
+            shift = direction*remaining**2
+        if not shift:
+            self.slide = None
+        slots = list(range(len(visible)))
+        if shift:
+            slots.append(-1 if shift>0 else count)
+        for i in slots:
+            entry = cards[(idx+i)%len(cards)] if ring else visible[i]
+            self.tile(entry,origin+(width+16)*(i+shift),top+64,width,height)
 
     def tile(self,key,x,y,w,h):
         target = 'tile:'+key
         box = self.box(x,y,w,h)
-        self.boxes[target] = box
+        if target in self.boxes:
+            # Retain the larger fragment as the focus and drop target.
+            def coverage(b):
+                return min(self.size[0],b[2])-max(0,b[0])
+            self.boxes[target] = max(self.boxes[target], box, key=coverage)
+        else:
+            self.boxes[target] = box
         size = (box[2]-box[0],box[3]-box[1])
         image = picture(key,'vignette',size)
         mask = Image.new('L',size,0)
@@ -700,7 +769,7 @@ class Dashboard:
                 self.text(500,428,'Aucune équipe dans ce filtre',30,835)
         elif self.panel == 'interface':
             self.switch('sound',299,'Sons de navigation',a.sound)
-            self.switch('weekly',381,'Favoris et mandats choisis',a.weekly)
+            self.switch('weekly',381,'Favoris en premier',a.weekly)
             self.control('edit',480,475,875,75,'Modifier les titres',32)
             self.text(485,586,a.titles[1],25,860)
             self.text(485,633,a.sync_note,23,860,MINT)

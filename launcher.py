@@ -521,11 +521,16 @@ class Launcher:
             fn(arg)
         if self.restart or self.closing:
             return
+        focused = not self.dialog and self.root.focus_displayof() is self.ui.canvas
         for port, edges in self.pads.poll():
-            if edges and not self.dialog and self.root.focus_displayof() is self.ui.canvas:
+            if edges and focused:
                 self.ui.pad(port, edges)
                 if self.closing:
                     return
+        if focused:
+            self.ui.advance_ribbon(self.pads.previous)
+        else:
+            self.ui.hold = None
         self.root.after(16, self.tick)
 
     def close(self):

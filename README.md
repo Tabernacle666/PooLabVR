@@ -12,9 +12,12 @@ et le stick choisissent un bouton. A ou Entrée valide, B ou Échap revient. Sta
 ouvre Système. Le contour lumineux indique le focus et le bouton inverse son contraste
 à l’appui. Système → Interface permet de couper les sons et de modifier les titres.
 
-- **VR Solo** présente les trois équipes actives les plus jouées, les équipes utilisées
+- **VR Solo** présente en premier les trois équipes actives les plus jouées, les équipes utilisées
   cette semaine, les mandats activés manuellement et les opérations en cours.
-  Désactiver « Favoris et mandats choisis » pour parcourir toutes les équipes actives.
+  Les autres équipes actives suivent sur le même ruban. Descendre sur les vignettes
+  et maintenir Droite ou Gauche pour défiler en boucle. Les deux flèches à côté
+  du compteur acceptent aussi un clic maintenu. Haut revient aux actions.
+  Désactiver « Favoris en premier » pour un ordre uniquement par popularité.
 - **Quest 3S** regroupe le Musée Vulkan, Rubin, les rapports et le journal USB.
 - **Atelier** rassemble Audio, Visage, Flat Solo, Flat Split et Jaquettes DVD.
 
