@@ -3,10 +3,10 @@
 // PlantHandles excludes UINT_MAX. Mobile transforms use the same 44-byte
 // payload, with xyzw in the three orientation fields and the attribute.
 static const uint ForestMobileId=0xffffffffu;
-// Primary rays and non-grass receivers use all bits. Only grass instances
-// are restricted to the bit excluded by shadows received on grass.
+// Grass stays visible to primary rays. Shadow rays exclude its only bit.
 static const uint ForestGrassMask=0x01u;
 static const uint ForestAllMask=0xffu;
+static const uint ForestShadowMask=ForestAllMask & ~ForestGrassMask;
 static const uint ModelSlots=32;
 struct Partition {float4 lo,hi;uint4 range;uint demand[ModelSlots];uint4 state;float4 classifiedEyes[2];};
 // ForestData.h, 44 bytes. Height and tilt never alias a partition or plant attribute.

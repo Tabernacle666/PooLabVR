@@ -340,7 +340,7 @@ HitSurface ReadSurface(uint clusterId,uint tri,uint instanceId,float2 bary,float
 }
 // Trace only the direct term. Use the same resident cluster geometry and
 // opacity test as the primary hit, including the backs of thin leaves.
-float BotanicalVisibility(float3 pointA,float3 L,float distance,float footprintT,uint eye,bool grassReceiver){
+float BotanicalVisibility(float3 pointA,float3 L,float distance,float footprintT,uint eye){
     RayDesc shadow;
     shadow.Origin=traceOrigin.xyz+pointA;shadow.Direction=L;
     const float3 extent=abs(shadow.Origin);
@@ -363,8 +363,7 @@ float BotanicalVisibility(float3 pointA,float3 L,float distance,float footprintT
     }
     if(shadow.TMax<=shadow.TMin)return 1.f;
     RayQuery<RAY_FLAG_NONE> q;
-    const uint casterMask=grassReceiver?(ForestAllMask & ~ForestGrassMask):ForestAllMask;
-    q.TraceRayInline(forest,RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,casterMask,shadow);
+    q.TraceRayInline(forest,RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH,ForestShadowMask,shadow);
     while(q.Proceed()){
         if(q.CandidateType()!=CANDIDATE_NON_OPAQUE_TRIANGLE)continue;
         const uint id=NvRtGetCandidateClusterID(q);
@@ -465,8 +464,9 @@ Primary TracePrimary(VOut i){
         specular=min(1.0,D*G*F/max(4*nv,1e-4));
     }
     float visibility=1.f;
-    [branch]if((params.y>0.f||mobileOrigin.w!=0.f)&&(diffuse>0.f||specular>0.f))
-        visibility=BotanicalVisibility(origin+direction*t,L,length(toLight),t,eye,ForestGrass(inst));
+    // Skip both shadow queries for grass while keeping its direct lighting.
+    [branch]if(!ForestGrass(inst)&&(params.y>0.f||mobileOrigin.w!=0.f)&&(diffuse>0.f||specular>0.f))
+        visibility=BotanicalVisibility(origin+direction*t,L,length(toLight),t,eye);
     float3 color=h.texel.rgb*ambient+visibility*direct*(h.texel.rgb*diffuse+specular);
     // Same finite reverse-Z projection as XR.cpp, evaluated in view space.
     // RayT is a distance; viewZ converts it to the camera's forward depth.
