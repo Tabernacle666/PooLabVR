@@ -150,15 +150,24 @@ Trois commandes peuvent coexister, en VR comme en Flat.
   n’est pas encore compilé. Une compilation réussie remplace la version jouable.
 - **Pull** affiche le prochain commit à intégrer aux sources, sans recompiler.
 
-**Jouer** démarre directement `build/bin/Release/OASIS.exe --interactive` dans
-le dossier Release, quelle que soit la révision des sources. Le lancement ne requiert
-aucune commande Git. Compiler prépare les ressources et enregistre leurs chemins dans
-`OASIS.session-revision.json` avec l’identité du jeu. Garder ensemble le dossier build,
-ses modèles dans vehicle-lab et les caches de données du jeu.
+**Jouer** reprend le dernier jeu compilé, même après plusieurs Pull. Compiler
+enregistre dans `OASIS.session-revision.json` la branche, la révision, le SHA-256
+de l’exécutable, le dossier de départ, les arguments, les paramètres et les chemins
+des ressources. Le jeu utilise son dossier `build`, sans copie temporaire des sources.
+Conserver ensemble Release, session, vehicle-lab et les autres ressources du build.
 
-Pour les anciennes compilations sans inventaire, le lanceur recherche les modèles
-déjà préparés dans build/vehicle-lab. Si plusieurs versions existent, il utilise
-la plus récemment préparée. Une ressource jamais extraite nécessite une compilation.
+Les équipes gardent leurs paramètres de démarrage. Faune ouvre Sweni, Végétation
+active son mode planète et les laboratoires Social et Hair utilisent leur propre
+version de Lara. Leurs services démarrent au moment de jouer. Torque et Vulkan
+conservent le dossier utilisé par leurs sauvegardes. Les choix de manette et de
+partie Flat restent modifiables au lancement.
+
+Pour un ancien jeu, le premier clic sur Jouer complète automatiquement l’inventaire.
+Le lanceur lit les éléments nécessaires dans Git à la révision de l’exécutable,
+réutilise les modèles déjà identifiés et prépare les ressources manquantes.
+Cette opération nécessite que les objets de cette révision restent accessibles.
+Elle ne change ni la branche ni les sources locales. Les lancements suivants
+utilisent directement l’inventaire enregistré, sans Git ni nouvelle préparation.
 
 Le retard indique le nombre de clics restants jusqu’à la dernière
 révision connue. Une fusion compte pour un pas, en privilégiant le premier parent.

@@ -1,5 +1,8 @@
 """OASIS worktrees. No window calls here. All operations run on workers."""
 from dataclasses import dataclass
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from runtime_package import Inputs, NATIVE
 from functools import lru_cache
 import hashlib
 import json
@@ -86,7 +89,7 @@ def update_launcher(progress):
     git(ROOT, 'merge', '--ff-only', target)
     if git(ROOT, 'rev-parse', 'HEAD') != target:
         raise RuntimeError('La révision du lanceur a changé.')
-    for name in ('launcher.py', 'workshops.py', 'quest_usb.py'):
+    for name in ('launcher.py', 'workshops.py', 'quest_usb.py', 'runtime_package.py'):
         if not (ROOT / name).is_file():
             continue
         py_compile.compile(str(ROOT / name), doraise=True,
@@ -379,131 +382,174 @@ class InvalidBuild(RuntimeError):
     pass
 
 
-def session_defaults(branch):
-    # Defaults previously set in the teams' run.bat and LaunchSession.ps1.
-    settings = {'OASIS_SOIL_SLEEP_MM':'10'}
-    mode = {'team/aventure':'aventure', 'team/marine':'marine', 'team/faune':'chantier',
-            'team/mm2':'plage', 'team/objets-1994':'chantier',
-            'team/moteur':'route', 'team/capacites':'route'}.get(branch)
-    if mode:
-        settings['OASIS_KENO'] = mode
-    if branch == FLAT:
-        settings['OASIS_COOP'] = '1'
-    if branch == 'team/social' or branch.startswith('team/hair'):
-        settings['OASIS_LSS_VRAM_INDICES'] = '1'
-    return settings
+def session_env():
+    # No launch state leaks from a different team, a terminal or a previous match.
+    return {k:v for k,v in ENV.items() if not k.upper().startswith('OASIS_')}
 
 
-def legacy_resources(branch, path):
-    """Old builds have a SHA but no resource index. Use staged files only."""
-    models = {}
-    cache = path / 'build' / 'vehicle-lab'
-    if cache.is_dir():
-        for folder in sorted(cache.iterdir(), key=lambda f:f.stat().st_mtime_ns):
-            name, _, digest = folder.name.rpartition('-')
-            if not re.fullmatch('[a-fA-F0-9]{64}', digest):
-                continue
-            files = [p for p in folder.rglob('*') if p.suffix.lower() in ('.glb','.gltf')]
-            if len(files) > 1:
-                # Some kits include neighbouring street furniture in the same archive.
-                primary = {'library':'bibliotheque_clairsemee.gltf', 'bench':'banc_parc_fer_forge_patine.gltf',
-                           'shelter':'abribus_montreal_patine.gltf', 'mailbox':'boite_postale_communautaire_patine.gltf',
-                           'bin':'corbeille_verte_cerceaux_patine.gltf', 'regard':'tampon_plein.glb',
-                           'regard-cadre':'cadre_commun_810.glb'}
-                files = [p for p in files if p.name == primary.get(name)]
-            if len(files) == 1:
-                models[name] = str(files[0])
-    keys = {'book':'FABLES_ASSET', 'aventure':'90_GLB', 'regard-cadre':'REGARD_FRAME',
-            'bookcase':'CULTURE_BOOKCASE', 'sofa':'CULTURE_SOFA'}
-    for name in ('library','regard','bench','mailbox','bin','shelter','hydrant','shed','sidewalk'):
-        keys[name] = name.upper()+'_MODEL'
-    if branch == FLAT:
-        for name in ('spx','municipal','lamp','shelter','hydrant','shed','shovel','rockstar','library','bench','bin'):
-            keys[name] = 'COOP_'+name.upper()
-        guitar = binary(path).parent / 'buildings/oasis/urban-guitar.gltf'
-        if guitar.is_file():
-            models['guitar'],keys['guitar'] = str(guitar),'COOP_GUITAR'
-    return {'OASIS_'+keys.get(k,k.upper()+'_GLB'):v for k,v in models.items()}
+def stage_runtime(branch, path, revision, log, *, historical=False, previous=None):
+    release = binary(path).parent
+    if branch in NATIVE:
+        folder, args = NATIVE[branch]
+        return dict(runtime={}, launch=dict(branch=branch, cwd=folder, args=args))
+    inputs = Inputs(path, revision, historical)
+    social = branch in ('team/social','team/hair01','team/hair02','team/hair03')
+    if previous and 'OASIS_SIDEWALK_MODEL' in previous and 'OASIS_SIDEWALK_CORNER' not in previous:
+        previous = dict(previous, OASIS_SIDEWALK_CORNER=str(
+            Path(previous['OASIS_SIDEWALK_MODEL']).with_name('coin_exterieur_patine.gltf')))
+    if previous:
+        try:
+            verify_resources(previous)
+        except InvalidBuild:
+            previous = None  # Rebuild missing resources from the pinned revision.
+    entry = inputs.configure(social, indexed=bool(previous))
+    if social:
+        inputs.social(release)
+    output = inputs.root / 'launch.json'
+    output.unlink(missing_ok=True)
+    env = session_env()
+    for name in ('OASIS_BAKE_CACHE','OASIS_CACHE_BUDGET_GIB','OASIS_LSS_VRAM_INDICES',
+                 'OASIS_SOCIAL_AGENT','OASIS_SOCIAL_RUNTIME','OASIS_EARTH_LEGACY'):
+        if name in ENV:
+            env[name] = ENV[name]
+    if historical:
+        env.pop('OASIS_EARTH_LEGACY',None)
+    if branch=='team/social' and previous and 'OASIS_LSS_VRAM_INDICES' in previous:
+        env['OASIS_LSS_VRAM_INDICES'] = previous['OASIS_LSS_VRAM_INDICES']
+    env.update(SESSION_ENTRY=str(entry), SESSION_OUTPUT=str(output),
+               SESSION_ADAPTER=str(Path(__file__).with_name('prepare_runtime.ps1')),
+               SESSION_BINARY=str(binary(path)), SESSION_REPO=str(path), SESSION_BRANCH=branch,
+               OASIS_SOURCE_REVISION=revision)
+    # cmd's /c gets a simple relative command even for paths with spaces.
+    command = [os.environ.get('COMSPEC','cmd.exe'), '/d','/c',
+               str((inputs.root/'configure.cmd').relative_to(path))]
+    with log.open('ab') as out:
+        result = subprocess.run(command, cwd=path, env=env, stdout=out,
+                                stderr=subprocess.STDOUT, creationflags=FLAGS)
+    if result.returncode or not output.is_file():
+        raise RuntimeError(f'Préparation des ressources {revision[:8]} échouée · {log}')
+    record = json.loads(output.read_text('utf-8-sig'))
+    settings = record['runtime']
+    if previous:
+        # Reuse only the indexed resources. Older generic profiles could contain
+        # wrong modes and soil settings, so take flags from the compiled scripts.
+        settings.update({k:v for k,v in previous.items() if resource_key(k)})
+        if not social:
+            settings['OASIS_BASALT_LOG'] = str(path/'.oasis-local/basalt-latest.log')
+    if settings.get('OASIS_SOURCE_REVISION','').lower() != revision or Path(record['cwd']) != release:
+        raise RuntimeError("Lancement incompatible avec l'exécutable compilé")
+    if social != (settings.get('OASIS_SESSION_MODE') == 'social'):
+        raise RuntimeError('Mode de session incohérent')
+    for key, value in settings.items():
+        resource = Path(value)
+        if resource.is_relative_to(path / 'assets'):
+            settings[key] = str(release / resource.relative_to(path / 'assets'))
+    launch = dict(branch=branch, args=record['args'], cwd=str(release.relative_to(path)),
+                  managed=record['managed'], social=social)
+    verify_resources(settings)
+    return dict(runtime=settings, launch=launch)
 
 
-def runtime_environment(branch, state, choice):
+def resource_key(key):
+    return key.endswith(('_GLB','_MODEL')) or key.startswith('OASIS_COOP_') or key in (
+        'OASIS_SIDEWALK_CORNER','OASIS_REGARD_FRAME','OASIS_FABLES_ASSET',
+        'OASIS_FABLES_PRINT','OASIS_LIBRARY_PRINT','OASIS_CULTURE_BOOKCASE',
+        'OASIS_CULTURE_SOFA','OASIS_ATELIER')
+
+
+def verify_resources(settings):
+    for key, value in settings.items():
+        if not re.fullmatch('OASIS_[A-Z0-9_]+', key) or not isinstance(value,str):
+            raise InvalidBuild('Manifeste de ressources invalide')
+        if resource_key(key) and (not value or not Path(value).exists()):
+            raise InvalidBuild(f'Ressource absente · {key} · {value}')
+
+
+def load_session(branch, state, log, progress):
     path = state.path
     if not state.built or built_revision(path, verify=True) != state.built:
         raise InvalidBuild('Exécutable modifié · actualiser ou recompiler')
     meta = json.loads(identity(path).read_text('utf-8-sig'))
-    settings = meta.get('runtime')
-    if settings is None:
-        settings = legacy_resources(branch, path)
-    local = path / '.oasis-local'
-    local.mkdir(exist_ok=True)
-    env = ENV.copy()
-    for key in ('OASIS_COOP', 'OASIS_NEW_MATCH', 'OASIS_FLAT_CHOICE'):
-        env.pop(key,None)
-    env.update(session_defaults(branch))
-    if branch == 'team/marine':
-        env.pop('OASIS_EARTH_LEGACY',None)
-    for key, value in settings.items():
-        if not re.fullmatch('OASIS_[A-Z0-9_]+', key) or not isinstance(value,str):
-            raise InvalidBuild('Manifeste de ressources invalide')
-        env[key] = value
-    env.update(OASIS_SOURCE_REVISION=state.built, OASIS_SOURCE_DIRTY='0',
-               OASIS_SESSION_MODE='beta', OASIS_BETA_NIGHT='0', OASIS_BETA_SUN='0',
-               OASIS_BETA_MG2_REVIEW='0', OASIS_PLANET_BENCHMARK_KM='0',
-               OASIS_PLANET_BENCHMARK_TREE='low', OASIS_PLANET_BAKE_ONLY='0',
-               OASIS_BASALT_LOG=str(local / 'basalt-latest.log'))
-    env.setdefault('OASIS_WORLD_BAKE',str(local / 'world-bake'))
-    env.setdefault('OASIS_BAKE_CACHE',str(local / 'cache/session-bake'))
-    Path(env['OASIS_BAKE_CACHE']).mkdir(parents=True,exist_ok=True)
-    if branch == FLAT:
-        env['OASIS_FLAT_CHOICE'] = str(choice)
-    return env
+    if 'launch' not in meta:
+        # One-time migration only. Resolve from the actual binary's commit, even if
+        # several pulls have already replaced run.bat, the scripts and model archives.
+        if progress:
+            progress(('Préparation…',None))
+        meta.update(stage_runtime(branch,path,state.built,log,historical=True,
+                                  previous=meta.get('runtime')))
+        if built_revision(path, verify=True) != state.built:
+            raise InvalidBuild('Compilation modifiée pendant la préparation')
+        write_identity(path,meta)
+    launch = meta['launch']
+    if launch.get('branch') != branch or not isinstance(launch.get('args'),list) or not all(
+            isinstance(a,str) for a in launch['args']):
+        raise InvalidBuild('Paramètres de lancement invalides')
+    verify_resources(meta['runtime'])
+    return launch, meta['runtime']
+
+
+@contextmanager
+def session_cache(env, inputs, managed, log):
+    root = env.get('OASIS_BAKE_CACHE')
+    if not root:
+        yield
+        return
+    cache = Path(root)
+    cache.mkdir(parents=True,exist_ok=True)
+    start = datetime.now(timezone.utc).isoformat()
+    # Windows opens this file shared for read/write, conflicting with the
+    # exclusive lease used by the team's existing CacheSession.ps1 maintenance.
+    lease = (cache/'.oasis-cache.lock').open('a+b')
+    try:
+        yield
+    finally:
+        lease.close()
+        if managed:
+            settings = dict(env, SESSION_CACHE_SCRIPT=str(inputs.tools / 'CacheSession.ps1'),
+                            SESSION_START=start)
+            command = ['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-Command',
+                       ". $env:SESSION_CACHE_SCRIPT; Invoke-OasisCacheMaintenance "
+                       "-Root $env:OASIS_BAKE_CACHE -SessionStart ([DateTimeOffset]::Parse($env:SESSION_START).UtcDateTime)"]
+            with log.open('ab') as out:
+                subprocess.run(command, env=settings, stdout=out, stderr=subprocess.STDOUT,
+                               creationflags=FLAGS)
 
 
 def play(branch, state, choice, progress, log):
-    env = runtime_environment(branch,state,choice)
-    exe = binary(state.path)
-    command = [str(exe), '--interactive']
-    options = dict(cwd=exe.parent, env=env, stderr=subprocess.STDOUT, creationflags=FLAGS)
-    Path(env['OASIS_BASALT_LOG']).write_text(
-        f'basalt_session revision={state.built} checkout={state.head}\n', encoding='utf-8')
+    path = state.path
+    launch, settings = load_session(branch,state,log,progress)
+    inputs = Inputs(path,state.built,False)
+    env = session_env()
+    env.update(settings)
+    env['OASIS_SOURCE_REVISION'] = state.built
     if branch == FLAT:
-        return run_flat(command, options, state.path, log, progress)
-    with log.open('wb') as out:
-        result = subprocess.run(command, stdout=out, **options)
-    if result.returncode:
-        raise RuntimeError(f"Échec {result.returncode} · {log}")
-
-
-def stage_runtime(branch,path,log):
-    if not (path / 'tools/LaunchSession.ps1').is_file() or not (path / 'tools/RunSession.ps1').is_file():
-        return legacy_resources(branch,path)
-    adapter = Path(__file__).with_name('prepare_runtime.ps1')
-    output = binary(path).with_name('OASIS.runtime.json')
-    output.unlink(missing_ok=True)
-    command = ['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',
-               str(adapter),'-OutputFile',str(output)]
-    env = ENV.copy()
-    for name in list(env):
-        if name.startswith('OASIS_LAUNCH_') or name in ('OASIS_COOP','OASIS_NEW_MATCH','OASIS_FLAT_CHOICE'):
-            del env[name]
-    env.update(session_defaults(branch))
-    if branch == 'team/marine':
-        env.pop('OASIS_EARTH_LEGACY',None)
-        env['OASIS_LAUNCH_FIRST'] = 'beta'
-    with log.open('ab') as out:
-        result = subprocess.run(command,cwd=path,env=env,stdout=out,stderr=subprocess.STDOUT,creationflags=FLAGS)
-    if result.returncode or not output.is_file():
-        raise RuntimeError(f'Préparation des ressources échouée · {log}')
-    settings = json.loads(output.read_text('utf-8-sig'))
-    for key, value in settings.items():
-        # Refer to the packaged copy, never to a mutable checked-out asset.
-        resource = Path(value)
-        if resource.is_relative_to(path / 'assets'):
-            packaged = binary(path).parent / resource.relative_to(path / 'assets')
-            if not packaged.exists():
-                raise RuntimeError(f'Ressource absente du jeu compilé · {packaged}')
-            settings[key] = str(packaged)
-    return settings
+        env['OASIS_FLAT_CHOICE'] = str(choice)
+    exe = binary(path)
+    cwd = path / launch['cwd']
+    if cwd not in (path, exe.parent, exe.parent.parent):
+        raise InvalidBuild('Dossier de lancement invalide')
+    command = [str(exe), *launch['args']]
+    if launch.get('social'):
+        env['SESSION_DATA'] = str(inputs.root)
+        command = ['powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',
+                   str(inputs.tools/'social/RunSocial.ps1'),'-Exe',str(exe),
+                   '-Repo',str(path),'-Bin',str(exe.parent)]
+    options = dict(cwd=cwd,env=env,stderr=subprocess.STDOUT,creationflags=FLAGS)
+    if progress and branch != FLAT:
+        progress(('En jeu',None))
+    local = path / '.oasis-local'
+    local.mkdir(exist_ok=True)
+    if 'OASIS_BASALT_LOG' in env:
+        journal = local/'basalt-latest.log'
+        env['OASIS_BASALT_LOG'] = str(journal)
+        journal.write_text(f'basalt_session revision={state.built} checkout={state.head}\n',encoding='utf-8')
+    with session_cache(env,inputs,launch.get('managed'),log):
+        if branch == FLAT:
+            return run_flat(command, options, path, log, progress)
+        with log.open('wb') as out:
+            result = subprocess.run(command, stdout=out, **options)
+        if result.returncode:
+            raise RuntimeError(f"Échec {result.returncode} · {log}")
 
 
 def write_identity(path,meta):
@@ -532,7 +578,7 @@ def execute(branch, state, playing, choice=None, progress=None):
     # The team's packaging script verifies this identity before staging models.
     write_identity(path,meta)
     try:
-        meta['runtime'] = stage_runtime(branch,path,log)
+        meta.update(stage_runtime(branch,path,state.head,log))
         validate(branch,state)
         write_identity(path,meta)
     except Exception:

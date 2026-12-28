@@ -468,7 +468,13 @@ class Launcher:
                            lambda update: self.events.put((notify, update)))
             else:
                 raise RuntimeError(state.error)
-            return state if play else ws.inspect(key, state.path, state.target)
+            if play:
+                # A first launch can finish indexing a pre-manifest game.
+                # Re-read the installed build without querying the source tree.
+                built = ws.built_revision(state.path)
+                return replace(state, signature=ws.build_signature(state.path),
+                               built=built, action='Jouer' if built else 'Compiler')
+            return ws.inspect(key, state.path, state.target)
 
         def done(f):
             self.busy.pop(key)

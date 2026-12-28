@@ -34,13 +34,19 @@ class DashboardTest(unittest.TestCase):
     def inspect(self, target):
         return ws.inspect(self.branch, self.path, target)
 
+    def packaged(self, revision, branch=None, **runtime):
+        exe = ws.binary(self.path)
+        ws.write_identity(self.path, dict(revision=revision, sha256=ws.digest(exe),
+            launch=dict(branch=branch or self.branch, cwd='build/bin/Release', args=['--interactive']),
+            runtime=runtime))
+
     def test_play_then_step(self):
         one, two, tip = self.commit(), self.commit(), self.commit()
         self.git('reset', '--hard', self.start)
         exe = ws.binary(self.path)
         exe.parent.mkdir(parents=True)
         exe.write_bytes(b'test')
-        ws.identity(self.path).write_text(json.dumps(dict(revision=self.start, sha256=ws.digest(exe))))
+        self.packaged(self.start)
         state = self.inspect(tip)
         self.assertEqual(state.action, 'Jouer')
         ws.validate(self.branch, state)
@@ -158,7 +164,7 @@ class DashboardTest(unittest.TestCase):
         exe = ws.binary(self.path)
         exe.parent.mkdir(parents=True)
         exe.write_bytes(b'old binary')
-        ws.identity(self.path).write_text(json.dumps(dict(revision=old, sha256=ws.digest(exe))))
+        self.packaged(old)
         ws.advance(self.branch, self.inspect(tip))
         state = self.inspect(tip)
         self.assertEqual((state.built,state.head,state.next_commit),(old,local,tip))
@@ -171,7 +177,7 @@ class DashboardTest(unittest.TestCase):
             self.assertEqual(launch.call_args.kwargs['env']['OASIS_SOURCE_REVISION'],old)
         self.assertEqual(self.git('rev-parse','HEAD'),local)
         self.assertEqual(script.read_text(),'new')
-        with patch.object(ws,'validate'), patch.object(ws.subprocess,'run',return_value=Mock(returncode=0)):
+        with patch.object(ws,'validate'), patch.object(ws, 'stage_runtime', return_value={}), patch.object(ws.subprocess,'run',return_value=Mock(returncode=0)):
             ws.execute(self.branch,state,False)
         after = self.inspect(tip)
         self.assertEqual((after.built,after.head,after.next_commit),(local,local,tip))
@@ -185,8 +191,7 @@ class DashboardTest(unittest.TestCase):
         asset.write_bytes(b'original')
         next_rev, tip = self.commit(), self.commit()
         self.git('reset','--hard',self.start)
-        ws.write_identity(self.path,dict(revision=self.start,sha256=ws.digest(exe),
-                          runtime={'OASIS_BIGRED_GLB':str(asset)}))
+        self.packaged(self.start, OASIS_BIGRED_GLB=str(asset))
         for _ in range(2):
             ws.advance(self.branch,self.inspect(tip))
         state = self.inspect(tip)
@@ -201,7 +206,7 @@ class DashboardTest(unittest.TestCase):
         exe = ws.binary(self.path)
         exe.parent.mkdir(parents=True)
         exe.write_bytes(b'flat')
-        ws.write_identity(self.path,dict(revision=self.start,sha256=ws.digest(exe)))
+        self.packaged(self.start,ws.FLAT,OASIS_COOP='1')
         state = self.inspect(self.start)
         with patch.object(ws,'git',side_effect=AssertionError), patch.object(
                 ws,'flat_match',side_effect=[1003,0]) as match:
@@ -217,7 +222,21 @@ class DashboardTest(unittest.TestCase):
         model = self.path / 'build/vehicle-lab' / ('fourtrax-'+'b'*64) / 'trx300fw-1994.glb'
         model.parent.mkdir(parents=True)
         model.write_bytes(b'cached')
-        self.assertEqual(ws.legacy_resources(self.branch,self.path)['OASIS_FOURTRAX_GLB'],str(model))
+        exe = ws.binary(self.path)
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'game')
+        ws.write_identity(self.path,dict(revision=self.start,sha256=ws.digest(exe)))
+        state = self.inspect(self.start)
+        record = dict(runtime={'OASIS_FOURTRAX_GLB':str(model)},
+                      launch=dict(branch=self.branch,cwd='build/bin/Release',args=['--interactive']))
+        with patch.object(ws,'stage_runtime',return_value=record) as stage, patch.object(
+                ws.subprocess,'run',return_value=Mock(returncode=0)) as game:
+            ws.execute(self.branch,state,True)
+            ws.execute(self.branch,state,True)
+        stage.assert_called_once()
+        self.assertTrue(stage.call_args.kwargs['historical'])
+        self.assertEqual(stage.call_args.args[2],self.start)
+        self.assertEqual(game.call_args.kwargs['env']['OASIS_FOURTRAX_GLB'],str(model))
 
     def test_compile_records_packaged_resource_not_source(self):
         exe = ws.binary(self.path)
@@ -225,7 +244,8 @@ class DashboardTest(unittest.TestCase):
         exe.write_bytes(b'game')
         tools = self.path / 'tools'
         tools.mkdir()
-        for name in ('LaunchSession.ps1','RunSession.ps1'):
+        (self.path/'run.bat').write_text(r'powershell.exe -File "%~dp0tools\LaunchSession.ps1"')
+        for name in ('LaunchSession.ps1','RunSession.ps1','CacheSession.ps1'):
             (tools / name).touch()
         asset = exe.parent / 'buildings/guitar.gltf'
         asset.parent.mkdir()
@@ -233,9 +253,11 @@ class DashboardTest(unittest.TestCase):
         state = self.inspect(self.start)
 
         def run(command, **kwargs):
-            if command[0] == 'powershell.exe':
-                Path(command[-1]).write_text(json.dumps({
-                    'OASIS_COOP_GUITAR':str(self.path / 'assets/buildings/guitar.gltf')
+            if 'SESSION_OUTPUT' in kwargs['env']:
+                Path(kwargs['env']['SESSION_OUTPUT']).write_text(json.dumps({
+                    'cwd':str(exe.parent),'args':['--interactive'],'managed':False,
+                    'runtime':{'OASIS_SOURCE_REVISION':self.start, 'OASIS_SESSION_MODE':'beta',
+                               'OASIS_COOP_GUITAR':str(self.path / 'assets/buildings/guitar.gltf')}
                 }),encoding='utf-8-sig')
             return Mock(returncode=0)
 
