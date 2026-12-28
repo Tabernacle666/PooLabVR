@@ -802,8 +802,6 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     const uint64_t bytes=writes*sizeof(PtlasWrite)+(slots-writes)*sizeof(PtlasUpdate);
     constexpr uint64_t granularity=D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT;
     const auto aligned=(bytes+granularity-1)/granularity*granularity;
-    // Direct orders reuse after RecordPtlas, including full wind and herd writes.
-    // Retire the previous buffer through the frame fence only when growing.
     if(!ptlasArgs_||ptlasArgs_->GetDesc().Width<aligned){
         if(ptlasArgs_)p.uploads.push_back(std::move(ptlasArgs_));
         ptlasArgs_=Buffer(device_,aligned,Uav,D3D12_HEAP_TYPE_DEFAULT,true);
@@ -836,6 +834,10 @@ void GpuForest::SelectAndBuild(ID3D12GraphicsCommandList4* l,const ForestFrame& 
     State(l,ptlasArgs_.Get(),Uav,Read);State(l,operations_.Get(),Uav,Read);
     RecordPtlas(l,ptlas_,!built_,ptlasStorage_.Get(),ptlasScratch_.Get(),operations_.Get());built_=true;
     State(l,ptlasArgs_.Get(),Read,Uav);State(l,operations_.Get(),Read,Uav);
+    // Full writes are routine for moving instances. The initial build covers
+    // the entire mobile capacity and Direct orders reuse after RecordPtlas.
+    // Only the plant catalogue retires its temporary full-build allocation.
+    if(!mobileCapacity_&&writes==slots&&p.operationSlots)p.uploads.push_back(std::move(ptlasArgs_));
     State(l,dispatch_.Get(),IndirectRead,Uav);State(l,blocks_.Get(),Read,Uav);
     State(l,assignments_.Get(),Read,Uav);State(l,blasAddresses_.Get(),Read,Uav);State(l,grassOverrides_.Get(),Read,Uav);
 }

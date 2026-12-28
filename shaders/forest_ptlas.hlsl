@@ -71,7 +71,8 @@ void WriteInstance(uint slot,uint id,Instance i,uint2 blas,bool enabled){
     uint3 lo=asuint(wc-extent),hi=asuint(wc+extent);
     for(uint j=0;j<3;++j){args[b+12+j]=lo[j];args[b+15+j]=hi[j];}
     // InstanceID is the sorted GPU-array index, NOT the stable botanical ID.
-    args[b+18]=id;args[b+19]=enabled?0xffu:0u;args[b+20]=0u;args[b+21]=17u;
+    const uint mask=ForestGrass(i)?ForestGrassMask:ForestAllMask;
+    args[b+18]=id;args[b+19]=enabled?mask:0u;args[b+20]=0u;args[b+21]=17u;
     args[b+22]=id;args[b+23]=ForestPartitionId(i);args[b+24]=blas.x;args[b+25]=blas.y;
 }
 void WriteUpdate(uint slot,uint id,uint2 blas){
