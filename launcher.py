@@ -67,6 +67,7 @@ class Launcher:
         self.active = None
         self.planet_watched = False
         self.planet_checked = False
+        self.spatial_checked = False
         self.planet_paused = False
         self.quest_version = ''
         self.quest_target = self.quest_sent = None
@@ -262,6 +263,13 @@ class Launcher:
             refs = ws.remote_refs()
             refs.pop(quest.BRANCH, None)
             local = ws.snapshot(refs, paths, previous)
+            lean = local.get(planet.LEAN)
+            if lean and lean.head and not lean.error and not self.spatial_checked:
+                self.spatial_checked = True
+                try:
+                    planet.resume_spatial(lean)
+                except (OSError, RuntimeError) as exc:
+                    local[planet.LEAN] = replace(lean, error=str(exc))
             self.events.put((publish, (local.copy(), 'Git · réseau')))
             if self.closing:
                 return

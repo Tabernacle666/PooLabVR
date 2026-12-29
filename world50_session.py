@@ -11,6 +11,7 @@ import sys
 import workshops as ws
 
 TEAM = 'team/planete-visites'
+LEAN = 'team/planete-lean'
 
 
 def folder(path):
@@ -36,6 +37,26 @@ def in_use(file):
     except OSError:
         return True
     return False
+
+
+def resume_spatial(state):
+    """Restore only an interrupted Lean conversion. The game build stays playable."""
+    cache = folder(state.path)
+    if not (cache / 'spatial.pending').is_file() or in_use(cache / 'spatial.lock'):
+        return
+    script = state.path / 'tools' / 'world50_spatial.py'
+    if not script.is_file():
+        return
+    ws.validate(LEAN, state)
+    ws.git(state.path, 'ls-files', '--error-unmatch', 'tools/world50_spatial.py',
+           'tools/world50_spatial_window.py', 'tools/world50_build.py')
+    # The worker owns the lock, the snapshot of the converter and the Tk window.
+    # If it was paused it will reopen on the Resume button without writing data.
+    with (cache / 'spatial.log').open('ab') as out:
+        return subprocess.Popen(['py', '-3', '-E', '-u', str(script), 'worker'],
+                                cwd=state.path, stdin=subprocess.DEVNULL, stdout=out,
+                                stderr=subprocess.STDOUT, close_fds=True,
+                                creationflags=ws.FLAGS | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0))
 
 
 def active(path):
