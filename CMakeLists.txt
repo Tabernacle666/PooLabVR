@@ -281,6 +281,11 @@ shader(scene.hlsl DepthMeshMain ms_6_6 64)
 shader(scene.hlsl DepthSeedMain ms_6_6 64)
 shader(scene.hlsl CameraSolarDepthPixel ps_6_6 64)
 shader(scene.hlsl CameraSolarSeedPixel ps_6_6 64)
+shader(hair02.hlsl HairFaces cs_6_6)
+shader(hair02.hlsl HairParents cs_6_6)
+shader(hair02.hlsl HairSolve cs_6_6)
+shader(hair02.hlsl HairVS vs_6_6)
+shader(hair02.hlsl HairPS ps_6_6)
 shader(present.hlsl Fullscreen vs_6_6)
 shader(present.hlsl Tonemap ps_6_6)
 shader(organic_tube.hlsl OrganicTubePortal ps_6_6)
@@ -344,6 +349,9 @@ set(OASIS_PIPELINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsSetup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsDomains.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsRender.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/Hair02DX.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/HairScene.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/HairScalp.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsPresent.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsSolarFrame.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsResidentTiles.cpp"

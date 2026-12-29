@@ -1,4 +1,5 @@
 #include "GraphicsInternal.h"
+#include "Hair02DX.h"
 #include "Fireflies.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
@@ -2259,10 +2260,19 @@ float Halton(uint32_t index,uint32_t base){
                             uint64_t(run.first)*16,cpuOpaqueCount,uint64_t(i)*4);
                     }
                     if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
+                    if(Hair02::model&&f.dynamicVertices){
+                        bindVrs(l,true);
+                        if(!hair02)hair02=std::make_shared<Hair02DX>();
+                        hair02->record(device.Get(),direct.queue.Get(),l,[this](const wchar_t* id){return Shader(id);},
+                            viewCount,MsaaSamples,f,meshes,xr,frameSlot,targets[0],depthHandle);
+                    }
                     timeDirectPass(l,DirectGpuPass::Opaque,true);
                     timeDirectPass(l,DirectGpuPass::OpaqueResident);
                 });
             useVrs(opaqueNode);
+            if(Hair02::model&&f.dynamicVertices)useBuffer(opaqueNode,f.dynamicVertices.Get(),GraphMode::Read,
+                D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             // Reuse the complete consolidated graphics list, not a list per
             // tile or bucket. The GPU rewrites the indirect arguments/counts
             // each frame; their contents are deliberately not cache keys.

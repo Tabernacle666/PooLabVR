@@ -1,5 +1,6 @@
 #pragma once
 #include "Assets.h"
+#include "../core/HairScene.h"
 #include "LaraCloth.h"
 #include "LaraWalk.h"
 #include "LaraSurface.h"
@@ -16,6 +17,8 @@ inline std::vector<Part> parts;
 inline std::vector<SceneNode> live;
 inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
+    auto hair=std::make_shared<Hair02::Layout>();
+    Hair02::density=1;
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
         if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara17.bin");
@@ -75,11 +78,39 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             v.weights={w[4]/sum,w[5]/sum,w[6]/sum,w[7]/sum};
         }
         const auto first=m.vertices.size();
+        const auto rgb=(unsigned(color[0])<<16)|(unsigned(color[1])<<8)|color[2];
+        bool retired=false;
+        if(!group&&!kit){
+            retired=(rgb==0x301911&&(nv==28226||nv==52480||nv==54388||nv==5040))||
+                    (rgb==0x1d100e&&(nv==13504||nv==376||nv==1216))||
+                    (rgb==0x532e1d&&(nv==8928||nv==8736))||nv==34428;
+        }
         s.materials.push_back(material);s.materialNames.emplace_back("Social / Lara 09");
         std::vector<unsigned char> data(nv*9);
         const unsigned samples=group==1?9u:group==2?21u:1u;
+        if(retired)parts.pop_back();
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
+            if(!j&&!kit&&((retired&&(nv==28226||nv==54388))||rgb==0xb87956)){
+                std::vector<Hair02::V> points(nv);
+                for(unsigned k=0;k<nv;k++){
+                    int16_t v[3];std::memcpy(v,data.data()+9*k,6);
+                    points[k]={v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f};
+                }
+                if(retired){
+                    if(nv==28226)hair->hair.crown(points);
+                    else hair->hair.tip=std::min_element(points.begin(),points.end(),
+                        [](auto a,auto b){return a.y<b.y;})->y;
+                }else if(group<3){
+                    hair->body[group]={uint32_t(m.ranges.size()),samples};
+                    hair->add(group,points,idx);
+                    if(!group){
+                        hair->hair.measure(points,idx,uint32_t(first));
+                        hair->hair.populate(points,uint32_t(first));
+                    }
+                }
+            }
+            if(retired)continue;
             MeshRange r{};
             r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
             r.firstMeshlet=uint32_t(m.meshlets.size());
@@ -102,6 +133,9 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     }
     for(auto& pattern:patterns)pattern.read(take);
     check(!parts.empty());m.skin.resize(m.vertices.size());
+    for(auto region:hair->body)check(region.variants>0);
+    check(!hair->hair.guides.empty());
+    Hair02::model=std::move(hair);
 }
 
 struct Controls {
@@ -151,6 +185,7 @@ struct Controls {
     float blinkAt=1.65f,browAt=3.f,browMotion=.002f;
     float random01(){seed=1664525u*seed+1013904223u;return float(seed>>8)/16777216.f;}
     WORD prev=0;
+    bool hairBank=true,backChord=false;
     double next=0;
     void sample(const XINPUT_GAMEPAD& pad,double now){
         const WORD buttons=pad.wButtons;
@@ -161,7 +196,21 @@ struct Controls {
             limits=!limits;
             if(puppet)puppet->setLimits(limits);
         }
-        if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){puppet.reset();walking=false;walk=Walk{};}
+        if((pressed&XINPUT_GAMEPAD_BACK)&&modifier)backChord=true;
+        const bool back=(buttons&XINPUT_GAMEPAD_BACK)!=0;
+        if(back&&modifier)backChord=true;
+        if(back&&!modifier){
+            if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)Hair02::wind=!Hair02::wind.load();
+            if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)Hair02::rain=!Hair02::rain.load();
+            if(pressed&XINPUT_GAMEPAD_DPAD_DOWN){
+                puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
+            }
+            if(pressed&15)backChord=true;
+        }
+        if(released&XINPUT_GAMEPAD_BACK){
+            if(!backChord&&!modifier)hairBank=!hairBank;
+            backChord=false;
+        }
         if(modifier&&(buttons&(15|XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_LEFT_THUMB)))rbChord=true;
         if(modifier&&(pressed&15)){puppet.reset();walking=false;walk=Walk{};}
         if(pressed&XINPUT_GAMEPAD_LEFT_THUMB)setMode(modifier&&(!puppet||!puppet->frozen)?1:0);
@@ -176,7 +225,12 @@ struct Controls {
             if(pressed&XINPUT_GAMEPAD_DPAD_UP)target=0;
             if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)target=std::max(0,pose-1);
             if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)target=std::min(8,pose+1);
-        }else{
+        }else if(!back&&hairBank){
+            if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)Hair02::density=(Hair02::density.load()+2)%3;
+            if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)Hair02::density=(Hair02::density.load()+1)%3;
+            if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)Hair02::lengthMode=(Hair02::lengthMode.load()+2)%3;
+            if(pressed&XINPUT_GAMEPAD_DPAD_UP)Hair02::lengthMode=(Hair02::lengthMode.load()+1)%3;
+        }else if(!back){
             if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)locked=(locked+13)%14;
             if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)locked=(locked+1)%14;
             if(pressed&XINPUT_GAMEPAD_DPAD_UP)brow=(brow+1)%5;
@@ -189,7 +243,6 @@ struct Controls {
         if(pressed&XINPUT_GAMEPAD_A){kit=kit%6+1;}
 
         if(pressed&XINPUT_GAMEPAD_B)muted=!muted;
-        if((pressed&XINPUT_GAMEPAD_BACK)&&!modifier){locked=0;target=0;brow=0;}
         mouth=locked;
     }
     void update(const FrameInput& input,const Grip* hands,double now){
@@ -364,6 +417,13 @@ struct Controls {
              {"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
+        if(auto h=Hair02::model){
+            unsigned level=Hair02::density.load();
+            auto& count=h->hair.counts[level];
+            j["hair02"]={{"level",level},{"roots",count[0]+count[1]+count[2]+count[3]},
+                {"guides",h->hair.guides.size()},{"length",Hair02::lengthMode.load()},
+                {"wind",Hair02::wind.load()},{"wet",Hair02::rain.load()}};
+        }
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
         for(int i=0;i<countBones;i++){
             Vec v=base(pose)+anchors[pose][i];auto q=btQuaternion::getIdentity();

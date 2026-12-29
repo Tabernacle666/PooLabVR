@@ -1,0 +1,72 @@
+#include "../../src/core/HairScalp.h"
+#include <iostream>
+#include <fstream>
+#include <iomanip>
+#include <cstring>
+using namespace OASIS::Hair02;
+int main(int argc,char** argv){
+    std::string dir=argc>1?argv[1]:"art/social";
+    Scalp hair;
+    constexpr float metric=1.6002f/(1.806f-.0159375f);
+    std::vector<V> skin;
+    for(const auto* ext:{".bin",".face"}){
+        std::ifstream f(dir+"/Lara17"+ext,std::ios::binary);
+        f.exceptions(std::ios::failbit|std::ios::badbit);
+        auto word=[&](){uint32_t i;f.read(reinterpret_cast<char*>(&i),4);return i;};
+        auto magic=word();
+        if(magic!=0x4137314cu&&magic!=0x41373146u)return 1;
+        for(;;){
+            auto group=f.get();if(group>=254)break;
+            auto rgb=word()&0xffffffu,v=word(),n=word();
+            std::vector<uint16_t> indices(n);
+            f.read(reinterpret_cast<char*>(indices.data()),n*2);
+            std::vector<V> points;
+            for(unsigned k=0;k<v;k++){
+                int16_t a[3];f.read(reinterpret_cast<char*>(a),6);f.ignore(3);
+                points.push_back({a[0]*metric/16000.f,a[1]*metric/16000.f,a[2]*metric/16000.f});
+            }
+            if(group==0&&rgb==0x111930u&&v==28226)hair.crown(points);
+            if(group==0&&rgb==0x111930u&&v==54388){
+                hair.tip=std::min_element(points.begin(),points.end(),[](V a,V b){return a.y<b.y;})->y;
+            }
+            if(group==0&&rgb==0x5679b8u){skin=points;hair.measure(skin,indices,0);}
+            int poses[]={1,9,21,1};f.ignore((poses[group&3]-1)*v*9);
+        }
+    }
+    hair.populate(skin,0);
+    std::cout<<std::fixed<<std::setprecision(6);
+    unsigned totals[3]{};double area=0;
+    for(unsigned z=0;z<4;z++){
+        area+=hair.area[z];
+        std::cout<<z<<" "<<hair.area[z]<<" cm2";
+        for(int k=0;k<3;k++)std::cout<<" "<<hair.counts[k][z];
+        std::cout<<"\n";
+    }
+    double low=1,high=0;
+    if(argc>2){
+        std::ofstream csv(argv[2]);
+        csv.exceptions(std::ios::badbit|std::ios::failbit);
+        csv<<"group,mask,guide,x,y,z,diameter_m,length_m,a,b,c,u,w\n"<<std::setprecision(10);
+        for(auto* set:{&hair.guides,&hair.roots})for(auto& r:*set){
+            V a=skin.at(r.v[0]),b=skin.at(r.v[1]),c=skin.at(r.v[2]);
+            V q=a+(b-a)*r.u+(c-a)*r.w;
+            csv<<(set==&hair.guides?"guide":"root")<<','<<(r.guide>>29)<<','<<(r.guide&0x1fffffffu)
+               <<','<<q.x<<','<<q.y<<','<<q.z<<','<<r.diameter<<','<<r.drop<<','<<r.v[0]<<','<<r.v[1]<<','<<r.v[2]<<','<<r.u<<','<<r.w<<'\n';
+        }
+    }
+    for(auto& r:hair.roots){
+        if((r.guide>>29)!=4&&(r.guide>>29)!=6&&(r.guide>>29)!=7)return 4;
+        if(r.u<0||r.w<0||r.u+r.w>1||r.drop<=0||(r.guide&0x1fffffffu)>=hair.guides.size())return 2;
+        for(int k=0;k<3;k++)if(r.guide&(1u<<(29+k)))totals[k]++;
+        low=std::min(low,double(r.drop));high=std::max(high,double(r.drop));
+    }
+    for(int k=0;k<3;k++){
+        unsigned expected=0;
+        for(auto x:hair.counts[k])expected+=x;
+        if(expected!=totals[k])return 3;
+        std::cout<<area<<" cm2 "<<totals[k]<<" hairs "<<totals[k]/area<<" per cm2\n";
+    }
+    std::cout<<"disconnected vertices "<<hair.discarded<<"\n";
+    if(totals[0]!=66598||totals[1]!=73384||totals[2]!=80170||hair.guides.size()!=3196||hair.discarded!=17)return 5;
+    std::cout<<hair.guides.size()<<" guides, "<<hair.roots.size()<<" slots, "<<low<<" to "<<high<<" m\n";
+}

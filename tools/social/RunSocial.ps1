@@ -11,10 +11,23 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara17.bin' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.rig'))) { throw 'Missing art/social/Lara17.rig' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.face'))) { throw 'Missing art/social/Lara17.face' }
-        Write-Host 'Lara 17 | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/steer | VR trigger pinch, grip hold | A outfit, B breath sound, RB+Back limits, D-pad brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back reset'
+        Write-Host 'Lara 17 | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/steer | VR trigger pinch, grip hold | A outfit, B breath sound, RB+Back limits, D-pad L/R density and U/D length - tap Back for brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back+Down reset - Back+Left wind - Back+Right wet'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
-        Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | ForEach-Object { Write-Host $_ }
+        Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | Where-Object { $_ -notlike 'xpbd *' } | ForEach-Object { Write-Host $_ }
+        $samples = @{}
+        foreach ($line in [System.IO.File]::ReadLines($env:OASIS_SOCIAL_GPU_LOG)) {
+            if ($line -match '^xpbd .*roots=(\d+) .*style=(\d+) weather=(\d+) .*total_ms=([0-9.]+)') {
+                $key = "roots=$($Matches[1]) style=$($Matches[2]) weather=$($Matches[3])"
+                if (!$samples.ContainsKey($key)) { $samples[$key]=[System.Collections.Generic.List[double]]::new() }
+                $samples[$key].Add([double]::Parse($Matches[4],[Globalization.CultureInfo]::InvariantCulture))
+            }
+        }
+        foreach ($name in $samples.Keys) {
+            $a=$samples[$name]
+            $a.Sort()
+            Write-Host ("Hair02 {0} n={1} GPU ms median={2:F3} p95={3:F3}" -f $name,$a.Count,$a[[math]::Ceiling($a.Count/2)-1],$a[[math]::Ceiling($a.Count*0.95)-1])
+        }
         Write-Host "SOCIAL GPU exit=$code log=$env:OASIS_SOCIAL_GPU_LOG"
         exit $code
     } finally {

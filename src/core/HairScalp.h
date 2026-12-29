@@ -1,0 +1,139 @@
+#pragma once
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+namespace OASIS::Hair02 {
+struct V { double x,y,z; };
+inline V operator+(V a,V b){return {a.x+b.x,a.y+b.y,a.z+b.z};}
+inline V operator-(V a,V b){return {a.x-b.x,a.y-b.y,a.z-b.z};}
+inline V operator*(V a,double k){return {a.x*k,a.y*k,a.z*k};}
+inline V cross(V a,V b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};}
+inline double norm(V a){return std::sqrt(a.x*a.x+a.y*a.y+a.z*a.z);}
+struct Site { double mean,sd,um; };
+inline constexpr Site sites[]={{153.9,13.5,81.2},{162.6,12.9,80.7},{133.2,14.2,80.3},{160.1,13.6,80.1}};
+struct Root {
+    uint32_t v[3],guide;
+    float u,w,diameter,drop;
+};
+static_assert(sizeof(Root)==32);
+struct Scalp {
+    static constexpr unsigned ring=112, start=31*ring;
+    std::array<V,ring> rim{};
+    std::array<double,ring+1> angles{};
+    double axisZ=0,tip=0;
+    struct Sample { V p,b; double height; };
+    struct Patch { uint32_t v[3],zone; V a,b,c; double area; };
+    std::vector<Patch> patches;
+    double area[4]{};
+    uint32_t left=0,right=0,front=0,rear=0,discarded=0;
+    uint32_t counts[3][4]{};
+    std::vector<Root> guides,roots;
+    void crown(const std::vector<V>& points){
+        for(unsigned k=0;k<ring;k++)rim[k]=points.at(start+k);
+        axisZ=(rim[ring/4].z+rim[3*ring/4].z)*.5;
+        for(unsigned k=0;k<ring;k++)angles[k]=angle(rim[k]);
+        angles[ring]=2*std::acos(-1.);
+        if(!std::is_sorted(angles.begin(),angles.end()))throw std::runtime_error("Lara17 crown topology");
+    }
+    double angle(V p)const{
+        double a=std::atan2(p.x,p.z-axisZ);
+        return a<0?a+2*std::acos(-1.):a;
+    }
+    double distance(V p)const{
+        double a=angle(p);
+        auto k=unsigned(std::upper_bound(angles.begin(),angles.end()-1,a)-angles.begin())-1;
+        return p.y-std::lerp(rim[k].y,rim[(k+1)%ring].y,(a-angles[k])/(angles[k+1]-angles[k]));
+    }
+    void measure(const std::vector<V>& p,const std::vector<uint16_t>& indices,uint32_t first){
+        std::vector<double> heights;
+        for(auto v:p)heights.push_back(distance(v));
+        std::vector<unsigned> parent(p.size());
+        for(unsigned i=0;i<p.size();++i)parent[i]=i;
+        auto find=[&](unsigned k){
+            while(k!=parent[k]){parent[k]=parent[parent[k]];k=parent[k];}
+            return k;
+        };
+        for(size_t i=0;i<indices.size();i+=3)for(int j=0;j<3;j++){
+            auto a=indices[i+j],b=indices[i+(j+1)%3];
+            if(heights[a]>0&&heights[b]>0)parent[find(a)]=find(b);
+        }
+        auto apex=unsigned(std::max_element(p.begin(),p.end(),[](V a,V b){return a.y<b.y;})-p.begin());
+        auto component=find(apex);
+        for(unsigned i=0;i<p.size();++i)if(heights[i]>0&&find(i)!=component)++discarded;
+        left=right=front=rear=apex;
+        for(uint32_t i=0;i<p.size();++i)if(heights[i]>0&&find(i)==component){
+            if(heights[left]<=0||p[i].x<p[left].x)left=i;
+            if(heights[right]<=0||p[i].x>p[right].x)right=i;
+            if(heights[front]<=0||p[i].z<p[front].z)front=i;
+            if(heights[rear]<=0||p[i].z>p[rear].z)rear=i;
+        }
+        for(size_t i=0;i<indices.size();i+=3){
+            auto a=indices[i],b=indices[i+1],c=indices[i+2];
+            if(find(a)!=component&&find(b)!=component&&find(c)!=component)continue;
+            Sample tri[]={{p[a],{1,0,0},heights[a]},{p[b],{0,1,0},heights[b]},{p[c],{0,0,1},heights[c]}};
+            Sample poly[4];unsigned size=0;
+            auto prev=tri[2];
+            for(auto cur:tri){
+                if((cur.height>0)!=(prev.height>0)){
+                    double t=prev.height/(prev.height-cur.height);
+                    poly[size++]={prev.p+(cur.p-prev.p)*t,prev.b+(cur.b-prev.b)*t,0};
+                }
+                if(cur.height>0)poly[size++]=cur;
+                prev=cur;
+            }
+            for(unsigned k=2;k<size;k++){
+                auto A=poly[0],B=poly[k-1],C=poly[k];
+                auto n=cross(B.p-A.p,C.p-A.p);
+                double cm2=norm(n)*.5*10000;
+                if(!(cm2>0))continue;
+                unsigned zone=n.y>=std::max(std::abs(n.x),std::abs(n.z))?1u:
+                    std::abs(n.x)>=std::abs(n.z)?2u:n.z<0?0u:3u;
+                patches.push_back({{first+a,first+b,first+c},zone,A.b,B.b,C.b,cm2});
+                area[zone]+=cm2;
+            }
+        }
+    }
+    static double radical(unsigned n,unsigned base){
+        double f=1,r=0;
+        while(n){f/=base;r+=double(n%base)*f;n/=base;}
+        return r;
+    }
+    void populate(const std::vector<V>& p,uint32_t first){
+        double sum[4]{};uint32_t extra[2][4]{};
+        for(auto& t:patches){
+            auto z=t.zone;
+            sum[z]+=t.area;
+            unsigned n[3]{};
+            for(int k=0;k<3;++k){
+                double density=sites[z].mean+(k-1)*sites[z].sd;
+                if(!k)n[k]=uint32_t(std::lround(sum[z]*density))-counts[k][z];
+                else{
+                    auto increment=uint32_t(std::lround(area[z]*density))-uint32_t(std::lround(area[z]*(density-sites[z].sd)));
+                    auto target=uint32_t(std::lround(sum[z]*increment/area[z]));
+                    n[k]=n[k-1]+target-extra[k-1][z];
+                    extra[k-1][z]=target;
+                }
+                counts[k][z]+=n[k];
+            }
+            if(!n[2]&&!n[1]&&!n[0])continue;
+            unsigned guide=unsigned(guides.size());
+            auto make=[&](V b){
+                double y=p[t.v[0]-first].y*b.x+p[t.v[1]-first].y*b.y+p[t.v[2]-first].y*b.z;
+                return Root{{t.v[0],t.v[1],t.v[2]},guide,float(b.y),float(b.z),float(sites[z].um*1e-6),float(y-tip)};
+            };
+            guides.push_back(make((t.a+t.b+t.c)*(1./3)));
+            for(unsigned j=0;j<std::max({n[0],n[1],n[2]});j++){
+                unsigned key=unsigned(roots.size())+1;
+                double u=std::sqrt(radical(key,2)),w=radical(key,3);
+                Root r=make(t.a*(1-u)+(t.b*(1-w)+t.c*w)*u);
+                r.guide|=((unsigned(j<n[0])|(unsigned(j<n[1])<<1)|(unsigned(j<n[2])<<2))<<29);
+                roots.push_back(r);
+            }
+        }
+        if(guides.empty()||!(tip>0))throw std::runtime_error("Missing Lara17 scalp or plait landmarks");
+    }
+};
+}

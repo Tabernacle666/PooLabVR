@@ -1,4 +1,5 @@
 #include "GraphicsInternal.h"
+#include "HairScene.h"
 #include "../app/AppSession.h"
 #include <algorithm>
 #include <cmath>
@@ -115,6 +116,8 @@ void Graphics::Impl::ConfigurePhosphorOrbit(){
     };
     append(L"glove_left.glb",phosphorOrbit.leftGlove);
     append(L"glove_right.glb",phosphorOrbit.rightGlove);
+    Hair02::captureGlove(0,vertices,indices,phosphorOrbit.leftGlove);
+    Hair02::captureGlove(1,vertices,indices,phosphorOrbit.rightGlove);
     append(L"basalt_equipped.glb",phosphorOrbit.basalt);
     append(L"scoria_equipped.glb",phosphorOrbit.scoria);
 

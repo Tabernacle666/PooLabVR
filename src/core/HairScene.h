@@ -1,0 +1,54 @@
+#pragma once
+#include "HairScalp.h"
+#include <atomic>
+#include <bit>
+#include <memory>
+namespace OASIS::Hair02 {
+struct Triangle { uint32_t a,b,c,part; };
+struct Item { Triangle triangle; V center; };
+struct Region { uint32_t mesh=0,variants=0; };
+struct Layout {
+    Scalp hair;
+    std::vector<Item> items;
+    Region body[3]{};
+    void add(uint32_t part,const std::vector<V>& points,const std::vector<uint16_t>& indices){
+        for(size_t i=0;i<indices.size();i+=3){
+            unsigned a=indices[i],b=indices[i+1],c=indices[i+2];
+            items.push_back({{a,b,c,part},(points[a]+points[b]+points[c])*(1./3)});
+        }
+    }
+};
+inline std::shared_ptr<Layout> model;
+inline std::atomic_uint density{1};
+inline std::atomic_uint lengthMode{1};
+inline std::atomic_bool wind{false},rain{false};
+struct Glove {std::vector<V> vertices;std::vector<Triangle> triangles;};
+inline Glove gloves[2];
+template<class Vertices,class Indices,class Range>
+void captureGlove(unsigned hand,const Vertices& vertices,const Indices& indices,const Range& part){
+    auto& out=gloves[hand];out={};
+    for(unsigned i=part.firstIndex;i<part.firstIndex+part.indexCount;i+=3){
+        unsigned k=unsigned(out.vertices.size());
+        for(unsigned j=0;j<3;j++){
+            auto p=vertices[indices[i+j]].position;
+            out.vertices.push_back({p.x,p.y,p.z});
+        }
+        out.triangles.push_back({k,k+1,k+2,3+hand});
+    }
+}
+inline void partition(std::vector<Item>& items,size_t lo,size_t hi){
+    if(hi-lo<=1)return;
+    V mn=items[lo].center,mx=mn;
+    for(size_t i=lo+1;i<hi;i++){
+        V v=items[i].center;
+        mn={std::min(mn.x,v.x),std::min(mn.y,v.y),std::min(mn.z,v.z)};
+        mx={std::max(mx.x,v.x),std::max(mx.y,v.y),std::max(mx.z,v.z)};
+    }
+    V d=mx-mn;
+    auto axis=d.x>=d.y&&d.x>=d.z?&V::x:d.y>=d.z?&V::y:&V::z;
+    size_t mid=lo+std::bit_floor(hi-lo-1);
+    std::nth_element(items.begin()+lo,items.begin()+mid,items.begin()+hi,
+        [axis](const Item& a,const Item& b){return a.center.*axis<b.center.*axis;});
+    partition(items,lo,mid);partition(items,mid,hi);
+}
+}
