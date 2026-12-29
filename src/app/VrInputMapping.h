@@ -1,6 +1,7 @@
 #pragma once
 #include "InputSystem.h"
 #include "SolarPassage.h"
+#include "EarthGeo.h"
 #include "EarthTourCamera.h"
 #include <map>
 #include "OrganicTube.h"
@@ -29,6 +30,7 @@ class BetaVehicleManager;
 struct XRFrame;
 class StandardVrInput {
     Tour::Selection selection_;
+    Tour::Guide guide_;
     Tour::Route tour_;
     Tour::Playback playback_;
     Tour::Controls axes_;
@@ -91,7 +93,7 @@ class StandardVrInput {
     EarthFlight earthFlight_{PedestrianEyeHeight};
     double EarthFloor(WorldPoint point)const;
     bool landingRelease_{};
-    void PrepareArrival();
+    void PrepareArrival(bool guided=false);
     void MoveEarthView(const FrameInput&,double elapsed);
     bool tubeEnabled_{},tubeInside_{},tubeExitPending_{};
     XMFLOAT3 tubePortal_{},tubeBody_{},tubeRawPivot_{};
@@ -150,7 +152,15 @@ public:
         photoRequested_=false;
     }
     void PlaceTourSign(XRFrame&)const;
-    bool SwitchLeanSurface();
+    WorldPoint PrismFocus(WorldPoint viewer,const Planet& body)const{
+        if(tour_.active&&selection_.Site()&&EarthInHand()){
+            const auto* site=selection_.Site();
+            return EarthGeo::Direction(site->lat,site->lon);
+        }
+        if(EarthInHand()&&!earthFlight_.Landing()&&body.Altitude(viewer)>=earthFlight_.Exit())return {};
+        return viewer-body.center;
+    }
+    bool Landing()const{return earthFlight_.Landing();}
     WorldPoint EarthHead()const{return solarPassage_.WorldHead();}
     bool EarthInHand()const{return earthFlight_.Active();}
     void PlaceEarthGloves(std::array<std::optional<Pose>,HandCount>& gloves,

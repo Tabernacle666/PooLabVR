@@ -29,6 +29,7 @@ struct WorldBlockContext {
     bool globalPlacements;
     // Optional cache-owned sub-metre results. Legacy decoders keep their int16 pages.
     std::unique_ptr<float[]>* precise{};
+    bool singleDegree{};
 };
 using WorldGlobalDecoder=void(*)(const WorldBlockContext&,const uint8_t*,unsigned,unsigned,
                                  unsigned,unsigned,WorldPixels&);

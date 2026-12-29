@@ -53,24 +53,11 @@ struct Status {
         list->front()->type=Surface::Legacy;
         catalog.store(list);enabled=true;
     }
+    std::atomic<bool> incoming{},landing{};
     bool SwitchPending()const{
-        return enabled&&!refreshing&&wanted!=active.load();
+        return !landing&&!refreshing&&incoming.load();
     }
-    void Cycle(int step){
-        if(!enabled)return;
-        int index=wanted.load();
-        auto list=catalog.load();
-        auto order=Order(*list);
-        const int count=int(order.size());
-        int at=0;
-        while(at<count&&order[at]!=index)++at;
-        if(at==count)return;
-        for(int i=0;i<count;++i){
-            at=(at+count+(step<0?-1:1))%count;
-            index=order[at];
-            if(!(*list)[index]->failed){wanted=index;return;}
-        }
-    }
+    void Cycle(int){} // This branch only exposes Prisme.
     // Called by the frame owner after outstanding terrain work is drained.
     bool Activate(int index){
         auto list=catalog.load();

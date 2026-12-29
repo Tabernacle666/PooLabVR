@@ -3006,9 +3006,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!site)DiagnosticLine("planet_trace=parking_unavailable\r\n");
         }
         if(resetPresses&&vehicles&&!automated&&!exitInitiated)vehicles->ResetCurrentVehicle();
-        if(planetaryProjector&&surfaceSupply&&!exitInitiated&&Lean::state.SwitchPending()&&
-           surfaceSupply->CanSwitch(graphics)&&mappings.SwitchLeanSurface())
-            surfaceSupply->ChangeSurface(graphics);
+
         xr.SetImmersion(orbit.Immersion());
         const bool began=xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||reviewTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
                           !fixedDiagnosticFraming);
@@ -3193,8 +3191,8 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
                 frame.gloveLow[hand]=grip.positionLow;
             }
             frame.rightTool=fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
+            if(planetaryProjector&&!frame.input.pauseFrame)mappings.PlaceTourSign(frame);
             if(mappings.EarthInHand()&&!frame.input.pauseFrame){
-                mappings.PlaceTourSign(frame);
                 mappings.PlaceEarthGloves(frame.glovePoses,frame.gloveLow);
                 frame.earthInHand=true;
                 frame.rightTool=RightHandTool::Empty;
@@ -3360,6 +3358,16 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             approach.forward=axis({0,0,1});
             approach.right=axis({1,0,0});
             approach.up=axis({0,1,0});
+            if(planetaryProjector&&ActiveEarthAtlas&&ActiveEarthAtlas->Prism()){
+                const auto& body=building->Territory().Body();
+                ActiveEarthAtlas->Prism()->Focus(mappings.PrismFocus(viewer,body));
+                Lean::state.landing=mappings.Landing();
+                if(Lean::state.SwitchPending()&&surfaceSupply->CanSwitch(graphics)){
+                    std::vector<WorldPoint> anchors;
+                    if(vehicles)vehicles->PrismSupports(anchors);
+                    surfaceSupply->PublishPrism(graphics,viewer,!mappings.EarthInHand(),std::move(anchors));
+                }
+            }
             surfaceSupply->Advance(graphics,world,viewer,frame.input.time,
                 terrainFocalPixels/atmosphere.mg2PixelError,double(frame.displayPeriod)*1.e-9,approach);
         }
@@ -4136,8 +4144,7 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     ActiveEarthRoadMask.reset();
     ActiveEarthMatter.reset();
     ActiveEarthAtlas.reset();
-    wchar_t legacy[4]{};
-    if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
+    if(betaMode&&PlanetBenchmarkKm<=0.){
         ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")),true);
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
         PlanetComposition=ReceptionComposition::Full;

@@ -477,7 +477,7 @@ public:
     static constexpr double ParkingClearance=1.35; // EarthArrival::Plan
     template<class Ground,class Clear>
     bool ParkPartner(const Planet& body,EarthArrival& plan,Ground ground,Clear clear)const{
-        if(!trike_)return true;
+        if(!trike_)return !EarthFreeRoam();
         // Same landing, opposite side. Check the actual three tyre centres
         // before accepting the orientation, while Plan can still rotate it.
         const auto at=body.Surface(plan.parking-plan.right*(2.*ParkingClearance));
@@ -518,6 +518,12 @@ public:
             return true;
         }}
         return false;
+    }
+    void PrismSupports(std::vector<WorldPoint>& out)const{
+        for(const auto& slot:slots_){
+            const auto p=slot->Parking().radial;
+            if(p.Length()>0.)out.push_back(p*(Planet::Radius/p.Length()));
+        }
     }
     const char* TraceRider()const{return !rider_?"foot":rider_==trike_?"bigred":"fourtrax";}
     const EarthArrival* TraceReturn(const BuildingCampus& building,WorldPoint head){

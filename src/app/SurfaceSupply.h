@@ -88,8 +88,6 @@ class SurfaceSupply {
     PlanetSurface surface_;
     JobSystem* pageJobs_{};
     std::unique_ptr<EarthSoilAdmission> technical_;
-    std::array<std::unique_ptr<EarthSoilAdmission>,2> savedSoil_;
-    int soilSource_{};
     std::vector<Page> outgoing_;
     void StartSoil(){
         wchar_t mode[2]{};
@@ -316,7 +314,6 @@ class SurfaceSupply {
     std::future<std::vector<Product>> pending_;
     std::vector<Batch> ready_;
     Clock::time_point started_;
-    double latency_{},previousTime_{};
     WorldPoint previous_{};
     // The planet owns the surrounding support. Cut only the local matter
     // footprint from every selected part of the terrain.
@@ -757,7 +754,6 @@ class SurfaceSupply {
         const auto ids=world.ApplyBatch({},{},added,{},{},true);
         for(size_t i=0;i<reveal.size();++i){
             reveal[i]->route=ids.at(i);
-            if(!reveal[i]->catalogued)latency_=std::chrono::duration<double>(Clock::now()-reveal[i]->requested).count();
         }
     }
     void FinishReplacement(Graphics& graphics,WorldRegistry& world){
@@ -944,7 +940,7 @@ public:
     SurfaceSupply(SceneData& scene,const Planet& body,double half,std::vector<BuildingFootprint> matter={},
                   JobSystem* pageJobs=nullptr):
         surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},
-        pageJobs_(Lean::state.enabled?pageJobs:nullptr),localMatter_(matter){
+        pageJobs_(EarthFreeRoam()?pageJobs:nullptr),localMatter_(matter){
         const auto it=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(it==scene.materialNames.end()||scene.runtimeMeshPages.empty())Fail("Missing native surface resources");
         material_=uint32_t(it-scene.materialNames.begin());
@@ -956,7 +952,7 @@ public:
         detailSlots_=poolSlots_/4u;
         if(EarthFreeRoam()){
             // A baked Montreal page cannot represent two different height fields.
-            if(!Lean::state.enabled)RegisterTerrain(scene);
+            if(!ActiveEarthAtlas->Prism())RegisterTerrain(scene);
             StartSoil();
         }
     }
@@ -969,6 +965,22 @@ public:
             if(!part.catalogued&&!graphics.RuntimeMeshReady(part.mesh))return false;
         return true;
     }
+    void PublishPrism(Graphics& graphics,WorldPoint viewer,bool grounded,std::vector<WorldPoint> anchors){
+        auto* prism=ActiveEarthAtlas->Prism();
+        if(!prism||!technical_)return;
+        const auto point=surface_.body.Up(viewer)*Planet::Radius;
+        if(grounded)anchors.push_back(point);
+        technical_->PrismSupports(anchors,grounded);
+        // Include every corner enumerated by LocalTriangles, even on cube
+        // diagonals, plus one native cell for continuous interpolation.
+        constexpr double step=PlanetSurface::Step;
+        const double radius=std::sqrt(2.)*EarthSoilAdmission::Side+std::sqrt(3.)*step;
+        const auto reach=std::max(surface_.HorizonChord(viewer),surface_.fineReach)+PlanetSurface::Page;
+        if(!prism->Commit(point,reach,anchors,radius,step))return;
+        technical_->PrismChanged(grounded);
+        ++Lean::state.vegetation;
+        ChangeSurface(graphics);
+    }
     void ChangeSurface(Graphics& graphics){
         Lean::state.surfacePercent=0;
         Lean::state.refreshing=true;
@@ -978,13 +990,8 @@ public:
             else if(!part.catalogued)graphics.ReleaseRuntimeMesh(part.mesh);
         }
         pages_.clear();demand_.clear();terrain_.clear();targets_.clear();detail_.clear();
-        contact_.reset();pressureCenter_.reset();previousTime_=soilTime_=0.;
+        contact_.reset();pressureCenter_.reset();soilTime_=0.;
         active_.projection=0.; // Invalidate even if the eye never moved.
-        const int next=Lean::state.active==0?0:1;
-        if(next!=soilSource_){
-            savedSoil_[soilSource_]=std::move(technical_);
-            technical_=std::move(savedSoil_[next]);soilSource_=next;StartSoil();
-        }
     }
     void FinishSwitch(Graphics& graphics,WorldRegistry& world,WorldPoint viewer){
         if(!Lean::state.refreshing)return;
@@ -1025,20 +1032,13 @@ public:
     void Advance(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double time,double projection,double displaySeconds,const EarthApproach& view){
         using namespace std::chrono;
         AdvanceTimer timer{*this,Clock::now()};
-        const auto dt=time-previousTime_;
-        const auto displacement=viewer-previous_;
-        const auto predicted=previousTime_>0.&&dt>0.?viewer+displacement*(latency_/dt):viewer;
-        previous_=viewer;previousTime_=time;
+        previous_=viewer;
         const auto current=surface_.Request(viewer,surface_.fineReach);
         std::set<GpuTileKey> desired(current.begin(),current.end());
-        if(!FirstPlanetReception&&latency_>0.&&PlanetSurface::Distance2(predicted-viewer)>0.&&displacement.Length()<surface_.fineReach){
-            const auto ahead=surface_.Request(predicted,surface_.fineReach);
-            desired.insert(ahead.begin(),ahead.end());
-        }
         const bool residencyChanged=desired!=demand_;
         demand_=std::move(desired);
         const auto soilStart=Clock::now();
-        UpdateTechnical(viewer,time,projection,residencyChanged,view,dt>0.?displacement:WorldPoint{});
+        UpdateTechnical(viewer,time,projection,residencyChanged,view,WorldPoint{});
         if(technical_)PublishSpray(graphics);
         const auto now=Clock::now();
         if(technical_){

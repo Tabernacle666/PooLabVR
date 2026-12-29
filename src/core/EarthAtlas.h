@@ -250,7 +250,6 @@ public:
     static constexpr double PolarIceLatitude=82.;
     explicit EarthAtlas(const std::filesystem::path& dir,bool lean=false):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
         Fingerprint(world_);
-        if(lean)original_=world_;
         LoadCrust(dir/"crust.bin");
         for(auto f:{"grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
@@ -260,7 +259,8 @@ public:
         else global_.Load(dir,fingerprint_,maxHeight_);
         fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
-    bool Legacy()const{return lean_&&Lean::state.active==0;}
+    bool Legacy()const{return false;}
+    LeanWorld* Prism()const{return lean_.get();}
     double MaximumHeight()const{return lean_?std::max(maxHeight_,lean_->Maximum()):maxHeight_;}
     uint64_t Fingerprint()const{return fingerprint_;}
     template<class Visit> void MeasuredLandRuns(Visit visit)const{montreal_.LandRuns(visit);}
@@ -275,19 +275,18 @@ public:
     bool MontrealPark(WorldPoint relative)const{return (MontrealZone(relative)&8u)!=0u;}
     double TerrainHeight(WorldPoint,double original)const{return original;}
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
-        if(Legacy()){
-            auto sample=original_.At(c,resolveRiver);
-            if(c.lat>=PolarIceLatitude&&sample.biome==0)sample={15,.25f};
-            return VisitAt(c,sample);
-        }
+        if(lean_)return lean_->At(c,[&](uint64_t epoch){return SampleAt(c,resolveRiver,epoch);});
+        return SampleAt(c,resolveRiver,UINT64_MAX);
+    }
+    EarthSample SampleAt(EarthGeo::Coord c,bool resolveRiver,uint64_t epoch)const{
         auto base=BaseAt(c,resolveRiver);
-        const auto g=Global().At(c.lat,c.lon,180./world_.h);
+        const auto g=Global().At(c.lat,c.lon,180./world_.h,epoch);
         if(g.weight==1.f){
             base.height=g.height;
             base.proceduralWeight=0.f;
             return Cover(base,g.label,g.height);
         }
-        base=VisitAt(c,base);
+        if(!lean_)base=VisitAt(c,base);
         base.height=std::lerp(base.height,g.height,g.weight);
         base.proceduralWeight*=1.f-g.weight;
         return base;

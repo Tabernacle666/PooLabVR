@@ -51,8 +51,8 @@ inline void Decode(const WorldBlockContext& c,const uint8_t*,unsigned,unsigned,
             c.latitude>=-90&&c.latitude<90&&c.longitude>=-180&&c.longitude<180);
     const auto key=unsigned((c.latitude+90)*360+c.longitude+180);
     auto& dict=c.dictionary;
-    auto pos=At<uint64_t>(dict.Slice(key*8,8).data());
-    Require(pos>=180*360*8);
+    auto pos=c.singleDegree?uint64_t(0):At<uint64_t>(dict.Slice(key*8,8).data());
+    Require(c.singleDegree||pos>=180*360*8);
     auto record=dict.Slice(pos,24).data();
     const unsigned bytes=At<uint32_t>(record+12),labels=At<uint32_t>(record+16);
     const unsigned cols=(c.tileWidth+N-1)/N;

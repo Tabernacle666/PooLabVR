@@ -258,7 +258,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         result.right=write(modelScale*Matrix(modelPose),constants,xr.toolExit?WorldPoint{p.x,p.y,p.z}:gloveOrigin(1));
         constants.gpuTiming.y=0.f;
     }
-    if(xr.earthInHand&&xr.tourSign.visible){
+    if(xr.tourSign.visible){
         OrbitConstants board{};
         board.buildingText=xr.tourSign.lines;
         result.tourSign=write(XMLoadFloat4x4(&xr.tourSign.model),board,xr.tourSign.origin);

@@ -72,6 +72,6 @@ add_custom_target(World50Bake
         "$<TARGET_FILE:World50Prisme>" "${W50_NV}/bin" "${CMAKE_SOURCE_DIR}/.oasis-local"
     COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_variants/prisme/prepare.py"
         "${W50_RTC}/nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll" "${CMAKE_SOURCE_DIR}/.oasis-local/world50"
-    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" prepare "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Spatial>"
+    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" prepare "$<TARGET_FILE_DIR:OASIS>/earth"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    DEPENDS OASIS World50Spatial World50Prisme VERBATIM)
+    DEPENDS OASIS World50Prisme VERBATIM)

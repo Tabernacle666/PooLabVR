@@ -69,6 +69,29 @@ struct Selection {
     }
 };
 
+// Menu navigation is deliberately independent of the in-flight selection.
+// Up/down never clear the rider or dereference a changing route destination.
+struct Guide {
+    bool visible{};
+    Selection cursor{};
+    void Vertical(int step){
+        if(!visible){
+            visible=true;
+            const int first=step>0?0:Selection::Automatic;
+            if(cursor.group!=first){cursor.group=first;cursor.slot=0;}
+            return;
+        }
+        const int next=cursor.group+step;
+        if(next<0||next>Selection::Automatic){visible=false;return;}
+        cursor.group=next;cursor.slot=0;
+    }
+    Selection PlaceStep(int step){
+        const int n=cursor.Auto()?Total:cursor.Category().Count();
+        if(!cursor.slot)cursor.slot=step>0?1:n;
+        else cursor.slot=1+(cursor.slot-1+step+n)%n;
+        return cursor;
+    }
+};
 struct Playback {
     double elapsed{};
     bool paused{};
@@ -146,6 +169,8 @@ class Route {
 public:
     bool active{};
     double YawStep()const{return yawStep_;}
+    void UpdateGround(double ground){ground_=ground;}
+    double UntilDescent()const{return std::max(0.,turn_-elapsed_);}
     bool TakeZoomIn(bool descending){
         if(!descending||!active||announced_||end_==turn_||elapsed_<=turn_)return false;
         announced_=true;

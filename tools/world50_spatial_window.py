@@ -17,9 +17,9 @@ class SpatialWindow(Window):
         self.phase=None
         self.remaining=None
         self.last_update=0.
-        super().__init__(None,None,None,full=True,team='Planète Lean  •  '+name,
+        super().__init__(None,None,None,full=True,team='Planète Prisme  •  '+name,
                          destination=cache,initial='Ouverture de World50…')
-        self.network.set('Traitement local  •  source de Planète Visites en lecture seule')
+        self.network.set('Traitement local  •  source World50 en lecture seule')
         if self.pause_file.exists():
             self.pause_start=self.start
             self.pause.config(text='Reprendre la préparation')
@@ -62,7 +62,7 @@ class SpatialWindow(Window):
         target=self.output or ('world50-spatial.gpu' if size or stage in ('PACK','RESUME') else 'world50.gpu')
         # Keep the one-time table preparation and reference check out of throughput.
         details=m.get('details') or {}
-        phase=(stage,target,details.get('validating'))
+        phase=(stage,target,details.get('validating'),details.get('gpu','').split(' · ')[-1])
         n,total=m['done'],m['total']
         position,limit=m['position'],m['limit']
         if phase!=self.phase:
@@ -79,9 +79,13 @@ class SpatialWindow(Window):
                'RESUME':'Relecture des tuiles conservées','CHECK':'Vérification de '+self.name if self.output else 'Vérification de '+target}[stage]
         amount=(f'{n/1e9:.2f} / {total/1e9:.2f} Go' if stage=='COPY' else
                 f'{n:,} / {total:,} tuiles'.replace(',',' '))
+        if 'preview' in details:
+            title='Prisme'
+            amount=f"Ondes {details['preview']:,}   •   Affinées {n:,} / {total:,}".replace(',',' ')
         self.count.set(f'{title}    •    {amount}    •    {fraction:.2%}')
         used=position if stage=='COPY' else size if self.output else size or source
         estimate=f'    •    projection {size/fraction/1e9:.2f} Go' if stage=='PACK' and fraction else ''
+        if 'preview' in details:estimate=''
         if 'final_size' in details:
             estimate=f'    •    taille finale {details["final_size"]/1e9:.3f} Go'
         self.storage.set(f'{used/1e9:.3f} Go sur disque{estimate}    •    {m["free"]/1e9:.1f} Go libres')
@@ -100,7 +104,7 @@ class SpatialWindow(Window):
                          'CHECK':'Contrôle des empreintes avant publication'}[stage])
 
         if 'blocks' in details:
-            action=f'Tuile {n+1}    •    {details["block"]} / {details["blocks"]} blocs terminés'
+            action=f'Tuile {details.get("location",n+1)}    •    {details["block"]} / {details["blocks"]} blocs terminés'
             if details.get('validating'):
                 action+='    •    '+('contrôle CUDA' if details.get('gpu') else 'préparation CUDA')
             elif details.get('batch'):
@@ -115,7 +119,7 @@ class SpatialWindow(Window):
             if 'finished' in m or 'error' in m:
                 if 'error' in m:
                     from tkinter import messagebox
-                    messagebox.showerror('Planète Lean',m['error']+'\n\nLes données sont conservées. '
+                    messagebox.showerror('Planète Prisme',m['error']+'\n\nLes données sont conservées. '
                                          'Relance Intégration pour réessayer.',parent=self.window)
                 else:self.code=0
                 self.window.destroy()

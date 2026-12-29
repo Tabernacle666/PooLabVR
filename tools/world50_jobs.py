@@ -64,7 +64,7 @@ PARALLEL_P4='a6c3b4fc9094eb29c73ac132f1e804fb02872e10'
 
 def retired(name,tree):
     return ((name=='strates' and tree==RETIRED_STRATES) or name=='snake' or (name=='cables' and tree==RETIRED_C1) or
-            (name=='prisme' and tree in (ORIGINAL_P4,PARALLEL_P4)) or
+            name=='prisme' or
             (name=='courbes324' and tree in (OLD_COURBES,PRE_GRAPH_COURBES,TRANSPOSED_COURBES,
                                             FULL_SCAN_COURBES,CURRENT_R4)))
 
@@ -98,17 +98,13 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" 
                    check=True,creationflags=FLAGS,env=dict(os.environ,OASIS_RETIRED_WORKER=tail))
 
 def cancel_retired(root,cache,handoff=False):
-    # Only the old tickets and their UI flags. Never touch terrain or checkpoints.
+    from prism_retire import retire
+    retire(root,cache,stop_old_window)
     obsolete={}
     for ticket in list(cache.glob('variant-*.pending')):
         match=re.fullmatch(r'variant-([a-z0-9_-]+)-([0-9a-f]{40})\.pending',ticket.name)
-        if not match or match[1] not in ('snake','courbes324','strates','prisme') or not retired(*match.groups()):continue
-        # Leave the old P4 worker computing until the replacement has built
-        # and its libraries and recipe are on disk. No checkpoint copy.
-        if match[1]=='prisme' and not handoff:continue
-        # The parallel recipe has its own ticket, but the live lock,
-        # partial packets and pause flag still belong to the original slot.
-        slot=ORIGINAL_P4 if match[1]=='prisme' else match[2]
+        if not match or match[1] not in ('snake','courbes324','strates') or not retired(*match.groups()):continue
+        slot=match[2]
         job=cache/'jobs'/match[1]/slot
         obsolete.setdefault(job,[]).append(ticket)
     for job,tickets in obsolete.items():
@@ -357,28 +353,89 @@ def resume(root,cache):
         # Each builder has a private Python interpreter and its own pause button.
         launch(cache,'variant',ticket.name)
 
+
+# This checkout owns a single progressive build. Never enumerate Lean history
+# at startup, or treat a completed variant as the seed of this construction.
+LIVE='prism-live-v1'
+
+def reset_lean(root):
+    from prism_retire import retire
+    sibling=root.parent/'OASIS-PLANETE-LEAN'
+    cache=sibling/'.oasis-local'/'world50'
+    if not cache.is_dir():return
+    with base.owner(cache,'catalogue') as acquired:
+        base.require(acquired,'Catalogue Planète Lean occupé')
+        retire(sibling,cache,stop_old_window)
+
+def live_source(root,cache):
+    for path in (os.environ.get('OASIS_LEAN_SOURCE'),cache/'world50.gpu',
+                 root.parent/'OASIS-PLANETE-LEAN'/'.oasis-local'/'world50'/'world50.gpu',base.SOURCE):
+        if path and Path(path).is_file():
+            with base.shared(Path(path)) as f:base.footer(f)
+            return Path(path)
+    raise FileNotFoundError('World50.gpu complet absent de Prisme, Lean et Visites')
+
+def start_live(root,cache,stage):
+    reset_lean(root)
+    source=live_source(root,cache)
+    job=cache/'jobs'/'prisme'/LIVE
+    job.mkdir(parents=True,exist_ok=True)
+    stage.mkdir(parents=True,exist_ok=True)
+    base.publish(stage/'world50.directory',str(job.resolve()))
+    with base.owner(job,'worker') as acquired:
+        if not acquired or (job/'complete').exists():return
+        tree=git(root,'rev-parse','HEAD:'+RECIPES+'prisme').decode('ascii').strip()
+        base.publish(cache/'prism.pending',json.dumps(dict(source=str(source.resolve()),tree=tree)))
+    launch(cache,'resume')
+
+def run_live(root,cache):
+    job=cache/'jobs'/'prisme'/LIVE
+    ticket=cache/'prism.pending'
+    if not job.is_dir() or not ticket.is_file():return
+    with base.owner(job,'worker') as acquired:
+        if not acquired or not ticket.is_file():return
+        request=json.loads(ticket.read_bytes())
+        tree=request['tree']
+        base.require(re.fullmatch('[a-f0-9]{40}',tree) and
+                     tree==git(root,'rev-parse','HEAD:'+RECIPES+'prisme').decode('ascii').strip(),
+                     'Prisme a changé. Recompiler avant la reprise.')
+        (job/'error.log').unlink(missing_ok=True)
+        source=Path(request['source'])
+        size=source.stat().st_size
+        def work(checkpoint,post):
+            last=None
+            def progress(stage,n,count,pos,total,details=None):
+                nonlocal last
+                checkpoint()
+                stamp=time.monotonic()
+                details=details or {}
+                state=(stage,details.get('validating'),details.get('location'))
+                if last and last[0]==state and n<count and stamp-last[1]<.2:return
+                last=(state,stamp)
+                post(dict(stage=stage,done=n,total=count,position=pos,limit=total,original=size,
+                          spatial=details.get('bytes',0),free=shutil.disk_usage(cache).free,details=details))
+            try:
+                with tempfile.TemporaryDirectory(dir=job) as temp:
+                    code=git(root,'archive','--format=zip',tree)
+                    with zipfile.ZipFile(io.BytesIO(code)) as archive:archive.extractall(temp)
+                    sys.path.insert(0,temp)
+                    try:
+                        import build
+                        build.libraries(job)
+                        import live
+                        with base.shared(source) as reader:used=live.run(reader,job,progress)
+                    finally:sys.path.remove(temp)
+                base.publish(job/'complete',str(used))
+                ticket.unlink(missing_ok=True)
+            except Exception:
+                base.publish(job/'error.log',traceback.format_exc())
+                raise
+        return SpatialWindow(job,work,'Prisme',str(job)).run()
+
 if __name__=='__main__':
     root,cache=base.ROOT,base.CACHE
     mode=sys.argv[1]
-    if mode=='cancel-retired':
-        if cache.is_dir():
-            with base.owner(cache,'catalogue') as acquired:
-                if acquired:cancel_retired(root,cache)
-    elif mode=='codecs':
-        registry(root,Path(sys.argv[2]))
-    elif mode=='prepare':
-        cache.mkdir(parents=True,exist_ok=True)
-        stage=Path(sys.argv[2])
-        stage.mkdir(parents=True,exist_ok=True)
-        base.publish(stage/'world50.directory',str(cache.resolve()))
-        base.schedule(cache,stage,Path(sys.argv[3]),Path(os.environ.get('OASIS_LEAN_SOURCE',base.SOURCE)))
-        plan(root,cache)
-        if any(cache.glob('*.pending')):launch(cache,'resume')
-    elif mode=='resume':
-        resume(root,cache)
-    elif mode=='reference':
-        sys.exit(base.worker(cache))
-    elif mode=='variant':
-        # Tickets only signal intent. Names, paths and code come from committed recipes.
-        item=next((i for i in history(root) if locations(cache,i)[2].name==sys.argv[2]),None)
-        if item:sys.exit(run(root,cache,item))
+    if mode=='cancel-retired':reset_lean(root)
+    elif mode=='codecs':registry(root,Path(sys.argv[2]))
+    elif mode=='prepare':start_live(root,cache,Path(sys.argv[2]))
+    elif mode=='resume':sys.exit(run_live(root,cache))

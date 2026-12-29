@@ -458,6 +458,23 @@ private:
 public:
     EarthSoilAdmission(const EarthAtlas& atlas,PlanetSurface surface,bool enableTiming=true)
         :atlas_(atlas),surface_(surface),enableTiming_(enableTiming){}
+    void PrismSupports(std::vector<WorldPoint>& out,bool grounded)const{
+        for(const auto& [key,region]:regions_)
+            if(!region->Virgin()||(region.get()==active_?grounded:!Idle(region)))
+                out.push_back(Direction(key)*Planet::Radius);
+    }
+    void PrismChanged(bool grounded){
+        if(!grounded){active_=nullptr;Prune();}
+        // Drop only untouched lookups. Live columns, mobility and track leaves
+        // retain their physical chart and its supporting native triangles.
+        ClearTargets();
+        lastProbe_.reset();
+        for(auto it=regions_.begin();it!=regions_.end();){
+            if(!working_.contains(it->first)&&Idle(it->second)&&it->second->Virgin())
+                it=regions_.erase(it);
+            else ++it;
+        }
+    }
     TraceStats TakeTraceStats(){return std::exchange(stats_,{});}
     bool TraceTiming()const{return enableTiming_;}
     size_t PreparedRegions()const{

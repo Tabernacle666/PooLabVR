@@ -40,7 +40,7 @@ class World50Cache {
     WorldDecoder decoder_{};
     WorldGlobalDecoder global_{};
     WorldDictionary dictionary_;
-    bool globalPlacements_{};
+    bool globalPlacements_{},prism_{};
     using Pixels=std::shared_ptr<WorldCachePage>;
     using Order=std::list<uint64_t>;
     struct Item {Pixels pixels;Order::iterator position;};
@@ -77,6 +77,11 @@ public:
 #ifdef _WIN32
         if(low_)CloseHandle(low_);
 #endif
+    }
+    void SetPrism(){
+        global_=FindGlobalDecoder("OASW50P4");
+        if(!global_)throw std::runtime_error("Missing Prisme P4 decoder");
+        globalPlacements_=prism_=true;
     }
     void SetDecoder(WorldDecoder decoder){decoder_=decoder;}
     void SetGlobal(WorldGlobalDecoder decoder,WorldDictionary dictionary,bool placements){
@@ -132,7 +137,8 @@ public:
             const unsigned height=std::min(WorldBlock,h-by*WorldBlock);
             pixels.reset(new WorldCachePage);
             if(global_){
-                const WorldBlockContext context{dictionary_,key,lat,lon,w,h,bx,by,globalPlacements_,&pixels->precise};
+                const auto dict=prism_?WorldDictionary(std::span<const uint8_t>(index,length)):dictionary_;
+                const WorldBlockContext context{dict,key,lat,lon,w,h,bx,by,globalPlacements_,&pixels->precise,prism_};
                 std::lock_guard extension(extensionLock_);
                 global_(context,data,a,b,width,height,*pixels);
             }else if(decoder_){

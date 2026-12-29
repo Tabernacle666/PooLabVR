@@ -1,176 +1,217 @@
 #pragma once
 #include "EarthWorld50.h"
-#include "LeanStatus.h"
-#include <thread>
+#include "EarthGeo.h"
 #include <chrono>
 #include <map>
-#include <set>
+#include <mutex>
+#include <thread>
+#include <iomanip>
+#include <array>
 #include <memory>
 namespace OASIS {
-// Background publication only appends validated mappings. Old views remain valid
-// until terrain workers have stopped, even when a new file arrives during play.
-class LeanWorld{
+// One atlas. The reader validates immutable P4 degrees off the render thread.
+// Frame ownership alone changes the set visible to terrain and contact jobs.
+class LeanWorld {
     using Path=std::filesystem::path;
+    using Degree=EarthWorld50::Degree;
     Path dir_;
-    std::vector<std::unique_ptr<EarthWorld50>> maps_;
-    std::set<Path> published_;
-    std::map<Path,std::pair<uintmax_t,std::filesystem::file_time_type>> seen_;
+    EarthWorld50 map_;
     std::atomic<double> maximum_{};
+    std::vector<std::unique_ptr<Degree>> storage_;
+    std::mutex lock_;
+    std::vector<Degree*> staged_;
+    std::atomic<uint64_t> focus_{};
+    std::vector<unsigned char> seen_=std::vector<unsigned char>(180*360);
     std::jthread reader_;
-
-    std::string Label(const Path& path)const{
-        if(path==dir_/"world50.gpu")return "WORLD50 50 M";
-        auto raw=path.stem().u8string();
-        std::string label;
-        for(auto c:raw){
-            if(c>='a'&&c<='z')c-=32;
-            if((c>='A'&&c<='Z')||(c>='0'&&c<='9'))label+=char(c);
-            else if(!label.empty()&&label.back()!=' ')label+=' ';
+    uint64_t cursor_{},lastFocus_{UINT64_MAX};
+    void WriteFocus(){
+        const auto value=focus_.load();
+        if(value==lastFocus_)return;
+        std::error_code ec;
+        const auto path=dir_/"focus",temp=dir_/"focus.new";
+        if(!value)std::filesystem::remove(path,ec);
+        else{
+            std::ofstream out(temp,std::ios::binary);
+            out<<std::setprecision(12)<<double(value>>32)/1.e6-90.<<' '<<double(uint32_t(value))/1.e6-180.;
+            out.close();
+            if(!out)return;
+            std::filesystem::rename(temp,path,ec);
         }
-        if(label.starts_with("WORLD50 "))label.erase(0,8);
-        if(label.empty())label="VARIANTE";
-        if(path.parent_path().parent_path().parent_path().filename()=="variants"){
-            auto key=path.parent_path().filename().u8string();
-            if(key.size()>=6){
-                label=label.substr(0,8)+" ";
-                for(size_t i=0;i<6;++i)label+=char(key[i]>='a'&&key[i]<='z'?key[i]-32:key[i]);
-            }
-        }
-        return label;
+        if(!ec)lastFocus_=value;
     }
-    void Open(const Path& path,std::stop_token stop,bool reference=false){
-        if(published_.contains(path))return;
-        // Keep the cancelled Strates experiment on disk, outside the cycle.
-        if(!reference&&path.parent_path().filename()=="8c611df25182ea4d60ce805822e7fc013cb560a3"&&
-           path.parent_path().parent_path().filename()=="strates")return;
-        auto& s=Lean::state;
-        try{
-            std::error_code ec;
-            const auto size=std::filesystem::file_size(path,ec);
-            if(ec||size<56)return;
-            const auto stamp=std::make_pair(size,std::filesystem::last_write_time(path));
-            auto it=seen_.find(path);
-            if(it!=seen_.end()&&it->second==stamp)return;
-            std::ifstream f(path,std::ios::binary);
-            char tag[8]{},footer[8]{};
-            if(!f.read(tag,8)||!f.seekg(-20,std::ios::end)||!f.read(footer,8))return;
-            seen_[path]=stamp;
-            // Only complete World50 containers enter the catalogue. No extension filter.
-            if(std::memcmp(footer,"W50READY",8))return;
-            if(!std::memcmp(tag,"W50DICT1",8)){
-                char codec[8]{};
-                if(f.seekg(8)&&f.read(codec,8)&&!std::memcmp(codec,"OASW50C1",8))return;
-            }
-            if(!EarthWorld50::Supports(tag)){++s.errors;return;}
-            auto list=std::make_shared<Lean::List>(*s.catalog.load());
-            s.indexPercent=0;s.indexing=int(list->size());
-            auto map=std::make_unique<EarthWorld50>();
-            auto entry=std::make_shared<Lean::Entry>(Label(path),size,map.get());
-            if(reference)entry->type=Lean::Surface::World50;
-            else if(path==dir_/"world50-spatial.gpu")entry->type=Lean::Surface::Spatial;
-            auto maximum=maximum_.load();
-            map->LoadLean(path,*entry,maximum,reference?nullptr:maps_.front().get(),stop);
-            list->push_back(entry);
-            if(entry->hydro){
-                auto control=std::make_shared<Lean::Entry>("VALJ LIDAR",size,entry->world);
-                control->hydro=entry->hydro;control->observed=true;
-                list->push_back(control);
-            }
-            maps_.push_back(std::move(map));
-            published_.insert(path);
-            if(reference)s.original=size;
-            maximum_=maximum;
-            s.catalog.store(list);
-        }catch(...){++s.errors;}
-        s.indexing=0;
-    }
-    void Progress(){
-        auto& s=Lean::state;
-        int phase=maps_.empty()?Lean::Waiting:Lean::Ready;
-        bool error=false;
-        for(const auto& file:std::filesystem::directory_iterator(dir_)){
-            if(file.path().extension()!=".status"||!file.is_regular_file())continue;
-            if(file.path().filename()=="variant-cables-4621beb5d98651efa459d639ab22db5a09ed96cf.status")continue;
-            std::ifstream status(file.path());
-            std::string key;uint64_t done,total,a,b;
-            if(!(status>>key>>done>>total>>a>>b))continue;
-            if(key=="ERROR"||key=="MISSING"){error=true;continue;}
-            if(key=="READY")continue;
-            s.done=done;s.total=total;
-            if(a)s.original=a;
-            s.spatial=b;
-            phase=key=="COPY"?Lean::Copy:key=="CHECK"?Lean::Check:Lean::Pack;
-            s.phase=phase;return;
+    void Read(std::stop_token stop){
+        std::ifstream in(dir_/"index",std::ios::binary);
+        if(!in||!in.seekg(std::streamoff(cursor_)))return;
+        struct Notice{uint16_t key,level;uint32_t crc;} n{};
+        static_assert(sizeof(n)==8);
+        std::map<unsigned,Notice> pending;
+        while(in.read(reinterpret_cast<char*>(&n),sizeof(n))){
+            cursor_+=sizeof(n);
+            if(n.key>=seen_.size()||n.level<1||n.level>3){++Lean::state.errors;continue;}
+            if(n.level>seen_[n.key])pending[n.key]=n;
         }
-        s.phase=error?Lean::Error:phase;
+        for(const auto& [id,notice]:pending){
+            if(stop.stop_requested())return;
+            WriteFocus();
+            auto name=std::to_string(id)+"-"+std::to_string(notice.level)+".p4";
+            try{
+                auto d=std::make_unique<Degree>();
+                d->Open(dir_/name,id,notice.level,notice.crc);
+                seen_[id]=static_cast<unsigned char>(notice.level);
+                int16_t peak{};
+                std::memcpy(&peak,d->file.bytes+20,2);
+                maximum_=std::max(maximum_.load(),double(peak));
+                storage_.push_back(std::move(d));
+                std::lock_guard guard(lock_);
+                staged_.push_back(storage_.back().get());
+                Lean::state.incoming=true;
+            }catch(...){
+                // A final record may already have superseded this preview.
+                if(notice.level==3||std::filesystem::exists(dir_/name))++Lean::state.errors;
+            }
+        }
+    }
+    using Coverage=std::array<unsigned char,180*360>;
+    std::atomic<std::shared_ptr<const Coverage>> coverage_{};
+    std::atomic<bool> building_{},seenComplete_{};
+    void CheckBuild(){
+        if(!coverage_.load()){
+            std::ifstream file(dir_/"coverage",std::ios::binary);
+            if(file){
+                auto data=std::make_shared<Coverage>();
+                if(file.read(reinterpret_cast<char*>(data->data()),data->size()))coverage_.store(data);
+            }
+        }
+        building_=!std::filesystem::exists(dir_/"paused")&&!std::filesystem::exists(dir_/"error.log")&&
+            std::filesystem::exists(dir_.parent_path().parent_path().parent_path()/"prism.pending");
     }
     void Run(std::stop_token stop){
-        do{
-            try{
-                Progress();
-                Open(dir_/"world50.gpu",stop,true);
-                if(!maps_.empty()){
-                    std::vector<Path> files;
-                    auto collect=[&](const auto& f){
-                        if(f.is_regular_file()&&!f.is_symlink()&&!published_.contains(f.path()))
-                            files.push_back(f.path());
-                    };
-                    for(const auto& f:std::filesystem::directory_iterator(dir_)){
-                        const auto ext=f.path().extension();
-                        if(ext!=".part"&&ext!=".partial"&&ext!=".status"&&ext!=".log"&&ext!=".lock")collect(f);
-                    }
-                    auto scan=[&](const Path& variants){
-                        std::error_code ec;
-                        std::filesystem::recursive_directory_iterator it(variants,
-                            std::filesystem::directory_options::skip_permission_denied,ec),end;
-                        for(;!ec&&it!=end;it.increment(ec)){
-                            if(!it->is_symlink(ec)&&it->is_regular_file(ec)&&!published_.contains(it->path()))
-                                files.push_back(it->path());
-                        }
-                    };
-                    scan(dir_/"variants");
-                    // Other teams explicitly publish in their own variants folder.
-                    // Do not open their work files, executables or original world50.gpu.
-                    if(dir_.parent_path().filename()==".oasis-local"){
-                        const auto repo=dir_.parent_path().parent_path();
-                        std::error_code ec;
-                        std::filesystem::directory_iterator it(repo.parent_path(),ec),end;
-                        for(;!ec&&it!=end;it.increment(ec)){
-                            auto path=it->path();
-                            if(!path.filename().u8string().starts_with(u8"OASIS-")||
-                               !it->is_directory(ec)||it->is_symlink(ec)||std::filesystem::equivalent(repo,path,ec))continue;
-                            scan(path/".oasis-local"/"world50"/"variants");
-                        }
-                    }
-                    std::sort(files.begin(),files.end());
-                    for(const auto& path:files){
-                        if(stop.stop_requested())return;
-                        Open(path,stop);
-                    }
-                }
-            }catch(...){Lean::state.phase=Lean::Error;}
+        while(!stop.stop_requested()){
+            try{WriteFocus();CheckBuild();Read(stop);seenComplete_=true;}catch(...){++Lean::state.errors;}
             std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        }while(!stop.stop_requested());
+        }
     }
+    // The supporting triangles of a contact chart and any deformed pages
+    // stay on their original height field. Blend through the next native ring.
+    struct Hold {WorldPoint center;uint64_t epoch;};
+    struct Supports {
+        double radius{},ring{};
+        std::map<GpuTileKey,std::vector<Hold>> bins;
+    };
+    std::atomic<std::shared_ptr<const Supports>> supports_{};
+    inline static std::atomic<uint64_t> serial_{};
+    std::atomic<uint64_t> generation_{++serial_};
+    const Supports* ActiveSupports()const{
+        // No shared-pointer contention between sample workers. A thread owns
+        // its immutable view until it first samples a different generation.
+        struct Cache {uint64_t generation{};std::shared_ptr<const Supports> value;};
+        thread_local Cache state;
+        auto generation=generation_.load();
+        if(generation!=state.generation)state={generation,supports_.load()};
+        return state.value.get();
+    }
+    std::atomic<uint64_t> epoch_{};
 public:
     explicit LeanWorld(const Path& assets){
-        auto& s=Lean::state;
-        s.Reset();
+        auto& state=Lean::state;
+        state.Reset();state.enabled=false;state.incoming=false;state.landing=false;
         std::ifstream in(assets/"world50.directory",std::ios::binary);
-        if(!in)in.open(assets/"spatial.path",std::ios::binary);
         std::string path;
-        if(!std::getline(in,path)||path.empty()){s.phase=Lean::Missing;return;}
+        if(!std::getline(in,path)||path.empty())throw std::runtime_error("Prisme: world50.directory");
         dir_=Path(std::u8string(path.begin(),path.end()));
-        reader_=std::jthread([this](std::stop_token token){Run(token);});
+        if(!std::filesystem::is_directory(dir_))throw std::runtime_error("Prisme: missing build directory");
+        map_.Live();
+        reader_=std::jthread([this](std::stop_token stop){Run(stop);});
     }
     ~LeanWorld(){
         reader_.request_stop();if(reader_.joinable())reader_.join();
-        Lean::state.enabled=false;Lean::state.reach=nullptr;Lean::state.current=nullptr;Lean::state.cables=nullptr;
+        std::error_code ec;std::filesystem::remove(dir_/"focus",ec);
+        Lean::state.incoming=false;
     }
-    const EarthWorld50& Current(const EarthWorld50& empty)const{
-        const auto* map=Lean::state.current.load();
-        return map?*map:empty;
+    bool AwaitPreview(double latitude,double longitude)const{
+        int lat=std::clamp(int(std::floor(latitude)),-90,89);
+        int lon=(int(std::floor(longitude))+540)%360-180;
+        if(map_.Get(lat,lon)||Lean::state.errors)return false;
+        auto mask=coverage_.load();
+        if(!mask)return building_.load();
+        if(!(*mask)[(lat+90)*360+lon+180])return false;
+        return building_.load()||Lean::state.incoming.load()||seenComplete_.load()==false;
     }
+    void Focus(WorldPoint relative){
+        if(relative.Length()==0.){focus_=0;return;}
+        const auto c=EarthGeo::Geographic(relative);
+        focus_=(uint64_t(std::llround((c.lat+90.)*1.e6))<<32)|uint32_t(std::llround((c.lon+180.)*1.e6));
+    }
+    bool Commit(WorldPoint eye,double reach,const std::vector<WorldPoint>& anchors,double radius,double ring){
+        std::vector<Degree*> next;
+        {
+            std::lock_guard guard(lock_);
+            next.swap(staged_);
+            Lean::state.incoming=false;
+        }
+        if(next.empty())return false;
+        const auto before=epoch_.load();
+        bool visible=false;
+        std::vector<WorldPoint> centers;
+        for(auto d:next){
+            const auto& t=d->tile;
+            centers.push_back(EarthGeo::Direction(t.south+.5,t.west+.5)*Planet::Radius);
+        }
+        // One degree bounds the centre-to-corner arc plus edge interpolation.
+        const double extent=EarthGeo::Rad*Planet::Radius;
+        std::shared_ptr<Supports> holds;
+        for(const auto& center:centers)visible|=(center-eye).Length()<=reach+extent;
+        for(auto point:anchors){
+            if(std::none_of(centers.begin(),centers.end(),[&](WorldPoint c){
+                return (c-point).Length()<=extent+radius+ring;
+            }))continue;
+            if(!holds){
+                auto old=supports_.load();
+                holds=old?std::make_shared<Supports>(*old):std::make_shared<Supports>();
+                holds->radius=radius;holds->ring=ring;
+            }
+            const double bin=radius+ring;
+            const auto k=GpuTileKey::At(point,bin);
+            for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z)
+                holds->bins[{k.x+x,k.z+z,0,k.y+y}].push_back({point,before});
+        }
+        if(holds){supports_.store(holds);generation_=++serial_;}
+        for(auto d:next)map_.Publish(*d,before+1);
+        epoch_=before+1;
+        return visible;
+    }
+    template<class Sample>
+    auto At(EarthGeo::Coord c,Sample sample)const{
+        auto latest=epoch_.load();
+        auto holds=ActiveSupports();
+        if(!holds)return sample(latest);
+        const auto p=EarthGeo::Direction(c.lat,c.lon)*Planet::Radius;
+        const auto it=holds->bins.find(GpuTileKey::At(p,holds->radius+holds->ring));
+        if(it==holds->bins.end())return sample(latest);
+        // Work backwards: every new epoch contributes only outside its supports.
+        auto result=sample(latest);
+        const auto& entries=it->second;
+        double remaining=1.;
+        for(size_t n=entries.size();n&&remaining>0.;){
+            const auto epoch=entries[n-1].epoch;
+            double distance=holds->radius+holds->ring;
+            do{distance=std::min(distance,(entries[--n].center-p).Length());}
+            while(n&&entries[n-1].epoch==epoch);
+            const double u=std::clamp((distance-holds->radius)/holds->ring,0.,1.);
+            if(u>=1.)continue;
+            auto previous=sample(epoch);
+            const double fraction=1.-u*u*(3.-2.*u);
+            if(fraction==1.&&remaining==1.)result=previous;
+            else{
+                auto newer=sample(epoch+1);
+                result.height+=float(remaining*fraction)*(previous.height-newer.height);
+                result.proceduralWeight+=float(remaining*fraction)*(previous.proceduralWeight-newer.proceduralWeight);
+            }
+            remaining*=fraction;
+        }
+        return result;
+    }
+    const EarthWorld50& Current(const EarthWorld50&)const{return map_;}
     double Maximum()const{return maximum_.load();}
 };
 }

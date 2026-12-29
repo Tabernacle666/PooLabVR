@@ -85,6 +85,8 @@ public:
         bool pyramid{},spatial{};
         Lean::Entry* variant{};
         uint64_t firstBlock{};
+        uint64_t epoch{};
+        const Tile* prior{};
         const WorldCachePage& Block(unsigned x,unsigned y)const{
             static const WorldCachePage fallback{};
             if(variant&&variant->failed)return fallback;
@@ -112,6 +114,46 @@ public:
     };
     struct Sample {float height,weight;uint8_t label;};
 private:
+    std::unique_ptr<std::atomic<const Tile*>[]> live_;
+    uint64_t nextBlock_{};
+public:
+    struct Degree {
+        Mapping file;
+        Tile tile;
+        unsigned key{},level{};
+        void Open(const std::filesystem::path& path,unsigned id,unsigned stage,uint32_t crc){
+            file.Open(path);
+            const auto p=file.bytes;
+            const auto size=file.length;
+            if(size<60||World50CRC(p,size)!=crc||std::memcmp(p,"OASW50Z3",8))
+                throw std::runtime_error("Prisme degree CRC");
+            int lat=Read<int16_t>(p+8),lon=Read<int16_t>(p+10);
+            unsigned w=Read<uint32_t>(p+12),h=Read<uint32_t>(p+16);
+            const auto r=p+36;
+            if(lat< -90||lat>=90||lon< -180||lon>=180||!w||w>h||
+               h!=uint32_t(std::ceil(Planet::Radius*std::numbers::pi/180./50.))||
+               Read<uint16_t>(p+22)!=WorldBlock||unsigned(Key(lat,lon))!=id||(stage<1||stage>3)||
+               std::memcmp(p+8,r,4)||std::memcmp(p+28,r+4,8)||
+               60ull+Read<uint32_t>(r+12)+Read<uint32_t>(r+16)!=size||
+               World50CRC(r+24,size-60,World50CRC(r,20))!=Read<uint32_t>(r+20))
+                throw std::runtime_error("Prisme degree header");
+            key=id;level=stage;
+            tile={w,h,double(lon),double(lat),lon+1.,lat+1.,r,nullptr,size-36};
+        }
+    };
+    void Live(){
+        cache_.SetPrism();
+        live_=std::make_unique<std::atomic<const Tile*>[]>(180*360);
+    }
+    void Publish(Degree& d,uint64_t epoch){
+        auto& t=d.tile;
+        t.epoch=epoch;t.prior=live_[d.key].load();
+        t.firstBlock=nextBlock_;
+        nextBlock_+=uint64_t((t.w+WorldBlock-1)/WorldBlock)*((t.h+WorldBlock-1)/WorldBlock);
+        t.cache=&cache_;
+        live_[d.key].store(&t);
+    }
+private:
     std::vector<Tile> tiles_;
     static int Key(int lat,int lon){return (lat+90)*360+(lon+540)%360;}
     static std::filesystem::path Path(const std::filesystem::path& dir){
@@ -131,7 +173,7 @@ private:
         return local;
     }
 public:
-    bool Empty()const{return tiles_.empty();}
+    bool Empty()const{return !live_&&tiles_.empty();}
     void Load(const std::filesystem::path& dir,uint64_t& fingerprint,double& maximum){
         const auto path=Path(dir);
         if(!std::filesystem::exists(path))return;
@@ -300,8 +342,13 @@ public:
             throw std::runtime_error("World50 dictionary tile directory CRC mismatch");
         if(!count||count!=Read<uint32_t>(footer+8))throw std::runtime_error("World50 count mismatch");
     }
-    const Tile* Get(int lat,int lon)const{
+    const Tile* Get(int lat,int lon,uint64_t epoch=UINT64_MAX)const{
         if(Empty()||lat< -90||lat>=90)return nullptr;
+        if(live_){
+            auto t=live_[Key(lat,lon)].load();
+            while(t&&t->epoch>epoch)t=t->prior;
+            return t;
+        }
         const auto& t=tiles_[Key(lat,lon)];
         return t.biomes?&t:nullptr;
     }
@@ -312,10 +359,10 @@ public:
                 if(Get(j,i))return true;
         return false;
     }
-    Sample At(double lat,double lon,double parentDegrees)const{
+    Sample At(double lat,double lon,double parentDegrees,uint64_t epoch=UINT64_MAX)const{
         if(Empty())return {};
         const int j=std::min(89,int(std::floor(lat))),i=int(std::floor(lon));
-        const auto* t=Get(j,i);
+        const auto* t=Get(j,i,epoch);
         if(!t)return {};
         const double u=lon-i,v=j+1.-lat;
         const double x=u*t->w,y=v*t->h;
@@ -325,7 +372,7 @@ public:
         const auto row=[&](int r){
             const auto* g=t;
             if(r<0||r>=int(t->h)){
-                if(auto other=Get(j+(r<0?1:-1),i)){
+                if(auto other=Get(j+(r<0?1:-1),i,epoch)){
                     g=other;r=r<0?int(g->h)-1:0;
                 }else r=std::clamp(r,0,int(g->h)-1);
             }
@@ -333,7 +380,7 @@ public:
             const int k=int(std::floor(a));
             const auto z=[&](int col){
                 if(col>=0&&col<int(g->w))return g->Z(col,r);
-                if(auto other=Get(int(g->south),i+(col<0?-1:1)))
+                if(auto other=Get(int(g->south),i+(col<0?-1:1),epoch))
                     return other->Z(col<0?int(other->w)-1:0,r);
                 return g->Z(col<0?0:int(g->w)-1,r);
             };
@@ -345,9 +392,9 @@ public:
         const double dx=std::min(u,1.-u)*std::cos(lat*std::numbers::pi/180.),dy=std::min(v,1.-v);
         const int a=i+(u<.5?-1:1),b=j+(v<.5?1:-1);
         double edge=parentDegrees;
-        if(dx<edge&&!Get(j,a))edge=dx;
-        if(dy<edge&&!Get(b,i))edge=dy;
-        if(std::max(dx,dy)<edge&&!Get(b,a))edge=std::max(dx,dy);
+        if(dx<edge&&!Get(j,a,epoch))edge=dx;
+        if(dy<edge&&!Get(b,i,epoch))edge=dy;
+        if(std::max(dx,dy)<edge&&!Get(b,a,epoch))edge=std::max(dx,dy);
         const auto f=edge/parentDegrees;
         return {height,float(f*f*(3.-2.*f)),t->Label(cell)};
     }

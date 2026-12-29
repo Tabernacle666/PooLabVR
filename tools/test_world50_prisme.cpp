@@ -1,4 +1,4 @@
-// Exercise the actual Lean cycle, code registry, cache and both height readers.
+// Compare the archive codecs independently, with no planet selection in game.
 #define OASIS_WORLD50_TEST
 #include "LeanWorld.h"
 #include <cassert>
@@ -17,23 +17,14 @@ void Restore(Grid,unsigned,const uint8_t*,unsigned,const uint8_t*,unsigned,
 int main(int argc,char** argv){
     using namespace OASIS;
     assert(argc==2);
-    EarthWorld50 empty;
-    LeanWorld maps(argv[1]);
-    auto& state=Lean::state;
-    const auto start=std::chrono::steady_clock::now();
-    while(state.catalog.load()->size()<4&&std::chrono::steady_clock::now()-start<std::chrono::seconds(10))
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    auto list=state.catalog.load();
-    assert(list->size()==4);
-    state.Cycle(1);assert(state.wanted==1&&state.Activate(1));
-    auto& ref=maps.Current(empty);
-    const EarthWorld50 *r4=nullptr,*p4=nullptr;
-    for(int i:{2,3}){
-        state.Cycle(1);assert(state.wanted==i&&state.Activate(i));
-        if((*list)[i]->name=="COURBES324")r4=&maps.Current(empty);
-        if((*list)[i]->name.starts_with("PRISME "))p4=&maps.Current(empty);
-    }
-    assert(r4&&p4&&r4!=p4);
+    std::filesystem::path root=argv[1];
+    double maximum{};
+    EarthWorld50 ref,a4,b4;
+    Lean::Entry source("Z3",0,&ref),courbes("R4",0,&a4),prisme("P4",0,&b4);
+    ref.LoadLean(root/"world50.gpu",source,maximum,nullptr);
+    a4.LoadLean(root/"variants/courbes324/d84c012519c44635ed4bfa9e04a128ce2fe1746d/Courbes324.gpu",courbes,maximum,&ref);
+    b4.LoadLean(root/"variants/prisme/0123456789/Prisme.gpu",prisme,maximum,&ref);
+    const EarthWorld50 *r4=&a4,*p4=&b4;
     size_t samples=0;
     for(auto [lat,lon]:{std::pair{89,179},std::pair{-89,-180},std::pair{0,0}}){
         auto a=ref.Get(lat,lon),b=r4->Get(lat,lon),c=p4->Get(lat,lon);
@@ -46,7 +37,6 @@ int main(int argc,char** argv){
             ++samples;
         }
     }
-    state.Cycle(-1);state.Cycle(-1);assert(state.wanted==1&&state.Activate(1)&& &maps.Current(empty)==&ref);
-    assert(!state.errors);
-    std::cout<<samples<<" samples, R4/P4 bit-identical heights, World50 labels and cycle OK\n";
+    assert(!Lean::state.errors);
+    std::cout<<samples<<" samples, R4/P4 bit-identical heights, World50 labels OK\n";
 }
