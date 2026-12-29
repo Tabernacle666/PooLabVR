@@ -80,6 +80,9 @@ class SpatialWindow(Window):
         self.count.set(f'{title}    •    {amount}    •    {fraction:.2%}')
         used=position if stage=='COPY' else size if self.output else size or source
         estimate=f'    •    projection {size/fraction/1e9:.2f} Go' if stage=='PACK' and fraction else ''
+        details=m.get('details') or {}
+        if 'final_size' in details:
+            estimate=f'    •    taille finale {details["final_size"]/1e9:.3f} Go'
         self.storage.set(f'{used/1e9:.3f} Go sur disque{estimate}    •    {m["free"]/1e9:.1f} Go libres')
         duration=elapsed-self.started
         rate=(position-self.origin)/duration if duration>0 else 0
@@ -87,11 +90,19 @@ class SpatialWindow(Window):
             self.remaining=(limit-position)/rate
             self.last_update=elapsed
         speed=f'    •    {rate/1e6:.1f} Mo/s' if rate else ''
+        if details:
+            speed='    •    '+(details.get('gpu') or 'Lecture World50')
         self.network.set(f'World50  •  {source/1e9:.3f} Go    •    lecture locale{speed}')
         self.action.set({'COPY':'Lecture partagée  •  original conservé',
                          'RESUME':'Contrôle des tuiles avant reprise',
                          'PACK':('Traitement local de World50' if self.output else 'Compression sans perte  •  comparaison après décodage'),
                          'CHECK':'Contrôle des empreintes avant publication'}[stage])
+
+        if 'blocks' in details:
+            action=f'Tuile {n+1}    •    {details["block"]} / {details["blocks"]} blocs terminés'
+            if details.get('validating') and details.get('gpu'):
+                action+='    •    contrôle initial du laboratoire'
+            self.action.set(action)
 
     def poll(self):
         elapsed=(self.pause_start if self.pause_start is not None else time.monotonic())-self.start-self.suspended

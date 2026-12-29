@@ -23,6 +23,7 @@ class GPU:
             choices.append((device,label.value.decode(errors='replace')))
         if not choices:raise RuntimeError('CUDA : aucun GPU disponible')
         self.device,name=next((pair for pair in choices if '5060 Ti' in pair[1]),choices[0])
+        self.name=name
         print('Courbes324 CUDA', name,flush=True)
         self.call('cuDevicePrimaryCtxRetain',c.byref(self.context),self.device)
         try:
@@ -38,12 +39,15 @@ class GPU:
                 self.functions[fn]=ptr
             self.roots=self.upload(np.exp((2j*np.pi/224)*np.arange(224)).astype('c8'))
             self.signal=self.alloc(224*113*8)
+            self.host=P()
+            self.call('cuMemHostAlloc',c.byref(self.host),c.c_size_t(224*113*8),0)
+            order=np.concatenate([np.arange(t,144,7) for t in range(7)])
             self.device_banks={}
             self.envelope={}
             for tag,(freq,norm) in banks.items():
                 assert freq.shape[1:]==(224,113) and len(freq)%16==0 and norm.shape==(len(freq),144,144)
                 assert freq.dtype==np.complex64 and norm.dtype==np.float32
-                self.device_banks[tag]=(self.upload(freq.transpose(0,2,1)),self.upload(norm))
+                self.device_banks[tag]=(self.upload(freq.transpose(0,2,1)),self.upload(norm[:,:,order]))
                 self.envelope[tag]=scale(freq,norm)
             length=max(len(pair[0]) for pair in banks.values())
             self.tmp=self.alloc(length*113*144*8)
@@ -71,35 +75,29 @@ class GPU:
         return dst
     def launch(self,name,x,y,*args):
         params=(P*len(args))(*(c.addressof(a) for a in args))
-        self.call('cuLaunchKernel',self.functions[name],x,y,1,224,1,1,0,self.stream,params,None)
-    def bounds(self,tr,other_candidates):
+        self.call('cuLaunchKernel',self.functions[name],x,y,1,256,1,1,0,self.stream,params,None)
+    def submit(self,tr):
+        # The preceding download has retired before this single pinned slot is reused.
         arr=np.ascontiguousarray(tr.T,dtype='c8')
-        self.call('cuMemcpyHtoD_v2',self.signal,P(arr.ctypes.data),c.c_size_t(arr.nbytes))
+        c.memmove(self.host,arr.ctypes.data,arr.nbytes)
+        self.call('cuMemcpyHtoDAsync_v2',self.signal,self.host,c.c_size_t(arr.nbytes),self.stream)
         self.call('cuMemsetD32Async',self.maxima,0,c.c_size_t(self.scores.size),self.stream)
         offset=0
         for tag,(freq,norm) in self.device_banks.items():
             m=len(self.envelope[tag])
             dst=L(self.maxima.value+offset*self.scores.itemsize)
-            self.launch('columns',113,m*16,freq,self.signal,self.roots,self.tmp)
-            self.launch('rows',144,m*16,self.tmp,norm,self.roots,dst)
+            self.launch('columns',(113+7)//8,m,freq,self.signal,self.roots,self.tmp)
+            self.launch('rows',144//8,m,self.tmp,norm,self.roots,dst)
             offset+=m
-        # Overlap the two CPU families with the queued kernels. One barrier and
-        # one transfer for both line families. No concurrent writes to the residual.
-        cpu=other_candidates()
-        energy=spectral_norm(tr)
+    def receive(self):
         self.call('cuStreamSynchronize',self.stream)
         self.call('cuMemcpyDtoH_v2',P(self.scores.ctypes.data),self.maxima,c.c_size_t(self.scores.nbytes))
         if not np.all(np.isfinite(self.scores)):raise RuntimeError('Corrélation CUDA non finie')
-        result={}
-        offset=0
-        for tag,margin in self.envelope.items():
-            m=len(margin)
-            result[tag]=self.scores[offset:offset+m].astype(float)+energy*margin
-            offset+=m
-        return result,cpu
+        return self.scores.astype(float)
     def close(self):
         if not self.context:return
         if self.stream:self.cuda.cuStreamSynchronize(self.stream)
+        if getattr(self,'host',None):self.cuda.cuMemFreeHost(self.host)
         for ptr in self.allocations:self.cuda.cuMemFree_v2(ptr)
         if self.module:self.cuda.cuModuleUnload(self.module)
         if self.stream:self.cuda.cuStreamDestroy_v2(self.stream)
@@ -120,4 +118,4 @@ def scale(freq,norm):
     n=(2*2*224+2)*8
     u=np.finfo('f').eps/2
     gamma=(n*float(u))/(1-n*float(u))
-    return (gamma*spectral_norm(freq)*norm.max(axis=(1,2))).reshape(-1,16).max(axis=1)
+    return gamma*spectral_norm(freq)*norm.max(axis=(1,2))

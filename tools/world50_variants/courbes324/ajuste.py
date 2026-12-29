@@ -6,25 +6,40 @@ def tile(t,k):
  f=segment(t,k,x,y)
  a,b=np.nonzero(f)
  return a.min()-80,b.min()-80,np.ascontiguousarray(f[a.min():a.max()+1,b.min():b.max()+1])
-def loc(t,k,pos,r):
+def clipped(t,k,pos,r):
  y,x=divmod(pos,N)
  dy,dx,f=tile(t,k)
  y+=dy;x+=dx
  z=r[max(y,0):y+f.shape[0],max(x,0):x+f.shape[1]]
  part=f[max(-y,0):max(-y,0)+z.shape[0],max(-x,0):max(-x,0)+z.shape[1]]
+ return z,part
+def basis_cached(w):
+ t=kind(w)
+ if t<4:return basis(w)
+ base,Q,steps=(B,104,5) if t==4 else (D,80,4)
+ j,q=divmod(w-base,Q)
+ k,p=divmod(j,G)
+ amplitude=(-1 if q>=Q//2 else 1)*2**(1+(q%(Q//2))/steps)
+ f=np.zeros((N,N))
+ z,part=clipped(t,k,p,f)
+ z[:]=part
+ return f,amplitude
+def loc(t,k,pos,r):
+ z,part=clipped(t,k,pos,r)
  m=np.einsum('ij,ij',z,part);h=np.einsum('ij,ij',part,part)
  w=quant(t,k,pos,m/h)
  Q,st=(104,5) if t==4 else (80,4)
  q=(w-(B if t==4 else D))%Q
  a=(-1 if q>=Q//2 else 1)*2**(1+(q%(Q//2))/st)
  return (2*m-a*h)*a,w
-def improve(w,r):
+def improve(w,r,old=None):
  t=kind(w)
  if not t:return w
  if t==1:
-  f,a=basis(w)
+  f,a=old if old is not None else basis(w)
   return (w&~65535)+int.from_bytes(struct.pack('<e',np.sum(f*r)/N),'little')
- best=score(r,w)
+ f,a=old if old is not None else basis(w)
+ best=np.sum(f*a*(2*r-f*a)),w
  if t==2:
   j=(w-O)//8192;d=np.searchsorted(offset,j,side='right')-1
   idx=indexes[d];x,y=divmod(int(j-offset[d]),len(idx));m=kernels[d]
@@ -48,20 +63,29 @@ def improve(w,r):
   for k2 in [k-l,k+l]:
    if 0<=k2<(720 if t==4 else 576):best=max(best,loc(t,k2,p,r))
  return best[1]
-def refine(z,buf):
- r=z-decode(buf);arr=list(struct.unpack('<80I',buf[4:]))
+def decode_cached(buf):
+ z=np.full((N,N),struct.unpack_from('<f',buf)[0])
+ for w, in struct.iter_unpack('<I',buf[4:]):
+  f,a=basis_cached(w)
+  z+=f*a
+ return z
+def refine(z,buf,cached=False):
+ # Keep the original path for the independent byte-level startup check.
+ get=basis_cached if cached else basis
+ reconstruct=decode_cached if cached else decode
+ r=z-reconstruct(buf);arr=list(struct.unpack('<80I',buf[4:]))
  for h in range(5):
   edits=0
   for i in (range(80) if h%2==0 else reversed(range(80))):
    w=arr[i]
-   f,a=basis(w)
+   f,a=get(w)
    rem=r+f*a
-   v=improve(w,rem)
+   v=improve(w,rem,(f,a))
    if v==w:continue
-   g,c=basis(v);rn=rem-g*c
+   g,c=get(v);rn=rem-g*c
    if np.sum(rn*rn)<np.sum(r*r):
     r=rn;arr[i]=v;edits+=1
   if not edits:break
  b=buf[:4]+struct.pack('<80I',*arr)
- assert abs(z-r-decode(b)).max()<1e-7
+ assert abs(z-r-reconstruct(b)).max()<1e-7
  return b

@@ -2,6 +2,7 @@
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -53,7 +54,7 @@ def ptx(cache):
 def cells(h):
     return ((h[3]+SIDE-1)//SIDE)*((h[4]+SIDE-1)//SIDE)
 
-def catalog(reader,progress):
+def catalog(reader,progress,sizes=None):
     count,end=base.footer(reader)
     entries=[]
     seen=set()
@@ -65,7 +66,15 @@ def catalog(reader,progress):
                      h[6]==128 and reader.tell()+h[7]<=end,'Catalogue Z3 incompatible')
         seen.add(h[1:3])
         entries.append((at,h))
-        reader.seek(h[7],1)
+        if sizes is not None:
+            # The archive size is known before the search. The label streams
+            # are copied unchanged, the height stream has a fixed budget.
+            pages=((h[3]+127)//128)*((h[4]+127)//128)
+            index=pages*base.ENTRY.size
+            base.require(index<=h[7],'Index Z3 incomplet')
+            labels=sum(e[2] for e in base.ENTRY.iter_unpack(reader.read(index)))
+            sizes.append(RECORD.size+324*cells(h)+index+pages+labels+base.HEADER.size)
+        reader.seek(at+base.HEADER.size+h[7])
         if i%360==0:progress('RESUME',i,count,reader.tell(),end)
     base.require(reader.tell()==end,'Fin du catalogue Z3 invalide')
     return entries,end
@@ -123,17 +132,25 @@ def degree(job,h,data,encoder,report):
                 f.seek(pos);break
             output.extend(data[:324])
         f.truncate()
-        for y in range(0,h[4],SIDE):
-            for x in range(0,h[3],SIDE):
-                block=(y//SIDE)*((h[3]+SIDE-1)//SIDE)+x//SIDE
-                if block*324<len(output):continue
-                tick=lambda:report(block)
+        first=len(output)//324
+        nx=(h[3]+SIDE-1)//SIDE
+        def grids():
+            for block in range(first,count):
+                row,col=divmod(block,nx)
+                y,x=row*SIDE,col*SIDE
+                yield z[y:y+SIDE,x:x+SIDE]
+        def tick():report(len(output)//324)
+        def single():
+            for grid in grids():
                 tick()
-                packet=encoder.fit(z[y:y+SIDE,x:x+SIDE],tick)
-                base.require(len(packet)==324,'Courbes324 : bloc incomplet')
-                f.write(PACKET.pack(packet,zlib.crc32(packet)))
-                f.flush()
-                output.extend(packet)
+                yield encoder.fit(grid,tick)
+        packets=encoder.many(grids(),tick) if hasattr(encoder,'many') else single()
+        for packet in packets:
+            base.require(len(packet)==324,'Courbes324 : bloc incomplet')
+            f.write(PACKET.pack(packet,zlib.crc32(packet)))
+            f.flush()
+            output.extend(packet)
+            if hasattr(encoder,'many'):tick()
         sync(f)
     base.require(len(output)==324*count,'Grille de relief incomplète')
     return output,cover
@@ -162,8 +179,28 @@ def finish(out,entries,offsets,progress):
     out.write(base.END.pack(b'W50READY',len(entries),out.tell()))
     sync(out)
 
+def inherit(partial,signature):
+    # Only 565516 wrote the compatible packet format. Its worker must have
+    # released the job lock. Resume validates every CRC again before appending.
+    old=partial.parent.parent/'565516034be42c906293dbddcb33a7c906c22953'
+    if not old.is_dir():return
+    with base.owner(old,'worker') as idle:
+        if not idle:return
+        token=old/'courbes.source'
+        if not token.is_file() or token.read_text('ascii')!=signature:return
+        if not (old/'output.part').is_file():return
+        for name in ('output.part','degree.part'):
+            src=old/name
+            if src.is_file():
+                temp=partial.with_name(name+'.import')
+                shutil.copyfile(src,temp)
+                temp.replace(partial.with_name(name))
+
 def bake(reader,partial,progress,encoder):
-    entries,end=catalog(reader,progress)
+    sizes=[]
+    entries,end=catalog(reader,progress,sizes)
+    final_size=FIRST+sum(sizes)+wd.DIRECTORY.size+base.END.size
+    total=sum(cells(h) for _,h in entries)
     job=partial.parent
     source=hashlib.sha256()
     for _,h in entries:source.update(base.HEADER.pack(*h))
@@ -171,25 +208,33 @@ def bake(reader,partial,progress,encoder):
     if not token.is_file() or token.read_text('ascii')!=source.hexdigest():
         partial.write_bytes(b'')
         (job/'degree.part').unlink(missing_ok=True)
+        if not token.is_file():inherit(partial,source.hexdigest())
         base.publish(token,source.hexdigest())
     count=len(entries)
     offsets=[]
     with partial.open('r+b' if partial.exists() else 'w+b') as out:
         done=resume(out,entries,offsets,progress)
+        completed=sum(cells(h) for _,h in entries[:done])
         for i in range(done,count):
             pos,h=entries[i]
             reader.seek(pos)
             header,data=base.read_tile(reader,base.Z3,end)
             base.require(h==header,'Source Z3 modifiée')
             def report(j):
-                progress('PACK',i,count,pos+(base.HEADER.size+h[7])*j//cells(h),end)
+                progress('PACK',i,count,completed+j,total,
+                         dict(final_size=final_size,block=j,blocks=cells(h),
+                              gpu=getattr(getattr(encoder,'device',None),'name',None),
+                              validating=not getattr(encoder,'checked',True)))
             heights,labels=degree(job,h,data,encoder,report)
             offsets.append(out.tell()-wd.PREFIX.size)
             out.write(crc_record(h,heights,labels));out.write(heights);out.write(labels)
             sync(out)
             (job/'degree.part').unlink(missing_ok=True)
-            progress('PACK',i+1,count,reader.tell(),end)
+            completed+=cells(h)
+            progress('PACK',i+1,count,completed,total,dict(final_size=final_size,
+                     gpu=getattr(getattr(encoder,'device',None),'name',None)))
         finish(out,entries,offsets,progress)
+        base.require(out.tell()==final_size,'Taille Courbes324 incohérente')
 
 def build(reader,partial,progress):
     libraries(partial.parent)

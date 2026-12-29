@@ -48,6 +48,56 @@ def registry(root,header):
 def git(root,*args):
     return subprocess.check_output(['git',*args],cwd=root,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
 
+# Loading previously completed archives remains possible. Only production is retired.
+OLD_COURBES='565516034be42c906293dbddcb33a7c906c22953'
+
+def retired(name,tree):
+    return (name=='snake' or (name=='cables' and tree==RETIRED_C1) or
+            (name=='courbes324' and tree==OLD_COURBES))
+
+def stop_old_window(root,ticket):
+    # Pre-cancellation versions have a blocking Tk pause and no stop event.
+    # Match the exact command emitted by launch, including checkout and ticket.
+    # Hold a handle before verifying its command line to avoid PID reuse.
+    command=r"""
+$ErrorActionPreference='Stop'
+$tail=$env:OASIS_RETIRED_WORKER
+Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" | ForEach-Object {
+    $row=$_
+    if ($row.CommandLine -and $row.CommandLine.EndsWith($tail,[StringComparison]::OrdinalIgnoreCase)) {
+        $worker=Get-Process -Id $row.ProcessId -ErrorAction SilentlyContinue
+        if ($worker) {
+            try {
+                $handle=$worker.Handle
+                $now=Get-CimInstance Win32_Process -Filter "ProcessId=$($worker.Id)"
+                if ($now -and $now.CommandLine -eq $row.CommandLine -and !$worker.HasExited) {
+                    $worker.Kill()
+                    $worker.WaitForExit()
+                }
+            } finally { $worker.Dispose() }
+        }
+    }
+}
+"""
+    tail=' '+subprocess.list2cmdline(['-E','-u',str((root/'tools/world50_jobs.py').resolve()),
+                                    'variant',ticket.name])
+    subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',command],
+                   check=True,creationflags=FLAGS,env=dict(os.environ,OASIS_RETIRED_WORKER=tail))
+
+def cancel_retired(root,cache):
+    # Only the old tickets and their UI flags. Never touch terrain or checkpoints.
+    for ticket in list(cache.glob('variant-*.pending')):
+        match=re.fullmatch(r'variant-([a-z0-9_-]+)-([0-9a-f]{40})\.pending',ticket.name)
+        if not match or match[1] not in ('snake','courbes324') or not retired(*match.groups()):continue
+        job=cache/'jobs'/match[1]/match[2]
+        if job.is_dir():
+            with base.owner(job,'worker') as idle:
+                if not idle and os.name=='nt':stop_old_window(root,ticket)
+            with base.owner(job,'worker') as stopped:
+                base.require(stopped,'Ancienne génération encore active : '+ticket.name)
+        ticket.unlink(missing_ok=True)
+        ticket.with_suffix('.status').unlink(missing_ok=True)
+
 def history(root,problems=None):
     """One recipe per distinct Git tree, including commits skipped between builds."""
     seen=set()
@@ -59,9 +109,7 @@ def history(root,problems=None):
             kind,tree=meta.split()[1:]
             name=path.removeprefix(RECIPES)
             if kind!='tree' or not re.fullmatch('[a-z0-9][a-z0-9_-]*',name):continue
-            # The old block-mean experiment must never run alongside native Snake.
-            # Leave its files and all unrelated archived versions in place.
-            if name=='cables' and tree==RETIRED_C1:continue
+            if retired(name,tree):continue
             if (name,tree) in seen:continue
             seen.add((name,tree))
             # A team opts in explicitly. Ignore unfinished directories and documentation.
@@ -91,6 +139,7 @@ def plan(root,cache):
     recipes=list(history(root,problems))
     with base.owner(cache,'catalogue') as acquired:
         if not acquired:return
+        cancel_retired(root,cache)
         base.publish(cache/'catalogue-errors.log','\n'.join(problems))
         for item in recipes:
             job,result,ticket=locations(cache,item)
@@ -181,7 +230,7 @@ def make(root,cache,item,checkpoint,post):
     size=source.stat().st_size
     status=ticket.with_suffix('.status')
     last,phase=0.,None
-    def progress(stage,n,count,pos,total):
+    def progress(stage,n,count,pos,total,details=None):
         nonlocal phase,last
         checkpoint()
         base.require(stage in ('RESUME','PACK','CHECK') and 0<=pos<=total and total>0
@@ -192,7 +241,7 @@ def make(root,cache,item,checkpoint,post):
         used=partial.stat().st_size if partial.exists() else 0
         base.publish(status,f'{stage} {pos} {total} {size} {used}\n')
         post(dict(stage=stage,done=n,total=count,position=pos,limit=total,
-                  original=size,spatial=used,free=shutil.disk_usage(cache).free))
+                  original=size,spatial=used,free=shutil.disk_usage(cache).free,details=details))
     # Never import a program from the directory of discovered terrain files.
     # Regenerate the archive from the trusted Git tree before executing it.
     code=git(root,'archive','--format=zip',item['tree'])
@@ -220,6 +269,7 @@ def finish(result,ticket,size):
     ticket.unlink(missing_ok=True)
 
 def run(root,cache,item):
+    if retired(item['team'],item['tree']):return
     job,result,ticket=locations(cache,item)
     with base.owner(job,'worker') as acquired:
         if not acquired or not ticket.is_file():return
@@ -241,6 +291,8 @@ def launch(cache,*args):
             stdin=subprocess.DEVNULL,stdout=log,stderr=log,close_fds=True,creationflags=FLAGS)
 
 def resume(root,cache):
+    with base.owner(cache,'catalogue') as acquired:
+        if acquired:cancel_retired(root,cache)
     child=None
     if (cache/'spatial.pending').is_file():
         # Keep the original converter and its existing pause/lock protocol intact.
@@ -267,7 +319,11 @@ def resume(root,cache):
 if __name__=='__main__':
     root,cache=base.ROOT,base.CACHE
     mode=sys.argv[1]
-    if mode=='codecs':
+    if mode=='cancel-retired':
+        if cache.is_dir():
+            with base.owner(cache,'catalogue') as acquired:
+                if acquired:cancel_retired(root,cache)
+    elif mode=='codecs':
         registry(root,Path(sys.argv[2]))
     elif mode=='prepare':
         cache.mkdir(parents=True,exist_ok=True)
@@ -283,5 +339,5 @@ if __name__=='__main__':
         sys.exit(base.worker(cache))
     elif mode=='variant':
         # Tickets only signal intent. Names, paths and code come from committed recipes.
-        item=next(i for i in history(root) if locations(cache,i)[2].name==sys.argv[2])
-        sys.exit(run(root,cache,item))
+        item=next((i for i in history(root) if locations(cache,i)[2].name==sys.argv[2]),None)
+        if item:sys.exit(run(root,cache,item))

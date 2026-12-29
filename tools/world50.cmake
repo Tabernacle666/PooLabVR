@@ -1,5 +1,7 @@
 # Extract the pinned NVIDIA distribution wheels as ZIPs. No local Toolkit
 # or CUDA build customization is needed on the Windows build host.
+execute_process(COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" cancel-retired
+    COMMAND_ERROR_IS_FATAL ANY)
 function(world50_sdk name url sha)
     set(folder "${CMAKE_BINARY_DIR}/world50-sdk/${name}-${sha}")
     if(NOT EXISTS "${folder}/complete")
@@ -53,13 +55,10 @@ execute_process(COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" codecs
 add_library(World50Spatial SHARED tools/World50SpatialPack.cpp)
 target_include_directories(World50Spatial PRIVATE src/core)
 set_target_properties(World50Spatial PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-add_library(World50Snake SHARED tools/world50_variants/snake/bake.cpp)
-target_include_directories(World50Snake PRIVATE src/core)
 add_custom_target(World50Bake
     ${W50_DEPLOY}
-    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_variants/snake/build.py" "$<TARGET_FILE:World50Snake>" "${CMAKE_SOURCE_DIR}/.oasis-local/world50"
     COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_variants/courbes324/prepare.py"
         "${W50_RTC}/nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll" "${CMAKE_SOURCE_DIR}/.oasis-local/world50"
     COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" prepare "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Spatial>"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    DEPENDS OASIS World50Spatial World50Snake VERBATIM)
+    DEPENDS OASIS World50Spatial VERBATIM)
