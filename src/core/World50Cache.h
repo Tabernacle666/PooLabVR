@@ -32,12 +32,16 @@ inline WorldGlobalDecoder FindGlobalDecoder(const void*){return nullptr;}
 }
 #endif
 namespace OASIS {
+struct WorldCachePage : WorldPixels {
+    std::unique_ptr<float[]> precise;
+    float Elevation(unsigned i)const{return precise?precise[i]:float(height[i]);}
+};
 class World50Cache {
     WorldDecoder decoder_{};
     WorldGlobalDecoder global_{};
     WorldDictionary dictionary_;
     bool globalPlacements_{};
-    using Pixels=std::shared_ptr<WorldPixels>;
+    using Pixels=std::shared_ptr<WorldCachePage>;
     using Order=std::list<uint64_t>;
     struct Item {Pixels pixels;Order::iterator position;};
     struct Shard {
@@ -79,7 +83,7 @@ public:
         global_=decoder;dictionary_=dictionary;globalPlacements_=placements;
     }
     static constexpr size_t Entry=12;
-    const WorldPixels& Get(const uint8_t* index,size_t length,unsigned w,unsigned h,unsigned x,unsigned y,
+    const WorldCachePage& Get(const uint8_t* index,size_t length,unsigned w,unsigned h,unsigned x,unsigned y,
                            bool pyramid,bool spatial,uint64_t firstBlock,int lat,int lon){
         const unsigned nx=(w+WorldBlock-1)/WorldBlock,ny=(h+WorldBlock-1)/WorldBlock;
         const unsigned bx=x/WorldBlock,by=y/WorldBlock;
@@ -126,9 +130,9 @@ public:
             }
             const unsigned width=std::min(WorldBlock,w-bx*WorldBlock);
             const unsigned height=std::min(WorldBlock,h-by*WorldBlock);
-            pixels.reset(new WorldPixels);
+            pixels.reset(new WorldCachePage);
             if(global_){
-                const WorldBlockContext context{dictionary_,key,lat,lon,w,h,bx,by,globalPlacements_};
+                const WorldBlockContext context{dictionary_,key,lat,lon,w,h,bx,by,globalPlacements_,&pixels->precise};
                 std::lock_guard extension(extensionLock_);
                 global_(context,data,a,b,width,height,*pixels);
             }else if(decoder_){

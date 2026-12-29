@@ -85,8 +85,8 @@ public:
         bool pyramid{},spatial{};
         Lean::Entry* variant{};
         uint64_t firstBlock{};
-        const WorldPixels& Block(unsigned x,unsigned y)const{
-            static const WorldPixels fallback{};
+        const WorldCachePage& Block(unsigned x,unsigned y)const{
+            static const WorldCachePage fallback{};
             if(variant&&variant->failed)return fallback;
             try{return cache->Get(biomes,bytes,w,h,x,y,pyramid,spatial,firstBlock,int(south),int(west));}
             catch(const std::exception&){
@@ -104,7 +104,7 @@ public:
             return Block(x,y).cover[Local(x,y)];
         }
         float Z(int i,int j)const{
-            if(cache)return float(Block(i,j).height[Local(i,j)]);
+            if(cache)return Block(i,j).Elevation(Local(i,j));
             return float(Read<int16_t>(biomes+size_t(w)*h+2*(size_t(j)*w+i)));
         }
         // WorldCover labels don't encode river submasks.
@@ -207,6 +207,7 @@ public:
         if(!std::memcmp(file_.bytes,"OASW50N1",8))return LoadSnake(variant,reference,stop);
         cache_.SetDecoder(FindDecoder(file_.bytes));
         LoadCompressed(ignored,maximum,true,stop);
+        if(!std::memcmp(file_.bytes,"W50DICT1OASW50R4",16))variant.name="COURBES324";
         if(hydro_){
             if(!reference)throw std::runtime_error("Missing H1 navigation source");
             variant.world=reference;

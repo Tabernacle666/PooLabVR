@@ -58,6 +58,8 @@ target_include_directories(World50Snake PRIVATE src/core)
 add_custom_target(World50Bake
     ${W50_DEPLOY}
     COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_variants/snake/build.py" "$<TARGET_FILE:World50Snake>" "${CMAKE_SOURCE_DIR}/.oasis-local/world50"
+    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_variants/courbes324/prepare.py"
+        "${W50_RTC}/nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll" "${CMAKE_SOURCE_DIR}/.oasis-local/world50"
     COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" prepare "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Spatial>"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     DEPENDS OASIS World50Spatial World50Snake VERBATIM)

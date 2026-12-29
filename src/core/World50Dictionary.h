@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+#include <memory>
 #include <stdexcept>
 
 namespace OASIS {
@@ -26,6 +27,8 @@ struct WorldBlockContext {
     int latitude,longitude; // integer southwest tile corner
     unsigned tileWidth,tileHeight,blockX,blockY; // block coordinates, not pixels
     bool globalPlacements;
+    // Optional cache-owned sub-metre results. Legacy decoders keep their int16 pages.
+    std::unique_ptr<float[]>* precise{};
 };
 using WorldGlobalDecoder=void(*)(const WorldBlockContext&,const uint8_t*,unsigned,unsigned,
                                  unsigned,unsigned,WorldPixels&);
