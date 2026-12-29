@@ -150,7 +150,7 @@ public:
     }
     ~LeanWorld(){
         reader_.request_stop();if(reader_.joinable())reader_.join();
-        Lean::state.enabled=false;Lean::state.current=nullptr;
+        Lean::state.enabled=false;Lean::state.current=nullptr;Lean::state.cables=nullptr;
     }
     const EarthWorld50& Current(const EarthWorld50& empty)const{
         const auto* map=Lean::state.current.load();

@@ -997,7 +997,8 @@ float Halton(uint32_t index,uint32_t base){
         // Frame-slot upload is read directly by the vertex shader. Reuse the
         // allocation only after that frame's queues have retired (Prepare).
         // There is no copy/compute synchronization or resident instance here.
-        const bool drawSoilSpray=coreSceneWork&&!soilSpray.empty();
+        PrepareReliefCables(f,xr);
+        const bool drawSoilSpray=!f.cableOwner&&coreSceneWork&&!soilSpray.empty();
         if(drawSoilSpray){
             if(soilSpray.size()>UINT32_MAX/64u)Fail("Soil spray draw address space");
             const uint32_t count=uint32_t(soilSpray.size());
@@ -3413,7 +3414,7 @@ float Halton(uint32_t index,uint32_t base){
             if(dlssPresented)TransitionDlssOutputs(l,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-            if(drawDebris){
+            if(drawDebris&&!f.cableOwner){
                 timeDirectPass(l,DirectGpuPass::DebrisDraw);
                 l->SetPipelineState(debrisDrawPSO.Get());
                 l->ExecuteIndirect(debrisDrawSignature.Get(),1,debris.drawArgs.Get(),0,nullptr,0);
@@ -3638,7 +3639,8 @@ float Halton(uint32_t index,uint32_t base){
                     timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Present);
                     if(cutStageNode!=UINT32_MAX)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::CutLocal);
                     if(lampSnapshotReadNode!=UINT32_MAX)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::CutSnapshot);
-                    if(drawDebris)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::DebrisUpdate)|DirectGpuPassBit(DirectGpuPass::DebrisDraw);
+                    if(drawDebris)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::DebrisUpdate);
+                    if(drawDebris&&!f.cableOwner)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::DebrisDraw);
                     if(solarSamplesActive)timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::SolarVisibility);
                     if(coreSceneWork){
                         timer.directPassMask|=DirectGpuPassBit(DirectGpuPass::Opaque)|DirectGpuPassBit(DirectGpuPass::OpaqueTail);

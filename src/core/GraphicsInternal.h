@@ -285,6 +285,7 @@ namespace graphics_internal {
 
 }
 using namespace graphics_internal;
+struct ReliefCables;
 struct Graphics::Impl : GpuDomainServices {
     std::vector<ComPtr<ID3D12Resource>> xrColorTargets;
     OutputSurface outputSurface;
@@ -509,7 +510,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     // Sphere relief caches and distance-dependent representations removed.
     // All live geometry is rendered through the native MG2/mesh pipeline.
     uint32_t nativeSphere{0u};
-    ComPtr<ID3D12PipelineState> scenePSO,sceneDirectPSO,cutScenePSO,cutSceneDirectPSO,cutDepthPSO,cutShadowPSO,transparentPSO,transparentDirectPSO,depthPSO,depthSeedPSO,rasterOcclusionPSO,shadowPSO,presentPSO,dlssPresentPSO,cullPSO,depthResolvePSO,hizPSO,clusterCountPSO,clusterOffsetsPSO,clusterFillPSO,
+    ComPtr<ID3D12PipelineState> scenePSO,sceneDirectPSO,cutScenePSO,cutSceneDirectPSO,cutDepthPSO,cutShadowPSO,transparentPSO,transparentDirectPSO,depthPSO,depthSeedPSO,rasterOcclusionPSO,shadowPSO,presentPSO,cablePSO,dlssPresentPSO,cullPSO,depthResolvePSO,hizPSO,clusterCountPSO,clusterOffsetsPSO,clusterFillPSO,
         lightBvhPartialPSO,lightBvhBoundsPSO,lightBvhMortonPSO,
         lightBvhSortPSO,lightBvhLeavesPSO,lightBvhParentsPSO,roomProbesPSO,
         denoisePSO,mergeReflectionPSO,deformPSO,deformBoundsPSO,hotDataPSO,rayBuildPSO,batchOpaquePSO,rayMapFillPSO,residentBatchPSO,tileBatchMarkPSO,tileBatchScanPSO,tileBatchOffsetScanPSO,tileBatchOffsetFinalizePSO,tileBatchEmitPSO;
@@ -1026,6 +1027,11 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     static constexpr uint32_t CutDiagnosticStride=80u;
     struct Frame {
         ComPtr<ID3D12Resource> soilSprayUpload;
+        const ReliefCables* cableOwner{};
+        ComPtr<ID3D12Resource> cableUpload;
+        DescriptorHandle cableSRV;
+        D3D12_GPU_VIRTUAL_ADDRESS cableViews{};
+        std::vector<std::pair<uint32_t,uint32_t>> cableRanges;
         DescriptorHandle soilSpraySRV;
         uint32_t soilSprayCapacity{};
         Forest::FrameWork continentalWork;
@@ -1348,6 +1354,7 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
     void CollectOrganicSample(Frame&);
     void DrawOrganicSample(ID3D12GraphicsCommandList7*,Frame&,const XRFrame&);
     void RenderOrganicTube(XRFrame&);
+    void PrepareReliefCables(Frame&,const XRFrame&);
     struct PresentComposite {
         uint32_t dlssStatus{};
         bool blendReflection{},useDlss{};

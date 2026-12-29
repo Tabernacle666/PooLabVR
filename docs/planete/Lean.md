@@ -12,6 +12,34 @@ Lancer **Planète Lean** dans Intégration avec le parcours habituel de compilat
 
 La liste défile sur trois lignes. Le compteur donne la position dans la liste entière. La ligne encadrée est active et la flèche signale une demande en attente. Le panneau de droite donne la taille de la version choisie et le gain par rapport à la référence, sols compris. Une valeur négative indique une archive plus grosse. Une erreur de décodage isole la version concernée et ramène le joueur sur Legacy. Les blocs lus sont cumulés depuis le démarrage et comptent les décodages hors cache.
 
+## CABLES · crêtes et creux
+
+Après **Pull → Compiler**, Lean lance la fabrication de `world50-cables.gpu` en arrière-plan dès que la référence locale est disponible. On peut jouer pendant la fabrication. Après vérification, **CABLES** suivi de six caractères apparaît dans le même sélecteur. Avec le globe en main, appuyer sur **A** pour y passer. **LB / RB** fonctionnent aussi. Le poignet affiche le nombre de segments et **VECTEURS**. La taille du réseau seul ne mesure pas la compression du terrain.
+
+La vue montre la sphère de rayon 6 371 km sur fond noir, avec les mains et le poignet. Les crêtes vont du gris au blanc, les creux du bleu au turquoise. Une branche qui collecte davantage de stations devient plus lumineuse. Le diamètre apparent sert à la lecture. Il ne donne aucune largeur de rivière. Les deux yeux partagent le même réseau et gardent leurs propres projections. La surface Z3 reste disponible pour les déplacements, les contacts et le retour au terrain. La vue remplace la composition finale, les travaux de simulation et de préparation de la scène continuent.
+
+### Échelle et provenance
+
+Le producteur relit le Z3 sans modifier la référence ni Spatial. Une station regroupe les observations terrestres d'une maille. Le nombre de mailles par degré reprend le nombre de rangées de blocs source, soit 18. Le pas nord-sud vaut donc environ **6,18 km**. Le pas est-ouest varie avec la latitude. Les échantillons à altitude nulle marqués eau ou sans couverture sont écartés. Cette convention peut aussi écarter de l'eau intérieure au niveau zéro. Les zones absentes restent vides. Une interruption conserve les degrés vérifiés dans `stations.part`. Le tracé global se refait après la réduction.
+
+On suit la plus forte descente métrique parmi les huit voisins, puis on recommence sur les hauteurs inversées. Un plateau est relié à ses sorties connues. Une cuvette fermée peut rester fermée. Un départ de ligne demande un extremum transversal confirmé sur deux stations adjacentes ou la réunion de deux branches étayées. Le tracé rejoint ensuite la terminaison. Un creux peut être sec. Les observations de couverture d'eau sont conservées séparément. Cette échelle ne permet ni un inventaire exhaustif des cours d'eau ni une mesure de la berge locale.
+
+### Contrat vectoriel C1
+
+L'enveloppe globale `W50DICT1` porte la signature `OASW50C1`. Son contenu commence par `CABLES01`, le nombre de stations par degré et la taille d'un segment, les deux en uint32 petit-boutiste. Chaque enregistrement de 32 octets suit le format Python `<IIIf6hbbBB`.
+
+| Donnée | Usage |
+| --- | --- |
+| Deux clés de station | Origine et destination orientées. La clé vaut `y × (360 × grille) + x`, à partir du nord-ouest. Chaque station est au centre de sa maille. |
+| Nombre de stations collectées | Importance relative, distincte d'une aire physique ou d'un débit |
+| Pas transversal en mètres | Espacement des cinq échantillons, de gauche à droite dans le sens du segment |
+| Six altitudes en mètres | Cinq hauteurs en travers dont le centre donne l'origine, puis hauteur de destination |
+| Polarité | +1 sur la montée vers les cimes, −1 sur la descente vers les creux |
+| Forme | 0 pour une courbe, ±1 ou ±2 pour la rupture la plus proche ou la plus éloignée du côté signé, 127 pour un profil incomplet |
+| Ordre et eau | Ordre de Strahler et fraction de couverture en eau de la station codée sur un octet |
+
+La forme minimise l'erreur quadratique entre un profil continu et deux paliers. Le signe du côté est positif à droite dans le sens de parcours. `ReliefCables::Arc::TransverseHeight` évalue cette coupe en mètres autour du centre. Un profil incomplet ou une distance hors de la coupe ne produit aucune hauteur. Le lecteur relie chaque segment dessiné à son enregistrement via `profileForSegment`. Le lissage horizontal des stations intermédiaires laisse les confluences, les extrémités et les altitudes en place. Le maillage entre lignes reste à construire.
+
 ## Retrouver les versions
 
 Les Pull conservent leur fonctionnement habituel. La prochaine compilation de Lean parcourt les recettes déclarées dans l’historique local de la branche, y compris les révisions intermédiaires du premier parent. Chaque contenu distinct du répertoire d’une équipe est identifié par son empreinte Git. Une modification du jeu en dehors de ce répertoire ne déclenche aucune nouvelle fabrication de cette variante.

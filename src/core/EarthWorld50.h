@@ -26,11 +26,13 @@
 #endif
 
 #include "World50Cache.h"
+#include "ReliefCables.h"
 namespace OASIS {
 // One immutable mapping. The OS pages in only the regions touched by the atlas.
 // A build publishes its locator only after the archive footer is committed.
 class EarthWorld50 {
     World50Cache cache_;
+    std::unique_ptr<ReliefCables> cables_;
     struct Mapping {
         const uint8_t* bytes{};
         size_t length{};
@@ -165,6 +167,13 @@ public:
         if(file_.length<56||!Supports(file_.bytes))throw std::runtime_error("Lean World50 format");
         cache_.SetDecoder(FindDecoder(file_.bytes));
         LoadCompressed(ignored,maximum,true,stop);
+        if(cables_){
+            if(!reference)throw std::runtime_error("Missing C1 navigation source");
+            // Do not route physics or a single height query through the vector file.
+            variant.world=reference;
+            variant.cables=cables_.get();
+            variant.segments=uint32_t(cables_->segments.size());
+        }
         for(size_t i=0;i<tiles_.size();++i){
             auto& t=tiles_[i];
             if(reference){
@@ -193,7 +202,8 @@ public:
             auto decoder=FindGlobalDecoder(tag);
             const auto size=Read<uint64_t>(start+16);
             const auto flags=Read<uint32_t>(start+24);
-            if(!decoder||flags>1||!size||size>limit-32)
+            const bool cables=progress&&flags==1&&!std::memcmp(tag,"OASW50C1",8);
+            if((!decoder&&!cables)||flags>1||!size||size>limit-32)
                 throw std::runtime_error("Invalid World50 dictionary header");
             placements=flags==1;
             uint32_t crc=0;
@@ -206,7 +216,9 @@ public:
             }
             if(World50CRC(start,28,crc)!=Read<uint32_t>(start+28))
                 throw std::runtime_error("World50 dictionary CRC mismatch");
-            cache_.SetGlobal(decoder,WorldDictionary(std::span<const uint8_t>(start+32,size_t(size))),placements);
+            const std::span<const uint8_t> bytes(start+32,size_t(size));
+            if(cables)cables_=std::make_unique<ReliefCables>(bytes,stop);
+            else cache_.SetGlobal(decoder,WorldDictionary(bytes),placements);
             pos=32+size_t(size);
         }
         tiles_.resize(180*360);

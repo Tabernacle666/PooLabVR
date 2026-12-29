@@ -117,7 +117,17 @@ def check_candidate(source,path,progress,root=base.ROOT):
             limit=end-wd.DIRECTORY.size
             magic,placements=wd.read_dictionary(f,limit,lambda done,size:
                 progress('CHECK',0,count,wd.PREFIX.size+done,end))
-            base.require(magic in [n.encode() for n in codecs(root,'global')],'Décodeur global absent')
+            if magic==b'OASW50C1':
+                # Diagnostic geometry has no terrain decoder or local placements.
+                tail=f.tell()
+                f.seek(wd.PREFIX.size)
+                prefix=f.read(16)
+                grid=(base.ROWS+base.SIDE-1)//base.SIDE
+                base.require(placements and prefix==b'CABLES01'+grid.to_bytes(4,'little')+(32).to_bytes(4,'little')
+                             and tail>=f.tell() and (tail-f.tell())%32==0,'Réseau C1 invalide')
+                f.seek(tail)
+            else:
+                base.require(magic in [n.encode() for n in codecs(root,'global')],'Décodeur global absent')
         else:
             limit=end
             f.seek(0)

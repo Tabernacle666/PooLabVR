@@ -53,8 +53,11 @@ execute_process(COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" codecs
 add_library(World50Spatial SHARED tools/World50SpatialPack.cpp)
 target_include_directories(World50Spatial PRIVATE src/core)
 set_target_properties(World50Spatial PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_library(World50Cables SHARED tools/world50_variants/cables/bake.cpp)
+target_include_directories(World50Cables PRIVATE src/core)
 add_custom_target(World50Bake
     ${W50_DEPLOY}
+    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_variants/cables/build.py" "$<TARGET_FILE:World50Cables>" "${CMAKE_SOURCE_DIR}/.oasis-local/world50"
     COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" prepare "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Spatial>"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    DEPENDS OASIS World50Spatial VERBATIM)
+    DEPENDS OASIS World50Spatial World50Cables VERBATIM)

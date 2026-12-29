@@ -1,4 +1,6 @@
 #include "GraphicsInternal.h"
+#include "LeanStatus.h"
+#include "ReliefCables.h"
 #include <cwchar>
 
 namespace OASIS {
@@ -78,6 +80,70 @@ namespace OASIS {
         historyReady=false;dlss.historyReady=false;solarHistoryValid=false;
         ++frameNumber;active=nullptr;xr.submitted=true;
     }
+    // Prepare outside the recording callbacks, as for the other frame-slot SRVs.
+    // One immutable allocation may be referenced by several in-flight frames.
+    void Graphics::Impl::PrepareReliefCables(Frame& f,const XRFrame& xr){
+        const auto* net=Lean::state.cables.load();
+        f.cableRanges.clear();
+        if(!net||net->segments.empty()){
+            if(f.cableSRV.Valid())ReleaseDescriptor(f.cableSRV);
+            f.cableOwner=net;f.cableUpload.Reset();return;
+        }
+        if(f.cableOwner!=net){
+            f.cableUpload.Reset();
+            for(const auto& other:frames)if(other.cableOwner==net){
+                f.cableUpload=other.cableUpload;break;
+            }
+            if(!f.cableUpload){
+                const size_t bytes=net->segments.size()*sizeof(ReliefCables::Segment);
+                f.cableUpload=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
+                void* data{};const D3D12_RANGE empty{0,0};
+                Hr(f.cableUpload->Map(0,&empty,&data),"relief network");
+                std::memcpy(data,net->segments.data(),bytes);
+                const D3D12_RANGE written{0,bytes};f.cableUpload->Unmap(0,&written);
+            }
+            f.cableSRV=Srv(f.cableUpload.Get(),uint32_t(net->segments.size()),sizeof(ReliefCables::Segment),f.cableSRV);
+            f.cableOwner=net;
+        }
+        struct alignas(256) Views {
+            XMFLOAT4X4 vp[MaxViews];
+            XMFLOAT4 eye[MaxViews],screen[MaxViews];
+        } v{};
+        static_assert(MaxViews==4);
+        const float zn=xr.input.SceneNearZ(),zf=xr.input.SceneFarZ();
+        WorldPoint eyes[MaxViews]{};
+        double distances[MaxViews]{};
+        const double r2=net->floorRadius*net->floorRadius;
+        for(uint32_t i=0;i<xr.viewCount;++i){
+            const auto p=xr.eyes[i];
+            const auto e=(xr.worldEyesValid?xr.worldEyes[i]:WorldPoint{p.x,p.y,p.z})-Planet{}.center;
+            eyes[i]=e;distances[i]=e.Length();
+            auto vp=XMLoadFloat4x4(&xr.vp[i]);
+            vp.r[3]=XMVectorSet(0,0,zn*zf/(zf-zn),0);
+            XMStoreFloat4x4(&v.vp[i],vp);
+            v.eye[i]={float(e.x),float(e.y),float(e.z),float(std::sqrt(std::max(0.,EarthGeo::Dot(e,e)-r2)))};
+            const auto rect=xr.presentRects[i].extent;
+            const bool cropped=!outputSurface.desktop&&rect.width>0;
+            v.screen[i]={.5f*(cropped?float(rect.width):float(width)),.5f*(cropped?float(rect.height):float(height)),
+                         zn,float(net->floorRadius)};
+        }
+        const auto offset=Reserve(f,sizeof(v),256);
+        std::memcpy(f.uploadGeneration->mapped+offset,&v,sizeof(v));
+        f.cableViews=f.uploadGeneration->resource->GetGPUVirtualAddress()+offset;
+        // A whole degree outside both eyes' horizons can be skipped together.
+        // Merge adjacent spans. The shader handles individual horizon crossings.
+        for(const auto& bin:net->packets){
+            bool visible=false;
+            for(uint32_t i=0;i<xr.viewCount&&!visible;++i)
+                visible=EarthGeo::Dot(eyes[i],bin.center)+bin.radius*distances[i]+
+                        v.eye[i].w*bin.tangent>=r2;
+            if(!visible)continue;
+            auto& ranges=f.cableRanges;
+            if(!ranges.empty()&&ranges.back().first+ranges.back().second==bin.first)
+                ranges.back().second+=bin.count;
+            else ranges.emplace_back(bin.first,bin.count);
+        }
+    }
     void Graphics::Impl::DrawPresentComposite(ID3D12GraphicsCommandList7* l,Frame& f,const XRFrame& xr,
                                               const uint32_t (&params)[4],const PresentComposite& options){
         const auto target=Rtv(xrRTV[xr.color]),ds=Dsv(xrDSV[xr.depth]);
@@ -114,7 +180,24 @@ namespace OASIS {
         l->SetGraphicsRoot32BitConstant(1,options.blendReflection?1u:0u,3);
         l->SetGraphicsRoot32BitConstant(1,options.dlssStatus,4);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        // The present stage always composites the native 3D frame.
+        if(f.cableOwner&&xr.input.organicTubeMode!=2u){
+            if(outputSurface.desktop||xr.presentRects[0].extent.width<=0){
+                const float black[]{0.f,0.f,0.f,1.f};
+                l->ClearRenderTargetView(target,black,0,nullptr);
+                l->ClearDepthStencilView(ds,D3D12_CLEAR_FLAG_DEPTH,0.f,0,0,nullptr);
+            }
+            if(f.cableRanges.empty())return;
+            l->SetPipelineState(cablePSO.Get());
+            l->SetGraphicsRootConstantBufferView(0,f.cableViews);
+            l->SetGraphicsRoot32BitConstant(1,Physical(f.cableSRV),0);
+            l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+            for(auto [first,count]:f.cableRanges){
+                l->SetGraphicsRoot32BitConstant(1,first,1);
+                l->DrawInstanced(4,count,0,0);
+            }
+            l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            return;
+        }
         if(xr.input.organicTubeMode==2u){DrawOrganicSample(l,f,xr);return;}
         l->SetPipelineState(options.useDlss?dlssPresentPSO.Get():presentPSO.Get());
         l->DrawInstanced(3,1,0,0);

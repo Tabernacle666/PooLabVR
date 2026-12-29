@@ -5,13 +5,15 @@
 #include <string>
 #include <vector>
 
-namespace OASIS {class EarthWorld50;}
+namespace OASIS {class EarthWorld50;struct ReliefCables;}
 namespace OASIS::Lean {
 enum Stage {Waiting, Missing, Copy, Pack, Check, Ready, Error};
 struct Entry {
     std::string name;
     uint64_t bytes{};
     const EarthWorld50* world{};
+    const ReliefCables* cables{};
+    uint32_t segments{};
     std::atomic<bool> failed{};
     Entry(std::string label,uint64_t size,const EarthWorld50* atlas):
         name(std::move(label)),bytes(size),world(atlas){}
@@ -26,8 +28,9 @@ struct Status {
     // Snapshots are append-only. No shared_ptr lookup on the terrain sampling path.
     std::atomic<std::shared_ptr<const List>> catalog{};
     std::atomic<const EarthWorld50*> current{};
+    std::atomic<const ReliefCables*> cables{};
     void Reset(){
-        enabled=false;current=nullptr;active=0;wanted=0;refreshing=false;errors=0;
+        enabled=false;current=nullptr;cables=nullptr;active=0;wanted=0;refreshing=false;errors=0;
         phase=Waiting;indexing=0;blocks=0;packed=0;done=0;total=0;original=0;spatial=0;
         auto list=std::make_shared<List>();
         list->push_back(std::make_shared<Entry>("LEGACY 5500 M",0,nullptr));
@@ -53,6 +56,7 @@ struct Status {
             wanted=0;return false;
         }
         current=(*list)[index]->world;
+        cables=(*list)[index]->cables;
         active=index;return true;
     }
     void Reject(Entry& entry){

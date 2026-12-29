@@ -184,6 +184,17 @@ void DiagnosticLine(const char*) noexcept;
         const D3D12_PIPELINE_STATE_STREAM_DESC presentDesc{sizeof(present),&present};
         const auto fullscreenHash=Hash(vs);
         presentPSO=Pipeline(L"present_rect",presentDesc,Hash(tone,fullscreenHash));
+        {
+            auto net=present;
+            const auto a=Shader(L"ReliefCableVertex"),b=Shader(L"ReliefCablePixel");
+            net.vs.data={a.data(),a.size()};net.ps.data={b.data(),b.size()};
+            net.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
+            auto& layer=net.blend.data.RenderTarget[0];
+            layer.BlendEnable=TRUE;layer.DestBlend=D3D12_BLEND_ONE;
+            layer.BlendOp=D3D12_BLEND_OP_MAX;layer.BlendOpAlpha=D3D12_BLEND_OP_MAX;
+            const D3D12_PIPELINE_STATE_STREAM_DESC desc{sizeof(net),&net};
+            cablePSO=Pipeline(L"relief_cables",desc,Hash(b,Hash(a)));
+        }
         if(organicTubeEnabled){
             const auto aperture=Shader(L"OrganicTubePortal"),interior=Shader(L"OrganicTubeInside");
             present.ps.data={aperture.data(),aperture.size()};
@@ -760,6 +771,7 @@ void DiagnosticLine(const char*) noexcept;
         roomProbeWideRevision=roomProbeAllCellsRevision=roomProbeNonresidentRevision=0;
         for(auto& f:frames){
             release(f.ptlasCentersSRV);f.ptlasCenters.Reset();f.ptlasOrigins.clear();
+            release(f.cableSRV);f.cableUpload.Reset();f.cableOwner=nullptr;f.cableRanges.clear();
             release(f.soilSpraySRV);f.soilSprayUpload.Reset();f.soilSprayCapacity=0;
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;
             release(f.opticalStatsUAV);resetResource(f.opticalStats);f.opticalStatsReadback.Reset();
