@@ -100,42 +100,23 @@ def handoff(root):
     saved=[original/name for name in ('recipe.zip','output.part','degree.part','prisme.source','paused')]
     saved.append(previous/'output.part')
     for f in saved:f.write_bytes(f.name.encode())
-    j.cancel_retired(root,cache)
-    assert running.exists() and pending.exists() and not r4pending.exists()
-    assert j.retired('prisme',j.ORIGINAL_P4) and j.retired('courbes324',j.CURRENT_R4)
-    assert j.retired('prisme',j.PARALLEL_P4)
-    # A worker for the previous executable locks the original directory.
-    # Simulate the failed stop without terminating any real process.
     with s.owner(original,'worker') as acquired,patch.object(j,'stop_old_window'):
         assert acquired
-        pending.unlink()
-        try:j.plan(root,cache)
+        try:j.cancel_retired(root,cache)
         except ValueError:pass
-        else:raise AssertionError('handoff ignored the shared worker lock')
-        assert running.exists()
-    pending.touch()
-    j.plan(root,cache)
-    assert not running.exists() and not running.with_suffix('.status').exists()
-    assert not pending.exists() and not r4pending.exists()
-    item,=j.history(root)
-    job,path,ticket=j.locations(cache,item)
-    assert job==original and path==result and ticket!=pending
-    assert [ticket]==list(cache.glob('variant-*.pending'))
-    assert all(f.read_bytes()==f.name.encode() for f in saved)
-    assert (job/j.archive_name(item)).is_file() and j.archive_name(item)!='recipe.zip'
-    with s.owner(job,'worker') as acquired,patch.object(j,'launch') as launch:
-        assert acquired
-        j.resume(root,cache)
-        launch.assert_not_called()
-    with patch.object(j,'launch') as launch:
-        j.resume(root,cache)
-        launch.assert_called_once_with(cache,'variant',ticket.name)
-    ticket.unlink()
+        else:raise AssertionError('retirement ignored the shared worker lock')
+        assert running.exists() and pending.exists()
     result.parent.mkdir(parents=True)
-    result.write_bytes(b'existing completed P4')
+    result.write_bytes(b'obsolete P4')
+    sentinel=result.with_name('keep.me')
+    sentinel.touch()
     j.plan(root,cache)
-    assert not list(cache.glob('variant-*.pending')) and result.read_bytes()==b'existing completed P4'
-    print('R4 stopped, P4 handoff, pause, old checkpoints, single worker and completed archive OK')
+    assert not original.exists() and not result.exists() and sentinel.is_file()
+    assert not list(cache.glob('variant-*.pending'))
+    assert not running.with_suffix('.status').exists()
+    assert saved[-1].read_bytes()==b'output.part' and (cache/'world50.gpu').exists()
+    assert not list(j.history(root))
+    print('Prisme stopped, shared slot erased, other variants and source intact')
 
 if __name__=='__main__':
     with TemporaryDirectory() as tmp:handoff(Path(tmp))

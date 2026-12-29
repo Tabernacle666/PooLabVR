@@ -64,7 +64,7 @@ PARALLEL_P4='a6c3b4fc9094eb29c73ac132f1e804fb02872e10'
 
 def retired(name,tree):
     return ((name=='strates' and tree==RETIRED_STRATES) or name=='snake' or (name=='cables' and tree==RETIRED_C1) or
-            (name=='prisme' and tree in (ORIGINAL_P4,PARALLEL_P4)) or
+            name=='prisme' or
             (name=='courbes324' and tree in (OLD_COURBES,PRE_GRAPH_COURBES,TRANSPOSED_COURBES,
                                             FULL_SCAN_COURBES,CURRENT_R4)))
 
@@ -98,17 +98,13 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" 
                    check=True,creationflags=FLAGS,env=dict(os.environ,OASIS_RETIRED_WORKER=tail))
 
 def cancel_retired(root,cache,handoff=False):
-    # Only the old tickets and their UI flags. Never touch terrain or checkpoints.
+    from prism_retire import retire
+    retire(root,cache,stop_old_window)
     obsolete={}
     for ticket in list(cache.glob('variant-*.pending')):
         match=re.fullmatch(r'variant-([a-z0-9_-]+)-([0-9a-f]{40})\.pending',ticket.name)
-        if not match or match[1] not in ('snake','courbes324','strates','prisme') or not retired(*match.groups()):continue
-        # Leave the old P4 worker computing until the replacement has built
-        # and its libraries and recipe are on disk. No checkpoint copy.
-        if match[1]=='prisme' and not handoff:continue
-        # The parallel recipe has its own ticket, but the live lock,
-        # partial packets and pause flag still belong to the original slot.
-        slot=ORIGINAL_P4 if match[1]=='prisme' else match[2]
+        if not match or match[1] not in ('snake','courbes324','strates') or not retired(*match.groups()):continue
+        slot=match[2]
         job=cache/'jobs'/match[1]/slot
         obsolete.setdefault(job,[]).append(ticket)
     for job,tickets in obsolete.items():
