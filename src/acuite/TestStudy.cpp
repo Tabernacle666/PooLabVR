@@ -1,109 +1,80 @@
-// Standalone C++20 tests. Never linked into the VR program.
+// C++20, portable tests. Never linked into the headset executable.
 #include "Visibility.h"
 #include <cassert>
 #include <iostream>
-#include <cstring>
 #include <set>
 using namespace Relief;
-
-void geometry(){
-    static_assert(sizeof(Vertex)==28);
-    float extent=0,lowest=90;
-    for(int patch=0;patch<questions;++patch){
-        Trial t{};t.patch=patch;
-        for(auto kind:{Dictionary,Edges,Same}){
-            double error=0;t.kind=kind;
-            for(int n:{64,40,24,12,6,2,0}){
-                if(kind!=Dictionary&&n)continue;
-                t.preserve=n;
-                Pair p(t);
-                assert(std::isfinite(p.normalMax)&&p.normalMax>=p.normalRms);
-                assert(p.peak>=p.rms);
-                assert((p.rms==0)==(kind==Same));
-                if(kind==Dictionary){
-                    assert(p.code>=0&&p.code<248&&p.rms>=error);error=p.rms;
-                    int identical=0;
-                    for(int i=0;i<121;++i)identical+=p.ref[i]==p.alt[i];
-                    assert(identical>=40+n);
-                }
-                for(int j=0;j<=10;++j)for(int i=0;i<=10;++i)
-                    if(!i||!j||i==10||j==10)assert(p.ref[11*j+i]==p.alt[11*j+i]);
-                if(n!=0)continue;
-                for(t.track=covers;t.track<tracks;++t.track){
-                    Scene a(p.ref,t,p.base()),b(p.alt,t,p.base());
-                    assert(a.mesh.size()==b.mesh.size());
-                    if(kind==Same)assert(!std::memcmp(a.mesh.data(),b.mesh.data(),a.mesh.size()*sizeof(Vertex)));
-                    for(size_t i=0;i<a.mesh.size();++i){
-                        const auto u=a.mesh[i],v=b.mesh[i];
-                        assert(u.p.x==v.p.x&&u.p.z==v.p.z&&u.flex==v.flex);
-                    }
-                    for(t.view=0;t.view<rounds;t.view+=2){
-                        float angle=float(pi*t.angle()/180);
-                        float half=0;
-                        for(auto scene:{&a,&b})for(auto& v:scene->mesh)
-                            half=std::max(half,halfWidth(t,v));
-                        float offset=half+float(pi/180);
-                        for(auto scene:{&a,&b})for(auto& v:scene->mesh){
-                            float z=t.distance()+v.p.z*cosf(angle)-v.p.y*sinf(angle);
-                            float y=v.p.z*sinf(angle)+v.p.y*cosf(angle);
-                            float depth=z*cosf(offset)-fabsf(v.p.x)*sinf(offset);
-                            assert(depth>0&&atan2f(fabsf(v.p.x),z)<offset);
-                            lowest=std::min(lowest,4+atan2f(y,depth)*float(180/pi));
-                        }
-                        extent=std::max(extent,(half+offset)*float(180/pi));
-                    }
-                }
-            }
-        }
-    }
-    assert(extent<40&&lowest>-90);
-    std::cout<<"Nominal lateral extent "<<extent<<" deg, lowest elevation "<<lowest<<" deg\n";
-}
-void protocol(unsigned seed,int reply){
-    Study s(seed);
-    int nearTrials=0,dual=0;
-    int count[tracks][rounds]{},nulls[covers]{},probes[tracks]{},reversed[2]{};
-    std::set<int> used;
-    std::mt19937 rng(seed);
-    for(int i=0;i<questions;++i){
-        auto z=s.next();assert(z);Trial t=*z;
-        assert(t.patch>=0&&t.patch<questions&&used.insert(t.patch).second);
-        ++count[t.track][t.view];
-        nearTrials+=t.distance()==12;dual+=t.side();
-        assert(!t.side()||t.distance()==30);
-        nulls[t.cover()]+=t.kind==Same;
-        probes[t.track]+=t.probe;reversed[t.side()]+=t.reverse;
-        if(t.probe)assert(t.shared());
-        if(i)assert(s.log.back().trial.cover()!=t.cover());
-        Answer a{t};a.reply=reply?Reply(reply):Reply(1+rng()%3);
-        if(seed==1&&reply==No){
-            visibility(a,1080);
-            assert(a.exposed>0&&a.exposed<=100);
-            assert(t.cover()?a.exposed<100:a.exposed==100);
-            assert(a.exposedError>=0&&a.exposedError<=100*Pair(t).peak+.001);
-            if(t.kind==Same)assert(a.exposedError<.001);
-        }
-        s.log.push_back(a);
-        if(seed<3){
-            s.log.pop_back();auto again=s.next();
-            assert(again&&again->patch==t.patch&&again->kind==t.kind&&again->preserve==t.preserve);
-            s.log.push_back(a);
-        }
-    }
-    assert(nearTrials==6&&dual==12);
-    assert(!s.next()&&used.size()==questions);
-    for(auto& row:count)for(int n:row)assert(n==1);
-    for(int n:nulls)assert(n==1);
-    for(int n:probes)assert(n==1);
-    for(int n:reversed)assert(n==6);
-    if(seed==1){
-        auto txt=s.report(true);
-        assert(txt.find("24/24")!=std::string::npos);
-        if(reply==No)std::cout<<txt.substr(0,890)<<"\n";
-    }
-}
 int main(){
-    geometry();
-    for(unsigned seed=0;seed<125;++seed)for(int reply=0;reply<=3;++reply)protocol(seed,reply);
+    static_assert(sizeof(Vertex)==28);
+    std::set<std::string> places;
+    for(auto& s:sites)places.insert(s.name);
+    assert(places.size()==24);
+    for(unsigned seed=0;seed<500;++seed){
+        Study study(seed);
+        std::set<int> seen;
+        float clip=study.farPlane();
+        int mix[tracks][2]{},controls[3]{},angle[tracks]{};
+        float anchor[tracks]{};
+        while(auto opt=study.next()){
+            Trial t=*opt;auto& s=sites[t.patch];Pair p(t);
+            assert(seen.insert(t.patch).second);
+            ++mix[t.track()][t.side()];angle[t.track()]+=t.angle()==42;
+            assert(t.distance()>0&&t.distance()+width<clip);
+            if(!t.band()){++controls[t.material()];assert(p.ref==p.alt);}
+            else assert(s.before>s.after&&p.visibleRms>0);
+            if(!t.slot())anchor[t.track()]=t.range;
+            if(t.slot()<2)assert(t.range==anchor[t.track()]&&p.peak==t.band()&&p.rms<=1.5&&p.normalRms<=3.2&&s.mode==2);
+            double peak=0;
+            for(int y=0;y<11;++y)for(int x=0;x<11;++x){
+                float delta=p.alt[y*11+x]-p.ref[y*11+x];
+                if(!x||!y||x==10||y==10)assert(delta==0);
+                if(x>first&&x<last&&y>first&&y<last)peak=std::max(peak,std::abs(double(delta)));
+            }
+            assert(peak==p.peak);
+            Answer a{t};a.reply=!t.band()?No:Reply(1+seed%3);
+            if(seed==0){
+                Scene ref(p.ref,t),alt(p.alt,t);
+                assert(ref.mesh.size()==alt.mesh.size()&&ref.treeCount==alt.treeCount);
+                assert(bool(ref.treeCount)==bool(t.cover()));
+                float bound=0;
+                for(size_t i=0;i<ref.mesh.size();++i){
+                    auto u=ref.mesh[i],v=alt.mesh[i];
+                    assert(u.p.x==v.p.x&&u.p.z==v.p.z&&u.flex==v.flex);
+                    assert(std::isfinite(u.c.x+v.c.x));
+                    bound=std::max({bound,halfWidth(t,u),halfWidth(t,v)});
+                }
+                if(t.side())assert(2*(bound*180/pi+1)<45);
+                visibility(a,982.481f);
+                std::cout<<t.patch<<" d="<<t.range<<" angle="<<t.angle()<<" band="<<t.band()<<" arc="<<p.arc(t)
+                         <<" field="<<bound*180/pi<<" trees="<<ref.treeCount<<" triangles="<<ref.mesh.size()/3<<" visible="<<a.exposed<<std::endl;
+                assert(a.exposed>0&&a.exposed<=100);
+                if(!t.cover())assert(a.exposed==100);
+            }
+            study.log.push_back(a);
+            auto next=study.next();study.log.pop_back();assert(study.next()->patch==t.patch);
+            study.log.push_back(a);assert(bool(study.next())==bool(next));
+            if(next)assert(study.next()->range==next->range);
+        }
+        assert(seen.size()==questions);
+        for(int k=0;k<6;++k)assert(mix[k][0]==2&&mix[k][1]==2&&angle[k]==2);
+        for(int k:controls)assert(k==1);
+        auto report=study.report(true);
+        assert(report.find("3/3")!=std::string::npos);
+        if(!seed)std::cout<<report;
+        if(seed==1){
+            for(auto& a:study.log)if(!a.trial.band())a.reply=Yes;
+            assert(study.report(true).find("fausses alertes")!=std::string::npos);
+        }
+    }
+    Study mixed(839760406);
+    while(auto t=mixed.next()){
+        Answer a{*t};
+        a.reply=!t->band()||t->band()==4?No:t->band()==5?Unsure:Yes;
+        mixed.log.push_back(a);
+    }
+    auto text=mixed.report(true);
+    assert(text.find("4 m   B 6 · X 0 · A 0")!=std::string::npos);
+    assert(text.find("5 m   B 0 · X 6 · A 0")!=std::string::npos);
+    assert(text.find("sortie de l'invisible")!=std::string::npos);
     std::cout<<"500 sessions OK\n";
 }

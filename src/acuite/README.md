@@ -1,39 +1,37 @@
-# Perception du relief • Séance de 24 questions
+# Acuité VR · World50 Clever · protocole 3
 
-Dans Intégration, installer ou mettre à jour **Acuité**, compiler puis jouer en VR. La voix québécoise fictive est intégrée à l’exécutable et utilise la sortie audio par défaut. Le casque et les manettes passent par le cœur OpenXR d’OASIS. La comparaison utilise une scène D3D12 légère. L’atelier ne lit ni ne modifie la planète lossless et peut fonctionner pendant sa fabrication.
+Dans Intégration, mettre à jour **Acuité**, compiler, puis jouer en VR. La branche utilise le cœur OpenXR, les entrées, le son et le rendu léger de l’atelier. La séance embarque ses reliefs. Elle ne consulte ni la planète en cours de fabrication ni le réseau.
 
-## Dans le casque
+## Pendant la séance
 
-Regarde devant toi, puis appuie sur A. Compare la **forme du sol**. Le vent dans les herbes peut continuer même si la forme est identique. Le rythme est libre.
-
-- **Côte à côte** présente les deux versions en même temps. Chacune est orientée vers le siège avec le même angle et à la même distance.
-- **Alternance** bascule toutes les 1,5 secondes entre les deux versions, au même emplacement. Les réponses sont activées après le premier changement.
-- Les terrains ont tout le champ pendant six secondes. Le panneau de confirmation apparaît ensuite au centre. Tu peux répondre pendant la comparaison pour passer directement au panneau. La voix guide les deux premières rencontres avec chaque mode puis revient à la demande.
+Regarde la forme du sol. Choisis **B** si tu ne vois aucun changement, **X** si tu le vois mais qu’il est sans importance, **A** s’il compte pour toi. La voix française existante guide la comparaison. Les libellés à l’écran précisent les trois réponses.
 
 | Action | Manette PC | Touch |
 |---|---|---|
-| Oui, non, j’hésite | A, B, X | A, B, X |
+| Commencer | A | A |
+| Marquant, invisible, négligeable | A, B, X | A, B, X |
 | Revoir et réécouter | Y | Y |
-| Valider et avancer | Droite ou RB | Clic du manche droit |
+| Valider | Droite ou RB | Clic du manche droit |
 | Revenir et corriger | Gauche ou LB | Clic du manche gauche |
 | Pause | Start | Menu gauche |
 | Pendant la pause | A reprendre, X recentrer, B finir | Idem |
 
-Chaque validation remplace le bilan provisoire dans `.oasis-local/acuite-*.txt`. Le retour annule la dernière validation et recalcule la suite. La fin ouvre le bilan complet ou partiel, sans transmission automatique. Une nouvelle séance réutilise les 24 parcelles du protocole 2 en réassignant les conditions et l’ordre.
+Chaque validation sauvegarde le bilan dans `.oasis-local/acuite-*.txt`. Le retour rétablit la comparaison précédente. Le fichier s’ouvre à la fin, sans transmission automatique. Le panneau de réponse conserve sa position et sa phase distincte de la présentation.
 
-## Ce que l’on teste
+## Mesure
 
-Les 24 parcelles de 10 × 10 m sont distinctes de celles du protocole 1. Terrains.h contient les sources USGS 3DEP, les coordonnées UTM du premier échantillon au nord-ouest et les hauteurs relatives en mm au pas de 1 m. Les régions sont l’Utah, la Californie et le Vermont. Les 31 motifs communs résultent d’un regroupement k-means de 11 774 résidus normalisés, hors parcelles d’essai et voisines immédiates. La sélection couvre huit niveaux de rugosité par région.
+La seule décision étudiée est le remplacement de l’intérieur d’un carré de 500 m. Deux reconstructions de première passe sont possibles, interpolation de Coons ou interpolation complétée par neuf motifs de 3 × 3 avec décalages locaux. Les 40 points extérieurs restent exacts. Aucune fusion de carrés. Le casque présente une fenêtre centrale de 200 m à l’échelle 1:1. Elle contient le maximum de l’écart pour chaque essai modifié. Le test ne qualifie pas les parties hors champ.
 
-Chaque milieu (sol nu, herbe irrégulière, sous-bois) est vu sous deux inclinaisons (16 et 42 degrés). À chaque angle et dans chaque milieu, une alternance à 12 m, une à 30 m et deux paires simultanées à 30 m utilisent des parcelles différentes. Les comparaisons entre modes se font à 30 m. À 12 m, une paire entière de 10 × 10 m de chaque côté demanderait un large mouvement de tête. Les 12 questions par mode équilibrent la place de la référence. Trois paires identiques, une par milieu, contrôlent les fausses détections. Chaque autre paire compare un relevé à une reconstruction qui conserve ses 40 points de bord.
+Le protocole croise neige, boue et terre sèche avec sol découvert ou feuillus MED et herbe moyenne. Les matériaux sont assignés expérimentalement, indépendamment du biome d’origine. Les deux versions de chaque scène reçoivent les mêmes positions horizontales des plantes, le même pigment et le même éclairage. La scène légère reprend les teintes de la planète, la loi de densité MED, les règles de compétition et les proportions des feuillus. Les couronnes distantes et les touffes d’herbe utilisent une géométrie simplifiée. Pas de conifères, de sous-étage additionnel, de solveur de sol ni de rendu complet du jeu. Une différence de comportement selon le matériau reste à confirmer dans le moteur complet.
 
-- Les bords seuls fournissent un premier modèle de surface par interpolation transfinie.
-- Le dictionnaire ajoute un motif partagé, une symétrie du carré et un gain signé. De 0 à 64 des 81 hauteurs intérieures peuvent rester à leur valeur exacte pour corriger les plus gros écarts.
-- Dans chaque combinaison de milieu et de présentation, au moins un essai impose zéro correction intérieure. Les autres choisissent la reconstruction la plus proche des deux indices visés, en minimisant le plus grand écart logarithmique sur les changements de normales et la projection angulaire de l’erreur verticale.
-- Le premier bilan sert à positionner les essais initiaux, plus difficiles à distinguer sur le sol nu. Un non augmente la différence recherchée et un oui la réduit. Une hésitation recentre le prochain essai sur une difficulté comparable. Une fois les deux réponses franches rencontrées, la cible est la moyenne géométrique des deux observations les plus récentes de signes opposés. Les paires identiques restent hors de ce calcul.
+- Douze essais comparent, pour chaque contexte, deux reliefs différents admis à 4 et 5 m de pic, à angle, distance et mode identiques. Les deux modèles utilisent neuf motifs. Les autres contraintes sont 1,50 m RMS vertical et 3,2° RMS sur les normales.
+- Neuf sondes couvrent des écarts plus faibles, la sensibilité à l’orientation, l’erreur répartie et des écarts plus forts. La distance s’adapte aux réponses précédentes du même contexte. Les cibles angulaires proviennent des essais 5, 20, 16 et 18, 3, 6 du protocole 2. Les limites de cadrage sont indépendantes du panneau. Le bilan indique la projection obtenue.
+- Trois témoins identiques vérifient les faux positifs. Les réponses X et B restent distinctes. Un résultat inversé entre deux exemples impose de vérifier l’effet de la forme locale. Aucun seuil n’est appliqué automatiquement au jeu.
 
-Après la séance, une projection CPU estime la fraction du sol laissée visible par les plantes et l’écart vertical RMS sur ces pixels. Elle reprend la position nominale centrée, la focale du premier œil et la phase initiale du vent. Les changements de silhouette, l’animation, les mouvements de tête et la transmission vidéo peuvent aussi contribuer à la détection. Les positions des vues stéréo du casque sont consignées sous forme de plages de distance et d’angle.
+Le TXT distingue les octets associés aux exemples de la courbe cumulée du corpus. Un gain marginal de la courbe se mesure à partir de la ligne précédente. Le coût inclut mode et résidus ou références et décalages, sans les bordures communes, matériaux, index global ni dictionnaire partagé. Les 53 917 blocs proviennent de 56 destinations de test, avec 56 autres pour le dictionnaire. Ce corpus de destinations ne représente pas toutes les terres. Les 24 essais ne suffisent pas à certifier une compression globale, la répétition des formes, la physique ou le drainage.
 
-Le TXT sélectionne les cas de mutualisation intégrale à revérifier. Une non-détection isolée ne définit aucun seuil universel. Le prochain contrôle en environnement complet devra inclure les contacts, la déformation et l’eau. Aucune économie de stockage n’est déduite de la seule fraction de réponses négatives.
+## Reproduction hors ligne
 
-TestStudy.cpp et Report.cpp constituent le test portable C++20. Il vérifie les bordures, la géométrie appariée, le cadrage nominal, l’estimation de visibilité, la navigation et la répartition des questions sur 500 séances.
+Les données de `Pivot.h` sont des extraits transformés du Copernicus DEM GLO-30 et d’ESA WorldCover 2021 v200 déjà échantillonnés par OASIS Visites. Pour reconstruire la sélection en développement seulement, utiliser `python tools/select_pivot.py <visit-cache>` depuis la racine avec NumPy et SciPy. Le script utilise les fichiers nommés par coordonnées, au pas de 50 m, exclut les blocs incomplets ou majoritairement aquatiques, et bloque tout changement sur le bâti, l’eau, les milieux humides, les mangroves et leur voisinage immédiat. Le dictionnaire est appris sur les lieux pairs du catalogue trié. Pour les autres lieux, les candidats sont classés selon la proximité aux médianes de leur groupe pour l’écart cadré, les normales, le dénivelé et les octets gagnés. La sélection exclut les doublons géographiques par destination.
+
+Pour le test portable, compiler `TestStudy.cpp` et `Report.cpp` ensemble en C++20 sans NDEBUG. Les contrôles couvrent les 24 géométries, le cadrage, les 500 séances simulées, le retour arrière et le bilan.

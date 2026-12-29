@@ -82,7 +82,7 @@ struct Panel {
         box(-40,-40,w+80,h+80,ink);
         line(title,0,13,w,54,cream);line(sub,0,92,w,40,mint);
         if(choices){
-            const wchar_t* names[]={L"A   Oui",L"B   Non",L"X   J’hésite",L"Y   Répéter"};
+            const wchar_t* names[]={L"A   Oui",L"B   Non",L"X   Négligeable",L"Y   Répéter"};
             const int ids[]={Yes,No,Unsure,Pending};
             for(int i=0;i<4;i++){
                 bool hot=selected&&ids[i]==selected;int l=40+366*i;
@@ -191,7 +191,7 @@ struct Renderer {
         spread=0;
         Pair pair(t);
         for(int j=0;j<2;++j){
-            Scene scene((j!=0)!=t.reverse?pair.alt:pair.ref,t,pair.base());
+            Scene scene((j!=0)!=t.reverse?pair.alt:pair.ref,t);
             if(t.side())for(auto& vertex:scene.mesh)
                 spread=std::max(spread,halfWidth(t,vertex)+XMConvertToRadians(1));
             sizes[j]=unsigned(scene.mesh.size());

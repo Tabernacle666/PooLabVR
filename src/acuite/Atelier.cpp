@@ -98,12 +98,12 @@ struct Session {
         if(!dirty||stage==Compare)return;
         dirty=false;
         auto count=std::to_wstring(study.log.size());
-        if(stage==Welcome)r.art.paint(L"Perception du relief   ·   24 paysages",L"Côte à côte ou en alternance, vois-tu une différence ?",
+        if(stage==Welcome)r.art.paint(L"Clever   ·   24 paysages   ·   passe 1",L"B  Invisible      X  Visible sans importance      A  Marquant",
             L"A  Commencer    ·    Menu  Pause     ·     Y  Réécouter",0,false);
         if(stage==Paused)r.art.paint(L"Pause   ·   "+count+L" réponses",L"A  Continuer      ·      B  Terminer et ouvrir le bilan",
             L"X  Recentrer     ·     Y  Réécouter",0,false);
         if(stage==Thanks)r.art.paint(L"Merci !",count+L" réponses enregistrées",L"Ton bilan va s’ouvrir sur le PC.",0,false);
-        if(stage==Decide)r.art.paint(L"La forme du sol est-elle différente ?",L"Essai "+std::to_wstring(study.log.size()+1)+L" / 24"+
+        if(stage==Decide)r.art.paint(L"La différence de relief compte-t-elle ?",L"Essai "+std::to_wstring(study.log.size()+1)+L" / 24"+
             (current.reply==Pending?L"   ·   Prends ton temps":L"   ·   Suivant pour confirmer"),
             L"← / clic G   Précédent       → / clic D   Suivant       Menu   Pause",current.reply,true);
         r.updatePanel();
@@ -239,13 +239,17 @@ int run(){
     xr.InitializeInstance({"OASIS Perception","OASIS",1},in);
     renderer.init(xr);
     Session session(renderer);
+    const float farPlane=session.study.farPlane();
     auto frame=std::make_unique<OASIS::XRFrame>();
     while(!session.done){
         xr.PollEvents();if(xr.ExitRequested())break;
         if(!xr.Running()){session.suspend();Sleep(10);continue;}
         auto& f=*frame;
         if(!xr.BeginFrame(f))continue;
-        if(f.render)xr.LocateLate(f);
+        if(f.render){
+            f.input.farClipMeters=std::max(f.input.farClipMeters,farPlane);
+            xr.LocateLate(f);
+        }
         if(f.render&&f.tracked&&f.headValid&&xr.AcquireSwapchains(f))session.frame(xr,f,in);
         else session.suspend();
         xr.EndFrame(f);

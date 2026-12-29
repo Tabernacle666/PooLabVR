@@ -6,13 +6,13 @@ namespace Relief {
 // not gaze tracking or an estimate of the headset's optical transfer.
 inline void visibility(Answer& a,float focal){
     if(!(focal>0))return;
-    auto& t=a.trial;Pair pair(t);Scene scene(pair.ref,t,pair.base());
+    auto& t=a.trial;Pair pair(t);Scene scene(pair.ref,t);
     float tilt=float(t.angle()*pi/180),c=cosf(tilt),s=sinf(tilt);
     struct Projected {float x,y,depth,error;};
     struct Pixel {float depth{},error{};bool terrain{},covered{};};
     auto project=[&](Vertex vertex){
         auto p=vertex.p;
-        float error=sample(pair.alt,p.x+5,5-p.z)-p.y;
+        float error=sample(pair.alt,5+p.x/step,5-p.z/step)-p.y;
         // Same wind field as Rendu.h at the first instant of the comparison.
         float w=vertex.flex*(sinf(.88f*p.x+.39f*p.z)+.43f*sinf(p.z*1.9f-p.x));
         p.x+=.16f*w;p.z+=.05f*w;
