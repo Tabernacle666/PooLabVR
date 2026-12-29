@@ -51,9 +51,11 @@ def git(root,*args):
 # Loading previously completed archives remains possible. Only production is retired.
 OLD_COURBES='565516034be42c906293dbddcb33a7c906c22953'
 
+PRE_GRAPH_COURBES='031f49b4506bea69866ad5fe7cad1ae360efcc93'
+
 def retired(name,tree):
     return (name=='snake' or (name=='cables' and tree==RETIRED_C1) or
-            (name=='courbes324' and tree==OLD_COURBES))
+            (name=='courbes324' and tree in (OLD_COURBES,PRE_GRAPH_COURBES)))
 
 def stop_old_window(root,ticket):
     # Pre-cancellation versions have a blocking Tk pause and no stop event.
@@ -236,8 +238,9 @@ def make(root,cache,item,checkpoint,post):
         base.require(stage in ('RESUME','PACK','CHECK') and 0<=pos<=total and total>0
                      and 0<=n<=count and count>0,'Progression invalide')
         now=time.monotonic()
-        if phase==stage and n!=count and now-last<.2:return
-        phase,last=stage,now
+        state=(stage,(details or {}).get('validating'),bool((details or {}).get('gpu')),(details or {}).get('batch'))
+        if phase==state and n!=count and now-last<.2:return
+        phase,last=state,now
         used=partial.stat().st_size if partial.exists() else 0
         base.publish(status,f'{stage} {pos} {total} {size} {used}\n')
         post(dict(stage=stage,done=n,total=count,position=pos,limit=total,

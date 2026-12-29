@@ -150,7 +150,6 @@ def degree(job,h,data,encoder,report):
             f.write(PACKET.pack(packet,zlib.crc32(packet)))
             f.flush()
             output.extend(packet)
-            if hasattr(encoder,'many'):tick()
         sync(f)
     base.require(len(output)==324*count,'Grille de relief incomplète')
     return output,cover
@@ -180,21 +179,23 @@ def finish(out,entries,offsets,progress):
     sync(out)
 
 def inherit(partial,signature):
-    # Only 565516 wrote the compatible packet format. Its worker must have
-    # released the job lock. Resume validates every CRC again before appending.
-    old=partial.parent.parent/'565516034be42c906293dbddcb33a7c906c22953'
-    if not old.is_dir():return
-    with base.owner(old,'worker') as idle:
-        if not idle:return
-        token=old/'courbes.source'
-        if not token.is_file() or token.read_text('ascii')!=signature:return
-        if not (old/'output.part').is_file():return
-        for name in ('output.part','degree.part'):
-            src=old/name
-            if src.is_file():
-                temp=partial.with_name(name+'.import')
-                shutil.copyfile(src,temp)
-                temp.replace(partial.with_name(name))
+    # Both previous recipes wrote the same checksummed streams. Never splice
+    # different checkpoints. Only copy an idle job matching this Z3 source.
+    for key in ('031f49b4506bea69866ad5fe7cad1ae360efcc93','565516034be42c906293dbddcb33a7c906c22953'):
+        old=partial.parent.parent/key
+        if not old.is_dir():continue
+        with base.owner(old,'worker') as idle:
+            if not idle:continue
+            token=old/'courbes.source'
+            if not token.is_file() or token.read_text('ascii')!=signature:continue
+            if not (old/'output.part').is_file():continue
+            for name in ('output.part','degree.part'):
+                src=old/name
+                if src.is_file():
+                    temp=partial.with_name(name+'.import')
+                    shutil.copyfile(src,temp)
+                    temp.replace(partial.with_name(name))
+            return
 
 def bake(reader,partial,progress,encoder):
     sizes=[]
@@ -224,7 +225,7 @@ def bake(reader,partial,progress,encoder):
                 progress('PACK',i,count,completed+j,total,
                          dict(final_size=final_size,block=j,blocks=cells(h),
                               gpu=getattr(getattr(encoder,'device',None),'name',None),
-                              validating=not getattr(encoder,'checked',True)))
+                              batch=getattr(encoder,'running',0),validating=not getattr(encoder,'checked',True)))
             heights,labels=degree(job,h,data,encoder,report)
             offsets.append(out.tell()-wd.PREFIX.size)
             out.write(crc_record(h,heights,labels));out.write(heights);out.write(labels)
@@ -232,7 +233,8 @@ def bake(reader,partial,progress,encoder):
             (job/'degree.part').unlink(missing_ok=True)
             completed+=cells(h)
             progress('PACK',i+1,count,completed,total,dict(final_size=final_size,
-                     gpu=getattr(getattr(encoder,'device',None),'name',None)))
+                     gpu=getattr(getattr(encoder,'device',None),'name',None),
+                     validating=not getattr(encoder,'checked',True)))
         finish(out,entries,offsets,progress)
         base.require(out.tell()==final_size,'Taille Courbes324 incohérente')
 

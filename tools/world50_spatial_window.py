@@ -60,7 +60,9 @@ class SpatialWindow(Window):
         source=m['original']
         size=m['spatial']
         target=self.output or ('world50-spatial.gpu' if size or stage in ('PACK','RESUME') else 'world50.gpu')
-        phase=(stage,target)
+        # Keep the one-time table preparation and reference check out of throughput.
+        details=m.get('details') or {}
+        phase=(stage,target,details.get('validating'))
         n,total=m['done'],m['total']
         position,limit=m['position'],m['limit']
         if phase!=self.phase:
@@ -80,13 +82,12 @@ class SpatialWindow(Window):
         self.count.set(f'{title}    •    {amount}    •    {fraction:.2%}')
         used=position if stage=='COPY' else size if self.output else size or source
         estimate=f'    •    projection {size/fraction/1e9:.2f} Go' if stage=='PACK' and fraction else ''
-        details=m.get('details') or {}
         if 'final_size' in details:
             estimate=f'    •    taille finale {details["final_size"]/1e9:.3f} Go'
         self.storage.set(f'{used/1e9:.3f} Go sur disque{estimate}    •    {m["free"]/1e9:.1f} Go libres')
         duration=elapsed-self.started
         rate=(position-self.origin)/duration if duration>0 else 0
-        if rate>0:
+        if rate>0 and not details.get('validating'):
             self.remaining=(limit-position)/rate
             self.last_update=elapsed
         speed=f'    •    {rate/1e6:.1f} Mo/s' if rate else ''
@@ -100,8 +101,10 @@ class SpatialWindow(Window):
 
         if 'blocks' in details:
             action=f'Tuile {n+1}    •    {details["block"]} / {details["blocks"]} blocs terminés'
-            if details.get('validating') and details.get('gpu'):
-                action+='    •    contrôle initial du laboratoire'
+            if details.get('validating'):
+                action+='    •    '+('contrôle CUDA' if details.get('gpu') else 'préparation CUDA')
+            elif details.get('batch'):
+                action+=f'    •    {details["batch"]} blocs sur GPU'
             self.action.set(action)
 
     def poll(self):

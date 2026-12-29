@@ -33,7 +33,10 @@ def test_jobs(root):
         ticket=cache/f'variant-{t}-{j.OLD_COURBES}.pending'
         ticket.touch()
         ticket.with_suffix('.status').touch()
+    ticket=cache/f'variant-courbes324-{j.PRE_GRAPH_COURBES}.pending'
+    ticket.touch()
     j.plan(root,cache)
+    assert not ticket.exists()
     assert {r['team'] for r in j.history(root)}=={'courbes324','other'}
     assert len(list(cache.glob('*.pending')))==2
     assert not list(cache.glob('variant-snake-*'))
@@ -57,33 +60,61 @@ def test_jobs(root):
 
 def test_pipeline():
     class Device:
-        def submit(self,tr):
-            assert not hasattr(self,'pending')
-            self.pending=tr
-        def receive(self):
-            v=self.pending
-            del self.pending
-            return v
-        def close(self):assert not hasattr(self,'pending')
-    class State:
-        def __init__(self,z):
-            self.tr=self.i=int(z[0,0])
-            self.buf=b''
-        def advance(self,peaks,scale):
-            assert peaks==self.tr
-            self.tr-=1
-            if self.tr==0:self.buf=bytes([self.i])*324
-    def done(st):return st.buf
+        capacity=3
+        def __init__(self,ptx):self.batches=[]
+        def run(self,grids,tick):
+            self.batches.append(len(grids))
+            tick()
+            assert all(g.shape==(144,144) for g in grids)
+            if len(self.batches)==1:
+                assert np.array_equal(grids[0],search.witness())
+                return [search.WITNESS]
+            return [bytes([int(g[0,0])])*324 for g in grids]
+        def close(self):pass
     grids=[np.array([[i,0],[1,0]]) if i else np.zeros((2,2)) for i in (0,4,0,1,3,2,0,6,5,1)]
     encoder=search.Encoder(None)
-    encoder.checked=True
-    encoder.device=Device()
-    encoder.scale=None
-    with patch.object(search,'Pursuit',State),patch.object(search,'complete',done):
+    with patch.object(search,'GPU',Device),patch.object(search,'reference',side_effect=AssertionError):
         out=list(encoder.many(grids,lambda:None))
         assert [o[0] for o in out]==[z[0,0] for z in grids]
         assert all(len(o)==324 for o in out)
+        assert encoder.device.batches==[1,3,3,1]
     encoder.close()
+    with patch.object(search,'GPU') as gpu:
+        gpu.return_value.run.return_value=[bytes(324)]
+        encoder=search.Encoder(None)
+        try:encoder.fit(grids[1],lambda:None)
+        except ArithmeticError:pass
+        else:raise AssertionError('Bad witness accepted')
+        finally:encoder.close()
+
+def test_graph():
+    # Exercise the production submission sequence without a CUDA device.
+    from cuda324 import GPU
+    import ctypes as ct
+    class Queue(GPU):
+        def __init__(self):
+            self.capacity=4
+            self.src,self.words,self.failure='src','output','errors'
+            self.iteration,self.up,self.down='iter','up','down'
+            self.stream=self.completion=None
+            self.calls=[]
+        def copy(self,dst,arr):self.calls.append(('upload',dst,arr.shape))
+        def launch(self,name,x,y=1,z=1,arg=None):self.calls.append((name,x,y,z,arg))
+        def call(self,name,*args):
+            self.calls.append((name,*args))
+            if name=='cuMemcpyDtoH_v2':ct.memset(args[0],0,args[2].value)
+    g=Queue()
+    g.search()
+    assert [a[-1] for a in g.calls if a[0]=='columns']==list(range(81))
+    assert [a[-1] for a in g.calls if a[0]=='rows']==list(range(81))
+    assert g.calls[-1][:2]==('commitWord',4)
+    g.calls.clear()
+    out=g.run([search.witness()]*3,lambda:None)
+    assert len(out)==3 and all(len(a)==324 for a in out)
+    order=[a[0] for a in g.calls]
+    assert order==['upload','startGrids']+['cuGraphLaunch']*80+['residual']+['cuGraphLaunch']*5+[
+        'cuEventRecord','cuEventSynchronize','cuMemcpyDtoH_v2','cuMemcpyDtoH_v2']
+    assert [a[1] for a in g.calls if a[0]=='cuGraphLaunch']==['iter']*80+['up','down','up','down','up']
 
 def test_archive(root):
     path=root/'real'
@@ -109,4 +140,5 @@ if __name__=='__main__':
         test_jobs(Path(d))
         test_archive(Path(d))
         test_pipeline()
+        test_graph()
     print('Retirement, handover, archive size, grid order OK')
