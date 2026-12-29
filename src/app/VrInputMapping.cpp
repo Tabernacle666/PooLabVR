@@ -133,12 +133,12 @@ bool StandardVrInput::SwitchLeanSurface(){
     auto& s=Lean::state;
     if(!s.SwitchPending()||!building_||!anchored_||earthFlight_.Landing())return false;
     const int old=s.active.load(),next=s.wanted.load();
-    if(next==old||!(s.available.load()&(1<<next)))return false;
+    if(next==old)return false;
     const auto head=solarPassage_.WorldHead();
     const auto& body=building_->Territory().Body();
     const bool adjust=(old==0||next==0)&&!EarthInHand()&&!(vehicles_&&vehicles_->Mounted());
     const double before=adjust?EarthFloor(head):0.;
-    s.active=next;
+    if(!s.Activate(next))return false;
     if(adjust){
         const auto after=EarthFloor(head);
         solarPassage_.SetWorldHead(head+body.Up(head)*(after-before));

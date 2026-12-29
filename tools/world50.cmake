@@ -44,11 +44,16 @@ set_target_properties(World50Check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_
 set(W50_DEPLOY
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${W50_NV}/bin/nvcomp64_6.dll" "${W50_NV}/bin/nvcomp_cpu64_6.dll" "$<TARGET_FILE_DIR:OASIS>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${W50_NV}/LICENSE" "$<TARGET_FILE_DIR:OASIS>/nvcomp-LICENSE.txt")
+# Adding a versioned block decoder reconfigures the game, never the launcher.
+file(GLOB W50_CODECS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/core/world50_codecs/*.h")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py")
+execute_process(COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" codecs
+    "${CMAKE_CURRENT_BINARY_DIR}/generated/World50Additional.h" COMMAND_ERROR_IS_FATAL ANY)
 add_library(World50Spatial SHARED tools/World50SpatialPack.cpp)
 target_include_directories(World50Spatial PRIVATE src/core)
 set_target_properties(World50Spatial PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_custom_target(World50Bake
     ${W50_DEPLOY}
-    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_spatial.py" "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Spatial>"
+    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" prepare "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Spatial>"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     DEPENDS OASIS World50Spatial VERBATIM)

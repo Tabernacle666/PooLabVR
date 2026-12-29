@@ -6,9 +6,10 @@ import traceback
 from world50_build import Window, clock
 
 class SpatialWindow(Window):
-    def __init__(self,cache,job):
+    def __init__(self,cache,job,name='Spatial',output=None):
+        self.name,self.output=name,output
         self.cache,self.job=cache,job
-        self.pause_file=cache/'spatial.paused'
+        self.pause_file=cache/('paused' if output else 'spatial.paused')
         self.running=threading.Event()
         self.waiting=threading.Event()
         self.suspended=0.
@@ -16,7 +17,7 @@ class SpatialWindow(Window):
         self.phase=None
         self.remaining=None
         self.last_update=0.
-        super().__init__(None,None,None,full=True,team='Planète Lean  •  Spatial',
+        super().__init__(None,None,None,full=True,team='Planète Lean  •  '+name,
                          destination=cache,initial='Ouverture de World50…')
         self.network.set('Traitement local  •  source de Planète Visites en lecture seule')
         if self.pause_file.exists():
@@ -58,7 +59,7 @@ class SpatialWindow(Window):
         stage=m['stage']
         source=m['original']
         size=m['spatial']
-        target='world50-spatial.gpu' if size or stage in ('PACK','RESUME') else 'world50.gpu'
+        target=self.output or ('world50-spatial.gpu' if size or stage in ('PACK','RESUME') else 'world50.gpu')
         phase=(stage,target)
         n,total=m['done'],m['total']
         position,limit=m['position'],m['limit']
@@ -72,12 +73,12 @@ class SpatialWindow(Window):
             self.destination.set(str(self.cache/target))
         fraction=position/limit if limit else 0
         self.bar.configure(value=100*fraction)
-        title={'COPY':'Copie de World50','PACK':'Fabrication de Spatial',
-               'RESUME':'Relecture des tuiles conservées','CHECK':'Vérification de '+target}[stage]
+        title={'COPY':'Copie de World50','PACK':'Fabrication de '+self.name,
+               'RESUME':'Relecture des tuiles conservées','CHECK':'Vérification de '+self.name if self.output else 'Vérification de '+target}[stage]
         amount=(f'{n/1e9:.2f} / {total/1e9:.2f} Go' if stage=='COPY' else
                 f'{n:,} / {total:,} tuiles'.replace(',',' '))
         self.count.set(f'{title}    •    {amount}    •    {fraction:.2%}')
-        used=position if stage=='COPY' else size or source
+        used=position if stage=='COPY' else size if self.output else size or source
         estimate=f'    •    projection {size/fraction/1e9:.2f} Go' if stage=='PACK' and fraction else ''
         self.storage.set(f'{used/1e9:.3f} Go sur disque{estimate}    •    {m["free"]/1e9:.1f} Go libres')
         duration=elapsed-self.started
@@ -89,7 +90,7 @@ class SpatialWindow(Window):
         self.network.set(f'World50  •  {source/1e9:.3f} Go    •    lecture locale{speed}')
         self.action.set({'COPY':'Lecture partagée  •  original conservé',
                          'RESUME':'Contrôle des tuiles avant reprise',
-                         'PACK':'Compression sans perte  •  comparaison après décodage',
+                         'PACK':('Traitement local de World50' if self.output else 'Compression sans perte  •  comparaison après décodage'),
                          'CHECK':'Contrôle des empreintes avant publication'}[stage])
 
     def poll(self):

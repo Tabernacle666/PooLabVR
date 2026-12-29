@@ -234,9 +234,9 @@ def build(source, cache, dll, report):
     report('READY',count,count,identity[1],lean.stat().st_size)
 
 @contextmanager
-def owner(cache):
+def owner(cache,key='spatial'):
     """A second build or Integration restart must leave the current window alone."""
-    with (cache/'spatial.lock').open('a+b') as lock:
+    with (cache/(key+'.lock')).open('a+b') as lock:
         lock.seek(0)
         try:
             if os.name=='nt':

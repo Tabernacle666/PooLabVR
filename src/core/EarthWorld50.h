@@ -76,13 +76,14 @@ public:
         World50Cache* cache{};
         size_t bytes{};
         bool pyramid{},spatial{};
+        Lean::Entry* variant{};
         const WorldPixels& Block(unsigned x,unsigned y)const{
             static const WorldPixels fallback{};
-            if(Lean::state.failed.load()&(1<<(spatial?2:1)))return fallback;
+            if(variant&&variant->failed)return fallback;
             try{return cache->Get(biomes,bytes,w,h,x,y,pyramid,spatial);}
             catch(const std::exception&){
-                if(!Lean::state.enabled)throw;
-                Lean::state.Reject(spatial?2:1);
+                if(!variant)throw;
+                Lean::state.Reject(*variant);
                 return fallback;
             }
         }
@@ -151,12 +152,25 @@ public:
             pos+=size;
         }
     }
-    void LoadLean(const std::filesystem::path& path,int mode,double& maximum){
+    static bool Supports(const void* header){
+        return !std::memcmp(header,"OASW50Z2",8)||!std::memcmp(header,"OASW50Z3",8)||
+               !std::memcmp(header,"OASW50S1",8)||FindDecoder(header);
+    }
+    void LoadLean(const std::filesystem::path& path,Lean::Entry& variant,double& maximum,
+                  const EarthWorld50* reference){
         uint64_t ignored=0;
         file_.Open(path);
-        if(file_.length<56||std::memcmp(file_.bytes,mode==1?"OASW50Z3":"OASW50S1",8))
-            throw std::runtime_error("Lean World50 format");
+        if(file_.length<56||!Supports(file_.bytes))throw std::runtime_error("Lean World50 format");
+        cache_.SetDecoder(FindDecoder(file_.bytes));
         LoadCompressed(ignored,maximum,true);
+        for(size_t i=0;i<tiles_.size();++i){
+            auto& t=tiles_[i];
+            if(reference){
+                const auto& other=reference->tiles_[i];
+                if(t.w!=other.w||t.h!=other.h)throw std::runtime_error("World50 coverage mismatch");
+            }
+            if(t.biomes)t.variant=&variant;
+        }
     }
     void LoadCompressed(uint64_t& fingerprint,double& maximum,bool progress=false){
         const auto end=file_.length;
@@ -185,7 +199,7 @@ public:
             pos+=36+size_t(length);++count;
             if(progress)Lean::state.indexPercent=int(100*pos/(end-20));
         }
-        if(count!=Read<uint32_t>(footer+8))throw std::runtime_error("World50 count mismatch");
+        if(!count||count!=Read<uint32_t>(footer+8))throw std::runtime_error("World50 count mismatch");
     }
     const Tile* Get(int lat,int lon)const{
         if(Empty()||lat< -90||lat>=90)return nullptr;

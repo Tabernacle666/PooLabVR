@@ -1,4 +1,4 @@
-# Planète Lean · Spatial
+# Planète Lean · Comparaison des variantes World50
 
 Lancer **Planète Lean** dans Intégration avec le parcours habituel de compilation et de jeu VR solo. La Terre démarre en main, sur le globe historique. Le comparateur de surface occupe le premier écran du poignet.
 
@@ -10,15 +10,50 @@ Lancer **Planète Lean** dans Intégration avec le parcours habituel de compilat
 | ORBIT, main droite vide | Maintenir SELECT et incliner le stick horizontalement pour changer de surface. AUX quitte la page ou la rappelle depuis la racine. |
 | Croix directionnelle | Visites et catégories habituelles |
 
-La ligne encadrée indique la surface active. Une flèche indique une demande en attente. Un tiret indique un fichier indisponible. Les compteurs de blocs sont cumulés depuis le démarrage et comptent les décodages hors cache. Le gain correspond au poids complet des fichiers, sols compris. Pendant la conversion le poids Spatial est provisoire. En cas d'erreur de fabrication, consulter `.oasis-local/world50/spatial-error.log` dans le dossier Lean.
+La liste défile sur trois lignes. Le compteur donne la position dans la liste entière. La ligne encadrée est active et la flèche signale une demande en attente. Le panneau de droite donne la taille de la version choisie et le gain par rapport à la référence, sols compris. Une valeur négative indique une archive plus grosse. Une erreur de décodage isole la version concernée et ramène le joueur sur Legacy. Les blocs lus sont cumulés depuis le démarrage et comptent les décodages hors cache.
+
+## Retrouver les versions
+
+Les Pull conservent leur fonctionnement habituel. La prochaine compilation de Lean parcourt les recettes déclarées dans l’historique local de la branche, y compris les révisions intermédiaires du premier parent. Chaque contenu distinct du répertoire d’une équipe est identifié par son empreinte Git. Une modification du jeu en dehors de ce répertoire ne déclenche aucune nouvelle fabrication de cette variante.
+
+Dans `.oasis-local/world50/`, le fichier **catalogue.json** associe les recettes à leur premier commit, leur empreinte et leur sortie prévue. Une entrée au catalogue ne signifie pas que la fabrication est terminée. Les archives prêtes apparaissent au poignet.
+
+| Emplacement | Contenu |
+| --- | --- |
+| `world50.gpu` et `world50-spatial.gpu` | Référence et Spatial historiques, conservées sur place |
+| `jobs/<équipe>/<empreinte>/recipe.zip` | Sources de la recette à cette révision |
+| `jobs/<équipe>/<empreinte>/output.part` | Fabrication inachevée, réservée au producteur |
+| `variants/<équipe>/<empreinte>/<fichier>` | Version publiée, même si une autre version porte exactement le même nom |
+| `catalogue-errors.log` et `jobs/<équipe>/<empreinte>/error.log` | Déclarations invalides et erreurs de fabrication |
+
+Le lecteur surveille aussi le dossier `variants` des dépôts voisins `OASIS-*` sous le même parent. Il ouvre leurs archives sur place en lecture partagée. Aucun programme de ces répertoires de données n’est chargé. Pour une archive fabriquée indépendamment, publier le fichier complet dans `.oasis-local/world50/variants/` par renommage depuis un emplacement de travail extérieur à ce dossier. Chaque version doit avoir un chemin distinct. Les archives ouvertes restent immuables pour toute la séance.
+
+## Contrat pour les équipes
+
+Pour enregistrer une fabrication automatique, livrer dans **Planète Lean** un répertoire autonome `tools/world50_variants/<équipe>/`. L’identifiant utilise les minuscules ASCII, chiffres, tirets et traits de soulignement. Le fichier `recipe.json` engage la fabrication de la révision. Le publier avec `build.py` quand la recette est prête. Un exemple de déclaration est `{"output":"relief.delta"}`. L’extension est libre. Le code du répertoire est exécuté comme du code de compilation approuvé, y compris les versions intermédiaires. Conserver les dépendances de la recette dans ce répertoire.
+
+La fonction Python `build(reader, partial, progress)` reçoit un flux binaire de la référence ouvert en lecture seule, un chemin Path où reprendre ou créer la sortie, puis une fonction de progression. Fermer les écritures avant de rendre la main. Appeler régulièrement `progress("PACK", tuiles_finies, tuiles_totales, octets_source_traites, octets_source_totaux)`. Employer `RESUME` pour la validation du travail partiel. Chaque appel permet la pause. Le producteur reste responsable de la reprise de son propre format et de ses contrôles de fidélité.
+
+Le superviseur contrôle les empreintes, la couverture, les dimensions et le pied W50READY avant publication. Il ne conclut pas à l’identité visuelle de deux techniques. Le conteneur World50 conserve son index de blocs de 128 × 128 et ses CRC. Z2, Z3 et S1 sont déjà lus. Pour une compression de bloc inédite, ajouter un en-tête distinct et durable `src/core/world50_codecs/OASW50XX.h` par version de format. Remplacer XX par deux lettres majuscules ou chiffres libres. Le nom, la signature de huit octets et le namespace doivent correspondre. Le lecteur appelle la fonction suivante après validation de l’index et du CRC.
+
+```cpp
+namespace OASIS::OASW50XX {
+inline void Decode(const uint8_t* payload, unsigned lengthA, unsigned lengthB,
+                   unsigned width, unsigned height, WorldPixels& result);
+}
+```
+
+Le corps doit écrire les hauteurs et les classes de couverture, ou lever une exception en cas d’erreur. Garder les anciens décodeurs dans la branche pour pouvoir comparer les versions précédentes. Une compilation enregistre automatiquement les nouveaux décodeurs. Une archive compatible ajoutée pendant la séance apparaît sans relancer le jeu.
+
+Les commits qui ont précédé ce contrat n’ont pas enregistré de recettes par version. Leurs fichiers existants restent utilisables. Un Pull seul ne produit aucune archive et les données de plusieurs gigaoctets restent hors Git.
 
 ## Suivi sur le PC
 
 La fenêtre de Planète Visites est réutilisée sous le titre **Planète Lean • Spatial**. Elle démarre à la compilation si une préparation est nécessaire. Chaque étape affiche sa propre progression et son estimation du temps restant. La fabrication tient compte des octets de la référence déjà traités. La durée de relecture des tuiles conservées et les pauses sont exclues de la vitesse de compression.
 
-La croix et Échap réduisent la fenêtre. Le bouton de pause permet de reprendre dans la même fenêtre. Le processus est indépendant d’Intégration. Si le processus lui-même a disparu, Intégration mis à jour relance la préparation grâce au fichier spatial.pending. Une pause volontaire est conservée. La reprise utilise le convertisseur de la compilation initiale. Le jeu et le poignet restent utilisables pendant le travail.
+La croix et Échap réduisent la fenêtre. Le bouton de pause permet de reprendre dans la même fenêtre. Le processus est indépendant d’Intégration. Si le processus lui-même a disparu, Intégration mis à jour relance la préparation grâce aux tickets de reprise propres à chaque fabrication. Une pause volontaire est conservée. La reprise utilise le convertisseur de la compilation initiale. Le jeu et le poignet restent utilisables pendant le travail.
 
-## Archives
+## Fabrication historique de Spatial
 
 La compilation de la cible de déploiement démarre un processus local de priorité basse. La fenêtre de jeu peut s'ouvrir pendant son travail. Le processus lit `../OASIS-PLANETE-VISITES/.oasis-local/world50/world50.gpu` avec GENERIC_READ et partage lecture, écriture et suppression. Le chemin peut être redirigé par OASIS_LEAN_SOURCE. Il ne prend aucun verrou du producteur de Visites. Seul le processus Spatial prend son propre verrou dans le dossier Lean.
 

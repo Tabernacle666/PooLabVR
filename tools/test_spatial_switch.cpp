@@ -14,11 +14,12 @@ int main(int argc,char** argv){
     using namespace OASIS;
     if(argc!=2)return 1;
     EarthWorld50 empty;
+    {
     LeanWorld maps(argv[1]);
     auto& state=Lean::state;
     auto until=std::chrono::steady_clock::now()+std::chrono::seconds(10);
-    while(state.available!=7&&std::chrono::steady_clock::now()<until)std::this_thread::yield();
-    assert(state.available==7);
+    while(state.catalog.load()->size()!=3&&std::chrono::steady_clock::now()<until)std::this_thread::yield();
+    assert(state.catalog.load()->size()==3);
     for(int i=0;i<30;i++){
         assert(state.active==i%3);
         auto& world=maps.Current(empty);
@@ -30,8 +31,53 @@ int main(int argc,char** argv){
                 assert(t->Label(y*t->w+x)==1+(x/128*128)%3);
             }
         }
-        state.Cycle(1);assert(state.SwitchPending());state.active=state.wanted.load();
+        state.Cycle(1);assert(state.SwitchPending());assert(state.Activate(state.wanted.load()));
     }
-    assert(!state.failed&&state.packed&&state.blocks>state.packed);
-    std::cout<<"30 switches, both poles and mixed Z3/Spatial blocks OK\n";
+    assert(!state.errors&&state.packed&&state.blocks>state.packed);
+    }
+    namespace fs=std::filesystem;
+    auto root=fs::temp_directory_path()/("oasis-catalog-"+std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto cache=root/"OASIS-PLANETE-LEAN"/".oasis-local"/"world50";
+    auto other=root/"OASIS-OTHER"/".oasis-local"/"world50"/"variants";
+    fs::create_directories(cache);fs::create_directories(other);
+    auto original=fs::path(argv[1])/"world50.gpu";
+    auto variant=fs::path(argv[1])/"world50-spatial.gpu";
+    fs::copy_file(original,cache/"world50.gpu");
+    std::ofstream(cache/"world50.directory")<<cache.string();
+    {
+        LeanWorld maps(cache);
+        auto& s=Lean::state;
+        auto wait=[&](size_t n){
+            auto end=std::chrono::steady_clock::now()+std::chrono::seconds(10);
+            while(s.catalog.load()->size()<n&&std::chrono::steady_clock::now()<end)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            assert(s.catalog.load()->size()==n);
+        };
+        wait(2);
+        fs::copy_file(variant,cache/"bad.part");
+        std::fstream(cache/"bad.part",std::ios::binary|std::ios::in|std::ios::out).write("UNKNOWN!",8);
+        fs::rename(cache/"bad.part",cache/"bad.map");
+        fs::copy_file(variant,other/"unexpected.abc");
+        wait(3);
+        s.Cycle(-1);assert(s.Activate(s.wanted));assert(s.active==2);
+        auto& selected=maps.Current(empty);
+        for(int i=0;i<40;++i){
+            auto folder=cache/"variants"/"team"/std::to_string(100000+i);
+            fs::create_directories(folder);
+            fs::copy_file(variant,folder/"no-extension");
+        }
+        wait(43);
+        assert(&selected==&maps.Current(empty)&&s.errors==1);
+        for(int i=2;i<43;++i){
+            assert(s.active==i&&maps.Current(empty).Get(89,45)->Z(1,1)==0);
+            s.Cycle(1);assert(s.Activate(s.wanted));
+        }
+        assert(s.active==0);
+        s.Cycle(-1);assert(s.Activate(s.wanted));
+        s.Reject(*s.catalog.load()->back());
+        assert(s.wanted==0);assert(s.Activate(0));s.Cycle(-1);assert(s.wanted==41);
+    }
+    fs::remove_all(root);
+    std::cout<<"30 switches, both poles, hot discovery, 43 entries, sibling team and isolation OK\n";
 }

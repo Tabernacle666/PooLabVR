@@ -1177,12 +1177,14 @@ void OrbitTool::EditHaptics(){
 void OrbitTool::RefreshLean(){
     const auto& s=Lean::state;
     if(!s.enabled||!leanPage_||PauseOpen()||display_.buildingPage||display_.plasterPage)return;
-    const auto current=s.active.load(),want=s.wanted.load(),available=s.available.load();
-    const char* names[]={"LEGACY 5500 M","WORLD50 50 M","SPATIAL 50 M"};
-    const auto raw=s.original.load(),result=s.spatial.load(),total=s.total.load();
+    const int current=s.active.load(),want=s.wanted.load();
+    const auto list=s.catalog.load();
+    if(!list||size_t(current)>=list->size()||size_t(want)>=list->size())return;
+    const auto& entries=*list;
+    const auto raw=s.original.load(),result=entries[want]->bytes,total=s.total.load();
     const int stage=s.phase.load();
     const bool indexing=s.indexing!=0;
-    const bool failed=(s.failed.load()&(1<<want))!=0;
+    const bool failed=entries[want]->failed;
     const char* phase=failed?"LECTURE ECHEC":s.refreshing?"MAILLAGE":indexing?"INDEXATION":
         stage==Lean::Missing?"SOURCE ABSENTE":stage==Lean::Error?"ECHEC FICHIER":
         stage==Lean::Copy?"COPIE":stage==Lean::Pack?"COMPRESSION":
@@ -1194,29 +1196,37 @@ void OrbitTool::RefreshLean(){
         std::ostringstream os;os.imbue(std::locale::classic());os<<std::fixed<<std::setprecision(2)<<double(bytes)/1.e9<<" GO";
         return os.str();
     };
-    display_.shellMeta={1u,unsigned(current),0u,1u};
+    const int count=int(entries.size());
+    const int first=std::clamp(want-1,0,std::max(0,count-3));
+    const unsigned selected=current>=first&&current<first+3?unsigned(current-first):8u;
+    display_.shellMeta={1u,selected,0u,1u};
     display_.shellContext={0xffffffffu,0u,0u,0u};
     display_.shellRows={};
-    for(int i=0;i<3;++i){
-        std::string prefix=want==i&&i!=current?"> ":(available&(1<<i))?"  ":"- ";
-        display_.shellRows[i]=PackOrbitText(prefix+names[i]);
+    for(int i=first;i<std::min(first+3,count);++i){
+        std::string prefix=entries[i]->failed?"!":want==i&&i!=current?">":" ";
+        display_.shellRows[i-first]=PackOrbitText(prefix+entries[i]->name);
     }
-    display_.shellRows[3]=PackOrbitText("BLOCS LUS");
-    display_.shellRows[4]=PackOrbitText(std::to_string(s.blocks.load()));
-    display_.shellRows[5]=PackOrbitText("DONT SPATIAL");
-    display_.shellRows[6]=PackOrbitText(std::to_string(s.packed.load()));
+    display_.shellRows[3]=PackOrbitText("CHOIX "+std::to_string(want+1)+" / "+std::to_string(count));
+    display_.shellRows[4]=PackOrbitText("BLOCS LUS");
+    display_.shellRows[5]=PackOrbitText(std::to_string(s.blocks.load()));
+    display_.shellRows[6]=PackOrbitText(s.errors?"ECHECS "+std::to_string(s.errors.load()):"");
     display_.shellRows[7]=PackOrbitText("X  MENU ORBIT");
-    display_.shellInfo[0]=PackOrbitText(names[current]);
+    display_.shellInfo[0]=PackOrbitText(entries[current]->name);
     display_.shellInfo[1]=PackOrbitText("LB RB  SURFACE");
     display_.shellInfo[2]=PackOrbitText("A VR SUR GLOBE");
-    display_.shellInfo[3]=PackOrbitText(want==current?phase:names[want]);
+    display_.shellInfo[3]=PackOrbitText(want==current?std::string(phase):entries[want]->name);
     display_.shellRight[0]=PackOrbitText("WORLD50");
     display_.shellRight[1]=PackOrbitText(gb(raw));
-    display_.shellRight[2]=PackOrbitText("SPATIAL");
+    display_.shellRight[2]=PackOrbitText(entries[want]->name);
     display_.shellRight[3]=PackOrbitText(gb(result));
     display_.graphicsText[0]=PackOrbitText(phase);
-    display_.graphicsText[1]=PackOrbitText(stage==Lean::Ready&&raw&&result<=raw?
-        std::string("GAIN ")+std::to_string((raw-result)*100/raw)+" %":"");
+    std::string gain;
+    if(raw&&result&&want>1){
+        std::ostringstream os;os.imbue(std::locale::classic());
+        os<<std::fixed<<std::setprecision(2)<<100.*(1.-double(result)/double(raw))<<" %";
+        gain=os.str();
+    }
+    display_.graphicsText[1]=PackOrbitText(gain);
     display_.shellTelemetry.x=float(ratio);
 }
 void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){

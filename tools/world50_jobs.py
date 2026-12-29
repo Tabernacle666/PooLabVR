@@ -1,0 +1,230 @@
+"""Versioned, local World50 builds. Only recipes committed on this branch can run."""
+from pathlib import Path
+import io
+import json
+import os
+import re
+import runpy
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import zipfile
+
+import world50_spatial as base
+from world50_spatial_window import SpatialWindow
+
+RECIPES='tools/world50_variants/'
+FORMATS=(b'OASW50Z2',base.Z3,base.SPATIAL)
+FLAGS=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0)
+
+def codecs(root):
+    folder=root/'src/core/world50_codecs'
+    return sorted(p.stem for p in folder.glob('*.h')
+                  if re.fullmatch('OASW50[A-Z0-9]{2}',p.stem) and p.stem.encode() not in FORMATS)
+
+def registry(root,header):
+    # Decoder code belongs to the compiled game, never to a discovered data file.
+    names=codecs(root)
+    lines=['#pragma once']+['#include "world50_codecs/'+n+'.h"' for n in names]
+    lines+=['namespace OASIS {','inline WorldDecoder FindDecoder(const void* tag){']
+    lines+=[f'    if(!std::memcmp(tag,"{n}",8))return &{n}::Decode;' for n in names]
+    data='\n'.join(lines+['    (void)tag;return nullptr;','}','}',''])
+    header.parent.mkdir(parents=True,exist_ok=True)
+    if not header.exists() or header.read_bytes()!=data.encode():base.publish(header,data)
+
+def git(root,*args):
+    return subprocess.check_output(['git',*args],cwd=root,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+
+def history(root,problems=None):
+    """One recipe per distinct Git tree, including commits skipped between builds."""
+    seen=set()
+    commits=git(root,'log','--first-parent','--reverse','--format=%H','HEAD','--',RECIPES)
+    for revision in commits.decode('ascii').splitlines():
+        for record in git(root,'ls-tree','-d','-z',revision,'--',RECIPES).split(b'\0'):
+            if not record:continue
+            meta,path=record.decode('utf8').split('\t',1)
+            kind,tree=meta.split()[1:]
+            name=path.removeprefix(RECIPES)
+            if kind!='tree' or not re.fullmatch('[a-z0-9][a-z0-9_-]*',name):continue
+            if (name,tree) in seen:continue
+            seen.add((name,tree))
+            # A team opts in explicitly. Ignore unfinished directories and documentation.
+            files=git(root,'ls-tree','--name-only',tree).splitlines()
+            if b'recipe.json' not in files:continue
+            try:
+                base.require(b'build.py' in files,'build.py absent')
+                spec=json.loads(git(root,'show',tree+':recipe.json'))
+                output=spec['output']
+                base.require(isinstance(output,str) and output not in ('.','..') and
+                             not re.search(r'[\\/:*?"<>|\x00-\x1f]',output) and output.rstrip(' .')==output
+                             and output,'Nom de fichier de variante invalide')
+            except (TypeError,KeyError,ValueError) as exc:
+                if problems is not None:problems.append(f'{name} {revision} {exc}')
+                continue
+            yield dict(team=name,commit=revision,tree=tree,output=output)
+
+def locations(cache,item):
+    name,key=item['team'],item['tree']
+    job=cache/'jobs'/name/key
+    result=cache/'variants'/name/key/item['output']
+    ticket=cache/('variant-'+name+'-'+key+'.pending')
+    return job,result,ticket
+
+def plan(root,cache):
+    problems=[]
+    recipes=list(history(root,problems))
+    with base.owner(cache,'catalogue') as acquired:
+        if not acquired:return
+        base.publish(cache/'catalogue-errors.log','\n'.join(problems))
+        for item in recipes:
+            job,result,ticket=locations(cache,item)
+            job.mkdir(parents=True,exist_ok=True)
+            if not (job/'recipe.zip').exists():
+                # Preserve code and helpers independently of future pulls. No game assets.
+                binary=git(root,'archive','--format=zip',item['tree'])
+                tmp=job/'recipe.tmp'
+                tmp.write_bytes(binary)
+                tmp.replace(job/'recipe.zip')
+            if not result.exists() and not ticket.exists():
+                base.publish(ticket,json.dumps(item))
+        catalogue=dict(reference='world50.gpu',spatial='world50-spatial.gpu',variants=[
+            dict(item,path=locations(cache,item)[1].relative_to(cache).as_posix(),
+                 recipe=(locations(cache,item)[0]/'recipe.zip').relative_to(cache).as_posix())
+            for item in recipes])
+        base.publish(cache/'catalogue.json',json.dumps(catalogue,ensure_ascii=False,indent=2))
+
+def check_candidate(source,path,progress,root=base.ROOT):
+    # Names have no format semantics. Validate the container and source coverage.
+    with base.shared(source) as ref,base.shared(path) as f:
+        count,end=base.footer(ref)
+        base.require(base.footer(f)[0]==count,'Nombre de tuiles différent')
+        magic=f.read(8)
+        base.require(magic in FORMATS or magic in [n.encode() for n in codecs(root)],'Décodeur World50 absent')
+        expected={}
+        for _ in range(count):
+            v=base.HEADER.unpack(ref.read(base.HEADER.size))
+            base.require(v[0]==base.Z3,'Référence World50 invalide')
+            expected[v[1:3]]=v[3:5]
+            ref.seek(v[7],1)
+        base.require(ref.tell()==end and len(expected)==count,'Catalogue de référence invalide')
+        _,end=base.footer(f)
+        for n in range(1,count+1):
+            v,_=base.read_tile(f,magic,end)
+            base.require(expected.pop(v[1:3],None)==v[3:5],'Couverture de la variante différente')
+            progress('CHECK',n,count,f.tell(),end)
+        base.require(not expected and f.tell()==end,'Archive incomplète')
+
+def make(root,cache,item,checkpoint,post):
+    job,result,ticket=locations(cache,item)
+    partial=job/'output.part'
+    source=cache/'world50.gpu'
+    size=source.stat().st_size
+    status=ticket.with_suffix('.status')
+    last,phase=0.,None
+    def progress(stage,n,count,pos,total):
+        nonlocal phase,last
+        checkpoint()
+        base.require(stage in ('RESUME','PACK','CHECK') and 0<=pos<=total and total>0
+                     and 0<=n<=count and count>0,'Progression invalide')
+        now=time.monotonic()
+        if phase==stage and n!=count and now-last<.2:return
+        phase,last=stage,now
+        used=partial.stat().st_size if partial.exists() else 0
+        base.publish(status,f'{stage} {pos} {total} {size} {used}\n')
+        post(dict(stage=stage,done=n,total=count,position=pos,limit=total,
+                  original=size,spatial=used,free=shutil.disk_usage(cache).free))
+    # Never import a program from the directory of discovered terrain files.
+    # Regenerate the archive from the trusted Git tree before executing it.
+    code=git(root,'archive','--format=zip',item['tree'])
+    progress('PACK',0,1,0,size)
+    with tempfile.TemporaryDirectory(dir=job) as temp:
+        with zipfile.ZipFile(io.BytesIO(code)) as archive:archive.extractall(temp)
+        sys.path.insert(0,temp)
+        try:
+            recipe=runpy.run_path(str(Path(temp)/'build.py'))
+            with base.shared(source) as reader:
+                recipe['build'](reader,partial,progress)
+        finally:
+            sys.path.remove(temp)
+    check_candidate(source,partial,progress,root)
+    result.parent.mkdir(parents=True,exist_ok=True)
+    # Publish exactly once. A second producer must never replace a tested file.
+    if os.name=='nt':partial.rename(result)
+    else:
+        os.link(partial,result)
+        partial.unlink()
+    finish(result,ticket,size)
+
+def finish(result,ticket,size):
+    base.publish(ticket.with_suffix('.status'),f'READY 1 1 {size} {result.stat().st_size}\n')
+    ticket.unlink(missing_ok=True)
+
+def run(root,cache,item):
+    job,result,ticket=locations(cache,item)
+    with base.owner(job,'worker') as acquired:
+        if not acquired or not ticket.is_file():return
+        if result.is_file():
+            finish(result,ticket,(cache/'world50.gpu').stat().st_size)
+            return
+        def work(checkpoint,post):
+            try:make(root,cache,item,checkpoint,post)
+            except Exception:
+                base.publish(ticket.with_suffix('.status'),'ERROR 0 1 0 0\n')
+                base.publish(job/'error.log',traceback.format_exc())
+                raise
+        label=item['team']+' '+item['tree'][:6]
+        return SpatialWindow(job,work,label,str(result)).run()
+
+def launch(cache,*args):
+    with (cache/'variants.log').open('ab') as log:
+        return subprocess.Popen([sys.executable,'-E','-u',str(Path(__file__).resolve()),*args],
+            stdin=subprocess.DEVNULL,stdout=log,stderr=log,close_fds=True,creationflags=FLAGS)
+
+def resume(root,cache):
+    child=None
+    if (cache/'spatial.pending').is_file():
+        # Keep the original converter and its existing pause/lock protocol intact.
+        with base.owner(cache) as idle:pass
+        if idle:child=launch(cache,'reference')
+    if not any(cache.glob('variant-*.pending')):return
+    while not (cache/'world50.gpu').is_file():
+        if not (cache/'spatial.pending').is_file():return
+        if child is not None and child.poll() is not None:
+            if not (cache/'world50.gpu').is_file():return
+            break
+        if child is None:
+            with base.owner(cache) as idle:
+                if idle and not (cache/'world50.gpu').is_file():return
+        time.sleep(1)
+    for item in history(root):
+        job,result,ticket=locations(cache,item)
+        if not ticket.is_file():continue
+        with base.owner(job,'worker') as idle:
+            if not idle:continue
+        # Each builder has a private Python interpreter and its own pause button.
+        launch(cache,'variant',ticket.name)
+
+if __name__=='__main__':
+    root,cache=base.ROOT,base.CACHE
+    mode=sys.argv[1]
+    if mode=='codecs':
+        registry(root,Path(sys.argv[2]))
+    elif mode=='prepare':
+        cache.mkdir(parents=True,exist_ok=True)
+        stage=Path(sys.argv[2])
+        stage.mkdir(parents=True,exist_ok=True)
+        base.publish(stage/'world50.directory',str(cache.resolve()))
+        base.schedule(cache,stage,Path(sys.argv[3]),Path(os.environ.get('OASIS_LEAN_SOURCE',base.SOURCE)))
+        plan(root,cache)
+        if any(cache.glob('*.pending')):launch(cache,'resume')
+    elif mode=='resume':
+        resume(root,cache)
+    elif mode=='reference':
+        sys.exit(base.worker(cache))
+    elif mode=='variant':
+        # Tickets only signal intent. Names, paths and code come from committed recipes.
+        item=next(i for i in history(root) if locations(cache,i)[2].name==sys.argv[2])
+        sys.exit(run(root,cache,item))
