@@ -277,8 +277,8 @@ public:
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
         if(Legacy()){
             auto sample=original_.At(c,resolveRiver);
-            if(c.lat>=PolarIceLatitude&&sample.biome==0)return {15,.25f};
-            return sample;
+            if(c.lat>=PolarIceLatitude&&sample.biome==0)sample={15,.25f};
+            return VisitAt(c,sample);
         }
         auto base=BaseAt(c,resolveRiver);
         const auto g=Global().At(c.lat,c.lon,180./world_.h);
@@ -341,15 +341,15 @@ public:
             }
             return false;
         };
-        if(Legacy())return intersects(original_);
-        if(intersects(world_)||Global().Intersects(c.lon-dlon,c.lat-dlat,c.lon+dlon,c.lat+dlat))return true;
+        if(intersects(Parent()))return true;
+        if(!Legacy()&&Global().Intersects(c.lon-dlon,c.lat-dlat,c.lon+dlon,c.lat+dlat))return true;
         // Conservatively admit measured islands even in an old ocean cell.
         for(int band=Band(c.lat-dlat);band<=Band(c.lat+dlat);++band)
             for(auto index:bands_[band]){
                 const auto& g=visits_[index];
                 if(c.lat+dlat>=g.south&&c.lat-dlat<=g.north&&c.lon+dlon>=g.west&&c.lon-dlon<=g.east)return true;
             }
-        for(const auto& g:detail_)if(intersects(g))return true;
+        if(!Legacy())for(const auto& g:detail_)if(intersects(g))return true;
         return false;
     }
     bool MayContainVegetation(WorldPoint relative,double radius)const{return MayContainLand(relative,radius,true);}

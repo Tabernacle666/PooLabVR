@@ -54,11 +54,17 @@ class LeanWorld{
             seen_[path]=stamp;
             // Only complete World50 containers enter the catalogue. No extension filter.
             if(std::memcmp(footer,"W50READY",8))return;
+            if(!std::memcmp(tag,"W50DICT1",8)){
+                char codec[8]{};
+                if(f.seekg(8)&&f.read(codec,8)&&!std::memcmp(codec,"OASW50C1",8))return;
+            }
             if(!EarthWorld50::Supports(tag)){++s.errors;return;}
             auto list=std::make_shared<Lean::List>(*s.catalog.load());
             s.indexPercent=0;s.indexing=int(list->size());
             auto map=std::make_unique<EarthWorld50>();
             auto entry=std::make_shared<Lean::Entry>(Label(path),size,map.get());
+            if(reference)entry->type=Lean::Surface::World50;
+            else if(path==dir_/"world50-spatial.gpu")entry->type=Lean::Surface::Spatial;
             auto maximum=maximum_.load();
             map->LoadLean(path,*entry,maximum,reference?nullptr:maps_.front().get(),stop);
             list->push_back(entry);
@@ -76,6 +82,7 @@ class LeanWorld{
         bool error=false;
         for(const auto& file:std::filesystem::directory_iterator(dir_)){
             if(file.path().extension()!=".status"||!file.is_regular_file())continue;
+            if(file.path().filename()=="variant-cables-4621beb5d98651efa459d639ab22db5a09ed96cf.status")continue;
             std::ifstream status(file.path());
             std::string key;uint64_t done,total,a,b;
             if(!(status>>key>>done>>total>>a>>b))continue;

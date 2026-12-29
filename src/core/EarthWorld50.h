@@ -27,6 +27,7 @@
 
 #include "World50Cache.h"
 #include "ReliefCables.h"
+#include "World50Snake.h"
 namespace OASIS {
 // One immutable mapping. The OS pages in only the regions touched by the atlas.
 // A build publishes its locator only after the archive footer is committed.
@@ -68,6 +69,7 @@ class EarthWorld50 {
 #endif
         }
     } file_;
+    std::unique_ptr<Snake::Archive> snake_; // joins the reader before unmapping
     template<class T> static T Read(const uint8_t* p){
         T v;std::memcpy(&v,p,sizeof(v));return v;
     }
@@ -157,14 +159,50 @@ public:
         }
     }
     static bool Supports(const void* header){
-        return !std::memcmp(header,"OASW50Z2",8)||!std::memcmp(header,"OASW50Z3",8)||
+        return !std::memcmp(header,"OASW50N1",8)||!std::memcmp(header,"OASW50Z2",8)||!std::memcmp(header,"OASW50Z3",8)||
                !std::memcmp(header,"OASW50S1",8)||!std::memcmp(header,"W50DICT1",8)||FindDecoder(header);
+    }
+    void LoadSnake(Lean::Entry& variant,const EarthWorld50* reference,std::stop_token stop){
+        if(!reference||std::memcmp(reference->file_.bytes,"OASW50Z3",8))throw std::runtime_error("Missing Snake source");
+        const auto size=file_.length-20;
+        const auto* end=file_.bytes+size;
+        Snake::Require(!std::memcmp(end,"W50READY",8)&&Read<uint64_t>(end+12)==size);
+        const auto count=Read<uint32_t>(end+8);
+        Snake::Require(count&&count==Read<uint32_t>(reference->file_.bytes+reference->file_.length-12));
+        auto archive=std::make_unique<Snake::Archive>(variant);
+        std::vector<bool> seen(180*360);
+        size_t pos=0;
+        for(unsigned i=0;i<count;++i){
+            if(stop.stop_requested())throw std::runtime_error("Snake indexing cancelled");
+            Snake::Require(size-pos>=36);
+            const auto* p=file_.bytes+pos;
+            const int lat=Read<int16_t>(p+8),lon=Read<int16_t>(p+10);
+            const auto w=Read<uint32_t>(p+12),h=Read<uint32_t>(p+16),length=Read<uint32_t>(p+24);
+            Snake::Require(!std::memcmp(p,"OASW50N1",8)&&lat>=-90&&lat<90&&lon>=-180&&lon<180&&
+                           Read<uint16_t>(p+22)==WorldBlock&&length<=size-pos-36&&!seen[Key(lat,lon)]);
+            const auto* source=reference->Get(lat,lon);
+            Snake::Require(source&&source->w==w&&source->h==h&&int(w)==Snake::Width(lat,int(h)));
+            // The Z3 digest sits directly before the immutable tile payload.
+            archive->Add({lat,lon,0,0,int(w),int(h)},p+36,length,Read<uint64_t>(source->biomes-8));
+            seen[Key(lat,lon)]=true;
+            pos+=36+length;
+            Lean::state.indexPercent=int(100*pos/size);
+        }
+        Snake::Require(pos==size);
+        variant.world=reference;
+        variant.segments=archive->total;
+        variant.cables=&archive->basis;
+        variant.type=Lean::Surface::Snake;
+        variant.name="WORLD50SNAKE";
+        archive->Start();
+        snake_=std::move(archive);
     }
     void LoadLean(const std::filesystem::path& path,Lean::Entry& variant,double& maximum,
                   const EarthWorld50* reference,std::stop_token stop={}){
         uint64_t ignored=0;
         file_.Open(path);
         if(file_.length<56||!Supports(file_.bytes))throw std::runtime_error("Lean World50 format");
+        if(!std::memcmp(file_.bytes,"OASW50N1",8))return LoadSnake(variant,reference,stop);
         cache_.SetDecoder(FindDecoder(file_.bytes));
         LoadCompressed(ignored,maximum,true,stop);
         if(cables_){

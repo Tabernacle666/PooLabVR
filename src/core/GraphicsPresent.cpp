@@ -1,6 +1,6 @@
 #include "GraphicsInternal.h"
 #include "LeanStatus.h"
-#include "ReliefCables.h"
+#include "World50Snake.h"
 #include <cwchar>
 
 namespace OASIS {
@@ -85,6 +85,11 @@ namespace OASIS {
     void Graphics::Impl::PrepareReliefCables(Frame& f,const XRFrame& xr){
         const auto* net=Lean::state.cables.load();
         f.cableRanges.clear();
+        auto releaseDetail=[&]{
+            if(f.snakeSRV.Valid())ReleaseDescriptor(f.snakeSRV);
+            f.snakeUpload.Reset();f.snakeDetail.reset();
+        };
+        if(f.cableOwner!=net)releaseDetail();
         if(!net||net->segments.empty()){
             if(f.cableSRV.Valid())ReleaseDescriptor(f.cableSRV);
             f.cableOwner=net;f.cableUpload.Reset();return;
@@ -111,6 +116,8 @@ namespace OASIS {
         } v{};
         static_assert(MaxViews==4);
         const float zn=xr.input.SceneNearZ(),zf=xr.input.SceneFarZ();
+        Snake::View request{};
+        request.count=xr.viewCount;
         WorldPoint eyes[MaxViews]{};
         double distances[MaxViews]{};
         const double r2=net->floorRadius*net->floorRadius;
@@ -126,6 +133,37 @@ namespace OASIS {
             const bool cropped=!outputSurface.desktop&&rect.width>0;
             v.screen[i]={.5f*(cropped?float(rect.width):float(width)),.5f*(cropped?float(rect.height):float(height)),
                          zn,float(net->floorRadius)};
+            if(net->snake){
+                const auto& m=v.vp[i];
+                const WorldPoint x{m._11,m._21,m._31},y{m._12,m._22,m._32},w{m._14,m._24,m._34};
+                auto unit=[](WorldPoint n){const auto r=n.Length();return r>0.?n*(1./r):WorldPoint{};};
+                auto& eye=request.eyes[i];
+                eye.position=e;eye.forward=unit(w);
+                eye.planes={unit(w+x),unit(w-x),unit(w+y),unit(w-y)};
+                eye.pixelsPerRadian=std::max(x.Length()*v.screen[i].x,y.Length()*v.screen[i].y);
+                eye.error=atmosphere.mg2PixelError;
+            }
+        }
+        if(net->snake){
+            auto detail=net->snake->Request(request);
+            if(detail!=f.snakeDetail){
+                releaseDetail();
+                if(detail&&!detail->segments.empty()){
+                    for(const auto& other:frames)if(other.snakeDetail==detail){
+                        f.snakeUpload=other.snakeUpload;break;
+                    }
+                    if(!f.snakeUpload){
+                        const auto bytes=detail->segments.size()*sizeof(ReliefCables::Segment);
+                        f.snakeUpload=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
+                        void* data{};const D3D12_RANGE empty{0,0};
+                        Hr(f.snakeUpload->Map(0,&empty,&data),"World50Snake detail");
+                        std::memcpy(data,detail->segments.data(),bytes);
+                        const D3D12_RANGE written{0,bytes};f.snakeUpload->Unmap(0,&written);
+                    }
+                    f.snakeSRV=Srv(f.snakeUpload.Get(),uint32_t(detail->segments.size()),sizeof(ReliefCables::Segment));
+                }
+                f.snakeDetail=std::move(detail);
+            }
         }
         const auto offset=Reserve(f,sizeof(v),256);
         std::memcpy(f.uploadGeneration->mapped+offset,&v,sizeof(v));
@@ -186,7 +224,7 @@ namespace OASIS {
                 l->ClearRenderTargetView(target,black,0,nullptr);
                 l->ClearDepthStencilView(ds,D3D12_CLEAR_FLAG_DEPTH,0.f,0,0,nullptr);
             }
-            if(f.cableRanges.empty())return;
+            if(f.cableRanges.empty()&&!f.snakeSRV.Valid())return;
             l->SetPipelineState(cablePSO.Get());
             l->SetGraphicsRootConstantBufferView(0,f.cableViews);
             l->SetGraphicsRoot32BitConstant(1,Physical(f.cableSRV),0);
@@ -194,6 +232,11 @@ namespace OASIS {
             for(auto [first,count]:f.cableRanges){
                 l->SetGraphicsRoot32BitConstant(1,first,1);
                 l->DrawInstanced(4,count,0,0);
+            }
+            if(f.snakeSRV.Valid()){
+                l->SetGraphicsRoot32BitConstant(1,Physical(f.snakeSRV),0);
+                l->SetGraphicsRoot32BitConstant(1,0,1);
+                l->DrawInstanced(4,uint32_t(f.snakeDetail->segments.size()),0,0);
             }
             l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             return;

@@ -21,17 +21,16 @@ int main(int argc,char** argv){
     if(argc!=2)return 1;
     auto& state=Lean::state;
     {
-        LeanWorld maps(argv[1]);
-        const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(10);
-        while(state.catalog.load()->size()<3&&std::chrono::steady_clock::now()<until)std::this_thread::yield();
-        assert(!state.errors&&state.catalog.load()->size()==3);
-        EarthWorld50 empty;
-        state.Cycle(1);
-        assert(state.Activate(state.wanted.load())&&!state.cables);
-        auto& reference=maps.Current(empty);
-        state.Cycle(1);
-        assert(state.Activate(state.wanted.load())&&state.cables&& &maps.Current(empty)==&reference);
-        const auto& c=*state.cables.load();
+        // C1 remains readable for archived comparisons, outside the live cycle.
+        namespace fs=std::filesystem;
+        fs::path root=fs::path(argv[1])/"world50";
+        EarthWorld50 reference,file;
+        Lean::Entry original("original",0,&reference),entry("archive",0,&file);
+        double maximum=0.;
+        reference.LoadLean(root/"world50.gpu",original,maximum,nullptr);
+        file.LoadLean(root/"variants"/"cables"/"abcdef"/"world50-cables.gpu",entry,maximum,&reference);
+        assert(entry.world==&reference&&entry.cables);
+        const auto& c=*entry.cables;
         assert(!c.segments.empty()&&!c.packets.empty());
         uint32_t count=0;
         for(auto& bin:c.packets){assert(bin.first==count);count+=bin.count;}
@@ -50,9 +49,7 @@ int main(int argc,char** argv){
             const WorldPoint p{line.start.x,line.start.y,line.start.z};
             assert(p.Length()>Planet::Radius&&p.Length()<Planet::Radius+2100);
         }
-        state.Cycle(1);
-        assert(state.Activate(state.wanted.load())&&!state.cables&&maps.Current(empty).Empty());
     }
     assert(!state.cables&&!state.current);
-    std::cout<<"Lean C1 selection, geometry, profile, exit OK\n";
+    std::cout<<"Archived C1 geometry and profiles OK\n";
 }

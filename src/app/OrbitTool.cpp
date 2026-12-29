@@ -1197,16 +1197,20 @@ void OrbitTool::RefreshLean(){
         return os.str();
     };
     const int count=int(entries.size());
-    const int first=std::clamp(want-1,0,std::max(0,count-3));
-    const unsigned selected=current>=first&&current<first+3?unsigned(current-first):8u;
+    const auto order=Lean::Order(entries);
+    const int choice=int(std::find(order.begin(),order.end(),want)-order.begin());
+    const int now=int(std::find(order.begin(),order.end(),current)-order.begin());
+    const int first=std::clamp(choice-1,0,std::max(0,count-3));
+    const unsigned selected=now>=first&&now<first+3?unsigned(now-first):8u;
     display_.shellMeta={1u,selected,0u,1u};
     display_.shellContext={0xffffffffu,0u,0u,0u};
     display_.shellRows={};
     for(int i=first;i<std::min(first+3,count);++i){
-        std::string prefix=entries[i]->failed?"!":want==i&&i!=current?">":" ";
-        display_.shellRows[i-first]=PackOrbitText(prefix+entries[i]->name);
+        const auto id=order[i];
+        std::string prefix=entries[id]->failed?"!":want==id&&id!=current?">":" ";
+        display_.shellRows[i-first]=PackOrbitText(prefix+entries[id]->name);
     }
-    display_.shellRows[3]=PackOrbitText("CHOIX "+std::to_string(want+1)+" / "+std::to_string(count));
+    display_.shellRows[3]=PackOrbitText("CHOIX "+std::to_string(choice+1)+" / "+std::to_string(count));
     const auto& active=*entries[current];
     display_.shellRows[4]=PackOrbitText(active.cables?"SEGMENTS":"BLOCS LUS");
     display_.shellRows[5]=PackOrbitText(std::to_string(active.cables?active.segments:s.blocks.load()));

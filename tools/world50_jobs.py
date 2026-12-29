@@ -19,7 +19,9 @@ import world50_spatial as base
 from world50_spatial_window import SpatialWindow
 
 RECIPES='tools/world50_variants/'
-FORMATS=(b'OASW50Z2',base.Z3,base.SPATIAL)
+SNAKE=b'OASW50N1'
+RETIRED_C1='4621beb5d98651efa459d639ab22db5a09ed96cf'
+FORMATS=(b'OASW50Z2',base.Z3,base.SPATIAL,SNAKE)
 FLAGS=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0)
 
 def codecs(root,subdir=''):
@@ -57,6 +59,9 @@ def history(root,problems=None):
             kind,tree=meta.split()[1:]
             name=path.removeprefix(RECIPES)
             if kind!='tree' or not re.fullmatch('[a-z0-9][a-z0-9_-]*',name):continue
+            # The old block-mean experiment must never run alongside native Snake.
+            # Leave its files and all unrelated archived versions in place.
+            if name=='cables' and tree==RETIRED_C1:continue
             if (name,tree) in seen:continue
             seen.add((name,tree))
             # A team opts in explicitly. Ignore unfinished directories and documentation.
@@ -136,7 +141,7 @@ def check_candidate(source,path,progress,root=base.ROOT):
         for _ in range(count):
             v=base.HEADER.unpack(ref.read(base.HEADER.size))
             base.require(v[0]==base.Z3,'Référence World50 invalide')
-            expected[v[1:3]]=v[3:5]
+            expected[v[1:3]]=(v[3:5],v[8])
             ref.seek(v[7],1)
         base.require(ref.tell()==ref_end and len(expected)==count,'Catalogue de référence invalide')
         for n in range(1,count+1):
@@ -144,7 +149,14 @@ def check_candidate(source,path,progress,root=base.ROOT):
             if shared:
                 wd.check_tile(v,payload,placements)
                 directory_crc=zlib.crc32(base.HEADER.pack(*v),directory_crc)
-            base.require(expected.pop(v[1:3],None)==v[3:5],'Couverture de la variante différente')
+            ref_dims,ref_digest=expected.pop(v[1:3],(None,None))
+            base.require(ref_dims==v[3:5],'Couverture de la variante différente')
+            if magic==SNAKE:
+                pages=((v[3]+base.SIDE-1)//base.SIDE)*((v[4]+base.SIDE-1)//base.SIDE)
+                base.require(len(payload)>=16+48*pages and int.from_bytes(payload[:8],'little')==ref_digest and
+                             int.from_bytes(payload[8:12],'little')==pages and
+                             zlib.crc32(payload[16:16+48*pages],zlib.crc32(payload[:12]))==
+                             int.from_bytes(payload[12:16],'little'),'Index Snake ou référence invalide')
             progress('CHECK',n,count,f.tell(),end)
         if shared:
             base.require(f.tell()==limit and f.read(wd.DIRECTORY.size)==wd.DIRECTORY.pack(directory_crc),

@@ -1,4 +1,4 @@
-// C1 is projected from the same undistorted late stereo views as ORBIT.
+// Cable geometry is projected from the same undistorted late stereo views as ORBIT.
 // Width is in display pixels. Neither centreline nor height is exaggerated.
 cbuffer CableViews : register(b0) {
     row_major float4x4 cableVP[4];
@@ -49,7 +49,11 @@ CableVertex ReliefCableVertex(uint vertex:SV_VertexID,uint instance:SV_InstanceI
     // Once an arm spans several pixels, give the cylinder room for its
     // rounded highlight. Subpixel arcs fade with projected length.
     float visibleLength=min(len,2.*length(screen.xy));
-    float radius=.5*sqrt(s.diameter*s.diameter+visibleLength)*saturate(len);
+    // Snake groups use the pixel footprint of their support only when
+    // unresolved. Never extend a 50 m axis or move its endpoints.
+    float support=s.diameter<0.?-s.diameter:1.;
+    float diameter=s.diameter<0.?1.:s.diameter;
+    float radius=.5*sqrt(diameter*diameter+visibleLength)*saturate(len*support);
     float pad=radius+.5;
     bool last=vertex>=2;
     float along=last?pad:-pad;

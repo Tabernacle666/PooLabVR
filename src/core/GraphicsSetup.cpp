@@ -771,6 +771,7 @@ void DiagnosticLine(const char*) noexcept;
         roomProbeWideRevision=roomProbeAllCellsRevision=roomProbeNonresidentRevision=0;
         for(auto& f:frames){
             release(f.ptlasCentersSRV);f.ptlasCenters.Reset();f.ptlasOrigins.clear();
+            release(f.snakeSRV);f.snakeUpload.Reset();f.snakeDetail.reset();
             release(f.cableSRV);f.cableUpload.Reset();f.cableOwner=nullptr;f.cableRanges.clear();
             release(f.soilSpraySRV);f.soilSprayUpload.Reset();f.soilSprayCapacity=0;
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;

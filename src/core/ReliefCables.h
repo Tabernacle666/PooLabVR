@@ -12,6 +12,7 @@
 #include <vector>
 
 namespace OASIS {
+namespace Snake {class Archive;}
 // C1 contains oriented relief alone. The mapping retains all five samples,
 // the across-track pitch and the break interval for subsequent extrusion.
 struct ReliefCables {
@@ -51,6 +52,7 @@ struct ReliefCables {
     std::vector<Packet> packets;
     std::vector<uint32_t> profileForSegment;
     std::span<const uint8_t> records;
+    Snake::Archive* snake{};
     double floorRadius=Planet::Radius;
     Arc Profile(size_t i)const{
         if(i>=records.size()/sizeof(Arc))throw std::out_of_range("C1 profile");
@@ -58,6 +60,7 @@ struct ReliefCables {
         std::memcpy(&a,records.data()+sizeof(a)*i,sizeof(a));
         return a;
     }
+    ReliefCables()=default;
     explicit ReliefCables(std::span<const uint8_t> bytes,std::stop_token stop={}){
         auto require=[](bool valid){if(!valid)throw std::runtime_error("Invalid relief cable");};
         require(bytes.size()>=16&&!std::memcmp(bytes.data(),"CABLES01",8));

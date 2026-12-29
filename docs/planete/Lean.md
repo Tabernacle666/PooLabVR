@@ -12,33 +12,31 @@ Lancer **Planète Lean** dans Intégration avec le parcours habituel de compilat
 
 La liste défile sur trois lignes. Le compteur donne la position dans la liste entière. La ligne encadrée est active et la flèche signale une demande en attente. Le panneau de droite donne la taille de la version choisie et le gain par rapport à la référence, sols compris. Une valeur négative indique une archive plus grosse. Une erreur de décodage isole la version concernée et ramène le joueur sur Legacy. Les blocs lus sont cumulés depuis le démarrage et comptent les décodages hors cache.
 
-## CABLES · crêtes et creux
+## World50Snake · crêtes et creux au pas de World50
 
-Après **Pull → Compiler**, Lean lance la fabrication de `world50-cables.gpu` en arrière-plan dès que la référence locale est disponible. On peut jouer pendant la fabrication. Après vérification, **CABLES** suivi de six caractères apparaît dans le même sélecteur. Avec le globe en main, appuyer sur **A** pour y passer. **LB / RB** fonctionnent aussi. Le poignet affiche le nombre de segments et **VECTEURS**. La taille du réseau seul ne mesure pas la compression du terrain.
+Une fois les archives prêtes, le cycle est **5 500 m + 112 lieux → World50 → Spatial → World50Snake**. Les autres variantes disponibles suivent. Le jeu commence sur la grille historique avec les cartes de visite locales. Une nouvelle archive apparaît sans changer le choix actif, même si Spatial termine après Snake.
 
-La vue montre la sphère de rayon 6 371 km sur fond noir, avec les mains et le poignet. Les crêtes vont du gris au blanc, les creux du bleu au turquoise. Une branche qui collecte davantage de stations devient plus lumineuse. Le diamètre apparent sert à la lecture. Il ne donne aucune largeur de rivière. Les deux yeux partagent le même réseau et gardent leurs propres projections. La surface Z3 reste disponible pour les déplacements, les contacts et le retour au terrain. La vue remplace la composition finale, les travaux de simulation et de préparation de la scène continuent.
+### Préparer le fichier
 
-### Échelle et provenance
+Faire **Pull → Compiler** dans Planète Lean. Dès que le `world50.gpu` local est disponible, le producteur travaille en arrière-plan, en lecture seule sur la source Z3. Il ne modifie ni cette source ni `world50-spatial.gpu`. Il écrit dans `jobs/snake/<empreinte>/output.part` et reprend les degrés déjà vérifiés après interruption. Un changement du catalogue source invalide la reprise, car une coupe peut traverser une frontière de degré.
 
-Le producteur relit le Z3 sans modifier la référence ni Spatial. Une station regroupe les observations terrestres d'une maille. Le nombre de mailles par degré reprend le nombre de rangées de blocs source, soit 18. Le pas nord-sud vaut donc environ **6,18 km**. Le pas est-ouest varie avec la latitude. Les échantillons à altitude nulle marqués eau ou sans couverture sont écartés. Cette convention peut aussi écarter de l'eau intérieure au niveau zéro. Les zones absentes restent vides. Une interruption conserve les degrés vérifiés dans `stations.part`. Le tracé global se refait après la réduction.
+Après contrôle, le fichier complet apparaît dans `.oasis-local/world50/variants/snake/<empreinte>/world50snake.gpu`. Les compilations suivantes réutilisent le résultat pour cette recette. On peut jouer pendant le travail. Le poignet propose **WORLD50SNAKE** dès la fin de l’indexation. Appuyer sur **A** avec la Terre en main ou utiliser **LB / RB**. L’expérience C1 à environ 6,18 km est retirée du cycle et des nouvelles fabrications. Ses archives existantes restent sur disque.
 
-On suit la plus forte descente métrique parmi les huit voisins, puis on recommence sur les hauteurs inversées. Un plateau est relié à ses sorties connues. Une cuvette fermée peut rester fermée. Un départ de ligne demande un extremum transversal confirmé sur deux stations adjacentes ou la réunion de deux branches étayées. Le tracé rejoint ensuite la terminaison. Un creux peut être sec. Les observations de couverture d'eau sont conservées séparément. Cette échelle ne permet ni un inventaire exhaustif des cours d'eau ni une mesure de la berge locale.
+### Ce que représentent les lignes
 
-### Contrat vectoriel C1
+Le réseau couvre la sphère de rayon 6 371 km. Les crêtes vont du gris au blanc et les creux du bleu au turquoise. La luminosité favorise les chaînes reliées de même signe à l’intérieur du degré. Les segments isolés restent présents. Une vallée peut être sèche. La couleur et le diamètre apparent du câble ne mesurent ni la présence ni la largeur d’un cours d’eau.
 
-L'enveloppe globale `W50DICT1` porte la signature `OASW50C1`. Son contenu commence par `CABLES01`, le nombre de stations par degré et la taille d'un segment, les deux en uint32 petit-boutiste. Chaque enregistrement de 32 octets suit le format Python `<IIIf6hbbBB`.
+Le producteur examine chaque sommet de World50 à son pas natif nominal de **50 m**. Les diagonales sont plus longues et le pas est-ouest varie avec la latitude. Il lit aussi les bords des degrés voisins, y compris à l’antiméridien. Il écarte les observations à altitude zéro classées eau ou sans couverture, ce qui peut masquer de l’eau intérieure au niveau zéro. Les zones absentes restent vides.
 
-| Donnée | Usage |
-| --- | --- |
-| Deux clés de station | Origine et destination orientées. La clé vaut `y × (360 × grille) + x`, à partir du nord-ouest. Chaque station est au centre de sa maille. |
-| Nombre de stations collectées | Importance relative, distincte d'une aire physique ou d'un débit |
-| Pas transversal en mètres | Espacement des cinq échantillons, de gauche à droite dans le sens du segment |
-| Six altitudes en mètres | Cinq hauteurs en travers dont le centre donne l'origine, puis hauteur de destination |
-| Polarité | +1 sur la montée vers les cimes, −1 sur la descente vers les creux |
-| Forme | 0 pour une courbe, ±1 ou ±2 pour la rupture la plus proche ou la plus éloignée du côté signé, 127 pour un profil incomplet |
-| Ordre et eau | Ordre de Strahler et fraction de couverture en eau de la station codée sur un octet |
+Sur chacun des quatre axes, il vérifie les deux flancs et la coupe voisine. Il choisit la direction la mieux étayée vers une cime ou un creux. Un col peut porter les deux signes. Chaque segment conserve son origine sur la grille, sa direction, sa polarité, la classe eau à l’origine, les cinq hauteurs de la coupe transversale et la hauteur à l’arrivée. La comparaison entre une courbe quadratique et deux paliers distingue une pente continue d’un cran. Une coupe incomplète reste signalée. `Snake::Section` expose le profil orienté pour une future extrusion.
 
-La forme minimise l'erreur quadratique entre un profil continu et deux paliers. Le signe du côté est positif à droite dans le sens de parcours. `ReliefCables::Arc::TransverseHeight` évalue cette coupe en mètres autour du centre. Un profil incomplet ou une distance hors de la coupe ne produit aucune hauteur. Le lecteur relie chaque segment dessiné à son enregistrement via `profileForSegment`. Le lissage horizontal des stations intermédiaires laisse les confluences, les extrémités et les altitudes en place. Le maillage entre lignes reste à construire.
+### Lecture en jeu
+
+L’archive vectorielle `OASW50N1` contient un répertoire par degré, des blocs de 128 × 128 échantillons avec CRC, des aperçus et les segments en coordonnées différentielles. Chaque degré porte l’empreinte du degré Z3 correspondant. Le lecteur mappe le fichier en lecture seule et conserve une ligne représentative par bloc occupé. Un travailleur charge le détail visible selon les deux yeux et le budget en pixels de MG2. Les aperçus sélectionnent des lignes du réseau déjà calculé. Quand un pas devient discernable, le lecteur décode les segments individuels avec les deux altitudes.
+
+Le poignet affiche le nombre de segments et la taille du fichier vectoriel. Le sol, les contacts et la navigation utilisent toujours World50. Une comparaison du poids des lignes seules avec une planète jouable complète ne permet donc pas de conclure à un rapport de compression du terrain.
+
+Les essais `tools/test_world50_snake.py` et `tools/test_world50_snake.cpp` vérifient deux lignes de signes opposés distantes d’un seul pas, la traversée de ±180°, les quatre modes Z3, la reprise, le contrôle d’intégrité et le cycle en lecture progressive. `tools/test_world50_snake_visits.cpp` vérifie les altitudes au centre des 112 cartes et les profils extraits de leurs échantillons. Ces essais sur processeur ne mesurent ni la taille de l’archive mondiale ni la cadence en VR.
 
 ## Retrouver les versions
 
@@ -147,10 +145,10 @@ La compilation de la cible de déploiement démarre un processus local de priori
 4. Décoder le candidat et comparer les hauteurs et la couverture entières. Si le candidat ne réduit pas le poids, conserver le bloc Z3 original. Le marqueur de tuile OASW50S1 et une seconde longueur nulle indiquent un bloc Spatial. Une seconde longueur positive conserve les deux flux Z3 et leur étiquette.
 5. Publier `.oasis-local/world50/world50-spatial.gpu` seulement après contrôle du catalogue et des tuiles. À la prochaine compilation, la copie et la conversion reprennent sur les fichiers partiels. Une autre génération de la source ne remplace jamais une référence publiée.
 
-Le dossier Lean doit pouvoir contenir la copie et le candidat. Les deux fichiers de données occupent au plus deux fois la taille de la source, hors outils et journaux. L'original de Visites reste en place. Aucun téléchargement de géographie n'est exécuté. La construction standard d'OASIS garde ses dépendances NVIDIA.
+Pour World50 et Spatial seuls, prévoir au plus deux fois la taille de la source, hors outils et journaux. Prévoir en plus la place nécessaire aux archives Snake et aux autres variantes. L'original de Visites reste en place. Aucun téléchargement de géographie n'est exécuté. La construction standard d'OASIS garde ses dépendances NVIDIA.
 
 ## Portée
 
-Legacy conserve la grille world.geo avant remplacement par la croûte. World50 et Spatial partagent les règles de raccord, la simulation et la végétation OASIS. La bascule maintient la direction et la position géographique. À pied, la hauteur est ajustée au changement de sol. Le décodage des blocs spécifiques à Spatial est sur CPU. Les blocs Z3 restent sur le chemin CUDA nvCOMP du moteur. Le nombre de blocs effectivement réencodés dépend du lieu. Les archives sont des ressources locales et ne sont pas enregistrées dans Git.
+Legacy utilise la grille historique world.geo complétée par les 112 cartes de visite. World50 et Spatial partagent les règles de raccord, la simulation et la végétation OASIS. La bascule maintient la direction et la position géographique. À pied, la hauteur est ajustée au changement de sol. Le décodage des blocs spécifiques à Spatial est sur CPU. Les blocs Z3 restent sur le chemin CUDA nvCOMP du moteur. Le nombre de blocs effectivement réencodés dépend du lieu. Les archives sont des ressources locales et ne sont pas enregistrées dans Git.
 
 Les tests hôtes test_world50_spatial.cpp et test_world50_spatial.py vérifient les primitives, les modes, la copie et la reprise. test_spatial_switch.cpp emploie la sortie CUDA connue du jeu de test polaire. Ces essais ne mesurent pas le temps de trame OpenXR.

@@ -111,7 +111,7 @@ private:
         // Split measured label transitions in the same triangle as the original
         // material cut. Unobserved cells still require the parent test below.
         // The new labels are finer than the existing river subcells.
-        if(!atlas.Legacy()&&ResolveRiver(depth))
+        if(ResolveRiver(depth))
         for(int band=EarthAtlas::Band(b.south);band<=EarthAtlas::Band(b.north);++band){
             for(auto id:atlas.bands_[band]){
                 const auto& g=atlas.visits_[id];

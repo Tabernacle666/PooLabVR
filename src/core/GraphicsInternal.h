@@ -1030,6 +1030,9 @@ MeshData meshes;SceneAnimation animation;JobSystem* jobs{};bool sceneLoaded{},wr
         const ReliefCables* cableOwner{};
         ComPtr<ID3D12Resource> cableUpload;
         DescriptorHandle cableSRV;
+        std::shared_ptr<const ReliefCables> snakeDetail;
+        ComPtr<ID3D12Resource> snakeUpload;
+        DescriptorHandle snakeSRV;
         D3D12_GPU_VIRTUAL_ADDRESS cableViews{};
         std::vector<std::pair<uint32_t,uint32_t>> cableRanges;
         DescriptorHandle soilSpraySRV;
