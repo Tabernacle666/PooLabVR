@@ -20,6 +20,7 @@ from world50_spatial_window import SpatialWindow
 
 RECIPES='tools/world50_variants/'
 SNAKE=b'OASW50N1'
+RETIRED_STRATES='8c611df25182ea4d60ce805822e7fc013cb560a3'
 RETIRED_C1='4621beb5d98651efa459d639ab22db5a09ed96cf'
 FORMATS=(b'OASW50Z2',base.Z3,base.SPATIAL,SNAKE)
 FLAGS=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0)
@@ -57,7 +58,7 @@ TRANSPOSED_COURBES='b59878ed11cf98acef79714878997fbf20bc42bc'
 FULL_SCAN_COURBES='ccdc8efcd8a187ff8099b9ba8fec8badce579843'
 
 def retired(name,tree):
-    return (name=='snake' or (name=='cables' and tree==RETIRED_C1) or
+    return ((name=='strates' and tree==RETIRED_STRATES) or name=='snake' or (name=='cables' and tree==RETIRED_C1) or
             (name=='courbes324' and tree in (OLD_COURBES,PRE_GRAPH_COURBES,TRANSPOSED_COURBES,FULL_SCAN_COURBES)))
 
 def stop_old_window(root,ticket):
@@ -93,7 +94,7 @@ def cancel_retired(root,cache):
     # Only the old tickets and their UI flags. Never touch terrain or checkpoints.
     for ticket in list(cache.glob('variant-*.pending')):
         match=re.fullmatch(r'variant-([a-z0-9_-]+)-([0-9a-f]{40})\.pending',ticket.name)
-        if not match or match[1] not in ('snake','courbes324') or not retired(*match.groups()):continue
+        if not match or match[1] not in ('snake','courbes324','strates') or not retired(*match.groups()):continue
         job=cache/'jobs'/match[1]/match[2]
         if job.is_dir():
             with base.owner(job,'worker') as idle:

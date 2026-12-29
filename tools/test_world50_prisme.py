@@ -1,0 +1,164 @@
+"""Prisme offline regression. No GPU required. Test packets stand in for the GPU."""
+from pathlib import Path
+import hashlib
+import os
+import random
+import struct
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import zlib
+import world50_jobs as jobs
+import world50_spatial as base
+from test_world50_spatial import fixture
+
+sys.path.insert(0,str(base.ROOT/'tools/world50_variants/prisme'))
+import build as variant
+import compact
+import cuda324
+import search324
+import z3
+import numpy as np
+
+def tests():
+    for cap in range(1,257):
+        for count in range(1,cap+1):
+            lanes,step=cuda324.layout(cap,count)
+            assert count<=lanes and lanes*step<=cap and 81%step==0
+    rng=random.Random(324)
+    for count in (1,16,256):
+        noise=rng.randbytes(324*count)
+        assert compact.pack(noise)==noise
+        for n in range(81):
+            prefix=rng.randbytes(4+4*n)
+            raw=(prefix+compact.END*(80-n))*count
+            blob=compact.pack(raw)
+            assert len(blob)<=len(raw) and compact.expand(blob,count)==raw
+    class Device:
+        capacity=2
+        calls=0
+        def run(self,grids,tick):
+            self.calls+=len(grids)
+            return [a.tobytes()[:324] for a in grids]
+    e=search324.Encoder(None)
+    e.device=Device()
+    a=search324.witness()
+    grids=[a,a.copy(),a*0,-a,a]
+    assert list(e.many(grids,lambda:None))==[a.tobytes()[:324]]*2+[bytes(4)+compact.END*80,
+                                                                  (-a).tobytes()[:324],a.tobytes()[:324]]
+    assert e.device.calls==2
+
+def run(root,packets):
+    def quiet(*args):pass
+    source=root/'world50.gpu'
+    (root/'world50.directory').write_text(str(root),encoding='utf-8')
+    data=b''.join(fixture(*p) for p in [(89,179),(-89,-180),(0,0)])
+    original=data+base.END.pack(b'W50READY',3,len(data))
+    source.write_bytes(original)
+    job=root/'jobs/prisme/testing'
+    job.mkdir(parents=True)
+    partial=job/'output.part'
+    other=root/'jobs/courbes324'/variant.REFERENCE
+    other.mkdir(parents=True)
+    old=root/('variant-strates-'+jobs.RETIRED_STRATES+'.pending')
+    old.touch()
+    active=root/('variant-courbes324-'+variant.REFERENCE+'.pending')
+    active.touch()
+    jobs.cancel_retired(root,root)
+    assert not old.exists() and active.exists()
+    with source.open('rb') as f:entries,end=variant.catalog(f,quiet)
+    signature=hashlib.sha256(b''.join(base.HEADER.pack(*h) for _,h in entries)).hexdigest()
+    (other/'courbes.source').write_text(signature,'ascii')
+    r4=other/'output.part'
+    raw=[]
+    offsets=[]
+    with source.open('rb') as f,r4.open('w+b') as out:
+        out.write(bytes(variant.FIRST))
+        for i,(_,h) in enumerate(entries):
+            _,tile=base.read_tile(f,base.Z3,end)
+            cover=z3.labels_of(h,tile)
+            flat=struct.pack('<f',-7.)+compact.END*80
+            pieces=[flat if i==0 or (i==2 and j%3==0) else
+                    struct.pack('<f',float(j))+packets[j%len(packets)][4:]
+                    for j in range(variant.cells(h))]
+            raw.append(pieces)
+            heights=b''.join(pieces)
+            offsets.append(out.tell()-variant.wd.PREFIX.size)
+            out.write(variant.crc_record(h,heights,cover)+heights+cover)
+        magic=variant.MAGIC
+        variant.MAGIC=b'OASW50R4'
+        variant.finish(out,entries,offsets,quiet)
+        variant.MAGIC=magic
+    reference=r4.read_bytes()
+    # One complete degree, a torn record and one flushed packet.
+    r4.write_bytes(reference[:offsets[1]+variant.wd.PREFIX.size+variant.RECORD.size+1])
+    stamp=base.HEADER.pack(*entries[1][1])
+    seed=raw[1][0]
+    (other/'degree.part').write_bytes(stamp+variant.PACKET.pack(seed,zlib.crc32(seed))+b'torn')
+    calls=[]
+    class Mock:
+        def many(self,grids,tick):
+            for grid in grids:
+                tick()
+                i,j=map(int,grid[0,:2])
+                calls.append((i,j))
+                yield raw[i][j]
+    def restore(h,data):
+        i=next(i for i,(_,v) in enumerate(entries) if v==h)
+        w,height=h[3:5]
+        z=np.zeros((height,w),dtype='<i2')
+        for j in range(variant.cells(h)):
+            row,col=divmod(j,(w+143)//144)
+            z[row*144,col*144:col*144+2]=i,j
+        return z,z3.labels_of(h,data)
+    def bake(progress):
+        with source.open('rb') as f:variant.bake(f,partial,progress,Mock(),restore,compact.pack)
+    def stop(stage,n,total,pos,limit,details=None):
+        if stage=='PACK' and n==1 and (details or {}).get('block')==3:raise InterruptedError
+    try:bake(stop)
+    except InterruptedError:pass
+    else:raise AssertionError('missing checkpoint')
+    assert calls==[(1,1),(1,2)]
+    with partial.open('ab') as f:f.write(b'torn')
+    bake(quiet)
+    assert calls==[(i,j) for i in (1,2) for j in range(int(i==1),len(raw[i]))]
+    good=partial.read_bytes()
+    assert len(good)<len(reference)
+    assert source.read_bytes()==original
+    jobs.check_candidate(source,partial,quiet)
+    partial.write_bytes(good[:-base.END.size])
+    bake(quiet)
+    assert partial.read_bytes()==good
+    broken=bytearray(good)
+    broken[variant.FIRST+variant.RECORD.size]^=1
+    partial.write_bytes(broken)
+    try:jobs.check_candidate(source,partial,quiet)
+    except ValueError:pass
+    else:raise AssertionError('accepted corruption')
+    for folder,name,content in [('courbes324/'+variant.REFERENCE,'Courbes324',reference),
+                                ('prisme/0123456789','Prisme',good),
+                                ('strates/'+jobs.RETIRED_STRATES,'Strates',reference)]:
+        path=root/'variants'/folder/(name+'.gpu')
+        path.parent.mkdir(parents=True)
+        path.write_bytes(content)
+    partial.unlink()
+    calls.clear()
+    bake(quiet)
+    assert not calls and partial.read_bytes()==good
+    jobs.registry(base.ROOT,root/'World50Additional.h')
+    exe=root/('test.exe' if os.name=='nt' else 'test')
+    src=str(Path(__file__).resolve().with_suffix('.cpp'))
+    core=base.ROOT/'src/core'
+    if os.name=='nt':
+        cmd=['cl','/std:c++20','/EHsc','/O2','/I'+str(root),'/I'+str(core),'/Fe:'+str(exe),src]
+    else:
+        cmd=[os.environ.get('CXX','g++'),'-std=c++20','-O2','-pthread','-I'+str(root),
+             '-I'+str(core),'-o',str(exe),src]
+    subprocess.run(cmd,cwd=root,check=True)
+    subprocess.run([exe,root],check=True)
+    print('Prisme packing, locked recipe, partial reuse, restart, published reuse and CRC OK')
+
+if __name__=='__main__':
+    tests()
+    packets=[Path(path).read_bytes() for path in sys.argv[1:]] or [search324.WITNESS]
+    with TemporaryDirectory() as d:run(Path(d),packets)

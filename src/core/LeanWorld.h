@@ -40,6 +40,9 @@ class LeanWorld{
     }
     void Open(const Path& path,std::stop_token stop,bool reference=false){
         if(published_.contains(path))return;
+        // Keep the cancelled Strates experiment on disk, outside the cycle.
+        if(!reference&&path.parent_path().filename()=="8c611df25182ea4d60ce805822e7fc013cb560a3"&&
+           path.parent_path().parent_path().filename()=="strates")return;
         auto& s=Lean::state;
         try{
             std::error_code ec;

@@ -1,0 +1,234 @@
+"""A private, low-priority CUDA stream in the existing variant worker."""
+import ctypes as c
+import os
+import numpy as np
+
+P,I,L=c.c_void_p,c.c_int,c.c_uint64
+def spans(vectors):
+    # One interval per 16-row tile. Only stored, exactly zero coefficients
+    # are outside this interval. No epsilon / Gaussian truncation.
+    out=np.zeros((len(vectors),9,2),dtype='<i4')
+    for d,matrix in enumerate(vectors):
+        for i in range(0,len(matrix),16):
+            nz=np.flatnonzero(np.any(matrix[i:i+16]!=0.,axis=0))
+            out[d,i//16]=(nz[0]//16*16,(nz[-1]//16+1)*16)
+    return out
+
+def layout(capacity,count):
+    # 1296 shapes = 81 groups of 16. Repartition the original scratch,
+    # using divisors of 81 so that the graph has no ragged cohort.
+    step=1
+    while step<81 and count*step*3<=capacity:step*=3
+    return capacity//step,step
+
+class GPU:
+    def __init__(self,ptx,storage=False):
+        self.cuda=c.WinDLL('nvcuda.dll') if os.name=='nt' else c.CDLL('libcuda.so.1')
+        self.context=P()
+        self.graphs=[]
+        self.allocations=[]
+        self.stream=P()
+        self.module=P()
+        self.completion=P()
+        self.call('cuInit',0)
+        count=I()
+        self.call('cuDeviceGetCount',c.byref(count))
+        choices=[]
+        for ordinal in range(count.value):
+            device=I()
+            self.call('cuDeviceGet',c.byref(device),ordinal)
+            label=c.create_string_buffer(256)
+            self.call('cuDeviceGetName',label,len(label),device)
+            choices.append((device,label.value.decode(errors='replace')))
+        if not choices:raise RuntimeError('CUDA : aucun GPU disponible')
+        self.device,name=next((pair for pair in choices if '5060 Ti' in pair[1]),choices[0])
+        self.name=name
+        print('Prisme CUDA', name,flush=True)
+        self.call('cuDevicePrimaryCtxRetain',c.byref(self.context),self.device)
+        try:
+            self.call('cuCtxPushCurrent_v2',self.context)
+            priority=I()
+            self.call('cuCtxGetStreamPriorityRange',c.byref(priority),c.byref(I()))
+            self.call('cuStreamCreateWithPriority',c.byref(self.stream),0,priority)
+            # Blocking event, timing disabled. Do not spin a CPU core while CUDA runs.
+            self.call('cuEventCreate',c.byref(self.completion),1|2)
+            self.call('cuModuleLoadData',c.byref(self.module),c.c_char_p(ptx))
+            self.functions={}
+            if storage:
+                ptr=P()
+                self.call('cuModuleGetFunction',c.byref(ptr),self.module,b'packDegree')
+                self.functions['packDegree']=ptr
+                self.src=self.alloc(256*324)
+                self.packed=self.alloc(256*324)
+                self.size=self.alloc(4)
+                self.plan=self.upload(np.array([self.src.value,self.packed.value,self.size.value],dtype='<u8'))
+                return
+            for fn in ('startGrids','forwardX','forwardY','columns','rows','separated',
+                       'candidates','finalists','commitWord','residual','adjust'):
+                ptr=P()
+                self.call('cuModuleGetFunction',c.byref(ptr),self.module,fn.encode())
+                self.functions[fn]=ptr
+            # One grid per SM gives the coordinate search at least one CTA per SM.
+            # Never allocate more lanes than an actual World50 degree can hold.
+            sms=I()
+            self.call('cuDeviceGetAttribute',c.byref(sms),16,self.device)
+            from world50_spatial import ROWS
+            self.capacity=min(sms.value,((ROWS+143)//144)**2)
+            self.buffers()
+            self.iterations={}
+            self.up=self.capture(lambda:self.sweep(range(80)))
+            self.down=self.capture(lambda:self.sweep(reversed(range(80))))
+        except BaseException:
+            self.close()
+            raise
+
+    def call(self,name,*args):
+        code=getattr(self.cuda,name)(*args)
+        if code:
+            msg=c.c_char_p()
+            self.cuda.cuGetErrorString(code,c.byref(msg))
+            raise RuntimeError(f'CUDA {name} ({code}) : {(msg.value or b"").decode(errors="replace")}')
+    def alloc(self,n):
+        dst=L()
+        self.call('cuMemAlloc_v2',c.byref(dst),c.c_size_t(n))
+        self.allocations.append(dst)
+        return dst
+    def upload(self,arr):
+        arr=np.ascontiguousarray(arr)
+        dst=self.alloc(arr.nbytes)
+        self.call('cuMemcpyHtoD_v2',dst,P(arr.ctypes.data),c.c_size_t(arr.nbytes))
+        return dst
+    def buffers(self):
+        # Static basis data is produced once. Only source heights and finished
+        # packets cross the PCIe bus during the actual pursuit and refinement.
+        import essai as lab
+        from atoms import C,kernels
+        from ajuste import tile
+        n=self.capacity
+        roots=self.upload(np.exp((2j*np.pi/224)*np.arange(224)).astype('c8'))
+        order=np.concatenate([np.arange(t,144,7) for t in range(7)])
+        bank=self.alloc(1296*224*113*8)
+        norm=self.alloc(1296*144*144*4)
+        rectangles=[]
+        shapes=[]
+        offset=0
+        for tag,start in [(4,0),(8,720)]:
+            freq,weights=lab.prep(tag)
+            if freq.dtype!=np.complex64 or weights.dtype!=np.float32:
+                raise RuntimeError('Précision des filtres CUDA incorrecte')
+            self.copy(L(bank.value+start*224*113*8),freq.transpose(0,2,1))
+            self.copy(L(norm.value+start*144*144*4),weights[:,:,order])
+            for k in range(len(freq)):
+                dy,dx,m=tile(tag,k)
+                rectangles.append((dy,dx,*m.shape,offset))
+                shapes.append(m.ravel())
+                offset+=m.size
+            del freq,weights
+        vectors=[C]+kernels
+        layouts=[]
+        first=0
+        for i,v in enumerate(vectors):
+            layouts.append((first,len(v),0 if i==0 else int(lab.offset[i-1])))
+            first+=len(v)
+        assert first==581 and len(rectangles)==1296
+        amps=[(-1 if q&4096 else 1)*262144*((q&4095)/4095)**2 for q in range(8192)]
+        for Q,steps in [(104,5),(80,4)]:
+            amps.extend((-1 if q>=Q//2 else 1)*2**(1+(q%(Q//2))/steps) for q in range(Q))
+        self.src=self.alloc(n*144*144*2)
+        self.words=self.alloc(n*324)
+        self.failure=self.alloc(n*4)
+        self.middle=self.alloc(n*2*581*144*8)
+        # The order is the Plan ABI in correlation.cu. No host struct padding.
+        plan=[roots,bank,norm,self.upload(np.concatenate(shapes).astype('<f8')),
+              self.upload(np.vstack(vectors).astype('<f8')),self.upload(np.array(amps,'<f8')),
+              self.upload(np.array(rectangles,'<i4')),self.upload(np.array(layouts,'<i4')),
+              self.src,self.words,self.alloc(n*24),self.alloc(n*144*144*8),
+              self.middle,self.alloc(n*144*113*8),self.alloc(n*224*113*8),
+              self.alloc(n*16*144*113*8),self.alloc(n*1296*144*8),self.alloc(n*90*24),
+              self.failure,self.upload(spans(vectors)),self.alloc(n*4*16)]
+        self.plan=self.upload(np.array([ptr.value for ptr in plan],dtype='<u8'))
+    def copy(self,dst,arr):
+        arr=np.ascontiguousarray(arr)
+        self.call('cuMemcpyHtoD_v2',dst,P(arr.ctypes.data),c.c_size_t(arr.nbytes))
+    def launch(self,name,x,y=1,z=1,arg=None):
+        args=[self.plan]
+        if arg is not None:args.append(I(arg))
+        params=(P*len(args))(*(c.addressof(a) for a in args))
+        self.call('cuLaunchKernel',self.functions[name],x,y,z,256,1,1,0,self.stream,params,None)
+    def capture(self,record):
+        graph=P()
+        executable=P()
+        self.call('cuStreamBeginCapture_v2',self.stream,1)
+        try:
+            record()
+        finally:
+            self.call('cuStreamEndCapture',self.stream,c.byref(graph))
+        try:
+            self.call('cuGraphInstantiateWithFlags',c.byref(executable),graph,L(0))
+        finally:
+            self.call('cuGraphDestroy',graph)
+        self.graphs.append(executable)
+        return executable
+    def search(self,n,step):
+        self.launch('forwardX',18,n)
+        self.launch('forwardY',15,n)
+        for group in range(0,81,step):
+            self.launch('columns',15,n,16*step,group)
+            self.launch('rows',18,n,16*step,group)
+        self.launch('separated',9,9*n,9,0)
+        self.launch('separated',9,9*n,9,1)
+        self.launch('candidates',90,n)
+        self.launch('finalists',4,n)
+        self.launch('commitWord',n)
+    def sweep(self,order):
+        for i in order:self.launch('adjust',self.capacity,arg=i)
+    def run(self,grids,tick):
+        tick()
+        n=len(grids)
+        assert 0<n<=self.capacity
+        src=np.ascontiguousarray(grids,dtype='<i2')
+        if src.shape!=(n,144,144):raise ValueError('Grille CUDA invalide')
+        lanes,step=layout(self.capacity,n)
+        if step not in self.iterations:
+            self.iterations[step]=self.capture(lambda:self.search(lanes,step))
+        self.copy(self.src,src)
+        self.launch('startGrids',self.capacity,arg=n)
+        for i in range(80):self.call('cuGraphLaunch',self.iterations[step],self.stream)
+        self.launch('residual',81,self.capacity)
+        for graph in (self.up,self.down,self.up,self.down,self.up):
+            self.call('cuGraphLaunch',graph,self.stream)
+        # No polling or CPU-side interlock between words. Pause at a completed batch.
+        self.call('cuEventRecord',self.completion,self.stream)
+        self.call('cuEventSynchronize',self.completion)
+        errors=np.empty(n,'<i4')
+        self.call('cuMemcpyDtoH_v2',P(errors.ctypes.data),self.failure,c.c_size_t(errors.nbytes))
+        if errors.any():raise ArithmeticError('Prisme : résultat GPU non fini')
+        words=np.empty((n,81),'<u4')
+        self.call('cuMemcpyDtoH_v2',P(words.ctypes.data),self.words,c.c_size_t(words.nbytes))
+        if not np.isfinite(words[:,0].view('<f4')).all() or words[:,1:].max()>4265992192:
+            raise ArithmeticError('Prisme : flux CUDA invalide')
+        return [row.tobytes() for row in words]
+    def pack(self,raw):
+        count,rem=divmod(len(raw),324)
+        if not 1<=count<=256 or rem:raise ValueError('Dimension Prisme invalide')
+        self.copy(self.src,np.frombuffer(raw,'u1'))
+        self.launch('packDegree',1,arg=count)
+        self.call('cuEventRecord',self.completion,self.stream)
+        self.call('cuEventSynchronize',self.completion)
+        n=c.c_uint32()
+        self.call('cuMemcpyDtoH_v2',c.byref(n),self.size,c.c_size_t(4))
+        if not 4<=n.value<=len(raw):raise ArithmeticError('Longueur Prisme invalide')
+        dst=c.create_string_buffer(n.value)
+        self.call('cuMemcpyDtoH_v2',dst,self.packed,c.c_size_t(n.value))
+        return dst.raw
+    def close(self):
+        if not self.context:return
+        if self.stream:self.cuda.cuStreamSynchronize(self.stream)
+        for graph in self.graphs:self.cuda.cuGraphExecDestroy(graph)
+        for ptr in self.allocations:self.cuda.cuMemFree_v2(ptr)
+        if self.completion:self.cuda.cuEventDestroy_v2(self.completion)
+        if self.module:self.cuda.cuModuleUnload(self.module)
+        if self.stream:self.cuda.cuStreamDestroy_v2(self.stream)
+        self.cuda.cuCtxPopCurrent_v2(c.byref(P()))
+        self.cuda.cuDevicePrimaryCtxRelease_v2(self.device)
+        self.context=P()
