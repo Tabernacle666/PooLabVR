@@ -12,6 +12,12 @@ Lancer **Planète Lean** dans Intégration avec le parcours habituel de compilat
 
 La ligne encadrée indique la surface active. Une flèche indique une demande en attente. Un tiret indique un fichier indisponible. Les compteurs de blocs sont cumulés depuis le démarrage et comptent les décodages hors cache. Le gain correspond au poids complet des fichiers, sols compris. Pendant la conversion le poids Spatial est provisoire. En cas d'erreur de fabrication, consulter `.oasis-local/world50/spatial-error.log` dans le dossier Lean.
 
+## Suivi sur le PC
+
+La fenêtre de Planète Visites est réutilisée sous le titre **Planète Lean • Spatial**. Elle démarre à la compilation si une préparation est nécessaire. Chaque étape affiche sa propre progression et son estimation du temps restant. La fabrication tient compte des octets de la référence déjà traités. La durée de relecture des tuiles conservées et les pauses sont exclues de la vitesse de compression.
+
+La croix et Échap réduisent la fenêtre. Le bouton de pause permet de reprendre dans la même fenêtre. Le processus est indépendant d’Intégration. Si le processus lui-même a disparu, Intégration mis à jour relance la préparation grâce au fichier spatial.pending. Une pause volontaire est conservée. La reprise utilise le convertisseur de la compilation initiale. Le jeu et le poignet restent utilisables pendant le travail.
+
 ## Archives
 
 La compilation de la cible de déploiement démarre un processus local de priorité basse. La fenêtre de jeu peut s'ouvrir pendant son travail. Le processus lit `../OASIS-PLANETE-VISITES/.oasis-local/world50/world50.gpu` avec GENERIC_READ et partage lecture, écriture et suppression. Le chemin peut être redirigé par OASIS_LEAN_SOURCE. Il ne prend aucun verrou du producteur de Visites. Seul le processus Spatial prend son propre verrou dans le dossier Lean.

@@ -46,7 +46,8 @@ def clock(t):
     return f'{h:02}:{s//60:02}:{s%60:02}'
 
 class Window:
-    def __init__(self,stage,probe,packer,old=None,full=False):
+    def __init__(self,stage,probe,packer,old=None,full=False,*,team='Planète Visites',
+                 destination=dest,initial='Vérification de la compression et de la lecture NVIDIA…'):
         import tkinter as tk
         from tkinter import ttk
         self.stage,self.probe=stage,probe
@@ -61,14 +62,16 @@ class Window:
         self.net_speed=0
         self.code=1
         self.window=w=tk.Tk()
-        w.title('OASIS   /   Planète Visites')
+        w.title('OASIS   /   '+team)
         w.configure(bg='#0d1b25',padx=30,pady=24)
+        self.labels=[]
         def label(t,size,color):
             v=tk.StringVar(value=t)
+            self.labels.append(v)
             tk.Label(w,textvariable=v,bg='#0d1b25',fg=color,font=('Segoe UI',size),anchor='w',wraplength=700,justify='left').pack(fill='x',pady=4)
             return v
         label('Préparation de la planète  •  50 m',21,'#67ead7')
-        self.count=label('Vérification de la compression et de la lecture NVIDIA…',14,'white')
+        self.count=label(initial,14,'white')
         self.bar=ttk.Progressbar(w,length=680,mode='indeterminate')
         self.bar.pack(fill='x',pady=14)
         self.bar.start()
@@ -76,7 +79,7 @@ class Window:
         self.time=label('',12,'#e3eef6')
         self.network=label('Conversion locale de l’archive existante' if full else 'Sources publiques • Copernicus GLO-30 et ESA WorldCover',11,'#aec5d4')
         self.action=label('',11,'#aec5d4')
-        label(str(dest),10,'#aec5d4')
+        self.destination=label(str(destination),10,'#aec5d4')
         self.pause=tk.Button(w,text='Mettre en pause et conserver les tuiles sur disque',
                              command=self.pause_bake,font=('Segoe UI',12),bg='#67ead7',fg='#18242d',pady=6)
         self.pause.pack(fill='x',pady=(18,0))
