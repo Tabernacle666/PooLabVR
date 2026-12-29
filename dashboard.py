@@ -662,8 +662,6 @@ class Dashboard:
             actions = [('refresh','Actualiser','','↻')]
         else:
             actions = [(key,'Ouvrir','','♫' if key=='audio' else '↗')]
-        if a.game is not None and owner == a.active:
-            actions[0] = ('stop','Forcer l’arrêt',f'PID {a.game.pid}','■')
         if owner in a.busy:
             detail,color = a.busy[owner]+' · '+self.elapsed(owner),GOLD
         self.text(48,294,detail,39,870,color)
@@ -753,16 +751,10 @@ class Dashboard:
             self.control(key,36,230+i*115,373,94,title,35,icon=icon,primary=self.panel==panel)
             left.append(key)
         lag = f'  +{a.lag}' if a.lag else ''
-        if a.game is not None:
-            self.control('stop',36,575,373,96,'Forcer l’arrêt',32,
-                         self.name(a.active),'■',enabled=a.available('stop'))
-            left.append('stop')
-        else:
-            self.control('update',36,575,373,96,a.busy.get('update','Mettre à jour'),32,
-                         'le lanceur'+lag,'↓',enabled=a.available('update'))
-            left.append('update')
+        self.control('update',36,575,373,96,a.busy.get('update','Mettre à jour'),32,
+                     'le lanceur'+lag,'↓',enabled=a.available('update'))
         self.control('quit',36,690,373,71,'Quitter',29,plain=True)
-        left.append('quit')
+        left.extend(['update','quit'])
         self.rect(self.box(445,195,952,485),'#001619ce','#829693')
         self.text(478,245,dict((k,t) for k,t,_ in menus)[self.panel],48,850)
         right = []
