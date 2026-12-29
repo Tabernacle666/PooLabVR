@@ -51,8 +51,9 @@ struct Rect {int y,x,h,w,off;};
 struct Layout {int first,n,base;};
 struct Peak {float v; int pos;};
 struct Choice {double gain; U word;};
-struct Candidate {double gate,gain; U word;};
-struct State {int step,lo,hi,done;};
+struct Candidate {double gate,gain; U word; int valid;};
+struct State {int step,lo,hi,done,left,right;};
+struct Span {int lo,hi;};
 struct Plan {
     const C *roots,*bank;
     const float *norm;
@@ -67,8 +68,10 @@ struct Plan {
     Peak *peaks;
     Candidate *picks;
     int *failure;
+    const Span *spans;
+    Choice *finalists;
 };
-static_assert(sizeof(Plan)==19*8);
+static_assert(sizeof(Plan)==21*8 && sizeof(State)==24 && sizeof(Choice)==16);
 static_assert(sizeof(Candidate)==24 && sizeof(Rect)==20);
 __device__ __forceinline__ int smaller(int a,int b){return a<b?a:b;}
 __device__ __forceinline__ int larger(int a,int b){return a>b?a:b;}
@@ -156,7 +159,7 @@ __device__ __forceinline__ double sumBlock(double v){
 extern "C" __global__ void startGrids(const Plan *plan,int count){
     const Plan& p=*plan;
     int b=blockIdx.x,j=threadIdx.x;
-    if(b>=count){if(!j)p.state[b]={0,0,0,1};return;}
+    if(b>=count){if(!j)p.state[b]={0,0,0,1,0,0};return;}
     double z=0;
     for(int i=j;i<G;i+=256)z+=p.src[b*G+i];
     double total=sumBlock(z);
@@ -164,7 +167,7 @@ extern "C" __global__ void startGrids(const Plan *plan,int count){
     if(!j){
         mean=float(total/G);
         p.words[b*81]=__float_as_uint(mean);
-        p.state[b]={0,0,N,0};
+        p.state[b]={0,0,N,0,0,N};
         p.failure[b]=0;
     }
     if(j<80)p.words[b*81+j+1]=E;
@@ -275,32 +278,68 @@ extern "C" __global__ void rows(const Plan *plan,int group){
     }
     if(!lane)p.peaks[(b*K+k)*N+y]={best,y*N+xbest};
 }
-// Separable DCT and all eight Gaussian banks. Both products use the original
-// double precision basis. The second multiply reads the transpose in shared memory.
+// First pass retains the full FP64 dot, in ascending sample order. A changed
+// rectangle affects (F @ r)[y,x] only for a touched x and intersecting F[y].
+// In pass two the x condition becomes intersection with F[x]. Step zero
+// covers the full grid, including after slot reuse. No stale interval may
+// survive a change to either of its inputs.
+__device__ __forceinline__ bool intersects(int lo,int hi,Span span){
+    return lo<span.hi && hi>span.lo;
+}
+// Enclose the result of the original double dot, NOT just the float dot.
+// Two round-to-nearest input casts and <= N FMAs give gamma_(N+2) for
+// both float sums, relative to sum |a_i b_i|. The FP64 reference has
+// smaller error. For k=N+2, k*u < 1/4, so 2*gamma_k/(1-gamma_k) <= 4*k*u.
+// Each F coefficient is <= 1. Inputs come from int16 grids and the bounded
+// 80-word alphabet. Even treating subnormal casts as FLT_MIN absolute
+// errors, the accumulated floor below covers both sums and the reference.
+// Round interval endpoints outwards. Ambiguous positions always use FP64.
+__device__ __forceinline__ C enclosure(float sum,float mag){
+    constexpr float k=N+2, u=0x1p-24f;
+    if(!isfinite(sum)||!isfinite(mag))return make_float2(0.f,__int_as_float(0x7f800000));
+    float err=__fmaf_ru(4*k*u,mag,4*k*0x1p-126f);
+    return make_float2(__fsub_rd(fabsf(sum),err),__fadd_ru(fabsf(sum),err));
+}
 extern "C" __global__ void separated(const Plan* plan,int second){
     const Plan& p=*plan;
-    int b=blockIdx.y/9,d=blockIdx.z;
+    int b=blockIdx.y/9,d=blockIdx.z,ty=blockIdx.y%9,tx=blockIdx.x;
     Layout l=p.layouts[d];
-    int y0=(blockIdx.y%9)*16,x0=blockIdx.x*16;
-    if(p.state[b].done||y0>=l.n||(second&&x0>=l.n))return;
+    int y0=ty*16,x0=tx*16;
+    State s=p.state[b];
+    if(s.done||y0>=l.n||(second&&x0>=l.n))return;
+    Span fy=p.spans[9*d+ty],fx=second?p.spans[9*d+tx]:Span{x0,x0+16};
+    if(!intersects(s.lo,s.hi,fy)||!intersects(s.left,s.right,fx))return;
     int i=threadIdx.x/16,j=threadIdx.x%16,y=y0+i,x=x0+j;
-    __shared__ double a[16][17],v[16][17];
-    double result=0;
     double *scratch=p.middle+b*Rows*N*2;
-    for(int t=0;t<N;t+=16){
-        // Pass 1: F @ r. Pass 2: (F @ r) @ F.T. Swapping these two
-        // operands transposes the winning centre/frequency in the bitstream.
-        const double* left=second?scratch:p.linear;
-        a[i][j]=y<l.n?left[(l.first+y)*N+t+j]:0.;
-        if(second)v[i][j]=x0+i<l.n?p.linear[(l.first+x0+i)*N+t+j]:0.;
-        else v[i][j]=p.r[(b*N+t+i)*N+x];
-        __syncthreads();
-        #pragma unroll
-        for(int k=0;k<16;k++)result+=a[i][k]*(second?v[j][k]:v[k][j]);
-        __syncthreads();
+    if(!second){
+        __shared__ double a[16][17],v[16][17];
+        double result=0.;
+        for(int t=fy.lo;t<fy.hi;t+=16){
+            a[i][j]=y<l.n?p.linear[(l.first+y)*N+t+j]:0.;
+            v[i][j]=p.r[(b*N+t+i)*N+x];
+            __syncthreads();
+            #pragma unroll
+            for(int k=0;k<16;k++)result=__fma_rn(a[i][k],v[k][j],result);
+            __syncthreads();
+        }
+        if(y<l.n)scratch[(l.first+y)*N+x]=result;
+    }else{
+        __shared__ float a[16][17],v[16][17];
+        float sum=0.f,mag=0.f;
+        for(int t=fx.lo;t<fx.hi;t+=16){
+            a[i][j]=y<l.n?__double2float_rn(scratch[(l.first+y)*N+t+j]):0.f;
+            v[i][j]=x0+i<l.n?__double2float_rn(p.linear[(l.first+x0+i)*N+t+j]):0.f;
+            __syncthreads();
+            #pragma unroll
+            for(int k=0;k<16;k++){
+                sum=__fmaf_rn(a[i][k],v[j][k],sum);
+                mag=__fmaf_rn(fabsf(a[i][k]),fabsf(v[j][k]),mag);
+            }
+            __syncthreads();
+        }
+        if(y<l.n&&x<l.n)
+            reinterpret_cast<C*>(scratch+Rows*N)[(l.first+y)*N+x]=enclosure(sum,mag);
     }
-    if(y<l.n && (!second||x<l.n))
-        scratch[second*Rows*N+(l.first+y)*N+x]=result;
 }
 __device__ __forceinline__ void maxBlock(double& v,int& pos){
     __shared__ double values[8];
@@ -340,14 +379,32 @@ extern "C" __global__ void candidates(const Plan *plan){
     const Plan& p=*plan;
     int b=blockIdx.y,d=blockIdx.x,j=threadIdx.x;
     if(p.state[b].done)return;
-    __shared__ U w;
     int pos=0x7fffffff;
     double v=0;
+    U w=E;
     if(d<Lin){
         Layout l=p.layouts[d];
+        const double *scratch=p.middle+b*Rows*N*2;
+        const C *bounds=reinterpret_cast<const C*>(scratch+Rows*N)+l.first*N;
+        float lo=0.f;
+        for(int i=j;i<l.n*l.n;i+=256)
+            lo=fmaxf(lo,bounds[(i/l.n)*N+i%l.n].x);
+        __shared__ float limit;
+        double q=lo;
+        int ignored=j;
+        maxBlock(q,ignored);
+        if(!j)limit=float(q);
+        __syncthreads();
         for(int i=j;i<l.n*l.n;i+=256){
-            double q=p.middle[(b*2+1)*Rows*N+(l.first+i/l.n)*N+i%l.n];
-            if(higher(q,i,v,pos)){v=q;pos=i;}
+            int y=i/l.n,x=i%l.n;
+            if(bounds[y*N+x].y<limit)continue; // strict: keep all possible ties
+            const double *a=scratch+(l.first+y)*N;
+            const double *f=p.linear+(l.first+x)*N;
+            Span fx=p.spans[9*d+x/16];
+            double exact=0.;
+            #pragma unroll 4
+            for(int k=fx.lo;k<fx.hi;k++)exact=__fma_rn(a[k],f[k],exact);
+            if(higher(exact,i,v,pos)){v=exact;pos=i;}
         }
         maxBlock(v,pos);
         if(!j)w=d?bell(l.base+pos,v):wave(pos,v);
@@ -365,29 +422,58 @@ extern "C" __global__ void candidates(const Plan *plan){
             w=line(k,pos%G,float(v)*p.norm[(k*N+y)*N+ix]);
         }
     }
-    __syncthreads();
-    double gain=score(p,p.r+b*G,w);
     if(!j){
-        if(!isfinite(gain)||!isfinite(v)||w>=E)atomicExch(p.failure+b,2);
-        p.picks[b*(Lin+Groups)+d]={v*v,gain,w};
+        Candidate& c=p.picks[b*(Lin+Groups)+d];
+        State s=p.state[b];
+        if(!isfinite(v)||w>=E){atomicExch(p.failure+b,2);c={0.,0.,E,0};return;}
+        // A score depends only on the quantized word and the residual under
+        // its footprint. A skipped group must never revive an invalid score.
+        bool keep=false;
+        if(s.step&&w>=B&&c.valid&&c.word==w){
+            Rect r=atom(p,w).box;
+            keep=r.y>=s.hi||r.y+r.h<=s.lo||r.x>=s.right||r.x+r.w<=s.left;
+        }
+        c={v*v,keep?c.gain:0.,w,int(keep)};
     }
 }
-__device__ __forceinline__ Choice choose(const Candidate* row){
-    Choice best={row[0].gain,row[0].word};
-    int gauss=1;
-    for(int d=2;d<Lin;d++)if(row[d].gate>row[gauss].gate)gauss=d;
-    Choice c={row[gauss].gain,row[gauss].word};
-    if(wins(c,best))best=c;
-    for(int f=0;f<2;f++){
-        Choice local={0,E};
-        for(int k=f?45:0;k<(f?Groups:45);k++){
-            Candidate v=row[Lin+k];
-            Choice q={v.gain,v.word};
-            if(v.gate>local.gain&&wins(q,local))local=q;
+// Walk the laboratory gates in their original order. A group's squared
+// peak is the exact eligibility test in essai.choose. It is not a bound
+// against a different family's winner. Skip BEFORE evaluating the score.
+extern "C" __global__ void finalists(const Plan *plan){
+    const Plan& p=*plan;
+    int b=blockIdx.y,f=blockIdx.x;
+    if(p.state[b].done)return;
+    Candidate *row=p.picks+b*(Lin+Groups);
+    int first=f<2?f:(f==2?Lin:Lin+45);
+    if(f==1)for(int d=2;d<Lin;d++)if(row[d].gate>row[first].gate)first=d;
+    int end=f<2?first+1:(f==2?Lin+45:Lin+Groups);
+    Choice best={0.,E};
+    // Only lane zero owns the running winner and cache writes. All threads
+    // take exactly the same path into sumBlock, including after a cache hit.
+    __shared__ U word;
+    for(int d=first;d<end;d++){
+        Candidate& c=row[d];
+        if(!threadIdx.x){
+            word=E;
+            if(f<2||c.gate>best.gain){
+                Choice hit={c.gain,c.word};
+                if(!c.valid)word=c.word;
+                else if(f<2||wins(hit,best))best=hit;
+            }
         }
-        if(wins(local,best))best=local;
+        __syncthreads();
+        U w=word;
+        __syncthreads();
+        if(w==E)continue;
+        double gain=score(p,p.r+b*G,w);
+        if(!threadIdx.x){
+            if(!isfinite(gain))atomicExch(p.failure+b,2);
+            c.gain=gain;c.valid=1;
+            Choice hit={gain,w};
+            if(f<2||wins(hit,best))best=hit;
+        }
     }
-    return best;
+    if(!threadIdx.x)p.finalists[b*4+f]=best;
 }
 extern "C" __global__ void commitWord(const Plan *plan){
     const Plan& p=*plan;
@@ -398,12 +484,17 @@ extern "C" __global__ void commitWord(const Plan *plan){
         State& s=p.state[b];
         w=E;
         if(!s.done){
-            Choice c=choose(p.picks+b*(Lin+Groups));
+            Choice c=p.finalists[b*4];
+            for(int f=1;f<4;f++){
+                Choice q=p.finalists[b*4+f];
+                if(wins(q,c))c=q;
+            }
             if(c.gain>0&&c.word<E){
                 w=c.word;
                 p.words[b*81+1+s.step++]=w;
                 Rect box=atom(p,w).box;
                 s.lo=larger(0,box.y);s.hi=smaller(N,box.y+box.h);
+                s.left=larger(0,box.x);s.right=smaller(N,box.x+box.w);
             }else s.done=1;
         }
     }

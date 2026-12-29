@@ -39,7 +39,10 @@ def test_jobs(root):
     broken.touch()
     status=broken.with_suffix('.status')
     status.write_text('ERROR 0 1 0 0')
+    full=cache/f'variant-courbes324-{j.FULL_SCAN_COURBES}.pending'
+    full.touch()
     j.plan(root,cache)
+    assert not full.exists()
     assert not broken.exists() and not status.exists()
     assert not ticket.exists()
     assert {r['team'] for r in j.history(root)}=={'courbes324','other'}
@@ -70,6 +73,16 @@ def test_jobs(root):
     b.inherit(new/'output.part','source')
     assert (new/'output.part').read_bytes()==b'latest'
     assert (new/'degree.part').read_bytes()==b'latest partial'
+
+    last=old.parent/j.FULL_SCAN_COURBES
+    last.mkdir()
+    (last/'courbes.source').write_text('source')
+    (last/'output.part').write_bytes(b'ccdc8e')
+    (last/'degree.part').write_bytes(b'partial packet')
+    b.inherit(new/'output.part','source')
+    assert (new/'output.part').read_bytes()==b'ccdc8e'
+    assert (new/'degree.part').read_bytes()==b'partial packet'
+    assert (last/'degree.part').read_bytes()==b'partial packet'
 
 def test_pipeline():
     class Device:
@@ -122,7 +135,9 @@ def test_graph():
     g.search()
     assert [a[-1] for a in g.calls if a[0]=='columns']==list(range(81))
     assert [a[-1] for a in g.calls if a[0]=='rows']==list(range(81))
-    assert g.calls[-1][:2]==('commitWord',4)
+    assert g.calls[-5:]==[('separated',9,36,9,0),('separated',9,36,9,1),
+                          ('candidates',90,4,1,None),('finalists',4,4,1,None),
+                          ('commitWord',4,1,1,None)]
     g.calls.clear()
     out=g.run([search.witness()]*3,lambda:None)
     assert len(out)==3 and all(len(a)==324 for a in out)
@@ -131,13 +146,53 @@ def test_graph():
         'cuEventRecord','cuEventSynchronize','cuMemcpyDtoH_v2','cuMemcpyDtoH_v2']
     assert [a[1] for a in g.calls if a[0]=='cuGraphLaunch']==['iter']*80+['up','down','up','down','up']
 
+def test_windows():
+    """Replay edge and interior changes against the dense projection."""
+    from atoms import C,kernels
+    from cuda324 import spans
+    vectors=[C]+kernels
+    windows=spans(vectors)
+    z=search.witness().astype(float)
+    for d,F in enumerate(vectors):
+        n=len(F)
+        span=windows[d,np.arange(n)//16]
+        assert np.all((np.arange(144)>=span[:,0,None]) |
+                      (F==0))
+        assert np.all((np.arange(144)<span[:,1,None]) |
+                      (F==0))
+        first=np.full((n,144),np.nan)
+        last=np.full((n,n),np.nan)
+        r=z.copy()
+        for y,Y,x,X in [(0,144,0,144),(0,1,143,144),(15,17,31,33),
+                        (79,144,0,23),(42,80,82,120),(0,144,0,144)]:
+            r[y:Y,x:X]*=-1
+            active=(span[:,0]<Y)&(span[:,1]>y)
+            cols=(span[:,0]<X)&(span[:,1]>x)
+            changed=(np.arange(144)//16*16<X)&(np.arange(144)//16*16+16>x)
+            dense=F@r
+            first[np.ix_(active,changed)]=dense[np.ix_(active,changed)]
+            assert np.array_equal(first,dense)
+            ref=dense@F.T
+            last[np.ix_(active,cols)]=(first@F.T)[np.ix_(active,cols)]
+            assert np.array_equal(last,ref)
+            # Independent host replay of the conservative bound in enclosure().
+            a,b=first.astype('f'),F.T.astype('f')
+            mag=abs(a)@abs(b)
+            radius=4*(len(r)+2)*(mag*2**-24+np.finfo('f').tiny)
+            approx=abs(a@b)
+            lo=np.nextafter(approx-radius,np.float32(-np.inf))
+            hi=np.nextafter(approx+radius,np.float32(np.inf))
+            assert np.all(lo<=abs(ref)) and np.all(abs(ref)<=hi)
+            live=hi>=max(0,lo.max())
+            assert np.all(live[abs(ref)==abs(ref).max()])
+            assert np.argmax(np.where(live,abs(ref),-np.inf))==np.argmax(abs(ref))
+
 def check_axes(g):
-    """Run the actual two tiled products. A scalar CPU shortcut hid a transpose here."""
+    """Both passes on device. Check inclusion and winner for every matrix."""
     import ctypes as ct
     from atoms import C,kernels
-    # A square symmetric witness would not distinguish r from r.T.
     src=search.witness()
-    for a in (src,src.T):
+    for a in (src,src.T,np.zeros_like(src),np.full_like(src,-32768)):
         g.copy(g.src,np.ascontiguousarray(a))
         g.launch('startGrids',g.capacity,arg=1)
         for step in range(2):g.launch('separated',9,g.capacity*9,9,step)
@@ -150,12 +205,16 @@ def check_axes(g):
         offset=0
         for F in filters:
             n=len(F)
-            expected=F@r@F.T
-            actual=data[1,offset:offset+n,:n]
-            # Matrix-product roundoff scales with the absolute dot products.
+            expected=F@r
+            actual=data[0,offset:offset+n]
             u=np.finfo(float).eps
             gamma=(2*len(r)*u)/(1-2*len(r)*u)
-            assert np.all(abs(actual-expected)<=2*gamma*(abs(F)@abs(r)@abs(F.T)))
+            assert np.all(abs(actual-expected)<=gamma*(abs(F)@abs(r)))
+            ref=abs(actual@F.T)
+            lo,hi=data[1,offset:offset+n].view('<f4').reshape(n,144,2)[:,:n].transpose(2,0,1)
+            assert np.all(lo<=ref) and np.all(ref<=hi)
+            live=hi>=max(0,lo.max())
+            assert np.all(live[ref==ref.max()])
             offset+=n
 
 def test_cuda():
@@ -191,5 +250,6 @@ if __name__=='__main__':
         test_archive(Path(d))
         test_pipeline()
         test_graph()
+        test_windows()
     if '--cuda' in sys.argv:test_cuda()
     print('Retirement, handover, archive size, grid order OK')

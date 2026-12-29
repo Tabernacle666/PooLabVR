@@ -54,9 +54,11 @@ OLD_COURBES='565516034be42c906293dbddcb33a7c906c22953'
 PRE_GRAPH_COURBES='031f49b4506bea69866ad5fe7cad1ae360efcc93'
 TRANSPOSED_COURBES='b59878ed11cf98acef79714878997fbf20bc42bc'
 
+FULL_SCAN_COURBES='ccdc8efcd8a187ff8099b9ba8fec8badce579843'
+
 def retired(name,tree):
     return (name=='snake' or (name=='cables' and tree==RETIRED_C1) or
-            (name=='courbes324' and tree in (OLD_COURBES,PRE_GRAPH_COURBES,TRANSPOSED_COURBES)))
+            (name=='courbes324' and tree in (OLD_COURBES,PRE_GRAPH_COURBES,TRANSPOSED_COURBES,FULL_SCAN_COURBES)))
 
 def stop_old_window(root,ticket):
     # Pre-cancellation versions have a blocking Tk pause and no stop event.

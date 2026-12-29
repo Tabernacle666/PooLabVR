@@ -179,10 +179,10 @@ def finish(out,entries,offsets,progress):
     sync(out)
 
 def inherit(partial,signature):
-    # The failed CUDA witness stops before any non-flat GPU packet can be written.
-    # Recover the completed and inherited packets it left behind. Never splice
-    # different checkpoints. Only copy an idle job matching this Z3 source.
-    for key in ('b59878ed11cf98acef79714878997fbf20bc42bc',
+    # Same codec, same source signature. Prefer the last full-scan GPU job.
+    # Never splice different checkpoints or copy a running worker.
+    for key in ('ccdc8efcd8a187ff8099b9ba8fec8badce579843',
+                'b59878ed11cf98acef79714878997fbf20bc42bc',
                 '031f49b4506bea69866ad5fe7cad1ae360efcc93',
                 '565516034be42c906293dbddcb33a7c906c22953'):
         old=partial.parent.parent/key

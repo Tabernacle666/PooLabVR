@@ -4,6 +4,16 @@ import os
 import numpy as np
 
 P,I,L=c.c_void_p,c.c_int,c.c_uint64
+def spans(vectors):
+    # One interval per 16-row tile. Only stored, exactly zero coefficients
+    # are outside this interval. No epsilon / Gaussian truncation.
+    out=np.zeros((len(vectors),9,2),dtype='<i4')
+    for d,matrix in enumerate(vectors):
+        for i in range(0,len(matrix),16):
+            nz=np.flatnonzero(np.any(matrix[i:i+16]!=0.,axis=0))
+            out[d,i//16]=(nz[0]//16*16,(nz[-1]//16+1)*16)
+    return out
+
 class GPU:
     def __init__(self,ptx):
         self.cuda=c.WinDLL('nvcuda.dll') if os.name=='nt' else c.CDLL('libcuda.so.1')
@@ -38,7 +48,7 @@ class GPU:
             self.call('cuModuleLoadData',c.byref(self.module),c.c_char_p(ptx))
             self.functions={}
             for fn in ('startGrids','forwardX','forwardY','columns','rows','separated',
-                       'candidates','commitWord','residual','adjust'):
+                       'candidates','finalists','commitWord','residual','adjust'):
                 ptr=P()
                 self.call('cuModuleGetFunction',c.byref(ptr),self.module,fn.encode())
                 self.functions[fn]=ptr
@@ -111,14 +121,15 @@ class GPU:
         self.src=self.alloc(n*144*144*2)
         self.words=self.alloc(n*324)
         self.failure=self.alloc(n*4)
+        self.middle=self.alloc(n*2*581*144*8)
         # The order is the Plan ABI in correlation.cu. No host struct padding.
         plan=[roots,bank,norm,self.upload(np.concatenate(shapes).astype('<f8')),
               self.upload(np.vstack(vectors).astype('<f8')),self.upload(np.array(amps,'<f8')),
               self.upload(np.array(rectangles,'<i4')),self.upload(np.array(layouts,'<i4')),
-              self.src,self.words,self.alloc(n*16),self.alloc(n*144*144*8),
-              self.alloc(n*2*581*144*8),self.alloc(n*144*113*8),self.alloc(n*224*113*8),
+              self.src,self.words,self.alloc(n*24),self.alloc(n*144*144*8),
+              self.middle,self.alloc(n*144*113*8),self.alloc(n*224*113*8),
               self.alloc(n*16*144*113*8),self.alloc(n*1296*144*8),self.alloc(n*90*24),
-              self.failure]
+              self.failure,self.upload(spans(vectors)),self.alloc(n*4*16)]
         self.plan=self.upload(np.array([ptr.value for ptr in plan],dtype='<u8'))
     def copy(self,dst,arr):
         arr=np.ascontiguousarray(arr)
@@ -152,6 +163,7 @@ class GPU:
         self.launch('separated',9,9*n,9,0)
         self.launch('separated',9,9*n,9,1)
         self.launch('candidates',90,n)
+        self.launch('finalists',4,n)
         self.launch('commitWord',n)
     def sweep(self,order):
         for i in order:self.launch('adjust',self.capacity,arg=i)
