@@ -1,9 +1,53 @@
 """Use Visites' Tk screen in the independent Lean process, never on a game thread."""
 import queue
+import struct
 import threading
 import time
 import traceback
 from world50_build import Window, clock
+
+def retained(job):
+    # A paused worker need not load CUDA or read gigabytes just to show the
+    # last checkpoint. Full CRC verification still runs on actual resume.
+    try:
+        mask=(job/'coverage').read_bytes()
+        log=(job/'index').read_bytes()
+    except OSError:return None
+    if len(mask)!=180*360 or not any(mask):return None
+    record=struct.Struct('<HHI')
+    level={}
+    for k,n,_ in record.iter_unpack(log[:len(log)-len(log)%record.size]):
+        if k<len(mask) and mask[k] and n in (1,2,3):level[k]=n
+    return len(level),sum(v==3 for v in level.values()),mask.count(1)
+
+def caption(name,n,total):
+    count=f'{n:,} / {total:,}'.replace(',',' ')
+    # Truncate at display precision. An unfinished pass never reads 100 %.
+    value='100 %' if n==total else f'{(10000*n//total)/100:.2f} %'.replace('.',',')
+    return f'{name}    •    {count} tuiles    •    {value}'
+
+class PassTimer:
+    def __init__(self):
+        self.phase=None
+        self.baseline=0
+        self.started=0.
+    def estimate(self,details,elapsed):
+        # Use actual CPU/GPU work instead of extrapolating tiny polar tiles
+        # at the cost of a 256-grid equatorial tile. Never combine two passes.
+        current=details.get('pass_id')
+        if current=='exact':
+            self.phase=current
+            count=details['searched']
+            if details['preview_left'] or details['validating'] or not count:return None
+            return details['gpu_time']*details['remaining']/count
+        if current!='wave':return None
+        left=details['preview_left']
+        if self.phase!=current:
+            self.phase=current
+            self.baseline=left
+            self.started=elapsed
+        delta=self.baseline-left
+        return left*(elapsed-self.started)/delta if delta>0 and elapsed>self.started else None
 
 class SpatialWindow(Window):
     def __init__(self,cache,job,name='Spatial',output=None):
@@ -20,6 +64,26 @@ class SpatialWindow(Window):
         super().__init__(None,None,None,full=True,team='Planète Prisme  •  '+name,
                          destination=cache,initial='Ouverture de World50…')
         self.network.set('Traitement local  •  source World50 en lecture seule')
+        self.prism=name=='Prisme'
+        if self.prism:
+            import tkinter as tk
+            from tkinter import ttk
+            self.timer=PassTimer()
+            self.count.set('1  ·  Ondes    •    Lecture du journal')
+            self.exact=tk.StringVar(value='2  ·  Affinage CUDA    •    En attente')
+            line=tk.Label(self.window,textvariable=self.exact,bg='#0d1b25',fg='white',
+                          font=('Segoe UI',14),anchor='w',wraplength=700,justify='left')
+            line.pack(after=self.bar,fill='x',pady=4)
+            self.extra=ttk.Progressbar(self.window,length=680,mode='determinate',maximum=100)
+            self.extra.pack(after=line,fill='x',pady=14)
+            self.storage.set('Lecture des tuiles conservées')
+            self.estimate_label='Estimation'
+            saved=retained(cache)
+            if saved:
+                self.bars(*saved)
+                state='Planète jouable' if saved[0]==saved[2] else 'Progression enregistrée'
+                self.storage.set(state+'    •    Vérification à la reprise')
+            self.action.set('Priorité Windows inférieure à la normale    •    Débit libre')
         if self.pause_file.exists():
             self.pause_start=self.start
             self.pause.config(text='Reprendre la préparation')
@@ -55,7 +119,46 @@ class SpatialWindow(Window):
         else:
             self.q.put(dict(finished=True))
 
+    def bars(self,preview,final,total):
+        self.bar.stop()
+        self.bar.configure(mode='determinate',maximum=total,value=preview)
+        self.extra.configure(maximum=total,value=final)
+        self.count.set(caption('1  ·  Ondes',preview,total))
+        self.exact.set(caption('2  ·  Affinage CUDA',final,total))
+
+    def show_prism(self,m,elapsed):
+        d=m.get('details') or {}
+        total=m['total']
+        if 'preview' in d:self.bars(d['preview'],d['final'],total)
+        self.remaining=None
+        self.last_update=elapsed
+        self.destination.set(str(self.cache))
+        gpu=d.get('gpu','Lecture locale')
+        self.network.set(f'World50  •  {m["original"]/1e9:.3f} Go    •    {gpu}    •    Priorité basse, débit libre')
+        if m['stage']=='RESUME':
+            self.action.set(f'Lecture et contrôle du disque    •    {m["done"]:,} / {total:,}'.replace(',',' '))
+            self.estimate_label='Vérification'
+            return
+        self.storage.set(f'{m["spatial"]/1e9:.3f} Go sur disque    •    {m["free"]/1e9:.1f} Go libres')
+        if m['stage']=='CHECK':
+            self.storage.set(f'Planète jouable    •    {m["spatial"]/1e9:.3f} Go vérifiés')
+            self.action.set(f'Vérification finale    •    {m["done"]:,} / {total:,} tuiles'.replace(',',' '))
+            self.estimate_label='Contrôle final'
+            return
+        exact=d['pass_id']=='exact'
+        self.remaining=self.timer.estimate(d,elapsed)
+        if self.remaining is None:self.estimate_label='Estimation'
+        else:self.estimate_label='Calcul GPU restant' if exact else 'Couverture restante'
+        if d['preview']==total:
+            self.storage.set('Planète jouable    •    '+self.storage.get())
+        task='Affinage CUDA' if exact else 'Ondes'
+        if d['validating']:task='Contrôle du laboratoire'
+        info=f'{task}    •    {d["location"]}    •    {d["block"]} / {d["blocks"]} blocs'
+        if d['batch']:info+=f'    •    {d["batch"]} sur GPU'
+        self.action.set(info)
+
     def update_progress(self,m,elapsed):
+        if self.prism:return self.show_prism(m,elapsed)
         stage=m['stage']
         source=m['original']
         size=m['spatial']
@@ -79,13 +182,9 @@ class SpatialWindow(Window):
                'RESUME':'Relecture des tuiles conservées','CHECK':'Vérification de '+self.name if self.output else 'Vérification de '+target}[stage]
         amount=(f'{n/1e9:.2f} / {total/1e9:.2f} Go' if stage=='COPY' else
                 f'{n:,} / {total:,} tuiles'.replace(',',' '))
-        if 'preview' in details:
-            title='Prisme'
-            amount=f"Ondes {details['preview']:,}   •   Affinées {n:,} / {total:,}".replace(',',' ')
         self.count.set(f'{title}    •    {amount}    •    {fraction:.2%}')
         used=position if stage=='COPY' else size if self.output else size or source
         estimate=f'    •    projection {size/fraction/1e9:.2f} Go' if stage=='PACK' and fraction else ''
-        if 'preview' in details:estimate=''
         if 'final_size' in details:
             estimate=f'    •    taille finale {details["final_size"]/1e9:.3f} Go'
         self.storage.set(f'{used/1e9:.3f} Go sur disque{estimate}    •    {m["free"]/1e9:.1f} Go libres')
@@ -127,7 +226,10 @@ class SpatialWindow(Window):
             self.update_progress(m,elapsed)
         eta='calcul en cours' if self.remaining is None else clock(max(0,self.remaining-elapsed+self.last_update))
         note='Reste estimé pour cette étape '+eta
+        if self.prism:
+            note=self.estimate_label+('  ≈  '+eta if self.remaining is not None else ' en cours')
         if not self.running.is_set():
             note='En pause' if self.waiting.is_set() else 'Pause après les travaux en cours…'
-        self.time.set(f'Écoulé {clock(elapsed)}    •    {note}')
+        label='Session' if self.prism else 'Écoulé'
+        self.time.set(f'{label} {clock(elapsed)}    •    {note}')
         self.window.after(150,self.poll)

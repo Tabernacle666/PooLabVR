@@ -45,9 +45,18 @@ class Encoder:
         self.checked=False
         self.batches=self.advanced=0
         self.batch_time=0.
+        self.processed=0
         self.running=0
     def open(self,tick):
         self.device=GPU(self.ptx)
+        try:self.validate(tick)
+        except BaseException:
+            # An interrupted calibration must never leave an unchecked device
+            # available to the next destination.
+            failed,self.device=self.device,None
+            if hasattr(failed,'close'):failed.close()
+            raise
+    def validate(self,tick):
         tick()
         sample=witness()
         self.device.tune(sample,tick)
@@ -105,13 +114,15 @@ class Encoder:
                         extra.append(key)
                         if len(batch)==self.device.capacity:break
                 self.running=len(batch)
-                tick()
-                grids=np.frombuffer(b''.join(batch),dtype='<i2').reshape(-1,144,144)
-                start=time.perf_counter()
-                packets=self.device.run(grids,tick)
-                self.batch_time+=time.perf_counter()-start
+                try:
+                    tick()
+                    grids=np.frombuffer(b''.join(batch),dtype='<i2').reshape(-1,144,144)
+                    start=time.perf_counter()
+                    packets=self.device.run(grids,tick)
+                    self.batch_time+=time.perf_counter()-start
+                finally:self.running=0
                 self.batches+=1
-                self.running=0
+                self.processed+=len(batch)
                 if len(packets)!=len(batch):raise ArithmeticError('Lot CUDA incomplet')
                 for key,packet in zip(batch,packets,strict=True):cache[key]=packet
                 if extra:

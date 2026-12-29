@@ -33,7 +33,8 @@ def layout(capacity,count):
     # using divisors of 81 so that the graph has no ragged cohort.
     step=1
     while step<81 and count*step*3<=capacity:step*=3
-    return capacity//step,step
+    # Each group still covers all 1,296 shapes. Launch only occupied lanes.
+    return count,step
 
 class GPU:
     def __init__(self,ptx,storage=False):
@@ -64,6 +65,10 @@ class GPU:
             priority=I()
             self.call('cuCtxGetStreamPriorityRange',c.byref(priority),c.byref(I()))
             self.call('cuStreamCreateWithPriority',c.byref(self.stream),0,priority)
+            actual=I()
+            self.call('cuStreamGetPriority',self.stream,c.byref(actual))
+            if actual.value!=priority.value:raise RuntimeError('Priorité du flux Prisme incorrecte')
+            print('Prisme CUDA priority',actual.value,'lowest supported',flush=True)
             # Blocking event, timing disabled. Do not spin a CPU core while CUDA runs.
             self.call('cuEventCreate',c.byref(self.completion),1|2)
             self.call('cuModuleLoadData',c.byref(self.module),c.c_char_p(ptx))
@@ -263,11 +268,12 @@ class GPU:
         src=np.ascontiguousarray(grids,dtype='<i2')
         if src.shape!=(n,144,144):raise ValueError('Grille CUDA invalide')
         lanes,step=layout(self.capacity,n)
-        if step not in self.iterations:
-            self.iterations[step]=self.capture(lambda:self.search(lanes,step))
+        shape=lanes,step
+        if shape not in self.iterations:
+            self.iterations[shape]=self.capture(lambda:self.search(lanes,step))
         self.copy(self.src,src)
         self.launch('startGrids',self.capacity,arg=n)
-        for i in range(80):self.call('cuGraphLaunch',self.iterations[step],self.stream)
+        for i in range(80):self.call('cuGraphLaunch',self.iterations[shape],self.stream)
         self.launch('residual',81,self.capacity)
         for graph in (self.up,self.down,self.up,self.down,self.up):
             self.call('cuGraphLaunch',graph,self.stream)

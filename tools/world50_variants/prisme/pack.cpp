@@ -29,7 +29,7 @@ extern "C" __declspec(dllexport) int PrismeRestore(unsigned w,unsigned h,
             at+=z+c;
         }
         if(at!=bytes)throw std::runtime_error("Trailing Z3 bytes");
-        DecodeWorldBatchGPU(pages.data(),pages.size());
+        DecodeWorldBackgroundGPU(pages.data(),pages.size());
         for(unsigned i=0;i<nx*ny;++i){
             const unsigned x=i%nx*WorldBlock,y=i/nx*WorldBlock;
             for(unsigned row=0;row<pages[i].h;++row)

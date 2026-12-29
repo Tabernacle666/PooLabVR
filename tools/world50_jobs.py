@@ -69,6 +69,9 @@ def retired(name,tree):
                                             FULL_SCAN_COURBES,CURRENT_R4)))
 
 def stop_old_window(root,ticket):
+    stop_command(root,['variant',ticket.name])
+
+def stop_command(root,args,paused=None):
     # Pre-cancellation versions have a blocking Tk pause and no stop event.
     # Match the exact command emitted by launch, including checkout and ticket.
     # Hold a handle before verifying its command line to avoid PID reuse.
@@ -84,6 +87,7 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" 
                 $handle=$worker.Handle
                 $now=Get-CimInstance Win32_Process -Filter "ProcessId=$($worker.Id)"
                 if ($now -and $now.CommandLine -eq $row.CommandLine -and !$worker.HasExited) {
+                    if ($env:OASIS_PAUSE_REQUIRED -and !(Test-Path -LiteralPath $env:OASIS_PAUSE_REQUIRED -PathType Leaf)) { return }
                     $worker.Kill()
                     $worker.WaitForExit()
                 }
@@ -93,9 +97,10 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" 
 }
 """
     tail=' '+subprocess.list2cmdline(['-E','-u',str((root/'tools/world50_jobs.py').resolve()),
-                                    'variant',ticket.name])
+                                    *args])
     subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',command],
-                   check=True,creationflags=FLAGS,env=dict(os.environ,OASIS_RETIRED_WORKER=tail))
+                   check=True,creationflags=FLAGS,env=dict(os.environ,OASIS_RETIRED_WORKER=tail,
+                                               OASIS_PAUSE_REQUIRED=str(paused or '')))
 
 def cancel_retired(root,cache,handoff=False):
     from prism_retire import retire
@@ -357,6 +362,36 @@ def resume(root,cache):
 # This checkout owns a single progressive build. Never enumerate Lean history
 # at startup, or treat a completed variant as the seed of this construction.
 LIVE='prism-live-v1'
+# The first live worker keeps its lock indefinitely in Tk when paused.
+FIRST_LIVE='3f40c3fb67b72bfd6c188451759892bfb0d09b45'
+
+def background_priority():
+    # Reassert even when Integration, py.exe or a direct invocation started us.
+    # Scheduling priority only. No CPU affinity, rate limit or timed GPU waits.
+    if os.name!='nt':return
+    import ctypes as ct
+    from ctypes import wintypes as w
+    kernel=ct.WinDLL('kernel32',use_last_error=True)
+    kernel.GetCurrentProcess.restype=w.HANDLE
+    kernel.GetPriorityClass.argtypes=[w.HANDLE]
+    kernel.GetPriorityClass.restype=w.DWORD
+    kernel.SetPriorityClass.argtypes=[w.HANDLE,w.DWORD]
+    kernel.SetPriorityClass.restype=w.BOOL
+    process=kernel.GetCurrentProcess()
+    target=subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    if not kernel.SetPriorityClass(process,target):raise ct.WinError(ct.get_last_error())
+    if kernel.GetPriorityClass(process)!=target:raise RuntimeError('Priorité Prisme non appliquée')
+    print('Prisme Windows priority BELOW_NORMAL',flush=True)
+
+def replace_paused(root,job,ticket,tree):
+    # Only migrate the old Prisme worker, never a running search, game,
+    # other checkout or generic Python process. Do not delete the pause flag.
+    if not (job/'paused').is_file() or not ticket.is_file():return False
+    old=json.loads(ticket.read_bytes()).get('tree')
+    if old==tree or old!=FIRST_LIVE:return False
+    if os.name=='nt':stop_command(root,['resume'],job/'paused')
+    return True
+
 
 def reset_lean(root):
     from prism_retire import retire
@@ -382,11 +417,17 @@ def start_live(root,cache,stage):
     job.mkdir(parents=True,exist_ok=True)
     stage.mkdir(parents=True,exist_ok=True)
     base.publish(stage/'world50.directory',str(job.resolve()))
-    with base.owner(job,'worker') as acquired:
-        if not acquired or (job/'complete').exists():return
-        tree=git(root,'rev-parse','HEAD:'+RECIPES+'prisme').decode('ascii').strip()
-        base.publish(cache/'prism.pending',json.dumps(dict(source=str(source.resolve()),tree=tree)))
-    launch(cache,'resume')
+    ticket=cache/'prism.pending'
+    tree=git(root,'rev-parse','HEAD:'+RECIPES+'prisme').decode('ascii').strip()
+    with base.owner(cache,'prism-launch') as gate:
+        if not gate:return
+        with base.owner(job,'worker') as idle:pass
+        if not idle and not replace_paused(root,job,ticket,tree):return
+        with base.owner(job,'worker') as acquired:
+            base.require(acquired,'Prisme : ancienne fenêtre toujours active. Tuiles et pause conservées.')
+            if (job/'complete').exists():return
+            base.publish(ticket,json.dumps(dict(source=str(source.resolve()),tree=tree)))
+        launch(cache,'resume')
 
 def run_live(root,cache):
     job=cache/'jobs'/'prisme'/LIVE
@@ -394,6 +435,7 @@ def run_live(root,cache):
     if not job.is_dir() or not ticket.is_file():return
     with base.owner(job,'worker') as acquired:
         if not acquired or not ticket.is_file():return
+        background_priority()
         request=json.loads(ticket.read_bytes())
         tree=request['tree']
         base.require(re.fullmatch('[a-f0-9]{40}',tree) and
@@ -409,8 +451,8 @@ def run_live(root,cache):
                 checkpoint()
                 stamp=time.monotonic()
                 details=details or {}
-                state=(stage,details.get('validating'),details.get('location'))
-                if last and last[0]==state and n<count and stamp-last[1]<.2:return
+                state=(stage,details.get('pass_id'),details.get('validating'))
+                if last and last[0]==state and n<count and not details.get('boundary') and stamp-last[1]<.2:return
                 last=(state,stamp)
                 post(dict(stage=stage,done=n,total=count,position=pos,limit=total,original=size,
                           spatial=details.get('bytes',0),free=shutil.disk_usage(cache).free,details=details))

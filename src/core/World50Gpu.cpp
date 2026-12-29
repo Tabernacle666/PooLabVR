@@ -101,11 +101,18 @@ struct Codec {
     std::mutex lock;
     nvcompBatchedDeflateDecompressOpts_t dec=nvcompBatchedDeflateDecompressDefaultOpts;
     nvcompBatchedDeflateCompressOpts_t enc=nvcompBatchedDeflateCompressDefaultOpts;
-    Codec(){
+    explicit Codec(bool background=false){
         Check(cuInit(0));Check(cuDeviceGet(&device,0));
         Check(cuDevicePrimaryCtxRetain(&context,device));
         Scope scope(context);
-        Check(cuStreamCreate(&stream,CU_STREAM_NON_BLOCKING));
+        if(background){
+            int least{},greatest{};
+            Check(cuCtxGetStreamPriorityRange(&least,&greatest));
+            Check(cuStreamCreateWithPriority(&stream,CU_STREAM_NON_BLOCKING,least));
+            int actual{};
+            Check(cuStreamGetPriority(stream,&actual));
+            if(actual!=least)throw std::runtime_error("World50 background stream priority");
+        }else Check(cuStreamCreate(&stream,CU_STREAM_NON_BLOCKING));
         Check(cuEventCreate(&complete,CU_EVENT_DISABLE_TIMING|CU_EVENT_BLOCKING_SYNC));
         Check(cuModuleLoadData(&module,WorldPTX));
         restore.load(module,"restore");prepare.load(module,"prepare");gather.load(module,"gather");
@@ -278,11 +285,11 @@ struct Codec {
     }
 };
 Codec& gpu(){static Codec instance;return instance;}
-struct DecodeLane {
+template<bool Background> struct DecodeLane {
     std::unique_ptr<Codec> codec;
     void operator()(std::span<const WorldGpuBlock> blocks){
         if(blocks.size()>UINT32_MAX/2u)throw std::overflow_error("World50 channel index");
-        if(!codec)codec=std::make_unique<Codec>();
+        if(!codec)codec=std::make_unique<Codec>(Background);
         Scope scope(codec->context);
         try{codec->decode({0,0},blocks.data(),unsigned(blocks.size()));}
         catch(...){
@@ -304,7 +311,7 @@ WorldDecodeStats TakeWorldDecodeStats(){
     return {transfers.batches.exchange(0),transfers.blocks.exchange(0),
             transfers.peakBatch.exchange(0),transfers.peakPending.exchange(0)};
 }
-void DecodeWorldBatchGPU(const WorldGpuBlock* blocks,size_t count){
+template<bool Background> void DecodeBatch(const WorldGpuBlock* blocks,size_t count){
     if(!count)return;
     if(!blocks)throw std::runtime_error("Invalid World50 batch");
     for(size_t i=0;i<count;++i){
@@ -312,9 +319,11 @@ void DecodeWorldBatchGPU(const WorldGpuBlock* blocks,size_t count){
         if(!b.bytes||!b.out||!b.w||!b.h||b.w>WorldBlock||b.h>WorldBlock)
             throw std::runtime_error("Invalid World50 block dimensions");
     }
-    static WorldBatchQueue<WorldGpuBlock,DecodeLane> queue(StreamCount());
+    static WorldBatchQueue<WorldGpuBlock,DecodeLane<Background>> queue(StreamCount());
     queue.Run({blocks,count});
 }
+void DecodeWorldBatchGPU(const WorldGpuBlock* blocks,size_t count){DecodeBatch<false>(blocks,count);}
+void DecodeWorldBackgroundGPU(const WorldGpuBlock* blocks,size_t count){DecodeBatch<true>(blocks,count);}
 void DecodeWorldGPU(const uint8_t* data,unsigned z,unsigned c,unsigned w,unsigned h,WorldPixels& out,unsigned tag){
     const WorldGpuBlock request{data,z,c,tag,w,h,&out};
     DecodeWorldBatchGPU(&request,1);
