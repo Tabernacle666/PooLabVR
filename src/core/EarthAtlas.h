@@ -3,7 +3,7 @@
 #include "EarthBiomes.h"
 #include "EarthEnvironment.h"
 #include "MontrealDetail.h"
-#include "EarthWorld50.h"
+#include "LeanWorld.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -134,6 +134,10 @@ class EarthAtlas {
     Grid world_;std::vector<Grid> detail_;
     std::vector<Grid> visits_;
     EarthWorld50 global_;
+    Grid original_;
+    std::unique_ptr<LeanWorld> lean_;
+    const EarthWorld50& Global()const{return lean_?lean_->Current(global_):global_;}
+    const Grid& Parent()const{return Legacy()?original_:world_;}
     // Latitude bins restrict the hot path to nearby charts. No allocations on lookup.
     std::array<std::vector<unsigned>,180> bands_;
     static int Band(double lat){return std::clamp(int(lat+90.),0,179);}
@@ -267,17 +271,20 @@ class EarthAtlas {
     }
 public:
     static constexpr double PolarIceLatitude=82.;
-    explicit EarthAtlas(const std::filesystem::path& dir):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
+    explicit EarthAtlas(const std::filesystem::path& dir,bool lean=false):world_(Grid::Read(dir/"world.geo")),montreal_(dir){
         Fingerprint(world_);
+        if(lean)original_=world_;
         LoadCrust(dir/"crust.bin");
         for(auto f:{"grand_canyon.geo","alps.geo","himalaya.geo"}){
             detail_.push_back(Grid::Read(dir/f));Fingerprint(detail_.back());
         }
         LoadVisits(dir/"visits.bin");
-        global_.Load(dir,fingerprint_,maxHeight_);
+        if(lean)lean_=std::make_unique<LeanWorld>(dir);
+        else global_.Load(dir,fingerprint_,maxHeight_);
         fingerprint_^=montreal_.Fingerprint()^0x4d544d5544ull;fingerprint_*=1099511628211ull;
     }
-    double MaximumHeight()const{return maxHeight_;}
+    bool Legacy()const{return lean_&&Lean::state.active==0;}
+    double MaximumHeight()const{return lean_?std::max(maxHeight_,lean_->Maximum()):maxHeight_;}
     uint64_t Fingerprint()const{return fingerprint_;}
     template<class Visit> void MeasuredLandRuns(Visit visit)const{montreal_.LandRuns(visit);}
     uint8_t MontrealZone(WorldPoint relative)const{
@@ -291,8 +298,13 @@ public:
     bool MontrealPark(WorldPoint relative)const{return (MontrealZone(relative)&8u)!=0u;}
     double TerrainHeight(WorldPoint,double original)const{return original;}
     EarthSample At(EarthGeo::Coord c,bool resolveRiver=true)const{
+        if(Legacy()){
+            auto sample=original_.At(c,resolveRiver);
+            if(c.lat>=PolarIceLatitude&&sample.biome==0)return {15,.25f};
+            return sample;
+        }
         auto base=BaseAt(c,resolveRiver);
-        const auto g=global_.At(c.lat,c.lon,180./world_.h);
+        const auto g=Global().At(c.lat,c.lon,180./world_.h);
         if(g.weight==1.f){
             base.height=g.height;
             base.proceduralWeight=0.f;
@@ -352,7 +364,8 @@ public:
             }
             return false;
         };
-        if(intersects(world_)||global_.Intersects(c.lon-dlon,c.lat-dlat,c.lon+dlon,c.lat+dlat))return true;
+        if(Legacy())return intersects(original_);
+        if(intersects(world_)||Global().Intersects(c.lon-dlon,c.lat-dlat,c.lon+dlon,c.lat+dlat))return true;
         // Conservatively admit measured islands even in an old ocean cell.
         for(int band=Band(c.lat-dlat);band<=Band(c.lat+dlat);++band)
             for(auto index:bands_[band]){

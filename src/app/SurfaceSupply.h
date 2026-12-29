@@ -83,7 +83,16 @@ class SurfaceSupply {
         bool published{};
     };
     PlanetSurface surface_;
-    std::optional<EarthSoilAdmission> technical_;
+    std::unique_ptr<EarthSoilAdmission> technical_;
+    std::array<std::unique_ptr<EarthSoilAdmission>,2> savedSoil_;
+    int soilSource_{};
+    std::vector<Page> outgoing_;
+    void StartSoil(){
+        wchar_t mode[2]{};
+        const bool legacy=GetEnvironmentVariableW(L"OASIS_MT2_SOIL",mode,2)==1&&mode[0]==L'0';
+        if(!technical_)technical_=std::make_unique<EarthSoilAdmission>(*ActiveEarthAtlas,surface_,!legacy);
+        ActivePlanetSoil=technical_.get();
+    }
     std::map<GpuTileKey,Terrain> terrain_;
     std::map<GpuTileKey,Leaves> targets_;
     std::future<std::vector<Product>> preparing_;
@@ -807,6 +816,7 @@ class SurfaceSupply {
             preparingKeys_.clear();
             std::stable_partition(edits_.begin(),edits_.end(),[](const Edit& e){return e.batch.independent;});
         }
+        if(Lean::state.SwitchPending())return;
         // A single look-ahead uses the last prepared immutable state. Keep
         // coalescing newer wheel edits while its uploads are in flight.
         struct Request {GpuTileKey key;Leaves leaves;Terrain state;};
@@ -887,6 +897,7 @@ class SurfaceSupply {
             PublishCut(graphics,world,false);
             if(staging_)return;
         }
+        if(Lean::state.SwitchPending()&&!bootstrap)return;
         const auto chord=surface_.HorizonChord(eye);
         if(chord<=surface_.fineReach){
             for(const auto& part:active_.meshes)Retire(graphics,world,part);
@@ -925,14 +936,51 @@ public:
         poolSlots_=scene.runtimeMeshPages.size();
         detailSlots_=poolSlots_/4u;
         if(EarthFreeRoam()){
-            RegisterTerrain(scene);
-            wchar_t mode[2]{};
-            const bool legacy=GetEnvironmentVariableW(L"OASIS_MT2_SOIL",mode,2)==1&&mode[0]==L'0';
-            technical_.emplace(*ActiveEarthAtlas,surface_,!legacy);
-            ActivePlanetSoil=&*technical_;
+            // A baked Montreal page cannot represent two different height fields.
+            if(!Lean::state.enabled)RegisterTerrain(scene);
+            StartSoil();
         }
     }
     ~SurfaceSupply(){if(technical_&&ActivePlanetSoil==&*technical_)ActivePlanetSoil=nullptr;}
+    bool CanSwitch(Graphics& graphics)const{
+        if(!technical_||pending_.valid()||preparing_.valid()||horizon_.valid()||staging_||
+           !ready_.empty()||!edits_.empty()||!outgoing_.empty())return false;
+        if(!inFlight_.empty()&&graphics.CompletedRuntimeMeshBatch()<inFlight_.back())return false;
+        for(const auto& [_,parts]:pages_)for(const auto& part:parts)
+            if(!part.catalogued&&!graphics.RuntimeMeshReady(part.mesh))return false;
+        return true;
+    }
+    void ChangeSurface(Graphics& graphics){
+        Lean::state.surfacePercent=0;
+        Lean::state.refreshing=true;
+        // Keep displayed pages until their replacements have reached the registry.
+        for(auto& [_,parts]:pages_)for(auto& part:parts){
+            if(part.route)outgoing_.push_back(part);
+            else if(!part.catalogued)graphics.ReleaseRuntimeMesh(part.mesh);
+        }
+        pages_.clear();demand_.clear();terrain_.clear();targets_.clear();detail_.clear();
+        contact_.reset();pressureCenter_.reset();previousTime_=soilTime_=0.;
+        active_.projection=0.; // Invalidate even if the eye never moved.
+        const int next=Lean::state.active==0?0:1;
+        if(next!=soilSource_){
+            savedSoil_[soilSource_]=std::move(technical_);
+            technical_=std::move(savedSoil_[next]);soilSource_=next;StartSoil();
+        }
+    }
+    void FinishSwitch(Graphics& graphics,WorldRegistry& world,WorldPoint viewer){
+        if(!Lean::state.refreshing)return;
+        const bool distant=surface_.HorizonChord(viewer)>surface_.fineReach;
+        const size_t required=demand_.size()+unsigned(distant);
+        size_t ready=unsigned(distant&&active_.projection>0.);
+        for(auto key:demand_){
+            const auto it=pages_.find(key);
+            if(it!=pages_.end()&&CompleteFine(graphics,key,it->second))++ready;
+        }
+        Lean::state.surfacePercent=required?int(100*ready/required):100;
+        if(ready!=required)return;
+        for(const auto& part:outgoing_)Retire(graphics,world,part);
+        outgoing_.clear();Lean::state.refreshing=false;
+    }
     // Publish the starting patch and its native horizon before the first
     // stereo frame. In flight the replacement pipeline remains asynchronous.
     void Prime(Graphics& graphics,WorldRegistry& world,WorldPoint viewer,double projection){
@@ -1016,7 +1064,7 @@ public:
             }
         }
         // On landing, don't wait for an pending cut before showing local pages.
-        const bool localOnly=technical_.has_value()&&surface_.HorizonChord(viewer)<=surface_.fineReach;
+        const bool localOnly=bool(technical_)&&surface_.HorizonChord(viewer)<=surface_.fineReach;
         if(localOnly){
             if(staging_){
                 for(const auto& part:staging_->meshes)Retire(graphics,world,part);
@@ -1057,7 +1105,8 @@ public:
                 reportPeakMeshes_=std::max(reportPeakMeshes_,batchMeshes_);
             }
         }else ++reportWaiting_;
-        if(pending_.valid()||!ready_.empty())return;
+        FinishSwitch(graphics,world,viewer);
+        if(Lean::state.SwitchPending()||pending_.valid()||!ready_.empty())return;
         std::vector<GpuTileKey> missing;
         for(auto key:demand_)if(!pages_.contains(key))missing.push_back(key);
         if(missing.empty())return;

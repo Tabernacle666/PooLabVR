@@ -129,8 +129,32 @@ void StandardVrInput::AdjustTour(double elapsed){
         axes_,elapsed,earthFlight_,[this](WorldPoint point){return EarthFloor(point);}));
 }
 
+bool StandardVrInput::SwitchLeanSurface(){
+    auto& s=Lean::state;
+    if(!s.SwitchPending()||!building_||!anchored_||earthFlight_.Landing())return false;
+    const int old=s.active.load(),next=s.wanted.load();
+    if(next==old||!(s.available.load()&(1<<next)))return false;
+    const auto head=solarPassage_.WorldHead();
+    const auto& body=building_->Territory().Body();
+    const bool adjust=(old==0||next==0)&&!EarthInHand()&&!(vehicles_&&vehicles_->Mounted());
+    const double before=adjust?EarthFloor(head):0.;
+    s.active=next;
+    if(adjust){
+        const auto after=EarthFloor(head);
+        solarPassage_.SetWorldHead(head+body.Up(head)*(after-before));
+    }
+    if(!old||!next)++s.vegetation;
+    ++trackingRevision_;
+    return true;
+}
+
 bool StandardVrInput::ReadTourPad(const Pose& raw){
     const auto pad=Tour::PadEdges(axes_);
+    if(Lean::state.enabled){
+        if(pad&XINPUT_GAMEPAD_RIGHT_SHOULDER)Lean::state.Cycle(1);
+        if(pad&XINPUT_GAMEPAD_LEFT_SHOULDER)Lean::state.Cycle(-1);
+        if((pad&XINPUT_GAMEPAD_X)&&orbit_)orbit_->ToggleLeanPage();
+    }
     const int x=int(bool(pad&XINPUT_GAMEPAD_DPAD_RIGHT))-int(bool(pad&XINPUT_GAMEPAD_DPAD_LEFT));
     const int y=int(bool(pad&XINPUT_GAMEPAD_DPAD_UP))-int(bool(pad&XINPUT_GAMEPAD_DPAD_DOWN));
     const bool settled=tour_.active&&!tour_.Moving();
@@ -869,6 +893,11 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
         else input.State(controls.move).vector={};
     }
     if(EarthInHand()){
+        if(Lean::state.enabled&&input.focused&&input.Pressed(controls.equipRightTool,1u)&&
+           !input.Pressed(controls.noclip,1u)){
+            Lean::state.Cycle(1);
+            if(orbit_)orbit_->ShowLeanPage();
+        }
         input.controlContext=ControlContext::Pedestrian;
         input.crossingCount=0;
         SolarFrame(input,raw,trackingToWorld,{},!earthFlight_.Landing()&&input.Pressed(controls.recenter),false,0);

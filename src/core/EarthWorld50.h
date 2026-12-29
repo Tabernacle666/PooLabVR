@@ -39,7 +39,7 @@ class EarthWorld50 {
             length=size_t(std::filesystem::file_size(path));
             if(!length)return;
 #ifdef _WIN32
-            auto f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+            auto f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
             if(f==INVALID_HANDLE_VALUE)throw std::runtime_error("Cannot open world50.bin");
             auto m=CreateFileMappingW(f,nullptr,PAGE_READONLY,0,0,nullptr);
             CloseHandle(f);
@@ -75,17 +75,27 @@ public:
         const uint8_t* biomes{};
         World50Cache* cache{};
         size_t bytes{};
-        bool pyramid{};
+        bool pyramid{},spatial{};
+        const WorldPixels& Block(unsigned x,unsigned y)const{
+            static const WorldPixels fallback{};
+            if(Lean::state.failed.load()&(1<<(spatial?2:1)))return fallback;
+            try{return cache->Get(biomes,bytes,w,h,x,y,pyramid,spatial);}
+            catch(const std::exception&){
+                if(!Lean::state.enabled)throw;
+                Lean::state.Reject(spatial?2:1);
+                return fallback;
+            }
+        }
         unsigned Local(unsigned x,unsigned y)const{
             return (y%WorldBlock)*std::min(WorldBlock,w-x/WorldBlock*WorldBlock)+x%WorldBlock;
         }
         uint8_t Label(size_t cell)const{
             if(!cache)return biomes[cell];
             const auto x=unsigned(cell%w),y=unsigned(cell/w);
-            return cache->Get(biomes,bytes,w,h,x,y,pyramid).cover[Local(x,y)];
+            return Block(x,y).cover[Local(x,y)];
         }
         float Z(int i,int j)const{
-            if(cache)return float(cache->Get(biomes,bytes,w,h,i,j,pyramid).height[Local(i,j)]);
+            if(cache)return float(Block(i,j).height[Local(i,j)]);
             return float(Read<int16_t>(biomes+size_t(w)*h+2*(size_t(j)*w+i)));
         }
         // WorldCover labels don't encode river submasks.
@@ -141,7 +151,14 @@ public:
             pos+=size;
         }
     }
-    void LoadCompressed(uint64_t& fingerprint,double& maximum){
+    void LoadLean(const std::filesystem::path& path,int mode,double& maximum){
+        uint64_t ignored=0;
+        file_.Open(path);
+        if(file_.length<56||std::memcmp(file_.bytes,mode==1?"OASW50Z3":"OASW50S1",8))
+            throw std::runtime_error("Lean World50 format");
+        LoadCompressed(ignored,maximum,true);
+    }
+    void LoadCompressed(uint64_t& fingerprint,double& maximum,bool progress=false){
         const auto end=file_.length;
         if(end<20)throw std::runtime_error("Missing World50 footer");
         const auto footer=file_.bytes+end-20;
@@ -162,10 +179,11 @@ public:
                 throw std::runtime_error("Invalid World50 tile");
             auto& t=tiles_[Key(lat,lon)];
             if(t.biomes)throw std::runtime_error("Duplicate World50 tile");
-            t={w,h,double(lon),double(lat),lon+1.,lat+1.,p+36,&cache_,length,p[7]=='3'};
+            t={w,h,double(lon),double(lat),lon+1.,lat+1.,p+36,&cache_,length,p[7]=='3'||p[6]=='S',p[6]=='S'};
             for(unsigned i=0;i<36;++i){fingerprint^=p[i];fingerprint*=1099511628211ull;}
             maximum=std::max(maximum,double(Read<int16_t>(p+20)));
             pos+=36+size_t(length);++count;
+            if(progress)Lean::state.indexPercent=int(100*pos/(end-20));
         }
         if(count!=Read<uint32_t>(footer+8))throw std::runtime_error("World50 count mismatch");
     }

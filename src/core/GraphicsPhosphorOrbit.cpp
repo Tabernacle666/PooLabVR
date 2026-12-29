@@ -263,7 +263,8 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
         board.buildingText=xr.tourSign.lines;
         result.tourSign=write(XMLoadFloat4x4(&xr.tourSign.model),board,xr.tourSign.origin);
     }
-    if((!left||xr.earthInHand)&&spectator.mode!=2u)return result;
+    const bool showWrist=!xr.earthInHand||xr.orbit.shellContext.x==0xffffffffu;
+    if((!left||!showWrist)&&spectator.mode!=2u)return result;
 
     const auto& hud=frame.constants->hud;
     const auto renderPercent=hud.x>=0.f?100.f*hud.x/xr.headsetTargetHz:-1000.f;
@@ -306,7 +307,7 @@ Graphics::Impl::VrViewModelDraws Graphics::Impl::PrepareVrViewModels(Frame& fram
     constants.shellGpuHistory=display.shellGpuHistory;constants.shellSky=display.shellSky;
     constants.shellVehiclePoints=display.shellVehiclePoints;constants.shellVehicleGraph=display.shellVehicleGraph;
     constants.shellVehicleState=display.shellVehicleState;
-    if(left&&!xr.earthInHand){
+    if(left&&showWrist){
         Pose wrist=*left;wrist.p={};
         const auto offset=TransformPoint({0,0,0},PhosphorOrbitModel(wrist,units));
         result.orbit=write(PhosphorOrbitModel(*left,units),constants,

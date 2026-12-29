@@ -1,5 +1,7 @@
 #pragma once
 #include "World50Gpu.h"
+#include "World50Spatial.h"
+#include "LeanStatus.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -57,7 +59,7 @@ public:
 #endif
     }
     static constexpr size_t Entry=12;
-    const WorldPixels& Get(const uint8_t* index,size_t length,unsigned w,unsigned h,unsigned x,unsigned y,bool pyramid){
+    const WorldPixels& Get(const uint8_t* index,size_t length,unsigned w,unsigned h,unsigned x,unsigned y,bool pyramid,bool spatial=false){
         const unsigned nx=(w+WorldBlock-1)/WorldBlock,ny=(h+WorldBlock-1)/WorldBlock;
         const auto header=index+Entry*((y/WorldBlock)*nx+x/WorldBlock);
         struct Hot {uint64_t id{};const uint8_t* key{};Pixels pixels;};
@@ -70,13 +72,20 @@ public:
             std::memcpy(&offset,header,4);std::memcpy(&a,header+4,2);
             std::memcpy(&b,header+6,2);std::memcpy(&crc,header+8,4);
             const size_t pos=Entry*nx*ny+offset;
-            if(!a||!b||pos+a+b>length||Checksum(index+pos,a+b)!=crc)
+            if(!a||(!b&&!spatial)||pos+a+b>length||Checksum(index+pos,a+b)!=crc)
                 throw std::runtime_error("Invalid World50 block");
             Reclaim();
             Pixels pixels(new WorldPixels);
+            if(spatial&&!b){
+                Spatial::Decode(index+pos,a,std::min(WorldBlock,w-x/WorldBlock*WorldBlock),
+                                std::min(WorldBlock,h-y/WorldBlock*WorldBlock),*pixels);
+                ++Lean::state.packed;
+            }else{
             if(pyramid&&(a<2||index[pos]>=17*8))throw std::runtime_error("Invalid World50 Z3 header");
             DecodeWorldGPU(index+pos+unsigned(pyramid),a-unsigned(pyramid),b,std::min(WorldBlock,w-x/WorldBlock*WorldBlock),
                            std::min(WorldBlock,h-y/WorldBlock*WorldBlock),*pixels,pyramid?index[pos]:WorldLegacy);
+            }
+            ++Lean::state.blocks;
             age_.push_front(header);
             it=decoded_.emplace(header,Item{pixels,age_.begin()}).first;
         }else age_.splice(age_.begin(),age_,it->second.position);

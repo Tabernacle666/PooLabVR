@@ -72,6 +72,8 @@ class OrbitTool {
     VehicleLab::BigRedTelemetry bigRedTelemetry_{},bikeTelemetry_{};
     std::array<float,40> bigRedHistory_{},bikeHistory_{};
     unsigned bigRedNext_{},bigRedCount_{},bikeNext_{},bikeCount_{};
+    bool leanPage_{true};
+    void RefreshLean();
     void RefreshShell(const AtmosphereSettings&);
     std::array<XMFLOAT4,80> history_{},gpuHistory_{};
     XMFLOAT4 gpuLatest_{-1.f,-1.f,-1.f,0.f},gpuPeak_{-1.f,-1.f,-1.f,0.f};
@@ -126,6 +128,8 @@ class OrbitTool {
 public:
     OrbitTool(OrbitProfile& profile,bool logo,float factoryFog)
         :profile_(profile),factoryFog_(factoryFog),logo_(logo){}
+    void ShowLeanPage(){leanPage_=true;}
+    void ToggleLeanPage(){leanPage_=!leanPage_;}
     void SetMg2Review(){mg2Review_=true;shell_.SetTerritoryReview();shell_.Enter();shell_.Move(3);shell_.Enter();}
     void LoadHaptics(const std::filesystem::path& folder){haptics_.Load(folder/"haptic_library.ini");shell_.SetHapticCounts(haptics_.PresetCount()+1,unsigned(HapticActions.size()));}
     HapticLibrary& Haptics(){return haptics_;}

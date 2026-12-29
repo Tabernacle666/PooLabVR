@@ -360,6 +360,17 @@ float3 ShellPanel(float2 p,float3 green,float3 amber){
     float3 c=green*(Word(p,float2(193,14),shellInfo[0],1.75f)+
         .75f*Word(p,float2(193,190),shellInfo[1],1.50f)+.65f*Word(p,float2(193,207),shellInfo[2],1.38f));
     c+=amber*Ink(65u+min(shellMeta.z,25u),(p-float2(457,14))/1.8f);
+    if(shellContext.x==0xffffffffu){
+        float fraction=saturate(shellTelemetry.x);
+        c+=amber*Word(p,float2(193,48),graphicsText[0],2.1f);
+        c+=green*Number(p,float2(193,80),100.f*fraction,2.4f,1u,false);
+        c+=green*Word(p,float2(322,82),graphicsText[1],1.5f);
+        float outline=Box(p,float2(193,116),float2(460,136));
+        c+=green*.65f*Line(outline,.8f);
+        if(p.x>=197.f&&p.x<197.f+259.f*fraction&&p.y>=120.f&&p.y<=132.f)c+=green*.85f;
+        c+=green*Word(p,float2(193,154),shellInfo[3],1.7f);
+        return c;
+    }
     const uint kind=shellContext.y;
     const uint feature=(shellContext.z&4u)!=0u?shellContext.z>>8u:0u;
     const bool flora=shellContext.x==6u;

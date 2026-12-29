@@ -1,4 +1,5 @@
 #include "OrbitTool.h"
+#include "LeanStatus.h"
 #include "BuildingSession.h"
 #include "Graphics.h"
 #include "LocalProfile.h"
@@ -523,6 +524,7 @@ void OrbitTool::Restore(Graphics& graphics,AtmosphereSettings& atmosphere,bool r
     if(logo_&&restoreSettings)pendingDlss_=profile_.Effective(OrbitFeature::DlssScale);
     Refresh(graphics.GetDlssScaleControl(),graphics.GetRenderingOptions(),graphics.GetRenderingState(),atmosphere);
     RefreshShell(atmosphere);
+    RefreshLean();
 }
 
 void OrbitTool::UpdatePointer(const PoseActionState& aim,FXMMATRIX model){
@@ -664,6 +666,14 @@ void OrbitTool::ReadGesture(XMFLOAT2 stick,double time){
         repeatAt_=time+interval;fire=true;
     }
     if(!fire)return;
+    if(Lean::state.enabled&&leanPage_&&!PauseOpen()){
+        if(adjust||select){
+            if(heldDirection_==Direction::Left||heldDirection_==Direction::Right)
+                Lean::state.Cycle(heldDirection_==Direction::Right?1:-1);
+            else ToggleLeanPage();
+        }else ToggleLeanPage();
+        gestureArmed_=false;return;
+    }
     if(select){Navigate(heldDirection_);return;}
     if(adjust){
         steps_=heldDirection_==Direction::Right?increment:-increment;
@@ -702,7 +712,8 @@ bool OrbitTool::ReadInput(const FrameInput& input){
         ResetDirection(neutral);
         awaitNeutral_=false;
         if(display_.locked==OrbitControl::Aux&&!display_.buildingPage&&!display_.plasterPage){
-            if(shell_.IsHapticActions())haptics_.Mute(shell_.Cursor());else shell_.NextView();
+            if(Lean::state.enabled&&(leanPage_||shell_.Level()==1))ToggleLeanPage();
+            else if(shell_.IsHapticActions())haptics_.Mute(shell_.Cursor());else shell_.NextView();
         }
     }
     // A held Orbit control owns the click before equip / noclip can see it.
@@ -1162,6 +1173,51 @@ void OrbitTool::EditHaptics(){
             if(m!=9&&m!=13&&m!=15&&m!=16)haptics_.Changed();
         }
     }steps_=0;
+}
+void OrbitTool::RefreshLean(){
+    const auto& s=Lean::state;
+    if(!s.enabled||!leanPage_||PauseOpen()||display_.buildingPage||display_.plasterPage)return;
+    const auto current=s.active.load(),want=s.wanted.load(),available=s.available.load();
+    const char* names[]={"LEGACY 5500 M","WORLD50 50 M","SPATIAL 50 M"};
+    const auto raw=s.original.load(),result=s.spatial.load(),total=s.total.load();
+    const int stage=s.phase.load();
+    const bool indexing=s.indexing!=0;
+    const bool failed=(s.failed.load()&(1<<want))!=0;
+    const char* phase=failed?"LECTURE ECHEC":s.refreshing?"MAILLAGE":indexing?"INDEXATION":
+        stage==Lean::Missing?"SOURCE ABSENTE":stage==Lean::Error?"ECHEC FICHIER":
+        stage==Lean::Copy?"COPIE":stage==Lean::Pack?"COMPRESSION":
+        stage==Lean::Check?"VERIFICATION":stage==Lean::Ready?"PRET":"EN ATTENTE";
+    const double ratio=s.refreshing?s.surfacePercent.load()*.01:indexing?s.indexPercent.load()*.01:stage==Lean::Ready?1.:
+        total?std::min(1.,double(s.done.load())/double(total)):0.;
+    auto gb=[](uint64_t bytes){
+        if(!bytes)return std::string("--");
+        std::ostringstream os;os.imbue(std::locale::classic());os<<std::fixed<<std::setprecision(2)<<double(bytes)/1.e9<<" GO";
+        return os.str();
+    };
+    display_.shellMeta={1u,unsigned(current),0u,1u};
+    display_.shellContext={0xffffffffu,0u,0u,0u};
+    display_.shellRows={};
+    for(int i=0;i<3;++i){
+        std::string prefix=want==i&&i!=current?"> ":(available&(1<<i))?"  ":"- ";
+        display_.shellRows[i]=PackOrbitText(prefix+names[i]);
+    }
+    display_.shellRows[3]=PackOrbitText("BLOCS LUS");
+    display_.shellRows[4]=PackOrbitText(std::to_string(s.blocks.load()));
+    display_.shellRows[5]=PackOrbitText("DONT SPATIAL");
+    display_.shellRows[6]=PackOrbitText(std::to_string(s.packed.load()));
+    display_.shellRows[7]=PackOrbitText("X  MENU ORBIT");
+    display_.shellInfo[0]=PackOrbitText(names[current]);
+    display_.shellInfo[1]=PackOrbitText("LB RB  SURFACE");
+    display_.shellInfo[2]=PackOrbitText("A VR SUR GLOBE");
+    display_.shellInfo[3]=PackOrbitText(want==current?phase:names[want]);
+    display_.shellRight[0]=PackOrbitText("WORLD50");
+    display_.shellRight[1]=PackOrbitText(gb(raw));
+    display_.shellRight[2]=PackOrbitText("SPATIAL");
+    display_.shellRight[3]=PackOrbitText(gb(result));
+    display_.graphicsText[0]=PackOrbitText(phase);
+    display_.graphicsText[1]=PackOrbitText(stage==Lean::Ready&&raw&&result<=raw?
+        std::string("GAIN ")+std::to_string((raw-result)*100/raw)+" %":"");
+    display_.shellTelemetry.x=float(ratio);
 }
 void OrbitTool::RefreshShell(const AtmosphereSettings& atmosphere){
     if(shell_.HapticLeaf()&&!display_.buildingPage&&!display_.plasterPage){RefreshHaptics();return;}
@@ -1767,6 +1823,7 @@ bool OrbitTool::Apply(Graphics& graphics,AtmosphereSettings& atmosphere){
     for(uint32_t i=uint32_t(OrbitFeature::MicroFireflyMode);i<=uint32_t(OrbitFeature::MicroOtherMode);++i)profile_.Remember(OrbitFeature(i),GraphicsChoice(OrbitFeature(i),requested));
     Refresh(updated,requested,rendered,atmosphere);
     RefreshShell(atmosphere);
+    RefreshLean();
     RefreshPause(updated,requested,atmosphere);
     const bool hapticSaved=haptics_.FlushDue();
     return profile_.FlushIfDue()&&saved&&hapticSaved;

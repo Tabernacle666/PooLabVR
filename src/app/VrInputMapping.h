@@ -150,6 +150,7 @@ public:
         photoRequested_=false;
     }
     void PlaceTourSign(XRFrame&)const;
+    bool SwitchLeanSurface();
     WorldPoint EarthHead()const{return solarPassage_.WorldHead();}
     bool EarthInHand()const{return earthFlight_.Active();}
     void PlaceEarthGloves(std::array<std::optional<Pose>,HandCount>& gloves,

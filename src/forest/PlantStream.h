@@ -1,5 +1,6 @@
 #pragma once
 #include "PlantView.h"
+#include "../core/LeanStatus.h"
 #include "ForestPartitions.h"
 #include <future>
 #include <set>
@@ -52,6 +53,7 @@ struct PlantStream {
     }
     mutable Clock::time_point sample{};
     mutable double latency{};
+    mutable unsigned surfaceGeneration{};
 
     WorldPoint Position(const Instance& plant)const{
         return stock.Center(handles.Address(plant.id).value().page)+WorldPoint{plant.x,plant.y,plant.z};
@@ -66,6 +68,19 @@ struct PlantStream {
         std::optional<PlantView> view={},size_t available=PartitionedPopulation::MaxBlocks,
         PartitionedPopulation* pool=nullptr)const{
         if(!prepare||!stock.step)return {};
+        const auto generation=Lean::state.vegetation.load();
+        if(Lean::state.enabled&&surfaceGeneration!=generation){
+            // Never drain an outgoing botanical worker on the render thread.
+            if(pending.valid()){
+                {std::lock_guard lock(batch->mutex);batch->cancel=true;}
+                if(pending.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return {};
+                pending.get();batch.reset();
+            }
+            for(auto& [key,page]:pages){remove(key,page);handles.Release(key);}
+            pages.clear();prepared.clear();wanted.clear();anticipated.clear();priority.clear();
+            last.reset();lastAhead.reset();submittedView.reset();returnView.reset();sample={};
+            surfaceGeneration=generation;
+        }
         const auto now=Clock::now();
         const auto focus=residentRadius>0.?stock.body.Surface(player):player;
         const auto cell=GpuTileKey::At(focus,stock.step);

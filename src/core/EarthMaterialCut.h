@@ -91,9 +91,9 @@ private:
         for(double seam:{-180.,180.})if(b.west<seam&&b.east>seam)return Line{true,seam};
         const double shift=b.west>=180.?360.:b.east<=-180.?-360.:0.;
         b.west-=shift;b.east-=shift;
-        if(!atlas.global_.Empty()&&ResolveRiver(depth)){
+        if(!atlas.Global().Empty()&&ResolveRiver(depth)){
             // Separate adjacent charts before testing their categorical edges.
-            const auto& world=atlas.global_;
+            const auto& world=atlas.Global();
             if(world.Intersects(b.west,b.south,b.east,b.north)){
                 const double meridian=std::floor(b.west)+1.,parallel=std::floor(b.south)+1.;
                 if(meridian<b.east&&meridian+shift>b.west+shift&&meridian+shift<b.east+shift)
@@ -111,7 +111,7 @@ private:
         // Split measured label transitions in the same triangle as the original
         // material cut. Unobserved cells still require the parent test below.
         // The new labels are finer than the existing river subcells.
-        if(ResolveRiver(depth))
+        if(!atlas.Legacy()&&ResolveRiver(depth))
         for(int band=EarthAtlas::Band(b.south);band<=EarthAtlas::Band(b.north);++band){
             for(auto id:atlas.bands_[band]){
                 const auto& g=atlas.visits_[id];
@@ -125,7 +125,7 @@ private:
                 }
             }
         }
-        const auto* grid=&atlas.world_;
+        const auto* grid=&atlas.Parent();
         if(b.south<EarthAtlas::PolarIceLatitude&&b.north>EarthAtlas::PolarIceLatitude)
             return Line{false,EarthAtlas::PolarIceLatitude};
         // An axis occupies a subcell, not a whole 1-minute pixel. Test

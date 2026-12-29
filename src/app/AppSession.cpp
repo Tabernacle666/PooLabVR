@@ -3006,6 +3006,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
             if(!site)DiagnosticLine("planet_trace=parking_unavailable\r\n");
         }
         if(resetPresses&&vehicles&&!automated&&!exitInitiated)vehicles->ResetCurrentVehicle();
+        if(planetaryProjector&&surfaceSupply&&!exitInitiated&&Lean::state.SwitchPending()&&
+           surfaceSupply->CanSwitch(graphics)&&mappings.SwitchLeanSurface())
+            surfaceSupply->ChangeSurface(graphics);
         xr.SetImmersion(orbit.Immersion());
         const bool began=xr.BeginFrame(frame,(dlssTrace.enabled||sessionTraceEnabled||reviewTraceEnabled||sphereDiagnostic)?&timing.ms[DlssDiagnosticCapture::Wait]:nullptr,
                           !fixedDiagnosticFraming);
@@ -4135,12 +4138,11 @@ int Run(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,std::atomic<ULONGLO
     ActiveEarthAtlas.reset();
     wchar_t legacy[4]{};
     if(betaMode&&PlanetBenchmarkKm<=0.&&!(GetEnvironmentVariableW(L"OASIS_EARTH_LEGACY",legacy,4u)==1u&&legacy[0]==L'1')){
-        ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")));
+        ActiveEarthAtlas=std::make_unique<EarthAtlas>(std::filesystem::path(AssetPath(L"earth")),true);
         ActiveEarthMatter=std::make_unique<EarthMatter>(*ActiveEarthAtlas);
-        // Skip the entire botanical catalogue and population in Earth free roam.
-        PlanetComposition=ReceptionComposition::Ground;
-        ReceptionTreeProfile=ReceptionTrees::None;
-        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes water_cm=14 arrival_s=3 plants=0 spawn=globe boost=agl_200m orbit=stereo_90pct\r\n");
+        PlanetComposition=ReceptionComposition::Full;
+        ReceptionTreeProfile=ReceptionTrees::Med;
+        DiagnosticLine("terre1 atlas=real free_roam=1 soil=all_biomes water_cm=14 arrival_s=3 plants=med spawn=globe boost=agl_200m orbit=stereo_90pct\r\n");
     }
     const bool mg2Review=false;
     const bool continentalForest=betaMode;
