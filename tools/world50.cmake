@@ -29,7 +29,14 @@ add_custom_command(OUTPUT "${W50_PTX}"
         "${W50_RTC}/nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll"
         "${CMAKE_SOURCE_DIR}/src/core/World50.cu" "${W50_PTX}"
     DEPENDS src/core/World50.cu src/core/World50.ptx tools/world50_ptx.py VERBATIM)
-add_library(World50GPU STATIC src/core/World50Gpu.cpp "${W50_PTX}")
+set(STRATES_PTX "${CMAKE_BINARY_DIR}/World50StratesPTX.h")
+add_custom_command(OUTPUT "${STRATES_PTX}"
+    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_ptx.py"
+        "${W50_RTC}/nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll"
+        "${CMAKE_SOURCE_DIR}/tools/world50_variants/strates/World50Strates.cu" "${STRATES_PTX}"
+    DEPENDS tools/world50_variants/strates/World50Strates.cu tools/world50_ptx.py VERBATIM)
+add_library(World50GPU STATIC src/core/World50Gpu.cpp "${W50_PTX}" "${STRATES_PTX}")
+target_compile_definitions(World50GPU PRIVATE OASIS_STRATES_CUDA=1)
 target_include_directories(World50GPU PRIVATE "${CMAKE_BINARY_DIR}")
 target_compile_definitions(World50GPU PUBLIC OASIS_NVCOMP=1)
 target_include_directories(World50GPU PRIVATE "${W50_CUDA}" "${W50_NV}/include")
@@ -55,10 +62,16 @@ execute_process(COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" codecs
 add_library(World50Spatial SHARED tools/World50SpatialPack.cpp)
 target_include_directories(World50Spatial PRIVATE src/core)
 set_target_properties(World50Spatial PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+add_library(World50Strates SHARED tools/world50_variants/strates/pack.cpp)
+target_include_directories(World50Strates PRIVATE src/core)
+target_link_libraries(World50Strates PRIVATE World50GPU)
+set_target_properties(World50Strates PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 add_custom_target(World50Bake
     ${W50_DEPLOY}
+    COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_variants/strates/stage.py"
+        "$<TARGET_FILE:World50Strates>" "${W50_NV}/bin" "${CMAKE_SOURCE_DIR}/.oasis-local"
     COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_variants/courbes324/prepare.py"
         "${W50_RTC}/nvidia/cuda_nvrtc/bin/nvrtc64_120_0.dll" "${CMAKE_SOURCE_DIR}/.oasis-local/world50"
     COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" prepare "$<TARGET_FILE_DIR:OASIS>/earth" "$<TARGET_FILE:World50Spatial>"
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    DEPENDS OASIS World50Spatial VERBATIM)
+    DEPENDS OASIS World50Spatial World50Strates VERBATIM)

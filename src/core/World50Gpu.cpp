@@ -326,3 +326,6 @@ size_t EncodeWorldGPU(const uint8_t* source,size_t bytes,bool legacy,unsigned w,
     return g.encode({w,h},source,bytes,legacy,output,capacity,force);
 }
 }
+#ifdef OASIS_STRATES_CUDA
+#include "World50Strates.inl"
+#endif
