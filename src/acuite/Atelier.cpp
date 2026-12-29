@@ -1,5 +1,4 @@
 #include "Rendu.h"
-#include "Visibility.h"
 #include <xinput.h>
 #include <mmsystem.h>
 #include <shellapi.h>
@@ -89,7 +88,6 @@ struct Session {
     void open(){
         speak(-1);
         if(!started)return;
-        for(auto& answer:study.log)visibility(answer,focal);
         save();
         if(INT_PTR(ShellExecuteW(nullptr,L"open",file.c_str(),nullptr,nullptr,SW_SHOWNORMAL))<=32)
             MessageBoxW(nullptr,file.c_str(),L"Bilan enregistré",MB_OK);
@@ -98,8 +96,13 @@ struct Session {
         if(!dirty||stage==Compare)return;
         dirty=false;
         auto count=std::to_wstring(study.log.size());
-        if(stage==Welcome)r.art.paint(L"Clever   ·   24 paysages   ·   passe 1",L"B  Invisible      X  Visible sans importance      A  Marquant",
+        if(stage==Welcome){
+            std::wstring rev;
+            if(auto* hash=std::getenv("OASIS_SOURCE_REVISION"))
+                for(size_t k=0;k<7&&hash[k];++k)rev.push_back(wchar_t(hash[k]));
+            r.art.paint(L"Acuité 4   ·   500 × 500 m   ·   seuil 4 m   ·   "+rev,L"B  Invisible      X  Visible sans importance      A  Marquant",
             L"A  Commencer    ·    Menu  Pause     ·     Y  Réécouter",0,false);
+        }
         if(stage==Paused)r.art.paint(L"Pause   ·   "+count+L" réponses",L"A  Continuer      ·      B  Terminer et ouvrir le bilan",
             L"X  Recentrer     ·     Y  Réécouter",0,false);
         if(stage==Thanks)r.art.paint(L"Merci !",count+L" réponses enregistrées",L"Ton bilan va s’ouvrir sur le PC.",0,false);
@@ -120,6 +123,7 @@ struct Session {
     }
     void load(Answer a){
         current=a;r.scenes(a.trial);
+        current.treeCount=r.planting[0].size();current.triangleCount=r.treeTriangles;
         // Guide the first two encounters with each format. Y brings back the
         // spoken question whenever wanted, without spending another question.
         auto previous=std::count_if(study.log.begin(),study.log.end(),[&](auto& entry){
@@ -231,6 +235,7 @@ struct Session {
         }
         if(stage==Thanks&&elapsed>=7.2)done=true;
         panel();r.draw(xr,f,anchor,current.trial,view,float(elapsed),stage!=Compare);
+        if(view>=0)current.exposed=r.exposed;
     }
 };
 int run(){

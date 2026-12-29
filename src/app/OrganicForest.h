@@ -1,4 +1,5 @@
 #pragma once
+#include "OrganicTreeVariants.h"
 #include "Assets.h"
 #include "WorldRegistry.h"
 #include <array>
@@ -8,9 +9,6 @@ namespace OASIS {
 // Opaque woody geometry plus fixed 3D cutout sprigs with shared OMM atlases.
 // Recipe-derived placement envelope, in model metres, independent of GPU LOD.
 struct OrganicTreeEnvelope { float radius{},low{},high{}; };
-inline constexpr uint32_t BushyBroadleafVariant=0x42555348u;
-inline constexpr uint32_t YoungTreeVariant=0x594f554eu;
-inline constexpr uint32_t VeteranBroadleafVariant=0x56455445u;
 // Slots: adult conifers, established broadleaf, mature bushy, young broadleaf,
 // veteran broadleaf, young conifers.
 inline constexpr unsigned ContinentalTreeModels=8u;

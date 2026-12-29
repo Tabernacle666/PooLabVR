@@ -24,7 +24,14 @@ inline V paint(unsigned rgb){
     };
     return {channel(rgb>>16),channel(rgb>>8),channel(rgb)};
 }
+struct Tree {V root;float scale,phase;unsigned model;};
+inline float crownWidth(const Trial& t,const Tree& tree,float radius,float height){
+    float a=float(t.angle()*pi/180),r=radius*tree.scale;
+    float depth=t.distance()+(tree.root.z-r)*cosf(a)-(tree.root.y+height*tree.scale)*sinf(a);
+    return atan2f(fabsf(tree.root.x)+r,depth);
+}
 struct Scene {
+    std::vector<Tree> trees;
     std::vector<Vertex> mesh;
     size_t topVertices{},groundVertices{},treeCount{};
     void face(V a,V b,V c,V albedo,float bend=0){
@@ -43,8 +50,6 @@ struct Scene {
 #undef BIOME
         };
         const V pigment=paint(t.material()==0?palette[15]:t.material()==1?palette[9]:0x8B6E50u);
-        struct Tree { V root;float h,crown,trunk,phase;bool young; };
-        std::vector<Tree> trees;
         const unsigned seed=unsigned(t.patch+1);
         std::mt19937 rng(seed);
         auto rand=[&](){return float(rng()>>8)/16777216.f;};
@@ -59,22 +64,29 @@ struct Scene {
                 float d=std::abs(flora::ForestDensity(float(i),float(j))-.5f);
                 if(d<error){error=d;ox=float(i);oz=float(j);}
             }
-            rng.seed(unsigned(t.track()+1));
+
             constexpr int columns=int(width)/cell;
             std::array<std::vector<size_t>,columns*columns> stand;
+            auto address=[](int x,int z,uint32_t salt){
+                uint32_t n=uint32_t(x)*0x9e3779b9u^uint32_t(z)*0x85ebca6bu^salt;
+                n^=n>>16;n*=0x7feb352du;n^=n>>15;n*=0x846ca68bu;n^=n>>16;
+                return n;
+            };
             for(int j=-int(half);j<int(half);j+=cell)for(int i=-int(half);i<int(half);i+=cell){
                 for(int slot=0;slot<10;++slot){
-                    float x=i+cell*rand(),z=j+cell*rand();
+                    int u=i/cell,v=j/cell;
+                    const unsigned id=address(u,v,0x54524545u^(slot+1u)*0x9e3779b9u);
+                    unsigned salt=0x504c414eu^(slot+1u)*0x85ebca6bu;
+                    auto coord=[&](unsigned axis){return float((double(address(u,v,salt^axis)&0xffffffu)+.5)/16777216.);};
+                    float x=i+cell*coord(0x11u),z=j+cell*coord(0x22u);
                     float d=flora::ForestDensity(ox+x,oz+z),grove=flora::Field(ox+x,oz+z,37,0x47524f56u);
                     bool young=slot>=2;
                     float chance=young?std::clamp(d*(.5f+.5f*d)*(.65f+.7f*grove),0.f,1.f):std::min(1.f,1.12f*d);
-                    if(rand()>=chance)continue;
-                    float growth=flora::Plant(rand(),.35f,4.f);
-                    // Broadleaf height, crown and trunk forms from OrganicForest.cpp.
-                    V shape=young?V{.24f,.27f,.065f}:growth<.80f?V{.78f,.78f,.31f}:
-                             growth<1.25f?V{1.65f,1.65f,.73f}:V{2.65f,2.50f,1.20f};
-                    float s=std::lerp(.85f,1.15f,rand());
-                    float phase=float(2*pi)*rand();
+                    if(flora::Random(id^0x44454e53u)>=chance)continue;
+                    float growth=flora::Plant(flora::Random(id^0x414745u),.35f,4.f);
+                    unsigned model=young?2u:growth<.80f?0u:growth<1.25f?1u:3u;
+                    float s=std::lerp(.85f,1.15f,flora::Random(id^0x53495a45u));
+                    float phase=float(2*pi)*flora::Random(id^0x816u);
                     // ForestPages.h competition, ordered by row, column, ordinal.
                     int col=(i+int(half))/cell,row=(j+int(half))/cell;
                     bool free=true;
@@ -82,39 +94,30 @@ struct Scene {
                         for(int b=std::max(0,col-1);b<=std::min(columns-1,col+1);++b)
                             for(auto k:stand[a*columns+b]){
                                 auto& other=trees[k];
-                                float gap=young&&other.young?.48f:young||other.young?.85f:2.2f;
+                                float gap=young&&(other.model==2u)?.48f:young||(other.model==2u)?.85f:2.2f;
                                 float dx=x-other.root.x,dz=z-other.root.z;
                                 if(dx*dx+dz*dz<gap*gap)free=false;
                             }
                     if(!free)continue;
                     stand[row*columns+col].push_back(trees.size());
-                    trees.push_back({ground(x,z),10.7f*shape.x*s,3.45f*shape.y*s,.46f*shape.z*s,phase,young});
+                    trees.push_back({ground(x,z),s,phase,model});
                 }
             }
         }
         treeCount=trees.size();
         // One-metre samples subdivide the same two triangles, without adding relief.
         const int n=int(width)+1;
-        std::vector<float> shade(n*n,1.f);
-        for(auto& tr:trees){
-            float cx=tr.root.x+half+tr.h*.65f/.7f,cz=half-tr.root.z-tr.h*.38f/.7f;
-            float r=tr.crown;
-            for(int y=std::max(0,int(cz-r));y<n&&y<=cz+r;++y)
-                for(int x=std::max(0,int(cx-r));x<n&&x<=cx+r;++x){
-                    float u=(x-cx)/r,v=(y-cz)/r;
-                    shade[y*n+x]*=1-.66f*std::max(0.f,1-u*u-v*v);
-                }
-        }
+
         constexpr float focal=982.481f; // previous headset observation, pixels
         int cells=t.cover()?int(std::ceil(width*focal/t.distance())):0;
-        mesh.reserve(size_t(n)*n*6+trees.size()*120+size_t(cells)*cells*3);
+        mesh.reserve(size_t(n)*n*6+size_t(cells)*cells*3);
         for(int y=0;y<n-1;++y)for(int x=0;x<n-1;++x){
             float u=x-half,v=half-y;
             V a=ground(u,v),b=ground(u+1,v),c=ground(u,v-1),e=ground(u+1,v-1);
             float grain=.7f*flora::Field(u,v,1/.028f,seed)+.3f*flora::Field(u,v,1/.17f,seed);
             V base=pigment*std::lerp(.81f,1.19f,grain);
-            float light=shade[y*n+x];
-            face(a,b,c,base*light);face(c,b,e,base*light);
+
+            face(a,b,c,base);face(c,b,e,base);
         }
         topVertices=groundVertices=mesh.size();
         // Far grass: aggregate the five blades of neighbouring tufts at their
@@ -127,31 +130,8 @@ struct Scene {
                 float h=(.24f+.07f*sinf(u*1.5f+v)+.065f*cosf(v*2.3f-u))*(.55f+.9f*rand());
                 V edge{pitch*.5f,0,0};
                 float tint=rand();
-                float light=shade[std::clamp(int(half-v),0,n-1)*n+std::clamp(int(u+half),0,n-1)];
-                face(p-edge,p+edge,p+V{0,h,0},V{.154f+.18f*tint,.258f+.132f*tint,.062f+.05f*tint}*light,h);
-            }
-        }
-        // Distant broadleaf crowns, opaque lobes, no conifer meshes.
-        for(auto [p,h,r,b,phase,young]:trees){
-            // Give the crown a nonuniform edge. Keep foliage and wood identical in A/B.
-            auto ring=[&](int i,float height,float radius){
-                float a=phase+float(i*pi/4);
-                return p+V{radius*cosf(a),height,radius*sinf(a)};
-            };
-            for(int i=0;i<8;++i){
-                V bark{.245f,.12f,.054f};
-                face(ring(i,0,b),ring(i+1,0,b),p+V{0,h,0},bark);
-                V leaf=paint(palette[4])*(.7f+.6f*rand());
-                auto crown=[&](int k,bool high){
-                    float wave=sinf(phase+float(k*3*pi/4));
-                    float radius=r*(.85f+.15f*wave);
-                    return ring(k,(high?.84f:.59f)*h+.04f*h*wave,high?.8f*radius:radius);
-                };
-                auto l=crown(i,false),q=crown(i+1,false);
-                auto u=crown(i,true),w=crown(i+1,true);
-                face(p+V{0,.35f*h,0},l,q,leaf);
-                face(l,q,u,leaf);face(q,w,u,leaf);
-                face(u,w,p+V{0,h,0},leaf);
+
+                face(p-edge,p+edge,p+V{0,h,0},V{.154f+.18f*tint,.258f+.132f*tint,.062f+.05f*tint},h);
             }
         }
     }

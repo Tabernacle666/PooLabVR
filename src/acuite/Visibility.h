@@ -1,21 +1,18 @@
 #pragma once
 #include "Scene.h"
 namespace Relief {
-// Diagnostic only, after the last answer. Rasterize the reference from its
+// Portable test of exposed terrain only. Rasterize the reference from its
 // nominal centre, with the angular sample pitch of the primary eye. This is
 // not gaze tracking or an estimate of the headset's optical transfer.
-inline void visibility(Answer& a,float focal){
-    if(!(focal>0))return;
-    auto& t=a.trial;Pair pair(t);Scene scene(pair.ref,t);
+inline double visibleError(const Trial& t,float focal){
+    if(!(focal>0)||t.cover())return -1;
+    Pair pair(t);Scene scene(pair.ref,t);
     float tilt=float(t.angle()*pi/180),c=cosf(tilt),s=sinf(tilt);
     struct Projected {float x,y,depth,error;};
-    struct Pixel {float depth{},error{};bool terrain{},covered{};};
+    struct Pixel {float depth{},error{};};
     auto project=[&](Vertex vertex){
         auto p=vertex.p;
         float error=sample(pair.alt,5+p.x/step,5-p.z/step)-p.y;
-        // Same wind field as Rendu.h at the first instant of the comparison.
-        float w=vertex.flex*(sinf(.88f*p.x+.39f*p.z)+.43f*sinf(p.z*1.9f-p.x));
-        p.x+=.16f*w;p.z+=.05f*w;
         float d=1.f/(t.distance()+c*p.z-s*p.y);
         return Projected{focal*p.x*d,focal*(s*p.z+c*p.y)*d,d,error*d};
     };
@@ -44,19 +41,12 @@ inline void visibility(Answer& a,float focal){
             auto& q=image[size_t(y-y0)*(x1-x0)+(x-x0)];
             if(depth<=q.depth)continue;
             q.depth=depth;
-            if(j<scene.groundVertices){
-                q.terrain=j<scene.topVertices;
-                q.error=(m*u.error+i*v.error+k*w.error)/depth;
-            }else q.covered=true;
+            q.error=(m*u.error+i*v.error+k*w.error)/depth;
         }
     }
-    size_t total=0,visible=0;
+    size_t visible=0;
     double squares=0;
-    for(auto& q:image)if(q.terrain){
-        ++total;
-        if(!q.covered){++visible;squares+=q.error*q.error;}
-    }
-    if(total)a.exposed=100.*visible/total;
-    if(visible)a.exposedError=sqrt(squares/visible)*100;
+    for(auto& q:image)if(q.depth>0){++visible;squares+=q.error*q.error;}
+    return visible?sqrt(squares/visible)*100:-1;
 }
 }

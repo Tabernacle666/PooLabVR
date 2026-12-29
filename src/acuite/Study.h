@@ -16,7 +16,7 @@ namespace Relief {
 constexpr double pi=3.141592653589793;
 constexpr int questions=24,tracks=6,rounds=questions/tracks;
 static_assert(std::size(sites)==questions);
-constexpr int first=3,last=7; // common 200 m field centred on the actual error
+constexpr int first=0,last=10; // all 121 nodes, no crop
 constexpr float step=50, width=(last-first)*step, half=width/2;
 using Grid=std::array<float,121>;
 enum Reply {Pending,No,Unsure,Yes};
@@ -24,7 +24,7 @@ constexpr const char* labels[]={"en attente","invisible","visible sans importanc
 constexpr const char* coverNames[]={"sans végétation","feuillus MED et herbe moyenne"};
 constexpr const char* materials[]={"neige","boue","terre sèche"};
 constexpr const char* modes[]={"alternance","côte à côte"};
-constexpr const char* bands[]={"identique","1 m","2 m","3 m","4 m","5 m","orientation","erreur répartie","6 m","7 m"};
+constexpr const char* bands[]={"identique","orientation","erreur répartie","arête","écarts répétés","versant raide","cran","sommet local","grand dénivelé","motif sur pente locale"};
 struct Trial {
     int patch{};
     bool reverse{};
@@ -47,7 +47,7 @@ inline float sample(const Grid& g,float x,float y){
 }
 struct Pair {
     Grid ref{},alt{};
-    double rms{},peak{},normalMax{},normalRms{},visibleRms{};
+    double rms{},peak{},normalMax{},normalRms{},slopeMax{},changedSlope{},span{};
     explicit Pair(const Trial& t){
         const Site& p=sites[t.patch];
         for(int y=0;y<=10;++y)for(int x=0;x<=10;++x){
@@ -55,14 +55,21 @@ struct Pair {
             int e=x&&x<10&&y&&y<10?p.delta[(y-1)*9+x-1]:0;
             ref[i]=float(p.z[i]-p.z[60]);alt[i]=ref[i]+e;
             rms+=e*e;peak=std::max(peak,double(std::abs(e)));
-            if(x>=first&&x<=last&&y>=first&&y<=last)visibleRms+=e*e;
+
         }
         rms=std::sqrt(rms/ref.size());
-        visibleRms=std::sqrt(visibleRms)/double(last-first+1);
+        auto bounds=std::minmax_element(ref.begin(),ref.end());
+        auto other=std::minmax_element(alt.begin(),alt.end());
+        span=*bounds.second-*bounds.first;
+        float mid=(std::min(*bounds.first,*other.first)+std::max(*bounds.second,*other.second))/2;
+        for(auto& g:{&ref,&alt})for(float& v:*g)v-=mid;
         for(int j=0;j<10;++j)for(int i=0;i<10;++i)for(int s:{1,-1}){
             int k=j*11+i+(s<0?12:0);
             auto dx=[&](const Grid& g,int d){return (g[k+d*s]-g[k])/double(step);};
             double x=dx(ref,1),y=dx(ref,11),u=dx(alt,1),v=dx(alt,11);
+            double slope=180/pi*std::atan(std::hypot(x,y));
+            slopeMax=std::max(slopeMax,slope);
+            if(x!=u||y!=v||ref[k]!=alt[k])changedSlope=std::max(changedSlope,slope);
             double cosine=(1+x*u+y*v)/std::sqrt((1+x*x+y*y)*(1+u*u+v*v));
             double a=180/pi*std::acos(std::clamp(cosine,-1.,1.));
             normalMax=std::max(normalMax,a);normalRms+=a*a;
@@ -70,7 +77,7 @@ struct Pair {
         normalRms=std::sqrt(normalRms/200);
     }
     double arc(const Trial& t)const{
-        return std::atan2(visibleRms*std::cos(t.angle()*pi/180),t.distance())*10800/pi;
+        return std::atan2(rms*std::cos(t.angle()*pi/180),t.distance())*10800/pi;
     }
 };
 struct Answer {
@@ -80,14 +87,15 @@ struct Answer {
     double seconds{},nearEye=1e9,farEye{},lowAngle=90,highAngle=-90;
     unsigned frames{},gaps{},switches{};
     double decisionSeconds=-1;
-    double exposed=-1,exposedError=-1;
+    size_t treeCount{};uint64_t triangleCount{};
+    double exposed=-1;
 };
 struct Study {
     unsigned seed;
     std::array<Trial,questions> plan{};
     std::vector<Answer> log;
     explicit Study(unsigned s):seed(s){
-        // Preselected terrain, contexts and 4/5 contrasts. Blind only the order and side.
+        // Preselected terrain, contexts and 4 m probes. Blind only the order and side.
         std::mt19937 rng(s);
         int n=0;
         for(int round=0;round<rounds;++round){
@@ -108,34 +116,11 @@ struct Study {
             for(auto& t:plan)if(t.side()==side)t.reverse=flip[t.track()]!=bool(t.slot()%2);
         }
     }
-    float farPlane()const{
-        // A button can load the next pair after LocateLate in this very frame.
-        // Cover the most distant possible cue before any input is processed.
-        double maxRms=0;
-        for(const auto& t:plan)maxRms=std::max(maxRms,Pair(t).visibleRms);
-        return float(std::max(2.*width,maxRms/std::tan(5.929*pi/10800))+2*width);
-    }
+    float farPlane()const{return 4*width;}
     std::optional<Trial> next()const{
         if(log.size()>=questions)return {};
         Trial t=plan[log.size()];
-        // Protocol 2: naked 5/20/16, woods 18/3/6. Projection targets in arc minutes,
-        // not acceptance criteria. Keep both primary probes at the SAME distance.
-        const double nearCue=t.cover()?19.136:10.941;
-        const double middle=t.cover()?15.888:7.132;
-        const double farCue=t.cover()?8.279:5.929;
-        const int start=t.track()*rounds;
-        double amplitude=(Pair(Trial{start}).visibleRms+Pair(Trial{start+1}).visibleRms)*.5;
-        double aim=middle;
-        if(t.slot()>=2&&t.band()){
-            amplitude=Pair(t).visibleRms;
-            int score=0;
-            for(auto& a:log)if(a.trial.track()==t.track()&&a.trial.band())
-                score+=(a.reply==No)-(a.reply==Yes);
-            aim=score>0?nearCue:score<0?farCue:middle;
-        }
-        // Frame both meshes even before the XR pose is available. Never move the panel.
-        double d=amplitude*std::cos(t.angle()*pi/180)/std::tan(aim*pi/10800);
-        t.range=float(std::max(d,t.side()?2.*width:width*12./10.));
+        t.range=float(sites[t.patch].distance);
         return t;
     }
     std::string report(bool complete)const;

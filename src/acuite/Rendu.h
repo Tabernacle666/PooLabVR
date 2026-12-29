@@ -1,6 +1,7 @@
 #pragma once
 #include "XR.h"
 #include "Scene.h"
+#include "ForestDXR.h"
 #include <wrl/client.h>
 #include <dxgi1_6.h>
 #include <d3dcompiler.h>
@@ -102,8 +103,26 @@ struct Renderer {
     UINT64 submitted{};
     HANDLE event=CreateEventW(nullptr,FALSE,FALSE,nullptr);
     ComPtr<ID3D12Resource> meshes[2],panel;
-    unsigned sizes[2]{};
+    unsigned sizes[2]{},groundSize{};
+    ComPtr<ID3D12PipelineState> countGround;
+    ComPtr<ID3D12QueryHeap> queries;
+    ComPtr<ID3D12Resource> readback;
+    double exposed=-1;
     Panel art;
+    ForestDXR forest;
+    std::vector<Tree> planting[2];
+    bool replant=false;
+    uint64_t treeTriangles{};
+    void submitAndWait(){
+        Hr(list->Close(),"Fin commandes");
+        ID3D12CommandList* work[]={list.Get()};queue->ExecuteCommandLists(1,work);
+        Hr(queue->Signal(fence.Get(),++submitted),"Fence");
+        if(fence->GetCompletedValue()<submitted){
+            Hr(fence->SetEventOnCompletion(submitted,event),"Fence wait");
+            if(WaitForSingleObject(event,INFINITE)!=WAIT_OBJECT_0)Fail("Atelier - attente GPU");
+        }
+        forest.pending.clear();
+    }
     ~Renderer(){if(event)CloseHandle(event);}
     void init(OASIS::XR& xr){
         auto req=xr.GraphicsRequirements();
@@ -148,6 +167,22 @@ struct Renderer {
         d.DepthStencilState.FrontFace=d.DepthStencilState.BackFace={D3D12_STENCIL_OP_KEEP,
             D3D12_STENCIL_OP_KEEP,D3D12_STENCIL_OP_KEEP,D3D12_COMPARISON_FUNC_ALWAYS};
         Hr(device->CreateGraphicsPipelineState(&d,IID_PPV_ARGS(&pipeline)),"Pipeline");
+        forest.init(device.Get(),list.Get(),d);
+        // One observation per reference. Count the nearest terrain samples before
+        // and after vegetation using the same rasterization and current XR view.
+        d.DepthStencilState.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
+        d.DepthStencilState.DepthFunc=D3D12_COMPARISON_FUNC_EQUAL;
+        blend.RenderTargetWriteMask=0;
+        Hr(device->CreateGraphicsPipelineState(&d,IID_PPV_ARGS(&countGround)),"Mesure du sol");
+        D3D12_QUERY_HEAP_DESC qh{};qh.Type=D3D12_QUERY_HEAP_TYPE_OCCLUSION;qh.Count=2;
+        Hr(device->CreateQueryHeap(&qh,IID_PPV_ARGS(&queries)),"Mesure de visibilité");
+        D3D12_HEAP_PROPERTIES hp{};hp.Type=D3D12_HEAP_TYPE_READBACK;
+        D3D12_RESOURCE_DESC rb{};rb.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER;rb.Width=2*sizeof(UINT64);
+        rb.Height=rb.DepthOrArraySize=rb.MipLevels=rb.SampleDesc.Count=1;rb.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        Hr(device->CreateCommittedResource(&hp,D3D12_HEAP_FLAG_NONE,&rb,D3D12_RESOURCE_STATE_COPY_DEST,
+            nullptr,IID_PPV_ARGS(&readback)),"Lecture de visibilité");
+        Hr(allocator->Reset(),"Préparation forêt");Hr(list->Reset(allocator.Get(),nullptr),"Préparation DXR");
+        forest.loadModels();submitAndWait();
         auto viewHeap=[&](D3D12_DESCRIPTOR_HEAP_TYPE type,unsigned n,ComPtr<ID3D12DescriptorHeap>& heap){
             D3D12_DESCRIPTOR_HEAP_DESC desc{type,n*xr.ViewCount(),D3D12_DESCRIPTOR_HEAP_FLAG_NONE,0};
             Hr(device->CreateDescriptorHeap(&desc,IID_PPV_ARGS(&heap)),"Vues XR");
@@ -188,12 +223,18 @@ struct Renderer {
                XMMatrixRotationX(-XMConvertToRadians(4))*anchor;
     }
     void scenes(const Trial& t){
-        spread=0;
+        spread=0;replant=true;treeTriangles=0;exposed=-1;
         Pair pair(t);
         for(int j=0;j<2;++j){
             Scene scene((j!=0)!=t.reverse?pair.alt:pair.ref,t);
             if(t.side())for(auto& vertex:scene.mesh)
                 spread=std::max(spread,halfWidth(t,vertex)+XMConvertToRadians(1));
+            for(const auto& tree:scene.trees){
+                if(j==0)treeTriangles+=forest.counts[tree.model];
+                if(t.side())spread=std::max(spread,crownWidth(t,tree,forest.radii[tree.model],forest.heights[tree.model])+XMConvertToRadians(1));
+            }
+            planting[j]=std::move(scene.trees);
+            groundSize=UINT(scene.groundVertices);
             sizes[j]=unsigned(scene.mesh.size());
             upload(meshes[j],scene.mesh.data(),sizes[j]*sizeof(Vertex));
         }
@@ -201,6 +242,10 @@ struct Renderer {
     void updatePanel(){upload(panel,art.bits,Panel::w*Panel::h*4);}
     void draw(OASIS::XR& xr,OASIS::XRFrame& f,const XMMATRIX& anchor,const Trial& t,int view,float time,bool showPanel){
         Hr(allocator->Reset(),"Reset");Hr(list->Reset(allocator.Get(),pipeline.Get()),"Reset commands");
+        if(replant){
+            for(int j=0;j<2;++j)forest.plant(j,planting[j]);
+            replant=false;
+        }
         list->SetGraphicsRootSignature(root.Get());list->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         D3D12_VIEWPORT vp{0,0,float(xr.Width()),float(xr.Height()),0,1};
         D3D12_RECT sc{0,0,LONG(xr.Width()),LONG(xr.Height())};
@@ -216,29 +261,51 @@ struct Renderer {
             barrier(xr.Depths()[f.depth].texture,D3D12_RESOURCE_STATE_DEPTH_WRITE,end);
         };
         states(false);
+        bool observed=false;
         auto card=XMMatrixTranslation(0,0,1.76f)*anchor;
         for(UINT i=0;i<f.viewCount;++i){
             auto c=handle(rtv,f.color*xr.ViewCount()+i),z=handle(dsv,f.depth*xr.ViewCount()+i);
             list->OMSetRenderTargets(1,&c,FALSE,&z);list->ClearRenderTargetView(c,sand,0,nullptr);
             list->ClearDepthStencilView(z,D3D12_CLEAR_FLAG_DEPTH,0.f,0,0,nullptr);
-            auto paint=[&](const XMMATRIX& m,ID3D12Resource* r,UINT n,bool ui){
+            auto paint=[&](const XMMATRIX& m,ID3D12Resource* r,UINT n,bool ui,UINT start=0,bool count=false){
+                list->SetPipelineState(count?countGround.Get():pipeline.Get());list->SetGraphicsRootSignature(root.Get());
                 struct {XMFLOAT4X4 matrix;float seconds,opacity,isPanel,pad;} data{};
                 XMStoreFloat4x4(&data.matrix,m*XMLoadFloat4x4(&f.vp[i]));
                 data.seconds=time;data.opacity=1;data.isPanel=ui?1.f:0.f;
                 list->SetGraphicsRoot32BitConstants(0,20,&data,0);
-                list->SetGraphicsRootShaderResourceView(1,r->GetGPUVirtualAddress());list->DrawInstanced(n,1,0,0);
+                list->SetGraphicsRootShaderResourceView(1,r->GetGPUVirtualAddress());list->DrawInstanced(n,1,start,0);
             };
             if(view>=0)for(int j=0;j<2;++j){
-                if(t.side()||j==view)paint(placement(anchor,t,j),meshes[j].Get(),sizes[j],false);
+                if(t.side()||j==view){
+                    auto model=placement(anchor,t,j);
+                    if(i==0&&j==int(t.reverse)&&exposed<0){
+                        auto count=[&](UINT index){
+                            list->BeginQuery(queries.Get(),D3D12_QUERY_TYPE_OCCLUSION,index);
+                            paint(model,meshes[j].Get(),groundSize,false,0,true);
+                            list->EndQuery(queries.Get(),D3D12_QUERY_TYPE_OCCLUSION,index);
+                        };
+                        paint(model,meshes[j].Get(),groundSize,false);
+                        count(0);
+                        if(sizes[j]>groundSize)paint(model,meshes[j].Get(),sizes[j]-groundSize,false,groundSize);
+                        forest.draw(j,model,f,i);
+                        count(1);
+                        list->ResolveQueryData(queries.Get(),D3D12_QUERY_TYPE_OCCLUSION,0,2,readback.Get(),0);
+                        observed=true;
+                    }else{
+                        paint(model,meshes[j].Get(),sizes[j],false);
+                        forest.draw(j,model,f,i);
+                    }
+                }
             }
             if(showPanel&&view<0)paint(card,panel.Get(),6,true);
         }
-        states(true);Hr(list->Close(),"Close");
-        ID3D12CommandList* work[]={list.Get()};queue->ExecuteCommandLists(1,work);
-        Hr(queue->Signal(fence.Get(),++submitted),"Fence");
-        if(fence->GetCompletedValue()<submitted){
-            Hr(fence->SetEventOnCompletion(submitted,event),"Fence wait");
-            if(WaitForSingleObject(event,INFINITE)!=WAIT_OBJECT_0)Fail("Atelier - attente GPU");
+        states(true);submitAndWait();
+        if(observed){
+            void* ptr{};D3D12_RANGE range{0,2*sizeof(UINT64)};
+            Hr(readback->Map(0,&range,&ptr),"Lecture du sol visible");
+            auto values=static_cast<const UINT64*>(ptr);
+            if(values[0])exposed=100.*double(values[1])/double(values[0]);
+            D3D12_RANGE none{};readback->Unmap(0,&none);
         }
         f.presentationFence=submitted;f.submitted=true;
     }

@@ -19,3 +19,22 @@ if(MSVC)
 endif()
 target_link_libraries(OASIS PRIVATE openxr_loader d3d12 d3dcompiler dxgi dxguid winmm shell32 gdi32 user32 xinput9_1_0)
 set_target_properties(OASIS PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# Compile just the two DXR shaders, embedded in the EXE. Prefer the SDK compiler.
+find_program(ACUITE_DXC NAMES dxc HINTS "$ENV{WindowsSdkDir}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
+if(NOT ACUITE_DXC)
+    FetchContent_Declare(acuite_dxc URL https://www.nuget.org/api/v2/package/Microsoft.Direct3D.DXC/1.9.2607.13 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+    FetchContent_MakeAvailable(acuite_dxc)
+    file(GLOB_RECURSE _dxcs "${acuite_dxc_SOURCE_DIR}/*/x64/dxc.exe")
+    list(GET _dxcs 0 ACUITE_DXC)
+endif()
+foreach(stage VS PS)
+    string(TOLOWER "${stage}" profile)
+    set(header "${CMAKE_CURRENT_BINARY_DIR}/Canopy${stage}.h")
+    add_custom_command(OUTPUT "${header}" DEPENDS Canopy.hlsl
+        COMMAND "${ACUITE_DXC}" -T ${profile}_6_5 -E canopy${stage} -O3 -HV 2021
+            -Fh "${header}" -Vn canopy${stage} "${CMAKE_CURRENT_SOURCE_DIR}/Canopy.hlsl" VERBATIM)
+    target_sources(OASIS PRIVATE "${header}")
+endforeach()
+target_include_directories(OASIS PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_sources(OASIS PRIVATE NativeTrees.cpp)
