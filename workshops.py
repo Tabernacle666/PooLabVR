@@ -515,6 +515,10 @@ def session_cache(env, inputs, managed, log):
                                creationflags=FLAGS)
 
 
+class GameExit(RuntimeError):
+    """Nonzero exit of the directly launched game."""
+
+
 def play(branch, state, choice, progress, log):
     path = state.path
     launch, settings = load_session(branch,state,log,progress)
@@ -535,7 +539,7 @@ def play(branch, state, choice, progress, log):
                    str(inputs.tools/'social/RunSocial.ps1'),'-Exe',str(exe),
                    '-Repo',str(path),'-Bin',str(exe.parent)]
     options = dict(cwd=cwd,env=env,stderr=subprocess.STDOUT,creationflags=FLAGS)
-    if progress and branch != FLAT:
+    if progress and launch.get('social') and branch != FLAT:
         progress(('En jeu',None))
     local = path / '.oasis-local'
     local.mkdir(exist_ok=True)
@@ -547,9 +551,15 @@ def play(branch, state, choice, progress, log):
         if branch == FLAT:
             return run_flat(command, options, path, log, progress)
         with log.open('wb') as out:
-            result = subprocess.run(command, stdout=out, **options)
-        if result.returncode:
-            raise RuntimeError(f"Échec {result.returncode} · {log}")
+            with subprocess.Popen(command, stdout=out, **options) as game:
+                # Never expose a PowerShell wrapper as the game process.
+                if progress and not launch.get('social'):
+                    progress(('En jeu', game))
+                code = game.wait()
+                if progress and not launch.get('social'):
+                    progress(('Fermeture…', None))
+        if code:
+            raise GameExit(f"Échec {code} · {log}")
 
 
 def write_identity(path,meta):

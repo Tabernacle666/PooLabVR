@@ -65,6 +65,8 @@ class Launcher:
         self.events = queue.SimpleQueue()
         self.states, self.busy = {}, {}
         self.active = None
+        self.game = None
+        self.stopping = False
         self.planet_watched = False
         self.planet_checked = False
         self.spatial_checked = False
@@ -186,6 +188,8 @@ class Launcher:
     def available(self, key):
         if 'update' in self.busy:
             return False
+        if key == 'stop':
+            return self.game is not None and not self.stopping and self.game.poll() is None
         if key in ('update', 'refresh'):
             return not self.scanning and not self.blocking_tasks()
         if key in ('quest','rubin','museum','voxel','race-report'):
@@ -460,6 +464,26 @@ class Launcher:
         stage('Préparation…')
         self.submit(operation, finish)
 
+    def stop_game(self):
+        game, key = self.game, self.active
+        if not messagebox.askyesno(
+                'Forcer l’arrêt',
+                f'Arrêter {team(key)} (OASIS.exe, PID {game.pid}) ?\n'
+                'Les changements non sauvegardés seront perdus.',
+                parent=self.root, icon='warning', default='no'):
+            return
+        # A modal dialog can process events, including the end of this session.
+        if self.game is not game or game.poll() is not None:
+            return
+        try:
+            game.kill()
+        except OSError as exc:
+            if game.poll() is None:
+                messagebox.showerror('Arrêt impossible', str(exc), parent=self.root)
+            return
+        self.stopping = True
+        self.progress(key, 'Arrêt en cours…')
+
     def invoke(self, key, port=None):
         if not self.available(key):
             return
@@ -492,6 +516,8 @@ class Launcher:
             except OSError as error:
                 self.status.config(text=str(error)[-170:])
             return
+        if key == 'stop':
+            return self.stop_game()
         if key == 'quit':
             return self.close()
         if key == 'update':
@@ -552,11 +578,18 @@ class Launcher:
                 choice = 1000 + (mode == 'split') + 2*self.material + 8*self.profile + 40*(player+1)
             self.active = key
 
+        def notify(update):
+            if key == ws.FLAT:
+                return self.flat_progress(update)
+            label, process = update
+            if play:
+                self.game = process
+            self.progress(key, label)
+
         def work():
             if action in ('Installer', 'Pull'):
                 ws.advance(key, state)
             elif action in ('Compiler', 'Jouer'):
-                notify = self.flat_progress if key == ws.FLAT else lambda update: self.progress(key, update[0])
                 ws.execute(key, state, play, choice,
                            lambda update: self.events.put((notify, update)))
             else:
@@ -571,9 +604,13 @@ class Launcher:
 
         def done(f):
             self.busy.pop(key)
+            stopped = play and self.stopping
             if play:
-                self.active = None
-            if f.exception():
+                self.active = self.game = None
+                self.stopping = False
+            if stopped and (not f.exception() or isinstance(f.exception(), ws.GameExit)):
+                self.status.config(text=f'{team(key)} · Arrêt forcé')
+            elif f.exception():
                 self.failures[key] = str(f.exception())
                 if isinstance(f.exception(), ws.InvalidBuild) or action == 'Compiler':
                     self.states[key] = replace(state, action='Compiler', built='')
