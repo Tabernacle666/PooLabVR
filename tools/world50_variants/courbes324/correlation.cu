@@ -288,8 +288,11 @@ extern "C" __global__ void separated(const Plan* plan,int second){
     double result=0;
     double *scratch=p.middle+b*Rows*N*2;
     for(int t=0;t<N;t+=16){
-        a[i][j]=y<l.n?p.linear[(l.first+y)*N+t+j]:0.;
-        if(second)v[i][j]=x0+i<l.n?scratch[(l.first+x0+i)*N+t+j]:0.;
+        // Pass 1: F @ r. Pass 2: (F @ r) @ F.T. Swapping these two
+        // operands transposes the winning centre/frequency in the bitstream.
+        const double* left=second?scratch:p.linear;
+        a[i][j]=y<l.n?left[(l.first+y)*N+t+j]:0.;
+        if(second)v[i][j]=x0+i<l.n?p.linear[(l.first+x0+i)*N+t+j]:0.;
         else v[i][j]=p.r[(b*N+t+i)*N+x];
         __syncthreads();
         #pragma unroll

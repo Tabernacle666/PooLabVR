@@ -1,4 +1,4 @@
-"""Cross-version cancellation, checkpoint handover and ordered double buffering."""
+"""Cross-version cancellation, checkpoint handover and ordered GPU batches."""
 from pathlib import Path
 import os
 os.environ['OPENBLAS_NUM_THREADS']='1'
@@ -35,7 +35,12 @@ def test_jobs(root):
         ticket.with_suffix('.status').touch()
     ticket=cache/f'variant-courbes324-{j.PRE_GRAPH_COURBES}.pending'
     ticket.touch()
+    broken=cache/f'variant-courbes324-{j.TRANSPOSED_COURBES}.pending'
+    broken.touch()
+    status=broken.with_suffix('.status')
+    status.write_text('ERROR 0 1 0 0')
     j.plan(root,cache)
+    assert not broken.exists() and not status.exists()
     assert not ticket.exists()
     assert {r['team'] for r in j.history(root)}=={'courbes324','other'}
     assert len(list(cache.glob('*.pending')))==2
@@ -57,6 +62,14 @@ def test_jobs(root):
     b.inherit(new/'output.part','source')
     assert (new/'degree.part').read_bytes()==b'in flight'
     assert (new/'output.part').read_bytes()==b'preserve'
+    recent=old.parent/j.TRANSPOSED_COURBES
+    recent.mkdir()
+    (recent/'courbes.source').write_text('source')
+    (recent/'output.part').write_bytes(b'latest')
+    (recent/'degree.part').write_bytes(b'latest partial')
+    b.inherit(new/'output.part','source')
+    assert (new/'output.part').read_bytes()==b'latest'
+    assert (new/'degree.part').read_bytes()==b'latest partial'
 
 def test_pipeline():
     class Device:
@@ -80,10 +93,12 @@ def test_pipeline():
         assert encoder.device.batches==[1,3,3,1]
     encoder.close()
     with patch.object(search,'GPU') as gpu:
-        gpu.return_value.run.return_value=[bytes(324)]
+        packet=bytearray(search.WITNESS)
+        packet[4]^=1
+        gpu.return_value.run.return_value=[bytes(packet)]
         encoder=search.Encoder(None)
         try:encoder.fit(grids[1],lambda:None)
-        except ArithmeticError:pass
+        except ArithmeticError as exc:assert 'instruction 1' in str(exc)
         else:raise AssertionError('Bad witness accepted')
         finally:encoder.close()
 
@@ -116,6 +131,41 @@ def test_graph():
         'cuEventRecord','cuEventSynchronize','cuMemcpyDtoH_v2','cuMemcpyDtoH_v2']
     assert [a[1] for a in g.calls if a[0]=='cuGraphLaunch']==['iter']*80+['up','down','up','down','up']
 
+def check_axes(g):
+    """Run the actual two tiled products. A scalar CPU shortcut hid a transpose here."""
+    import ctypes as ct
+    from atoms import C,kernels
+    # A square symmetric witness would not distinguish r from r.T.
+    src=search.witness()
+    for a in (src,src.T):
+        g.copy(g.src,np.ascontiguousarray(a))
+        g.launch('startGrids',g.capacity,arg=1)
+        for step in range(2):g.launch('separated',9,g.capacity*9,9,step)
+        g.call('cuStreamSynchronize',g.stream)
+        filters=[C]+kernels
+        size=sum(len(f) for f in filters)
+        data=np.empty((2,size,144),'<f8')
+        g.call('cuMemcpyDtoH_v2',ct.c_void_p(data.ctypes.data),g.middle,ct.c_size_t(data.nbytes))
+        r=a.astype(float)-float(np.float32(a.mean()))
+        offset=0
+        for F in filters:
+            n=len(F)
+            expected=F@r@F.T
+            actual=data[1,offset:offset+n,:n]
+            # Matrix-product roundoff scales with the absolute dot products.
+            u=np.finfo(float).eps
+            gamma=(2*len(r)*u)/(1-2*len(r)*u)
+            assert np.all(abs(actual-expected)<=2*gamma*(abs(F)@abs(r)@abs(F.T)))
+            offset+=n
+
+def test_cuda():
+    from cuda324 import GPU
+    g=GPU(b.ptx(s.CACHE))
+    try:
+        check_axes(g)
+        assert g.run([search.witness()],lambda:None)==[search.WITNESS]
+    finally:g.close()
+
 def test_archive(root):
     path=root/'real'
     path.mkdir()
@@ -141,4 +191,5 @@ if __name__=='__main__':
         test_archive(Path(d))
         test_pipeline()
         test_graph()
+    if '--cuda' in sys.argv:test_cuda()
     print('Retirement, handover, archive size, grid order OK')

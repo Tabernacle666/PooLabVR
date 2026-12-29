@@ -48,7 +48,14 @@ class Encoder:
         tick()
         packet,=self.device.run([witness()],tick)
         if packet!=WITNESS:
-            raise ArithmeticError('Courbes324 : contrôle CUDA différent du laboratoire. Aucun bloc publié.')
+            if len(packet)!=len(WITNESS):
+                raise ArithmeticError(f'Témoin CUDA de Courbes324 incomplet ({len(packet)} octets).')
+            i=next(j for j,(a,b) in enumerate(zip(packet,WITNESS)) if a!=b)//4
+            where=f'instruction {i}' if i else 'altitude moyenne'
+            got=struct.unpack_from('<I',packet,4*i)[0]
+            expected=struct.unpack_from('<I',WITNESS,4*i)[0]
+            raise ArithmeticError(f'Écart du témoin Courbes324 à l’{where}. '
+                                  f'CUDA {got:08X}, laboratoire {expected:08X}. Aucun bloc publié.')
         self.checked=True
     def fit(self,a,tick):
         return next(self.many([a],tick))

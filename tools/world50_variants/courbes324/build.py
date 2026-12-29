@@ -179,9 +179,12 @@ def finish(out,entries,offsets,progress):
     sync(out)
 
 def inherit(partial,signature):
-    # Both previous recipes wrote the same checksummed streams. Never splice
+    # The failed CUDA witness stops before any non-flat GPU packet can be written.
+    # Recover the completed and inherited packets it left behind. Never splice
     # different checkpoints. Only copy an idle job matching this Z3 source.
-    for key in ('031f49b4506bea69866ad5fe7cad1ae360efcc93','565516034be42c906293dbddcb33a7c906c22953'):
+    for key in ('b59878ed11cf98acef79714878997fbf20bc42bc',
+                '031f49b4506bea69866ad5fe7cad1ae360efcc93',
+                '565516034be42c906293dbddcb33a7c906c22953'):
         old=partial.parent.parent/key
         if not old.is_dir():continue
         with base.owner(old,'worker') as idle:
