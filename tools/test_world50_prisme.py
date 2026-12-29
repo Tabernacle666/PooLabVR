@@ -1,6 +1,8 @@
 """Prisme offline regression. No GPU required. Test packets stand in for the GPU."""
 from pathlib import Path
 import hashlib
+from concurrent.futures import Future
+import threading
 import os
 import random
 import struct
@@ -48,6 +50,49 @@ def tests():
                                                                   (-a).tobytes()[:324],a.tobytes()[:324]]
     assert e.device.calls==2
 
+def pipeline(root):
+    class Device:
+        capacity=36
+        calls=[]
+        def run(self,grids,tick):
+            self.calls.append(len(grids))
+            return [a.tobytes()[:324] for a in grids]
+    e=search324.Encoder(None)
+    e.device=Device()
+    # Test ragged borders, uniform and repeated grids against the original
+    # edge-padding rule and a deterministic stand-in for device.run.
+    for h,w in ((1,1),(143,150),(144,144),(2224,39),(2224,2224)):
+        z=np.random.default_rng(w).integers(-3000,3000,(h,w),dtype='<i2')
+        if w>288:
+            z[:144,:144]=11
+            z[:144,288:432]=z[:144,144:288]
+        keys=e.prepare(z)
+        expected=[]
+        for y in range(0,h,144):
+            for x in range(0,w,144):
+                a=z[y:y+144,x:x+144]
+                expected.append(struct.pack('<f',a[0,0])+compact.END*80 if a.min()==a.max()
+                    else np.pad(a,((0,144-len(a)),(0,144-a.shape[1])),mode='edge').tobytes())
+        assert expected==keys
+        assert list(e.prepared(keys,lambda:None))==[k[:324] for k in keys]
+    a=[struct.pack('<I',i)+bytes(144*144*2-4) for i in range(256)]
+    b=[struct.pack('<I',i+256)+bytes(144*144*2-4) for i in range(256)]
+    f=Future()
+    assert variant.spare(root,None,f)==((),None)
+    f.set_result((b'',b'',b))
+    h=base.HEADER.unpack_from(fixture(0,0))
+    e.device.calls.clear()
+    out=list(e.prepared(a,lambda:None,lambda:variant.spare(root,h,f)))
+    assert out==[k[:324] for k in a]
+    path=variant.slot(root,h)
+    assert path.stat().st_size==base.HEADER.size+32*variant.PACKET.size
+    with path.open('ab') as fp:fp.write(b'torn')
+    tail=variant.degree(root,h,e,lambda j:None,b'',b,None)
+    assert tail==b''.join(k[:324] for k in b)
+    assert e.device.calls==[36]*14+[8]
+    path.unlink()
+    print('Two 256-block degrees, 15 launches instead of 16, 32 prefetched packets restored')
+
 def run(root,packets):
     def quiet(*args):pass
     source=root/'world50.gpu'
@@ -65,7 +110,7 @@ def run(root,packets):
     active=root/('variant-courbes324-'+variant.REFERENCE+'.pending')
     active.touch()
     jobs.cancel_retired(root,root)
-    assert not old.exists() and active.exists()
+    assert not old.exists() and not active.exists()
     with source.open('rb') as f:entries,end=variant.catalog(f,quiet)
     signature=hashlib.sha256(b''.join(base.HEADER.pack(*h) for _,h in entries)).hexdigest()
     (other/'courbes.source').write_text(signature,'ascii')
@@ -96,8 +141,17 @@ def run(root,packets):
     seed=raw[1][0]
     (other/'degree.part').write_bytes(stamp+variant.PACKET.pack(seed,zlib.crc32(seed))+b'torn')
     calls=[]
+    main=threading.get_ident()
+    ready=threading.Event()
     class Mock:
-        def many(self,grids,tick):
+        def prepare(self,z):
+            assert threading.get_ident()!=main
+            result=[z[y:y+144,x:x+144] for y in range(0,len(z),144) for x in range(0,z.shape[1],144)]
+            if z[0,0]==2:ready.set()
+            return result
+        def prepared(self,grids,tick,borrow):
+            assert threading.get_ident()==main
+            assert ready.wait(10)  # the next degree is prepared during this one
             for grid in grids:
                 tick()
                 i,j=map(int,grid[0,:2])
@@ -111,6 +165,7 @@ def run(root,packets):
             row,col=divmod(j,(w+143)//144)
             z[row*144,col*144:col*144+2]=i,j
         return z,z3.labels_of(h,data)
+    restore.verify=lambda blob,n,src,count:n==len(blob) and compact.expand(blob,count)==src
     def bake(progress):
         with source.open('rb') as f:variant.bake(f,partial,progress,Mock(),restore,compact.pack)
     def stop(stage,n,total,pos,limit,details=None):
@@ -119,10 +174,21 @@ def run(root,packets):
     except InterruptedError:pass
     else:raise AssertionError('missing checkpoint')
     assert calls==[(1,1),(1,2)]
+    # Simulate the exact file names and interrupted final packet of the first P4 release.
+    variant.slot(job,entries[1][1]).rename(job/'degree.part')
+    with (job/'degree.part').open('ab') as f:f.write(b'torn')
     with partial.open('ab') as f:f.write(b'torn')
     bake(quiet)
     assert calls==[(i,j) for i in (1,2) for j in range(int(i==1),len(raw[i]))]
     good=partial.read_bytes()
+    assert not (job/'degree.part').exists()
+    token=job/'prisme.source'
+    token.write_text('other','ascii')
+    try:bake(quiet)
+    except ValueError:pass
+    else:raise AssertionError('unexpected source change accepted')
+    assert partial.read_bytes()==good
+    token.write_text(signature,'ascii')
     assert len(good)<len(reference)
     assert source.read_bytes()==original
     jobs.check_candidate(source,partial,quiet)
@@ -161,4 +227,6 @@ def run(root,packets):
 if __name__=='__main__':
     tests()
     packets=[Path(path).read_bytes() for path in sys.argv[1:]] or [search324.WITNESS]
-    with TemporaryDirectory() as d:run(Path(d),packets)
+    with TemporaryDirectory() as d:
+        pipeline(Path(d))
+        run(Path(d),packets)

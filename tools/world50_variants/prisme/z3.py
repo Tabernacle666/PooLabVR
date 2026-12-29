@@ -11,6 +11,9 @@ class Source:
         path=resolve(job)
         with os.add_dll_directory(str(path.parent)):
             self.module=ct.CDLL(str(path))
+        self.verify=self.module.PrismeVerify
+        self.verify.argtypes=[ct.c_char_p,ct.c_size_t,ct.c_char_p,ct.c_uint]
+        self.verify.restype=ct.c_int
         self.restore=self.module.PrismeRestore
         self.restore.argtypes=[ct.c_uint,ct.c_uint,ct.c_char_p,ct.c_size_t,
                                ct.c_void_p,ct.c_char_p,ct.c_size_t]

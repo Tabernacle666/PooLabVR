@@ -57,9 +57,14 @@ TRANSPOSED_COURBES='b59878ed11cf98acef79714878997fbf20bc42bc'
 
 FULL_SCAN_COURBES='ccdc8efcd8a187ff8099b9ba8fec8badce579843'
 
+CURRENT_R4='d84c012519c44635ed4bfa9e04a128ce2fe1746d'
+ORIGINAL_P4='1e7e25af79b46ff431094178831d618573cf79ba'
+
 def retired(name,tree):
     return ((name=='strates' and tree==RETIRED_STRATES) or name=='snake' or (name=='cables' and tree==RETIRED_C1) or
-            (name=='courbes324' and tree in (OLD_COURBES,PRE_GRAPH_COURBES,TRANSPOSED_COURBES,FULL_SCAN_COURBES)))
+            (name=='prisme' and tree==ORIGINAL_P4) or
+            (name=='courbes324' and tree in (OLD_COURBES,PRE_GRAPH_COURBES,TRANSPOSED_COURBES,
+                                            FULL_SCAN_COURBES,CURRENT_R4)))
 
 def stop_old_window(root,ticket):
     # Pre-cancellation versions have a blocking Tk pause and no stop event.
@@ -90,11 +95,14 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" 
     subprocess.run(['powershell.exe','-NoProfile','-NonInteractive','-Command',command],
                    check=True,creationflags=FLAGS,env=dict(os.environ,OASIS_RETIRED_WORKER=tail))
 
-def cancel_retired(root,cache):
+def cancel_retired(root,cache,handoff=False):
     # Only the old tickets and their UI flags. Never touch terrain or checkpoints.
     for ticket in list(cache.glob('variant-*.pending')):
         match=re.fullmatch(r'variant-([a-z0-9_-]+)-([0-9a-f]{40})\.pending',ticket.name)
-        if not match or match[1] not in ('snake','courbes324','strates') or not retired(*match.groups()):continue
+        if not match or match[1] not in ('snake','courbes324','strates','prisme') or not retired(*match.groups()):continue
+        # Leave the old P4 worker computing until the replacement has built
+        # and its libraries and recipe are on disk. No checkpoint copy.
+        if match[1]=='prisme' and not handoff:continue
         job=cache/'jobs'/match[1]/match[2]
         if job.is_dir():
             with base.owner(job,'worker') as idle:
@@ -131,14 +139,21 @@ def history(root,problems=None):
             except (TypeError,KeyError,ValueError) as exc:
                 if problems is not None:problems.append(f'{name} {revision} {exc}')
                 continue
-            yield dict(team=name,commit=revision,tree=tree,output=output)
+            item=dict(team=name,commit=revision,tree=tree,output=output)
+            if name=='prisme' and spec.get('continues')==ORIGINAL_P4 and output=='Prisme.gpu':
+                item['continues']=ORIGINAL_P4
+            yield item
 
 def locations(cache,item):
     name,key=item['team'],item['tree']
-    job=cache/'jobs'/name/key
-    result=cache/'variants'/name/key/item['output']
+    slot=item.get('continues',key)
+    job=cache/'jobs'/name/slot
+    result=cache/'variants'/name/slot/item['output']
     ticket=cache/('variant-'+name+'-'+key+'.pending')
     return job,result,ticket
+
+def archive_name(item):
+    return 'recipe-'+item['tree']+'.zip' if 'continues' in item else 'recipe.zip'
 
 def plan(root,cache):
     problems=[]
@@ -150,17 +165,18 @@ def plan(root,cache):
         for item in recipes:
             job,result,ticket=locations(cache,item)
             job.mkdir(parents=True,exist_ok=True)
-            if not (job/'recipe.zip').exists():
+            if not (job/archive_name(item)).exists():
                 # Preserve code and helpers independently of future pulls. No game assets.
                 binary=git(root,'archive','--format=zip',item['tree'])
                 tmp=job/'recipe.tmp'
                 tmp.write_bytes(binary)
-                tmp.replace(job/'recipe.zip')
+                tmp.replace(job/archive_name(item))
+            if 'continues' in item:cancel_retired(root,cache,handoff=True)
             if not result.exists() and not ticket.exists():
                 base.publish(ticket,json.dumps(item))
         catalogue=dict(reference='world50.gpu',spatial='world50-spatial.gpu',variants=[
             dict(item,path=locations(cache,item)[1].relative_to(cache).as_posix(),
-                 recipe=(locations(cache,item)[0]/'recipe.zip').relative_to(cache).as_posix())
+                 recipe=(locations(cache,item)[0]/archive_name(item)).relative_to(cache).as_posix())
             for item in recipes])
         base.publish(cache/'catalogue.json',json.dumps(catalogue,ensure_ascii=False,indent=2))
 
@@ -289,7 +305,8 @@ def run(root,cache,item):
                 base.publish(ticket.with_suffix('.status'),'ERROR 0 1 0 0\n')
                 base.publish(job/'error.log',traceback.format_exc())
                 raise
-        label=item['team']+' '+item['tree'][:6]
+        label=item['team']+' '+item.get('continues',item['tree'])[:6]
+        if 'continues' in item:label+=' · parallèle'
         return SpatialWindow(job,work,label,str(result)).run()
 
 def launch(cache,*args):

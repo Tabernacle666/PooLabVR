@@ -66,15 +66,25 @@ def wave(r):
  t=dctn(r,norm='ortho');j=np.argmax(abs(t));y,x=divmod(int(j),N)
  return int.from_bytes(encode(0,y,x,0,t[y,x]),'little')
 def prep(t):
+ # Independent FFTs. Each worker writes its own slots in the original order.
+ from concurrent.futures import ThreadPoolExecutor
+ cores=getattr(os,'process_cpu_count',os.cpu_count)() or 1
  m=np.arange(S);m=np.where(m<S//2,m,m-S);u=m[None,:];v=m[:,None]
- freq=[];norm=[]
+ count=720 if t==4 else 576
+ freq=np.empty((count,S,S//2+1),'c8')
+ norm=np.empty((count,N,N),'f')
  a0=rfft2(np.ones((N,N),'f'),s=(S,S))
- for k in range(720 if t==4 else 576):
-  a=segment(t,k,u,v).astype('f')
-  assert not np.any(a[(abs(u)>S-N)|(abs(v)>S-N)])
-  freq.append(rfft2(a).conj())
-  norm.append(1/np.sqrt(irfft2(a0*rfft2(a*a).conj())[:N,:N]))
- return np.array(freq),np.array(norm)
+ def fill(start,end):
+  for k in range(start,end):
+   a=segment(t,k,u,v).astype('f')
+   assert not np.any(a[(abs(u)>S-N)|(abs(v)>S-N)])
+   freq[k]=rfft2(a).conj()
+   norm[k]=1/np.sqrt(irfft2(a0*rfft2(a*a).conj())[:N,:N])
+ width=(count+cores-1)//cores
+ with ThreadPoolExecutor(max_workers=cores) as workers:
+  futures=[workers.submit(fill,i,min(i+width,count)) for i in range(0,count,width)]
+  for f in futures:f.result()
+ return freq,norm
 def score(r,w):
  f,a=basis(w);return np.sum(f*a*(2*r-f*a)),w
 def choose(r,t):

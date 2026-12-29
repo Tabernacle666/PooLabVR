@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -15,9 +14,7 @@ def digest(path):
         return hashlib.file_digest(f, 'sha256').hexdigest()
 
 def stage(library, sdk, local):
-    root = Path(__file__).resolve().parents[3]
-    tree = subprocess.check_output(
-        ['git', 'rev-parse', 'HEAD:tools/world50_variants/prisme'], cwd=root, text=True).strip()
+    tree = json.loads(Path(__file__).with_name('recipe.json').read_text('ascii'))['continues']
     paths = [library, sdk / FILES[1], sdk / FILES[2]]
     hashes = [digest(p) for p in paths]
     folder = local / 'prisme-tools' / tree

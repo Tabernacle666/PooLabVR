@@ -1,5 +1,6 @@
 """Ordered GPU batches. The host only packs inputs and commits complete packets."""
 import struct
+import time
 import numpy as np
 import essai as lab
 from ajuste import refine
@@ -42,6 +43,8 @@ class Encoder:
         self.ptx=ptx
         self.device=None
         self.checked=False
+        self.batches=self.advanced=0
+        self.batch_time=0.
         self.running=0
     def open(self,tick):
         self.device=GPU(self.ptx)
@@ -59,40 +62,67 @@ class Encoder:
         self.checked=True
     def fit(self,a,tick):
         return next(self.many([a],tick))
+    @staticmethod
+    def prepare(z):
+        # Pad the native tile once. Each key is either an exact finished
+        # constant packet or the full 144 by 144 int16 input, never a digest.
+        h,w=z.shape
+        ny,nx=(h+143)//144,(w+143)//144
+        padded=np.pad(z,((0,ny*144-h),(0,nx*144-w)),mode='edge')
+        grids=padded.reshape(ny,144,nx,144).transpose(0,2,1,3).reshape(-1,144*144)
+        flat=grids.min(axis=1)==grids.max(axis=1)
+        end=struct.pack('<I',lab.E)*80
+        return [struct.pack('<f',a[0])+end if same else a.tobytes()
+                for a,same in zip(grids,flat,strict=True)]
     def many(self,blocks,tick):
-        # Compare the entire padded grid. No approximate matches, no hash
-        # collisions, and no change to the order of committed checkpoints.
+        keys=[self.prepare(a)[0] for a in blocks]
+        yield from self.prepared(keys,tick)
+    def prepared(self,keys,tick,borrow=None):
+        # CUDA lanes are independent. Use the otherwise idle lanes of the
+        # last launch only if the next tile is already fully prepared.
         pending=[]
         batch=[]
         cache={}
-        def flush():
+        def add(key):
+            if len(key)!=324 and key not in cache:
+                cache[key]=None
+                batch.append(key)
+        def result(key):
+            return key if len(key)==324 else cache[key]
+        def flush(final):
+            extra=[]
             if batch:
+                if final and borrow and len(batch)<self.device.capacity:
+                    more,save=borrow()
+                    for key in more:
+                        add(key)
+                        extra.append(key)
+                        if len(batch)==self.device.capacity:break
                 self.running=len(batch)
                 tick()
-                packets=self.device.run(batch,tick)
+                grids=np.frombuffer(b''.join(batch),dtype='<i2').reshape(-1,144,144)
+                start=time.perf_counter()
+                packets=self.device.run(grids,tick)
+                self.batch_time+=time.perf_counter()-start
+                self.batches+=1
                 self.running=0
                 if len(packets)!=len(batch):raise ArithmeticError('Lot CUDA incomplet')
-                for grid,packet in zip(batch,packets,strict=True):cache[grid.tobytes()]=packet
-            for key in pending:yield cache[key]
+                for key,packet in zip(batch,packets,strict=True):cache[key]=packet
+                if extra:
+                    save([result(key) for key in extra])
+                    self.advanced+=len(extra)
+            for key in pending:yield result(key)
             pending.clear()
             batch.clear()
-        for a in blocks:
-            if a.min()==a.max():
-                packet=struct.pack('<f',a[0,0])+struct.pack('<I',lab.E)*80
-                if not pending:yield packet
-                else:
-                    cache[packet]=packet
-                    pending.append(packet)
+        for key in keys:
+            if len(key)==324 and not pending:
+                yield key
                 continue
-            tick()
-            if self.device is None:self.open(tick)
-            grid=np.pad(a,((0,144-len(a)),(0,144-a.shape[1])),mode='edge')
-            key=grid.tobytes()
-            if key not in cache:
-                cache[key]=None
-                batch.append(grid)
+            if len(key)!=324:
+                if self.device is None:self.open(tick)
+                add(key)
             pending.append(key)
-            if len(batch)==self.device.capacity:yield from flush()
-        yield from flush()
+            if batch and len(batch)==self.device.capacity:yield from flush(False)
+        yield from flush(True)
     def close(self):
         if self.device is not None:self.device.close()

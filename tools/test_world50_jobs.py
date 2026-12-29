@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import json
 import subprocess
+import shutil
 import sys
 import world50_jobs as j
 import world50_spatial as s
@@ -74,7 +75,53 @@ def test(root):
     except ValueError:pass
     else:raise AssertionError('accepted wrong coverage')
     print('3 versions, 1 compile, pinned recipes, same filename, rerun and coverage OK')
+def handoff(root):
+    cache=root/'.oasis-local'/'world50'
+    cache.mkdir(parents=True)
+    subprocess.run(['git','init','-q'],cwd=root,check=True)
+    for name in ('prisme','courbes324'):
+        shutil.copytree(s.ROOT/j.RECIPES/name,root/j.RECIPES/name,
+                        ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
+    commit(root,'P4 continuation')
+    old=dict(team='prisme',tree=j.ORIGINAL_P4,output='Prisme.gpu')
+    other=dict(team='courbes324',tree=j.CURRENT_R4,output='Courbes324.gpu')
+    original,result,pending=j.locations(cache,old)
+    previous,_,r4pending=j.locations(cache,other)
+    previous.mkdir(parents=True)
+    original.mkdir(parents=True)
+    (cache/'world50.gpu').touch()
+    pending.touch()
+    r4pending.touch()
+    saved=[original/name for name in ('recipe.zip','output.part','degree.part','prisme.source','paused')]
+    saved.append(previous/'output.part')
+    for f in saved:f.write_bytes(f.name.encode())
+    j.cancel_retired(root,cache)
+    assert pending.exists() and not r4pending.exists()
+    assert j.retired('prisme',j.ORIGINAL_P4) and j.retired('courbes324',j.CURRENT_R4)
+    j.plan(root,cache)
+    assert not pending.exists() and not r4pending.exists()
+    item,=j.history(root)
+    job,path,ticket=j.locations(cache,item)
+    assert job==original and path==result and ticket!=pending
+    assert [ticket]==list(cache.glob('variant-*.pending'))
+    assert all(f.read_bytes()==f.name.encode() for f in saved)
+    assert (job/j.archive_name(item)).is_file() and j.archive_name(item)!='recipe.zip'
+    with s.owner(job,'worker') as acquired,patch.object(j,'launch') as launch:
+        assert acquired
+        j.resume(root,cache)
+        launch.assert_not_called()
+    with patch.object(j,'launch') as launch:
+        j.resume(root,cache)
+        launch.assert_called_once_with(cache,'variant',ticket.name)
+    ticket.unlink()
+    result.parent.mkdir(parents=True)
+    result.write_bytes(b'existing completed P4')
+    j.plan(root,cache)
+    assert not list(cache.glob('variant-*.pending')) and result.read_bytes()==b'existing completed P4'
+    print('R4 stopped, P4 handoff, pause, old checkpoints, single worker and completed archive OK')
+
 if __name__=='__main__':
+    with TemporaryDirectory() as tmp:handoff(Path(tmp))
     if len(sys.argv)>1:test(Path(sys.argv[1]))
     else:
         with TemporaryDirectory() as tmp:test(Path(tmp))
