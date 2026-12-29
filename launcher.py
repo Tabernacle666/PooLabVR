@@ -69,7 +69,7 @@ class Launcher:
         self.stopping = False
         self.planet_watched = False
         self.planet_checked = False
-        self.spatial_checked = False
+        self.variants_checked = set()
         self.planet_paused = False
         self.quest_version = ''
         self.quest_target = self.quest_sent = None
@@ -267,13 +267,15 @@ class Launcher:
             refs = ws.remote_refs()
             refs.pop(quest.BRANCH, None)
             local = ws.snapshot(refs, paths, previous)
-            lean = local.get(planet.LEAN)
-            if lean and lean.head and not lean.error and not self.spatial_checked:
-                self.spatial_checked = True
+            for branch, state in local.items():
+                if not state.head or state.error or branch in self.variants_checked:
+                    continue
+                self.variants_checked.add(branch)
                 try:
-                    planet.resume_spatial(lean)
+                    planet.resume_variants(branch, state)
                 except (OSError, RuntimeError) as exc:
-                    local[planet.LEAN] = replace(lean, error=str(exc))
+                    # A variant failure does not invalidate the last playable build.
+                    self.events.put((self.status.config, dict(text=str(exc))))
             self.events.put((publish, (local.copy(), 'Git · réseau')))
             if self.closing:
                 return

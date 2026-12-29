@@ -11,7 +11,6 @@ import sys
 import workshops as ws
 
 TEAM = 'team/planete-visites'
-LEAN = 'team/planete-lean'
 
 
 def folder(path):
@@ -39,24 +38,35 @@ def in_use(file):
     return False
 
 
-def resume_spatial(state):
-    """Restore only an interrupted Lean conversion. The game build stays playable."""
+def resume_variants(branch, state):
+    """Wake the team's dispatcher. All recipes, files and ownership stay with the team."""
     cache = folder(state.path)
-    if not (cache / 'spatial.pending').is_file() or in_use(cache / 'spatial.lock'):
+    if not cache.is_dir():
         return
-    script = state.path / 'tools' / 'world50_spatial.py'
-    if not script.is_file():
+    tools = state.path / 'tools'
+    dispatcher = tools / 'world50_jobs.py'
+    tickets = list(cache.glob('*.pending'))
+    if not tickets:
         return
-    ws.validate(LEAN, state)
-    ws.git(state.path, 'ls-files', '--error-unmatch', 'tools/world50_spatial.py',
-           'tools/world50_spatial_window.py', 'tools/world50_build.py')
-    # The worker owns the lock, the snapshot of the converter and the Tk window.
-    # If it was paused it will reopen on the Resume button without writing data.
-    with (cache / 'spatial.log').open('ab') as out:
-        return subprocess.Popen(['py', '-3', '-E', '-u', str(script), 'worker'],
-                                cwd=state.path, stdin=subprocess.DEVNULL, stdout=out,
-                                stderr=subprocess.STDOUT, close_fds=True,
-                                creationflags=ws.FLAGS | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0))
+    if dispatcher.is_file():
+        commands = [(dispatcher, 'resume')]
+    elif branch == 'team/planete-lean':
+        # Older Lean checkouts had a tracked worker per pending ticket.
+        commands = [(tools / ('world50_' + ticket.stem + '.py'), 'worker')
+                    for ticket in tickets if ticket.stem.isidentifier()
+                    and not in_use(ticket.with_suffix('.lock'))]
+    else:
+        return
+    for script, action in commands:
+        if not script.is_file():
+            continue
+        ws.validate(branch, state)
+        ws.git(state.path, 'ls-files', '--error-unmatch', script.relative_to(state.path).as_posix())
+        with (cache / 'variants.log').open('ab') as out:
+            subprocess.Popen(['py', '-3', '-E', '-u', str(script), action],
+                             cwd=state.path, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=subprocess.STDOUT, close_fds=True,
+                             creationflags=ws.FLAGS | getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0))
 
 
 def active(path):
