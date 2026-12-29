@@ -3,6 +3,7 @@
 #include "../core/HairScene.h"
 #include "LaraCloth.h"
 #include "LaraWalk.h"
+#include "LaraPad.h"
 #include "LaraSurface.h"
 #include "LaraBreath.h"
 #include <nlohmann/json.hpp>
@@ -19,6 +20,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     Walk::beginSkin();
     auto hair=std::make_shared<Hair02::Layout>();
+    Hair02::dismiss();
     Hair02::density=1;
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
@@ -155,10 +157,10 @@ struct Controls {
     int pose=0,target=0;
     unsigned mouth=0,locked=0;
     int brow=0;
-    bool limits=true,muted=false;
+    bool limits=true;
     unsigned kit=1;
     bool visible(unsigned layer)const{return !layer||layer==kit;}
-    bool walking=false,rbChord=false;
+    bool walking=false;
     Walk walk;
     Tr lastBody[countBones];
     Controls(){for(auto& d:lastBody)d.setIdentity();}
@@ -178,6 +180,7 @@ struct Controls {
             walk.supportLift=0;
             return;
         }
+        walk.jump={};
         target=pose;
         if(!puppet){
             puppet=std::make_unique<Puppet>(pose);
@@ -203,66 +206,80 @@ struct Controls {
     unsigned seed=0x4c415241u;
     float blinkAt=1.65f,browAt=3.f,browMotion=.002f;
     float random01(){seed=1664525u*seed+1013904223u;return float(seed>>8)/16777216.f;}
-    WORD prev=0;
-    bool hairBank=true,backChord=false;
-    double next=0;
+    LaraPad gamepad;
+    double next=0,hideAt=-1;
+    static double noticeDuration(){
+        // Respect the user's Windows notification accessibility setting.
+        UINT seconds=0;
+        if(SystemParametersInfoW(SPI_GETMESSAGEDURATION,0,&seconds,0)&&seconds)return double(seconds);
+        return double(GetDoubleClickTime())/1000.;
+    }
+    void notify(Hair02::Page page,Hair02::Axis axis,double now){
+        using Hair02::Page;
+        unsigned h=0,v=0;
+        switch(page){
+        case Page::Hair:h=Hair02::density.load();v=Hair02::lengthMode.load();break;
+        case Page::Style:h=kit;v=sound.profile;break;
+        case Page::Face:h=locked;v=brow;break;
+        case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
+        case Page::Posture:h=target;v=limits;break;
+        case Page::Mode:h=walking?2:puppet&&puppet->frozen?1:0;break;
+        default:return;
+        }
+        Hair02::notice.store({page,axis,uint8_t(h),uint8_t(v)});
+        hideAt=now+noticeDuration();
+    }
     void sample(const XINPUT_GAMEPAD& pad,double now){
-        const WORD buttons=pad.wButtons;
-        const auto pressed=buttons&~prev;
-        const auto released=prev&~buttons;prev=buttons;
-        const bool modifier=(buttons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
-        if((pressed&XINPUT_GAMEPAD_BACK)&&modifier){
-            limits=!limits;
-            if(puppet)puppet->setLimits(limits);
+        using Hair02::Page;
+        using Hair02::Axis;
+        const auto e=gamepad.read(pad.wButtons);
+        if(e.reset){
+            puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
+            Hair02::reset=true;
         }
-        if((pressed&XINPUT_GAMEPAD_BACK)&&modifier)backChord=true;
-        const bool back=(buttons&XINPUT_GAMEPAD_BACK)!=0;
-        if(back&&modifier)backChord=true;
-        if(back&&!modifier){
-            if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)Hair02::wind=!Hair02::wind.load();
-            if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)Hair02::rain=!Hair02::rain.load();
-            if(pressed&XINPUT_GAMEPAD_DPAD_DOWN){
-                puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
-                Hair02::reset=true;
+        if(e.wind)Hair02::wind=!Hair02::wind.load();
+        if(e.rain)Hair02::rain=!Hair02::rain.load();
+        if(e.lr||e.ud)switch(e.page){
+        case Page::Hair:
+            if(e.lr)Hair02::density=LaraPad::cycle(Hair02::density.load(),e.lr,3);
+            if(e.ud)Hair02::lengthMode=LaraPad::cycle(Hair02::lengthMode.load(),e.ud,3);
+            break;
+        case Page::Style:
+            kit=1+LaraPad::cycle(kit-1,e.lr,6);
+            sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
+            break;
+        case Page::Face:
+            locked=LaraPad::cycle(locked,e.lr,14);
+            brow=LaraPad::cycle(brow,e.ud,5);
+            break;
+        case Page::Weather:
+            if(e.lr)Hair02::wind=e.lr>0;
+            if(e.ud)Hair02::rain=e.ud>0;
+            break;
+        case Page::Posture:
+            if(e.lr){
+                puppet.reset();walking=false;walk=Walk{};
+                target=LaraPad::cycle(target,e.lr,int(std::size(anchors)));
             }
-            if(pressed&15)backChord=true;
+            if(e.ud){limits=e.ud>0;if(puppet)puppet->setLimits(limits);}
+            break;
+        default:break;
         }
-        if(released&XINPUT_GAMEPAD_BACK){
-            if(!backChord&&!modifier)hairBank=!hairBank;
-            backChord=false;
-        }
-        if(modifier&&(buttons&(15|XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_LEFT_THUMB)))rbChord=true;
-        if(modifier&&(pressed&15)){puppet.reset();walking=false;walk=Walk{};}
-        if(pressed&XINPUT_GAMEPAD_LEFT_THUMB)setMode(modifier&&(!puppet||!puppet->frozen)?1:0);
-        const int mode=walking?2:puppet?(puppet->frozen?1:0):-1;
-        if(pressed&XINPUT_GAMEPAD_LEFT_SHOULDER)setMode(mode<0?2:(mode+2)%3);
-        if(released&XINPUT_GAMEPAD_RIGHT_SHOULDER){
-            if(!rbChord)setMode((mode+1)%3);
-            rbChord=false;
-        }
-        if(modifier){
-            if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)target=8;
-            if(pressed&XINPUT_GAMEPAD_DPAD_UP)target=0;
-            if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)target=std::max(0,pose-1);
-            if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)target=std::min(8,pose+1);
-        }else if(!back&&hairBank){
-            if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)Hair02::density=(Hair02::density.load()+2)%3;
-            if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)Hair02::density=(Hair02::density.load()+1)%3;
-            if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)Hair02::lengthMode=(Hair02::lengthMode.load()+2)%3;
-            if(pressed&XINPUT_GAMEPAD_DPAD_UP)Hair02::lengthMode=(Hair02::lengthMode.load()+1)%3;
-        }else if(!back){
-            if(pressed&XINPUT_GAMEPAD_DPAD_LEFT)locked=(locked+13)%14;
-            if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)locked=(locked+1)%14;
-            if(pressed&XINPUT_GAMEPAD_DPAD_UP)brow=(brow+1)%5;
-            if(pressed&XINPUT_GAMEPAD_DPAD_DOWN)brow=(brow+4)%5;
-        }
-        if(pressed&XINPUT_GAMEPAD_LEFT_SHOULDER)target=pose;
-        if(pose!=target && (now>=next || (pressed&15))){
+        if(pose!=target&&(now>=next||e.lr)){
             pose+=target>pose?1:-1;next=now+.095;
         }
-        if(pressed&XINPUT_GAMEPAD_A){kit=kit%6+1;}
-
-        if(pressed&XINPUT_GAMEPAD_B)muted=!muted;
+        if(e.show){
+            const bool h=e.lr||e.wind||e.reset,v=e.ud||e.rain;
+            notify(e.page,h==v?Axis::Both:h?Axis::Horizontal:Axis::Vertical,now);
+        }
+        if(e.mode||e.drop){
+            // A static sample is the initial paused state.
+            setMode(e.drop||walking?0:puppet&&!puppet->frozen?1:2);
+            notify(Page::Mode,Axis::Both,now);
+        }else if(e.jump){
+            if(!walking)setMode(2);
+            walk.requestJump();
+        }
         mouth=locked;
     }
     void update(const FrameInput& input,const Grip* hands,double now){
@@ -270,8 +287,9 @@ struct Controls {
         XINPUT_STATE state{};bool found=false;
         if(input.focused)for(DWORD i=0;i<XUSER_MAX_COUNT;i++)
             if(XInputGetState(i,&state)==ERROR_SUCCESS){found=true;break;}
+        if(hideAt>=0&&now>=hideAt){Hair02::dismiss();hideAt=-1;}
         if(found)sample(state.Gamepad,now);
-        else {prev=0;mouth=locked;target=pose;}
+        else {gamepad.disconnect();Hair02::dismiss();mouth=locked;target=pose;}
         Grip rigid[2]={hands[0],hands[1]};
         const bool frozen=puppet&&puppet->frozen;
         if(walking&&!mouth)mouth=20;
@@ -325,7 +343,7 @@ struct Controls {
         btQuaternion facing(listener.x,listener.y,listener.z,listener.w);
         Vec source=delta[3]*(root+metric*Vec(0,1.63f,-.155f))-viewer;
         float pan=facing.length2()>.1f?source.dot(quatRotate(facing.normalized(),Vec(1,0,0)))/std::max(.28f,source.length()):0.f;
-        sound.play(muted||!input.focused?0.f:flow*(inhale?.79f:1.f)/(1.f+source.length2()*1.65f),inhale,pan);
+        sound.play(!sound.profile||!input.focused?0.f:flow*(inhale?.79f:1.f)/(1.f+source.length2()*1.65f),inhale,pan);
         const float focus=std::clamp((-local.z()/std::max(.10f,distance)-.30f)*3.f,0.f,1.f);
         for(int i=0;i<2;i++){
             const float x=i?.031f:-.031f;
@@ -368,7 +386,8 @@ struct Controls {
             Vec center=root+metric*Vec(0,1.69385f,-.129f);
             delta[27+i]=delta[3]*at(center)*Tr(btQuaternion(Vec(1,0,0),blink*(i?.25f:-.63f)))*at(-center);
         }
-        delta[23]=delta[1]*at({0,.0047f*breath,-.007f*breath});
+        // Keep respiration local. Jump inertia is vertical in world space.
+        delta[23]=at({0,walk.jump.chest.offset,0})*delta[1]*at({0,.0047f*breath,-.007f*breath});
         delta[24]=delta[3]*at({0,mouth==3?.0025f:0.f,mouth?-.001f:0.f});
         Vec goal[6]={{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
         if(frozen)for(int k=0;k<6;k++)goal[k]=stretch[k];
@@ -433,8 +452,8 @@ struct Controls {
     nlohmann::json snapshot(const FrameInput& in)const{
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
-        J j={{"asset","Lara17"},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"stance",walk.stance},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
+        J j={{"asset","Lara17"},{"breathProfile",sound.profile},{"padPage",unsigned(gamepad.page)},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+             {"stance",walk.stance},{"jump",walk.jump.active},{"jumpTime",walk.jump.time},{"chestOffset",walk.jump.chest.offset},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
              {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};

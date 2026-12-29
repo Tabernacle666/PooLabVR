@@ -1,6 +1,8 @@
 #pragma once
 #include <Xinput.h>
+#include <numbers>
 #include "LaraPhysics.h"
+#include "LaraJump.h"
 
 namespace OASIS::Social::Review {
 struct Walk {
@@ -78,7 +80,16 @@ struct Walk {
         const float x=std::clamp(float(raw)/32767.f,-1.f,1.f);
         return std::copysign(std::max(0.f,std::abs(x)-.17f)/.83f,x);
     }
+    Jump jump;
+    void requestJump(){
+        if(!jump.active){
+            jump.queued=true;stance=3;
+            edge=0;hold=0;
+        }
+    }
     void animate(const XINPUT_GAMEPAD& pad,float dt,Tr* d){
+        jump.advance(dt,level==3);
+        const bool gathering=jump.queued||jump.active;
         const float gain=1-std::exp(-11.f*dt);
         float steer=-axis(pad.sThumbRX);
         float vertical=axis(pad.sThumbRY);
@@ -97,7 +108,7 @@ struct Walk {
         turnSpeed+=gain*((steerTime>dwell?-turnRate*steer:0.f)-turnSpeed);
         look+=gain*(-std::clamp(steer*.82f,-.7854f,.7854f)-look);
         const float previousProne=1-smooth(level);
-        posture(rise?1.f:vertical,dt);
+        posture(gathering?0.f:rise?1.f:vertical,dt);
         tilt+=gain*(std::clamp((rise?1.f:vertical)* .82f,-.7854f,.7854f)-tilt);
         float low=1-smooth(level-1),prone=1-smooth(level);
         float crouch=1-smooth(level-2);
@@ -107,6 +118,9 @@ struct Walk {
         input.setX(input.x()*.79f);
         input.setZ(input.z()*(input.z()<0?1.14f:.72f));
         input*=1-.31f*crouch-.32f*low-.08f*prone-.25f*toes;
+        // Two-foot vertical jump. Brake during the arm raise, keep the
+        // landing spot fixed through flight, then return the left stick.
+        if(gathering)input.setZero();
         velocity+=(input-velocity)*gain;
         const btQuaternion facing(Vec(0,1,0),heading);
         location+=quatRotate(facing,velocity)*dt;
@@ -125,13 +139,32 @@ struct Walk {
         const float glide=(1-crouch)*(1-toes)*std::min(1.f,std::abs(velocity.z())*2);
         const float twist=weight*std::cos(stride*6.2831853f);
         // Match the support height to the rotated sole, including partial heel raises.
-        const btQuaternion plantar(Vec(1,0,0),-.55f*toes);
-        const float lift=toes>0?std::max(0.f,clearance(6,plantar)-(pivot(6).y()-.16f)):0.f;
-        const Vec pelvis(-(.018f+.017f*glide)*sway,stand-weight*((.024f+.040f*crouch)*(1-.8f*toes)+.012f*std::cos(stride*12.56637f))-.207f*crouch+lift,0);
+        const Vec ankleAxis(1,0,0);
+        const float fullPitch=-.55f; // same plantar flexion used on tiptoe
+        const float neutral=pivot(6).y()-.16f;
+        Jump::Pose leap;
+        if(jump.active){
+            // Derivative of ankle lift at full roll, from the support vertex.
+            const auto roll=btMatrix3x3(btQuaternion(ankleAxis,fullPitch));
+            float raised=0,slope=0;
+            for(const auto& p:supports[6]){
+                float h=-roll[1].dot(p)-neutral;
+                if(h>raised){raised=h;slope=fullPitch*roll[2].dot(p);}
+            }
+            leap=Jump::sample(jump.time,raised,slope);
+        }
+        jump.chest.step(leap.body,dt);
+        float point=std::max(toes,leap.point);
+        const btQuaternion plantar(ankleAxis,fullPitch*point);
+        const float lift=point>0?std::max(0.f,clearance(6,plantar)-neutral):0.f;
+        float bend=crouch;
+        if(jump.active)bend=std::clamp((lift+leap.air-leap.body)/Jump::depth,0.f,1.f);
+        const float postureY=jump.active?leap.body+(1-leap.gather)*lift:lift-.207f*crouch;
+        const Vec pelvis(-(.018f+.017f*glide)*sway,stand-weight*((.024f+.040f*crouch)*(1-.8f*toes)+.012f*std::cos(stride*12.56637f))+postureY,0);
         d[0]=at(root+location)*Tr(facing)*at(pelvis-root)*turn(0,{0,0,1},-(.031f+.055f*glide)*sway)*turn(0,{0,1,0},-(.084f+.056f*glide)*twist);
-        d[1]=d[0]*turn(1,{1,0,0},-.40f*crouch)*turn(1,{0,1,0},(.185f+.066f*glide)*twist+.18f*look)*turn(1,{0,0,1},(.042f+.055f*glide)*sway);
-        d[2]=d[1]*turn(2,{0,1,0},look*.26f)*turn(2,{1,0,0},tilt*.32f+.14f*crouch);
-        d[3]=d[2]*turn(3,{0,1,0},look*.56f)*turn(3,{1,0,0},tilt*.68f+.13f*crouch);
+        d[1]=d[0]*turn(1,{1,0,0},-.40f*bend)*turn(1,{0,1,0},(.185f+.066f*glide)*twist+.18f*look)*turn(1,{0,0,1},(.042f+.055f*glide)*sway);
+        d[2]=d[1]*turn(2,{0,1,0},look*.26f)*turn(2,{1,0,0},tilt*.32f+.14f*bend);
+        d[3]=d[2]*turn(3,{0,1,0},look*.56f)*turn(3,{1,0,0},tilt*.68f+.13f*bend);
         for(int side=0;side<2;side++){
             int leg=4+side*6,arm=leg+3;
             float sign=side?1.f:-1.f;
@@ -154,7 +187,12 @@ struct Walk {
                 if(pin.moving){pin.moving=false;pin.point=pin.landing;pin.rot=facing;}
                 foot=pin.point;
             }
-            foot.setY(foot.y()+lift+weight*(.064f-.041f*toes)*std::pow(std::sin(swing*3.14159265f),2.f));
+            if(jump.active){
+                Vec centre=root+location+quatRotate(facing,rest);
+                foot=foot.lerp(centre,leap.gather);
+                if(leap.gather==1){pin.point=centre;pin.rot=facing;pin.moving=false;}
+            }
+            foot.setY(foot.y()+lift+leap.air+weight*(1-leap.gather)*(.064f-.041f*toes)*std::pow(std::sin(swing*3.14159265f),2.f));
             Vec hip=d[0]*pivot(leg);
             Vec line=foot-hip;
             float upper=(pivot(leg+1)-pivot(leg)).length(),lower=(pivot(leg+2)-pivot(leg+1)).length();
@@ -170,7 +208,7 @@ struct Walk {
             };
             d[leg]=align(leg,hip,knee);d[leg+1]=align(leg+1,knee,ankle);
             d[leg+2]=at(ankle)*Tr(pin.rot.slerp(facing,smooth(swing))*plantar)*at(-pivot(leg+2));
-            d[arm]=d[1]*turn(arm,{0,0,1},.035f*sign)*turn(arm,{1,0,0},-.042f+along*velocity.z()*.99f);
+            d[arm]=d[1]*turn(arm,{0,0,1},.035f*sign)*turn(arm,{1,0,0},-.042f+along*velocity.z()*.99f+std::numbers::pi_v<float>*leap.arms);
             d[arm+1]=d[arm]*turn(arm+1,{1,0,0},-.16f+.034f*twist*sign);
             d[arm+2]=d[arm+1]*turn(arm+2,{0,1,0},sign*(.15f+.05f*sway));
         }

@@ -1,5 +1,6 @@
 #include "GraphicsInternal.h"
 #include "Hair02DX.h"
+#include "LaraPanel.h"
 #include "Fireflies.h"
 #include "../../shaders/debris_layout.hlsli"
 #include <cmath>
@@ -615,7 +616,10 @@ float Halton(uint32_t index,uint32_t base){
         uint32_t depthSampleNode=UINT32_MAX;
         auto& c=*f.constants;c={};
         PrepareOrganicConstants(c,xr.input);
-        if(xr.input.pauseFrame&&xr.orbit.pauseOpen&&xr.viewCount){
+        const bool pauseMenu=xr.input.pauseFrame&&xr.orbit.pauseOpen;
+        const auto hint=Hair02::notice.load();
+        const bool showLara=Hair02::model&&xr.input.focused&&hint.page!=Hair02::Page::Count;
+        if((pauseMenu||showLara)&&xr.viewCount){
             XMFLOAT3 center{};for(unsigned i=0;i<xr.viewCount;++i)center=Add(center,xr.eyes[i]);
             center=Scale(center,1.f/float(xr.viewCount));
             const auto pose=Matrix(xr.input.head);
@@ -627,10 +631,27 @@ float Halton(uint32_t index,uint32_t base){
             c.pauseRight={right.x,right.y,right.z,.72f};
             c.pauseUp={up.x,up.y,up.z,.48f};
             c.pauseNormal={forward.x,forward.y,forward.z,0.f};
-            c.pauseMeta={1u,xr.orbit.shellMeta.y,xr.orbit.shellMeta.x,xr.orbit.shellMeta.z};
-            c.pauseTitle=xr.orbit.pauseTitle;c.pauseDetail=xr.orbit.shellInfo[1];
-            std::copy(xr.orbit.shellRows.begin(),xr.orbit.shellRows.end(),c.pauseRows);
-            std::copy(xr.orbit.pauseValues.begin(),xr.orbit.pauseValues.end(),c.pauseValues);
+            if(pauseMenu){
+                c.pauseMeta={1u,xr.orbit.shellMeta.y,xr.orbit.shellMeta.x,xr.orbit.shellMeta.z};
+                c.pauseTitle=xr.orbit.pauseTitle;c.pauseDetail=xr.orbit.shellInfo[1];
+                std::copy(xr.orbit.shellRows.begin(),xr.orbit.shellRows.end(),c.pauseRows);
+                std::copy(xr.orbit.pauseValues.begin(),xr.orbit.pauseValues.end(),c.pauseValues);
+            }else{
+                // Both eyes intersect the same plane. Reuse the otherwise idle
+                // menu text slots and 16-byte phosphor glyph encoding.
+                unsigned roots=0;
+                if(hint.page==Hair02::Page::Hair)
+                    for(auto n:Hair02::model->hair.counts[hint.horizontal])roots+=n;
+                auto text=Hair02::describe(hint,roots);
+                auto pack=[](const std::string& label){
+                    XMUINT4 out{};
+                    std::memcpy(&out,label.data(),std::min(sizeof(out),label.size()));
+                    return out;
+                };
+                c.pauseMeta={2u,unsigned(hint.active),unsigned(hint.page==Hair02::Page::Mode),0u};
+                c.pauseRows[0]=pack(text.lr);c.pauseValues[0]=pack(text.valueLR);
+                c.pauseRows[1]=pack(text.ud);c.pauseValues[1]=pack(text.valueUD);
+            }
         }
         if(xr.input.organicTubeMode==1u){
             std::copy(xr.organicHandPulses.begin(),xr.organicHandPulses.end(),c.organicHandPulses);
@@ -2260,19 +2281,10 @@ float Halton(uint32_t index,uint32_t base){
                             uint64_t(run.first)*16,cpuOpaqueCount,uint64_t(i)*4);
                     }
                     if(shadingRateImage)l->RSSetShadingRateImage(nullptr);
-                    if(Hair02::model&&f.dynamicVertices){
-                        bindVrs(l,true);
-                        if(!hair02)hair02=std::make_shared<Hair02DX>();
-                        hair02->record(device.Get(),direct.queue.Get(),l,[this](const wchar_t* id){return Shader(id);},
-                            viewCount,MsaaSamples,f,meshes,xr,frameSlot,targets[0],depthHandle);
-                    }
                     timeDirectPass(l,DirectGpuPass::Opaque,true);
                     timeDirectPass(l,DirectGpuPass::OpaqueResident);
                 });
             useVrs(opaqueNode);
-            if(Hair02::model&&f.dynamicVertices)useBuffer(opaqueNode,f.dynamicVertices.Get(),GraphMode::Read,
-                D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
-                D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             // Reuse the complete consolidated graphics list, not a list per
             // tile or bucket. The GPU rewrites the indirect arguments/counts
             // each frame; their contents are deliberately not cache keys.
@@ -2391,6 +2403,18 @@ float Halton(uint32_t index,uint32_t base){
                         Bind(l,f,true);l->SetGraphicsRoot32BitConstants(1,4,params,0);
                         l->SetGraphicsRoot32BitConstant(1,0,4);
                     }
+                    // Depth-writing fibres must follow all opaque batches and
+                    // precede transparent panels. Restore the scene root bindings.
+                    if(Hair02::model&&f.dynamicVertices){
+                        bindVrs(l,true);
+                        if(!hair02)hair02=std::make_shared<Hair02DX>();
+                        hair02->record(device.Get(),direct.queue.Get(),l,[this](const wchar_t* id){return Shader(id);},
+                            viewCount,MsaaSamples,f,meshes,xr,frameSlot,targets[0],depthHandle);
+                        Bind(l,f,true);
+                        l->SetGraphicsRoot32BitConstants(1,4,params,0);
+                        l->SetGraphicsRoot32BitConstant(1,0,4);
+                        l->OMSetRenderTargets(passPlan.reflections?2u:1u,targets,FALSE,&depthHandle);
+                    }
                     if(prismProfile!=6u&&f.transparentCount){
                         timeDirectPass(l,DirectGpuPass::Transparent);
                         l->SetPipelineState((passPlan.reflections?
@@ -2404,6 +2428,10 @@ float Halton(uint32_t index,uint32_t base){
                     }
                     timeDirectPass(l,DirectGpuPass::OpaqueTail,true);
                 });
+            const bool drawHair=Hair02::model&&f.dynamicVertices;
+            if(drawHair)useBuffer(opaqueTailNode,f.dynamicVertices.Get(),GraphMode::Read,
+                D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
+                D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             frameGraph.Dependency(opaqueTileNode,opaqueTailNode);
             if(drawContinental)frameGraph.Dependency(depthNode,opaqueTailNode);
             if(sampleForest){
@@ -2617,7 +2645,8 @@ float Halton(uint32_t index,uint32_t base){
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(passPlan.rayQueries&&f.rayInstanceCount)waitRayBuild(opaqueTailNode);
-            if(passPlan.rayQueries&&f.rayInstanceCount)useBuffer(opaqueTailNode,f.tlas.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);if(passPlan.shadowAtlas)useTexture(opaqueTailNode,shadow,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useTexture(opaqueTailNode,depth,GraphMode::Read,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,D3D12_BARRIER_SYNC_DEPTH_STENCIL,D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ);useTexture(opaqueTailNode,hdr,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);if(passPlan.reflections)useTexture(opaqueTailNode,reflections,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
+            if(passPlan.rayQueries&&f.rayInstanceCount)useBuffer(opaqueTailNode,f.tlas.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);if(passPlan.shadowAtlas)useTexture(opaqueTailNode,shadow,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useTexture(opaqueTailNode,depth,drawHair?GraphMode::ReadWrite:GraphMode::Read,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,
+                D3D12_BARRIER_SYNC_DEPTH_STENCIL,drawHair?(D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ|D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE):D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ);useTexture(opaqueTailNode,hdr,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);if(passPlan.reflections)useTexture(opaqueTailNode,reflections,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
 
             if(MsaaSamples>1){frameGraph.TransitionTexture(opaqueTailNode,hdr,D3D12_BARRIER_LAYOUT_RESOLVE_SOURCE,D3D12_BARRIER_SYNC_RESOLVE,D3D12_BARRIER_ACCESS_RESOLVE_SOURCE);if(passPlan.reflections)frameGraph.TransitionTexture(opaqueTailNode,reflections,D3D12_BARRIER_LAYOUT_RESOLVE_SOURCE,D3D12_BARRIER_SYNC_RESOLVE,D3D12_BARRIER_ACCESS_RESOLVE_SOURCE);}else{frameGraph.TransitionTexture(opaqueTailNode,hdr,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);if(passPlan.reflections)frameGraph.TransitionTexture(opaqueTailNode,reflections,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);}frameGraph.TransitionTexture(opaqueTailNode,depth,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
 

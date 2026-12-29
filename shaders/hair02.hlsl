@@ -33,7 +33,7 @@ float3 surfaceH(uint k,uint part){
 }
 [numthreads(64,1,1)]
 void HairFaces(uint3 id:SV_DispatchThreadID){
-    uint k=id.x;if(k<7)eventsH[k]=0;
+    uint k=id.x;if(k<8)eventsH[k]=0;
     if(k>=countsH.x)return;
     // Sweep in a translating frame anchored to the scalp. The initial pose
     // has no history. Slot zero is unused by the binary tree (root at one).
@@ -43,13 +43,13 @@ void HairFaces(uint3 id:SV_DispatchThreadID){
     BoxH b;b.lo=3.402823466e+38F;b.hi=-b.lo;
     if(k<countsH.y){
         uint4 src=sourceH[k];
-        uint bit=1u<<(max(3u,src.w)-3);
-        if(src.w<3||(firstH.w&bit)!=0){
+        uint bit=1u<<src.w;
+        if((firstH.w&bit)!=0){
             TriH t;
             t.a=float4(surfaceH(src.x,src.w),src.w);t.b=float4(surfaceH(src.y,src.w),0);
             t.c=float4(surfaceH(src.z,src.w),0);
             t.move=0;
-            if(configH.x==0&&(src.w<3||(configH.y&bit)!=0)){
+            if(configH.x==0&&(configH.y&bit)!=0){
                 TriH old=triH[k];
                 t.move=((t.a-old.a)+(t.b-old.b)+(t.c-old.c))/3;
             }
@@ -298,6 +298,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     GroupMemoryBarrierWithGroupSync();
     result=positionsH[j];
     next.p=result;
+    if(dt>0&&j==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(result-prev)));
     if(j>0&&any(contactH[j]))next.contact=packH(contactH[j]);
     if(dt>0&&j>0){
         // Do not turn depenetration into an impulse. Only the incoming motion,
@@ -308,13 +309,16 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
             float3 n=contactH[j];
             travel-=n*dot(travel-wall,n);
         }
-        float budget=max(length(x-prev-carry),length(rootStep-carry));
-        if(hit.push>0)budget=max(budget,length(wall));
-        next.velocity=unitH(travel,0)*(min(length(travel),budget)/dt);
+        // Retain only incident momentum aligned with the permitted motion.
+        // A speed norm alone fed gravity back into lateral oscillations at rest.
+        float3 dir=unitH(travel,0);
+        float driven=max(length(rootStep-carry),hit.push>0?length(wall):0.);
+        float budget=max(driven,dot(x-prev-carry,dir));
+        next.velocity=dir*(min(length(travel),budget)/dt);
     }
     storeH[index]=next;
 }
-struct RasterH {float4 pos:SV_Position;float4 color:COLOR0;};
+struct RasterH {float4 pos:SV_Position;float4 color:COLOR0;nointerpolation float rank:TEXCOORD0;};
 RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
     RasterH o=(RasterH)0;
     RootH r=rootsH[instance];
@@ -333,9 +337,18 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     float3 side=unitH(cross(tangent,eyeH[eye].xyz-p),float3(1,0,0));
     float4 center=mul(float4(p,1),vpH[eye]);
     float4 edge=mul(float4(side*r.diameter*.5,0),vpH[eye]);
-    if(center.w==0){o.pos=float4(0,0,-1,1);return o;}
-    float width=length((edge.xy-center.xy*(edge.w/center.w))*extentH.xy)/abs(center.w);
-    o.pos=center+edge*((v&1)?1:-1)/(width>0?saturate(width):1);
+    // Expand only in the image plane. Never amplify clip depth or w at a
+    // grazing angle, and leave behind-eye vertices for homogeneous clipping.
+    float width=0;
+    o.pos=center;
+    if(center.w>0){
+        float2 delta=edge.xy-center.xy*(edge.w/center.w);
+        width=length(delta*extentH.xy)/center.w;
+        if(width>0)o.pos.xy+=delta*((v&1)?1.:-1.)/saturate(width);
+    }
+    // One stable coverage rank per physical fibre, shared by both eyes.
+    // Golden-ratio permutation, independent of pixels, time and head pose.
+    o.rank=(float((instance*0x9e3779b9u)>>8)+.5)/16777216.;
     float3 palette[4]={float3(48,25,17),float3(55,32,22),float3(68,39,28),float3(83,46,29)};
     float3 tint=pow(palette[instance%4]/255.,2.2);
     float3 light=normalize(float3(-1.35,2.99,3.18)-p);
@@ -344,4 +357,9 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     o.color=float4(tint*(1+float3(1,.83,.67)*diffuse),saturate(width));
     return o;
 }
-float4 HairPS(RasterH f):SV_Target0{return f.color;}
+float4 HairPS(RasterH f):SV_Target0{
+    // A covered sample owns its real depth. Uncovered samples leave BOTH
+    // color and depth intact, including sky pixels and transparent glazing.
+    clip(f.color.a-f.rank);
+    return float4(f.color.rgb,1);
+}

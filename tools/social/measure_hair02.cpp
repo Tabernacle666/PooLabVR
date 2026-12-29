@@ -3,6 +3,7 @@
 #include <fstream>
 #include <iomanip>
 #include <cstring>
+#include <numbers>
 using namespace OASIS::Hair02;
 int main(int argc,char** argv){
     std::string dir=argc>1?argv[1]:"art/social";
@@ -60,10 +61,25 @@ int main(int argc,char** argv){
         for(int k=0;k<3;k++)if(r.guide&(1u<<(29+k)))totals[k]++;
         low=std::min(low,double(r.drop));high=std::max(high,double(r.drop));
     }
+    // Mirror HairVS. The largest deviation over ALL uniform projected widths
+    // occurs immediately before or after a rank in the sorted list.
+    constexpr auto golden=uint32_t((std::numbers::phi-1.)*4294967296.);
+    static_assert(golden==0x9e3779b9u);
     for(int k=0;k<3;k++){
         unsigned expected=0;
         for(auto x:hair.counts[k])expected+=x;
         if(expected!=totals[k])return 3;
+        std::vector<float> ranks;
+        for(uint32_t i=0;i<hair.roots.size();++i)
+            if(hair.roots[i].guide&(1u<<(29+k)))
+                ranks.push_back((float((i*golden)>>8)+.5f)/16777216.f);
+        std::sort(ranks.begin(),ranks.end());
+        double error=0;
+        for(size_t i=0;i<ranks.size();++i){
+            const double ideal=double(ranks[i])*ranks.size();
+            error=std::max({error,ideal-i,i+1-ideal});
+        }
+        std::cout<<"worst coverage deviation "<<100*error/ranks.size()<<" percentage points\n";
         std::cout<<area<<" cm2 "<<totals[k]<<" hairs "<<totals[k]/area<<" per cm2\n";
     }
     std::cout<<"disconnected vertices "<<hair.discarded<<"\n";

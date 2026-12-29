@@ -11,10 +11,11 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara17.bin' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.rig'))) { throw 'Missing art/social/Lara17.rig' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.face'))) { throw 'Missing art/social/Lara17.face' }
-        Write-Host 'Lara 17 | LB from start enters Walk. LB/RB cycle modes. Left stick moves. Right stick looks. Hold horizontal stop to turn.'
-        Write-Host 'Walk | Hold right stick up for tiptoes. High diagonal turns on toes. Hold down for crouch, all fours, crawl. Up reverses.'
-        Write-Host 'Hair02 | D-pad L/R density, U/D length. Back+Left wind, Back+Right wet, Back+Down reset pose and hair. Tap Back for brows/visemes.'
-        Write-Host 'VR trigger pinch, grip hold | A outfit, B breath, RB+Back limits, RB+D-pad poses, X viewer crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze'
+        Write-Host 'Lara 17 | A saute, Start cycle pause / marche / ragdoll. L3 relache, R3 vol. X et Y sur Quest uniquement.'
+        Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
+        Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
+        Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, tenue / souffle (2), bouche / sourcils, vent / pluie, pose / limites.'
+        Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette pince, poignee tient.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
         Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | Where-Object { $_ -notlike 'xpbd *' } | ForEach-Object { Write-Host $_ }

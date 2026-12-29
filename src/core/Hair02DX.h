@@ -15,7 +15,7 @@ struct Hair02DX {
     };
     static_assert(sizeof(FrameData)==592);
     struct Stats {bool valid=false;unsigned level{},weather{},length{};};
-    static constexpr unsigned points=38,eventCount=7;
+    static constexpr unsigned points=38,eventCount=8;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
@@ -24,7 +24,7 @@ struct Hair02DX {
     std::array<BufferPtr,3> uniforms,times;
     std::array<Stats,3> samples{};
     std::vector<BufferPtr> staging;
-    unsigned uploadSlot=0,leafCount=0,numTriangles=0,previousHands=0,previousLength=~0u;
+    unsigned uploadSlot=0,leafCount=0,numTriangles=0,previousParts=0,previousLength=~0u;
     double lastTime=-1;
     FILE* log=nullptr;
     ~Hair02DX(){if(log)std::fclose(log);}
@@ -106,14 +106,14 @@ struct Hair02DX {
         p.root.data=signature.Get();p.vs.data={vs.data(),vs.size()};p.ps.data={ps.data(),ps.size()};
         p.mask.data=UINT_MAX;p.raster.data.FillMode=D3D12_FILL_MODE_SOLID;p.raster.data.CullMode=D3D12_CULL_MODE_NONE;
         p.raster.data.DepthClipEnable=TRUE;p.raster.data.MultisampleEnable=msaa>1;
-        p.depth.data.DepthEnable=TRUE;p.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ZERO;
+        p.depth.data.DepthEnable=TRUE;p.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
         p.depth.data.DepthFunc=D3D12_COMPARISON_FUNC_GREATER_EQUAL;
         p.topology.data=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         p.formats.data.NumRenderTargets=1;p.formats.data.RTFormats[0]=DXGI_FORMAT_R16G16B16A16_FLOAT;
         p.depthFormat.data=DXGI_FORMAT_D32_FLOAT;p.samples.data={msaa,0};
-        auto& b=p.blend.data.RenderTarget[0];b.BlendEnable=TRUE;
-        b.SrcBlend=D3D12_BLEND_SRC_ALPHA;b.DestBlend=D3D12_BLEND_INV_SRC_ALPHA;
-        b.SrcBlendAlpha=D3D12_BLEND_ONE;b.DestBlendAlpha=D3D12_BLEND_INV_SRC_ALPHA;
+        auto& b=p.blend.data.RenderTarget[0];b.BlendEnable=FALSE;
+        b.SrcBlend=b.SrcBlendAlpha=D3D12_BLEND_ONE;
+        b.DestBlend=b.DestBlendAlpha=D3D12_BLEND_ZERO;
         b.BlendOp=b.BlendOpAlpha=D3D12_BLEND_OP_ADD;b.LogicOp=D3D12_LOGIC_OP_NOOP;
         b.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
         D3D12_VIEW_INSTANCE_LOCATION eyes[4]{};
@@ -162,9 +162,9 @@ struct Hair02DX {
         double k=1000./double(freq);
         if(log){
             auto& c=layout->hair.counts[s.level];
-            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u skin=%u glove=%u stick=%u slip=%u floor=%u max_err_before_mm=%.6f max_err_after_mm=%.6f surface_ms=%.4f solve_ms=%.4f draw_ms=%.4f total_ms=%.4f\r\n",
+            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u skin=%u glove=%u stick=%u slip=%u floor=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f solve_ms=%.4f draw_ms=%.4f total_ms=%.4f\r\n",
                 s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,hits[0],hits[1],hits[2],hits[3],hits[4],
-                1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),
+                1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),1000.*std::bit_cast<float>(hits[7]),
                 (tick[1]-tick[0])*k,(tick[2]-tick[1])*k,(tick[3]-tick[2])*k,(tick[3]-tick[0])*k);
         }
     }
@@ -173,7 +173,7 @@ struct Hair02DX {
         UINT views,UINT msaa,Frame& f,const MeshData& meshes,const XRFrame& xr,unsigned slot,
         D3D12_CPU_DESCRIPTOR_HANDLE color,D3D12_CPU_DESCRIPTOR_HANDLE depth){
         FrameData data{};
-        bool seen[3]{};
+        unsigned parts=0;
         auto& body=Hair02::model->body;
         for(unsigned i=0;i<f.dynamicCount;i++){
             auto& o=f.objects[i];
@@ -181,19 +181,20 @@ struct Hair02DX {
                 if(k==0){auto v=o.positionRadius;data.translation={v.x,v.y,v.z,0};data.first.x=meshes.ranges[o.mesh].firstVertex;}
                 if(k==1)data.first.y=meshes.ranges[o.mesh].firstVertex;
                 if(k==2)data.first.z=meshes.ranges[o.mesh].firstVertex;
-                seen[k]=true;
+                parts|=1u<<k;
             }
         }
-        if(!seen[0]||!seen[1]||!seen[2]){lastTime=-1;return;}
+        // Only the scalp mesh owns roots. Missing face/pose geometry must
+        // neither suppress the whole groom nor reuse a stale collider.
+        if(!(parts&1u)){lastTime=-1;return;}
         if(!signature)init(dev,q,l,load,views,msaa,slot);
         else if(slot==uploadSlot)staging.clear();
         report(slot);
         auto& c=*f.constants;
         std::memcpy(data.vp,c.vp,views*sizeof(XMFLOAT4X4));
         std::memcpy(data.eye,c.eye,views*sizeof(XMFLOAT4));
-        unsigned hands=0;
         for(unsigned i=0;i<2;i++)if(xr.input.focused&&xr.glovePoses[i]){
-            hands|=1u<<i;
+            parts|=1u<<(3+i);
             auto u=xr.input.sceneUnitsPerMeter;
             XMStoreFloat4x4(&data.glove[i],XMMatrixScaling(u,u,u)*Matrix(*xr.glovePoses[i]));
         }
@@ -208,8 +209,8 @@ struct Hair02DX {
         data.padBounds={pad.x,pad.z,pad.width*.5f,pad.depth*.5f};
         data.ground={pad.y+pad.height*.5f,street.y+street.height*.5f,street.width*.5f,street.depth*.5f};
         data.extent={float(c.dimensions.x),float(c.dimensions.y),float(dt),float(layout->hair.rim[0].y)};
-        data.first.w=hands;
-        data.config={unsigned(restart),previousHands,1u<<(29u+level),weather};
+        data.first.w=parts;
+        data.config={unsigned(restart),previousParts,1u<<(29u+level),weather};
         data.counts={leafCount,numTriangles,unsigned(layout->hair.guides.size()),points};
         auto& hair=layout->hair;
         data.landmarks={hair.left,hair.right,hair.front,hair.rear};
@@ -217,7 +218,7 @@ struct Hair02DX {
         const float crown=float(layout->hair.rim[Hair02::Scalp::ring/2].y-layout->hair.tip);
         data.translation.w=std::sqrt(2.f*9.81f*crown);
         data.physics={style==0?1.f-span/crown:style==2?1.f+span/crown:1.f,9.81f,1300.f,4.0e9f};
-        previousLength=style;previousHands=hands;lastTime=xr.input.time;
+        previousLength=style;previousParts=parts;lastTime=xr.input.time;
         copy(uniforms[slot].Get(),&data,sizeof data);
         samples[slot]={true,level,weather,style};
         auto stamp=[&](unsigned i){if(timestamps)l->EndQuery(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,4*slot+i);};

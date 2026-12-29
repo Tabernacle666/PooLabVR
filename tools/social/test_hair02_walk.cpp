@@ -4,11 +4,14 @@
 #include <windows.h>
 #endif
 #include "../../src/app/LaraWalk.h"
+#include "../../src/app/LaraPad.h"
+#include "../../src/app/LaraBreath.h"
 #include <cstdint>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 using namespace OASIS::Social::Review;
 static void check(bool ok,const char* msg){
@@ -53,8 +56,95 @@ static void loadRig(const std::string& dir){
     }
     check(!Walk::supports[6].empty()&&!Walk::supports[9].empty()&&!Walk::cap.empty(),"missing contacts");
 }
+static void controls(){
+    LaraPad pad;
+    check(BreathSound{}.profile==2,"default breath");
+    for(auto key:{XINPUT_GAMEPAD_B,XINPUT_GAMEPAD_X,XINPUT_GAMEPAD_Y,
+                  XINPUT_GAMEPAD_LEFT_SHOULDER,XINPUT_GAMEPAD_RIGHT_SHOULDER}){
+        auto e=pad.read(key);
+        check(!e.show&&!e.mode&&!e.jump&&!e.drop,"reserved button");
+        pad.read(0);
+    }
+    check(pad.read(XINPUT_GAMEPAD_A).jump&&!pad.read(XINPUT_GAMEPAD_A).jump,"jump edge");
+    pad.read(0);
+    check(pad.read(XINPUT_GAMEPAD_START).mode,"start");
+    pad.read(0);
+    for(unsigned i=0;i<unsigned(LaraPad::Page::Count);++i){
+        pad.read(XINPUT_GAMEPAD_BACK);
+        auto change=pad.read(0);
+        check(change.show&&unsigned(change.page)==(i+1)%unsigned(LaraPad::Page::Count),"page cycle");
+        check(pad.read(XINPUT_GAMEPAD_DPAD_DOWN).ud==-1,"dpad down");
+        pad.read(0);
+        check(pad.read(XINPUT_GAMEPAD_DPAD_RIGHT).lr==1,"dpad right");
+        pad.read(0);
+    }
+    pad.read(XINPUT_GAMEPAD_BACK);
+    check(pad.read(XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_DPAD_LEFT).wind,"weather shortcut");
+    check(!pad.read(0).show&&pad.page==LaraPad::Page::Hair,"shortcut changed page");
+}
+// Reproduce the one fitted parameter on the rig at the target display rate.
+// Bracket first, then bisect until there are no intervening float values.
+static float fitChest(const std::vector<float>& body,float dt){
+    auto excursion=[&](float rate){
+        Jump::Chest response;
+        float minY=0,maxY=0;
+        for(float y:body){
+            response.step(y,dt,rate);
+            minY=std::min(minY,response.offset);
+            maxY=std::max(maxY,response.offset);
+        }
+        return maxY-minY;
+    };
+    constexpr float target=.041f;
+    float lo=0,hi=1;
+    check(excursion(lo)>target,"insufficient motion for target");
+    while(excursion(hi)>target)hi*=2;
+    for(;;){
+        const float mid=(lo+hi)/2;
+        if(mid==lo||mid==hi)break;
+        if(excursion(mid)>target)lo=mid;
+        else hi=mid;
+    }
+    check(std::abs(excursion(Jump::Chest::omega)-target)<metric/16000.f,"refit chest");
+    return hi;
+}
+static void jumping(int hz){
+    Walk w;
+    Tr d[countBones];
+    XINPUT_GAMEPAD idle{};
+    float dt=1.f/hz;
+    w.animate(idle,dt,d);
+    float low=0,high=0,speed=0,peak=0;
+    std::vector<float> body;
+    w.requestJump();
+    const auto pivot=[](int i){return base(0)+anchors[0][i];};
+    constexpr float tolerance=metric/16000.f;
+    while(w.jump.queued||w.jump.active){
+        float previous=w.jump.chest.offset;
+        w.animate(idle,dt,d);
+        body.push_back(w.jump.chest.previous);
+        float x=w.jump.chest.offset;
+        low=std::min(low,x);high=std::max(high,x);
+        speed=std::max(speed,std::abs(x-previous)*hz);
+        for(int k=1;k<countBones;++k)
+            check((d[k]*pivot(k)-d[parent[k]]*pivot(k)).length()<tolerance,"jump disconnected joint");
+        for(int k:{6,12}){
+            float gap=(d[k]*pivot(k)).y()-.16f-Walk::clearance(k,d[k].getRotation());
+            check(gap>=-tolerance,"foot through floor");
+            peak=std::max(peak,gap);
+        }
+    }
+    if(hz==72)std::cout<<"Fitted chest response "<<fitChest(body,dt)<<" rad/s\n";
+    // Sampling a ballistic apex between two frames loses at most g dt² / 8.
+    check(std::abs(peak-Jump::height)<Jump::gravity*dt*dt/8+tolerance,"wrong jump height");
+    // Mean +/- SD, sports support on land, table 1 (PMC4519221).
+    check(std::abs((high-low)-.041f)<=.016f&&std::abs(speed-.32f)<=.11f,"secondary motion");
+    std::cout<<hz<<" Hz, jump "<<peak<<" m, relative travel "<<high-low<<" m, peak speed "<<speed<<" m/s\n";
+}
 int main(int argc,char** argv){
     loadRig(argc>1?argv[1]:"art/social");
+    controls();
+    for(int rate:{72,90,120})jumping(rate);
     Walk walk;
     Tr pose[countBones];
     int frames=0;
@@ -99,5 +189,19 @@ int main(int argc,char** argv){
     check(walk.heading==yaw,"short glance turned");
     play(52,-32767,0);
     check(walk.heading<yaw,"held turn did not engage");
+    // A single press while prone must get all the way to a two-foot jump.
+    Walk prone;
+    prone.level=0;prone.stance=0;
+    prone.animate({},1.f/72,pose);
+    prone.requestJump();
+    bool started=false;
+    for(int i=0;i<frames;i++){
+        prone.animate({},1.f/72,pose);
+        if(prone.jump.active){
+            check(prone.level==3,"jumped before standing");
+            started=true;
+        }else if(started)break;
+    }
+    check(started&&!prone.jump.active&&!prone.jump.queued,"jump from prone");
     std::cout<<"Lara17 walk OK, "<<frames<<" frames\n";
 }

@@ -31,11 +31,39 @@ float3 ViewRay(float2 uv,uint view){
     return normalize(Unproject(uv,.0001f,view)-eye[view].xyz);
 }
 
+// Same logical canvas, type size, margin and row pitch as the pause panel.
+// The cross is illuminated on the axis that edits the adjacent value.
+float3 LaraSelector(float3 world,float2 p,float z,inout float depth){
+    const float pitch=42.f,margin=18.f;
+    const bool mode=pauseMeta.z!=0;
+    float rows=mode?1.f:2.f;
+    // Word advances six units. REFERENCE plus a space sets a column.
+    const float column=6.f*2.65f*10.f;
+    const float width=2.f*margin+pitch+2.f*column;
+    float2 local=p-float2((720.f-width)*.5f,480.f-margin-rows*pitch);
+    if(any(local<0)||local.x>=width||local.y>=rows*pitch)return world;
+    depth=z;
+    uint row=uint(local.y/pitch);
+    local.y-=pitch*row;
+    bool active=pauseMeta.y==0u||pauseMeta.y==row+1;
+    float3 ink=active?float3(.58f,.86f,.79f):float3(.64f,.73f,.74f);
+    float3 color=active?float3(.058f,.090f,.103f):float3(.024f,.036f,.045f);
+    float2 crossPos=abs(local-pitch*.5f)/(pitch/8.f);
+    if(row==1u)crossPos=crossPos.yx;
+    if(!mode&&min(crossPos.x,crossPos.y)<1.f&&max(crossPos.x,crossPos.y)<3.f){
+        color=crossPos.y<1.f&&crossPos.x>=1.f?ink:float3(.13f,.27f,.29f);
+    }
+    if(active&&local.x<margin/3.f)color=ink;
+    float glyph=Word(local,float2(pitch+margin,9.f),pauseRows[row],2.65f);
+    float value=Word(local,float2(pitch+margin+column,9.f),pauseValues[row],2.65f);
+    return lerp(lerp(color,float3(.83f,.94f,.94f),glyph),ink,value);
+}
+
 // VR-only pause panel: the same physical plane is sampled from both eyes.
 float3 PauseComposite(float3 world,float2 uv,uint view,inout float depth){
     const float3 origin=eye[view].xyz,ray=ViewRay(uv,view);
     const float denom=dot(ray,pauseNormal.xyz);
-    const float3 behind=world*.58f;
+    const float3 behind=pauseMeta.x==2u?world:world*.58f;
     if(denom<.01f)return behind;
     const float distance=dot(pauseOrigin.xyz-origin,pauseNormal.xyz)/denom;
     if(distance<=0.f)return behind;
@@ -46,7 +74,9 @@ float3 PauseComposite(float3 world,float2 uv,uint view,inout float depth){
     if(any(abs(q)>1.f))return behind;
     const float2 p=(q*.5f+.5f)*float2(720.f,480.f);
     const float4 clip=mul(float4(hit,1.f),vp[view]);
-    depth=saturate(clip.z/max(.0001f,clip.w));
+    float panelZ=saturate(clip.z/max(.0001f,clip.w));
+    if(pauseMeta.x==2u)return LaraSelector(world,p,panelZ,depth);
+    depth=panelZ;
     float3 panel=float3(.024f,.036f,.045f);
     if(p.y<60.f)panel=float3(.058f,.090f,.103f);
     if(p.y>=70.f&&p.y<406.f){

@@ -659,12 +659,12 @@ bool StandardVrInput::Frame(FrameInput& input,const Pose* raw,bool stage,XMFLOAT
             if(XInputGetState(i,&pad)==ERROR_SUCCESS){buttons=pad.Gamepad.wButtons;break;}
         }
         const auto edge=buttons&~padPrev_;padPrev_=buttons;
-        if(edge&XINPUT_GAMEPAD_Y)input.State(controls.capture).pressed[0]=true;
+        // Capture and viewer posture are Quest actions. XInput owns only R3 here.
         if(input.Pressed(controls.noclip,1u)||(edge&XINPUT_GAMEPAD_RIGHT_THUMB)){
             shelterFlight_=!shelterFlight_;betaPosture_=0;
             input.State(controls.equipRightTool).pressed[1]=false;
         }
-        if(input.Pressed(controls.gravity,0u)||(edge&XINPUT_GAMEPAD_X)){
+        if(input.Pressed(controls.gravity,0u)){
             shelterFlight_=false;betaPosture_=(betaPosture_+1)%3;
         }
     }
