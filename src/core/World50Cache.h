@@ -7,11 +7,15 @@
 #include <array>
 #include <atomic>
 #include <cstring>
+#include <future>
 #include <list>
+#include <optional>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
+#include <thread>
 #include <unordered_map>
+#include <vector>
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -36,9 +40,14 @@ class World50Cache {
     using Pixels=std::shared_ptr<WorldPixels>;
     using Order=std::list<uint64_t>;
     struct Item {Pixels pixels;Order::iterator position;};
-    std::mutex lock_;
-    Order age_;
-    std::unordered_map<uint64_t,Item> decoded_;
+    struct Shard {
+        std::mutex lock;
+        Order age;
+        std::unordered_map<uint64_t,Item> decoded;
+        std::unordered_map<uint64_t,std::shared_future<Pixels>> pending;
+    };
+    std::vector<Shard> shards_{std::max(1u,std::thread::hardware_concurrency())};
+    std::mutex extensionLock_; // Existing third-party decoders may use shared scratch.
     inline static std::atomic<uint64_t> generation_{};
     const uint64_t id_=++generation_;
 #ifdef _WIN32
@@ -49,8 +58,13 @@ class World50Cache {
     void Reclaim(){
 #ifdef _WIN32
         BOOL low=FALSE;
-        while(!age_.empty()&&low_&&QueryMemoryResourceNotification(low_,&low)&&low){
-            decoded_.erase(age_.back());age_.pop_back();
+        if(!low_||!QueryMemoryResourceNotification(low_,&low)||!low)return;
+        for(auto& bucket:shards_){
+            std::lock_guard guard(bucket.lock);
+            while(!bucket.age.empty()){
+                if(!QueryMemoryResourceNotification(low_,&low)||!low)return;
+                bucket.decoded.erase(bucket.age.back());bucket.age.pop_back();
+            }
         }
 #endif
     }
@@ -73,9 +87,31 @@ public:
         struct Hot {uint64_t id{},key{};Pixels pixels;};
         thread_local Hot hot;
         if(hot.id==id_&&hot.key==key)return *hot.pixels;
-        std::lock_guard guard(lock_);
-        auto it=decoded_.find(key);
-        if(it==decoded_.end()){
+        auto& shard=shards_[key%shards_.size()];
+        std::optional<std::promise<Pixels>> producer;
+        std::shared_future<Pixels> waiting;
+        {
+            std::lock_guard guard(shard.lock);
+            if(auto it=shard.decoded.find(key);it!=shard.decoded.end()){
+                shard.age.splice(shard.age.begin(),shard.age,it->second.position);
+                hot={id_,key,it->second.pixels};
+                return *hot.pixels;
+            }
+            if(auto it=shard.pending.find(key);it!=shard.pending.end())waiting=it->second;
+            else{
+                producer.emplace();
+                shard.pending.emplace(key,producer->get_future().share());
+            }
+        }
+        // Never hold the LRU lock while waiting, faulting mapped pages, checking
+        // CRCs or decoding. A key has one producer per immutable archive.
+        if(!producer){
+            hot={id_,key,waiting.get()};
+            return *hot.pixels;
+        }
+        Pixels pixels;
+        try{
+            Reclaim();
             const uint8_t* data=nullptr;
             uint16_t a=0,b=0;
             if(!globalPlacements_){
@@ -90,12 +126,13 @@ public:
             }
             const unsigned width=std::min(WorldBlock,w-bx*WorldBlock);
             const unsigned height=std::min(WorldBlock,h-by*WorldBlock);
-            Reclaim();
-            Pixels pixels(new WorldPixels);
+            pixels.reset(new WorldPixels);
             if(global_){
                 const WorldBlockContext context{dictionary_,key,lat,lon,w,h,bx,by,globalPlacements_};
+                std::lock_guard extension(extensionLock_);
                 global_(context,data,a,b,width,height,*pixels);
             }else if(decoder_){
+                std::lock_guard extension(extensionLock_);
                 decoder_(data,a,b,width,height,*pixels);
             }else if(spatial&&!b){
                 Spatial::Decode(data,a,width,height,*pixels);
@@ -105,11 +142,20 @@ public:
                 DecodeWorldGPU(data+unsigned(pyramid),a-unsigned(pyramid),b,width,height,
                                *pixels,pyramid?data[0]:WorldLegacy);
             }
+            std::lock_guard guard(shard.lock);
+            shard.age.push_front(key);
+            try{shard.decoded.emplace(key,Item{pixels,shard.age.begin()});}
+            catch(...){shard.age.pop_front();throw;}
+            shard.pending.erase(key);
             ++Lean::state.blocks;
-            age_.push_front(key);
-            it=decoded_.emplace(key,Item{pixels,age_.begin()}).first;
-        }else age_.splice(age_.begin(),age_,it->second.position);
-        hot={id_,key,it->second.pixels};
+        }catch(...){
+            std::lock_guard guard(shard.lock);
+            shard.pending.erase(key);
+            producer->set_exception(std::current_exception());
+            throw;
+        }
+        producer->set_value(pixels);
+        hot={id_,key,std::move(pixels)};
         return *hot.pixels;
     }
 };

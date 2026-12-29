@@ -1,5 +1,8 @@
 #pragma once
 #include "PlanetSurface.h"
+#include "Jobs.h"
+#include "SurfacePageJobs.h"
+#include "World50Gpu.h"
 #include "OceanGeography.h"
 #include "EarthMatter.h"
 #include "EarthMaterialCut.h"
@@ -83,6 +86,7 @@ class SurfaceSupply {
         bool published{};
     };
     PlanetSurface surface_;
+    JobSystem* pageJobs_{};
     std::unique_ptr<EarthSoilAdmission> technical_;
     std::array<std::unique_ptr<EarthSoilAdmission>,2> savedSoil_;
     int soilSource_{};
@@ -233,6 +237,19 @@ class SurfaceSupply {
     void ReportSupply(Clock::time_point now){
         if(reportStart_==Clock::time_point{})reportStart_=now;
         if(std::chrono::duration<double>(now-reportStart_).count()<1.)return;
+#ifdef OASIS_NVCOMP
+        if(pageJobs_){
+            const auto stats=TakeWorldDecodeStats();
+            if(stats.batches||stats.peakPending){
+                char line[192];
+                std::snprintf(line,sizeof(line),
+                    "world50_decode batches=%llu blocks=%llu peak_batch=%u peak_streams_pending=%u\r\n",
+                    (unsigned long long)stats.batches,(unsigned long long)stats.blocks,
+                    stats.peakBatch,stats.peakPending);
+                DiagnosticLine(line);
+            }
+        }
+#endif
         if(reportAdvanceFrames_){
             char line[320];std::snprintf(line,sizeof(line),
                 "surface_cadence frames=%zu late_intervals=%zu interval_peak_ms=%.3f advance_avg_ms=%.3f advance_peak_ms=%.3f producer_wait_frames=%llu\r\n",
@@ -832,13 +849,12 @@ class SurfaceSupply {
             requests.push_back({key,leaves,state});preparingKeys_.insert(key);
         }
         if(requests.empty())return;
-        preparing_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,jobs=std::move(requests)]()mutable{
-            std::vector<Product> products;
-            for(auto& job:jobs){
+        preparing_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,pool=pageJobs_,jobs=std::move(requests)]()mutable{
+            return BuildSurfacePages<Product>(pool,jobs.size(),[&](size_t i){
+                auto& job=jobs[i];
                 if(!job.state.index)job.state=Build(surface,job.key,matter).terrain;
-                products.push_back(Build(surface,job.key,matter,std::move(job.leaves),std::move(job.state)));
-            }
-            return products;
+                return Build(surface,job.key,matter,std::move(job.leaves),std::move(job.state));
+            });
         });
     }
     void PublishCut(Graphics& graphics,WorldRegistry& world,bool bootstrap){
@@ -925,7 +941,10 @@ class SurfaceSupply {
         }else horizon_=std::async(std::launch::async,BuildCut,surface_,eye,std::move(request),capacity_,localMatter_);
     }
 public:
-    SurfaceSupply(SceneData& scene,const Planet& body,double half,std::vector<BuildingFootprint> matter={}):surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},localMatter_(matter){
+    SurfaceSupply(SceneData& scene,const Planet& body,double half,std::vector<BuildingFootprint> matter={},
+                  JobSystem* pageJobs=nullptr):
+        surface_{body,half,FirstPlanetReception?ReceptionResidentRadius:PlanetSurface::Stock},
+        pageJobs_(Lean::state.enabled?pageJobs:nullptr),localMatter_(matter){
         const auto it=std::find(scene.materialNames.begin(),scene.materialNames.end(),"Island soil");
         if(it==scene.materialNames.end()||scene.runtimeMeshPages.empty())Fail("Missing native surface resources");
         material_=uint32_t(it-scene.materialNames.begin());
@@ -1111,12 +1130,12 @@ public:
         for(auto key:demand_)if(!pages_.contains(key))missing.push_back(key);
         if(missing.empty())return;
         started_=Clock::now();
-        pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,keys=std::move(missing),viewer,targets=targets_]{
-            std::vector<Product> result;
-            for(const auto key:keys){
+        pending_=std::async(std::launch::async,[surface=surface_,matter=localMatter_,pool=pageJobs_,keys=std::move(missing),viewer,targets=targets_]{
+            auto result=BuildSurfacePages<Product>(pool,keys.size(),[&](size_t i){
+                const auto key=keys[i];
                 const auto it=targets.find(key);
-                result.push_back(Build(surface,key,matter,it==targets.end()?Leaves{}:it->second));
-            }
+                return Build(surface,key,matter,it==targets.end()?Leaves{}:it->second);
+            });
             std::sort(result.begin(),result.end(),[&](const Product& a,const Product& b){
                 const double half=PlanetSurface::Page*.5;
                 const auto eye=viewer-WorldPoint{half,half,half};

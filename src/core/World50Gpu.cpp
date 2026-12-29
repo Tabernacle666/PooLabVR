@@ -1,4 +1,8 @@
 #include "World50Gpu.h"
+#include "World50Batch.h"
+#include <memory>
+#include <climits>
+#include <atomic>
 #include "World50PTX.h"
 #include <nvidia/cuda_runtime/include/cuda.h>
 #include <nvcomp.h>
@@ -56,7 +60,7 @@ struct Kernel {
         Check(cuLaunchKernel(f,grid,1,1,threads,1,1,0,stream,args,nullptr));
     }
 };
-struct Chunk {const uint8_t* bytes;unsigned z,c,tag;};
+using Chunk=WorldGpuBlock;
 struct Shape {
     unsigned w,h,nx,blocks;
     Shape(unsigned width,unsigned height):w(width),h(height),nx((w+WorldBlock-1)/WorldBlock),
@@ -66,10 +70,29 @@ struct Shape {
         return std::min(WorldBlock,w-(i%nx)*WorldBlock)*std::min(WorldBlock,h-(i/nx)*WorldBlock);
     }
 };
+// Count streams submitted and awaiting host completion, not GPU occupancy.
+struct Transfers {
+    std::atomic<uint64_t> batches{},blocks{};
+    std::atomic<unsigned> pending{},peakPending{},peakBatch{};
+    static void Peak(std::atomic<unsigned>& counter,unsigned value){
+        auto old=counter.load(std::memory_order_relaxed);
+        while(old<value&&!counter.compare_exchange_weak(old,value,std::memory_order_relaxed)){}
+    }
+    void Wait(CUevent event,unsigned count){
+        Peak(peakPending,pending.fetch_add(1,std::memory_order_relaxed)+1);
+        const auto result=cuEventSynchronize(event);
+        pending.fetch_sub(1,std::memory_order_relaxed);
+        Check(result);
+        Peak(peakBatch,count);
+        blocks.fetch_add(count,std::memory_order_relaxed);
+        batches.fetch_add(1,std::memory_order_relaxed);
+    }
+} transfers;
 struct Codec {
     CUcontext context{};
     CUdevice device{};
     CUstream stream{};
+    CUevent complete{};
     CUmodule module{};
     Kernel restore,prepare,gather;
     Buffer pixels,raw,encoded,work,meta,packed;
@@ -83,6 +106,7 @@ struct Codec {
         Check(cuDevicePrimaryCtxRetain(&context,device));
         Scope scope(context);
         Check(cuStreamCreate(&stream,CU_STREAM_NON_BLOCKING));
+        Check(cuEventCreate(&complete,CU_EVENT_DISABLE_TIMING|CU_EVENT_BLOCKING_SYNC));
         Check(cuModuleLoadData(&module,WorldPTX));
         restore.load(module,"restore");prepare.load(module,"prepare");gather.load(module,"gather");
         dec.backend=NVCOMP_DECOMPRESS_BACKEND_CUDA;
@@ -90,7 +114,7 @@ struct Codec {
     }
     ~Codec(){
         if(cuCtxPushCurrent(context)!=CUDA_SUCCESS)return;
-        cuStreamSynchronize(stream);cuStreamDestroy(stream);
+        cuStreamSynchronize(stream);cuEventDestroy(complete);cuStreamDestroy(stream);
         for(auto b:{pixels,raw,encoded,work,meta,packed})if(b.ptr)cuMemFree(b.ptr);
         if(host)cuMemFreeHost(host);
         cuModuleUnload(module);CUcontext old;cuCtxPopCurrent(&old);cuDevicePrimaryCtxRelease(device);
@@ -107,17 +131,22 @@ struct Codec {
     // actual inflated sizes, statuses, tags. All arrays live on the device.
     static size_t info(size_t k){return aligned(5*8*k+sizeof(nvcompStatus_t)*k+k);}
     static size_t tagPos(size_t k){return (5*8+sizeof(nvcompStatus_t))*k;}
-    void decode(Shape s,const Chunk* chunks,uint8_t* out){
-        const size_t k=2*s.blocks,sz=info(k),n=s.pixels();
+    // The bake migrates one rectangular tile in VRAM. Runtime requests
+    // instead form a dense list of independently sized blocks.
+    void decode(Shape s,const Chunk* chunks,unsigned independent=0){
+        const unsigned blocks=independent?independent:s.blocks;
+        const size_t k=2*size_t(blocks),sz=info(k);
+        size_t n=s.pixels();
+        if(independent)for(unsigned i=0;i<blocks;++i)n+=chunks[i].w*chunks[i].h;
         size_t input=0;
-        for(unsigned i=0;i<s.blocks;++i)input+=aligned(chunks[i].z)+aligned(chunks[i].c);
+        for(unsigned i=0;i<blocks;++i)input+=aligned(chunks[i].z)+aligned(chunks[i].c);
         pixels.grow(3*n);raw.grow(k*Stride);encoded.grow(input);meta.grow(sz+k*8);
         reserve(sz+std::max(input+k*8,3*n));
         auto a=reinterpret_cast<size_t*>(host);
         size_t pos=0,num=0;
-        for(unsigned i=0;i<s.blocks;++i){
+        for(unsigned i=0;i<blocks;++i){
             const auto& block=chunks[i];
-            const size_t cells=s.cells(i);
+            const size_t cells=independent?block.w*block.h:s.cells(i);
             const unsigned tag=block.tag;
             const bool old=tag==WorldLegacy,planes=!old&&(tag&3)<2;
             const size_t expected=planes?1+(cells*(tag>>3)+7)/8:2*cells;
@@ -152,15 +181,40 @@ struct Codec {
             meta.as<const void* const>(),meta.as<size_t>(16*k),meta.as<size_t>(24*k),
             meta.as<size_t>(32*k),num,work.as<void>(),scratch,meta.as<void* const>(8*k),dec,
             meta.as<nvcompStatus_t>(40*k),stream));
-        restore.launch(stream,s.blocks,meta.ptr+sz,meta.ptr+tagPos(k),pixels.ptr,pixels.ptr+2*n,s.w,s.h);
+        if(independent){
+            // One column of full blocks followed by an optional ragged row
+            // fits the existing PTX layout exactly. Mixed widths still share
+            // one nvCOMP call and one contiguous readback.
+            size_t offset=0;
+            for(unsigned first=0;first<blocks;){
+                unsigned end=first+1,width=chunks[first].w,rows=chunks[first].h;
+                // restore uses signed 32-bit local indices. Start another
+                // launch at that representational boundary, never drop work.
+                while(end<blocks&&chunks[end].w==width&&chunks[end-1].h==WorldBlock&&
+                      rows+chunks[end].h<=unsigned(INT_MAX)/width)
+                    rows+=chunks[end++].h;
+                restore.launch(stream,end-first,meta.ptr+sz+2*first*sizeof(CUdeviceptr),
+                    meta.ptr+tagPos(k)+first,pixels.ptr+2*offset,pixels.ptr+2*n+offset,width,rows);
+                offset+=size_t(width)*rows;first=end;
+            }
+        }else restore.launch(stream,blocks,meta.ptr+sz,meta.ptr+tagPos(k),pixels.ptr,pixels.ptr+2*n,s.w,s.h);
         Check(cuMemcpyDtoHAsync(host+32*k,meta.ptr+32*k,sz-32*k,stream));
-        if(out)Check(cuMemcpyDtoHAsync(host+sz,pixels.ptr,3*n,stream));
-        sync();
+        if(independent){
+            Check(cuMemcpyDtoHAsync(host+sz,pixels.ptr,3*n,stream));
+            Check(cuEventRecord(complete,stream));
+            transfers.Wait(complete,independent);
+        }else sync();
         for(size_t i=0;i<num;++i){
             Check(reinterpret_cast<nvcompStatus_t*>(host+40*k)[i]);
             if(a[4*k+i]!=a[3*k+i])throw std::runtime_error("Incomplete World50 decode");
         }
-        if(out)std::memcpy(out,host+sz,3*n);
+        size_t offset=0;
+        for(unsigned i=0;i<independent;++i){
+            const size_t count=chunks[i].w*chunks[i].h;
+            std::memcpy(chunks[i].out->height,host+sz+2*offset,2*count);
+            std::memcpy(chunks[i].out->cover,host+sz+2*n+offset,count);
+            offset+=count;
+        }
     }
     size_t encode(Shape s,const uint8_t* in,size_t bytes,bool legacy,uint8_t* out,size_t capacity,int force){
         const size_t n=s.pixels(),k=Channels*s.blocks,sz=info(k);
@@ -172,9 +226,9 @@ struct Codec {
                 uint32_t off;uint16_t z,c;
                 std::memcpy(&off,in+12*i,4);std::memcpy(&z,in+12*i+4,2);std::memcpy(&c,in+12*i+6,2);
                 if(header+off+z+c>bytes)throw std::runtime_error("Truncated Z2 block");
-                chunks.push_back({in+header+off,z,c,WorldLegacy});
+                chunks.push_back({in+header+off,z,c,WorldLegacy,0,0,nullptr});
             }
-            decode(s,chunks.data(),nullptr);
+            decode(s,chunks.data());
         }else{
             if(bytes!=3*n)throw std::runtime_error("Invalid World50 source dimensions");
             pixels.grow(3*n);
@@ -224,13 +278,46 @@ struct Codec {
     }
 };
 Codec& gpu(){static Codec instance;return instance;}
+struct DecodeLane {
+    std::unique_ptr<Codec> codec;
+    void operator()(std::span<const WorldGpuBlock> blocks){
+        if(blocks.size()>UINT32_MAX/2u)throw std::overflow_error("World50 channel index");
+        if(!codec)codec=std::make_unique<Codec>();
+        Scope scope(codec->context);
+        try{codec->decode({0,0},blocks.data(),unsigned(blocks.size()));}
+        catch(...){
+            // An API error may arrive after a DMA was already enqueued.
+            // Drain this lane before recycling its pinned and device buffers.
+            cuStreamSynchronize(codec->stream);
+            throw;
+        }
+    }
+};
+size_t StreamCount(){
+    CUdevice device;int engines=0;
+    Check(cuInit(0));Check(cuDeviceGet(&device,0));
+    Check(cuDeviceGetAttribute(&engines,CU_DEVICE_ATTRIBUTE_ASYNC_ENGINE_COUNT,device));
+    return 1+size_t(engines); // Compute plus the device's asynchronous copy engines.
+}
+}
+WorldDecodeStats TakeWorldDecodeStats(){
+    return {transfers.batches.exchange(0),transfers.blocks.exchange(0),
+            transfers.peakBatch.exchange(0),transfers.peakPending.exchange(0)};
+}
+void DecodeWorldBatchGPU(const WorldGpuBlock* blocks,size_t count){
+    if(!count)return;
+    if(!blocks)throw std::runtime_error("Invalid World50 batch");
+    for(size_t i=0;i<count;++i){
+        const auto& b=blocks[i];
+        if(!b.bytes||!b.out||!b.w||!b.h||b.w>WorldBlock||b.h>WorldBlock)
+            throw std::runtime_error("Invalid World50 block dimensions");
+    }
+    static WorldBatchQueue<WorldGpuBlock,DecodeLane> queue(StreamCount());
+    queue.Run({blocks,count});
 }
 void DecodeWorldGPU(const uint8_t* data,unsigned z,unsigned c,unsigned w,unsigned h,WorldPixels& out,unsigned tag){
-    if(!w||!h||w>WorldBlock||h>WorldBlock)throw std::runtime_error("Invalid World50 block dimensions");
-    auto& g=gpu();std::lock_guard guard(g.lock);Scope scope(g.context);
-    Chunk chunk{data,z,c,tag};
-    g.decode({w,h},&chunk,reinterpret_cast<uint8_t*>(&out));
-    std::memmove(out.cover,reinterpret_cast<uint8_t*>(&out)+2*w*h,w*h);
+    const WorldGpuBlock request{data,z,c,tag,w,h,&out};
+    DecodeWorldBatchGPU(&request,1);
 }
 size_t EncodeWorldGPU(const uint8_t* source,size_t bytes,bool legacy,unsigned w,unsigned h,
                       uint8_t* output,size_t capacity,int force){

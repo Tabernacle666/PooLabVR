@@ -16,19 +16,27 @@ bool CheckBatch(){
     }
     auto bytes=EncodeWorldGPU(raw.data(),raw.size(),false,w,h,output.data(),output.size());
     size_t pos=4*5;
+    std::vector<WorldPixels> result(4);
+    // Group equal widths to exercise restoration of a column ending in a
+    // partial row. Destination order deliberately differs from file order.
+    std::vector<WorldGpuBlock> blocks(4);
     for(unsigned j=0;j<4;++j){
         unsigned x=j%2*WorldBlock,y=j/2*WorldBlock;
         unsigned width=w-x<WorldBlock?w-x:WorldBlock,rows=h-y<WorldBlock?h-y:WorldBlock;
         uint16_t sizes[2];std::memcpy(sizes,output.data()+5*j,4);
         if(pos+sizes[0]+sizes[1]>bytes)return false;
-        WorldPixels result;
-        DecodeWorldGPU(output.data()+pos,sizes[0],sizes[1],width,rows,result,output[5*j+4]);
-        for(unsigned row=0;row<rows;++row){
-            size_t off=(y+row)*w+x;
-            if(std::memcmp(result.height+row*width,raw.data()+n+off*2,width*2)||
-               std::memcmp(result.cover+row*width,raw.data()+off,width))return false;
-        }
+        blocks[(j%2)*2+j/2]={output.data()+pos,sizes[0],sizes[1],output[5*j+4],width,rows,&result[j]};
         pos+=sizes[0]+sizes[1];
+    }
+    DecodeWorldBatchGPU(blocks.data(),blocks.size());
+    for(unsigned j=0;j<4;++j){
+        unsigned x=j%2*WorldBlock,y=j/2*WorldBlock;
+        const auto& block=blocks[(j%2)*2+j/2];
+        for(unsigned row=0;row<block.h;++row){
+            size_t off=(y+row)*w+x;
+            if(std::memcmp(result[j].height+row*block.w,raw.data()+n+off*2,block.w*2)||
+               std::memcmp(result[j].cover+row*block.w,raw.data()+off,block.w))return false;
+        }
     }
     return pos==bytes;
 }

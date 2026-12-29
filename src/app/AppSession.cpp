@@ -2504,7 +2504,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!automated&&ReceptionHasSurface()){
             std::vector<BuildingFootprint> localMatter;
             for(const auto* mud:building->MudSites())localMatter.push_back(mud->Bounds());
-            surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter);
+            surfaceSupply.emplace(scene,building->Territory().Body(),TerritorialCatalog::Side*.5,localMatter,&jobs);
         }
     }
     const bool fixedDiagnosticFraming=automated&&logo;

@@ -13,6 +13,17 @@ inline constexpr unsigned WorldLegacy=255;
 void DecodeWorldGPU(const uint8_t* data,unsigned heights,unsigned labels,
                     unsigned width,unsigned rows,WorldPixels& result,unsigned tag=WorldLegacy);
 #ifdef OASIS_NVCOMP
+struct WorldDecodeStats {
+    uint64_t batches{},blocks{};
+    unsigned peakBatch{},peakPending{};
+};
+WorldDecodeStats TakeWorldDecodeStats();
+struct WorldGpuBlock {
+    const uint8_t* bytes;
+    unsigned z,c,tag,w,h;
+    WorldPixels* out;
+};
+void DecodeWorldBatchGPU(const WorldGpuBlock* blocks,size_t count);
 // Build-only entries. Raw input has cover first, then little-endian heights.
 // An existing Z2 index + payload can instead be decoded directly to VRAM.
 size_t EncodeWorldGPU(const uint8_t* source,size_t bytes,bool legacy,unsigned w,unsigned h,
