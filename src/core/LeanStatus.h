@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-namespace OASIS {class EarthWorld50;struct ReliefCables;}
+namespace OASIS {class EarthWorld50;struct ReliefCables;struct HydroReach;}
 namespace OASIS::Lean {
 enum class Surface {Legacy, World50, Spatial, Snake, Other};
 enum Stage {Waiting, Missing, Copy, Pack, Check, Ready, Error};
@@ -16,6 +16,8 @@ struct Entry {
     const ReliefCables* cables{};
     uint64_t segments{};
     Surface type=Surface::Other;
+    const HydroReach* hydro{};
+    bool observed{};
     std::atomic<bool> failed{};
     Entry(std::string label,uint64_t size,const EarthWorld50* atlas):
         name(std::move(label)),bytes(size),world(atlas){}
@@ -40,7 +42,10 @@ struct Status {
     std::atomic<std::shared_ptr<const List>> catalog{};
     std::atomic<const EarthWorld50*> current{};
     std::atomic<const ReliefCables*> cables{};
+    std::atomic<const Entry*> reach{};
+    std::atomic<int> bankDecimetres{INT32_MIN};
     void Reset(){
+        reach=nullptr;bankDecimetres=INT32_MIN;
         enabled=false;current=nullptr;cables=nullptr;active=0;wanted=0;refreshing=false;errors=0;
         phase=Waiting;indexing=0;blocks=0;packed=0;done=0;total=0;original=0;spatial=0;
         auto list=std::make_shared<List>();
@@ -74,6 +79,8 @@ struct Status {
         }
         current=(*list)[index]->world;
         cables=(*list)[index]->cables;
+        reach=(*list)[index]->hydro?(*list)[index].get():nullptr;
+        bankDecimetres=INT32_MIN;
         active=index;return true;
     }
     void Reject(Entry& entry){
@@ -87,7 +94,7 @@ struct Status {
         if(entry.type==Surface::World50){
             auto list=catalog.load();
             for(const auto& item:*list)
-                if(item->cables&&item->world==entry.world)item->failed=true;
+                if((item->hydro||item->cables)&&item->world==entry.world)item->failed=true;
         }
         if(current==entry.world)wanted=0;
     }

@@ -616,6 +616,12 @@ public:
     // contacts, along the planet's radial gravity ray. The rest of the
     // planet still uses the native analytic/triangulated surface.
     std::optional<WorldPoint> LocalMatterFloor(WorldPoint p)const{
+        if(const auto* entry=Lean::state.reach.load()){
+            const auto& body=Territory().Body();
+            if(const auto sample=entry->hydro->At(p-body.center,entry->observed))
+                return body.Surface(p,sample->height);
+            return {};
+        }
         if(ActivePlanetSoil)if(auto floor=ActivePlanetSoil->Floor(p))return floor;
         if(!MudExperiment())return {};
         const auto& body=Territory().Body();
@@ -662,8 +668,12 @@ public:
         const auto proposed=head+toWorld(TransformDirection(lever,turn));
         const PlanetSurface surface{Territory().Body(),TerritorialCatalog::Side*.5};
         if(!gravity)surfaceWalk_={};
-        const auto corrected=gravity?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
-            OceanGeography::Coast,OceanGeography::Depth,LocalMatterFloor(proposed)):proposed;
+        const auto local=gravity?LocalMatterFloor(proposed):std::optional<WorldPoint>{};
+        // No collision with an invisible Z3 floor outside a diagnostic reach.
+        const bool floating=gravity&&!local&&Lean::state.reach.load();
+        if(floating)surfaceWalk_={};
+        const auto corrected=gravity&&!floating?surfaceWalk_.Move(surface,proposed,elapsed,PedestrianEyeHeight,
+            OceanGeography::Coast,OceanGeography::Depth,local):proposed;
         outerReference_=corrected;
         vrBodyReference_=toFloat(corrected);
         walking_=nullptr;

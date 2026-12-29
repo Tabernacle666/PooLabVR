@@ -28,12 +28,14 @@
 #include "World50Cache.h"
 #include "ReliefCables.h"
 #include "World50Snake.h"
+#include "HydroReach.h"
 namespace OASIS {
 // One immutable mapping. The OS pages in only the regions touched by the atlas.
 // A build publishes its locator only after the archive footer is committed.
 class EarthWorld50 {
     World50Cache cache_;
     std::unique_ptr<ReliefCables> cables_;
+    std::unique_ptr<HydroReach> hydro_;
     struct Mapping {
         const uint8_t* bytes{};
         size_t length{};
@@ -205,6 +207,12 @@ public:
         if(!std::memcmp(file_.bytes,"OASW50N1",8))return LoadSnake(variant,reference,stop);
         cache_.SetDecoder(FindDecoder(file_.bytes));
         LoadCompressed(ignored,maximum,true,stop);
+        if(hydro_){
+            if(!reference)throw std::runtime_error("Missing H1 navigation source");
+            variant.world=reference;
+            variant.hydro=hydro_.get();
+            variant.name="VALJ BERGES";
+        }
         if(cables_){
             if(!reference)throw std::runtime_error("Missing C1 navigation source");
             // Do not route physics or a single height query through the vector file.
@@ -241,7 +249,8 @@ public:
             const auto size=Read<uint64_t>(start+16);
             const auto flags=Read<uint32_t>(start+24);
             const bool cables=progress&&flags==1&&!std::memcmp(tag,"OASW50C1",8);
-            if((!decoder&&!cables)||flags>1||!size||size>limit-32)
+            const bool hydro=progress&&flags==1&&!std::memcmp(tag,"OASW50H1",8);
+            if((!decoder&&!cables&&!hydro)||flags>1||!size||size>limit-32)
                 throw std::runtime_error("Invalid World50 dictionary header");
             placements=flags==1;
             uint32_t crc=0;
@@ -256,6 +265,7 @@ public:
                 throw std::runtime_error("World50 dictionary CRC mismatch");
             const std::span<const uint8_t> bytes(start+32,size_t(size));
             if(cables)cables_=std::make_unique<ReliefCables>(bytes,stop);
+            else if(hydro)hydro_=std::make_unique<HydroReach>(bytes,stop);
             else cache_.SetGlobal(decoder,WorldDictionary(bytes),placements);
             pos=32+size_t(size);
         }

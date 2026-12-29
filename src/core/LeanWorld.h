@@ -68,6 +68,11 @@ class LeanWorld{
             auto maximum=maximum_.load();
             map->LoadLean(path,*entry,maximum,reference?nullptr:maps_.front().get(),stop);
             list->push_back(entry);
+            if(entry->hydro){
+                auto control=std::make_shared<Lean::Entry>("VALJ LIDAR",size,entry->world);
+                control->hydro=entry->hydro;control->observed=true;
+                list->push_back(control);
+            }
             maps_.push_back(std::move(map));
             published_.insert(path);
             if(reference)s.original=size;
@@ -157,7 +162,7 @@ public:
     }
     ~LeanWorld(){
         reader_.request_stop();if(reader_.joinable())reader_.join();
-        Lean::state.enabled=false;Lean::state.current=nullptr;Lean::state.cables=nullptr;
+        Lean::state.enabled=false;Lean::state.reach=nullptr;Lean::state.current=nullptr;Lean::state.cables=nullptr;
     }
     const EarthWorld50& Current(const EarthWorld50& empty)const{
         const auto* map=Lean::state.current.load();

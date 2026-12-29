@@ -185,6 +185,14 @@ void DiagnosticLine(const char*) noexcept;
         const auto fullscreenHash=Hash(vs);
         presentPSO=Pipeline(L"present_rect",presentDesc,Hash(tone,fullscreenHash));
         {
+            auto water=present;
+            const auto a=Shader(L"HydroVertex"),b=Shader(L"HydroPixel");
+            water.vs.data={a.data(),a.size()};water.ps.data={b.data(),b.size()};
+            water.depth.data.DepthFunc=D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+            const D3D12_PIPELINE_STATE_STREAM_DESC desc{sizeof(water),&water};
+            hydroPSO=Pipeline(L"hydro_reach",desc,Hash(b,Hash(a)));
+        }
+        {
             auto net=present;
             const auto a=Shader(L"ReliefCableVertex"),b=Shader(L"ReliefCablePixel");
             net.vs.data={a.data(),a.size()};net.ps.data={b.data(),b.size()};
@@ -772,6 +780,7 @@ void DiagnosticLine(const char*) noexcept;
         for(auto& f:frames){
             release(f.ptlasCentersSRV);f.ptlasCenters.Reset();f.ptlasOrigins.clear();
             release(f.snakeSRV);f.snakeUpload.Reset();f.snakeDetail.reset();
+            release(f.hydroSRV);f.hydroUpload.Reset();f.reach=nullptr;
             release(f.cableSRV);f.cableUpload.Reset();f.cableOwner=nullptr;f.cableRanges.clear();
             release(f.soilSpraySRV);f.soilSprayUpload.Reset();f.soilSprayCapacity=0;
             release(f.ptlasWriteUAV);resetResource(f.ptlasWriteArgs);f.ptlasCapacity=0;

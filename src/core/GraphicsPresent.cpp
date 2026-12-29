@@ -1,6 +1,7 @@
 #include "GraphicsInternal.h"
 #include "LeanStatus.h"
 #include "World50Snake.h"
+#include "HydroReach.h"
 #include <cwchar>
 
 namespace OASIS {
@@ -84,6 +85,35 @@ namespace OASIS {
     // One immutable allocation may be referenced by several in-flight frames.
     void Graphics::Impl::PrepareReliefCables(Frame& f,const XRFrame& xr){
         const auto* net=Lean::state.cables.load();
+        const auto* entry=Lean::state.reach.load();
+        const auto* reach=entry?entry->hydro:nullptr;
+        if(!reach&&f.reach){
+            if(f.hydroSRV.Valid())ReleaseDescriptor(f.hydroSRV);
+            f.hydroUpload.Reset();f.reach=nullptr;
+        }
+        if(reach&&(f.reach!=reach||f.measured!=entry->observed)){
+            f.hydroUpload.Reset();
+            for(const auto& other:frames)if(other.reach==reach&&other.measured==entry->observed&&other.hydroUpload){
+                f.hydroUpload=other.hydroUpload;break;
+            }
+            const auto& vertices=reach->projected[entry->observed];
+            const auto count=uint32_t(vertices.size()+reach->faces.size());
+            const auto stride=uint32_t(sizeof(HydroReach::Vertex));
+            if(!f.hydroUpload){
+                const size_t bytes=size_t(count)*stride;
+                f.hydroUpload=Host(bytes,D3D12_HEAP_TYPE_UPLOAD);
+                void* data{};const D3D12_RANGE empty{0,0};
+                Hr(f.hydroUpload->Map(0,&empty,&data),"hydrography");
+                std::memcpy(data,vertices.data(),vertices.size()*stride);
+                auto* index=static_cast<uint32_t*>(data)+4*vertices.size();
+                for(const auto& face:reach->faces){
+                    *index++=face.a;*index++=face.b;*index++=face.c;*index++=0;
+                }
+                const D3D12_RANGE written{0,bytes};f.hydroUpload->Unmap(0,&written);
+            }
+            f.hydroSRV=Srv(f.hydroUpload.Get(),count,stride,f.hydroSRV);
+            f.reach=reach;f.measured=entry->observed;
+        }
         f.cableRanges.clear();
         auto releaseDetail=[&]{
             if(f.snakeSRV.Valid())ReleaseDescriptor(f.snakeSRV);
@@ -92,9 +122,10 @@ namespace OASIS {
         if(f.cableOwner!=net)releaseDetail();
         if(!net||net->segments.empty()){
             if(f.cableSRV.Valid())ReleaseDescriptor(f.cableSRV);
-            f.cableOwner=net;f.cableUpload.Reset();return;
+            f.cableOwner=net;f.cableUpload.Reset();
+            if(!reach)return;
         }
-        if(f.cableOwner!=net){
+        if(!reach&&f.cableOwner!=net){
             f.cableUpload.Reset();
             for(const auto& other:frames)if(other.cableOwner==net){
                 f.cableUpload=other.cableUpload;break;
@@ -120,7 +151,7 @@ namespace OASIS {
         request.count=xr.viewCount;
         WorldPoint eyes[MaxViews]{};
         double distances[MaxViews]{};
-        const double r2=net->floorRadius*net->floorRadius;
+        const double r2=reach?0.:net->floorRadius*net->floorRadius;
         for(uint32_t i=0;i<xr.viewCount;++i){
             const auto p=xr.eyes[i];
             const auto e=(xr.worldEyesValid?xr.worldEyes[i]:WorldPoint{p.x,p.y,p.z})-Planet{}.center;
@@ -128,6 +159,13 @@ namespace OASIS {
             auto vp=XMLoadFloat4x4(&xr.vp[i]);
             vp.r[3]=XMVectorSet(0,0,zn*zf/(zf-zn),0);
             XMStoreFloat4x4(&v.vp[i],vp);
+            if(reach){
+                const auto delta=RelativeTo(e,reach->origin);
+                v.eye[i]={delta.x,delta.y,delta.z,0.f};
+                const auto u=reach->up;
+                v.screen[i]={float(u.x),float(u.y),float(u.z),0.f};
+                continue;
+            }
             v.eye[i]={float(e.x),float(e.y),float(e.z),float(std::sqrt(std::max(0.,EarthGeo::Dot(e,e)-r2)))};
             const auto rect=xr.presentRects[i].extent;
             const bool cropped=!outputSurface.desktop&&rect.width>0;
@@ -144,7 +182,7 @@ namespace OASIS {
                 eye.error=atmosphere.mg2PixelError;
             }
         }
-        if(net->snake){
+        if(!reach&&net->snake){
             auto detail=net->snake->Request(request);
             if(detail!=f.snakeDetail){
                 releaseDetail();
@@ -168,6 +206,7 @@ namespace OASIS {
         const auto offset=Reserve(f,sizeof(v),256);
         std::memcpy(f.uploadGeneration->mapped+offset,&v,sizeof(v));
         f.cableViews=f.uploadGeneration->resource->GetGPUVirtualAddress()+offset;
+        if(reach)return;
         // A whole degree outside both eyes' horizons can be skipped together.
         // Merge adjacent spans. The shader handles individual horizon crossings.
         for(const auto& bin:net->packets){
@@ -218,11 +257,19 @@ namespace OASIS {
         l->SetGraphicsRoot32BitConstant(1,options.blendReflection?1u:0u,3);
         l->SetGraphicsRoot32BitConstant(1,options.dlssStatus,4);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        if(f.cableOwner&&xr.input.organicTubeMode!=2u){
+        if((f.reach||f.cableOwner)&&xr.input.organicTubeMode!=2u){
             if(outputSurface.desktop||xr.presentRects[0].extent.width<=0){
                 const float black[]{0.f,0.f,0.f,1.f};
                 l->ClearRenderTargetView(target,black,0,nullptr);
                 l->ClearDepthStencilView(ds,D3D12_CLEAR_FLAG_DEPTH,0.f,0,0,nullptr);
+            }
+            if(f.reach){
+                l->SetPipelineState(hydroPSO.Get());
+                l->SetGraphicsRootConstantBufferView(0,f.cableViews);
+                const uint32_t args[]={Physical(f.hydroSRV),uint32_t(f.reach->nodes.size()),f.reach->water};
+                l->SetGraphicsRoot32BitConstants(1,3,args,0);
+                l->DrawInstanced(3,uint32_t(f.reach->faces.size()),0,0);
+                return;
             }
             if(f.cableRanges.empty()&&!f.snakeSRV.Valid())return;
             l->SetPipelineState(cablePSO.Get());

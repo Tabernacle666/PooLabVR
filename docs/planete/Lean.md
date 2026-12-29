@@ -12,6 +12,41 @@ Lancer **Planète Lean** dans Intégration avec le parcours habituel de compilat
 
 La liste défile sur trois lignes. Le compteur donne la position dans la liste entière. La ligne encadrée est active et la flèche signale une demande en attente. Le panneau de droite donne la taille de la version choisie et le gain par rapport à la référence, sols compris. Une valeur négative indique une archive plus grosse. Une erreur de décodage isole la version concernée et ramène le joueur sur Legacy. Les blocs lus sont cumulés depuis le démarrage et comptent les décodages hors cache.
 
+## Val-Jalbert · 1 km de chaque côté de la chute Ouiatchouan
+
+Après **Pull → Compiler**, le producteur local lit le catalogue de World50 et les données vectorielles incluses dans la recette. Il publie une seule archive `.oasis-local/world50/variants/valjalbert/<empreinte>/world50-valjalbert.gpu`. Les deux entrées apparaissent ensemble après vérification. Aucune installation SIG ni connexion aux serveurs du Québec sur le PC de jeu.
+
+- **VALJ BERGES** prolonge la pente mesurée sur le premier mètre de rive.
+- **VALJ LIDAR** utilise les altitudes témoins aux mêmes sommets. Les deux vues partagent le chenal, les triangles, l'éclairage et les coordonnées. La taille affichée comprend les deux surfaces.
+- **A sur le globe** avance dans le cycle. **LB et RB** permettent les allers-retours. L'entrée dans le tronçon lance le cadrage de la chute. Passer directement d'une vue à l'autre conserve le cadrage. À pied, la hauteur suit le changement de sol.
+- **Deux mains** pour rapprocher ou tourner. Dans ces deux vues, relâcher laisse le terrain en main à cette échelle. Pousser ensuite le stick gauche en avant pour descendre sur le point choisi. La croix directionnelle recentre le tronçon. Le menu de retour au globe le recadre aussi.
+- Le poignet indique la distance horizontale interpolée à la rive sous le joueur. Sur l'eau, il donne la distance vers la terre. Au-delà du maillage, il indique **HORS TRONCON**. Le vide est traversable, la marche y conserve l'altitude sans collision avec World50.
+
+### Ce que mesure le test
+
+L'axe RH_L suit la route Horton de la GRHQ-HR au voisinage du repère de chute. On projette ce repère sur la ligne orientée et on coupe à ±1 000 m de chaînage en Lambert Québec. Le polygone RH_S fixe les rives. Les sections de début et de fin ne servent jamais à prédire une pente. Le diamètre du plus grand disque inscrit dans le chenal découpé donne la largeur de test de chaque côté, ici environ 53,3 m. Ce choix ne présume aucune distance de fidélité.
+
+Les hauteurs proviennent du MNT LiDAR de 2025, au pas de 1 m, avec interpolation bilinéaire. La limite de l'eau provient du polygone cartographié, dont la mise à jour locale date de 2017. La surface bleue représente le relief dans ce polygone. Il ne s'agit ni d'une bathymétrie, ni d'une simulation de débit ou de chute libre. Les triangulations sont contraintes aux rives. Les échantillons de terre s'espacent avec la distance au bord. Les deux vues ont la même résolution locale.
+
+Le prédicteur échantillonne la rive et le point situé un mètre vers la terre. Son voisinage grandit avec la distance à la rive. Les normales orientées vers le point à prévoir pondèrent les contributions. Plusieurs bras d'un méandre peuvent ainsi contribuer sans raccord brutal. La référence indépendante est lue après ce calcul. Le jeu utilise la sphère habituelle avec une origine locale en double précision. Les autres surfaces restent invisibles. La simulation générale de Lean continue en arrière-plan.
+
+Les écarts verticaux absolus concernent les sommets secs, sans pondération par aire. Le premier mètre est exclu. Ces valeurs ne donnent pas le seuil de perception en VR.
+
+| Distance à la rive | Médiane | 90e centile |
+| --- | ---: | ---: |
+| 1 à 2 m | 0,04 m | 0,25 m |
+| 2 à 4 m | 0,24 m | 1,43 m |
+| 4 à 8 m | 0,99 m | 4,31 m |
+| 8 à 16 m | 3,06 m | 8,66 m |
+| 16 à 32 m | 5,94 m | 14,37 m |
+| 32 à 53,3 m | 9,02 m | 25,23 m |
+
+### Reproduction et provenance
+
+Données modifiées par découpage, fusion, triangulation et extrapolation. © Gouvernement du Québec, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [GRHQ-HR](https://www.donneesquebec.ca/recherche/dataset/geobase-du-reseau-hydrographique-du-quebec-a-haute-resolution-grhq-hr), unité 06AH, et [MNT LiDAR](https://www.donneesquebec.ca/recherche/dataset/donnees-lidar-du-quebec), tuiles 2025 7216_4839 et 7237_4838. Repère initial de la [chute Ouiatchouan](https://www.openstreetmap.org/node/5067067748), © contributeurs OpenStreetMap, [ODbL](https://www.openstreetmap.org/copyright). Le repère sert à chercher le tronçon.
+
+Pour régénérer l'extrait hors jeu avec les bibliothèques SIG indiquées dans le script, exécuter `python tools/hydro_survey.py cache reach.xz`. Le jeu n'exécute que la recette Python standard. Pour un autre site, fournir le paquet et les tuiles correspondants, le repère et la demi-longueur. L'importateur actuel demande une route continue et un polygone d'eau couvrant l'axe. Il rejette une couverture incomplète. Les réseaux sans polygone, les changements de schéma et la consolidation mondiale restent à traiter.
+
 ## World50Snake · crêtes et creux au pas de World50
 
 Une fois les archives prêtes, le cycle est **5 500 m + 112 lieux → World50 → Spatial → World50Snake**. Les autres variantes disponibles suivent. Le jeu commence sur la grille historique avec les cartes de visite locales. Une nouvelle archive apparaît sans changer le choix actif, même si Spatial termine après Snake.

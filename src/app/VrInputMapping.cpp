@@ -74,6 +74,7 @@ static WorldPoint PoseForwardRay(const Pose& pose){
 double StandardVrInput::EarthFloor(WorldPoint point)const{
     const auto& body=building_->Territory().Body();
     if(const auto floor=building_->LocalMatterFloor(point))return body.Altitude(*floor);
+    if(Lean::state.reach.load())return 0.; // flight datum in empty space
     const PlanetSurface surface{body,TerritorialCatalog::Side*.5};
     if(const auto ground=surface.RadialContact(point))return body.Altitude(*ground);
     return ActiveEarthAtlas->At(point-body.center).height;
@@ -83,6 +84,13 @@ void StandardVrInput::PrepareArrival(){
     const auto& body=building_->Territory().Body();
     const auto head=solarPassage_.WorldHead();
     if(!earthFlight_.WantsLanding(body.Altitude(head)-EarthFloor(head)))return;
+    if(Lean::state.reach.load()){
+        const auto target=building_->LocalMatterFloor(head);
+        if(!target){earthFlight_.CancelArrival();return;}
+        building_->ResetVrBody();
+        earthFlight_.BeginLanding(body,head,*target);
+        return;
+    }
     const auto up=body.Up(head);
     solarPassage_.FollowUp({float(up.x),float(up.y),float(up.z)});
     const auto f=TransformDirection({0,0,1},XMMatrixRotationY(earthFlight_.Heading())*solarPassage_.RigRotation());
@@ -136,12 +144,20 @@ bool StandardVrInput::SwitchLeanSurface(){
     if(next==old)return false;
     const auto head=solarPassage_.WorldHead();
     const auto& body=building_->Territory().Body();
-    const bool adjust=(old==0||next==0)&&!EarthInHand()&&!(vehicles_&&vehicles_->Mounted());
+    const auto previous=s.reach.load();
+    const auto nextReach=(*s.catalog.load())[next]->hydro;
+    const bool adjust=(old==0||next==0||previous||nextReach)&&!EarthInHand()&&!(vehicles_&&vehicles_->Mounted());
     const double before=adjust?EarthFloor(head):0.;
     if(!s.Activate(next))return false;
-    if(adjust){
+    reachPending_=nextReach&&(!previous||previous->hydro!=nextReach)&&
+                  (EarthInHand()||(vehicles_&&vehicles_->Mounted())||!nextReach->At(head-body.center,false));
+    if(!nextReach&&selection_.reach.title){
+        selection_.reach={};tour_.active=false;advanceTour_=false;
+    }
+    if(adjust&&!reachPending_){
         const auto after=EarthFloor(head);
         solarPassage_.SetWorldHead(head+body.Up(head)*(after-before));
+        if(previous||nextReach)building_->ResetVrBody();
     }
     if(!old||!next)++s.vegetation;
     ++trackingRevision_;
@@ -157,6 +173,14 @@ bool StandardVrInput::ReadTourPad(const Pose& raw){
     }
     const int x=int(bool(pad&XINPUT_GAMEPAD_DPAD_RIGHT))-int(bool(pad&XINPUT_GAMEPAD_DPAD_LEFT));
     const int y=int(bool(pad&XINPUT_GAMEPAD_DPAD_UP))-int(bool(pad&XINPUT_GAMEPAD_DPAD_DOWN));
+    if(const auto* entry=Lean::state.reach.load()){
+        if(!reachPending_&&!x&&!y)return false;
+        reachPending_=false;photoRequested_=advanceTour_=false;photoState_=PhotoState::None;
+        const auto* h=entry->hydro;
+        selection_.reach={L"Chute Ouiatchouan","VAL JALBERT","RIVIERE OUIATCHOUAN",h->lat,h->lon,h->diameter};
+        StartVisit(raw);
+        return true;
+    }
     const bool settled=tour_.active&&!tour_.Moving();
     if(tour_.active&&selection_.Auto()&&(pad&XINPUT_GAMEPAD_Y)){
         playback_.paused=!playback_.paused;
@@ -185,7 +209,12 @@ void StandardVrInput::StartVisit(const Pose& raw){
     const auto head=solarPassage_.WorldHead();
     const auto found=site?cameras_.find(Tour::Key(*site)):cameras_.end();
     Tour::Camera view{};
-    if(site)view=found!=cameras_.end()?found->second:Tour::Panorama(body,earthFlight_,*site,
+    if(selection_.reach.title){
+        const auto target=EarthGeo::Direction(site->lat,site->lon);
+        const double ground=EarthFloor(body.center+target*Planet::Radius);
+        view={target,EarthGeo::Direction(site->lat+90.,site->lon),
+              ground+earthFlight_.TourClearance(site->widthMetres),EarthFlight::Nadir};
+    }else if(site)view=found!=cameras_.end()?found->second:Tour::Panorama(body,earthFlight_,*site,
         [this](WorldPoint p){return EarthFloor(p);});
     const auto target=site?view.up:body.Up(head);
     const double floor=site?EarthFloor(body.center+target*Planet::Radius):0.;
@@ -214,7 +243,7 @@ void StandardVrInput::StartVisit(const Pose& raw){
 void StandardVrInput::PlaceTourSign(XRFrame& frame)const{
     auto& sign=frame.tourSign;
     sign={};
-    if(!tour_.active||tour_.Moving())return;
+    if(selection_.reach.title||!tour_.active||tour_.Moving())return;
     const auto& category=selection_.Category();
     const auto* site=selection_.Site();
     char header[33];
@@ -256,7 +285,7 @@ void StandardVrInput::MoveEarthView(const FrameInput& input,double elapsed){
     const auto r=TransformDirection({1,0,0},tangent);
     const auto n=TransformDirection({0,0,1},tangent);
     const auto next=earthFlight_.Manipulate(building_->Territory().Body(),solarPassage_.WorldHead(),
-        {r.x,r.y,r.z},{n.x,n.y,n.z},hands,elapsed,[this](WorldPoint p){return EarthFloor(p);});
+        {r.x,r.y,r.z},{n.x,n.y,n.z},hands,elapsed,[this](WorldPoint p){return EarthFloor(p);},Lean::state.reach.load()!=nullptr);
     if(earthFlight_.HoldingGlobe()){
         tour_.active=false;
         earthFlight_.ReleaseTourView();
@@ -462,6 +491,7 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
         if(input.focused&&!starting&&globeStartPending_&&EarthFreeRoam()&&building_&&!aboard&&
            !benchmarkForward_&&!lodTour_&&earthFlight_.Fit()>0.){
             globeStartPending_=false;
+            if(Lean::state.reach.load())reachPending_=true;
             buildingGravity_=false;
             building_->ResetVrBody();
             const auto& body=building_->Territory().Body();
@@ -632,6 +662,10 @@ void StandardVrInput::SolarFrame(FrameInput& input,const Pose* raw,XMFLOAT4X4& t
             DiagnosticLine(message);
         }
         if(aboard){shuttle_->Publish(XMLoadFloat4x4(&trackingToWorld),input);shuttle_->WriteCondensation(input);}
+    }
+    if(const auto* entry=Lean::state.reach.load();entry&&anchored_&&building_){
+        const auto sample=entry->hydro->At(solarPassage_.WorldHead()-building_->Territory().Body().center,entry->observed);
+        Lean::state.bankDecimetres=sample?int(std::lround(sample->distance*10.)):INT32_MIN;
     }
     trackingContinuous_=raw&&input.focused;
     lastSolarTime_=input.solarTime;

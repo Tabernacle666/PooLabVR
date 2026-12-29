@@ -34,7 +34,7 @@ class StandardVrInput {
     Tour::Controls axes_;
     std::filesystem::path cameraFolder_;
     std::map<std::string,Tour::Camera> cameras_;
-    bool tourEnabled_{},advanceTour_{},photoRequested_{};
+    bool reachPending_{},tourEnabled_{},advanceTour_{},photoRequested_{};
     enum class PhotoState {None,Pending,Saved,Failed};
     PhotoState photoState_{};
     void AdjustTour(double elapsed);

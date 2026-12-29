@@ -122,7 +122,17 @@ def check_candidate(source,path,progress,root=base.ROOT):
             limit=end-wd.DIRECTORY.size
             magic,placements=wd.read_dictionary(f,limit,lambda done,size:
                 progress('CHECK',0,count,wd.PREFIX.size+done,end))
-            if magic==b'OASW50C1':
+            if magic==b'OASW50H1':
+                import struct
+                tail=f.tell()
+                f.seek(wd.PREFIX.size)
+                header=struct.Struct('<8sddffIII')
+                tag,lat,lon,pitch,span,n,m,wet=header.unpack(f.read(header.size))
+                base.require(placements and tag==b'HYDRO001' and abs(lat)<90 and abs(lon)<=180
+                             and span>pitch>0 and n and 0<wet<m and tail==f.tell()+20*n+12*m,
+                             'Tronçon H1 invalide')
+                f.seek(tail)
+            elif magic==b'OASW50C1':
                 # Diagnostic geometry has no terrain decoder or local placements.
                 tail=f.tell()
                 f.seek(wd.PREFIX.size)

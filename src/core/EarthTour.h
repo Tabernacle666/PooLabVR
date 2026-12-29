@@ -48,13 +48,15 @@ inline const Order& Itinerary(){
 struct Selection {
     static constexpr int Automatic=int(std::size(groups));
     int group{},slot{};
-    bool Auto()const{return group==Automatic;}
+    // A local reach does not alter the global itinerary or saved slots.
+    Place reach{};
+    bool Auto()const{return !reach.title&&group==Automatic;}
     Stop Current()const{return Auto()&&slot?Itinerary()[slot-1]:Stop{group,slot};}
     const Group& Category()const{
         static constexpr Group visit{L"Groupe visite automatique","VISITE AUTOMATIQUE",{}};
-        return Auto()?visit:groups[group];
+        return group==Automatic?visit:groups[group];
     }
-    const Place* Site()const{return slot?&At(Current()):nullptr;}
+    const Place* Site()const{return reach.title?&reach:slot?&At(Current()):nullptr;}
     void Step(int x,int y){
         if(y){
             constexpr int n=Automatic+1;

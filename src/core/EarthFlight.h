@@ -209,7 +209,7 @@ public:
     // virtual glove offsets. right and north are the transported screen axes.
     template<class Floor>
     WorldPoint Manipulate(const Planet& body,WorldPoint head,WorldPoint right,WorldPoint north,
-                          const Hands& hands,double dt,Floor floor){
+                          const Hands& hands,double dt,Floor floor,bool inspect=false){
         twist_=0.;
         double h=body.Altitude(head);
         auto up=body.Up(head);
@@ -277,7 +277,7 @@ public:
             const auto point=body.center+up*(Planet::Radius+h);
             const double bed=floor(point);
             // A fast pull may cross the entire atmosphere in one input sample.
-            if(held_==3&&h<=bed+ArrivalHeight){
+            if(!inspect&&held_==3&&h<=bed+ArrivalHeight){
                 h=std::min(body.Altitude(head),bed+ArrivalHeight);
                 returning_=true;
             }

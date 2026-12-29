@@ -1193,6 +1193,7 @@ void OrbitTool::RefreshLean(){
         total?std::min(1.,double(s.done.load())/double(total)):0.;
     auto gb=[](uint64_t bytes){
         if(!bytes)return std::string("--");
+        if(bytes<1000000000ull)return std::to_string(bytes/1000)+" KO";
         std::ostringstream os;os.imbue(std::locale::classic());os<<std::fixed<<std::setprecision(2)<<double(bytes)/1.e9<<" GO";
         return os.str();
     };
@@ -1214,6 +1215,13 @@ void OrbitTool::RefreshLean(){
     const auto& active=*entries[current];
     display_.shellRows[4]=PackOrbitText(active.cables?"SEGMENTS":"BLOCS LUS");
     display_.shellRows[5]=PackOrbitText(std::to_string(active.cables?active.segments:s.blocks.load()));
+    if(active.hydro){
+        const int d=s.bankDecimetres.load();
+        display_.shellRows[4]=PackOrbitText(d==INT32_MIN?"HORS TRONCON":d<0?"EAU A RIVE":"RIVE A SOL");
+        std::string metres;
+        if(d!=INT32_MIN)metres=std::to_string(std::abs(d)/10)+"."+std::to_string(std::abs(d)%10)+" M";
+        display_.shellRows[5]=PackOrbitText(metres);
+    }
     display_.shellRows[6]=PackOrbitText(s.errors?"ECHECS "+std::to_string(s.errors.load()):"");
     display_.shellRows[7]=PackOrbitText("X  MENU ORBIT");
     display_.shellInfo[0]=PackOrbitText(entries[current]->name);
@@ -1226,7 +1234,8 @@ void OrbitTool::RefreshLean(){
     display_.shellRight[3]=PackOrbitText(gb(result));
     display_.graphicsText[0]=PackOrbitText(phase);
     std::string gain;
-    if(entries[want]->cables)gain="VECTEURS";
+    if(entries[want]->hydro)gain=entries[want]->observed?"TEMOIN":"EXTRAPOLE";
+    else if(entries[want]->cables)gain="VECTEURS";
     else if(raw&&result&&want>1){
         std::ostringstream os;os.imbue(std::locale::classic());
         os<<std::fixed<<std::setprecision(2)<<100.*(1.-double(result)/double(raw))<<" %";
