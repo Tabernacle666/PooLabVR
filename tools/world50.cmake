@@ -45,7 +45,8 @@ set(W50_DEPLOY
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${W50_NV}/bin/nvcomp64_6.dll" "${W50_NV}/bin/nvcomp_cpu64_6.dll" "$<TARGET_FILE_DIR:OASIS>"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${W50_NV}/LICENSE" "$<TARGET_FILE_DIR:OASIS>/nvcomp-LICENSE.txt")
 # Adding a versioned block decoder reconfigures the game, never the launcher.
-file(GLOB W50_CODECS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/core/world50_codecs/*.h")
+file(GLOB W50_CODECS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/core/world50_codecs/*.h"
+    "${CMAKE_SOURCE_DIR}/src/core/world50_codecs/global/*.h")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py")
 execute_process(COMMAND py -3 "${CMAKE_SOURCE_DIR}/tools/world50_jobs.py" codecs
     "${CMAKE_CURRENT_BINARY_DIR}/generated/World50Additional.h" COMMAND_ERROR_IS_FATAL ANY)

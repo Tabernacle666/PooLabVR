@@ -34,7 +34,7 @@ Pour enregistrer une fabrication automatique, livrer dans **Planète Lean** un r
 
 La fonction Python `build(reader, partial, progress)` reçoit un flux binaire de la référence ouvert en lecture seule, un chemin Path où reprendre ou créer la sortie, puis une fonction de progression. Fermer les écritures avant de rendre la main. Appeler régulièrement `progress("PACK", tuiles_finies, tuiles_totales, octets_source_traites, octets_source_totaux)`. Employer `RESUME` pour la validation du travail partiel. Chaque appel permet la pause. Le producteur reste responsable de la reprise de son propre format et de ses contrôles de fidélité.
 
-Le superviseur contrôle les empreintes, la couverture, les dimensions et le pied W50READY avant publication. Il ne conclut pas à l’identité visuelle de deux techniques. Le conteneur World50 conserve son index de blocs de 128 × 128 et ses CRC. Z2, Z3 et S1 sont déjà lus. Pour une compression de bloc inédite, ajouter un en-tête distinct et durable `src/core/world50_codecs/OASW50XX.h` par version de format. Remplacer XX par deux lettres majuscules ou chiffres libres. Le nom, la signature de huit octets et le namespace doivent correspondre. Le lecteur appelle la fonction suivante après validation de l’index et du CRC.
+Le superviseur contrôle les empreintes, la couverture, les dimensions et le pied W50READY avant publication. Il ne conclut pas à l’identité visuelle de deux techniques. Le conteneur classique conserve son index de blocs de 128 × 128 et ses CRC. Le format global décrit ci-dessous rend cet index facultatif. Z2, Z3 et S1 sont déjà lus. Pour une compression de bloc inédite, ajouter un en-tête distinct et durable `src/core/world50_codecs/OASW50XX.h` par version de format. Remplacer XX par deux lettres majuscules ou chiffres libres. Le nom, la signature de huit octets et le namespace doivent correspondre. Le lecteur appelle la fonction suivante après validation de l’index et du CRC.
 
 ```cpp
 namespace OASIS::OASW50XX {
@@ -46,6 +46,62 @@ inline void Decode(const uint8_t* payload, unsigned lengthA, unsigned lengthB,
 Le corps doit écrire les hauteurs et les classes de couverture, ou lever une exception en cas d’erreur. Garder les anciens décodeurs dans la branche pour pouvoir comparer les versions précédentes. Une compilation enregistre automatiquement les nouveaux décodeurs. Une archive compatible ajoutée pendant la séance apparaît sans relancer le jeu.
 
 Les commits qui ont précédé ce contrat n’ont pas enregistré de recettes par version. Leurs fichiers existants restent utilisables. Un Pull seul ne produit aucune archive et les données de plusieurs gigaoctets restent hors Git.
+
+## Dictionnaires planétaires et instructions de placement partagées
+
+La recette, son historique Git et le cycle de compilation restent les mêmes. Le format **W50DICT1** regroupe dans un seul fichier les motifs, les transformations, les dictionnaires d’instructions, les index et les données locales éventuelles. Le poids au poignet inclut l’ensemble. La structure interne de la zone globale appartient au codec. Elle peut contenir plusieurs tables et des références sur 64 bits. Chaque archive utilise sa propre vue mémoire en lecture seule.
+
+Le lecteur demande toujours au décodeur une région de sortie de 128 × 128 points au maximum, avec les dimensions exactes aux bords. Les formes stockées peuvent couvrir plusieurs régions, franchir les limites des tuiles et être réutilisées sur plusieurs continents. Prévoir un accès direct à chaque région, même quand le premier appel concerne le dernier bloc de la planète.
+
+| Option de GlobalWriter | Zone commune | Données dans chaque tuile |
+| --- | --- | --- |
+| `global_placements=False` | Dictionnaire commun à toutes les tuiles | Index de 12 octets par bloc, instructions locales et résidus éventuels. Les longueurs A et B sont des entiers non signés de 16 bits, A est positif. |
+| `global_placements=True` | Dictionnaire et toutes les instructions de placement, regroupées librement | Uniquement l’en-tête géographique de 36 octets. Aucun index ni flux par bloc n’est imposé. |
+
+### Écriture depuis build.py
+
+Importer `GlobalWriter` depuis `world50_dictionary`. Le code suivant illustre la phase d’émission après construction du dictionnaire et choix de l’ordre des tuiles. Le flux du dictionnaire est positionné au début des données à intégrer. La signature `OASW50XX` est un exemple à remplacer par un identifiant libre.
+
+```python
+from world50_dictionary import GlobalWriter
+
+def emit(partial, dictionary_stream, headers, progress, source_bytes):
+    # headers contient les tuples HEADER obtenus avec world50_spatial.read_tile.
+    with partial.open("w+b") as out:  # première création seulement
+        writer = GlobalWriter(out, "OASW50XX", dictionary_stream, global_placements=True)
+        for i, (header, consumed) in enumerate(headers, 1):
+            writer.tile(header)
+            progress("PACK", i, len(headers), consumed, source_bytes)
+        writer.finish()
+```
+
+En mode indexé, passer à `writer.tile(header, payload)` l’index complet suivi des octets locaux. Changer éventuellement le sommet avec `peak=`. La construction des motifs et le contrôle de fidélité sont à la charge de la recette.
+
+À la reprise, ouvrir la sortie privée en `r+b` et appeler `GlobalWriter.resume(out)` lorsque le dictionnaire est complet. Vérifier `writer.codec` et `writer.global_placements` puis reprendre à `writer.count` dans le même ordre. L’outil vérifie le dictionnaire, les tuiles entières et les CRC locaux. Il retire la dernière écriture incomplète ou le pied à régénérer. Une empreinte invalide déclenche une exception. Avant la fin de la construction du dictionnaire, conserver ses propres points de reprise dans le dossier du travail. Le paramètre optionnel `on_bytes` reçoit le nombre d’octets émis pendant la création, ou le nombre lu et le total lors de la reprise.
+
+### Lecture
+
+Ajouter `src/core/world50_codecs/global/OASW50XX.h` avec une signature unique parmi tous les codecs. CMake découvre ce fichier et produit le registre au prochain lancement de la compilation. Aucune modification du lanceur ou du chargeur n’est nécessaire.
+
+```cpp
+namespace OASIS::OASW50XX {
+inline void Decode(const WorldBlockContext& ctx, const uint8_t* payload,
+                   unsigned lengthA, unsigned lengthB,
+                   unsigned width, unsigned height, WorldPixels& result);
+}
+```
+
+- `ctx.dictionary.Size()` donne la taille de la zone globale. `ctx.dictionary.Slice(offset, length)` donne une vue bornée sans copie. Les décalages commencent à zéro dans le dictionnaire. Vérifier les calculs d’offset avant toute multiplication ou addition susceptible de déborder.
+- `ctx.blockIndex` est le numéro global sur 64 bits à partir de zéro, dans l’ordre des tuiles du fichier. Dans une tuile, X varie en premier. `ctx.blockX` et `ctx.blockY` sont des indices locaux de bloc.
+- `ctx.latitude` et `ctx.longitude` sont les coordonnées entières du coin sud-ouest. `ctx.tileWidth` et `ctx.tileHeight` donnent les dimensions en points.
+- Lorsque `ctx.globalPlacements` est vrai, `payload` vaut `nullptr` et les deux longueurs valent zéro. Dans l’autre mode, le lecteur fournit le flux local après contrôle de son CRC.
+- Remplir les deux tableaux de `WorldPixels` sur `width * height` éléments exactement. Lever une exception si une référence est invalide. Ne conserver aucun pointeur dans une variable globale partagée entre variantes.
+
+### Format et contrôle
+
+Les entiers sont en petit-boutiste. Le préfixe de 32 octets `<8s8sQII` contient W50DICT1, la signature du codec, la longueur en octets du dictionnaire, le mode 0 ou 1 puis le CRC32 du dictionnaire prolongé par les 28 premiers octets du préfixe. Viennent le dictionnaire, les tuiles, le CRC32 de leurs en-têtes concaténés puis le pied W50READY habituel. L’indexation lit le dictionnaire une fois en arrière-plan pour le vérifier. Le décodage utilise ensuite la vue du fichier mappé.
+
+L’exemple exécutable `tools/test_world50_dictionary.py` et le décodeur d’essai `tools/tests/world50_dictionary/OASW50T9.h` couvrent les deux modes. Ils emploient des données synthétiques et ne créent aucune candidature en jeu.
 
 ## Suivi sur le PC
 

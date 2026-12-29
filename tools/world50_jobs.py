@@ -12,6 +12,8 @@ import tempfile
 import time
 import traceback
 import zipfile
+import zlib
+import world50_dictionary as wd
 
 import world50_spatial as base
 from world50_spatial_window import SpatialWindow
@@ -20,18 +22,24 @@ RECIPES='tools/world50_variants/'
 FORMATS=(b'OASW50Z2',base.Z3,base.SPATIAL)
 FLAGS=getattr(subprocess,'CREATE_NO_WINDOW',0)|getattr(subprocess,'BELOW_NORMAL_PRIORITY_CLASS',0)
 
-def codecs(root):
-    folder=root/'src/core/world50_codecs'
+def codecs(root,subdir=''):
+    folder=root/'src/core/world50_codecs'/subdir
     return sorted(p.stem for p in folder.glob('*.h')
                   if re.fullmatch('OASW50[A-Z0-9]{2}',p.stem) and p.stem.encode() not in FORMATS)
 
 def registry(root,header):
     # Decoder code belongs to the compiled game, never to a discovered data file.
     names=codecs(root)
+    shared=codecs(root,'global')
+    base.require(not set(names).intersection(shared),'Signature World50 déjà enregistrée')
     lines=['#pragma once']+['#include "world50_codecs/'+n+'.h"' for n in names]
-    lines+=['namespace OASIS {','inline WorldDecoder FindDecoder(const void* tag){']
-    lines+=[f'    if(!std::memcmp(tag,"{n}",8))return &{n}::Decode;' for n in names]
-    data='\n'.join(lines+['    (void)tag;return nullptr;','}','}',''])
+    lines+=['#include "world50_codecs/global/'+n+'.h"' for n in shared]
+    lines+=['namespace OASIS {']
+    for suffix,tags in (('',names),('Global',shared)):
+        lines+=[f'inline World{suffix}Decoder Find{suffix}Decoder(const void* tag){{']
+        lines+=[f'    if(!std::memcmp(tag,"{n}",8))return &{n}::Decode;' for n in tags]
+        lines+=['    (void)tag;return nullptr;','}']
+    data='\n'.join(lines+['}',''])
     header.parent.mkdir(parents=True,exist_ok=True)
     if not header.exists() or header.read_bytes()!=data.encode():base.publish(header,data)
 
@@ -99,22 +107,39 @@ def plan(root,cache):
 def check_candidate(source,path,progress,root=base.ROOT):
     # Names have no format semantics. Validate the container and source coverage.
     with base.shared(source) as ref,base.shared(path) as f:
-        count,end=base.footer(ref)
-        base.require(base.footer(f)[0]==count,'Nombre de tuiles différent')
+        count,ref_end=base.footer(ref)
+        actual,end=base.footer(f)
+        base.require(actual==count,'Nombre de tuiles différent')
         magic=f.read(8)
-        base.require(magic in FORMATS or magic in [n.encode() for n in codecs(root)],'Décodeur World50 absent')
+        shared=magic==wd.MAGIC
+        directory_crc=0
+        if shared:
+            limit=end-wd.DIRECTORY.size
+            magic,placements=wd.read_dictionary(f,limit,lambda done,size:
+                progress('CHECK',0,count,wd.PREFIX.size+done,end))
+            base.require(magic in [n.encode() for n in codecs(root,'global')],'Décodeur global absent')
+        else:
+            limit=end
+            f.seek(0)
+            base.require(magic in FORMATS or magic in [n.encode() for n in codecs(root)],'Décodeur World50 absent')
         expected={}
         for _ in range(count):
             v=base.HEADER.unpack(ref.read(base.HEADER.size))
             base.require(v[0]==base.Z3,'Référence World50 invalide')
             expected[v[1:3]]=v[3:5]
             ref.seek(v[7],1)
-        base.require(ref.tell()==end and len(expected)==count,'Catalogue de référence invalide')
-        _,end=base.footer(f)
+        base.require(ref.tell()==ref_end and len(expected)==count,'Catalogue de référence invalide')
         for n in range(1,count+1):
-            v,_=base.read_tile(f,magic,end)
+            v,payload=base.read_tile(f,magic,limit)
+            if shared:
+                wd.check_tile(v,payload,placements)
+                directory_crc=zlib.crc32(base.HEADER.pack(*v),directory_crc)
             base.require(expected.pop(v[1:3],None)==v[3:5],'Couverture de la variante différente')
             progress('CHECK',n,count,f.tell(),end)
+        if shared:
+            base.require(f.tell()==limit and f.read(wd.DIRECTORY.size)==wd.DIRECTORY.pack(directory_crc),
+                         'CRC du catalogue global invalide')
+            progress('CHECK',count,count,end,end)
         base.require(not expected and f.tell()==end,'Archive incomplète')
 
 def make(root,cache,item,checkpoint,post):

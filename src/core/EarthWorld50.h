@@ -8,6 +8,7 @@
 #include <fstream>
 #include <stdexcept>
 #include <vector>
+#include <stop_token>
 #include <numbers>
 #include "WorldCoordinates.h"
 #ifdef _WIN32
@@ -77,10 +78,11 @@ public:
         size_t bytes{};
         bool pyramid{},spatial{};
         Lean::Entry* variant{};
+        uint64_t firstBlock{};
         const WorldPixels& Block(unsigned x,unsigned y)const{
             static const WorldPixels fallback{};
             if(variant&&variant->failed)return fallback;
-            try{return cache->Get(biomes,bytes,w,h,x,y,pyramid,spatial);}
+            try{return cache->Get(biomes,bytes,w,h,x,y,pyramid,spatial,firstBlock,int(south),int(west));}
             catch(const std::exception&){
                 if(!variant)throw;
                 Lean::state.Reject(*variant);
@@ -154,15 +156,15 @@ public:
     }
     static bool Supports(const void* header){
         return !std::memcmp(header,"OASW50Z2",8)||!std::memcmp(header,"OASW50Z3",8)||
-               !std::memcmp(header,"OASW50S1",8)||FindDecoder(header);
+               !std::memcmp(header,"OASW50S1",8)||!std::memcmp(header,"W50DICT1",8)||FindDecoder(header);
     }
     void LoadLean(const std::filesystem::path& path,Lean::Entry& variant,double& maximum,
-                  const EarthWorld50* reference){
+                  const EarthWorld50* reference,std::stop_token stop={}){
         uint64_t ignored=0;
         file_.Open(path);
         if(file_.length<56||!Supports(file_.bytes))throw std::runtime_error("Lean World50 format");
         cache_.SetDecoder(FindDecoder(file_.bytes));
-        LoadCompressed(ignored,maximum,true);
+        LoadCompressed(ignored,maximum,true,stop);
         for(size_t i=0;i<tiles_.size();++i){
             auto& t=tiles_[i];
             if(reference){
@@ -172,33 +174,69 @@ public:
             if(t.biomes)t.variant=&variant;
         }
     }
-    void LoadCompressed(uint64_t& fingerprint,double& maximum,bool progress=false){
+    void LoadCompressed(uint64_t& fingerprint,double& maximum,bool progress=false,std::stop_token stop={}){
         const auto end=file_.length;
         if(end<20)throw std::runtime_error("Missing World50 footer");
         const auto footer=file_.bytes+end-20;
         if(std::memcmp(footer,"W50READY",8)||Read<uint64_t>(footer+12)!=end-20)
             throw std::runtime_error("Incomplete World50 archive");
+        const auto start=file_.bytes;
+        const bool shared=!std::memcmp(start,"W50DICT1",8);
+        const auto tag=shared?start+8:start;
+        size_t pos=0,limit=end-20;
+        bool placements=false;
+        uint32_t directoryCRC=0;
+        if(shared){
+            // Prefix, arbitrary dictionary, tile records, directory CRC, W50READY.
+            if(limit<36)throw std::runtime_error("Missing World50 dictionary");
+            limit-=4;
+            auto decoder=FindGlobalDecoder(tag);
+            const auto size=Read<uint64_t>(start+16);
+            const auto flags=Read<uint32_t>(start+24);
+            if(!decoder||flags>1||!size||size>limit-32)
+                throw std::runtime_error("Invalid World50 dictionary header");
+            placements=flags==1;
+            uint32_t crc=0;
+            for(size_t n=0;n<size;){
+                if(stop.stop_requested())throw std::runtime_error("World50 indexing cancelled");
+                const size_t chunk=std::min<size_t>(size_t(size)-n,1u<<20);
+                crc=World50CRC(start+32+n,chunk,crc);
+                n+=chunk;
+                if(progress)Lean::state.indexPercent=int(100*n/limit);
+            }
+            if(World50CRC(start,28,crc)!=Read<uint32_t>(start+28))
+                throw std::runtime_error("World50 dictionary CRC mismatch");
+            cache_.SetGlobal(decoder,WorldDictionary(std::span<const uint8_t>(start+32,size_t(size))),placements);
+            pos=32+size_t(size);
+        }
         tiles_.resize(180*360);
         unsigned count=0;
-        for(size_t pos=0;pos<end-20;){
-            if(end-20-pos<36)throw std::runtime_error("Truncated World50 header");
+        uint64_t blockCount=0;
+        for(;pos<limit;){
+            if(stop.stop_requested())throw std::runtime_error("World50 indexing cancelled");
+            if(limit-pos<36)throw std::runtime_error("Truncated World50 header");
             const auto p=file_.bytes+pos;
             const int lat=Read<int16_t>(p+8),lon=Read<int16_t>(p+10);
             const auto w=Read<uint32_t>(p+12),h=Read<uint32_t>(p+16);
             const auto length=Read<uint32_t>(p+24);
-            if(std::memcmp(p,file_.bytes,8)||lat< -90||lat>=90||lon< -180||lon>=180||!w||w>h||
+            if(std::memcmp(p,tag,8)||lat< -90||lat>=90||lon< -180||lon>=180||!w||w>h||
                h!=uint32_t(std::ceil(Planet::Radius*std::numbers::pi/180./50.))||
-               Read<uint16_t>(p+22)!=WorldBlock||length>end-20-pos-36||
-               length<World50Cache::Entry*((w+WorldBlock-1)/WorldBlock)*((h+WorldBlock-1)/WorldBlock))
+               Read<uint16_t>(p+22)!=WorldBlock||length>limit-pos-36||
+               (placements?length!=0:length<World50Cache::Entry*((w+WorldBlock-1)/WorldBlock)*((h+WorldBlock-1)/WorldBlock)))
                 throw std::runtime_error("Invalid World50 tile");
             auto& t=tiles_[Key(lat,lon)];
             if(t.biomes)throw std::runtime_error("Duplicate World50 tile");
             t={w,h,double(lon),double(lat),lon+1.,lat+1.,p+36,&cache_,length,p[7]=='3'||p[6]=='S',p[6]=='S'};
+            t.firstBlock=blockCount;
+            blockCount+=uint64_t((w+WorldBlock-1)/WorldBlock)*((h+WorldBlock-1)/WorldBlock);
+            if(shared)directoryCRC=World50CRC(p,36,directoryCRC);
             for(unsigned i=0;i<36;++i){fingerprint^=p[i];fingerprint*=1099511628211ull;}
             maximum=std::max(maximum,double(Read<int16_t>(p+20)));
             pos+=36+size_t(length);++count;
-            if(progress)Lean::state.indexPercent=int(100*pos/(end-20));
+            if(progress)Lean::state.indexPercent=int(100*pos/limit);
         }
+        if(shared&&directoryCRC!=Read<uint32_t>(start+limit))
+            throw std::runtime_error("World50 dictionary tile directory CRC mismatch");
         if(!count||count!=Read<uint32_t>(footer+8))throw std::runtime_error("World50 count mismatch");
     }
     const Tile* Get(int lat,int lon)const{

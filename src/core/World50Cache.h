@@ -1,5 +1,6 @@
 #pragma once
 #include "World50Gpu.h"
+#include "World50Dictionary.h"
 #include "World50Spatial.h"
 #include "LeanStatus.h"
 #include <algorithm>
@@ -21,17 +22,23 @@ using WorldDecoder=void(*)(const uint8_t*,unsigned,unsigned,unsigned,unsigned,Wo
 #if __has_include("World50Additional.h")
 #include "World50Additional.h"
 #else
-namespace OASIS {inline WorldDecoder FindDecoder(const void*){return nullptr;}}
+namespace OASIS {
+inline WorldDecoder FindDecoder(const void*){return nullptr;}
+inline WorldGlobalDecoder FindGlobalDecoder(const void*){return nullptr;}
+}
 #endif
 namespace OASIS {
 class World50Cache {
     WorldDecoder decoder_{};
+    WorldGlobalDecoder global_{};
+    WorldDictionary dictionary_;
+    bool globalPlacements_{};
     using Pixels=std::shared_ptr<WorldPixels>;
-    using Order=std::list<const uint8_t*>;
+    using Order=std::list<uint64_t>;
     struct Item {Pixels pixels;Order::iterator position;};
     std::mutex lock_;
     Order age_;
-    std::unordered_map<const uint8_t*,Item> decoded_;
+    std::unordered_map<uint64_t,Item> decoded_;
     inline static std::atomic<uint64_t> generation_{};
     const uint64_t id_=++generation_;
 #ifdef _WIN32
@@ -47,20 +54,6 @@ class World50Cache {
         }
 #endif
     }
-    static uint32_t Checksum(const uint8_t* data,size_t size){
-        static constexpr auto table=[]{
-            std::array<uint32_t,256> crc{};
-            for(unsigned i=0;i<256;++i){
-                auto c=i;
-                for(int j=0;j<8;++j)c=(c>>1)^((c&1)?0xedb88320u:0);
-                crc[i]=c;
-            }
-            return crc;
-        }();
-        uint32_t crc=~0u;
-        while(size--)crc=table[(crc^*data++)&255]^(crc>>8);
-        return ~crc;
-    }
 public:
     ~World50Cache(){
 #ifdef _WIN32
@@ -68,41 +61,55 @@ public:
 #endif
     }
     void SetDecoder(WorldDecoder decoder){decoder_=decoder;}
+    void SetGlobal(WorldGlobalDecoder decoder,WorldDictionary dictionary,bool placements){
+        global_=decoder;dictionary_=dictionary;globalPlacements_=placements;
+    }
     static constexpr size_t Entry=12;
-    const WorldPixels& Get(const uint8_t* index,size_t length,unsigned w,unsigned h,unsigned x,unsigned y,bool pyramid,bool spatial=false){
+    const WorldPixels& Get(const uint8_t* index,size_t length,unsigned w,unsigned h,unsigned x,unsigned y,
+                           bool pyramid,bool spatial,uint64_t firstBlock,int lat,int lon){
         const unsigned nx=(w+WorldBlock-1)/WorldBlock,ny=(h+WorldBlock-1)/WorldBlock;
-        const auto header=index+Entry*((y/WorldBlock)*nx+x/WorldBlock);
-        struct Hot {uint64_t id{};const uint8_t* key{};Pixels pixels;};
+        const unsigned bx=x/WorldBlock,by=y/WorldBlock;
+        const uint64_t key=firstBlock+by*nx+bx;
+        struct Hot {uint64_t id{},key{};Pixels pixels;};
         thread_local Hot hot;
-        if(hot.id==id_&&hot.key==header)return *hot.pixels;
+        if(hot.id==id_&&hot.key==key)return *hot.pixels;
         std::lock_guard guard(lock_);
-        auto it=decoded_.find(header);
+        auto it=decoded_.find(key);
         if(it==decoded_.end()){
-            uint32_t offset,crc;uint16_t a,b;
-            std::memcpy(&offset,header,4);std::memcpy(&a,header+4,2);
-            std::memcpy(&b,header+6,2);std::memcpy(&crc,header+8,4);
-            const size_t pos=Entry*nx*ny+offset;
-            if(!a||(!b&&!spatial&&!decoder_)||pos+a+b>length||Checksum(index+pos,a+b)!=crc)
-                throw std::runtime_error("Invalid World50 block");
+            const uint8_t* data=nullptr;
+            uint16_t a=0,b=0;
+            if(!globalPlacements_){
+                const auto header=index+Entry*(by*nx+bx);
+                uint32_t offset,crc;
+                std::memcpy(&offset,header,4);std::memcpy(&a,header+4,2);
+                std::memcpy(&b,header+6,2);std::memcpy(&crc,header+8,4);
+                const size_t pos=Entry*nx*ny+offset;
+                if(!a||(!b&&!spatial&&!decoder_&&!global_)||pos+a+b>length||World50CRC(index+pos,a+b)!=crc)
+                    throw std::runtime_error("Invalid World50 block");
+                data=index+pos;
+            }
+            const unsigned width=std::min(WorldBlock,w-bx*WorldBlock);
+            const unsigned height=std::min(WorldBlock,h-by*WorldBlock);
             Reclaim();
             Pixels pixels(new WorldPixels);
-            if(decoder_){
-                decoder_(index+pos,a,b,std::min(WorldBlock,w-x/WorldBlock*WorldBlock),
-                         std::min(WorldBlock,h-y/WorldBlock*WorldBlock),*pixels);
+            if(global_){
+                const WorldBlockContext context{dictionary_,key,lat,lon,w,h,bx,by,globalPlacements_};
+                global_(context,data,a,b,width,height,*pixels);
+            }else if(decoder_){
+                decoder_(data,a,b,width,height,*pixels);
             }else if(spatial&&!b){
-                Spatial::Decode(index+pos,a,std::min(WorldBlock,w-x/WorldBlock*WorldBlock),
-                                std::min(WorldBlock,h-y/WorldBlock*WorldBlock),*pixels);
+                Spatial::Decode(data,a,width,height,*pixels);
                 ++Lean::state.packed;
             }else{
-            if(pyramid&&(a<2||index[pos]>=17*8))throw std::runtime_error("Invalid World50 Z3 header");
-            DecodeWorldGPU(index+pos+unsigned(pyramid),a-unsigned(pyramid),b,std::min(WorldBlock,w-x/WorldBlock*WorldBlock),
-                           std::min(WorldBlock,h-y/WorldBlock*WorldBlock),*pixels,pyramid?index[pos]:WorldLegacy);
+                if(pyramid&&(a<2||data[0]>=17*8))throw std::runtime_error("Invalid World50 Z3 header");
+                DecodeWorldGPU(data+unsigned(pyramid),a-unsigned(pyramid),b,width,height,
+                               *pixels,pyramid?data[0]:WorldLegacy);
             }
             ++Lean::state.blocks;
-            age_.push_front(header);
-            it=decoded_.emplace(header,Item{pixels,age_.begin()}).first;
+            age_.push_front(key);
+            it=decoded_.emplace(key,Item{pixels,age_.begin()}).first;
         }else age_.splice(age_.begin(),age_,it->second.position);
-        hot={id_,header,it->second.pixels};
+        hot={id_,key,it->second.pixels};
         return *hot.pixels;
     }
 };

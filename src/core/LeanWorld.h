@@ -38,7 +38,7 @@ class LeanWorld{
         }
         return label;
     }
-    void Open(const Path& path,bool reference=false){
+    void Open(const Path& path,std::stop_token stop,bool reference=false){
         if(published_.contains(path))return;
         auto& s=Lean::state;
         try{
@@ -60,7 +60,7 @@ class LeanWorld{
             auto map=std::make_unique<EarthWorld50>();
             auto entry=std::make_shared<Lean::Entry>(Label(path),size,map.get());
             auto maximum=maximum_.load();
-            map->LoadLean(path,*entry,maximum,reference?nullptr:maps_.front().get());
+            map->LoadLean(path,*entry,maximum,reference?nullptr:maps_.front().get(),stop);
             list->push_back(entry);
             maps_.push_back(std::move(map));
             published_.insert(path);
@@ -93,7 +93,7 @@ class LeanWorld{
         do{
             try{
                 Progress();
-                Open(dir_/"world50.gpu",true);
+                Open(dir_/"world50.gpu",stop,true);
                 if(!maps_.empty()){
                     std::vector<Path> files;
                     auto collect=[&](const auto& f){
@@ -130,7 +130,7 @@ class LeanWorld{
                     std::sort(files.begin(),files.end());
                     for(const auto& path:files){
                         if(stop.stop_requested())return;
-                        Open(path);
+                        Open(path,stop);
                     }
                 }
             }catch(...){Lean::state.phase=Lean::Error;}

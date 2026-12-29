@@ -1,5 +1,14 @@
 // g++ -std=c++20 -O3 -Isrc/core tools/test_world50_spatial.cpp -o test
+// Reproduce the Win32 header macro even on a non-Windows test host.
+#ifndef near
+#define near
+#define OASIS_TEST_WIN_NEAR
+#endif
 #include "World50SpatialPack.cpp"
+#ifdef OASIS_TEST_WIN_NEAR
+#undef OASIS_TEST_WIN_NEAR
+#undef near
+#endif
 #include "EarthMaterialCut.h"
 #include <iostream>
 #include <fstream>

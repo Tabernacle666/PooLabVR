@@ -74,15 +74,15 @@ inline int Unzig(unsigned u){return u&1?-int((u+1)/2):int(u/2);}
 inline int Sign(int a){return (a>0)-(a<0)+1;}
 inline unsigned Class(int a){return std::min(Zig(a),4u-(Zig(a)&1u));}
 struct Model {
-    Freq<5> root,near[625];
+    Freq<5> root,localFrequencies[625];
     Freq<2> sizes[18],digits[18];
     Freq<16> biome,adjacent[256];
     unsigned Residual(Range& r,unsigned z,unsigned key){
         unsigned p[]={1,1,1,1,1};
         auto sum=root.Blend(p,5);
-        sum=near[key].Blend(p,sum);
+        sum=localFrequencies[key].Blend(p,sum);
         unsigned s=r.Symbol<5>(std::min(z,4u-(z&1u)),p,sum);
-        root.Hit(s);near[key].Hit(s);
+        root.Hit(s);localFrequencies[key].Hit(s);
         if(s<3)return s;
         // The sign is already known. Encode the remaining magnitude as
         // a bit length followed by the low bits, without limiting large cliffs.
