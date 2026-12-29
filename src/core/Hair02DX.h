@@ -2,6 +2,7 @@
 #include "HairScene.h"
 #include <cstdio>
 #include <numeric>
+#include <bit>
 namespace OASIS {
 struct Hair02DX {
     using BufferPtr=Microsoft::WRL::ComPtr<ID3D12Resource>;
@@ -10,11 +11,11 @@ struct Hair02DX {
         XMFLOAT4X4 vp[4],glove[2];
         XMFLOAT4 eye[4],translation,extent;
         XMUINT4 first,config,counts,landmarks;
-        XMFLOAT4 physics;
+        XMFLOAT4 physics,padBounds,ground;
     };
-    static_assert(sizeof(FrameData)==560);
+    static_assert(sizeof(FrameData)==592);
     struct Stats {bool valid=false;unsigned level{},weather{},length{};};
-    static constexpr unsigned points=38;
+    static constexpr unsigned points=38,eventCount=7;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
@@ -139,20 +140,20 @@ struct Hair02DX {
         vertexBuffer=immutable(dev,l,hands);source=immutable(dev,l,ids);
         rootBuffer=immutable(dev,l,layout->hair.roots);guideBuffer=immutable(dev,l,layout->hair.guides);
         auto writable=[&](UINT64 bytes){return buffer(dev,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);};
-        tree=writable(2ull*leafCount*32);triangles=writable(UINT64(numTriangles)*96);
+        tree=writable(2ull*leafCount*32);triangles=writable(UINT64(numTriangles)*64);
         motion=writable(layout->hair.guides.size()*points*32ull);
-        contacts=writable(4*sizeof(UINT));
+        contacts=writable(eventCount*sizeof(UINT));
         D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,12,0};
         if(log&&SUCCEEDED(q->GetTimestampFrequency(&freq))&&freq)dev->CreateQueryHeap(&query,IID_PPV_ARGS(&timestamps));
         for(unsigned i=0;i<3;i++){
             uniforms[i]=buffer(dev,(sizeof(FrameData)+255)&~size_t(255),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-            if(timestamps)times[i]=buffer(dev,4*sizeof(UINT64)+4*sizeof(UINT),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+            if(timestamps)times[i]=buffer(dev,4*sizeof(UINT64)+eventCount*sizeof(UINT),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
         }
     }
     void report(unsigned slot){
         auto s=samples[slot];if(!s.valid||!timestamps)return;
         UINT64 tick[4];void* mapped=nullptr;
-        UINT hits[4];
+        UINT hits[eventCount];
         D3D12_RANGE range{0,sizeof tick+sizeof hits},empty{0,0};
         check(times[slot]->Map(0,&range,&mapped),"Hair02 timestamps");
         std::memcpy(tick,mapped,sizeof tick);
@@ -161,8 +162,9 @@ struct Hair02DX {
         double k=1000./double(freq);
         if(log){
             auto& c=layout->hair.counts[s.level];
-            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u skin=%u glove=%u stick=%u slip=%u surface_ms=%.4f solve_ms=%.4f draw_ms=%.4f total_ms=%.4f\r\n",
-                s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,hits[0],hits[1],hits[2],hits[3],
+            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u skin=%u glove=%u stick=%u slip=%u floor=%u max_err_before_mm=%.6f max_err_after_mm=%.6f surface_ms=%.4f solve_ms=%.4f draw_ms=%.4f total_ms=%.4f\r\n",
+                s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,hits[0],hits[1],hits[2],hits[3],hits[4],
+                1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),
                 (tick[1]-tick[0])*k,(tick[2]-tick[1])*k,(tick[3]-tick[2])*k,(tick[3]-tick[0])*k);
         }
     }
@@ -198,8 +200,13 @@ struct Hair02DX {
         const unsigned level=Hair02::density.load(),style=Hair02::lengthMode.load();
         const unsigned weather=unsigned(Hair02::wind.load())+2u*unsigned(Hair02::rain.load());
         double dt=xr.input.time-lastTime;
-        const bool restart=lastTime<0||style!=previousLength;
+        const bool restart=Hair02::reset.exchange(false)||lastTime<0||style!=previousLength;
         if(restart||!xr.input.focused||dt<=0)dt=0;
+        dt=std::min(dt,Hair02::maxFrameTime);
+        const auto& pad=Hair02::pad;
+        const auto& street=Hair02::street;
+        data.padBounds={pad.x,pad.z,pad.width*.5f,pad.depth*.5f};
+        data.ground={pad.y+pad.height*.5f,street.y+street.height*.5f,street.width*.5f,street.depth*.5f};
         data.extent={float(c.dimensions.x),float(c.dimensions.y),float(dt),float(layout->hair.rim[0].y)};
         data.first.w=hands;
         data.config={unsigned(restart),previousHands,1u<<(29u+level),weather};
@@ -253,7 +260,7 @@ struct Hair02DX {
         if(timestamps){
             l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,4*slot,4,times[slot].Get(),0);
             transition(l,contacts.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
-            l->CopyBufferRegion(times[slot].Get(),4*sizeof(UINT64),contacts.Get(),0,4*sizeof(UINT));
+            l->CopyBufferRegion(times[slot].Get(),4*sizeof(UINT64),contacts.Get(),0,eventCount*sizeof(UINT));
             transition(l,contacts.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         }else order(l,contacts.Get());
     }

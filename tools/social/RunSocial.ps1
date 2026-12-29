@@ -11,22 +11,35 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara17.bin' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.rig'))) { throw 'Missing art/social/Lara17.rig' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.face'))) { throw 'Missing art/social/Lara17.face' }
-        Write-Host 'Lara 17 | LB/RB mode: ragdoll, freeze, walk. Left stick move, right stick look/steer | VR trigger pinch, grip hold | A outfit, B breath sound, RB+Back limits, D-pad L/R density and U/D length - tap Back for brows/visemes, RB+D-pad poses | X crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze, Back+Down reset - Back+Left wind - Back+Right wet'
+        Write-Host 'Lara 17 | LB from start enters Walk. LB/RB cycle modes. Left stick moves. Right stick looks. Hold horizontal stop to turn.'
+        Write-Host 'Walk | Hold right stick up for tiptoes. High diagonal turns on toes. Hold down for crouch, all fours, crawl. Up reverses.'
+        Write-Host 'Hair02 | D-pad L/R density, U/D length. Back+Left wind, Back+Right wet, Back+Down reset pose and hair. Tap Back for brows/visemes.'
+        Write-Host 'VR trigger pinch, grip hold | A outfit, B breath, RB+Back limits, RB+D-pad poses, X viewer crouch, Y capture, R3 fly, L3 drop, RB+L3 freeze'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
         Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | Where-Object { $_ -notlike 'xpbd *' } | ForEach-Object { Write-Host $_ }
         $samples = @{}
+        $peakBefore = @{}
+        $peakAfter = @{}
+        $culture = [Globalization.CultureInfo]::InvariantCulture
         foreach ($line in [System.IO.File]::ReadLines($env:OASIS_SOCIAL_GPU_LOG)) {
             if ($line -match '^xpbd .*roots=(\d+) .*style=(\d+) weather=(\d+) .*total_ms=([0-9.]+)') {
                 $key = "roots=$($Matches[1]) style=$($Matches[2]) weather=$($Matches[3])"
                 if (!$samples.ContainsKey($key)) { $samples[$key]=[System.Collections.Generic.List[double]]::new() }
-                $samples[$key].Add([double]::Parse($Matches[4],[Globalization.CultureInfo]::InvariantCulture))
+                $samples[$key].Add([double]::Parse($Matches[4],$culture))
+                if ($line -match 'max_err_before_mm=([0-9.]+) max_err_after_mm=([0-9.]+)') {
+                    $peakBefore[$key]=[Math]::Max([double]$peakBefore[$key],[double]::Parse($Matches[1],$culture))
+                    $peakAfter[$key]=[Math]::Max([double]$peakAfter[$key],[double]::Parse($Matches[2],$culture))
+                }
             }
         }
         foreach ($name in $samples.Keys) {
             $a=$samples[$name]
             $a.Sort()
-            Write-Host ("Hair02 {0} n={1} GPU ms median={2:F3} p95={3:F3}" -f $name,$a.Count,$a[[math]::Ceiling($a.Count/2)-1],$a[[math]::Ceiling($a.Count*0.95)-1])
+            Write-Host ("Hair02 {0} n={1} GPU ms median={2:F3} p95={3:F3} max={4:F3}" -f $name,$a.Count,$a[[math]::Ceiling($a.Count/2)-1],$a[[math]::Ceiling($a.Count*0.95)-1],$a[$a.Count-1])
+            if ($peakAfter.ContainsKey($name)) {
+                Write-Host ("Hair02 {0} max segment error mm before={1:F6} after={2:F6}" -f $name,$peakBefore[$name],$peakAfter[$name])
+            }
         }
         Write-Host "SOCIAL GPU exit=$code log=$env:OASIS_SOCIAL_GPU_LOG"
         exit $code

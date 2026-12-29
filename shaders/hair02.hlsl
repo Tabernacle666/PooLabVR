@@ -1,6 +1,6 @@
 struct RootH { uint3 v; uint guide; float u,w,diameter,drop; };
 struct SkinH {float3 p,n;float2 uv,uv1;};
-struct TriH {float4 a,b,c,pa,pb,pc;};
+struct TriH {float4 a,b,c,move;};
 struct NodeH {float3 p;uint contact;float3 velocity;float load;};
 struct BoxH {float4 lo,hi;};
 StructuredBuffer<SkinH> skinH:register(t0);
@@ -17,7 +17,7 @@ cbuffer FrameH:register(b0){
     row_major float4x4 vpH[4],gloveH[2];
     float4 eyeH[4],positionH,extentH;
     uint4 firstH,configH,countsH,landmarksH;
-    float4 physicsH;
+    float4 physicsH,padBoundsH,groundH;
 };
 cbuffer LayerH:register(b1){uint layerH;}
 float3 unitH(float3 v,float3 fallback){
@@ -33,8 +33,13 @@ float3 surfaceH(uint k,uint part){
 }
 [numthreads(64,1,1)]
 void HairFaces(uint3 id:SV_DispatchThreadID){
-    uint k=id.x;if(k<4)eventsH[k]=0;
+    uint k=id.x;if(k<7)eventsH[k]=0;
     if(k>=countsH.x)return;
+    // Sweep in a translating frame anchored to the scalp. The initial pose
+    // has no history. Slot zero is unused by the binary tree (root at one).
+    float3 drift=0;
+    if(configH.x==0)drift=rootH(guidesH[0])-storeH[0].p;
+    if(k==0){BoxH motion;motion.lo=motion.hi=float4(drift,0);boxH[0]=motion;}
     BoxH b;b.lo=3.402823466e+38F;b.hi=-b.lo;
     if(k<countsH.y){
         uint4 src=sourceH[k];
@@ -43,13 +48,16 @@ void HairFaces(uint3 id:SV_DispatchThreadID){
             TriH t;
             t.a=float4(surfaceH(src.x,src.w),src.w);t.b=float4(surfaceH(src.y,src.w),0);
             t.c=float4(surfaceH(src.z,src.w),0);
-            t.pa=t.a;t.pb=t.b;t.pc=t.c;
+            t.move=0;
             if(configH.x==0&&(src.w<3||(configH.y&bit)!=0)){
-                TriH old=triH[k];t.pa=old.a;t.pb=old.b;t.pc=old.c;
+                TriH old=triH[k];
+                t.move=((t.a-old.a)+(t.b-old.b)+(t.c-old.c))/3;
             }
             triH[k]=t;
-            b.lo=min(min(t.a,t.pa),min(min(t.b,t.pb),min(t.c,t.pc)));
-            b.hi=max(max(t.a,t.pa),max(max(t.b,t.pb),max(t.c,t.pc)));
+            // Use exactly the centroid displacement used by the narrow phase.
+            float4 relative=float4(drift-t.move.xyz,0);
+            b.lo=min(t.a,min(t.b,t.c))+min(relative,0);
+            b.hi=max(t.a,max(t.b,t.c))+max(relative,0);
         }
     }
     boxH[countsH.x+k]=b;
@@ -69,10 +77,18 @@ uint nextH(uint k){
 bool insideH(float3 p,float3 a,float3 b,float3 c,float3 n){
     return dot(cross(b-a,p-a),n)>=0&&dot(cross(c-b,p-b),n)>=0&&dot(cross(a-c,p-c),n)>=0;
 }
-struct ContactH {float3 n,move;float push;uint hand;};
+float floorH(float3 x){
+    if(all(abs(x.xz-padBoundsH.xy)<=padBoundsH.zw))return groundH.x;
+    return all(abs(x.xz)<=groundH.zw)?groundH.y:-3.402823466e+38F;
+}
+struct ContactH {float3 n,move;float push;uint eventId;};
 ContactH collideH(float3 past,float3 from,float3 x,float radius){
     ContactH h=(ContactH)0;
-    float3 lo=min(past,min(from,x))-radius,hi=max(past,max(from,x))+radius;
+    // Prefer time of entry to depth behind an infinite plane. A segment test
+    // catches crossings between samples when the point itself has not crossed.
+    float first=2;
+    float3 start=past+boxH[0].lo.xyz;
+    float3 lo=min(start,min(from,x))-radius,hi=max(start,max(from,x))+radius;
     uint k=1;
     [loop]while(k!=0){
         BoxH b=boxH[k];
@@ -80,27 +96,49 @@ ContactH collideH(float3 past,float3 from,float3 x,float radius){
         if(k<countsH.x){k*=2;continue;}
         TriH t=triH[k-countsH.x];k=nextH(k);
         float3 a=t.a.xyz,d=t.b.xyz,e=t.c.xyz;
-        float3 normal=unitH(cross(d-a,e-a),0);
-        if(!any(normal))continue;
-        float3 move=((a-t.pa.xyz)+(d-t.pb.xyz)+(e-t.pc.xyz))/3;
+        float3 winding=unitH(cross(d-a,e-a),0);
+        if(!any(winding))continue;
+        float3 move=t.move.xyz;
         float3 p=past+move;
-        if(t.a.w>=3&&dot(p-a,normal)<0)normal=-normal;
+        float3 normal=t.a.w>=3&&dot(p-a,winding)<0?-winding:winding;
         float depth=radius-dot(x-a,normal);
-        if(depth<=h.push)continue;
+        if(depth<=0)continue;
         float oldSide=dot(p-a,normal);
         float side=dot(from-a,normal);
-        bool hit=false;
+        float at=2;
         if(oldSide>=0){
             float f=max(oldSide-radius,0);
-            hit=insideH(lerp(p,x,f/(f+depth)),a,d,e,normal);
+            float time=f/(f+depth);
+            if(time<first&&insideH(lerp(p,x,time),a,d,e,winding))at=time;
         }
-        if(!hit&&side>=0){
+        if(at==2&&side>=0&&first>1){
             float f=max(side-radius,0);
-            hit=insideH(lerp(from,x,f/(f+depth)),a,d,e,normal);
+            float time=f/(f+depth);
+            if(1+time<first&&insideH(lerp(from,x,time),a,d,e,winding))at=1+time;
         }
-        if(hit){h.push=depth;h.n=normal;h.move=move;h.hand=t.a.w>=3?1u:0u;}
+        if(at<first){
+            first=at;h.push=depth;h.n=normal;h.move=move;h.eventId=t.a.w>=3?1u:0u;
+        }
+    }
+    float floorPush=floorH(x)+radius-x.y;
+    if(floorPush>0){
+        h.push=floorPush;h.n=float3(0,1,0);h.move=0;h.eventId=4;
     }
     return h;
+}
+// Closest point on the link sphere on the free side of the contact plane.
+// If the plane is unreachable, keep the link intact and point toward it.
+float3 limitH(float3 parent,float3 target,float ds,float3 n,float3 surface){
+    float3 u=unitH(target-parent,float3(0,-1,0));
+    float h=dot(surface-parent,n);
+    float cosN=dot(u,n);
+    if(ds*cosN<h){
+        float t=clamp(h/ds,-1.,1.);
+        float3 axis=abs(n.y)<abs(n.x)?float3(0,1,0):float3(1,0,0);
+        float3 along=unitH(cross(n,cross(u,n)),unitH(cross(n,axis),float3(0,0,1)));
+        u=n*t+along*sqrt(saturate(1-t*t));
+    }
+    return parent+ds*u;
 }
 uint packH(float3 v){
     uint3 bits=uint3(round(saturate(v*.5+.5)*1023));
@@ -111,7 +149,8 @@ float3 unpackH(uint packed){
 }
 #define HAIR_POINTS 38
 groupshared float3 positionsH[HAIR_POINTS];
-groupshared float3 beforeH[HAIR_POINTS];
+groupshared float3 previousRootH;
+groupshared float3 contactH[HAIR_POINTS];
 groupshared float3 bendsH[HAIR_POINTS];
 groupshared float lengthsH[HAIR_POINTS];
 [numthreads(HAIR_POINTS,1,1)]
@@ -158,8 +197,14 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         v=air+rel/(1+dt*drag*length(rel));
         x=prev+v*dt;
     }
+    if(j==0)previousRootH=prev;
+    GroupMemoryBarrierWithGroupSync();
+    // Carry only a displacement too large for the first link to absorb in
+    // one frame. Its kinematic component must not become rebound velocity.
+    float3 rootStep=root-previousRootH;
+    float3 carry=unitH(rootStep,0)*max(0.,length(rootStep)-ds);
+    x+=carry;
     positionsH[j]=j==0?root:x;
-    beforeH[j]=prev;
     lengthsH[j]=0;bendsH[j]=0;
     GroupMemoryBarrierWithGroupSync();
     ContactH block=(ContactH)0;
@@ -203,10 +248,11 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         }
     }
     float3 result=positionsH[j];
+    ContactH hit=(ContactH)0;
     NodeH next=(NodeH)0;
     if(j>0){
         float3 from=positionsH[j-1];
-        ContactH hit=collideH(beforeH[j],from,result,diameter*.5);
+        hit=collideH(prev,from,result,diameter*.5);
         if(hit.push>0||reaction>0){
             result+=hit.n*hit.push;
             if(hit.push==0)hit=block;
@@ -214,14 +260,58 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
             float3 relative=result-prev-hit.move;
             float3 slip=relative-hit.n*dot(relative,hit.n);
             float mu=dot(slip,result-from)>0?.14:.23;
-            result-=unitH(slip,0)*min(length(slip),mu*reaction);
-            InterlockedAdd(eventsH[hit.hand],1);
-            InterlockedAdd(eventsH[length(slip)<=mu*reaction?2:3],1);
-            next.contact=packH(hit.n);next.load=reaction;
+            // Numerical corrections are not sustained normal pressure. Use
+            // the incoming normal travel for the Coulomb friction budget.
+            float load=min(reaction,max(0.,dot(prev+hit.move-x,hit.n)));
+            result-=unitH(slip,0)*min(length(slip),mu*load);
+            InterlockedAdd(eventsH[hit.eventId],1);
+            InterlockedAdd(eventsH[length(slip)<=mu*load?2:3],1);
+            next.contact=packH(hit.n);next.load=load;
         }
     }
+    GroupMemoryBarrierWithGroupSync();
+    positionsH[j]=result;
+    contactH[j]=hit.n;
+    GroupMemoryBarrierWithGroupSync();
+    // A finite number of parallel XPBD sweeps does not guarantee arc length.
+    // Resolve each edge once, from the fixed root out, AFTER contact/friction.
+    if(j==0){
+        float3 parent=root,prior=root;
+        float before=0,after=0;
+        [loop]for(uint link=1;link<HAIR_POINTS;link++){
+            float3 target=positionsH[link];
+            before=max(before,abs(length(target-prior)-ds));
+            prior=target;
+            float3 fixedPos=limitH(parent,target,ds,contactH[link],target);
+            float floorY=floorH(fixedPos)+diameter*.5;
+            if(fixedPos.y<floorY){
+                fixedPos=limitH(parent,fixedPos,ds,float3(0,1,0),float3(0,floorY,0));
+                contactH[link]=float3(0,1,0);
+            }
+            after=max(after,abs(length(fixedPos-parent)-ds));
+            positionsH[link]=fixedPos;
+            parent=fixedPos;
+        }
+        InterlockedMax(eventsH[5],asuint(before));
+        InterlockedMax(eventsH[6],asuint(after));
+    }
+    GroupMemoryBarrierWithGroupSync();
+    result=positionsH[j];
     next.p=result;
-    next.velocity=dt>0?(result-prev)/dt:0;
+    if(j>0&&any(contactH[j]))next.contact=packH(contactH[j]);
+    if(dt>0&&j>0){
+        // Do not turn depenetration into an impulse. Only the incoming motion,
+        // scalp or moving surface can supply the speed for the following step.
+        float3 travel=result-prev-carry;
+        float3 wall=hit.move-carry;
+        if(any(contactH[j])){
+            float3 n=contactH[j];
+            travel-=n*dot(travel-wall,n);
+        }
+        float budget=max(length(x-prev-carry),length(rootStep-carry));
+        if(hit.push>0)budget=max(budget,length(wall));
+        next.velocity=unitH(travel,0)*(min(length(travel),budget)/dt);
+    }
     storeH[index]=next;
 }
 struct RasterH {float4 pos:SV_Position;float4 color:COLOR0;};

@@ -19,6 +19,11 @@ struct Layout {
     }
 };
 inline std::shared_ptr<Layout> model;
+// The render and hair passes use the same two walkable surfaces in the preview.
+struct Slab {float x,y,z,width,height,depth;};
+inline constexpr Slab street{0,.04f,0,80,.08f,80},pad{0,.12f,5.4f,10,.08f,5};
+inline constexpr double maxFrameTime=.05; // same clock as Review::Controls
+inline std::atomic_bool reset{false};
 inline std::atomic_uint density{1};
 inline std::atomic_uint lengthMode{1};
 inline std::atomic_bool wind{false},rain{false};

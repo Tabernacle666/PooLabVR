@@ -17,6 +17,7 @@ inline std::vector<Part> parts;
 inline std::vector<SceneNode> live;
 inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
+    Walk::beginSkin();
     auto hair=std::make_shared<Hair02::Layout>();
     Hair02::density=1;
     std::ifstream file(path,std::ios::binary);
@@ -104,6 +105,15 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 }else if(group<3){
                     hair->body[group]={uint32_t(m.ranges.size()),samples};
                     hair->add(group,points,idx);
+                    // Feet and palms are mirrored. Retain one side in joint space.
+                    if(group<2)for(unsigned k=0;k<nv;++k){
+                        const auto& w=skin[k].weights;
+                        const auto& joints=skin[k].joints;
+                        if(w.x<std::max({w.y,w.z,w.w}))continue;
+                        float thigh=joints.x==4?w.x:joints.y==4?w.y:joints.z==4?w.z:joints.w==4?w.w:0.f;
+                        auto v=points[k];
+                        Walk::sampleSkin({float(v.x),float(v.y),float(v.z)},joints.x,thigh);
+                    }
                     if(!group){
                         hair->hair.measure(points,idx,uint32_t(first));
                         hair->hair.populate(points,uint32_t(first));
@@ -160,12 +170,21 @@ struct Controls {
             }
             puppet.reset();pose=target=0;walking=true;
             walk.velocity.setZero();walk.weight=0;
+            walk.turnSpeed=walk.steerTime=walk.hold=0;
+            walk.edge=walk.steerEdge=0;walk.toePivot=false;
+            for(auto& c:walk.feet)c=Walk::Contact{};
+            for(auto& c:walk.knees)c=Walk::Contact{};
+            for(auto& c:walk.hands)c=Walk::Contact{};
+            walk.supportLift=0;
             return;
         }
         target=pose;
         if(!puppet){
             puppet=std::make_unique<Puppet>(pose);
             if(walking)puppet->adopt(lastBody);
+            else if(m==1&&pose==0){
+                Walk upright;upright.animate(XINPUT_GAMEPAD{},0,lastBody);puppet->adopt(lastBody);
+            }
         }
         walking=false;
         puppet->setLimits(limits);puppet->freeze(m==1);
@@ -204,6 +223,7 @@ struct Controls {
             if(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)Hair02::rain=!Hair02::rain.load();
             if(pressed&XINPUT_GAMEPAD_DPAD_DOWN){
                 puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
+                Hair02::reset=true;
             }
             if(pressed&15)backChord=true;
         }
@@ -246,7 +266,7 @@ struct Controls {
         mouth=locked;
     }
     void update(const FrameInput& input,const Grip* hands,double now){
-        const double dt=last<0?0:std::clamp(now-last,0.,.05);last=now;
+        const double dt=last<0?0:std::clamp(now-last,0.,Hair02::maxFrameTime);last=now;
         XINPUT_STATE state{};bool found=false;
         if(input.focused)for(DWORD i=0;i<XUSER_MAX_COUNT;i++)
             if(XInputGetState(i,&state)==ERROR_SUCCESS){found=true;break;}
@@ -414,7 +434,8 @@ struct Controls {
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
         J j={{"asset","Lara17"},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+             {"stance",walk.stance},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
+             {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",kit==6?"sapphire":kit==5?"denim":kit==4?"prune":kit==3?"noel":kit==2?"classic":"cotton"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         if(auto h=Hair02::model){

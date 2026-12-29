@@ -49,8 +49,9 @@ inline SceneData BuildStreet(){
     Review::parts.clear();
     if(!preview.empty()){
         // Flat, non-orbital scene. Fixed dusk with a single practical lamp.
-        b(asphalt,0,.04f,0,80,.08f,80);
-        b(concrete,0,.12f,5.4f,10,.08f,5.f);
+        auto slab=[&](uint32_t mat,Hair02::Slab r){b(mat,r.x,r.y,r.z,r.width,r.height,r.depth);};
+        slab(asphalt,Hair02::street);
+        slab(concrete,Hair02::pad);
     }else{
     // Local metric coordinates: road along X, north sidewalk and shelter at positive Z.
     b(grass,0,-.30f,0,54,.60f,44);
