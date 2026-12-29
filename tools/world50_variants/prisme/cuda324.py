@@ -14,6 +14,20 @@ def spans(vectors):
             out[d,i//16]=(nz[0]//16*16,(nz[-1]//16+1)*16)
     return out
 
+FFT_PATHS=(('columns','rows'),('columnsLocal','rowsLocal'),('columnsGather','rowsGather'))
+
+def select_fft(times,mismatch):
+    # Bit 0 reports a nonfinite value. Next, two bits per alternative:
+    # a column mismatch also invalidates the subsequent row comparison.
+    best=list(FFT_PATHS[0])
+    if mismatch&1:return tuple(best)
+    for i,path in enumerate(FFT_PATHS[1:]):
+        for axis,name in enumerate(path):
+            mask=(2 if axis==0 else 6)<<(2*i)
+            if not mismatch&mask and 0<times[name]<times[best[axis]]:
+                best[axis]=name
+    return tuple(best)
+
 def layout(capacity,count):
     # 1296 shapes = 81 groups of 16. Repartition the original scratch,
     # using divisors of 81 so that the graph has no ragged cohort.
@@ -63,7 +77,8 @@ class GPU:
                 self.size=self.alloc(4)
                 self.plan=self.upload(np.array([self.src.value,self.packed.value,self.size.value],dtype='<u8'))
                 return
-            for fn in ('startGrids','forwardX','forwardY','columns','rows','separated',
+            for fn in ('startGrids','forwardX','forwardY','checkFFT','separated',
+                       'columns','rows','columnsLocal','rowsLocal','columnsGather','rowsGather',
                        'candidates','finalists','commitWord','residual','adjust'):
                 ptr=P()
                 self.call('cuModuleGetFunction',c.byref(ptr),self.module,fn.encode())
@@ -76,6 +91,7 @@ class GPU:
             self.capacity=min(sms.value,((ROWS+143)//144)**2)
             self.buffers()
             self.iterations={}
+            self.axes=('columns','rows')
             self.up=self.capture(lambda:self.sweep(range(80)))
             self.down=self.capture(lambda:self.sweep(reversed(range(80))))
         except BaseException:
@@ -105,7 +121,12 @@ class GPU:
         from atoms import C,kernels
         from ajuste import tile
         n=self.capacity
-        roots=self.upload(np.exp((2j*np.pi/224)*np.arange(224)).astype('c8'))
+        table=np.exp((2j*np.pi/224)*np.arange(224)).astype('c8')
+        # Non-axis half-turns must be exact sign changes for the paired FFT.
+        pairs=np.arange(112)
+        pairs=pairs[(pairs!=0)&(pairs!=56)]
+        self.paired=np.array_equal(table[pairs],-table[pairs+112])
+        roots=self.upload(table)
         order=np.concatenate([np.arange(t,144,7) for t in range(7)])
         bank=self.alloc(1296*224*113*8)
         norm=self.alloc(1296*144*144*4)
@@ -137,7 +158,7 @@ class GPU:
         self.src=self.alloc(n*144*144*2)
         self.words=self.alloc(n*324)
         self.failure=self.alloc(n*4)
-        self.middle=self.alloc(n*2*581*144*8)
+        self.middle=self.alloc(max(n*2*581*144,16*144*(113+1))*8)
         # The order is the Plan ABI in correlation.cu. No host struct padding.
         plan=[roots,bank,norm,self.upload(np.concatenate(shapes).astype('<f8')),
               self.upload(np.vstack(vectors).astype('<f8')),self.upload(np.array(amps,'<f8')),
@@ -154,7 +175,9 @@ class GPU:
         args=[self.plan]
         if arg is not None:args.append(I(arg))
         params=(P*len(args))(*(c.addressof(a) for a in args))
-        self.call('cuLaunchKernel',self.functions[name],x,y,z,256,1,1,0,self.stream,params,None)
+        # Two warps stage 8 columns/rows and then run 7 x 8 register FFTs.
+        threads=64 if name in ('columnsLocal','rowsLocal') else 256
+        self.call('cuLaunchKernel',self.functions[name],x,y,z,threads,1,1,0,self.stream,params,None)
     def capture(self,record):
         graph=P()
         executable=P()
@@ -169,12 +192,63 @@ class GPU:
             self.call('cuGraphDestroy',graph)
         self.graphs.append(executable)
         return executable
+    def tune(self,witness,tick):
+        # One pursuit iteration, three implementations. Fill the actual device
+        # batch so an under-filled witness launch doesn't decide throughput.
+        n=self.capacity
+        self.copy(self.src,np.broadcast_to(witness,(n,144,144)))
+        self.launch('startGrids',n,arg=n)
+        self.launch('forwardX',18,n)
+        self.launch('forwardY',15,n)
+        paths=FFT_PATHS
+        times={name:0. for path in paths for name in path}
+        events=[]
+        try:
+            for _ in range(3*len(paths)):
+                event=P()
+                self.call('cuEventCreate',c.byref(event),0)
+                events.append(event)
+            # Warm all kernels. Check both alternatives against P4, never against each other.
+            for col,row in paths:
+                self.launch(col,15,n,16,0)
+                self.launch(row,18,n,16,0)
+            for group in range(81):
+                tick()
+                order=(0,2,1) if group%2 else (0,1,2)
+                for j,variant in enumerate(order):
+                    col,row=paths[variant]
+                    a,b,d=events[3*j:3*j+3]
+                    self.call('cuEventRecord',a,self.stream)
+                    self.launch(col,15,n,16,group)
+                    self.call('cuEventRecord',b,self.stream)
+                    self.launch(row,18,n,16,group)
+                    self.call('cuEventRecord',d,self.stream)
+                    self.launch('checkFFT',(16*144*114+255)//256,arg=group*3+variant)
+                self.call('cuEventRecord',self.completion,self.stream)
+                self.call('cuEventSynchronize',self.completion)
+                for j,variant in enumerate(order):
+                    for i,name in enumerate(paths[variant]):
+                        elapsed=c.c_float()
+                        self.call('cuEventElapsedTime',c.byref(elapsed),*events[3*j+i:3*j+i+2])
+                        times[name]+=elapsed.value
+            flags=np.empty(n,'<i4')
+            self.call('cuMemcpyDtoH_v2',P(flags.ctypes.data),self.failure,c.c_size_t(flags.nbytes))
+            mismatch=int(np.bitwise_or.reduce(flags))
+            if not self.paired:mismatch|=2
+            self.axes=select_fft(times,mismatch)
+            print('Prisme FFT',self.axes,'controle',mismatch,'ms',times,flush=True)
+        finally:
+            for event in events:self.cuda.cuEventDestroy_v2(event)
+    def original(self):
+        # Any graphs already captured refer to the previously selected names.
+        self.axes=('columns','rows')
+        self.iterations.clear()
     def search(self,n,step):
         self.launch('forwardX',18,n)
         self.launch('forwardY',15,n)
         for group in range(0,81,step):
-            self.launch('columns',15,n,16*step,group)
-            self.launch('rows',18,n,16*step,group)
+            self.launch(self.axes[0],15,n,16*step,group)
+            self.launch(self.axes[1],18,n,16*step,group)
         self.launch('separated',9,9*n,9,0)
         self.launch('separated',9,9*n,9,1)
         self.launch('candidates',90,n)

@@ -1,6 +1,7 @@
 """Prisme offline regression. No GPU required. Test packets stand in for the GPU."""
 from pathlib import Path
 import hashlib
+from unittest.mock import patch
 from concurrent.futures import Future
 import threading
 import os
@@ -21,6 +22,86 @@ import cuda324
 import search324
 import z3
 import numpy as np
+
+def fft_tests():
+    # Timing and equality are independent for the two axes. A mismatch
+    # on the first axis also invalidates the corresponding row comparison.
+    original,local,gather=cuda324.FFT_PATHS
+    cost=dict(columns=3,rows=3,columnsLocal=1,rowsLocal=2,columnsGather=2,rowsGather=1)
+    assert cuda324.select_fft(cost,0)==(local[0],gather[1])
+    assert cuda324.select_fft(cost,1)==original
+    assert cuda324.select_fft(cost,2)==gather
+    assert cuda324.select_fft(cost,8)==local
+    assert cuda324.select_fft(cost,4|16)==(local[0],original[1])
+    assert cuda324.select_fft(dict.fromkeys(cost,1),0)==original
+    # Exercise the real event / dispatch ordering without a driver.
+    import ctypes as ct
+    class Probe(cuda324.GPU):
+        def __init__(self):
+            self.capacity=36
+            self.stream,self.completion=None,object()
+            self.src=self.failure=None
+            self.cuda=self
+            self.paired=True
+            self.clock=0
+            self.checks=[]
+            self.graph=[]
+        def copy(self,dst,arr):
+            assert arr.shape==(36,144,144)
+        def call(self,name,*args):
+            if name=='cuEventRecord' and args[0]!=self.completion:args[0].stamp=self.clock
+            if name=='cuEventElapsedTime':
+                ptr,a,b=args
+                ptr._obj.value=b.stamp-a.stamp
+            if name=='cuMemcpyDtoH_v2':ct.memset(args[0],0,args[2].value)
+        def cuEventDestroy_v2(self,e):pass
+        def launch(self,name,x,y=1,z=1,arg=None):
+            self.clock+=cost.get(name,0)
+            if name=='checkFFT':self.checks.append(arg)
+            self.graph.append((name,x,y,z,arg))
+    g=Probe()
+    with patch('builtins.print'):
+        g.tune(search324.witness(),lambda:None)
+    assert sorted(g.checks)==list(range(3*81))
+    assert g.axes==(local[0],gather[1])
+    for count in range(1,g.capacity+1):
+        g.graph.clear()
+        lanes,step=cuda324.layout(g.capacity,count)
+        g.search(lanes,step)
+        body=g.graph[2:-5]
+        assert body==[(axis,x,lanes,16*step,j) for j in range(0,81,step)
+                      for axis,x in zip(g.axes,(15,18))]
+    class Retry:
+        axes=local
+        def __init__(self,ptx):pass
+        def tune(self,sample,tick):pass
+        def original(self):self.axes=original
+        def run(self,grids,tick):
+            return [search324.WITNESS if self.axes==original else bytes(324)]
+    with patch.object(search324,'GPU',Retry),patch('builtins.print'):
+        e=search324.Encoder(None)
+        e.open(lambda:None)
+        assert e.checked and e.device.axes==original
+        with patch.object(Retry,'run',return_value=[bytes(324)]):
+            e=search324.Encoder(None)
+            try:e.open(lambda:None)
+            except ArithmeticError:pass
+            else:raise AssertionError('invalid fallback passed the laboratory witness')
+            assert not e.checked
+
+def cuda_fft():
+    # Optional device test using the PTX staged by the normal World50 build.
+    gpu=cuda324.GPU(variant.ptx(base.CACHE))
+    try:
+        a=search324.witness()
+        data=[a,a.T.copy(),np.flipud(a).copy(),np.full_like(a,-23)][:gpu.capacity]
+        ref=gpu.run(data,lambda:None)
+        assert ref[0]==search324.WITNESS
+        for path in cuda324.FFT_PATHS[1:]:
+            gpu.iterations.clear()
+            gpu.axes=path
+            assert gpu.run(data,lambda:None)==ref,path
+    finally:gpu.close()
 
 def tests():
     for cap in range(1,257):
@@ -225,6 +306,10 @@ def run(root,packets):
     print('Prisme packing, locked recipe, partial reuse, restart, published reuse and CRC OK')
 
 if __name__=='__main__':
+    fft_tests()
+    if '--cuda' in sys.argv:
+        sys.argv.remove('--cuda')
+        cuda_fft()
     tests()
     packets=[Path(path).read_bytes() for path in sys.argv[1:]] or [search324.WITNESS]
     with TemporaryDirectory() as d:

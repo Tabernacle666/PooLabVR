@@ -49,7 +49,13 @@ class Encoder:
     def open(self,tick):
         self.device=GPU(self.ptx)
         tick()
-        packet,=self.device.run([witness()],tick)
+        sample=witness()
+        self.device.tune(sample,tick)
+        packet,=self.device.run([sample],tick)
+        if packet!=WITNESS and self.device.axes!=('columns','rows'):
+            print('Prisme FFT : reprise du témoin sur les noyaux originaux',flush=True)
+            self.device.original()
+            packet,=self.device.run([sample],tick)
         if packet!=WITNESS:
             if len(packet)!=len(WITNESS):
                 raise ArithmeticError(f'Témoin CUDA de Prisme incomplet ({len(packet)} octets).')

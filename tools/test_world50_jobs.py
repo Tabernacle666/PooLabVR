@@ -90,15 +90,32 @@ def handoff(root):
     previous.mkdir(parents=True)
     original.mkdir(parents=True)
     (cache/'world50.gpu').touch()
+    parallel=dict(old,tree=j.PARALLEL_P4,continues=j.ORIGINAL_P4)
+    live,_,running=j.locations(cache,parallel)
+    assert live==original
+    running.touch()
+    running.with_suffix('.status').touch()
     pending.touch()
     r4pending.touch()
     saved=[original/name for name in ('recipe.zip','output.part','degree.part','prisme.source','paused')]
     saved.append(previous/'output.part')
     for f in saved:f.write_bytes(f.name.encode())
     j.cancel_retired(root,cache)
-    assert pending.exists() and not r4pending.exists()
+    assert running.exists() and pending.exists() and not r4pending.exists()
     assert j.retired('prisme',j.ORIGINAL_P4) and j.retired('courbes324',j.CURRENT_R4)
+    assert j.retired('prisme',j.PARALLEL_P4)
+    # A worker for the previous executable locks the original directory.
+    # Simulate the failed stop without terminating any real process.
+    with s.owner(original,'worker') as acquired,patch.object(j,'stop_old_window'):
+        assert acquired
+        pending.unlink()
+        try:j.plan(root,cache)
+        except ValueError:pass
+        else:raise AssertionError('handoff ignored the shared worker lock')
+        assert running.exists()
+    pending.touch()
     j.plan(root,cache)
+    assert not running.exists() and not running.with_suffix('.status').exists()
     assert not pending.exists() and not r4pending.exists()
     item,=j.history(root)
     job,path,ticket=j.locations(cache,item)

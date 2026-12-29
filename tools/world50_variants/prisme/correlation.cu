@@ -15,11 +15,16 @@ __device__ __forceinline__ C butterfly(C a,int lane,const C *roots){
     }
     return a;
 }
+// Gather reads each 32-value segment in bit-reversed lane order. This
+// removes 14 warp exchanges without touching the arithmetic or table.
+template<bool gather=false>
 __device__ __forceinline__ void inverse(C *v,int lane,const C *roots) {
     const int r=__brev((unsigned)lane)>>27;
-    #pragma unroll
-    for(int j=0;j<7;j++)
-        v[j]=make_float2(__shfl_sync(0xffffffff,v[j].x,r),__shfl_sync(0xffffffff,v[j].y,r));
+    if constexpr(!gather){
+        #pragma unroll
+        for(int j=0;j<7;j++)
+            v[j]=make_float2(__shfl_sync(0xffffffff,v[j].x,r),__shfl_sync(0xffffffff,v[j].y,r));
+    }
     C even[3],odd[3];
     #pragma unroll
     for(int j=0;j<3;j++){
@@ -216,7 +221,8 @@ __device__ __forceinline__ void dirty(State s,Rect box,int& lo,int& hi){
     lo=larger(0,s.lo-box.y-box.h+1);
     hi=smaller(N,s.hi-box.y);
 }
-extern "C" __global__ void columns(const Plan *plan,int group){
+template<bool gather>
+__device__ __forceinline__ void columnsWarp(const Plan *plan,int group){
     const Plan& p=*plan;
     __shared__ C tile[8][145];
     int b=blockIdx.y,k=group*16+blockIdx.z,warp=threadIdx.x/32,lane=threadIdx.x%32;
@@ -229,10 +235,10 @@ extern "C" __global__ void columns(const Plan *plan,int group){
         C v[7];
         #pragma unroll
         for(int j=0;j<7;j++){
-            int i=x*224+32*j+lane;
+            int i=x*224+32*j+(gather?int(__brev((unsigned)lane)>>27):lane);
             v[j]=product(p.bank[k*113*224+i],p.signal[b*113*224+i]);
         }
-        inverse(v,lane,p.roots);
+        inverse<gather>(v,lane,p.roots);
         #pragma unroll
         for(int t=0;t<7;t++)if(7*lane+t<N)tile[warp][7*lane+t]=v[t];
     }
@@ -242,7 +248,190 @@ extern "C" __global__ void columns(const Plan *plan,int group){
         for(int y=lo+threadIdx.x/8;y<hi;y+=32)
             p.tmp[((b*gridDim.z+blockIdx.z)*N+y)*113+base+col]=tile[col][y];
 }
-extern "C" __global__ void rows(const Plan *plan,int group){
+extern "C" __global__ void columns(const Plan *p,int group){columnsWarp<false>(p,group);}
+extern "C" __global__ void columnsGather(const Plan *p,int group){columnsWarp<true>(p,group);}
+// Keep the P4 7 x 32 factorization, coefficient bits and evaluation order.
+// Split at the permutation instead of shuffling 224 complex samples through
+// five warp butterflies. Each thread finishes one independent 32-point FFT.
+// The original warp path stays available for verification and selection.
+__device__ __forceinline__ void radixSeven(C *v,int r,const C *roots){
+    C even[3],odd[3];
+    #pragma unroll
+    for(int j=0;j<3;j++){
+        even[j]=add(v[j+1],v[6-j]);
+        odd[j]=sub(v[j+1],v[6-j]);
+    }
+    C dc=v[0];
+    v[0]=add(add(dc,even[0]),add(even[1],even[2]));
+    #pragma unroll
+    for(int t=1;t<=3;t++){
+        C a=dc,b=make_float2(0,0);
+        #pragma unroll
+        for(int j=0;j<3;j++){
+            C w=roots[32*(((j+1)*t)%7)];
+            a.x+=w.x*even[j].x; a.y+=w.x*even[j].y;
+            b.x-=w.y*odd[j].y; b.y+=w.y*odd[j].x;
+        }
+        v[t]=product(add(a,b),roots[r*t]);
+        v[7-t]=product(sub(a,b),roots[r*(7-t)]);
+    }
+}
+
+// Match NVRTC's P4 product even when a multiply becomes a common
+// subexpression across both arms of the butterfly.
+__device__ __forceinline__ C rotateP4(C z,C w){
+    return make_float2(__fsub_rn(__fmul_rn(z.x,w.x),__fmul_rn(z.y,w.y)),
+                       __fmaf_rn(z.y,w.x,__fmul_rn(z.x,w.y)));
+}
+template<int span>
+__device__ __forceinline__ void stage32(C *v,const C *roots){
+    #pragma unroll
+    for(int base=0;base<32;base+=2*span){
+        #pragma unroll
+        for(int j=0;j<span;j++){
+            const int i=j*(112/span);
+            C a=v[base+j],b=v[base+j+span],t=rotateP4(b,roots[i]);
+            v[base+j]=add(a,t);
+            // At the axes the original table contains small nonzero
+            // sine/cosine values. Never replace those by mathematical zero.
+            v[base+j+span]=(i==0||i==56)?add(a,rotateP4(b,roots[i+112])):sub(a,t);
+        }
+    }
+}
+__device__ __forceinline__ void firstFour(C *v,const C* src,const C* roots){
+    #pragma unroll
+    for(int i=0;i<32;i++)v[i]=src[__brev((unsigned)i)>>27];
+    stage32<1>(v,roots);
+    stage32<2>(v,roots);
+    stage32<4>(v,roots);
+    stage32<8>(v,roots);
+}
+
+__device__ __forceinline__ void finishColumn(const C* src,const C* roots,
+                                             C *out,int digit,int lo,int hi){
+    C v[32];
+    firstFour(v,src,roots);
+    // Output y and y+112 share a product. No consumer reads y>=144
+    // or a clean row. Do not compute or store such outputs.
+    #pragma unroll
+    for(int j=0;j<16;j++){
+        int y=7*j+digit;
+        bool low=y>=lo&&y<hi, high=y+112>=lo&&y+112<hi;
+        if(!low&&!high)continue;
+        C a=v[j],b=v[j+16],t=rotateP4(b,roots[7*j]);
+        if(low)out[113*y]=add(a,t);
+        if(high)out[113*(y+112)]=(j==0||j==8)?
+            add(a,rotateP4(b,roots[7*j+112])):sub(a,t);
+    }
+}
+extern "C" __global__ void columnsLocal(const Plan *plan,int group){
+    const Plan& p=*plan;
+    // Pad by one complex number to transpose without shared bank conflicts.
+    __shared__ C tile[7][8][33];
+    int b=blockIdx.y,k=group*16+blockIdx.z,tid=threadIdx.x;
+    State s=p.state[b];
+    if(s.done)return;
+    int lo,hi;
+    dirty(s,p.rect[k],lo,hi);
+    int base=blockIdx.x*8,r=tid%32;
+    #pragma unroll 1
+    for(int col=tid/32;col<8;col+=blockDim.x/32){
+        int x=base+col;
+        if(x>=113)break;
+        C v[7];
+        #pragma unroll
+        for(int j=0;j<7;j++){
+            int i=x*224+32*j+r;
+            v[j]=product(p.bank[k*113*224+i],p.signal[b*113*224+i]);
+        }
+        radixSeven(v,r,p.roots);
+        #pragma unroll
+        for(int j=0;j<7;j++)tile[j][col][r]=v[j];
+    }
+    __syncthreads();
+    int digit=tid/8,col=tid%8,x=base+col;
+    if(digit>=7||x>=113)return;
+    C* out=p.tmp+((b*gridDim.z+blockIdx.z)*N)*113+x;
+    finishColumn(tile[digit][col],p.roots,out,digit,lo,hi);
+}
+
+// Same split for the second axis. Only the real part of the final
+// butterfly feeds the norm. Keep the original first-x tie rule.
+__device__ __forceinline__ void offer(Peak& best,float a,int x,int *fail){
+    if(!isfinite(a))atomicExch(fail,1);
+    if(fabsf(a)>fabsf(best.v)||(fabsf(a)==fabsf(best.v)&&x<best.pos))best={a,x};
+}
+__device__ __forceinline__ float realPart(C z,C w){
+    return __fsub_rn(__fmul_rn(z.x,w.x),__fmul_rn(z.y,w.y));
+}
+__device__ __forceinline__ Peak finishRow(const C *src,const C *roots,
+                                         const float *weight,int digit,int *fail){
+    C v[32];
+    firstFour(v,src,roots);
+    Peak best={0.f,N};
+    #pragma unroll
+    for(int j=0;j<16;j++){
+        int x=7*j+digit;
+        C a=v[j],b=v[j+16];
+        float t=realPart(b,roots[7*j]);
+        offer(best,(a.x+t)*(1.f/(224*224))*weight[j],x,fail);
+        if(x+112<N){
+            float h=j==0?a.x+realPart(b,roots[112]):a.x-t;
+            offer(best,h*(1.f/(224*224))*weight[j+16],x+112,fail);
+        }
+    }
+    return best;
+}
+extern "C" __global__ void rowsLocal(const Plan *plan,int group){
+    const Plan& p=*plan;
+    __shared__ C tile[8][7][33];
+    __shared__ float weights[8][7][21];
+    __shared__ Peak peaks[7][8];
+    int b=blockIdx.y,k=group*16+blockIdx.z,tid=threadIdx.x;
+    State s=p.state[b];
+    if(s.done)return;
+    int lo,hi;
+    dirty(s,p.rect[k],lo,hi);
+    int base=lo+blockIdx.x*8,r=tid%32;
+    if(base>=hi)return;
+    #pragma unroll 1
+    for(int row=tid/32;row<8;row+=blockDim.x/32){
+        int y=base+row;
+        if(y>=hi)break;
+        C v[7];
+        #pragma unroll
+        for(int t=0;t<7;t++){
+            int j=t*32+r;
+            C a=p.tmp[((b*gridDim.z+blockIdx.z)*N+y)*113+(j>112?224-j:j)];
+            if(j>112)a.y=-a.y;
+            if(j==0||j==112)a.y=0;
+            v[t]=a;
+        }
+        radixSeven(v,r,p.roots);
+        #pragma unroll
+        for(int j=0;j<7;j++){
+            tile[row][j][r]=v[j];
+            if(7*r+j<N)weights[row][j][r]=p.norm[(k*N+y)*N+j*20+smaller(j,4)+r];
+        }
+    }
+    __syncthreads();
+    int digit=tid%7,row=tid/7;
+    if(row<8&&base+row<hi)
+        peaks[digit][row]=finishRow(tile[row][digit],p.roots,weights[row][digit],digit,p.failure+b);
+    __syncthreads();
+    if(tid<8&&base+tid<hi){
+        Peak best=peaks[0][tid];
+        #pragma unroll
+        for(int j=1;j<7;j++){
+            Peak a=peaks[j][tid];
+            offer(best,a.v,a.pos,p.failure+b);
+        }
+        int y=base+tid;
+        p.peaks[(b*K+k)*N+y]={best.v,y*N+best.pos};
+    }
+}
+template<bool gather>
+__device__ __forceinline__ void rowsWarp(const Plan *plan,int group){
     const Plan& p=*plan;
     int b=blockIdx.y,k=group*16+blockIdx.z,lane=threadIdx.x%32;
     State s=p.state[b];
@@ -254,13 +443,13 @@ extern "C" __global__ void rows(const Plan *plan,int group){
     C v[7];
     #pragma unroll
     for(int t=0;t<7;t++){
-        int j=t*32+lane;
+        int j=t*32+(gather?int(__brev((unsigned)lane)>>27):lane);
         C a=p.tmp[((b*gridDim.z+blockIdx.z)*N+y)*113+(j>112?224-j:j)];
         if(j>112)a.y=-a.y;
         if(j==0||j==112)a.y=0;
         v[t]=a;
     }
-    inverse(v,lane,p.roots);
+    inverse<gather>(v,lane,p.roots);
     float best=0;
     int xbest=N;
     #pragma unroll
@@ -278,6 +467,8 @@ extern "C" __global__ void rows(const Plan *plan,int group){
     }
     if(!lane)p.peaks[(b*K+k)*N+y]={best,y*N+xbest};
 }
+extern "C" __global__ void rows(const Plan *p,int group){rowsWarp<false>(p,group);}
+extern "C" __global__ void rowsGather(const Plan *p,int group){rowsWarp<true>(p,group);}
 // First pass retains the full FP64 dot, in ascending sample order. A changed
 // rectangle affects (F @ r)[y,x] only for a touched x and intersecting F[y].
 // In pass two the x condition becomes intersection with F[x]. Step zero
@@ -730,4 +921,24 @@ extern "C" __global__ void packDegree(const PackPlan* plan,int count){
         while(bits>=8){*tail++=Byte(pending);pending>>=8;bits-=8;}
     }
     if(bits)*tail=Byte(pending);
+}
+
+// Startup only. The separable passes are idle, so their scratch can hold
+// the first grid's 16 column tiles and 16 sets of peak values + positions.
+// Compare the bits, including signed zeros, before permitting either path.
+extern "C" __global__ void checkFFT(const Plan *plan,int slot){
+    const Plan& p=*plan;
+    constexpr int cols=16*N*113, size=cols+16*N;
+    int i=blockIdx.x*blockDim.x+threadIdx.x;
+    if(i>=size)return;
+    using Bits=unsigned long long;
+    int group=slot/3,variant=slot%3;
+    Bits* ref=reinterpret_cast<Bits*>(p.middle);
+    Bits* actual=i<cols?reinterpret_cast<Bits*>(p.tmp)+i:
+        reinterpret_cast<Bits*>(p.peaks+group*16*N)+(i-cols);
+    Bits value=*actual;
+    // A missing store must not pass by inheriting the preceding FFT.
+    *actual=~Bits(0);
+    if(!variant)ref[i]=value;
+    else if(value!=ref[i])atomicOr(p.failure,(i<cols?2:4)<<(2*(variant-1)));
 }

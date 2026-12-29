@@ -60,9 +60,11 @@ FULL_SCAN_COURBES='ccdc8efcd8a187ff8099b9ba8fec8badce579843'
 CURRENT_R4='d84c012519c44635ed4bfa9e04a128ce2fe1746d'
 ORIGINAL_P4='1e7e25af79b46ff431094178831d618573cf79ba'
 
+PARALLEL_P4='a6c3b4fc9094eb29c73ac132f1e804fb02872e10'
+
 def retired(name,tree):
     return ((name=='strates' and tree==RETIRED_STRATES) or name=='snake' or (name=='cables' and tree==RETIRED_C1) or
-            (name=='prisme' and tree==ORIGINAL_P4) or
+            (name=='prisme' and tree in (ORIGINAL_P4,PARALLEL_P4)) or
             (name=='courbes324' and tree in (OLD_COURBES,PRE_GRAPH_COURBES,TRANSPOSED_COURBES,
                                             FULL_SCAN_COURBES,CURRENT_R4)))
 
@@ -97,20 +99,35 @@ Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" 
 
 def cancel_retired(root,cache,handoff=False):
     # Only the old tickets and their UI flags. Never touch terrain or checkpoints.
+    obsolete={}
     for ticket in list(cache.glob('variant-*.pending')):
         match=re.fullmatch(r'variant-([a-z0-9_-]+)-([0-9a-f]{40})\.pending',ticket.name)
         if not match or match[1] not in ('snake','courbes324','strates','prisme') or not retired(*match.groups()):continue
         # Leave the old P4 worker computing until the replacement has built
         # and its libraries and recipe are on disk. No checkpoint copy.
         if match[1]=='prisme' and not handoff:continue
-        job=cache/'jobs'/match[1]/match[2]
-        if job.is_dir():
-            with base.owner(job,'worker') as idle:
-                if not idle and os.name=='nt':stop_old_window(root,ticket)
-            with base.owner(job,'worker') as stopped:
-                base.require(stopped,'Ancienne génération encore active : '+ticket.name)
-        ticket.unlink(missing_ok=True)
-        ticket.with_suffix('.status').unlink(missing_ok=True)
+        # The parallel recipe has its own ticket, but the live lock,
+        # partial packets and pause flag still belong to the original slot.
+        slot=ORIGINAL_P4 if match[1]=='prisme' else match[2]
+        job=cache/'jobs'/match[1]/slot
+        obsolete.setdefault(job,[]).append(ticket)
+    for job,tickets in obsolete.items():
+        def remove_tickets():
+            for ticket in tickets:
+                ticket.unlink(missing_ok=True)
+                ticket.with_suffix('.status').unlink(missing_ok=True)
+        if not job.is_dir():
+            remove_tickets()
+            continue
+        with base.owner(job,'worker') as idle:
+            if idle:
+                remove_tickets()
+                continue
+        if os.name=='nt':
+            for ticket in tickets:stop_old_window(root,ticket)
+        with base.owner(job,'worker') as stopped:
+            base.require(stopped,'Ancienne génération encore active : '+job.name)
+            remove_tickets()
 
 def history(root,problems=None):
     """One recipe per distinct Git tree, including commits skipped between builds."""
@@ -306,7 +323,7 @@ def run(root,cache,item):
                 base.publish(job/'error.log',traceback.format_exc())
                 raise
         label=item['team']+' '+item.get('continues',item['tree'])[:6]
-        if 'continues' in item:label+=' · parallèle'
+        if 'continues' in item:label+=' · FFT colonnes'
         return SpatialWindow(job,work,label,str(result)).run()
 
 def launch(cache,*args):
