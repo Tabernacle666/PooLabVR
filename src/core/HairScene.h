@@ -12,6 +12,7 @@ struct Layout {
     Scalp hair;
     float mass{};
     std::vector<Item> items;
+    std::array<std::vector<float>,3> chest; // rig's soft-tissue channel, by skin block
     Region body[3]{};
     std::array<unsigned,3> sizes{};
     Wardrobe wardrobe;

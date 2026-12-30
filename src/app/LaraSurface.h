@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 namespace OASIS::Social::Review {
-enum Fabric { Skin, Knit, Strand, Iris, Plain };
+enum Fabric { Skin, Knit, Strand, Iris, Denim, Satin, Plain };
 // Linear detail maps. Coordinates use the undeformed reference sample of each part.
 struct Surfaces {
     uint32_t maps[Plain][2]{};
@@ -20,6 +20,8 @@ struct Surfaces {
             float r=noise(x,y),grain=noise(x/4,y/4);
             switch(kind){
             case Skin:return .11f*r+.034f*grain;
+            case Denim:return (std::cos(u+3*v)+r)/4; // 3:1 twill
+            case Satin:return (std::sin(4*u+v)+r)/8; // 4:1 float
             case Knit:{
                 float loop=u+.98f*std::cos(v)+.16f*std::sin(.25f*v);
                 return .21f*std::sin(loop)+.068f*std::cos(2*v-loop)+.046f*std::sin(3*loop+v)+.068f*r+.025f*grain;
@@ -67,6 +69,13 @@ struct Surfaces {
         }
         return t;
     }
+    int textile(SceneData& scene,AssetMaterial& m,const std::string& name){
+        int kind=name=="denim"?Denim:name=="satin"?Satin:Knit;
+        m.colorRoughness.w=kind==Satin?.34f:.8f;
+        m.unlit=63;
+        bind(scene,m,kind);
+        return kind;
+    }
     int apply(SceneData& scene,AssetMaterial& m,const uint8_t* c){
         unsigned rgb=(unsigned(c[0])<<16)|(unsigned(c[1])<<8)|c[2];
         int k=Plain;
@@ -85,17 +94,18 @@ struct Surfaces {
         case 0x090603:m.colorRoughness.w=.093f;m.opticalLayers.x=.79f;break;
         }
         if(k==Knit)m.unlit=63;
-        if(k!=Plain){
+        if(k!=Plain)bind(scene,m,k);
+        return k;
+    }
+    void bind(SceneData& scene,AssetMaterial& m,int k){
             for(int i=0;i<2;i++)if(!maps[k][i]){
                 scene.textures.push_back(tile(k,i!=0));maps[k][i]=uint32_t(scene.textures.size());
             }
             m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=k==Skin?.53f:k==Strand?.59f:.93f;if(k==Iris)m.normal=Invalid;
-        }
-        return k;
     }
     static XMFLOAT2 uv(int k,XMFLOAT3 p){
         if(k==Iris)return {.5f+(std::abs(p.x)-.031f)*29.f,.5f+(p.y-1.69385f)*29.f};
-        float f=k==Skin?5.f:k==Strand?15.f:k==Knit?9.f:6.f;
+        float f=k==Skin?5.f:k==Strand?15.f:(k==Knit||k==Denim||k==Satin)?9.f:6.f;
         return {f*(p.x+.63f*p.z),f*(p.y-.38f*p.z)};
     }
 };

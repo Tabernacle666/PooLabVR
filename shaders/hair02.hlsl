@@ -8,7 +8,7 @@ struct BoxH {float4 lo,hi;};
 struct Pattern {uint4 bind;float3 offset;float w;float3 initial;float radius;};
 struct Row {uint4 ids;float4 u,v;};
 struct Particle {float3 p;float w;float3 v;float radius;float3 old;float spare;};
-struct Patch {float mass,k,damping;uint part;};
+struct Patch {float mass,k,damping;uint part;float chest;};
 StructuredBuffer<SkinH> rendered:register(t0);
 StructuredBuffer<float3> handsH:register(t1);
 StructuredBuffer<uint4> sourceH:register(t2);
@@ -21,7 +21,7 @@ StructuredBuffer<uint> batches:register(t8);
 StructuredBuffer<Patch> patches:register(t9);
 StructuredBuffer<uint> adjacency:register(t10);
 StructuredBuffer<uint4> population:register(t11);
-struct ClothFace {uint3 ids;uint draw;float3 rest;uint row;};
+struct ClothFace {uint3 ids;uint draw,rim;float plies;uint part,row;};
 StructuredBuffer<ClothFace> clothFaces:register(t12);
 RWStructuredBuffer<BoxH> boxH:register(u0);
 RWStructuredBuffer<TriH> triH:register(u1);
@@ -42,8 +42,9 @@ cbuffer FrameH:register(b0){
     uint4 bases; // first compact vertex for each skin part, skin count
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
     float4 tensor; // C11,C12,C22,C33
-    float4 control; // index triggers, views, detail
-    float4 failure; // widthwise and lengthwise engineering strain limits
+    float4 bottomTensor;
+    float4 control; // index triggers, views, spare
+    float4 failure; // critical tensile work per area of each piece, J/m²
 };
 cbuffer Pass:register(b1){uint layerH,passH;}
 #define HAIR_POINTS 38
@@ -83,7 +84,7 @@ void addForce(uint i,float3 impulse){
 float3 forceAt(uint i){return asfloat(uint3(reaction[3*i],reaction[3*i+1],reaction[3*i+2]));}
 [numthreads(64,1,1)]
 void PredictSkin(uint i:SV_DispatchThreadID){
-    if(i<15)eventsH[i]=0;
+    if(i<16)eventsH[i]=0;
     if(i<4)drawList[i]=i==0?HAIR_POINTS*2:0;
     if(i>=bases.w)return;
     clearForce(i);
@@ -97,6 +98,9 @@ void PredictSkin(uint i:SV_DispatchThreadID){
     // Eliminate the implicit skin spring in the effective contact mass.
     if(dt>0&&m.mass>0){
         b.w=rcp(m.mass+dt*(m.damping+dt*m.k));
+        // The chest channel carries its share of gravity under physical
+        // garments. Support comes back through the same triangle impulses.
+        if(fabricH.y)b.v.y-=dt*physicsH.y*m.chest;
         b.v=(m.mass*b.v-dt*m.k*b.p)*b.w;
         b.p+=dt*b.v;
     }else b.w=0;
@@ -142,13 +146,17 @@ void HairFaces(uint k:SV_DispatchThreadID){
         if(textile){
             ClothFace face=clothFaces[k];
             src=uint4(face.ids,5);
-            if(failure.x>0&&!clothTree.z&&!broken(face.draw)){
+            if(failure[face.part]>0&&!clothTree.z&&!broken(face.draw)){
                 // Material axes of the rest pattern. Evaluate only after
                 // the last contact step, never on the donning envelope.
                 Row row=rows[face.row];
                 float3 a=cloth[src.x].p,ab=cloth[src.y].p-a,ac=cloth[src.z].p-a;
-                float2 stretch=float2(length(ab*row.u.y+ac*row.u.z),length(ab*row.v.y+ac*row.v.z));
-                if(any(stretch>1+failure.xy))reaction[damageIndex(face.draw)]=1;
+                float3 u=ab*row.u.y+ac*row.u.z,v=ab*row.v.y+ac*row.v.z;
+                float2 strain=max(0,float2(length(u),length(v))-1);
+                float4 C=face.part?bottomTensor:tensor;
+                float work=.5*face.plies*dot(strain,C.xz*strain+
+                                             C.y*strain.yx);
+                if(row.u.w>0&&work>=failure[face.part])reaction[damageIndex(face.draw)]=1;
             }
             if(broken(face.draw)){
                 boxH[2*countsH.x+size+k]=b;
@@ -323,7 +331,8 @@ void FibreContacts(uint i:SV_DispatchThreadID){
     float3 from=i%HAIR_POINTS==1?rootH(r):predictGuide(storeH[i-1],r.diameter,rho,extentH.z);
     Contacts hits=(Contacts)0;
     if(!population[guide][firstbithigh(configH.z)-29])return;
-    hits.skin.depth=-asfloat(r.guide);
+    // The post-solve skin projection handles follower clearance. Sweeping
+    // the guide radius here keeps large bundles out of the narrow phase.
     queryH(hits,false,old.p,from,x,r.diameter*.5,float2(0,1),~0u);
     guideHit[i]=hits.skin;
     if(firstH.w&24)guideHit[i+countsH.z*HAIR_POINTS]=hits.glove;
@@ -563,7 +572,85 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         if(j==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(next.p-prev)));
     }
     storeH[index]=next;
+    if(j)guideHit[index].move=prev; // the pre-solve contact is consumed
 }
+// Closest point on a finite oriented triangle. Prefer the face normal on
+// its interior and the outward radial direction on its Voronoi edges.
+float3 closestSkin(float3 p,float3 a,float3 b,float3 c,float3 N){
+    float3 bc=barycentric(p,a,b,c,N);
+    if(all(bc>=0))return bc;
+    float3 ex=float3(1,0,0),ey=float3(0,1,0),ez=float3(0,0,1);
+    float3 ab=edgeBary(p,a,b,ex,ey),bcEdge=edgeBary(p,b,c,ey,ez),ca=edgeBary(p,c,a,ez,ex);
+    float3 u=p-a-(b-a)*ab.y,v=p-b-(c-b)*bcEdge.z,w=p-c-(a-c)*ca.x;
+    float du=dot(u,u),dv=dot(v,v),dw=dot(w,w);
+    return du<dv&&du<dw?ab:dv<dw?bcEdge:ca;
+}
+float boxDistance2(float3 p,BoxH box){
+    float3 d=max(0,max(box.lo.xyz-p,p-box.hi.xyz));
+    return dot(d,d);
+}
+// After longitudinal and bending corrections the guide can lie behind
+// another triangle. Recompute the finite surface and follower clearance
+// here. This is a position repair, never a second contact impulse.
+[numthreads(64,1,1)]
+void HairProject(uint i:SV_DispatchThreadID){
+    if(i>=countsH.z*HAIR_POINTS||i%HAIR_POINTS==0)return;
+    RootH r=guidesH[i/HAIR_POINTS];
+    NodeH s=storeH[i];
+    float3 p=s.p;
+    float radius=.5*r.diameter;
+    float reach=asfloat(r.guide)+radius;
+    // At reset there is no previous exterior sample. The follicle gives
+    // an upper bound on distance to the skin. Otherwise use the swept
+    // support and displacement since the last accepted position.
+    float3 ref=configH.x?rootH(r):guideHit[i].move;
+    float bound=max(reach,length(p-ref)+radius);
+    float best=bound*bound;
+    float3 closest=0,normal=0,move=0;
+    // Near child first. One pending-sibling bit per depth replaces a stack.
+    uint k=1,pending=0;
+    [loop]while(k){
+        if(boxDistance2(p,boxH[k])<=best){
+            if(k<countsH.x){
+                float left=boxDistance2(p,boxH[2*k]),right=boxDistance2(p,boxH[2*k+1]);
+                if(max(left,right)<=best)pending|=1u<<firstbithigh(k);
+                if(min(left,right)<=best){k=2*k+uint(right<left);continue;}
+            }else if(sourceH[k-countsH.x].w<3){
+                TriH t=triH[k-countsH.x];
+                float3 a=t.a.xyz,b=t.b.xyz,c=t.c.xyz;
+                float3 N=cross(b-a,c-a);
+                if(any(N)){
+                    float3 bc=closestSkin(p,a,b,c,N);
+                    float3 q=a+(b-a)*bc.y+(c-a)*bc.z;
+                    float d=dot(p-q,p-q);
+                    if(d<=best){
+                        best=d;closest=q;normal=N;
+                        move=(a-t.oldA.xyz)*bc.x+(b-t.oldB.xyz)*bc.y+(c-t.oldC.xyz)*bc.z;
+                    }
+                }
+            }
+        }
+        if(!pending)break;
+        uint level=firstbithigh(pending);
+        pending^=1u<<level;
+        k=(k>>(firstbithigh(k)-level-1))^1u;
+    }
+    if(!any(normal))return;
+    float3 delta=p-closest;
+    bool inside=dot(delta,normal)<0;
+    if(!inside&&best>reach*reach)return;
+    float3 n=inside?normalize(normal):unitH(delta,normalize(normal));
+    float gap=(inside?-1:1)*sqrt(best)-radius;
+    if(gap<0){
+        s.p=closest+radius*n;
+        if(extentH.z>0&&!configH.x)
+            s.velocity-=min(0.,dot(s.velocity-move/extentH.z,n))*n;
+        if(inside)InterlockedAdd(eventsH[15],1);
+    }
+    s.contact=packH(n);s.load=max(0.,gap);
+    storeH[i]=s;
+}
+
 float rankH(uint id){return (float((id*0x9e3779b9u)>>8)+.5)/16777216.;}
 // The VS coverage is the norm of a projected unit ribbon normal. Bound it
 // over every possible side and root displacement in a ball around the node.
@@ -589,7 +676,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     GroupMemoryBarrierWithGroupSync();
     float3 origin=storeH[guide*HAIR_POINTS].p;
     for(uint k=lane;k<count;k+=64)
-        InterlockedMax(radiusBits,asuint(length(rootH(rootsH[range.w+k])-origin)));
+        InterlockedMax(radiusBits,asuint(length(rootH(rootsH[population[countsH.z+range.w+k].x])-origin)));
     GroupMemoryBarrierWithGroupSync();
     if(lane<HAIR_POINTS){
         float3 p=storeH[guide*HAIR_POINTS+lane].p;
@@ -600,7 +687,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     }
     GroupMemoryBarrierWithGroupSync();
     for(uint j=lane;j<count;j+=64){
-        uint id=range.w+j;
+        uint id=population[countsH.z+range.w+j].x;
         // A triangle interpolates three endpoint widths. If none reaches
         // this rank in any view the pixel shader would discard every sample.
         bool keep=rankH(id)<=asfloat(coverageBits);

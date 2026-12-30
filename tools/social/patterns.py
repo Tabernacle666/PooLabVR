@@ -7,40 +7,54 @@ import numpy as np
 
 inch = .0254
 pitch = inch/2                  # drafting grid, half-inch squares
-# Swatch 1, Wang et al., 2011. SI tangents at zero strain.
-density = .276
-C11, C12, C22, C33 = 42.871021, -.234556, 65.166023, 83.175644
-B = np.array([46.237591, 30.015930, 32.243889])*1e-6
-# Equivalent rectangular section (B=Et^3/12, C=Et). Not collision padding.
-thickness = np.sqrt(12*B[0]/C11)
-# Construction, not material multipliers. Double-fold bindings, single jersey
-# panels, moulded non-stretch shells. Dimensions are original pattern choices.
+# SI tangents at zero extension and rest bending stiffness from Wang et al.
+# Calipers in mm are garment specifications, independent of flexural stiffness.
+@dataclass(frozen=True)
+class Material:
+    name: str
+    density: float
+    mm: float
+    tensor: tuple
+    bend: tuple
+
+rib=Material("rib",.276,.65,(42.871021,-.234556,65.166023,83.175644),(46.237591,30.015930,32.243889))
+swim=Material("swim",.204,.55,(47.971176,6.834521,104.615456,60.773663),(60.237942,58.803211,51.018833))
+denim=Material("denim",.324,1.12,(205.352005,10.234077,1013.88629,53.387184),(64.196457,73.384567,96.951576))
+satin=Material("satin",.113,.3,(43.067627,54.373299,171.424835,14.314700),(14.293814,21.951700,20.345654))
 plain, fold, shell = 1, 2, 3
+
 @dataclass(frozen=True)
 class Recipe:
     name: str
-    bottom: tuple   # waist, seat, rise, leg arch, band
+    bottom: tuple
     upper: str
-    height: float
+    height: int
     band: float
     side_drop: float = 0.
     width: float = 0.
     neckline: float = 0.
-    folded_neck: bool = False
-    strap: float = 0.
-
+    strap: int = 0
+    cols: int = 56
+    leg: int = 0
+    skirt: tuple = ()  # (height above hem in inches, circumference)
+    slit: int = 0
+    cloth: tuple = (rib,rib)
 
 catalogue = (
-    Recipe("Contour",  (23,26,5,3,21),   "mould", 6,20,strap=11),
-    Recipe("Bandeau",  (24,26,4,2,22),   "tube",  7,20,0,26,24,True),
-    Recipe("Camisole", (22,26,6,2.5,20), "tank", 12,29,1.5,31,29,strap=10),
-    Recipe("Sport",    (22,24,4,2,20),   "tube",  6,19,1.5,24,22),
+    Recipe("Brume", (24,26,4,2,22), "soft", 6,23,strap=12),
+    Recipe("Galbe", (23,26,5,3,21), "mould", 6,20,strap=11,cols=88,cloth=(swim,rib)),
+    Recipe("Riviera", (24,29,7,0,23), "tank", 9,25,1.5,26,27,strap=10,cols=72,leg=3,cloth=(rib,denim)),
+    Recipe("Opale", (23,26,4,2,21), "evening", 32,22,1,cols=72,
+           skirt=((0,36),(14,31),(18,30),(22,21),(25,20),(29,30),(32,27)),cloth=(satin,rib)),
+    Recipe("Minuit", (23,26,4,2,21), "evening", 43,22,2,cols=96,slit=22,
+           skirt=((0,54),(14,39),(26,32),(30,30),(34,21),(36,20),(40,31),(43,27)),cloth=(satin,rib)),
 )
-styles = tuple(recipe.name for recipe in catalogue)
+styles=tuple(r.name for r in catalogue)
 
 
 class Cut:
-    def __init__(self):
+    def __init__(self,material):
+        self.material=material
         self.place, self.faces, self.rest, self.layers = [], [], [], []
 
     def node(self, *hint):
@@ -65,7 +79,7 @@ class Cut:
     def briefs(self, style):
         # A continuous folded waistband is sewn to the upper row.
         waist, seat, rise, arch, band = style.bottom
-        cols = round(seat*inch/pitch)
+        cols = round(seat*inch/pitch/4)*4
         rows = round(rise*inch/pitch)
         gusset = 4                 # two inches wide
         def leg(i):
@@ -99,15 +113,66 @@ class Cut:
         bridge.append([rings[0][cols//2-i] for i in span])
         self.strip(bridge,length,fold)
 
+        if style.leg:
+            # Extrude each complete opening, including its side of the gusset.
+            # Neither the inseam nor the hem attaches to an anatomical point.
+            half=cols//2
+            for side in (1,-1):
+                a=0 if side==1 else half
+                cuff=[rings[0][i] for i in range(a+gusset//2,a+half-gusset//2+1)]
+                extra=bridge[-2:0:-1] if side==1 else bridge[1:-1]
+                cuff += [r[-1 if side==1 else 0] for r in extra]
+                n=len(cuff)
+                prev=cuff
+                for j in range(1,2*style.leg+1):
+                    ring=[self.node('leg',idx,side,j/(2*style.leg),style.leg) for idx in cuff]
+                    for i in range(n):
+                        k=(i+1)%n
+                        def point(col,row):
+                            return [col*(seat/2+length+row*.5/style.leg)/n,-row*.5,0]
+                        self.quad([ring[i],prev[i],prev[k],ring[k]],
+                                  [point(i,j),point(i,j-1),point(i+1,j-1),point(i+1,j)],
+                                  fold if j==2*style.leg else plain)
+                    prev=ring
+
+    def evening(self,style):
+        # The panel closes along one side seam. Below the slit tip, each
+        # lip owns its vertices and its own free boundary.
+        n=style.cols
+        height,width=zip(*style.skirt)
+        prev=[]
+        for j in range(style.height*2+1):
+            y=j*.5
+            ring=[]
+            for i in range(n+1):
+                if i==n and y>=style.slit:
+                    ring.append(ring[0])
+                    break
+                t=(i/n+1/8)%1
+                hem=style.side_drop*(1-np.cos(t*4*np.pi))/2
+                level=y-hem*max(0,(y-height[-2])/(style.height-height[-2]))
+                ring.append(self.node("gown",t,level,style.height,np.interp(y,height,width),
+                                      (1 if i==0 else -1) if y<style.slit and i in (0,n) else 0))
+            if prev:
+                def point(i,row):
+                    _,t,level,_,span,_=self.place[row[i]]
+                    return [(i-n/2)*span/n,level,0]
+                for i in range(n):
+                    self.quad([prev[i],ring[i],ring[i+1],prev[i+1]],
+                              [point(i,prev),point(i,ring),point(i+1,ring),point(i+1,prev)],
+                              fold if j in (1,style.height*2) else plain)
+            prev=ring
+
     def upper(self, style):
-        # Petite block. Contour has a 20" relaxed lower band, cup span
+        # Petite block. Galbe has a 20" relaxed lower band, cup span
         # 7 1/2" incl. wire, 1/4" bridge at top and 2 1/4" at base.
         # Band and sling lengths are independent of the two cup moulds.
-        bra, tube = style.upper=="mould", style.upper=="tube"
-        cols=56
+        bra = style.upper in ("mould","soft")
+        mould = style.upper=="mould"
+        cols=style.cols
         front=cols//4
         height=style.height
-        rows=round(height*inch/pitch)
+        rows=round(height*inch/pitch*cols/56)
         def level(i,j):
             side=abs((i+front)%(2*front)-front)/front
             if bra:
@@ -146,16 +211,13 @@ class Cut:
                         if i in (0,cols-1):
                             return [(col-i)*(.25+(2.25-.25)*(1-row/rows))/2,
                                     level(col,row),0]
-                        return [(col-2*front)*10/(2*front),level(col,row),0]
-                    if tube:
-                        width=style.neckline if j==rows-1 else style.width
-                    else:
-                        width=style.neckline+(style.width-style.neckline)*(1-row/rows)
+                        return [(col-2*front)*(style.band/2)/(2*front),level(col,row),0]
+                    width=style.neckline+(style.width-style.neckline)*(1-row/rows)
                     return [col*width/cols,level(col,row),0]
                 self.quad([lo[i],hi[i],hi[k],lo[k]],
                           [uv(i,j),uv(i,j+1),uv(i+1,j+1),uv(i+1,j)],
-                          shell if cup else fold if bra or (tube and (j==-1 or (style.folded_neck and j==rows-1))) else plain)
-        if tube:return
+                          shell if cup and mould else fold if mould or j==-1 else plain)
+        if not style.strap:return
         for side in (-1,1):
             span=range(0,2) if bra else range(-1,2)
             a=[grid[-1][side*(front//2)+i] for i in span]
@@ -164,11 +226,13 @@ class Cut:
             straps=[a]+[[self.node('strap',a[q],b[q],j/(length*2))
                         for q in range(len(a))] for j in range(1,length*2)]+[b]
             # Front hem traverses +i on this edge. Reverse for consistent winding.
-            self.strip([r[::-1] for r in straps],length,fold if bra else plain)
+            self.strip([r[::-1] for r in straps],length,fold if mould else plain)
 
 
 def cut(style,top):
-    p=Cut()
-    if top:p.upper(catalogue[style])
+    recipe=catalogue[style]
+    p=Cut(recipe.cloth[0 if top else 1])
+    if top and recipe.skirt:p.evening(recipe)
+    elif top:p.upper(recipe)
     else:p.briefs(catalogue[style])
     return p

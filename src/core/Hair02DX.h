@@ -13,19 +13,19 @@ struct Hair02DX {
         XMUINT4 first,config,counts,landmarks;
         XMFLOAT4 physics,padBounds,ground;
         XMUINT4 fabric,bases,clothTree;
-        XMFLOAT4 tensor,control,failure;
+        XMFLOAT4 tensor,bottomTensor,control,failure;
     };
-    static_assert(sizeof(FrameData)==688);
-    struct Stats {bool valid=false;unsigned level{},weather{},length{};unsigned look{},detail{};};
-    static constexpr unsigned points=38,eventCount=15;
+    static_assert(sizeof(FrameData)==704);
+    struct Stats {bool valid=false;unsigned level{},weather{},length{};unsigned look{};};
+    static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=9;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
-    Pipe faces,parents,solve,draw,predict,dress,textile,contact,pairs,apply,normals,fibres;
+    Pipe faces,parents,solve,draw,predict,dress,textile,contact,pairs,apply,normals,fibres,project;
     BufferPtr cloth,reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull,surface;
-    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;};
+    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{};};
     std::array<Garment,std::size(Hair02::looks)-1> kit;
     unsigned previousLook=0,previousPose=~0u;
     std::vector<BufferPtr> destinations;
@@ -116,7 +116,7 @@ struct Hair02DX {
         argument.Type=D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
         D3D12_COMMAND_SIGNATURE_DESC command{sizeof(D3D12_DRAW_ARGUMENTS),1,&argument,0};
         check(dev->CreateCommandSignature(&command,nullptr,IID_PPV_ARGS(&drawCommand)),"Hair02 indirect draw");
-        kernel(L"HairCull",cull);kernel(L"TextileSurface",surface);
+        kernel(L"HairProject",project);kernel(L"HairCull",cull);kernel(L"TextileSurface",surface);
         kernel(L"HairFaces",faces);kernel(L"HairParents",parents);kernel(L"HairSolve",solve);kernel(L"FibreContacts",fibres);
         kernel(L"PredictSkin",predict);kernel(L"Dress",dress);kernel(L"Textile",textile);
         kernel(L"TextileContact",contact);kernel(L"TextilePairs",pairs);
@@ -159,8 +159,8 @@ struct Hair02DX {
         size_t particles=0,clothFaces=0;
         for(size_t i=0;i<kit.size();i++){
             auto& cut=layout->wardrobe.outfits[i];Hair02::FabricData data(cut);
-            kit[i]={immutable(dev,cut.vertices),immutable(dev,cut.rows),immutable(dev,cut.batches),
-                    immutable(dev,data.adjacent),immutable(dev,data.indices)};
+            kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
+                    immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins};
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
         }
@@ -179,16 +179,16 @@ struct Hair02DX {
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
         motion=writable(layout->hair.guides.size()*points*32ull);
         contacts=writable(eventCount*sizeof(UINT));
-        D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,18,0};
+        D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,stampCount*3,0};
         if(log&&SUCCEEDED(q->GetTimestampFrequency(&freq))&&freq)dev->CreateQueryHeap(&query,IID_PPV_ARGS(&timestamps));
         for(unsigned i=0;i<3;i++){
             uniforms[i]=buffer(dev,(sizeof(FrameData)+255)&~size_t(255),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
-            if(timestamps)times[i]=buffer(dev,6*sizeof(UINT64)+eventCount*sizeof(UINT),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+            if(timestamps)times[i]=buffer(dev,stampCount*sizeof(UINT64)+eventCount*sizeof(UINT),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
         }
     }
     void report(unsigned slot){
         auto s=samples[slot];if(!s.valid||!timestamps)return;
-        UINT64 tick[6];void* mapped=nullptr;
+        UINT64 tick[stampCount];void* mapped=nullptr;
         UINT hits[eventCount];
         D3D12_RANGE range{0,sizeof tick+sizeof hits},empty{0,0};
         check(times[slot]->Map(0,&range,&mapped),"Hair02 timestamps");
@@ -198,13 +198,14 @@ struct Hair02DX {
         double k=1000./double(freq);
         if(log){
             auto& c=layout->hair.counts[s.level];
-            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u cotton=%u outfit=%s detail=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f solve_ms=%.4f draw_ms=%.4f total_ms=%.4f\r\n",
+            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u cotton=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u draw_ms=%.4f total_ms=%.4f\r\n",
                 s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,s.look,Hair02::looks[s.look].id,
-                Hair02::levels[s.detail],hits[12],hits[13],hits[14],
+                hits[12],hits[13],hits[14],
                 hits[0],hits[1],hits[8],hits[2],hits[3],hits[4],hits[9],hits[10],hits[11],
                 1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),1000.*std::bit_cast<float>(hits[7]),
-                (tick[1]-tick[0])*k,(tick[2]-tick[1])*k,(tick[3]-tick[2])*k,(tick[5]-tick[4])*k,
-                ((tick[3]-tick[0])+(tick[5]-tick[4]))*k);
+                (tick[1]-tick[0])*k,(tick[2]-tick[1])*k,(tick[3]-tick[2])*k,(tick[4]-tick[3])*k,
+                (tick[5]-tick[4])*k,(tick[6]-tick[5])*k,hits[15],(tick[8]-tick[7])*k,
+                ((tick[6]-tick[0])+(tick[8]-tick[7]))*k);
         }
     }
     // Prepared before parallel command recording. The two passes execute in
@@ -239,13 +240,16 @@ struct Hair02DX {
         if(!pending&&slot==uploadSlot){staging.clear();destinations.clear();}
         auto& n=layout->sizes;
         data.bases={0,n[0],n[0]+n[1],n[0]+n[1]+n[2]};
-        std::memcpy(&data.tensor,layout->wardrobe.tensor,sizeof data.tensor);
+        if(look){
+            auto& cloths=layout->wardrobe.outfits[look-1].swatch;
+            std::memcpy(&data.tensor,cloths[0].tensor,sizeof data.tensor);
+            std::memcpy(&data.bottomTensor,cloths[1].tensor,sizeof data.bottomTensor);
+            data.failure={cloths[0].breakWork,cloths[1].breakWork,0,0};
+        }
         auto& c=*f.constants;
         std::memcpy(data.vp,c.vp,xr.viewCount*sizeof(XMFLOAT4X4));
         std::memcpy(data.eye,c.eye,xr.viewCount*sizeof(XMFLOAT4));
-        const unsigned detail=look?Hair02::detail.load():0;
-        data.control={xr.glovePressure[0],xr.glovePressure[1],float(xr.viewCount),float(detail)};
-        data.failure={Hair02::looks[look].breakU,Hair02::looks[look].breakV,0,0};
+        data.control={xr.glovePressure[0],xr.glovePressure[1],float(xr.viewCount),0};
         for(unsigned i=0;i<2;i++)if(xr.input.focused&&xr.glovePoses[i]&&xr.glovePressure[i]>0){
             parts|=1u<<(3+i);
             auto u=xr.input.sceneUnitsPerMeter;
@@ -278,13 +282,13 @@ struct Hair02DX {
         data.physics={style==0?1.f-span/crown:style==2?1.f+span/crown:1.f,9.81f,1300.f,4.0e9f};
         previousLength=style;previousParts=parts;lastTime=xr.input.time;
         copy(uniforms[slot].Get(),&data,sizeof data);
-        samples[slot]={true,level,weather,style,look,detail};
+        samples[slot]={true,level,weather,style,look};
         current=data;
         return true;
     }
     FrameData current{};
     void stamp(ID3D12GraphicsCommandList7* l,unsigned slot,unsigned index)const{
-        if(timestamps)l->EndQuery(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6*slot+index);
+        if(timestamps)l->EndQuery(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+index);
     }
     static UINT64 addr(const BufferPtr& u){return u->GetGPUVirtualAddress();}
     void simulate(ID3D12GraphicsCommandList7* l,ID3D12Resource* vertices,unsigned slot){
@@ -342,9 +346,12 @@ struct Hair02DX {
         refit(leafCount,0);
         stamp(l,slot,1);
         if(look){
-            auto& piece=layout->wardrobe.outfits[look-1];
             if(data.extent.z>0)for(unsigned step=0;step<data.fabric.w;step++){
-                dispatch(textile,2,unsigned(piece.batches.size()-1),step);
+                dispatch(textile,garment.tiles,0,step);
+                if(garment.joins){
+                    order(l,cloth.Get());
+                    dispatch(textile,garment.joins,garment.tiles,step);
+                }
                 order(l,cloth.Get());
                 dispatch(contact,groups,0,step);
                 order(l,cloth.Get());
@@ -359,8 +366,15 @@ struct Hair02DX {
             dispatch(fibres,(data.counts.z*points+63)/64);
             order(l,hitsByGuide.Get());order(l,reactions.Get());
         }
+        stamp(l,slot,3);
         dispatch(solve,data.counts.z);
         order(l,nullptr);
+        stamp(l,slot,4);
+        if(data.extent.z>0||data.config.x){
+            dispatch(project,(data.counts.z*points+63)/64);
+            order(l,motion.Get());
+        }
+        stamp(l,slot,5);
         dispatch(apply,(data.bases.w+data.fabric.y+63)/64);
         if(look){
             order(l,cloth.Get());dispatch(normals,groups);order(l,cloth.Get());
@@ -368,11 +382,11 @@ struct Hair02DX {
         }
         order(l,nullptr);
         dispatch(cull,data.counts.z);
-        stamp(l,slot,3);
+        stamp(l,slot,6);
         if(timestamps){
-            l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6*slot,4,times[slot].Get(),0);
+            l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot,7,times[slot].Get(),0);
             transition(l,contacts.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
-            l->CopyBufferRegion(times[slot].Get(),6*sizeof(UINT64),contacts.Get(),0,eventCount*sizeof(UINT));
+            l->CopyBufferRegion(times[slot].Get(),stampCount*sizeof(UINT64),contacts.Get(),0,eventCount*sizeof(UINT));
             transition(l,contacts.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         }
         if(pending){
@@ -388,7 +402,7 @@ struct Hair02DX {
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         auto readList=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
         transition(l,drawList.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,readList);
-        stamp(l,slot,4);
+        stamp(l,slot,7);
         auto cb=addr(uniforms[slot]);
         l->OMSetRenderTargets(1,&color,FALSE,&depth);
         l->SetGraphicsRootSignature(signature.Get());l->SetPipelineState(draw.Get());
@@ -402,8 +416,8 @@ struct Hair02DX {
         transition(l,drawList.Get(),readList,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        stamp(l,slot,5);
-        if(timestamps)l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,6*slot+4,2,times[slot].Get(),4*sizeof(UINT64));
+        stamp(l,slot,8);
+        if(timestamps)l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+7,2,times[slot].Get(),7*sizeof(UINT64));
     }
 };
 }

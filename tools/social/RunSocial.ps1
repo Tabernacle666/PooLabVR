@@ -16,7 +16,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
         Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, tenue / souffle (2), bouche / sourcils, vent / pluie, pose / limites.'
-        Write-Host 'Tenue | Cotton Legacy / Contour / Bandeau / Camisole / Sport. Croix G-D pour BASE, AUTO (tension), FIN.'
+        Write-Host 'Tenue | Cotton Legacy / Brume / Galbe / Riviera / Opale / Minuit. Croix G-D pour changer de coupe.'
         Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette analogique pour contact et pince, poignee pour saisir et relacher.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
@@ -34,11 +34,11 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
                 if ($pair.Count -eq 2) { $fields[$pair[0]]=$pair[1] }
             }
             if ($fields.ContainsKey('total_ms')) {
-                $key = 'roots={0} style={1} weather={2} outfit={3} detail={4}' -f $fields.roots,$fields.style,$fields.weather,$fields.outfit,$fields.detail
+                $key = 'roots={0} style={1} weather={2} outfit={3}' -f $fields.roots,$fields.style,$fields.weather,$fields.outfit
                 if (!$samples.ContainsKey($key)) {
                     $samples[$key]=[System.Collections.Generic.List[double]]::new()
                     $stages[$key]=@{}
-                    foreach ($metric in 'surface_ms','cloth_gpu_ms','solve_ms','draw_ms','drawn','triangles','broken') {
+                    foreach ($metric in 'surface_ms','cloth_gpu_ms','contacts_ms','solve_ms','projection_ms','finish_ms','repaired','draw_ms','drawn','triangles','broken') {
                         $stages[$key][$metric]=[System.Collections.Generic.List[double]]::new()
                     }
                 }
@@ -55,7 +55,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         foreach ($name in $samples.Keys) {
             $a=$samples[$name]
             $a.Sort()
-            $stats = foreach ($metric in 'surface_ms','cloth_gpu_ms','solve_ms','draw_ms','drawn','triangles','broken') {
+            $stats = foreach ($metric in 'surface_ms','cloth_gpu_ms','contacts_ms','solve_ms','projection_ms','finish_ms','repaired','draw_ms','drawn','triangles','broken') {
                 $values=$stages[$name][$metric]
                 $values.Sort()
                 $median=$values[[math]::Ceiling($values.Count/2)-1]

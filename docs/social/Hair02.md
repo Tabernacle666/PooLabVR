@@ -9,7 +9,7 @@ Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | 66 598, 73 384 ou 80 170 fibres, mêmes guides | Court, référence ou long. Le changement de longueur réinitialise les mèches |
-| Tenue et souffle | Cotton Legacy, puis Contour, Bandeau, Camisole et Sport déclinés en BASE, AUTO et FIN | Silence et dix profils audio. **Profil 2 au départ** |
+| Tenue et souffle | Cotton Legacy, Brume, Galbe, Riviera, Opale et Minuit | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -34,45 +34,23 @@ Comparer d'abord la raie, les tempes, les contours des oreilles et la nuque à d
 
 ## Tenues
 
-Depuis Cheveux, relâcher **Back** une fois. La croix gauche ou droite change la tenue. Haut et bas règlent le souffle. La touche Y inscrit la coupe et le niveau dans les champs `outfit` et `detail`. Le passage entre niveaux conserve le même état XPBD.
+Cotton Legacy conserve sa surface peinte. Chaque cran suivant correspond à une nouvelle coupe. La seconde colonne compte la membrane XPBD. La troisième inclut la doublure géométrique et les tranches aux bords libres.
 
-| Choix | Construction | Sommets physiques | Triangles BASE → FIN |
-|---|---|---:|---:|
-| Cotton Legacy | Les 6 431 sommets d’origine et leurs poids suivent le squelette. Ce calque reste hors simulation. | 0 | Inchangé |
-| Contour | Deux bonnets moulés, entre-bonnets, dos fermé et bretelles extensibles. Culotte à taille intermédiaire. | 1 527 | 2 752 → 11 008 |
-| Bandeau | Tube sans bretelles avec deux bordures repliées. Culotte basse. | 1 451 | 2 680 → 10 720 |
-| Camisole | Débardeur long et ample à bretelles larges. Culotte haute. | 2 333 | 4 376 → 17 504 |
-| Sport | Tube plus court, côtés échancrés, bord supérieur simple et bas plus étroit. | 1 299 | 2 384 → 9 536 |
+| Tenue | Triangles physiques | Triangles affichés | Construction |
+|---|---:|---:|---|
+| Brume | 2 552 | 5 736 | Brassière souple en maille et culotte |
+| Galbe | 4 816 | 10 376 | Bonnets moulés à trois couches, pont, dos et bretelles extensibles |
+| Riviera | 6 128 | 12 928 | Camisole et short en denim, ceinture de 23 pouces et bassin de 29 pouces |
+| Opale | 10 216 | 20 944 | Robe cocktail fermée |
+| Minuit | 17 512 | 35 808 | Robe longue évasée, fente de 22 pouces avec deux bords libres |
 
-BASE garde les triangles du patron. AUTO ajoute un milieu sur chaque arête étirée au-delà de sa longueur au repos. FIN active tous les milieux. Les deux côtés d’une couture suivent la même décision dès que l’un des panneaux est en traction. Le milieu est interpolé par une courbe d’Hermite avec les tangentes des extrémités. Le nombre de triangles affichables change sans modifier les masses, le pas de temps ou les contacts. Les indices sont réservés pour FIN et les triangles inutilisés ont une aire nulle. Le compteur `triangles` mesure les triangles activés avant occultation. Les trois niveaux réservent donc le même budget d’indices.
+Les dimensions de confection de `tools/social/patterns.py` sont indépendantes de Lara. Seul l’enfilage utilise son corps. Après la pose, la gravité, les tensions et les contacts agissent librement. Le canal 23 du rig pondère la charge locale de la poitrine sous les tenues physiques. Le maintien obtenu et les traversées en mouvement restent à évaluer en VR.
 
-La recette Sport permet aussi de tester la rupture par retrait local d’éléments. Les limites d’allongement de 617,8 % en largeur et 121 % en longueur viennent du [tableau 8 sur le tricot côtelé coton et Lycra 95/5](https://doi.org/10.1155/2017/4310782). Ces valeurs sur éprouvettes servent d’hypothèse pour le seuil local. La rigidité à faible déformation reste celle du banc commun. Au dépassement, la face disparaît du rendu et des collisions, puis les contraintes de membrane et les charnières concernées cessent de transmettre les efforts au pas suivant. Il reste une approximation de masse aux sommets. Le calcul ne sépare pas des fils individuels. Une nouvelle mise en place rétablit le patron. Les autres coupes n’ont pas de limite renseignée.
+La membrane utilise les déformations par triangle de [Baraff et Witkin](https://publications.ri.cmu.edu/large-steps-in-cloth-simulation) avec [XPBD](https://mmacklin.com/xpbd.pdf) sur GPU. Les groupes de calcul partagent les particules de couture. Les coefficients de [Wang et coll.](https://graphics.berkeley.edu/papers/Wang-DDE-2011-08/material_parameters.pdf) servent de substituts. Les épaisseurs de patron par couche sont de 0,65 mm pour la maille, 0,55 pour les bonnets, 1,12 pour le denim et 0,30 pour le satin. La coque a deux faces et des tranches. Les contacts utilisent sa demi-épaisseur. Les contacts sommet-face ne garantissent pas l’absence de traversée entre deux instants.
 
-Les recettes de `patterns.py` choisissent la construction du haut, les dimensions de ses panneaux, les replis et le bas. Une recette est associée par son rang à son nom, sa couleur et ses propriétés de rupture dans `Wardrobe.h`. Les trois niveaux d’affichage sont générés par le même code pour chaque coupe.
+Dans `art/social/Lara17.materials.json`, le multiplicateur global `compliance` se combine par produit avec celui de chaque matière. Une valeur supérieure à 1 assouplit la membrane. Les coques moulées gardent leur forme au repos. `breakWorkJm2` définit le travail de traction par unité de surface qui retire un triangle. La valeur nulle désactive la rupture en attendant son étalonnage. L’ancien Sport correspond au ressenti de la pellicule alimentaire. L’ordre perçu et les anciens seuils sont conservés dans `tearReference`.
 
-Les quatre fichiers Lara17 sont livrés. Le lecteur ignore les deux anciens maillages expérimentaux des archives C17A. Les sections Legacy de ces archives restent inchangées. Pour régénérer le seul fichier Lara17.xpbd depuis la racine, exécuter `python tools/social/dress.py` avec NumPy et SciPy.
-
-### Patron et enfilage
-
-Le module `patterns.py` dessine les coupes en pouces sur une grille de demi-pouce. Il n’importe aucun personnage. Les dimensions sont des choix de confection pour ces prototypes. Le développement de 7,5 pouces et le pont de 0,25 à 2,25 pouces s’inspirent du [tableau QVC A367028](https://www.qvc.com/wcsstore/US/content/html/garmentspecs/A/28/A367028_gs.html). Les courbures sont des moules originaux. Aucune correspondance exacte de taille commerciale n’est revendiquée.
-
-Les longueurs des ceintures fermées sont de 21, 22, 20 et 20 pouces. Les panneaux auxquels elles sont cousues mesurent respectivement 23, 24, 22 et 22 pouces à la taille. Chaque couture partage ses sommets tout en conservant les longueurs au repos des deux côtés. Les deux jambes sont séparées par un gousset. Chaque point a une masse strictement positive.
-
-Dans `dress.py`, `mechanics` construit les gradients du patron, masses, courbures et couleurs de résolution. Seul `Fitting` lit la géométrie de Lara pour enfiler la tenue. Lors du changement de tenue ou d’échantillon de pose discontinu, les coordonnées locales d'un triangle animé transportent chaque point vers sa position de départ. Les pas suivants n’appliquent aucune attraction vers cette position.
-
-### Modèle physique
-
-Le solveur est [XPBD](https://mmacklin.com/xpbd.pdf) avec [Small Steps](https://mmacklin.com/smallsteps.pdf). La membrane suit la formulation par triangle de [Baraff et Witkin](https://publications.ri.cmu.edu/large-steps-in-cloth-simulation). Le solveur implicite CPU et ses itérations de gradient conjugué sont retirés. Les trois modes sont les deux extensions couplées par C12 et le cisaillement par produit scalaire. La flexion utilise l’angle dièdre signé. Les bonnets ont une compliance nulle en membrane et en flexion interne. C’est une idéalisation du moulage, avec une erreur résiduelle liée aux itérations. Le maintien dépend de l’élasticité des panneaux voisins, du pont et des bandes.
-
-Les données de petit allongement viennent de [Wang et coll., Ivory Rib Knit](https://graphics.berkeley.edu/papers/Wang-DDE-2011-08/material_parameters.pdf). Les replis additionnent masse et rigidité de leurs couches. L’épaisseur équivalente est déduite de la flexion et de l’extension d’une section rectangulaire. La coupe, les replis et les directions du patron différencient les styles. Il manque des mesures séparées pour un élastique de lingerie. La fréquence des sous-pas vient de la vitesse d’onde et de l’arête moyenne. Les contraintes de chaque panneau tiennent dans la mémoire partagée d’un groupe D3D12, soit 32 Kio et 2 048 points par pièce dans cette implantation.
-
-Le calcul intervient après le skinning et avant les bornes et les structures de lancer de rayons. Les guides utilisent la masse de leur population active. Les contacts transmettent des impulsions égales et opposées aux trois sommets rencontrés par pondération barycentrique. Les contacts simultanés des guides partagent la masse du sommet textile. Le textile est sous-échantillonné en temps par rapport à ses propres pas internes pour cet échange avec les guides, qui a lieu en fin d’image. La peau reçoit les réactions sous forme de déplacements viscoélastiques locaux. Sa masse provient des segments corporels répartis par aire. Le module et le rapport amortissement/raideur proviennent des milieux des intervalles de [Boyer et coll.](https://pubmed.ncbi.nlm.nih.gov/18003026/). Extrapoler la micro-indentation à l’ensemble du corps avec un poinçon circulaire équivalent est une approximation. Le squelette, les gants suivis et le sol restent pilotés. Aucune impulsion différée n’est injectée dans Bullet.
-
-Les valeurs de frottement directionnel des cheveux et le [substitut coton-peau](https://doi.org/10.1007/s11249-020-01341-6) viennent du banc précédent. Il manque des mesures spécifiques à chaque paire. Les contacts sommet-face entre zones textiles non adjacentes sont discrets. Les collisions arête-arête, le frottement entre guides et la garantie de non-intersection restent hors de cette version.
-
-### Vérification en casque
-
-Faire passer le gant sous la bretelle sans pression, puis serrer progressivement la gâchette. Relâcher avant de retirer la main. Observer le maintien du bandeau, la forme des bonnets et le déplacement de la camisole sur la culotte. Le journal distingue textile_skin, textile_hand, textile_pair et cloth (guide sur textile). Ces compteurs portent sur des contraintes actives, pas sur des points tous distincts.
+Régénérer les patrons avec `python tools/social/dress.py` depuis la racine avec NumPy et SciPy.
 
 ## Marche et contacts au sol
 
@@ -129,8 +107,8 @@ Deux contrôles de plausibilité donnent une idée des différences humaines. Ch
 | Calcul | Valeur ou règle | Justification et limite |
 |---|---|---|
 | Racines | Arrondi cumulatif des surfaces par région. Séquence de Halton en bases 2 et 3 convertie en coordonnées barycentriques par racine carrée | Densité par aire réelle, échantillons stables entre essais. Les deux premières bases premières donnent les deux coordonnées de surface. Répartition de fibres individuelles sans modéliser les bouquets folliculaires. |
-| Guides | 3 196 | Un centroïde par fragment triangulaire portant au moins une fibre au réglage haut. Les trois densités partagent ces guides. Convergence visuelle et coût à mesurer. |
-| Discrétisation | 38 points, 37 segments par guide, 121 448 points simulés | Même résolution longitudinale que tools/social/hair17.py et style17.py pour la coiffure de référence. Un groupe par guide. Les passes de boîtes GPU reprennent les 64 fils de DeformMain, sans limite sur la population. |
+| Guides | 878 | Rayon limité à un demi-segment au repos, même diamètre et même côté de la raie. Les trois densités partagent ces guides. Convergence visuelle et coût à mesurer. |
+| Discrétisation | 38 points, 37 segments par guide, 33 364 points simulés | Même résolution longitudinale que tools/social/hair17.py et style17.py pour la coiffure de référence. Un groupe par guide. Les passes de boîtes GPU reprennent les 64 fils de DeformMain, sans limite sur la population. |
 | Longueur libre | 38,73 à 55,78 cm en mode central | Distance verticale de chaque ancrage à la pointe de la tresse fournie. Cette approximation de longueur ne tient pas compte de son enroulement. Les variantes ajoutent ou retranchent la proportion de longueur comprise entre nuque et pointe, rapportée à la hauteur front-pointe. |
 | Pose initiale | Raie centrale, peigne vers le côté et l'arrière, puis chute derrière les épaules | Proposition artistique. Le rayon de courbure initial vient de la demi-largeur du cuir chevelu. Les repères sont issus de la peau animée. La courbe initiale ne sert jamais de collision ou de rappel élastique. |
 | Gravité, masse volumique et module | 9,81 m/s², 1 300 kg/m³ et 4 GPa | Même gravité que LaraPhysics.h. Ordres de grandeur du [modèle de Goldstein et coll.](https://arxiv.org/abs/1204.0371) pour des fibres humaines. La section circulaire est une approximation. |
@@ -145,7 +123,7 @@ Deux contrôles de plausibilité donnent une idée des différences humaines. Ch
 
 Les racines lisent les trois sommets animés de leur triangle sur GPU. La hiérarchie de boîtes est réajustée sur les triangles de peau, de gants et de tissu physique actif à chaque image. Les boîtes servent à éliminer des candidats. Les tests de collision utilisent les triangles, sans capsule Bullet, ellipsoïde ou volume de crâne ajouté.
 
-Le calcul garde un appui par famille de surface (peau, gant, textile) et le sol. Les trois sommets du triangle ont chacun leur historique. La recherche autour du guide inclut la portée de ses racines secondaires au repos. Un plan de peau encore séparé peut devenir actif quand la tension déplace le guide. Le rendu limite le décalage intérieur de chaque fibre à la distance restante au plan. Une seule normale locale ne suffit pas à exclure toute traversée entre deux points ou dans un pli serré.
+Le calcul garde un appui par famille de surface (peau, gant, textile) et le sol. Les trois sommets du triangle ont chacun leur historique. Après la mise en tension, une recherche du triangle cutané le plus proche corrige les points intérieurs et limite le décalage des fibres secondaires. Le signe local peut être ambigu aux plis et aux jonctions.
 
 Les triangles d’une main entrent dans la hiérarchie seulement lorsque la gâchette correspondante est pressée et le suivi valide. Pour une pression p strictement positive, la masse inverse effective ajoutée au dénominateur vaut w (1 − p) / p, avec w la masse inverse du point. La réaction normale d’un contact isolé vaut donc p fois la réaction à pleine pression. Cette compliance évite de réappliquer un gain à chaque balayage. L’ouverture de la mâchoire et le déplacement de la pince faciale suivent la même commande.
 
@@ -218,4 +196,4 @@ Le nouveau champ `max_tip_step_mm` donne le maximum de déplacement des pointes 
 
 ## Mesures avec la refonte
 
-Les marqueurs GPU différés du journal .oasis-local/social-gpu-*.log séparent préparation des surfaces, textile, échange des charges avec les guides et dessin. La plage `solve_ms` comprend aussi la finition des surfaces et la sélection des fibres. Le lanceur sépare les médianes et les 95es centiles par coupe et par niveau. Le total additionne les deux plages actives du GPU. Il exclut les autres passes de la scène entre simulation et dessin. Cible de 72 Hz. La cadence sur Quest 3S reste à mesurer.
+Le journal `.oasis-local/social-gpu-*.log` sépare surfaces, textile, contacts des guides, résolution, projection, finition et dessin. `repaired` compte les points classés à l’intérieur et reprojetés.

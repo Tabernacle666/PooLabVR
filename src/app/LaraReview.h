@@ -23,7 +23,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     for(int i=0;i<16;i++)hair->mass+=segmentMass[i]; // exclude the old braid
     Hair02::dismiss();
     Hair02::density=1;
-    Hair02::detail=0;
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
         if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara17.bin");
@@ -119,6 +118,14 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 }else if(group<3){
                     hair->body[group]={uint32_t(m.ranges.size()),samples};
                     hair->add(group,points,idx);
+                    auto& chest=hair->chest[group];
+                    chest.resize(nv);
+                    for(unsigned k=0;k<nv;k++){
+                        const auto& w=skin[k].weights;
+                        const auto& jnt=skin[k].joints;
+                        chest[k]=(jnt.x==23?w.x:0)+(jnt.y==23?w.y:0)+
+                                 (jnt.z==23?w.z:0)+(jnt.w==23?w.w:0);
+                    }
                     // Feet and palms are mirrored. Retain one side in joint space.
                     if(group<2)for(unsigned k=0;k<nv;++k){
                         const auto& w=skin[k].weights;
@@ -166,38 +173,60 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     auto patternPath=path;patternPath.replace_extension(".xpbd");
     std::ifstream patterns(patternPath,std::ios::binary);
     hair->wardrobe.load(patterns,hair->sizes);
+    auto materialPath=path;materialPath.replace_extension(".materials.json");
+    std::ifstream settings(materialPath);
+    nlohmann::json tuning;
+    if(settings)settings>>tuning;
     unsigned layer=1;
     for(auto& outfit:hair->wardrobe.outfits){
-        MeshRange r{};
-        r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
-        r.firstMeshlet=uint32_t(m.meshlets.size());outfit.mesh=uint32_t(m.ranges.size());
-        parts.push_back({outfit.mesh,uint32_t(s.materials.size()),0,++layer});
-        AssetMaterial material{};
-        material.doubleSided=1;
-        // All recipes use the same knit shader.
-        constexpr uint8_t ivory[]={0xee,0xea,0xe1,0};
-        int fabric=surfaces.apply(s,material,ivory);
-        auto colour=Hair02::looks[layer-1].color;
-        auto channel=[&](unsigned bit){return std::pow(float((colour>>bit)&255)/255.f,2.2f);};
-        material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
-        s.materials.push_back(material);s.materialNames.emplace_back(Hair02::looks[layer-1].label);
-        // Each face owns three corners and three optional edge samples.
-        // A slack edge collapses onto its first corner, leaving no T-junction.
-        for(size_t i=0;i<outfit.indices.size();i+=3){
-            const auto first=uint32_t(m.vertices.size());
-            for(unsigned j=0;j<6;j++){
-                auto a=outfit.vertices[outfit.indices[i+j%3]].start;
-                auto b=outfit.vertices[outfit.indices[i+(j+1)%3]].start;
-                Vertex v{};
-                v.position=j<3?XMFLOAT3{a[0],a[1],a[2]}:
-                    XMFLOAT3{(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2};
-                v.normal={0,1,0};v.uv=Surfaces::uv(fabric,v.position);
-                m.vertices.push_back(v);m.skin.emplace_back();
+        outfit.frequency=0;
+        outfit.mesh=uint32_t(m.ranges.size());
+        const auto& look=Hair02::looks[layer++];
+        for(unsigned part=0;part<2;part++){
+            auto& swatch=outfit.swatch[part];
+            if(!tuning.is_null()){
+                const auto& cloth=tuning.at("materials").at(swatch.name);
+                float flexibility=tuning.at("compliance").get<float>()*cloth.at("compliance").get<float>();
+                check(std::isfinite(flexibility)&&flexibility>0);
+                for(auto& c:swatch.tensor)c/=flexibility;
+                swatch.frequency/=std::sqrt(flexibility);
+                if(!cloth.at("breakWorkJm2").is_null()){
+                    swatch.breakWork=cloth.at("breakWorkJm2").get<float>();
+                    check(swatch.breakWork>0&&std::isfinite(swatch.breakWork));
+                }
             }
-            for(auto k:{0,3,5,3,1,4,5,4,2,3,4,5})m.indices.push_back(first+k);
+            MeshRange r{};
+            outfit.frequency=std::max(outfit.frequency,swatch.frequency);
+            r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
+            r.firstMeshlet=uint32_t(m.meshlets.size());
+            parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,layer});
+            AssetMaterial material{};
+            material.doubleSided=1;
+            int fabric=surfaces.textile(s,material,swatch.name);
+            auto channel=[&](unsigned bit){return std::pow(float((look.color[part]>>bit)&255)/255.f,2.2f);};
+            material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
+            s.materials.push_back(material);s.materialNames.emplace_back(look.label);
+            // Front and back are contiguous across the two draw ranges. Sew
+            // the thickness at every actual boundary, including each slit lip.
+            auto begin=part?outfit.firstFaces:0u;
+            auto end=part?unsigned(outfit.indices.size()/3):outfit.firstFaces;
+            for(unsigned i=begin;i<end;i++){
+                const auto first=uint32_t(m.vertices.size());
+                for(unsigned j=0;j<6;j++){
+                    auto a=outfit.vertices[outfit.indices[3*i+j%3]].start;
+                    Vertex v{};v.position={a[0],a[1],a[2]};
+                    v.normal={0,1,0};v.uv=Surfaces::uv(fabric,v.position);
+                    m.vertices.push_back(v);m.skin.emplace_back();
+                }
+                for(unsigned k:{0u,1u,2u,3u,5u,4u})m.indices.push_back(first+k);
+                for(unsigned k=0;k<3;k++)if(outfit.rim[i]&(1u<<k)){
+                    unsigned a=first+k,b=first+(k+1)%3;
+                    for(auto id:{a,a+3,b+3,a,b+3,b})m.indices.push_back(id);
+                }
+            }
+            FinishRange(m,r);
+            m.ranges.push_back(r);m.motions.push_back({0u,0u,uint32_t(channels)});m.deformations.emplace_back();
         }
-        FinishRange(m,r);
-        m.ranges.push_back(r);m.motions.push_back({0u,0u,uint32_t(channels)});m.deformations.emplace_back();
     }
     live=s.nodes;s.liveNodePoses=&live;
     check(rig.peek()==std::char_traits<char>::eof());
@@ -217,7 +246,7 @@ struct Controls {
     bool limits=true;
     unsigned look=0;
     bool visible(unsigned layer)const{
-        return layer==0||layer==Hair02::cutIndex(look)+1;
+        return layer==0||layer==look+1;
     }
     bool walking=false;
     Walk walk;
@@ -303,8 +332,7 @@ struct Controls {
             if(e.ud)Hair02::lengthMode=LaraPad::cycle(Hair02::lengthMode.load(),e.ud,3);
             break;
         case Page::Style:
-            look=unsigned(LaraPad::cycle(int(look),e.lr,int(Hair02::selectionCount)));
-            Hair02::detail=Hair02::detailIndex(look);
+            look=unsigned(LaraPad::cycle(int(look),e.lr,int(std::size(Hair02::looks))));
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Face:
@@ -510,7 +538,7 @@ struct Controls {
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
         J j={{"asset","Lara17"},{"breathProfile",sound.profile},{"padPage",unsigned(gamepad.page)},{"frame",in.frameId},{"time",in.time},{"phase",phase},
              {"stance",walk.stance},{"jump",walk.jump.active},{"jumpTime",walk.jump.time},{"chestOffset",walk.jump.chest.offset},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
-             {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",Hair02::looks[Hair02::cutIndex(look)].id},{"detail",Hair02::levels[Hair02::detailIndex(look)]},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+             {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",Hair02::looks[look].id},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         if(auto h=Hair02::model){

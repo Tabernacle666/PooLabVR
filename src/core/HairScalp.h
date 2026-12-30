@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -20,6 +21,7 @@ struct Root {
 };
 static_assert(sizeof(Root)==32);
 struct Scalp {
+    static constexpr unsigned pointsPerGuide=38;
     static constexpr unsigned ring=112, start=31*ring;
     std::array<V,ring> rim{};
     std::array<double,ring+1> angles{};
@@ -120,23 +122,52 @@ struct Scalp {
                 counts[k][z]+=n[k];
             }
             if(!n[2]&&!n[1]&&!n[0])continue;
-            unsigned guide=unsigned(guides.size());
             auto make=[&](V b){
                 double y=p[t.v[0]-first].y*b.x+p[t.v[1]-first].y*b.y+p[t.v[2]-first].y*b.z;
-                return Root{{t.v[0],t.v[1],t.v[2]},guide,float(b.y),float(b.z),float(sites[z].um*1e-6),float(y-tip)};
+                return Root{{t.v[0],t.v[1],t.v[2]},0,float(b.y),float(b.z),float(sites[z].um*1e-6),float(y-tip)};
             };
-            guides.push_back(make((t.a+t.b+t.c)*(1./3)));
-            const auto& center=guides.back();
-            V edgeU=p[t.v[1]-first]-p[t.v[0]-first],edgeV=p[t.v[2]-first]-p[t.v[0]-first];
-            reach.push_back(0);
             for(unsigned j=0;j<std::max({n[0],n[1],n[2]});j++){
                 unsigned key=unsigned(roots.size())+1;
                 double u=std::sqrt(radical(key,2)),w=radical(key,3);
                 Root r=make(t.a*(1-u)+(t.b*(1-w)+t.c*w)*u);
                 r.guide|=((unsigned(j<n[0])|(unsigned(j<n[1])<<1)|(unsigned(j<n[2])<<2))<<29);
                 roots.push_back(r);
-                reach.back()=std::max(reach.back(),float(norm(edgeU*(r.u-center.u)+edgeV*(r.w-center.w))));
             }
+        }
+        // The sampling pitch follows the longitudinal discretization. A
+        // bundle spans at most one rest segment, never across the part.
+        // The grid is only a lookup accelerator during asset loading.
+        auto position=[&](const Root& r){
+            auto a=p[r.v[0]-first];
+            return a+(p[r.v[1]-first]-a)*r.u+(p[r.v[2]-first]-a)*r.w;
+        };
+        double cell=0;
+        for(auto& r:roots)cell=std::max(cell,.5*r.drop/(pointsPerGuide-1));
+        if(!(cell>0))throw std::runtime_error("Missing hair length");
+        double part=(p[left].x+p[right].x)*.5;
+        std::map<std::array<int,3>,std::vector<unsigned>> grid;
+        std::vector<V> centers;
+        for(auto& r:roots){
+            V q=position(r);
+            int x=int(std::floor(q.x/cell)),y=int(std::floor(q.y/cell)),z=int(std::floor(q.z/cell));
+            unsigned best=unsigned(guides.size());
+            double dist=cell;
+            for(int i=x-1;i<=x+1;i++)for(int j=y-1;j<=y+1;j++)for(int k=z-1;k<=z+1;k++){
+                auto it=grid.find({i,j,k});
+                if(it==grid.end())continue;
+                for(auto g:it->second){
+                    if(guides[g].diameter!=r.diameter||(centers[g].x<part)!=(q.x<part))continue;
+                    double d=norm(centers[g]-q);
+                    if(d<dist&&d<=.5*guides[g].drop/(pointsPerGuide-1)){dist=d;best=g;}
+                }
+            }
+            if(best==guides.size()){
+                grid[{x,y,z}].push_back(best);
+                guides.push_back(r);guides.back().guide=best;
+                centers.push_back(q);reach.push_back(0);dist=0;
+            }
+            reach[best]=std::max(reach[best],float(dist));
+            r.guide|=best;
         }
         if(guides.empty()||!(tip>0))throw std::runtime_error("Missing Lara17 scalp or plait landmarks");
     }

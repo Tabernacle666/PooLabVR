@@ -1,6 +1,6 @@
 #pragma once
 #include <algorithm>
-#include <atomic>
+#include <map>
 #include <string>
 #include <iterator>
 #include <array>
@@ -14,29 +14,22 @@ namespace OASIS::Hair02 {
 struct Look {
     const char* label;
     const char* id;
-    uint32_t color;
-    float breakU=0,breakV=0; // engineering strain. Zero means uncharacterized.
+    uint32_t color[2];
 };
 inline constexpr Look looks[]={
-    {"COTTON LEGACY","cotton_legacy",0},
-    {"CONTOUR","contour",0xeeeae1},
-    {"BANDEAU","bandeau",0x397884},
-    {"CAMISOLE","camisole",0x9a465c},
-    // Approximate failure envelope only. Cotton/Lycra rib 95/5, Table 8,
-    // doi:10.1155/2017/4310782, widthwise / lengthwise, percent to strain.
-    {"SPORT","sport",0x34554c,617.8f/100,121.f/100}
+    {"COTTON LEGACY","cotton_legacy",{}},
+    {"BRUME","brume",{0xd1b7a9,0xd1b7a9}},
+    {"GALBE","galbe",{0x653349,0x422236}},
+    {"RIVIERA","riviera",{0xf2e5c6,0x374f70}},
+    {"OPALE","opale",{0x26847e,0x244746}},
+    {"MINUIT","minuit",{0x321d4c,0x271929}}
 };
-inline constexpr const char* levels[]={"BASE","AUTO","FIN"};
-inline constexpr unsigned variants=unsigned(std::size(levels));
-inline constexpr unsigned selectionCount=1+(unsigned(std::size(looks))-1)*variants;
-constexpr unsigned cutIndex(unsigned selection){return selection?1+(selection-1)/variants:0;}
-constexpr unsigned detailIndex(unsigned selection){return selection?(selection-1)%variants:0;}
-inline std::atomic_uint detail{0};
-inline std::string selectionLabel(unsigned selection){
-    std::string s=looks[cutIndex(selection)].label;
-    if(selection){s+=' ';s+=levels[detailIndex(selection)];}
-    return s;
-}
+struct Swatch {
+    std::string name;
+    float tensor[4]{};
+    float frequency{};
+    float breakWork{}; // J/m², unset without a destructive material test
+};
 struct PatternVertex {
     uint32_t bind[4];
     float offset[3],inverseMass;
@@ -45,33 +38,49 @@ struct PatternVertex {
 struct MaterialRow {uint32_t id[4];float u[4],v[4];};
 static_assert(sizeof(PatternVertex)==48&&sizeof(MaterialRow)==48);
 struct Outfit {
-    uint32_t mesh{},split{};
+    uint32_t mesh{},split{},firstFaces{},tiles{},joins{},rimEdges{};
+    Swatch swatch[2];
+    std::vector<uint8_t> rim;
+    void boundaries(){
+        std::map<std::pair<unsigned,unsigned>,size_t> edges;
+        rim.assign(indices.size()/3,0);
+        for(size_t i=0;i<indices.size();i++){
+            unsigned a=indices[i],b=indices[(i/3)*3+(i+1)%3];
+            if(!edges.erase({b,a})&&!edges.emplace(std::make_pair(a,b),i).second)
+                throw std::runtime_error("Duplicate oriented textile edge");
+        }
+        for(auto& entry:edges){
+            auto i=entry.second;
+            rim[i/3]|=uint8_t(1u<<(i%3));
+        }
+        rimEdges=uint32_t(edges.size());
+    }
     float frequency{};
     std::vector<PatternVertex> vertices;
     std::vector<uint32_t> indices,batches;
     std::vector<MaterialRow> rows;
 };
 struct Wardrobe {
-    float tensor[4]{};
     std::array<Outfit,std::size(looks)-1> outfits;
     void load(std::istream& file,const std::array<unsigned,3>& sizes){
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.xpbd");};
         auto read=[&](void* p,size_t n){check(bool(file.read(static_cast<char*>(p),std::streamsize(n))));};
         auto word=[&](){uint32_t x;read(&x,4);return x;};
-        check(word()==0x31445058u);
-        read(tensor,sizeof tensor);
-        check(tensor[0]>0&&tensor[0]*tensor[2]>tensor[1]*tensor[1]&&tensor[3]>0);
+        check(word()==0x32445058u&&word()==outfits.size());
         for(auto& o:outfits){
             o.batches.resize(4); // two (first colour, first bend) pairs
             for(unsigned part=0;part<2;part++){
+                char name[9]{};read(name,8);
+                auto& swatch=o.swatch[part];swatch.name=name;
+                auto& tensor=swatch.tensor;read(tensor,sizeof tensor);
+                check(tensor[0]>0&&tensor[0]*tensor[2]>tensor[1]*tensor[1]&&tensor[3]>0);
                 unsigned n=word(),faces=word(),count=word(),stretch=word();
                 float hz;read(&hz,4);
-                // One float4 per particle in D3D12's 32 KiB group store.
-                check(n&&n<=32768/16&&faces&&faces<=2*n&&count>stretch+1&&stretch>0&&
+                check(n&&n<=65535&&faces&&faces<=2*n&&count>stretch+1&&stretch>0&&
                       count<=1+4*faces&&std::isfinite(hz)&&hz>0);
-                o.frequency=std::max(hz,o.frequency);
+                swatch.frequency=hz;o.frequency=std::max(hz,o.frequency);
                 auto first=unsigned(o.vertices.size());
-                if(part)o.split=first;
+                if(part)o.split=first;else o.firstFaces=faces;
                 o.vertices.resize(first+n);
                 read(&o.vertices[first],n*sizeof(PatternVertex));
                 for(unsigned j=first;j<first+n;j++){
@@ -105,6 +114,7 @@ struct Wardrobe {
                     }
                 }
             }
+            o.boundaries();
             o.batches.push_back(uint32_t(o.batches.size()-1)); // last sentinel, second piece
         }
         check(file.peek()==std::char_traits<char>::eof());

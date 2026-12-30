@@ -1,12 +1,12 @@
 // Small Steps XPBD, one colour sweep per substep. Each row has a fresh
 // multiplier. Stretch / shear are in material axes, never in mesh edge axes.
 groupshared float4 P[32768/16];
-void membrane(Row row){
-    if(failure.x>0&&broken(uint(row.v.w)))return;
+void membrane(Row row,float4 fabric,float limit){
+    if(limit>0&&broken(uint(row.v.w)))return;
     uint3 id=row.ids.xyz;
     float3 w=float3(P[id.x].w,P[id.y].w,P[id.z].w);
-    float mix=tensor.y/tensor.x;
-    float3 alpha=(row.u.w/(hCloth()*hCloth()))/float3(tensor.x,tensor.z-mix*tensor.y,tensor.w);
+    float mix=fabric.y/fabric.x;
+    float3 alpha=(row.u.w/(hCloth()*hCloth()))/float3(fabric.x,fabric.z-mix*fabric.y,fabric.w);
     // Solve the three scalar material modes sequentially. Re-linearize each
     // one, also for a mould with zero compliance. In particular a stretched
     // triangle must not reuse the shear Jacobian from before the length solve.
@@ -29,8 +29,8 @@ void membrane(Row row){
         }
     }
 }
-void fold(Row row){
-    if(failure.x>0&&(broken(uint(row.v.x))||broken(uint(row.v.y))))return;
+void fold(Row row,float limit){
+    if(limit>0&&(broken(uint(row.v.x))||broken(uint(row.v.y))))return;
     uint4 id=row.ids;
     float3 a=P[id.x].xyz,e=P[id.y].xyz-a,p=P[id.z].xyz-a,q=P[id.w].xyz-a;
     float3 u=cross(e,p),v=cross(q,e);
@@ -47,27 +47,35 @@ void fold(Row row){
     [unroll]for(uint j=0;j<4;j++)P[id[j]].xyz+=P[id[j]].w*dl*g[j];
 }
 [numthreads(256,1,1)]
-void Textile(uint part:SV_GroupID,uint j:SV_GroupIndex){
-    uint base=part?fabricH.z:0,n=part?fabricH.y-base:fabricH.z;
+void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
+    uint header=6*(layerH+group);
+    uint begin=batches[header],middle=batches[header+1],end=batches[header+2];
+    uint indices=batches[header+3],n=batches[header+4],part=batches[header+5];
+    float4 fabric=part?bottomTensor:tensor;
+    float limit=failure[part];
     float h=hCloth();
     for(uint i=j;i<n;i+=256){
-        Particle a=cloth[base+i];
-        P[i]=float4(a.p+h*(a.v-float3(0,physicsH.y*h,0)),a.w);
+        Particle a=cloth[batches[indices+i]];
+        // Gravity acts once, in the interior dispatch. The seam dispatch
+        // resumes the same substep from the corrected velocity.
+        P[i]=float4(a.p+h*(a.v-float3(0,layerH?0:physicsH.y*h,0)),a.w);
     }
     GroupMemoryBarrierWithGroupSync();
-    uint begin=batches[2*part],middle=batches[2*part+1],end=part?batches[layerH]:batches[2]-1;
     [loop]for(uint c=begin;c<middle;c++){
-        for(uint r=batches[c]+j;r<batches[c+1];r+=256)membrane(rows[r]);
+        for(uint r=batches[c]+j;r<batches[c+1];r+=256)membrane(rows[r],fabric,limit);
         GroupMemoryBarrierWithGroupSync();
     }
     [loop]for(uint colour=middle;colour<end;colour++){
-        for(uint t=batches[colour]+j;t<batches[colour+1];t+=256)fold(rows[t]);
+        for(uint t=batches[colour]+j;t<batches[colour+1];t+=256)fold(rows[t],limit);
         GroupMemoryBarrierWithGroupSync();
     }
-    for(uint i=j;i<n;i+=256)cloth[base+i].v=(P[i].xyz-cloth[base+i].p)/h;
+    for(uint i=j;i<n;i+=256){
+        uint k=batches[indices+i];
+        cloth[k].v=(P[i].xyz-cloth[k].p)/h;
+    }
 }
 bool detached(uint i){
-    if(failure.x<=0)return false;
+    if(failure[uint(i>=fabricH.z)]<=0)return false;
     [loop]for(uint k=adjacency[i];k<adjacency[i+1];k+=3)
         if(!broken(adjacency[k+2]))return false;
     return true;
@@ -151,28 +159,15 @@ void TextileSurface(uint i:SV_DispatchThreadID){
     ClothFace f=clothFaces[i];
     uint start=fabricH.x+f.draw*6;
     bool hole=broken(f.draw);
-    uint triangles=1;
     [unroll]for(uint k=0;k<3;k++){
-        uint a=f.ids[k],b=f.ids[(k+1)%3];
-        float3 p=cloth[a].p,q=cloth[b].p,n=cloth[a].old,m=cloth[b].old;
-        float3 d=q-p;
-        bool split=control.w==2||(control.w==1&&dot(d,d)>f.rest[k]*f.rest[k]);
-        if(hole){p=cloth[f.ids.x].p;split=false;}
-        SkinH corner=skinH[start+k];
-        corner.p=p-positionH.xyz;
-        corner.n=n;
-        skinH[start+k]=corner;
-        SkinH mid=corner;
-        if(split){
-            // Cubic Hermite midpoint using edge tangents projected onto
-            // the two endpoint tangent planes. Same result in either order.
-            mid.p=(p+q)*.5+(dot(d,m)*m-dot(d,n)*n)/8-positionH.xyz;
-            mid.n=unitH(n+m,n);
-            mid.uv=skinH[start+k+3].uv;
-            triangles++;
-        }
-        skinH[start+k+3]=mid;
+        uint a=hole?f.ids.x:f.ids[k];
+        float3 p=cloth[a].p-positionH.xyz,n=cloth[a].old;
+        float3 halfWall=n*cloth[a].radius;
+        skinH[start+k].p=p+halfWall;
+        skinH[start+k].n=n;
+        skinH[start+k+3].p=p-halfWall;
+        skinH[start+k+3].n=-n;
     }
     if(hole)InterlockedAdd(eventsH[13],1);
-    else InterlockedAdd(eventsH[12],triangles);
+    else InterlockedAdd(eventsH[12],2+2*countbits(f.rim));
 }

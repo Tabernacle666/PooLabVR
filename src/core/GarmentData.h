@@ -4,7 +4,7 @@
 #include <map>
 
 namespace OASIS::Hair02 {
-struct Patch {float mass,k,damping;uint32_t part;};
+struct Patch {float mass,k,damping;uint32_t part;float chest;};
 inline std::vector<Patch> makePatches(const Layout& avatar){
     // Lump the unaccessorized body mass over rest surface area. An effective
     // circular punch has stiffness 2 E* r. Boyer et al. 2007, PMID 18003026:
@@ -23,8 +23,10 @@ inline std::vector<Patch> makePatches(const Layout& avatar){
     std::vector<Patch> patches;
     for(unsigned i=0;i<areas.size();i++){
         double k=2*modulus*std::sqrt(areas[i]/std::numbers::pi);
+        unsigned part=unsigned(i>=base[1])+unsigned(i>=base[2]);
+        auto& weights=avatar.chest[part];
         patches.push_back({float(avatar.mass*areas[i]/total),float(k),float(k*relaxation),
-                           unsigned(i>=base[1])+unsigned(i>=base[2])});
+                           part,weights.empty()?0.f:weights.at(i-base[part])});
     }
     return patches;
 }
@@ -34,6 +36,16 @@ inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
         counts[r.guide&0x1fffffff][i]+=(r.guide>>(29+i))&1;
     unsigned start=0;
     for(auto& c:counts){c[3]=start;start+=c[2];}
+    // The first n entries are headers. Store a permutation of the immutable
+    // root IDs after them. Each density is a prefix of its guide's list.
+    auto cursor=counts;
+    counts.resize(counts.size()+scalp.roots.size());
+    for(unsigned mask:{7u,6u,4u})for(unsigned i=0;i<scalp.roots.size();i++){
+        unsigned tag=scalp.roots[i].guide;
+        if((tag>>29)==mask)counts[cursor.size()+cursor[tag&0x1fffffff][3]++][0]=i;
+    }
+    for(unsigned i=0;i<cursor.size();i++)
+        if(cursor[i][3]!=counts[i][3]+counts[i][2])throw std::runtime_error("Non-nested hair density");
     return counts;
 }
 inline std::vector<Triangle> sortedFaces(std::vector<Item> items){
@@ -42,20 +54,86 @@ inline std::vector<Triangle> sortedFaces(std::vector<Item> items){
     for(auto& i:items)ids.push_back(i.triangle);
     return ids;
 }
+// Partition the coloured rows once on load. Interior tiles have no shared
+// vertices. A second dispatch solves all cross-tile rows on the SAME particles.
+inline void tileRows(Outfit& o){
+    constexpr unsigned capacity=32768/sizeof(float[4]);
+    struct Tile {
+        unsigned part,colors;
+        std::vector<std::vector<MaterialRow>> rows;
+    };
+    std::vector<Tile> tiles,joins;
+    for(unsigned part=0;part<2;part++){
+        unsigned begin=o.batches[2*part],middle=o.batches[2*part+1];
+        unsigned end=part?o.batches.back():o.batches[2]-1;
+        auto make=[&](){return Tile{part,middle-begin,std::vector<std::vector<MaterialRow>>(end-begin)};};
+        unsigned n=part?unsigned(o.vertices.size())-o.split:o.split;
+        auto first=tiles.size();
+        for(unsigned j=0;j<n;j+=capacity)tiles.push_back(make());
+        auto join=make();
+        bool shared=false;
+        for(unsigned c=begin;c<end;c++){
+            for(unsigned i=o.batches[c];i<o.batches[c+1];i++){
+                auto row=o.rows[i];
+                unsigned block=row.id[0]/capacity;
+                bool local=true;
+                for(unsigned j=0;j<(c<middle?3u:4u);j++)local&=row.id[j]/capacity==block;
+                (local?tiles[first+block]:join).rows[c-begin].push_back(row);
+                shared|=!local;
+            }
+        }
+        if(shared)joins.push_back(std::move(join));
+    }
+    o.tiles=unsigned(tiles.size());o.joins=unsigned(joins.size());
+    for(auto& join:joins)tiles.push_back(std::move(join));
+    auto& table=o.batches;
+    constexpr unsigned fields=6;
+    table.assign(tiles.size()*fields,0);
+    o.rows.clear();
+    unsigned cursor=0;
+    for(auto& tile:tiles){
+        std::map<unsigned,unsigned> local;
+        unsigned header=cursor;cursor+=fields;
+        table[header]=unsigned(table.size());
+        for(unsigned c=0;c<tile.rows.size();c++){
+            if(c==tile.colors)table[header+1]=unsigned(table.size());
+            if(tile.rows[c].empty())continue;
+            table.push_back(unsigned(o.rows.size()));
+            for(auto row:tile.rows[c]){
+                for(unsigned j=0;j<(c<tile.colors?3u:4u);j++){
+                    auto id=row.id[j]+(tile.part?o.split:0u);
+                    row.id[j]=local.emplace(id,unsigned(local.size())).first->second;
+                }
+                o.rows.push_back(row);
+            }
+        }
+        table[header+2]=unsigned(table.size());
+        table.push_back(unsigned(o.rows.size()));
+        if(local.size()>capacity)throw std::runtime_error("Textile seam exceeds group storage");
+        auto first=unsigned(table.size());
+        table[header+3]=first;table[header+4]=unsigned(local.size());table[header+5]=tile.part;
+        table.resize(first+local.size());
+        for(auto [id,index]:local)table[first+index]=id;
+    }
+}
 struct FabricData {
     // BVH order, material row order and draw order differ.
-    struct Face {uint32_t id[3],draw;float rest[3];uint32_t row;};
+    struct Face {uint32_t id[3],draw;uint32_t rim;float workWeight;uint32_t part,row;};
     static_assert(sizeof(Face)==32);
     std::vector<Face> indices;
     std::vector<unsigned> adjacent;
-    explicit FabricData(Outfit& o){
+    std::vector<MaterialRow> rows;
+    std::vector<unsigned> batches;
+    unsigned tiles{},joins{};
+    explicit FabricData(const Outfit& cut){
+        auto o=cut;
         using Key=std::array<uint32_t,3>;
-        using Edge=std::array<uint32_t,2>;
+
         auto key=[](unsigned a,unsigned b,unsigned c){Key t{a,b,c};std::sort(t.begin(),t.end());return t;};
-        auto edge=[](unsigned a,unsigned b){return Edge{std::min(a,b),std::max(a,b)};};
+
         std::map<Key,unsigned> lookup;
-        std::map<Edge,float> rest;
-        std::vector<unsigned> rowId(o.indices.size()/3);
+
+
         std::vector<Item> items;
         std::vector<std::vector<unsigned>> fan(o.vertices.size());
         auto start=[&](uint32_t i){auto p=o.vertices[i].start;return V{p[0],p[1],p[2]};};
@@ -83,23 +161,23 @@ struct FabricData {
                     r.v[1]=float(lookup.at(key(a,b,offset+r.id[3])));
                     continue;
                 }
-                r.v[3]=float(face);rowId[face]=i;
-                // Invert the two rest gradients. Across a seam, either
-                // taut panel requests the same midpoint on both sides.
-                float det=std::abs(r.u[1]*r.v[2]-r.u[2]*r.v[1]);
-                if(!(det>0))throw std::runtime_error("Degenerate textile rest frame");
-                for(unsigned j=0;j<3;j++){
-                    float d=std::hypot(r.u[j],r.v[j])/det;
-                    auto e=edge(offset+r.id[(j+1)%3],offset+r.id[(j+2)%3]);
-                    auto [it,inserted]=rest.emplace(e,d);
-                    if(!inserted)it->second=std::min(it->second,d);
-                }
+                r.v[3]=float(face);
             }
         }
-        for(auto t:sortedFaces(std::move(items))){
-            indices.push_back({{t.a,t.b,t.c},t.part,
-                {rest.at(edge(t.a,t.b)),rest.at(edge(t.b,t.c)),rest.at(edge(t.c,t.a))},rowId[t.part]});
+        tileRows(o);
+        std::vector<unsigned> rowId(o.indices.size()/3);
+        for(unsigned j=0;j<o.tiles+o.joins;j++){
+            auto t=&o.batches[6*j];
+            for(unsigned i=o.batches[t[0]];i<o.batches[t[1]];i++)
+                rowId[unsigned(o.rows[i].v[3])]=i;
         }
+        for(auto t:sortedFaces(std::move(items))){
+            unsigned row=rowId[t.part];
+            indices.push_back({{t.a,t.b,t.c},t.part,o.rim[t.part],
+                float(o.rows[row].id[3]),unsigned(t.a>=o.split),row});
+        }
+        rows=std::move(o.rows);batches=std::move(o.batches);
+        tiles=o.tiles;joins=o.joins;
         adjacent.resize(fan.size()+1);
         for(size_t i=0;i<fan.size();i++){
             adjacent[i]=unsigned(adjacent.size());

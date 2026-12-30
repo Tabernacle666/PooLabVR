@@ -2,7 +2,7 @@
 import sys
 from functools import lru_cache
 from scipy.spatial import ConvexHull, cKDTree
-from patterns import cut, styles, density, thickness, C11, C12, C22, C33, B, shell, pitch, inch
+from patterns import cut, styles, shell, pitch, inch
 from pathlib import Path
 import numpy as np, struct
 scale=1.6002/(1.806-.0159375)
@@ -63,9 +63,29 @@ class Fitting:
         return p,d/d[-1],center
 
     def start(self,pattern):
+        thickness=pattern.material.mm/1000
         pts=[]
         for which,*args in pattern.place:
-            if which in ('hip','bust'):
+            if which=='gown':
+                t,row,height,span,lip=args
+                y=self.apex+(row-height+3)*inch
+                p,d,c=self.contour(y)
+                perimeter=np.linalg.norm(np.diff(p,axis=0),axis=1).sum()
+                t+=lip*thickness/perimeter
+                a=np.array([np.interp(t,d,axis) for axis in p.T])
+                x,z=c+(a-c)*max(1,span*inch/perimeter)+unit(a-c)*thickness*shell
+                v=[x,y,z]
+            elif which=='leg':
+                idx,side,t,length=args
+                v=np.array(pts[idx])
+                y=self.crotch-t*length*inch
+                leg=self.skin[(abs(self.skin[:,1]-y)<=pitch/2)&(self.skin[:,0]*side>0)][:,[0,2]]
+                center=(leg.max(0)+leg.min(0))/2
+                radius=(leg.max(0)-leg.min(0))/2+thickness
+                a=v[[0,2]]-center
+                x,z=center+a*max(1,1/np.linalg.norm(a/radius))
+                v=[x,y,z]
+            elif which in ('hip','bust'):
                 t,f,level,last=args
                 if which=='hip':
                     y=self.crotch+(level*(1-f)+f*last)*inch
@@ -132,6 +152,10 @@ def colour(indices):
 
 def mechanics(pattern):
     # This function depends on the garment alone. No skin, weights or body poses.
+    density=pattern.material.density
+    thickness=pattern.material.mm/1000
+    B=np.array(pattern.material.bend)*1e-6
+    C11,C12,C22,C33=pattern.material.tensor
     faces=np.asarray(pattern.faces)
     triangles=np.asarray(pattern.rest)
     plies=np.asarray(pattern.layers)
@@ -196,7 +220,7 @@ def mechanics(pattern):
 def bake(root):
     fit=Fitting(root)
     with (root/'Lara17.xpbd').open('wb') as out:
-        out.write(struct.pack('<4s4f',b'XPD1',C11,C12,C22,C33))
+        out.write(struct.pack('<4sI',b'XPD2',len(styles)))
         for style,name in enumerate(styles):
             for top in (True,False):
                 pattern=cut(style,top)
@@ -204,7 +228,8 @@ def bake(root):
                 p=fit.start(pattern)
                 ids,local=fit.attach(p)
                 faces=np.asarray(pattern.faces,dtype='<u4')
-                assert len(p)*16<=32768 # D3D12 CS shared memory per group
+                assert np.isfinite(local).all() and np.isfinite(p).all()
+                out.write(struct.pack('<8s4f',pattern.material.name.encode(),*pattern.material.tensor))
                 out.write(struct.pack('<4If',len(p),len(faces),len(offsets),ns,hz))
                 for i in range(len(p)):
                     out.write(struct.pack('<4I8f',*ids[i],*local[i],1/mass[i],*p[i],radius[i]))

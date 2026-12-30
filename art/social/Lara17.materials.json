@@ -1,0 +1,14 @@
+{
+  "compliance": 1,
+  "materials": {
+    "rib":   { "compliance": 1, "breakWorkJm2": null },
+    "swim":  { "compliance": 1, "breakWorkJm2": null },
+    "denim": { "compliance": 1, "breakWorkJm2": null },
+    "satin": { "compliance": 1, "breakWorkJm2": null }
+  },
+  "tearReference": {
+    "previousSport": "sandwich_wrap",
+    "perceivedOrder": ["sandwich_wrap", "paper_bag", "gift_wrap", "zip_bag", "trash_bag", "wool", "leather"],
+    "previousStrainUV": [6.178, 1.21]
+  }
+}

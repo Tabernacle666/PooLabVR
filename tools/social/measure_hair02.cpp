@@ -83,6 +83,8 @@ int main(int argc,char** argv){
         std::cout<<area<<" cm2 "<<totals[k]<<" hairs "<<totals[k]/area<<" per cm2\n";
     }
     std::cout<<"disconnected vertices "<<hair.discarded<<"\n";
-    if(totals[0]!=66598||totals[1]!=73384||totals[2]!=80170||hair.guides.size()!=3196||hair.discarded!=17)return 5;
+    if(totals[0]!=66598||totals[1]!=73384||totals[2]!=80170||hair.guides.size()!=hair.reach.size()||hair.discarded!=17)return 5;
+    for(size_t i=0;i<hair.guides.size();i++)
+        if(hair.reach[i]>.5f*hair.guides[i].drop/(Scalp::pointsPerGuide-1))return 6;
     std::cout<<hair.guides.size()<<" guides, "<<hair.roots.size()<<" slots, "<<low<<" to "<<high<<" m\n";
 }
