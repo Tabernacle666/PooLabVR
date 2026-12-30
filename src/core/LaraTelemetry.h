@@ -1,5 +1,6 @@
 #pragma once
 #include "HairScene.h"
+#include "LaraPassTrace.h"
 #include <chrono>
 #include <cstring>
 #include <deque>
@@ -7,7 +8,7 @@
 #include <ostream>
 
 namespace OASIS::Hair02 {
-// One recording owns only the previous XYZ array and a compact history.
+// Keep only the previous XYZ and per-frame summaries after GPU retirement.
 // Particle.old is the final world-space skin position after ApplyLoads.
 // For guide nodes and cloth particles it is the first float3 instead.
 struct LaraTelemetry {
@@ -76,7 +77,9 @@ struct LaraTelemetry {
         std::array<float,4> pad{},floor{};
         SupportSample support[2]{};
         RegionSample groups[RegionCount]{};
-        size_t bytes()const{return stride*(skin+hair+cloth);}
+        YTrace::PassTrace trace;
+        size_t xyzBytes()const{return stride*(skin+hair+cloth);}
+        size_t bytes()const{return xyzBytes()+trace.guideSize+trace.summarySize();}
     };
     std::deque<Frame> frames;
     std::vector<XYZ> previous;
@@ -146,8 +149,55 @@ struct LaraTelemetry {
             frame.support[part].tape=true;
             frame.support[part].tapePercent=100.*extension/band.size();
         }
+        frame.trace.collect(p+frame.xyzBytes(),frame.steps!=0,frame.dressing);
         frame.readMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-        frames.push_back(frame);
+        frames.push_back(std::move(frame));
+    }
+    void writePassSummary(std::ostream& out)const{
+        using namespace YTrace;
+        struct Gain {
+            double sum{},positive{},peak{};
+            uint64_t image{};
+            size_t increases{},carried{};
+            void add(double delta,uint64_t id,bool retained){
+                sum+=delta;
+                if(delta<=0)return;
+                positive+=delta;++increases;
+                if(retained)++carried;
+                if(delta>peak){peak=delta;image=id;}
+            }
+        };
+        out<<"Synthese par tenue hors pause et enfilage. hausses = dE > 0, dont_pas_en_hausse = dE_pas egalement positif. "
+           <<"Une hausse provisoire peut etre annulee. Le pic indique l'image a relire.\n"
+           <<std::scientific<<std::setprecision(8);
+        for(unsigned look=1;look<=std::size(looks);look++)for(unsigned part=0;part<2;part++){
+            std::array<Gain,stageCount> gains{};
+            Gain total;
+            double work=0;
+            size_t steps=0;
+            for(const auto& f:frames)if(f.look==look&&f.steps&&!f.dressing){
+                auto& t=f.trace;
+                auto& first=t.pieces[initial][part];auto& last=t.pieces[acceptedStep][part];
+                double delta=last.total()-first.total();
+                ++steps;total.add(delta,f.id,false);work+=last.work();
+                double prev=first.total();
+                for(unsigned s=1;s<stageCount;s++)if(PassTrace::active(s,true,false,t.seams)){
+                    double value=t.pieces[s][part].total();
+                    gains[s].add(value-prev,f.id,delta>0);
+                    prev=value;
+                }
+            }
+            if(!steps)continue;
+            out<<"synthese="<<looks[look-1].id<<'/'<<(part?"bas":"haut")<<" pas="<<steps
+               <<" pas_en_hausse="<<total.increases<<" dE_net="<<total.sum<<" W_appuis="<<work
+               <<" reste="<<total.sum-work<<'\n';
+            for(unsigned s=1;s<stageCount;s++){
+                auto& a=gains[s];
+                if(a.increases)out<<"passe="<<stages[s]<<" hausses="<<a.increases<<" dont_pas_en_hausse="<<a.carried
+                                  <<" somme_dE="<<a.sum<<" somme_positive="<<a.positive<<" pic="<<a.peak<<" image="<<a.image<<'\n';
+            }
+        }
+        out<<std::fixed<<std::setprecision(6);
     }
     void write(std::ostream& out)const{
         static constexpr const char* names[]={"torse","jambes","visage","racines","longueurs","pointes","haut","bas"};
@@ -164,7 +214,9 @@ struct LaraTelemetry {
            <<"Indices locaux au bloc de peau, globaux dans la tenue ou dans les guides (guide * "
            <<Scalp::pointsPerGuide<<" + noeud). NA = pas de comparaison ou mesure indisponible.\n"
            <<std::fixed<<std::setprecision(6);
+        YTrace::PassTrace::legend(out,Scalp::pointsPerGuide);
         if(frames.empty())return;
+        writePassSummary(out);
         auto xyz=[&](XYZ v){out<<v.x<<','<<v.y<<','<<v.z;};
         double previousTime=frames.front().time;
         double simulationMs=0;
@@ -211,6 +263,7 @@ struct LaraTelemetry {
                 }
                 out<<'\n';
             }
+            f.trace.write(out,f.hair,f.hairReset,f.stepMs*.001,f.dressing);
         }
     }
 };

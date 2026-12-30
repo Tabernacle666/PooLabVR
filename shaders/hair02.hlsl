@@ -722,6 +722,9 @@ float3 projectedTravel(float3 incident,float3 accepted,float3 carrier){
     float sq=dot(relative,relative);
     return carrier+(sq>0?saturate(dot(incident-carrier,relative)/sq):0)*relative;
 }
+#ifdef LARA_TRACE
+#include "lara_trace.hlsli"
+#endif
 #include "garment.hlsli"
 // Normal packing uses 30 bits. Only actual skin planes support a chord.
 static const uint skinPlaneBit=1u<<30;
@@ -1315,6 +1318,17 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             float3 incident=stuck?carrier:projectedTravel(workH[index]-prev,travel,carrier);
             Lambda impact=fabricImpact(incident,p-step.from,inv,hits.fabric,step.fabric.normal);
             v=(incident+inv*loadVector(hits.fabric,impact))/dt;
+#ifdef LARA_TRACE
+            if(index==trackedNode){
+                GuideSample info=(GuideSample)0;
+                traceLoads(info,step.skin,step.hand,step.ground,impact);
+                info.carrier=carrier/dt;
+                info.velocity=v; // before the late plane and floor velocity projection
+                info.prediction=incident/dt;
+                info.strands=1; // the moving branch actually ran
+                traceH.Store<GuideSample>(guideImpulse*guideBytes,info);
+            }
+#endif
             if(node.contact&latePlaneBit)
                 v-=min(0.,dot(v-node.velocity,n))*n;
             if(p.y<=floorH(p)+radius)v.y=max(0.,v.y);

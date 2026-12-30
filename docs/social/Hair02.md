@@ -50,7 +50,29 @@ Pour distinguer une chute d’un glissement ou d’une correction géométrique,
 
 La capture en mémoire suit le casque, les deux gants et l'origine de Lara en mètres. À chaque image, le TXT donne un repère fixe par groupe et les positions avant et après du point qui s’est le plus déplacé. Le nombre de points mobiles, la moyenne quadratique des déplacements (RMS) et le maximum en millimètres couvrent tous les sommets de la peau, tous les nœuds des guides et les deux pièces de la tenue. Les fibres de rendu interpolées ne sont pas des points simulés indépendants.
 
-Les chronos GPU reprennent les passes existantes. `intervalle` mesure l’écart en millisecondes entre deux prédictions d’affichage XR. `casque_Hz` donne la cadence de session et `pas_ms` la durée réellement envoyée aux shaders de physique. Les coûts de la copie GPU et de la lecture CPU de la télémétrie sont rapportés séparément. La lecture utilise les images déjà terminées. Après le second appui le fichier `lara-telemetrie-*.txt` est écrit en arrière-plan dans `.oasis-local` à côté du journal GPU (répertoire temporaire Windows en lancement direct sans journal). La commande Y du Quest reste une capture d'écran.
+Les chronos GPU reprennent les passes existantes. `intervalle` mesure l’écart en millisecondes entre deux prédictions d’affichage XR. `casque_Hz` donne la cadence de session et `pas_ms` la durée réellement envoyée aux shaders de physique. Les coûts de la copie GPU et de la lecture CPU de la télémétrie sont rapportés séparément. La lecture utilise les images déjà terminées. À la fermeture de la capture, le fichier `lara-telemetrie-*.txt` est écrit en arrière-plan dans `.oasis-local` à côté du journal GPU (répertoire temporaire Windows en lancement direct sans journal). La commande Y du Quest reste une capture d'écran.
+
+### Trouver la passe dans une capture Y
+
+Le premier tableau du TXT regroupe les pas actifs de chaque tenue par pièce, hors enfilage. `hausses` compte les augmentations d’énergie de la passe, `dont_pas_en_hausse` celles où la pièce finit aussi le pas avec plus d’énergie. `pic` et `image` renvoient à l’événement à examiner. Les valeurs sont signées, en joules, sans seuil. La précision est celle des états et des réductions GPU en virgule flottante.
+
+Pour une pièce posée au sol, lire `bilan` sur plusieurs images. `dE_pas` compare le début et la fin du même pas. `W_appuis` additionne le produit de chaque impulsion finale par la vitesse imposée de sa surface. Le sol fixe fournit un travail nul. `reste` soustrait ce travail à la variation nette. Il peut encore contenir échanges entre pièces, réactions des cheveux, dissipation et erreurs numériques. Une hausse locale suivie d’une baisse égale dans la même image ne démontre aucune accumulation.
+
+| Ligne | État observé |
+|---|---|
+| `Dress`, `Textile.gravite`, `Textile.preprojection` | Départ, prédiction libre reconstruite, puis mouvement sur les ancrages existants avant la membrane. |
+| `Textile.tuiles`, `Textile.coutures` | Prédiction déchargée destinée au contact, vitesse d’essai déduite du trajet. |
+| `TextileContact`, `TextileLift`, `HairFaces.tissu` | Mouvement provisoire, dégagement géométrique à vitesse inchangée, puis retrait des éléments rompus. |
+| `TextileResolve.impulsion`, `HairFinish.impulsion` | Effet cinétique des impulsions en attente en les appliquant virtuellement à la vitesse provisoire. La différence entre les deux isole la contribution des guides. |
+| `TextileBalance` | Évaluation sur les plans retenus avant et après les balayages inverses. |
+| `TextileEquilibrium` | Base et déplacement global récupérés au début de TextileCommit, avant la réaction couplée des appuis. TextileTangent et TextileAssemble construisent le système sans déplacer la pièce. |
+| `TextileCommit` | Réaction couplée, dégagement, correction des fils puis vitesse acceptée. Seul le dernier état est transmis au pas suivant. |
+
+Chaque ligne décompose la variation en énergie cinétique, gravité et énergie élastique. La gravité est relative au début du pas. Le calcul élastique utilise le tenseur de la pièce, le cisaillement, le ruban en extension et l’angle signé des charnières. Il exclut les contraintes de compliance nulle et les éléments rompus. Les travaux de contact sont des estimations cumulées au stade indiqué, à ne pas additionner entre stades. Les pics indiquent l’indice global du sommet. `decroche` et `raccroche` comptent les transitions entre adhérence et glissement au cours de la résolution.
+
+`ordre_30479` donne les dispatchs réellement exécutés, avec la référence de l’état après chacun. Le nœud 30479 est le point 3 du guide 802 en base zéro. Une même référence indique que la passe ne réécrit pas le nœud. FibreContacts donne sa prédiction libre. HairSolve et HairProject donnent les positions intermédiaires et le registre de vitesse brut, qui peut contenir le mouvement d’un appui. HairFinish fournit la vitesse incidente, la vitesse avant les dernières projections et la vitesse finale, avec le déplacement par rapport à l’entrée de l’image. Les quatre chiffres de `modes` décrivent la peau, le gant, le sol et le tissu dans cet ordre. Un zéro signifie libre, un 1 glissement, un 2 adhérence. Une initialisation, un changement de longueur et un transport discontinu sont signalés.
+
+Les variantes de capture lisent les mêmes valeurs intermédiaires dans la résolution. Les autres sondes observent les tampons sans écrire dans la simulation. Les résumés sont réduits sur le GPU et lus une fois l’image terminée. Pendant Y les temps des passes comprennent l’instrumentation et `copie_GPU` inclut la réduction finale. En dehors de Y, le moteur utilise les shaders ordinaires et n’émet aucune commande de sonde. Les ressources sont libérées à la retraite des dernières images enregistrées.
 
 ## Tenues
 

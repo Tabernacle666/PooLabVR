@@ -2,6 +2,7 @@
 #include "GarmentData.h"
 #include "LaraTelemetry.h"
 #include <filesystem>
+#include <functional>
 #include <thread>
 #include <objbase.h>
 #include <shellapi.h>
@@ -49,8 +50,14 @@ struct Hair02DX {
     std::array<Stats,3> samples{};
     using Recording=Hair02::LaraTelemetry;
     std::array<Recording::Bands,std::size(Hair02::looks)> bands;
+    struct Observers {
+        Pipe guide,fabric,reduce,finish,predict,contact,commit;
+    };
+    std::function<std::shared_ptr<Observers>()> makeObservers;
+    std::shared_ptr<Observers> observers;
     struct CaptureSlot {
-        BufferPtr readback;
+        BufferPtr readback,scratch;
+        std::shared_ptr<Observers> pipelines;
         std::shared_ptr<Recording> session;
         Recording::Frame frame;
     };
@@ -152,6 +159,22 @@ struct Hair02DX {
             D3D12_COMPUTE_PIPELINE_STATE_DESC d{};d.pRootSignature=signature.Get();
             d.CS={code.data(),code.size()};
             check(dev->CreateComputePipelineState(&d,IID_PPV_ARGS(&pipeline)),"Hair02 compute");
+        };
+        // Load only for a live Y session. Slots retain the PSOs until their
+        // fence retires, even when the user immediately starts another take.
+        makeObservers=[this,load]{
+            auto result=std::make_shared<Observers>();
+            auto create=[&](const wchar_t* name,Pipe& pipeline){
+                auto code=load(name);
+                D3D12_COMPUTE_PIPELINE_STATE_DESC d{};d.pRootSignature=signature.Get();
+                d.CS={code.data(),code.size()};
+                check(captureDevice->CreateComputePipelineState(&d,IID_PPV_ARGS(&pipeline)),"Lara Y compute");
+            };
+            create(L"TraceGuide",result->guide);create(L"TraceCloth",result->fabric);
+            create(L"TraceReduce",result->reduce);create(L"RecordHairFinish",result->finish);
+            create(L"RecordTextile",result->predict);
+            create(L"RecordTextileContact",result->contact);create(L"RecordTextileCommit",result->commit);
+            return result;
         };
         D3D12_INDIRECT_ARGUMENT_DESC argument{};
         argument.Type=D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
@@ -294,16 +317,17 @@ struct Hair02DX {
             c.session->collect(c.frame,layout->sizes,p,c.frame.look?&bands[c.frame.look-1]:nullptr);
             c.readback->Unmap(0,&empty);
             releaseCapture(c.session);
+            c.pipelines.reset();
         }
         // Even a Y edge on the very first frame must include the initial pose.
         if(!initializedHair)return;
         unsigned target=Hair02::telemetryEdges.load();
         while(edges!=target){
             ++edges;
-            if(recording)releaseCapture(recording);
+            if(recording){releaseCapture(recording);observers.reset();}
             else recording=std::make_shared<Recording>();
         }
-        if(!recording)c.readback.Reset();
+        if(!recording&&c.readback){c.readback.Reset();c.scratch.Reset();}
     }
     void startCapture(unsigned slot,const XRFrame& xr,const FrameData& data,unsigned look,unsigned pose){
         auto& c=capture[slot];
@@ -325,6 +349,15 @@ struct Hair02DX {
         f.steps=unsigned(data.extent.z>0&&data.fabric.y!=0);
         f.skin=data.bases.w;f.hair=data.counts.z*points;
         f.cloth=data.fabric.y;f.split=data.fabric.z;
+        if(!observers)observers=makeObservers();
+        c.pipelines=observers;
+        f.trace.groups=look?kit[look-1].tiles+kit[look-1].joins+2:0;
+        f.trace.seams=look&&kit[look-1].joins;
+        f.trace.resize=data.hairLengthRatio!=1;
+        f.trace.jump=data.clothTree.w!=0;
+        auto bytes=f.trace.scratchBytes(f.cloth,data.clothTree.y);
+        if(!c.scratch||c.scratch->GetDesc().Width<bytes)
+            c.scratch=buffer(captureDevice.Get(),bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         if(!c.readback||c.readback->GetDesc().Width<f.bytes())
             c.readback=buffer(captureDevice.Get(),f.bytes(),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
         c.session=recording;
@@ -343,6 +376,15 @@ struct Hair02DX {
         append(body.Get(),c.frame.skin);
         append(motion.Get(),c.frame.hair);
         append(cloth.Get(),c.frame.cloth);
+        auto& trace=c.frame.trace;
+        auto b=c.scratch.Get();
+        transition(l,b,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
+        l->CopyBufferRegion(c.readback.Get(),offset,b,0,trace.guideSize);
+        if(trace.groups){
+            auto end=trace.scratchBytes(c.frame.cloth,current.clothTree.y);
+            l->CopyBufferRegion(c.readback.Get(),offset+trace.guideSize,b,end-trace.summarySize(),trace.summarySize());
+        }
+        transition(l,b,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
     void report(unsigned slot){
         auto s=samples[slot];if(!s.valid||!timed(slot))return;
@@ -477,6 +519,13 @@ struct Hair02DX {
     }
     static UINT64 addr(const BufferPtr& u){return u->GetGPUVirtualAddress();}
     void simulate(ID3D12GraphicsCommandList7* l,ID3D12Resource* vertices,unsigned slot){
+        if(capture[slot].session)simulateFrame<true>(l,vertices,slot);
+        else simulateFrame<false>(l,vertices,slot);
+    }
+    // Compile the observer code out of normal command recording entirely.
+    template<bool Y>
+    void simulateFrame(ID3D12GraphicsCommandList7* l,ID3D12Resource* vertices,unsigned slot){
+        using namespace Hair02::YTrace;
         if(pending){
             for(size_t i=0;i<staging.size();i++){
                 auto b=destinations[i].Get();
@@ -514,17 +563,40 @@ struct Hair02DX {
         l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));
         l->SetComputeRootUnorderedAccessView(30,addr(textileHits));
         l->SetComputeRootUnorderedAccessView(31,addr(tension));
-        auto dispatch=[&](const Pipe& p,unsigned groups,unsigned layer=0,unsigned pass=0){
+        auto launch=[&](const Pipe& p,unsigned groups,unsigned layer=0,unsigned pass=0){
             UINT params[]={layer,pass};
             l->SetComputeRoot32BitConstants(23,2,params,0);
             l->SetPipelineState(p.Get());l->Dispatch(groups,1,1);
         };
+        auto dispatch=[&](const char* name,const Pipe& p,unsigned count,unsigned layer=0,unsigned pass=0){
+            if constexpr(Y){
+                auto& c=capture[slot];
+                c.frame.trace.passes.push_back({name,layer,pass});
+                const auto& t=*c.pipelines;
+                if(p.Get()==textile.Get())return launch(t.predict,count,layer,pass);
+                if(p.Get()==contact.Get())return launch(t.contact,count,layer,pass);
+                if(p.Get()==commitCloth.Get())return launch(t.commit,count,layer,pass);
+                if(p.Get()==finishHair.Get())return launch(t.finish,count,layer,pass);
+            }
+            launch(p,count,layer,pass);
+        };
+        auto observe=[&](bool hair,UINT stage){
+            if constexpr(Y){
+                auto& c=capture[slot];
+                order(l,nullptr);
+                if(hair){
+                    launch(c.pipelines->guide,1,stage);
+                    if(stage!=guideStart)c.frame.trace.passes.back().guide=stage;
+                }else launch(c.pipelines->fabric,(data.fabric.y+63)/64,stage);
+                order(l,nullptr);
+            }
+        };
         auto refit=[&](unsigned size,unsigned part){
-            dispatch(faces,(size+63)/64,0,part);
+            dispatch("HairFaces",faces,(size+63)/64,0,part);
             order(l,triangles.Get());order(l,tree.Get());
             // HairParents reduces two children per lane, then all 64 lanes.
             for(unsigned n=size/2;n;n/=2*64){
-                dispatch(parents,(n+63)/64,n,part);
+                dispatch("HairParents",parents,(n+63)/64,n,part);
                 order(l,tree.Get());
             }
         };
@@ -532,13 +604,18 @@ struct Hair02DX {
         if(tissueCount){
             l->SetComputeRootShaderResourceView(28,addr(tissue));
             // Consume last step's reactions before PredictSkin clears them.
-            dispatch(chestMotion,1);
+            dispatch("ChestMotion",chestMotion,1);
             order(l,nullptr);
         }
-        dispatch(predict,(data.bases.w+63)/64);
+        dispatch("PredictSkin",predict,(data.bases.w+63)/64);
         unsigned groups=(data.fabric.y+63)/64;
-        if(look)dispatch(dress,groups);
+        if(look)dispatch("Dress",dress,groups);
         order(l,nullptr);
+        if constexpr(Y){
+            l->SetComputeRootUnorderedAccessView(24,addr(capture[slot].scratch));
+            observe(true,guideStart);
+            if(look)observe(false,initial);
+        }
         refit(leafCount,0);
         stamp(l,slot,1);
         // Donning needs an initial envelope even when no simulation time
@@ -546,42 +623,51 @@ struct Hair02DX {
         const bool selfContact=look&&data.extent.z>0&&!data.clothTree.z;
         if(look&&(data.extent.z>0||data.clothTree.z)){
             if(data.extent.z>0){
-                dispatch(textile,garment.tiles);
+                dispatch("Textile",textile,garment.tiles);
                 if(garment.joins){
                     order(l,nullptr); // Velocities and predicted positions feed seams.
-                    dispatch(textile,garment.joins,garment.tiles);
+                    dispatch("Textile",textile,garment.joins,garment.tiles);
                 }
                 order(l,nullptr);
-                dispatch(contact,groups);
+                dispatch("TextileContact",contact,groups);
             }
             order(l,nullptr); // Retained support planes and provisional positions.
-            dispatch(envelope,(data.clothTree.y+63)/64);
+            dispatch("TextileEnvelope",envelope,(data.clothTree.y+63)/64);
             order(l,work.Get());
-            dispatch(lift,groups);
+            dispatch("TextileLift",lift,groups);
+            if constexpr(Y)observe(false,liftStep);
             order(l,nullptr);
             refit(data.clothTree.x,1);
             order(l,reactions.Get());
-            if(selfContact)dispatch(pairs,groups);
+            if(selfContact)dispatch("TextilePairs",pairs,groups);
         }
         stamp(l,slot,2);
         // u11 switches from the finished skin-patch scratch to the
         // persistent fibre history. No change to the root signature.
         l->SetComputeRootUnorderedAccessView(29,addr(fibreSteps));
         const bool fibreContact=data.extent.z>0&&!data.config.x;
-        if(fibreContact)dispatch(fibres,(data.counts.z*points+63)/64);
+        if(fibreContact)dispatch("FibreContacts",fibres,(data.counts.z*points+63)/64);
+        if constexpr(Y)if(fibreContact)observe(true,guidePredict);
         // Both searches contribute to the same vertex counts. The solves
         // below only read cached contacts and accumulate reactions atomically.
         if(selfContact||fibreContact)order(l,nullptr);
         stamp(l,slot,3);
-        if(selfContact)dispatch(resolvePairs,groups);
+        if(selfContact)dispatch("TextileResolve",resolvePairs,groups);
+        if constexpr(Y)if(selfContact)observe(false,foldImpulse);
         stamp(l,slot,4);
-        dispatch(solve,data.counts.z);
+        dispatch("HairSolve",solve,data.counts.z);
+        if constexpr(Y)observe(true,guideSolve);
         order(l,nullptr);
         stamp(l,slot,5);
         if(data.extent.z>0||data.config.x){
-            dispatch(project,(data.counts.z*points+63)/64);
+            dispatch("HairProject",project,(data.counts.z*points+63)/64);
+            if constexpr(Y)observe(true,guideProject);
             order(l,nullptr);
-            dispatch(finishHair,data.counts.z);
+            dispatch("HairFinish",finishHair,data.counts.z);
+            if constexpr(Y){
+                observe(true,guideFinish);
+                if(look&&data.extent.z>0){observe(false,hairImpulse);observe(false,trialStep);}
+            }
             order(l,nullptr); // Final hair impulses feed the coupled cloth solve.
         }
         stamp(l,slot,6);
@@ -592,34 +678,47 @@ struct Hair02DX {
             l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
             l->SetComputeRootUnorderedAccessView(29,addr(elasticEdges));
             if(garment.joins){
-                dispatch(balance,garment.joins,garment.tiles);
+                dispatch("TextileBalance",balance,garment.joins,garment.tiles);
+                if constexpr(Y)observe(false,reverseSeams);
                 order(l,nullptr);
             }
-            dispatch(balance,garment.tiles);
+            dispatch("TextileBalance",balance,garment.tiles);
+            if constexpr(Y)observe(false,reverseTiles);
             order(l,nullptr);
-            dispatch(tangent,(data.clothTree.y+63)/64,garment.elements);
+            dispatch("TextileTangent",tangent,(data.clothTree.y+63)/64,garment.elements);
             order(l,nullptr);
             unsigned table=garment.graph+garment.islands+1;
-            dispatch(assemble,(garment.nodes+63)/64,table,garment.nodes);
+            dispatch("TextileAssemble",assemble,(garment.nodes+63)/64,table,garment.nodes);
             order(l,nullptr);
-            dispatch(equilibrium,garment.islands,table,garment.graph);
+            dispatch("TextileEquilibrium",equilibrium,garment.islands,table,garment.graph);
             order(l,elasticNodes.Get());
-            dispatch(commitCloth,2,garment.elements,garment.draws);
+            dispatch("TextileCommit",commitCloth,2,garment.elements,garment.draws);
             l->SetComputeRootUnorderedAccessView(26,addr(work));
             l->SetComputeRootUnorderedAccessView(22,addr(hitsByGuide));
             l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));
             order(l,nullptr); // Skin reactions and final cloth positions.
         }
         stamp(l,slot,7);
-        dispatch(apply,(data.bases.w+63)/64);
+        dispatch("ApplyLoads",apply,(data.bases.w+63)/64);
         if(look){
-            dispatch(normals,groups);order(l,cloth.Get());
-            dispatch(surface,(data.clothTree.y+63)/64);
+            dispatch("TextileNormals",normals,groups);order(l,cloth.Get());
+            dispatch("TextileSurface",surface,(data.clothTree.y+63)/64);
         }
         order(l,nullptr);
-        dispatch(cull,data.counts.z);
+        if constexpr(Y)l->SetComputeRootUnorderedAccessView(24,addr(drawList));
+        dispatch("HairCull",cull,data.counts.z);
         stamp(l,slot,8);
-        if(capture[slot].session){
+        if constexpr(Y){
+            auto& c=capture[slot];
+            if(look){
+                order(l,nullptr);
+                l->SetComputeRootUnorderedAccessView(24,addr(c.scratch));
+                UINT params[]={garment.tiles,garment.joins};
+                l->SetComputeRoot32BitConstants(23,2,params,0);
+                l->SetPipelineState(c.pipelines->reduce.Get());
+                l->Dispatch(c.frame.trace.groups,stageCount,1);
+                l->SetComputeRootUnorderedAccessView(24,addr(drawList));
+            }
             copyCapture(l,slot);
             stamp(l,slot,11);
             if(timestamps)l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,

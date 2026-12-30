@@ -159,6 +159,11 @@ void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
                 predictSupported(q,a,memory.slab);
             }
             textileHit[k].warm=q-free;
+#ifdef LARA_TRACE
+            ClothSample warm=stateY(q,(q-a.p)/h);
+            warm.repair=q-free;
+            saveY(warmStep,k,warm);
+#endif
         }
         P[i]=float4(q,a.w);
     }
@@ -176,6 +181,15 @@ void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
         cloth[k].v=(P[i].xyz-cloth[k].p)/h;
         // Unload the predictor once, including corners that cross a tile.
         workH[k]=P[i].xyz-textileHit[k].warm;
+#ifdef LARA_TRACE
+        // A seam touches only part of a layer. Seed its state from the
+        // interior, then overwrite exactly the points owned by this seam.
+        float3 unloaded=P[i].xyz-textileHit[k].warm;
+        ClothSample trial=stateY(unloaded,(unloaded-cloth[k].p)/h);
+        trial.repair=-textileHit[k].warm;
+        if(!layerH)saveY(tilesStep,k,trial);
+        saveY(seamsStep,k,trial);
+#endif
     }
 }
 bool detached(uint i){
@@ -267,7 +281,12 @@ void TextileContact(uint i:SV_DispatchThreadID){
     if(!clothTree.z)s.memory=textileHit[i].memory;
     if(!(configH.y&firstH.w&24))s.memory.hand=(Anchor)0;
     s.predicted=a.p;
-    if(detached(i)){textileHit[i]=s;cloth[i].v=0;return;}
+    if(detached(i)){
+#ifdef LARA_TRACE
+        saveY(contactStep,i,stateY(a.p,0));
+#endif
+        textileHit[i]=s;cloth[i].v=0;return;
+    }
     float h=extentH.z;
     float3 x=workH[i];
     Contacts hits=(Contacts)0;
@@ -283,6 +302,9 @@ void TextileContact(uint i:SV_DispatchThreadID){
     // final solve below is the only one allowed to transmit to the body.
     a.v=clothTree.z?0:travel/h;
     a.p=p;cloth[i]=a;
+#ifdef LARA_TRACE
+    traceContact(contactStep,i,p,a.v,p-a.old-travel,s.skin,s.glove,skin,hand,ground);
+#endif
 }
 // Project a skin edge onto the cloth face. Intersect its parameter
 // interval with the three barycentric half-spaces. The gap, including
@@ -754,7 +776,13 @@ float3 mechanicalPoint(Particle a,ClothSupport s,uint i){
     return q;
 }
 float3 contactCandidate(uint i){
-    if(detached(i))return cloth[i].p;
+    if(detached(i)){
+#ifdef LARA_TRACE
+        for(uint stage=baseStep;stage<=acceptedStep;stage++)
+            saveY(stage,i,stateY(cloth[i].p,cloth[i].v));
+#endif
+        return cloth[i].p;
+    }
     Particle a=cloth[i];
     ClothSupport s=textileHit[i];
     ElasticNode n=elasticNode[s.node];
@@ -773,6 +801,12 @@ float3 contactCandidate(uint i){
             p+=s.skin.w>0?axis*(inv/s.skin.w):(n.x-dx)/(a.w*n.mass);
         }
     }
+#ifdef LARA_TRACE
+    // Report the actual recovered global drive separately from the next
+    // unilateral correction. Both velocities here are trial displacements/h.
+    saveY(baseStep,i,stateY(base,(base-a.old)/h));
+    saveY(driveStep,i,stateY(p,(p-a.old)/h));
+#endif
     coupledSupport(p,a.old,s.predicted,inv,a.w,s.skin,skin);
     Hit glove=s.glove;
     if((glove.part==3&&control.x>0)||(glove.part==4&&control.y>0)){
@@ -793,7 +827,15 @@ float3 contactCandidate(uint i){
     // Geometric lift and fold repairs never enter the incident velocity.
     s.incident=contactTravel(a,s,p,skin,hand,ground);
     textileHit[i]=s;
+#ifdef LARA_TRACE
+    float3 q=mechanicalPoint(a,s,i);
+    float3 v=clothTree.z?0:s.incident/h;
+    traceContact(coupledStep,i,p,v,0,s.skin,s.glove,skin,hand,ground);
+    traceContact(clearanceStep,i,q,v,q-p,s.skin,s.glove,skin,hand,ground);
+    return q;
+#else
     return mechanicalPoint(a,s,i);
+#endif
 }
 // Use the already selected planes for every change of yarn load. Tangent
 // pressure is total, so a nonzero pull can break static friction, remove a
@@ -846,6 +888,10 @@ void acceptCloth(uint i,float3 position){
     a.p=position;
     a.v=clothTree.z?0:accepted/extentH.z;
     a.contactInv=clothTree.z?0:(skin.sliding?-skin.normal:skin.normal);
+#ifdef LARA_TRACE
+    traceContact(yarnStep,i,position,clothTree.z?0:travel/extentH.z,position-s.physical,s.skin,s.glove,skin,hand,ground);
+    traceContact(acceptedStep,i,position,a.v,position-a.old-a.v*extentH.z,s.skin,s.glove,skin,hand,ground);
+#endif
     cloth[i]=a;
 }
 // One group owns a complete sewn layer, including seams crossing GPU tiles.
