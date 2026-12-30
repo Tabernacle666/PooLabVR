@@ -236,15 +236,15 @@ struct Hair02DX {
         // The same scratch bytes serve both, with a UAV barrier before reuse.
         UINT64 hitBytes=(layout->hair.guides.size()*points*3+particles)*60ull;
         hitsByGuide=writable(hitBytes);
-        // ClothSupport = two Hit records and three float3 values. One
-        // vector of XPBD multipliers per face, indexed in drawing order.
-        textileHits=writable(particles*(2*60ull+3*12ull));
-        tension=writable(clothFaces*16ull);
+        // ClothSupport includes the active directions and condensed node.
+        // MembraneState stores multipliers and two independent corner loads.
+        textileHits=writable(particles*(2*60ull+3*12ull+2*4ull));
+        tension=writable(clothFaces*40ull);
         // Shared by all outfits. ElasticNode, three ElasticBlocks per triangle
         // and one ElasticEdge per directed pair of connected nodes.
-        elasticNodes=writable(particles*100ull);
-        elasticBlocks=writable(clothFaces*3*48ull);
-        elasticEdges=writable(std::max(1u,maxArcs)*40ull);
+        elasticNodes=writable(particles*104ull);
+        elasticBlocks=writable(clothFaces*3*16ull);
+        elasticEdges=writable(std::max(1u,maxArcs)*8ull);
         candidateWords=unsigned(hitBytes/sizeof(UINT));
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
         work=writable(12ull*std::max({particles,clothFaces,layout->hair.guides.size()*points}));
@@ -589,11 +589,11 @@ struct Hair02DX {
             dispatch(assemble,(garment.nodes+63)/64,table,garment.nodes);
             order(l,nullptr);
             dispatch(equilibrium,garment.islands,table,garment.graph);
-            order(l,textileHits.Get());
+            order(l,elasticNodes.Get());
+            dispatch(commitCloth,groups);
             l->SetComputeRootUnorderedAccessView(26,addr(work));
             l->SetComputeRootUnorderedAccessView(22,addr(hitsByGuide));
             l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));
-            dispatch(commitCloth,groups);
             order(l,nullptr); // Skin reactions and final cloth positions.
         }
         stamp(l,slot,7);
