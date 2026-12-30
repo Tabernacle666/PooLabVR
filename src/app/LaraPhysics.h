@@ -18,7 +18,7 @@ inline constexpr int countBones=21, channels=255;
 inline constexpr int parent[]={-1,0,1,2,0,4,5,1,7,8,0,10,11,1,13,14,3,16,17,18,19};
 inline constexpr const char* names[]={"pelvis","chest","neck","head","thigh.L","shin.L","foot.L","arm.L","forearm.L","hand.L","thigh.R","shin.R","foot.R","arm.R","forearm.R","hand.R","braid1","braid2","braid3","braid4","braid5"};
 inline Vec anchors[9][countBones];
-struct Grip {bool down=false;Vec p{0,0,0};btQuaternion q{0,0,0,1};bool pinch=false;};
+struct Grip {bool down=false;Vec p{0,0,0};btQuaternion q{0,0,0,1};float pressure=0;};
 inline constexpr float segmentMass[]={10,16,1.2f,4.6f,6,3,1,1.9f,1.35f,.5f,6,3,1,1.9f,1.35f,.5f,.15f,.14f,.13f,.12f,.10f};
 class Puppet {
     btDefaultCollisionConfiguration config;

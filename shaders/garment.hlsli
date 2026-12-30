@@ -2,6 +2,7 @@
 // multiplier. Stretch / shear are in material axes, never in mesh edge axes.
 groupshared float4 P[32768/16];
 void membrane(Row row){
+    if(failure.x>0&&broken(uint(row.v.w)))return;
     uint3 id=row.ids.xyz;
     float3 w=float3(P[id.x].w,P[id.y].w,P[id.z].w);
     float mix=tensor.y/tensor.x;
@@ -29,6 +30,7 @@ void membrane(Row row){
     }
 }
 void fold(Row row){
+    if(failure.x>0&&(broken(uint(row.v.x))||broken(uint(row.v.y))))return;
     uint4 id=row.ids;
     float3 a=P[id.x].xyz,e=P[id.y].xyz-a,p=P[id.z].xyz-a,q=P[id.w].xyz-a;
     float3 u=cross(e,p),v=cross(q,e);
@@ -64,9 +66,16 @@ void Textile(uint part:SV_GroupID,uint j:SV_GroupIndex){
     }
     for(uint i=j;i<n;i+=256)cloth[base+i].v=(P[i].xyz-cloth[base+i].p)/h;
 }
+bool detached(uint i){
+    if(failure.x<=0)return false;
+    [loop]for(uint k=adjacency[i];k<adjacency[i+1];k+=3)
+        if(!broken(adjacency[k+2]))return false;
+    return true;
+}
 [numthreads(64,1,1)]
 void TextileContact(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
+    if(detached(i)){cloth[i].v=0;return;}
     Particle a=cloth[i];
     float h=hCloth();
     float3 x=a.p+h*a.v,p=x;
@@ -91,6 +100,7 @@ void TextileContact(uint i:SV_DispatchThreadID){
 [numthreads(64,1,1)]
 void TextilePairs(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y||extentH.z<=0)return;
+    if(detached(i))return;
     Particle a=cloth[i];
     Contacts hits=(Contacts)0;
     queryH(hits,true,a.old,a.old,a.p,a.radius,float2(0,1),i);
@@ -122,14 +132,47 @@ void ApplyLoads(uint i:SV_DispatchThreadID){
         // substep only. Momentum carries into the next membrane solve.
         a.p+=hCloth()*a.w*impulse;
         cloth[j]=a;
-        skinH[fabricH.x+j].p=a.p-positionH.xyz;
     }
 }
 [numthreads(64,1,1)]
 void TextileNormals(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     float3 normal=0,p=cloth[i].p;
-    [loop]for(uint k=adjacency[i];k<adjacency[i+1];k+=2)
-        normal+=cross(cloth[adjacency[k]].p-p,cloth[adjacency[k+1]].p-p);
-    skinH[fabricH.x+i].n=unitH(normal,skinH[fabricH.x+i].n);
+    [loop]for(uint k=adjacency[i];k<adjacency[i+1];k+=3)
+        if(!broken(adjacency[k+2]))
+            normal+=cross(cloth[adjacency[k]].p-p,cloth[adjacency[k+1]].p-p);
+    // Dress replaces old at the start of each frame. After all contacts
+    // its three components are available for the rendering normal.
+    cloth[i].old=unitH(normal,float3(0,1,0));
+}
+[numthreads(64,1,1)]
+void TextileSurface(uint i:SV_DispatchThreadID){
+    if(i>=clothTree.y)return;
+    ClothFace f=clothFaces[i];
+    uint start=fabricH.x+f.draw*6;
+    bool hole=broken(f.draw);
+    uint triangles=1;
+    [unroll]for(uint k=0;k<3;k++){
+        uint a=f.ids[k],b=f.ids[(k+1)%3];
+        float3 p=cloth[a].p,q=cloth[b].p,n=cloth[a].old,m=cloth[b].old;
+        float3 d=q-p;
+        bool split=control.w==2||(control.w==1&&dot(d,d)>f.rest[k]*f.rest[k]);
+        if(hole){p=cloth[f.ids.x].p;split=false;}
+        SkinH corner=skinH[start+k];
+        corner.p=p-positionH.xyz;
+        corner.n=n;
+        skinH[start+k]=corner;
+        SkinH mid=corner;
+        if(split){
+            // Cubic Hermite midpoint using edge tangents projected onto
+            // the two endpoint tangent planes. Same result in either order.
+            mid.p=(p+q)*.5+(dot(d,m)*m-dot(d,n)*n)/8-positionH.xyz;
+            mid.n=unitH(n+m,n);
+            mid.uv=skinH[start+k+3].uv;
+            triangles++;
+        }
+        skinH[start+k+3]=mid;
+    }
+    if(hole)InterlockedAdd(eventsH[13],1);
+    else InterlockedAdd(eventsH[12],triangles);
 }

@@ -9,7 +9,7 @@ Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | 66 598, 73 384 ou 80 170 fibres, mêmes guides | Court, référence ou long. Le changement de longueur réinitialise les mèches |
-| Tenue et souffle | Cotton Legacy, Contour, Bandeau, Camisole | Silence et dix profils audio. **Profil 2 au départ** |
+| Tenue et souffle | Cotton Legacy, puis Contour, Bandeau, Camisole et Sport déclinés en BASE, AUTO et FIN | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -23,25 +23,32 @@ Les axes cycliques reviennent au début après la dernière valeur. Sur un régl
 | Stick droit vers le haut | Debout, monter sur les pointes. Dévier légèrement pour regarder, maintenir la diagonale haute pour pivoter sur les pointes |
 | Stick droit vers le bas | S'accroupir, passer à quatre pattes et ramper. Relâcher au niveau voulu. Haut inverse la progression |
 | L3 seul, R3 seul | L3 lâche le corps en ragdoll, R3 commute le vol du joueur |
-| Manettes Quest | X change la posture du joueur, Y capture. Les gâchettes pincent et les poignées saisissent. Les triangles des gants visibles participent au contact |
+| Manettes Quest | X change la posture du joueur, Y capture. Chaque gâchette règle le contact de son gant et la traction de la pince. La poignée saisit et relâche Lara indépendamment |
 | Gamepad de Lara | B, X, Y, L1, R1, L2 et R2 restent libres. Les gâchettes sont disponibles pour des actions analogiques |
 
 La durée de l'avis vient du paramètre Windows d'accessibilité des notifications. Si la lecture échoue, le repli utilise la durée système du double-clic. Le vrai menu de pause reste prioritaire. Le panneau réutilise son plan stéréo à 1,4 m, sa grille de 720 × 480, ses marges, sa palette et ses lignes de 42 unités. Les deux colonnes prévoient neuf caractères pour le mot le plus long et un espace. Les croix occupent trois cases sur trois avec une marge. Le choix de page et les valeurs passent ensemble au rendu.
 
 Les dix jeux de filtres audio sont repris de [LaraBreath.h dans Social](https://github.com/Tabernacle666/PooLabVR/blob/dff0cdce29ed7dd0be9f2ac30fcbf57ba38ac9e1/src/app/LaraBreath.h). Le cycle respiratoire visuel est conservé. Le délai de 95 ms entre les poses intermédiaires et les plages du visage viennent du contrôleur précédent.
 
-Comparer d'abord la raie, les tempes, les contours des oreilles et la nuque à distance identique. Écarter les cheveux avec une main, glisser une mèche derrière l'oreille puis retirer la main. Observer si le contact résiste au repos et si une secousse de tête le défait. Répéter après mouillage. Le test échoue visuellement si la mèche se remet automatiquement en place, traverse la peau ou demeure soudée à l'oreille. Il n'y a ni attache temporisée ni seuil de secousse.
+Comparer d'abord la raie, les tempes, les contours des oreilles et la nuque à distance identique. Écarter les cheveux en pressant la gâchette, glisser une mèche derrière l'oreille puis retirer la main. Observer si le contact résiste au repos et si une secousse de tête le défait. Répéter après mouillage. Le test échoue visuellement si la mèche se remet automatiquement en place, traverse la peau ou demeure soudée à l'oreille. Il n'y a ni attache temporisée ni seuil de secousse.
 
 ## Tenues
 
-Depuis Cheveux, relâcher **Back** une fois. La croix gauche ou droite change la tenue. Haut et bas règlent le souffle. La touche Y inscrit le nom dans le champ `outfit`.
+Depuis Cheveux, relâcher **Back** une fois. La croix gauche ou droite change la tenue. Haut et bas règlent le souffle. La touche Y inscrit la coupe et le niveau dans les champs `outfit` et `detail`. Le passage entre niveaux conserve le même état XPBD.
 
-| Choix | Construction | Sommets physiques |
-|---|---|---:|
-| Cotton Legacy | Les 6 431 sommets d’origine et leurs poids suivent le squelette. Ce calque reste hors simulation. | 0 |
-| Contour | Deux bonnets moulés, entre-bonnets, dos fermé et bretelles extensibles. Culotte à taille intermédiaire. | 1 527 |
-| Bandeau | Tube sans bretelles avec deux bordures repliées. Culotte basse. | 1 451 |
-| Camisole | Débardeur long et ample à bretelles larges. Culotte haute. | 2 333 |
+| Choix | Construction | Sommets physiques | Triangles BASE → FIN |
+|---|---|---:|---:|
+| Cotton Legacy | Les 6 431 sommets d’origine et leurs poids suivent le squelette. Ce calque reste hors simulation. | 0 | Inchangé |
+| Contour | Deux bonnets moulés, entre-bonnets, dos fermé et bretelles extensibles. Culotte à taille intermédiaire. | 1 527 | 2 752 → 11 008 |
+| Bandeau | Tube sans bretelles avec deux bordures repliées. Culotte basse. | 1 451 | 2 680 → 10 720 |
+| Camisole | Débardeur long et ample à bretelles larges. Culotte haute. | 2 333 | 4 376 → 17 504 |
+| Sport | Tube plus court, côtés échancrés, bord supérieur simple et bas plus étroit. | 1 299 | 2 384 → 9 536 |
+
+BASE garde les triangles du patron. AUTO ajoute un milieu sur chaque arête étirée au-delà de sa longueur au repos. FIN active tous les milieux. Les deux côtés d’une couture suivent la même décision dès que l’un des panneaux est en traction. Le milieu est interpolé par une courbe d’Hermite avec les tangentes des extrémités. Le nombre de triangles affichables change sans modifier les masses, le pas de temps ou les contacts. Les indices sont réservés pour FIN et les triangles inutilisés ont une aire nulle. Le compteur `triangles` mesure les triangles activés avant occultation. Les trois niveaux réservent donc le même budget d’indices.
+
+La recette Sport permet aussi de tester la rupture par retrait local d’éléments. Les limites d’allongement de 617,8 % en largeur et 121 % en longueur viennent du [tableau 8 sur le tricot côtelé coton et Lycra 95/5](https://doi.org/10.1155/2017/4310782). Ces valeurs sur éprouvettes servent d’hypothèse pour le seuil local. La rigidité à faible déformation reste celle du banc commun. Au dépassement, la face disparaît du rendu et des collisions, puis les contraintes de membrane et les charnières concernées cessent de transmettre les efforts au pas suivant. Il reste une approximation de masse aux sommets. Le calcul ne sépare pas des fils individuels. Une nouvelle mise en place rétablit le patron. Les autres coupes n’ont pas de limite renseignée.
+
+Les recettes de `patterns.py` choisissent la construction du haut, les dimensions de ses panneaux, les replis et le bas. Une recette est associée par son rang à son nom, sa couleur et ses propriétés de rupture dans `Wardrobe.h`. Les trois niveaux d’affichage sont générés par le même code pour chaque coupe.
 
 Les quatre fichiers Lara17 sont livrés. Le lecteur ignore les deux anciens maillages expérimentaux des archives C17A. Les sections Legacy de ces archives restent inchangées. Pour régénérer le seul fichier Lara17.xpbd depuis la racine, exécuter `python tools/social/dress.py` avec NumPy et SciPy.
 
@@ -49,7 +56,7 @@ Les quatre fichiers Lara17 sont livrés. Le lecteur ignore les deux anciens mail
 
 Le module `patterns.py` dessine les coupes en pouces sur une grille de demi-pouce. Il n’importe aucun personnage. Les dimensions sont des choix de confection pour ces prototypes. Le développement de 7,5 pouces et le pont de 0,25 à 2,25 pouces s’inspirent du [tableau QVC A367028](https://www.qvc.com/wcsstore/US/content/html/garmentspecs/A/28/A367028_gs.html). Les courbures sont des moules originaux. Aucune correspondance exacte de taille commerciale n’est revendiquée.
 
-Les longueurs des ceintures fermées sont de 21, 22 et 20 pouces. Les panneaux auxquels elles sont cousues mesurent respectivement 23, 24 et 22 pouces à la taille. Chaque couture partage ses sommets tout en conservant les longueurs au repos des deux côtés. Les deux jambes sont séparées par un gousset. Chaque point a une masse strictement positive.
+Les longueurs des ceintures fermées sont de 21, 22, 20 et 20 pouces. Les panneaux auxquels elles sont cousues mesurent respectivement 23, 24, 22 et 22 pouces à la taille. Chaque couture partage ses sommets tout en conservant les longueurs au repos des deux côtés. Les deux jambes sont séparées par un gousset. Chaque point a une masse strictement positive.
 
 Dans `dress.py`, `mechanics` construit les gradients du patron, masses, courbures et couleurs de résolution. Seul `Fitting` lit la géométrie de Lara pour enfiler la tenue. Lors du changement de tenue ou d’échantillon de pose discontinu, les coordonnées locales d'un triangle animé transportent chaque point vers sa position de départ. Les pas suivants n’appliquent aucune attraction vers cette position.
 
@@ -65,7 +72,7 @@ Les valeurs de frottement directionnel des cheveux et le [substitut coton-peau](
 
 ### Vérification en casque
 
-Enchaîner passage du gant sous la bretelle, retrait de la main, marche et saut. Observer le maintien du bandeau, la forme des bonnets et le déplacement de la camisole sur la culotte. Le journal distingue textile_skin, textile_hand, textile_pair et cloth (guide sur textile). Ces compteurs portent sur des contraintes actives, pas sur des points tous distincts.
+Faire passer le gant sous la bretelle sans pression, puis serrer progressivement la gâchette. Relâcher avant de retirer la main. Observer le maintien du bandeau, la forme des bonnets et le déplacement de la camisole sur la culotte. Le journal distingue textile_skin, textile_hand, textile_pair et cloth (guide sur textile). Ces compteurs portent sur des contraintes actives, pas sur des points tous distincts.
 
 ## Marche et contacts au sol
 
@@ -138,7 +145,13 @@ Deux contrôles de plausibilité donnent une idée des différences humaines. Ch
 
 Les racines lisent les trois sommets animés de leur triangle sur GPU. La hiérarchie de boîtes est réajustée sur les triangles de peau, de gants et de tissu physique actif à chaque image. Les boîtes servent à éliminer des candidats. Les tests de collision utilisent les triangles, sans capsule Bullet, ellipsoïde ou volume de crâne ajouté.
 
-Le calcul garde un appui par famille de surface (peau, gant, textile) et le sol. Les trois sommets du triangle ont chacun leur historique. Les fibres secondaires conservent une normale combinée et peuvent couper un pli serré. Le calcul ne garantit pas une longueur exacte en fin de pas. Le journal donne son erreur maximale.
+Le calcul garde un appui par famille de surface (peau, gant, textile) et le sol. Les trois sommets du triangle ont chacun leur historique. La recherche autour du guide inclut la portée de ses racines secondaires au repos. Un plan de peau encore séparé peut devenir actif quand la tension déplace le guide. Le rendu limite le décalage intérieur de chaque fibre à la distance restante au plan. Une seule normale locale ne suffit pas à exclure toute traversée entre deux points ou dans un pli serré.
+
+Les triangles d’une main entrent dans la hiérarchie seulement lorsque la gâchette correspondante est pressée et le suivi valide. Pour une pression p strictement positive, la masse inverse effective ajoutée au dénominateur vaut w (1 − p) / p, avec w la masse inverse du point. La réaction normale d’un contact isolé vaut donc p fois la réaction à pleine pression. Cette compliance évite de réappliquer un gain à chaque balayage. L’ouverture de la mâchoire et le déplacement de la pince faciale suivent la même commande.
+
+Le GPU regroupe les mises à jour des boîtes par sous-arbres de 128 enfants et met les collisions des guides dans une passe indépendante. La sélection de dessin borne la largeur maximale de chaque ruban à partir des positions simulées, des décalages des racines et des matrices de toutes les vues. Le dessin indirect conserve l’identifiant, le rang de couverture et la teinte d’origine. La densité simulée reste inchangée. Le compteur `drawn` mesure les instances retenues, y compris celles qui seront occultées.
+
+Le calcul ne garantit pas une longueur exacte en fin de pas. Le journal donne son erreur maximale.
 
 Recalcul hors jeu depuis la racine du dépôt avec un compilateur C++20.
 
@@ -205,4 +218,4 @@ Le nouveau champ `max_tip_step_mm` donne le maximum de déplacement des pointes 
 
 ## Mesures avec la refonte
 
-Les marqueurs GPU différés du journal .oasis-local/social-gpu-*.log séparent préparation des surfaces, textile, échange des charges avec les guides et dessin. Le total additionne les deux plages actives du GPU. Il exclut les autres passes de la scène entre simulation et dessin. Cible de 72 Hz. La cadence sur Quest 3S reste à mesurer.
+Les marqueurs GPU différés du journal .oasis-local/social-gpu-*.log séparent préparation des surfaces, textile, échange des charges avec les guides et dessin. La plage `solve_ms` comprend aussi la finition des surfaces et la sélection des fibres. Le lanceur sépare les médianes et les 95es centiles par coupe et par niveau. Le total additionne les deux plages actives du GPU. Il exclut les autres passes de la scène entre simulation et dessin. Cible de 72 Hz. La cadence sur Quest 3S reste à mesurer.

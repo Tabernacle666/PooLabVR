@@ -2898,6 +2898,9 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(!aboard&&!groundVehicle){
             frame.glovePoses[0]=VrGlovePose(frame.input.PoseState(actions.handPose,0),0);
             frame.glovePoses[1]=VrGlovePose(frame.input.PoseState(actions.handPose,1),1);
+            if(socialMode&&frame.input.focused&&!frame.input.pauseFrame)
+                for(unsigned h=0;h<2;h++)if(frame.glovePoses[h]&&frame.input.PoseState(actions.handPose,h).tracked)
+                    frame.glovePressure[h]=std::clamp(frame.input.Analog(h?actions.secondary:actions.primary,h),0.f,1.f);
             frame.rightTool=socialMode?RightHandTool::Empty:fixedDiagnosticFraming?RightHandTool::Basalt:orbit.EquippedTool();
             if(climbing){mappings.ApplyClimbingGloves(frame.glovePoses);frame.rightTool=RightHandTool::Empty;}
             if(officePc){

@@ -16,23 +16,36 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
         Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, tenue / souffle (2), bouche / sourcils, vent / pluie, pose / limites.'
-        Write-Host 'Tenue | Cotton Legacy / Contour XPBD / Bandeau XPBD / Camisole XPBD. Croix gauche-droite pour comparer.'
-        Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette pince, poignee tient.'
+        Write-Host 'Tenue | Cotton Legacy / Contour / Bandeau / Camisole / Sport. Croix G-D pour BASE, AUTO (tension), FIN.'
+        Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette analogique pour contact et pince, poignee pour saisir et relacher.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
         Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | Where-Object { $_ -notlike 'xpbd *' } | ForEach-Object { Write-Host $_ }
         $samples = @{}
-        $clothTimes = @{}
+        $stages = @{}
         $peakBefore = @{}
         $peakAfter = @{}
         $culture = [Globalization.CultureInfo]::InvariantCulture
         foreach ($line in [System.IO.File]::ReadLines($env:OASIS_SOCIAL_GPU_LOG)) {
-            if ($line -match '^xpbd .*roots=(\d+) .*style=(\d+) weather=(\d+) cotton=(\d+) .*cloth_gpu_ms=([0-9.]+) .*total_ms=([0-9.]+)') {
-                $key = "roots=$($Matches[1]) style=$($Matches[2]) weather=$($Matches[3]) cotton=$($Matches[4])"
-                if (!$samples.ContainsKey($key)) { $samples[$key]=[System.Collections.Generic.List[double]]::new() }
-                if (!$clothTimes.ContainsKey($key)) { $clothTimes[$key]=[System.Collections.Generic.List[double]]::new() }
-                $clothTimes[$key].Add([double]::Parse($Matches[5],$culture))
-                $samples[$key].Add([double]::Parse($Matches[6],$culture))
+            if ($line -notlike 'xpbd *') { continue }
+            $fields = @{}
+            foreach ($word in $line.Split(' ')) {
+                $pair = $word -split '=',2
+                if ($pair.Count -eq 2) { $fields[$pair[0]]=$pair[1] }
+            }
+            if ($fields.ContainsKey('total_ms')) {
+                $key = 'roots={0} style={1} weather={2} outfit={3} detail={4}' -f $fields.roots,$fields.style,$fields.weather,$fields.outfit,$fields.detail
+                if (!$samples.ContainsKey($key)) {
+                    $samples[$key]=[System.Collections.Generic.List[double]]::new()
+                    $stages[$key]=@{}
+                    foreach ($metric in 'surface_ms','cloth_gpu_ms','solve_ms','draw_ms','drawn','triangles','broken') {
+                        $stages[$key][$metric]=[System.Collections.Generic.List[double]]::new()
+                    }
+                }
+                foreach ($metric in $stages[$key].Keys) {
+                    $stages[$key][$metric].Add([double]::Parse($fields[$metric],$culture))
+                }
+                $samples[$key].Add([double]::Parse($fields.total_ms,$culture))
                 if ($line -match 'max_err_before_mm=([0-9.]+) max_err_after_mm=([0-9.]+)') {
                     $peakBefore[$key]=[Math]::Max([double]$peakBefore[$key],[double]::Parse($Matches[1],$culture))
                     $peakAfter[$key]=[Math]::Max([double]$peakAfter[$key],[double]::Parse($Matches[2],$culture))
@@ -42,9 +55,16 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         foreach ($name in $samples.Keys) {
             $a=$samples[$name]
             $a.Sort()
-            $gpuCloth=$clothTimes[$name]
-            $gpuCloth.Sort()
-            Write-Host ("Hair02 {0} Textile GPU ms median={1:F3} p95={2:F3}" -f $name,$gpuCloth[[math]::Ceiling($gpuCloth.Count/2)-1],$gpuCloth[[math]::Ceiling($gpuCloth.Count*0.95)-1])
+            $stats = foreach ($metric in 'surface_ms','cloth_gpu_ms','solve_ms','draw_ms','drawn','triangles','broken') {
+                $values=$stages[$name][$metric]
+                $values.Sort()
+                $median=$values[[math]::Ceiling($values.Count/2)-1]
+                $p95=$values[[math]::Ceiling($values.Count*0.95)-1]
+                if ($metric -like '*_ms') { '{0}={1:F3}/{2:F3}' -f $metric,$median,$p95 }
+                elseif ($metric -eq 'broken') { 'broken_max={0}' -f $values[-1] }
+                else { '{0}={1}' -f $metric,$median }
+            }
+            Write-Host ("Hair02 {0} median/p95 {1}" -f $name,($stats -join ' '))
             Write-Host ("Hair02 {0} n={1} GPU ms median={2:F3} p95={3:F3} max={4:F3}" -f $name,$a.Count,$a[[math]::Ceiling($a.Count/2)-1],$a[[math]::Ceiling($a.Count*0.95)-1],$a[$a.Count-1])
             if ($peakAfter.ContainsKey($name)) {
                 Write-Host ("Hair02 {0} max segment error mm before={1:F6} after={2:F6}" -f $name,$peakBefore[$name],$peakAfter[$name])

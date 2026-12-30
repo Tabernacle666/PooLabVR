@@ -72,7 +72,7 @@ class Fitting:
                 else:
                     # Centre the cup/bandeau over the bust. The camisole hangs
                     # from the shoulders down to its own pattern length.
-                    y=self.apex+(f-level/2 if last!=2 else f-level+3)*inch
+                    y=self.apex+(f-level/2 if last!="tank" else f-level+3)*inch
                 p,d,c=self.contour(y)
                 a=np.array([np.interp(t,d,axis) for axis in p.T])
                 # The envelope may bridge hollows in the body. The cloth is

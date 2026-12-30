@@ -291,7 +291,7 @@ public:
                 const auto& hand=input.PoseState(actions.handPose,i);
                 auto p=hand.pose.p;const auto q=hand.pose.q;
                 grips[i]={input.focused&&hand.tracked&&input.Analog(actions.grab,i)>.38f,Review::Vec(p.x,p.y,p.z),btQuaternion(q.x,q.y,q.z,q.w),
-                          input.focused&&hand.tracked&&input.Analog(i?actions.secondary:actions.primary,i)>.42f};
+                          input.focused&&hand.tracked&&!input.pauseFrame?std::clamp(input.Analog(i?actions.secondary:actions.primary,i),0.f,1.f):0.f};
             }
             review_.update(input,grips,input.time);
         }

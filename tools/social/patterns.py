@@ -2,6 +2,7 @@
 An edge shared by two panels is a sewn seam, with independent rest metrics.
 The placement hints (row fraction, circumferential fraction) are NOT rest data.
 """
+from dataclasses import dataclass
 import numpy as np
 
 inch = .0254
@@ -15,7 +16,27 @@ thickness = np.sqrt(12*B[0]/C11)
 # Construction, not material multipliers. Double-fold bindings, single jersey
 # panels, moulded non-stretch shells. Dimensions are original pattern choices.
 plain, fold, shell = 1, 2, 3
-styles = ('Contour','Bandeau','Camisole')
+@dataclass(frozen=True)
+class Recipe:
+    name: str
+    bottom: tuple   # waist, seat, rise, leg arch, band
+    upper: str
+    height: float
+    band: float
+    side_drop: float = 0.
+    width: float = 0.
+    neckline: float = 0.
+    folded_neck: bool = False
+    strap: float = 0.
+
+
+catalogue = (
+    Recipe("Contour",  (23,26,5,3,21),   "mould", 6,20,strap=11),
+    Recipe("Bandeau",  (24,26,4,2,22),   "tube",  7,20,0,26,24,True),
+    Recipe("Camisole", (22,26,6,2.5,20), "tank", 12,29,1.5,31,29,strap=10),
+    Recipe("Sport",    (22,24,4,2,20),   "tube",  6,19,1.5,24,22),
+)
+styles = tuple(recipe.name for recipe in catalogue)
 
 
 class Cut:
@@ -42,10 +63,8 @@ class Cut:
                            [0,length/(len(rows)-1),0]],plies)
 
     def briefs(self, style):
-        # Three paper patterns with different rises, leg arches and waistband
-        # lengths. A continuous folded waistband is sewn to the upper row.
-        waist, seat, rise, arch, band = [(23,26,5,3,21), (24,26,4,2,22),
-                                         (22,26,6,2.5,20)][style]
+        # A continuous folded waistband is sewn to the upper row.
+        waist, seat, rise, arch, band = style.bottom
         cols = round(seat*inch/pitch)
         rows = round(rise*inch/pitch)
         gusset = 4                 # two inches wide
@@ -84,11 +103,11 @@ class Cut:
         # Petite block. Contour has a 20" relaxed lower band, cup span
         # 7 1/2" incl. wire, 1/4" bridge at top and 2 1/4" at base.
         # Band and sling lengths are independent of the two cup moulds.
-        bra, tube = style==0, style==1
+        bra, tube = style.upper=="mould", style.upper=="tube"
         cols=56
         front=cols//4
-        height=[6,7,12][style]
-        rows=2*height
+        height=style.height
+        rows=round(height*inch/pitch)
         def level(i,j):
             side=abs((i+front)%(2*front)-front)/front
             if bra:
@@ -97,14 +116,13 @@ class Cut:
                     return j/rows*(2+side)
                 # V between the moulds
                 return j/rows*np.interp(side,[0.,1/front,.5,1],[2.375,5.,6.,3.])
-            if tube:return j/rows*height
-            return j/rows*(height-1.5*side**2)
+            return j/rows*(height-style.side_drop*side**2)
         grid=[]
         for j in range(-1,rows+1):
             ring=[]
             for i in range(cols):
                 ring.append(self.node('bust',i/cols,level(i,j) if j>=0 else -.5,
-                                      height,style))
+                                      height,style.upper))
             grid.append(ring)
         def arc(i,j):
             # Two separate domed moulds, generated in their own material frames.
@@ -123,26 +141,26 @@ class Cut:
                 cup=bra and j>=0 and (0<i<front or 3*front<=i<cols-1)
                 def uv(col,row):
                     if cup:return arc(col,row)
-                    if j<0:return [col*[20,20,29][style]/cols,(row+1)*.5,0]
+                    if j<0:return [col*style.band/cols,(row+1)*.5,0]
                     if bra:
                         if i in (0,cols-1):
                             return [(col-i)*(.25+(2.25-.25)*(1-row/rows))/2,
                                     level(col,row),0]
                         return [(col-2*front)*10/(2*front),level(col,row),0]
                     if tube:
-                        width=24 if j==rows-1 else 26
+                        width=style.neckline if j==rows-1 else style.width
                     else:
-                        width=29+2*(1-row/rows)
+                        width=style.neckline+(style.width-style.neckline)*(1-row/rows)
                     return [col*width/cols,level(col,row),0]
                 self.quad([lo[i],hi[i],hi[k],lo[k]],
                           [uv(i,j),uv(i,j+1),uv(i+1,j+1),uv(i+1,j)],
-                          shell if cup else fold if bra or (tube and j in (-1,rows-1)) else plain)
+                          shell if cup else fold if bra or (tube and (j==-1 or (style.folded_neck and j==rows-1))) else plain)
         if tube:return
         for side in (-1,1):
             span=range(0,2) if bra else range(-1,2)
             a=[grid[-1][side*(front//2)+i] for i in span]
             b=[grid[-1][2*front-side*(front//2)-i] for i in span]
-            length=11 if bra else 10
+            length=style.strap
             straps=[a]+[[self.node('strap',a[q],b[q],j/(length*2))
                         for q in range(len(a))] for j in range(1,length*2)]+[b]
             # Front hem traverses +i on this edge. Reverse for consistent winding.
@@ -151,6 +169,6 @@ class Cut:
 
 def cut(style,top):
     p=Cut()
-    if top:p.upper(style)
-    else:p.briefs(style)
+    if top:p.upper(catalogue[style])
+    else:p.briefs(catalogue[style])
     return p

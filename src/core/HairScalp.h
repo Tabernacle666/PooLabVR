@@ -31,6 +31,7 @@ struct Scalp {
     uint32_t left=0,right=0,front=0,rear=0,discarded=0;
     uint32_t counts[3][4]{};
     std::vector<Root> guides,roots;
+    std::vector<float> reach;
     void crown(const std::vector<V>& points){
         for(unsigned k=0;k<ring;k++)rim[k]=points.at(start+k);
         axisZ=(rim[ring/4].z+rim[3*ring/4].z)*.5;
@@ -125,12 +126,16 @@ struct Scalp {
                 return Root{{t.v[0],t.v[1],t.v[2]},guide,float(b.y),float(b.z),float(sites[z].um*1e-6),float(y-tip)};
             };
             guides.push_back(make((t.a+t.b+t.c)*(1./3)));
+            const auto& center=guides.back();
+            V edgeU=p[t.v[1]-first]-p[t.v[0]-first],edgeV=p[t.v[2]-first]-p[t.v[0]-first];
+            reach.push_back(0);
             for(unsigned j=0;j<std::max({n[0],n[1],n[2]});j++){
                 unsigned key=unsigned(roots.size())+1;
                 double u=std::sqrt(radical(key,2)),w=radical(key,3);
                 Root r=make(t.a*(1-u)+(t.b*(1-w)+t.c*w)*u);
                 r.guide|=((unsigned(j<n[0])|(unsigned(j<n[1])<<1)|(unsigned(j<n[2])<<2))<<29);
                 roots.push_back(r);
+                reach.back()=std::max(reach.back(),float(norm(edgeU*(r.u-center.u)+edgeV*(r.w-center.w))));
             }
         }
         if(guides.empty()||!(tip>0))throw std::runtime_error("Missing Lara17 scalp or plait landmarks");

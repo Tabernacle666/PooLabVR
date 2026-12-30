@@ -1,5 +1,7 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
+#include <string>
 #include <iterator>
 #include <array>
 #include <cmath>
@@ -9,9 +11,32 @@
 #include <vector>
 
 namespace OASIS::Hair02 {
-struct Look { const char* label; const char* id; };
-inline constexpr Look looks[]={{"COTTON LEGACY","cotton_legacy"},{"CONTOUR XPBD","contour"},
-                                {"BANDEAU XPBD","bandeau"},{"CAMISOLE XPBD","camisole"}};
+struct Look {
+    const char* label;
+    const char* id;
+    uint32_t color;
+    float breakU=0,breakV=0; // engineering strain. Zero means uncharacterized.
+};
+inline constexpr Look looks[]={
+    {"COTTON LEGACY","cotton_legacy",0},
+    {"CONTOUR","contour",0xeeeae1},
+    {"BANDEAU","bandeau",0x397884},
+    {"CAMISOLE","camisole",0x9a465c},
+    // Approximate failure envelope only. Cotton/Lycra rib 95/5, Table 8,
+    // doi:10.1155/2017/4310782, widthwise / lengthwise, percent to strain.
+    {"SPORT","sport",0x34554c,617.8f/100,121.f/100}
+};
+inline constexpr const char* levels[]={"BASE","AUTO","FIN"};
+inline constexpr unsigned variants=unsigned(std::size(levels));
+inline constexpr unsigned selectionCount=1+(unsigned(std::size(looks))-1)*variants;
+constexpr unsigned cutIndex(unsigned selection){return selection?1+(selection-1)/variants:0;}
+constexpr unsigned detailIndex(unsigned selection){return selection?(selection-1)%variants:0;}
+inline std::atomic_uint detail{0};
+inline std::string selectionLabel(unsigned selection){
+    std::string s=looks[cutIndex(selection)].label;
+    if(selection){s+=' ';s+=levels[detailIndex(selection)];}
+    return s;
+}
 struct PatternVertex {
     uint32_t bind[4];
     float offset[3],inverseMass;
