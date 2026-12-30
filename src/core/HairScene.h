@@ -12,7 +12,13 @@ struct Layout {
     Scalp hair;
     float mass{};
     std::vector<Item> items;
-    std::array<std::vector<float>,3> chest; // rig's soft-tissue channel, by skin block
+    // Skinning channel 23 supplies the moving tissue, in bind coordinates.
+    // Skinned layers inherit its displacement without adding body mass.
+    struct Site {unsigned vertex;float x,weight;};
+    std::array<std::vector<Site>,3> chest;
+    std::vector<Site> followers;
+    unsigned followerMesh=~0u;
+    float chestOmega{};
     Region body[3]{};
     std::array<unsigned,3> sizes{};
     Wardrobe wardrobe;

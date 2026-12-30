@@ -21,6 +21,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     Walk::beginSkin();
     auto hair=std::make_shared<Hair02::Layout>();
     for(int i=0;i<16;i++)hair->mass+=segmentMass[i]; // exclude the old braid
+    hair->chestOmega=Jump::Chest::omega;
     Hair02::dismiss();
     Hair02::density=1;
     std::ifstream file(path,std::ios::binary);
@@ -118,14 +119,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 }else if(group<3){
                     hair->body[group]={uint32_t(m.ranges.size()),samples};
                     hair->add(group,points,idx);
-                    auto& chest=hair->chest[group];
-                    chest.resize(nv);
-                    for(unsigned k=0;k<nv;k++){
-                        const auto& w=skin[k].weights;
-                        const auto& jnt=skin[k].joints;
-                        chest[k]=(jnt.x==23?w.x:0)+(jnt.y==23?w.y:0)+
-                                 (jnt.z==23?w.z:0)+(jnt.w==23?w.w:0);
-                    }
                     // Feet and palms are mirrored. Retain one side in joint space.
                     if(group<2)for(unsigned k=0;k<nv;++k){
                         const auto& w=skin[k].weights;
@@ -139,6 +132,19 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                         hair->hair.measure(points,idx,uint32_t(first));
                         hair->hair.populate(points,uint32_t(first));
                     }
+                }
+            }
+            if(!j&&!retired&&((!kit&&group<3&&rgb==0xb87956)||(kit==1&&!group))){
+                auto& sites=kit?hair->followers:hair->chest[group];
+                for(unsigned k=0;k<nv;k++){
+                    const auto& w=skin[k].weights;
+                    const auto& joint=skin[k].joints;
+                    float influence=(joint.x==23?w.x:0)+(joint.y==23?w.y:0)+
+                                    (joint.z==23?w.z:0)+(joint.w==23?w.w:0);
+                    if(influence<=0)continue;
+                    int16_t x;std::memcpy(&x,data.data()+9*k,sizeof x);
+                    if(kit)hair->followerMesh=unsigned(m.ranges.size());
+                    sites.push_back({kit?unsigned(first+k):k,x*metric/16000.f,influence});
                 }
             }
             // Include the eye meshes as well as the skin. Ignore the inside
@@ -490,8 +496,8 @@ struct Controls {
             Vec center=root+metric*Vec(0,1.69385f,-.129f);
             delta[27+i]=delta[3]*at(center)*Tr(btQuaternion(Vec(1,0,0),blink*(i?.25f:-.63f)))*at(-center);
         }
-        // Keep respiration local. Jump inertia is vertical in world space.
-        delta[23]=at({0,walk.jump.chest.offset,0})*delta[1]*at({0,.0047f*breath,-.007f*breath});
+        // The skinned thorax drives both masses, including during a jump.
+        delta[23]=delta[1]*at({0,.0047f*breath,-.007f*breath});
         delta[24]=delta[3]*at({0,mouth==3?.0025f:0.f,mouth?-.001f:0.f});
         Vec goal[6]={{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
         if(frozen)for(int k=0;k<6;k++)goal[k]=stretch[k];
@@ -554,7 +560,7 @@ struct Controls {
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
         J j={{"asset","Lara17"},{"breathProfile",sound.profile},{"padPage",unsigned(gamepad.page)},{"frame",in.frameId},{"time",in.time},{"phase",phase},
-             {"stance",walk.stance},{"jump",walk.jump.active},{"jumpTime",walk.jump.time},{"chestOffset",walk.jump.chest.offset},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
+             {"stance",walk.stance},{"jump",walk.jump.active},{"jumpTime",walk.jump.time},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
              {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",Hair02::looks[look].id},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};

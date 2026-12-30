@@ -119,11 +119,12 @@ static void jumping(int hz){
     w.requestJump();
     const auto pivot=[](int i){return base(0)+anchors[0][i];};
     constexpr float tolerance=metric/16000.f;
+    Jump::Chest reference;
     while(w.jump.queued||w.jump.active){
-        float previous=w.jump.chest.offset;
-        w.animate(idle,dt,d);
-        body.push_back(w.jump.chest.previous);
-        float x=w.jump.chest.offset;
+        float previous=reference.offset;
+        body.push_back(w.animate(idle,dt,d));
+        reference.step(body.back(),dt);
+        float x=reference.offset;
         low=std::min(low,x);high=std::max(high,x);
         speed=std::max(speed,std::abs(x-previous)*hz);
         for(int k=1;k<countBones;++k)

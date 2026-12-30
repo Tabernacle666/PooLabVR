@@ -14,9 +14,11 @@ struct Hair02DX {
         XMFLOAT4 physics,padBounds,ground;
         XMUINT4 fabric,bases,clothTree;
         XMFLOAT4 tensor,bottomTensor,control;
-        float failure[2],hairLengthRatio,padding;
+        float failure[2],hairLengthRatio,chestOmega;
+        unsigned tissueCount,siteCount;
+        float chestDecay,padding;
     };
-    static_assert(sizeof(FrameData)==704);
+    static_assert(sizeof(FrameData)==720);
     struct Stats {bool valid=false;unsigned level{},weather{},length{};unsigned look{};};
     static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=9;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
@@ -26,7 +28,9 @@ struct Hair02DX {
     BufferPtr cloth,reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull,surface,envelope,lift;
-    BufferPtr work,headMap;
+    BufferPtr work,headMap,tissue;
+    Pipe chestMotion;
+    unsigned tissueCount=0;
     bool initializedHair=false;
     float appliedLength=1;
     struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{};};
@@ -90,7 +94,7 @@ struct Hair02DX {
                 Hair02::gloves[0].triangles.size(),Hair02::gloves[1].triangles.size());
             std::fflush(log);
         }
-        D3D12_ROOT_PARAMETER params[28]{};
+        D3D12_ROOT_PARAMETER params[29]{};
         params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;
         for(UINT i=1;i<=13;i++){
             params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -110,7 +114,9 @@ struct Hair02DX {
         params[26].Descriptor.ShaderRegister=10;
         params[27].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
         params[27].Descriptor.ShaderRegister=14;
-        D3D12_ROOT_SIGNATURE_DESC desc{28,params,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        params[28].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+        params[28].Descriptor.ShaderRegister=15;
+        D3D12_ROOT_SIGNATURE_DESC desc{29,params,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
         ComPtr<ID3DBlob> blob;
         check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr),"Hair02 signature");
         check(dev->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&signature)),"Hair02 root");
@@ -164,6 +170,12 @@ struct Hair02DX {
         if(hands.empty())hands.push_back({});
         auto ids=Hair02::sortedFaces(std::move(items));
         auto skin=Hair02::makePatches(*layout);
+        auto sites=Hair02::makeChest(*layout,skin);
+        if(!sites.empty()){
+            tissueCount=unsigned(sites.size()-layout->followers.size());
+            tissue=immutable(dev,sites);
+            kernel(L"ChestMotion",chestMotion);
+        }
         patches=immutable(dev,skin);counts=immutable(dev,Hair02::populations(layout->hair));
         size_t particles=0,clothFaces=0;
         for(size_t i=0;i<kit.size();i++){
@@ -183,7 +195,7 @@ struct Hair02DX {
         auto writable=[&](UINT64 bytes){return buffer(dev,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);};
         tree=writable(2ull*(leafCount+std::bit_ceil(clothFaces))*32);
         triangles=writable((numTriangles+clothFaces)*96ull);
-        cloth=writable(particles*48);body=writable(skin.size()*48);
+        cloth=writable(particles*48);body=writable((skin.size()+2)*48); // two shared tissue states
         reactions=writable((particles*4+skin.size()*3+clothFaces)*sizeof(UINT));
         hitsByGuide=writable(layout->hair.guides.size()*points*3*60ull);
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
@@ -298,6 +310,10 @@ struct Hair02DX {
         // Cloth owns fabric.w (substeps). A length change only resamples hair.
         if(!restart&&dt==0)data.physics.x=appliedLength;
         data.hairLengthRatio=restart?1.f:data.physics.x/appliedLength;
+        data.chestOmega=layout->chestOmega;
+        data.chestDecay=std::exp(-data.chestOmega*data.extent.z);
+        data.tissueCount=tissueCount;
+        data.siteCount=tissueCount+(look?0u:unsigned(layout->followers.size()));
         appliedLength=data.physics.x;
         previousParts=parts;lastTime=xr.input.time;
         copy(uniforms[slot].Get(),&data,sizeof data);
@@ -360,6 +376,12 @@ struct Hair02DX {
             }
         };
         stamp(l,slot,0);
+        if(tissueCount){
+            l->SetComputeRootShaderResourceView(28,addr(tissue));
+            // Consume last step's reactions before PredictSkin clears them.
+            dispatch(chestMotion,1);
+            order(l,nullptr);
+        }
         dispatch(predict,(data.bases.w+63)/64);
         unsigned groups=(data.fabric.y+63)/64;
         if(look)dispatch(dress,groups);

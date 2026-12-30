@@ -4,7 +4,47 @@
 #include <map>
 
 namespace OASIS::Hair02 {
-struct Patch {float mass,k,damping;uint32_t part;float chest;};
+struct Patch {float mass,k,damping;uint32_t part;float sharedWeight=0,sharedInverse=0;};
+struct ChestPoint {uint32_t vertex;float mass,left,right;};
+static_assert(sizeof(Patch)==24 && sizeof(ChestPoint)==16);
+// Lump the existing surface masses onto two translations. The average
+// lateral distance supplies the blend width across the sternum.
+inline std::vector<ChestPoint> makeChest(const Layout& avatar,std::vector<Patch>& skin){
+    const auto& n=avatar.sizes;
+    const unsigned base[]={0,n[0],n[0]+n[1]};
+    std::vector<ChestPoint> sites;
+    double moment=0,total=0;
+    for(unsigned part=0;part<avatar.chest.size();part++){
+        for(auto s:avatar.chest[part]){
+            unsigned i=base[part]+s.vertex;
+            double mass=skin[i].mass*s.weight;
+            total+=mass;moment+=mass*std::abs(s.x);
+        }
+    }
+    if(!(moment>0))return {};
+    const double width=moment/total;
+    double left=0,right=0;
+    auto add=[&](Layout::Site s,unsigned vertex,float mass){
+        float b=s.weight*float(std::clamp((s.x/width+1)*.5,0.,1.));
+        float a=s.weight-b;
+        left+=mass*a;right+=mass*b;
+        sites.push_back({vertex,mass,a,b});
+    };
+    for(unsigned part=0;part<avatar.chest.size();part++){
+        for(auto s:avatar.chest[part]){
+            unsigned i=base[part]+s.vertex;
+            add(s,i,skin[i].mass);
+        }
+    }
+    if(!(left>0&&right>0))return {};
+    for(auto s:sites){
+        Patch& p=skin[s.vertex];
+        p.sharedWeight=s.left+s.right;
+        p.sharedInverse=float(s.left*s.left/left+s.right*s.right/right);
+    }
+    for(auto s:avatar.followers)add(s,s.vertex,0);
+    return sites;
+}
 inline std::vector<Patch> makePatches(const Layout& avatar){
     // Lump the unaccessorized body mass over rest surface area. An effective
     // circular punch has stiffness 2 E* r. Boyer et al. 2007, PMID 18003026:
@@ -24,9 +64,7 @@ inline std::vector<Patch> makePatches(const Layout& avatar){
     for(unsigned i=0;i<areas.size();i++){
         double k=2*modulus*std::sqrt(areas[i]/std::numbers::pi);
         unsigned part=unsigned(i>=base[1])+unsigned(i>=base[2]);
-        auto& weights=avatar.chest[part];
-        patches.push_back({float(avatar.mass*areas[i]/total),float(k),float(k*relaxation),
-                           part,weights.empty()?0.f:weights.at(i-base[part])});
+        patches.push_back({float(avatar.mass*areas[i]/total),float(k),float(k*relaxation),part});
     }
     return patches;
 }

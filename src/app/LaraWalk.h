@@ -87,7 +87,7 @@ struct Walk {
             edge=0;hold=0;
         }
     }
-    void animate(const XINPUT_GAMEPAD& pad,float dt,Tr* d){
+    float animate(const XINPUT_GAMEPAD& pad,float dt,Tr* d){
         jump.advance(dt,level==3);
         const bool gathering=jump.queued||jump.active;
         const float gain=1-std::exp(-11.f*dt);
@@ -153,7 +153,6 @@ struct Walk {
             }
             leap=Jump::sample(jump.time,raised,slope);
         }
-        jump.chest.step(leap.body,dt);
         float point=std::max(toes,leap.point);
         const btQuaternion plantar(ankleAxis,fullPitch*point);
         const float lift=point>0?std::max(0.f,clearance(6,plantar)-neutral):0.f;
@@ -339,6 +338,7 @@ struct Walk {
             }
         }
         for(int k=16;k<21;k++)d[k]=d[k==16?3:k-1]*turn(k,{0,0,1},.028f*weight*std::sin(6.2831853f*stride-.48f*(k-16)));
+        return leap.body; // vertical input for offline calibration
     }
 };
 }

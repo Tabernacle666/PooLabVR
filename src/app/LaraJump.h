@@ -57,7 +57,7 @@ struct Jump {
         const float amount=ease(t/bottom);
         return {body,0,0,landing?0.f:1-amount,landing?amount:1.f};
     }
-    // Relative displacement on the rig's weighted chest channel (23).
+    // Calibration reference. Runtime motion uses the actual skinned thorax.
     // Unit inertial input, critical damping. Fit to 41 mm peak-to-peak on
     // the reference jump (sports support, PMC4519221, table 1). No clamp.
     struct Chest {
@@ -73,7 +73,7 @@ struct Jump {
             offset=(offset+dt*q)*decay;
             relative=(relative-rate*dt*q)*decay;
         }
-    } chest;
+    };
     void advance(float dt,bool standing){
         if(queued&&standing&&!active){queued=false;active=true;time=0;}
         if(!active)return;
