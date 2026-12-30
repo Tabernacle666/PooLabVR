@@ -9,7 +9,7 @@ struct NodeH {float3 p;uint contact;float3 velocity;float load;float4 gate;};
 struct BoxH {float4 lo,hi;};
 struct Pattern {uint4 bind;float3 offset;float w;float3 initial;float radius;};
 struct Row {uint4 ids;float4 u,v;};
-struct Particle {float3 p;float w;float3 v;float radius;float3 old;uint supportFace;};
+struct Particle {float3 p;float w;float3 v;float radius;float3 old;float spare;};
 struct Patch {float mass,k,damping;uint part;float chest;};
 StructuredBuffer<SkinH> rendered:register(t0);
 StructuredBuffer<float3> handsH:register(t1);
@@ -42,13 +42,14 @@ cbuffer FrameH:register(b0){
     float4 eyeH[4],positionH,extentH;
     uint4 firstH,configH,countsH,landmarksH;
     float4 physicsH,padBoundsH,groundH;
-    uint4 fabricH; // render offset, particle count, first bottom node, asuint(new/previous hair length)
+    uint4 fabricH; // render offset, particle count, first bottom node, steps
     uint4 bases; // first compact vertex for each skin part, skin count
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
     float4 tensor; // C11,C12,C22,C33
     float4 bottomTensor;
     float4 control; // index triggers, views, elastic tape stiffness ratio
-    float4 failure; // critical tensile work per area of each piece, J/m²
+    float2 failure; // critical tensile work per area of each piece, J/m²
+    float hairLengthRatio;
 };
 cbuffer Pass:register(b1){uint layerH,passH;}
 #define HAIR_POINTS 38
@@ -115,14 +116,10 @@ float floorH(float3 x){
     if(all(abs(x.xz-padBoundsH.xy)<=padBoundsH.zw))return groundH.x;
     return all(abs(x.xz)<=groundH.zw)?groundH.y:-3.402823466e+38F;
 }
-float hCloth(){return extentH.z;}
+float hCloth(){return extentH.z/fabricH.w;}
 uint skinIndex(uint i){uint part=patches[i].part;return firstH[part]+i-bases[part];}
 float3 posed(uint i){return skinH[skinIndex(i)].p+positionH.xyz;}
-// Layout: skin and textile impulses, position-only textile corrections,
-// fibre contact degrees, and the persistent damage flags.
-uint repairSlot(uint i){return bases.w+fabricH.y+i;}
-uint degreeIndex(uint i){return 3*repairSlot(fabricH.y)+i;}
-uint damageIndex(uint face){return degreeIndex(fabricH.y)+face;}
+uint damageIndex(uint face){return 3*bases.w+4*fabricH.y+face;}
 bool broken(uint face){return reaction[damageIndex(face)]!=0;}
 void clearForce(uint i){[unroll]for(uint q=0;q<3;q++)reaction[3*i+q]=0;}
 // Float CAS avoids a world-unit quantization constant for hair impulses.
@@ -140,7 +137,7 @@ void addForce(uint i,float3 impulse){
 float3 forceAt(uint i){return asfloat(uint3(reaction[3*i],reaction[3*i+1],reaction[3*i+2]));}
 [numthreads(64,1,1)]
 void PredictSkin(uint i:SV_DispatchThreadID){
-    if(i<19)eventsH[i]=0;
+    if(i<16)eventsH[i]=0;
     if(i<4)drawList[i]=i==0?HAIR_POINTS*2:0;
     if(i>=bases.w)return;
     clearForce(i);
@@ -166,8 +163,7 @@ void PredictSkin(uint i:SV_DispatchThreadID){
 void Dress(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     clearForce(bases.w+i);
-    clearForce(repairSlot(i));
-    reaction[degreeIndex(i)]=0;
+    reaction[3*(bases.w+fabricH.y)+i]=0;
     Particle p=(Particle)0;
     if(clothTree.z){
         for(uint f=i;f<clothTree.y;f+=fabricH.y)reaction[damageIndex(f)]=0;
@@ -273,7 +269,7 @@ struct Hit {
     float depth,w;
     uint part;
 };
-struct Contacts {Hit skin,glove,fabric;uint skinFace;};
+struct Contacts {Hit skin,glove,fabric;};
 float3 barycentric(float3 q,float3 a,float3 b,float3 c,float3 crossN){
     float3 d=crossN/dot(crossN,crossN);
     float u=dot(cross(q-a,c-a),d),v=dot(cross(b-a,q-a),d);
@@ -361,11 +357,8 @@ void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,fl
             candidate(hits.fabric,triH[countsH.y+idx],uint4(clothFaces[idx].ids,5),prev,from,x,r,time,self);
         }else{
             uint4 src=sourceH[idx];
-            if(src.w<3){
-                float oldDepth=hits.skin.depth;
-                candidate(hits.skin,triH[idx],src,prev,from,x,r,time,self);
-                if(hits.skin.depth>oldDepth)hits.skinFace=idx+1;
-            }else candidate(hits.glove,triH[idx],src,prev,from,x,r+brush,time,self);
+            if(src.w<3)candidate(hits.skin,triH[idx],src,prev,from,x,r,time,self);
+            else candidate(hits.glove,triH[idx],src,prev,from,x,r+brush,time,self);
         }
     }
 }
@@ -373,6 +366,7 @@ void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,fl
 // Split its mass for parallel Jacobi contact solves. The final gather uses
 // the unsplit mass and the sum of the equal-and-opposite impulses.
 RWStructuredBuffer<Hit> guideHit:register(u8);
+uint degreeIndex(uint i){return 3*(bases.w+fabricH.y)+i;}
 float3 predictGuide(NodeH old,float diameter,float rho,float dt){
     float3 air=(configH.w&1)!=0?float3(0,0,positionH.w):0;
     float3 rel=old.velocity-float3(0,physicsH.y*dt,0)-air;
@@ -416,7 +410,7 @@ void FibreContacts(uint i:SV_DispatchThreadID){
     RootH r=guidesH[guide];
     float rho=physicsH.z*((configH.w&2)?1.30:1);
     NodeH old=storeH[i];
-    float ratio=asfloat(fabricH.w);
+    float ratio=hairLengthRatio;
     if(ratio!=1){
         // Cut along the existing curve or extend its last tangent. This
         // is a change of sampling, not a stroke, an impulse or a reset.
@@ -560,7 +554,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     float ds=length0/(HAIR_POINTS-1),dt=extentH.z;
     float diameter=r.diameter;
     float3 x,prev,carry=0;
-    bool resize=asfloat(fabricH.w)!=1&&dt>0;
+    bool resize=hairLengthRatio!=1&&dt>0;
     bool integrate=dt>0&&!configH.x&&!resize;
     if(configH.x!=0){
         float3 left=skinH[firstH.x+landmarksH.x].p,right=skinH[firstH.x+landmarksH.y].p;
@@ -1079,7 +1073,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             // Preserve the side of an active glove through the final
             // position repairs. At partial pressure the compliant contact
             // is already accounted for in the solve.
-            if((firstH.w&24)&&!configH.x&&asfloat(fabricH.w)==1&&count&&!(brushed&&lane==1)){
+            if((firstH.w&24)&&!configH.x&&hairLengthRatio==1&&count&&!(brushed&&lane==1)){
                 Hit glove=guideHit[index+countsH.z*HAIR_POINTS];
                 if(any(glove.n)&&control[glove.part-3]==1){
                     float penetration=glove.depth-dot(p-workH[index],glove.n);
@@ -1106,7 +1100,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         InterlockedMax(coverageBits,asuint(width));
     }
     GroupMemoryBarrierWithGroupSync();
-    if(!resting&&!movingH&&extentH.z>0&&!configH.x&&!configH.w&&asfloat(fabricH.w)==1){
+    if(!resting&&!movingH&&extentH.z>0&&!configH.x&&!configH.w&&hairLengthRatio==1){
         if(!lane)storeH[index].gate=float4(control.xy,follicle.gate.z,1);
         else if(lane<HAIR_POINTS)storeH[index].velocity=0;
     }

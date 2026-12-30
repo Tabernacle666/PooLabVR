@@ -28,6 +28,7 @@ inline constexpr Look looks[]={
 struct Swatch {
     std::string name;
     float tensor[4]{};
+    float frequency{};
     float breakWork{}; // J/m², unset without a destructive material test
 };
 struct PatternVertex {
@@ -55,7 +56,7 @@ struct Outfit {
         }
         rimEdges=uint32_t(edges.size());
     }
-    float tapeScale=1;
+    float frequency{},tapeScale=1;
     std::vector<PatternVertex> vertices;
     std::vector<uint32_t> indices,batches;
     std::vector<MaterialRow> rows;
@@ -66,8 +67,7 @@ struct Wardrobe {
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.xpbd");};
         auto read=[&](void* p,size_t n){check(bool(file.read(static_cast<char*>(p),std::streamsize(n))));};
         auto word=[&](){uint32_t x;read(&x,4);return x;};
-        const auto version=word();
-        check((version==0x32445058u||version==0x33445058u)&&word()==outfits.size());
+        check(word()==0x32445058u&&word()==outfits.size());
         for(auto& o:outfits){
             o.batches.resize(4); // two (first colour, first bend) pairs
             for(unsigned part=0;part<2;part++){
@@ -76,9 +76,10 @@ struct Wardrobe {
                 auto& tensor=swatch.tensor;read(tensor,sizeof tensor);
                 check(tensor[0]>0&&tensor[0]*tensor[2]>tensor[1]*tensor[1]&&tensor[3]>0);
                 unsigned n=word(),faces=word(),count=word(),stretch=word();
-                if(version==0x32445058u)word(); // obsolete XPD2 wave-crossing frequency
+                float hz;read(&hz,4);
                 check(n&&n<=65535&&faces&&faces<=2*n&&count>stretch+1&&stretch>0&&
-                      count<=1+4*faces);
+                      count<=1+4*faces&&std::isfinite(hz)&&hz>0);
+                swatch.frequency=hz;o.frequency=std::max(hz,o.frequency);
                 auto first=unsigned(o.vertices.size());
                 if(part)o.split=first;else o.firstFaces=faces;
                 o.vertices.resize(first+n);

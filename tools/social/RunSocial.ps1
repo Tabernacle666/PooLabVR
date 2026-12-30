@@ -38,7 +38,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
                 if (!$samples.ContainsKey($key)) {
                     $samples[$key]=[System.Collections.Generic.List[double]]::new()
                     $stages[$key]=@{}
-                    foreach ($metric in 'surface_ms','cloth_gpu_ms','contacts_ms','solve_ms','projection_ms','finish_ms','top_sweeps','bottom_sweeps','retained','repaired','draw_ms','drawn','triangles','broken') {
+                    foreach ($metric in 'surface_ms','cloth_gpu_ms','contacts_ms','solve_ms','projection_ms','finish_ms','repaired','draw_ms','drawn','triangles','broken') {
                         $stages[$key][$metric]=[System.Collections.Generic.List[double]]::new()
                     }
                 }
@@ -55,7 +55,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         foreach ($name in $samples.Keys) {
             $a=$samples[$name]
             $a.Sort()
-            $stats = foreach ($metric in 'surface_ms','cloth_gpu_ms','contacts_ms','solve_ms','projection_ms','finish_ms','top_sweeps','bottom_sweeps','retained','repaired','draw_ms','drawn','triangles','broken') {
+            $stats = foreach ($metric in 'surface_ms','cloth_gpu_ms','contacts_ms','solve_ms','projection_ms','finish_ms','repaired','draw_ms','drawn','triangles','broken') {
                 $values=$stages[$name][$metric]
                 $values.Sort()
                 $median=$values[[math]::Ceiling($values.Count/2)-1]

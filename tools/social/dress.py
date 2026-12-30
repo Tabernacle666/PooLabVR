@@ -208,6 +208,7 @@ def mechanics(pattern):
     density=pattern.material.density
     thickness=pattern.material.mm/1000
     B=np.array(pattern.material.bend)*1e-6
+    C11,C12,C22,C33=pattern.material.tensor
     faces=np.asarray(pattern.faces)
     triangles=np.asarray(pattern.rest)
     plies=np.asarray(pattern.layers)
@@ -265,30 +266,33 @@ def mechanics(pattern):
             ids,theta,alpha=hinges[i]
             rows+=struct.pack('<4I8f',*ids,theta,alpha,0,0,0,0,0,0)
         offsets.append(len(rows)//48)
-    return mass,radius,rows,offsets,len(stretch)
+    # Small Steps: one stress wave crossing the mean material edge, as in Hair02.
+    frequency=np.sqrt(max(C11,C22,C33)/density)/np.linalg.norm(
+        triangles-np.roll(triangles,1,axis=1),axis=2).mean()
+    return mass,radius,rows,offsets,len(stretch),frequency
 
 
 def bake(root):
     fit=Fitting(root)
     with (root/'Lara17.xpbd').open('wb') as out:
-        out.write(struct.pack('<4sI',b'XPD3',len(styles)))
+        out.write(struct.pack('<4sI',b'XPD2',len(styles)))
         for style,name in enumerate(styles):
             for top in (True,False):
                 pattern=cut(style,top)
-                mass,radius,rows,offsets,ns=mechanics(pattern)
+                mass,radius,rows,offsets,ns,hz=mechanics(pattern)
                 p=fit.start(pattern)
                 ids,local=fit.attach(p)
                 faces=np.asarray(pattern.faces,dtype='<u4')
                 assert np.isfinite(local).all() and np.isfinite(p).all()
                 out.write(struct.pack('<8s4f',pattern.material.name.encode(),*pattern.material.tensor))
-                out.write(struct.pack('<4I',len(p),len(faces),len(offsets),ns))
+                out.write(struct.pack('<4If',len(p),len(faces),len(offsets),ns,hz))
                 for i in range(len(p)):
                     out.write(struct.pack('<4I8f',*ids[i],*local[i],1/mass[i],*p[i],radius[i]))
                 out.write(faces.tobytes())
                 out.write(np.asarray(offsets,'<u4').tobytes())
                 out.write(rows)
                 print(name,'top' if top else 'bottom',len(p),len(faces),
-                      round(mass.sum()*1000,1),'g')
+                      round(mass.sum()*1000,1),'g',int(np.ceil(hz/72)),'substeps at 72 Hz')
 
 
 if __name__=='__main__':

@@ -13,11 +13,12 @@ struct Hair02DX {
         XMUINT4 first,config,counts,landmarks;
         XMFLOAT4 physics,padBounds,ground;
         XMUINT4 fabric,bases,clothTree;
-        XMFLOAT4 tensor,bottomTensor,control,failure;
+        XMFLOAT4 tensor,bottomTensor,control;
+        float failure[2],hairLengthRatio,padding;
     };
     static_assert(sizeof(FrameData)==704);
     struct Stats {bool valid=false;unsigned level{},weather{},length{};unsigned look{};};
-    static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=19,stampCount=9;
+    static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=9;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
@@ -25,7 +26,7 @@ struct Hair02DX {
     BufferPtr cloth,reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull,surface,envelope,lift;
-    BufferPtr work,solver,headMap;
+    BufferPtr work,headMap;
     bool initializedHair=false;
     float appliedLength=1;
     struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{};};
@@ -89,7 +90,7 @@ struct Hair02DX {
                 Hair02::gloves[0].triangles.size(),Hair02::gloves[1].triangles.size());
             std::fflush(log);
         }
-        D3D12_ROOT_PARAMETER params[29]{};
+        D3D12_ROOT_PARAMETER params[28]{};
         params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;
         for(UINT i=1;i<=13;i++){
             params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -107,11 +108,9 @@ struct Hair02DX {
         params[25].Descriptor.ShaderRegister=13;
         params[26].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
         params[26].Descriptor.ShaderRegister=10;
-        params[27].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
-        params[27].Descriptor.ShaderRegister=11;
-        params[28].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
-        params[28].Descriptor.ShaderRegister=14;
-        D3D12_ROOT_SIGNATURE_DESC desc{29,params,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        params[27].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
+        params[27].Descriptor.ShaderRegister=14;
+        D3D12_ROOT_SIGNATURE_DESC desc{28,params,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
         ComPtr<ID3DBlob> blob;
         check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr),"Hair02 signature");
         check(dev->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&signature)),"Hair02 root");
@@ -166,12 +165,11 @@ struct Hair02DX {
         auto ids=Hair02::sortedFaces(std::move(items));
         auto skin=Hair02::makePatches(*layout);
         patches=immutable(dev,skin);counts=immutable(dev,Hair02::populations(layout->hair));
-        size_t particles=0,clothFaces=0,solverSlots=0;
+        size_t particles=0,clothFaces=0;
         for(size_t i=0;i<kit.size();i++){
             auto& cut=layout->wardrobe.outfits[i];Hair02::FabricData data(cut);
             kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
                     immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins};
-            solverSlots=std::max(solverSlots,4*cut.vertices.size()+data.rows.size());
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
         }
@@ -185,9 +183,8 @@ struct Hair02DX {
         auto writable=[&](UINT64 bytes){return buffer(dev,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);};
         tree=writable(2ull*(leafCount+std::bit_ceil(clothFaces))*32);
         triangles=writable((numTriangles+clothFaces)*96ull);
-        solver=writable(solverSlots*16ull);
         cloth=writable(particles*48);body=writable(skin.size()*48);
-        reactions=writable((particles*7+skin.size()*3+clothFaces)*sizeof(UINT));
+        reactions=writable((particles*4+skin.size()*3+clothFaces)*sizeof(UINT));
         hitsByGuide=writable(layout->hair.guides.size()*points*3*60ull);
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
         work=writable(12ull*std::max(clothFaces,layout->hair.guides.size()*points));
@@ -212,13 +209,13 @@ struct Hair02DX {
         double k=1000./double(freq);
         if(log){
             auto& c=layout->hair.counts[s.level];
-            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u cotton=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u top_sweeps=%u bottom_sweeps=%u retained=%u draw_ms=%.4f total_ms=%.4f\r\n",
+            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u cotton=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u draw_ms=%.4f total_ms=%.4f\r\n",
                 s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,s.look,Hair02::looks[s.look].id,
                 hits[12],hits[13],hits[14],
                 hits[0],hits[1],hits[8],hits[2],hits[3],hits[4],hits[9],hits[10],hits[11],
                 1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),1000.*std::bit_cast<float>(hits[7]),
                 (tick[1]-tick[0])*k,(tick[2]-tick[1])*k,(tick[3]-tick[2])*k,(tick[4]-tick[3])*k,
-                (tick[5]-tick[4])*k,(tick[6]-tick[5])*k,hits[15],hits[16],hits[17],hits[18],(tick[8]-tick[7])*k,
+                (tick[5]-tick[4])*k,(tick[6]-tick[5])*k,hits[15],(tick[8]-tick[7])*k,
                 ((tick[6]-tick[0])+(tick[8]-tick[7]))*k);
         }
     }
@@ -258,7 +255,7 @@ struct Hair02DX {
             auto& cloths=layout->wardrobe.outfits[look-1].swatch;
             std::memcpy(&data.tensor,cloths[0].tensor,sizeof data.tensor);
             std::memcpy(&data.bottomTensor,cloths[1].tensor,sizeof data.bottomTensor);
-            data.failure={cloths[0].breakWork,cloths[1].breakWork,0,0};
+            data.failure[0]=cloths[0].breakWork;data.failure[1]=cloths[1].breakWork;
         }
         auto& c=*f.constants;
         std::memcpy(data.vp,c.vp,xr.viewCount*sizeof(XMFLOAT4X4));
@@ -282,6 +279,7 @@ struct Hair02DX {
         data.clothTree.z=unsigned(jump||look!=previousLook);
         if(!xr.input.focused||dt<=0||lastTime<0)dt=0;
         dt=std::min(dt,Hair02::maxFrameTime);
+        if(look)data.fabric.w=std::max(1u,unsigned(std::ceil(dt*layout->wardrobe.outfits[look-1].frequency)));
         previousPose=pose;previousLook=look;
         const auto& pad=Hair02::pad;
         const auto& street=Hair02::street;
@@ -297,11 +295,9 @@ struct Hair02DX {
         const float crown=float(layout->hair.rim[Hair02::Scalp::ring/2].y-layout->hair.tip);
         data.translation.w=std::sqrt(2.f*9.81f*crown);
         data.physics={style==0?1.f-span/crown:style==2?1.f+span/crown:1.f,9.81f,1300.f,4.0e9f};
-        // Reparameterize the existing guide when the user changes length.
-        // fabric.w is unused by the textile kernels. Preserve the actual
-        // floating-point ratio, including for Cotton Legacy (no cloth).
+        // Cloth owns fabric.w (substeps). A length change only resamples hair.
         if(!restart&&dt==0)data.physics.x=appliedLength;
-        data.fabric.w=std::bit_cast<unsigned>(restart?1.f:data.physics.x/appliedLength);
+        data.hairLengthRatio=restart?1.f:data.physics.x/appliedLength;
         appliedLength=data.physics.x;
         previousParts=parts;lastTime=xr.input.time;
         copy(uniforms[slot].Get(),&data,sizeof data);
@@ -333,7 +329,7 @@ struct Hair02DX {
             l->SetComputeRootShaderResourceView(1+reg,addr(resource));
         };
         // t0 and t5 are vertex shader inputs. Motion is a UAV here.
-        l->SetComputeRootShaderResourceView(28,addr(headMap));
+        l->SetComputeRootShaderResourceView(27,addr(headMap));
         bindSrv(1,vertexBuffer);
         bindSrv(2,source);
         bindSrv(3,guideBuffer);
@@ -349,7 +345,6 @@ struct Hair02DX {
         for(UINT i=0;i<std::size(uavs);i++)l->SetComputeRootUnorderedAccessView(14+i,uavs[i]->GetGPUVirtualAddress());
         l->SetComputeRootUnorderedAccessView(24,addr(drawList));
         l->SetComputeRootUnorderedAccessView(26,addr(work));
-        l->SetComputeRootUnorderedAccessView(27,addr(solver));
         auto dispatch=[&](const Pipe& p,unsigned groups,unsigned layer=0,unsigned pass=0){
             UINT params[]={layer,pass};
             l->SetComputeRoot32BitConstants(23,2,params,0);
@@ -372,29 +367,24 @@ struct Hair02DX {
         refit(leafCount,0);
         stamp(l,slot,1);
         if(look){
-            if(data.extent.z>0){
-                // One prediction and one contact exchange per frame. Each
-                // tile decides locally whether another XPBD sweep helps.
-                dispatch(textile,garment.tiles);
+            if(data.extent.z>0)for(unsigned step=0;step<data.fabric.w;step++){
+                dispatch(textile,garment.tiles,0,step);
                 if(garment.joins){
-                    order(l,nullptr);
-                    dispatch(textile,garment.joins,garment.tiles);
+                    order(l,cloth.Get());
+                    dispatch(textile,garment.joins,garment.tiles,step);
                 }
-                // Contact reads both the trial velocities and the shared
-                // solver state. Envelope reads the new support flags.
-                order(l,nullptr);
-                dispatch(contact,groups);
-                order(l,nullptr);
+                order(l,cloth.Get());
+                dispatch(contact,groups,0,step);
+                order(l,cloth.Get());
             }
-            if(data.extent.z>0||data.clothTree.z){
-                dispatch(envelope,(data.clothTree.y+63)/64);
-                order(l,work.Get());
-                dispatch(lift,groups);
-                order(l,nullptr);
-            }
+            order(l,reactions.Get());
+            dispatch(envelope,(data.clothTree.y+63)/64);
+            order(l,work.Get());
+            dispatch(lift,groups);
+            order(l,nullptr);
             refit(data.clothTree.x,1);
             order(l,reactions.Get());
-            if(!data.clothTree.z&&data.extent.z>0)dispatch(pairs,groups);
+            if(!data.clothTree.z)dispatch(pairs,groups);
         }
         stamp(l,slot,2);
         if(data.extent.z>0&&!data.config.x){

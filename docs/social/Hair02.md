@@ -40,18 +40,18 @@ Cotton Legacy conserve sa surface peinte. Chaque cran suivant correspond à une 
 |---|---:|---:|---|
 | Brume | 4 216 | 9 064 | Brassière souple en maille et culotte |
 | Galbe | 6 272 | 13 288 | Bonnets moulés à trois couches, pont, dos et bretelles extensibles |
-| Riviera | 7 248 | 15 168 | Camisole et short en denim taille haute, bassin de 29 pouces |
+| Riviera | 6 128 | 12 928 | Camisole et short en denim, ceinture de 23 pouces et bassin de 29 pouces |
 | Opale | 6 696 | 13 808 | Robe cocktail fermée |
 | Minuit | 8 600 | 17 740 | Robe longue évasée, fente de 22 pouces avec deux bords libres |
 | Tennis | 11 216 | 23 456 | Débardeur ivoire, jupe verte à 20 plis et short intérieur indépendant |
 
-Le short Riviera, la jupe Tennis et les culottes de Brume, Galbe, Opale et Minuit reçoivent le même tour élastique de 14 pouces au repos. La ceinture de tennis garde sa largeur de 1,5 pouce. Le ruban travaille en extension. Le réglage `elasticTapeCompliance` multiplie sa souplesse par rapport à celle du tissu. L’enveloppe du modèle de 1,6002 m mesure environ 15 pouces au creux de la taille et 28 au bassin. Elle positionne la ceinture au départ. Aucune épingle ne la retient ensuite.
+La jupe Tennis et les culottes de Brume, Galbe, Opale et Minuit reçoivent le même tour élastique de 14 pouces au repos. La ceinture de tennis garde sa largeur de 1,5 pouce. Le ruban travaille en extension. Le réglage `elasticTapeCompliance` multiplie sa souplesse par rapport à celle du tissu. L’enveloppe du modèle de 1,6002 m mesure environ 15 pouces au creux de la taille et 28 au bassin. Elle positionne la ceinture au départ. Aucune épingle ne la retient ensuite.
 
-Les panneaux des culottes conservent leur hauteur au repos de 4 ou 5 pouces et le même gousset. Leur découpage en 24 rangées vise un pas d’un demi-pouce pour une hauteur portée nominale de 12 pouces. La maille `stretch` garde le module circonférentiel du tricot. Le module vertical et celui du cisaillement sont divisés par le carré du rapport entre hauteur portée et hauteur au repos. Ce choix de confection reste à étalonner. Le short intérieur de Tennis garde sa ceinture. Le short Riviera garde ses jambes, son entrejambe, son bassin et son panneau de 7 pouces. Un empiècement en denim à pinces prolonge le panneau jusqu’à la taille. Il se termine à 15 pouces de circonférence avant la pose du ruban élastique.
+Les panneaux des culottes conservent leur hauteur au repos de 4 ou 5 pouces et le même gousset. Leur découpage en 24 rangées vise un pas d’un demi-pouce pour une hauteur portée nominale de 12 pouces. La maille `stretch` garde le module circonférentiel du tricot. Le module vertical et celui du cisaillement sont divisés par le carré du rapport entre hauteur portée et hauteur au repos. Ce choix de confection reste à étalonner. Les shorts de Riviera et de Tennis conservent leurs ceintures.
 
 Les repères d’enfilage excluent les triangles des bras et des mains. Les plis démarrent dans l’espace libre entre le tronc et les bras. Les bretelles partent au-dessus de l’épaule. Le contact d’une main extérieure peut ensuite repousser une face vers l’intérieur, tandis qu’une hanche la pousse vers l’extérieur.
 
-Les deux robes gardent huit panneaux, une taille plus cintrée et moins d’ampleur au bas. La grille passe du demi-pouce au pouce sous la taille en conservant les bords de l’ourlet et la pointe de la fente. La robe seule compte 4 032 triangles pour Opale et 5 936 pour Minuit.
+Les deux robes gardent huit panneaux, une taille plus cintrée et moins d’ampleur au bas. La grille passe du demi-pouce au pouce sous la taille en conservant les bords de l’ourlet et la pointe de la fente. La robe seule compte 4 032 triangles pour Opale et 5 936 pour Minuit. À un pas de 1/72 s, le calcul de fréquence du patron donne 29 sous-pas dans les deux cas. Ce chiffre ne mesure pas le temps GPU.
 
 Les dimensions de confection de `tools/social/patterns.py` sont indépendantes de Lara. Seul l’enfilage utilise son corps. Après la pose, la gravité, les tensions et les contacts agissent librement. Le canal 23 du rig pondère la charge locale de la poitrine sous les tenues physiques. Le maintien obtenu et les traversées en mouvement restent à évaluer en VR.
 
@@ -59,19 +59,7 @@ La membrane utilise les déformations par triangle de [Baraff et Witkin](https:/
 
 Dans `art/social/Lara17.materials.json`, le multiplicateur global `compliance` se combine par produit avec celui de chaque matière. Une valeur supérieure à 1 assouplit la membrane. Les coques moulées gardent leur forme au repos. `breakWorkJm2` définit le travail de traction par unité de surface qui retire un triangle. La valeur nulle désactive la rupture en attendant son étalonnage. L’ancien Sport correspond au ressenti de la pellicule alimentaire. L’ordre perçu et les anciens seuils sont conservés dans `tearReference`.
 
-### Équilibre et mouvement
-
-L’ancien calcul prenait la vitesse de propagation la plus élevée de la tenue pour fixer le nombre de sous-pas. Le denim imposait ainsi à la camisole de Riviera 54 résolutions avec recherche de contacts à 72 Hz, davantage si la cadence chutait. La nouvelle archive XPD3 supprime cette fréquence. Le lecteur accepte encore XPD2.
-
-À chaque image, le GPU intègre la durée du pas une seule fois. Chaque groupe de calcul conserve ses multiplicateurs XPBD pendant les balayages successifs de la membrane et des plis. Il mesure le déplacement net maximal de ses particules en unités de demi-épaisseur locale. Les balayages cessent quand le déplacement ou le gain par rapport au balayage précédent passe sous cette résolution. Les coutures poursuivent la même prédiction quand la zone est active.
-
-Le maintien à la taille dépend aussi de la tension que garde le ruban étiré quand la vitesse tombe à zéro. Les triangles en contact donnent une estimation de la force normale à partir des allongements du patron, du tenseur de la matière et de la bande élastique. On en déduit la composante verticale maximale de la réaction avec le coefficient de frottement tissu-peau déjà utilisé (0,91). Cette estimation néglige le cisaillement et la compression. Elle s’applique au groupe de calcul et peut donc immobiliser ensemble plusieurs plis d’un même panneau. Les grandes pièces sont réparties en bandes verticales au chargement pour que les ourlets restent dans le même groupe que les appuis situés au-dessus.
-
-Un groupe peut se reposer si cette force couvre son poids et la force nécessaire pour arrêter son mouvement pendant le pas. Le déplacement cumulé des triangles d’enfilage au-delà de la demi-épaisseur locale invalide le repos. Leurs centres servent à détecter le mouvement. Ils ne fixent aucune position aux particules. Un gant peut encore atteindre un panneau immobile. Les points actifs continuent d’échanger leurs impulsions. Aucune minuterie. Les normales, les boîtes et le rendu restent actifs.
-
-Un contact adhérent garde le triangle de peau qui le soutient. Le point suit la déformation de ce triangle en coordonnées barycentriques. Le calcul contrôle l’appui et les limites du triangle, libère le tissu en cas de décollement ou de glissement et consulte les surfaces mobiles quand la gâchette est active. L’impulsion réciproque est échangée une fois. La séparation d’un pli déjà interpénétré est dissociée de sa vitesse d’impact.
-
-Le journal indique les nombres maximaux de balayages locaux du haut et du bas dans `top_sweeps` et `bottom_sweeps`, et les recherches évitées par réutilisation de la face dans `retained`. Ces compteurs mesurent le travail, pas la qualité perçue en mouvement. Un seul pas peut laisser davantage d’erreur lors des gestes rapides.
+La tenue utilise les sous-pas du solveur textile XPD2. Leur nombre dépend de la fréquence de la matière la plus raide de l’ensemble et du temps écoulé. Les tenues telles que Riviera peuvent donc coûter davantage. La longueur des cheveux possède son propre paramètre, indépendant du nombre de sous-pas.
 
 Régénérer les patrons avec `python tools/social/dress.py` depuis la racine avec NumPy et SciPy.
 
@@ -228,7 +216,6 @@ Rejeu des noyaux HLSL avec DXC vers SPIR-V et Vulkan logiciel. Le mannequin de r
 * Sans mains ni vent, sur 75 images, le contrôle des segments des 73 384 fibres reconstituées avec le décalage de dessin trouve 696 fibres entrant au moins une fois dans l’enveloppe convexe d’un œil avec e2873b84 et aucune après correction. Ce contrôle géométrique exclut les effets de largeur à l’écran. Sur les 14 derniers intervalles, le déplacement moyen des pointes des guides passe de 1,139 à 0,491 mm par image et le maximum de 20,726 à 2,570 mm. Seuls 4 guides sur 878 avaient atteint le repos complet à la fin de ce court essai.
 * Un triangle de contact défilant vers l’arrière a orienté 269 guides. Pendant les 15 images suivant son retrait, aucun de ces guides n’a perdu sa direction mémorisée. Le déplacement maximal mesuré du premier point libre de la courbe initiale, désormais orienté par le brossage, est inférieur à 0,001 mm. La main Quest réelle reste à vérifier.
 * Avec une dalle surélevée à 1,27 m et un triangle de gant maintenu immobile à partir de l’image 9, le déplacement moyen par pas entre les images 34 et 48 passe de 1,319 à 0,036 mm près du gant et de 0,746 à 0,566 mm au sol. On mesure les points présents aux deux instants dans l’emprise du triangle à portée de leur faisceau ou posés sur la dalle. Le mouvement au sol comprend le glissement pendant la chute des longueurs.
-* Au terme de 30 images sur mannequin fixe, Brume, Galbe, Riviera, Opale, Minuit et Tennis ont un déplacement nul des particules et zéro balayage de la membrane. Sur Riviera, une translation latérale de la peau de 14 mm répartie sur sept pas relance les deux panneaux. Les balayages cessent de nouveau à l’arrêt. Le test ne couvre ni la marche ni la tenue des ceintures dans toutes les postures.
 
 ## Mesures avec la refonte
 

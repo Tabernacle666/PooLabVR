@@ -64,7 +64,7 @@ inline std::vector<Triangle> sortedFaces(std::vector<Item> items){
 // Partition the coloured rows once on load. Interior tiles have no shared
 // vertices. A second dispatch solves all cross-tile rows on the SAME particles.
 inline void tileRows(Outfit& o){
-    constexpr unsigned capacity=32768/sizeof(float[4])-1; // last slot for the tile residual
+    constexpr unsigned capacity=32768/sizeof(float[4]);
     struct Tile {
         unsigned part,colors;
         std::vector<std::vector<MaterialRow>> rows;
@@ -76,29 +76,15 @@ inline void tileRows(Outfit& o){
         auto make=[&](){return Tile{part,middle-begin,std::vector<std::vector<MaterialRow>>(end-begin)};};
         unsigned n=part?unsigned(o.vertices.size())-o.split:o.split;
         auto first=tiles.size();
-        // Pattern order runs from hem to neckline. Cutting the vertex list
-        // at the hardware limit would leave the hem without any support
-        // and put the entire waistband in another group. Split vertically.
-        unsigned blocks=(n+capacity-1)/capacity;
-        for(unsigned j=0;j<blocks;j++)tiles.push_back(make());
-        std::vector<unsigned> region(n);
-        if(blocks>1){
-            std::vector<unsigned> order(n);
-            for(unsigned j=0;j<n;j++)order[j]=j;
-            auto* vertices=o.vertices.data()+(part?o.split:0u);
-            std::stable_sort(order.begin(),order.end(),[&](unsigned a,unsigned b){
-                return vertices[a].start[0]<vertices[b].start[0];
-            });
-            for(unsigned j=0;j<n;j++)region[order[j]]=j*blocks/n;
-        }
+        for(unsigned j=0;j<n;j+=capacity)tiles.push_back(make());
         auto join=make();
         bool shared=false;
         for(unsigned c=begin;c<end;c++){
             for(unsigned i=o.batches[c];i<o.batches[c+1];i++){
                 auto row=o.rows[i];
-                unsigned block=region[row.id[0]];
+                unsigned block=row.id[0]/capacity;
                 bool local=true;
-                for(unsigned j=0;j<(c<middle?3u:4u);j++)local&=region[row.id[j]]==block;
+                for(unsigned j=0;j<(c<middle?3u:4u);j++)local&=row.id[j]/capacity==block;
                 (local?tiles[first+block]:join).rows[c-begin].push_back(row);
                 shared|=!local;
             }
@@ -205,10 +191,6 @@ struct FabricData {
             adjacent.insert(adjacent.end(),fan[i].begin(),fan[i].end());
         }
         adjacent[fan.size()]=unsigned(adjacent.size());
-        // The incident face lists use draw order, the GPU face buffer BVH order.
-        auto base=adjacent.size();
-        adjacent.resize(base+indices.size());
-        for(unsigned j=0;j<indices.size();++j)adjacent[base+indices[j].draw]=j;
     }
 };
 }

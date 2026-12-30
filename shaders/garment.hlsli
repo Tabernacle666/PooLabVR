@@ -1,19 +1,7 @@
-// XPBD in material axes. Multipliers accumulate within the timestep,
-// including for the tension-only elastic tape. Vertex ranges contain
-// iterates, trial support, incident step / load, and the support reference.
-// Material row slots follow those four ranges.
-RWStructuredBuffer<float4> solverH:register(u11);
-groupshared float4 P[32768/16-1];
-groupshared uint peakH;
-bool restingCloth(uint i){
-    return !clothTree.z&&solverH[3*fabricH.y+i].w!=0;
-}
-float3 supportReference(uint i){
-    Pattern cut=pattern[i];
-    uint3 b=cut.bind.xyz+bases[cut.bind.w];
-    return (posed(b.x)+posed(b.y)+posed(b.z))/3;
-}
-void membrane(Row row,float4 fabric,float limit,inout float4 L){
+// Small Steps XPBD, one colour sweep per substep. Each row has a fresh
+// multiplier. Stretch / shear are in material axes, never in mesh edge axes.
+groupshared float4 P[32768/16];
+void membrane(Row row,float4 fabric,float limit){
     if(limit>0&&broken(uint(row.v.w)))return;
     uint3 id=row.ids.xyz;
     float3 w=float3(P[id.x].w,P[id.y].w,P[id.z].w);
@@ -22,11 +10,10 @@ void membrane(Row row,float4 fabric,float limit,inout float4 L){
     if((row.ids.w&0x80000000u)!=0){
         float3 u=(P[id.y].xyz-P[id.x].xyz)*row.u.y+(P[id.z].xyz-P[id.x].xyz)*row.u.z;
         float l=length(u);
-        if(l>0&&(l>1||L.w<0)){
+        if(l>1){
             float alphaTape=row.u.w/(hCloth()*hCloth()*fabric.x*control.w);
-            float dl=min(-L.w,(1-l-alphaTape*L.w)/(dot(w,row.u.xyz*row.u.xyz)+alphaTape));
-            L.w+=dl;
-            [unroll]for(uint q=0;q<3;q++)P[id[q]].xyz+=w[q]*row.u[q]*(u/l)*dl;
+            float3 dl=((1-l)/(dot(w,row.u.xyz*row.u.xyz)+alphaTape))*(u/l);
+            [unroll]for(uint q=0;q<3;q++)P[id[q]].xyz+=w[q]*row.u[q]*dl;
         }
     }
     float mix=fabric.y/fabric.x;
@@ -49,13 +36,11 @@ void membrane(Row row,float4 fabric,float limit,inout float4 L){
             denom+=w[k]*dot(g[k],g[k]);
         }
         if(denom>0){
-            float dl=-(error+alpha[mode]*L[mode])/denom;
-            L[mode]+=dl;
-            [unroll]for(uint j=0;j<3;j++)P[id[j]].xyz+=w[j]*g[j]*dl;
+            [unroll]for(uint j=0;j<3;j++)P[id[j]].xyz-=w[j]*g[j]*(error/denom);
         }
     }
 }
-void fold(Row row,float limit,inout float L){
+void fold(Row row,float limit){
     if(limit>0&&(broken(uint(row.v.x))||broken(uint(row.v.y))))return;
     uint4 id=row.ids;
     float3 a=P[id.x].xyz,e=P[id.y].xyz-a,p=P[id.z].xyz-a,q=P[id.w].xyz-a;
@@ -67,67 +52,10 @@ void fold(Row row,float limit,inout float L){
     g[1]=-(g[2]*dot(p,e)+g[3]*dot(q,e))/(l*l);
     g[0]=-g[1]-g[2]-g[3];
     float angle=atan2(dot(e/l,cross(u,v)),dot(u,v))-row.u.x;
-    float alpha=row.u.y/(hCloth()*hCloth()),denom=alpha;
+    float denom=row.u.y/(hCloth()*hCloth());
     [unroll]for(uint k=0;k<4;k++)denom+=P[id[k]].w*dot(g[k],g[k]);
-    if(denom<=0)return;
-    float dl=-(atan2(sin(angle),cos(angle))+alpha*L)/denom;
-    L+=dl;
+    float dl=-atan2(sin(angle),cos(angle))/denom;
     [unroll]for(uint j=0;j<4;j++)P[id[j]].xyz+=P[id[j]].w*dl*g[j];
-}
-// A retained contact is an index into the animated skin, never a pin.
-// It is valid only while the finite face still supports the prediction.
-// The old barycentric anchor transports static friction with the skin.
-bool retainedSkin(Particle a,float3 x,out Hit hit,bool trial=true){
-    hit=(Hit)0;
-    if(!a.supportFace)return false;
-    uint face=a.supportFace-1;
-    TriH t=triH[face];
-    float3 u=t.oldA.xyz,v=t.oldB.xyz,w=t.oldC.xyz;
-    float3 A=t.a.xyz,B=t.b.xyz,C=t.c.xyz;
-    float3 oldN=cross(v-u,w-u),N=cross(B-A,C-A);
-    if(!any(oldN)||!any(N))return false;
-    float3 n=normalize(N);
-    float depth=a.radius-dot(x-A,n);
-    if(depth<=0||(!trial&&any(barycentric(x,A,B,C,N)<0)))return false;
-    float3 bc=barycentric(a.p,u,v,w,oldN);
-    if(any(bc<0))return false;
-    uint4 src=sourceH[face];
-    hit.ids=src.xyz+bases[src.w];
-    hit.w=dot(bc*bc,float3(body[hit.ids.x].w,body[hit.ids.y].w,body[hit.ids.z].w));
-    hit.n=n;hit.depth=depth;hit.part=src.w;hit.bary=bc;
-    hit.move=(A-u)*bc.x+(B-v)*bc.y+(C-w)*bc.z+a.radius*(n-normalize(oldN));
-    return true;
-}
-float verticalCapacity(float ny){
-    return max(0.,ny+clothFriction*sqrt(saturate(1-ny*ny)));
-}
-// Static normal force from the current in-plane strain, in newtons.
-// The dynamic multiplier alone vanishes at rest. Differentiate the same
-// material energy as membrane(), including the circumferential tape.
-float bearingForce(uint i,float4 fabric,Particle a){
-    TriH face=triH[a.supportFace-1];
-    float3 A=face.a.xyz,B=face.b.xyz,C=face.c.xyz;
-    float3 N=cross(B-A,C-A);
-    if(!any(N))return 0;
-    float3 n=normalize(N);
-    if(dot(a.p-A,n)>a.radius+a.radius)return 0;
-    float3 force=0;
-    for(uint k=adjacency[i];k<adjacency[i+1];k+=3){
-        uint draw=adjacency[k+2];
-        if(broken(draw))continue;
-        ClothFace f=clothFaces[adjacency[adjacency[fabricH.y]+draw]];
-        Row row=rows[f.row];
-        if(row.u.w<=0)continue;
-        uint j=f.ids.x==i?0:f.ids.y==i?1:2;
-        float3 b=cloth[adjacency[k]].p-a.p,c=cloth[adjacency[k+1]].p-a.p;
-        uint s=(j+1)%3,t=(j+2)%3;
-        float3 u=b*row.u[s]+c*row.u[t],v=b*row.v[s]+c*row.v[t];
-        float2 strain=max(0,float2(length(u),length(v))-1);
-        float2 stress=fabric.xz*strain+fabric.y*strain.yx;
-        if(row.ids.w&0x80000000u)stress.x+=fabric.x*control.w*strain.x;
-        force-=(unitH(u,0)*stress.x*row.u[j]+unitH(v,0)*stress.y*row.v[j])/row.u.w;
-    }
-    return max(0.,-dot(force,n))*verticalCapacity(n.y);
 }
 [numthreads(256,1,1)]
 void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
@@ -137,137 +65,24 @@ void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
     float4 fabric=part?bottomTensor:tensor;
     float limit=failure[part];
     float h=hCloth();
-    // Static friction supports a connected patch, not just the mass
-    // lumped at its few touching vertices. Resolve the common vertical
-    // mode from the available pressure before solving relative motion.
-    float gravity=layerH?0:physicsH.y;
-    bool balanced=false;
-    if(!layerH&&!clothTree.z){
-        float4 load=0;
-        for(uint i=j;i<n;i+=256){
-            uint k=batches[indices+i];
-            Particle a=cloth[k];
-            load.x+=1/a.w;
-
-            // Recovering rest must take up the actual momentum as well
-            // as weight. Compare forces, not an elapsed time or speed cap.
-            load.w+=length(a.v)/(a.w*h);
-            float3 d=supportReference(k)-solverH[3*fabricH.y+k].xyz;
-            if(dot(d,d)>a.radius*a.radius)load.z=1;
-            if(a.supportFace){
-                float capacity=solverH[2*fabricH.y+k].w;
-                if(!restingCloth(k)){
-                    capacity=max(capacity,bearingForce(k,fabric,a));
-                    solverH[2*fabricH.y+k].w=capacity;
-                }
-                load.y+=capacity;
-            }
-        }
-        P[j]=load;
-        GroupMemoryBarrierWithGroupSync();
-        [unroll]for(uint step=128;step;step>>=1){
-            if(j<step)P[j]+=P[j+step];
-            GroupMemoryBarrierWithGroupSync();
-        }
-        balanced=P[0].z==0&&P[0].x>0&&P[0].y>=P[0].x*gravity+P[0].w;
-        if(P[0].x>0)gravity*=1-saturate(P[0].y/(gravity*P[0].x));
+    for(uint i=j;i<n;i+=256){
+        Particle a=cloth[batches[indices+i]];
+        // Gravity acts once, in the interior dispatch. The seam dispatch
+        // resumes the same substep from the corrected velocity.
+        P[i]=float4(a.p+h*(a.v-float3(0,layerH?0:physicsH.y*h,0)),a.w);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    [loop]for(uint c=begin;c<middle;c++){
+        for(uint r=batches[c]+j;r<batches[c+1];r+=256)membrane(rows[r],fabric,limit);
         GroupMemoryBarrierWithGroupSync();
     }
-    if(layerH){
-        if(!j)peakH=0;
+    [loop]for(uint colour=middle;colour<end;colour++){
+        for(uint t=batches[colour]+j;t<batches[colour+1];t+=256)fold(rows[t],limit);
         GroupMemoryBarrierWithGroupSync();
-        bool active=false;
-        for(uint i=j;i<n;i+=256)active|=!restingCloth(batches[indices+i]);
-        if(WaveActiveAnyTrue(active)&&WaveIsFirstLane())InterlockedOr(peakH,1);
-        GroupMemoryBarrierWithGroupSync();
-        if(!peakH)return;
-    }else{
-        for(uint i=j;i<n;i+=256){
-            uint k=batches[indices+i],slot=3*fabricH.y+k;
-            if(balanced){
-                solverH[slot].w=1;
-                cloth[k].v=0;
-            }else solverH[slot]=float4(supportReference(k),0);
-        }
-        if(balanced)return;
     }
-    // Integrate exactly once. The seam solve resumes the same prediction.
-    // Local coordinates preserve small corrections as Lara travels.
     for(uint i=j;i<n;i+=256){
         uint k=batches[indices+i];
-        Particle a=cloth[k];
-        float3 x=(a.p-positionH.xyz)+h*(a.v-float3(0,gravity*h,0));
-        if(!layerH&&a.supportFace){
-            Hit cached;
-            if(retainedSkin(a,x+positionH.xyz,cached))x=a.p-positionH.xyz+cached.move;
-        }
-        P[i]=float4(x,layerH&&restingCloth(k)?0:a.w);
-        solverH[k]=float4(x,a.radius);
-        solverH[fabricH.y+k]=0;
-    }
-    float previous=3.402823466e+38F;
-    uint sweep=0;
-    [loop]for(;;){
-        if(!j)peakH=0;
-        AllMemoryBarrierWithGroupSync();
-        [loop]for(uint c=begin;c<middle;c++){
-            for(uint r=batches[c]+j;r<batches[c+1];r+=256){
-                uint slot=4*fabricH.y+r;
-                float4 L=sweep?solverH[slot]:0;
-                membrane(rows[r],fabric,limit,L);
-                solverH[slot]=L;
-            }
-            GroupMemoryBarrierWithGroupSync();
-        }
-        [loop]for(uint colour=middle;colour<end;colour++){
-            for(uint t=batches[colour]+j;t<batches[colour+1];t+=256){
-                uint slot=4*fabricH.y+t;
-                float L=sweep?solverH[slot].x:0;
-                fold(rows[t],limit,L);
-                solverH[slot]=float4(L,0,0,0);
-            }
-            GroupMemoryBarrierWithGroupSync();
-        }
-        // Only the *net* change matters. A loaded waistband can have
-        // large elastic and contact forces that cancel at equilibrium.
-        float peak=0;
-        for(uint i=j;i<n;i+=256){
-            uint k=batches[indices+i];
-            Particle a=cloth[k];
-            float3 freeP=P[i].xyz-solverH[fabricH.y+k].xyz;
-            float3 projected=freeP;
-            Hit skin;
-            if(P[i].w>0&&retainedSkin(a,freeP+positionH.xyz,skin)){
-                Lambda L=(Lambda)0;
-                support(projected,a.p-positionH.xyz,freeP,0,a.w,skin,L);
-            }
-            P[i].xyz=projected;
-            solverH[fabricH.y+k]=float4(projected-freeP,0);
-            float3 dp=projected-solverH[k].xyz;
-            peak=max(peak,dot(dp,dp)/(a.radius*a.radius));
-            solverH[k]=float4(projected,a.radius);
-        }
-        uint bits=WaveActiveMax(asuint(peak));
-        if(WaveIsFirstLane())InterlockedMax(peakH,bits);
-        GroupMemoryBarrierWithGroupSync();
-        float residual=sqrt(asfloat(peakH));
-        // Another sweep must still resolve at least one contact radius.
-        // A stall carries forward to the next frame, without a time budget.
-        bool done=!(residual>1&&previous-residual>1);
-        previous=residual;
-        sweep++;
-        GroupMemoryBarrierWithGroupSync();
-        if(done)break;
-    }
-    if(!j)InterlockedMax(eventsH[16+part],sweep);
-    // Remove the trial support before the single reciprocal exchange.
-    // Each lane owns the same vertices throughout the solve.
-    for(uint i=j;i<n;i+=256){
-        uint k=batches[indices+i];
-        float3 freeP=P[i].xyz-solverH[fabricH.y+k].xyz;
-        if(layerH&&restingCloth(k))continue;
-        if(!layerH)solverH[2*fabricH.y+k]=float4(h*(cloth[k].v-float3(0,gravity*h,0)),0);
-        cloth[k].v=(freeP-(cloth[k].p-positionH.xyz))/h;
+        cloth[k].v=(P[i].xyz-cloth[k].p)/h;
     }
 }
 bool detached(uint i){
@@ -280,59 +95,22 @@ bool detached(uint i){
 void TextileContact(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     if(detached(i)){cloth[i].v=0;return;}
-    bool sleeping=restingCloth(i);
-    if(sleeping&&!(firstH.w&24))return;
     Particle a=cloth[i];
     float h=hCloth();
     float3 x=a.p+h*a.v,p=x;
     Contacts hits=(Contacts)0;
-    // A tracked glove must always see the full swept path. Otherwise,
-    // stay on the supporting face until the material lifts or slides off.
-    bool reused=false;
-    if(!(firstH.w&24))reused=retainedSkin(a,x,hits.skin,false);
-    if(reused){
-        hits.skinFace=a.supportFace;
-        InterlockedAdd(eventsH[18],1);
-    }else{
-        float2 time=clothTree.z?float2(1,1):float2(0,1);
-        queryH(hits,false,a.p,a.p,x,a.radius,time,i,0);
-    }
+    float2 time=clothTree.z?float2(1,1):float2(passH,passH+1)/fabricH.w;
+    queryH(hits,false,a.p,a.p,x,a.radius,time,i,0);
     Lambda skin=(Lambda)0,hand=(Lambda)0,ground=(Lambda)0;
     support(p,a.p,x,0,a.w,hits.skin,skin);
     support(p,a.p,x,0,a.w,hits.glove,hand);
     Hit slab=floorHit(p,a.radius);
     support(p,a.p,p,0,a.w,slab,ground);
-    float pressure=skin.normal;
-    if(sleeping){
-        if(hand.normal<=0)return;
-        solverH[3*fabricH.y+i].w=0;
-    }
     float3 travel=p-a.p;
     inelastic(travel,hits.skin,a.w,skin);inelastic(travel,hits.glove,a.w,hand);
     inelastic(travel,slab,a.w,ground);
     transmit(hits.skin,skin,h,9);transmit(hits.glove,hand,h,10);
-    // Static friction carries the particle with its support, including
-    // the skin's share of the impulse. Release on lift, slip or hand load.
-    bool stick=skin.normal>0&&!skin.sliding&&hand.normal==0&&ground.normal==0;
-    // A sliding point can still be supported. Recompute friction and
-    // check both finite barycentrics before reusing this face.
-    a.supportFace=pressure>0?hits.skinFace:0;
-    float ny=hits.skin.n.y;
-    solverH[2*fabricH.y+i].w=pressure*verticalCapacity(ny)/(h*h);
-    if(stick)travel=hits.skin.move-hits.skin.w*(skin.normal*hits.skin.n+skin.tangent);
-    // Do not turn stretch, seam mismatch or depenetration into kinetic
-    // energy. Keep only the incoming displacement along the allowed path.
-    float3 carrier=hand.normal>0?hits.glove.move:skin.normal>0?hits.skin.move:0;
-    float3 rel=travel-carrier;
-    float3 incoming=(sleeping?0:solverH[2*fabricH.y+i].xyz)-carrier;
-    float l2=dot(rel,rel);
-    if(!stick&&l2>0)travel=carrier+rel*saturate(dot(incoming,rel)/l2);
-    if(!stick&&skin.normal>0&&hand.normal==0){
-        float3 dv=travel-hits.skin.move;
-        float3 tangent=dv-hits.skin.n*dot(dv,hits.skin.n);
-        float speed=length(tangent);
-        if(speed>0)travel-=tangent*saturate(max(0.,clothFriction*skin.normal-length(skin.tangent))*a.w/speed);
-    }
+    // Static dressing has no incoming momentum. Only final equilibrium is kept.
     a.v=clothTree.z?0:travel/h;
     a.p=p;cloth[i]=a;
 }
@@ -357,7 +135,6 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
     ClothFace f=clothFaces[i];
     workH[f.draw]=0;
     if(broken(f.draw))return;
-    if(restingCloth(f.ids.x)&&restingCloth(f.ids.y)&&restingCloth(f.ids.z))return;
     float3 a=cloth[f.ids.x].p,b=cloth[f.ids.y].p,c=cloth[f.ids.z].p;
     float3 N=cross(b-a,c-a);
     if(!any(N))return;
@@ -397,7 +174,6 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
 [numthreads(64,1,1)]
 void TextileLift(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
-    if(restingCloth(i))return;
     float3 dp=0;
     [loop]for(uint j=adjacency[i];j<adjacency[i+1];j+=3){
         float3 gap=workH[adjacency[j+2]];
@@ -413,7 +189,7 @@ void TextileLift(uint i:SV_DispatchThreadID){
 [numthreads(64,1,1)]
 void TextilePairs(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y||extentH.z<=0)return;
-    if(detached(i)||restingCloth(i))return;
+    if(detached(i))return;
     Particle a=cloth[i];
     Contacts hits=(Contacts)0;
     queryH(hits,true,a.old,a.old,a.p,a.radius,float2(0,1),i,0);
@@ -421,22 +197,8 @@ void TextilePairs(uint i:SV_DispatchThreadID){
     float3 p=a.p;
     support(p,a.old,a.p,0,a.w,hits.fabric,pair);
     if(pair.normal>0){
-        // A crease already interpenetrating at the start of the frame
-        // needs separation but has no corresponding impact velocity.
-        float3 total=pair.normal*hits.fabric.n+pair.tangent;
-        float3 travel=p-a.old;
-        inelastic(travel,hits.fabric,a.w,pair);
-        float3 dynamicPart=pair.normal*hits.fabric.n+pair.tangent;
-        float3 repair=total-dynamicPart;
-        if(any(repair)){
-            addForce(repairSlot(i),repair);
-            [unroll]for(uint j=0;j<3;j++)
-                addForce(repairSlot(hits.fabric.ids[j]-bases.w),-repair*hits.fabric.bary[j]);
-        }
-        if(pair.normal>0){
-            transmit(hits.fabric,pair,extentH.z,11);
-            addForce(bases.w+i,dynamicPart/extentH.z);
-        }
+        transmit(hits.fabric,pair,extentH.z,11);
+        addForce(bases.w+i,(pair.normal*hits.fabric.n+pair.tangent)/extentH.z);
     }
 }
 [numthreads(64,1,1)]
@@ -455,8 +217,9 @@ void ApplyLoads(uint i:SV_DispatchThreadID){
         uint j=i-bases.w;
         Particle a=cloth[j];
         a.v+=a.w*impulse;
-        // Exchange the impulse once over the same physical timestep.
-        a.p+=a.w*(hCloth()*impulse+forceAt(repairSlot(j)));
+        // The load arrives at the final textile substep. Transport over that
+        // substep only. Momentum carries into the next membrane solve.
+        a.p+=hCloth()*a.w*impulse;
         cloth[j]=a;
     }
 }
