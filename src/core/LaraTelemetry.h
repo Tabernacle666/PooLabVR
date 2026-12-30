@@ -36,7 +36,8 @@ struct LaraTelemetry {
         float low{},high{},below{};
         unsigned loaded{},sliding{};
         double normalN{},tapePercent{};
-        bool tape=false;
+        double mass{},kinetic{},momentum[3]{};
+        bool tape=false,rest=false;
     };
     struct RegionSample {
         unsigned count{},moving{},peakId{};
@@ -113,6 +114,16 @@ struct LaraTelemetry {
                     s.below=std::max(s.below,frame.floor[0]-point.y);
                 else if(std::abs(point.x)<=frame.floor[2]&&std::abs(point.z)<=frame.floor[3])
                     s.below=std::max(s.below,frame.floor[1]-point.y);
+                float inv;
+                XYZ v;
+                std::memcpy(&inv,record+12,sizeof(inv));
+                std::memcpy(&v,record+16,sizeof(v));
+                if(inv>0){
+                    double m=1./inv;
+                    s.mass+=m;
+                    s.momentum[0]+=m*v.x;s.momentum[1]+=m*v.y;s.momentum[2]+=m*v.z;
+                    s.kinetic+=.5*m*(double(v.x)*v.x+double(v.y)*v.y+double(v.z)*v.z);
+                }
                 float load;
                 std::memcpy(&load,record+44,sizeof(load));
                 s.loaded+=load!=0;s.sliding+=load<0;
@@ -158,6 +169,7 @@ struct LaraTelemetry {
            <<"Impulsions de contact par image. peau = sommets en charge, glisse = parmi eux, normale_N = somme des forces normales estimees.\n"
            <<"ruban_pct = extension positive moyenne du ruban elastique. y_min/y_max en m, sous_sol_mm = profondeur maximale des centres.\n"
            <<"ecart_mm = maximum de |deplacement - vitesse finale x pas|, mesure distincte de la vitesse et des penetrations.\n"
+           <<"repos = transport sans resolution interne. cin_mJ = energie cinetique monde, interne_mJ = apres retrait de la translation commune.\n"
            <<"Hors reste du jeu. copie_GPU et lecture_CPU = couts de capture separes.\n"
            <<"Par groupe : point fixe suivi (premier indice), mouvement de tous les points depuis l'image precedente, "
              "puis point au plus grand deplacement. mobiles = XYZ changes, sans seuil.\n"
@@ -207,6 +219,12 @@ struct LaraTelemetry {
                     auto& s=f.support[i-Top];
                     out<<" y_min="<<s.low<<" y_max="<<s.high<<" sous_sol_mm="<<1000.*s.below
                        <<" peau="<<s.loaded<<" glisse="<<s.sliding<<" normale_N="<<s.normalN;
+                    if(f.timed&&f.stepMs>0)out<<" repos="<<s.rest;
+                    if(s.mass>0){
+                        double internal=s.kinetic;
+                        for(double p:s.momentum)internal-=.5*p*p/s.mass;
+                        out<<" cin_mJ="<<1000*s.kinetic<<" interne_mJ="<<1000*std::max(0.,internal);
+                    }
                     if(s.tape)out<<" ruban_pct="<<s.tapePercent;
                 }
                 out<<'\n';

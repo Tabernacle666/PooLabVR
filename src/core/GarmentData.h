@@ -274,7 +274,7 @@ struct FabricData {
         // Keep the original, disjoint sewing colours before tileRows
         // splits them into interior and seam batches. Entries are offsets
         // in the same material table used by the global tangent.
-        std::vector<unsigned> drawOrder(2);
+        std::vector<unsigned> drawOrder(5);
         for(unsigned part=0;part<2;part++){
             unsigned first=o.batches[2*part],last=o.batches[2*part+1];
             unsigned header=unsigned(drawOrder.size());
@@ -295,6 +295,20 @@ struct FabricData {
             for(unsigned i=o.batches[t[0]];i<o.batches[t[1]];i++)
                 rowId[unsigned(o.rows[i].v[3])]=i;
         }
+        // The rest comparison needs the same hinges as the predictor.
+        // Retain the tile's existing local-to-global map, including seams.
+        for(unsigned part=0;part<2;part++){
+            drawOrder[2+part]=unsigned(drawOrder.size());
+            for(unsigned j=0;j<o.tiles+o.joins;j++){
+                auto t=&o.batches[6*j];
+                if(t[5]!=part)continue;
+                for(unsigned i=o.batches[t[1]];i<o.batches[t[2]];i++){
+                    drawOrder.push_back(i);
+                    drawOrder.push_back(t[3]);
+                }
+            }
+        }
+        drawOrder[4]=unsigned(drawOrder.size());
         for(auto t:sortedFaces(std::move(items))){
             unsigned row=rowId[t.part];
             indices.push_back({{t.a,t.b,t.c},t.part,o.rim[t.part],

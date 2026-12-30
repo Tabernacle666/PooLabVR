@@ -21,11 +21,13 @@ struct Hair02DX {
         XMFLOAT4 tensor,bottomTensor,control;
         float failure[2],hairLengthRatio,chestOmega;
         unsigned tissueCount,siteCount;
-        float chestDecay,padding;
+        float chestDecay;
+        unsigned anchorBase;
+        XMFLOAT4 airFrame;
     };
-    static_assert(sizeof(FrameData)==720);
+    static_assert(sizeof(FrameData)==736);
     struct Stats {bool valid=false;unsigned level{},weather{},length{};unsigned look{};};
-    static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=12;
+    static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=18,stampCount=12;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
@@ -33,6 +35,7 @@ struct Hair02DX {
     BufferPtr cloth,reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull,surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium,commitCloth;
+    unsigned anchorBase{};
     BufferPtr work,headMap,tissue,textileHits,tension,elasticNodes,elasticBlocks,elasticEdges;
     Pipe chestMotion;
     unsigned tissueCount=0,candidateWords=0;
@@ -231,14 +234,14 @@ struct Hair02DX {
         triangles=writable((numTriangles+clothFaces)*96ull);
         cloth=writable(particles*48);body=writable((skin.size()+2)*48); // two shared tissue states
         // Per textile vertex: impulse xyz, position repair xyz and contact count.
-        reactions=writable((particles*7+skin.size()*3+clothFaces)*sizeof(UINT));
+        reactions=writable((particles*7+skin.size()*3+clothFaces+4)*sizeof(UINT));
         // Cloth broad phase and fibre contacts have disjoint lifetimes.
         // The same scratch bytes serve both, with a UAV barrier before reuse.
         UINT64 hitBytes=(layout->hair.guides.size()*points*3+particles)*60ull;
         hitsByGuide=writable(hitBytes);
         // ClothSupport includes the active directions and condensed node.
         // MembraneState contains the elastic multipliers and corner loads.
-        textileHits=writable(particles*(2*60ull+3*12ull+2*4ull));
+        textileHits=writable(particles*(2*60ull+4*12ull+3*4ull));
         tension=writable(clothFaces*40ull);
         // Shared by all outfits. ElasticNode, three ElasticBlocks per triangle
         // and one ElasticEdge per directed pair of connected nodes.
@@ -247,7 +250,10 @@ struct Hair02DX {
         elasticEdges=writable(std::max(1u,maxArcs)*8ull);
         candidateWords=unsigned(hitBytes/sizeof(UINT));
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
-        work=writable(12ull*std::max({particles,clothFaces,layout->hair.guides.size()*points}));
+        // The scratch prefix is reused by cloth and guides. Only the tail
+        // survives across frames, with a material contact point per node.
+        anchorBase=unsigned(std::max({particles,clothFaces,layout->hair.guides.size()*points}));
+        work=writable(12ull*(anchorBase+layout->hair.guides.size()*points));
         motion=writable(layout->hair.guides.size()*points*48ull);
         contacts=writable(eventCount*sizeof(UINT));
         D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,stampCount*3,0};
@@ -357,6 +363,7 @@ struct Hair02DX {
             f.finishMs=(tick[8]-tick[7])*k;
             f.drawMs=(tick[10]-tick[9])*k;
             f.copyMs=(tick[11]-tick[8])*k;
+            for(unsigned part=0;part<2;part++)f.support[part].rest=hits[16+part]!=0;
             f.hairCloth=hits[8];f.clothHand=hits[10];f.pairs=hits[11];f.repaired=hits[15];
         }
         if(log){
@@ -430,6 +437,12 @@ struct Hair02DX {
         bool jump=explicitReset||firstSample||pose!=previousPose;
         bool restart=explicitReset||!initializedHair;
         initializedHair=true;
+        data.anchorBase=anchorBase;
+        if(!jump&&dt>0){
+            auto& a=current.translation;
+            auto& b=data.translation;
+            data.airFrame={(b.x-a.x)/float(dt),(b.y-a.y)/float(dt),(b.z-a.z)/float(dt),0};
+        }
         data.clothTree.w=unsigned(jump);
         data.clothTree.z=unsigned(jump||look!=previousLook);
         previousPose=pose;previousLook=look;
