@@ -10,7 +10,7 @@ struct Region { uint32_t mesh=0,variants=0; };
 struct Layout {
     Scalp hair;
     std::vector<Item> items;
-    Region body[3]{};
+    Region body[3]{},fabric[2]{};
     void add(uint32_t part,const std::vector<V>& points,const std::vector<uint16_t>& indices){
         for(size_t i=0;i<indices.size();i+=3){
             unsigned a=indices[i],b=indices[i+1],c=indices[i+2];
@@ -23,6 +23,9 @@ inline std::shared_ptr<Layout> model;
 struct Slab {float x,y,z,width,height,depth;};
 inline constexpr Slab street{0,.04f,0,80,.08f,80},pad{0,.12f,5.4f,10,.08f,5};
 inline constexpr double maxFrameTime=.05; // same clock as Review::Controls
+// Pair the method with its elapsed CPU time for delayed GPU diagnostics.
+struct OutfitSample {unsigned method;float milliseconds;};
+inline std::atomic<OutfitSample> outfit{OutfitSample{}};
 inline std::atomic_bool reset{false};
 inline std::atomic_uint density{1};
 inline std::atomic_uint lengthMode{1};

@@ -27,8 +27,8 @@ while True:
  assert struct.unpack('<I',r.read(4))[0]==v
  W=np.fromfile(r,'u1',8*v).reshape(v,8)
  X=pos(D);x,y,z=X[0].T
- if g>=28:continue
  if g==24:g=0
+ if g>=8:continue
  if g==2:
   # Blend the authored smile into the neutral face without opening the jaw wide.
   smile=D[:1].copy()
@@ -40,9 +40,6 @@ while True:
   lift=np.clip((y-1.655)/.13,0,1)*np.clip((z+.159)/.045,0,1)
   X[0]+=lift[:,None]*(X[0]-[0,1.68,-.047])*[.134,.103,.09]
   coords(D,X)
- if g==17:skirt=(I,D,W)
- if g==20:bodice=(I,D,W)
- if g==0 and c=='b87956':body=X[0]
  emit(g,c,I,D,W,m)
 def unit(a):return a/np.maximum(1.e-12,np.linalg.norm(a,axis=-1,keepdims=True))
 def surface(g,c,A,W,F,metal=0):
@@ -72,40 +69,7 @@ for layer in range(4):
  F=(grid(38,3)[None]+np.arange(len(p))[:,None,None]*114).reshape(-1,3)
  V=tri.reshape(-1,3)
  surface(0,['301911','372016','44271c','532e1d'][layer],[V],binding(len(V),3),F)
-# Sapphire satin with a bias-cut skirt, fitted waist and gold edging.
-I,D,W=bodice;emit(24,'193569',I,D,W)
-I,D,W=skirt;A=pos(D)
-a=np.arange(120)*2*pi/120
-for j,X in enumerate(A):
- V=X.reshape(29,120,3);s=np.linspace(0,1,29)[:,None]
- V[:,:,2]-=.033*np.clip(1-s*4,0,1)*np.maximum(0,-np.cos(a))
- length=(.059+.064*np.sin(a+.36))*s**2
- V[:,:,1]+=length*np.cos(j*1.43/8)
- V[:,:,2]+=length*np.sin(j*1.43/8)
- V[:,:,0]+=.006*s*np.sin(a)*np.sin(8*a+4*s)
-F=grid(29,120)
-surface(25,'193569',A,W,F)
-def cord(g,A,W,r=.0018,closed=True):
- paths=[]
- for X in A:
-  tangent=unit(np.gradient(X,axis=0));u=unit(np.cross(tangent,[0,1,0] if closed else [1,0,0]));v=np.cross(tangent,u)
-  theta=np.arange(6)[None,:,None]*pi/3
-  paths.append((X[:,None]+r*(u[:,None]*np.cos(theta)+v[:,None]*np.sin(theta))).reshape(-1,3))
- surface(g,'d6a655',paths,np.repeat(W,6,axis=0),grid(len(W),6),1)
-cord(25,A[:,-120:],W[-120:])
-rows=45;cols=112
-a=np.arange(cols)*2*pi/cols
-h=np.linspace(1.012,1.302,rows)[:,None]
-rx=np.interp(h,[1.012,1.103,1.19,1.275],[.154,.12,.098,.134])
-rz=np.interp(h,[1.012,1.103,1.19,1.275],[.113,.093,.069,.084])
-fold=.0038*np.sin(130*h+5*np.sin(a))*np.exp(-((h-1.109)/.085)**2)
-V=np.stack([(rx+fold)*np.sin(a),h-.051*np.maximum(0,-np.cos(a))*np.clip((h-1.2)/.102,0,1),-.020-.017*np.maximum(0,-np.cos(a))*np.clip((h-1.2)/.102,0,1)-(rz+fold)*np.sign(np.cos(a))*abs(np.cos(a))**.60-.047*np.maximum(0,np.cos(a))*np.clip((h-1.195)/.063,0,1)],-1).reshape(-1,3)
-W=binding(len(V),0);W[:,1]=1;W[:,5]=np.rint(255*np.clip((V[:,1]-1.035)/.17,0,1));W[:,4]=255-W[:,5]
-surface(24,'193569',[V],W,grid(rows,cols))
-for j in (3,4):
- k=j*cols;cord(24,[V[k:k+cols]],W[k:k+cols])
-for side in [-1,1]:
- t=np.linspace(0,1,55)
- V=np.stack([side*(.087+.008*np.sin(pi*t)),np.interp(t,[0,.26,.41,.48,.57,.65,.8,1],[1.39,1.455,1.51,1.529,1.535,1.528,1.485,1.39]),np.interp(t,[0,.26,.41,.48,.57,.65,.8,1],[-.178,-.122,-.073,-.046,-.006,.031,.057,.057])],1)
- cord(24,[V],binding(len(t),1),.0032,False)
-aux.write(r.read());aux.close();o.write(bytes([255]));o.close()
+aux.close();o.write(bytes([255]));o.close()
+from cotton17 import bake
+from pathlib import Path
+bake(Path('.'))

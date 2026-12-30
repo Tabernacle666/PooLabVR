@@ -25,8 +25,8 @@ inline Labels describe(Panel p,unsigned roots){
     case Page::Hair:
         return {"DENSITE",to_string(roots),"LONGUEUR",b==0?"COURT":b==1?"REFERENCE":"LONG"};
     case Page::Style:{
-        const char* const outfit[]={"COTON","CLASSIQUE","NOEL","PRUNE","DENIM","SAPHIR"};
-        return {"TENUE",outfit[a-1],"SOUFFLE",b?to_string(b):"SILENCE"};
+        const char* const outfit[]={"COTTON LEGACY","COTTON 01 XPBD","COTTON 02 BW"};
+        return {"TENUE",outfit[a],"SOUFFLE",b?to_string(b):"SILENCE"};
     }
     case Page::Face:
         return {"BOUCHE",a?to_string(a):"AUTO","SOURCILS",b?to_string(b):"AUTO"};

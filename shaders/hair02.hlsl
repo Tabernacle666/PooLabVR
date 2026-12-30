@@ -18,6 +18,7 @@ cbuffer FrameH:register(b0){
     float4 eyeH[4],positionH,extentH;
     uint4 firstH,configH,countsH,landmarksH;
     float4 physicsH,padBoundsH,groundH;
+    uint4 fabricH;
 };
 cbuffer LayerH:register(b1){uint layerH;}
 float3 unitH(float3 v,float3 fallback){
@@ -29,11 +30,12 @@ float3 rootH(RootH r){
 }
 float3 surfaceH(uint k,uint part){
     if(part<3)return skinH[k+firstH[part]].p+positionH.xyz;
+    if(part>=5)return skinH[k+fabricH[part-5]].p+positionH.xyz;
     return mul(float4(handsH[k],1),gloveH[part-3]).xyz;
 }
 [numthreads(64,1,1)]
 void HairFaces(uint3 id:SV_DispatchThreadID){
-    uint k=id.x;if(k<8)eventsH[k]=0;
+    uint k=id.x;if(k<9)eventsH[k]=0;
     if(k>=countsH.x)return;
     // Sweep in a translating frame anchored to the scalp. The initial pose
     // has no history. Slot zero is unused by the binary tree (root at one).
@@ -117,7 +119,7 @@ ContactH collideH(float3 past,float3 from,float3 x,float radius){
             if(1+time<first&&insideH(lerp(from,x,time),a,d,e,winding))at=1+time;
         }
         if(at<first){
-            first=at;h.push=depth;h.n=normal;h.move=move;h.eventId=t.a.w>=3?1u:0u;
+            first=at;h.push=depth;h.n=normal;h.move=move;h.eventId=t.a.w>=5?8u:t.a.w>=3?1u:0u;
         }
     }
     float floorPush=floorH(x)+radius-x.y;

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 namespace OASIS::Social::Review {
-enum Fabric { Skin, Knit, Hide, Nap, Strand, Iris, Nordic, Plaid, Denim, Plain };
+enum Fabric { Skin, Knit, Strand, Iris, Plain };
 // Linear detail maps. Coordinates use the undeformed reference sample of each part.
 struct Surfaces {
     uint32_t maps[Plain][2]{};
@@ -20,13 +20,10 @@ struct Surfaces {
             float r=noise(x,y),grain=noise(x/4,y/4);
             switch(kind){
             case Skin:return .11f*r+.034f*grain;
-            case Nordic: case Knit:{
+            case Knit:{
                 float loop=u+.98f*std::cos(v)+.16f*std::sin(.25f*v);
                 return .21f*std::sin(loop)+.068f*std::cos(2*v-loop)+.046f*std::sin(3*loop+v)+.068f*r+.025f*grain;
             }
-            case Hide:return .17f*grain+.17f*r+.08f*std::sin(u*.25f+std::sin(v*.125f));
-            case Denim:return .16f*std::cos(u+v*2.f)+.12f*r+.09f*grain;
-            case Plaid: case Nap:return .24f*r+.04f*grain;
             case Strand:return .22f*std::sin(2*u+.3f*std::cos(v*.125f))+.16f*noise(x,0);
             default:return .02f*r;
             }
@@ -60,30 +57,8 @@ struct Surfaces {
                 }else{
                     float h=height(x,y),r=noise(x/3,y/3);
                     float v=.87f+h*.29f+r*.09f;
-                    if(kind==Nordic||kind==Knit)v=.845f+h*.44f+r*.11f+.042f*noise(x/16,y/16);
-                    if(kind==Denim)v=.74f+.28f*h+.19f*noise(x/16,y/16)+.12f*std::cos(.02454369f*y+std::sin(.012271846f*x));
+                    if(kind==Knit)v=.845f+h*.44f+r*.11f+.042f*noise(x/16,y/16);
                     if(kind==Strand)v=.73f+.26f*noise(x,0)+.14f*noise(x/4,y/128)+.08f*h;
-                    if(kind==Nordic||kind==Plaid){
-                        float red=.43f,green=.014f,blue=.028f;
-                        if(kind==Nordic){
-                            // Eight-point snow crystals, alternating with tiny firs.
-                            int a=int(x/4)%32-16,b=int(y/4)%32-16;
-                            int dx=std::abs(a),dy=std::abs(b);
-                            bool fir=((x/128+y/128)&1u)!=0;
-                            bool stitch=fir?((b>=-10&&b<=10&&dx<=(10-b)/3+((b+10)%7)/2)||(dy<=12&&b<0&&dx<=1)):
-                                (dx+dy<=11&&(dx==0||dy==0||dx==dy||dx+dy==9));
-                            if(stitch||dy==14){red=.98f;green=.85f;blue=.66f;}
-                            else if(dy>14){red=.016f;green=.12f;blue=.082f;}
-                        }else{
-                            red=.29f;green=.085f;blue=.043f;unsigned a=x%256,b=y%256;
-                            float deep=(a<112?.42f:0.f)+(b<112?.42f:0.f);
-                            red*=1.f-deep;green+=deep*.028f;blue+=deep*.018f;
-                            if(a<12||b<12||a>242||b>242){red=.012f;green=.069f;blue=.047f;}
-                            if((a>49&&a<54)||(b>49&&b<54)){red=.75f;green=.52f;blue=.28f;}
-                        }
-                        t.bytes.insert(t.bytes.end(),{channel(red*v),channel(green*v),channel(blue*v),channel(1)});
-                        continue;
-                    }
                     if(kind==Skin)v=.93f+.035f*std::sin(x*.0490874f+2*std::sin(y*.0245437f))+h*.4f-(r>.493f?.22f:0.f);
                     if(kind==Iris)v=.74f+.23f*std::sin(110.f*std::atan2(float(y)-256,float(x)-256))+.12f*r;
                     t.bytes.insert(t.bytes.end(),{channel(v),channel(v+(kind==Skin?r*.045f:0)),channel(v),channel(1)});
@@ -96,41 +71,30 @@ struct Surfaces {
         unsigned rgb=(unsigned(c[0])<<16)|(unsigned(c[1])<<8)|c[2];
         int k=Plain;
         switch(rgb){
-        case 0x193569:k=Knit;m.colorRoughness={.018f,.057f,.19f,.29f};m.opticalLayers.x=.32f;m.opticalLayers.z=.76f;break;
-        case 0x9a5045:k=Plaid;m.colorRoughness={1,1,1,.8f};break;
-        case 0x85acc5:k=Denim;m.colorRoughness.w=.88f;break;
-        case 0xefeee9:k=Knit;m.colorRoughness.w=.45f;m.opticalLayers.x=.14f;break;
         case 0xb86061:case 0x983237:case 0xad484f:case 0xb5585c:case 0xbc7070:
             m.colorRoughness.w=.215f;m.opticalLayers.x=.49f;break;
         case 0xd8bdb0:m.colorRoughness.w=.092f;m.opticalLayers.x=.92f;break;
         case 0xebe1cc:m.colorRoughness.w=.29f;m.opticalLayers.x=.24f;break;
-        case 0xf3f0ea:k=Nordic;m.colorRoughness.w=.83f;break;
-        case 0xf4f0ea:k=Nordic;m.colorRoughness.w=.83f;break;
-        case 0x753657:case 0xeeeae1:k=Knit;m.colorRoughness.w=.8f;break;
+        case 0xeeeae1:k=Knit;m.colorRoughness.w=.8f;break;
         case 0xbd835f:k=Skin;m.colorRoughness={.57f,.29f,.20f,.51f};break;
         case 0xb87956:k=Skin;m.unlit=62;m.colorRoughness={.58f,.305f,.20f,.49f};m.opticalLayers.w=.065f;break;
         case 0xa64740:k=Skin;m.colorRoughness.w=.36f;break;
-        case 0x139799:case 0x096c72:k=Knit;m.colorRoughness.w=.81f;break;
-        case 0x372219:k=Hide;m.colorRoughness.w=.46f;break;
-        case 0x302543:case 0x835131:case 0x633821:case 0x643e28:k=Nap;m.colorRoughness.w=.85f;break;
         case 0x44271c:case 0x65402e:case 0x301911:case 0x1d100e:case 0x532e1d:k=Strand;m.colorRoughness.w=.425f;m.opticalLayers.z=.85f;break;
         case 0x6a461b:k=Iris;[[fallthrough]];
         case 0xe0dad0:k=Iris;m.unlit=61;m.colorRoughness={1,1,1,.14f};[[fallthrough]];
         case 0x090603:m.colorRoughness.w=.093f;m.opticalLayers.x=.79f;break;
         }
-        if(k==Denim||k==Knit||k==Nordic||k==Plaid||k==Nap)m.unlit=63;
+        if(k==Knit)m.unlit=63;
         if(k!=Plain){
             for(int i=0;i<2;i++)if(!maps[k][i]){
                 scene.textures.push_back(tile(k,i!=0));maps[k][i]=uint32_t(scene.textures.size());
             }
-            m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=rgb==0x193569?.19f:k==Skin?.53f:k==Strand?.59f:.93f;if(k==Iris)m.normal=Invalid;
+            m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=k==Skin?.53f:k==Strand?.59f:.93f;if(k==Iris)m.normal=Invalid;
         }
-        if(rgb==0x193569)m.unlit=64;
         return k;
     }
     static XMFLOAT2 uv(int k,XMFLOAT3 p){
         if(k==Iris)return {.5f+(std::abs(p.x)-.031f)*29.f,.5f+(p.y-1.69385f)*29.f};
-        if(k==Nordic||k==Plaid)return {4.f*(p.x+.35f*p.z),4.f*p.y};
         float f=k==Skin?5.f:k==Strand?15.f:k==Knit?9.f:6.f;
         return {f*(p.x+.63f*p.z),f*(p.y-.38f*p.z)};
     }

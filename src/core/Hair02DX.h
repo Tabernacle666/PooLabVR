@@ -12,10 +12,11 @@ struct Hair02DX {
         XMFLOAT4 eye[4],translation,extent;
         XMUINT4 first,config,counts,landmarks;
         XMFLOAT4 physics,padBounds,ground;
+        XMUINT4 fabric;
     };
-    static_assert(sizeof(FrameData)==592);
-    struct Stats {bool valid=false;unsigned level{},weather{},length{};};
-    static constexpr unsigned points=38,eventCount=8;
+    static_assert(sizeof(FrameData)==608);
+    struct Stats {bool valid=false;unsigned level{},weather{},length{};Hair02::OutfitSample outfit{};};
+    static constexpr unsigned points=38,eventCount=9;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
@@ -162,8 +163,8 @@ struct Hair02DX {
         double k=1000./double(freq);
         if(log){
             auto& c=layout->hair.counts[s.level];
-            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u skin=%u glove=%u stick=%u slip=%u floor=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f solve_ms=%.4f draw_ms=%.4f total_ms=%.4f\r\n",
-                s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,hits[0],hits[1],hits[2],hits[3],hits[4],
+            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u cotton=%u cloth_cpu_ms=%.4f skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f solve_ms=%.4f draw_ms=%.4f total_ms=%.4f\r\n",
+                s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,s.outfit.method,s.outfit.milliseconds,hits[0],hits[1],hits[8],hits[2],hits[3],hits[4],
                 1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),1000.*std::bit_cast<float>(hits[7]),
                 (tick[1]-tick[0])*k,(tick[2]-tick[1])*k,(tick[3]-tick[2])*k,(tick[3]-tick[0])*k);
         }
@@ -177,6 +178,13 @@ struct Hair02DX {
         auto& body=Hair02::model->body;
         for(unsigned i=0;i<f.dynamicCount;i++){
             auto& o=f.objects[i];
+            for(unsigned k=0;k<2;k++){
+                const auto& piece=Hair02::model->fabric[k];
+                if(o.mesh>=piece.mesh&&o.mesh-piece.mesh<piece.variants){
+                    (k?data.fabric.y:data.fabric.x)=meshes.ranges[o.mesh].firstVertex;
+                    parts|=1u<<(5+k);
+                }
+            }
             for(unsigned k=0;k<3;k++)if(o.mesh>=body[k].mesh&&o.mesh-body[k].mesh<body[k].variants){
                 if(k==0){auto v=o.positionRadius;data.translation={v.x,v.y,v.z,0};data.first.x=meshes.ranges[o.mesh].firstVertex;}
                 if(k==1)data.first.y=meshes.ranges[o.mesh].firstVertex;
@@ -220,7 +228,7 @@ struct Hair02DX {
         data.physics={style==0?1.f-span/crown:style==2?1.f+span/crown:1.f,9.81f,1300.f,4.0e9f};
         previousLength=style;previousParts=parts;lastTime=xr.input.time;
         copy(uniforms[slot].Get(),&data,sizeof data);
-        samples[slot]={true,level,weather,style};
+        samples[slot]={true,level,weather,style,Hair02::outfit.load()};
         auto stamp=[&](unsigned i){if(timestamps)l->EndQuery(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,4*slot+i);};
         auto addr=[](const BufferPtr& u){return u->GetGPUVirtualAddress();};
         auto cb=addr(uniforms[slot]);

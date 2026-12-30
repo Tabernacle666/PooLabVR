@@ -9,7 +9,7 @@ Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | 66 598, 73 384 ou 80 170 fibres, mêmes guides | Court, référence ou long. Le changement de longueur réinitialise les mèches |
-| Tenue et souffle | Coton, classique, Noël, prune, denim, saphir | Silence et dix profils audio. **Profil 2 au départ** |
+| Tenue et souffle | Cotton Legacy, Cotton 01 XPBD, Cotton 02 BW | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -32,9 +32,37 @@ Les dix jeux de filtres audio sont repris de [LaraBreath.h dans Social](https://
 
 Comparer d'abord la raie, les tempes, les contours des oreilles et la nuque à distance identique. Écarter les cheveux avec une main, glisser une mèche derrière l'oreille puis retirer la main. Observer si le contact résiste au repos et si une secousse de tête le défait. Répéter après mouillage. Le test échoue visuellement si la mèche se remet automatiquement en place, traverse la peau ou demeure soudée à l'oreille. Il n'y a ni attache temporisée ni seuil de secousse.
 
+## Comparer les trois Cotton
+
+Depuis la page initiale Cheveux, relâcher **Back** une fois. Sur la page Tenue et souffle, la croix gauche ou droite change la tenue. Haut et bas règlent toujours le souffle. La pose, le mouvement, le vent et les guides des cheveux sont conservés. Le changement de solveur initialise le tissu dans la pose courante, avec une vitesse relative nulle.
+
+| Affichage | Comportement |
+|---|---|
+| COTTON LEGACY | Haut et bas d'origine liés aux os. Les 6 431 sommets et les poids proviennent directement du modèle initial. La chevelure garde ses contacts d'origine. |
+| COTTON 01 XPBD | Contraintes de longueur des arêtes avec compliance, flexion isométrique et sous-pas calculés à partir du temps de propagation sur une arête moyenne. |
+| COTTON 02 BW | Extension et cisaillement par triangle, flexion dièdre, Euler implicite linéarisé et gradient conjugué préconditionné. La tangente utilise une approximation de Gauss-Newton. |
+
+Pour comparer en mouvement, observer le décolleté, les bretelles et la taille pendant une marche suivie d'un saut. Dégager une mèche de l'épaule, puis la laisser retomber. Une capture **Y** indique la version dans le champ `outfit`. À la fermeture, le lanceur sépare les temps CPU du tissu et GPU des cheveux par méthode. Dans le journal, `cotton` vaut 0, 1 ou 2. `cloth` compte les contacts des guides avec le tissu.
+
+### Coupe et matière
+
+Les deux solveurs utilisent la même surface de 2 079 sommets et 3 716 triangles. Le script `tools/social/cotton17.py` conserve la couche extérieure de Legacy, enlève les retours vers la peau, puis simplifie les arêtes courtes en préservant les contours. Il identifie les boucles horizontales de la taille et du bas du haut. Ces deux bandes suivent l'animation. Les autres sommets ont une masse et une vitesse propres. Les neuf échantillons de posture sont conservés. Le changement discret d'échantillon réinitialise le tissu pour éviter une impulsion fictive.
+
+Le matériau commun reprend la masse surfacique de 276 g/m² et les coefficients de faible déformation du tricot côtelé ivoire de [Wang, O’Brien et Ramamoorthi, 2011](https://graphics.berkeley.edu/papers/Wang-DDE-2011-08/material_parameters.pdf). Le modèle utilise la tangente à l'origine et les rigidités de flexion initiales. Il ne reproduit pas toutes les courbes non linéaires mesurées. L'amortissement critique des modes est un choix numérique. La friction utilise comme approximation la borne basse publiée pour le [coton sur peau sèche de l'avant-bras](https://doi.org/10.1007/s11249-020-01341-6). Les espacements au repos viennent de la coupe Coton dans `export.py`.
+
+Les solveurs s’appuient sur [XPBD](https://mmacklin.com/xpbd.pdf), [Small Steps in Physics Simulation](https://mmacklin.com/smallsteps.pdf) et [Large Steps in Cloth Simulation](https://publications.ri.cmu.edu/large-steps-in-cloth-simulation).
+
+### Contacts et limites
+
+La recherche initiale sur les triangles de peau fournit les points de départ du suivi local. Chaque image réévalue les triangles animés du voisinage. Le tissu teste ses sommets et le centre de ses faces. Une recherche locale peut manquer un contact éloigné dans la topologie, notamment un bras qui passe devant le torse. Des intersections restent possibles entre les échantillons.
+
+Le calcul GPU des cheveux lit les triangles rendus du vêtement actif. Les deux faces participent au même test de franchissement et de frottement que les autres surfaces mobiles à deux faces. Aucun ordre dessus ou dessous n'est imposé. Le couplage est à sens unique. Le tissu agit sur les guides, sans réaction des guides sur le tissu. Cette version n'intègre ni le solveur C-IPC complet ni une garantie d'absence d'intersection.
+
+Les trois fichiers Lara17 livrés sont prêts à charger. Pour les reconstruire à partir de Lara16, `style17.py` appelle le traitement Cotton après l'export. Le test autonome `tools/social/test_cotton.cpp` lit les fichiers livrés et rejoue le repos, la marche, le saut et le changement d'échantillon. Il nécessite les mêmes en-têtes et bibliothèques Bullet que la marche. Le rendu DX12 et la fréquence en VR se vérifient sur le poste de jeu.
+
 ## Marche et contacts au sol
 
-Les postures, cadences, angles et seuils de manette proviennent de [team/social, dff0cdce](https://github.com/Tabernacle666/PooLabVR/blob/dff0cdce29ed7dd0be9f2ac30fcbf57ba38ac9e1/src/app/LaraWalk.h). Le squelette, les six tenues et les commandes de la chevelure restent ceux de Lara17. La commande X de la manette Quest agit sur la posture du joueur.
+Les postures, cadences, angles et seuils de manette proviennent de [team/social, dff0cdce](https://github.com/Tabernacle666/PooLabVR/blob/dff0cdce29ed7dd0be9f2ac30fcbf57ba38ac9e1/src/app/LaraWalk.h). Le squelette et les commandes de la chevelure restent ceux de Lara17. La commande X de la manette Quest agit sur la posture du joueur.
 
 La zone morte est de 17 %. Après remappage, le seuil de butée de 0,965 et le relâchement à 0,84 évitent de basculer près de la limite. Le regard culmine à 45°. La temporisation de 0,34 s sert aussi à séparer regard et pivot en diagonale, au lieu de tester l'égalité avec un angle atteint progressivement. Pour la diagonale, le seuil vertical de 0,50 sert aussi à distinguer une intention latérale franche. Le rayon minimal de 0,81 permet d'utiliser une manette à course circulaire. Le délai entre changements de posture vient de Social et vaut 0,56 s avant la prochaine temporisation.
 
@@ -52,7 +80,7 @@ La rotation du pied de 0,55 rad reste celle de Social. La montée de cheville vi
 | Appuis et tronc | Même rotation des pointes et mêmes flexions que dans la marche. La plante fournit la montée de cheville et sa dérivée. La puissance de la courbe de déroulé égalise les vitesses au décollage |
 | Bras et réception | Le protocole démarre bras au-dessus de la tête. Le passage depuis les bras bas reprend la durée de propulsion, soit 336,59 ms supplémentaires avant la descente. Les épaules parcourent un demi-tour. La réception inverse la trajectoire verticale de préparation pour reprendre la vitesse de chute sans rupture. Ces transitions sont des choix d'animation |
 
-[Étude distincte sur le mouvement de la poitrine, tableau 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC4519221/). Les sauts à terre avec soutien sportif donnent une excursion verticale moyenne de 41 ± 16 mm et une vitesse de pointe de 0,32 ± 0,11 m/s. La population, le geste et le vêtement diffèrent de ceux du premier protocole. Ces repères calibrent le canal 23 du squelette, commun à la peau et aux six tenues. Les poids de chaque sommet modulent le déplacement final.
+[Étude distincte sur le mouvement de la poitrine, tableau 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC4519221/). Les sauts à terre avec soutien sportif donnent une excursion verticale moyenne de 41 ± 16 mm et une vitesse de pointe de 0,32 ± 0,11 m/s. La population, le geste et le vêtement diffèrent de ceux du premier protocole. Ces repères calibrent le canal 23 du squelette, commun à la peau et aux points de référence de Cotton. Les poids de chaque sommet modulent le déplacement final.
 
 Le changement de vitesse verticale du saut excite une réponse inertielle à amortissement critique, ce qui évite d'ajouter un nombre de rebonds. La solution analytique entre deux pas utilise une seule pulsation ajustée. Le test `fitChest` la recalcule par dichotomie sur la trajectoire de Lara à 72 Hz en visant 41 mm. Il donne **20,8714 rad/s**. La vitesse reste une vérification indépendante. Le test accepte pour le calibrage une erreur maximale d'un pas de quantification du maillage et contrôle aussi les écarts-types publiés. Aucun écrêtage d'amplitude n'est appliqué. Cette réponse s'ajoute à la respiration pour le saut et ne pilote pas le ragdoll.
 
@@ -102,7 +130,7 @@ Deux contrôles de plausibilité donnent une idée des différences humaines. Ch
 
 ## Vérifications et limites
 
-Les racines lisent les trois sommets animés de leur triangle sur GPU. La hiérarchie de boîtes est réajustée sur les triangles de peau et de gants à chaque image. Les boîtes servent à éliminer des candidats. Les tests de collision utilisent les triangles, sans capsule Bullet, ellipsoïde ou volume de crâne ajouté.
+Les racines lisent les trois sommets animés de leur triangle sur GPU. La hiérarchie de boîtes est réajustée sur les triangles de peau, de gants et de tissu physique actif à chaque image. Les boîtes servent à éliminer des candidats. Les tests de collision utilisent les triangles, sans capsule Bullet, ellipsoïde ou volume de crâne ajouté.
 
 Le contact teste le déplacement du point et le segment de la mèche guide. Le mouvement d'un triangle pendant le pas est approché par celui de son centre. La première entrée sur la trajectoire est prioritaire, avec le segment comme second test. Le gant accepte ses deux faces. Le balayage des boîtes soustrait le déplacement du premier guide à la fois aux surfaces et à la requête. Le contact reste calculé en coordonnées monde. Une seule réaction est conservée par point. Le sol empêche la descente quand les cheveux atteignent la dalle ou la chaussée. Les fibres secondaires héritent du déplacement du guide, avec correction de leur décalage suivant la normale de contact. Une fibre secondaire peut encore couper une courbe très serrée. Il reste à tester les pénétrations, le maintien, les mouvements rapides et la stabilité en stéréo. Il n'y a pas de friction entre guides ou d'articulation indépendante des doigts du gant.
 
@@ -152,4 +180,4 @@ Ces nombres comptent des opérations et des distances. Le coût GPU, le passage 
 
 Le nouveau champ `max_tip_step_mm` donne le maximum de déplacement des pointes en coordonnées monde entre deux images, y compris le déplacement de Lara. Comparer les séquences avec la tête immobile. Les captures incluent la page, le profil de souffle, le temps du saut et le déplacement secondaire.
 
-Les marqueurs GPU différés du journal .oasis-local/social-gpu-*.log séparent mise à jour de la surface, solveur et dessin. Ils excluent le chargement et la compilation. Les compteurs skin, glove, floor, stick et slip portent sur les points guides. Ils ne prouvent pas la tenue d'une mèche particulière. Le lanceur résume les temps après fermeture, par réglage. Les captures de pose consignent aussi posture, élévation sur les pointes, regard et rotation. Cible de 72 Hz, budget indicatif de 1 ms pour la chevelure complète. Aucune mesure casque dans cet environnement.
+Les marqueurs GPU différés du journal .oasis-local/social-gpu-*.log séparent mise à jour de la surface, solveur et dessin. Ils excluent le chargement et la compilation. Les compteurs skin, glove, cloth, floor, stick et slip portent sur les points guides. Ils ne prouvent pas la tenue d'une mèche particulière. Le lanceur résume les temps après fermeture, par réglage. Les captures de pose consignent aussi posture, élévation sur les pointes, regard et rotation. Cible de 72 Hz, budget indicatif de 1 ms pour la chevelure complète. Aucune mesure casque dans cet environnement.
