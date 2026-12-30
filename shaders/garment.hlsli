@@ -6,11 +6,32 @@ struct ClothSupport {
     uint active,node;
 };
 RWStructuredBuffer<ClothSupport> textileHit:register(u12);
-struct MembraneState {float4 lambda;float3 b,c;};
+struct MembraneState {float4 lambda;float3 b,c;float stopU,stopV;};
 RWStructuredBuffer<MembraneState> tensionH:register(u13);
 float3 trialPoint(uint i,float3 delta,bool classify,out uint active);
 float3 keepClear(float3 p,float3 target,float3 separation,ClothSupport s,float radius,float3 prior,float3 anchor);
 groupshared float4 P[32768/16];
+// XPD3. Bits 0..1 are plies, the next two fields are extension in
+// hundredths of a percent in pattern coordinates. Bit 31 tags sewn tape.
+float maxAcross(uint tag){return 1+float((tag>>2)&0x3fffu)/10000.;}
+float maxAlong(uint tag){return 1+float((tag>>16)&0x3fffu)/10000.;}
+float tapeStiffness(uint tag){
+    // The area in row.u.w includes the plies. A casing has just one tape.
+    return (tag&0x80000000u)?control.w/float(tag&3u):0;
+}
+// Unilateral XPBD constraint on a material derivative, not a mesh edge.
+// Zero compliance at full draw. Release the multiplier on unloading.
+void limitDraw(inout float3 x[3],float3 w,float3 g,float reach,inout float multiplier){
+    float3 d=(x[1]-x[0])*g.y+(x[2]-x[0])*g.z;
+    float l2=dot(d,d);
+    if(l2<=reach*reach&&multiplier==0)return;
+    if(l2==0){multiplier=0;return;}
+    float l=sqrt(l2);
+    float dl=min(-multiplier,(reach-l)/dot(w,g*g));
+    multiplier+=dl;
+    float3 impulse=d*(dl/l);
+    [unroll]for(uint j=0;j<3;j++)x[j]+=w[j]*g[j]*impulse;
+}
 void membrane(Row row,float4 fabric,float limit,uint indices,bool balance){
     if(limit>0&&broken(uint(row.v.w)))return;
     uint3 id=row.ids.xyz;
@@ -32,7 +53,7 @@ void membrane(Row row,float4 fabric,float limit,uint indices,bool balance){
         float3 u=(x[1]-x[0])*row.u.y+(x[2]-x[0])*row.u.z;
         float l=length(u);
         if(l>0&&(l>1||lambda.w<0)){
-            float alphaTape=row.u.w/(extentH.z*extentH.z*fabric.x*control.w);
+            float alphaTape=row.u.w/(extentH.z*extentH.z*tapeStiffness(row.ids.w));
             // Only the total multiplier is unilateral. Release tension
             // that the new support configuration no longer requires.
             float dl=min(-lambda.w,(1-l-alphaTape*lambda.w)/(dot(w,row.u.xyz*row.u.xyz)+alphaTape));
@@ -64,6 +85,12 @@ void membrane(Row row,float4 fabric,float limit,uint indices,bool balance){
             lambda[mode]+=dl;
             [unroll]for(uint j=0;j<3;j++)x[j]+=w[j]*g[j]*dl;
         }
+    }
+    // Reuse the same particles, contacts and time step in both colour
+    // orders. Include stop reactions in the loads sent to equilibrium.
+    if(row.u.w!=0){
+        limitDraw(x,w,row.u.xyz,maxAcross(row.ids.w),state.stopU);
+        limitDraw(x,w,row.v.xyz,maxAlong(row.ids.w),state.stopV);
     }
     state.lambda=lambda;
     state.b+=(x[1]-start[1])/w.y;
@@ -467,11 +494,9 @@ void TextileTangent(uint f:SV_DispatchThreadID){
     float lu=length(u),lv=length(v),shear=dot(u,v);
     float4 D=id.x>=fabricH.z?bottomTensor:tensor;
     float h2A=extentH.z*extentH.z/row.u.w;
-    float tape=(row.ids.w&0x80000000u)?D.x*control.w:0;
+    float tape=tapeStiffness(row.ids.w);
     float su=D.x*(lu-1)+D.y*(lv-1)+tape*max(lu-1,0.);
     float sv=D.y*(lu-1)+D.z*(lv-1);
-    float3 fu=h2A*(su*unitH(u,0)+D.w*shear*v);
-    float3 fv=h2A*(sv*unitH(v,0)+D.w*shear*u);
     // A projective metric for changes of direction as well as length.
     // Bound the stretch coupling by |C12| and the shear curvature by
     // ||[v,u]||^2 + |u.v|. Only the gradient above determines rest forces.
@@ -479,6 +504,15 @@ void TextileTangent(uint f:SV_DispatchThreadID){
     float ku=h2A*(max(D.x+tape+abs(D.y),lu>0?su/lu:0)+shearMetric);
     float kv=h2A*(max(D.z+abs(D.y),lv>0?sv/lv:0)+shearMetric);
     MembraneState applied=tensionH[f];
+    // Project the unilateral reactions at the common contact-aware state.
+    // Use the existing directional metric for the augmented Lagrangian.
+    // Without these terms the global residual would cancel the stops.
+    float pu=max(0.,ku*(lu-maxAcross(row.ids.w))-applied.stopU);
+    float pv=max(0.,kv*(lv-maxAlong(row.ids.w))-applied.stopV);
+    float3 fu=(h2A*su+pu)*unitH(u,0)+h2A*D.w*shear*v;
+    float3 fv=(h2A*sv+pv)*unitH(v,0)+h2A*D.w*shear*u;
+    if(pu>0&&lu>0)ku+=max(ku,pu/lu);
+    if(pv>0&&lv>0)kv+=max(kv,pv/lv);
     float3 residual[3];
     residual[1]=row.u.y*fu+row.v.y*fv+applied.b;
     residual[2]=row.u.z*fu+row.v.z*fv+applied.c;

@@ -68,7 +68,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         const auto nv=word(),ni=word();
         check(nv && nv<=65535 && ni && ni<=600000 && ni%3==0);
         // Skip the embedded skinned outfits in both streams before allocating
-        // mesh, material or skin data. All wearable layers now come from XPD2.
+        // mesh, material or skin data. All wearable layers now come from XPD3.
         if(kit){
             uint32_t count;take(&count,4);check(count==nv);
             rig.ignore(std::streamsize(nv)*8);
@@ -197,8 +197,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     unsigned layer=0;
     for(auto& outfit:hair->wardrobe.outfits){
         if(!tuning.is_null()){
-            outfit.tapeScale=1.f/tuning.value("elasticTapeCompliance",1.f);
-            check(std::isfinite(outfit.tapeScale)&&outfit.tapeScale>0);
+            outfit.tapeModulus/=tuning.value("elasticTapeCompliance",1.f);
+            check(std::isfinite(outfit.tapeModulus)&&outfit.tapeModulus>0);
         }
         outfit.mesh=uint32_t(m.ranges.size());
         const auto& look=Hair02::looks[layer++];

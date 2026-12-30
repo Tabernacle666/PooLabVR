@@ -281,7 +281,7 @@ struct FabricData {
         for(auto t:sortedFaces(std::move(items))){
             unsigned row=rowId[t.part];
             indices.push_back({{t.a,t.b,t.c},t.part,o.rim[t.part],
-                float(o.rows[row].id[3]&0x7fffffffu),unsigned(t.a>=o.split),row});
+                float(o.rows[row].id[3]&3u),unsigned(t.a>=o.split),row});
         }
         rows=std::move(o.rows);batches=std::move(o.batches);
         tiles=o.tiles;joins=o.joins;

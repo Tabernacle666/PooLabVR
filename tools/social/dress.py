@@ -3,7 +3,7 @@ import sys
 from functools import lru_cache
 from scipy.optimize import minimize_scalar
 from scipy.spatial import ConvexHull, cKDTree
-from patterns import cut, styles, shell, pitch, inch
+from patterns import cut, styles, shell, pitch, inch, waist_extension, tape_modulus
 from pathlib import Path
 import numpy as np, struct
 scale=1.6002/(1.806-.0159375)
@@ -73,14 +73,8 @@ class Fitting:
     def tour(self,y):
         return ConvexHull(self.section(self.edges,y)[:,[0,2]]).area/inch
 
-    def band_scale(self,y,cols):
-        # Grade the centreline as sewn, halfway between its two rows.
-        # This includes chord shortening and the taper across the fold.
-        def row(h):
-            p,d,_=self.contour(h,None)
-            return np.stack([np.interp(np.linspace(0,d[-1],cols+1),d,axis) for axis in p.T],axis=1)
-        middle=(row(y-pitch/2)+row(y+pitch/2))/2
-        return self.tour(y)*inch*self.ease/np.linalg.norm(np.diff(middle,axis=0),axis=1).sum()
+    def relaxed(self,y):
+        return self.tour(y)*self.ease
 
     @lru_cache(None)
     def envelope(self,bottom,top):
@@ -193,29 +187,52 @@ def colour(indices):
     return groups
 
 
+def grade(pattern,faces,plies):
+    # The pattern specifies ease and grain. Give each panel enough yarn to
+    # reach the fitting surface in both directions without exceeding its
+    # working draw. Never take material away from a looser cut or a pleat.
+    paper=np.asarray(pattern.rest)
+    target=np.asarray(pattern.dressed)[faces]
+    extension=np.tile(np.array(pattern.material.extension,float),(len(faces),1))
+    tape=np.zeros(len(faces),bool)
+    tape[list(pattern.tape)]=True
+    extension[tape,0]=np.minimum(extension[tape,0],waist_extension)
+    bounds=1+extension/100
+    # Moulded shells retain the fitted shape with zero compliance.
+    rigid=plies==shell
+    paper[rigid]=target[rigid]
+    edges=paper[:,1:]-paper[:,:1]
+    n=unit(np.cross(edges[:,0],edges[:,1]))
+    u=unit(np.cross([0,1,0],n))
+    v=np.cross(n,u)
+    # Local fabric chart: the long axis of the strap remains along V
+    # even at the top of the shoulder. The skin is only used at fitting.
+    axes=np.stack([u,v],axis=2)
+    chart=edges@axes
+    mapping=np.linalg.solve(chart,target[:,1:]-target[:,:1])
+    allowance=np.maximum(1,np.linalg.norm(mapping,axis=2)/bounds)
+    chart*=allowance[:,None,:]
+    triangles=paper.copy()
+    triangles[:,1:]=paper[:,:1]+chart@axes.transpose(0,2,1)
+    area=abs(np.linalg.det(chart))/2
+    assert np.all(area>0)
+    inv=np.linalg.inv(chart)
+    gradients=np.concatenate([-inv.sum(axis=2,keepdims=True),inv],axis=2)
+    # Two 14-bit fields in hundredths of a percent, separate from plies and tape.
+    rates=np.rint(100*extension).astype(np.int64)
+    assert np.all((rates>=0)&(rates<1<<14)) and np.all((plies>0)&(plies<4))
+    tags=plies|(rates[:,0]<<2)|(rates[:,1]<<16)|(tape.astype(np.int64)<<31)
+    return triangles,area,n,v,gradients[:,0],gradients[:,1],tags
+
+
 def mechanics(pattern):
-    # This function depends on the garment alone. No skin, weights or body poses.
     density=pattern.material.density
     thickness=pattern.material.mm/1000
     B=np.array(pattern.material.bend)*1e-6
     faces=np.asarray(pattern.faces)
-    triangles=np.asarray(pattern.rest)
     plies=np.asarray(pattern.layers)
-    a,b,c=triangles.transpose(1,0,2)
-    cr=np.cross(b-a,c-a)
-    area=np.linalg.norm(cr,axis=1)/2
-    assert area.min()>0
-    n=unit(cr)
-    # Grain follows the crosswise sewn edge, including over shoulders
-    # and under the crotch where world up cannot define a tangent.
-    u=unit(np.asarray(pattern.grain))
-    v=np.cross(n,u)
-    grad=np.cross(n[:,None,:],np.roll(triangles,1,axis=1)-np.roll(triangles,-1,axis=1))/(2*area[:,None,None])
-    du=(u[:,None,:]*grad).sum(axis=2)
-    dv=(v[:,None,:]*grad).sum(axis=2)
-    assert np.allclose((du[:,:,None]*triangles).sum(axis=1),u)
-    assert np.allclose((dv[:,:,None]*triangles).sum(axis=1),v)
-    mass=np.zeros(len(pattern.block))
+    triangles,area,n,v,du,dv,tags=grade(pattern,faces,plies)
+    mass=np.zeros(len(pattern.dressed))
     radius=np.zeros_like(mass)
     edges={}
     hinges=[]
@@ -249,8 +266,7 @@ def mechanics(pattern):
     for group in stretch:
         for i in group:
             inv=0 if plies[i]==shell else 1/(area[i]*plies[i])
-            tag=int(plies[i])|((i in pattern.tape)<<31)
-            rows+=struct.pack('<4I8f',*faces[i],tag,*du[i],inv,*dv[i],0)
+            rows+=struct.pack('<4I8f',*faces[i],tags[i],*du[i],inv,*dv[i],0)
         offsets.append(len(rows)//48)
     for group in bend:
         for i in group:
@@ -263,7 +279,7 @@ def mechanics(pattern):
 def bake(root):
     fit=Fitting(root)
     with (root/'Lara17.xpbd').open('wb') as out:
-        out.write(struct.pack('<4sI',b'XPD2',len(styles)))
+        out.write(struct.pack('<4sIf',b'XPD3',len(styles),tape_modulus))
         for style,name in enumerate(styles):
             for top in (True,False):
                 pattern=cut(style,top,fit)
@@ -273,7 +289,7 @@ def bake(root):
                 faces=np.asarray(pattern.faces,dtype='<u4')
                 assert np.isfinite(local).all() and np.isfinite(p).all()
                 out.write(struct.pack('<8s4f',pattern.material.name.encode(),*pattern.material.tensor))
-                # Keep the XPD2 header layout. The old material clock is reserved.
+                # Keep the per-piece layout. The old material clock is reserved.
                 out.write(struct.pack('<4I4x',len(p),len(faces),len(offsets),ns))
                 for i in range(len(p)):
                     out.write(struct.pack('<4I8f',*ids[i],*local[i],1/mass[i],*p[i],radius[i]))

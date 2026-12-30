@@ -58,17 +58,32 @@ Chaque cran correspond à une coupe physique. La seconde colonne compte la membr
 
 | Tenue | Triangles physiques | Triangles affichés | Construction |
 |---|---:|---:|---|
-| Brume | 4 216 | 9 064 | Brassière souple en maille et culotte |
-| Galbe | 6 272 | 13 288 | Bonnets moulés à trois couches, pont, dos et bretelles extensibles |
+| Brume | 2 552 | 5 736 | Brassière souple en maille et culotte |
+| Galbe | 4 816 | 10 376 | Bonnets moulés à trois couches, pont, dos et bretelles extensibles |
 | Riviera | 2 352 | 5 160 | Camisole et short en denim, bassin de 29 pouces, grille de coupe du short au pouce |
-| Opale | 6 696 | 13 808 | Robe cocktail fermée |
-| Minuit | 8 600 | 17 740 | Robe longue évasée, fente de 22 pouces avec deux bords libres |
+| Opale | 5 032 | 10 480 | Robe cocktail fermée |
+| Minuit | 6 936 | 14 412 | Robe longue évasée, fente de 22 pouces avec deux bords libres |
 | Tennis | 11 216 | 23 456 | Débardeur ivoire, jupe verte à 20 plis et short intérieur indépendant |
-| Noël | 5 552 | 11 728 | Caraco court à décolleté en V, short taille haute, maille brossée à flocons |
+| Noël | 5 568 | 11 776 | Caraco court à décolleté en V, short taille haute, maille brossée à flocons |
 
-La jupe Tennis et les culottes de Brume, Galbe, Opale et Minuit reçoivent le même tour élastique de 14 pouces au repos. La ceinture de tennis garde sa largeur de 1,5 pouce. Le ruban travaille en extension. Le réglage `elasticTapeCompliance` multiplie sa souplesse par rapport à celle du tissu. L’enveloppe du modèle de 1,6002 m mesure environ 15 pouces au creux de la taille et 28 au bassin. Elle positionne la ceinture au départ. Aucune épingle ne la retient ensuite.
+La ceinture de Tennis mesure 1,5 pouce de large. Son ruban au repos de 35,56 cm pour un tour de taille de 37,78 cm donne la réduction commune. Les culottes Brume, Opale et Minuit gardent 4 pouces de hauteur et celle de Galbe 5 pouces. Leurs bandes se placent à cette hauteur sur les hanches. La maille `stretch` utilise les propriétés de la maille côtelée sans assouplissement lié à la hauteur du patron.
 
-Les panneaux des culottes conservent leur hauteur au repos de 4 ou 5 pouces et le même gousset. Leur découpage en 24 rangées vise un pas d’un demi-pouce pour une hauteur portée nominale de 12 pouces. La maille `stretch` garde le module circonférentiel du tricot. Le module vertical et celui du cisaillement sont divisés par le carré du rapport entre hauteur portée et hauteur au repos. Ce choix de confection reste à étalonner. Les ceintures des shorts de Riviera et de Tennis sont mesurées au-dessus des hanches à leur propre hauteur.
+Les bretelles mesurent 12 pouces sur le patron Brume, 11 sur Galbe, 10 sur Riviera et Tennis. Pour Noël, le trajet du milieu de la bretelle passe par l’épaule entre les deux points de couture. Chaque bande de tissu est taillée avec son axe longitudinal V dans le sens de la longueur.
+
+#### Allongements de travail
+
+Les valeurs sont des références de confection de tissus comparables. Les éprouvettes de Wang fournissent les raideurs initiales. Elles n’ont pas de mesure de rupture dans ce catalogue. Les pourcentages ci-dessous expriment un gain de longueur par rapport au repos. Les protocoles de mesure varient selon la source.
+
+| Matière | En travers U | En longueur V | Référence retenue |
+|---|---:|---:|---|
+| Maille et maille des culottes | 100 % | 20 % | [Gala Fabrics, côte 2×2 coton 95 %, élasthanne 5 %](https://www.galafabrics.com/shop/fabrics/fashion/cotton-fabrics/cotton-rib-knit-2x2-white/) |
+| Maille de bain | 50,80 % | 58,24 % | [Materials 15, 6512, tableau 5](https://doi.org/10.3390/ma15196512), limite élastique WE14 |
+| Denim | 15,30 % | 11,40 % | [Ancutiene et coll., tableau 2](https://nopr.niscair.res.in/bitstream/123456789/42064/1/IJFTR%2042%282%29%20175-182.pdf), extension EMT du denim M1 à la charge d’essai |
+| Satin | 10 % | 0 % | [Yardblox B002303](https://www.yardblox.com/products/solid-stretch-polyester-satin-b002303), satin extensible en largeur |
+
+Le [tableau III du devis canadien W8486-207133](https://buyandsell.gc.ca/cds/public/2021/03/02/f2c64939fbad69a784cc14b976339e88/ABES.PROD.PW__PR.B770.F79785.ATTA1.PDF) donne 125 % d’allongement nominal du ruban. Un ruban cousu et son fourreau partagent la plus petite des deux limites. Le module sécant du ruban provient de la borne basse de [Balaji Super Spandex](https://www.narrowfabrics.co.in/faqpage.html), 240 grammes-force par centimètre de largeur à 50 % d’allongement, soit 470,72 N/m. Il agit une seule fois, quel que soit le nombre de plis. `elasticTapeCompliance` règle sa souplesse.
+
+`dress.py` conserve le patron de référence et ajoute la longueur manquante dans chaque direction quand le trajet d’enfilage l’exige. La coque moulée reprend la forme ajustée. Le fichier XPD3 conserve le module de ruban et les deux allongements dans le repère de coupe. Les contraintes unilatérales interviennent dans les deux parcours de membrane et dans l’équilibre global du même pas. Les projections des triangles voisins et les contacts peuvent encore provoquer des dépassements à la position finale. Lors du relevé CPU de dix secondes sur Noël, les longueurs centrales des bretelles atteignent 41,5 et 44,9 cm pour une cible maximale de 33,1 cm. La tenue reste portée mais le respect strict de ces bornes reste à résoudre.
 
 Les repères d’enfilage excluent les triangles des bras et des mains. Les plis démarrent dans l’espace libre entre le tronc et les bras. Les bretelles partent au-dessus de l’épaule. Le contact d’une main extérieure peut ensuite repousser une face vers l’intérieur, tandis qu’une hanche la pousse vers l’extérieur.
 

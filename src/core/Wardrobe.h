@@ -56,7 +56,7 @@ struct Outfit {
         }
         rimEdges=uint32_t(edges.size());
     }
-    float tapeScale=1;
+    float tapeModulus{}; // N/m of rubber, independent of the casing
     std::vector<PatternVertex> vertices;
     std::vector<uint32_t> indices,batches;
     std::vector<MaterialRow> rows;
@@ -67,8 +67,12 @@ struct Wardrobe {
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.xpbd");};
         auto read=[&](void* p,size_t n){check(bool(file.read(static_cast<char*>(p),std::streamsize(n))));};
         auto word=[&](){uint32_t x;read(&x,4);return x;};
-        check(word()==0x32445058u&&word()==outfits.size());
+        check(word()==0x33445058u&&word()==outfits.size());
+        float tape;
+        read(&tape,sizeof tape);
+        check(tape>0&&std::isfinite(tape));
         for(auto& o:outfits){
+            o.tapeModulus=tape;
             o.batches.resize(4); // two (first colour, first bend) pairs
             for(unsigned part=0;part<2;part++){
                 char name[9]{};read(name,8);
@@ -106,6 +110,7 @@ struct Wardrobe {
                     check(starts[c]>starts[c-1]&&starts[c]<=starts.back());
                     for(unsigned i=starts[c-1];i<starts[c];i++){
                         auto& row=o.rows[base+i];
+                        if(i<starts[stretch])check((row.id[3]&3u)!=0);
                         for(unsigned j=0;j<(i<faces?3u:4u);j++){
                             auto k=row.id[j];
                             check(k<n&&written[k]!=c);

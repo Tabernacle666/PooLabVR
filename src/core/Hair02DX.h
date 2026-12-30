@@ -237,9 +237,9 @@ struct Hair02DX {
         UINT64 hitBytes=(layout->hair.guides.size()*points*3+particles)*60ull;
         hitsByGuide=writable(hitBytes);
         // ClothSupport includes the active directions and condensed node.
-        // MembraneState stores multipliers and two independent corner loads.
+        // MembraneState includes two unilateral strain multipliers and corner loads.
         textileHits=writable(particles*(2*60ull+3*12ull+2*4ull));
-        tension=writable(clothFaces*40ull);
+        tension=writable(clothFaces*48ull);
         // Shared by all outfits. ElasticNode, three ElasticBlocks per triangle
         // and one ElasticEdge per directed pair of connected nodes.
         elasticNodes=writable(particles*104ull);
@@ -414,7 +414,7 @@ struct Hair02DX {
         auto& c=*f.constants;
         std::memcpy(data.vp,c.vp,xr.viewCount*sizeof(XMFLOAT4X4));
         std::memcpy(data.eye,c.eye,xr.viewCount*sizeof(XMFLOAT4));
-        data.control={xr.glovePressure[0],xr.glovePressure[1],float(xr.viewCount),look?layout->wardrobe.outfits[look-1].tapeScale:0.f};
+        data.control={xr.glovePressure[0],xr.glovePressure[1],float(xr.viewCount),look?layout->wardrobe.outfits[look-1].tapeModulus:0.f};
         for(unsigned i=0;i<2;i++)if(xr.input.focused&&xr.glovePoses[i]&&xr.glovePressure[i]>0){
             parts|=1u<<(3+i);
             auto u=xr.input.sceneUnitsPerMeter;
