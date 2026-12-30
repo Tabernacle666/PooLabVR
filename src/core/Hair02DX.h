@@ -25,14 +25,14 @@ struct Hair02DX {
     };
     static_assert(sizeof(FrameData)==720);
     struct Stats {bool valid=false;unsigned level{},weather{},length{};unsigned look{};};
-    static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=10;
+    static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=11;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
     Pipe faces,parents,solve,draw,predict,dress,textile,contact,pairs,apply,normals,fibres,project;
     BufferPtr cloth,reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
-    Pipe cull,surface,envelope,lift;
+    Pipe cull,surface,envelope,lift,resolvePairs;
     BufferPtr work,headMap,tissue;
     Pipe chestMotion;
     unsigned tissueCount=0,candidateWords=0;
@@ -158,6 +158,7 @@ struct Hair02DX {
         kernel(L"TextileEnvelope",envelope);kernel(L"TextileLift",lift);
         kernel(L"PredictSkin",predict);kernel(L"Dress",dress);kernel(L"Textile",textile);
         kernel(L"TextileContact",contact);kernel(L"TextilePairs",pairs);
+        kernel(L"TextileResolve",resolvePairs);
         kernel(L"ApplyLoads",apply);kernel(L"TextileNormals",normals);
         auto vs=load(L"HairVS"),ps=load(L"HairPS");
         graphics_internal::PresentPipeline p{};
@@ -219,10 +220,11 @@ struct Hair02DX {
         tree=writable(2ull*(leafCount+std::bit_ceil(clothFaces))*32);
         triangles=writable((numTriangles+clothFaces)*96ull);
         cloth=writable(particles*48);body=writable((skin.size()+2)*48); // two shared tissue states
-        reactions=writable((particles*4+skin.size()*3+clothFaces)*sizeof(UINT));
+        // Per textile vertex: impulse xyz, position repair xyz and contact count.
+        reactions=writable((particles*7+skin.size()*3+clothFaces)*sizeof(UINT));
         // Cloth broad phase and fibre contacts have disjoint lifetimes.
         // The same scratch bytes serve both, with a UAV barrier before reuse.
-        UINT64 hitBytes=layout->hair.guides.size()*points*3*60ull;
+        UINT64 hitBytes=(layout->hair.guides.size()*points*3+particles)*60ull;
         hitsByGuide=writable(hitBytes);
         candidateWords=unsigned(hitBytes/sizeof(UINT));
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
@@ -316,15 +318,18 @@ struct Hair02DX {
         std::memcpy(hits,static_cast<char*>(mapped)+sizeof tick,sizeof hits);
         times[slot]->Unmap(0,&empty);
         double k=1000./double(freq);
+        // The cached pair solve follows the shared contact count. Charge
+        // both parts of textile work to clothing in the log and capture.
+        double clothMs=((tick[2]-tick[1])+(tick[4]-tick[3]))*k;
         if(capture[slot].session){
             auto& f=capture[slot].frame;
             f.timed=true;
             f.surfaceMs=(tick[1]-tick[0])*k;
-            f.clothMs=(tick[2]-tick[1])*k;
-            f.hairMs=(tick[5]-tick[2])*k;
-            f.finishMs=(tick[6]-tick[5])*k;
-            f.drawMs=(tick[8]-tick[7])*k;
-            f.copyMs=(tick[9]-tick[6])*k;
+            f.clothMs=clothMs;
+            f.hairMs=((tick[3]-tick[2])+(tick[6]-tick[4]))*k;
+            f.finishMs=(tick[7]-tick[6])*k;
+            f.drawMs=(tick[9]-tick[8])*k;
+            f.copyMs=(tick[10]-tick[7])*k;
         }
         if(log){
             auto& c=layout->hair.counts[s.level];
@@ -333,9 +338,9 @@ struct Hair02DX {
                 hits[12],hits[13],hits[14],
                 hits[0],hits[1],hits[8],hits[2],hits[3],hits[4],hits[9],hits[10],hits[11],
                 1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),1000.*std::bit_cast<float>(hits[7]),
-                (tick[1]-tick[0])*k,(tick[2]-tick[1])*k,(tick[3]-tick[2])*k,(tick[4]-tick[3])*k,
-                (tick[5]-tick[4])*k,(tick[6]-tick[5])*k,hits[15],(tick[8]-tick[7])*k,
-                ((tick[6]-tick[0])+(tick[8]-tick[7]))*k);
+                (tick[1]-tick[0])*k,clothMs,(tick[3]-tick[2])*k,(tick[5]-tick[4])*k,
+                (tick[6]-tick[5])*k,(tick[7]-tick[6])*k,hits[15],(tick[9]-tick[8])*k,
+                ((tick[7]-tick[0])+(tick[9]-tick[8]))*k);
         }
     }
     // Prepared before parallel command recording. The two passes execute in
@@ -500,6 +505,7 @@ struct Hair02DX {
         stamp(l,slot,1);
         // Donning needs an initial envelope even when no simulation time
         // elapsed. On a paused, unchanged frame keep the established drape.
+        const bool selfContact=look&&data.extent.z>0&&!data.clothTree.z;
         if(look&&(data.extent.z>0||data.clothTree.z)){
             if(data.extent.z>0){
                 dispatch(textile,garment.tiles);
@@ -517,22 +523,25 @@ struct Hair02DX {
             order(l,nullptr);
             refit(data.clothTree.x,1);
             order(l,reactions.Get());
-            if(!data.clothTree.z)dispatch(pairs,groups);
+            if(selfContact)dispatch(pairs,groups);
         }
         stamp(l,slot,2);
-        if(data.extent.z>0&&!data.config.x){
-            dispatch(fibres,(data.counts.z*points+63)/64);
-            order(l,nullptr);
-        }
+        const bool fibreContact=data.extent.z>0&&!data.config.x;
+        if(fibreContact)dispatch(fibres,(data.counts.z*points+63)/64);
+        // Both searches contribute to the same vertex counts. The solves
+        // below only read cached contacts and accumulate reactions atomically.
+        if(selfContact||fibreContact)order(l,nullptr);
         stamp(l,slot,3);
+        if(selfContact)dispatch(resolvePairs,groups);
+        stamp(l,slot,4);
         dispatch(solve,data.counts.z);
         order(l,nullptr);
-        stamp(l,slot,4);
+        stamp(l,slot,5);
         if(data.extent.z>0||data.config.x){
             dispatch(project,(data.counts.z*points+63)/64);
             order(l,motion.Get());
         }
-        stamp(l,slot,5);
+        stamp(l,slot,6);
         dispatch(apply,(data.bases.w+data.fabric.y+63)/64);
         if(look){
             order(l,cloth.Get());dispatch(normals,groups);order(l,cloth.Get());
@@ -540,15 +549,15 @@ struct Hair02DX {
         }
         order(l,nullptr);
         dispatch(cull,data.counts.z);
-        stamp(l,slot,6);
+        stamp(l,slot,7);
         if(capture[slot].session){
             copyCapture(l,slot);
-            stamp(l,slot,9);
+            stamp(l,slot,10);
             if(timestamps)l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,
-                stampCount*slot+9,1,times[slot].Get(),9*sizeof(UINT64));
+                stampCount*slot+10,1,times[slot].Get(),10*sizeof(UINT64));
         }
         if(timed(slot)){
-            l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot,7,times[slot].Get(),0);
+            l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot,8,times[slot].Get(),0);
             transition(l,contacts.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
             l->CopyBufferRegion(times[slot].Get(),stampCount*sizeof(UINT64),contacts.Get(),0,eventCount*sizeof(UINT));
             transition(l,contacts.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -566,7 +575,7 @@ struct Hair02DX {
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         auto readList=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
         transition(l,drawList.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,readList);
-        stamp(l,slot,7);
+        stamp(l,slot,8);
         auto cb=addr(uniforms[slot]);
         l->OMSetRenderTargets(1,&color,FALSE,&depth);
         l->SetGraphicsRootSignature(signature.Get());l->SetPipelineState(draw.Get());
@@ -580,8 +589,8 @@ struct Hair02DX {
         transition(l,drawList.Get(),readList,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        stamp(l,slot,8);
-        if(timed(slot))l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+7,2,times[slot].Get(),7*sizeof(UINT64));
+        stamp(l,slot,9);
+        if(timed(slot))l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+8,2,times[slot].Get(),8*sizeof(UINT64));
     }
 };
 }

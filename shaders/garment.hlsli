@@ -265,21 +265,45 @@ void TextileLift(uint i:SV_DispatchThreadID){
     // already handled by TextileContact. Do not inject a launch velocity.
     cloth[i].p+=dp;
 }
-// Nonincident vertex/face contacts use the same load exchange as fibre/fabric.
-// Both sides gather from a frozen textile configuration.
+// One frozen contact per vertex, beyond the three guide contact arrays.
+// Finish counting all textile and fibre contacts before splitting masses.
+uint pairIndex(uint i){return 3*countsH.z*HAIR_POINTS+i;}
 [numthreads(64,1,1)]
 void TextilePairs(uint i:SV_DispatchThreadID){
-    if(i>=fabricH.y||extentH.z<=0)return;
-    if(detached(i))return;
-    Particle a=cloth[i];
+    if(i>=fabricH.y)return;
     Contacts hits=(Contacts)0;
-    queryH(hits,true,a.old,a.old,a.p,a.radius,float2(0,1),i,0);
-    Lambda pair=(Lambda)0;
-    float3 p=a.p;
-    support(p,a.old,a.p,0,a.w,hits.fabric,pair);
-    if(pair.normal>0){
-        transmit(hits.fabric,pair,extentH.z,11);
-        addForce(bases.w+i,(pair.normal*hits.fabric.n+pair.tangent)/extentH.z);
+    if(!detached(i)){
+        Particle a=cloth[i];
+        queryH(hits,true,a.old,a.old,a.p,a.radius,float2(0,1),i,0);
+    }
+    if(hits.fabric.depth>0){
+        InterlockedAdd(reaction[degreeIndex(i)],1);
+        countFabric(hits.fabric);
+        guideHit[pairIndex(i)]=hits.fabric;
+    }else guideHit[pairIndex(i)].depth=0;
+}
+[numthreads(64,1,1)]
+void TextileResolve(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y)return;
+    Hit hit=guideHit[pairIndex(i)];
+    if(hit.depth<=0)return;
+    fabricMotion(hit);
+    float inv=splitInverse(i);
+    if(inv+hit.w<=0)return;
+    float pressure=hit.depth/(inv+hit.w);
+    float dt=extentH.z;
+    Lambda impact=fabricImpact(dt*cloth[i].v,0,inv,hit,pressure);
+    if(impact.normal>0){
+        transmit(hit,impact,dt,11);
+        addForce(bases.w+i,loadVector(hit,impact)/dt);
+    }
+    // ApplyLoads integrates the impulse once. Distribute only the residual
+    // overlap here, symmetrically, without changing either side's velocity.
+    if(pressure>impact.normal){
+        float3 repair=(pressure-impact.normal)*hit.n;
+        addForce(repairSlot(i),repair);
+        [unroll]for(uint j=0;j<3;j++)
+            addForce(repairSlot(hit.ids[j]-bases.w),-hit.bary[j]*repair);
     }
 }
 [numthreads(64,1,1)]
@@ -298,7 +322,7 @@ void ApplyLoads(uint i:SV_DispatchThreadID){
         uint j=i-bases.w;
         Particle a=cloth[j];
         a.v+=a.w*impulse;
-        a.p+=dt*a.w*impulse;
+        a.p+=a.w*(dt*impulse+forceAt(repairSlot(j)));
         cloth[j]=a;
     }
 }

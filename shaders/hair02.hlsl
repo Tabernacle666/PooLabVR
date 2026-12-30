@@ -122,7 +122,11 @@ float floorH(float3 x){
 }
 uint skinIndex(uint i){uint part=patches[i].part;return firstH[part]+i-bases[part];}
 float3 posed(uint i){return skinH[skinIndex(i)].p+positionH.xyz;}
-uint damageIndex(uint face){return 3*bases.w+4*fabricH.y+face;}
+// Vector slots: skin and textile impulses (kg m/s), then textile-only
+// position corrections (kg m). Only the first bank can change velocity.
+uint repairSlot(uint i){return bases.w+fabricH.y+i;}
+uint degreeIndex(uint i){return 3*repairSlot(fabricH.y)+i;}
+uint damageIndex(uint face){return degreeIndex(fabricH.y)+face;}
 bool broken(uint face){return reaction[damageIndex(face)]!=0;}
 void clearForce(uint i){[unroll]for(uint q=0;q<3;q++)reaction[3*i+q]=0;}
 // Float CAS avoids a world-unit quantization constant for hair impulses.
@@ -229,7 +233,8 @@ void PredictSkin(uint i:SV_DispatchThreadID){
 void Dress(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     clearForce(bases.w+i);
-    reaction[3*(bases.w+fabricH.y)+i]=0;
+    clearForce(repairSlot(i));
+    reaction[degreeIndex(i)]=0;
     Particle p=(Particle)0;
     if(clothTree.z){
         for(uint f=i;f<clothTree.y;f+=fabricH.y)reaction[damageIndex(f)]=0;
@@ -399,11 +404,10 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
     hit.n=n;hit.depth=depth;hit.bary=bc;hit.part=part;
     hit.move=(a-u)*bc.x+(b-v)*bc.y+(c-w)*bc.z;
     hit.w=0;
-    if(part<3||part==5){
-        hit.ids=src.xyz+bases[part==5?3:part];
-        float3 inv;
-        if(part==5)inv=float3(cloth[src.x].w,cloth[src.y].w,cloth[src.z].w);
-        else inv=float3(body[hit.ids.x].contactInv,body[hit.ids.y].contactInv,body[hit.ids.z].contactInv);
+    if(part==5)hit.ids=src.xyz+bases.w;
+    else if(part<3){
+        hit.ids=src.xyz+bases[part];
+        float3 inv=float3(body[hit.ids.x].contactInv,body[hit.ids.y].contactInv,body[hit.ids.z].contactInv);
         hit.w=dot(bc*bc,inv);
     }
 }
@@ -428,11 +432,28 @@ void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,fl
         }
     }
 }
-// The particle at a textile vertex is shared by every contacting fibre.
+// The particle at a textile vertex is shared by every contacting fibre and fold.
 // Split its mass for parallel Jacobi contact solves. The final gather uses
 // the unsplit mass and the sum of the equal-and-opposite impulses.
 RWStructuredBuffer<Hit> guideHit:register(u8);
-uint degreeIndex(uint i){return 3*(bases.w+fabricH.y)+i;}
+void countFabric(Hit hit){
+    [unroll]for(uint j=0;j<3;j++)
+        if(hit.bary[j]>0)InterlockedAdd(reaction[degreeIndex(hit.ids[j]-bases.w)],1);
+}
+float splitInverse(uint i){return cloth[i].w*reaction[degreeIndex(i)];}
+// The swept displacement was needed for crossing and wake-up only.
+// Use the physical velocity of the selected triangle for every response.
+void fabricMotion(inout Hit hit){
+    float3 v=0;
+    hit.w=0;
+    [unroll]for(uint j=0;j<3;j++){
+        uint i=hit.ids[j]-bases.w;
+        float b=hit.bary[j];
+        v+=b*cloth[i].v;
+        hit.w+=b*b*splitInverse(i);
+    }
+    hit.move=extentH.z*v;
+}
 float3 predictGuide(NodeH old,float diameter,float rho,float dt){
     float3 air=(configH.w&1)!=0?float3(0,0,positionH.w):0;
     float3 rel=old.velocity-float3(0,physicsH.y*dt,0)-air;
@@ -528,13 +549,33 @@ void FibreContacts(uint i:SV_DispatchThreadID){
     if(!fabricH.y)return;
     if(!clothTree.z)queryH(hits,true,old.p,from,x,r.diameter*.5,float2(0,1),~0u,0);
     Hit hit=hits.fabric;
-    if(hit.depth>0){
-        [unroll]for(uint j=0;j<3;j++)InterlockedAdd(reaction[degreeIndex(hit.ids[j]-bases.w)],1);
-    }
+    if(hit.depth>0)countFabric(hit);
     guideHit[i+2*countsH.z*HAIR_POINTS]=hit;
 }
 static const float clothFriction=.91;
 struct Lambda {float normal;float3 tangent;bool sliding;};
+float3 loadVector(Hit hit,Lambda L){return hit.n*L.normal+L.tangent;}
+void frictionDisk(inout Lambda L,float3 slip,float3 axis,float denom){
+    float mu=any(axis)?(dot(slip,axis)>0?.14:.23):clothFriction;
+    float3 tangent=-slip/denom;
+    float limit=mu*L.normal;
+    L.sliding=dot(tangent,tangent)>limit*limit;
+    if(L.sliding)tangent*=limit/length(tangent);
+    L.tangent=tangent;
+}
+// Incident travel is velocity times dt, with positional repairs excluded.
+// A contact can cancel approach but cannot turn overlap into rebound.
+Lambda fabricImpact(float3 incident,float3 axis,float inv,Hit hit,float pressure){
+    Lambda L=(Lambda)0;
+    float3 rel=incident-hit.move;
+    float vn=dot(rel,hit.n);
+    if(vn<0&&pressure>0){
+        float denom=inv+hit.w;
+        L.normal=min(pressure,-vn/denom);
+        frictionDisk(L,rel-vn*hit.n,axis,denom);
+    }
+    return L;
+}
 // XPBD unilateral constraint with a Coulomb disk, Lagrange multipliers in kg m.
 // inv is the particle inverse mass, hit.w is the opposite patch effective inverse mass.
 void support(inout float3 p,float3 before,float3 predicted,float3 axis,float inv,Hit hit,inout Lambda L){
@@ -554,13 +595,11 @@ void support(inout float3 p,float3 before,float3 predicted,float3 axis,float inv
     slip-=dot(n,slip)*n;
     float3 freeSlip=slip-inv*L.tangent;
     // Published proxies from Hair02, dry cotton/skin and directional fibre/film.
-    float mu=any(axis)?(dot(freeSlip,axis)>0?.14:.23):clothFriction;
-    float3 tangent=-freeSlip/denom;
-    float limit=mu*pressure;
-    L.sliding=dot(tangent,tangent)>limit*limit;
-    if(L.sliding)tangent*=limit/length(tangent);
-    p+=inv*((pressure-L.normal)*n+tangent-L.tangent);
-    L.normal=pressure;L.tangent=tangent;
+    float prior=L.normal;
+    float3 priorTangent=L.tangent;
+    L.normal=pressure;
+    frictionDisk(L,freeSlip,axis,denom);
+    p+=inv*((pressure-prior)*n+L.tangent-priorTangent);
 }
 // Inelastic impact: separate pre-existing overlap from the momentum
 // exchange. Do not launch a particle with a positional repair velocity.
@@ -578,7 +617,7 @@ void transmit(Hit hit,Lambda L,float h,uint eventId){
     InterlockedAdd(eventsH[eventId],1);
     InterlockedAdd(eventsH[L.sliding?3:2],1);
     if(hit.w>0){
-        float3 impulse=-(hit.n*L.normal+L.tangent)/h;
+        float3 impulse=-loadVector(hit,L)/h;
         [unroll]for(uint j=0;j<3;j++)addForce(hit.ids[j],impulse*hit.bary[j]);
     }
 }
@@ -665,17 +704,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         if(strands&&integrate){
             hits.skin=guideHit[index];
             if(firstH.w&24)hits.glove=guideHit[index+countsH.z*HAIR_POINTS];
-            if(fabricH.y){
-                hits.fabric=guideHit[index+2*countsH.z*HAIR_POINTS];
-                if(hits.fabric.depth>0){
-                    hits.fabric.w=0;
-                    [unroll]for(uint k=0;k<3;k++){
-                        uint v=hits.fabric.ids[k]-bases.w;
-                        float weight=hits.fabric.bary[k];
-                        hits.fabric.w+=weight*weight*cloth[v].w*reaction[degreeIndex(v)];
-                    }
-                }
-            }
+            if(fabricH.y)hits.fabric=guideHit[index+2*countsH.z*HAIR_POINTS];
         }
     }
     // The root is kinematic. Its otherwise unused velocity stores the
@@ -705,6 +734,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
             if(!wakeH)return;
         }
     }
+    if(hits.fabric.depth>0)fabricMotion(hits.fabric);
     bool touched=false;
     if(!j){
         float3 local=0;
@@ -852,12 +882,29 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         next.p+=carry;
     }
     if(j>fixedEnd&&integrate){
-        float3 travel=next.p-prev;
+        // The fabric projection placed the guide. Remove that entire
+        // multiplier before computing incident motion in the other supports.
+        float3 travel=next.p-prev-inv*loadVector(hits.fabric,fabric);
         inelastic(travel,hits.skin,inv,skin);inelastic(travel,hits.glove,inv,glove);
-        inelastic(travel,hits.fabric,inv,fabric);
         inelastic(travel,floorHit(next.p,diameter*.5),inv,ground);
+        // A positional correction is not a source of momentum. Project
+        // incident motion onto the travel allowed by all constraints, in
+        // the moving support frame. Sticking means zero relative slip.
+        float3 baseStep=root-storeH[index-j].p-carry;
+        bool stuck=false;
+        if(skin.normal>0){baseStep=hits.skin.move;stuck=!skin.sliding;}
+        if(ground.normal>0){baseStep=0;stuck=!ground.sliding;}
+        if(glove.normal>0){baseStep=hits.glove.move;stuck=!glove.sliding;}
+        float3 allowed=travel-baseStep;
+        float l2=dot(allowed,allowed);
+        float k=!stuck&&l2>0?saturate(dot(x-prev-baseStep,allowed)/l2):0;
+        float3 incident=baseStep+k*allowed;
+        // Fabric has finite mass. Exchange one impulse, including friction,
+        // instead of copying the support velocity and also pushing it back.
+        Lambda impact=fabricImpact(incident,axis,inv,hits.fabric,fabric.normal);
+        next.velocity=(incident+inv*loadVector(hits.fabric,impact))/dt;
         transmit(hits.skin,skin,dt,0);transmit(hits.glove,glove,dt,1);
-        transmit(hits.fabric,fabric,dt,8);transmit(floorHit(next.p,diameter*.5),ground,dt,4);
+        transmit(hits.fabric,impact,dt,8);transmit(floorHit(next.p,diameter*.5),ground,dt,4);
         // Keep the remaining normal clearance, including a frictionless
         // positional repair. An inelastic impulse can already be zero here.
         if(any(hits.skin.n)){
@@ -866,19 +913,6 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         }else if(glove.normal+fabric.normal+ground.normal>0)
             next.contact=packH(unitH(glove.normal*hits.glove.n+
                 fabric.normal*hits.fabric.n+float3(0,ground.normal,0),float3(0,1,0)));
-        // A positional correction is not a source of momentum. Project
-        // incident motion onto the travel allowed by all constraints, in
-        // the moving support frame. Sticking means zero relative slip.
-        float3 baseStep=root-storeH[index-j].p-carry;
-        bool stuck=false;
-        if(skin.normal>0){baseStep=hits.skin.move;stuck=!skin.sliding;}
-        if(fabric.normal>0){baseStep=hits.fabric.move;stuck=!fabric.sliding;}
-        if(ground.normal>0){baseStep=0;stuck=!ground.sliding;}
-        if(glove.normal>0){baseStep=hits.glove.move;stuck=!glove.sliding;}
-        float3 allowed=travel-baseStep;
-        float l2=dot(allowed,allowed);
-        float k=!stuck&&l2>0?saturate(dot(x-prev-baseStep,allowed)/l2):0;
-        next.velocity=(baseStep+k*allowed)/dt;
         uint error=WaveActiveMax(asuint(abs(length(next.p-positionsH[j-1])-ds)));
         if(WaveIsFirstLane())InterlockedMax(eventsH[6],error);
         if(j==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(next.p-prev)));
@@ -923,7 +957,7 @@ void outerFabric(inout NodeH s,float3 prev,float3 from,float radius,float reach,
     float3 lo=min(p,min(from,prev))-extent,hi=max(p,max(from,prev))+extent;
     uint k=1;
     float best=3.402823466e+38F;
-    float3 normal=0,move=0;
+    float3 normal=0;
     float clearance=0;
     [loop]while(k){
         BoxH box=boxH[2*countsH.x+k];
@@ -959,14 +993,11 @@ void outerFabric(inout NodeH s,float3 prev,float3 from,float radius,float reach,
             if(!crossed)continue;
         }
         best=abs(d);normal=n;clearance=d-gap;
-        move=(a-u)*bc.x+(b-v)*bc.y+(c-w)*bc.z;
     }
     if(!any(normal))return;
-    if(clearance<0){
-        s.p-=clearance*normal;
-        if(extentH.z>0&&!dressing)
-            s.velocity-=min(0.,dot(s.velocity-move/extentH.z,normal))*normal;
-    }
+    // HairSolve already exchanged the incident impulse with the textile.
+    // A late crossing correction changes only position and clearance.
+    if(clearance<0)s.p-=clearance*normal;
     if(!s.contact||clearance<=s.load){
         s.contact=packH(normal);
         s.load=max(0.,clearance);

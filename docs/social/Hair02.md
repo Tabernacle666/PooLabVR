@@ -77,6 +77,14 @@ Le principe repris de [Macklin et coll., Small Steps in Physics Simulation, §4.
 3. `TextileEnvelope` consulte ces candidats après déplacement des sommets pour traiter les arêtes et l’intérieur des faces. Une sortie de zone complète la recherche sur la partie non couverte. Si la liste remplit l’espace disponible, le parcours reprend après la dernière feuille mémorisée lorsque la face reste dans la zone prévue. À l’enfilage sans pas, il utilise directement l’arbre du corps.
 4. Les autocollisions et les cheveux interrogent le maillage textile après correction. Ils utilisent l’arbre textile commun, distinct des candidats de peau.
 
+### Contacts entre cheveux et tissu et entre plis
+
+La [figure 4 de Macklin et coll., Unified Particle Physics for Real-Time Applications](https://mmacklin.com/uppfrta_preprint.pdf) illustre le rebond artificiel produit quand un déplacement de dégagement devient une vitesse. Hair02 adapte le principe de séparation entre position et vitesse au pas existant.
+
+Les positions avant et après correction servent à détecter les traversées et à réveiller les guides. Pour la réponse, `fabricMotion` interpole les vitesses des trois sommets du triangle. `fabricImpact` ne transmet une impulsion que si les surfaces se rapprochent. Le frottement est borné par cette impulsion. La projection finale des guides corrige uniquement la géométrie.
+
+`TextilePairs` conserve chaque contact retenu. Les plis et les fibres comptent ensemble les contacts de chaque sommet pour partager sa masse lors des résolutions parallèles. `TextileResolve` relit les contacts sans reparcourir l’arbre. Pour deux plis immobiles qui se chevauchent, le dégagement se répartit des deux côtés et l’impulsion vaut zéro. `ApplyLoads` cumule séparément les impulsions et les corrections de position. Le temps de résolution des plis est inclus dans le coût textile du journal et de la capture Y.
+
 Régénérer les patrons avec `python tools/social/dress.py` depuis la racine avec NumPy et SciPy.
 
 ## Marche et contacts au sol
