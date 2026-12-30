@@ -1,5 +1,10 @@
 #pragma once
 #include "GarmentData.h"
+#include "LaraTelemetry.h"
+#include <filesystem>
+#include <thread>
+#include <objbase.h>
+#include <shellapi.h>
 #include <cstdio>
 #include <numeric>
 #include <bit>
@@ -20,7 +25,7 @@ struct Hair02DX {
     };
     static_assert(sizeof(FrameData)==720);
     struct Stats {bool valid=false;unsigned level{},weather{},length{};unsigned look{};};
-    static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=9;
+    static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=10;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
@@ -41,6 +46,18 @@ struct Hair02DX {
     BufferPtr vertexBuffer,source,tree,triangles,motion,rootBuffer,guideBuffer,contacts;
     std::array<BufferPtr,3> uniforms,times;
     std::array<Stats,3> samples{};
+    using Recording=Hair02::LaraTelemetry;
+    struct CaptureSlot {
+        BufferPtr readback;
+        std::shared_ptr<Recording> session;
+        Recording::Frame frame;
+    };
+    std::array<CaptureSlot,3> capture;
+    std::shared_ptr<Recording> recording;
+    std::filesystem::path outputDir;
+    Microsoft::WRL::ComPtr<ID3D12Device10> captureDevice;
+    unsigned edges=0;
+    bool timed(unsigned slot)const{return timestamps&&(log||capture[slot].session);}
     std::vector<BufferPtr> staging;
     unsigned uploadSlot=0,leafCount=0,numTriangles=0,previousParts=0;
     double lastTime=-1;
@@ -86,7 +103,11 @@ struct Hair02DX {
               Load load,UINT views,UINT msaa,unsigned slot){
         layout=Hair02::model;uploadSlot=slot;
         wchar_t path[32768];auto len=GetEnvironmentVariableW(L"OASIS_SOCIAL_GPU_LOG",path,32768);
-        if(len&&len<32768)_wfopen_s(&log,path,L"ab");
+        captureDevice=dev;
+        if(len&&len<32768){
+            _wfopen_s(&log,path,L"ab");
+            outputDir=std::filesystem::path(path).parent_path();
+        }else outputDir=std::filesystem::temp_directory_path();
         if(log){
             auto& h=layout->hair;
             std::fprintf(log,"Hair02 Lara17 regions_cm2=%.6f,%.6f,%.6f,%.6f guides=%zu points=%u gloves=%zu,%zu\r\n",
@@ -203,14 +224,84 @@ struct Hair02DX {
         motion=writable(layout->hair.guides.size()*points*48ull);
         contacts=writable(eventCount*sizeof(UINT));
         D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,stampCount*3,0};
-        if(log&&SUCCEEDED(q->GetTimestampFrequency(&freq))&&freq)dev->CreateQueryHeap(&query,IID_PPV_ARGS(&timestamps));
+        if(SUCCEEDED(q->GetTimestampFrequency(&freq))&&freq)dev->CreateQueryHeap(&query,IID_PPV_ARGS(&timestamps));
         for(unsigned i=0;i<3;i++){
             uniforms[i]=buffer(dev,(sizeof(FrameData)+255)&~size_t(255),D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
             if(timestamps)times[i]=buffer(dev,stampCount*sizeof(UINT64)+eventCount*sizeof(UINT),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
         }
     }
+    // Only the preparation thread owns session references. The last retired
+    // slot hands a stopped recording to the writer, even if Y started another.
+    void releaseCapture(std::shared_ptr<Recording>& owner){
+        auto session=std::move(owner);
+        if(!session||session.use_count()!=1)return;
+        auto file=outputDir/(L"lara-telemetrie-"+std::to_wstring(GetCurrentProcessId())+
+            L"-"+std::to_wstring(GetTickCount64())+L"-"+std::to_wstring(edges)+L".txt");
+        std::thread([session=std::move(session),file]{
+            std::ofstream out(file);
+            if(out){session->write(out);out.close();}
+            if(!out){
+                OutputDebugStringW(L"Echec ecriture telemetrie Lara17\n");
+                return;
+            }
+            HRESULT init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+            ShellExecuteW(nullptr,L"open",file.c_str(),nullptr,nullptr,SW_SHOWNORMAL);
+            if(SUCCEEDED(init))CoUninitialize();
+        }).detach();
+    }
+    void retireCapture(unsigned slot){
+        auto& c=capture[slot];
+        if(c.session){
+            void* p=nullptr;
+            D3D12_RANGE range{0,c.frame.bytes()},empty{0,0};
+            check(c.readback->Map(0,&range,&p),"Lara telemetry");
+            c.session->collect(c.frame,layout->sizes,p);
+            c.readback->Unmap(0,&empty);
+            releaseCapture(c.session);
+        }
+        unsigned target=Hair02::telemetryEdges.load();
+        while(edges!=target){
+            ++edges;
+            if(recording)releaseCapture(recording);
+            else recording=std::make_shared<Recording>();
+        }
+        if(!recording)c.readback.Reset();
+    }
+    void startCapture(unsigned slot,const XRFrame& xr,const FrameData& data,unsigned look,unsigned pose){
+        auto& c=capture[slot];
+        auto& f=c.frame;
+        f={};
+        f.id=xr.input.frameId;f.time=xr.input.time;f.focused=xr.input.focused;
+        auto xyz=[](const auto& p){return Recording::XYZ{p.x,p.y,p.z};};
+        f.head=xyz(xr.input.head.p);f.origin=xyz(data.translation);
+        for(unsigned i=0;i<2;i++)if(xr.glovePoses[i]){
+            f.tracked[i]=true;f.hands[i]=xyz(xr.glovePoses[i]->p);
+        }
+        f.look=look;f.pose=pose;f.style=samples[slot].length;f.weather=samples[slot].weather;
+        f.steps=data.extent.z>0?data.fabric.w:0;
+        f.skin=data.bases.w;f.hair=data.counts.z*points;
+        f.cloth=data.fabric.y;f.split=data.fabric.z;
+        if(!c.readback||c.readback->GetDesc().Width<f.bytes())
+            c.readback=buffer(captureDevice.Get(),f.bytes(),D3D12_HEAP_TYPE_READBACK,D3D12_RESOURCE_STATE_COPY_DEST);
+        c.session=recording;
+    }
+    void copyCapture(ID3D12GraphicsCommandList7* l,unsigned slot){
+        auto& c=capture[slot];
+        UINT64 offset=0;
+        auto append=[&](ID3D12Resource* b,unsigned count){
+            if(!count)return;
+            UINT64 bytes=count*Recording::stride;
+            transition(l,b,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
+            l->CopyBufferRegion(c.readback.Get(),offset,b,0,bytes);
+            transition(l,b,D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            offset+=bytes;
+        };
+        append(body.Get(),c.frame.skin);
+        append(motion.Get(),c.frame.hair);
+        append(cloth.Get(),c.frame.cloth);
+    }
     void report(unsigned slot){
-        auto s=samples[slot];if(!s.valid||!timestamps)return;
+        auto s=samples[slot];if(!s.valid||!timed(slot))return;
         UINT64 tick[stampCount];void* mapped=nullptr;
         UINT hits[eventCount];
         D3D12_RANGE range{0,sizeof tick+sizeof hits},empty{0,0};
@@ -219,6 +310,16 @@ struct Hair02DX {
         std::memcpy(hits,static_cast<char*>(mapped)+sizeof tick,sizeof hits);
         times[slot]->Unmap(0,&empty);
         double k=1000./double(freq);
+        if(capture[slot].session){
+            auto& f=capture[slot].frame;
+            f.timed=true;
+            f.surfaceMs=(tick[1]-tick[0])*k;
+            f.clothMs=(tick[2]-tick[1])*k;
+            f.hairMs=(tick[5]-tick[2])*k;
+            f.finishMs=(tick[6]-tick[5])*k;
+            f.drawMs=(tick[8]-tick[7])*k;
+            f.copyMs=(tick[9]-tick[6])*k;
+        }
         if(log){
             auto& c=layout->hair.counts[s.level];
             std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u draw_ms=%.4f total_ms=%.4f\r\n",
@@ -258,7 +359,7 @@ struct Hair02DX {
         }
         // Only the scalp mesh owns roots. Missing face/pose geometry must
         // neither suppress the whole groom nor reuse a stale collider.
-        report(slot);samples[slot]={};
+        report(slot);retireCapture(slot);samples[slot]={};
         if((parts&7u)!=7u){lastTime=-1;previousLook=0;return false;}
         if(!pending&&slot==uploadSlot){staging.clear();destinations.clear();}
         auto& n=layout->sizes;
@@ -318,12 +419,13 @@ struct Hair02DX {
         previousParts=parts;lastTime=xr.input.time;
         copy(uniforms[slot].Get(),&data,sizeof data);
         samples[slot]={true,level,weather,style,look};
+        if(recording)startCapture(slot,xr,data,look,pose);
         current=data;
         return true;
     }
     FrameData current{};
     void stamp(ID3D12GraphicsCommandList7* l,unsigned slot,unsigned index)const{
-        if(timestamps)l->EndQuery(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+index);
+        if(timed(slot))l->EndQuery(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+index);
     }
     static UINT64 addr(const BufferPtr& u){return u->GetGPUVirtualAddress();}
     void simulate(ID3D12GraphicsCommandList7* l,ID3D12Resource* vertices,unsigned slot){
@@ -430,7 +532,13 @@ struct Hair02DX {
         order(l,nullptr);
         dispatch(cull,data.counts.z);
         stamp(l,slot,6);
-        if(timestamps){
+        if(capture[slot].session){
+            copyCapture(l,slot);
+            stamp(l,slot,9);
+            if(timestamps)l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,
+                stampCount*slot+9,1,times[slot].Get(),9*sizeof(UINT64));
+        }
+        if(timed(slot)){
             l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot,7,times[slot].Get(),0);
             transition(l,contacts.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
             l->CopyBufferRegion(times[slot].Get(),stampCount*sizeof(UINT64),contacts.Get(),0,eventCount*sizeof(UINT));
@@ -464,7 +572,7 @@ struct Hair02DX {
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         stamp(l,slot,8);
-        if(timestamps)l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+7,2,times[slot].Get(),7*sizeof(UINT64));
+        if(timed(slot))l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+7,2,times[slot].Get(),7*sizeof(UINT64));
     }
 };
 }

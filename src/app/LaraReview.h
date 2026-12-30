@@ -350,6 +350,7 @@ struct Controls {
         using Hair02::Page;
         using Hair02::Axis;
         const auto e=gamepad.read(pad.wButtons);
+        if(e.telemetry)++Hair02::telemetryEdges;
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
             Hair02::reset=true;

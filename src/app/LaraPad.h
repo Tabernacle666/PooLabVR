@@ -12,7 +12,7 @@ struct LaraPad {
     struct Event {
         Page page;
         int lr=0,ud=0;
-        bool show=false,mode=false,drop=false,jump=false,reset=false,wind=false,rain=false;
+        bool show=false,mode=false,drop=false,jump=false,reset=false,wind=false,rain=false,telemetry=false;
     };
     void disconnect(){previous=0;chord=false;}
     Event read(unsigned keys){
@@ -43,6 +43,7 @@ struct LaraPad {
             e.ud=int(bool(pressed&XINPUT_GAMEPAD_DPAD_UP))-int(bool(pressed&XINPUT_GAMEPAD_DPAD_DOWN));
             e.show|=e.lr!=0||e.ud!=0;
         }
+        e.telemetry=(pressed&XINPUT_GAMEPAD_Y)!=0;
         e.jump=(pressed&XINPUT_GAMEPAD_A)!=0;
         e.mode=(pressed&XINPUT_GAMEPAD_START)!=0;
         e.drop=(pressed&XINPUT_GAMEPAD_LEFT_THUMB)!=0;
