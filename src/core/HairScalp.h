@@ -35,6 +35,57 @@ struct Scalp {
     std::vector<Root> guides,roots;
     std::vector<float> reach;
     std::vector<std::vector<unsigned>> adjacent;
+    // Support planes of the head in a rigid frame obtained from four scalp
+    // landmarks. The six cube faces share their edge samples. The spacing
+    // follows the existing crown ring, one quadrant per face.
+    static constexpr unsigned headGrid=ring/4+1;
+    using Plane=std::array<float,4>;
+    std::vector<V> headPoints;
+    std::vector<Plane> headMap;
+    V headCenter{},headX{},headY{},headZ{};
+    void headFrame(const std::vector<V>& p){
+        auto unit=[](V v){return v*(1/norm(v));};
+        headCenter=(p[left]+p[right])*.5;
+        headX=unit(p[right]-p[left]);
+        headY=unit(cross(p[rear]-p[front],headX));
+        headZ=cross(headX,headY);
+    }
+    void buildHead(){
+        auto dot=[](V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+        double radius=0;
+        for(auto& p:headPoints){
+            V v=p-headCenter;
+            p={dot(v,headX),dot(v,headY),dot(v,headZ)};
+            radius=std::max(radius,norm(p));
+        }
+        if(!(radius>0))throw std::runtime_error("Empty head surface");
+        std::vector<V> rays;
+        std::vector<double> support;
+        for(unsigned face=0;face<6;face++)for(unsigned y=0;y<headGrid;y++)for(unsigned x=0;x<headGrid;x++){
+            double a=face%2?-1.:1.,b=2.*x/(headGrid-1)-1,c=2.*y/(headGrid-1)-1;
+            V v=face<2?V{a,b,c}:face<4?V{c,a,b}:V{b,c,a};
+            v=v*(1/norm(v));
+            double distance=0;
+            for(auto p:headPoints)distance=std::max(distance,dot(p,v));
+            rays.push_back(v);support.push_back(distance);
+        }
+        // For each radial direction find the first supporting plane reached
+        // from inside. Any convex blend of the resulting inequalities still
+        // encloses every input vertex, including across gaps in the eyelids.
+        headMap.clear();
+        headMap.push_back({float(headGrid),float(radius),0,0});
+        for(auto ray:rays){
+            size_t best=0;
+            double slope=0;
+            for(size_t j=0;j<rays.size();j++){
+                double d=dot(ray,rays[j]);
+                if(d>slope*support[j]){best=j;slope=d/support[j];}
+            }
+            V n=rays[best];
+            headMap.push_back({float(n.x),float(n.y),float(n.z),float(support[best])});
+        }
+        std::vector<V>().swap(headPoints);
+    }
     void crown(const std::vector<V>& points){
         for(unsigned k=0;k<ring;k++)rim[k]=points.at(start+k);
         axisZ=(rim[ring/4].z+rim[3*ring/4].z)*.5;
@@ -74,6 +125,7 @@ struct Scalp {
             if(heights[front]<=0||p[i].z<p[front].z)front=i;
             if(heights[rear]<=0||p[i].z>p[rear].z)rear=i;
         }
+        headFrame(p);
         for(size_t i=0;i<indices.size();i+=3){
             auto a=indices[i],b=indices[i+1],c=indices[i+2];
             if(find(a)!=component&&find(b)!=component&&find(c)!=component)continue;

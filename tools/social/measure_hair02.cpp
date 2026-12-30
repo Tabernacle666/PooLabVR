@@ -4,12 +4,17 @@
 #include <iomanip>
 #include <cstring>
 #include <numbers>
+#include <limits>
 using namespace OASIS::Hair02;
 int main(int argc,char** argv){
     std::string dir=argc>1?argv[1]:"art/social";
     Scalp hair;
     constexpr float metric=1.6002f/(1.806f-.0159375f);
     std::vector<V> skin;
+    std::ifstream rig(dir+"/Lara17.rig",std::ios::binary);
+    rig.exceptions(std::ios::failbit|std::ios::badbit);
+    rig.ignore(sizeof(uint32_t)+9*21*3*sizeof(float)); // magic and joint anchors
+    unsigned eyes=0;
     for(const auto* ext:{".bin",".face"}){
         std::ifstream f(dir+"/Lara17"+ext,std::ios::binary);
         f.exceptions(std::ios::failbit|std::ios::badbit);
@@ -31,9 +36,38 @@ int main(int argc,char** argv){
                 hair.tip=std::min_element(points.begin(),points.end(),[](V a,V b){return a.y<b.y;})->y;
             }
             if(group==0&&rgb==0x5679b8u){skin=points;hair.measure(skin,indices,0);}
+            uint32_t count=0;
+            rig.read(reinterpret_cast<char*>(&count),4);
+            if(count!=v)return 7;
+            bool eye=group==0&&rgb==0xd0dae0u;
+            if(eye)eyes++;
+            for(auto p:points){
+                unsigned char channels[8];
+                rig.read(reinterpret_cast<char*>(channels),8);
+                if(eye||((group==0||group==2)&&rgb==0x5679b8u&&channels[0]==3))
+                    hair.headPoints.push_back(p);
+            }
             int poses[]={1,9,21,1};f.ignore((poses[group&3]-1)*v*9);
         }
     }
+    if(eyes!=2)return 8;
+    auto cloud=hair.headPoints;
+    hair.buildHead();
+    if(hair.headMap.size()!=1+6*Scalp::headGrid*Scalp::headGrid)return 9;
+    // Any bilinear lookup is a nonnegative combination of these planes.
+    // Check all source points, including both eyeballs, against each one.
+    double outside=0;
+    for(size_t i=1;i<hair.headMap.size();i++){
+        auto q=hair.headMap[i];
+        if(!(q[3]>0))return 10;
+        V n=hair.headX*q[0]+hair.headY*q[1]+hair.headZ*q[2];
+        for(auto point:cloud){
+            V d=point-hair.headCenter;
+            outside=std::max(outside,d.x*n.x+d.y*n.y+d.z*n.z-q[3]);
+        }
+    }
+    std::cout<<cloud.size()<<" head samples, "<<hair.headMap.size()-1<<" planes, max outside "<<outside<<" m\n";
+    if(outside>std::numeric_limits<float>::epsilon()*hair.headMap[0][1])return 11;
     hair.populate(skin,0);
     std::cout<<std::fixed<<std::setprecision(6);
     unsigned totals[3]{};double area=0;

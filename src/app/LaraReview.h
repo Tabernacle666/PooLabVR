@@ -141,6 +141,15 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     }
                 }
             }
+            // Include the eye meshes as well as the skin. Ignore the inside
+            // of the mouth, old hairstyles, and clothing when enclosing the head.
+            if(!j&&!kit&&(rgb==0xe0dad0||((group==0||group==2)&&rgb==0xb87956))){
+                for(unsigned k=0;k<nv;k++){
+                    if(rgb!=0xe0dad0&&skin[k].joints.x!=3)continue;
+                    int16_t v[3];std::memcpy(v,data.data()+9*k,6);
+                    hair->hair.headPoints.push_back({v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f});
+                }
+            }
             if(retired)continue;
             MeshRange r{};
             r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
@@ -237,6 +246,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     check(!parts.empty());m.skin.resize(m.vertices.size());
     for(auto region:hair->body)check(region.variants>0);
     check(!hair->hair.guides.empty());
+    hair->hair.buildHead();
     Hair02::model=std::move(hair);
 }
 
