@@ -164,6 +164,9 @@ function(shader source entry profile)
     if(source STREQUAL "scene.hlsl" OR source STREQUAL "compute.hlsl" OR source STREQUAL "camera_occlusion.hlsl")
         list(APPEND shader_deps shaders/camera_visibility.hlsli)
     endif()
+    if(source STREQUAL "hair02.hlsl")
+        list(APPEND shader_deps shaders/garment.hlsli)
+    endif()
     if(source STREQUAL "forest_ray_spom.hlsl")
         list(APPEND shader_deps shaders/forest_ray.hlsl)
     endif()
@@ -281,8 +284,16 @@ shader(scene.hlsl DepthMeshMain ms_6_6 64)
 shader(scene.hlsl DepthSeedMain ms_6_6 64)
 shader(scene.hlsl CameraSolarDepthPixel ps_6_6 64)
 shader(scene.hlsl CameraSolarSeedPixel ps_6_6 64)
+shader(hair02.hlsl PredictSkin cs_6_6)
+shader(hair02.hlsl Dress cs_6_6)
+shader(hair02.hlsl Textile cs_6_6)
+shader(hair02.hlsl TextileContact cs_6_6)
+shader(hair02.hlsl TextilePairs cs_6_6)
+shader(hair02.hlsl ApplyLoads cs_6_6)
+shader(hair02.hlsl TextileNormals cs_6_6)
 shader(hair02.hlsl HairFaces cs_6_6)
 shader(hair02.hlsl HairParents cs_6_6)
+shader(hair02.hlsl FibreContacts cs_6_6)
 shader(hair02.hlsl HairSolve cs_6_6)
 shader(hair02.hlsl HairVS vs_6_6)
 shader(hair02.hlsl HairPS ps_6_6)
@@ -349,6 +360,8 @@ set(OASIS_PIPELINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsSetup.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsDomains.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsRender.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GarmentData.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/Wardrobe.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/Hair02DX.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/HairScene.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/HairScalp.h"

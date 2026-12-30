@@ -11,11 +11,12 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara17.bin' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.rig'))) { throw 'Missing art/social/Lara17.rig' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.face'))) { throw 'Missing art/social/Lara17.face' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.xpbd'))) { throw 'Missing art/social/Lara17.xpbd' }
         Write-Host 'Lara 17 | A saute, Start cycle pause / marche / ragdoll. L3 relache, R3 vol. X et Y sur Quest uniquement.'
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
         Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, tenue / souffle (2), bouche / sourcils, vent / pluie, pose / limites.'
-        Write-Host 'Tenue | Cotton Legacy / Cotton 01 XPBD / Cotton 02 BW. Croix gauche-droite pour comparer.'
+        Write-Host 'Tenue | Cotton Legacy / Contour XPBD / Bandeau XPBD / Camisole XPBD. Croix gauche-droite pour comparer.'
         Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette pince, poignee tient.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
@@ -26,7 +27,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         $peakAfter = @{}
         $culture = [Globalization.CultureInfo]::InvariantCulture
         foreach ($line in [System.IO.File]::ReadLines($env:OASIS_SOCIAL_GPU_LOG)) {
-            if ($line -match '^xpbd .*roots=(\d+) .*style=(\d+) weather=(\d+) cotton=(\d+) cloth_cpu_ms=([0-9.]+) .*total_ms=([0-9.]+)') {
+            if ($line -match '^xpbd .*roots=(\d+) .*style=(\d+) weather=(\d+) cotton=(\d+) .*cloth_gpu_ms=([0-9.]+) .*total_ms=([0-9.]+)') {
                 $key = "roots=$($Matches[1]) style=$($Matches[2]) weather=$($Matches[3]) cotton=$($Matches[4])"
                 if (!$samples.ContainsKey($key)) { $samples[$key]=[System.Collections.Generic.List[double]]::new() }
                 if (!$clothTimes.ContainsKey($key)) { $clothTimes[$key]=[System.Collections.Generic.List[double]]::new() }
@@ -41,9 +42,9 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         foreach ($name in $samples.Keys) {
             $a=$samples[$name]
             $a.Sort()
-            $cpu=$clothTimes[$name]
-            $cpu.Sort()
-            Write-Host ("Hair02 {0} Cotton CPU ms median={1:F3} p95={2:F3}" -f $name,$cpu[[math]::Ceiling($cpu.Count/2)-1],$cpu[[math]::Ceiling($cpu.Count*0.95)-1])
+            $gpuCloth=$clothTimes[$name]
+            $gpuCloth.Sort()
+            Write-Host ("Hair02 {0} Textile GPU ms median={1:F3} p95={2:F3}" -f $name,$gpuCloth[[math]::Ceiling($gpuCloth.Count/2)-1],$gpuCloth[[math]::Ceiling($gpuCloth.Count*0.95)-1])
             Write-Host ("Hair02 {0} n={1} GPU ms median={2:F3} p95={3:F3} max={4:F3}" -f $name,$a.Count,$a[[math]::Ceiling($a.Count/2)-1],$a[[math]::Ceiling($a.Count*0.95)-1],$a[$a.Count-1])
             if ($peakAfter.ContainsKey($name)) {
                 Write-Host ("Hair02 {0} max segment error mm before={1:F6} after={2:F6}" -f $name,$peakBefore[$name],$peakAfter[$name])

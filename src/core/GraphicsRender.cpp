@@ -1384,11 +1384,25 @@ float Halton(uint32_t index,uint32_t base){
             timeGpuPass(list,GraphQueue::Direct,pass,end);
         };
 
+        bool simulateLara=false;
         if(coreSceneWork&&!f.deformationWork.Empty()){
-            auto deformNode=frameGraph.AddPass("Deform",GraphQueue::Compute,15,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+            if(Hair02::model&&f.dynamicVertices){
+                if(!hair02){
+                    hair02=std::make_shared<Hair02DX>();
+                    hair02->init(device.Get(),direct.queue.Get(),[this](const wchar_t* id){return Shader(id);},
+                                 viewCount,MsaaSamples,frameSlot);
+                }
+                simulateLara=hair02->prepare(f,meshes,xr,frameSlot);
+            }
+            auto deformNode=frameGraph.AddPass("Deform",simulateLara?GraphQueue::Direct:GraphQueue::Compute,15,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
                 Bind(l,f,false);l->SetComputeRoot32BitConstants(1,4,params,0);
                 l->SetPipelineState(deformPSO.Get());
                 for(uint32_t dynamicIndex:f.deformationWork.Active()){uint32_t mesh=dynamicMeshes[dynamicIndex];l->SetComputeRoot32BitConstant(1,mesh,2);l->Dispatch((meshes.ranges[mesh].vertexCount+63)/64,1,1);}
+                if(simulateLara){
+                    BBarrier(l,f.dynamicVertices.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+                    hair02->simulate(l,f.dynamicVertices.Get(),frameSlot);
+                    Bind(l,f,false);l->SetComputeRoot32BitConstants(1,4,params,0);
+                }
                 BBarrier(l,f.dynamicVertices.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
                 l->SetPipelineState(deformBoundsPSO.Get());
                 for(uint32_t dynamicIndex:f.deformationWork.Active()){uint32_t mesh=dynamicMeshes[dynamicIndex];l->SetComputeRoot32BitConstant(1,mesh,2);l->Dispatch(1,1,1);}
@@ -2405,11 +2419,9 @@ float Halton(uint32_t index,uint32_t base){
                     }
                     // Depth-writing fibres must follow all opaque batches and
                     // precede transparent panels. Restore the scene root bindings.
-                    if(Hair02::model&&f.dynamicVertices){
+                    if(simulateLara){
                         bindVrs(l,true);
-                        if(!hair02)hair02=std::make_shared<Hair02DX>();
-                        hair02->record(device.Get(),direct.queue.Get(),l,[this](const wchar_t* id){return Shader(id);},
-                            viewCount,MsaaSamples,f,meshes,xr,frameSlot,targets[0],depthHandle);
+                        hair02->render(l,f.dynamicVertices.Get(),frameSlot,targets[0],depthHandle);
                         Bind(l,f,true);
                         l->SetGraphicsRoot32BitConstants(1,4,params,0);
                         l->SetGraphicsRoot32BitConstant(1,0,4);
@@ -2428,7 +2440,7 @@ float Halton(uint32_t index,uint32_t base){
                     }
                     timeDirectPass(l,DirectGpuPass::OpaqueTail,true);
                 });
-            const bool drawHair=Hair02::model&&f.dynamicVertices;
+            const bool drawHair=simulateLara;
             if(drawHair)useBuffer(opaqueTailNode,f.dynamicVertices.Get(),GraphMode::Read,
                 D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                 D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);

@@ -1,20 +1,26 @@
 #pragma once
 #include "HairScalp.h"
+#include "Wardrobe.h"
 #include <atomic>
 #include <bit>
 #include <memory>
 namespace OASIS::Hair02 {
 struct Triangle { uint32_t a,b,c,part; };
-struct Item { Triangle triangle; V center; };
+struct Item { Triangle triangle; V center; double area{}; };
 struct Region { uint32_t mesh=0,variants=0; };
 struct Layout {
     Scalp hair;
+    float mass{};
     std::vector<Item> items;
-    Region body[3]{},fabric[2]{};
+    Region body[3]{};
+    std::array<unsigned,3> sizes{};
+    Wardrobe wardrobe;
     void add(uint32_t part,const std::vector<V>& points,const std::vector<uint16_t>& indices){
+        sizes[part]=unsigned(points.size());
         for(size_t i=0;i<indices.size();i+=3){
             unsigned a=indices[i],b=indices[i+1],c=indices[i+2];
-            items.push_back({{a,b,c,part},(points[a]+points[b]+points[c])*(1./3)});
+            items.push_back({{a,b,c,part},(points[a]+points[b]+points[c])*(1./3),
+                norm(cross(points[b]-points[a],points[c]-points[a]))/2});
         }
     }
 };
@@ -23,9 +29,6 @@ inline std::shared_ptr<Layout> model;
 struct Slab {float x,y,z,width,height,depth;};
 inline constexpr Slab street{0,.04f,0,80,.08f,80},pad{0,.12f,5.4f,10,.08f,5};
 inline constexpr double maxFrameTime=.05; // same clock as Review::Controls
-// Pair the method with its elapsed CPU time for delayed GPU diagnostics.
-struct OutfitSample {unsigned method;float milliseconds;};
-inline std::atomic<OutfitSample> outfit{OutfitSample{}};
 inline std::atomic_bool reset{false};
 inline std::atomic_uint density{1};
 inline std::atomic_uint lengthMode{1};

@@ -19,6 +19,7 @@ inline constexpr int parent[]={-1,0,1,2,0,4,5,1,7,8,0,10,11,1,13,14,3,16,17,18,1
 inline constexpr const char* names[]={"pelvis","chest","neck","head","thigh.L","shin.L","foot.L","arm.L","forearm.L","hand.L","thigh.R","shin.R","foot.R","arm.R","forearm.R","hand.R","braid1","braid2","braid3","braid4","braid5"};
 inline Vec anchors[9][countBones];
 struct Grip {bool down=false;Vec p{0,0,0};btQuaternion q{0,0,0,1};bool pinch=false;};
+inline constexpr float segmentMass[]={10,16,1.2f,4.6f,6,3,1,1.9f,1.35f,.5f,6,3,1,1.9f,1.35f,.5f,.15f,.14f,.13f,.12f,.10f};
 class Puppet {
     btDefaultCollisionConfiguration config;
     btCollisionDispatcher dispatcher{&config};
@@ -102,7 +103,7 @@ public:
         world.setGravity({0,-9.81f,0});
         world.getSolverInfo().m_numIterations=32;
         const float widths[]={.107f,.118f,.043f,.094f,.075f,.054f,.054f,.045f,.037f,.035f,.075f,.054f,.054f,.045f,.037f,.035f,.018f,.017f,.016f,.015f,.013f};
-        const float mass[]={10,16,1.2f,4.6f,6,3,1,1.9f,1.35f,.5f,6,3,1,1.9f,1.35f,.5f,.15f,.14f,.13f,.12f,.10f};
+
         std::array<Tr,countBones> rest;
         for(int i=0;i<countBones;i++){
             Vec a=anchors[pose][i],z=end(pose,i);
@@ -112,7 +113,7 @@ public:
             if(i==1)center.setZ(center.z()-metric*.03f);
             rest[i]=Tr(shortestArcQuat(Vec(0,1,0),axis(0,i)),center);
             bind[i]=Tr(shortestArcQuat(axis(0,i),axis(pose,i))*rest[i].getRotation(),center);
-            add(new btCapsuleShape((widths[i]*metric),2*half[i]),bind[i],mass[i]);
+            add(new btCapsuleShape((widths[i]*metric),2*half[i]),bind[i],segmentMass[i]);
             if(i==0)continue;
             const int j=parent[i];
             auto frame=[&](int k){return Tr(rest[k].getRotation().inverse(),bind[k].invXform(a+base(pose)));};

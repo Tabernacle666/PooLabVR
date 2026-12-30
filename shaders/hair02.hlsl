@@ -1,26 +1,47 @@
+// All positions are in metres, time in seconds. Triangles use per-vertex
+// histories (including rotation and strain), never centroid velocities.
 struct RootH { uint3 v; uint guide; float u,w,diameter,drop; };
 struct SkinH {float3 p,n;float2 uv,uv1;};
-struct TriH {float4 a,b,c,move;};
+struct TriH {float4 a,b,c,oldA,oldB,oldC;};
 struct NodeH {float3 p;uint contact;float3 velocity;float load;};
 struct BoxH {float4 lo,hi;};
-StructuredBuffer<SkinH> skinH:register(t0);
+struct Pattern {uint4 bind;float3 offset;float w;float3 initial;float radius;};
+struct Row {uint4 ids;float4 u,v;};
+struct Particle {float3 p;float w;float3 v;float radius;float3 old;float spare;};
+struct Patch {float mass,k,damping;uint part;};
+StructuredBuffer<SkinH> rendered:register(t0);
 StructuredBuffer<float3> handsH:register(t1);
 StructuredBuffer<uint4> sourceH:register(t2);
 StructuredBuffer<RootH> guidesH:register(t3);
 StructuredBuffer<RootH> rootsH:register(t4);
 StructuredBuffer<NodeH> stateH:register(t5);
+StructuredBuffer<Pattern> pattern:register(t6);
+StructuredBuffer<Row> rows:register(t7);
+StructuredBuffer<uint> batches:register(t8);
+StructuredBuffer<Patch> patches:register(t9);
+StructuredBuffer<uint> adjacency:register(t10);
+StructuredBuffer<uint3> population:register(t11);
+StructuredBuffer<uint4> clothFaces:register(t12);
 RWStructuredBuffer<BoxH> boxH:register(u0);
 RWStructuredBuffer<TriH> triH:register(u1);
 RWStructuredBuffer<NodeH> storeH:register(u2);
 RWStructuredBuffer<uint> eventsH:register(u3);
+RWStructuredBuffer<SkinH> skinH:register(u4);
+RWStructuredBuffer<Particle> cloth:register(u5);
+RWStructuredBuffer<uint> reaction:register(u6);
+RWStructuredBuffer<Particle> body:register(u7);
 cbuffer FrameH:register(b0){
     row_major float4x4 vpH[4],gloveH[2];
     float4 eyeH[4],positionH,extentH;
     uint4 firstH,configH,countsH,landmarksH;
     float4 physicsH,padBoundsH,groundH;
-    uint4 fabricH;
+    uint4 fabricH; // render offset, particle count, first bottom node, steps
+    uint4 bases; // first compact vertex for each skin part, skin count
+    uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
+    float4 tensor; // C11,C12,C22,C33
 };
-cbuffer LayerH:register(b1){uint layerH;}
+cbuffer Pass:register(b1){uint layerH,passH;}
+#define HAIR_POINTS 38
 float3 unitH(float3 v,float3 fallback){
     float d=dot(v,v);return d>0?v*rsqrt(d):fallback;
 }
@@ -28,142 +49,288 @@ float3 rootH(RootH r){
     float3 a=skinH[r.v.x].p;
     return positionH.xyz+a+(skinH[r.v.y].p-a)*r.u+(skinH[r.v.z].p-a)*r.w;
 }
-float3 surfaceH(uint k,uint part){
-    if(part<3)return skinH[k+firstH[part]].p+positionH.xyz;
-    if(part>=5)return skinH[k+fabricH[part-5]].p+positionH.xyz;
-    return mul(float4(handsH[k],1),gloveH[part-3]).xyz;
-}
-[numthreads(64,1,1)]
-void HairFaces(uint3 id:SV_DispatchThreadID){
-    uint k=id.x;if(k<9)eventsH[k]=0;
-    if(k>=countsH.x)return;
-    // Sweep in a translating frame anchored to the scalp. The initial pose
-    // has no history. Slot zero is unused by the binary tree (root at one).
-    float3 drift=0;
-    if(configH.x==0)drift=rootH(guidesH[0])-storeH[0].p;
-    if(k==0){BoxH motion;motion.lo=motion.hi=float4(drift,0);boxH[0]=motion;}
-    BoxH b;b.lo=3.402823466e+38F;b.hi=-b.lo;
-    if(k<countsH.y){
-        uint4 src=sourceH[k];
-        uint bit=1u<<src.w;
-        if((firstH.w&bit)!=0){
-            TriH t;
-            t.a=float4(surfaceH(src.x,src.w),src.w);t.b=float4(surfaceH(src.y,src.w),0);
-            t.c=float4(surfaceH(src.z,src.w),0);
-            t.move=0;
-            if(configH.x==0&&(configH.y&bit)!=0){
-                TriH old=triH[k];
-                t.move=((t.a-old.a)+(t.b-old.b)+(t.c-old.c))/3;
-            }
-            triH[k]=t;
-            // Use exactly the centroid displacement used by the narrow phase.
-            float4 relative=float4(drift-t.move.xyz,0);
-            b.lo=min(t.a,min(t.b,t.c))+min(relative,0);
-            b.hi=max(t.a,max(t.b,t.c))+max(relative,0);
-        }
-    }
-    boxH[countsH.x+k]=b;
-}
-[numthreads(64,1,1)]
-void HairParents(uint3 id:SV_DispatchThreadID){
-    if(id.x>=layerH)return;
-    uint k=id.x+layerH;
-    BoxH a=boxH[k*2],b=boxH[k*2+1];
-    a.lo=min(a.lo,b.lo);a.hi=max(a.hi,b.hi);boxH[k]=a;
-}
-uint nextH(uint k){
-    uint climb=firstbitlow(~k);
-    uint parent=k>>climb;
-    return parent==0?0u:parent+1u;
-}
-bool insideH(float3 p,float3 a,float3 b,float3 c,float3 n){
-    return dot(cross(b-a,p-a),n)>=0&&dot(cross(c-b,p-b),n)>=0&&dot(cross(a-c,p-c),n)>=0;
+float3 drawnRoot(RootH r){
+    float3 a=rendered[r.v.x].p;
+    return positionH.xyz+a+(rendered[r.v.y].p-a)*r.u+(rendered[r.v.z].p-a)*r.w;
 }
 float floorH(float3 x){
     if(all(abs(x.xz-padBoundsH.xy)<=padBoundsH.zw))return groundH.x;
     return all(abs(x.xz)<=groundH.zw)?groundH.y:-3.402823466e+38F;
 }
-struct ContactH {float3 n,move;float push;uint eventId;};
-ContactH collideH(float3 past,float3 from,float3 x,float radius){
-    ContactH h=(ContactH)0;
-    // Prefer time of entry to depth behind an infinite plane. A segment test
-    // catches crossings between samples when the point itself has not crossed.
-    float first=2;
-    float3 start=past+boxH[0].lo.xyz;
-    float3 lo=min(start,min(from,x))-radius,hi=max(start,max(from,x))+radius;
+float hCloth(){return extentH.z/fabricH.w;}
+uint skinIndex(uint i){uint part=patches[i].part;return firstH[part]+i-bases[part];}
+float3 posed(uint i){return skinH[skinIndex(i)].p+positionH.xyz;}
+void clearForce(uint i){[unroll]for(uint q=0;q<3;q++)reaction[3*i+q]=0;}
+// Float CAS avoids a world-unit quantization constant for hair impulses.
+// Contact writes are gathered only after a UAV barrier.
+void addForce(uint i,float3 impulse){
+    [unroll]for(uint q=0;q<3;q++){
+        uint k=3*i+q,old=0,seen;
+        [allow_uav_condition]do{
+            InterlockedCompareExchange(reaction[k],old,asuint(asfloat(old)+impulse[q]),seen);
+            if(old==seen)break;
+            old=seen;
+        }while(true);
+    }
+}
+float3 forceAt(uint i){return asfloat(uint3(reaction[3*i],reaction[3*i+1],reaction[3*i+2]));}
+[numthreads(64,1,1)]
+void PredictSkin(uint i:SV_DispatchThreadID){
+    if(i<12)eventsH[i]=0;
+    if(i>=bases.w)return;
+    clearForce(i);
+    Patch m=patches[i];
+    Particle b=(Particle)0;
+    float dt=extentH.z;
+    float3 target=posed(i);
+    b.old=target;
+    if(!clothTree.w)b=body[i];
+    // Local Kelvin-Voigt deformation relative to prescribed animation.
+    // Eliminate the implicit skin spring in the effective contact mass.
+    if(dt>0&&m.mass>0){
+        b.w=rcp(m.mass+dt*(m.damping+dt*m.k));
+        b.v=(m.mass*b.v-dt*m.k*b.p)*b.w;
+        b.p+=dt*b.v;
+    }else b.w=0;
+    body[i]=b;
+}
+[numthreads(64,1,1)]
+void Dress(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y)return;
+    clearForce(bases.w+i);
+    reaction[3*(bases.w+fabricH.y)+i]=0;
+    Particle p=(Particle)0;
+    if(clothTree.z){
+        Pattern cut=pattern[i];
+        uint3 v=cut.bind.xyz+bases[cut.bind.w];
+        float3 a=posed(v.x),b=posed(v.y),c=posed(v.z);
+        float3 axis=unitH(b-a,float3(1,0,0));
+        float3 n=unitH(cross(axis,c-a),float3(0,0,1));
+        p.p=a+axis*cut.offset.x+cross(n,axis)*cut.offset.y+n*cut.offset.z;
+        p.w=cut.w;p.radius=cut.radius;
+    }else p=cloth[i];
+    p.old=p.p;
+    cloth[i]=p;
+}
+float3 atH(uint index,uint part){
+    if(part<3){uint i=index+bases[part];return posed(i)+body[i].p;}
+    if(part==5)return cloth[index].p;
+    return mul(float4(handsH[index],1),gloveH[part-3]).xyz;
+}
+float3 priorH(uint i,uint part,float3 now,float3 last){
+    if(part<3)return body[i+bases[part]].old;
+    if(part==5)return cloth[i].old;
+    return (configH.y&(1u<<part))&& !clothTree.w?last:now;
+}
+[numthreads(64,1,1)]
+void HairFaces(uint k:SV_DispatchThreadID){
+    bool textile=passH!=0;
+    uint size=textile?clothTree.x:countsH.x;
+    if(k>=size)return;
+    BoxH b;b.lo=3.402823466e+38F;b.hi=-b.lo;
+    if(k<(textile?clothTree.y:countsH.y)){
+        uint4 src;
+        if(textile)src=clothFaces[k];else src=sourceH[k];
+        uint s=src.w,index=k+(textile?countsH.y:0);
+        if((firstH.w&(1u<<s))!=0){
+            TriH t=(TriH)0,old=(TriH)0;
+            if(s>=3&&s<5&&(configH.y&(1u<<s))&&!clothTree.w)old=triH[index];
+            t.a=float4(atH(src.x,s),s);t.b=float4(atH(src.y,s),0);t.c=float4(atH(src.z,s),0);
+            t.oldA.xyz=priorH(src.x,s,t.a.xyz,old.a.xyz);
+            t.oldB.xyz=priorH(src.y,s,t.b.xyz,old.b.xyz);
+            t.oldC.xyz=priorH(src.z,s,t.c.xyz,old.c.xyz);
+            float pad=0;
+            if(textile)pad=max(cloth[src.x].radius,max(cloth[src.y].radius,cloth[src.z].radius));
+            t.b.w=pad;
+            triH[index]=t;
+            b.lo.xyz=min(min(t.a.xyz,min(t.b.xyz,t.c.xyz)),min(t.oldA.xyz,min(t.oldB.xyz,t.oldC.xyz)))-pad;
+            b.hi.xyz=max(max(t.a.xyz,max(t.b.xyz,t.c.xyz)),max(t.oldA.xyz,max(t.oldB.xyz,t.oldC.xyz)))+pad;
+        }
+    }
+    boxH[(textile?2*countsH.x:0)+size+k]=b;
+}
+[numthreads(64,1,1)]
+void HairParents(uint i:SV_DispatchThreadID){
+    if(i>=layerH)return;
+    uint k=i+layerH,base=passH?2*countsH.x:0;
+    BoxH a=boxH[base+k*2],b=boxH[base+k*2+1];
+    a.lo=min(a.lo,b.lo);a.hi=max(a.hi,b.hi);boxH[base+k]=a;
+}
+uint nextH(uint k){
+    uint parent=k>>firstbitlow(~k);
+    return parent==0?0u:parent+1u;
+}
+struct Hit {
+    float3 n,move,bary;
+    uint3 ids;
+    float depth,w;
+    uint part;
+};
+struct Contacts {Hit skin,glove,fabric;};
+float3 barycentric(float3 q,float3 a,float3 b,float3 c,float3 crossN){
+    float3 d=crossN/dot(crossN,crossN);
+    float u=dot(cross(q-a,c-a),d),v=dot(cross(b-a,q-a),d);
+    return float3(1-u-v,u,v);
+}
+float3 edgeBary(float3 p,float3 a,float3 b,float3 ba,float3 bb){
+    float3 edge=b-a;
+    return lerp(ba,bb,saturate(dot(p-a,edge)/dot(edge,edge)));
+}
+void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
+               float radius,float2 time,uint self){
+    uint part=src.w;
+    bool pair=part==5&&self!=~0u;
+    if(pair){
+        if(any(src.xyz==self))return;
+        // Exclude the one-ring: a folded binding must not repel its own seam.
+        [loop]for(uint j=adjacency[self];j<adjacency[self+1];j+=2)
+            if(any(src.xyz==adjacency[j]))return;
+    }
+    float3 a=lerp(t.oldA.xyz,t.a.xyz,time.y),b=lerp(t.oldB.xyz,t.b.xyz,time.y),c=lerp(t.oldC.xyz,t.c.xyz,time.y);
+    float3 u=lerp(t.oldA.xyz,t.a.xyz,time.x),v=lerp(t.oldB.xyz,t.b.xyz,time.x),w=lerp(t.oldC.xyz,t.c.xyz,time.x);
+    float3 N=cross(b-a,c-a),M=cross(v-u,w-u);
+    if(!any(N)||!any(M))return;
+    float3 n=normalize(N);
+    float old=dot(prev-u,normalize(M));
+    // Local triangles can rotate through one another between samples. For
+    // self-contact choose the closest side now, never an infinite old plane.
+    if(pair)old=dot(x-a,n);
+    if(part>=3&&old<0){old=-old;n=-n;}
+    float gap=radius+t.b.w;
+    float dist=dot(x-a,n),depth=gap-dist;
+    if(depth<=0)return;
+    // Closest surface point, or a crossing of a moving face during the step.
+    float3 bc=barycentric(x,a,b,c,N);
+    if(any(bc<0)){
+        float3 probe=from;
+        float side=dot(probe-a,n);
+        if(old>=0&&old>dist){
+            float3 oldBary=barycentric(prev,u,v,w,M);
+            probe=a*oldBary.x+b*oldBary.y+c*oldBary.z+n*old;
+            side=old;
+        }
+        if(!pair&&side>=0&&side>dist)bc=barycentric(lerp(probe,x,saturate((side-gap)/(side-dist))),a,b,c,N);
+        if(any(bc<0)){
+            float3 ex=float3(1,0,0),ey=float3(0,1,0),ez=float3(0,0,1);
+            float3 p=edgeBary(x,a,b,ex,ey),q=edgeBary(x,b,c,ey,ez),r=edgeBary(x,c,a,ez,ex);
+            float da=length(x-(p.x*a+p.y*b)),db=length(x-(q.y*b+q.z*c)),dc=length(x-(r.z*c+r.x*a));
+            bc=da<db&&da<dc?p:db<dc?q:r;
+            float3 diff=x-(a*bc.x+b*bc.y+c*bc.z);
+            if(dot(diff,n)<0)return;
+            depth=gap-length(diff);
+            if(depth<=0)return;
+            n=unitH(diff,n);
+        }
+    }
+    if(old<0&&dist< -gap&&dot(from-a,n)<0)return;
+    if(hit.depth>=depth)return;
+    hit.n=n;hit.depth=depth;hit.bary=bc;hit.part=part;
+    hit.move=(a-u)*bc.x+(b-v)*bc.y+(c-w)*bc.z;
+    hit.w=0;
+    if(part<3||part==5){
+        hit.ids=src.xyz+bases[part==5?3:part];
+        float3 inv;
+        if(part==5)inv=float3(cloth[src.x].w,cloth[src.y].w,cloth[src.z].w);
+        else inv=float3(body[hit.ids.x].w,body[hit.ids.y].w,body[hit.ids.z].w);
+        hit.w=dot(bc*bc,inv);
+    }
+}
+// One simultaneous support per surface family, plus the analytic ground.
+void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,float r,float2 time,uint self){
+    uint size=textile?clothTree.x:countsH.x,base=textile?2*countsH.x:0;
+    if(!size)return;
+    float3 lo=min(prev,min(from,x))-r,hi=max(prev,max(from,x))+r;
     uint k=1;
-    [loop]while(k!=0){
-        BoxH b=boxH[k];
-        if(any(hi<b.lo.xyz)||any(lo>b.hi.xyz)){k=nextH(k);continue;}
-        if(k<countsH.x){k*=2;continue;}
-        TriH t=triH[k-countsH.x];k=nextH(k);
-        float3 a=t.a.xyz,d=t.b.xyz,e=t.c.xyz;
-        float3 winding=unitH(cross(d-a,e-a),0);
-        if(!any(winding))continue;
-        float3 move=t.move.xyz;
-        float3 p=past+move;
-        float3 normal=t.a.w>=3&&dot(p-a,winding)<0?-winding:winding;
-        float depth=radius-dot(x-a,normal);
-        if(depth<=0)continue;
-        float oldSide=dot(p-a,normal);
-        float side=dot(from-a,normal);
-        float at=2;
-        if(oldSide>=0){
-            float f=max(oldSide-radius,0);
-            float time=f/(f+depth);
-            if(time<first&&insideH(lerp(p,x,time),a,d,e,winding))at=time;
-        }
-        if(at==2&&side>=0&&first>1){
-            float f=max(side-radius,0);
-            float time=f/(f+depth);
-            if(1+time<first&&insideH(lerp(from,x,time),a,d,e,winding))at=1+time;
-        }
-        if(at<first){
-            first=at;h.push=depth;h.n=normal;h.move=move;h.eventId=t.a.w>=5?8u:t.a.w>=3?1u:0u;
+    [loop]while(k){
+        BoxH box=boxH[base+k];
+        if(any(hi<box.lo.xyz)||any(lo>box.hi.xyz)){k=nextH(k);continue;}
+        if(k<size){k*=2;continue;}
+        uint idx=k-size;k=nextH(k);
+        if(textile){
+            candidate(hits.fabric,triH[countsH.y+idx],clothFaces[idx],prev,from,x,r,time,self);
+        }else{
+            uint4 src=sourceH[idx];
+            if(src.w<3)candidate(hits.skin,triH[idx],src,prev,from,x,r,time,self);
+            else candidate(hits.glove,triH[idx],src,prev,from,x,r,time,self);
         }
     }
-    return h;
 }
-// Multipliers are displacements (the nodes have equal mass), local to this
-// time step. Project the accumulated tangent onto the Coulomb disk. Repeating
-// a sweep cannot spend the same friction impulse again.
-struct ReactionH {float normal;float3 tangent;bool sliding;};
-void supportH(inout float3 p,float3 prev,float3 axis,float3 n,float gap,inout ReactionH r){
-    float pressure=max(0.,r.normal+gap);
-    float3 relative=p-prev;
-    float3 slip=relative-n*dot(relative,n)-r.tangent;
-    float mu=dot(slip,axis)>0?.14:.23;
-    float bound=mu*pressure;
-    float3 friction=-slip;
-    float slip2=dot(slip,slip);
-    r.sliding=slip2>bound*bound;
-    if(r.sliding)friction*=bound*rsqrt(slip2);
-    p+=n*(pressure-r.normal)+(friction-r.tangent);
-    r.normal=pressure;
-    r.tangent=friction;
+// The particle at a textile vertex is shared by every contacting fibre.
+// Split its mass for parallel Jacobi contact solves. The final gather uses
+// the unsplit mass and the sum of the equal-and-opposite impulses.
+RWStructuredBuffer<Hit> clothHit:register(u8);
+uint degreeIndex(uint i){return 3*(bases.w+fabricH.y)+i;}
+float3 predictGuide(NodeH old,float diameter,float rho,float dt){
+    float3 air=(configH.w&1)!=0?float3(0,0,positionH.w):0;
+    float3 rel=old.velocity-float3(0,physicsH.y*dt,0)-air;
+    float drag=2*1.225/(3.14159265*rho*diameter);
+    return old.p+(air+rel/(1+dt*drag*length(rel)))*dt;
 }
-void groundSupportH(inout float3 p,float3 prev,float3 axis,float radius,inout ReactionH r){
-    float gap=floorH(p)+radius-p.y;
-    if(gap>0||r.normal>0)supportH(p,prev,axis,float3(0,1,0),gap,r);
-}
-void recordH(uint id,ReactionH r){
-    InterlockedAdd(eventsH[id],1);
-    InterlockedAdd(eventsH[r.sliding?3:2],1);
-}
-// Closest point on the link sphere on the free side of the contact plane.
-// If the plane is unreachable, keep the link intact and point toward it.
-float3 limitH(float3 parent,float3 target,float ds,float3 n,float3 surface){
-    float3 u=unitH(target-parent,float3(0,-1,0));
-    float h=dot(surface-parent,n);
-    float cosN=dot(u,n);
-    if(ds*cosN<h){
-        float t=clamp(h/ds,-1.,1.);
-        float3 axis=abs(n.y)<abs(n.x)?float3(0,1,0):float3(1,0,0);
-        float3 along=unitH(cross(n,cross(u,n)),unitH(cross(n,axis),float3(0,0,1)));
-        u=n*t+along*sqrt(saturate(1-t*t));
+[numthreads(64,1,1)]
+void FibreContacts(uint i:SV_DispatchThreadID){
+    if(i>=countsH.z*HAIR_POINTS||i%HAIR_POINTS==0)return;
+    uint guide=i/HAIR_POINTS;
+    RootH r=guidesH[guide];
+    float rho=physicsH.z*((configH.w&2)?1.30:1);
+    NodeH old=storeH[i];
+    float3 x=predictGuide(old,r.diameter,rho,extentH.z);
+    float3 from=i%HAIR_POINTS==1?rootH(r):predictGuide(storeH[i-1],r.diameter,rho,extentH.z);
+    Contacts hits=(Contacts)0;
+    if(population[guide][firstbithigh(configH.z)-29])
+        queryH(hits,true,old.p,from,x,r.diameter*.5,float2(0,1),~0u);
+    Hit hit=hits.fabric;
+    if(hit.depth>0){
+        [unroll]for(uint j=0;j<3;j++)InterlockedAdd(reaction[degreeIndex(hit.ids[j]-bases.w)],1);
     }
-    return parent+ds*u;
+    clothHit[i]=hit;
 }
+struct Lambda {float normal;float3 tangent;bool sliding;};
+// XPBD unilateral constraint with a Coulomb disk, Lagrange multipliers in kg m.
+// inv is the particle inverse mass, hit.w is the opposite patch effective inverse mass.
+void support(inout float3 p,float3 before,float3 predicted,float3 axis,float inv,Hit hit,inout Lambda L){
+    if(hit.depth<=0)return;
+    float3 n=hit.n;
+    float denom=inv+hit.w;
+    float depth=hit.depth+dot(predicted-p,n)-hit.w*L.normal;
+    float pressure=max(0.,L.normal+depth/denom);
+    float3 slip=p-before-hit.move;
+    slip-=dot(n,slip)*n;
+    float3 freeSlip=slip-inv*L.tangent;
+    // Published proxies from Hair02, dry cotton/skin and directional fibre/film.
+    float mu=any(axis)?(dot(freeSlip,axis)>0?.14:.23):.91;
+    float3 tangent=-freeSlip/denom;
+    float limit=mu*pressure;
+    L.sliding=dot(tangent,tangent)>limit*limit;
+    if(L.sliding)tangent*=limit/length(tangent);
+    p+=inv*((pressure-L.normal)*n+tangent-L.tangent);
+    L.normal=pressure;L.tangent=tangent;
+}
+// Inelastic impact: separate pre-existing overlap from the momentum
+// exchange. Do not launch a particle with a positional repair velocity.
+void inelastic(inout float3 travel,Hit hit,float inv,inout Lambda L){
+    if(L.normal<=0)return;
+    float separation=dot(travel-hit.move,hit.n)+hit.w*L.normal;
+    float repair=min(L.normal,max(0.,separation)/(inv+hit.w));
+    // Remove the same fraction of tangential impulse to preserve Coulomb.
+    float3 frictionRepair=L.tangent*(repair/L.normal);
+    travel-=inv*(repair*hit.n+frictionRepair);
+    L.normal-=repair;L.tangent-=frictionRepair;
+}
+void transmit(Hit hit,Lambda L,float h,uint eventId){
+    if(L.normal<=0)return;
+    InterlockedAdd(eventsH[eventId],1);
+    InterlockedAdd(eventsH[L.sliding?3:2],1);
+    if(hit.w>0){
+        float3 impulse=-(hit.n*L.normal+L.tangent)/h;
+        [unroll]for(uint j=0;j<3;j++)addForce(hit.ids[j],impulse*hit.bary[j]);
+    }
+}
+Hit floorHit(float3 x,float radius){
+    Hit hit=(Hit)0;
+    hit.n=float3(0,1,0);hit.depth=max(0.,floorH(x)+radius-x.y);
+    return hit;
+}
+#include "garment.hlsli"
 uint packH(float3 v){
     uint3 bits=uint3(round(saturate(v*.5+.5)*1023));
     return bits.x|(bits.y<<10)|(bits.z<<20);
@@ -171,12 +338,10 @@ uint packH(float3 v){
 float3 unpackH(uint packed){
     return (float3(uint3(packed,packed>>10,packed>>20)&1023)/1023)*2-1;
 }
-#define HAIR_POINTS 38
 groupshared float3 positionsH[HAIR_POINTS];
-groupshared uint lastStickH;
-groupshared float3 rootStepH;
-groupshared float3 contactH[HAIR_POINTS];
-groupshared float3 anchorsH[HAIR_POINTS];
+groupshared float4 equations[2][HAIR_POINTS];
+groupshared float3 direction[HAIR_POINTS];
+groupshared float deltaLength[HAIR_POINTS];
 groupshared float3 bendsH[HAIR_POINTS];
 groupshared float lengthsH[HAIR_POINTS];
 [numthreads(HAIR_POINTS,1,1)]
@@ -216,29 +381,39 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         prev=x;
     }else{
         NodeH old=storeH[index];prev=old.p;
-        float3 air=(configH.w&1)!=0?float3(0,0,positionH.w):0;
-        float3 v=old.velocity-float3(0,g*dt,0);
-        float3 rel=v-air;
-        float drag=2*1.225/(3.14159265*rho*diameter);
-        v=air+rel/(1+dt*drag*length(rel));
-        x=prev+v*dt;
+        x=predictGuide(old,diameter,rho,dt);
     }
     // Only the follicle is kinematic. Use the predicted world-space motion
     // of each other point, including during fast rotations of the head.
-    if(j==0){rootStepH=root-prev;lastStickH=0;}
     positionsH[j]=j==0?root:x;
     lengthsH[j]=0;bendsH[j]=0;
     GroupMemoryBarrierWithGroupSync();
-    ContactH block=(ContactH)0;
+    uint strands=population[group.x][firstbithigh(configH.z)-29];
+    float inv=4/(3.14159265*diameter*diameter*ds*rho*max(1u,strands));
+    Contacts hits=(Contacts)0;
     float3 axis=0;
     if(j>0){
         axis=x-positionsH[j-1];
-        block=collideH(prev,positionsH[j-1],x,diameter*.5);
+        if(strands){
+            queryH(hits,false,prev,positionsH[j-1],x,diameter*.5,float2(0,1),~0u);
+            if(fabricH.y&&!configH.x&&dt>0){
+                hits.fabric=clothHit[index];
+                if(hits.fabric.depth>0){
+                    hits.fabric.w=0;
+                    [unroll]for(uint k=0;k<3;k++){
+                        uint v=hits.fabric.ids[k]-bases.w;
+                        float weight=hits.fabric.bary[k];
+                        hits.fabric.w+=weight*weight*cloth[v].w*reaction[degreeIndex(v)];
+                    }
+                }
+            }
+        }
     }
+    Lambda skin=(Lambda)0,glove=(Lambda)0,fabric=(Lambda)0,ground=(Lambda)0;
     GroupMemoryBarrierWithGroupSync();
-    float3 surface=x+block.n*block.push;
-    ReactionH meshReaction=(ReactionH)0,groundReaction=(ReactionH)0;
-    if(dt>0){
+    if(dt>0&&configH.x==0){
+        // N independent strands carry N times mass, EA and EI. Their ratio
+        // cancels here, while actual represented mass enters every contact.
         float stretch=rho*ds*ds/(E*dt*dt);
         float bend=16*stretch*ds*ds/(diameter*diameter);
         [loop]for(uint sweep=0;sweep<(HAIR_POINTS+1)/2;sweep++){
@@ -253,113 +428,71 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
                 }
                 GroupMemoryBarrierWithGroupSync();
             }
-            [unroll]for(uint parity=0;parity<2;parity++){
-                if(j>0&&(j&1)==parity){
-                    float3 edge=positionsH[j]-positionsH[j-1];
-                    float freeA=j==1?0:1;
-                    float dl=(ds-length(edge)-stretch*lengthsH[j])/(1+freeA+stretch);
-                    lengthsH[j]+=dl;
-                    float3 dx=unitH(edge,normal)*dl;
-                    if(j!=1)positionsH[j-1]-=dx;
-                    positionsH[j]+=dx;
+            // Tridiagonal XPBD length block via parallel cyclic reduction.
+            // A tension correction travels the entire strand WITHIN a sweep.
+            float3 edge=positionsH[j]-positionsH[j?j-1:0];
+            direction[j]=unitH(edge,normal);
+            GroupMemoryBarrierWithGroupSync();
+            if(j){
+                float lower=j>1?-dot(direction[j],direction[j-1]):0;
+                float upper=j+1<HAIR_POINTS?-dot(direction[j],direction[min(j+1,HAIR_POINTS-1)]):0;
+                equations[0][j]=float4(lower,(j==1?1:2)+stretch,upper,ds-length(edge)-stretch*lengthsH[j]);
+                if(!sweep)InterlockedMax(eventsH[5],asuint(abs(length(edge)-ds)));
+            }
+            GroupMemoryBarrierWithGroupSync();
+            uint read=0;
+            [unroll]for(uint stride=1;stride<HAIR_POINTS;stride*=2){
+                if(j){
+                    float4 eq=equations[read][j],next=float4(0,eq.y,0,eq.w);
+                    if(j>stride){
+                        float4 left=equations[read][j-stride];
+                        next.xyw-=left.xzw*(eq.x/left.y);
+                    }
+                    if(j+stride<HAIR_POINTS){
+                        float4 right=equations[read][j+stride];
+                        next.yzw-=right.xzw*(eq.z/right.y);
+                    }
+                    equations[1-read][j]=next;
                 }
+                read=1-read;
                 GroupMemoryBarrierWithGroupSync();
             }
-            if(j>0){
-                float3 p=positionsH[j];
-                if(block.push>0)supportH(p,prev+block.move,axis,block.n,dot(surface-p,block.n),meshReaction);
-                groundSupportH(p,prev,axis,diameter*.5,groundReaction);
+            if(j){
+                float4 eq=equations[read][j];
+                deltaLength[j]=eq.w/eq.y;
+                lengthsH[j]+=deltaLength[j];
+            }
+            GroupMemoryBarrierWithGroupSync();
+            if(j){
+                float3 p=positionsH[j]+direction[j]*deltaLength[j];
+                if(j+1<HAIR_POINTS)p-=direction[j+1]*deltaLength[j+1];
+                support(p,prev,x,axis,inv,hits.skin,skin);
+                support(p,prev,x,axis,inv,hits.glove,glove);
+                support(p,prev,x,axis,inv,hits.fabric,fabric);
+                float3 reference=float3(p.x,floorH(p),p.z);
+                Hit slab=(Hit)0;slab.n=float3(0,1,0);slab.depth=diameter*.5;
+                support(p,prev,reference,axis,inv,slab,ground);
                 positionsH[j]=p;
             }
             GroupMemoryBarrierWithGroupSync();
         }
     }
-    float3 result=positionsH[j];
-    ContactH hit=(ContactH)0;
     NodeH next=(NodeH)0;
-    if(j>0){
-        float3 from=positionsH[j-1];
-        // A moving triangle and the ground can support the same point.
-        // Resolve contacts first encountered during the constraint solve.
-        hit=collideH(prev,from,result,diameter*.5);
-        if(hit.push>0){
-            // A residual penetration needs a normal correction only.
-            if(meshReaction.normal>0){result+=hit.n*hit.push;meshReaction.normal+=hit.push;}
-            else supportH(result,prev+hit.move,axis,hit.n,hit.push,meshReaction);
-        }else if(meshReaction.normal>0)hit=block;
-        groundSupportH(result,prev,axis,diameter*.5,groundReaction);
-        if(meshReaction.normal>0)recordH(hit.eventId,meshReaction);
-        if(groundReaction.normal>0)recordH(4,groundReaction);
-        next.load=meshReaction.normal+groundReaction.normal;
-    }
-    GroupMemoryBarrierWithGroupSync();
-    positionsH[j]=result;
-    anchorsH[j]=result;
-    contactH[j]=meshReaction.normal>0?hit.n:groundReaction.normal>0?float3(0,1,0):0;
-    bool sticking=(meshReaction.normal>0&&!meshReaction.sliding)||(groundReaction.normal>0&&!groundReaction.sliding);
-    if(dt>0&&sticking)InterlockedMax(lastStickH,j);
-    GroupMemoryBarrierWithGroupSync();
-    // A finite number of parallel XPBD sweeps does not guarantee arc length.
-    // Start at the last sticking point and return compression along the
-    // supported span toward the free joints. A sliding tip stays free.
-    // A straight projection from the follicle would slide even a resting tip.
-    // Keep the original support planes and error measurements throughout.
-    if(j==0){
-        float3 parent=root,prior=root;
-        float before=0,after=0;
-        [loop]for(uint k=lastStickH;k>1;k--){
-            if(any(contactH[k])){
-                float3 target=positionsH[k-1];
-                float3 edge=target-positionsH[k];
-                if(dot(edge,edge)<ds*ds)
-                    positionsH[k-1]=limitH(positionsH[k],target,ds,contactH[k-1],anchorsH[k-1]);
-            }
-        }
-        [loop]for(uint link=1;link<HAIR_POINTS;link++){
-            float3 target=positionsH[link];
-            before=max(before,abs(length(anchorsH[link]-prior)-ds));
-            prior=anchorsH[link];
-            // With slack, bend the joint instead of pushing the next point
-            // away. The two link spheres meet in a circle about the chord.
-            float3 joint=target;
-            float3 edge=target-parent;
-            if(link<lastStickH&&!any(contactH[link])&&dot(edge,edge)<ds*ds){
-                float3 halfChord=(positionsH[link+1]-parent)*.5;
-                float rr=ds*ds-dot(halfChord,halfChord);
-                float3 radial=cross(halfChord,cross(edge,halfChord));
-                if(rr>0&&any(radial))joint=parent+halfChord+unitH(radial,0)*sqrt(rr);
-            }
-            float3 fixedPos=limitH(parent,joint,ds,contactH[link],anchorsH[link]);
-            float floorY=floorH(fixedPos)+diameter*.5;
-            if(fixedPos.y<floorY){
-                fixedPos=limitH(parent,fixedPos,ds,float3(0,1,0),float3(0,floorY,0));
-                contactH[link]=float3(0,1,0);
-            }
-            after=max(after,abs(length(fixedPos-parent)-ds));
-            positionsH[link]=fixedPos;
-            parent=fixedPos;
-        }
-        InterlockedMax(eventsH[5],asuint(before));
-        InterlockedMax(eventsH[6],asuint(after));
-    }
-    GroupMemoryBarrierWithGroupSync();
-    result=positionsH[j];
-    next.p=result;
-    if(dt>0&&j==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(result-prev)));
-    if(j>0&&any(contactH[j]))next.contact=packH(contactH[j]);
-    if(dt>0&&j>0){
-        float3 travel=result-prev;
-        float3 wall=hit.move;
-        if(meshReaction.normal>0)travel-=hit.n*dot(travel-wall,hit.n);
-        if(groundReaction.normal>0||result.y<=floorH(result)+diameter*.5)travel.y=0;
-        // Bound momentum by incident motion along the allowed direction.
-        // Only tension (negative distance multiplier) admits scalp motion.
-        // The projection itself cannot supply an impulse.
-        float3 dir=unitH(travel,0);
-        float budget=max(0.,dot(x-prev,dir));
-        if(meshReaction.normal>0)budget=max(budget,dot(wall,dir));
-        if(lengthsH[j]<0)budget=max(budget,dot(rootStepH,dir));
-        next.velocity=dir*(min(length(travel),budget)/dt);
+    next.p=positionsH[j];
+    if(dt==0&&!configH.x)next=storeH[index];
+    if(j&&dt>0&&!configH.x){
+        float3 travel=next.p-prev;
+        inelastic(travel,hits.skin,inv,skin);inelastic(travel,hits.glove,inv,glove);
+        inelastic(travel,hits.fabric,inv,fabric);
+        inelastic(travel,floorHit(next.p,diameter*.5),inv,ground);
+        transmit(hits.skin,skin,dt,0);transmit(hits.glove,glove,dt,1);
+        transmit(hits.fabric,fabric,dt,8);transmit(floorHit(next.p,diameter*.5),ground,dt,4);
+        next.load=skin.normal+glove.normal+fabric.normal+ground.normal;
+        if(next.load>0)next.contact=packH(unitH(skin.normal*hits.skin.n+glove.normal*hits.glove.n+
+            fabric.normal*hits.fabric.n+float3(0,ground.normal,0),float3(0,1,0)));
+        next.velocity=travel/dt;
+        InterlockedMax(eventsH[6],asuint(abs(length(next.p-positionsH[j-1])-ds)));
+        if(j==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(next.p-prev)));
     }
     storeH[index]=next;
 }
@@ -371,7 +504,7 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     uint j=v/2,idx=(r.guide&0x1fffffff)*HAIR_POINTS+j;
     NodeH s=stateH[idx];
     float3 guideRoot=stateH[idx-j].p;
-    float3 offset=rootH(r)-guideRoot;
+    float3 offset=drawnRoot(r)-guideRoot;
     if(s.contact!=0){
         float3 n=unpackH(s.contact);
         offset-=min(dot(offset,n),0)*n;

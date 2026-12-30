@@ -1,7 +1,6 @@
 #pragma once
 #include "Assets.h"
 #include "../core/HairScene.h"
-#include "Cotton.h"
 #include "LaraWalk.h"
 #include "LaraPad.h"
 #include "LaraSurface.h"
@@ -16,13 +15,12 @@ namespace OASIS::Social::Review {
 struct Part { uint32_t mesh,material,group,kit; };
 // Published once by BuildStreet before the render thread starts.
 inline std::vector<Part> parts;
-inline Cotton::Outfit cotton;
 inline std::vector<SceneNode> live;
 inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     Walk::beginSkin();
-    cotton=Cotton::Outfit{};
     auto hair=std::make_shared<Hair02::Layout>();
+    for(int i=0;i<16;i++)hair->mass+=segmentMass[i]; // exclude the old braid
     Hair02::dismiss();
     Hair02::density=1;
     std::ifstream file(path,std::ios::binary);
@@ -94,20 +92,20 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     (rgb==0x1d100e&&(nv==13504||nv==376||nv==1216))||
                     (rgb==0x532e1d&&(nv==8928||nv==8736))||nv==34428;
         }
-        Cotton::Mesh* mesh=nullptr;
-        unsigned boneStart=group==3?unsigned(channels):0u;
+        const unsigned boneStart=group==3?unsigned(channels):0u;
+        // Older C17A packs include two obsolete skins. Skip, never instantiate.
         if(kit==2){
-            auto& piece=cotton.pieces[group];mesh=&piece;
-            piece.boneStart=boneStart=unsigned(s.bones.size());extend(nv);
-        }else if(!kit&&rgb==0xb87956&&group<2)mesh=&cotton.skin[group];
-        if(mesh){check(mesh->faces.empty());mesh->indices(idx);}
+            parts.pop_back();
+            file.ignore(std::streamsize(nv)*9*(group==1?9:1));
+            continue;
+        }
         s.materials.push_back(material);s.materialNames.emplace_back("Social / Lara 09");
         std::vector<unsigned char> data(nv*9);
         const unsigned samples=group==1?9u:group==2?21u:1u;
         if(retired)parts.pop_back();
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
-            if(!j&&(kit==2||(!kit&&((retired&&(nv==28226||nv==54388))||rgb==0xb87956)))){
+            if(!j&&!kit&&((retired&&(nv==28226||nv==54388))||rgb==0xb87956)){
                 std::vector<Hair02::V> points(nv);
                 for(unsigned k=0;k<nv;k++){
                     int16_t v[3];std::memcpy(v,data.data()+9*k,6);
@@ -117,9 +115,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     if(nv==28226)hair->hair.crown(points);
                     else hair->hair.tip=std::min_element(points.begin(),points.end(),
                         [](auto a,auto b){return a.y<b.y;})->y;
-                }else if(kit==2){
-                    hair->fabric[group]={uint32_t(m.ranges.size()),samples};
-                    hair->add(5+group,points,idx);
                 }else if(group<3){
                     hair->body[group]={uint32_t(m.ranges.size()),samples};
                     hair->add(group,points,idx);
@@ -139,7 +134,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 }
             }
             if(retired)continue;
-            if(mesh)mesh->samples.emplace_back().reserve(nv);
             MeshRange r{};
             r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
             r.firstMeshlet=uint32_t(m.meshlets.size());
@@ -155,36 +149,47 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 if(material.unlit==62u)v.uv1={rest.x*1000.f,rest.z<-.13f?(rest.y-1.629f)*1000.f:100.f};
                 v.position={p[0]*metric/16000.f,p[1]*metric/16000.f,p[2]*metric/16000.f};
                 auto input=skin[k/9];
-                if(mesh){
-                    const auto& jnt=input.joints;const auto& w=input.weights;
-                    mesh->samples.back().push_back({Vec(v.position.x,v.position.y,v.position.z),
-                        Vec(v.normal.x,v.normal.y,v.normal.z),{jnt.x,jnt.y,jnt.z,jnt.w},{w.x,w.y,w.z,w.w}});
-                }
-                if(kit==2){
-                    // One dynamic transform per simulated point. All posed
-                    // leg ranges reuse the same node block.
-                    input=SkinVertex{};input.joints.x=uint32_t(k/9);
-                }
                 m.vertices.push_back(v);m.skin.push_back(input);
             }
             for(auto i:idx)m.indices.push_back(r.firstVertex+i);
             FinishRange(m,r);
-            m.ranges.push_back(r);m.motions.push_back({0u,boneStart,kit==2?nv:uint32_t(channels)});m.deformations.emplace_back();
+            m.ranges.push_back(r);m.motions.push_back({0u,boneStart,uint32_t(channels)});m.deformations.emplace_back();
         }
     }
-    take(&magic,4);check(magic==0x41373143u); // C17A
-    for(unsigned i=0;i<2;i++){
-        auto& piece=cotton.pieces[i];
-        check(!piece.faces.empty()&&!cotton.skin[i].faces.empty());
-        auto size=piece.samples.front().size();
-        uint32_t count;take(&count,4);check(count>0&&count<size);
-        std::vector<Cotton::Index> band(count);take(band.data(),count*sizeof(Cotton::Index));
-        for(auto v:band)check(v<size);
-        cotton.skin[i].prepare();
-        // Same clearances as the original Coton cut in export.py.
-        piece.prepare(band,metric*(i?.0018f:.0016f));
+    if(rig.peek()!=std::char_traits<char>::eof()){
+        take(&magic,4);check(magic==0x41373143u);
+        for(unsigned i=0;i<2;i++){
+            uint32_t n;take(&n,4);rig.ignore(std::streamsize(n)*2);check(bool(rig));
+        }
     }
-    cotton.bind();
+    auto patternPath=path;patternPath.replace_extension(".xpbd");
+    std::ifstream patterns(patternPath,std::ios::binary);
+    hair->wardrobe.load(patterns,hair->sizes);
+    unsigned layer=1;
+    for(auto& outfit:hair->wardrobe.outfits){
+        MeshRange r{};
+        r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
+        r.firstMeshlet=uint32_t(m.meshlets.size());outfit.mesh=uint32_t(m.ranges.size());
+        parts.push_back({outfit.mesh,uint32_t(s.materials.size()),0,++layer});
+        AssetMaterial material{};
+        material.doubleSided=1;
+        // Ivory knit, lake blue rib and wine jersey. Shared textile shading.
+        constexpr uint8_t ivory[]={0xee,0xea,0xe1,0};
+        int fabric=surfaces.apply(s,material,ivory);
+        constexpr uint32_t palette[]={0xeeeae1,0x397884,0x9a465c};
+        auto colour=palette[layer-2];
+        auto channel=[&](unsigned bit){return std::pow(float((colour>>bit)&255)/255.f,2.2f);};
+        material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
+        s.materials.push_back(material);s.materialNames.emplace_back(Hair02::looks[layer-1].label);
+        for(auto& particle:outfit.vertices){
+            Vertex v{};v.position={particle.start[0],particle.start[1],particle.start[2]};
+            v.normal={0,1,0};v.uv=Surfaces::uv(fabric,v.position);
+            m.vertices.push_back(v);m.skin.emplace_back();
+        }
+        for(auto i:outfit.indices)m.indices.push_back(r.firstVertex+i);
+        FinishRange(m,r);
+        m.ranges.push_back(r);m.motions.push_back({0u,0u,uint32_t(channels)});m.deformations.emplace_back();
+    }
     live=s.nodes;s.liveNodePoses=&live;
     check(rig.peek()==std::char_traits<char>::eof());
     check(!parts.empty());m.skin.resize(m.vertices.size());
@@ -201,9 +206,9 @@ struct Controls {
     unsigned mouth=0,locked=0;
     int brow=0;
     bool limits=true;
-    Cotton::Method method=Cotton::Method::Legacy;
+    unsigned look=0;
     bool visible(unsigned layer)const{
-        return layer==0||layer==(method==Cotton::Method::Legacy?1u:2u);
+        return layer==0||layer==look+1;
     }
     bool walking=false;
     Walk walk;
@@ -211,7 +216,6 @@ struct Controls {
     Controls(){for(auto& d:lastBody)d.setIdentity();}
     void setMode(int m){
         if(m==2){
-            if(puppet||pose!=0)cotton.last=Cotton::Method::Legacy;
             if(puppet){
                 auto here=puppet->transform(0).getOrigin()-base(0);
                 walk.location={here.x(),0,here.z()};
@@ -264,7 +268,7 @@ struct Controls {
         unsigned h=0,v=0;
         switch(page){
         case Page::Hair:h=Hair02::density.load();v=Hair02::lengthMode.load();break;
-        case Page::Style:h=unsigned(method);v=sound.profile;break;
+        case Page::Style:h=look;v=sound.profile;break;
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
         case Page::Posture:h=target;v=limits;break;
@@ -280,7 +284,7 @@ struct Controls {
         const auto e=gamepad.read(pad.wButtons);
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
-            Hair02::reset=true;cotton.last=Cotton::Method::Legacy;
+            Hair02::reset=true;
         }
         if(e.wind)Hair02::wind=!Hair02::wind.load();
         if(e.rain)Hair02::rain=!Hair02::rain.load();
@@ -290,7 +294,7 @@ struct Controls {
             if(e.ud)Hair02::lengthMode=LaraPad::cycle(Hair02::lengthMode.load(),e.ud,3);
             break;
         case Page::Style:
-            method=Cotton::Method(LaraPad::cycle(int(method),e.lr,int(Cotton::Method::Count)));
+            look=unsigned(LaraPad::cycle(int(look),e.lr,int(std::size(Hair02::looks))));
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Face:
@@ -464,20 +468,6 @@ struct Controls {
         delta[42]=delta[3]*at(hinge)*Tr(btQuaternion(Vec(1,0,0),-(!mouth&&!inhale?.013f*flow:0.f)))*at(-hinge);
         // The old panel channels are unused in the packed body rig.
         for(int i=45;i<249;i++)delta[i].setIdentity();
-        const auto clothStart=std::chrono::steady_clock::now();
-        cotton.advance(method,unsigned(pose),root,delta,input.focused?float(dt):0.f);
-        if(method!=Cotton::Method::Legacy)for(const auto& piece:cotton.pieces){
-            const auto& bind=piece.sample(unsigned(pose));
-            for(size_t i=0;i<bind.size();i++){
-                auto& node=live[1+piece.boneStart+i];
-                Vec n=Cotton::unit(bind[i].n,piece.normal[i]);
-                auto q=shortestArcQuat(n,piece.normal[i]);
-                Vec v=piece.x[i]-(root+shift)-quatRotate(q,bind[i].p);
-                node.pose.p={v.x(),v.y(),-v.z()};node.pose.q={-q.x(),-q.y(),q.z(),q.w()};
-            }
-        }
-        auto elapsed=std::chrono::steady_clock::now()-clothStart;
-        Hair02::outfit.store({unsigned(method),std::chrono::duration<float,std::milli>(elapsed).count()});
         const Vec head=delta[3]*(root+anchors[pose][3]);
         Vec move=hadHead?head-previousHead:Vec(0,0,0);
         previousHead=head;hadHead=true;
@@ -510,7 +500,7 @@ struct Controls {
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
         J j={{"asset","Lara17"},{"breathProfile",sound.profile},{"padPage",unsigned(gamepad.page)},{"frame",in.frameId},{"time",in.time},{"phase",phase},
              {"stance",walk.stance},{"jump",walk.jump.active},{"jumpTime",walk.jump.time},{"chestOffset",walk.jump.chest.offset},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
-             {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",method==Cotton::Method::Legacy?"cotton_legacy":method==Cotton::Method::XPBD?"cotton_01_xpbd":"cotton_02_bw"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+             {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",Hair02::looks[look].id},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         if(auto h=Hair02::model){
