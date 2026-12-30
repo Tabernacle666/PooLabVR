@@ -82,6 +82,7 @@ struct Hair02DX {
             std::fprintf(log,"Hair02 Lara17 regions_cm2=%.6f,%.6f,%.6f,%.6f guides=%zu points=%u gloves=%zu,%zu\r\n",
                 h.area[0],h.area[1],h.area[2],h.area[3],h.guides.size(),points,
                 Hair02::gloves[0].triangles.size(),Hair02::gloves[1].triangles.size());
+            std::fflush(log);
         }
         D3D12_ROOT_PARAMETER params[24]{};
         params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -274,16 +275,28 @@ struct Hair02DX {
                 l->CopyBufferRegion(b,0,staging[i].Get(),0,b->GetDesc().Width);
                 transition(l,b,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             }
-            pending=false;
         }
         auto& data=current;
         auto look=samples[slot].look;
         auto& garment=kit[look?look-1:0];
         l->SetComputeRootSignature(signature.Get());
         l->SetComputeRootConstantBufferView(0,addr(uniforms[slot]));
-        const BufferPtr* srvs[]={&vertexBuffer,&source,&guideBuffer,&rootBuffer,&motion,&garment.pattern,
-            &garment.rows,&garment.batches,&patches,&garment.adjacency,&counts,&garment.tri};
-        for(UINT i=0;i<std::size(srvs);i++)l->SetComputeRootShaderResourceView(2+i,addr(*srvs[i]));
+        // Borrow resources by reference. WRL's operator& prepares an output
+        // parameter and can release the resource before we read its address.
+        auto bindSrv=[&](UINT reg,const BufferPtr& resource){
+            l->SetComputeRootShaderResourceView(1+reg,addr(resource));
+        };
+        // t0, t4 and t5 are vertex shader inputs. Motion is a UAV here.
+        bindSrv(1,vertexBuffer);
+        bindSrv(2,source);
+        bindSrv(3,guideBuffer);
+        bindSrv(6,garment.pattern);
+        bindSrv(7,garment.rows);
+        bindSrv(8,garment.batches);
+        bindSrv(9,patches);
+        bindSrv(10,garment.adjacency);
+        bindSrv(11,counts);
+        bindSrv(12,garment.tri);
         ID3D12Resource* uavs[]={tree.Get(),triangles.Get(),motion.Get(),contacts.Get(),vertices,cloth.Get(),reactions.Get(),body.Get(),hitsByGuide.Get()};
         for(UINT i=0;i<std::size(uavs);i++)l->SetComputeRootUnorderedAccessView(14+i,uavs[i]->GetGPUVirtualAddress());
         auto dispatch=[&](const Pipe& p,unsigned groups,unsigned layer=0,unsigned pass=0){
@@ -333,6 +346,13 @@ struct Hair02DX {
             transition(l,contacts.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
             l->CopyBufferRegion(times[slot].Get(),6*sizeof(UINT64),contacts.Get(),0,eventCount*sizeof(UINT));
             transition(l,contacts.Get(),D3D12_RESOURCE_STATE_COPY_SOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
+        if(pending){
+            pending=false;
+            if(log){
+                std::fprintf(log,"social_gpu_hair02=first_simulation_recorded\r\n");
+                std::fflush(log);
+            }
         }
     }
     void render(ID3D12GraphicsCommandList7* l,ID3D12Resource* vertices,unsigned slot,
