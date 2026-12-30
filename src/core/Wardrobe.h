@@ -58,6 +58,7 @@ struct Outfit {
     }
     float tapeModulus{}; // N/m of rubber, independent of the casing
     std::vector<PatternVertex> vertices;
+    std::vector<std::array<float,2>> yarnUV; // one pair per triangle corner
     std::vector<uint32_t> indices,batches;
     std::vector<MaterialRow> rows;
 };
@@ -67,7 +68,7 @@ struct Wardrobe {
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.xpbd");};
         auto read=[&](void* p,size_t n){check(bool(file.read(static_cast<char*>(p),std::streamsize(n))));};
         auto word=[&](){uint32_t x;read(&x,4);return x;};
-        check(word()==0x33445058u&&word()==outfits.size());
+        check(word()==0x34445058u&&word()==outfits.size());
         float tape;
         read(&tape,sizeof tape);
         check(tape>0&&std::isfinite(tape));
@@ -96,6 +97,9 @@ struct Wardrobe {
                 std::vector<uint32_t> ids(faces*3);
                 read(ids.data(),ids.size()*4);
                 for(auto i:ids){check(i<n);o.indices.push_back(first+i);}
+                size_t corner=o.yarnUV.size();
+                o.yarnUV.resize(corner+ids.size());
+                read(&o.yarnUV[corner],ids.size()*sizeof(o.yarnUV[0]));
                 std::vector<uint32_t> starts(count);
                 read(starts.data(),count*4);
                 check(!starts[0]&&starts[stretch]==faces&&starts.back()<=faces+faces*3/2);

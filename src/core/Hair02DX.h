@@ -38,7 +38,7 @@ struct Hair02DX {
     unsigned tissueCount=0,candidateWords=0;
     bool initializedHair=false;
     float appliedLength=1;
-    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{},graph{},nodes{},islands{},elements{};};
+    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{},graph{},nodes{},islands{},elements{},draws{};};
     std::array<Garment,std::size(Hair02::looks)> kit;
     unsigned previousLook=0,previousPose=~0u;
     std::vector<BufferPtr> destinations;
@@ -214,7 +214,7 @@ struct Hair02DX {
             Hair02::FabricData data(cut);
             kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
                     immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins,
-                    data.graph,data.nodes,data.islands,data.elements};
+                    data.graph,data.nodes,data.islands,data.elements,data.draws};
             maxArcs=std::max(maxArcs,data.arcs);
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
@@ -237,9 +237,9 @@ struct Hair02DX {
         UINT64 hitBytes=(layout->hair.guides.size()*points*3+particles)*60ull;
         hitsByGuide=writable(hitBytes);
         // ClothSupport includes the active directions and condensed node.
-        // MembraneState includes two unilateral strain multipliers and corner loads.
+        // MembraneState contains the elastic multipliers and corner loads.
         textileHits=writable(particles*(2*60ull+3*12ull+2*4ull));
-        tension=writable(clothFaces*48ull);
+        tension=writable(clothFaces*40ull);
         // Shared by all outfits. ElasticNode, three ElasticBlocks per triangle
         // and one ElasticEdge per directed pair of connected nodes.
         elasticNodes=writable(particles*104ull);
@@ -590,7 +590,7 @@ struct Hair02DX {
             order(l,nullptr);
             dispatch(equilibrium,garment.islands,table,garment.graph);
             order(l,elasticNodes.Get());
-            dispatch(commitCloth,groups);
+            dispatch(commitCloth,2,garment.elements,garment.draws);
             l->SetComputeRootUnorderedAccessView(26,addr(work));
             l->SetComputeRootUnorderedAccessView(22,addr(hitsByGuide));
             l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));

@@ -170,7 +170,7 @@ struct FabricData {
     std::vector<unsigned> batches;
     unsigned tiles{},joins{};
     using Key=std::array<uint32_t,3>;
-    unsigned graph{},nodes{},arcs{},islands{},elements{};
+    unsigned graph{},nodes{},arcs{},islands{},elements{},draws{};
     // Build one sparse system per connected piece before any tile renumbering.
     // A zero-compliance shell has already had its shape/rotation solved in
     // XPBD. Give it one translation for this correction, never an anchor or
@@ -271,6 +271,23 @@ struct FabricData {
                 hard[face]=r.u[3]==0;
             }
         }
+        // Keep the original, disjoint sewing colours before tileRows
+        // splits them into interior and seam batches. Entries are offsets
+        // in the same material table used by the global tangent.
+        std::vector<unsigned> drawOrder(2);
+        for(unsigned part=0;part<2;part++){
+            unsigned first=o.batches[2*part],last=o.batches[2*part+1];
+            unsigned header=unsigned(drawOrder.size());
+            drawOrder[part]=header;
+            drawOrder.push_back(last-first);
+            drawOrder.resize(drawOrder.size()+last-first+1);
+            for(unsigned c=first;c<last;c++){
+                drawOrder[header+1+c-first]=unsigned(drawOrder.size());
+                for(unsigned k=o.batches[c];k<o.batches[c+1];k++)
+                    drawOrder.push_back(4u*unsigned(o.rows[k].v[3]));
+            }
+            drawOrder[header+1+last-first]=unsigned(drawOrder.size());
+        }
         tileRows(o);
         std::vector<unsigned> rowId(o.indices.size()/3);
         for(unsigned j=0;j<o.tiles+o.joins;j++){
@@ -291,6 +308,8 @@ struct FabricData {
             auto f=material[i];
             batches.insert(batches.end(),{f[0],f[1],f[2],rowId[i]});
         }
+        draws=unsigned(batches.size());
+        batches.insert(batches.end(),drawOrder.begin(),drawOrder.end());
         adjacent.resize(2*(fan.size()+1));
         for(size_t i=0;i<fan.size();i++){
             adjacent[i]=unsigned(adjacent.size());

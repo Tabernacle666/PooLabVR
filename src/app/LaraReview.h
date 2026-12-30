@@ -68,7 +68,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         const auto nv=word(),ni=word();
         check(nv && nv<=65535 && ni && ni<=600000 && ni%3==0);
         // Skip the embedded skinned outfits in both streams before allocating
-        // mesh, material or skin data. All wearable layers now come from XPD3.
+        // mesh, material or skin data. All wearable layers now come from XPD4.
         if(kit){
             uint32_t count;take(&count,4);check(count==nv);
             rig.ignore(std::streamsize(nv)*8);
@@ -223,7 +223,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,layer});
             AssetMaterial material{};
             material.doubleSided=1;
-            int fabric=surfaces.textile(s,material,swatch.name,look.nordic);
+            surfaces.textile(s,material,swatch.name,look.nordic);
             auto channel=[&](unsigned bit){return std::pow(float((look.color[part]>>bit)&255)/255.f,2.2f);};
             material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
             s.materials.push_back(material);s.materialNames.emplace_back(look.label);
@@ -236,12 +236,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 for(unsigned j=0;j<6;j++){
                     auto a=outfit.vertices[outfit.indices[3*i+j%3]].start;
                     Vertex v{};v.position={a[0],a[1],a[2]};
-                    v.normal={0,1,0};v.uv=Surfaces::uv(fabric,v.position);
-                    // Unwrap the back seam in the reference pose, once on import.
-                    if(fabric==Nordic&&j){
-                        float delta=v.uv.x-m.vertices[first].uv.x;
-                        v.uv.x-=8.f*std::round(delta/8.f);
-                    }
+                    auto uv=outfit.yarnUV[3*i+j%3];
+                    v.normal={0,1,0};v.uv={uv[0],uv[1]};
                     m.vertices.push_back(v);m.skin.emplace_back();
                 }
                 for(unsigned k:{0u,1u,2u,3u,5u,4u})m.indices.push_back(first+k);

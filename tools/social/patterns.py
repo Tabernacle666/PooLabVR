@@ -73,13 +73,19 @@ styles=tuple(r.name for r in catalogue)
 
 
 class Cut:
-    def __init__(self,material):
+    def __init__(self,material,nordic):
         self.material=material
+        # Keep the original repeat scale. Use a whole number of repeats
+        # around closed panels so the knit meets at the sewing line.
+        self.repeat=10 if nordic else 9
+        self.turn=[]
+        self.texture=[]
         self.tape=set()
         self.creases=set()
         self.dressed, self.faces, self.rest, self.layers = [], [], [], []
 
-    def node(self,position):
+    def node(self,position,t=None):
+        self.turn.append(t)
         self.dressed.append(np.array(position))
         return len(self.dressed)-1
 
@@ -98,22 +104,30 @@ class Cut:
         if sweep or pleat:
             for n,limit in fit.clearance(y):
                 start-=n*max(0.,start@n+self.thickness-limit)
-        return self.node([start[0],y,start[1]])
+        return self.node([start[0],y,start[1]],t)
 
-    def quad(self, ids, points, plies):
-        # Coordinates in a panel's individual paper pattern or mould.
+    def quad(self,ids,points,plies,uv=None):
+        # Independent corners on either side of a seam share a physical
+        # vertex. A back or side panel must not collapse in projection.
+        if uv is None:
+            t=np.array([self.turn[i] for i in ids])
+            t-=np.rint(t-t[0])
+            uv=np.column_stack([t*self.around,[self.dressed[i][1]*self.repeat for i in ids]])
+        uv=np.asarray(uv)+.5
         for tri in ([0, 1, 2], [0, 2, 3]):
             self.faces.append([ids[i] for i in tri])
             self.rest.append(np.array(points)[tri]*inch)
             self.layers.append(plies)
+            self.texture.append(uv[tri])
 
     def strip(self, rows, length, plies, width=.5):
         # Rows go from attachment A to attachment B, transverse grain.
         for j,(lo,hi) in enumerate(zip(rows,rows[1:])):
             for i in range(len(lo)-1):
+                step=length/(len(rows)-1)
+                chart=np.array([[i,j],[i+1,j],[i+1,j+1],[i,j+1]])*[width,step]
                 self.quad([lo[i],lo[i+1],hi[i+1],hi[i]],
-                          [[0,0,0],[width,0,0],[width,length/(len(rows)-1),0],
-                           [0,length/(len(rows)-1),0]],plies)
+                          np.column_stack([chart,np.zeros(4)]),plies,chart*(inch*self.repeat))
 
     def briefs(self, style, fit):
         # A continuous folded waistband is sewn to the upper row.
@@ -125,11 +139,13 @@ class Cut:
             waist=fit.tour(fit.natural)
         else:
             waist,seat,rise,arch=style.bottom
-        mid=fit.crotch+rise*inch+pitch/2
+        # Keep the paper rise and the width of the side seam. The actual
+        # wearing line of briefs comes from the hip girth of the design.
+        mid=fit.crotch+rise*inch+pitch/2 if style.leg else fit.high_hip(waist)
+        worn=rise if style.leg else (mid-fit.crotch-pitch/2)/inch
         band=fit.relaxed(mid)
+        self.around=8 if sleep else round(seat*inch*self.repeat)
         cols=round(seat/style.grid/4)*4
-        # The briefs finish at the hips. Their 4/5 inch rises must not be
-        # graded as 12 inch waist-high panels or softened to force that draw.
         if not style.leg:self.material=stretch
         rows=round(rise/style.grid)
         gusset = round(2/style.grid)
@@ -138,14 +154,14 @@ class Cut:
             # Follow the seat and hip, releasing two inches at the leg openings.
             for j,f in enumerate(np.linspace(0,1,rows+1)):
                 spans[j]=fit.tour(fit.crotch+f*rise*inch)+2*(1-f)
-        def leg(i):
-            t = min(i%cols,cols-i%cols)/cols
-            return arch*np.sin(2*np.pi*t)**2
+        def leg(i,height=rise):
+            t=min(i%cols,cols-i%cols)/cols
+            return (height-(rise-arch))*np.sin(2*np.pi*t)**2
         rings=[]
         for j in range(rows+1):
             ring=[]
             for i in range(cols):
-                y=fit.crotch+inch*(leg(i)*(1-j/rows)+rise*j/rows)
+                y=fit.crotch+inch*(leg(i,worn)*(1-j/rows)+worn*j/rows)
                 ring.append(self.wrap(fit,y,i/cols,base=mid-pitch/2 if j<rows else None,
                                       sweep=spans[j]*inch if style.leg else 0))
             rings.append(ring)
@@ -221,9 +237,11 @@ class Cut:
                     k=(i+1)%n
                     def point(col,row):
                         return [col*(seat/2+4+row/steps)/n,-row*style.leg/steps,0]
+                    turns=round((seat/2+4)*inch*self.repeat)
+                    chart=np.array([[i,j],[i,j-1],[i+1,j-1],[i+1,j]])*[turns/n,-style.leg*inch*self.repeat/steps]
                     self.quad([ring[i],prev[i],prev[k],ring[k]],
                               [point(i,j),point(i,j-1),point(i+1,j-1),point(i+1,j)],
-                              fold if j==steps else plain)
+                              fold if j==steps else plain,chart)
                 prev=ring
 
     def evening(self,style,fit):
@@ -231,6 +249,7 @@ class Cut:
         # lip owns its vertices and its own free boundary.
         n=style.cols
         height,width=zip(*style.skirt)
+        self.around=round(max(width)*inch*self.repeat)
         prev=[]
         paper=[]
         # Long straight grain below the waist uses inch rows. Preserve
@@ -270,6 +289,7 @@ class Cut:
         # A pleated outer skirt over independent stretch shorts. The folded
         # casing carries a shorter, tension-only elastic tape along its grain.
         n=4*style.pleats
+        self.around=round(fit.tour(fit.seat)*inch*self.repeat)
         length,band,relaxed=14,1.5,fit.relaxed(fit.natural)
         def panel(i,h):
             width=np.interp(h,[0,6,10,length],[35,31,27,17])
@@ -302,8 +322,8 @@ class Cut:
             rows.append(ring)
 
     def upper(self, style, fit):
-        # Independent elastic at the actual centre height of each lower fold.
-        # Band and sling lengths are independent of the two cup moulds.
+        # A turned camisole hem has two plies but no sewn-in elastic.
+        # Only a bra has a tensioned underband.
         bra = style.upper in ("mould","soft")
         mould = style.upper=="mould"
         cols=style.cols
@@ -315,7 +335,8 @@ class Cut:
             # above the bust. The remaining gap exposes the natural waist.
             height=(fit.apex-fit.natural)/inch+2
         base=fit.apex-(height/2 if bra else height-3)*inch
-        band=fit.relaxed(base-pitch/2)
+        band=fit.relaxed(base-pitch/2) if bra else fit.tour(base)
+        self.around=8 if sleep else round(fit.tour(fit.apex)*inch*self.repeat)
         rows=round(height*inch/pitch*cols/56)
         def level(i,j):
             side=abs((i+front)%(2*front)-front)/front
@@ -377,7 +398,7 @@ class Cut:
                     gore=cols//8
                     centre=(i//gore+.5)*gore
                     return [(col-centre)*spans[row]/cols,level(col,row),0]
-                if j<0:self.tape.update((len(self.faces),len(self.faces)+1))
+                if bra and j<0:self.tape.update((len(self.faces),len(self.faces)+1))
                 self.quad([lo[i],hi[i],hi[k],lo[k]],
                           [uv(i,j),uv(i,j+1),uv(i+1,j+1),uv(i+1,j)],
                           shell if cup and mould else fold if mould or j==-1 else plain)
@@ -408,7 +429,7 @@ class Cut:
 
 def cut(style,top,fit):
     recipe=catalogue[style]
-    p=Cut(recipe.cloth[0 if top else 1])
+    p=Cut(recipe.cloth[0 if top else 1],recipe.upper=="sleep")
     if top and recipe.skirt:p.evening(recipe,fit)
     elif top:p.upper(recipe,fit)
     else:
