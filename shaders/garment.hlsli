@@ -61,7 +61,7 @@ void membrane(Row row,float4 fabric,float limit,uint indices,bool balance){
             [unroll]for(uint j=0;j<3;j++)x[j]+=w[j]*g[j]*dl;
         }
     }
-    if(!balance)tensionH[face]=lambda;
+    tensionH[face]=lambda;
     [unroll]for(uint j=0;j<3;j++){
         // Store just the elastic increment. Each neighbouring block sees
         // it through the contact law, never as another contact impulse.
@@ -407,6 +407,19 @@ float3 trialPoint(uint i,float3 delta,bool commit){
     }
     return result;
 }
+// These UAV slots are rebound only between hair projection and the cloth
+// commit. Positions in node.x become solution increments after assembly.
+struct ElasticNode {
+    float3 x,r,p,ap;
+    float3x3 inv;
+    float mass,budget;
+    uint begin,end;
+};
+struct ElasticBlock {float3x3 block;float3 load;};
+struct ElasticEdge {float3x3 block;uint neighbour;};
+RWStructuredBuffer<ElasticNode> elasticNode:register(u10);
+RWStructuredBuffer<ElasticBlock> elasticBlock:register(u8);
+RWStructuredBuffer<ElasticEdge> elasticEdge:register(u11);
 // Reverse the colour order to carry the effect of loaded neighbours back
 // through the membrane. P.xyz holds elastic increments, not positions.
 // Gravity, bending, collision detection and time integration are not repeated.
@@ -425,7 +438,186 @@ void TextileBalance(uint group:SV_GroupID,uint j:SV_GroupIndex){
         for(uint r=batches[c-1]+j;r<batches[c];r+=256)membrane(rows[r],fabric,failure[part],indices,true);
         GroupMemoryBarrierWithGroupSync();
     }
-    for(uint i=j;i<n;i+=256)textileHit[batches[indices+i]].delta=P[i].xyz;
+    for(uint i=j;i<n;i+=256){
+        uint k=batches[indices+i];
+        float3 delta=P[i].xyz;
+        elasticNode[k].x=trialPoint(k,delta,false);
+        textileHit[k].delta=delta;
+    }
+}
+// One Gauss-Newton correction of the *remaining* XPBD membrane equations.
+// Eliminating the multiplier increments gives
+//   (M + J' K J) dx = -J' (K C + lambda),   K = h^2 area D.
+// The material frame and contact-supported positions are frozen for this
+// linear solve. No prediction, collision query or surface impulse inside CG.
+[numthreads(64,1,1)]
+void TextileTangent(uint f:SV_DispatchThreadID){
+    if(f>=clothTree.y)return;
+    uint at=layerH+4*f;
+    uint3 id=uint3(batches[at],batches[at+1],batches[at+2]);
+    Row row=rows[batches[at+3]];
+    // Rigid triangles are already condensed into a shared displacement.
+    if(row.u.w==0||broken(f)){
+        [unroll]for(uint j=0;j<3;j++)elasticBlock[3*f+j]=(ElasticBlock)0;
+        return;
+    }
+    float3 a=elasticNode[id.x].x,b=elasticNode[id.y].x-a,c=elasticNode[id.z].x-a;
+    float3 u=b*row.u.y+c*row.u.z,v=b*row.v.y+c*row.v.z;
+    float lu=length(u),lv=length(v);
+    float3 du=unitH(u,0),dv=unitH(v,0);
+    float4 D=id.x>=fabricH.z?bottomTensor:tensor;
+    float4 lambda=tensionH[f];
+    float h2A=extentH.z*extentH.z/row.u.w;
+    // The tape adds tensile stiffness only on the active extension branch.
+    // Convert the predictor's multipliers from its original material basis.
+    float k=D.x;
+    if((row.ids.w&0x80000000u)&&lu>1)k+=D.x*control.w;
+    float3 stress=h2A*float3(k*(lu-1)+D.y*(lv-1),
+                               D.y*(lu-1)+D.z*(lv-1),D.w*dot(u,v));
+    stress+=float3(lambda.x+lambda.w,lambda.y+(D.y/D.x)*lambda.x,lambda.z);
+    float mix=D.y/k;
+    float3 scale=sqrt(h2A*float3(k,D.z-mix*D.y,D.w));
+    float3 load=float3(stress.x,stress.y-mix*stress.x,stress.z)/scale;
+    float3x3 g[3];
+    [unroll]for(uint j=1;j<3;j++){
+        float3 U=row.u[j]*du,V=row.v[j]*dv;
+        g[j]=float3x3(scale.x*(U+mix*V),scale.y*V,scale.z*(row.u[j]*v+row.v[j]*u));
+    }
+    g[0]=-g[1]-g[2];
+    // Store each off-diagonal block once. Split the load antisymmetrically
+    // so that even a condensed triangle exerts no net translation.
+    [unroll]for(uint i=0;i<3;i++){
+        uint j=(i+1)%3;
+        ElasticBlock edge;
+        edge.block=mul(transpose(g[i]),g[j]);
+        edge.load=mul(load,g[j]-g[i])/3;
+        elasticBlock[3*f+i]=edge;
+    }
+}
+float3x3 inverseBlock(float3x3 d,float mass){
+    // Block Jacobi via Cholesky. Every Schur pivot retains the mass term.
+    float x=rsqrt(max(mass,d[0][0]));
+    float a=d[1][0]*x,b=d[2][0]*x;
+    float y=rsqrt(max(mass,d[1][1]-a*a));
+    float c=(d[2][1]-a*b)*y;
+    float z=rsqrt(max(mass,d[2][2]-b*b-c*c));
+    float3x3 invL=float3x3(x,0,0, -a*x*y,y,0, (c*a*y-b)*x*z,-c*y*z,z);
+    return mul(transpose(invL),invL);
+}
+[numthreads(64,1,1)]
+void TextileAssemble(uint i:SV_DispatchThreadID){
+    if(i>=passH)return;
+    uint at=layerH+4*i;
+    uint edges=batches[at+1],end=batches[at+2];
+    ElasticNode node=(ElasticNode)0;
+    for(uint m=batches[at];m<edges;m++){
+        Particle a=cloth[batches[m]];
+        node.mass+=1/a.w;
+        node.budget+=a.radius*a.radius/a.w;
+    }
+    node.begin=node.end=batches[at+3];
+    float3x3 diagonal=0;
+    for(uint j=edges;j<end;){
+        ElasticEdge edge;
+        edge.neighbour=batches[j++];
+        edge.block=0;
+        uint count=batches[j++];
+        for(uint k=0;k<count;k++){
+            uint tag=batches[j++];
+            ElasticBlock pair=elasticBlock[tag&0x7fffffffu];
+            if(tag&0x80000000u){
+                edge.block+=transpose(pair.block);
+                node.r-=pair.load;
+            }else{
+                edge.block+=pair.block;
+                node.r+=pair.load;
+            }
+        }
+        diagonal-=edge.block;
+        elasticEdge[node.end++]=edge;
+    }
+    diagonal+=float3x3(node.mass,0,0,0,node.mass,0,0,0,node.mass);
+    node.inv=inverseBlock(diagonal,node.mass);
+    node.p=mul(node.inv,node.r);
+    elasticNode[i]=node;
+}
+// One group owns a whole connected component, including the rows crossing
+// tile boundaries. Cache directions in group memory, spilling only the tail
+// of large pieces. The matrix and all Krylov vectors stay on the GPU.
+groupshared float3 cgDirection[2048];
+groupshared float4 cgPartial[256];
+float4 pieceSum(float4 v,uint lane){
+    cgPartial[lane]=v;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]for(uint stride=128;stride;stride>>=1){
+        if(lane<stride)cgPartial[lane]+=cgPartial[lane+stride];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    float4 total=cgPartial[0];
+    GroupMemoryBarrierWithGroupSync();
+    return total;
+}
+float3 directionAt(uint i,uint first){
+    if(i-first<2048)return cgDirection[i-first];
+    return elasticNode[i].p;
+}
+[numthreads(256,1,1)]
+void TextileEquilibrium(uint group:SV_GroupID,uint lane:SV_GroupIndex){
+    uint first=batches[passH+group],end=batches[passH+group+1];
+    float4 local=0;
+    for(uint i=first+lane;i<end;i+=256){
+        ElasticNode n=elasticNode[i];
+        local+=float4(dot(n.r,n.p),n.budget,n.mass,0);
+        if(i-first<2048)cgDirection[i-first]=n.p;
+    }
+    float4 totals=pieceSum(local,lane);
+    float rz=totals.x;
+    // Residual work in mass * metres^2, compared with the existing shell
+    // resolution and FP32 precision. The algebraic dimension bounds CG.
+    float tolerance=max(totals.y,rz*1.192092896e-7);
+    float3 drift=0;
+    [loop]for(uint it=0;it<3*(end-first)&&rz>tolerance;it++){
+        float4 product=0;
+        for(uint k=first+lane;k<end;k+=256){
+            ElasticNode n=elasticNode[k];
+            float3 d=n.p,ap=n.mass*d;
+            for(uint e=n.begin;e<n.end;e++){
+                ElasticEdge edge=elasticEdge[e];
+                ap+=mul(edge.block,directionAt(edge.neighbour,first)-d);
+            }
+            elasticNode[k].ap=ap;
+            product+=float4(dot(d,ap),n.mass*d);
+        }
+        float4 denom=pieceSum(product,lane);
+        if(!(denom.x>0))break;
+        float alpha=rz/denom.x;
+        drift+=denom.yzw*(alpha/totals.z);
+        float next=0;
+        for(uint j=first+lane;j<end;j+=256){
+            ElasticNode n=elasticNode[j];
+            float3 r=n.r-alpha*n.ap;
+            elasticNode[j].x=n.x+alpha*n.p;
+            elasticNode[j].r=r;
+            next+=dot(r,mul(n.inv,r));
+        }
+        next=pieceSum(float4(next,0,0,0),lane).x;
+        if(!(next>tolerance))break;
+        float beta=next/rz;
+        rz=next;
+        for(uint v=first+lane;v<end;v+=256){
+            ElasticNode n=elasticNode[v];
+            float3 p=mul(n.inv,n.r)+beta*n.p;
+            elasticNode[v].p=p;
+            if(v-first<2048)cgDirection[v-first]=p;
+        }
+        AllMemoryBarrierWithGroupSync();
+    }
+    // Finite PCG convergence must not let internal forces propel the piece.
+    if(totals.x>tolerance)for(uint v=first+lane;v<end;v+=256){
+        uint at=layerH+4*v;
+        float3 dx=elasticNode[v].x-drift;
+        for(uint j=batches[at];j<batches[at+1];j++)textileHit[batches[j]].delta+=dx;
+    }
 }
 [numthreads(64,1,1)]
 void TextileCommit(uint i:SV_DispatchThreadID){

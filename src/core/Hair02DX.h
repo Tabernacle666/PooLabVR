@@ -32,13 +32,13 @@ struct Hair02DX {
     Pipe faces,parents,solve,draw,predict,dress,textile,contact,pairs,apply,normals,fibres,project;
     BufferPtr cloth,reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
-    Pipe cull,surface,envelope,lift,resolvePairs,balance,commitCloth;
-    BufferPtr work,headMap,tissue,textileHits,tension;
+    Pipe cull,surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium,commitCloth;
+    BufferPtr work,headMap,tissue,textileHits,tension,elasticNodes,elasticBlocks,elasticEdges;
     Pipe chestMotion;
     unsigned tissueCount=0,candidateWords=0;
     bool initializedHair=false;
     float appliedLength=1;
-    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{};};
+    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{},graph{},nodes{},islands{},elements{};};
     std::array<Garment,std::size(Hair02::looks)> kit;
     unsigned previousLook=0,previousPose=~0u;
     std::vector<BufferPtr> destinations;
@@ -162,7 +162,9 @@ struct Hair02DX {
         kernel(L"PredictSkin",predict);kernel(L"Dress",dress);kernel(L"Textile",textile);
         kernel(L"TextileContact",contact);kernel(L"TextilePairs",pairs);
         kernel(L"TextileResolve",resolvePairs);
-        kernel(L"TextileBalance",balance);kernel(L"TextileCommit",commitCloth);
+        kernel(L"TextileBalance",balance);kernel(L"TextileTangent",tangent);
+        kernel(L"TextileAssemble",assemble);kernel(L"TextileEquilibrium",equilibrium);
+        kernel(L"TextileCommit",commitCloth);
         kernel(L"ApplyLoads",apply);kernel(L"TextileNormals",normals);
         auto vs=load(L"HairVS"),ps=load(L"HairPS");
         graphics_internal::PresentPipeline p{};
@@ -205,13 +207,15 @@ struct Hair02DX {
             kernel(L"ChestMotion",chestMotion);
         }
         patches=immutable(dev,skin);counts=immutable(dev,Hair02::populations(layout->hair));
-        size_t particles=0,clothFaces=0;
+        size_t particles=0,clothFaces=0;unsigned maxArcs=0;
         for(size_t i=0;i<kit.size();i++){
             auto& cut=layout->wardrobe.outfits[i];
             bands[i]=Recording::bands(cut); // before tile-local renumbering
             Hair02::FabricData data(cut);
             kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
-                    immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins};
+                    immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins,
+                    data.graph,data.nodes,data.islands,data.elements};
+            maxArcs=std::max(maxArcs,data.arcs);
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
         }
@@ -236,6 +240,11 @@ struct Hair02DX {
         // vector of XPBD multipliers per face, indexed in drawing order.
         textileHits=writable(particles*(2*60ull+3*12ull));
         tension=writable(clothFaces*16ull);
+        // Shared by all outfits. ElasticNode, three ElasticBlocks per triangle
+        // and one ElasticEdge per directed pair of connected nodes.
+        elasticNodes=writable(particles*100ull);
+        elasticBlocks=writable(clothFaces*3*48ull);
+        elasticEdges=writable(std::max(1u,maxArcs)*40ull);
         candidateWords=unsigned(hitBytes/sizeof(UINT));
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
         work=writable(12ull*std::max({particles,clothFaces,layout->hair.guides.size()*points}));
@@ -563,14 +572,27 @@ struct Hair02DX {
         }
         stamp(l,slot,6);
         if(look&&data.extent.z>0){
-            // Return through seams then interiors after both sets of loads.
-            // Same prediction, contacts and multipliers throughout the step.
+            // Local XPBD supplies the initial iterate at the retained contacts.
+            // Temporarily reuse root slots, leaving the live hair buffers intact.
+            l->SetComputeRootUnorderedAccessView(26,addr(elasticNodes));
+            l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
+            l->SetComputeRootUnorderedAccessView(29,addr(elasticEdges));
             if(garment.joins){
                 dispatch(balance,garment.joins,garment.tiles);
-                order(l,textileHits.Get());
+                order(l,nullptr);
             }
             dispatch(balance,garment.tiles);
+            order(l,nullptr);
+            dispatch(tangent,(data.clothTree.y+63)/64,garment.elements);
+            order(l,nullptr);
+            unsigned table=garment.graph+garment.islands+1;
+            dispatch(assemble,(garment.nodes+63)/64,table,garment.nodes);
+            order(l,nullptr);
+            dispatch(equilibrium,garment.islands,table,garment.graph);
             order(l,textileHits.Get());
+            l->SetComputeRootUnorderedAccessView(26,addr(work));
+            l->SetComputeRootUnorderedAccessView(22,addr(hitsByGuide));
+            l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));
             dispatch(commitCloth,groups);
             order(l,nullptr); // Skin reactions and final cloth positions.
         }

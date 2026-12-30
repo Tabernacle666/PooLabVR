@@ -169,9 +169,65 @@ struct FabricData {
     std::vector<MaterialRow> rows;
     std::vector<unsigned> batches;
     unsigned tiles{},joins{};
+    using Key=std::array<uint32_t,3>;
+    unsigned graph{},nodes{},arcs{},islands{},elements{};
+    // Build one sparse system per connected piece before any tile renumbering.
+    // A zero-compliance shell has already had its shape/rotation solved in
+    // XPBD. Give it one translation for this correction, never an anchor or
+    // a finite substitute stiffness. Use material winding for all three blocks.
+    void tensionGraph(const Outfit& o,const std::vector<Key>& faces,const std::vector<bool>& hard){
+        std::vector<unsigned> parent(o.vertices.size());
+        for(unsigned i=0;i<parent.size();i++)parent[i]=i;
+        auto root=[&](unsigned i){
+            while(i!=parent[i])i=parent[i]=parent[parent[i]];
+            return i;
+        };
+        for(unsigned i=0;i<faces.size();i++)if(hard[i]){
+            auto f=faces[i];
+            parent[root(f[1])]=root(f[0]);parent[root(f[2])]=root(f[0]);
+        }
+        std::vector<std::vector<unsigned>> members(parent.size());
+        for(unsigned i=0;i<parent.size();i++)members[root(i)].push_back(i);
+        std::vector<std::map<unsigned,std::vector<unsigned>>> links(parent.size());
+        for(unsigned i=0;i<faces.size();i++)for(unsigned k=0;k<3;k++){
+            unsigned a=root(faces[i][k]),b=root(faces[i][(k+1)%3]);
+            if(a==b)continue;
+            links[a][b].push_back(3*i+k);
+            links[b][a].push_back((3*i+k)|0x80000000u); // transpose
+        }
+        // Pack each island contiguously. No iteration or readback on the CPU.
+        std::vector<unsigned> id(parent.size(),~0u),order,starts;
+        for(unsigned i=0;i<parent.size();i++)if(!members[i].empty()&&id[i]==~0u){
+            starts.push_back(unsigned(order.size()));
+            id[i]=unsigned(order.size());order.push_back(i);
+            for(size_t n=starts.back();n<order.size();n++)
+                for(auto& [j,blocks]:links[order[n]])if(id[j]==~0u){
+                    id[j]=unsigned(order.size());order.push_back(j);
+                }
+        }
+        nodes=unsigned(order.size());islands=unsigned(starts.size());starts.push_back(nodes);
+        graph=unsigned(batches.size());
+        batches.insert(batches.end(),starts.begin(),starts.end());
+        auto table=batches.size();
+        batches.resize(table+4*nodes);
+        for(unsigned i:order){
+            size_t h=table+4*id[i];
+            batches[h]=unsigned(batches.size());
+            batches.insert(batches.end(),members[i].begin(),members[i].end());
+            batches[h+1]=unsigned(batches.size());
+            batches[h+3]=arcs;
+            for(auto& [j,blocks]:links[i]){
+                batches.push_back(id[j]);batches.push_back(unsigned(blocks.size()));
+                batches.insert(batches.end(),blocks.begin(),blocks.end());
+                ++arcs;
+            }
+            batches[h+2]=unsigned(batches.size());
+        }
+    }
     explicit FabricData(const Outfit& cut){
         auto o=cut;
-        using Key=std::array<uint32_t,3>;
+        std::vector<Key> material(o.indices.size()/3);
+        std::vector<bool> hard(material.size());
 
         auto key=[](unsigned a,unsigned b,unsigned c){Key t{a,b,c};std::sort(t.begin(),t.end());return t;};
 
@@ -211,6 +267,8 @@ struct FabricData {
                     continue;
                 }
                 r.v[3]=float(face);
+                material[face]={a,b,c};
+                hard[face]=r.u[3]==0;
             }
         }
         tileRows(o);
@@ -227,6 +285,12 @@ struct FabricData {
         }
         rows=std::move(o.rows);batches=std::move(o.batches);
         tiles=o.tiles;joins=o.joins;
+        tensionGraph(o,material,hard);
+        elements=unsigned(batches.size());
+        for(unsigned i=0;i<material.size();i++){
+            auto f=material[i];
+            batches.insert(batches.end(),{f[0],f[1],f[2],rowId[i]});
+        }
         adjacent.resize(2*(fan.size()+1));
         for(size_t i=0;i<fan.size();i++){
             adjacent[i]=unsigned(adjacent.size());
