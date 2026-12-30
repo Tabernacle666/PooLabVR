@@ -224,8 +224,8 @@ struct Hair02DX {
         data.bases={0,n[0],n[0]+n[1],n[0]+n[1]+n[2]};
         std::memcpy(&data.tensor,layout->wardrobe.tensor,sizeof data.tensor);
         auto& c=*f.constants;
-        std::memcpy(data.vp,c.vp,views*sizeof(XMFLOAT4X4));
-        std::memcpy(data.eye,c.eye,views*sizeof(XMFLOAT4));
+        std::memcpy(data.vp,c.vp,xr.viewCount*sizeof(XMFLOAT4X4));
+        std::memcpy(data.eye,c.eye,xr.viewCount*sizeof(XMFLOAT4));
         for(unsigned i=0;i<2;i++)if(xr.input.focused&&xr.glovePoses[i]){
             parts|=1u<<(3+i);
             auto u=xr.input.sceneUnitsPerMeter;

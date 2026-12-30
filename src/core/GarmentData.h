@@ -4,16 +4,16 @@
 
 namespace OASIS::Hair02 {
 struct Patch {float mass,k,damping;uint32_t part;};
-inline std::vector<Patch> makePatches(const Layout& model){
+inline std::vector<Patch> makePatches(const Layout& avatar){
     // Lump the unaccessorized body mass over rest surface area. An effective
     // circular punch has stiffness 2 E* r. Boyer et al. 2007, PMID 18003026:
     // midpoint effective modulus and ratio of midpoint damping to stiffness.
     constexpr double modulus=(13.2e3+33.4e3)/2,relaxation=(.08+.121)/(47.3+128.3);
-    const auto& n=model.sizes;
+    const auto& n=avatar.sizes;
     const unsigned base[]={0,n[0],n[0]+n[1]};
     std::vector<double> areas(n[0]+n[1]+n[2]);
     double total=0;
-    for(auto& item:model.items){
+    for(auto& item:avatar.items){
         auto [a,b,c,part]=item.triangle;
         unsigned first=base[part];
         for(unsigned j:{a,b,c})areas[first+j]+=item.area/3;
@@ -22,7 +22,7 @@ inline std::vector<Patch> makePatches(const Layout& model){
     std::vector<Patch> patches;
     for(unsigned i=0;i<areas.size();i++){
         double k=2*modulus*std::sqrt(areas[i]/std::numbers::pi);
-        patches.push_back({float(model.mass*areas[i]/total),float(k),float(k*relaxation),
+        patches.push_back({float(avatar.mass*areas[i]/total),float(k),float(k*relaxation),
                            unsigned(i>=base[1])+unsigned(i>=base[2])});
     }
     return patches;
