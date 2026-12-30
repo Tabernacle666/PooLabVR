@@ -1,6 +1,8 @@
 #pragma once
 #include "LaraPhysics.h"
 #include <BulletSoftBody/btSoftBody.h>
+#include <BulletCollision/NarrowPhaseCollision/btVoronoiSimplexSolver.h>
+#include <limits>
 
 namespace OASIS::Social::Review {
 struct ClothPattern {
@@ -19,8 +21,80 @@ struct ClothPattern {
 };
 inline ClothPattern patterns[4]={{45,12,6},{117,12,3},{153,6,8},{201,6,8}};
 
-// A closed Bullet SoftBody lattice for each panel. Animated samples provide
-// moving seam targets and an inner envelope, never the direction of gravity.
+// Use the same weighted vertices, pose samples and triangle winding as
+// the renderer. Meshlets only prune the nearest-triangle search.
+struct ClothSkin {
+    struct Point { Vec rest; unsigned joint[4]; float weight[4]; };
+    struct Patch { unsigned first,end; Vec lo,hi; };
+    std::vector<Point> points;
+    std::vector<std::array<unsigned,3>> triangles;
+    std::vector<Patch> patches;
+    std::vector<Vec> posed;
+    void add(const MeshData& mesh,const MeshRange& r){
+        const unsigned offset=unsigned(points.size());
+        for(unsigned i=r.firstVertex;i<r.firstVertex+r.vertexCount;i++){
+            const auto& v=mesh.vertices[i].position;
+            const auto& j=mesh.skin[i].joints;
+            const auto& w=mesh.skin[i].weights;
+            points.push_back({Vec(v.x,v.y,v.z),{j.x,j.y,j.z,j.w},{w.x,w.y,w.z,w.w}});
+        }
+        for(unsigned i=r.firstMeshlet;i<r.firstMeshlet+r.meshletCount;i++){
+            const auto& m=mesh.meshlets[i];
+            unsigned first=unsigned(triangles.size());
+            for(unsigned k=0;k<m.triangleCount;k++){
+                auto t=mesh.triangles[m.triangleOffset+k];
+                for(auto& index:t)index=offset+(mesh.remap[m.vertexOffset+index]-r.firstVertex);
+                triangles.push_back(t);
+            }
+            patches.push_back({first,unsigned(triangles.size()),Vec(0,0,0),Vec(0,0,0)});
+        }
+        posed.resize(points.size());
+    }
+    void update(Vec origin,const Tr* d){
+        for(size_t i=0;i<points.size();i++){
+            const auto& v=points[i];
+            Vec p=origin+v.rest,x(0,0,0);
+            for(unsigned j=0;j<4;j++)if(v.weight[j]>0)x+=(d[v.joint[j]]*p)*v.weight[j];
+            posed[i]=x;
+        }
+        for(auto& b:patches){
+            b.lo=b.hi=posed[triangles[b.first][0]];
+            for(unsigned k=b.first;k<b.end;k++)for(auto i:triangles[k]){
+                b.lo.setMin(posed[i]);b.hi.setMax(posed[i]);
+            }
+        }
+    }
+    void contact(Vec& p)const{
+        btVoronoiSimplexSolver solver;
+        btSubSimplexClosestResult result;
+        float best=std::numeric_limits<float>::max();
+        // Any actual vertex supplies an upper bound, with no search radius.
+        for(const auto& b:patches)best=std::min(best,(p-posed[triangles[b.first][0]]).length2());
+        Vec corrected=p;
+        for(const auto& b:patches){
+            Vec q=p;q.setMax(b.lo);q.setMin(b.hi);
+            if((q-p).length2()>best)continue;
+            for(unsigned k=b.first;k<b.end;k++){
+                auto t=triangles[k];
+                const Vec &a=posed[t[0]],&u=posed[t[1]],&v=posed[t[2]];
+                Vec normal=(u-a).cross(v-a);
+                if(normal.length2()==0)continue;
+                solver.closestPtPointTriangle(p,a,u,v,result);
+                Vec hit=result.m_closestPointOnSimplex;
+                float dist=(p-hit).length2();
+                if(dist<=best){
+                    best=dist;
+                    corrected=normal.dot(p-hit)<0?hit:p;
+                }
+            }
+        }
+        p=corrected;
+    }
+};
+inline ClothSkin torsoSkin;
+inline std::array<ClothSkin,9> legSkin;
+
+// The existing lattice and its moving seams keep the authored cut.
 struct ClothPanel {
     btSoftBodyWorldInfo info;
     std::unique_ptr<btSoftBody> fabric;
@@ -82,22 +156,10 @@ struct ClothPanel {
                 Vec displacement=node.m_x-target[i];
                 if(!std::isfinite(displacement.length2())){node.m_x=target[i];node.m_v.setZero();continue;}
                 if(displacement.length2()>limit*limit)displacement=displacement.normalized()*limit;
-                Vec mid(0,0,0);
-                for(int j=0;j<c;j++)mid+=target[i-i%c+j];
-                Vec normal=target[i]-mid/float(c);
-                if(normal.length2()>1.e-8f){
-                    normal.normalize();
-                    displacement-=normal*std::min(0.f,normal.dot(displacement)+.0015f);
-                }
                 node.m_x=target[i]+displacement;
+                if(top)torsoSkin.contact(node.m_x);
+                else legSkin[pose].contact(node.m_x);
                 if(skirt){
-                    // Thigh capsules and bench remain active even when the ragdoll sleeps.
-                    for(int leg:{4,10}){
-                        Vec a=d[leg]*(origin+anchors[pose][leg]);
-                        Vec axis=d[leg]*(origin+anchors[pose][leg+1])-a;
-                        Vec r=node.m_x-a-axis*std::clamp((node.m_x-a).dot(axis)/std::max(.00001f,axis.length2()),0.f,1.f);
-                        if(r.length2()<.073f*.073f&&r.length2()>1.e-9f)node.m_x+=r.normalized()*.073f-r;
-                    }
                     if(std::abs(node.m_x.x())<1.525f&&std::abs(node.m_x.z()-6.22f)<.21f&&node.m_x.y()>.60f)
                         node.m_x.setY(std::max(.662f,node.m_x.y()));
                 }

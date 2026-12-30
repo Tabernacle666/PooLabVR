@@ -19,6 +19,7 @@ inline std::vector<SceneNode> live;
 inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     Walk::beginSkin();
+    torsoSkin={};legSkin={};
     auto hair=std::make_shared<Hair02::Layout>();
     Hair02::dismiss();
     Hair02::density=1;
@@ -140,7 +141,9 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 m.vertices.push_back(v);m.skin.push_back(skin[k/9]);
             }
             for(auto i:idx)m.indices.push_back(r.firstVertex+i);
-            FinishRange(m,r);m.ranges.push_back(r);m.motions.push_back({0u,group==3?uint32_t(channels):0u,uint32_t(channels)});m.deformations.emplace_back();
+            FinishRange(m,r);
+            if(!kit&&rgb==0xb87956&&group<2)(group?legSkin[j]:torsoSkin).add(m,r);
+            m.ranges.push_back(r);m.motions.push_back({0u,group==3?uint32_t(channels):0u,uint32_t(channels)});m.deformations.emplace_back();
         }
     }
     for(auto& pattern:patterns)pattern.read(take);
@@ -417,6 +420,8 @@ struct Controls {
         }
         Vec hinge=root+metric*Vec(0,1.66f,-.057f);
         delta[42]=delta[3]*at(hinge)*Tr(btQuaternion(Vec(1,0,0),-(!mouth&&!inhale?.013f*flow:0.f)))*at(-hinge);
+        if(input.focused&&kit!=1)torsoSkin.update(root,delta);
+        if(input.focused&&(kit==3||kit==4||kit==6))legSkin[pose].update(root,delta);
         for(int i=0;i<4;i++){
             auto& p=patterns[i];
             for(int k=0;k<p.cols*p.rows;k++)delta[p.first+k]=Tr::getIdentity();
