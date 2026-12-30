@@ -31,12 +31,10 @@ def unit(a):
 
 
 class Fitting:
-    # Construct a donning envelope solely for the FIRST position. Never consulted
-    # by mass, strain, flexion, contacts or the running simulation.
+    # The block is measured from the bind mesh once, in metres. Only the
+    # finished pattern and the separate donning map go into the game.
     def __init__(self,root):
         self.bodies=list(mannequin(root))[:2]
-        # The same anatomical domain defines both the envelope and its
-        # moving frames. Sleeveless panels cannot be donned on a nearby hand.
         arms=(7,8,9,13,14,15,34,35)
         blocks=[]
         for g,x,w,f in self.bodies:
@@ -47,43 +45,68 @@ class Fitting:
         self.ids=[(a,b,c,g) for g,x,keep,f in blocks for a,b,c in f.tolist()]
         self.limbs=self.bodies[0][1][0][~blocks[0][2]]
         self.near=cKDTree(self.faces.mean(axis=1))
-        # Anatomical landmarks from the bind pose, only to position the cut.
         trunk=self.bodies[0]
         chest=trunk[1][0][trunk[2][:,0]==23]
         self.shoulder=trunk[1][0][np.isin(trunk[2][:,0],[1,7,13,23,34,35])]
         self.apex=chest[np.argmin(chest[:,2]),1]
-        self.crotch=self.bodies[1][1][0]
-        self.crotch=self.crotch[abs(self.crotch[:,0])<=pitch/2,1].min()
-        # For donning only, centre the waistband on the waist hollow.
-        self.waist=min(np.arange(self.crotch,self.apex,pitch/2),
-                       key=lambda h: np.linalg.norm(np.diff(self.contour(h)[0],axis=0),axis=1).sum())
-
-        # At a band, measure the tape on the actual triangle section. The
-        # broader envelope below is only for dressing without intersections.
+        legs=self.bodies[1][1][0]
+        self.crotch=legs[abs(legs[:,0])<=pitch/2,1].min()
         a=self.faces.reshape(-1,3)
         b=np.roll(self.faces,-1,axis=1).reshape(-1,3)
         up=a[:,1]<b[:,1]
         self.edges=a[up],b[up]
-        self.natural=minimize_scalar(self.tour, bounds=(self.waist-pitch,self.waist+pitch),
+        hollow=min(np.arange(self.crotch,self.apex,pitch/2),key=self.tour)
+        self.natural=minimize_scalar(self.tour,bounds=(hollow-pitch,hollow+pitch),
                                      method="bounded").x
-        # Use the established 14-inch tennis tape as the source of negative ease.
+        self.seat=legs[legs[:,2].argmax(),1]
+        # Keep the negative ease of the original tennis waistband.
         self.ease=14/self.tour(self.natural)
+
+    @staticmethod
+    def section(edges,y):
+        a,b=edges
+        mask=(a[:,1]<=y)&(b[:,1]>=y)
+        a,b=a[mask],b[mask]
+        return a+(b-a)*((y-a[:,1])/(b[:,1]-a[:,1]))[:,None]
 
     @lru_cache(None)
     def tour(self,y):
-        a,b=self.edges
-        mask=(a[:,1]<=y)&(b[:,1]>y)
-        a,b=a[mask],b[mask]
-        p=a+(b-a)*((y-a[:,1])/(b[:,1]-a[:,1]))[:,None]
-        return ConvexHull(p[:,[0,2]]).area/inch  # Qhull 2D area is perimeter
+        return ConvexHull(self.section(self.edges,y)[:,[0,2]]).area/inch
 
-    def relaxed(self,y):
-        return self.tour(y)*self.ease
+    def band_scale(self,y,cols):
+        # Grade the centreline as sewn, halfway between its two rows.
+        # This includes chord shortening and the taper across the fold.
+        def row(h):
+            p,d,_=self.contour(h,None)
+            return np.stack([np.interp(np.linspace(0,d[-1],cols+1),d,axis) for axis in p.T],axis=1)
+        middle=(row(y-pitch/2)+row(y+pitch/2))/2
+        return self.tour(y)*inch*self.ease/np.linalg.norm(np.diff(middle,axis=0),axis=1).sum()
 
     @lru_cache(None)
-    def contour(self,y):
-        p=self.skin[abs(self.skin[:,1]-y)<=pitch/2][:,[0,2]]
-        p=np.vstack((p,p*[-1,1]))
+    def envelope(self,bottom,top):
+        # A taut cloth bridges hollows between contacts. Split at the
+        # waist (or a higher underband) so the bust cannot span the hips.
+        y=self.skin[:,1]
+        p=np.vstack([self.skin[(y>bottom)&(y<top)],
+                     self.section(self.edges,bottom),self.section(self.edges,top)])
+        h=ConvexHull(p)
+        f=h.simplices
+        edges=np.vstack([f[:,[0,1]],f[:,[1,2]],f[:,[2,0]]])
+        a,b=p[np.unique(np.sort(edges,axis=1),axis=0)].transpose(1,0,2)
+        lo=a[:,1]<b[:,1]
+        hi=a[:,1]>b[:,1]
+        return np.vstack([a[lo],b[hi]]),np.vstack([b[lo],a[hi]])
+
+    @lru_cache(None)
+    def contour(self,y,base):
+        if base is None or y<self.crotch:
+            edges=self.edges
+        elif y>=base:
+            edges=self.envelope(base,self.shoulder[:,1].max())
+        else:
+            edges=self.envelope(self.crotch,base)
+        q=self.section(edges,y)[:,[0,2]]
+        p=np.vstack((q,q*[-1,1]))
         p=p[ConvexHull(p).vertices]
         center=(p.min(axis=0)+p.max(axis=0))/2
         # Begin at mid-front, increasing towards +X.
@@ -93,14 +116,21 @@ class Fitting:
             p=np.vstack([[0,p[0,1]],p[1:],p[0]])
         p=np.vstack([p,p[0]])
         d=np.cumsum(np.r_[0,np.linalg.norm(np.diff(p,axis=0),axis=1)])
-        return p,d/d[-1],center
+        return p,d,center
+
+    @lru_cache(None)
+    def thigh(self,y,side):
+        q=self.section(self.edges,y)[:,[0,2]]
+        q=q[q[:,0]*side>0]
+        hull=ConvexHull(q)
+        return (q.max(0)+q.min(0))/2,hull.equations
 
     @lru_cache(None)
     def clearance(self,y):
         # In each transverse slice find the separating direction between
-        # the trunk/legs and each arm. The centre plane of the free corridor
-        # bounds only the initial drape, including the peaks of the pleats.
-        ring=self.contour(y)[0][:-1]
+        # the trunk/legs and each arm. Use the available space all the way
+        # to the arm so a loose outer layer can keep its pleats.
+        ring=self.contour(y,self.natural)[0][:-1]
         result=[]
         for side in (-1,1):
             v=self.limbs
@@ -115,96 +145,27 @@ class Fitting:
             n=unit(diff[k])
             inside=(ring@n).max()
             outside=(a@n).min()
-            if outside>inside:result.append((n,(inside+outside)/2))
+            if outside>inside:result.append((n,outside))
         return result
 
     def shoulder_path(self,front,back):
-        x0,ya,za=front
-        x1,yb,zb=back
-        # Cover the full path from the front to the back attachment.
-        # Leave half a drafting cell of free fall on the outer hull.
+        # One path across the whole strap width. Keep the exact attachment
+        # edges at either end, even on a sloping neckline.
+        ends=np.vstack([front,back])
         x=self.shoulder[:,0]
-        s=self.shoulder[(x>=min(x0,x1)-pitch/2)&(x<=max(x0,x1)+pitch/2)
-                        &(self.shoulder[:,1]>=min(ya,yb))]
-        s=np.vstack([[ya,za],s[:,1:], [yb,zb]])
-        e=s[ConvexHull(s).vertices]
-        e=np.roll(e,-np.argmin(np.linalg.norm(e-[ya,za],axis=1)),axis=0)
-        end=np.argmin(np.linalg.norm(e-[yb,zb],axis=1))
-        if e[:end+1,0].max()<e[:,0].max():e=np.vstack([e[:1],e[:end-1:-1]])
-        else:e=e[:end+1]
-        return e
-
-    def start(self,pattern):
-        thickness=pattern.material.mm/1000
-        pts=[]
-        for which,*args in pattern.place:
-            if which=='court':
-                t,row,span,pleat,band=args
-                y=self.waist+(row-band/2)*inch
-                p,d,c=self.contour(y)
-                perimeter=np.linalg.norm(np.diff(p,axis=0),axis=1).sum()
-                a=np.array([np.interp(t,d,axis) for axis in p.T])
-                x,z=c+(a-c)*max(1,span*inch/perimeter)+unit(a-c)*(pleat*inch+pitch/2)
-                v=[x,y,z]
-            elif which=='gown':
-                t,row,height,span,lip=args
-                y=self.apex+(row-height+3)*inch
-                p,d,c=self.contour(y)
-                perimeter=np.linalg.norm(np.diff(p,axis=0),axis=1).sum()
-                t+=lip*thickness/perimeter
-                a=np.array([np.interp(t,d,axis) for axis in p.T])
-                x,z=c+(a-c)*max(1,span*inch/perimeter)+unit(a-c)*thickness*shell
-                v=[x,y,z]
-            elif which=='leg':
-                idx,side,t,length=args
-                v=np.array(pts[idx])
-                y=self.crotch-t*length*inch
-                leg=self.skin[(abs(self.skin[:,1]-y)<=pitch/2)&(self.skin[:,0]*side>0)][:,[0,2]]
-                center=(leg.max(0)+leg.min(0))/2
-                radius=(leg.max(0)-leg.min(0))/2+thickness
-                a=v[[0,2]]-center
-                x,z=center+a*max(1,1/np.linalg.norm(a/radius))
-                v=[x,y,z]
-            elif which in ('hip','bust'):
-                if which=='hip':
-                    t,f,level,rise,high,belt=args
-                    height=(self.waist-self.crotch-pitch/2) if high else rise*inch
-                    y=self.crotch+height*(f+(1-f)*level/rise)+belt*pitch
-                else:
-                    t,f,level,last=args
-                    # Centre the cup/bandeau over the bust. The camisole hangs
-                    # from the shoulders down to its own pattern length.
-                    y=self.apex+(f-level/2 if last in ("soft","mould") else f-level+3)*inch
-                p,d,c=self.contour(y)
-                a=np.array([np.interp(t,d,axis) for axis in p.T])
-                # The envelope may bridge hollows in the body. The cloth is
-                # subsequently free to settle into them.
-                x,z=a+unit(a-c)*thickness*shell/2
-                v=[x,y,z]
-            elif which=='strap':
-                a,b,t=args
-                x0,ya,za=pts[a];x1,yb,zb=pts[b]
-                e=self.shoulder_path(pts[a],pts[b])
-                d=np.cumsum(np.r_[0,np.linalg.norm(np.diff(e,axis=0),axis=1)])
-                y,z=[np.interp(t*d[-1],d,axis) for axis in e.T]
-                outward=unit(np.array([y,z])-np.array([min(ya,yb),(za+zb)/2]))
-                y,z=np.array([y,z])+outward*(pitch/2+thickness)
-                v=[x0+t*(x1-x0),y,z]
-            else:
-                i,t,cols=args
-                # Keep the gusset folded between the legs while dressing.
-                a=np.asarray(pts[i%cols])
-                b=np.asarray(pts[cols//2-i])
-                v=a+(b-a)*t
-                v[0]*=1-np.sin(np.pi*t)*(1-thickness/pitch)
-                v[1]=self.crotch-thickness
-            if which in ('court','gown','hip'):
-                q=np.array([v[0],v[2]])
-                for n,limit in self.clearance(v[1]):
-                    q-=n*max(0.,q@n-limit)
-                v=[q[0],v[1],q[1]]
-            pts.append(v)
-        return np.asarray(pts)
+        a,b=front.mean(0),back.mean(0)
+        s=self.shoulder[(x>=ends[:,0].min()-pitch/2)&(x<=ends[:,0].max()+pitch/2)
+                        &(self.shoulder[:,1]>=min(a[1],b[1]))]
+        q=np.vstack([a[1:],s[:,1:],b[1:]])
+        hull=q[ConvexHull(q).vertices]
+        hull=np.roll(hull,-np.argmin(np.linalg.norm(hull-a[1:],axis=1)),axis=0)
+        end=np.argmin(np.linalg.norm(hull-b[1:],axis=1))
+        arc=hull[:end+1]
+        if arc[:,0].max()<hull[:,0].max():
+            arc=np.vstack([hull[0],hull[:end-1:-1]])
+        arc[0],arc[-1]=a[1:],b[1:]
+        d=np.cumsum(np.r_[0,np.linalg.norm(np.diff(arc,axis=0),axis=1)])
+        return arc,d
 
     def attach(self,p):
         # Local moving frame transports the initial placement to the current
@@ -245,14 +206,16 @@ def mechanics(pattern):
     area=np.linalg.norm(cr,axis=1)/2
     assert area.min()>0
     n=unit(cr)
-    u=unit(np.cross([0,1,0],n))
+    # Grain follows the crosswise sewn edge, including over shoulders
+    # and under the crotch where world up cannot define a tangent.
+    u=unit(np.asarray(pattern.grain))
     v=np.cross(n,u)
     grad=np.cross(n[:,None,:],np.roll(triangles,1,axis=1)-np.roll(triangles,-1,axis=1))/(2*area[:,None,None])
     du=(u[:,None,:]*grad).sum(axis=2)
     dv=(v[:,None,:]*grad).sum(axis=2)
     assert np.allclose((du[:,:,None]*triangles).sum(axis=1),u)
     assert np.allclose((dv[:,:,None]*triangles).sum(axis=1),v)
-    mass=np.zeros(len(pattern.place))
+    mass=np.zeros(len(pattern.block))
     radius=np.zeros_like(mass)
     edges={}
     hinges=[]
@@ -305,7 +268,7 @@ def bake(root):
             for top in (True,False):
                 pattern=cut(style,top,fit)
                 mass,radius,rows,offsets,ns=mechanics(pattern)
-                p=fit.start(pattern)
+                p=np.asarray(pattern.dressed)
                 ids,local=fit.attach(p)
                 faces=np.asarray(pattern.faces,dtype='<u4')
                 assert np.isfinite(local).all() and np.isfinite(p).all()
