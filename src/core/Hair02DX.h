@@ -392,7 +392,8 @@ struct Hair02DX {
         data.clothTree.z=unsigned(jump||look!=previousLook);
         if(!xr.input.focused||dt<=0||lastTime<0)dt=0;
         dt=std::min(dt,Hair02::maxFrameTime);
-        if(look)data.fabric.w=std::max(1u,unsigned(std::ceil(dt*layout->wardrobe.outfits[look-1].frequency)));
+        // All outfits share the world's maximum step and cover the same elapsed time.
+        if(look)data.fabric.w=std::max(1u,unsigned(std::ceil(dt/PhysicsDt)));
         previousPose=pose;previousLook=look;
         const auto& pad=Hair02::pad;
         const auto& street=Hair02::street;
