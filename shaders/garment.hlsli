@@ -653,7 +653,21 @@ void TextileEquilibrium(uint group:SV_GroupID,uint lane:SV_GroupIndex){
         elasticNode[v].x=(n.x-mul(n.response,n.r))/n.diagonal-drift;
     }
 }
-// Recover the total unilateral loads with the same diagonal metric as the
+// The elastic diagonal gives the normal reaction of the coupled mesh.
+// Enforce the Coulomb disk on the actual relative motion. The particle's
+// inertia governs the tangential impulse exchanged with the other surface.
+void coupledSupport(inout float3 p,float3 before,float3 predicted,float inv,float massInv,Hit h,inout Lambda L){
+    if(!any(h.n))return;
+    float depth=h.depth+dot(predicted-p,h.n)-h.w*L.normal;
+    float old=L.normal;
+    float3 tangent=L.tangent;
+    L.normal=max(0.,old+depth/(inv+h.w));
+    float3 slip=p-before-h.move;
+    slip-=h.n*dot(h.n,slip);
+    frictionDisk(L,slip-massInv*tangent,0,massInv+h.w);
+    p+=inv*(L.normal-old)*h.n+massInv*(L.tangent-tangent);
+}
+// Recover the unilateral pressure with the diagonal metric of the
 // global solve. A support can unload or reach its friction cone. Only this
 // accepted state can exchange momentum with skin and update velocity.
 [numthreads(64,1,1)]
@@ -678,19 +692,19 @@ void TextileCommit(uint i:SV_DispatchThreadID){
             p+=s.skin.w>0?axis*(inv/s.skin.w):(n.x-dx)/(a.w*n.mass);
         }
     }
-    support(p,a.old,s.predicted,0,inv,s.skin,skin);
+    coupledSupport(p,a.old,s.predicted,inv,a.w,s.skin,skin);
     Hit glove=s.glove;
     if((glove.part==3&&control.x>0)||(glove.part==4&&control.y>0)){
         // Trigger compliance belongs to the physical particle. Keep it when
         // switching from its bare inverse mass to the coupled diagonal.
         glove.w=gloveMobility(glove,a.w);
         glove.part=0;
-        support(p,a.old,s.predicted,0,inv,glove,hand);
+        coupledSupport(p,a.old,s.predicted,inv,a.w,glove,hand);
     }
     Hit slab=(Hit)0;
     slab.n=float3(0,1,0);
     slab.depth=floorH(p)+a.radius-p.y;
-    support(p,a.old,p,0,inv,slab,ground);
+    coupledSupport(p,a.old,p,inv,a.w,slab,ground);
     float3 move=p-base;
     // Geometric reaction blocks inward increments without becoming velocity.
     if(s.active&64){
