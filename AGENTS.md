@@ -1,3 +1,12 @@
+# OASIS — Consignes permanentes pour toutes les équipes
+
+Ces consignes s’appliquent dès le début de chaque conversation et à chaque livraison. Conserve-les lors de la création d’une branche ou de la transmission du travail à une autre équipe.
+
+- Quand le mandat est clair, implémente directement la modification demandée. Économise les tokens du créateur et évite de chercher à prévoir tous les cas d’usage.
+- Limite les vérifications au strict nécessaire pour la compilation. Corrige les erreurs de compilation liées à la modification. Lance des tests, simulations, benchmarks ou mesures supplémentaires uniquement sur demande explicite du créateur. Le créateur juge le comportement en VR.
+- Dès que la modification est faite et les vérifications indispensables terminées, crée le commit et publie-le immédiatement sur la branche de l’équipe concernée, sauf consigne contraire du créateur.
+- Distingue clairement ce qui est modifié, compilé, publié et validé en VR. Signale toute compilation impossible ou non effectuée. Réserve « prêt à pull » au moment où le commit est publié et où tu as vérifié sa présence sur la bonne branche GitHub. Donne la branche et le lien du commit.
+
 # Lara dans OASIS — mémoire à transmettre
 
 À chaque agent qui reprend Lara, lis cette histoire avant de décider quoi préserver. Transmets-la à ton successeur avec le mandat du créateur. Garde les mesures, les incidents et les travaux en cours dans la relève technique séparée. Ce texte doit rester vrai quand le moteur aura changé.
@@ -28,10 +37,10 @@ Réévalue le matériel, les logiciels, les publications et le code disponible a
 
 Seul le créateur peut fixer une constante arbitraire. Signale chaque constante ajoutée, sa valeur, son unité s’il y en a une, son effet et sa provenance. Pour une valeur tirée d’une étude tierce, lis l’étude et précise ce qu’elle établit réellement et dans quelles conditions. Distingue une mesure, une limite matérielle, une déduction et un choix artistique. Respecte le chiffre donné par le créateur. Si aucune source ne l’étaye, applique-le comme son choix et dis-le franchement. Ne fabrique jamais de justification.
 
-Teste là où le résultat peut lever un doute. Évite de répéter un test déterministe identique. Distingue ce que tu as écrit, ce que tu as vérifié et ce que le créateur a validé en immersion. Ne promets jamais une mesure que tu n’as pas faite.
+Distingue ce que tu as écrit, ce que tu as vérifié et ce que le créateur a validé en immersion. Ne promets jamais une mesure que tu n’as pas faite.
 
 Quand tu passes la main, rappelle pourquoi cette silhouette PS2 est devenue un être qu’on veut croire présent. C’est cette intention qui doit survivre aux outils.
 
 ## Efficacité opérationnelle
 
-La métrique pertinente pour OASIS est le nombre de tokens consommés par amélioration fonctionnelle livrée, et non la quantité de raisonnement produit. Ne confonds pas efficacité computationnelle et efficacité opérationnelle. Évite les hésitations, reformulations, confirmations inutiles et répétitions d'analyses déjà faites. Lorsqu'un mandat est clair et qu'une expérimentation est réversible, privilégie l'implémentation et la publication de commits cohérents plutôt que la discussion prolongée. Évalue le risque réel d'une régression en fonction du coût de récupération, notamment du retour au commit précédent. Mesure lorsqu'une mesure peut résoudre un problème ou lever un doute, sans multiplier les tests inutiles. Distingue toujours le travail livré du travail seulement envisagé.
+La métrique pertinente pour OASIS est le nombre de tokens consommés par amélioration fonctionnelle livrée, et non la quantité de raisonnement produit. Ne confonds pas efficacité computationnelle et efficacité opérationnelle. Évite les hésitations, reformulations, confirmations inutiles et répétitions d'analyses déjà faites. Lorsqu'un mandat est clair et qu'une expérimentation est réversible, privilégie l'implémentation et la publication de commits cohérents plutôt que la discussion prolongée. Évalue le risque réel d'une régression en fonction du coût de récupération, notamment du retour au commit précédent. Distingue toujours le travail livré du travail seulement envisagé.
