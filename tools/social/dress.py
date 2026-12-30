@@ -42,10 +42,13 @@ class Fitting:
         # Anatomical landmarks from the bind pose, only to position the cut.
         trunk=self.bodies[0]
         chest=trunk[1][0][trunk[2][:,0]==23]
-        self.shoulder=trunk[1][0][trunk[2][:,0]==1]
+        self.shoulder=trunk[1][0][np.isin(trunk[2][:,0],[1,7,13,23,34,35])]
         self.apex=chest[np.argmin(chest[:,2]),1]
         self.crotch=self.bodies[1][1][0]
         self.crotch=self.crotch[abs(self.crotch[:,0])<=pitch/2,1].min()
+        # For donning only, centre the waistband on the waist hollow.
+        self.waist=min(np.arange(self.crotch,self.apex,pitch/2),
+                       key=lambda h: np.linalg.norm(np.diff(self.contour(h)[0],axis=0),axis=1).sum())
 
     @lru_cache(None)
     def contour(self,y):
@@ -66,7 +69,15 @@ class Fitting:
         thickness=pattern.material.mm/1000
         pts=[]
         for which,*args in pattern.place:
-            if which=='gown':
+            if which=='court':
+                t,row,span,pleat,band=args
+                y=self.waist+(row-band/2)*inch
+                p,d,c=self.contour(y)
+                perimeter=np.linalg.norm(np.diff(p,axis=0),axis=1).sum()
+                a=np.array([np.interp(t,d,axis) for axis in p.T])
+                x,z=c+(a-c)*max(1,span*inch/perimeter)+unit(a-c)*(pleat*inch+pitch/2)
+                v=[x,y,z]
+            elif which=='gown':
                 t,row,height,span,lip=args
                 y=self.apex+(row-height+3)*inch
                 p,d,c=self.contour(y)
@@ -102,8 +113,11 @@ class Fitting:
             elif which=='strap':
                 a,b,t=args
                 x0,ya,za=pts[a];x1,yb,zb=pts[b]
-                x=(x0+x1)/2
-                s=self.shoulder[(abs(self.shoulder[:,0]-x)<=pitch/2)&(self.shoulder[:,1]>=min(ya,yb))]
+                # Cover the full path from the front to the back attachment.
+                # Leave half a drafting cell of free fall on the outer hull.
+                x=self.shoulder[:,0]
+                s=self.shoulder[(x>=min(x0,x1)-pitch/2)&(x<=max(x0,x1)+pitch/2)
+                                &(self.shoulder[:,1]>=min(ya,yb))]
                 s=np.vstack([[ya,za],s[:,1:], [yb,zb]])
                 e=s[ConvexHull(s).vertices]
                 e=np.roll(e,-np.argmin(np.linalg.norm(e-[ya,za],axis=1)),axis=0)
@@ -112,7 +126,9 @@ class Fitting:
                 else:e=e[:end+1]
                 d=np.cumsum(np.r_[0,np.linalg.norm(np.diff(e,axis=0),axis=1)])
                 y,z=[np.interp(t*d[-1],d,axis) for axis in e.T]
-                v=[x0+t*(x1-x0),y+thickness,z]
+                outward=unit(np.array([y,z])-np.array([min(ya,yb),(za+zb)/2]))
+                y,z=np.array([y,z])+outward*(pitch/2+thickness)
+                v=[x0+t*(x1-x0),y,z]
             else:
                 i,t,cols=args
                 # Keep the gusset folded between the legs while dressing.
@@ -190,7 +206,8 @@ def mechanics(pattern):
                 continue
             other,s,bo,do=edges.pop((l,i))
             rigid=plies[j]==plies[other]==shell
-            rest=np.arctan2((edge/d)@np.cross(n[j],n[other]),n[j]@n[other]) if rigid else 0
+            pressed=j in pattern.creases and other in pattern.creases
+            rest=np.arctan2((edge/d)@np.cross(n[j],n[other]),n[j]@n[other]) if rigid or pressed else 0
             # Two half triangles in series. Folded layers can slide in bending.
             compliance=0 if rigid else 2*(area[j]/(bend*plies[j])+area[other]/(bo*plies[other]))/(3*d*do)
             hinges.append(((i,l,r,s),rest,compliance))
@@ -204,7 +221,8 @@ def mechanics(pattern):
     for group in stretch:
         for i in group:
             inv=0 if plies[i]==shell else 1/(area[i]*plies[i])
-            rows+=struct.pack('<4I8f',*faces[i],plies[i],*du[i],inv,*dv[i],0)
+            tag=int(plies[i])|((i in pattern.tape)<<31)
+            rows+=struct.pack('<4I8f',*faces[i],tag,*du[i],inv,*dv[i],0)
         offsets.append(len(rows)//48)
     for group in bend:
         for i in group:

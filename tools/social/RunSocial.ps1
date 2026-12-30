@@ -12,11 +12,11 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.rig'))) { throw 'Missing art/social/Lara17.rig' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.face'))) { throw 'Missing art/social/Lara17.face' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.xpbd'))) { throw 'Missing art/social/Lara17.xpbd' }
-        Write-Host 'Lara 17 | A saute, Start cycle pause / marche / ragdoll. L3 relache, R3 vol. X et Y sur Quest uniquement.'
+        Write-Host 'Lara 17 | A saute, Start cycle ragdoll / marche / freeze. L3 relache, R3 vol. X et Y sur Quest uniquement.'
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
         Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, tenue / souffle (2), bouche / sourcils, vent / pluie, pose / limites.'
-        Write-Host 'Tenue | Cotton Legacy / Brume / Galbe / Riviera / Opale / Minuit. Croix G-D pour changer de coupe.'
+        Write-Host 'Tenue | Cotton Legacy / Brume / Galbe / Riviera / Opale / Minuit / Tennis. Croix G-D pour changer de coupe.'
         Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette analogique pour contact et pince, poignee pour saisir et relacher.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode

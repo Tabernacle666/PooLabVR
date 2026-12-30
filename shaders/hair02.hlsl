@@ -33,6 +33,8 @@ RWStructuredBuffer<uint> reaction:register(u6);
 RWStructuredBuffer<Particle> body:register(u7);
 RWStructuredBuffer<uint> drawList:register(u9);
 StructuredBuffer<uint> visible:register(t13);
+// Reused in disjoint passes for a correction per face, then a prediction per guide node.
+RWStructuredBuffer<float3> workH:register(u10);
 cbuffer FrameH:register(b0){
     row_major float4x4 vpH[4],gloveH[2];
     float4 eyeH[4],positionH,extentH;
@@ -43,7 +45,7 @@ cbuffer FrameH:register(b0){
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
     float4 tensor; // C11,C12,C22,C33
     float4 bottomTensor;
-    float4 control; // index triggers, views, spare
+    float4 control; // index triggers, views, elastic tape stiffness ratio
     float4 failure; // critical tensile work per area of each piece, J/m²
 };
 cbuffer Pass:register(b1){uint layerH,passH;}
@@ -289,10 +291,10 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
     }
 }
 // One simultaneous support per surface family, plus the analytic ground.
-void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,float r,float2 time,uint self){
+void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,float r,float2 time,uint self,float brush){
     uint size=textile?clothTree.x:countsH.x,base=textile?2*countsH.x:0;
     if(!size)return;
-    float reach=textile?r:r+max(0.,-hits.skin.depth);
+    float reach=textile?r:r+max(brush,max(0.,-hits.skin.depth));
     float3 lo=min(prev,min(from,x))-reach,hi=max(prev,max(from,x))+reach;
     uint k=1;
     [loop]while(k){
@@ -305,7 +307,7 @@ void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,fl
         }else{
             uint4 src=sourceH[idx];
             if(src.w<3)candidate(hits.skin,triH[idx],src,prev,from,x,r,time,self);
-            else candidate(hits.glove,triH[idx],src,prev,from,x,r,time,self);
+            else candidate(hits.glove,triH[idx],src,prev,from,x,r+brush,time,self);
         }
     }
 }
@@ -320,6 +322,36 @@ float3 predictGuide(NodeH old,float diameter,float rho,float dt){
     float drag=2*1.225/(3.14159265*rho*diameter);
     return old.p+(air+rel/(1+dt*drag*length(rel)))*dt;
 }
+// Neighbourhood fixed once on the scalp, contact tested on the moving
+// sections. Pair impulses oppose tangential slip only while touching.
+// Use the same Coulomb proxy as for the fibre with the surface.
+float3 fibreSlip(uint i,RootH r,NodeH s,uint level){
+    uint g=i/HAIR_POINTS,row=i%HAIR_POINTS,base=countsH.z+countsH.w;
+    uint2 fan=population[base+g].xy;
+    float mass=population[g][level]*r.drop*r.diameter*r.diameter;
+    float3 dv=0;
+    [loop]for(uint j=0;j<fan.y;j++){
+        uint other=population[fan.x+j].x;
+        RootH b=guidesH[other];
+        uint count=population[other][level];
+        if(!count)continue;
+        NodeH t=storeH[other*HAIR_POINTS+row];
+        float3 d=t.p-s.p;
+        float width=asfloat(r.guide)+asfloat(b.guide);
+        float dd=dot(d,d);
+        if(dd<=0||dd>=width*width)continue;
+        float3 n=d*rsqrt(dd);
+        float3 slip=t.velocity-s.velocity;
+        slip-=n*dot(slip,n);
+        float speed=length(slip);
+        if(speed==0)continue;
+        float normalSpeed=(width-sqrt(dd))/extentH.z;
+        float m=count*b.drop*b.diameter*b.diameter;
+        uint degree=max(fan.y,population[base+other].y);
+        dv+=slip*(m/(mass+m))*saturate(.14*normalSpeed/speed)/degree;
+    }
+    return dv;
+}
 [numthreads(64,1,1)]
 void FibreContacts(uint i:SV_DispatchThreadID){
     if(i>=countsH.z*HAIR_POINTS||i%HAIR_POINTS==0)return;
@@ -327,17 +359,25 @@ void FibreContacts(uint i:SV_DispatchThreadID){
     RootH r=guidesH[guide];
     float rho=physicsH.z*((configH.w&2)?1.30:1);
     NodeH old=storeH[i];
+    // A discontinuous pose sample transports the groom by its follicle
+    // displacement without turning that displacement into velocity.
+    float3 carry=clothTree.w?rootH(r)-storeH[guide*HAIR_POINTS].p:0;
+    old.p+=carry;
+    uint level=firstbithigh(configH.z)-29;
+    if(population[guide][level])old.velocity+=fibreSlip(i,r,old,level);
     float3 x=predictGuide(old,r.diameter,rho,extentH.z);
-    float3 from=i%HAIR_POINTS==1?rootH(r):predictGuide(storeH[i-1],r.diameter,rho,extentH.z);
+    workH[i]=x;
+    float3 from=i%HAIR_POINTS==1?rootH(r):predictGuide(storeH[i-1],r.diameter,rho,extentH.z)+carry;
     Contacts hits=(Contacts)0;
     if(!population[guide][firstbithigh(configH.z)-29])return;
     // The post-solve skin projection handles follower clearance. Sweeping
     // the guide radius here keeps large bundles out of the narrow phase.
-    queryH(hits,false,old.p,from,x,r.diameter*.5,float2(0,1),~0u);
+    float brush=(firstH.w&24)?asfloat(r.guide):0;
+    queryH(hits,false,old.p,from,x,r.diameter*.5,float2(0,1),~0u,brush);
     guideHit[i]=hits.skin;
     if(firstH.w&24)guideHit[i+countsH.z*HAIR_POINTS]=hits.glove;
     if(!fabricH.y)return;
-    queryH(hits,true,old.p,from,x,r.diameter*.5,float2(0,1),~0u);
+    if(!clothTree.z)queryH(hits,true,old.p,from,x,r.diameter*.5,float2(0,1),~0u,0);
     Hit hit=hits.fabric;
     if(hit.depth>0){
         [unroll]for(uint j=0;j<3;j++)InterlockedAdd(reaction[degreeIndex(hit.ids[j]-bases.w)],1);
@@ -406,6 +446,8 @@ float3 unpackH(uint packed){
     return (float3(uint3(packed,packed>>10,packed>>20)&1023)/1023)*2-1;
 }
 groupshared float3 positionsH[HAIR_POINTS];
+groupshared float4 brushH[HAIR_POINTS];
+groupshared float3 combH;
 groupshared float4 equations[2][HAIR_POINTS];
 groupshared float3 direction[HAIR_POINTS];
 groupshared float deltaLength[HAIR_POINTS];
@@ -423,7 +465,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     float length0=r.drop*physicsH.x;
     float ds=length0/(HAIR_POINTS-1),dt=extentH.z;
     float diameter=r.diameter;
-    float3 x,prev;
+    float3 x,prev,carry=0;
     if(configH.x!=0){
         float3 left=skinH[firstH.x+landmarksH.x].p,right=skinH[firstH.x+landmarksH.y].p;
         float3 side=unitH(right-left,float3(1,0,0));
@@ -448,7 +490,9 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         prev=x;
     }else{
         NodeH old=storeH[index];prev=old.p;
-        x=predictGuide(old,diameter,rho,dt);
+        if(clothTree.w)carry=root-storeH[index-j].p;
+        prev+=carry;
+        x=j&&dt>0?workH[index]:prev;
     }
     // Only the follicle is kinematic. Use the predicted world-space motion
     // of each other point, including during fast rotations of the head.
@@ -477,6 +521,45 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
             }
         }
     }
+    // The root is kinematic. Its otherwise unused velocity stores the
+    // brushed exit tangent in the animated follicle's material frame.
+    float3 U=unitH(b-a,float3(1,0,0)),V=cross(normal,U);
+    brushH[j]=0;
+    if(hits.glove.depth>0){
+        float pressure=control[hits.glove.part-3];
+        brushH[j]=float4(hits.glove.move*pressure,pressure);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if(!j){
+        float3 local=0;
+        if(!configH.x)local=storeH[index].velocity;
+        combH=local.x*U+local.y*V+local.z*normal;
+        if(firstH.w&24){
+            float4 stroke=0;
+            uint touches=0;
+            [loop]for(uint h=1;h<HAIR_POINTS;h++){
+                stroke+=brushH[h];
+                touches+=uint(brushH[h].w>0);
+            }
+            if(stroke.w>0){
+                float3 headStep=configH.x?0:root-storeH[index].p;
+                float3 motion=(stroke.xyz-stroke.w*headStep)/touches;
+                motion-=normal*dot(motion,normal);
+                if(any(motion)){
+                    float3 start=unitH(positionsH[1]-root,normal);
+                    float3 tangent=unitH(combH,start);
+                    tangent-=min(0.,dot(tangent,normal))*normal;
+                    // Move along the short arc through the outward
+                    // hemisphere, including reversal of an existing part.
+                    float angle=atan2(length(motion),ds);
+                    float3 target=normalize(motion);
+                    float3 turn=target-tangent*dot(target,tangent);
+                    float theta=min(angle,acos(clamp(dot(target,tangent),-1.,1.)));
+                    combH=unitH(cos(theta)*tangent+sin(theta)*unitH(turn,normal),normal);
+                }
+            }
+        }
+    }
     Lambda skin=(Lambda)0,glove=(Lambda)0,fabric=(Lambda)0,ground=(Lambda)0;
     GroupMemoryBarrierWithGroupSync();
     if(dt>0&&configH.x==0){
@@ -485,6 +568,13 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         float stretch=rho*ds*ds/(E*dt*dt);
         float bend=16*stretch*ds*ds/(diameter*diameter);
         [loop]for(uint sweep=0;sweep<(HAIR_POINTS+1)/2;sweep++){
+            // Clamped-end bending from the same EI as the free segments.
+            // Colour zero never writes point one, so this needs no extra barrier.
+            if(j==1&&any(combH)){
+                float3 dl=(root+ds*combH-positionsH[1]-bend*bendsH[0])/(1+bend);
+                bendsH[0]+=dl;
+                positionsH[1]+=dl;
+            }
             [unroll]for(uint color=0;color<3;color++){
                 if(j>0&&j+1<HAIR_POINTS&&j%3==color){
                     float freeA=j==1?0:1;
@@ -550,7 +640,10 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     }
     NodeH next=(NodeH)0;
     next.p=positionsH[j];
-    if(dt==0&&!configH.x)next=storeH[index];
+    if(dt==0&&!configH.x){
+        next=storeH[index];
+        next.p+=carry;
+    }
     if(j&&dt>0&&!configH.x){
         float3 travel=next.p-prev;
         inelastic(travel,hits.skin,inv,skin);inelastic(travel,hits.glove,inv,glove);
@@ -571,8 +664,14 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         if(WaveIsFirstLane())InterlockedMax(eventsH[6],error);
         if(j==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(next.p-prev)));
     }
+    if(!j)next.velocity=float3(dot(combH,U),dot(combH,V),dot(combH,normal));
     storeH[index]=next;
-    if(j)guideHit[index].move=prev; // the pre-solve contact is consumed
+    if(j){
+        // The pre-solve contact has been consumed. Freeze both endpoints
+        // for the parallel post-solve projection.
+        guideHit[index].move=prev;
+        guideHit[index].bary=positionsH[j-1];
+    }
 }
 // Closest point on a finite oriented triangle. Prefer the face normal on
 // its interior and the outward radial direction on its Voronoi edges.
@@ -588,6 +687,67 @@ float3 closestSkin(float3 p,float3 a,float3 b,float3 c,float3 N){
 float boxDistance2(float3 p,BoxH box){
     float3 d=max(0,max(box.lo.xyz-p,p-box.hi.xyz));
     return dot(d,d);
+}
+// A point between skin and cloth can be clear of both surfaces even
+// though the strand crossed a panel. Retain the exterior side at the
+// moment of dressing and check both the temporal and spatial segment.
+// Only a finite triangle can block passage. Free edges stay open.
+void outerFabric(inout NodeH s,float3 prev,float3 from,float radius,float reach,float ds){
+    if(!clothTree.x)return;
+    bool dressing=clothTree.z||configH.x;
+    float3 p=s.p;
+    float extent=dressing?max(ds,reach):reach;
+    float3 lo=min(p,min(from,prev))-extent,hi=max(p,max(from,prev))+extent;
+    uint k=1;
+    float best=3.402823466e+38F;
+    float3 normal=0,move=0;
+    float clearance=0;
+    [loop]while(k){
+        BoxH box=boxH[2*countsH.x+k];
+        if(any(hi<box.lo.xyz)||any(lo>box.hi.xyz)){k=nextH(k);continue;}
+        if(k<clothTree.x){k*=2;continue;}
+        uint j=k-clothTree.x;k=nextH(k);
+        TriH t=triH[countsH.y+j];
+        float3 a=t.a.xyz,b=t.b.xyz,c=t.c.xyz;
+        float3 N=cross(b-a,c-a);
+        if(!any(N))continue;
+        float3 n=normalize(N);
+        float gap=t.b.w+radius;
+        float d=dot(p-a,n);
+        if(d>t.b.w+reach||abs(d)>=best)continue;
+        float3 bc=barycentric(p,a,b,c,N);
+        float3 u=t.oldA.xyz,v=t.oldB.xyz,w=t.oldC.xyz;
+        float3 oldN=cross(v-u,w-u);
+        float prior=dot(prev-u,unitH(oldN,n));
+        float side=dot(from-a,n);
+        if(d<0&&!dressing&&prior<0&&side<0)continue;
+        if(any(bc<0)){
+            // The endpoint may itself have passed the edge after a
+            // crossing. Interpolate barycentrics on the moving triangle.
+            bool crossed=false;
+            if(d<=0&&side>0){
+                bc=barycentric(lerp(from,p,side/(side-d)),a,b,c,N);
+                crossed=all(bc>=0);
+            }
+            if(!crossed&&d<=0&&prior>0&&any(oldN)){
+                bc=lerp(barycentric(prev,u,v,w,oldN),barycentric(p,a,b,c,N),prior/(prior-d));
+                crossed=all(bc>=0);
+            }
+            if(!crossed)continue;
+        }
+        best=abs(d);normal=n;clearance=d-gap;
+        move=(a-u)*bc.x+(b-v)*bc.y+(c-w)*bc.z;
+    }
+    if(!any(normal))return;
+    if(clearance<0){
+        s.p-=clearance*normal;
+        if(extentH.z>0&&!dressing)
+            s.velocity-=min(0.,dot(s.velocity-move/extentH.z,normal))*normal;
+    }
+    if(!s.contact||clearance<=s.load){
+        s.contact=packH(normal);
+        s.load=max(0.,clearance);
+    }
 }
 // After longitudinal and bending corrections the guide can lie behind
 // another triangle. Recompute the finite surface and follower clearance
@@ -635,19 +795,22 @@ void HairProject(uint i:SV_DispatchThreadID){
         pending^=1u<<level;
         k=(k>>(firstbithigh(k)-level-1))^1u;
     }
-    if(!any(normal))return;
-    float3 delta=p-closest;
-    bool inside=dot(delta,normal)<0;
-    if(!inside&&best>reach*reach)return;
-    float3 n=inside?normalize(normal):unitH(delta,normalize(normal));
-    float gap=(inside?-1:1)*sqrt(best)-radius;
-    if(gap<0){
-        s.p=closest+radius*n;
-        if(extentH.z>0&&!configH.x)
-            s.velocity-=min(0.,dot(s.velocity-move/extentH.z,n))*n;
-        if(inside)InterlockedAdd(eventsH[15],1);
+    if(any(normal)){
+        float3 delta=p-closest;
+        bool inside=dot(delta,normal)<0;
+        if(inside||best<=reach*reach){
+            float3 n=inside?normalize(normal):unitH(delta,normalize(normal));
+            float gap=(inside?-1:1)*sqrt(best)-radius;
+            if(gap<0){
+                s.p=closest+radius*n;
+                if(extentH.z>0&&!configH.x)
+                    s.velocity-=min(0.,dot(s.velocity-move/extentH.z,n))*n;
+                if(inside)InterlockedAdd(eventsH[15],1);
+            }
+            s.contact=packH(n);s.load=max(0.,gap);
+        }
     }
-    s.contact=packH(n);s.load=max(0.,gap);
+    outerFabric(s,guideHit[i].move,guideHit[i].bary,radius,reach,r.drop*physicsH.x/(HAIR_POINTS-1));
     storeH[i]=s;
 }
 

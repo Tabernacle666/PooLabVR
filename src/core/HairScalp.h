@@ -34,6 +34,7 @@ struct Scalp {
     uint32_t counts[3][4]{};
     std::vector<Root> guides,roots;
     std::vector<float> reach;
+    std::vector<std::vector<unsigned>> adjacent;
     void crown(const std::vector<V>& points){
         for(unsigned k=0;k<ring;k++)rim[k]=points.at(start+k);
         axisZ=(rim[ring/4].z+rim[3*ring/4].z)*.5;
@@ -168,6 +169,14 @@ struct Scalp {
             }
             reach[best]=std::max(reach[best],float(dist));
             r.guide|=best;
+        }
+        // Rest neighbours only. Contact additionally requires the moving
+        // sections of the two bundles to overlap in the current frame.
+        adjacent.resize(guides.size());
+        for(unsigned a=0;a<guides.size();a++)for(unsigned b=0;b<a;b++){
+            if(norm(centers[a]-centers[b])>=reach[a]+reach[b])continue;
+            adjacent[a].push_back(b);
+            adjacent[b].push_back(a);
         }
         if(guides.empty()||!(tip>0))throw std::runtime_error("Missing Lara17 scalp or plait landmarks");
     }

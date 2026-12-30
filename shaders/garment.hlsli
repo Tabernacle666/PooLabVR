@@ -5,6 +5,17 @@ void membrane(Row row,float4 fabric,float limit){
     if(limit>0&&broken(uint(row.v.w)))return;
     uint3 id=row.ids.xyz;
     float3 w=float3(P[id.x].w,P[id.y].w,P[id.z].w);
+    // A separate circumferential tape works only in extension. A folded
+    // casing alone has the ordinary fabric tensor in both directions.
+    if((row.ids.w&0x80000000u)!=0){
+        float3 u=(P[id.y].xyz-P[id.x].xyz)*row.u.y+(P[id.z].xyz-P[id.x].xyz)*row.u.z;
+        float l=length(u);
+        if(l>1){
+            float alphaTape=row.u.w/(hCloth()*hCloth()*fabric.x*control.w);
+            float3 dl=((1-l)/(dot(w,row.u.xyz*row.u.xyz)+alphaTape))*(u/l);
+            [unroll]for(uint q=0;q<3;q++)P[id[q]].xyz+=w[q]*row.u[q]*dl;
+        }
+    }
     float mix=fabric.y/fabric.x;
     float3 alpha=(row.u.w/(hCloth()*hCloth()))/float3(fabric.x,fabric.z-mix*fabric.y,fabric.w);
     // Solve the three scalar material modes sequentially. Re-linearize each
@@ -89,7 +100,7 @@ void TextileContact(uint i:SV_DispatchThreadID){
     float3 x=a.p+h*a.v,p=x;
     Contacts hits=(Contacts)0;
     float2 time=clothTree.z?float2(1,1):float2(passH,passH+1)/fabricH.w;
-    queryH(hits,false,a.p,a.p,x,a.radius,time,i);
+    queryH(hits,false,a.p,a.p,x,a.radius,time,i,0);
     Lambda skin=(Lambda)0,hand=(Lambda)0,ground=(Lambda)0;
     support(p,a.p,x,0,a.w,hits.skin,skin);
     support(p,a.p,x,0,a.w,hits.glove,hand);
@@ -103,6 +114,67 @@ void TextileContact(uint i:SV_DispatchThreadID){
     a.v=clothTree.z?0:travel/h;
     a.p=p;cloth[i]=a;
 }
+// Project a skin edge onto the cloth face. Intersect its parameter
+// interval with the three barycentric half-spaces. The gap, including
+// the interpolated material thickness, is linear on the clipped interval.
+float edgeGap(float4 a,float4 b){
+    float lo=0,hi=1;
+    [unroll]for(uint j=0;j<3;j++){
+        if(a[j]<0&&b[j]<0)return 0;
+        if(a[j]<0)lo=max(lo,a[j]/(a[j]-b[j]));
+        if(b[j]<0)hi=min(hi,a[j]/(a[j]-b[j]));
+    }
+    return lo<=hi?lerp(a.w,b.w,a.w>b.w?lo:hi):0;
+}
+// Complement cloth-vertex contacts with skin vertices and crossing
+// edges in the face interior. Never change the render topology or hide
+// the skin. The second pass gathers the constraints on shared particles.
+[numthreads(64,1,1)]
+void TextileEnvelope(uint i:SV_DispatchThreadID){
+    if(i>=clothTree.y)return;
+    ClothFace f=clothFaces[i];
+    workH[f.draw]=0;
+    if(broken(f.draw))return;
+    float3 a=cloth[f.ids.x].p,b=cloth[f.ids.y].p,c=cloth[f.ids.z].p;
+    float3 N=cross(b-a,c-a);
+    if(!any(N))return;
+    float3 n=normalize(N);
+    float3 r=float3(cloth[f.ids.x].radius,cloth[f.ids.y].radius,cloth[f.ids.z].radius);
+    float pad=max(r.x,max(r.y,r.z));
+    float3 lo=min(a,min(b,c))-pad,hi=max(a,max(b,c))+pad;
+    float lift=0;
+    uint k=1;
+    [loop]while(k){
+        BoxH box=boxH[k];
+        if(any(hi<box.lo.xyz)||any(lo>box.hi.xyz)){k=nextH(k);continue;}
+        if(k<countsH.x){k*=2;continue;}
+        uint j=k-countsH.x;k=nextH(k);
+        if(sourceH[j].w>=3)continue;
+        TriH t=triH[j];
+        float3 u=t.a.xyz,v=t.b.xyz,w=t.c.xyz;
+        if(dot(cross(v-u,w-u),N)<=0)continue;
+        float3 d=float3(dot(u-a,n),dot(v-a,n),dot(w-a,n));
+        if(max(d.x,max(d.y,d.z))+pad<=lift)continue;
+        float3 x=barycentric(u,a,b,c,N),y=barycentric(v,a,b,c,N),z=barycentric(w,a,b,c,N);
+        if(any(max(x,max(y,z))<0))continue;
+        float4 A=float4(x,d.x+dot(x,r)),B=float4(y,d.y+dot(y,r)),C=float4(z,d.z+dot(z,r));
+        lift=max(lift,max(edgeGap(A,B),max(edgeGap(B,C),edgeGap(C,A))));
+    }
+    workH[f.draw]=lift*n;
+}
+[numthreads(64,1,1)]
+void TextileLift(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y)return;
+    float3 dp=0;
+    [loop]for(uint j=adjacency[i];j<adjacency[i+1];j+=3){
+        float3 gap=workH[adjacency[j+2]];
+        float d=dot(gap,gap);
+        if(d>0)dp+=gap*max(0.,1-dot(dp,gap)/d);
+    }
+    // Non-penetration drift correction. Actual momentum transfer is
+    // already handled by TextileContact. Do not inject a launch velocity.
+    cloth[i].p+=dp;
+}
 // Nonincident vertex/face contacts use the same load exchange as fibre/fabric.
 // Both sides gather from a frozen textile configuration.
 [numthreads(64,1,1)]
@@ -111,7 +183,7 @@ void TextilePairs(uint i:SV_DispatchThreadID){
     if(detached(i))return;
     Particle a=cloth[i];
     Contacts hits=(Contacts)0;
-    queryH(hits,true,a.old,a.old,a.p,a.radius,float2(0,1),i);
+    queryH(hits,true,a.old,a.old,a.p,a.radius,float2(0,1),i,0);
     Lambda pair=(Lambda)0;
     float3 p=a.p;
     support(p,a.old,a.p,0,a.w,hits.fabric,pair);

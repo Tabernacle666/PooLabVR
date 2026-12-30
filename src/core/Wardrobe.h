@@ -22,7 +22,8 @@ inline constexpr Look looks[]={
     {"GALBE","galbe",{0x653349,0x422236}},
     {"RIVIERA","riviera",{0xf2e5c6,0x374f70}},
     {"OPALE","opale",{0x26847e,0x244746}},
-    {"MINUIT","minuit",{0x321d4c,0x271929}}
+    {"MINUIT","minuit",{0x321d4c,0x271929}},
+    {"TENNIS","tennis",{0xfff9e9,0x15533d}}
 };
 struct Swatch {
     std::string name;
@@ -55,7 +56,7 @@ struct Outfit {
         }
         rimEdges=uint32_t(edges.size());
     }
-    float frequency{};
+    float frequency{},tapeScale=1;
     std::vector<PatternVertex> vertices;
     std::vector<uint32_t> indices,batches;
     std::vector<MaterialRow> rows;

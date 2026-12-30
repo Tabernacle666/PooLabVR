@@ -2,14 +2,14 @@
 
 ## Essai sur Quest 3S
 
-Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de référence et à la densité centrale de 73 384 fibres. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne marche, ragdoll, pause du corps, puis marche. La pause de Lara garde le casque et les commandes actifs.
+Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de référence et à la densité centrale de 73 384 fibres. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
 
 **Back seul** change de page au relâchement. La croix du haut montre l'axe horizontal et celle du bas l'axe vertical. Chaque pression éclaire l'axe utilisé et affiche la nouvelle valeur. La page initiale est Cheveux.
 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | 66 598, 73 384 ou 80 170 fibres, mêmes guides | Court, référence ou long. Le changement de longueur réinitialise les mèches |
-| Tenue et souffle | Cotton Legacy, Brume, Galbe, Riviera, Opale et Minuit | Silence et dix profils audio. **Profil 2 au départ** |
+| Tenue et souffle | Cotton Legacy, Brume, Galbe, Riviera, Opale, Minuit et Tennis | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -43,6 +43,11 @@ Cotton Legacy conserve sa surface peinte. Chaque cran suivant correspond à une 
 | Riviera | 6 128 | 12 928 | Camisole et short en denim, ceinture de 23 pouces et bassin de 29 pouces |
 | Opale | 10 216 | 20 944 | Robe cocktail fermée |
 | Minuit | 17 512 | 35 808 | Robe longue évasée, fente de 22 pouces avec deux bords libres |
+| Tennis | 11 216 | 23 456 | Débardeur ivoire, jupe verte à 20 plis et short intérieur indépendant |
+
+La tenue Tennis vient après Minuit. Elle seule reçoit un ruban élastique de 14 pouces au repos dans une ceinture repliée de 1,5 pouce. Il travaille en extension dans le sens du tour de taille. Le réglage `elasticTapeCompliance` multiplie la souplesse du ruban par rapport à celle du tissu. L’enveloppe du modèle de 1,6002 m mesure environ 15 pouces au creux de la taille et 28 au bassin. Elle positionne la ceinture au départ. Aucune épingle ne la retient ensuite.
+
+Les bretelles partent au-dessus de l’enveloppe de l’épaule. Les deux robes sont découpées en huit panneaux pour répartir la variation de largeur. La couture unique concentrait le cisaillement du patron, ce qui peut expliquer la pointe observée. Le contact peau-tissu inclut les arêtes de peau projetées dans chaque face textile. La correction déplace les particules partagées sans modifier la visibilité du corps.
 
 Les dimensions de confection de `tools/social/patterns.py` sont indépendantes de Lara. Seul l’enfilage utilise son corps. Après la pose, la gravité, les tensions et les contacts agissent librement. Le canal 23 du rig pondère la charge locale de la poitrine sous les tenues physiques. Le maintien obtenu et les traversées en mouvement restent à évaluer en VR.
 
@@ -122,6 +127,10 @@ Deux contrôles de plausibilité donnent une idée des différences humaines. Ch
 ## Vérifications et limites
 
 Les racines lisent les trois sommets animés de leur triangle sur GPU. La hiérarchie de boîtes est réajustée sur les triangles de peau, de gants et de tissu physique actif à chaque image. Les boîtes servent à éliminer des candidats. Les tests de collision utilisent les triangles, sans capsule Bullet, ellipsoïde ou volume de crâne ajouté.
+
+Avec la gâchette, le gant touche le faisceau sur sa largeur mesurée. Le mouvement relatif à la racine oriente la tangente de départ dans le repère du triangle de peau. La flexion utilise la même rigidité que sur les autres segments. Le frottement entre faisceaux voisins à la racine agit quand leurs sections correspondantes se recouvrent. Il ne traite pas deux mèches initialement éloignées qui se croisent ensuite.
+
+La coiffure initiale ne se recharge qu’au démarrage, au changement de longueur ou sur réinitialisation explicite. La projection finale vérifie le segment le long de la mèche et le déplacement depuis l’image précédente contre les triangles du vêtement. À l’enfilage, le côté extérieur sert de référence. Le procédé ne reconstruit pas la trajectoire complète et ne garantit pas une séparation parfaite dans les plis.
 
 Le calcul garde un appui par famille de surface (peau, gant, textile) et le sol. Les trois sommets du triangle ont chacun leur historique. Après la mise en tension, une recherche du triangle cutané le plus proche corrige les points intérieurs et limite le décalage des fibres secondaires. Le signe local peut être ambigu aux plis et aux jonctions.
 

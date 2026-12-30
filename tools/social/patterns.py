@@ -39,6 +39,7 @@ class Recipe:
     skirt: tuple = ()  # (height above hem in inches, circumference)
     slit: int = 0
     cloth: tuple = (rib,rib)
+    pleats: int = 0
 
 catalogue = (
     Recipe("Brume", (24,26,4,2,22), "soft", 6,23,strap=12),
@@ -48,6 +49,8 @@ catalogue = (
            skirt=((0,36),(14,31),(18,30),(22,21),(25,20),(29,30),(32,27)),cloth=(satin,rib)),
     Recipe("Minuit", (23,26,4,2,21), "evening", 43,22,2,cols=96,slit=22,
            skirt=((0,54),(14,39),(26,32),(30,30),(34,21),(36,20),(40,31),(43,27)),cloth=(satin,rib)),
+    Recipe("Tennis", (23,27,7,0,21), "tank", 8,21,1.5,20,29,strap=10,cols=80,
+           leg=2,cloth=(swim,swim),pleats=20),
 )
 styles=tuple(r.name for r in catalogue)
 
@@ -55,6 +58,8 @@ styles=tuple(r.name for r in catalogue)
 class Cut:
     def __init__(self,material):
         self.material=material
+        self.tape=set()
+        self.creases=set()
         self.place, self.faces, self.rest, self.layers = [], [], [], []
 
     def node(self, *hint):
@@ -156,12 +161,48 @@ class Cut:
             if prev:
                 def point(i,row):
                     _,t,level,_,span,_=self.place[row[i]]
-                    return [(i-n/2)*span/n,level,0]
+                    # Cut eight symmetric gores. A changing circumference
+                    # must not shear a single flat sheet at the closing seam.
+                    return [(i-centre)*span/n,level,0]
                 for i in range(n):
+                    gore=n//8
+                    centre=(i//gore+.5)*gore
                     self.quad([prev[i],ring[i],ring[i+1],prev[i+1]],
                               [point(i,prev),point(i,ring),point(i+1,ring),point(i+1,prev)],
                               fold if j in (1,style.height*2) else plain)
             prev=ring
+
+    def court(self, style):
+        # A pleated outer skirt over independent stretch shorts. The folded
+        # casing carries a shorter, tension-only elastic tape along its grain.
+        n=4*style.pleats
+        length,band,relaxed=14,1.5,14
+        def panel(i,h):
+            width=np.interp(h,[0,6,10,length],[35,31,27,17])
+            depth=.75*(1-h/length)
+            return width,depth*(0,1,1,0)[i%4]
+        rows=[]
+        for j in range(2*length+int(2*band)+1):
+            y=j*.5
+            ring=[]
+            for i in range(n):
+                span,z=panel(i,y)
+                ring.append(self.node("court",i/n,y-length,span,z,band))
+            if rows:
+                belt=y>length
+                for i in range(n):
+                    k=(i+1)%n
+                    def point(col,h):
+                        if belt:return [col*relaxed/n,h,0]
+                        span,z=panel(col,h)
+                        return [(col-4*(i//4)-2)*span/n,h,-z]
+                    tags=(len(self.faces),len(self.faces)+1)
+                    if belt:self.tape.update(tags)
+                    else:self.creases.update(tags)
+                    self.quad([rows[-1][i],ring[i],ring[k],rows[-1][k]],
+                              [point(i,y-.5),point(i,y),point(i+1,y),point(i+1,y-.5)],
+                              fold if belt or j==1 else plain)
+            rows.append(ring)
 
     def upper(self, style):
         # Petite block. Galbe has a 20" relaxed lower band, cup span
@@ -234,5 +275,7 @@ def cut(style,top):
     p=Cut(recipe.cloth[0 if top else 1])
     if top and recipe.skirt:p.evening(recipe)
     elif top:p.upper(recipe)
-    else:p.briefs(catalogue[style])
+    else:
+        p.briefs(recipe)
+        if recipe.pleats:p.court(recipe)
     return p

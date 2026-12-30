@@ -35,7 +35,7 @@ inline Labels describe(Panel p,unsigned roots){
     case Page::Posture:
         return {"POSE",to_string(a+1),"LIMITES",b?"OUI":"NON"};
     case Page::Mode:
-        return {"LARA",a==2?"MARCHE":a==1?"PAUSE":"RAGDOLL","",""};
+        return {"LARA",a==2?"MARCHE":a==1?"FREEZE":"RAGDOLL","",""};
     default:return {};
     }
 }

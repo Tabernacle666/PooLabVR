@@ -180,6 +180,10 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     unsigned layer=1;
     for(auto& outfit:hair->wardrobe.outfits){
         outfit.frequency=0;
+        if(!tuning.is_null()){
+            outfit.tapeScale=1.f/tuning.value("elasticTapeCompliance",1.f);
+            check(std::isfinite(outfit.tapeScale)&&outfit.tapeScale>0);
+        }
         outfit.mesh=uint32_t(m.ranges.size());
         const auto& look=Hair02::looks[layer++];
         for(unsigned part=0;part<2;part++){
@@ -360,8 +364,8 @@ struct Controls {
             notify(e.page,h==v?Axis::Both:h?Axis::Horizontal:Axis::Vertical,now);
         }
         if(e.mode||e.drop){
-            // A static sample is the initial paused state.
-            setMode(e.drop||walking?0:puppet&&!puppet->frozen?1:2);
+            // Start cycles from a still pose through ragdoll, walk and freeze.
+            setMode(e.drop?0:walking?1:puppet&&!puppet->frozen?2:0);
             notify(Page::Mode,Axis::Both,now);
         }else if(e.jump){
             if(!walking)setMode(2);

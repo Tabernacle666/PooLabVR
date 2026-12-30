@@ -1,5 +1,6 @@
 {
   "compliance": 1,
+  "elasticTapeCompliance": 1,
   "materials": {
     "rib":   { "compliance": 1, "breakWorkJm2": null },
     "swim":  { "compliance": 1, "breakWorkJm2": null },

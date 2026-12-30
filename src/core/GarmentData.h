@@ -46,6 +46,13 @@ inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
     }
     for(unsigned i=0;i<cursor.size();i++)
         if(cursor[i][3]!=counts[i][3]+counts[i][2])throw std::runtime_error("Non-nested hair density");
+    // After the density permutation, one (first,degree) pair per guide.
+    size_t base=counts.size();
+    counts.resize(base+scalp.adjacent.size());
+    for(size_t i=0;i<scalp.adjacent.size();i++){
+        counts[base+i]={unsigned(counts.size()),unsigned(scalp.adjacent[i].size()),0,0};
+        for(auto other:scalp.adjacent[i])counts.push_back({other,0,0,0});
+    }
     return counts;
 }
 inline std::vector<Triangle> sortedFaces(std::vector<Item> items){
@@ -174,7 +181,7 @@ struct FabricData {
         for(auto t:sortedFaces(std::move(items))){
             unsigned row=rowId[t.part];
             indices.push_back({{t.a,t.b,t.c},t.part,o.rim[t.part],
-                float(o.rows[row].id[3]),unsigned(t.a>=o.split),row});
+                float(o.rows[row].id[3]&0x7fffffffu),unsigned(t.a>=o.split),row});
         }
         rows=std::move(o.rows);batches=std::move(o.batches);
         tiles=o.tiles;joins=o.joins;
