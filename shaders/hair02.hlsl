@@ -122,11 +122,33 @@ ContactH collideH(float3 past,float3 from,float3 x,float radius){
             first=at;h.push=depth;h.n=normal;h.move=move;h.eventId=t.a.w>=5?8u:t.a.w>=3?1u:0u;
         }
     }
-    float floorPush=floorH(x)+radius-x.y;
-    if(floorPush>0){
-        h.push=floorPush;h.n=float3(0,1,0);h.move=0;h.eventId=4;
-    }
     return h;
+}
+// Multipliers are displacements (the nodes have equal mass), local to this
+// time step. Project the accumulated tangent onto the Coulomb disk. Repeating
+// a sweep cannot spend the same friction impulse again.
+struct ReactionH {float normal;float3 tangent;bool sliding;};
+void supportH(inout float3 p,float3 prev,float3 axis,float3 n,float gap,inout ReactionH r){
+    float pressure=max(0.,r.normal+gap);
+    float3 relative=p-prev;
+    float3 slip=relative-n*dot(relative,n)-r.tangent;
+    float mu=dot(slip,axis)>0?.14:.23;
+    float bound=mu*pressure;
+    float3 friction=-slip;
+    float slip2=dot(slip,slip);
+    r.sliding=slip2>bound*bound;
+    if(r.sliding)friction*=bound*rsqrt(slip2);
+    p+=n*(pressure-r.normal)+(friction-r.tangent);
+    r.normal=pressure;
+    r.tangent=friction;
+}
+void groundSupportH(inout float3 p,float3 prev,float3 axis,float radius,inout ReactionH r){
+    float gap=floorH(p)+radius-p.y;
+    if(gap>0||r.normal>0)supportH(p,prev,axis,float3(0,1,0),gap,r);
+}
+void recordH(uint id,ReactionH r){
+    InterlockedAdd(eventsH[id],1);
+    InterlockedAdd(eventsH[r.sliding?3:2],1);
 }
 // Closest point on the link sphere on the free side of the contact plane.
 // If the plane is unreachable, keep the link intact and point toward it.
@@ -151,8 +173,10 @@ float3 unpackH(uint packed){
 }
 #define HAIR_POINTS 38
 groupshared float3 positionsH[HAIR_POINTS];
-groupshared float3 previousRootH;
+groupshared uint lastStickH;
+groupshared float3 rootStepH;
 groupshared float3 contactH[HAIR_POINTS];
+groupshared float3 anchorsH[HAIR_POINTS];
 groupshared float3 bendsH[HAIR_POINTS];
 groupshared float lengthsH[HAIR_POINTS];
 [numthreads(HAIR_POINTS,1,1)]
@@ -199,21 +223,21 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         v=air+rel/(1+dt*drag*length(rel));
         x=prev+v*dt;
     }
-    if(j==0)previousRootH=prev;
-    GroupMemoryBarrierWithGroupSync();
-    // Carry only a displacement too large for the first link to absorb in
-    // one frame. Its kinematic component must not become rebound velocity.
-    float3 rootStep=root-previousRootH;
-    float3 carry=unitH(rootStep,0)*max(0.,length(rootStep)-ds);
-    x+=carry;
+    // Only the follicle is kinematic. Use the predicted world-space motion
+    // of each other point, including during fast rotations of the head.
+    if(j==0){rootStepH=root-prev;lastStickH=0;}
     positionsH[j]=j==0?root:x;
     lengthsH[j]=0;bendsH[j]=0;
     GroupMemoryBarrierWithGroupSync();
     ContactH block=(ContactH)0;
-    if(j>0)block=collideH(prev,positionsH[j-1],x,diameter*.5);
+    float3 axis=0;
+    if(j>0){
+        axis=x-positionsH[j-1];
+        block=collideH(prev,positionsH[j-1],x,diameter*.5);
+    }
     GroupMemoryBarrierWithGroupSync();
     float3 surface=x+block.n*block.push;
-    float reaction=0;
+    ReactionH meshReaction=(ReactionH)0,groundReaction=(ReactionH)0;
     if(dt>0){
         float stretch=rho*ds*ds/(E*dt*dt);
         float bend=16*stretch*ds*ds/(diameter*diameter);
@@ -241,10 +265,11 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
                 }
                 GroupMemoryBarrierWithGroupSync();
             }
-            if(block.push>0){
-                float pressure=max(0.,reaction+dot(surface-positionsH[j],block.n));
-                positionsH[j]+=(pressure-reaction)*block.n;
-                reaction=pressure;
+            if(j>0){
+                float3 p=positionsH[j];
+                if(block.push>0)supportH(p,prev+block.move,axis,block.n,dot(surface-p,block.n),meshReaction);
+                groundSupportH(p,prev,axis,diameter*.5,groundReaction);
+                positionsH[j]=p;
             }
             GroupMemoryBarrierWithGroupSync();
         }
@@ -254,37 +279,57 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     NodeH next=(NodeH)0;
     if(j>0){
         float3 from=positionsH[j-1];
+        // A moving triangle and the ground can support the same point.
+        // Resolve contacts first encountered during the constraint solve.
         hit=collideH(prev,from,result,diameter*.5);
-        if(hit.push>0||reaction>0){
-            result+=hit.n*hit.push;
-            if(hit.push==0)hit=block;
-            else reaction+=hit.push;
-            float3 relative=result-prev-hit.move;
-            float3 slip=relative-hit.n*dot(relative,hit.n);
-            float mu=dot(slip,result-from)>0?.14:.23;
-            // Numerical corrections are not sustained normal pressure. Use
-            // the incoming normal travel for the Coulomb friction budget.
-            float load=min(reaction,max(0.,dot(prev+hit.move-x,hit.n)));
-            result-=unitH(slip,0)*min(length(slip),mu*load);
-            InterlockedAdd(eventsH[hit.eventId],1);
-            InterlockedAdd(eventsH[length(slip)<=mu*load?2:3],1);
-            next.contact=packH(hit.n);next.load=load;
-        }
+        if(hit.push>0){
+            // A residual penetration needs a normal correction only.
+            if(meshReaction.normal>0){result+=hit.n*hit.push;meshReaction.normal+=hit.push;}
+            else supportH(result,prev+hit.move,axis,hit.n,hit.push,meshReaction);
+        }else if(meshReaction.normal>0)hit=block;
+        groundSupportH(result,prev,axis,diameter*.5,groundReaction);
+        if(meshReaction.normal>0)recordH(hit.eventId,meshReaction);
+        if(groundReaction.normal>0)recordH(4,groundReaction);
+        next.load=meshReaction.normal+groundReaction.normal;
     }
     GroupMemoryBarrierWithGroupSync();
     positionsH[j]=result;
-    contactH[j]=hit.n;
+    anchorsH[j]=result;
+    contactH[j]=meshReaction.normal>0?hit.n:groundReaction.normal>0?float3(0,1,0):0;
+    bool sticking=(meshReaction.normal>0&&!meshReaction.sliding)||(groundReaction.normal>0&&!groundReaction.sliding);
+    if(dt>0&&sticking)InterlockedMax(lastStickH,j);
     GroupMemoryBarrierWithGroupSync();
     // A finite number of parallel XPBD sweeps does not guarantee arc length.
-    // Resolve each edge once, from the fixed root out, AFTER contact/friction.
+    // Start at the last sticking point and return compression along the
+    // supported span toward the free joints. A sliding tip stays free.
+    // A straight projection from the follicle would slide even a resting tip.
+    // Keep the original support planes and error measurements throughout.
     if(j==0){
         float3 parent=root,prior=root;
         float before=0,after=0;
+        [loop]for(uint k=lastStickH;k>1;k--){
+            if(any(contactH[k])){
+                float3 target=positionsH[k-1];
+                float3 edge=target-positionsH[k];
+                if(dot(edge,edge)<ds*ds)
+                    positionsH[k-1]=limitH(positionsH[k],target,ds,contactH[k-1],anchorsH[k-1]);
+            }
+        }
         [loop]for(uint link=1;link<HAIR_POINTS;link++){
             float3 target=positionsH[link];
-            before=max(before,abs(length(target-prior)-ds));
-            prior=target;
-            float3 fixedPos=limitH(parent,target,ds,contactH[link],target);
+            before=max(before,abs(length(anchorsH[link]-prior)-ds));
+            prior=anchorsH[link];
+            // With slack, bend the joint instead of pushing the next point
+            // away. The two link spheres meet in a circle about the chord.
+            float3 joint=target;
+            float3 edge=target-parent;
+            if(link<lastStickH&&!any(contactH[link])&&dot(edge,edge)<ds*ds){
+                float3 halfChord=(positionsH[link+1]-parent)*.5;
+                float rr=ds*ds-dot(halfChord,halfChord);
+                float3 radial=cross(halfChord,cross(edge,halfChord));
+                if(rr>0&&any(radial))joint=parent+halfChord+unitH(radial,0)*sqrt(rr);
+            }
+            float3 fixedPos=limitH(parent,joint,ds,contactH[link],anchorsH[link]);
             float floorY=floorH(fixedPos)+diameter*.5;
             if(fixedPos.y<floorY){
                 fixedPos=limitH(parent,fixedPos,ds,float3(0,1,0),float3(0,floorY,0));
@@ -303,19 +348,17 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     if(dt>0&&j==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(result-prev)));
     if(j>0&&any(contactH[j]))next.contact=packH(contactH[j]);
     if(dt>0&&j>0){
-        // Do not turn depenetration into an impulse. Only the incoming motion,
-        // scalp or moving surface can supply the speed for the following step.
-        float3 travel=result-prev-carry;
-        float3 wall=hit.move-carry;
-        if(any(contactH[j])){
-            float3 n=contactH[j];
-            travel-=n*dot(travel-wall,n);
-        }
-        // Retain only incident momentum aligned with the permitted motion.
-        // A speed norm alone fed gravity back into lateral oscillations at rest.
+        float3 travel=result-prev;
+        float3 wall=hit.move;
+        if(meshReaction.normal>0)travel-=hit.n*dot(travel-wall,hit.n);
+        if(groundReaction.normal>0||result.y<=floorH(result)+diameter*.5)travel.y=0;
+        // Bound momentum by incident motion along the allowed direction.
+        // Only tension (negative distance multiplier) admits scalp motion.
+        // The projection itself cannot supply an impulse.
         float3 dir=unitH(travel,0);
-        float driven=max(length(rootStep-carry),hit.push>0?length(wall):0.);
-        float budget=max(driven,dot(x-prev-carry,dir));
+        float budget=max(0.,dot(x-prev,dir));
+        if(meshReaction.normal>0)budget=max(budget,dot(wall,dir));
+        if(lengthsH[j]<0)budget=max(budget,dot(rootStepH,dir));
         next.velocity=dir*(min(length(travel),budget)/dt);
     }
     storeH[index]=next;
