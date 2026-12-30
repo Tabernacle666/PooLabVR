@@ -345,6 +345,7 @@ struct Hair02DX {
                 const auto& piece=layout->wardrobe.outfits[k];
                 if(o.mesh==piece.mesh){
                     look=k+1;parts|=1u<<5;
+                    // One textile step spans the active frame, including its contact sweep.
                     data.fabric={meshes.ranges[o.mesh].firstVertex,unsigned(piece.vertices.size()),piece.split,1};
                     auto faces=unsigned(piece.indices.size()/3);
                     data.clothTree={std::bit_ceil(faces),faces,0,0};
@@ -392,8 +393,6 @@ struct Hair02DX {
         data.clothTree.z=unsigned(jump||look!=previousLook);
         if(!xr.input.focused||dt<=0||lastTime<0)dt=0;
         dt=std::min(dt,Hair02::maxFrameTime);
-        // All outfits share the world's maximum step and cover the same elapsed time.
-        if(look)data.fabric.w=std::max(1u,unsigned(std::ceil(dt/PhysicsDt)));
         previousPose=pose;previousLook=look;
         const auto& pad=Hair02::pad;
         const auto& street=Hair02::street;
@@ -409,7 +408,7 @@ struct Hair02DX {
         const float crown=float(layout->hair.rim[Hair02::Scalp::ring/2].y-layout->hair.tip);
         data.translation.w=std::sqrt(2.f*9.81f*crown);
         data.physics={style==0?1.f-span/crown:style==2?1.f+span/crown:1.f,9.81f,1300.f,4.0e9f};
-        // Cloth owns fabric.w (substeps). A length change only resamples hair.
+        // A length change only resamples hair.
         if(!restart&&dt==0)data.physics.x=appliedLength;
         data.hairLengthRatio=restart?1.f:data.physics.x/appliedLength;
         data.chestOmega=layout->chestOmega;
@@ -492,14 +491,14 @@ struct Hair02DX {
         refit(leafCount,0);
         stamp(l,slot,1);
         if(look){
-            if(data.extent.z>0)for(unsigned step=0;step<data.fabric.w;step++){
-                dispatch(textile,garment.tiles,0,step);
+            if(data.extent.z>0){
+                dispatch(textile,garment.tiles);
                 if(garment.joins){
                     order(l,cloth.Get());
-                    dispatch(textile,garment.joins,garment.tiles,step);
+                    dispatch(textile,garment.joins,garment.tiles);
                 }
                 order(l,cloth.Get());
-                dispatch(contact,groups,0,step);
+                dispatch(contact,groups);
                 order(l,cloth.Get());
             }
             order(l,reactions.Get());
