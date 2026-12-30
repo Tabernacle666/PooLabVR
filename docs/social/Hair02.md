@@ -38,16 +38,20 @@ Cotton Legacy conserve sa surface peinte. Chaque cran suivant correspond à une 
 
 | Tenue | Triangles physiques | Triangles affichés | Construction |
 |---|---:|---:|---|
-| Brume | 2 552 | 5 736 | Brassière souple en maille et culotte |
-| Galbe | 4 816 | 10 376 | Bonnets moulés à trois couches, pont, dos et bretelles extensibles |
+| Brume | 4 216 | 9 064 | Brassière souple en maille et culotte |
+| Galbe | 6 272 | 13 288 | Bonnets moulés à trois couches, pont, dos et bretelles extensibles |
 | Riviera | 6 128 | 12 928 | Camisole et short en denim, ceinture de 23 pouces et bassin de 29 pouces |
-| Opale | 10 216 | 20 944 | Robe cocktail fermée |
-| Minuit | 17 512 | 35 808 | Robe longue évasée, fente de 22 pouces avec deux bords libres |
+| Opale | 6 696 | 13 808 | Robe cocktail fermée |
+| Minuit | 8 600 | 17 740 | Robe longue évasée, fente de 22 pouces avec deux bords libres |
 | Tennis | 11 216 | 23 456 | Débardeur ivoire, jupe verte à 20 plis et short intérieur indépendant |
 
-La tenue Tennis vient après Minuit. Elle seule reçoit un ruban élastique de 14 pouces au repos dans une ceinture repliée de 1,5 pouce. Il travaille en extension dans le sens du tour de taille. Le réglage `elasticTapeCompliance` multiplie la souplesse du ruban par rapport à celle du tissu. L’enveloppe du modèle de 1,6002 m mesure environ 15 pouces au creux de la taille et 28 au bassin. Elle positionne la ceinture au départ. Aucune épingle ne la retient ensuite.
+La jupe Tennis et les culottes de Brume, Galbe, Opale et Minuit reçoivent le même tour élastique de 14 pouces au repos. La ceinture de tennis garde sa largeur de 1,5 pouce. Le ruban travaille en extension. Le réglage `elasticTapeCompliance` multiplie sa souplesse par rapport à celle du tissu. L’enveloppe du modèle de 1,6002 m mesure environ 15 pouces au creux de la taille et 28 au bassin. Elle positionne la ceinture au départ. Aucune épingle ne la retient ensuite.
 
-Les bretelles partent au-dessus de l’enveloppe de l’épaule. Les deux robes sont découpées en huit panneaux pour répartir la variation de largeur. La couture unique concentrait le cisaillement du patron, ce qui peut expliquer la pointe observée. Le contact peau-tissu inclut les arêtes de peau projetées dans chaque face textile. La correction déplace les particules partagées sans modifier la visibilité du corps.
+Les panneaux des culottes conservent leur hauteur au repos de 4 ou 5 pouces et le même gousset. Leur découpage en 24 rangées vise un pas d’un demi-pouce pour une hauteur portée nominale de 12 pouces. La maille `stretch` garde le module circonférentiel du tricot. Le module vertical et celui du cisaillement sont divisés par le carré du rapport entre hauteur portée et hauteur au repos. Ce choix de confection reste à étalonner. Les shorts de Riviera et de Tennis conservent leurs ceintures.
+
+Les repères d’enfilage excluent les triangles des bras et des mains. Les plis démarrent dans l’espace libre entre le tronc et les bras. Les bretelles partent au-dessus de l’épaule. Le contact d’une main extérieure peut ensuite repousser une face vers l’intérieur, tandis qu’une hanche la pousse vers l’extérieur.
+
+Les deux robes gardent huit panneaux, une taille plus cintrée et moins d’ampleur au bas. La grille passe du demi-pouce au pouce sous la taille en conservant les bords de l’ourlet et la pointe de la fente. La robe seule compte 4 032 triangles pour Opale et 5 936 pour Minuit. À un pas de 1/72 s, le calcul de fréquence du patron donne 29 sous-pas dans les deux cas. Ce chiffre ne mesure pas le temps GPU.
 
 Les dimensions de confection de `tools/social/patterns.py` sont indépendantes de Lara. Seul l’enfilage utilise son corps. Après la pose, la gravité, les tensions et les contacts agissent librement. Le canal 23 du rig pondère la charge locale de la poitrine sous les tenues physiques. Le maintien obtenu et les traversées en mouvement restent à évaluer en VR.
 
@@ -131,6 +135,8 @@ Les racines lisent les trois sommets animés de leur triangle sur GPU. La hiéra
 Avec la gâchette, le gant touche le faisceau sur sa largeur mesurée. Le mouvement relatif à la racine oriente la tangente de départ dans le repère du triangle de peau. La flexion utilise la même rigidité que sur les autres segments. Le frottement entre faisceaux voisins à la racine agit quand leurs sections correspondantes se recouvrent. Il ne traite pas deux mèches initialement éloignées qui se croisent ensuite.
 
 La coiffure initiale ne se recharge qu’au démarrage, au changement de longueur ou sur réinitialisation explicite. La projection finale vérifie le segment le long de la mèche et le déplacement depuis l’image précédente contre les triangles du vêtement. À l’enfilage, le côté extérieur sert de référence. Le procédé ne reconstruit pas la trajectoire complète et ne garantit pas une séparation parfaite dans les plis.
+
+Les points de contact extérieurs peuvent former une corde qui coupe une surface convexe. Chaque groupe de guides réutilise les plans tangents de peau aux deux extrémités de chaque segment. Leur combinaison perpendiculaire au segment donne un appui commun aux deux extrémités. La racine est fixe et son premier segment sort du plan du follicule. Cette correction du guide persiste à l’image suivante. Elle ne demande aucune recherche de triangle supplémentaire. Des plis, des zones sans appui et les décalages des fibres secondaires peuvent encore produire des intersections.
 
 Le calcul garde un appui par famille de surface (peau, gant, textile) et le sol. Les trois sommets du triangle ont chacun leur historique. Après la mise en tension, une recherche du triangle cutané le plus proche corrige les points intérieurs et limite le décalage des fibres secondaires. Le signe local peut être ambigu aux plis et aux jonctions.
 

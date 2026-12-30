@@ -22,6 +22,25 @@ swim=Material("swim",.204,.55,(47.971176,6.834521,104.615456,60.773663),(60.2379
 denim=Material("denim",.324,1.12,(205.352005,10.234077,1013.88629,53.387184),(64.196457,73.384567,96.951576))
 satin=Material("satin",.113,.3,(43.067627,54.373299,171.424835,14.314700),(14.293814,21.951700,20.345654))
 plain, fold, shell = 1, 2, 3
+elastic_waist = 14  # inches unstretched, common to high briefs and court skirt
+high_rise = 12      # nominal worn rise of the stretch-knit block, in inches
+
+def stretch_knit(rise):
+    # Design assumption: grade the compliance along the long draw of the
+    # knit. A material strain scaled by the draw ratio keeps the same
+    # quadratic energy. The circumferential modulus stays unchanged.
+    ratio=high_rise/rise
+    a,b,c,shear=rib.tensor
+    return Material("stretch",rib.density,rib.mm,
+                    (a,b/ratio,c/ratio**2,shear/ratio**2),rib.bend)
+
+# Centre-front distances down from the neckline, stock petite dress block.
+# Both dresses retain eight gores. Only the hem sweep and opening differ.
+bodice = ((0,27),(3,30),(6,20),(9,15),(12,20),(16,27),(19,28))
+
+def dress_widths(length, hem):
+    return ((0,hem),)+tuple((length-down,width) for down,width in reversed(bodice))
+
 
 @dataclass(frozen=True)
 class Recipe:
@@ -42,13 +61,13 @@ class Recipe:
     pleats: int = 0
 
 catalogue = (
-    Recipe("Brume", (24,26,4,2,22), "soft", 6,23,strap=12),
-    Recipe("Galbe", (23,26,5,3,21), "mould", 6,20,strap=11,cols=88,cloth=(swim,rib)),
+    Recipe("Brume", (24,26,4,2,elastic_waist), "soft", 6,23,strap=12),
+    Recipe("Galbe", (23,26,5,3,elastic_waist), "mould", 6,20,strap=11,cols=88,cloth=(swim,rib)),
     Recipe("Riviera", (24,29,7,0,23), "tank", 9,25,1.5,26,27,strap=10,cols=72,leg=3,cloth=(rib,denim)),
-    Recipe("Opale", (23,26,4,2,21), "evening", 32,22,1,cols=72,
-           skirt=((0,36),(14,31),(18,30),(22,21),(25,20),(29,30),(32,27)),cloth=(satin,rib)),
-    Recipe("Minuit", (23,26,4,2,21), "evening", 43,22,2,cols=96,slit=22,
-           skirt=((0,54),(14,39),(26,32),(30,30),(34,21),(36,20),(40,31),(43,27)),cloth=(satin,rib)),
+    Recipe("Opale", (23,26,4,2,elastic_waist), "evening", 32,22,1,cols=48,
+           skirt=dress_widths(32,29),cloth=(satin,rib)),
+    Recipe("Minuit", (23,26,4,2,elastic_waist), "evening", 43,22,2,cols=56,slit=22,
+           skirt=dress_widths(43,36),cloth=(satin,rib)),
     Recipe("Tennis", (23,27,7,0,21), "tank", 8,21,1.5,20,29,strap=10,cols=80,
            leg=2,cloth=(swim,swim),pleats=20),
 )
@@ -85,16 +104,20 @@ class Cut:
         # A continuous folded waistband is sewn to the upper row.
         waist, seat, rise, arch, band = style.bottom
         cols = round(seat*inch/pitch/4)*4
-        rows = round(rise*inch/pitch)
+        high = not style.leg
+        # Sample the stretched rise at the same pitch as the rest of the kit.
+        # The UV pattern, mass and gusset retain the original 4 or 5 inch rise.
+        if high:self.material=stretch_knit(rise)
+        rows = round((high_rise if high else rise)*inch/pitch)
         gusset = 4                 # two inches wide
         def leg(i):
             t = min(i%cols,cols-i%cols)/cols
             return arch*np.sin(2*np.pi*t)**2
         rings=[]
         for j in range(rows+1):
-            rings.append([self.node('hip',i/cols,j/rows,leg(i),rise)
+            rings.append([self.node('hip',i/cols,j/rows,leg(i),rise,high,False)
                           for i in range(cols)])
-        rings.append([self.node('hip',i/cols,1.,0.,rise+.5) for i in range(cols)])
+        rings.append([self.node('hip',i/cols,1.,0.,rise,high,True) for i in range(cols)])
         for j in range(rows+1):
             for i in range(cols):
                 k=(i+1)%cols
@@ -106,6 +129,7 @@ class Cut:
                     mid=round((i+.5)/(cols/2))*cols/2
                     return [(col-mid)*(seat+(waist-seat)*v)/cols,
                             leg(col)*(1-v)+v*rise,0]
+                if high and j==rows:self.tape.update((len(self.faces),len(self.faces)+1))
                 self.quad([rings[j][i],rings[j+1][i],rings[j+1][k],rings[j][k]],
                           [uv(i,j),uv(i,j+1),uv(i+1,j+1),uv(i+1,j)],
                           fold if j==rows else plain)
@@ -146,8 +170,11 @@ class Cut:
         n=style.cols
         height,width=zip(*style.skirt)
         prev=[]
-        for j in range(style.height*2+1):
-            y=j*.5
+        # Long straight grain below the waist uses inch rows. Preserve
+        # half-inch sampling over the bodice, and exact slit and hem levels.
+        waist=style.height-9
+        levels=sorted({0.,.5,style.slit,*range(1,waist),*np.arange(waist,style.height+.5,.5)})
+        for j,y in enumerate(levels):
             ring=[]
             for i in range(n+1):
                 if i==n and y>=style.slit:
@@ -169,14 +196,14 @@ class Cut:
                     centre=(i//gore+.5)*gore
                     self.quad([prev[i],ring[i],ring[i+1],prev[i+1]],
                               [point(i,prev),point(i,ring),point(i+1,ring),point(i+1,prev)],
-                              fold if j in (1,style.height*2) else plain)
+                              fold if j in (1,len(levels)-1) else plain)
             prev=ring
 
     def court(self, style):
         # A pleated outer skirt over independent stretch shorts. The folded
         # casing carries a shorter, tension-only elastic tape along its grain.
         n=4*style.pleats
-        length,band,relaxed=14,1.5,14
+        length,band,relaxed=14,1.5,elastic_waist
         def panel(i,h):
             width=np.interp(h,[0,6,10,length],[35,31,27,17])
             depth=.75*(1-h/length)

@@ -3,6 +3,7 @@
   "elasticTapeCompliance": 1,
   "materials": {
     "rib":   { "compliance": 1, "breakWorkJm2": null },
+    "stretch": { "compliance": 1, "breakWorkJm2": null },
     "swim":  { "compliance": 1, "breakWorkJm2": null },
     "denim": { "compliance": 1, "breakWorkJm2": null },
     "satin": { "compliance": 1, "breakWorkJm2": null }

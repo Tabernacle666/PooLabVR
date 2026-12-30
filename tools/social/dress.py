@@ -34,10 +34,17 @@ class Fitting:
     # by mass, strain, flexion, contacts or the running simulation.
     def __init__(self,root):
         self.bodies=list(mannequin(root))[:2]
-        self.skin=np.concatenate([x[0][~np.isin(w[:,0],[7,8,9,13,14,15,34,35])]
-                                  for g,x,w,f in self.bodies])
-        self.faces=np.concatenate([x[0][f] for g,x,w,f in self.bodies])
-        self.ids=[(a,b,c,g) for g,x,w,f in self.bodies for a,b,c in f.tolist()]
+        # The same anatomical domain defines both the envelope and its
+        # moving frames. Sleeveless panels cannot be donned on a nearby hand.
+        arms=(7,8,9,13,14,15,34,35)
+        blocks=[]
+        for g,x,w,f in self.bodies:
+            arm=np.isin(w[:,0],arms)
+            blocks.append((g,x[0],~arm,f[~arm[f].any(1)]))
+        self.skin=np.concatenate([x[keep] for g,x,keep,f in blocks])
+        self.faces=np.concatenate([x[f] for g,x,keep,f in blocks])
+        self.ids=[(a,b,c,g) for g,x,keep,f in blocks for a,b,c in f.tolist()]
+        self.limbs=self.bodies[0][1][0][~blocks[0][2]]
         self.near=cKDTree(self.faces.mean(axis=1))
         # Anatomical landmarks from the bind pose, only to position the cut.
         trunk=self.bodies[0]
@@ -64,6 +71,29 @@ class Fitting:
         p=np.vstack([p,p[0]])
         d=np.cumsum(np.r_[0,np.linalg.norm(np.diff(p,axis=0),axis=1)])
         return p,d/d[-1],center
+
+    @lru_cache(None)
+    def clearance(self,y):
+        # In each transverse slice find the separating direction between
+        # the trunk/legs and each arm. The centre plane of the free corridor
+        # bounds only the initial drape, including the peaks of the pleats.
+        ring=self.contour(y)[0][:-1]
+        result=[]
+        for side in (-1,1):
+            v=self.limbs
+            a=v[(abs(v[:,1]-y)<=pitch/2)&(side*v[:,0]>0)][:,[0,2]]
+            if not len(a):continue
+            e=np.roll(ring,-1,axis=0)-ring
+            d=a[:,None,:]-ring
+            t=np.clip((d*e).sum(2)/(e*e).sum(1),0,1)
+            diff=d-t[:,:,None]*e
+            k=np.unravel_index((diff*diff).sum(2).argmin(),t.shape)
+            if not np.any(diff[k]):continue
+            n=unit(diff[k])
+            inside=(ring@n).max()
+            outside=(a@n).min()
+            if outside>inside:result.append((n,(inside+outside)/2))
+        return result
 
     def start(self,pattern):
         thickness=pattern.material.mm/1000
@@ -97,10 +127,12 @@ class Fitting:
                 x,z=center+a*max(1,1/np.linalg.norm(a/radius))
                 v=[x,y,z]
             elif which in ('hip','bust'):
-                t,f,level,last=args
                 if which=='hip':
-                    y=self.crotch+(level*(1-f)+f*last)*inch
+                    t,f,level,rise,high,belt=args
+                    height=(self.waist-self.crotch-pitch/2) if high else rise*inch
+                    y=self.crotch+height*(f+(1-f)*level/rise)+belt*pitch
                 else:
+                    t,f,level,last=args
                     # Centre the cup/bandeau over the bust. The camisole hangs
                     # from the shoulders down to its own pattern length.
                     y=self.apex+(f-level/2 if last!="tank" else f-level+3)*inch
@@ -137,6 +169,11 @@ class Fitting:
                 v=a+(b-a)*t
                 v[0]*=1-np.sin(np.pi*t)*(1-thickness/pitch)
                 v[1]=self.crotch-thickness
+            if which in ('court','gown','hip'):
+                q=np.array([v[0],v[2]])
+                for n,limit in self.clearance(v[1]):
+                    q-=n*max(0.,q@n-limit)
+                v=[q[0],v[1],q[1]]
             pts.append(v)
         return np.asarray(pts)
 

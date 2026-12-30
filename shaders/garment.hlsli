@@ -142,7 +142,7 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
     float3 r=float3(cloth[f.ids.x].radius,cloth[f.ids.y].radius,cloth[f.ids.z].radius);
     float pad=max(r.x,max(r.y,r.z));
     float3 lo=min(a,min(b,c))-pad,hi=max(a,max(b,c))+pad;
-    float lift=0;
+    float lift=0,inward=0;
     uint k=1;
     [loop]while(k){
         BoxH box=boxH[k];
@@ -152,15 +152,24 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
         if(sourceH[j].w>=3)continue;
         TriH t=triH[j];
         float3 u=t.a.xyz,v=t.b.xyz,w=t.c.xyz;
-        if(dot(cross(v-u,w-u),N)<=0)continue;
-        float3 d=float3(dot(u-a,n),dot(v-a,n),dot(w-a,n));
-        if(max(d.x,max(d.y,d.z))+pad<=lift)continue;
+        // The body BVH spans the whole step. For the end-of-step
+        // correction discard faces that already moved past this panel.
+        if(any(hi<min(u,min(v,w)))||any(lo>max(u,max(v,w))))continue;
+        // A limb outside a skirt pushes inwards. A hip on the inside
+        // pushes outwards. Resolve the two sides using the skin winding.
+        float facing=dot(cross(v-u,w-u),N);
+        if(facing==0)continue;
+        float3 axis=facing>0?n:-n;
+        float3 d=float3(dot(u-a,axis),dot(v-a,axis),dot(w-a,axis));
+        if(max(d.x,max(d.y,d.z))+pad<=(facing>0?lift:inward))continue;
         float3 x=barycentric(u,a,b,c,N),y=barycentric(v,a,b,c,N),z=barycentric(w,a,b,c,N);
         if(any(max(x,max(y,z))<0))continue;
         float4 A=float4(x,d.x+dot(x,r)),B=float4(y,d.y+dot(y,r)),C=float4(z,d.z+dot(z,r));
-        lift=max(lift,max(edgeGap(A,B),max(edgeGap(B,C),edgeGap(C,A))));
+        float gap=max(edgeGap(A,B),max(edgeGap(B,C),edgeGap(C,A)));
+        if(facing>0)lift=max(lift,gap);
+        else inward=max(inward,gap);
     }
-    workH[f.draw]=lift*n;
+    workH[f.draw]=(lift-inward)*n;
 }
 [numthreads(64,1,1)]
 void TextileLift(uint i:SV_DispatchThreadID){

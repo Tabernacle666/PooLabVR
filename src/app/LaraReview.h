@@ -189,7 +189,10 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         for(unsigned part=0;part<2;part++){
             auto& swatch=outfit.swatch[part];
             if(!tuning.is_null()){
-                const auto& cloth=tuning.at("materials").at(swatch.name);
+                const auto& materials=tuning.at("materials");
+                // Keep existing local material files usable when adding the new knit.
+                const auto& cloth=materials.at(swatch.name=="stretch"&&!materials.contains("stretch")
+                                               ?"rib":swatch.name);
                 float flexibility=tuning.at("compliance").get<float>()*cloth.at("compliance").get<float>();
                 check(std::isfinite(flexibility)&&flexibility>0);
                 for(auto& c:swatch.tensor)c/=flexibility;

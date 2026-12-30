@@ -438,6 +438,8 @@ Hit floorHit(float3 x,float radius){
     return hit;
 }
 #include "garment.hlsli"
+// Normal packing uses 30 bits. Only actual skin planes support a chord.
+static const uint skinPlaneBit=1u<<30;
 uint packH(float3 v){
     uint3 bits=uint3(round(saturate(v*.5+.5)*1023));
     return bits.x|(bits.y<<10)|(bits.z<<20);
@@ -654,7 +656,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         // Keep the remaining normal clearance, including a frictionless
         // positional repair. An inelastic impulse can already be zero here.
         if(any(hits.skin.n)){
-            next.contact=packH(hits.skin.n);
+            next.contact=packH(hits.skin.n)|skinPlaneBit;
             next.load=max(0.,dot(next.p-x,hits.skin.n)-hits.skin.depth);
         }else if(glove.normal+fabric.normal+ground.normal>0)
             next.contact=packH(unitH(glove.normal*hits.glove.n+
@@ -664,7 +666,10 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         if(WaveIsFirstLane())InterlockedMax(eventsH[6],error);
         if(j==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(next.p-prev)));
     }
-    if(!j)next.velocity=float3(dot(combH,U),dot(combH,V),dot(combH,normal));
+    if(!j){
+        next.velocity=float3(dot(combH,U),dot(combH,V),dot(combH,normal));
+        next.contact=packH(normal)|skinPlaneBit;
+    }
     storeH[index]=next;
     if(j){
         // The pre-solve contact has been consumed. Freeze both endpoints
@@ -807,7 +812,7 @@ void HairProject(uint i:SV_DispatchThreadID){
                     s.velocity-=min(0.,dot(s.velocity-move/extentH.z,n))*n;
                 if(inside)InterlockedAdd(eventsH[15],1);
             }
-            s.contact=packH(n);s.load=max(0.,gap);
+            s.contact=packH(n)|skinPlaneBit;s.load=max(0.,gap);
         }
     }
     outerFabric(s,guideHit[i].move,guideHit[i].bary,radius,reach,r.drop*physicsH.x/(HAIR_POINTS-1));
@@ -830,19 +835,58 @@ float boundH(float3 p,float radius,float halfDiameter,uint eye){
     // ||J(p+d)|| <= ||J(p)|| * w(p)/wMin before the final divide.
     return length(axes)*(halfDiameter/wMin)*(clipPos.w/wMin);
 }
+// Points outside a convex surface can still form a chord through it.
+// Use the two already computed supporting planes. The combination
+// b*n0 + a*n1 is orthogonal to the edge, so its signed clearance is
+// constant along the segment. Nonnegative clearance puts every point
+// outside at least one of the two planes, including between nodes.
+groupshared float4 skinPlaneH[HAIR_POINTS];
+float3 supportEdge(uint j,float3 dp){
+    float4 A=skinPlaneH[j-1],B=skinPlaneH[j];
+    float3 edge=positionsH[j]-positionsH[j-1];
+    if(j==1){
+        // A follicle is fixed on the skin. The first edge must leave its
+        // tangent plane outwards, even if the other end is already free.
+        return dp-A.xyz*min(0.,dot(edge+dp,A.xyz));
+    }
+    if(dot(A.xyz,B.xyz)<=0)return dp;
+    float a=-dot(edge,A.xyz),b=dot(edge,B.xyz);
+    if(a<=0||b<=0)return dp;
+    float3 normal=b*A.xyz+a*B.xyz;
+    float depth=a*b-b*A.w-a*B.w;
+    return dp+normal*max(0.,(depth-dot(normal,dp))/dot(normal,normal));
+}
 groupshared uint radiusBits,coverageBits;
 [numthreads(64,1,1)]
 void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     uint4 range=population[guide];
     uint count=range[firstbithigh(configH.z)-29];
+    // Reuse the existing guide-wide synchronization before visibility.
+    // Write the corrected centreline to persistent state, with no extra
+    // collision traversal, vertex subdivision or repair velocity.
+    uint index=guide*HAIR_POINTS+lane;
+    NodeH node=(NodeH)0;
+    if(lane<HAIR_POINTS){
+        node=storeH[index];
+        positionsH[lane]=node.p;
+        float3 n=(node.contact&skinPlaneBit)?normalize(unpackH(node.contact)):0;
+        skinPlaneH[lane]=float4(n,node.load);
+    }
     if(!lane){radiusBits=0;coverageBits=0;}
     GroupMemoryBarrierWithGroupSync();
-    float3 origin=storeH[guide*HAIR_POINTS].p;
+    float3 origin=positionsH[0];
     for(uint k=lane;k<count;k+=64)
         InterlockedMax(radiusBits,asuint(length(rootH(rootsH[population[countsH.z+range.w+k].x])-origin)));
     GroupMemoryBarrierWithGroupSync();
     if(lane<HAIR_POINTS){
-        float3 p=storeH[guide*HAIR_POINTS+lane].p;
+        float3 p=node.p;
+        if(lane&&(extentH.z>0||configH.x)){
+            float3 dp=0;
+            if(lane+1<HAIR_POINTS)dp=supportEdge(lane+1,dp);
+            dp=supportEdge(lane,dp);
+            p+=dp;
+            storeH[index].p=p;
+        }
         float width=0;
         for(uint eye=0;eye<uint(control.z);eye++)
             width=max(width,boundH(p,asfloat(radiusBits),guidesH[guide].diameter*.5,eye));
@@ -872,7 +916,7 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     NodeH s=stateH[idx];
     float3 guideRoot=stateH[idx-j].p;
     float3 offset=drawnRoot(r)-guideRoot;
-    if(s.contact!=0){
+    if(j&&s.contact!=0){
         float3 n=normalize(unpackH(s.contact));
         offset-=min(dot(offset,n)+s.load,0)*n;
     }
