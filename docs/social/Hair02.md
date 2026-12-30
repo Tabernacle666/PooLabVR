@@ -58,7 +58,7 @@ Les panneaux des culottes conservent leur hauteur au repos de 4 ou 5 pouces et l
 
 Les repères d’enfilage excluent les triangles des bras et des mains. Les plis démarrent dans l’espace libre entre le tronc et les bras. Les bretelles partent au-dessus de l’épaule. Le contact d’une main extérieure peut ensuite repousser une face vers l’intérieur, tandis qu’une hanche la pousse vers l’extérieur.
 
-Les deux robes gardent huit panneaux, une taille plus cintrée et moins d’ampleur au bas. La grille passe du demi-pouce au pouce sous la taille en conservant les bords de l’ourlet et la pointe de la fente. La robe seule compte 4 032 triangles pour Opale et 5 936 pour Minuit. À un pas de 1/72 s, le calcul de fréquence du patron donne 29 sous-pas dans les deux cas. Ce chiffre ne mesure pas le temps GPU.
+Les deux robes gardent huit panneaux, une taille plus cintrée et moins d’ampleur au bas. La grille passe du demi-pouce au pouce sous la taille en conservant les bords de l’ourlet et la pointe de la fente. La robe seule compte 4 032 triangles pour Opale et 5 936 pour Minuit.
 
 À la fabrication, `dress.py` coupe les triangles du corps au niveau de chaque bande. Le périmètre de l’enveloppe convexe exclut les bras. Le rapport entre le ruban Tennis de 35,56 cm et la taille naturelle de Lara (environ 37,78 cm) donne la réduction commune des bandes et ceintures au repos. Les plis de jupe, les bonnets et les panneaux des robes gardent leurs coupes. Le pyjama Noël utilise aussi les sections du buste, des hanches et du bassin, la distance taille-entrejambe et le trajet des bretelles sur les épaules. Les motifs sont calculés au chargement. Après la pose, la gravité, les tensions et les contacts agissent librement. Le canal 23 du squelette répartit le mouvement de la poitrine sur la peau, indépendamment de la tenue. Le maintien obtenu et les traversées en mouvement restent à évaluer en VR.
 
@@ -66,7 +66,16 @@ La membrane utilise les déformations par triangle de [Baraff et Witkin](https:/
 
 Dans `art/social/Lara17.materials.json`, le multiplicateur global `compliance` se combine par produit avec celui de chaque matière. Une valeur supérieure à 1 assouplit la membrane. Les coques moulées gardent leur forme au repos. `breakWorkJm2` définit le travail de traction par unité de surface qui retire un triangle. La valeur nulle désactive la rupture en attendant son étalonnage. L’ancien Sport correspond au ressenti de la pellicule alimentaire. L’ordre perçu et les anciens seuils sont conservés dans `tearReference`.
 
-La tenue utilise les sous-pas du solveur textile XPD2. Leur nombre dépend de la fréquence de la matière la plus raide de l’ensemble et du temps écoulé. Les tenues telles que Riviera peuvent donc coûter davantage. La longueur des cheveux possède son propre paramètre, indépendant du nombre de sous-pas.
+### Cadence et recherche des contacts
+
+Une image active donne un seul pas textile pour la tenue entière. À 72 images/s, le pas dure environ 13,89 ms. Le champ historique de fréquence dans XPD2 est réservé et ignoré au chargement. Les patrons existants restent lisibles. La télémétrie conserve la clé `sous_pas` avec 1 en simulation et 0 sans pas. À temps nul, une tenue déjà en place garde son drapé. L’enfilage initial conserve son contrôle de pénétration.
+
+Le principe repris de [Macklin et coll., Small Steps in Physics Simulation, §4.2](https://mmacklin.com/smallsteps.pdf) est la réutilisation des contacts prévus sur l’intervalle de l’image. Le papier les partage entre plusieurs sous-pas. OASIS partage les triangles candidats entre deux contrôles géométriques du même pas.
+
+1. Le chargement associe chaque face à son premier sommet et enregistre les sommets voisins qui en délimitent la zone.
+2. `TextileContact` parcourt l’arbre corps et gants avec la trajectoire du sommet et les positions prévues des faces associées. Les candidats de peau sont conservés dans l’espace temporaire disponible avant la passe des cheveux. La vérification précise des sommets conserve ses rayons et ses contacts.
+3. `TextileEnvelope` consulte ces candidats après déplacement des sommets pour traiter les arêtes et l’intérieur des faces. Une sortie de zone complète la recherche sur la partie non couverte. Si la liste remplit l’espace disponible, le parcours reprend après la dernière feuille mémorisée lorsque la face reste dans la zone prévue. À l’enfilage sans pas, il utilise directement l’arbre du corps.
+4. Les autocollisions et les cheveux interrogent le maillage textile après correction. Ils utilisent l’arbre textile commun, distinct des candidats de peau.
 
 Régénérer les patrons avec `python tools/social/dress.py` depuis la racine avec NumPy et SciPy.
 

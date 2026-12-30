@@ -1,5 +1,4 @@
-// Small Steps XPBD, one colour sweep per substep. Each row has a fresh
-// multiplier. Stretch / shear are in material axes, never in mesh edge axes.
+// One XPBD sweep over the active frame. Stretch and shear use material axes.
 groupshared float4 P[32768/16];
 void membrane(Row row,float4 fabric,float limit){
     if(limit>0&&broken(uint(row.v.w)))return;
@@ -11,13 +10,13 @@ void membrane(Row row,float4 fabric,float limit){
         float3 u=(P[id.y].xyz-P[id.x].xyz)*row.u.y+(P[id.z].xyz-P[id.x].xyz)*row.u.z;
         float l=length(u);
         if(l>1){
-            float alphaTape=row.u.w/(hCloth()*hCloth()*fabric.x*control.w);
+            float alphaTape=row.u.w/(extentH.z*extentH.z*fabric.x*control.w);
             float3 dl=((1-l)/(dot(w,row.u.xyz*row.u.xyz)+alphaTape))*(u/l);
             [unroll]for(uint q=0;q<3;q++)P[id[q]].xyz+=w[q]*row.u[q]*dl;
         }
     }
     float mix=fabric.y/fabric.x;
-    float3 alpha=(row.u.w/(hCloth()*hCloth()))/float3(fabric.x,fabric.z-mix*fabric.y,fabric.w);
+    float3 alpha=(row.u.w/(extentH.z*extentH.z))/float3(fabric.x,fabric.z-mix*fabric.y,fabric.w);
     // Solve the three scalar material modes sequentially. Re-linearize each
     // one, also for a mould with zero compliance. In particular a stretched
     // triangle must not reuse the shear Jacobian from before the length solve.
@@ -52,7 +51,7 @@ void fold(Row row,float limit){
     g[1]=-(g[2]*dot(p,e)+g[3]*dot(q,e))/(l*l);
     g[0]=-g[1]-g[2]-g[3];
     float angle=atan2(dot(e/l,cross(u,v)),dot(u,v))-row.u.x;
-    float denom=row.u.y/(hCloth()*hCloth());
+    float denom=row.u.y/(extentH.z*extentH.z);
     [unroll]for(uint k=0;k<4;k++)denom+=P[id[k]].w*dot(g[k],g[k]);
     float dl=-atan2(sin(angle),cos(angle))/denom;
     [unroll]for(uint j=0;j<4;j++)P[id[j]].xyz+=P[id[j]].w*dl*g[j];
@@ -64,11 +63,11 @@ void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
     uint indices=batches[header+3],n=batches[header+4],part=batches[header+5];
     float4 fabric=part?bottomTensor:tensor;
     float limit=failure[part];
-    float h=hCloth();
+    float h=extentH.z;
     for(uint i=j;i<n;i+=256){
         Particle a=cloth[batches[indices+i]];
         // Gravity acts once, in the interior dispatch. The seam dispatch
-        // resumes the same substep from the corrected velocity.
+        // resumes the same frame from the corrected velocity.
         P[i]=float4(a.p+h*(a.v-float3(0,layerH?0:physicsH.y*h,0)),a.w);
     }
     GroupMemoryBarrierWithGroupSync();
@@ -83,6 +82,7 @@ void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
     for(uint i=j;i<n;i+=256){
         uint k=batches[indices+i];
         cloth[k].v=(P[i].xyz-cloth[k].p)/h;
+        workH[k]=P[i].xyz; // Snapshot before any corner receives a contact impulse.
     }
 }
 bool detached(uint i){
@@ -91,16 +91,67 @@ bool detached(uint i){
         if(!broken(adjacency[k+2]))return false;
     return true;
 }
+// This view of the scratch buffer is used only before the hair passes.
+// The columns are cloth vertices. Each owner shares its list of skin leaves
+// with the faces starting at that vertex. A full list never discards a hit.
+RWStructuredBuffer<uint> patchH:register(u11);
+static const uint patchHeader=7; // count followed by lower and upper XYZ
+void clothContacts(uint i,Particle a,float3 x,inout Contacts hits){
+    uint n=fabricH.y;
+    uint start=adjacency[n+1+i],end=adjacency[n+2+i];
+    bool share=start<end&&fabricH.w>patchHeader;
+    float3 lo=min(a.p,x)-a.radius,hi=max(a.p,x)+a.radius;
+    float3 patchLo=x,patchHi=x;
+    float pad=a.radius;
+    if(share){
+        [loop]for(uint j=start;j<end;j++){
+            uint other=adjacency[j];
+            float3 q=workH[other];
+            patchLo=min(patchLo,q);
+            patchHi=max(patchHi,q);
+            pad=max(pad,pattern[other].radius);
+        }
+        // Cover one full fabric thickness around the predicted panel.
+        // The exact face test still uses the original half-thickness.
+        patchLo-=2*pad;
+        patchHi+=2*pad;
+    }
+    uint count=0,k=1;
+    [loop]while(k){
+        BoxH box=boxH[k];
+        bool pointHit=all(lo<=box.hi.xyz)&&all(hi>=box.lo.xyz);
+        bool panelHit=share&&all(patchLo<=box.hi.xyz)&&all(patchHi>=box.lo.xyz);
+        if(!pointHit&&!panelHit){k=nextH(k);continue;}
+        if(k<countsH.x){k*=2;continue;}
+        uint idx=k-countsH.x;k=nextH(k);
+        uint4 src=sourceH[idx];
+        if(panelHit&&src.w<3){
+            if(patchHeader+count<fabricH.w)patchH[(patchHeader+count)*n+i]=idx;
+            count++;
+        }
+        if(pointHit){
+            float2 time=clothTree.z?float2(1,1):float2(0,1);
+            if(src.w<3)candidate(hits.skin,triH[idx],src,a.p,a.p,x,a.radius,time,i);
+            else candidate(hits.glove,triH[idx],src,a.p,a.p,x,a.radius,time,i);
+        }
+    }
+    if(share){
+        patchH[i]=count;
+        [unroll]for(uint d=0;d<3;d++){
+            patchH[(1+d)*n+i]=asuint(patchLo[d]);
+            patchH[(4+d)*n+i]=asuint(patchHi[d]);
+        }
+    }
+}
 [numthreads(64,1,1)]
 void TextileContact(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     if(detached(i)){cloth[i].v=0;return;}
     Particle a=cloth[i];
-    float h=hCloth();
+    float h=extentH.z;
     float3 x=a.p+h*a.v,p=x;
     Contacts hits=(Contacts)0;
-    float2 time=clothTree.z?float2(1,1):float2(passH,passH+1)/fabricH.w;
-    queryH(hits,false,a.p,a.p,x,a.radius,time,i,0);
+    clothContacts(i,a,x,hits);
     Lambda skin=(Lambda)0,hand=(Lambda)0,ground=(Lambda)0;
     support(p,a.p,x,0,a.w,hits.skin,skin);
     support(p,a.p,x,0,a.w,hits.glove,hand);
@@ -143,13 +194,43 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
     float pad=max(r.x,max(r.y,r.z));
     float3 lo=min(a,min(b,c))-pad,hi=max(a,max(b,c))+pad;
     float lift=0,inward=0;
-    uint k=1;
-    [loop]while(k){
-        BoxH box=boxH[k];
-        if(any(hi<box.lo.xyz)||any(lo>box.hi.xyz)){k=nextH(k);continue;}
-        if(k<countsH.x){k*=2;continue;}
-        uint j=k-countsH.x;k=nextH(k);
-        if(sourceH[j].w>=3)continue;
+    // Usually the entire corrected face lies inside the shared search.
+    // Only search uncovered space if a contact pushed it outside.
+    uint owner=f.ids.x,count=0,k=1,covered=0;
+    float3 lower=0,upper=0;
+    if(extentH.z>0&&fabricH.w>patchHeader){
+        uint total=patchH[owner];
+        count=min(total,fabricH.w-patchHeader);
+        [unroll]for(uint d=0;d<3;d++){
+            lower[d]=asfloat(patchH[(1+d)*fabricH.y+owner]);
+            upper[d]=asfloat(patchH[(4+d)*fabricH.y+owner]);
+        }
+        // Leaves are emitted in tree order. If scratch filled up, continue
+        // after its last leaf instead of clipping the set of contacts.
+        covered=countsH.x;
+        if(count<total)covered=1+patchH[(patchHeader+count-1)*fabricH.y+owner];
+        if(all(lo>=lower)&&all(hi<=upper))
+            k=count==total?0:nextH(countsH.x+covered-1);
+    }
+    uint slot=0;
+    [loop]while(slot<count||k!=0){
+        uint j;
+        if(slot<count){
+            j=patchH[(patchHeader+slot)*fabricH.y+owner];
+            slot++;
+        }else{
+            BoxH box=boxH[k];
+            if(any(hi<box.lo.xyz)||any(lo>box.hi.xyz)){k=nextH(k);continue;}
+            if(k<countsH.x){
+                if(covered==countsH.x&&all(box.lo.xyz>=lower)&&all(box.hi.xyz<=upper)){
+                    k=nextH(k);continue;
+                }
+                k*=2;continue;
+            }
+            j=k-countsH.x;k=nextH(k);
+            if(j<covered&&all(upper>=box.lo.xyz)&&all(lower<=box.hi.xyz))continue;
+            if(sourceH[j].w>=3)continue;
+        }
         TriH t=triH[j];
         float3 u=t.a.xyz,v=t.b.xyz,w=t.c.xyz;
         // The body BVH spans the whole step. For the end-of-step
@@ -217,9 +298,7 @@ void ApplyLoads(uint i:SV_DispatchThreadID){
         uint j=i-bases.w;
         Particle a=cloth[j];
         a.v+=a.w*impulse;
-        // The load arrives at the final textile substep. Transport over that
-        // substep only. Momentum carries into the next membrane solve.
-        a.p+=hCloth()*a.w*impulse;
+        a.p+=dt*a.w*impulse;
         cloth[j]=a;
     }
 }

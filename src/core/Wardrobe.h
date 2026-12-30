@@ -29,7 +29,6 @@ inline constexpr Look looks[]={
 struct Swatch {
     std::string name;
     float tensor[4]{};
-    float frequency{};
     float breakWork{}; // J/m², unset without a destructive material test
 };
 struct PatternVertex {
@@ -57,7 +56,7 @@ struct Outfit {
         }
         rimEdges=uint32_t(edges.size());
     }
-    float frequency{},tapeScale=1;
+    float tapeScale=1;
     std::vector<PatternVertex> vertices;
     std::vector<uint32_t> indices,batches;
     std::vector<MaterialRow> rows;
@@ -77,10 +76,9 @@ struct Wardrobe {
                 auto& tensor=swatch.tensor;read(tensor,sizeof tensor);
                 check(tensor[0]>0&&tensor[0]*tensor[2]>tensor[1]*tensor[1]&&tensor[3]>0);
                 unsigned n=word(),faces=word(),count=word(),stretch=word();
-                float hz;read(&hz,4);
+                (void)word(); // Reserved in XPD2, formerly a per-material frequency.
                 check(n&&n<=65535&&faces&&faces<=2*n&&count>stretch+1&&stretch>0&&
-                      count<=1+4*faces&&std::isfinite(hz)&&hz>0);
-                swatch.frequency=hz;o.frequency=std::max(hz,o.frequency);
+                      count<=1+4*faces);
                 auto first=unsigned(o.vertices.size());
                 if(part)o.split=first;else o.firstFaces=faces;
                 o.vertices.resize(first+n);

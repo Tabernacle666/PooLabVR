@@ -35,7 +35,7 @@ struct Hair02DX {
     Pipe cull,surface,envelope,lift;
     BufferPtr work,headMap,tissue;
     Pipe chestMotion;
-    unsigned tissueCount=0;
+    unsigned tissueCount=0,candidateWords=0;
     bool initializedHair=false;
     float appliedLength=1;
     struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{};};
@@ -115,7 +115,7 @@ struct Hair02DX {
                 Hair02::gloves[0].triangles.size(),Hair02::gloves[1].triangles.size());
             std::fflush(log);
         }
-        D3D12_ROOT_PARAMETER params[29]{};
+        D3D12_ROOT_PARAMETER params[30]{};
         params[0].ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV;
         for(UINT i=1;i<=13;i++){
             params[i].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -137,7 +137,9 @@ struct Hair02DX {
         params[27].Descriptor.ShaderRegister=14;
         params[28].ParameterType=D3D12_ROOT_PARAMETER_TYPE_SRV;
         params[28].Descriptor.ShaderRegister=15;
-        D3D12_ROOT_SIGNATURE_DESC desc{29,params,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
+        params[29].ParameterType=D3D12_ROOT_PARAMETER_TYPE_UAV;
+        params[29].Descriptor.ShaderRegister=11;
+        D3D12_ROOT_SIGNATURE_DESC desc{UINT(std::size(params)),params,0,nullptr,D3D12_ROOT_SIGNATURE_FLAG_NONE};
         ComPtr<ID3DBlob> blob;
         check(D3D12SerializeRootSignature(&desc,D3D_ROOT_SIGNATURE_VERSION_1,&blob,nullptr),"Hair02 signature");
         check(dev->CreateRootSignature(0,blob->GetBufferPointer(),blob->GetBufferSize(),IID_PPV_ARGS(&signature)),"Hair02 root");
@@ -218,9 +220,13 @@ struct Hair02DX {
         triangles=writable((numTriangles+clothFaces)*96ull);
         cloth=writable(particles*48);body=writable((skin.size()+2)*48); // two shared tissue states
         reactions=writable((particles*4+skin.size()*3+clothFaces)*sizeof(UINT));
-        hitsByGuide=writable(layout->hair.guides.size()*points*3*60ull);
+        // Cloth broad phase and fibre contacts have disjoint lifetimes.
+        // The same scratch bytes serve both, with a UAV barrier before reuse.
+        UINT64 hitBytes=layout->hair.guides.size()*points*3*60ull;
+        hitsByGuide=writable(hitBytes);
+        candidateWords=unsigned(hitBytes/sizeof(UINT));
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
-        work=writable(12ull*std::max(clothFaces,layout->hair.guides.size()*points));
+        work=writable(12ull*std::max({particles,clothFaces,layout->hair.guides.size()*points}));
         motion=writable(layout->hair.guides.size()*points*48ull);
         contacts=writable(eventCount*sizeof(UINT));
         D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,stampCount*3,0};
@@ -278,7 +284,7 @@ struct Hair02DX {
             f.tracked[i]=true;f.hands[i]=xyz(xr.glovePoses[i]->p);
         }
         f.look=look;f.pose=pose;f.style=samples[slot].length;f.weather=samples[slot].weather;
-        f.steps=data.extent.z>0?data.fabric.w:0;
+        f.steps=unsigned(data.extent.z>0&&data.fabric.y!=0);
         f.skin=data.bases.w;f.hair=data.counts.z*points;
         f.cloth=data.fabric.y;f.split=data.fabric.z;
         if(!c.readback||c.readback->GetDesc().Width<f.bytes())
@@ -346,7 +352,8 @@ struct Hair02DX {
                 if(o.mesh==piece.mesh){
                     look=k+1;parts|=1u<<5;
                     // One textile step spans the active frame, including its contact sweep.
-                    data.fabric={meshes.ranges[o.mesh].firstVertex,unsigned(piece.vertices.size()),piece.split,1};
+                    auto vertices=unsigned(piece.vertices.size());
+                    data.fabric={meshes.ranges[o.mesh].firstVertex,vertices,piece.split,candidateWords/vertices};
                     auto faces=unsigned(piece.indices.size()/3);
                     data.clothTree={std::bit_ceil(faces),faces,0,0};
                 }
@@ -463,6 +470,7 @@ struct Hair02DX {
         for(UINT i=0;i<std::size(uavs);i++)l->SetComputeRootUnorderedAccessView(14+i,uavs[i]->GetGPUVirtualAddress());
         l->SetComputeRootUnorderedAccessView(24,addr(drawList));
         l->SetComputeRootUnorderedAccessView(26,addr(work));
+        l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));
         auto dispatch=[&](const Pipe& p,unsigned groups,unsigned layer=0,unsigned pass=0){
             UINT params[]={layer,pass};
             l->SetComputeRoot32BitConstants(23,2,params,0);
@@ -490,18 +498,19 @@ struct Hair02DX {
         order(l,nullptr);
         refit(leafCount,0);
         stamp(l,slot,1);
-        if(look){
+        // Donning needs an initial envelope even when no simulation time
+        // elapsed. On a paused, unchanged frame keep the established drape.
+        if(look&&(data.extent.z>0||data.clothTree.z)){
             if(data.extent.z>0){
                 dispatch(textile,garment.tiles);
                 if(garment.joins){
-                    order(l,cloth.Get());
+                    order(l,nullptr); // Velocities and predicted positions feed seams.
                     dispatch(textile,garment.joins,garment.tiles);
                 }
-                order(l,cloth.Get());
+                order(l,nullptr);
                 dispatch(contact,groups);
-                order(l,cloth.Get());
             }
-            order(l,reactions.Get());
+            order(l,nullptr); // Contact candidates, corrected cloth and reactions.
             dispatch(envelope,(data.clothTree.y+63)/64);
             order(l,work.Get());
             dispatch(lift,groups);

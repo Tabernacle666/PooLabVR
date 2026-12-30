@@ -196,7 +196,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     if(settings)settings>>tuning;
     unsigned layer=0;
     for(auto& outfit:hair->wardrobe.outfits){
-        outfit.frequency=0;
         if(!tuning.is_null()){
             outfit.tapeScale=1.f/tuning.value("elasticTapeCompliance",1.f);
             check(std::isfinite(outfit.tapeScale)&&outfit.tapeScale>0);
@@ -213,14 +212,12 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 float flexibility=tuning.at("compliance").get<float>()*cloth.at("compliance").get<float>();
                 check(std::isfinite(flexibility)&&flexibility>0);
                 for(auto& c:swatch.tensor)c/=flexibility;
-                swatch.frequency/=std::sqrt(flexibility);
                 if(!cloth.at("breakWorkJm2").is_null()){
                     swatch.breakWork=cloth.at("breakWorkJm2").get<float>();
                     check(swatch.breakWork>0&&std::isfinite(swatch.breakWork));
                 }
             }
             MeshRange r{};
-            outfit.frequency=std::max(outfit.frequency,swatch.frequency);
             r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
             r.firstMeshlet=uint32_t(m.meshlets.size());
             parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,layer});

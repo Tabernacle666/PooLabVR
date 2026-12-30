@@ -179,11 +179,16 @@ struct FabricData {
 
 
         std::vector<Item> items;
-        std::vector<std::vector<unsigned>> fan(o.vertices.size());
+        std::vector<std::vector<unsigned>> fan(o.vertices.size()),corners(o.vertices.size());
         auto start=[&](uint32_t i){auto p=o.vertices[i].start;return V{p[0],p[1],p[2]};};
         for(size_t i=0;i<o.indices.size();i+=3){
             auto p=o.indices.data()+i;
             lookup.emplace(key(p[0],p[1],p[2]),unsigned(i/3));
+            // The first corner owns the body candidates of this face. Its
+            // other corners bound the patch, independently of BVH/draw order.
+            auto& patch=corners[p[0]];
+            for(unsigned j:{p[1],p[2]})
+                if(std::find(patch.begin(),patch.end(),j)==patch.end())patch.push_back(j);
             items.push_back({{p[0],p[1],p[2],unsigned(i/3)},(start(p[0])+start(p[1])+start(p[2]))*(1./3)});
             for(unsigned k=0;k<3;k++){
                 fan[p[k]].push_back(p[(k+1)%3]);
@@ -222,12 +227,18 @@ struct FabricData {
         }
         rows=std::move(o.rows);batches=std::move(o.batches);
         tiles=o.tiles;joins=o.joins;
-        adjacent.resize(fan.size()+1);
+        adjacent.resize(2*(fan.size()+1));
         for(size_t i=0;i<fan.size();i++){
             adjacent[i]=unsigned(adjacent.size());
             adjacent.insert(adjacent.end(),fan[i].begin(),fan[i].end());
         }
         adjacent[fan.size()]=unsigned(adjacent.size());
+        size_t base=fan.size()+1;
+        for(size_t i=0;i<corners.size();i++){
+            adjacent[base+i]=unsigned(adjacent.size());
+            adjacent.insert(adjacent.end(),corners[i].begin(),corners[i].end());
+        }
+        adjacent[base+corners.size()]=unsigned(adjacent.size());
     }
 };
 }

@@ -37,14 +37,14 @@ RWStructuredBuffer<uint> reaction:register(u6);
 RWStructuredBuffer<Particle> body:register(u7);
 RWStructuredBuffer<uint> drawList:register(u9);
 StructuredBuffer<uint> visible:register(t13);
-// Reused in disjoint passes for a correction per face, then a prediction per guide node.
+// Predictions per cloth vertex, corrections per face, then guide predictions.
 RWStructuredBuffer<float3> workH:register(u10);
 cbuffer FrameH:register(b0){
     row_major float4x4 vpH[4],gloveH[2];
     float4 eyeH[4],positionH,extentH;
     uint4 firstH,configH,countsH,landmarksH;
     float4 physicsH,padBoundsH,groundH;
-    uint4 fabricH; // render offset, particle count, first bottom node, steps
+    uint4 fabricH; // render offset, particle count, first bottom node, scratch words per vertex
     uint4 bases; // first compact vertex for each skin part, skin count
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
     float4 tensor; // C11,C12,C22,C33
@@ -120,7 +120,6 @@ float floorH(float3 x){
     if(all(abs(x.xz-padBoundsH.xy)<=padBoundsH.zw))return groundH.x;
     return all(abs(x.xz)<=groundH.zw)?groundH.y:-3.402823466e+38F;
 }
-float hCloth(){return extentH.z/fabricH.w;}
 uint skinIndex(uint i){uint part=patches[i].part;return firstH[part]+i-bases[part];}
 float3 posed(uint i){return skinH[skinIndex(i)].p+positionH.xyz;}
 uint damageIndex(uint face){return 3*bases.w+4*fabricH.y+face;}
@@ -268,7 +267,7 @@ void HairFaces(uint k:SV_DispatchThreadID){
             src=uint4(face.ids,5);
             if(failure[face.part]>0&&!clothTree.z&&!broken(face.draw)){
                 // Material axes of the rest pattern. Evaluate only after
-                // the last contact step, never on the donning envelope.
+                // contact resolution, never on the donning envelope.
                 Row row=rows[face.row];
                 float3 a=cloth[src.x].p,ab=cloth[src.y].p-a,ac=cloth[src.z].p-a;
                 float3 u=ab*row.u.y+ac*row.u.z,v=ab*row.v.y+ac*row.v.z;
