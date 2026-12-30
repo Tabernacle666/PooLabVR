@@ -54,3 +54,17 @@ extern "C" __declspec(dllexport) int PrismeVerify(const uint8_t* src,size_t byte
         return 1;
     }catch(...){return 0;}
 }
+
+// Expand once per pass with the same checked P4 decoder used in game.
+extern "C" __declspec(dllexport) int PrismeExpand(const uint8_t* src,size_t bytes,
+    uint8_t* dest,unsigned count) noexcept{
+    if(!src||!dest||!count||count>256)return 0;
+    try{
+        std::array<uint8_t,324> scratch;
+        for(unsigned i=0;i<count;++i){
+            const auto packet=OASW50P4::Packet({src,bytes},count,i,scratch);
+            std::memcpy(dest+i*324,packet,324);
+        }
+        return 1;
+    }catch(...){return 0;}
+}

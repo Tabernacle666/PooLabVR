@@ -75,8 +75,12 @@ struct Plan {
     int *failure;
     const Span *spans;
     Choice *finalists;
+    U *saved; // incumbent and metrics live only during an independent pass
+    const int *extent;
+    double *metrics,*cost;
+    int *edits;
 };
-static_assert(sizeof(Plan)==21*8 && sizeof(State)==24 && sizeof(Choice)==16);
+static_assert(sizeof(Plan)==26*8 && sizeof(State)==24 && sizeof(Choice)==16);
 static_assert(sizeof(Candidate)==24 && sizeof(Rect)==20);
 __device__ __forceinline__ int smaller(int a,int b){return a<b?a:b;}
 __device__ __forceinline__ int larger(int a,int b){return a>b?a:b;}
@@ -493,7 +497,7 @@ __device__ __forceinline__ C enclosure(float sum,float mag){
 }
 extern "C" __global__ void separated(const Plan* plan,int second){
     const Plan& p=*plan;
-    int b=blockIdx.y/9,d=blockIdx.z,ty=blockIdx.y%9,tx=blockIdx.x;
+    int b=blockIdx.y/9,d=blockIdx.z+(gridDim.z==8),ty=blockIdx.y%9,tx=blockIdx.x;
     Layout l=p.layouts[d];
     int y0=ty*16,x0=tx*16;
     State s=p.state[b];
@@ -566,9 +570,9 @@ __device__ __forceinline__ double score(const Plan& p,const double *r,U w){
     }
     return sumBlock(gain);
 }
-extern "C" __global__ void candidates(const Plan *plan){
+extern "C" __global__ void candidates(const Plan *plan,int first){
     const Plan& p=*plan;
-    int b=blockIdx.y,d=blockIdx.x,j=threadIdx.x;
+    int b=blockIdx.y,d=blockIdx.x+first,j=threadIdx.x;
     if(p.state[b].done)return;
     int pos=0x7fffffff;
     double v=0;
@@ -632,7 +636,7 @@ extern "C" __global__ void candidates(const Plan *plan){
 // against a different family's winner. Skip BEFORE evaluating the score.
 extern "C" __global__ void finalists(const Plan *plan){
     const Plan& p=*plan;
-    int b=blockIdx.y,f=blockIdx.x;
+    int b=blockIdx.y,f=gridDim.x==1?1:blockIdx.x;
     if(p.state[b].done)return;
     Candidate *row=p.picks+b*(Lin+Groups);
     int first=f<2?f:(f==2?Lin:Lin+45);
@@ -666,7 +670,7 @@ extern "C" __global__ void finalists(const Plan *plan){
     }
     if(!threadIdx.x)p.finalists[b*4+f]=best;
 }
-extern "C" __global__ void commitWord(const Plan *plan){
+extern "C" __global__ void commitWord(const Plan *plan,int onlyBell){
     const Plan& p=*plan;
     int b=blockIdx.x,j=threadIdx.x;
     __shared__ U w;
@@ -675,8 +679,8 @@ extern "C" __global__ void commitWord(const Plan *plan){
         State& s=p.state[b];
         w=E;
         if(!s.done){
-            Choice c=p.finalists[b*4];
-            for(int f=1;f<4;f++){
+            Choice c=p.finalists[b*4+onlyBell];
+            for(int f=1;f<(onlyBell?1:4);f++){
                 Choice q=p.finalists[b*4+f];
                 if(wins(q,c))c=q;
             }
@@ -756,6 +760,7 @@ extern "C" __global__ void adjust(const Plan *plan,int at){
     __shared__ Choice options[25];
     if(!j)old=*word;
     __syncthreads();
+    if(old==E)return;
     Atom a=atom(p,old);
     double initial=0;
     for(int i=j;i<G;i+=256){
@@ -812,7 +817,7 @@ extern "C" __global__ void adjust(const Plan *plan,int at){
     if(!j){
         if(!isfinite(after)||!isfinite(before))p.failure[b]=3;
         accept=after<before;
-        if(accept)*word=newWord;
+        if(accept){*word=newWord;p.edits[b]=1;}
     }
     __syncthreads();
     if(accept)for(int i=j;i<G;i+=256)r[i]=rem[i];
@@ -941,4 +946,141 @@ extern "C" __global__ void checkFFT(const Plan *plan,int slot){
     *actual=~Bits(0);
     if(!variant)ref[i]=value;
     else if(value!=ref[i])atomicOr(p.failure,(i<cols?2:4)<<(2*(variant-1)));
+}
+
+// Progressive passes. Work on the original padded lattice, but compare decoded
+// packets only over real samples, so a duplicated border cannot decide a win.
+__device__ __forceinline__ bool nativePixel(const Plan& p,int b,int i){
+    return i%N<p.extent[b*2] && i/N<p.extent[b*2+1];
+}
+extern "C" __global__ void loadSaved(const Plan* plan,int fallback){
+    const Plan& p=*plan;
+    int b=blockIdx.x,j=threadIdx.x;
+    if(j<81)p.words[81*b+j]=p.saved[81*b+j];
+    if(!j){
+        bool won=fallback && p.metrics[4*b+2]<p.metrics[4*b];
+        p.state[b]={80,0,N,int(won),0,N};
+        p.edits[b]=0;
+    }
+}
+// mode 0 initializes from the incumbent. 1 requires both errors to go down.
+// 2 is the untouched laboratory challenger, ordered by MAE then squared error.
+// 3 records the best of the coordinate sweeps, retiring fixed points.
+extern "C" __global__ void assess(const Plan* plan,int mode){
+    const Plan& p=*plan;
+    int b=blockIdx.x,j=threadIdx.x;
+    if(mode==3 && !p.state[b].step)return;
+    double l1=0.,l2=0.;
+    for(int i=j;i<G;i+=256)if(nativePixel(p,b,i)){
+        double d=p.r[b*G+i];
+        l1+=fabs(d);l2+=d*d;
+    }
+    l1=sumBlock(l1);
+    __syncthreads();
+    l2=sumBlock(l2);
+    __shared__ int keep;
+    if(!j){
+        double *m=p.metrics+4*b;
+        if(!isfinite(l1)||!isfinite(l2))p.failure[b]=4;
+        if(!mode){m[0]=m[2]=l1;m[1]=m[3]=l2;keep=0;}
+        else{
+            keep=mode==2?(l1<m[2]||(l1==m[2]&&l2<m[3])):(l1<m[2]&&l2<m[3]);
+            if(keep){m[2]=l1;m[3]=l2;}
+        }
+        if(mode==3 && !p.edits[b])p.state[b].step=0;
+        p.edits[b]=0;
+    }
+    __syncthreads();
+    if(keep && j<81)p.saved[81*b+j]=p.words[81*b+j];
+}
+// Cost of freeing each word, evaluated once for the current spectrum.
+extern "C" __global__ void removalCost(const Plan* plan){
+    const Plan& p=*plan;
+    int b=blockIdx.y,j=blockIdx.x;
+    Atom a=atom(p,p.words[b*81+j+1]);
+    double delta=0.;
+    for(int i=threadIdx.x;i<G;i+=256)if(nativePixel(p,b,i)){
+        double old=p.r[b*G+i];
+        delta+=fabs(old+__dmul_rn(value(p,a,i),a.a))-fabs(old);
+    }
+    delta=sumBlock(delta);
+    if(!threadIdx.x)p.cost[b*80+j]=delta;
+}
+// For a bell-only repair, add back one word and search the eight scales.
+// All scales must see this residual. No cached results from another packet.
+extern "C" __global__ void removeBellSlot(const Plan* plan,int at){
+    const Plan& p=*plan;
+    int b=blockIdx.y,i=blockIdx.x*256+threadIdx.x;
+    if(p.state[b].done)return;
+    Atom a=atom(p,p.words[b*81+1+at]);
+    p.r[b*G+i]+=__dmul_rn(value(p,a,i),a.a);
+}
+// A line/arc scan contributes one peak per group of 16 orientations. Consume
+// them in descending correlation order, refitting amplitudes against the
+// updated residual. A rejected offer does not consume the available slot.
+extern "C" __global__ void exchangeWord(const Plan* plan,int arg){
+    const Plan& p=*plan;
+    int b=blockIdx.x,j=threadIdx.x;
+    if(p.state[b].done)return;
+    bool bellOnly=arg>=0;
+    __shared__ U candidate,old;
+    __shared__ int at,accept;
+    if(!j){
+        if(bellOnly){
+            at=arg;
+            candidate=p.finalists[b*4+1].word;
+        }else{
+            int begin=arg==-1?Lin:Lin+45,stop=arg==-1?Lin+45:Lin+Groups;
+            Candidate* row=p.picks+b*(Lin+Groups);
+            int hit=begin;
+            for(int k=begin+1;k<stop;k++)if(row[k].gate>row[hit].gate)hit=k;
+            candidate=row[hit].word;
+            row[hit].gate=-1.;
+            at=0;
+            for(int i=1;i<80;i++)if(p.cost[b*80+i]<p.cost[b*80+at])at=i;
+        }
+        old=p.words[81*b+1+at];
+    }
+    __syncthreads();
+    double* r=p.r+b*G;
+    double* scratch=p.middle+b*G;
+    Atom a=atom(p,old),v=atom(p,candidate);
+    if(!bellOnly){
+        double dot=0.,norm=0.;
+        for(int i=j;i<G;i+=256){
+            double f=value(p,v,i);
+            double u=r[i]+__dmul_rn(value(p,a,i),a.a);
+            dot+=u*f;norm+=f*f;
+        }
+        dot=sumBlock(dot);
+        __syncthreads();
+        norm=sumBlock(norm);
+        if(!j)candidate=norm>0.?requant(p,candidate,dot,norm):E;
+        __syncthreads();
+        v=atom(p,candidate);
+    }
+    double l1=0.,l2=0.;
+    for(int i=j;i<G;i+=256){
+        double q=__dmul_rn(value(p,a,i),a.a);
+        double prev=bellOnly?r[i]-q:r[i];
+        double next=(bellOnly?r[i]:r[i]+q)-__dmul_rn(value(p,v,i),v.a);
+        scratch[i]=next;
+        if(bellOnly)r[i]=prev;
+        if(nativePixel(p,b,i)){
+            l1+=fabs(next)-fabs(prev);
+            l2+=next*next-prev*prev;
+        }
+    }
+    l1=sumBlock(l1);
+    __syncthreads();
+    l2=sumBlock(l2);
+    if(!j){
+        accept=candidate<E&&l1<0.&&l2<0.;
+        if(accept){
+            p.words[b*81+1+at]=candidate;
+            if(!bellOnly)p.cost[b*80+at]=__longlong_as_double(0x7ff0000000000000LL);
+        }
+    }
+    __syncthreads();
+    if(accept)for(int i=j;i<G;i+=256)r[i]=scratch[i];
 }

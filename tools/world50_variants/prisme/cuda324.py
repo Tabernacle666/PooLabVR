@@ -84,7 +84,8 @@ class GPU:
                 return
             for fn in ('startGrids','forwardX','forwardY','checkFFT','separated',
                        'columns','rows','columnsLocal','rowsLocal','columnsGather','rowsGather',
-                       'candidates','finalists','commitWord','residual','adjust'):
+                       'candidates','finalists','commitWord','residual','adjust',
+                       'loadSaved','assess','removalCost','exchangeWord','removeBellSlot'):
                 ptr=P()
                 self.call('cuModuleGetFunction',c.byref(ptr),self.module,fn.encode())
                 self.functions[fn]=ptr
@@ -163,6 +164,9 @@ class GPU:
         self.src=self.alloc(n*144*144*2)
         self.words=self.alloc(n*324)
         self.failure=self.alloc(n*4)
+        self.saved=self.alloc(n*324)
+        self.extent=self.alloc(n*2*4)
+        self.metrics=self.alloc(n*4*8)
         self.middle=self.alloc(max(n*2*581*144,16*144*(113+1))*8)
         # The order is the Plan ABI in correlation.cu. No host struct padding.
         plan=[roots,bank,norm,self.upload(np.concatenate(shapes).astype('<f8')),
@@ -171,7 +175,8 @@ class GPU:
               self.src,self.words,self.alloc(n*24),self.alloc(n*144*144*8),
               self.middle,self.alloc(n*144*113*8),self.alloc(n*224*113*8),
               self.alloc(n*16*144*113*8),self.alloc(n*1296*144*8),self.alloc(n*90*24),
-              self.failure,self.upload(spans(vectors)),self.alloc(n*4*16)]
+              self.failure,self.upload(spans(vectors)),self.alloc(n*4*16),
+              self.saved,self.extent,self.metrics,self.alloc(n*80*8),self.alloc(n*4)]
         self.plan=self.upload(np.array([ptr.value for ptr in plan],dtype='<u8'))
     def copy(self,dst,arr):
         arr=np.ascontiguousarray(arr)
@@ -256,9 +261,9 @@ class GPU:
             self.launch(self.axes[1],18,n,16*step,group)
         self.launch('separated',9,9*n,9,0)
         self.launch('separated',9,9*n,9,1)
-        self.launch('candidates',90,n)
+        self.launch('candidates',90,n,arg=0)
         self.launch('finalists',4,n)
-        self.launch('commitWord',n)
+        self.launch('commitWord',n,arg=0)
     def sweep(self,order):
         for i in order:self.launch('adjust',self.capacity,arg=i)
     def run(self,grids,tick):
@@ -288,6 +293,87 @@ class GPU:
         if not np.isfinite(words[:,0].view('<f4')).all() or words[:,1:].max()>4265992192:
             raise ArithmeticError('Prisme : flux CUDA invalide')
         return [row.tobytes() for row in words]
+    def offers(self,stage,n):
+        # Separate graphs. No 224-point FFTs in the Gaussian pass. A single
+        # residual transform supplies all profiles in a rupture family.
+        def bells():
+            self.launch('separated',9,9*n,8,0)
+            self.launch('separated',9,9*n,8,1)
+            self.launch('candidates',8,n,arg=1)
+            self.launch('finalists',1,n)
+        if stage=='bell':
+            self.launch('startGrids',n,arg=n)
+            for _ in range(80):
+                bells()
+                self.launch('commitWord',n,arg=1)
+            self.launch('residual',81,n)
+            self.launch('assess',n,arg=1)
+            # Only grids where pure bells lost need a substitution sweep.
+            self.launch('loadSaved',n,arg=1)
+            self.launch('residual',81,n)
+            for at in reversed(range(80)):
+                self.launch('removeBellSlot',81,n,arg=at)
+                bells()
+                self.launch('exchangeWord',n,arg=at)
+        elif stage in ('line','arc'):
+            first,end=(0,45) if stage=='line' else (45,81)
+            self.launch('removalCost',80,n)
+            self.launch('forwardX',18,n)
+            self.launch('forwardY',15,n)
+            step=layout(self.capacity,n)[1]
+            for group in range(first,end,step):
+                width=16*min(step,end-group)
+                self.launch(self.axes[0],15,n,width,group)
+                self.launch(self.axes[1],18,n,width,group)
+            self.launch('candidates',end-first,n,arg=9+first)
+            for _ in range(first,end):self.launch('exchangeWord',n,arg=-1 if first==0 else -2)
+        elif stage=='adjust':
+            for i in range(5):
+                order=range(80) if i%2==0 else reversed(range(80))
+                for at in order:self.launch('adjust',n,arg=at)
+                self.launch('residual',81,n)
+                self.launch('assess',n,arg=3)
+            return
+        else:raise ValueError(stage)
+        self.launch('residual',81,n)
+        self.launch('assess',n,arg=1)
+
+    def challenge(self,stage,grids,prior,extent,reference=None):
+        n=len(grids)
+        if not 0<n<=self.capacity or len(prior)!=324*n or len(extent)!=n:raise ValueError('Lot Prisme incorrect')
+        self.copy(self.src,np.ascontiguousarray(grids,dtype='<i2').reshape(n,144,144))
+        self.copy(self.extent,np.asarray(extent,dtype='<i4').reshape(n,2))
+        self.copy(self.saved,np.frombuffer(prior,'<u4'))
+        self.launch('startGrids',n,arg=n)
+        self.launch('loadSaved',n,arg=0)
+        self.launch('residual',81,n)
+        self.launch('assess',n,arg=0)
+        if stage=='exact':
+            # Original search has already finished. Compare its complete packet,
+            # never a warm-started approximation, with the current best.
+            if reference is None or len(reference)!=len(prior):raise ValueError('Référence Prisme invalide')
+            self.call('cuStreamSynchronize',self.stream)
+            self.copy(self.words,np.frombuffer(reference,'<u4'))
+            self.launch('residual',81,n)
+            self.launch('assess',n,arg=2)
+        else:
+            shape=stage,n
+            if shape not in self.iterations:
+                self.iterations[shape]=self.capture(lambda:self.offers(stage,n))
+            self.call('cuGraphLaunch',self.iterations[shape],self.stream)
+        self.call('cuEventRecord',self.completion,self.stream)
+        self.call('cuEventSynchronize',self.completion)
+        words=np.empty((n,81),'<u4')
+        errors=np.empty(n,'<i4')
+        scores=np.empty((n,4),'<f8')
+        for dst,source in ((errors,self.failure),(words,self.saved),(scores,self.metrics)):
+            self.call('cuMemcpyDtoH_v2',P(dst.ctypes.data),source,c.c_size_t(dst.nbytes))
+        if (errors.any() or not np.isfinite(scores).all() or (scores[:,2]>scores[:,0]).any()
+                or (stage!='exact' and (scores[:,3]>scores[:,1]).any())
+                or not np.isfinite(words[:,0].view('<f4')).all() or words[:,1:].max()>4265992192):
+            raise ArithmeticError('Prisme : comparaison invalide')
+        return [row.tobytes() for row in words],scores
+
     def pack(self,raw):
         count,rem=divmod(len(raw),324)
         if not 1<=count<=256 or rem:raise ValueError('Dimension Prisme invalide')

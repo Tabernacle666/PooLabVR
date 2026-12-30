@@ -365,6 +365,8 @@ LIVE='prism-live-v1'
 # The first live worker keeps its lock indefinitely in Tk when paused.
 FIRST_LIVE='3f40c3fb67b72bfd6c188451759892bfb0d09b45'
 
+TWO_PASS='939f75c392b721f767bce36ab46ed9a1d60f5085'
+
 def background_priority():
     # Reassert even when Integration, py.exe or a direct invocation started us.
     # Scheduling priority only. No CPU affinity, rate limit or timed GPU waits.
@@ -383,13 +385,15 @@ def background_priority():
     if kernel.GetPriorityClass(process)!=target:raise RuntimeError('Priorité Prisme non appliquée')
     print('Prisme Windows priority BELOW_NORMAL',flush=True)
 
-def replace_paused(root,job,ticket,tree):
-    # Only migrate the old Prisme worker, never a running search, game,
-    # other checkout or generic Python process. Do not delete the pause flag.
-    if not (job/'paused').is_file() or not ticket.is_file():return False
+def replace_worker(root,job,ticket,tree):
+    # Both old builds hold the worker lock indefinitely. Their journals
+    # commit checksummed batches and replace files before publishing a notice.
+    # Only retire that exact checkout's pinned resume process, active or paused.
+    if not ticket.is_file():return False
     old=json.loads(ticket.read_bytes()).get('tree')
-    if old==tree or old!=FIRST_LIVE:return False
-    if os.name=='nt':stop_command(root,['resume'],job/'paused')
+    if old==tree or old not in (FIRST_LIVE,TWO_PASS):return False
+    if os.name!='nt':return False
+    stop_command(root,['resume'],job/'paused' if (job/'paused').is_file() else None)
     return True
 
 
@@ -422,7 +426,7 @@ def start_live(root,cache,stage):
     with base.owner(cache,'prism-launch') as gate:
         if not gate:return
         with base.owner(job,'worker') as idle:pass
-        if not idle and not replace_paused(root,job,ticket,tree):return
+        if not idle and not replace_worker(root,job,ticket,tree):return
         with base.owner(job,'worker') as acquired:
             base.require(acquired,'Prisme : ancienne fenêtre toujours active. Tuiles et pause conservées.')
             if (job/'complete').exists():return
@@ -446,14 +450,23 @@ def run_live(root,cache):
         size=source.stat().st_size
         def work(checkpoint,post):
             last=None
+            changes=[]
+            result=None
             def progress(stage,n,count,pos,total,details=None):
-                nonlocal last
+                nonlocal last,result
                 checkpoint()
                 stamp=time.monotonic()
                 details=details or {}
+                if 'change' in details:changes.append(details['change'])
+                if 'result' in details:result=details['result']
                 state=(stage,details.get('pass_id'),details.get('validating'))
                 if last and last[0]==state and n<count and not details.get('boundary') and stamp-last[1]<.2:return
                 last=(state,stamp)
+                details['changes']=tuple(changes)
+                changes.clear()
+                if result:
+                    details['result']=result
+                    result=None
                 post(dict(stage=stage,done=n,total=count,position=pos,limit=total,original=size,
                           spatial=details.get('bytes',0),free=shutil.disk_usage(cache).free,details=details))
             try:

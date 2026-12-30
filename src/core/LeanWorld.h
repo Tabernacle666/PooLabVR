@@ -47,8 +47,8 @@ class LeanWorld {
         std::map<unsigned,Notice> pending;
         while(in.read(reinterpret_cast<char*>(&n),sizeof(n))){
             cursor_+=sizeof(n);
-            if(n.key>=seen_.size()||n.level<1||n.level>3){++Lean::state.errors;continue;}
-            if(n.level>seen_[n.key])pending[n.key]=n;
+            if(n.key>=seen_.size()||!EarthWorld50::PrismRank(n.level)){++Lean::state.errors;continue;}
+            if(EarthWorld50::PrismRank(n.level)>seen_[n.key])pending[n.key]=n;
         }
         for(const auto& [id,notice]:pending){
             if(stop.stop_requested())return;
@@ -57,7 +57,7 @@ class LeanWorld {
             try{
                 auto d=std::make_unique<Degree>();
                 d->Open(dir_/name,id,notice.level,notice.crc);
-                seen_[id]=static_cast<unsigned char>(notice.level);
+                seen_[id]=static_cast<unsigned char>(EarthWorld50::PrismRank(notice.level));
                 int16_t peak{};
                 std::memcpy(&peak,d->file.bytes+20,2);
                 maximum_=std::max(maximum_.load(),double(peak));

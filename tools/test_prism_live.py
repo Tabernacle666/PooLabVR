@@ -14,6 +14,12 @@ import live, compact, search324, z3, essai
 
 class Stub:
     name='mock'
+    capacity=1
+    def __init__(self):
+        self.device=self
+    def challenge(self,label,grids,prior,dims,ref):
+        raw=ref if ref else prior
+        return [raw],np.zeros((1,4))
     checked=True
     running=0
     prepare=staticmethod(search324.Encoder.prepare)
@@ -21,11 +27,11 @@ class Stub:
     def prepared(self,keys,tick,borrow):
         for k in keys:
             tick()
-            yield k if len(k)==324 else live.waves([k])
+            yield k if len(k)==324 else bytes(4)+compact.END*80
     def __call__(self,h,data):
         z=np.zeros((h[4],h[3]),dtype='<i2')
         z[:144,:144]=1
-        z[0,0]=2
+        z[::144,0]=2
         return z,z3.labels_of(h,data)
     def verify(self,packed,n,raw,count):
         return compact.expand(packed,count)==raw
@@ -40,14 +46,14 @@ def queue(root):
     x,y,z=order.keys
     assert order.next((89.7,179.99))==(z,1)
     order.level[z]=1
-    assert order.next((89.7,179.99))==(z,3)
+    assert order.next((89.7,179.99))==(z,live.BELL)
     order.level[z]=3
     assert order.next((89.7,179.99))==(y,1)
     assert order.next((89.7,90.))==(x,1)
     assert order.next(None)==(x,1)
     (root/'focus').write_text('89.7 179.9')
     def pause(stage,n,count,pos,total,details=None):
-        if stage=='PACK' and details.get('block')==3:raise InterruptedError
+        if stage=='PACK' and details['pass_id']=='exact' and details.get('block')==3:raise InterruptedError
     mock=Stub()
     try:live.work(source,root,pause,mock,mock,mock)
     except InterruptedError:pass
@@ -59,7 +65,7 @@ def queue(root):
     assert all(live.path(root,k,3).exists() for k in order.keys)
     assert not list(root.glob('*.part'))
     assert size==sum(p.stat().st_size for p in root.glob('*.p4'))
-    assert (root/'index').stat().st_size==(len(points)*2+1)*live.NOTICE.size
+    assert (root/'index').stat().st_size==(len(points)*6+1)*live.NOTICE.size
     assert live.work(source,root,quiet,mock,mock,mock)==size
     print('Nearest degree, antimeridian, interrupted batch, recovery and completion OK')
 
@@ -82,13 +88,14 @@ def reader(root):
     data=fixture(0,0)
     h=base.HEADER.unpack_from(data)
     labels=z3.labels_of(h,data[base.HEADER.size:])
-    for level,height in [(1,10),(3,32)]:
-        # Write both notices but keep the currently active mapping on disk.
+    records={}
+    for level,height in [(1,10),(4,14),(5,17),(6,22),(7,24),(2,28),(3,32)]:
+        # Simulate several commits while the same wheel stays grounded.
         key=live.key(h)
         blob=compact.pack(search324.Encoder.prepare(np.full((144,144),height,'<i2'))[0]*live.cells(h))
-        if level==3:live.path(root,key,1).rename(root/'saved')
         live.publish(root,h,level,blob,labels)
-    (root/'saved').rename(live.path(root,key,1))
+        records[level]=live.path(root,key,level).read_bytes()
+    for level,record in records.items():live.path(root,key,level).write_bytes(record)
     log=root/'index'
     notices=log.read_bytes()
     log.write_bytes(notices[:8])

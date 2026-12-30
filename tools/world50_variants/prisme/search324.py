@@ -74,6 +74,26 @@ class Encoder:
             expected=struct.unpack_from('<I',WITNESS,4*i)[0]
             raise ArithmeticError(f'Écart du témoin Prisme à l’{where}. '
                                   f'CUDA {got:08X}, laboratoire {expected:08X}. Aucun bloc publié.')
+        if hasattr(self.device,'challenge'):
+            # A deterministic independent decode of each pass on the creator's
+            # GPU, before a single live proposal is eligible for publication.
+            from live import waves
+            prior=waves([sample.tobytes()])
+            def error(raw):
+                r=lab.decode(raw)-sample
+                return float(np.abs(r).sum()),float((r*r).sum())
+            for name in ('bell','line','arc','adjust','exact'):
+                tick()
+                exact=name=='exact'
+                ref=WITNESS if exact else None
+                result,_=self.device.challenge(name,sample[None],prior,[(144,144)],ref)
+                candidate,=result
+                old=error(prior)
+                new=error(candidate)
+                if not np.isfinite(new).all() or (new>min(old,error(ref)) if exact else
+                       (new[0]>old[0] or new[1]>old[1])):
+                    raise ArithmeticError(f'Prisme : contrôle de progression invalide ({name})')
+                prior=candidate
         self.checked=True
     def fit(self,a,tick):
         return next(self.many([a],tick))

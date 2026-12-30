@@ -14,10 +14,17 @@ class Source:
         self.verify=self.module.PrismeVerify
         self.verify.argtypes=[ct.c_char_p,ct.c_size_t,ct.c_char_p,ct.c_uint]
         self.verify.restype=ct.c_int
+        self.unpack=self.module.PrismeExpand
+        self.unpack.argtypes=[ct.c_char_p,ct.c_size_t,ct.c_void_p,ct.c_uint]
+        self.unpack.restype=ct.c_int
         self.restore=self.module.PrismeRestore
         self.restore.argtypes=[ct.c_uint,ct.c_uint,ct.c_char_p,ct.c_size_t,
                                ct.c_void_p,ct.c_char_p,ct.c_size_t]
         self.restore.restype=ct.c_int
+    def expand(self,packed,count):
+        dest=ct.create_string_buffer(324*count)
+        base.require(self.unpack(packed,len(packed),dest,count),'Prisme : lecture du bloc P4 impossible')
+        return dest.raw
     def __call__(self,header,data):
         w,h=header[3:5]
         cover=labels_of(header,data)

@@ -34,11 +34,15 @@ def paused_snapshot(root):
     ticket=root/'prism.pending'
     ticket.write_text(json.dumps(dict(tree=jobs.FIRST_LIVE)))
     with patch.object(jobs,'stop_command') as stop:
-        assert not jobs.replace_paused(root,root,ticket,'next')
-        flag.touch()
-        assert not jobs.replace_paused(root,root,ticket,jobs.FIRST_LIVE)
         with patch.object(jobs.os,'name','nt'):
-            assert jobs.replace_paused(root,root,ticket,'next')
+            assert jobs.replace_worker(root,root,ticket,'next')
+        stop.assert_called_once_with(root,['resume'],None)
+        stop.reset_mock()
+        ticket.write_text(json.dumps(dict(tree=jobs.TWO_PASS)))
+        flag.touch()
+        assert not jobs.replace_worker(root,root,ticket,jobs.TWO_PASS)
+        with patch.object(jobs.os,'name','nt'):
+            assert jobs.replace_worker(root,root,ticket,'next')
         stop.assert_called_once_with(root,['resume'],flag)
         assert flag.exists() and ui.retained(root)==(26450,625,26450)
     print('Paused handoff, 100% coverage / 2.36% refinement, independent estimates OK')
@@ -63,7 +67,7 @@ def concurrent(root):
         def __call__(self,h,data):
             assert threading.get_ident()!=main
             self.calls+=1
-            if self.calls==4:assert started.wait(20)
+            if self.calls==12:assert started.wait(20)
             z=np.empty((h[4],h[3]),'<i2')
             for j in range(n):
                 y,x=divmod(j,16)
@@ -77,6 +81,9 @@ def concurrent(root):
         name='mock'
         batches=[]
         pack=staticmethod(compact.pack)
+        def challenge(self,stage,grids,prior,dims,reference):
+            raw=reference if stage=='exact' else prior
+            return [raw[i:i+324] for i in range(0,len(raw),324)],np.zeros((len(grids),4))
         def run(self,grids,tick):
             assert threading.get_ident()==main
             if not self.batches:
@@ -94,6 +101,7 @@ def concurrent(root):
             reports.append((d['pass_id'],n,total))
     with patch.object(live,'ThreadPoolExecutor',Pool):
         size=live.work(source,root,report,encoder,Restore(),device)
+    assert list(dict.fromkeys(x[0] for x in reports))==['wave','bell','line','arc','adjust','exact']
     assert ('wave',2,2) in reports and ('exact',0,2) in reports and ('exact',2,2) in reports
     assert len(device.batches)==15 and sum(device.batches)==512 and encoder.advanced==32
     assert (root/'verified').read_text().startswith(f'2 {size} ')
@@ -116,7 +124,7 @@ def concurrent(root):
     stamp=keep.stat().st_mtime_ns
     restore=Restore()
     assert live.work(source,root,report,encoder,restore,device)==size
-    assert restore.calls==2 and keep.stat().st_mtime_ns==stamp and broken.read_bytes()==saved
+    assert restore.calls==6 and keep.stat().st_mtime_ns==stamp and broken.read_bytes()==saved
     print('CRC readback and selective repair without rewriting the intact tile OK')
 
 def flat(root):
@@ -164,7 +172,92 @@ def validate_redirect():
     assert failed.closed and e.device is None and not e.checked
     print('No unchecked CUDA device on interrupted calibration OK')
 
+def techniques(root):
+    from prism_dashboard import Atlas, counts, RANK
+    assert tuple(live.RANK)==RANK
+    old=bytearray([0,1,4,5,6,7,2,3])
+    assert counts(old)==(7,6,5,4,3,1)
+    atlas=Atlas()
+    atlas.set(0,6)
+    assert atlas.data[179*360*3:179*360*3+3]==atlas.palette[6]
+    atlas.set(179*360+359,1)
+    assert atlas.data[359*3:360*3]==atlas.palette[1]
+    assert len(atlas.ppm().split(b'\n',3)[3])==360*180*3
+    source=fixture(89,90)
+    h=base.HEADER.unpack_from(source)
+    k=live.key(h)
+    q=live.Queue([(0,h)])
+    state=dict(seconds=1,pixels=1,before=2,after=1)
+    for stage,before,after,mask in [(live.BELL,8,9,[1,3,1]),(live.LINE,9,10,[3,1,1]),(live.ARC,10,11,[1,1,1])]:
+        q.crc[k]=after
+        q.record(root,k,stage,before,mask,state)
+    q2=live.Queue([(0,h)])
+    q2.crc[k]=11
+    with (root/'yield').open('ab') as f:f.write(b'incomplete')
+    q2.rates(root)
+    assert q2.history[k]==q.history[k] and q2.rate[k]==1
+    calls=[]
+    class Device:
+        def challenge(self,stage,grids,prior,dims):
+            calls.append((stage,list(grids)))
+            return [prior[i:i+324] for i in range(0,len(prior),324)],np.zeros((len(grids),4))
+    packets=[bytes(324)]*3
+    live.revisit(Device(),q2.history[k],[0,1,2],np.arange(3),[(144,144)]*3,
+                 bytes(3*324),packets,np.zeros((3,4)))
+    assert calls==[('bell',[0])] # 0 changed after bell, 1 and 2 did not
+    # A cancelled pass retains losers too. It must not search the same block
+    # again when the incumbent CRC still matches.
+    class Encoder:
+        checked=True
+        capacity=1
+        running=0
+        def __init__(self):self.device=self
+        def challenge(self,name,grids,prior,dims,ref):
+            calls.append(int(grids[0,0,0]))
+            return [prior],np.zeros((1,4))
+    calls.clear()
+    enc=Encoder()
+    grids=[np.full((144,144),i,dtype='<i2').tobytes() for i in range(live.cells(h))]
+    stats=dict(seconds=0,pixels=0,before=0,after=0,won=0,tested=0)
+    def stop(n):
+        if n==2:raise InterruptedError
+    def run(tick):
+        return live.advance(root,h,live.BELL,11,grids,bytes(324*len(grids)),None,enc,tick,stats)
+    try:run(stop)
+    except InterruptedError:pass
+    else:raise AssertionError('missed pause')
+    assert run(lambda *_:None)==bytes(324*len(grids)) and calls==list(range(len(grids)))
+    print('Atlas, inherited levels, yield journal, selective reactivation and loser checkpoints OK')
+
+def kernels():
+    from cuda324 import GPU
+    class Probe(GPU):
+        def __init__(self):pass
+        capacity=36
+        axes=('columns','rows')
+        def launch(self,name,x,y=1,z=1,arg=None):
+            ops.append((name,x,y,z,arg))
+    gpu=Probe()
+    for n in range(1,37):
+        for stage,first,end in [('line',0,720),('arc',720,1296)]:
+            ops=[]
+            gpu.offers(stage,n)
+            assert [k for name,x,y,z,a in ops if name=='columns' for k in range(a*16,a*16+z)]==list(range(first,end))
+            assert all(y*z<=36*16 for name,x,y,z,a in ops if name=='columns')
+            assert not any(op[0]=='separated' for op in ops)
+    ops=[]
+    gpu.offers('bell',36)
+    assert not any(op[0] in ('columns','rows','forwardX','forwardY') for op in ops)
+    assert sum(op[0]=='commitWord' for op in ops)==80
+    assert sum(op[0]=='removeBellSlot' for op in ops)==80
+    ops=[]
+    gpu.offers('adjust',36)
+    assert sum(op[0]=='adjust' for op in ops)==400 and sum(op[0]=='assess' for op in ops)==5
+    print('Independent CUDA graphs, 720 lines and 576 arcs, 1 to 36 lanes OK')
+
 if __name__=='__main__':
+    kernels()
+    with TemporaryDirectory() as d:techniques(Path(d))
     validate_redirect()
     with TemporaryDirectory() as d:paused_snapshot(Path(d))
     with TemporaryDirectory() as d:flat(Path(d))

@@ -1,7 +1,7 @@
 """P4 by degree. Each published generation is immutable and independently readable."""
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
-import os
+import time
 import struct
 import zlib
 import numpy as np
@@ -47,6 +47,15 @@ def focus(job):
     except (OSError,ValueError):pass
     return None
 
+# The wire IDs 1, 2, 3 were already in use. A partial final degree (2)
+# resumes its original exact checkpoints. Never demote an old final tile.
+BELL,LINE,ARC,ADJUST=4,5,6,7
+STAGES=(WAVE,BELL,LINE,ARC,ADJUST,FINAL)
+NAMES=dict(zip(STAGES,('wave','bell','line','arc','adjust','exact')))
+RANK=np.array([0,1,5,6,2,3,4,5],dtype='u1')
+# One bit per block, at most 16 x 16 native grids per World50 degree.
+YIELD=struct.Struct('<HBII d32sI')
+
 class Queue:
     def __init__(self,entries):
         self.keys=np.array([key(h) for _,h in entries],dtype='i4')
@@ -55,27 +64,64 @@ class Queue:
         self.cos=np.cos(self.phi)
         self.lam=np.radians(self.keys%360-179.5)
         self.cost=np.zeros(len(self.level),dtype='i4')
-        self.wave_crc={}
+        self.rate=np.zeros(len(self.level))
+        self.crc={}
+        self.history={}
         for _,h in entries:self.cost[key(h)]=cells(h)
 
     def next(self,at,exclude=None):
         stage=self.level[self.keys]
         if exclude is not None:stage[self.keys==exclude]=FINAL
-        if not np.any(stage!=FINAL):return None
+        order=RANK[stage]
+        least=int(order.min())
+        if least==len(STAGES):return None
         if at is None:
-            # Finish global coverage, then resume partial work before new degrees.
-            i=int(stage.argmin()) if np.any(stage==0) else int(np.where(stage==NEAR,0,stage).argmin())
+            # Whole-world breadth first. Within a pass prefer observed error
+            # removed per second. Without evidence keep source ordering.
+            i=int(np.where(order==least,self.rate[self.keys],-1.).argmax())
         else:
             lat,lon=at
             p,l=np.radians(at)
             d=np.sin((self.phi-p)/2)**2+np.cos(p)*self.cos*np.sin((self.lam-l)/2)**2
             here=min(179,int(lat+90))*360+int(lon+180)%360
-            # Only the selected/current degree can interrupt the global preview.
-            if np.any(stage==0):d[stage!=0]=np.inf
+            if least==0:d[stage!=0]=np.inf
             d[self.keys==here]=-1
             d[stage==FINAL]=np.inf
             i=int(d.argmin())
-        return int(self.keys[i]),FINAL if stage[i] else WAVE
+        k=int(self.keys[i])
+        # A complete flat preview and a legacy partial full search can
+        # both proceed straight to completion.
+        skip=stage[i]==WAVE and not self.cost[k]
+        return k,FINAL if skip else STAGES[order[i]]
+
+    def rates(self,job):
+        file=job/'yield'
+        if not file.exists():return
+        data=file.read_bytes()
+        end=len(data)-len(data)%YIELD.size
+        if end<len(data):
+            with file.open('r+b') as f:f.truncate(end)
+        last={}
+        for offset in range(0,end,YIELD.size):
+            k,stage,prior,crc,rate,mask,check=YIELD.unpack_from(data,offset)
+            if (k not in self.crc or stage not in (BELL,LINE,ARC,ADJUST) or
+                zlib.crc32(data[offset:offset+YIELD.size-4])!=check):continue
+            if stage==BELL or last.get(k)!=prior:self.history[k]={}
+            self.history[k][stage]=int.from_bytes(mask,'little')
+            last[k]=crc
+            if self.crc[k]==crc and np.isfinite(rate) and rate>=0:self.rate[k]=rate
+        for k,crc in last.items():
+            if self.crc[k]!=crc:self.history.pop(k,None)
+
+    def record(self,job,k,stage,prior,view,stats):
+        rate=0.
+        if stats['seconds'] and stats['pixels']:
+            rate=(stats['before']-stats['after'])/stats['pixels']/stats['seconds']
+        self.rate[k]=rate
+        mask=sum(1<<i for i,state in enumerate(view) if state==3)
+        self.history.setdefault(k,{})[stage]=mask
+        row=YIELD.pack(k,stage,prior,self.crc[k],rate,mask.to_bytes(32,'little'),0)[:-4]
+        with (job/'yield').open('ab') as f:f.write(row+struct.pack('<I',zlib.crc32(row)))
 
 def path(job,k,level):
     return job/f'{k}-{level}.p4'
@@ -89,7 +135,7 @@ def notices(job,entries):
         with log.open('r+b') as f:f.truncate(end)
     last={}
     for k,level,crc in NOTICE.iter_unpack(data[:end]):
-        base.require(k in entries and level in (WAVE,NEAR,FINAL),'Index Prisme invalide')
+        base.require(k in entries and 0<level<len(RANK),'Index Prisme invalide')
         # A later notice may repair a damaged file. Never promote a stale
         # checkpoint from another source: the header is verified below.
         last[k]=level,crc
@@ -129,12 +175,13 @@ def recover(job,entries,queue,progress):
             continue
         size+=length
         queue.level[k]=level
+        queue.crc[k]=crc
         if level==FINAL:
             queue.cost[k]=0
             slot(job,h).unlink(missing_ok=True)
         else:
             queue.cost[k]=effort(packed,cells(h))
-            if level==WAVE:queue.wave_crc[k]=crc
+    queue.rates(job)
     return size
 
 def verify_final(job,entries,progress):
@@ -170,7 +217,9 @@ def publish(job,h,level,packed,labels):
         sync(f)
     delta=len(raw)
     if level==FINAL:slot(job,h).unlink(missing_ok=True)
-    for previous in range(WAVE,level):
+    for previous in (*STAGES,NEAR):
+        if previous in (level,FINAL):continue
+        if level not in (NEAR,FINAL) and RANK[previous]>=RANK[level]:continue
         old=path(job,k,previous)
         try:
             length=old.stat().st_size
@@ -210,7 +259,7 @@ def fill_tail(job,h,keys,at):
             sync(f)
     return (keys[i] for i in ids),save
 
-def refine(job,h,keys,target,encoder,report,intermediate,borrow=None):
+def refine(job,h,keys,target,encoder,report,intermediate,borrow=None,incumbent=None,view=None):
     count=len(keys)
     stamp=base.HEADER.pack(*h)
     checkpoint=slot(job,h)
@@ -230,6 +279,7 @@ def refine(job,h,keys,target,encoder,report,intermediate,borrow=None):
             if i>=count or packets[i] is not None or zlib.crc32(raw[:-4])!=crc:
                 f.seek(pos);break
             packets[i]=packet
+            if view is not None:view[i]=1
             done+=1
         f.truncate()
         order=nearest(h,target) if target else range(count)
@@ -238,16 +288,14 @@ def refine(job,h,keys,target,encoder,report,intermediate,borrow=None):
         def tick():
             nonlocal published
             f.flush() # commit the previous batch to the OS before a pause
+            if view is not None:
+                for i in pending[done-(count-len(pending)):][:encoder.running]:view[i]=2
             report(done)
             # Publish the first finished CUDA batch around the selected
             # location, while the other packets still display their waves.
             if not published and intermediate and done and done<count and encoder.checked:
                 sync(f)
-                # Read the retained wave packet, not another DCT of this degree.
-                data=path(job,key(h),WAVE).read_bytes()
-                n=RECORD.unpack_from(data,base.HEADER.size)[3]
-                begin=base.HEADER.size+RECORD.size
-                preview=compact.expand(data[begin:begin+n],count)
+                preview=incumbent
                 mixed=b''.join(v or preview[324*i:324*(i+1)] for i,v in enumerate(packets))
                 intermediate(mixed)
                 published=True
@@ -257,9 +305,111 @@ def refine(job,h,keys,target,encoder,report,intermediate,borrow=None):
         for i,packet in zip(pending,batch,strict=True):
             write_cell(f,i,packet)
             packets[i]=packet
+            if view is not None:view[i]=1
             done+=1
         sync(f)
     return b''.join(packets)
+
+def extent(h,i):
+    y,x=divmod(i,(h[3]+143)//144)
+    return min(144,h[3]-144*x),min(144,h[4]-144*y)
+
+def revisit(device,history,ids,grids,dims,prior,packets,metrics):
+    # One bit per native block, per family. Only wake a previously defeated
+    # family after a later pass actually changed that block's residual.
+    changed=sum(1<<i for j,i in enumerate(ids) if packets[j]!=prior[j*324:j*324+324])
+    for level in (BELL,LINE,ARC):
+        if level not in history:continue
+        later=changed
+        for stage in (LINE,ARC):
+            if stage>level:later|=history.get(stage,0)
+        eligible=later & ~history[level]
+        subset=[j for j,i in enumerate(ids) if eligible&(1<<i)]
+        if not subset:continue
+        out,scores=device.challenge(NAMES[level],grids[subset],b''.join(packets[j] for j in subset),
+                                    [dims[j] for j in subset])
+        for j,packet,values in zip(subset,out,scores,strict=True):
+            if packet!=packets[j]:
+                packets[j]=packet
+                changed|=1<<ids[j]
+                metrics[j,2:]=values[2:]
+
+def advance(job,h,level,crc,keys,prior,target,encoder,report,stats,reference=None,partial=False,view=None,history=None):
+    """Choose separately at every native block. The final lab packet remains
+    reproducible in the old slot until its comparison is safely published."""
+    exact=level==FINAL
+    label=NAMES[level]
+    count=len(keys)
+    active=[i for i in (nearest(h,target) if target else range(count)) if len(keys[i])!=324]
+    winner=[prior[i*324:i*324+324] for i in range(count)]
+    if exact and partial:
+        active=[i for i in active if reference[i*324:i*324+324]!=winner[i]]
+    if not active:return prior
+    if view is not None:
+        for i,g in enumerate(keys):
+            if len(g)==324:view[i]=1
+    # Partial comparisons are cheap. For independent passes, store the winning
+    # bytes (including losers which retained the previous bytes), keyed to
+    # the exact incumbent CRC, so a restart won't re-run rejected proposals.
+    tmp=slot(job,h).with_suffix('.'+label+'.part')
+    f=None
+    restored=set()
+    try:
+        if not exact:
+            stamp=base.HEADER.pack(*h)+struct.pack('<I',crc)
+            f=tmp.open('r+b' if tmp.exists() else 'w+b')
+            if f.read(len(stamp))!=stamp:
+                f.seek(0);f.truncate();f.write(stamp)
+            valid=set(active)
+            while True:
+                pos=f.tell()
+                data=f.read(CELL.size)
+                if len(data)!=CELL.size:break
+                i,b,check=CELL.unpack(data)
+                if i not in valid or zlib.crc32(data[:-4])!=check:break
+                valid.remove(i)
+                restored.add(i)
+                if view is not None:view[i]=3 if b!=winner[i] else 1
+                winner[i]=b
+            f.seek(pos);f.truncate()
+        pending=[i for i in active if i not in restored]
+        if pending and not encoder.checked:
+            encoder.open(lambda:report(count-len(pending)))
+        while pending:
+            ids=pending[:encoder.device.capacity]
+            encoder.running=len(ids)
+            try:
+                if not exact:
+                    if view is not None:
+                        for i in ids:view[i]=2
+                    report(count-len(pending))
+                grids=np.frombuffer(b''.join(keys[i] for i in ids),'<i2').reshape(-1,144,144)
+                before=b''.join(winner[i] for i in ids)
+                dims=[extent(h,i) for i in ids]
+                ref=b''.join(reference[324*i:324*i+324] for i in ids) if exact else None
+                start=time.perf_counter()
+                packets,metrics=encoder.device.challenge(label,grids,before,dims,ref)
+                if level==ADJUST and history:
+                    revisit(encoder.device,history,ids,grids,dims,before,packets,metrics)
+                stats['seconds']+=time.perf_counter()-start
+            finally:encoder.running=0
+            for i,packet,errors,(w,r) in zip(ids,packets,metrics,dims,strict=True):
+                base.require(len(packet)==324 and errors[2]<=errors[0] and
+                             (exact or errors[3]<=errors[1]),'Régression Prisme')
+                stats['before']+=float(errors[0])
+                stats['after']+=float(errors[2])
+                stats['pixels']+=w*r
+                stats['tested']+=1
+                stats['won']+=int(packet!=winner[i])
+                if view is not None:view[i]=3 if packet!=winner[i] else 1
+                winner[i]=packet
+                if f:write_cell(f,i,packet)
+            if f:f.flush()
+            del pending[:len(ids)]
+        if f:sync(f)
+    finally:
+        if f:f.close()
+    return b''.join(winner)
 
 def work(reader,job,progress,encoder,restore,storage):
     ordered,end=catalog(reader,progress)
@@ -267,11 +417,8 @@ def work(reader,job,progress,encoder,restore,storage):
     queue=Queue(ordered)
     token=job/'source.sha256'
     signature=hashlib.sha256(b''.join(base.HEADER.pack(*h) for _,h in ordered)).hexdigest()
-    if token.exists():
-        base.require(token.read_text('ascii')==signature,'Source World50 différente')
+    if token.exists():base.require(token.read_text('ascii')==signature,'Source World50 différente')
     else:base.publish(token,signature)
-    # A missing tile in the coverage mask is ocean or outside the DEM.
-    # A covered destination is allowed to descend as soon as its preview lands.
     mask=bytearray(180*360)
     for k in entries:mask[k]=1
     coverage=job/'coverage'
@@ -281,57 +428,67 @@ def work(reader,job,progress,encoder,restore,storage):
         tmp.replace(coverage)
     size=recover(job,entries,queue,progress)
     count=len(entries)
-    preview=int(np.count_nonzero(queue.level))
-    final=int(np.count_nonzero(queue.level==FINAL))
-    preview_left=sum(cells(h) for _,h in ordered if not queue.level[key(h)])
-    remaining=int(queue.cost.sum())
+    ranks=RANK[queue.level[queue.keys]]
+    counts=[int((ranks>i).sum()) for i in range(len(STAGES))]
+    left=[int(queue.cost[queue.keys[ranks<=i]].sum()) for i in range(len(STAGES))]
+    initial=(bytes(mask),queue.level.tobytes())
     class Redirect(Exception):pass
     def prepare(item):
         k,level=item
         pos,h=entries[k]
-        if level==FINAL and queue.level[k]==WAVE and not queue.cost[k]:
-            # Every source grid was constant. Its exact packet is already
-            # the mean followed by 80 END words. Recheck the published CRC.
-            packed,labels,_=checked(job,h,WAVE,queue.wave_crc[k])
-            return None,labels,packed
+        prior=None
+        if level!=WAVE:
+            packed,labels,_=checked(job,h,queue.level[k],queue.crc[k])
+            if level==FINAL and queue.level[k]==WAVE and not queue.cost[k]:
+                return None,labels,packed
+            prior=getattr(restore,'expand',compact.expand)(packed,cells(h))
         reader.seek(pos)
         header,data=base.read_tile(reader,base.Z3,end)
         base.require(header==h,'Source World50 modifiée')
         z,labels=restore(h,data)
         keys=encoder.prepare(z)
-        return keys,labels,waves(keys) if level==WAVE else None
+        return keys,labels,waves(keys) if level==WAVE else prior
 
-    # Only the preparation thread owns the World50 file position. It can
-    # overlap validation, restoration and tiling with the current CUDA search.
     with ThreadPoolExecutor(max_workers=1,thread_name_prefix='Prisme-Z3') as pool:
         ahead=future=None
-        while final<count:
+        while counts[-1]<count:
             target=focus(job)
             item=queue.next(target)
             k,level=item
             h=entries[k][1]
+            original=queue.level[k]
+            index=int(RANK[level])-1
             if item!=ahead:
                 if future is not None:future.cancel()
                 future=pool.submit(prepare,item)
             keys,labels,prepared=future.result()
             ahead=queue.next(target,exclude=k)
             future=pool.submit(prepare,ahead) if ahead else None
+            stats=dict(before=0.,after=0.,tested=0,won=0,pixels=0,seconds=0.)
             def borrow():
                 if (not ahead or ahead[1]!=FINAL or not future.done() or future.exception() is not None
                         or focus(job)!=target):return (),None
                 more=future.result()[0]
                 return fill_tail(job,entries[ahead[0]][1],more,target) if more else ((),None)
+            view=bytearray(cells(h))
             def report(j,committed=False):
-                wave=level==WAVE
-                done=preview if wave else final
-                boundary=committed and done==count
-                details=dict(pass_id='wave' if wave else 'exact',gpu=storage.name,block=j,blocks=cells(h),
-                             bytes=size,location=f'{h[1]}°, {h[2]}°',preview=preview,final=final,
-                             batch=encoder.running,validating=not wave and not encoder.checked and bool(queue.cost[k]),
-                             boundary=boundary,remaining=remaining,preview_left=preview_left,
-                             searched=getattr(encoder,'processed',0),gpu_time=getattr(encoder,'batch_time',0.))
+                nonlocal initial
+                done=counts[index]
+                details=dict(pass_id=NAMES[level],gpu=storage.name,block=j,blocks=cells(h),
+                             bytes=size,location=f'{h[1]}°, {h[2]}°',preview=counts[0],final=counts[-1],
+                             batch=encoder.running,validating=level!=WAVE and not encoder.checked and bool(queue.cost[k]),
+                             boundary=committed and done==count,remaining=left[index],at=k,
+                             counts=tuple(counts),view=bytes(view),cols=(h[3]+143)//144,near=target is not None,
+                             preview_left=left[0],searched=getattr(encoder,'processed',0),
+                             gpu_time=getattr(encoder,'batch_time',0.))
+                if initial:
+                    details['initial']=initial
+                    initial=None
+                if committed:
+                    details['change']=(k,index+1)
+                    if stats['pixels']:details['result']=dict(stats,location=details['location'],view=bytes(view),cols=details['cols'])
                 progress('PACK',done,count,done,count,details)
-                if not wave and not committed:
+                if level!=WAVE and not committed:
                     now=focus(job)
                     if now and now!=target:
                         a,b=now
@@ -345,25 +502,37 @@ def work(reader,job,progress,encoder,restore,storage):
                     base.require(restore.verify(packed,len(packed),raw,cells(h)),'Prisme : contrôle P4 invalide')
                 delta,crc=publish(job,h,stage,packed,labels)
                 size+=delta
-                if stage==WAVE:queue.wave_crc[k]=crc
+                queue.crc[k]=crc
                 queue.level[k]=stage
+            def first_batch(mixed):
+                provisional=advance(job,h,FINAL,0,keys,prepared,target,encoder,report,
+                                    stats.copy(),mixed,partial=True)
+                if provisional!=prepared:send(provisional,NEAR)
             local=target and h[1]<=target[0]<h[1]+1 and h[2]<=target[1]<h[2]+1
-            interim=(lambda mixed:send(mixed,NEAR)) if local and queue.level[k]==WAVE else None
+            interim=first_batch if local and original!=NEAR else None
             try:
                 report(0)
                 if level==WAVE or keys is None:raw=prepared
-                else:raw=refine(job,h,keys,target,encoder,report,interim,borrow)
+                elif level==FINAL:
+                    ref=refine(job,h,keys,target,encoder,report,interim,borrow,prepared,view)
+                    raw=advance(job,h,level,0,keys,prepared,target,encoder,report,stats,ref,view=view)
+                else:
+                    previous_crc=queue.crc[k]
+                    raw=advance(job,h,level,previous_crc,keys,prepared,target,encoder,report,stats,
+                                view=view,history=queue.history.get(k))
             except Redirect:continue
             send(raw,level)
+            if level not in (WAVE,FINAL):
+                slot(job,h).with_suffix('.'+NAMES[level]+'.part').unlink(missing_ok=True)
+                queue.record(job,k,level,previous_crc,view,stats)
             old=int(queue.cost[k])
-            if level==WAVE:
-                preview+=1
-                preview_left-=cells(h)
-                queue.cost[k]=sum(len(grid)!=324 for grid in keys)
-            else:
-                final+=1
-                queue.cost[k]=0
-            remaining+=int(queue.cost[k])-old
+            if level==WAVE:queue.cost[k]=sum(len(grid)!=324 for grid in keys)
+            elif level==FINAL:queue.cost[k]=0
+            for i in range(int(RANK[original]),len(STAGES)):
+                if i<=index:
+                    counts[i]+=1
+                    left[i]-=old
+                else:left[i]+=int(queue.cost[k])-old
             report(cells(h),committed=True)
     return verify_final(job,entries,progress)
 

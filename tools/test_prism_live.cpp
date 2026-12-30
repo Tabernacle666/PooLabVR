@@ -35,14 +35,19 @@ int main(int argc,char** argv){
     auto old=map.Get(0,0);
     assert(old&&old->Label(0)==1);
     std::ifstream extra(root/"second",std::ios::binary);
-    std::ofstream index(root/"index",std::ios::binary|std::ios::app);
-    index<<extra.rdbuf();index.close();
-    poll();
-    assert(live.Commit(pos,1000.,{pos},100.,50.));
-    assert(map.Get(0,0)->Z(0,0)==32.f&&old->Z(0,0)==10.f);
-    assert(sample(.5).height==10.f&&sample(.7).height==32.f);
-    auto ring=sample(.5+125./Planet::Radius/EarthGeo::Rad);
-    assert(ring.height>20.f&&ring.height<22.f);
+    for(float z:{14.f,17.f,22.f,24.f,28.f,32.f}){
+        char notice[8];
+        extra.read(notice,sizeof notice);assert(extra);
+        std::ofstream index(root/"index",std::ios::binary|std::ios::app);
+        index.write(notice,sizeof notice);index.close();
+        poll();
+        assert(live.Commit(pos,1000.,{pos},100.,50.));
+        assert(map.Get(0,0)->Z(0,0)==z&&old->Z(0,0)==10.f);
+        assert(sample(.5).height==10.f&&sample(.7).height==z);
+        auto ring=sample(.5+125./Planet::Radius/EarthGeo::Rad);
+        assert(ring.height>10.f&&ring.height<z);
+        if(z==14.f)assert(ring.height>11.9f&&ring.height<12.1f);
+    }
     assert(!Lean::state.errors);
     assert(std::filesystem::exists(root/"focus"));
     std::ofstream bad(root/"index",std::ios::binary|std::ios::app);

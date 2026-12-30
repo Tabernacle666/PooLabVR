@@ -117,6 +117,11 @@ private:
     std::unique_ptr<std::atomic<const Tile*>[]> live_;
     uint64_t nextBlock_{};
 public:
+    // File IDs 2 and 3 were shipped before the four middle passes.
+    static constexpr unsigned PrismRank(unsigned id){
+        constexpr unsigned rank[]={0,1,6,7,2,3,4,5};
+        return id<8?rank[id]:0;
+    }
     struct Degree {
         Mapping file;
         Tile tile;
@@ -132,7 +137,7 @@ public:
             const auto r=p+36;
             if(lat< -90||lat>=90||lon< -180||lon>=180||!w||w>h||
                h!=uint32_t(std::ceil(Planet::Radius*std::numbers::pi/180./50.))||
-               Read<uint16_t>(p+22)!=WorldBlock||unsigned(Key(lat,lon))!=id||(stage<1||stage>3)||
+               Read<uint16_t>(p+22)!=WorldBlock||unsigned(Key(lat,lon))!=id||!PrismRank(stage)||
                std::memcmp(p+8,r,4)||std::memcmp(p+28,r+4,8)||
                60ull+Read<uint32_t>(r+12)+Read<uint32_t>(r+16)!=size||
                World50CRC(r+24,size-60,World50CRC(r,20))!=Read<uint32_t>(r+20))
