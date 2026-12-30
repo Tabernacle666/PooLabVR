@@ -64,7 +64,7 @@ inline std::vector<Triangle> sortedFaces(std::vector<Item> items){
 // Partition the coloured rows once on load. Interior tiles have no shared
 // vertices. A second dispatch solves all cross-tile rows on the SAME particles.
 inline void tileRows(Outfit& o){
-    constexpr unsigned capacity=32768/sizeof(float[4]);
+    constexpr unsigned capacity=32768/sizeof(float[4])-1; // last slot for the tile residual
     struct Tile {
         unsigned part,colors;
         std::vector<std::vector<MaterialRow>> rows;

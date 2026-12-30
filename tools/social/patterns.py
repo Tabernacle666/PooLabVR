@@ -59,11 +59,12 @@ class Recipe:
     slit: int = 0
     cloth: tuple = (rib,rib)
     pleats: int = 0
+    yoke: float = 0.  # finished upper width of an optional high-rise yoke
 
 catalogue = (
     Recipe("Brume", (24,26,4,2,elastic_waist), "soft", 6,23,strap=12),
     Recipe("Galbe", (23,26,5,3,elastic_waist), "mould", 6,20,strap=11,cols=88,cloth=(swim,rib)),
-    Recipe("Riviera", (24,29,7,0,23), "tank", 9,25,1.5,26,27,strap=10,cols=72,leg=3,cloth=(rib,denim)),
+    Recipe("Riviera", (24,29,7,0,elastic_waist), "tank", 9,25,1.5,26,27,strap=10,cols=72,leg=3,cloth=(rib,denim),yoke=15),
     Recipe("Opale", (23,26,4,2,elastic_waist), "evening", 32,22,1,cols=48,
            skirt=dress_widths(32,29),cloth=(satin,rib)),
     Recipe("Minuit", (23,26,4,2,elastic_waist), "evening", 43,22,2,cols=56,slit=22,
@@ -104,10 +105,10 @@ class Cut:
         # A continuous folded waistband is sewn to the upper row.
         waist, seat, rise, arch, band = style.bottom
         cols = round(seat*inch/pitch/4)*4
-        high = not style.leg
+        high = not style.leg or bool(style.yoke)
         # Sample the stretched rise at the same pitch as the rest of the kit.
         # The UV pattern, mass and gusset retain the original 4 or 5 inch rise.
-        if high:self.material=stretch_knit(rise)
+        if not style.leg:self.material=stretch_knit(rise)
         rows = round((high_rise if high else rise)*inch/pitch)
         gusset = 4                 # two inches wide
         def leg(i):
@@ -124,7 +125,15 @@ class Cut:
                 def uv(col,row):
                     if j==rows:
                         return [col*band/cols,(row-j)*.5,0]
-                    v=row/rows
+                    if style.yoke and j>=round(rise*inch/pitch):
+                        # Keep the full seat panel intact. Darts take up the
+                        # difference in circumference only above the hips.
+                        h=row*high_rise/rows
+                        span=np.interp(h,[rise,high_rise],[waist,style.yoke])
+                        dart=cols//8
+                        centre=(i//dart+.5)*dart
+                        return [(col-centre)*span/cols,h,0]
+                    v=row/(round(rise*inch/pitch) if style.yoke else rows)
                     # Join front and back at the two side seams.
                     mid=round((i+.5)/(cols/2))*cols/2
                     return [(col-mid)*(seat+(waist-seat)*v)/cols,

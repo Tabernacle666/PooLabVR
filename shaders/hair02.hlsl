@@ -7,7 +7,7 @@ struct NodeH {float3 p;uint contact;float3 velocity;float load;};
 struct BoxH {float4 lo,hi;};
 struct Pattern {uint4 bind;float3 offset;float w;float3 initial;float radius;};
 struct Row {uint4 ids;float4 u,v;};
-struct Particle {float3 p;float w;float3 v;float radius;float3 old;float spare;};
+struct Particle {float3 p;float w;float3 v;float radius;float3 old;uint supportFace;};
 struct Patch {float mass,k,damping;uint part;float chest;};
 StructuredBuffer<SkinH> rendered:register(t0);
 StructuredBuffer<float3> handsH:register(t1);
@@ -40,7 +40,7 @@ cbuffer FrameH:register(b0){
     float4 eyeH[4],positionH,extentH;
     uint4 firstH,configH,countsH,landmarksH;
     float4 physicsH,padBoundsH,groundH;
-    uint4 fabricH; // render offset, particle count, first bottom node, steps
+    uint4 fabricH; // render offset, particle count, first bottom node, reserved
     uint4 bases; // first compact vertex for each skin part, skin count
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
     float4 tensor; // C11,C12,C22,C33
@@ -65,10 +65,14 @@ float floorH(float3 x){
     if(all(abs(x.xz-padBoundsH.xy)<=padBoundsH.zw))return groundH.x;
     return all(abs(x.xz)<=groundH.zw)?groundH.y:-3.402823466e+38F;
 }
-float hCloth(){return extentH.z/fabricH.w;}
+float hCloth(){return extentH.z;}
 uint skinIndex(uint i){uint part=patches[i].part;return firstH[part]+i-bases[part];}
 float3 posed(uint i){return skinH[skinIndex(i)].p+positionH.xyz;}
-uint damageIndex(uint face){return 3*bases.w+4*fabricH.y+face;}
+// Layout: skin and textile impulses, position-only textile corrections,
+// fibre contact degrees, and the persistent damage flags.
+uint repairSlot(uint i){return bases.w+fabricH.y+i;}
+uint degreeIndex(uint i){return 3*repairSlot(fabricH.y)+i;}
+uint damageIndex(uint face){return degreeIndex(fabricH.y)+face;}
 bool broken(uint face){return reaction[damageIndex(face)]!=0;}
 void clearForce(uint i){[unroll]for(uint q=0;q<3;q++)reaction[3*i+q]=0;}
 // Float CAS avoids a world-unit quantization constant for hair impulses.
@@ -86,7 +90,7 @@ void addForce(uint i,float3 impulse){
 float3 forceAt(uint i){return asfloat(uint3(reaction[3*i],reaction[3*i+1],reaction[3*i+2]));}
 [numthreads(64,1,1)]
 void PredictSkin(uint i:SV_DispatchThreadID){
-    if(i<16)eventsH[i]=0;
+    if(i<19)eventsH[i]=0;
     if(i<4)drawList[i]=i==0?HAIR_POINTS*2:0;
     if(i>=bases.w)return;
     clearForce(i);
@@ -112,7 +116,8 @@ void PredictSkin(uint i:SV_DispatchThreadID){
 void Dress(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     clearForce(bases.w+i);
-    reaction[3*(bases.w+fabricH.y)+i]=0;
+    clearForce(repairSlot(i));
+    reaction[degreeIndex(i)]=0;
     Particle p=(Particle)0;
     if(clothTree.z){
         for(uint f=i;f<clothTree.y;f+=fabricH.y)reaction[damageIndex(f)]=0;
@@ -218,7 +223,7 @@ struct Hit {
     float depth,w;
     uint part;
 };
-struct Contacts {Hit skin,glove,fabric;};
+struct Contacts {Hit skin,glove,fabric;uint skinFace;};
 float3 barycentric(float3 q,float3 a,float3 b,float3 c,float3 crossN){
     float3 d=crossN/dot(crossN,crossN);
     float u=dot(cross(q-a,c-a),d),v=dot(cross(b-a,q-a),d);
@@ -306,8 +311,11 @@ void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,fl
             candidate(hits.fabric,triH[countsH.y+idx],uint4(clothFaces[idx].ids,5),prev,from,x,r,time,self);
         }else{
             uint4 src=sourceH[idx];
-            if(src.w<3)candidate(hits.skin,triH[idx],src,prev,from,x,r,time,self);
-            else candidate(hits.glove,triH[idx],src,prev,from,x,r+brush,time,self);
+            if(src.w<3){
+                float oldDepth=hits.skin.depth;
+                candidate(hits.skin,triH[idx],src,prev,from,x,r,time,self);
+                if(hits.skin.depth>oldDepth)hits.skinFace=idx+1;
+            }else candidate(hits.glove,triH[idx],src,prev,from,x,r+brush,time,self);
         }
     }
 }
@@ -315,7 +323,6 @@ void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,fl
 // Split its mass for parallel Jacobi contact solves. The final gather uses
 // the unsplit mass and the sum of the equal-and-opposite impulses.
 RWStructuredBuffer<Hit> guideHit:register(u8);
-uint degreeIndex(uint i){return 3*(bases.w+fabricH.y)+i;}
 float3 predictGuide(NodeH old,float diameter,float rho,float dt){
     float3 air=(configH.w&1)!=0?float3(0,0,positionH.w):0;
     float3 rel=old.velocity-float3(0,physicsH.y*dt,0)-air;
