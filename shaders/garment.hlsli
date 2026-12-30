@@ -4,8 +4,15 @@ struct ClothSupport {
     Hit skin,glove;
     float3 predicted,lift,delta;
     uint active,node;
+    ContactMemory memory;
+    float3 warm; // projection used only to condition the membrane predictor
+    float3 incident; // swept elastic motion before geometric repair
+    float3 origin; // frozen envelope used by supportedPoint
+    float3 physical;
+    Lambda normalSkin,normalHand,normalFloor;
 };
 RWStructuredBuffer<ClothSupport> textileHit:register(u12);
+void clearTextileMemory(uint i){textileHit[i]=(ClothSupport)0;}
 struct MembraneState {float4 lambda;float3 b,c;};
 RWStructuredBuffer<MembraneState> tensionH:register(u13);
 float3 trialPoint(uint i,float3 delta,bool classify,out uint active);
@@ -101,6 +108,34 @@ void fold(Row row,float limit){
     float dl=-atan2(sin(angle),cos(angle))/denom;
     [unroll]for(uint j=0;j<4;j++)P[id[j]].xyz+=P[id[j]].w*dl*g[j];
 }
+// An adhered point starts the membrane sweep in the frame of the actual
+// support. Remove this predictor contribution before measuring the new
+// pressure: adhesion has to pay for itself again at the end of the step.
+void predictSupported(inout float3 q,Particle a,Anchor anchor){
+    if(!anchor.face)return;
+    Hit hit=(Hit)0;
+    if(anchor.face==slabFace){
+        if(floorH(q)!=floorH(a.p))return;
+        hit=floorHit(q,a.radius);
+    }else{
+        uint leaf=anchor.face-1;
+        uint part=sourceH[leaf].w;
+        if(!(firstH.w&configH.y&(1u<<part)))return;
+        TriH t=triH[leaf];
+        float3 old=t.oldA.xyz+(t.oldB.xyz-t.oldA.xyz)*anchor.local.y+(t.oldC.xyz-t.oldA.xyz)*anchor.local.z;
+        float3 target=triangleAt(t,anchor.local);
+        float3 n=unitH(cross(t.b.xyz-t.a.xyz,t.c.xyz-t.a.xyz),0);
+        if(!any(n))return;
+        if(part>=3&&dot(a.p-old,cross(t.oldB.xyz-t.oldA.xyz,t.oldC.xyz-t.oldA.xyz))<0)n=-n;
+        hit.n=n;hit.move=target-old;hit.depth=a.radius-dot(q-target,n);
+        hit.part=part;hit.face=anchor.face;
+    }
+    if(hit.depth<=0)return;
+    recall(hit,anchor,a.p);
+    Lambda L=(Lambda)0;
+    float3 pred=q;
+    support(q,a.p,pred,0,a.w,hit,L);
+}
 [numthreads(256,1,1)]
 void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
     uint header=6*(layerH+group);
@@ -110,10 +145,22 @@ void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
     float limit=failure[part];
     float h=extentH.z;
     for(uint i=j;i<n;i+=256){
-        Particle a=cloth[batches[indices+i]];
+        uint k=batches[indices+i];
+        Particle a=cloth[k];
         // Gravity acts once, in the interior dispatch. The seam dispatch
         // resumes the same frame from the corrected velocity.
-        P[i]=float4(a.p+h*(a.v-float3(0,layerH?0:physicsH.y*h,0)),a.w);
+        float3 free=a.p+h*(a.v-float3(0,layerH?0:physicsH.y*h,0));
+        float3 q=free;
+        if(!layerH){
+            if(!clothTree.z){
+                ContactMemory memory=textileHit[k].memory;
+                predictSupported(q,a,memory.skin);
+                predictSupported(q,a,memory.hand);
+                predictSupported(q,a,memory.slab);
+            }
+            textileHit[k].warm=q-free;
+        }
+        P[i]=float4(q,a.w);
     }
     GroupMemoryBarrierWithGroupSync();
     [loop]for(uint c=begin;c<middle;c++){
@@ -127,7 +174,8 @@ void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
     for(uint i=j;i<n;i+=256){
         uint k=batches[indices+i];
         cloth[k].v=(P[i].xyz-cloth[k].p)/h;
-        workH[k]=P[i].xyz; // Snapshot before any corner receives a contact impulse.
+        // Unload the predictor once, including corners that cross a tile.
+        workH[k]=P[i].xyz-textileHit[k].warm;
     }
 }
 bool detached(uint i){
@@ -148,7 +196,8 @@ void clothContacts(uint i,Particle a,float3 x,inout Contacts hits){
     // Retain near planes out to one material thickness in this same
     // traversal. A negative depth applies no pressure until the gap closes.
     hits.skin.depth=hits.glove.depth=-a.radius;
-    float3 lo=min(a.p,x)-2*a.radius,hi=max(a.p,x)+2*a.radius;
+    float3 supported=x+textileHit[i].warm;
+    float3 lo=min(a.p,min(x,supported))-2*a.radius,hi=max(a.p,max(x,supported))+2*a.radius;
     float3 patchLo=x,patchHi=x;
     float pad=a.radius;
     if(share){
@@ -179,8 +228,8 @@ void clothContacts(uint i,Particle a,float3 x,inout Contacts hits){
         }
         if(pointHit){
             float2 time=clothTree.z?float2(1,1):float2(0,1);
-            if(src.w<3)candidate(hits.skin,triH[idx],src,a.p,a.p,x,a.radius,time,i);
-            else candidate(hits.glove,triH[idx],src,a.p,a.p,x,a.radius,time,i);
+            if(src.w<3)candidate(hits.skin,triH[idx],src,a.p,a.p,x,a.radius,time,i,idx);
+            else candidate(hits.glove,triH[idx],src,a.p,a.p,x,a.radius,time,i,idx);
         }
     }
     if(share){
@@ -199,7 +248,9 @@ float3 contactPoint(Particle a,ClothSupport s,float3 trial,out Lambda skin,out L
     support(p,a.old,s.predicted,0,a.w,s.skin,skin);
     support(p,a.old,s.predicted,0,a.w,s.glove,hand);
     Hit slab=floorHit(p,a.radius);
-    support(p,a.old,p,0,a.w,slab,ground);
+    recall(slab,s.memory.slab,a.old);
+    float3 pred=p;
+    support(p,a.old,pred,0,a.w,slab,ground);
     return p;
 }
 float3 contactTravel(Particle a,ClothSupport s,float3 p,inout Lambda skin,inout Lambda hand,inout Lambda ground){
@@ -213,13 +264,17 @@ void TextileContact(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     Particle a=cloth[i];
     ClothSupport s=(ClothSupport)0;
+    if(!clothTree.z)s.memory=textileHit[i].memory;
+    if(!(configH.y&firstH.w&24))s.memory.hand=(Anchor)0;
     s.predicted=a.p;
     if(detached(i)){textileHit[i]=s;cloth[i].v=0;return;}
     float h=extentH.z;
-    float3 x=a.p+h*a.v;
+    float3 x=workH[i];
     Contacts hits=(Contacts)0;
     clothContacts(i,a,x,hits);
     s.predicted=x;s.skin=hits.skin;s.glove=hits.glove;
+    recall(s.skin,s.memory.skin,a.old);
+    if(configH.y&firstH.w&24)recall(s.glove,s.memory.hand,a.old);
     textileHit[i]=s;
     Lambda skin,hand,ground;
     float3 p=contactPoint(a,s,x,skin,hand,ground);
@@ -357,13 +412,17 @@ void TextilePairs(uint i:SV_DispatchThreadID){
 void TextileResolve(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     Hit hit=guideHit[pairIndex(i)];
+    Anchor prior=textileHit[i].memory.fabric;
+    textileHit[i].memory.fabric=(Anchor)0;
     if(hit.depth<=0)return;
     fabricMotion(hit);
+    recall(hit,prior,cloth[i].old);
     float inv=splitInverse(i);
     if(inv+hit.w<=0)return;
     float pressure=hit.depth/(inv+hit.w);
     float dt=extentH.z;
     Lambda impact=fabricImpact(dt*cloth[i].v,0,inv,hit,pressure);
+    textileHit[i].memory.fabric=remember(hit,impact,cloth[i].old);
     if(impact.normal>0){
         transmit(hit,impact,dt,11);
         addForce(bases.w+i,loadVector(hit,impact)/dt);
@@ -672,20 +731,35 @@ void coupledSupport(inout float3 p,float3 before,float3 predicted,float inv,floa
     L.normal=max(0.,old+depth/(inv+h.w));
     float3 slip=p-before-h.move;
     slip-=h.n*dot(h.n,slip);
-    frictionDisk(L,slip-massInv*tangent,0,massInv+h.w);
+    frictionDisk(L,slip+h.bias-massInv*tangent,0,massInv+h.w);
     p+=inv*(L.normal-old)*h.n+massInv*(L.tangent-tangent);
 }
 // Recover the unilateral pressure with the diagonal metric of the
 // global solve. A support can unload or reach its friction cone. Only this
 // accepted state can exchange momentum with skin and update velocity.
-void contactCandidate(uint i){
-    if(detached(i))return;
+float3 mechanicalPoint(Particle a,ClothSupport s,uint i){
+    a.p=s.origin;
+    float3 separation=a.w*forceAt(repairSlot(i));
+    uint ignored;
+    float3 q=supportedPoint(a,s,separation,s.physical,ignored);
+    // The reaction on an adhesive support cancels tangential drift of a
+    // repair as well. A normal release is still possible.
+    float3 dp=q-s.physical;
+    if(s.normalSkin.normal>0&&!s.normalSkin.sliding)dp=s.skin.n*dot(dp,s.skin.n);
+    if(s.normalHand.normal>0&&!s.normalHand.sliding)dp=s.glove.n*dot(dp,s.glove.n);
+    if(s.normalFloor.normal>0&&!s.normalFloor.sliding)dp.xz=0;
+    float fraction=min(roomFor(s.physical,dp,s.predicted,s.skin),roomFor(s.physical,dp,s.predicted,s.glove));
+    q=s.physical+fraction*dp;
+    q.y=max(q.y,floorH(q)+a.radius);
+    return q;
+}
+float3 contactCandidate(uint i){
+    if(detached(i))return cloth[i].p;
     Particle a=cloth[i];
     ClothSupport s=textileHit[i];
     ElasticNode n=elasticNode[s.node];
     float h=extentH.z,inv=1/n.diagonal;
     float3 motion=h*a.w*forceAt(bases.w+i);
-    float3 separation=a.w*forceAt(repairSlot(i));
     Lambda skin,hand,ground;
     float3 base=contactPoint(a,s,s.predicted+s.delta+motion,skin,hand,ground);
     float3 p=base+n.x;
@@ -708,32 +782,69 @@ void contactCandidate(uint i){
         glove.part=0;
         coupledSupport(p,a.old,s.predicted,inv,a.w,glove,hand);
     }
-    Hit slab=(Hit)0;
-    slab.n=float3(0,1,0);
+    Hit slab=floorHit(p,a.radius);
+    recall(slab,s.memory.slab,a.old);
     slab.depth=floorH(p)+a.radius-p.y;
-    coupledSupport(p,a.old,p,inv,a.w,slab,ground);
-    float3 move=p-base;
-    // Geometric reaction blocks inward increments without becoming velocity.
-    if(s.active&64){
-        float3 axis=unitH(s.lift,0);
-        move-=min(0.,dot(move,axis))*axis;
-    }
-    if(s.active&128){
-        float3 axis=unitH(separation,0);
-        move-=min(0.,dot(move,axis))*axis;
-    }
-    p=base+move;
-    uint ignored;
-    float3 result=supportedPoint(a,s,separation,p,ignored);
-    // Keep the final support planes for the simultaneous draw bounds.
-    // All neighbours read these after the group barrier.
-    textileHit[i].active=(s.active&192u)|ignored|supportMode(skin)|(supportMode(hand)<<2)|(supportMode(ground)<<4);
-    float3 travel=contactTravel(a,s,p,skin,hand,ground);
+    float3 predicted=p;
+    coupledSupport(p,a.old,predicted,inv,a.w,slab,ground);
+    s.origin=a.p;
+    s.physical=p;
+    s.normalSkin=skin;s.normalHand=hand;s.normalFloor=ground;
+    // Geometric lift and fold repairs never enter the incident velocity.
+    s.incident=contactTravel(a,s,p,skin,hand,ground);
+    textileHit[i]=s;
+    return mechanicalPoint(a,s,i);
+}
+// Use the already selected planes for every change of yarn load. Tangent
+// pressure is total, so a nonzero pull can break static friction, remove a
+// contact or create one. No impulse is sent during these local iterations.
+float3 yarnContact(uint i,float3 pull){
+    Particle a=cloth[i];
+    ClothSupport s=textileHit[i];
+    float3 p=s.physical+pull;
+    support(p,a.old,s.predicted,0,a.w,s.skin,s.normalSkin);
+    support(p,a.old,s.predicted,0,a.w,s.glove,s.normalHand);
+    Hit slab=floorHit(p,a.radius);
+    recall(slab,s.memory.slab,a.old);
+    slab.depth=floorH(p)+a.radius-p.y;
+    float3 predicted=p;
+    support(p,a.old,predicted,0,a.w,slab,s.normalFloor);
+    s.physical=p;
+    textileHit[i].physical=p;
+    textileHit[i].normalSkin=s.normalSkin;
+    textileHit[i].normalHand=s.normalHand;
+    textileHit[i].normalFloor=s.normalFloor;
+    return mechanicalPoint(a,s,i);
+}
+// Accept the motion once, after the very last yarn change. Project against
+// the incident displacement in the selected support frame. Corrections may
+// dissipate separating motion but cannot become an outward launch impulse.
+void acceptCloth(uint i,float3 position){
+    if(detached(i))return;
+    Particle a=cloth[i];
+    ClothSupport s=textileHit[i];
+    Lambda skin=s.normalSkin,hand=s.normalHand,ground=s.normalFloor;
+    Hit slab=floorHit(position,a.radius);
+    recall(slab,s.memory.slab,a.old);
+    float3 travel=contactTravel(a,s,position,skin,hand,ground);
+    float3 carrier=0;
+    bool sticking=false;
+    if(skin.normal>0){carrier=s.skin.move-s.skin.w*loadVector(s.skin,skin);sticking=!skin.sliding;}
+    if(hand.normal>0){carrier=s.glove.move-gloveMobility(s.glove,a.w)*loadVector(s.glove,hand);sticking=!hand.sliding;}
+    if(ground.normal>0){carrier=0;sticking=!ground.sliding;}
+    float3 accepted=projectedTravel(s.incident,travel,carrier);
+    if(sticking)accepted=carrier;
+    if(position.y<=floorH(position)+a.radius)accepted.y=max(0.,accepted.y);
     if(!clothTree.z){
-        transmit(s.skin,skin,h,9);
-        transmit(s.glove,hand,h,10);
+        transmit(s.skin,skin,extentH.z,9);
+        transmit(s.glove,hand,extentH.z,10);
+        s.memory.skin=remember(s.skin,skin,a.old);
+        s.memory.hand=remember(s.glove,hand,a.old);
+        s.memory.slab=remember(slab,ground,a.old);
+        textileHit[i].memory=s.memory;
     }
-    a.p=result;a.v=clothTree.z?0:travel/h;
+    a.p=position;
+    a.v=clothTree.z?0:accepted/extentH.z;
     a.contactInv=clothTree.z?0:(skin.sliding?-skin.normal:skin.normal);
     cloth[i]=a;
 }
@@ -753,32 +864,7 @@ void putDrawPoint(uint i,uint first,float4 q){
     if(i-first<drawCache)drawn[i-first]=q;
     else cloth[i].p=q.xyz;
 }
-// A loaded contact can release or slide along its plane. Keep the force
-// normal to a support out of the available sliding displacement.
-float3 freePull(uint i,float3 pull){
-    uint flags=textileHit[i].active;
-    if(!flags)return pull;
-    if(flags&3){
-        float3 n=textileHit[i].skin.n;
-        pull-=min(0.,dot(pull,n))*n;
-    }
-    if(flags&12){
-        float3 n=textileHit[i].glove.n;
-        pull-=min(0.,dot(pull,n))*n;
-    }
-    if(flags&64){
-        float3 n=unitH(textileHit[i].lift,0);
-        pull-=min(0.,dot(pull,n))*n;
-    }
-    if(flags&128){
-        float3 n=unitH(forceAt(repairSlot(i)),0);
-        pull-=min(0.,dot(pull,n))*n;
-    }
-    if(flags&48)pull.y=max(0.,pull.y);
-    return pull;
-}
-// Unilateral strain projection in the paper axes. Momentum comes only
-// from removing outward relative velocity, never from overlap repair.
+// The yarn constraint acts on the same contact state as the membrane.
 void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak){
     float3 d=(x[1].xyz-x[0].xyz)*g.y+(x[2].xyz-x[0].xyz)*g.z;
     float sq=dot(d,d);
@@ -789,20 +875,13 @@ void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak)
     float inv=dot(w,g*g);
     if(inv<=0)return;
     float excess=len-reach;
-    float3 rate=(cloth[id.y].v-cloth[id.x].v)*g.y+(cloth[id.z].v-cloth[id.x].v)*g.z;
-    float speed=clamp(dot(rate,axis),0.,excess/extentH.z);
     [unroll]for(uint k=0;k<3;k++){
         if(g[k]==0)continue;
         uint i=id[k];
-        float3 pull=freePull(i,-g[k]*axis)*(w[k]/inv);
-        float3 step=pull*excess;
-        if(step.y<0){
-            float room=max(0.,x[k].y-floorH(x[k].xyz)-cloth[i].radius);
-            float fraction=saturate(room/(-step.y));
-            step.y*=fraction;pull.y*=fraction;
-        }
-        x[k].xyz+=step;
-        if(speed>0)cloth[i].v+=pull*speed;
+        float3 dx=-axis*(excess*g[k]*w[k]/inv);
+        float3 q=yarnContact(i,dx);
+        float3 step=q-x[k].xyz;
+        x[k].xyz=q;
         float r=cloth[i].radius;
         peak=max(peak,dot(step,step)/(r*r));
     }
@@ -814,9 +893,8 @@ void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak)
 void TextileCommit(uint part:SV_GroupID,uint lane:SV_GroupIndex){
     uint first=part?fabricH.z:0,end=part?fabricH.y:fabricH.z;
     for(uint i=first+lane;i<end;i+=256){
-        contactCandidate(i);
-        Particle a=cloth[i];
-        putDrawPoint(i,first,float4(a.p,a.w));
+        float3 q=contactCandidate(i);
+        putDrawPoint(i,first,float4(q,cloth[i].w));
     }
     uint header=passH+batches[passH+part],colors=batches[header];
     if(lane==0)drawPeak=0;
@@ -855,7 +933,7 @@ void TextileCommit(uint part:SV_GroupID,uint lane:SV_GroupIndex){
         GroupMemoryBarrierWithGroupSync();
         if(!drawAgain)break;
     }
-    for(uint i=first+lane;i<min(end,first+drawCache);i+=256)cloth[i].p=drawn[i-first].xyz;
+    for(uint i=first+lane;i<end;i+=256)acceptCloth(i,drawPoint(i,first).xyz);
 }
 [numthreads(64,1,1)]
 void ApplyLoads(uint i:SV_DispatchThreadID){

@@ -34,7 +34,8 @@ struct Hair02DX {
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull,surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium,commitCloth;
     BufferPtr work,headMap,tissue,textileHits,tension,elasticNodes,elasticBlocks,elasticEdges;
-    Pipe chestMotion;
+    Pipe chestMotion,finishHair;
+    BufferPtr fibreSteps;
     unsigned tissueCount=0,candidateWords=0;
     bool initializedHair=false;
     float appliedLength=1;
@@ -156,6 +157,7 @@ struct Hair02DX {
         argument.Type=D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
         D3D12_COMMAND_SIGNATURE_DESC command{sizeof(D3D12_DRAW_ARGUMENTS),1,&argument,0};
         check(dev->CreateCommandSignature(&command,nullptr,IID_PPV_ARGS(&drawCommand)),"Hair02 indirect draw");
+        kernel(L"HairFinish",finishHair);
         kernel(L"HairProject",project);kernel(L"HairCull",cull);kernel(L"TextileSurface",surface);
         kernel(L"HairFaces",faces);kernel(L"HairParents",parents);kernel(L"HairSolve",solve);kernel(L"FibreContacts",fibres);
         kernel(L"TextileEnvelope",envelope);kernel(L"TextileLift",lift);
@@ -234,11 +236,18 @@ struct Hair02DX {
         reactions=writable((particles*7+skin.size()*3+clothFaces)*sizeof(UINT));
         // Cloth broad phase and fibre contacts have disjoint lifetimes.
         // The same scratch bytes serve both, with a UAV barrier before reuse.
-        UINT64 hitBytes=(layout->hair.guides.size()*points*3+particles)*60ull;
+        // DXC structured strides. Hit includes a one-based leaf and the
+        // tangential error. Anchors persist only for a loaded material point.
+        constexpr UINT64 hitStride=76,anchorStride=16,lambdaStride=20;
+        constexpr UINT64 memoryStride=4*anchorStride;
+        constexpr UINT64 fibreStride=memoryStride+2*12+16+4*lambdaStride;
+        constexpr UINT64 supportStride=2*hitStride+7*12+2*4+memoryStride+3*lambdaStride;
+        UINT64 hitBytes=(layout->hair.guides.size()*points*3+particles)*hitStride;
+        fibreSteps=writable(layout->hair.guides.size()*points*fibreStride);
         hitsByGuide=writable(hitBytes);
         // ClothSupport includes the active directions and condensed node.
         // MembraneState contains the elastic multipliers and corner loads.
-        textileHits=writable(particles*(2*60ull+3*12ull+2*4ull));
+        textileHits=writable(particles*supportStride);
         tension=writable(clothFaces*40ull);
         // Shared by all outfits. ElasticNode, three ElasticBlocks per triangle
         // and one ElasticEdge per directed pair of connected nodes.
@@ -555,6 +564,9 @@ struct Hair02DX {
             if(selfContact)dispatch(pairs,groups);
         }
         stamp(l,slot,2);
+        // u11 switches from the finished skin-patch scratch to the
+        // persistent fibre history. No change to the root signature.
+        l->SetComputeRootUnorderedAccessView(29,addr(fibreSteps));
         const bool fibreContact=data.extent.z>0&&!data.config.x;
         if(fibreContact)dispatch(fibres,(data.counts.z*points+63)/64);
         // Both searches contribute to the same vertex counts. The solves
@@ -568,7 +580,9 @@ struct Hair02DX {
         stamp(l,slot,5);
         if(data.extent.z>0||data.config.x){
             dispatch(project,(data.counts.z*points+63)/64);
-            order(l,motion.Get());
+            order(l,nullptr);
+            dispatch(finishHair,data.counts.z);
+            order(l,nullptr); // Final hair impulses feed the coupled cloth solve.
         }
         stamp(l,slot,6);
         if(look&&data.extent.z>0){
