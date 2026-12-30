@@ -39,7 +39,8 @@ struct LaraTelemetry {
     };
     struct Frame {
         uint64_t id{};
-        double time{},readMs{};
+        double time{},readMs{},stepMs{};
+        float headsetHz{};
         XYZ head{},hands[2]{},origin{};
         bool tracked[2]{},focused{};
         unsigned look{},pose{},style{},weather{},steps{};
@@ -80,6 +81,7 @@ struct LaraTelemetry {
     void write(std::ostream& out)const{
         static constexpr const char* names[]={"torse","jambes","visage","racines","longueurs","pointes","haut","bas"};
         out<<"OASIS Lara17 | "<<frames.size()<<" images | XYZ monde en metres | temps en ms\n"
+           <<"intervalle = ecart des predictions XR. casque_Hz = cadence de session. pas_ms = duree envoyee a la physique GPU.\n"
            <<"GPU = surface + tissu + cheveux (contacts, resolution, projection) + finition + dessin cheveux.\n"
            <<"Hors reste du jeu. copie_GPU et lecture_CPU = couts de capture separes.\n"
            <<"Par groupe : point fixe suivi (premier indice), mouvement de tous les points depuis l'image precedente, "
@@ -95,7 +97,7 @@ struct LaraTelemetry {
                <<" intervalle="<<(f.time-previousTime)*1000<<" focus="<<f.focused
                <<" tenue="<<(f.look?looks[f.look-1].id:"aucune")<<" pose="<<f.pose
                <<" longueur="<<f.style<<" vent="<<(f.weather&1)<<" pluie="<<(f.weather>>1)
-               <<" sous_pas="<<f.steps<<" lecture_CPU="<<f.readMs;
+               <<" sous_pas="<<f.steps<<" casque_Hz="<<f.headsetHz<<" pas_ms="<<f.stepMs<<" lecture_CPU="<<f.readMs;
             previousTime=f.time;
             if(f.timed)out<<" GPU="<<f.surfaceMs+f.clothMs+f.hairMs+f.finishMs+f.drawMs
                    <<" surface="<<f.surfaceMs<<" tissu="<<f.clothMs<<" cheveux="<<f.hairMs

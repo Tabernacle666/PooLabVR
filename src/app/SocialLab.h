@@ -283,7 +283,7 @@ public:
     ~Runtime(){stop_.store(true);if(worker_.joinable())worker_.join();}
     Runtime(const Runtime&)=delete;Runtime& operator=(const Runtime&)=delete;
     auto Snapshot(const FrameInput& input)const{return review_.snapshot(input);}
-    void Observe(const FrameInput& input){
+    void Observe(const FrameInput& input,double stepSeconds){
         if(!Review::parts.empty()){
             Review::Grip grips[2]{};
             const auto& actions=StandardVrActions();
@@ -293,7 +293,7 @@ public:
                 grips[i]={input.focused&&hand.tracked&&input.Analog(actions.grab,i)>.38f,Review::Vec(p.x,p.y,p.z),btQuaternion(q.x,q.y,q.z,q.w),
                           input.focused&&hand.tracked&&!input.pauseFrame?std::clamp(input.Analog(i?actions.secondary:actions.primary,i),0.f,1.f):0.f};
             }
-            review_.update(input,grips,input.time);
+            review_.update(input,grips,stepSeconds);
         }
         focused_.store(input.focused);if(!input.focused)return;
         x_.store(input.head.p.x);z_.store(input.head.p.z);

@@ -88,6 +88,12 @@ struct XRFrame {
     std::array<XrRect2Di,MaxViews> presentRects{}; // Native per-eye compositor placement.
     XMFLOAT4 targetOrigin{}; // World ruler origin; w = scene units per metre, zero outside target.
     FrameInput input;
+    // One simulation tick per active frame at the session refresh rate.
+    // Display predictions can be revised independently of that rate.
+    double fixedStepSeconds()const noexcept{
+        if(!render||!input.focused||input.pauseFrame)return 0.;
+        return 1./double(headsetTargetHz);
+    }
 };
 struct XRIdentity {const char* application{"Core"};const char* engine{"Core"};uint32_t version{};};
 class XR {

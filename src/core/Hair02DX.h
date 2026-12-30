@@ -60,7 +60,7 @@ struct Hair02DX {
     bool timed(unsigned slot)const{return timestamps&&(log||capture[slot].session);}
     std::vector<BufferPtr> staging;
     unsigned uploadSlot=0,leafCount=0,numTriangles=0,previousParts=0;
-    double lastTime=-1;
+    Hair02::FrameClock frameClock;
     FILE* log=nullptr;
     ~Hair02DX(){if(log)std::fclose(log);}
     std::shared_ptr<Hair02::Layout> layout;
@@ -280,6 +280,8 @@ struct Hair02DX {
         auto& f=c.frame;
         f={};
         f.id=xr.input.frameId;f.time=xr.input.time;f.focused=xr.input.focused;
+        f.headsetHz=xr.headsetTargetHz;
+        f.stepMs=1000.*data.extent.z;
         auto xyz=[](const auto& p){return Recording::XYZ{p.x,p.y,p.z};};
         f.head=xyz(xr.input.head.p);f.origin=xyz(data.translation);
         for(unsigned i=0;i<2;i++)if(xr.glovePoses[i]){
@@ -373,7 +375,7 @@ struct Hair02DX {
         // Only the scalp mesh owns roots. Missing face/pose geometry must
         // neither suppress the whole groom nor reuse a stale collider.
         report(slot);retireCapture(slot);samples[slot]={};
-        if((parts&7u)!=7u){lastTime=-1;previousLook=0;return false;}
+        if((parts&7u)!=7u){frameClock.previous.reset();previousLook=0;return false;}
         if(!pending&&slot==uploadSlot){staging.clear();destinations.clear();}
         auto& n=layout->sizes;
         data.bases={0,n[0],n[0]+n[1],n[0]+n[1]+n[2]};
@@ -394,17 +396,16 @@ struct Hair02DX {
         }
         const unsigned level=Hair02::density.load(),style=Hair02::lengthMode.load();
         const unsigned weather=unsigned(Hair02::wind.load())+2u*unsigned(Hair02::rain.load());
-        double dt=xr.input.time-lastTime;
+        const bool firstSample=!frameClock.previous;
+        const double dt=frameClock.advance(xr.input.frameId,xr.fixedStepSeconds());
         // A different leg sample, an outfit switch or a missing frame must
         // never comb the entire groom back to its initial shape.
         bool explicitReset=Hair02::reset.exchange(false);
-        bool jump=explicitReset||lastTime<0||pose!=previousPose;
+        bool jump=explicitReset||firstSample||pose!=previousPose;
         bool restart=explicitReset||!initializedHair;
         initializedHair=true;
         data.clothTree.w=unsigned(jump);
         data.clothTree.z=unsigned(jump||look!=previousLook);
-        if(!xr.input.focused||dt<=0||lastTime<0)dt=0;
-        dt=std::min(dt,Hair02::maxFrameTime);
         previousPose=pose;previousLook=look;
         const auto& pad=Hair02::pad;
         const auto& street=Hair02::street;
@@ -428,7 +429,7 @@ struct Hair02DX {
         data.tissueCount=tissueCount;
         data.siteCount=tissueCount;
         appliedLength=data.physics.x;
-        previousParts=parts;lastTime=xr.input.time;
+        previousParts=parts;
         copy(uniforms[slot].Get(),&data,sizeof data);
         samples[slot]={true,level,weather,style,look};
         if(recording)startCapture(slot,xr,data,look,pose);

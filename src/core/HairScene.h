@@ -4,6 +4,7 @@
 #include <atomic>
 #include <bit>
 #include <memory>
+#include <optional>
 namespace OASIS::Hair02 {
 struct Triangle { uint32_t a,b,c,part; };
 struct Item { Triangle triangle; V center; double area{}; };
@@ -32,7 +33,16 @@ inline std::shared_ptr<Layout> model;
 // The render and hair passes use the same two walkable surfaces in the preview.
 struct Slab {float x,y,z,width,height,depth;};
 inline constexpr Slab street{0,.04f,0,80,.08f,80},pad{0,.12f,5.4f,10,.08f,5};
-inline constexpr double maxFrameTime=.05; // same clock as Review::Controls
+// Body animation and GPU preparation each consume a frame at most once.
+// The first sample establishes the pose. Missing frames incur no time debt.
+struct FrameClock {
+    std::optional<uint64_t> previous;
+    double advance(uint64_t frameId,double stepSeconds){
+        const bool advancePose=previous&&*previous!=frameId;
+        previous=frameId;
+        return advancePose?stepSeconds:0.;
+    }
+};
 inline std::atomic_bool reset{false};
 inline std::atomic_uint telemetryEdges{0};
 inline std::atomic_uint density{1};

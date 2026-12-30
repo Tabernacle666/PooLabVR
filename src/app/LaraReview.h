@@ -265,7 +265,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
 
 struct Controls {
     std::unique_ptr<Puppet> puppet;
-    double last=-1,phase=0;
+    Hair02::FrameClock frameClock;
+    double phase=0;
     Vec shift{0,0,0};
     int pose=0,target=0;
     unsigned mouth=0,locked=0;
@@ -397,8 +398,9 @@ struct Controls {
         }
         mouth=locked;
     }
-    void update(const FrameInput& input,const Grip* hands,double now){
-        const double dt=last<0?0:std::clamp(now-last,0.,Hair02::maxFrameTime);last=now;
+    void update(const FrameInput& input,const Grip* hands,double stepSeconds){
+        const double now=input.time; // UI deadlines stay on the real clock.
+        const double dt=frameClock.advance(input.frameId,stepSeconds);
         XINPUT_STATE state{};bool found=false;
         if(input.focused)for(DWORD i=0;i<XUSER_MAX_COUNT;i++)
             if(XInputGetState(i,&state)==ERROR_SUCCESS){found=true;break;}

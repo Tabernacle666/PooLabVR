@@ -36,7 +36,7 @@ Comparer d'abord la raie, les tempes, les contours des oreilles et la nuque à d
 
 La capture en mémoire suit le casque, les deux gants et l'origine de Lara en mètres. À chaque image, le TXT donne un repère fixe par groupe et les positions avant et après du point qui s’est le plus déplacé. Le nombre de points mobiles, la moyenne quadratique des déplacements (RMS) et le maximum en millimètres couvrent tous les sommets de la peau, tous les nœuds des guides et les deux pièces de la tenue. Les fibres de rendu interpolées ne sont pas des points simulés indépendants.
 
-Les chronos GPU reprennent les passes existantes. L'intervalle entre images utilise l'horloge du jeu. Les coûts de la copie GPU et de la lecture CPU de la télémétrie sont rapportés séparément. La lecture utilise les images déjà terminées. Après le second appui le fichier `lara-telemetrie-*.txt` est écrit en arrière-plan dans `.oasis-local` à côté du journal GPU (répertoire temporaire Windows en lancement direct sans journal). La commande Y du Quest reste une capture d'écran.
+Les chronos GPU reprennent les passes existantes. `intervalle` mesure l’écart en millisecondes entre deux prédictions d’affichage XR. `casque_Hz` donne la cadence de session et `pas_ms` la durée réellement envoyée aux shaders de physique. Les coûts de la copie GPU et de la lecture CPU de la télémétrie sont rapportés séparément. La lecture utilise les images déjà terminées. Après le second appui le fichier `lara-telemetrie-*.txt` est écrit en arrière-plan dans `.oasis-local` à côté du journal GPU (répertoire temporaire Windows en lancement direct sans journal). La commande Y du Quest reste une capture d'écran.
 
 ## Tenues
 
@@ -68,7 +68,9 @@ Dans `art/social/Lara17.materials.json`, le multiplicateur global `compliance` s
 
 ### Cadence et recherche des contacts
 
-Une image active donne un seul pas textile pour la tenue entière. À 72 images/s, le pas dure environ 13,89 ms. Le champ historique de fréquence dans XPD2 est réservé et ignoré au chargement. Les patrons existants restent lisibles. La télémétrie conserve la clé `sous_pas` avec 1 en simulation et 0 sans pas. À temps nul, une tenue déjà en place garde son drapé. L’enfilage initial conserve son contrôle de pénétration.
+Le moteur utilise la [fréquence active du casque](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrGetDisplayRefreshRateFB.html) ou la fréquence demandée si la lecture est indisponible. Les [prédictions OpenXR](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrFrameState.html) restent disponibles pour le suivi et la présentation. Le corps, les cheveux et les vêtements partagent un pas par image active. À 72 Hz, chaque pas dure 1/72 s, même si deux prédictions sont presque identiques ou espacées de plusieurs périodes. Un changement de fréquence du casque adapte le pas. Si le jeu fournit durablement moins d’images, la simulation de Lara ralentit sans rattrapage.
+
+La pose initiale, la pause, la perte de focus et une nouvelle préparation du même identifiant d’image ne font pas avancer la physique. Le champ historique de fréquence dans XPD2 est réservé et ignoré au chargement. Les patrons existants restent lisibles. La télémétrie conserve la clé `sous_pas` avec 1 en simulation textile et 0 sans pas. À temps nul, une tenue déjà en place garde son drapé. L’enfilage initial conserve son contrôle de pénétration.
 
 Le principe repris de [Macklin et coll., Small Steps in Physics Simulation, §4.2](https://mmacklin.com/smallsteps.pdf) est la réutilisation des contacts prévus sur l’intervalle de l’image. Le papier les partage entre plusieurs sous-pas. OASIS partage les triangles candidats entre deux contrôles géométriques du même pas.
 

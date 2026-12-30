@@ -3202,7 +3202,7 @@ LoopResult RunVr(std::atomic<bool>& stop,std::atomic<bool>& frameSeen,HWND windo
         if(social){
             frame.input.fixedShelterLighting=!Social::Review::parts.empty();
             frame.input.skyTime=BetaSkyPeriod*(6.5/24.);
-            social->Observe(frame.input);
+            social->Observe(frame.input,frame.fixedStepSeconds());
         }
         world.SetViewer(frame.input.head.p.x,frame.input.head.p.z);
         if(materialRevision!=materialProfiles.Revision()){
