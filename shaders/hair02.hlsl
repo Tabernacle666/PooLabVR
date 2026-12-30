@@ -247,6 +247,7 @@ void Dress(uint i:SV_DispatchThreadID){
         p.w=cut.w;p.radius=cut.radius;
     }else p=cloth[i];
     p.old=p.p;
+    p.contactInv=0;
     cloth[i]=p;
 }
 float3 atH(uint index,uint part){

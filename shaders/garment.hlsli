@@ -1,18 +1,39 @@
-// One XPBD sweep over the active frame. Stretch and shear use material axes.
+// One frame prediction. A reverse membrane sweep uses the same XPBD
+// multipliers and the contact response at the current trial position.
+struct ClothSupport {
+    Hit skin,glove;
+    float3 predicted,lift,delta;
+};
+RWStructuredBuffer<ClothSupport> textileHit:register(u12);
+RWStructuredBuffer<float4> tensionH:register(u13);
+float3 trialPoint(uint i,float3 delta,bool commit);
+float3 keepClear(float3 p,float3 target,float3 separation,ClothSupport s,float radius,float3 prior,float3 anchor);
 groupshared float4 P[32768/16];
-void membrane(Row row,float4 fabric,float limit){
+void membrane(Row row,float4 fabric,float limit,uint indices,bool balance){
     if(limit>0&&broken(uint(row.v.w)))return;
     uint3 id=row.ids.xyz;
     float3 w=float3(P[id.x].w,P[id.y].w,P[id.z].w);
+    uint face=uint(row.v.w);
+    float4 lambda=0;
+    if(balance)lambda=tensionH[face];
+    float3 x[3],start[3];
+    [unroll]for(uint k=0;k<3;k++){
+        float3 q=P[id[k]].xyz;
+        if(balance)q=trialPoint(batches[indices+id[k]],q,false);
+        x[k]=start[k]=q;
+    }
     // A separate circumferential tape works only in extension. A folded
     // casing alone has the ordinary fabric tensor in both directions.
     if((row.ids.w&0x80000000u)!=0){
-        float3 u=(P[id.y].xyz-P[id.x].xyz)*row.u.y+(P[id.z].xyz-P[id.x].xyz)*row.u.z;
+        float3 u=(x[1]-x[0])*row.u.y+(x[2]-x[0])*row.u.z;
         float l=length(u);
-        if(l>1){
+        if(l>0&&(l>1||lambda.w<0)){
             float alphaTape=row.u.w/(extentH.z*extentH.z*fabric.x*control.w);
-            float3 dl=((1-l)/(dot(w,row.u.xyz*row.u.xyz)+alphaTape))*(u/l);
-            [unroll]for(uint q=0;q<3;q++)P[id[q]].xyz+=w[q]*row.u[q]*dl;
+            // Only the total multiplier is unilateral. Release tension
+            // that the new support configuration no longer requires.
+            float dl=min(-lambda.w,(1-l-alphaTape*lambda.w)/(dot(w,row.u.xyz*row.u.xyz)+alphaTape));
+            lambda.w+=dl;
+            [unroll]for(uint q=0;q<3;q++)x[q]+=w[q]*row.u[q]*dl*(u/l);
         }
     }
     float mix=fabric.y/fabric.x;
@@ -21,10 +42,10 @@ void membrane(Row row,float4 fabric,float limit){
     // one, also for a mould with zero compliance. In particular a stretched
     // triangle must not reuse the shear Jacobian from before the length solve.
     [unroll]for(uint mode=0;mode<3;mode++){
-        float3 a=P[id.x].xyz,b=P[id.y].xyz,c=P[id.z].xyz;
+        float3 a=x[0],b=x[1],c=x[2];
         float3 u=(b-a)*row.u.y+(c-a)*row.u.z,v=(b-a)*row.v.y+(c-a)*row.v.z;
         float lu=length(u),lv=length(v);
-        if(lu==0||lv==0)return;
+        if(lu==0||lv==0)break;
         float3 du=u/lu,dv=v/lv;
         float error=mode==0?lu-1+mix*(lv-1):mode==1?lv-1:dot(u,v);
         float3 g[3];
@@ -35,8 +56,17 @@ void membrane(Row row,float4 fabric,float limit){
             denom+=w[k]*dot(g[k],g[k]);
         }
         if(denom>0){
-            [unroll]for(uint j=0;j<3;j++)P[id[j]].xyz-=w[j]*g[j]*(error/denom);
+            float dl=-(error+alpha[mode]*lambda[mode])/denom;
+            lambda[mode]+=dl;
+            [unroll]for(uint j=0;j<3;j++)x[j]+=w[j]*g[j]*dl;
         }
+    }
+    if(!balance)tensionH[face]=lambda;
+    [unroll]for(uint j=0;j<3;j++){
+        // Store just the elastic increment. Each neighbouring block sees
+        // it through the contact law, never as another contact impulse.
+        if(balance)P[id[j]].xyz+=x[j]-start[j];
+        else P[id[j]].xyz=x[j];
     }
 }
 void fold(Row row,float limit){
@@ -72,7 +102,7 @@ void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
     }
     GroupMemoryBarrierWithGroupSync();
     [loop]for(uint c=begin;c<middle;c++){
-        for(uint r=batches[c]+j;r<batches[c+1];r+=256)membrane(rows[r],fabric,limit);
+        for(uint r=batches[c]+j;r<batches[c+1];r+=256)membrane(rows[r],fabric,limit,indices,false);
         GroupMemoryBarrierWithGroupSync();
     }
     [loop]for(uint colour=middle;colour<end;colour++){
@@ -100,7 +130,10 @@ void clothContacts(uint i,Particle a,float3 x,inout Contacts hits){
     uint n=fabricH.y;
     uint start=adjacency[n+1+i],end=adjacency[n+2+i];
     bool share=start<end&&fabricH.w>patchHeader;
-    float3 lo=min(a.p,x)-a.radius,hi=max(a.p,x)+a.radius;
+    // Retain near planes out to one material thickness in this same
+    // traversal. A negative depth applies no pressure until the gap closes.
+    hits.skin.depth=hits.glove.depth=-a.radius;
+    float3 lo=min(a.p,x)-2*a.radius,hi=max(a.p,x)+2*a.radius;
     float3 patchLo=x,patchHi=x;
     float pad=a.radius;
     if(share){
@@ -143,25 +176,41 @@ void clothContacts(uint i,Particle a,float3 x,inout Contacts hits){
         }
     }
 }
+// Evaluate a total reaction from the same free prediction every time.
+// The reference for sliding stays at the start of the frame.
+float3 contactPoint(Particle a,ClothSupport s,float3 trial,out Lambda skin,out Lambda hand,out Lambda ground){
+    skin=(Lambda)0;hand=(Lambda)0;ground=(Lambda)0;
+    float3 p=trial;
+    support(p,a.old,s.predicted,0,a.w,s.skin,skin);
+    support(p,a.old,s.predicted,0,a.w,s.glove,hand);
+    Hit slab=floorHit(p,a.radius);
+    support(p,a.old,p,0,a.w,slab,ground);
+    return p;
+}
+float3 contactTravel(Particle a,ClothSupport s,float3 p,inout Lambda skin,inout Lambda hand,inout Lambda ground){
+    float3 travel=p-a.old;
+    inelastic(travel,s.skin,a.w,skin);inelastic(travel,s.glove,a.w,hand);
+    inelastic(travel,floorHit(p,a.radius),a.w,ground);
+    return travel;
+}
 [numthreads(64,1,1)]
 void TextileContact(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
-    if(detached(i)){cloth[i].v=0;return;}
     Particle a=cloth[i];
+    ClothSupport s=(ClothSupport)0;
+    s.predicted=a.p;
+    if(detached(i)){textileHit[i]=s;cloth[i].v=0;return;}
     float h=extentH.z;
-    float3 x=a.p+h*a.v,p=x;
+    float3 x=a.p+h*a.v;
     Contacts hits=(Contacts)0;
     clothContacts(i,a,x,hits);
-    Lambda skin=(Lambda)0,hand=(Lambda)0,ground=(Lambda)0;
-    support(p,a.p,x,0,a.w,hits.skin,skin);
-    support(p,a.p,x,0,a.w,hits.glove,hand);
-    Hit slab=floorHit(p,a.radius);
-    support(p,a.p,p,0,a.w,slab,ground);
-    float3 travel=p-a.p;
-    inelastic(travel,hits.skin,a.w,skin);inelastic(travel,hits.glove,a.w,hand);
-    inelastic(travel,slab,a.w,ground);
-    transmit(hits.skin,skin,h,9);transmit(hits.glove,hand,h,10);
-    // Static dressing has no incoming momentum. Only final equilibrium is kept.
+    s.predicted=x;s.skin=hits.skin;s.glove=hits.glove;
+    textileHit[i]=s;
+    Lambda skin,hand,ground;
+    float3 p=contactPoint(a,s,x,skin,hand,ground);
+    float3 travel=contactTravel(a,s,p,skin,hand,ground);
+    // Provisional geometry and physical motion for the swept mesh. The
+    // final solve below is the only one allowed to transmit to the body.
     a.v=clothTree.z?0:travel/h;
     a.p=p;cloth[i]=a;
 }
@@ -263,7 +312,14 @@ void TextileLift(uint i:SV_DispatchThreadID){
     }
     // Non-penetration drift correction. Actual momentum transfer is
     // already handled by TextileContact. Do not inject a launch velocity.
-    cloth[i].p+=dp;
+    if(!any(dp))return;
+    Particle a=cloth[i];
+    float3 target=a.p+dp;
+    if(extentH.z>0){
+        target=keepClear(a.p,target,dp,textileHit[i],a.radius,0,a.p);
+        textileHit[i].lift=target-a.p;
+    }
+    cloth[i].p=target;
 }
 // One frozen contact per vertex, beyond the three guide contact arrays.
 // Finish counting all textile and fibre contacts before splitting masses.
@@ -297,34 +353,95 @@ void TextileResolve(uint i:SV_DispatchThreadID){
         transmit(hit,impact,dt,11);
         addForce(bases.w+i,loadVector(hit,impact)/dt);
     }
-    // ApplyLoads integrates the impulse once. Distribute only the residual
-    // overlap here, symmetrically, without changing either side's velocity.
-    if(pressure>impact.normal){
-        float3 repair=(pressure-impact.normal)*hit.n;
-        addForce(repairSlot(i),repair);
-        [unroll]for(uint j=0;j<3;j++)
-            addForce(repairSlot(hit.ids[j]-bases.w),-hit.bary[j]*repair);
+    // Record the normal clearance as a target relative to the frozen
+    // position. The impulse may already have supplied all of this travel.
+    float3 separation=pressure*hit.n;
+    addForce(repairSlot(i),separation);
+    [unroll]for(uint j=0;j<3;j++)
+        if(hit.bary[j]>0)addForce(repairSlot(hit.ids[j]-bases.w),-hit.bary[j]*separation);
+}
+// Limit a geometric separation to the room still available on each
+// support plane. A compliant support keeps its already accepted depth.
+float roomFor(float3 p,float3 dx,float3 predicted,Hit hit){
+    float inward=-dot(dx,hit.n);
+    if(inward<=0)return 1;
+    return saturate((dot(p-predicted,hit.n)-hit.depth)/inward);
+}
+float3 keepClear(float3 p,float3 target,float3 separation,ClothSupport s,float radius,float3 prior,float3 anchor){
+    float d=dot(separation,separation);
+    if(d<=0)return p;
+    float gap=dot(target-p,separation);
+    if(gap<=0)return p;
+    float3 step=separation*(gap/d);
+    float fraction=min(roomFor(p,step,s.predicted,s.skin),roomFor(p,step,s.predicted,s.glove));
+    float inward=-dot(step,prior);
+    if(inward>0)fraction=min(fraction,saturate(dot(p-anchor,prior)/inward));
+    if(step.y<0)fraction=min(fraction,saturate((p.y-floorH(p)-radius)/(-step.y)));
+    return p+fraction*step;
+}
+// Eliminate contact from each trial position before evaluating strain.
+// Repeated reads have no side effects. Only the accepted point transmits
+// a load; the geometric gaps never appear in the velocity difference.
+float3 trialPoint(uint i,float3 delta,bool commit){
+    Particle a=cloth[i];
+    float h=extentH.z;
+    float3 motion=h*a.w*forceAt(bases.w+i);
+    float3 separation=a.w*forceAt(repairSlot(i));
+    if(!commit&&!any(delta)&&!any(motion)&&!any(separation))return a.p;
+    ClothSupport s=textileHit[i];
+    Lambda skin,hand,ground;
+    float3 p=contactPoint(a,s,s.predicted+delta+motion,skin,hand,ground);
+    float3 result=keepClear(p,a.p,s.lift,s,a.radius,0,a.p);
+    result=keepClear(result,a.p+separation,separation,s,a.radius,s.lift,a.p);
+    if(commit){
+        float3 travel=contactTravel(a,s,p,skin,hand,ground);
+        if(!clothTree.z){
+            transmit(s.skin,skin,h,9);
+            transmit(s.glove,hand,h,10);
+        }
+        a.p=result;a.v=clothTree.z?0:travel/h;
+        // The last particle word is used for inverse mass only on skin.
+        // On cloth it carries the signed skin load for the existing readback.
+        a.contactInv=clothTree.z?0:(skin.sliding?-skin.normal:skin.normal);
+        cloth[i]=a;
     }
+    return result;
+}
+// Reverse the colour order to carry the effect of loaded neighbours back
+// through the membrane. P.xyz holds elastic increments, not positions.
+// Gravity, bending, collision detection and time integration are not repeated.
+[numthreads(256,1,1)]
+void TextileBalance(uint group:SV_GroupID,uint j:SV_GroupIndex){
+    uint header=6*(layerH+group);
+    uint begin=batches[header],middle=batches[header+1];
+    uint indices=batches[header+3],n=batches[header+4],part=batches[header+5];
+    float4 fabric=part?bottomTensor:tensor;
+    for(uint i=j;i<n;i+=256){
+        uint k=batches[indices+i];
+        P[i]=float4(textileHit[k].delta,cloth[k].w);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    [loop]for(uint c=middle;c>begin;c--){
+        for(uint r=batches[c-1]+j;r<batches[c];r+=256)membrane(rows[r],fabric,failure[part],indices,true);
+        GroupMemoryBarrierWithGroupSync();
+    }
+    for(uint i=j;i<n;i+=256)textileHit[batches[indices+i]].delta=P[i].xyz;
+}
+[numthreads(64,1,1)]
+void TextileCommit(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y||detached(i))return;
+    trialPoint(i,textileHit[i].delta,true);
 }
 [numthreads(64,1,1)]
 void ApplyLoads(uint i:SV_DispatchThreadID){
-    if(i>=bases.w+fabricH.y)return;
-    float dt=extentH.z;
+    if(i>=bases.w)return;
     float3 impulse=forceAt(i);
-    if(i<bases.w){
-        Particle b=body[i];
-        b.v+=b.w*impulse;
-        b.p+=dt*b.w*impulse;
-        b.old=posed(i)+b.p;
-        body[i]=b;
-        skinH[skinIndex(i)].p=b.old-positionH.xyz;
-    }else{
-        uint j=i-bases.w;
-        Particle a=cloth[j];
-        a.v+=a.w*impulse;
-        a.p+=a.w*(dt*impulse+forceAt(repairSlot(j)));
-        cloth[j]=a;
-    }
+    Particle b=body[i];
+    b.v+=b.w*impulse;
+    b.p+=extentH.z*b.w*impulse;
+    b.old=posed(i)+b.p;
+    body[i]=b;
+    skinH[skinIndex(i)].p=b.old-positionH.xyz;
 }
 [numthreads(64,1,1)]
 void TextileNormals(uint i:SV_DispatchThreadID){
