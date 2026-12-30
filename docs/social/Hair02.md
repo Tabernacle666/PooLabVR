@@ -9,7 +9,7 @@ Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | 66 598, 73 384 ou 80 170 fibres, mêmes guides | Court, référence ou long. La coupe conserve la direction brossée |
-| Tenue et souffle | Cotton Legacy, Brume, Galbe, Riviera, Opale, Minuit et Tennis | Silence et dix profils audio. **Profil 2 au départ** |
+| Tenue et souffle | Brume, Galbe, Riviera, Opale, Minuit, Tennis et Noël (au départ) | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -34,26 +34,27 @@ Comparer d'abord la raie, les tempes, les contours des oreilles et la nuque à d
 
 ## Tenues
 
-Cotton Legacy conserve sa surface peinte. Chaque cran suivant correspond à une nouvelle coupe. La seconde colonne compte la membrane XPBD. La troisième inclut la doublure géométrique et les tranches aux bords libres.
+Chaque cran correspond à une coupe physique. La seconde colonne compte la membrane XPBD. La troisième inclut la doublure géométrique et les tranches aux bords libres.
 
 | Tenue | Triangles physiques | Triangles affichés | Construction |
 |---|---:|---:|---|
 | Brume | 4 216 | 9 064 | Brassière souple en maille et culotte |
 | Galbe | 6 272 | 13 288 | Bonnets moulés à trois couches, pont, dos et bretelles extensibles |
-| Riviera | 6 128 | 12 928 | Camisole et short en denim, ceinture de 23 pouces et bassin de 29 pouces |
+| Riviera | 2 352 | 5 160 | Camisole et short en denim, bassin de 29 pouces, grille de coupe du short au pouce |
 | Opale | 6 696 | 13 808 | Robe cocktail fermée |
 | Minuit | 8 600 | 17 740 | Robe longue évasée, fente de 22 pouces avec deux bords libres |
 | Tennis | 11 216 | 23 456 | Débardeur ivoire, jupe verte à 20 plis et short intérieur indépendant |
+| Noël | 5 552 | 11 728 | Caraco court à décolleté en V, short taille haute, maille brossée à flocons |
 
 La jupe Tennis et les culottes de Brume, Galbe, Opale et Minuit reçoivent le même tour élastique de 14 pouces au repos. La ceinture de tennis garde sa largeur de 1,5 pouce. Le ruban travaille en extension. Le réglage `elasticTapeCompliance` multiplie sa souplesse par rapport à celle du tissu. L’enveloppe du modèle de 1,6002 m mesure environ 15 pouces au creux de la taille et 28 au bassin. Elle positionne la ceinture au départ. Aucune épingle ne la retient ensuite.
 
-Les panneaux des culottes conservent leur hauteur au repos de 4 ou 5 pouces et le même gousset. Leur découpage en 24 rangées vise un pas d’un demi-pouce pour une hauteur portée nominale de 12 pouces. La maille `stretch` garde le module circonférentiel du tricot. Le module vertical et celui du cisaillement sont divisés par le carré du rapport entre hauteur portée et hauteur au repos. Ce choix de confection reste à étalonner. Les shorts de Riviera et de Tennis conservent leurs ceintures.
+Les panneaux des culottes conservent leur hauteur au repos de 4 ou 5 pouces et le même gousset. Leur découpage en 24 rangées vise un pas d’un demi-pouce pour une hauteur portée nominale de 12 pouces. La maille `stretch` garde le module circonférentiel du tricot. Le module vertical et celui du cisaillement sont divisés par le carré du rapport entre hauteur portée et hauteur au repos. Ce choix de confection reste à étalonner. Les ceintures des shorts de Riviera et de Tennis sont mesurées au-dessus des hanches à leur propre hauteur.
 
 Les repères d’enfilage excluent les triangles des bras et des mains. Les plis démarrent dans l’espace libre entre le tronc et les bras. Les bretelles partent au-dessus de l’épaule. Le contact d’une main extérieure peut ensuite repousser une face vers l’intérieur, tandis qu’une hanche la pousse vers l’extérieur.
 
 Les deux robes gardent huit panneaux, une taille plus cintrée et moins d’ampleur au bas. La grille passe du demi-pouce au pouce sous la taille en conservant les bords de l’ourlet et la pointe de la fente. La robe seule compte 4 032 triangles pour Opale et 5 936 pour Minuit. À un pas de 1/72 s, le calcul de fréquence du patron donne 29 sous-pas dans les deux cas. Ce chiffre ne mesure pas le temps GPU.
 
-Les dimensions de confection de `tools/social/patterns.py` sont indépendantes de Lara. Seul l’enfilage utilise son corps. Après la pose, la gravité, les tensions et les contacts agissent librement. Le canal 23 du squelette répartit le mouvement de la poitrine sur la peau, indépendamment de la tenue. Le maintien obtenu et les traversées en mouvement restent à évaluer en VR.
+À la fabrication, `dress.py` coupe les triangles du corps au niveau de chaque bande. Le périmètre de l’enveloppe convexe exclut les bras. Le rapport entre le ruban Tennis de 35,56 cm et la taille naturelle de Lara (environ 37,78 cm) donne la réduction commune des bandes et ceintures au repos. Les plis de jupe, les bonnets et les panneaux des robes gardent leurs coupes. Le pyjama Noël utilise aussi les sections du buste, des hanches et du bassin, la distance taille-entrejambe et le trajet des bretelles sur les épaules. Les motifs sont calculés au chargement. Après la pose, la gravité, les tensions et les contacts agissent librement. Le canal 23 du squelette répartit le mouvement de la poitrine sur la peau, indépendamment de la tenue. Le maintien obtenu et les traversées en mouvement restent à évaluer en VR.
 
 La membrane utilise les déformations par triangle de [Baraff et Witkin](https://publications.ri.cmu.edu/large-steps-in-cloth-simulation) avec [XPBD](https://mmacklin.com/xpbd.pdf) sur GPU. Les groupes de calcul partagent les particules de couture. Les coefficients de [Wang et coll.](https://graphics.berkeley.edu/papers/Wang-DDE-2011-08/material_parameters.pdf) servent de substituts. Les épaisseurs de patron par couche sont de 0,65 mm pour la maille, 0,55 pour les bonnets, 1,12 pour le denim et 0,30 pour le satin. La coque a deux faces et des tranches. Les contacts utilisent sa demi-épaisseur. Les contacts sommet-face ne garantissent pas l’absence de traversée entre deux instants.
 
@@ -89,7 +90,7 @@ La rotation du pied de 0,55 rad reste celle de Social. La montée de cheville vi
 
 Le squelette fournit la pose du torse et la respiration. La passe GPU `ChestMotion` utilise deux masses mobiles en trois dimensions. Elles sont estimées à partir de la masse du modèle répartie sur la surface et pondérée par le canal 23. La distance latérale moyenne des points concernés définit la transition entre les côtés. Cette répartition ne mesure pas le volume anatomique.
 
-La gravité agit avec ou sans tenue. Les deux centres suivent le déplacement des points animés avec inertie et amortissement critique. La pulsation du saut est réutilisée pour les trois axes, y compris en marche et en ragdoll. Le changement de tenue ne réinitialise pas cette réponse. Le tissu exerce ses efforts par les contacts existants. La part commune des impulsions est appliquée au pas suivant et la part locale déforme la peau. Aucune bretelle n’est attachée au corps. Cotton Legacy suit la peau sans contribuer à sa masse.
+La gravité agit avec ou sans tenue. Les deux centres suivent le déplacement des points animés avec inertie et amortissement critique. La pulsation du saut est réutilisée pour les trois axes, y compris en marche et en ragdoll. Le changement de tenue ne réinitialise pas cette réponse. Le tissu exerce ses efforts par les contacts existants. La part commune des impulsions est appliquée au pas suivant et la part locale déforme la peau. Aucune bretelle n’est attachée au corps.
 
 La réponse verticale isolée du saut reste dans le calcul hors jeu. Le champ de capture `chestOffset` a été retiré car il décrivait uniquement cette réponse. Le tableau ne mesure pas le nouveau mouvement en jeu.
 

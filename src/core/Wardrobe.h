@@ -15,15 +15,16 @@ struct Look {
     const char* label;
     const char* id;
     uint32_t color[2];
+    bool nordic=false;
 };
 inline constexpr Look looks[]={
-    {"COTTON LEGACY","cotton_legacy",{}},
     {"BRUME","brume",{0xd1b7a9,0xd1b7a9}},
     {"GALBE","galbe",{0x653349,0x422236}},
     {"RIVIERA","riviera",{0xf2e5c6,0x374f70}},
     {"OPALE","opale",{0x26847e,0x244746}},
     {"MINUIT","minuit",{0x321d4c,0x271929}},
-    {"TENNIS","tennis",{0xfff9e9,0x15533d}}
+    {"TENNIS","tennis",{0xfff9e9,0x15533d}},
+    {"NOEL","noel",{0xffffff,0xffffff},true}
 };
 struct Swatch {
     std::string name;
@@ -62,7 +63,7 @@ struct Outfit {
     std::vector<MaterialRow> rows;
 };
 struct Wardrobe {
-    std::array<Outfit,std::size(looks)-1> outfits;
+    std::array<Outfit,std::size(looks)> outfits;
     void load(std::istream& file,const std::array<unsigned,3>& sizes){
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.xpbd");};
         auto read=[&](void* p,size_t n){check(bool(file.read(static_cast<char*>(p),std::streamsize(n))));};

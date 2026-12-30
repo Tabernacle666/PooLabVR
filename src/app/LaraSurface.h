@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 namespace OASIS::Social::Review {
-enum Fabric { Skin, Knit, Strand, Iris, Denim, Satin, Plain };
+enum Fabric { Skin, Knit, Strand, Iris, Denim, Satin, Nordic, Plain };
 // Linear detail maps. Coordinates use the undeformed reference sample of each part.
 struct Surfaces {
     uint32_t maps[Plain][2]{};
@@ -22,6 +22,7 @@ struct Surfaces {
             case Skin:return .11f*r+.034f*grain;
             case Denim:return (std::cos(u+3*v)+r)/4; // 3:1 twill
             case Satin:return (std::sin(4*u+v)+r)/8; // 4:1 float
+            case Nordic:return .08f*std::sin(u+std::cos(v))+.12f*r+.06f*grain;
             case Knit:{
                 float loop=u+.98f*std::cos(v)+.16f*std::sin(.25f*v);
                 return .21f*std::sin(loop)+.068f*std::cos(2*v-loop)+.046f*std::sin(3*loop+v)+.068f*r+.025f*grain;
@@ -52,6 +53,21 @@ struct Surfaces {
                     float warm=std::clamp((.32f-r)*5.f,0.f,1.f);
                     auto mix=[&](float a0,float a1){return channel(a0*(1-white)+a1*white);};
                     t.bytes.insert(t.bytes.end(),{mix(.005f+k*(.19f+.11f*warm),.78f),mix(.003f+k*.082f,.72f),mix(.003f+k*.027f,.67f),channel(1)});
+                }else if(kind==Nordic&&!normal){
+                    // One knitted repeat. The snowflake and diamond borders
+                    // share the brushed yarn noise and the normal map's grain.
+                    int i=std::abs(int(x/8)-32),j=std::abs(int(y/8)-32);
+                    int a=std::max(i,j),b=std::min(i,j);
+                    bool flake=(a<=15&&(b==0||a==b||a+b==12||
+                               (a>=9&&a-b==8)||(a==10&&b>=6)));
+                    bool dot=std::abs(i-21)+std::abs(j-9)<=1;
+                    int diamond=std::abs(int((x/8+8)%16)-8)+std::abs(j-25);
+                    bool ivory=flake||dot||diamond==4||diamond==0||j==19||j==31;
+                    XMFLOAT3 dye=ivory?XMFLOAT3{1.f,.88f,.67f}:
+                                  j>19?XMFLOAT3{.012f,.112f,.075f}:XMFLOAT3{.51f,.018f,.039f};
+                    float wool=.87f+height(x,y)*.5f+noise(x/8,y/8)*.12f;
+                    t.bytes.insert(t.bytes.end(),{channel(wool*dye.x),channel(wool*dye.y),
+                                                 channel(wool*dye.z),channel(1)});
                 }else if(normal){
                     float a=height(x-1,y)-height(x+1,y),b=height(x,y-1)-height(x,y+1);
                     float d=.5f/std::sqrt(1+a*a+b*b);
@@ -69,9 +85,9 @@ struct Surfaces {
         }
         return t;
     }
-    int textile(SceneData& scene,AssetMaterial& m,const std::string& name){
-        int kind=name=="denim"?Denim:name=="satin"?Satin:Knit;
-        m.colorRoughness.w=kind==Satin?.34f:.8f;
+    int textile(SceneData& scene,AssetMaterial& m,const std::string& name,bool nordic){
+        int kind=nordic?Nordic:name=="denim"?Denim:name=="satin"?Satin:Knit;
+        m.colorRoughness.w=kind==Satin?.34f:kind==Nordic?.94f:.8f;
         m.unlit=63;
         bind(scene,m,kind);
         return kind;
@@ -104,6 +120,7 @@ struct Surfaces {
             m.albedo=maps[k][0]-1;m.normal=maps[k][1]-1;m.normalScale=k==Skin?.53f:k==Strand?.59f:.93f;if(k==Iris)m.normal=Invalid;
     }
     static XMFLOAT2 uv(int k,XMFLOAT3 p){
+        if(k==Nordic)return {8.f*std::atan2(p.x,-p.z)/6.28318531f+.5f,p.y*10.f+.5f};
         if(k==Iris)return {.5f+(std::abs(p.x)-.031f)*29.f,.5f+(p.y-1.69385f)*29.f};
         float f=k==Skin?5.f:k==Strand?15.f:(k==Knit||k==Denim||k==Satin)?9.f:6.f;
         return {f*(p.x+.63f*p.z),f*(p.y-.38f*p.z)};

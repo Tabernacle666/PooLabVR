@@ -67,6 +67,15 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         uint8_t color[4];read(color,4);
         const auto nv=word(),ni=word();
         check(nv && nv<=65535 && ni && ni<=600000 && ni%3==0);
+        // Skip the embedded skinned outfits in both streams before allocating
+        // mesh, material or skin data. All wearable layers now come from XPD2.
+        if(kit){
+            uint32_t count;take(&count,4);check(count==nv);
+            rig.ignore(std::streamsize(nv)*8);
+            file.ignore(std::streamsize(ni)*2+std::streamsize(nv)*9*(group==1?9:1));
+            check(bool(file)&&bool(rig));
+            continue;
+        }
         std::vector<uint16_t> idx(ni);read(idx.data(),ni*2);
         for(auto i:idx)check(i<nv);
         parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),group,kit});
@@ -88,25 +97,19 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         const auto first=m.vertices.size();
         const auto rgb=(unsigned(color[0])<<16)|(unsigned(color[1])<<8)|color[2];
         bool retired=false;
-        if(!group&&!kit){
+        if(!group){
             retired=(rgb==0x301911&&(nv==28226||nv==52480||nv==54388||nv==5040))||
                     (rgb==0x1d100e&&(nv==13504||nv==376||nv==1216))||
                     (rgb==0x532e1d&&(nv==8928||nv==8736))||nv==34428;
         }
         const unsigned boneStart=group==3?unsigned(channels):0u;
-        // Older C17A packs include two obsolete skins. Skip, never instantiate.
-        if(kit==2){
-            parts.pop_back();
-            file.ignore(std::streamsize(nv)*9*(group==1?9:1));
-            continue;
-        }
         s.materials.push_back(material);s.materialNames.emplace_back("Social / Lara 09");
         std::vector<unsigned char> data(nv*9);
         const unsigned samples=group==1?9u:group==2?21u:1u;
         if(retired)parts.pop_back();
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
-            if(!j&&!kit&&((retired&&(nv==28226||nv==54388))||rgb==0xb87956)){
+            if(!j&&((retired&&(nv==28226||nv==54388))||rgb==0xb87956)){
                 std::vector<Hair02::V> points(nv);
                 for(unsigned k=0;k<nv;k++){
                     int16_t v[3];std::memcpy(v,data.data()+9*k,6);
@@ -134,8 +137,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     }
                 }
             }
-            if(!j&&!retired&&((!kit&&group<3&&rgb==0xb87956)||(kit==1&&!group))){
-                auto& sites=kit?hair->followers:hair->chest[group];
+            if(!j&&!retired&&group<3&&rgb==0xb87956){
+                auto& sites=hair->chest[group];
                 for(unsigned k=0;k<nv;k++){
                     const auto& w=skin[k].weights;
                     const auto& joint=skin[k].joints;
@@ -143,13 +146,12 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                                     (joint.z==23?w.z:0)+(joint.w==23?w.w:0);
                     if(influence<=0)continue;
                     int16_t x;std::memcpy(&x,data.data()+9*k,sizeof x);
-                    if(kit)hair->followerMesh=unsigned(m.ranges.size());
-                    sites.push_back({kit?unsigned(first+k):k,x*metric/16000.f,influence});
+                    sites.push_back({k,x*metric/16000.f,influence});
                 }
             }
             // Include the eye meshes as well as the skin. Ignore the inside
             // of the mouth, old hairstyles, and clothing when enclosing the head.
-            if(!j&&!kit&&(rgb==0xe0dad0||((group==0||group==2)&&rgb==0xb87956))){
+            if(!j&&(rgb==0xe0dad0||((group==0||group==2)&&rgb==0xb87956))){
                 for(unsigned k=0;k<nv;k++){
                     if(rgb!=0xe0dad0&&skin[k].joints.x!=3)continue;
                     int16_t v[3];std::memcpy(v,data.data()+9*k,6);
@@ -192,7 +194,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     std::ifstream settings(materialPath);
     nlohmann::json tuning;
     if(settings)settings>>tuning;
-    unsigned layer=1;
+    unsigned layer=0;
     for(auto& outfit:hair->wardrobe.outfits){
         outfit.frequency=0;
         if(!tuning.is_null()){
@@ -224,7 +226,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,layer});
             AssetMaterial material{};
             material.doubleSided=1;
-            int fabric=surfaces.textile(s,material,swatch.name);
+            int fabric=surfaces.textile(s,material,swatch.name,look.nordic);
             auto channel=[&](unsigned bit){return std::pow(float((look.color[part]>>bit)&255)/255.f,2.2f);};
             material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
             s.materials.push_back(material);s.materialNames.emplace_back(look.label);
@@ -238,6 +240,11 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     auto a=outfit.vertices[outfit.indices[3*i+j%3]].start;
                     Vertex v{};v.position={a[0],a[1],a[2]};
                     v.normal={0,1,0};v.uv=Surfaces::uv(fabric,v.position);
+                    // Unwrap the back seam in the reference pose, once on import.
+                    if(fabric==Nordic&&j){
+                        float delta=v.uv.x-m.vertices[first].uv.x;
+                        v.uv.x-=8.f*std::round(delta/8.f);
+                    }
                     m.vertices.push_back(v);m.skin.emplace_back();
                 }
                 for(unsigned k:{0u,1u,2u,3u,5u,4u})m.indices.push_back(first+k);
@@ -267,7 +274,7 @@ struct Controls {
     unsigned mouth=0,locked=0;
     int brow=0;
     bool limits=true;
-    unsigned look=0;
+    unsigned look=unsigned(std::size(Hair02::looks)-1);
     bool visible(unsigned layer)const{
         return layer==0||layer==look+1;
     }

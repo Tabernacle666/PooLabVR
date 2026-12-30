@@ -16,7 +16,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
         Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, tenue / souffle (2), bouche / sourcils, vent / pluie, pose / limites.'
-        Write-Host 'Tenue | Cotton Legacy / Brume / Galbe / Riviera / Opale / Minuit / Tennis. Croix G-D pour changer de coupe.'
+        Write-Host 'Tenue | Brume / Galbe / Riviera / Opale / Minuit / Tennis / Noel (depart). Croix G-D pour changer de coupe.'
         Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette analogique pour contact et pince, poignee pour saisir et relacher.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode

@@ -1,6 +1,7 @@
-"""Bake stock patterns and initial donning maps. Python + NumPy + SciPy, offline only."""
+"""Bake measured patterns and initial donning maps. Python + NumPy + SciPy, offline only."""
 import sys
 from functools import lru_cache
+from scipy.optimize import minimize_scalar
 from scipy.spatial import ConvexHull, cKDTree
 from patterns import cut, styles, shell, pitch, inch
 from pathlib import Path
@@ -57,6 +58,28 @@ class Fitting:
         self.waist=min(np.arange(self.crotch,self.apex,pitch/2),
                        key=lambda h: np.linalg.norm(np.diff(self.contour(h)[0],axis=0),axis=1).sum())
 
+        # At a band, measure the tape on the actual triangle section. The
+        # broader envelope below is only for dressing without intersections.
+        a=self.faces.reshape(-1,3)
+        b=np.roll(self.faces,-1,axis=1).reshape(-1,3)
+        up=a[:,1]<b[:,1]
+        self.edges=a[up],b[up]
+        self.natural=minimize_scalar(self.tour, bounds=(self.waist-pitch,self.waist+pitch),
+                                     method="bounded").x
+        # Use the established 14-inch tennis tape as the source of negative ease.
+        self.ease=14/self.tour(self.natural)
+
+    @lru_cache(None)
+    def tour(self,y):
+        a,b=self.edges
+        mask=(a[:,1]<=y)&(b[:,1]>y)
+        a,b=a[mask],b[mask]
+        p=a+(b-a)*((y-a[:,1])/(b[:,1]-a[:,1]))[:,None]
+        return ConvexHull(p[:,[0,2]]).area/inch  # Qhull 2D area is perimeter
+
+    def relaxed(self,y):
+        return self.tour(y)*self.ease
+
     @lru_cache(None)
     def contour(self,y):
         p=self.skin[abs(self.skin[:,1]-y)<=pitch/2][:,[0,2]]
@@ -94,6 +117,22 @@ class Fitting:
             outside=(a@n).min()
             if outside>inside:result.append((n,(inside+outside)/2))
         return result
+
+    def shoulder_path(self,front,back):
+        x0,ya,za=front
+        x1,yb,zb=back
+        # Cover the full path from the front to the back attachment.
+        # Leave half a drafting cell of free fall on the outer hull.
+        x=self.shoulder[:,0]
+        s=self.shoulder[(x>=min(x0,x1)-pitch/2)&(x<=max(x0,x1)+pitch/2)
+                        &(self.shoulder[:,1]>=min(ya,yb))]
+        s=np.vstack([[ya,za],s[:,1:], [yb,zb]])
+        e=s[ConvexHull(s).vertices]
+        e=np.roll(e,-np.argmin(np.linalg.norm(e-[ya,za],axis=1)),axis=0)
+        end=np.argmin(np.linalg.norm(e-[yb,zb],axis=1))
+        if e[:end+1,0].max()<e[:,0].max():e=np.vstack([e[:1],e[:end-1:-1]])
+        else:e=e[:end+1]
+        return e
 
     def start(self,pattern):
         thickness=pattern.material.mm/1000
@@ -135,7 +174,7 @@ class Fitting:
                     t,f,level,last=args
                     # Centre the cup/bandeau over the bust. The camisole hangs
                     # from the shoulders down to its own pattern length.
-                    y=self.apex+(f-level/2 if last!="tank" else f-level+3)*inch
+                    y=self.apex+(f-level/2 if last in ("soft","mould") else f-level+3)*inch
                 p,d,c=self.contour(y)
                 a=np.array([np.interp(t,d,axis) for axis in p.T])
                 # The envelope may bridge hollows in the body. The cloth is
@@ -145,17 +184,7 @@ class Fitting:
             elif which=='strap':
                 a,b,t=args
                 x0,ya,za=pts[a];x1,yb,zb=pts[b]
-                # Cover the full path from the front to the back attachment.
-                # Leave half a drafting cell of free fall on the outer hull.
-                x=self.shoulder[:,0]
-                s=self.shoulder[(x>=min(x0,x1)-pitch/2)&(x<=max(x0,x1)+pitch/2)
-                                &(self.shoulder[:,1]>=min(ya,yb))]
-                s=np.vstack([[ya,za],s[:,1:], [yb,zb]])
-                e=s[ConvexHull(s).vertices]
-                e=np.roll(e,-np.argmin(np.linalg.norm(e-[ya,za],axis=1)),axis=0)
-                end=np.argmin(np.linalg.norm(e-[yb,zb],axis=1))
-                if e[:end+1,0].max()<e[:,0].max():e=np.vstack([e[:1],e[:end-1:-1]])
-                else:e=e[:end+1]
+                e=self.shoulder_path(pts[a],pts[b])
                 d=np.cumsum(np.r_[0,np.linalg.norm(np.diff(e,axis=0),axis=1)])
                 y,z=[np.interp(t*d[-1],d,axis) for axis in e.T]
                 outward=unit(np.array([y,z])-np.array([min(ya,yb),(za+zb)/2]))
@@ -278,7 +307,7 @@ def bake(root):
         out.write(struct.pack('<4sI',b'XPD2',len(styles)))
         for style,name in enumerate(styles):
             for top in (True,False):
-                pattern=cut(style,top)
+                pattern=cut(style,top,fit)
                 mass,radius,rows,offsets,ns,hz=mechanics(pattern)
                 p=fit.start(pattern)
                 ids,local=fit.attach(p)

@@ -34,7 +34,7 @@ struct Hair02DX {
     bool initializedHair=false;
     float appliedLength=1;
     struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{};};
-    std::array<Garment,std::size(Hair02::looks)-1> kit;
+    std::array<Garment,std::size(Hair02::looks)> kit;
     unsigned previousLook=0,previousPose=~0u;
     std::vector<BufferPtr> destinations;
     bool pending=true;
@@ -172,7 +172,7 @@ struct Hair02DX {
         auto skin=Hair02::makePatches(*layout);
         auto sites=Hair02::makeChest(*layout,skin);
         if(!sites.empty()){
-            tissueCount=unsigned(sites.size()-layout->followers.size());
+            tissueCount=unsigned(sites.size());
             tissue=immutable(dev,sites);
             kernel(L"ChestMotion",chestMotion);
         }
@@ -221,8 +221,8 @@ struct Hair02DX {
         double k=1000./double(freq);
         if(log){
             auto& c=layout->hair.counts[s.level];
-            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u cotton=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u draw_ms=%.4f total_ms=%.4f\r\n",
-                s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,s.look,Hair02::looks[s.look].id,
+            std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u draw_ms=%.4f total_ms=%.4f\r\n",
+                s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,s.look?Hair02::looks[s.look-1].id:"none",
                 hits[12],hits[13],hits[14],
                 hits[0],hits[1],hits[8],hits[2],hits[3],hits[4],hits[9],hits[10],hits[11],
                 1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),1000.*std::bit_cast<float>(hits[7]),
@@ -313,7 +313,7 @@ struct Hair02DX {
         data.chestOmega=layout->chestOmega;
         data.chestDecay=std::exp(-data.chestOmega*data.extent.z);
         data.tissueCount=tissueCount;
-        data.siteCount=tissueCount+(look?0u:unsigned(layout->followers.size()));
+        data.siteCount=tissueCount;
         appliedLength=data.physics.x;
         previousParts=parts;lastTime=xr.input.time;
         copy(uniforms[slot].Get(),&data,sizeof data);

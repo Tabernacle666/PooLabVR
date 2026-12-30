@@ -83,7 +83,6 @@ namespace OASIS {
         auto deformationRevision=[&](uint32_t dynamicIndex){uint32_t mesh=dynamicMeshes[dynamicIndex];
             if(auto* model=Hair02::model.get()){
                 // Skinning must refresh the rest position before tissue displacement.
-                if(mesh==model->followerMesh)return uint64_t(frameNumber+1);
                 for(auto& r:model->body)if(mesh>=r.mesh&&mesh-r.mesh<r.variants)return uint64_t(frameNumber+1);
                 for(auto& look:model->wardrobe.outfits)if(mesh==look.mesh||mesh==look.mesh+1)return uint64_t(frameNumber+1);
             }

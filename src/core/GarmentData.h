@@ -42,7 +42,6 @@ inline std::vector<ChestPoint> makeChest(const Layout& avatar,std::vector<Patch>
         p.sharedWeight=s.left+s.right;
         p.sharedInverse=float(s.left*s.left/left+s.right*s.right/right);
     }
-    for(auto s:avatar.followers)add(s,s.vertex,0);
     return sites;
 }
 inline std::vector<Patch> makePatches(const Layout& avatar){
