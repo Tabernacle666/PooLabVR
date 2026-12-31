@@ -12,7 +12,7 @@ struct LaraPad {
     struct Event {
         Page page;
         int lr=0,ud=0;
-        bool show=false,mode=false,drop=false,jump=false,reset=false,wind=false,rain=false,telemetry=false;
+        bool show=false,mode=false,jump=false,reset=false,wind=false,rain=false,telemetry=false;
     };
     void disconnect(){previous=0;chord=false;}
     Event read(unsigned keys){
@@ -28,9 +28,7 @@ struct LaraPad {
         if(back){
             e.wind=(pressed&XINPUT_GAMEPAD_DPAD_LEFT)!=0;
             e.rain=(pressed&XINPUT_GAMEPAD_DPAD_RIGHT)!=0;
-            e.reset=(pressed&XINPUT_GAMEPAD_DPAD_DOWN)!=0;
             if(e.wind||e.rain){e.page=Page::Weather;e.show=true;}
-            if(e.reset){e.page=Page::Posture;e.show=true;}
         }else{
             if(released&XINPUT_GAMEPAD_BACK){
                 if(!chord){
@@ -44,10 +42,10 @@ struct LaraPad {
             e.ud=int(bool(pressed&XINPUT_GAMEPAD_DPAD_UP))-int(bool(pressed&XINPUT_GAMEPAD_DPAD_DOWN));
             e.show|=e.lr!=0||e.ud!=0;
         }
+        e.reset=(pressed&XINPUT_GAMEPAD_LEFT_THUMB)!=0;
         e.telemetry=(pressed&XINPUT_GAMEPAD_Y)!=0;
         e.jump=(pressed&XINPUT_GAMEPAD_A)!=0;
         e.mode=(pressed&XINPUT_GAMEPAD_START)!=0;
-        e.drop=(pressed&XINPUT_GAMEPAD_LEFT_THUMB)!=0;
         return e;
     }
     static int cycle(int value,int step,int count){return (value+step+count)%count;}

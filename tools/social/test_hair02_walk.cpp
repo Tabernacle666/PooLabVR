@@ -25,8 +25,11 @@ static void loadRig(const std::string& dir){
     };
     auto word=[&](std::ifstream& s){uint32_t u;read(s,&u,4);return u;};
     check(word(rig)==0x41373152u,"wrong rig");
-    for(auto& row:anchors)for(auto& a:row){
-        float p[3];read(rig,p,sizeof p);a=metric*Vec(p[0],p[1],p[2]);
+    for(auto& row:anchors){
+        for(auto& a:row){
+            float p[3];read(rig,p,sizeof p);a=metric*Vec(p[0],p[1],p[2]);
+        }
+        rig.ignore((rigBones-countBones)*3*sizeof(float));
     }
     for(auto ext:{".bin",".face"}){
         std::ifstream model(dir+"/Lara17"+ext,std::ios::binary);
@@ -59,28 +62,34 @@ static void loadRig(const std::string& dir){
 static void controls(){
     LaraPad pad;
     check(BreathSound{}.profile==2,"default breath");
-    for(auto key:{XINPUT_GAMEPAD_B,XINPUT_GAMEPAD_X,XINPUT_GAMEPAD_Y,
+    for(auto key:{XINPUT_GAMEPAD_B,XINPUT_GAMEPAD_X,
                   XINPUT_GAMEPAD_LEFT_SHOULDER,XINPUT_GAMEPAD_RIGHT_SHOULDER}){
         auto e=pad.read(key);
-        check(!e.show&&!e.mode&&!e.jump&&!e.drop,"reserved button");
+        check(!e.show&&!e.mode&&!e.jump&&!e.reset&&!e.telemetry,"reserved button");
         pad.read(0);
     }
     check(pad.read(XINPUT_GAMEPAD_A).jump&&!pad.read(XINPUT_GAMEPAD_A).jump,"jump edge");
     pad.read(0);
-    check(pad.read(XINPUT_GAMEPAD_START).mode,"start");
+    check(pad.read(XINPUT_GAMEPAD_START).mode&&!pad.read(XINPUT_GAMEPAD_START).mode,"start edge");
+    pad.read(0);
+    check(pad.read(XINPUT_GAMEPAD_Y).telemetry,"telemetry");
     pad.read(0);
     for(unsigned i=0;i<unsigned(LaraPad::Page::Count);++i){
         pad.read(XINPUT_GAMEPAD_BACK);
         auto change=pad.read(0);
         check(change.show&&unsigned(change.page)==(i+1)%unsigned(LaraPad::Page::Count),"page cycle");
+        check(pad.read(XINPUT_GAMEPAD_LEFT_THUMB).reset&&!pad.read(XINPUT_GAMEPAD_LEFT_THUMB).reset,"one reset per L3 press");
+        check(!pad.read(0).show&&pad.page==change.page,"L3 changed page");
         check(pad.read(XINPUT_GAMEPAD_DPAD_DOWN).ud==-1,"dpad down");
         pad.read(0);
-        check(pad.read(XINPUT_GAMEPAD_DPAD_RIGHT).lr==1,"dpad right");
+        check(pad.read(XINPUT_GAMEPAD_DPAD_RIGHT).lr==(pad.page==LaraPad::Page::Style?0:1),"dpad right");
         pad.read(0);
     }
     pad.read(XINPUT_GAMEPAD_BACK);
     check(pad.read(XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_DPAD_LEFT).wind,"weather shortcut");
-    check(!pad.read(0).show&&pad.page==LaraPad::Page::Hair,"shortcut changed page");
+    check(!pad.read(0).show&&pad.page==LaraPad::Page::Style,"shortcut changed page");
+    pad.read(XINPUT_GAMEPAD_BACK);
+    check(!pad.read(XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_DPAD_DOWN).reset,"Back must not reset Lara");
 }
 // Reproduce the one fitted parameter on the rig at the target display rate.
 // Bracket first, then bisect until there are no intervening float values.
@@ -173,7 +182,7 @@ int main(int argc,char** argv){
     play(20,23170,23170);
     check(walk.heading==0,"premature pivot");
     play(72,23170,23170);
-    check(walk.heading>0&&walk.toes>.99f,"missing toe pivot");
+    check(walk.heading<0&&walk.toes>.99f,"missing toe pivot");
     play(72,0,0);
     for(int stance=2;stance>=0;--stance){
         play(26,0,-32768);play(72,0,0);
@@ -189,7 +198,7 @@ int main(int argc,char** argv){
     play(20,-32767,0);
     check(walk.heading==yaw,"short glance turned");
     play(52,-32767,0);
-    check(walk.heading<yaw,"held turn did not engage");
+    check(walk.heading>yaw,"held turn did not engage");
     // A single press while prone must get all the way to a two-foot jump.
     Walk prone;
     prone.level=0;prone.stance=0;

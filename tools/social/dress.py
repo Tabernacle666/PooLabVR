@@ -255,11 +255,20 @@ def mechanics(pattern):
     return mass,radius,rows,offsets,len(stretch)
 
 
-def write_piece(out,fit,pattern,name,top):
+def write_piece(out,fit,pattern,name,top,*,outer=None):
     mass,radius,rows,offsets,ns=mechanics(pattern)
     p=np.asarray(pattern.dressed)
-    ids,local=fit.attach(p)
     faces=np.asarray(pattern.faces,dtype='<u4')
+    if outer is not None:
+        # An outer facing on the detailed surface adds its full caliper
+        # outwards. Keep the inside of the garment on the fitting surface.
+        a,b,c=p[faces].transpose(1,0,2)
+        normal=np.zeros_like(p)
+        area_normal=np.cross(b-a,c-a)
+        for column in faces.T:np.add.at(normal,column,area_normal)
+        p=p+unit(normal)*outer[:,None]/2
+        radius=radius+outer/2
+    ids,local=fit.attach(p)
     assert np.isfinite(local).all() and np.isfinite(p).all()
     out.write(struct.pack('<8s4f',pattern.material.name.encode(),*pattern.material.tensor))
     # Keep the per-piece layout. The old material clock is reserved.

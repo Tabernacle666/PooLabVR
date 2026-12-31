@@ -33,7 +33,7 @@ inline Labels describe(Panel p){
     case Page::Posture:
         return {"POSE",to_string(a+1),"LIMITES",b?"OUI":"NON"};
     case Page::Mode:
-        return {"LARA",a==2?"MARCHE":a==1?"FREEZE":"RAGDOLL","",""};
+        return {"LARA",a?"MARCHE":"FREEZE","",""};
     default:return {};
     }
 }

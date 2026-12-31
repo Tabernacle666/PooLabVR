@@ -396,6 +396,73 @@ def lower(fit,top,rails=detail,source=None):
     p.dressed[:len(placement.dressed)]=placement.dressed
     return p
 
+def finish_lower(p):
+    # Detail only. The cut, sewing lines and mechanical archive are shared
+    # with the previous fit. Use the same four weaves as the top.
+    n,m,gw,gl,rows=p.grid
+    rails=m-rows
+    xyz=np.asarray(p.dressed)
+    rings=np.arange(n*(m+1)).reshape(m+1,n)
+    gusset=np.asarray(p.faces[2*n*m:]).reshape(gl,gw,2,3)
+    facing=np.zeros(len(xyz))
+
+    def paint(quad,field,st):
+        for face,tri in ((2*quad,[0,1,2]),(2*quad+1,[0,2,3])):
+            p.texture[face]=atlas(field,np.asarray(st)[tri])
+            if field==tape:facing[p.faces[face]]=p.thickness
+
+    def stitches(path):
+        # Close a whole repeat at the join. Running distance follows the
+        # actual edge, including the arch and the return under the gusset.
+        d=np.r_[0,np.cumsum(np.linalg.norm(np.diff(xyz[path],axis=0),axis=1))]
+        return d*round(d[-1]*p.repeat)/d[-1]
+
+    def binding_strip(i,j,u):
+        a,b=u
+        v,w=j/rails,(j+1)/rails
+        paint(i,tape,[[a,v],[a,w],[b,w],[b,v]])
+
+    waist=stitches(np.r_[rings[-1],rings[-1,0]])
+    for i in range(n):
+        for j in range(rails):
+            binding_strip((rows+j)*n+i,j,waist[i:i+2])
+
+    for side in range(2):
+        start=side*n//2+gw//2
+        end=(side+1)*n//2-gw//2
+        # The two leg openings wind in opposite directions on the bridge.
+        back=gusset[:,0,1,1] if side else gusset[::-1,-1,0,0]
+        seam=stitches(np.r_[rings[0,start:end+1],back])
+        for i in range(end-start):
+            for j in range(rails):
+                binding_strip(j*n+start+i,j,seam[i:i+2])
+        under=seam[end-start:]
+        if not side:under=under[::-1]
+        for j in range(gl):
+            a,b=under[j:j+2]
+            for k in range(rails):
+                i=k if side else gw-1-k
+                v,w=k/rails,(k+1)/rails
+                if side:v,w=w,v
+                paint(n*m+j*gw+i,tape,[[a,v],[b,v],[b,w],[a,w]])
+
+    # A narrow stitched join frames each open diamond panel. Measure the
+    # yarn vertically from the waistband so the leg arch cannot squash it.
+    first,last=n//8,3*n//8
+    repeat=round(np.linalg.norm(np.diff(xyz[np.r_[rings[0],0]],axis=0),axis=1).sum()*p.repeat)
+    for j in range(rails,rows):
+        for i in range(n):
+            col=min(i,n-1-i)
+            ids=[*p.faces[2*(j*n+i)],p.faces[2*(j*n+i)+1][2]]
+            height=(xyz[ids,1]-xyz[rings[rows,0],1])*p.repeat
+            if col in (first-1,last):
+                paint(j*n+i,tape,np.column_stack([height,[0,0,1,1]]))
+            elif col<last:
+                u=np.array([i,i,i+1,i+1])*repeat/n
+                if col<first and i>=n//2:u=repeat-u
+                paint(j*n+i,jacquard if col<first else mesh,np.column_stack([u,height]))
+    return facing
+
 def binding(surface,control):
     # Every quad uses (lower left, upper left, upper right, lower right).
     # Match the two cuts in the paper chart, never by 3D proximity.
@@ -460,7 +527,8 @@ def bake(root):
     with (root/'Lara17.brume.xpbd').open('wb') as out:
         out.write(struct.pack('<4sIf',b'XPD4',1,tape_modulus))
         for cut in (top,bottom):
-            write_piece(out,fit,cut,'Brume realHD',cut.top)
+            outer=None if cut.top else finish_lower(cut)
+            write_piece(out,fit,cut,'Brume realHD',cut.top,outer=outer)
             # Paired interior edges occur twice, free edges once.
             faces=np.asarray(cut.faces)
             edges=np.sort(np.vstack([faces[:,[k,(k+1)%3]] for k in range(3)]),axis=1)

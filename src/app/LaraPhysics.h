@@ -44,7 +44,8 @@ class Puppet {
         if(mass)shape->calculateLocalInertia(mass,inertia);
         auto& b=bodies.emplace_back(std::make_unique<btRigidBody>(mass,nullptr,shape,inertia));
         b->setWorldTransform(t);b->setInterpolationWorldTransform(t);
-        b->setDamping(.16f,.65f);b->setFriction(.78f);
+        if(mass)b->setDamping(.99998f,.99999f);
+        b->setFriction(.78f);
         if(mass)b->setActivationState(DISABLE_DEACTIVATION);
         world.addRigidBody(b.get());
     }
@@ -99,9 +100,10 @@ class Puppet {
     }
     bool wasDown[2]{};
 public:
-    bool frozen=false;
     explicit Puppet(int pose){
-        world.setGravity({0,-9.81f,0});
+        // Freeze is the only manual posing mode. A grip can still move
+        // the articulated body while unheld joints stay in place.
+        world.setGravity({0,0,0});
         world.getSolverInfo().m_numIterations=32;
         const float widths[]={.107f,.118f,.043f,.094f,.075f,.054f,.054f,.045f,.037f,.035f,.075f,.054f,.054f,.045f,.037f,.035f};
 
@@ -159,10 +161,6 @@ public:
     void stop(){
         for(int i=0;i<countBones;i++){bodies[i]->setLinearVelocity({0,0,0});bodies[i]->setAngularVelocity({0,0,0});}
     }
-    void freeze(bool value){
-        frozen=value;stop();world.setGravity({0,frozen?0.f:-9.81f,0});
-        for(int i=0;i<countBones;i++)bodies[i]->setDamping(frozen?.99998f:.16f,frozen?.99999f:.65f);
-    }
     bool limits=true;
     void setLimits(bool enabled){
         if(limits==enabled)return;
@@ -188,7 +186,6 @@ public:
         }
         if(enabled)stop();
     }
-    void drop(){bodies[1]->applyCentralImpulse({2,0,5});}
     // Project the chain outward from the last grabbed link, leaving small
     // compliance but never allowing a second kinematic target to tear it apart.
     float closeLinks(){
@@ -237,7 +234,7 @@ public:
             const bool both=(held[0]==i&&held[1]==parent[i])||(held[1]==i&&held[0]==parent[i]);
             joints[i-1]->setEnabled(!both);
         }
-        if(frozen&&held[0]<0&&held[1]<0){stop();return;}
+        if(held[0]<0&&held[1]<0){stop();return;}
         if(held[0]>=0&&held[1]>=0)closeLinks();
         world.stepSimulation(std::clamp(dt,0.f,.05f),6,1.f/120);
         closeLinks();

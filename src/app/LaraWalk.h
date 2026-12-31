@@ -59,21 +59,51 @@ struct Walk {
     float heading=0,look=0,tilt=0,stride=0,weight=0;
     int stance=3; // prone, all fours, stealth, standing
     float level=3,hold=0,pause=0,toes=0;
+    float levelRate=0,lookRate=0,tiltRate=0,toeRate=0;
+    Vec acceleration{0,0,0};
     int edge=0;
+    static constexpr float response=11.f; // existing stick response, per second
+    // A quintic starts and ends each change with zero speed and acceleration.
+    // Its peak derivative is 15/8. Keep the original 2.6 levels/s as the
+    // peak instead of reaching it in the first frame.
+    static constexpr float transition=(15.f/8.f)/2.6f;
+    static float ease(float x){
+        x=std::clamp(x,0.f,1.f);
+        const float u=std::min(x,1-x);
+        const float amount=u*u*u*(10+u*(6*u-15));
+        return x<=.5f?amount:1-amount;
+    }
+    // Exact critically damped response to a held command. Two poles at
+    // twice the old rate preserve the mean delay, including on reversal.
+    template<class T>
+    static void follow(T& value,T& rate,T target,float frequency,float dt){
+        if(dt<=0)return;
+        const float omega=2*frequency,decay=std::exp(-omega*dt);
+        const T offset=value-target,slope=rate+offset*omega;
+        value=target+(offset+slope*dt)*decay;
+        rate=(rate-slope*(omega*dt))*decay;
+    }
     void posture(float y,float dt){
         int sign=y>.965f?1:y<-.965f?-1:0;
         if(std::abs(y)<.84f||edge*y<0){edge=0;hold=0;}
         if(sign)edge=sign;
         pause=std::max(0.f,pause-dt);
-        level+=std::clamp(float(stance)-level,-dt*2.6f,dt*2.6f);
-        if(edge&&pause==0&&std::abs(level-stance)<.001f){
+        if(level!=stance){
+            // A jump requested on the way down first brakes the descent.
+            const float target=std::copysign(1/transition,float(stance)-level);
+            const float before=levelRate;
+            levelRate+=(target-before)*(1-std::exp(-response*dt));
+            level=std::clamp(level+target*dt+(before-levelRate)/response,0.f,3.f);
+            if((stance-level)*target<=0){level=float(stance);levelRate=0;}
+        }
+        if(edge&&pause==0&&level==stance){
             hold+=dt;
             if(hold>dwell){
                 int desired=std::clamp(stance+edge,0,3);
                 if(desired!=stance){stance=desired;hold=0;pause=.56f;}
             }
         }
-        toes+=((stance==3&&edge==1&&hold>dwell?1.f:0.f)-toes)*(1-std::exp(-9.f*dt));
+        follow(toes,toeRate,stance==3&&edge==1&&hold>dwell?1.f:0.f,9.f,dt);
     }
     static float smooth(float x){x=std::clamp(x,0.f,1.f);return x*x*(3-2*x);}
     static float axis(int raw){
@@ -90,7 +120,7 @@ struct Walk {
     float animate(const XINPUT_GAMEPAD& pad,float dt,Tr* d){
         jump.advance(dt,level==3);
         const bool gathering=jump.queued||jump.active;
-        const float gain=1-std::exp(-11.f*dt);
+        const float gain=1-std::exp(-response*dt);
         float steer=-axis(pad.sThumbRX);
         float vertical=axis(pad.sThumbRY);
         // A circular stick cannot reach both axis stops on the diagonal.
@@ -106,12 +136,12 @@ struct Walk {
         if(steerEdge)steerTime+=dt;
         const float turnRate=toePivot?2.05f*toes:1.72f;
         turnSpeed+=gain*((steerTime>dwell?-turnRate*steer:0.f)-turnSpeed);
-        look+=gain*(-std::clamp(steer*.82f,-.7854f,.7854f)-look);
-        const float previousProne=1-smooth(level);
+        follow(look,lookRate,-std::clamp(steer*.82f,-.7854f,.7854f),response,dt);
+        const float previousProne=ease(1-level);
         posture(gathering?0.f:rise?1.f:vertical,dt);
-        tilt+=gain*(std::clamp((rise?1.f:vertical)* .82f,-.7854f,.7854f)-tilt);
-        float low=1-smooth(level-1),prone=1-smooth(level);
-        float crouch=1-smooth(level-2);
+        follow(tilt,tiltRate,std::clamp((rise?1.f:vertical)*.82f,-.7854f,.7854f),response,dt);
+        float low=ease(2-level),prone=ease(1-level);
+        float crouch=ease(3-level);
         heading=std::remainder(heading+turnSpeed*dt*(1-.62f*low),6.2831853f);
         Vec input(-axis(pad.sThumbLX),0,-axis(pad.sThumbLY));
         input/=std::max(1.f,input.length());
@@ -121,7 +151,7 @@ struct Walk {
         // Two-foot vertical jump. Brake during the arm raise, keep the
         // landing spot fixed through flight, then return the left stick.
         if(gathering)input.setZero();
-        velocity+=(input-velocity)*gain;
+        follow(velocity,acceleration,input,response,dt);
         const btQuaternion facing(Vec(0,1,0),heading);
         location+=quatRotate(facing,velocity)*dt;
         const float speed=velocity.length();
@@ -175,7 +205,8 @@ struct Walk {
             Vec rest=pivot(leg+2)-root;
             rest.setX(rest.x()-(.027f+.033f*glide)*sign);
             Vec foot=root+location+quatRotate(facing,rest);
-            if(low>.001f)pin.down=pin.moving=false;
+            // Release the planted foot only once its pose carries no weight.
+            if(low==1)pin.down=pin.moving=false;
             if(!pin.down){pin.point=foot;pin.rot=facing;pin.down=true;}
             if(swing>0){
                 float u=smooth(swing);

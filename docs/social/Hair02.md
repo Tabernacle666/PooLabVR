@@ -2,7 +2,7 @@
 
 ## Essai sur Quest 3S
 
-Au départ, Lara porte Brume realHD. La branche ne charge pas les cheveux et ne lance aucune vidéo automatique. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
+Au départ, Lara porte Brume realHD. La branche ne charge pas les cheveux et ne lance aucune vidéo automatique. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. **Start** lance la marche depuis une pose fixe, puis alterne entre Marche et Freeze. Freeze garde la posture affichée et permet de la manipuler avec les poignées. La pause de Lara garde le casque et les commandes actifs.
 
 **Back seul** change de page au relâchement. La croix du haut montre l'axe horizontal et celle du bas l'axe vertical. Chaque pression éclaire l'axe utilisé et affiche la nouvelle valeur. La page initiale est Tenue et souffle.
 
@@ -11,9 +11,9 @@ Au départ, Lara porte Brume realHD. La branche ne charge pas les cheveux et ne 
 | Tenue et souffle | Brume realHD, tenue unique | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
-| Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
+| Posture | Neuf poses de référence. La sélection quitte Marche ou Freeze | Limites articulaires désactivées ou activées |
 
-Les axes cycliques reviennent au début après la dernière valeur. Sur un réglage binaire, gauche ou bas coupe, droite ou haut active. Les anciens raccourcis Back maintenu avec gauche, droite ou bas restent disponibles pour commuter le vent, commuter la pluie ou réinitialiser la pose. Ils conservent la page sélectionnée. Les réglages de météo survivent au retour initial.
+Les axes cycliques reviennent au début après la dernière valeur. Sur un réglage binaire, gauche ou bas coupe, droite ou haut active. Les raccourcis Back avec gauche ou droite commutent le vent ou la pluie. **L3 seul** remet Lara debout et lui renfile les deux pièces de la tenue courante, même si elles sont tombées. La demande attend que le haut et le bas soient présents dans la scène. Le nom de la tenue apparaît et la page sélectionnée est conservée. Les réglages de météo survivent au retour initial.
 
 | Commande | Action |
 |---|---|
@@ -21,7 +21,8 @@ Les axes cycliques reviennent au début après la dernière valeur. Sur un régl
 | Stick droit latéral | Regarder sans pivoter. Maintenir la butée pour tourner après le regard |
 | Stick droit vers le haut | Debout, monter sur les pointes. Dévier légèrement pour regarder, maintenir la diagonale haute pour pivoter sur les pointes |
 | Stick droit vers le bas | S'accroupir, passer à quatre pattes et ramper. Relâcher au niveau voulu. Haut inverse la progression |
-| L3 seul, R3 seul | L3 lâche le corps en ragdoll, R3 commute le vol du joueur |
+| L3 | Réinitialiser Lara et lui renfiler sa tenue en un seul appui, depuis toute page |
+| R3 | Commuter le vol du joueur |
 | Manettes Quest | X change la posture du joueur, Y capture. La gâchette règle la pression du gant sur le tissu. Le frottement ne peut entraîner le tissu que pendant le contact. La poignée saisit et relâche Lara indépendamment |
 | Gamepad de Lara | Y démarre la télémétrie. Un deuxième appui la termine et ouvre le TXT. B, X, L1, R1, L2 et R2 restent libres. Les gâchettes sont disponibles pour des actions analogiques |
 
@@ -86,11 +87,13 @@ Le tour de cou fermé reprend la maille doublée et la largeur des bretelles. Sa
 
 Ces choix adaptent [le pont stabilisé de Make Bra](https://learning.makebra.com/instructions/full-band-bra/), [les bretelles mixtes de Bra-Makers Supply](https://www.braandcorsetsupplies.com/wp-content/uploads/2016/09/What-do-I-need-to-make-a-bra.pdf) et [les ailes de maintien](https://brasewingbee.com/wp-content/uploads/2021/08/Adding-Support-to-a-Bralette.pdf). La largeur reprend le demi-pouce de Brume. Les tissus du projet servent de substituts aux étoffes de confection.
 
-La coupe du bas conserve la réduction de hauteur de 15 cm. À l’enfilage, le fond se place à la jonction des jambes mesurée dans le plan médian. Cette mesure le remonte de 5,45 cm par rapport au point pris sur la cuisse. La ceinture élastique fermée est recousue sur la nouvelle bordure. Chaque segment reprend sa coupe à la taille naturelle avec la réduction à 85 % inspirée de [la finition de taille de Sinclair Kiki](https://sinclairpatterns.com/products/kiki-underwear-briefs-knickers-undies-pdf-sewing-pattern). Sur la grille mécanique, le tour supérieur au repos reste de 32,64 cm. Une fois la coupe établie, la pose d’enfilage remonte le bord supérieur d’une largeur de ceinture (12,7 mm). Le déplacement diminue progressivement jusqu’aux ouvertures des jambes et laisse le fond en place. Le devant, le dos et le fond doublé restent opaques. Seuls les empiècements latéraux du bas et les ailes du haut ont une maille ajourée. Le motif de feuilles est réservé aux bonnets. Le ruban reçoit des coutures longitudinales et un zigzag. Couleur, couverture, relief et rugosité partagent les mêmes coordonnées de coupe.
+La coupe du bas conserve la réduction de hauteur de 15 cm. À l’enfilage, le fond se place à la jonction des jambes mesurée dans le plan médian. Cette mesure le remonte de 5,45 cm par rapport au point pris sur la cuisse. La ceinture élastique fermée est recousue sur la nouvelle bordure. Chaque segment reprend sa coupe à la taille naturelle avec la réduction à 85 % inspirée de [la finition de taille de Sinclair Kiki](https://sinclairpatterns.com/products/kiki-underwear-briefs-knickers-undies-pdf-sewing-pattern). Sur la grille mécanique, le tour supérieur au repos reste de 32,64 cm. Une fois la coupe établie, la pose d’enfilage remonte le bord supérieur d’une largeur de ceinture (12,7 mm). Le déplacement diminue progressivement jusqu’aux ouvertures des jambes et laisse le fond en place. Le devant, le dos et le fond doublé restent opaques. Seuls les empiècements latéraux du bas et les ailes du haut ont une maille ajourée. Le devant reprend en miroir le jacquard des bonnets. La résille en losanges suit la hauteur mesurée depuis la ceinture. Un galon sépare la résille des panneaux opaques. Les doubles surpiqûres et le zigzag suivent le périmètre de la ceinture et le tour de chaque jambe, y compris le passage sur les côtés du fond. Couleur, couverture, relief et rugosité partagent les mêmes coordonnées de coupe.
 
 La densité, l’épaisseur, la flexion et les limites d’allongement viennent de chaque panneau. Les panneaux ajourés utilisent les propriétés de la maille de bain pour ces données. Le format XPD4 conserve un seul tenseur de membrane par pièce. Le nombre de couches, les bandes élastiques et les coques utilisent les mécanismes existants. Le maintien sur le corps et le comportement en mouvement restent à vérifier en VR.
 
 ### Épaisseur et plis
+
+Sur le bas HD, un parement extérieur de 0,65 mm porte les bords doublés de 1,30 à 1,95 mm. Le milieu de la tranche avance de la moitié de cette épaisseur et son rayon augmente d’autant. La face intérieure conserve ainsi sa place à la coupe. Ce relief appartient à la surface détaillée. La grille de contact, les masses et les longueurs au repos restent celles de la coupe précédente.
 
 Un sommet partagé conserve le rayon de la pile la plus épaisse à sa couture. Les deux faces restent écartées de l’épaisseur prévue en mètres. Quatre facettes ferment chaque tranche en demi-cercle. La charnière applique le gradient de l’angle dièdre aux quatre sommets de la paire de triangles. L’impulsion angulaire de flexion est bornée dans le même calcul par la courbure admissible du pli, à partir de la plus petite hauteur et de l’épaisseur de la couture. Cette linéarisation et les contacts ultérieurs peuvent laisser un écart angulaire.
 
@@ -144,9 +147,9 @@ Le principe repris de [Macklin et coll., Small Steps in Physics Simulation, §4.
 
 La capture Y conserve les états après la gravité, les tuiles, les coutures éventuelles et les contacts de chaque sous-pas. Le champ « sous_pas » indique le total par image, puis l’indice sur les lignes de détail. La durée « pas_ms » reste celle de l’image. Les travaux sont cumulés jusqu’au stade indiqué. La somme des impulsions normales divisée par la durée de l’image donne la charge moyenne.
 
-### Rejeu CPU
+### Rejeu CPU de la coupe a96abbf avant ajout des parements
 
-Le rejeu compare cette coupe à celle de 2ffa876 sur Lara17 après six secondes de respiration synthétique à 72 images simulées par seconde. La hauteur moyenne de la ceinture passe de 1,10235 à 1,11322 m et celle de la bande sous les bonnets de 1,22191 à 1,24017 m. Le centre de chaque coque, pondéré par l’aire des triangles, remonte de 0,59 et 1,12 cm selon le côté. Les attaches avant restent environ 2 cm sous leur position d’enfilage.
+Le rejeu compare la coupe a96abbf à celle de 2ffa876 sur Lara17 après six secondes de respiration synthétique à 72 images simulées par seconde. La hauteur moyenne de la ceinture passe de 1,10235 à 1,11322 m et celle de la bande sous les bonnets de 1,22191 à 1,24017 m. Le centre de chaque coque, pondéré par l’aire des triangles, remonte de 0,59 et 1,12 cm selon le côté. Les attaches avant restent environ 2 cm sous leur position d’enfilage.
 
 Pendant ces 432 images actives, aucun triangle ne présente de normale opposée aux normales moyennes de ses sommets. À la sixième seconde, le contrôle ponctuel de la surface extérieure relève 40 sommets en pénétration locale, avec une profondeur maximale de 0,61 mm. Ce contrôle ne couvre pas toutes les intersections. Le rendu, les mouvements des bras, la manipulation et le coût GPU restent à vérifier en VR.
 
@@ -157,6 +160,8 @@ La [figure 4 de Macklin et coll., Unified Particle Physics for Real-Time Applica
 Les postures, cadences, angles et seuils de manette proviennent de [team/social, dff0cdce](https://github.com/Tabernacle666/PooLabVR/blob/dff0cdce29ed7dd0be9f2ac30fcbf57ba38ac9e1/src/app/LaraWalk.h). Le squelette et les commandes de la chevelure restent ceux de Lara17. La commande X de la manette Quest agit sur la posture du joueur.
 
 La zone morte est de 17 %. Après remappage, le seuil de butée de 0,965 et le relâchement à 0,84 évitent de basculer près de la limite. Le regard culmine à 45°. La temporisation de 0,34 s sert aussi à séparer regard et pivot en diagonale, au lieu de tester l'égalité avec un angle atteint progressivement. Pour la diagonale, le seuil vertical de 0,50 sert aussi à distinguer une intention latérale franche. Le rayon minimal de 0,81 permet d'utiliser une manette à course circulaire. Le délai entre changements de posture vient de Social et vaut 0,56 s avant la prochaine temporisation.
+
+Les commandes de déplacement, de regard et de montée sur les pointes ont une réponse à amortissement critique. Le taux de chaque pôle vaut le double de l’ancien taux de réponse pour garder le même retard moyen. Chaque passage entre station debout, position accroupie, quatre pattes et position couchée suit une courbe quintique dont la vitesse et l’accélération sont nulles aux extrémités. Son maximum de pente vaut 15/8. La durée de référence de (15/8)/2,6 seconde maintient le pic sous 2,6 niveaux par seconde. Une demande de saut en pleine descente freine le mouvement avant la remontée. Les changements de mode et de pose partent de la dernière posture affichée, en interpolant les rotations autour des articulations.
 
 La rotation du pied de 0,55 rad reste celle de Social. La montée de cheville vient du point le plus bas de la plante tournée. La paume utilise le même calcul sur la main. Les appuis sont mesurés sur les sommets de peau en coordonnées articulaires, puis réfléchis pour le côté opposé. Le genou prend en compte les poids cuisse et tibia. Le déplacement vers les appuis bas est continu. Chaque segment de membre conserve sa portée pendant la transition. Les appuis de marche visent la dalle du laboratoire. Le solveur capillaire lit aussi la chaussée en dehors de cette dalle.
 

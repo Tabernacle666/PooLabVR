@@ -286,35 +286,55 @@ struct Controls {
     Walk walk;
     Tr lastBody[countBones];
     Controls(){for(auto& d:lastBody)d.setIdentity();}
-    void setMode(int m){
-        if(m==2){
-            if(puppet){
-                auto here=puppet->transform(0).getOrigin()-base(0);
-                walk.location={here.x(),0,here.z()};
+    // A reference pose can replace the leg mesh. Express the last visible
+    // skeleton in the new bind frame before easing toward the new pose.
+    Tr departure[countBones];
+    float blendProgress=1,blendDuration=Walk::transition;
+    void transitionTo(int nextPose,float duration){
+        for(int i=0;i<countBones;i++){
+            auto rotation=lastBody[i].getRotation();
+            if(pose!=nextPose&&(i==4||i==5||i==10||i==11)){
+                auto link=[&](int p){return (anchors[p][i+1]-anchors[p][i]).normalized();};
+                rotation*=shortestArcQuat(link(nextPose),link(pose));
             }
-            puppet.reset();pose=target=0;walking=true;
-            walk.velocity.setZero();walk.weight=0;
-            walk.turnSpeed=walk.steerTime=walk.hold=0;
-            walk.edge=walk.steerEdge=0;walk.toePivot=false;
-            for(auto& c:walk.feet)c=Walk::Contact{};
-            for(auto& c:walk.knees)c=Walk::Contact{};
-            for(auto& c:walk.hands)c=Walk::Contact{};
-            walk.supportLift=0;
-            return;
+            departure[i]=Tr(rotation,lastBody[i]*(base(pose)+anchors[pose][i]));
         }
-        walk.jump={};
-        target=pose;
-        if(!puppet){
-            puppet=std::make_unique<Puppet>(pose);
-            if(walking)puppet->adopt(lastBody);
-            else if(m==1&&pose==0){
-                Walk upright;upright.animate(XINPUT_GAMEPAD{},0,lastBody);puppet->adopt(lastBody);
-            }
-        }
-        walking=false;
-        puppet->setLimits(limits);puppet->freeze(m==1);
-        if(!m)puppet->drop();
+        pose=nextPose;blendProgress=0;blendDuration=duration;
     }
+    void blend(Tr* body,float dt){
+        if(blendProgress>=1)return;
+        blendProgress=std::min(1.f,blendProgress+dt/blendDuration);
+        if(blendProgress==1)return;
+        const float amount=Walk::ease(blendProgress);
+        for(int i=0;i<countBones;i++){
+            const Vec pivot=base(pose)+anchors[pose][i];
+            const Vec joint=i?body[parent[i]]*pivot:departure[i].getOrigin().lerp(body[i]*pivot,amount);
+            auto rotation=departure[i].getRotation().slerp(body[i].getRotation(),amount).normalized();
+            body[i]=Tr(rotation,joint)*at(-pivot);
+        }
+    }
+    void startWalk(float duration=Walk::transition){
+        if(puppet){
+            auto here=puppet->transform(0).getOrigin()-base(0);
+            walk.location={here.x(),0,here.z()};
+        }
+        transitionTo(0,duration);
+        puppet.reset();target=0;walking=true;
+        walk.velocity.setZero();walk.acceleration.setZero();walk.weight=0;
+        walk.turnSpeed=walk.steerTime=walk.hold=0;
+        walk.edge=walk.steerEdge=0;walk.toePivot=false;
+        for(auto& c:walk.feet)c=Walk::Contact{};
+        for(auto& c:walk.knees)c=Walk::Contact{};
+        for(auto& c:walk.hands)c=Walk::Contact{};
+        walk.supportLift=0;
+    }
+    void freeze(){
+        puppet=std::make_unique<Puppet>(pose);
+        puppet->adopt(lastBody);
+        puppet->setLimits(limits);
+        blendProgress=1;walking=false;
+    }
+    bool redress=false;
     struct Pinch {int part=-1;Vec start{0,0,0};};
     Pinch pinch[2];
     Vec stretch[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
@@ -341,7 +361,7 @@ struct Controls {
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
         case Page::Posture:h=target;v=limits;break;
-        case Page::Mode:h=walking?2:puppet&&puppet->frozen?1:0;break;
+        case Page::Mode:h=walking;break;
         default:return;
         }
         Hair02::notice.store({page,axis,uint8_t(h),uint8_t(v)});
@@ -354,10 +374,16 @@ struct Controls {
         if(e.telemetry)++Hair02::telemetryEdges;
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
-            Hair02::reset=true;
+            blendProgress=1;mouth=0;next=0;
+            for(auto& pin:pinch)pin=Pinch{};
+            for(auto& d:lastBody)d.setIdentity();
+            redress=true;
+            notify(Page::Style,Axis::Horizontal,now);
+            return;
         }
         if(e.wind)Hair02::wind=!Hair02::wind.load();
         if(e.rain)Hair02::rain=!Hair02::rain.load();
+        const bool leavingMotion=walking||puppet;
         if(e.lr||e.ud)switch(e.page){
         case Page::Style:
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
@@ -380,18 +406,19 @@ struct Controls {
         default:break;
         }
         if(pose!=target&&(now>=next||e.lr)){
-            pose+=target>pose?1:-1;next=now+.095;
+            constexpr float poseInterval=.095f;
+            transitionTo(pose+(target>pose?1:-1),leavingMotion?Walk::transition:poseInterval);
+            next=now+blendDuration;
         }
         if(e.show){
-            const bool h=e.lr||e.wind||e.reset,v=e.ud||e.rain;
+            const bool h=e.lr||e.wind,v=e.ud||e.rain;
             notify(e.page,h==v?Axis::Both:h?Axis::Horizontal:Axis::Vertical,now);
         }
-        if(e.mode||e.drop){
-            // Start cycles from a still pose through ragdoll, walk and freeze.
-            setMode(e.drop?0:walking?1:puppet&&!puppet->frozen?2:0);
+        if(e.mode){
+            if(walking)freeze();else startWalk();
             notify(Page::Mode,Axis::Both,now);
         }else if(e.jump){
-            if(!walking)setMode(2);
+            if(!walking)startWalk(Jump::entry);
             walk.requestJump();
         }
         mouth=locked;
@@ -406,13 +433,13 @@ struct Controls {
         if(found)sample(state.Gamepad,now);
         else {gamepad.disconnect();Hair02::dismiss();mouth=locked;target=pose;}
         Grip rigid[2]={hands[0],hands[1]};
-        const bool frozen=puppet&&puppet->frozen;
+        const bool frozen=bool(puppet);
         if(walking&&!mouth)mouth=20;
         const Vec facePoints[9]={{-.071f,1.653f,-.051f},{.071f,1.653f,-.051f},
             {-.042f,1.65f,-.119f},{.042f,1.65f,-.119f},{0,1.601f,-.139f},
             {-.074f,1.698f,-.049f},{.074f,1.698f,-.049f},
             {-.031f,1.694f,-.143f},{.031f,1.694f,-.143f}};
-        const Tr headBefore=puppet?puppet->delta(3):walking?lastBody[3]:Tr::getIdentity();
+        const Tr headBefore=lastBody[3];
         for(int h=0;h<2;h++){
             auto& pin=pinch[h];
             if(!(hands[h].pressure>0)){pin.part=-1;continue;}
@@ -449,6 +476,7 @@ struct Controls {
             Tr nod=at(pivot)*Tr(btQuaternion(Vec(1,0,0),.014f*(breath-.5f)))*at(-pivot);
             delta[2]=delta[3]=nod;
         }
+        blend(delta,input.focused?float(dt):0.f);
         for(int i=0;i<countBones;i++)lastBody[i]=delta[i];
         const Vec viewer(input.head.p.x,input.head.p.y,input.head.p.z);
         const Vec local=delta[3].invXform(viewer)-root-metric*Vec(0,1.69385f,-.129f);
@@ -547,19 +575,21 @@ struct Controls {
         J j={{"asset","Lara17"},{"breathProfile",sound.profile},{"padPage",unsigned(gamepad.page)},{"frame",in.frameId},{"time",in.time},{"phase",phase},
              {"stance",walk.stance},{"jump",walk.jump.active},{"jumpTime",walk.jump.time},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
              {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",Hair02::looks[look].id},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
-             {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
+             {"mode",walking?"walk":puppet?"freeze":"pose"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
         for(int i=0;i<countBones;i++){
             Vec v=base(pose)+anchors[pose][i];auto q=btQuaternion::getIdentity();
-            if(puppet||walking){auto d=lastBody[i];v=d*v;q=d.getRotation();}
+            auto d=lastBody[i];v=d*v;q=d.getRotation();
             j["worldJointDeltaRotation"][names[i]]={v.x(),v.y(),v.z(),q.x(),q.y(),q.z(),q.w()};
         }
         return j;
     }
-    void append(RenderScene& scene)const{
+    void append(RenderScene& scene){
+        unsigned garments=0;
         for(const auto& part:parts){
             if(!visible(part.kit))continue;
+            if(part.kit==look+1)++garments;
             RenderObject o{};
             o.mesh=part.mesh+(part.group==1?unsigned(pose):part.group==2?mouth:0u);
             o.material=part.material;o.flags=DynamicObject|NoCollision|DeformedObject;
@@ -569,6 +599,12 @@ struct Controls {
             o.previous=o.current;scene.objects.push_back(o);
         }
         scene.count=uint32_t(scene.objects.size());
+        // A fallen piece still has the right mesh ID. Force a fresh donning
+        // once the reset pose and both parts of the selected look are submitted.
+        if(redress&&garments==std::size(Hair02::looks[look].color)){
+            Hair02::reset=true;
+            redress=false;
+        }
     }
 };
 }
