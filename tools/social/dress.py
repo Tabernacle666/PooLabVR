@@ -176,6 +176,7 @@ def grade(pattern,faces,plies):
     paper=np.asarray(pattern.rest)
     target=np.asarray(pattern.dressed)[faces]
     extension=np.tile(np.array(pattern.material.extension,float),(len(faces),1))
+    if hasattr(pattern,"limits"):extension=np.asarray(pattern.limits,float)
     tape=np.zeros(len(faces),bool)
     tape[list(pattern.tape)]=True
     extension[tape,0]=np.minimum(extension[tape,0],waist_extension)
@@ -211,6 +212,7 @@ def mechanics(pattern):
     density=pattern.material.density
     thickness=pattern.material.mm/1000
     B=np.array(pattern.material.bend)*1e-6
+    stock=getattr(pattern,"stock",None)
     faces=np.asarray(pattern.faces)
     plies=np.asarray(pattern.layers)
     triangles,area,n,v,du,dv,tags=grade(pattern,faces,plies)
@@ -219,6 +221,10 @@ def mechanics(pattern):
     edges={}
     hinges=[]
     for j,t in enumerate(faces):
+        if stock is not None:
+            density=stock[j].density
+            thickness=stock[j].mm/1000
+            B=np.asarray(stock[j].bend)*1e-6
         mass[t]+=area[j]*density*plies[j]/3
         # Fixed caliper through the cloth. A sewn point includes the
         # thickest stack that reaches it, even at a strap attachment.
@@ -266,22 +272,26 @@ def bake(root):
         for style,name in enumerate(styles):
             for top in (True,False):
                 pattern=cut(style,top,fit)
-                mass,radius,rows,offsets,ns=mechanics(pattern)
-                p=np.asarray(pattern.dressed)
-                ids,local=fit.attach(p)
-                faces=np.asarray(pattern.faces,dtype='<u4')
-                assert np.isfinite(local).all() and np.isfinite(p).all()
-                out.write(struct.pack('<8s4f',pattern.material.name.encode(),*pattern.material.tensor))
-                # Keep the per-piece layout. The old material clock is reserved.
-                out.write(struct.pack('<4I4x',len(p),len(faces),len(offsets),ns))
-                for i in range(len(p)):
-                    out.write(struct.pack('<4I8f',*ids[i],*local[i],1/mass[i],*p[i],radius[i]))
-                out.write(faces.tobytes())
-                out.write(np.asarray(pattern.texture,'<f4').tobytes())
-                out.write(np.asarray(offsets,'<u4').tobytes())
-                out.write(rows)
-                print(name,'top' if top else 'bottom',len(p),len(faces),
-                      round(mass.sum()*1000,1),'g')
+                write_piece(out,fit,pattern,name,top)
+
+
+def write_piece(out,fit,pattern,name,top):
+    mass,radius,rows,offsets,ns=mechanics(pattern)
+    p=np.asarray(pattern.dressed)
+    ids,local=fit.attach(p)
+    faces=np.asarray(pattern.faces,dtype='<u4')
+    assert np.isfinite(local).all() and np.isfinite(p).all()
+    out.write(struct.pack('<8s4f',pattern.material.name.encode(),*pattern.material.tensor))
+    # Keep the per-piece layout. The old material clock is reserved.
+    out.write(struct.pack('<4I4x',len(p),len(faces),len(offsets),ns))
+    for i in range(len(p)):
+        out.write(struct.pack('<4I8f',*ids[i],*local[i],1/mass[i],*p[i],radius[i]))
+    out.write(faces.tobytes())
+    out.write(np.asarray(pattern.texture,'<f4').tobytes())
+    out.write(np.asarray(offsets,'<u4').tobytes())
+    out.write(rows)
+    print(name,'top' if top else 'bottom',len(p),len(faces),
+          round(mass.sum()*1000,1),'g')
 
 
 if __name__=='__main__':

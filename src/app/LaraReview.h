@@ -4,6 +4,7 @@
 #include "LaraWalk.h"
 #include "LaraPad.h"
 #include "LaraSurface.h"
+#include "BrumeWeave.h"
 #include "LaraBreath.h"
 #include <nlohmann/json.hpp>
 #include <chrono>
@@ -190,7 +191,10 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     }
     auto patternPath=path;patternPath.replace_extension(".xpbd");
     std::ifstream patterns(patternPath,std::ios::binary);
-    hair->wardrobe.load(patterns,hair->sizes);
+    auto brumePath=path;brumePath.replace_extension(".brume.xpbd");
+    std::ifstream brume(brumePath,std::ios::binary);
+    hair->wardrobe.load(patterns,brume,hair->sizes);
+    BrumeWeave weave;
     auto materialPath=path;materialPath.replace_extension(".materials.json");
     std::ifstream settings(materialPath);
     nlohmann::json tuning;
@@ -224,7 +228,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,layer});
             AssetMaterial material{};
             material.doubleSided=1;
-            surfaces.textile(s,material);
+            if(look.woven)weave.bind(s,material);
+            else surfaces.textile(s,material);
             auto channel=[&](unsigned bit){return std::pow(float((look.color[part]>>bit)&255)/255.f,2.2f);};
             material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
             s.materials.push_back(material);s.materialNames.emplace_back(look.label);
@@ -263,7 +268,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                                 auto id=outfit.indices[3*i+base-first];
                                 float angle=std::numbers::pi_v<float>*std::min(j+1,sections-j)/(sections+1);
                                 // Same nine repeats per metre as the knit in Cut.
-                                float scale=len>0?angle*outfit.vertices[id].radius*9.f/len:0;
+                                float repeat=look.woven?BrumeWeave::repeatsPerMetre:9.f;
+                                float scale=len>0?angle*outfit.vertices[id].radius*repeat/len:0;
                                 rail.uv.x+=dx*scale;rail.uv.y+=dy*scale;
                                 m.vertices.push_back(rail);m.skin.emplace_back();
                             }

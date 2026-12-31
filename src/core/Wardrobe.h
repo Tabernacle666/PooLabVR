@@ -16,12 +16,14 @@ struct Look {
     const char* id;
     uint32_t color[2];
     bool rounded=false;
+    bool woven=false;
 };
 inline constexpr Look looks[]={
     {"BRUME","brume",{0xd1b7a9,0xd1b7a9}},
     {"GALBE","galbe",{0x653349,0x422236}},
     {"BRUME HD","brume_hd",{0xd1b7a9,0xd1b7a9},true},
-    {"GALBE HD","galbe_hd",{0x653349,0x422236},true}
+    {"GALBE HD","galbe_hd",{0x653349,0x422236},true},
+    {"BRUME REALHD","brume_realhd",{0xd1b7a9,0xd1b7a9},true,true}
 };
 struct Swatch {
     std::string name;
@@ -65,17 +67,24 @@ struct Outfit {
 };
 struct Wardrobe {
     std::array<Outfit,std::size(looks)> outfits;
-    void load(std::istream& file,const std::array<unsigned,3>& sizes){
+    void load(std::istream& original,std::istream& brume,const std::array<unsigned,3>& sizes){
+        // Keep the published four-cut archive intact. The fifth look owns
+        // its data, while both archives share the same XPD4 reader.
+        readCuts(original,sizes,0,outfits.size()-1);
+        readCuts(brume,sizes,outfits.size()-1,outfits.size());
+    }
+private:
+    void readCuts(std::istream& file,const std::array<unsigned,3>& sizes,size_t begin,size_t end){
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.xpbd");};
         auto read=[&](void* p,size_t n){check(bool(file.read(static_cast<char*>(p),std::streamsize(n))));};
         auto word=[&](){uint32_t x;read(&x,4);return x;};
-        check(word()==0x34445058u&&word()==outfits.size());
+        check(word()==0x34445058u&&word()==end-begin);
         float tape;
         read(&tape,sizeof tape);
         check(tape>0&&std::isfinite(tape));
-        size_t look=0;
-        for(auto& o:outfits){
-            o.rounded=looks[look++].rounded;
+        for(size_t look=begin;look<end;look++){
+            auto& o=outfits[look];
+            o.rounded=looks[look].rounded;
             o.tapeModulus=tape;
             o.batches.resize(4); // two (first colour, first bend) pairs
             for(unsigned part=0;part<2;part++){

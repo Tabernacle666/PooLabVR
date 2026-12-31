@@ -9,7 +9,7 @@ Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | 66 598, 73 384 ou 80 170 fibres, mêmes guides | Court, référence ou long. La coupe conserve la direction brossée |
-| Tenue et souffle | Brume, Galbe, Brume HD et Galbe HD (au départ) | Silence et dix profils audio. **Profil 2 au départ** |
+| Tenue et souffle | Brume, Galbe, Brume HD, Galbe HD et Brume realHD (au départ) | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -84,6 +84,21 @@ Chaque cran correspond à une coupe physique. La seconde colonne compte la membr
 | Galbe | 4 816 | 10 376 | Bonnets moulés à trois couches, pont, dos et bretelles extensibles |
 | Brume HD | 10 208 | 25 472 | Maille souple, bretelles et bords arrondis |
 | Galbe HD | 19 264 | 44 480 | Bonnets moulés, bretelles doubles et bords arrondis |
+| Brume realHD | 31 016 | 68 976 | Deux bonnets formés séparément, bretelles doublées, bas taille haute et empiècements latéraux |
+
+#### Brume realHD
+
+`python tools/social/brume.py` produit uniquement `art/social/Lara17.brume.xpbd`. Les quatre autres tenues restent dans leur archive. Le plafond de 70 000 triangles inclut les deux faces et la fermeture des 868 bords libres. Les 13 968 triangles du haut et 17 048 du bas alimentent le solveur habituel.
+
+Chaque bonnet est taillé sur une demi-enveloppe du buste. Trois plis de maille forment une coque de 1,95 mm. Le pont doublé stabilise les bonnets sans souder les deux coques en un seul bloc rigide. La bretelle de 12,7 mm de large fait 1,30 mm d’épaisseur nominale. Ses quatre points d’attache par extrémité sont partagés avec le bonnet et le dos. Le patron spécifie un allongement longitudinal nul à l’avant et une limite de 20 % après le sommet de l’épaule. Les limites du patron ne garantissent pas leur respect exact à chaque image.
+
+Ces choix adaptent [le pont stabilisé de Make Bra](https://learning.makebra.com/instructions/full-band-bra/), [les bretelles mixtes de Bra-Makers Supply](https://www.braandcorsetsupplies.com/wp-content/uploads/2016/09/What-do-I-need-to-make-a-bra.pdf) et [les ailes de maintien](https://brasewingbee.com/wp-content/uploads/2021/08/Adding-Support-to-a-Bralette.pdf). La largeur reprend le demi-pouce de Brume. Les tissus du projet servent de substituts aux étoffes de confection.
+
+La ceinture est centrée à la taille naturelle. Sa longueur au repos vise 85 % du tour mesuré, d’après [la finition de taille de Sinclair Kiki](https://sinclairpatterns.com/products/kiki-underwear-briefs-knickers-undies-pdf-sewing-pattern). La réduction diminue progressivement jusqu’au bassin. Le devant, le dos et le fond doublé restent opaques. Seuls les empiècements latéraux du bas et les ailes du haut ont une maille ajourée. Le motif de feuilles est réservé aux bonnets. Le ruban reçoit des coutures longitudinales et un zigzag. Couleur, couverture, relief et rugosité partagent les mêmes coordonnées de coupe.
+
+La densité, l’épaisseur, la flexion et les limites d’allongement viennent de chaque panneau. Les panneaux ajourés utilisent les propriétés de la maille de bain pour ces données. Le format XPD4 conserve un seul tenseur de membrane par pièce. Le nombre de couches, les bandes élastiques et les coques utilisent les mécanismes existants. Le maintien sur le corps et le comportement en mouvement restent à vérifier en VR.
+
+#### Brume HD et Galbe HD
 
 Les deux versions HD divisent chaque intervalle du patron en deux dans chaque direction. Les deux bandes de la bretelle partagent une rangée centrale. Les longueurs sur papier restent de 12 pouces pour Brume et de 11 pouces pour Galbe. La hauteur de la culotte reste de 4 pouces pour Brume et de 5 pouces pour Galbe. Le tour prévu situe la ceinture sur le versant supérieur des hanches.
 
