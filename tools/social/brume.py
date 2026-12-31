@@ -228,6 +228,11 @@ def upper(fit,neck,rails=detail,source=None):
     rear_edge=np.asarray(p.dressed)[rings[0][side:around-side+1]]
     rear_span=np.linalg.norm(np.diff(rear_edge,axis=0),axis=1).sum()
     rear_band=band-back_takeup/rear_span
+    # Bridge only. Reserve the peak transverse stretch ratio measured on
+    # the original bridge (7341b80, donning + 6 s breathing at 72 Hz).
+    # Fitted / relaxed times motion / fitted must fit the knit's draw.
+    bridge_draw=1.12204
+    bridge_ease=bridge_draw/(1+swim.extension[0]/100)
     for j in range(-rails,height):
         lo,hi=rings[j+rails:j+rails+2]
         for i in range(around):
@@ -241,7 +246,7 @@ def upper(fit,neck,rails=detail,source=None):
                 uv[:,1]=(idx[:,1]+rails)/rails
                 p.panel(ids,rib,fold,rib.extension,band if col<side else rear_band,tape,uv,True)
             elif col<rails:
-                p.panel(ids,rib,fold,stable,1,jersey,uv)
+                p.panel(ids,swim,fold,swim.extension,bridge_ease,mesh,uv)
             elif col<side:
                 # Independent shaped cups. A seam line runs through each
                 # apex to the strap, with a second seam around the cradle.
