@@ -241,7 +241,9 @@ struct Hair02DX {
         UINT64 hitBytes=layout->hair.guides.size()*points*2*hitStride;
         fibreSteps=writable(layout->hair.guides.size()*points*fibreStride);
         hitsByGuide=writable(hitBytes);
-        drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
+        // HairCull stores an ID and two float3 offsets per visible strand.
+        constexpr UINT64 drawStride=sizeof(UINT)+2*sizeof(XMFLOAT3);
+        drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*drawStride);
         work=writable(12ull*layout->hair.guides.size()*points);
         motion=writable(layout->hair.guides.size()*points*48ull);
         contacts=writable(eventCount*sizeof(UINT));
@@ -594,7 +596,7 @@ struct Hair02DX {
             }
         }
     }
-    void render(ID3D12GraphicsCommandList7* l,ID3D12Resource* vertices,unsigned slot,
+    void render(ID3D12GraphicsCommandList7* l,unsigned slot,
                 D3D12_CPU_DESCRIPTOR_HANDLE color,D3D12_CPU_DESCRIPTOR_HANDLE depth){
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         auto readList=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
@@ -604,7 +606,6 @@ struct Hair02DX {
         l->OMSetRenderTargets(1,&color,FALSE,&depth);
         l->SetGraphicsRootSignature(signature.Get());l->SetPipelineState(draw.Get());
         l->SetGraphicsRootConstantBufferView(0,cb);
-        l->SetGraphicsRootShaderResourceView(1,vertices->GetGPUVirtualAddress());
         l->SetGraphicsRootShaderResourceView(25,addr(drawList));
         l->SetGraphicsRootShaderResourceView(5,addr(rootBuffer));
         l->SetGraphicsRootShaderResourceView(6,addr(motion));

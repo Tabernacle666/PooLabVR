@@ -4,13 +4,13 @@
 
 Hair02 ne charge aucun vêtement. Les patrons, le solveur textile et la capture des changements de tenue sont retirés du parcours de lancement.
 
-Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de référence et à la densité centrale de 73 384 fibres. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
+Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de référence et à la densité centrale. Les 73 384 fibres de référence déterminent les masses. Le panneau Cheveux indique le nombre de racines dessinables avec le renfort de densité. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
 
 **Back seul** change de page au relâchement. La croix du haut montre l'axe horizontal et celle du bas l'axe vertical. Chaque pression éclaire l'axe utilisé et affiche la nouvelle valeur. La page initiale est Cheveux.
 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
-| Cheveux | 66 598, 73 384 ou 80 170 fibres, mêmes guides | Court, référence ou long. La coupe conserve la direction brossée |
+| Cheveux | Trois densités, mêmes 878 guides | Court, référence ou long. La coupe conserve la direction brossée |
 | Souffle | — | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
@@ -86,7 +86,7 @@ HairScalp.h utilise les 112 sommets du dernier anneau extérieur de la coiffe sc
 
 Les positions suivent exactement LaraReview.h et LaraPhysics.h. Coordonnées quantifiées divisées par 16 000, échelle linéaire de 1,6002 / (1,806 − 0,0159375). Aire de chaque triangle découpé égale à la moitié de la norme du produit vectoriel, convertie en cm². Les quatre régions sont une convention de projection par composante dominante de la normale extérieure. Les deux côtés sont réunis. Une frontière anatomique différente changerait le total.
 
-[Étude thaïlandaise, tableau 2](https://pmc.ncbi.nlm.nih.gov/articles/PMC7035527/), colonne femmes, 160 participantes. Chaque densité est une moyenne locale de tiges visibles par cm². On extrapole ces points de mesure à la région correspondante. Les variantes de comparaison ajoutent ou retirent un écart-type régional en gardant le diamètre fixe. Ce sont des essais visuels, sans interprétation de percentile individuel.
+[Étude thaïlandaise, tableau 2](https://pmc.ncbi.nlm.nih.gov/articles/PMC7035527/), colonne femmes, 160 participantes. Chaque densité est une moyenne locale de tiges visibles par cm². On extrapole ces points de mesure à la région correspondante. Le tableau décrit les populations physiques. Les variantes de comparaison ajoutent ou retirent un écart-type régional en gardant le diamètre physique fixe. Ce sont des essais visuels, sans interprétation de percentile individuel.
 
 | Région | Aire en cm² | Tiges/cm² ± écart-type | Diamètre en µm | Basse | Cible | Haute |
 |---|---:|---:|---:|---:|---:|---:|
@@ -97,6 +97,14 @@ Les positions suivent exactement LaraReview.h et LaraPhysics.h. Coordonnées qua
 | Total | 495,322505 | Moyenne cible de 148,154 | Moyenne pondérée de 80,395 | 66 598 | 73 384 | 80 170 |
 
 Deux contrôles de plausibilité donnent une idée des différences humaines. Chez [90 femmes en Égypte, tableau 1](https://pmc.ncbi.nlm.nih.gov/articles/PMC9672870/), les densités moyennes avant, temporale et arrière atteignent 189,5, 154 et 180 avec des diamètres de 62,7, 59,8 et 60,9 µm. Des cheveux plus fins peuvent donc être plus nombreux. Dans [une étude américaine, tableau 2](https://pmc.ncbi.nlm.nih.gov/articles/PMC6219221/), les trois moyennes au sommet sont 149, 178 et 226 tiges/cm² selon le groupe. La cible résulte du choix d'un profil complet mesuré sur quatre sites. Elle n'est pas un plafond ni une propriété connue de Lara.
+
+## Densité de dessin et volume
+
+Les guides, leur voisinage, leur masse et leur rayon sont établis avant l’ajout des racines de dessin. Pour chaque racine, une permutation circulaire des poids sur le triangle découpé donne une autre implantation. Sur une largeur de segment de repos de chaque côté de la raie et le long de la ligne d’implantation, on propose toutes ces racines. Ailleurs, la troisième dimension de Halton (base 5) en propose une fraction égale à l’écart-type régional divisé par la moyenne. Le renfort est refusé s’il sort du rayon du guide, change de côté ou redonne la racine de départ.
+
+Pour N racines initiales et M racines finales dans le faisceau complet, le diamètre dessiné est multiplié par √(N/M). La somme des sections est ainsi conservée à la densité haute. Les deux autres densités utilisent les mêmes diamètres et leurs propres sous-ensembles de racines. Le compteur `roots` inclut le renfort. Le nombre de fibres par guide dans la trace physique conserve sa valeur d’origine.
+
+Le principe de produire plusieurs fibres à partir d’un guide est apparenté au rendu de [Nalu, GPU Gems 2, chapitre 23](https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-23-hair-animation-and-rendering-nalu-demo). Ici, chaque racine a ses propres coordonnées sur la peau. À sec, HairCull utilise le départ brossé pour redresser vers l’extérieur la partie de l’écartement qui se superposerait dans la direction de la mèche. La distance au guide est conservée au premier nœud, puis le décalage rejoint progressivement celui d’origine à la pointe. HairVS conserve la racine exacte, les appuis du guide et le regroupement des cheveux mouillés. Ces deux décalages sont calculés après la déformation finale de la peau, une fois par instance retenue pour les deux yeux. Leur stockage ajoute deux vecteurs de trois flottants par racine au tampon de dessin. Le coût du rendu et la couverture de la raie restent à vérifier en VR.
 
 ## Paramètres et provenance
 
@@ -127,9 +135,9 @@ La gâchette active la brosse. Le mouvement du gant par rapport à la racine ori
 
 Pour la rotation, le déplacement du point de contact se calcule à partir des quatre repères du crâne entre les deux poses. La prédiction reste inertielle dans le monde. Chaque segment conserve son plan de protection pendant la résolution des longueurs et la finition. Une projection hors de la zone couverte peut demander un nouveau plan.
 
-`HairFinish` clôt le pas après `HairProject`, avant que la membrane ne consomme les impulsions. Il établit les vitesses, les réactions et la mémoire des contacts. Un guide ne peut réutiliser son état que si les déplacements et vitesses des points libres sont nuls, sans échange actif avec le corps, la main ou le tissu. La recherche de contacts reste active. `HairCull` lit les positions finales et produit la liste de dessin sans modifier la simulation. Le journal GPU calcule l’erreur finale de longueur et le mouvement des pointes après la finition.
+`HairFinish` clôt le pas après `HairProject`, avant que la membrane ne consomme les impulsions. Il établit les vitesses, les réactions et la mémoire des contacts. Un guide ne peut réutiliser son état que si les déplacements et vitesses des points libres sont nuls, sans échange actif avec le corps ou la main. La recherche de contacts reste active. `HairCull` lit les positions finales et produit la liste de dessin sans modifier la simulation. Le journal GPU calcule l’erreur finale de longueur et le mouvement des pointes après la finition.
 
-Les relevés antérieurs à cette modification décrivent la régression. La tenue sur le corps, le retour au repos, la rotation et le coût GPU de cette version restent à vérifier en VR.
+Les relevés antérieurs à cette modification décrivent la régression. Le retour au repos, la rotation, les contacts autour des yeux et des oreilles, le brossage et le coût GPU de cette version restent à vérifier en VR.
 
 Les triangles d’une main entrent dans la hiérarchie seulement lorsque la gâchette correspondante est pressée et le suivi valide. Pour une pression p strictement positive, la masse inverse effective ajoutée au dénominateur vaut w (1 − p) / p, avec w la masse inverse du point. La réaction normale d’un contact isolé vaut donc p fois la réaction à pleine pression. Cette compliance évite de réappliquer un gain à chaque balayage. L’ouverture de la mâchoire et le déplacement de la pince faciale suivent la même commande.
 
@@ -150,7 +158,7 @@ Le test `tools/social/test_hair02_walk.cpp` rejoue 1 183 images à 72 Hz. Il uti
 
 ## Archives des essais antérieurs à la refonte GPU
 
-Les mesures qui suivent ne caractérisent pas les nouvelles tenues.
+Les mesures qui suivent précèdent le raffinement des oreilles et la nouvelle densité de dessin.
 
 ### Essai au sol et retrait de la main
 

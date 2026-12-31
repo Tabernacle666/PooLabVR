@@ -2421,7 +2421,7 @@ float Halton(uint32_t index,uint32_t base){
                     // precede transparent panels. Restore the scene root bindings.
                     if(simulateLara){
                         bindVrs(l,true);
-                        hair02->render(l,f.dynamicVertices.Get(),frameSlot,targets[0],depthHandle);
+                        hair02->render(l,frameSlot,targets[0],depthHandle);
                         Bind(l,f,true);
                         l->SetGraphicsRoot32BitConstants(1,4,params,0);
                         l->SetGraphicsRoot32BitConstant(1,0,4);

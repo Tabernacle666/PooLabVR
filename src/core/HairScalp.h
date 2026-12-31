@@ -33,6 +33,8 @@ struct Scalp {
     uint32_t left=0,right=0,front=0,rear=0,discarded=0;
     uint32_t counts[3][4]{};
     std::vector<Root> guides,roots;
+    // Only this immutable prefix contributes to mass, drag and friction.
+    unsigned physicalRoots=0;
     std::vector<float> reach;
     std::vector<std::vector<unsigned>> adjacent;
     // Support planes of the head in a rigid frame obtained from four scalp
@@ -201,6 +203,8 @@ struct Scalp {
     }
     void populate(const std::vector<V>& p,uint32_t first){
         double sum[4]{};uint32_t extra[2][4]{};
+        struct Candidate {Root root;unsigned zone;};
+        std::vector<Candidate> fill;
         for(auto& t:patches){
             auto z=t.zone;
             sum[z]+=t.area;
@@ -227,6 +231,9 @@ struct Scalp {
                 Root r=make(t.a*(1-u)+(t.b*(1-w)+t.c*w)*u);
                 r.guide|=((unsigned(j<n[0])|(unsigned(j<n[1])<<1)|(unsigned(j<n[2])<<2))<<29);
                 roots.push_back(r);
+                // Cycle the three barycentric weights within the clipped
+                // triangle. This preserves area and never crosses the rim.
+                fill.push_back({make(t.b*(1-u)+(t.c*(1-w)+t.a*w)*u),z});
             }
         }
         // The sampling pitch follows the longitudinal discretization. A
@@ -264,6 +271,37 @@ struct Scalp {
             reach[best]=std::max(reach[best],float(dist));
             r.guide|=best;
         }
+        // Finish the physical partition before adding render roots. Use
+        // one rest edge on each side of the part and along the hairline.
+        // Away from these bands, sample one regional density increment
+        // with Halton's next independent prime base.
+        physicalRoots=unsigned(roots.size());
+        std::vector<unsigned> original(guides.size()),added(guides.size());
+        for(unsigned i=0;i<physicalRoots;i++){
+            const Root source=roots[i];
+            unsigned g=source.guide&0x1fffffffu,z=fill[i].zone;
+            ++original[g];
+            Root r=fill[i].root;
+            V q=position(r);
+            double ds=guides[g].drop/(pointsPerGuide-1);
+            if(std::abs(q.x-part)>ds&&distance(q)>ds&&
+               radical(i+1,5)*sites[z].mean>=sites[z].sd)continue;
+            // Never widen a contact envelope or couple the two sides of
+            // a brushed part. Each added root inherits an active guide.
+            if((q.x<part)!=(centers[g].x<part)||norm(q-centers[g])>reach[g])continue;
+            if(r.u==source.u&&r.w==source.w)continue;
+            r.guide=source.guide;
+            roots.push_back(r);
+            ++added[g];
+            for(unsigned k=0;k<3;k++)counts[k][z]+=(r.guide>>(29+k))&1;
+        }
+        // Preserve the total cross-section of each complete bundle while
+        // sharing it over finer ribbons. The solver keeps the original
+        // diameter stored in guides, even when changing density in game.
+        std::vector<float> width(guides.size());
+        for(unsigned g=0;g<guides.size();g++)
+            width[g]=guides[g].diameter*std::sqrt(float(original[g])/(original[g]+added[g]));
+        for(auto& r:roots)r.diameter=width[r.guide&0x1fffffffu];
         // Rest neighbours only. Contact additionally requires the moving
         // sections of the two bundles to overlap in the current frame.
         adjacent.resize(guides.size());

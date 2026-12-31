@@ -83,7 +83,15 @@ inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
     }
     for(unsigned i=0;i<cursor.size();i++)
         if(cursor[i][3]!=counts[i][3]+counts[i][2])throw std::runtime_error("Non-nested hair density");
-    // After the density permutation, one (first,degree) pair per guide.
+    // Preserve the draw ranges immediately after the permutation. Solver
+    // headers count only the original population, including in Y captures.
+    std::copy_n(counts.begin(),cursor.size(),cursor.begin());
+    counts.insert(counts.end(),cursor.begin(),cursor.end());
+    for(unsigned i=scalp.physicalRoots;i<scalp.roots.size();i++){
+        unsigned tag=scalp.roots[i].guide;
+        for(unsigned k=0;k<3;k++)counts[tag&0x1fffffffu][k]-=(tag>>(29+k))&1;
+    }
+    // After both header sets and the permutation, one pair per guide.
     size_t base=counts.size();
     counts.resize(base+scalp.adjacent.size());
     for(size_t i=0;i<scalp.adjacent.size();i++){

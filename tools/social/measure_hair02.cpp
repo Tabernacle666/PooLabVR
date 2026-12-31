@@ -122,7 +122,12 @@ int main(int argc,char** argv){
         std::cout<<area<<" cm2 "<<totals[k]<<" hairs "<<totals[k]/area<<" per cm2\n";
     }
     std::cout<<"disconnected vertices "<<hair.discarded<<"\n";
-    if(totals[0]!=66598||totals[1]!=73384||totals[2]!=80170||hair.guides.size()!=hair.reach.size()||hair.discarded!=17)return 5;
+    unsigned physical[3]{};
+    for(unsigned i=0;i<hair.physicalRoots;++i)
+        for(unsigned k=0;k<3;k++)physical[k]+=(hair.roots[i].guide>>(29+k))&1;
+    for(unsigned k=0;k<3;k++)if(totals[k]<=physical[k])return 5;
+    if(physical[0]!=66598||physical[1]!=73384||physical[2]!=80170||hair.guides.size()!=878||
+       Scalp::pointsPerGuide!=38||hair.guides.size()!=hair.reach.size()||hair.discarded!=17)return 5;
     for(size_t i=0;i<hair.guides.size();i++)
         if(hair.reach[i]>.5f*hair.guides[i].drop/(Scalp::pointsPerGuide-1))return 6;
     std::cout<<hair.guides.size()<<" guides, "<<hair.roots.size()<<" slots, "<<low<<" to "<<high<<" m\n";
