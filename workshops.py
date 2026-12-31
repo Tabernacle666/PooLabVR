@@ -407,7 +407,7 @@ def stage_runtime(branch, path, revision, log, *, historical=False, previous=Non
         folder, args = NATIVE[branch]
         return dict(runtime={}, launch=dict(branch=branch, cwd=folder, args=args))
     inputs = Inputs(path, revision, historical)
-    social = branch in ('team/social','team/hair01','team/hair02','team/hair03')
+    social = branch in ('team/social','team/hair01','team/hair02','team/hair03','team/clothe01')
     if previous and 'OASIS_SIDEWALK_MODEL' in previous and 'OASIS_SIDEWALK_CORNER' not in previous:
         previous = dict(previous, OASIS_SIDEWALK_CORNER=str(
             Path(previous['OASIS_SIDEWALK_MODEL']).with_name('coin_exterieur_patine.gltf')))
