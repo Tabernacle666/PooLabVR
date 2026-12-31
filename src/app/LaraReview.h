@@ -350,7 +350,7 @@ struct Controls {
             if(e.ud)Hair02::gauge=std::clamp(int(Hair02::gauge.load())+e.ud,0,int(std::size(Hair02::Scalp::gauges))-1);
             break;
         case Page::Style:
-            if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,Hair02::HairStyle::Count);
+            if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,Hair02::HairStyle::choiceCount);
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Colour:
