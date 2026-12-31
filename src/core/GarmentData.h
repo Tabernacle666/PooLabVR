@@ -420,6 +420,8 @@ struct FabricData {
                 unsigned a=offset+r.id[0],b=offset+r.id[1],c=offset+r.id[2];
                 auto face=lookup.at(key(a,b,c));
                 if(i>=o.batches[middle]){
+                    // Full caliper at the thicker end of this sewn edge, in metres.
+                    r.u[2]=2*std::max(o.vertices[a].radius,o.vertices[b].radius);
                     // Spare hinge fields record both incident face IDs.
                     r.v[0]=float(face);
                     r.v[1]=float(lookup.at(key(a,b,offset+r.id[3])));
@@ -433,7 +435,9 @@ struct FabricData {
         // Keep the original, disjoint sewing colours before tileRows
         // splits them into interior and seam batches. Entries are offsets
         // in the same material table used by the global tangent.
-        std::vector<unsigned> drawOrder(2);
+        // The final yarn group owns a whole piece. Preserve the original
+        // four-point colours across tile seams as well as triangle colours.
+        std::vector<unsigned> drawOrder(4);
         for(unsigned part=0;part<2;part++){
             unsigned first=o.batches[2*part],last=o.batches[2*part+1];
             unsigned header=unsigned(drawOrder.size());
@@ -446,6 +450,23 @@ struct FabricData {
                     drawOrder.push_back(4u*unsigned(o.rows[k].v[3]));
             }
             drawOrder[header+1+last-first]=unsigned(drawOrder.size());
+
+            unsigned end=part?o.batches.back():o.batches[2]-1;
+            header=unsigned(drawOrder.size());
+            drawOrder[2+part]=header;
+            drawOrder.push_back(end-last);
+            drawOrder.resize(drawOrder.size()+end-last+1);
+            for(unsigned c=last;c<end;c++){
+                drawOrder[header+1+c-last]=unsigned(drawOrder.size());
+                for(unsigned k=o.batches[c];k<o.batches[c+1];k++){
+                    const auto& r=o.rows[k];
+                    // Wardrobe bounds each piece to 65535 vertices.
+                    drawOrder.insert(drawOrder.end(),{r.id[0]|(r.id[1]<<16),
+                        r.id[2]|(r.id[3]<<16),std::bit_cast<unsigned>(r.u[2]),
+                        unsigned(r.v[0]),unsigned(r.v[1])});
+                }
+            }
+            drawOrder[header+1+end-last]=unsigned(drawOrder.size());
         }
         tileRows(o);
         std::vector<unsigned> rowId(o.indices.size()/3);
