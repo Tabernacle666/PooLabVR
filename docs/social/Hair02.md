@@ -22,7 +22,7 @@ Les axes cycliques reviennent au début après la dernière valeur. Sur un régl
 | Stick droit vers le haut | Debout, monter sur les pointes. Dévier légèrement pour regarder, maintenir la diagonale haute pour pivoter sur les pointes |
 | Stick droit vers le bas | S'accroupir, passer à quatre pattes et ramper. Relâcher au niveau voulu. Haut inverse la progression |
 | L3 seul, R3 seul | L3 lâche le corps en ragdoll, R3 commute le vol du joueur |
-| Manettes Quest | X change la posture du joueur, Y capture. Une pression partielle sur la gâchette pousse le tissu. À fond au contact, elle saisit une zone du vêtement. Relâcher complètement pour lâcher la prise. La poignée saisit et relâche Lara indépendamment |
+| Manettes Quest | X change la posture du joueur, Y capture. La gâchette règle la pression du gant sur le tissu. Le frottement ne peut entraîner le tissu que pendant le contact. La poignée saisit et relâche Lara indépendamment |
 | Gamepad de Lara | Y démarre la télémétrie. Un deuxième appui la termine et ouvre le TXT. B, X, L1, R1, L2 et R2 restent libres. Les gâchettes sont disponibles pour des actions analogiques |
 
 La durée de l'avis vient du paramètre Windows d'accessibilité des notifications. Si la lecture échoue, le repli utilise la durée système du double-clic. Le vrai menu de pause reste prioritaire. Le panneau réutilise son plan stéréo à 1,4 m, sa grille de 720 × 480, ses marges, sa palette et ses lignes de 42 unités. Les deux colonnes prévoient neuf caractères pour le mot le plus long et un espace. Les croix occupent trois cases sur trois avec une marge. Le choix de page et les valeurs passent ensemble au rendu.
@@ -39,14 +39,13 @@ Pour distinguer une chute d’un glissement ou d’une correction géométrique,
 |---|---|
 | `simulation_ms`, `enfilage` | Temps physique cumulé depuis le premier échantillon et changements d’état. Les déplacements ne sont pas comparés à l’ancienne géométrie lors d’une réinitialisation. |
 | `y_min`, `y_max`, `sous_sol_mm` | Hauteurs extrêmes des sommets de chaque pièce et profondeur maximale de leur centre sous le sol. |
-| `peau`, `glisse`, `normale_N` | Sommets en charge contre la peau, nombre qui glissent et somme des intensités des réactions normales estimées à partir des multiplicateurs physiques. Cette somme inclut les réactions horizontales des contacts ponctuels. La pression des boucles est comptée séparément dans la capacité de frottement. |
+| `peau`, `glisse`, `normale_N` | Sommets en charge contre la peau, nombre qui glissent et somme des intensités des réactions normales estimées à partir des multiplicateurs physiques. Cette somme inclut les réactions horizontales des contacts ponctuels. |
 | `ruban_pct` | Allongement positif moyen des triangles du ruban selon le fil circonférentiel du patron. Ce champ apparaît uniquement si la pièce a un ruban. |
 | `ecart_mm`, `id_ecart` | Plus grand écart entre déplacement observé et vitesse finale multipliée par le pas. Inclut les corrections géométriques et les variations de vitesse en cours de pas. |
 | `main_tissu`, `plis` | Nombre de contacts avec impulsion du gant ou d’un autre pli. |
-| `prise_gauche`, `prise_droite` | Nombre de sommets tenus par chaque main, même quand la main reste immobile. |
-| `contacts_ms` | Temps des contacts et de la mise à jour de l’arbre textile, inclus dans `tissu`. |
+| `contacts_ms` | Temps de l’enveloppe, des plis et de la mise à jour de l’arbre textile, hors contacts ponctuels des sous-pas, inclus dans `tissu`. |
 
-La capture en mémoire suit le casque, les deux gants et l'origine de Lara en mètres. À chaque image, le TXT donne un repère fixe par groupe et les positions avant et après du point qui s’est le plus déplacé. Le nombre de points mobiles, la moyenne quadratique des déplacements (RMS) et le maximum en millimètres couvrent tous les sommets de la peau et les deux pièces.
+Les indices et les hauteurs décrivent la grille mécanique. La capture en mémoire suit le casque, les deux gants et l'origine de Lara en mètres. À chaque image, le TXT donne un repère fixe par groupe et les positions avant et après du point qui s’est le plus déplacé. Le nombre de points mobiles, la moyenne quadratique des déplacements (RMS) et le maximum en millimètres couvrent tous les sommets de la peau et les deux pièces.
 
 Les chronos GPU reprennent les passes existantes. `intervalle` mesure l’écart en millisecondes entre deux prédictions d’affichage XR. `casque_Hz` donne la cadence de session et `pas_ms` la durée réellement envoyée aux shaders de physique. Les coûts de la copie GPU et de la lecture CPU de la télémétrie sont rapportés séparément. La lecture utilise les images déjà terminées. À la fermeture de la capture, le fichier `lara-telemetrie-*.txt` est écrit en arrière-plan dans `.oasis-local` à côté du journal GPU (répertoire temporaire Windows en lancement direct sans journal). La commande Y du Quest reste une capture d'écran.
 
@@ -54,16 +53,15 @@ Les chronos GPU reprennent les passes existantes. `intervalle` mesure l’écart
 
 Le premier tableau du TXT regroupe les pas actifs de chaque tenue par pièce, hors enfilage. `hausses` compte les augmentations d’énergie de la passe, `dont_pas_en_hausse` celles où la pièce finit aussi le pas avec plus d’énergie. `pic` et `image` renvoient à l’événement à examiner. Les valeurs sont signées, en joules, sans seuil. La précision est celle des états et des réductions GPU en virgule flottante.
 
-Le bilan compare le début et la fin du pas. Les travaux `W_peau` et `W_gant` couvrent les contacts ponctuels. Le sol immobile fournit un travail nul. Le résidu inclut la prise manuelle, les appuis collectifs, la dissipation et les échanges entre plis.
+Le bilan compare le début et la fin du pas. Les travaux `W_peau` et `W_gant` couvrent les contacts ponctuels. Le sol immobile fournit un travail nul. Le résidu inclut la dissipation et les échanges entre plis.
 
 | Ligne | État observé |
 |---|---|
 | `Dress`, `Dress.gravite` | État initial et prédiction libre pour toute la pièce |
-| `TextileLoops` | Translation et rotation de chaque composante cousue, appuis et transmission de la prise |
 | `Textile.tuiles`, `Textile.coutures` | Membrane et flexion, puis éléments traversant une frontière de tuile |
 | `TextileContact`, `TextileLift` | Appuis ponctuels, puis contacts complémentaires à l’intérieur des faces |
 | `HairFaces.tissu` | Mise à jour des ruptures |
-| `TextileFinish` | Vitesse après les impulsions entre plis, position utilisée au rendu |
+| `TextileFinish` | Vitesse après les impulsions entre plis et état mécanique transmis au rendu |
 
 Chaque ligne décompose la variation en énergie cinétique, gravité et énergie élastique. La gravité est relative au début du pas. Le calcul élastique utilise le tenseur de la pièce, le cisaillement, le ruban en extension et l’angle signé des charnières. Il exclut les contraintes de compliance nulle et les éléments rompus. Les travaux de contact sont des estimations cumulées au stade indiqué, à ne pas additionner entre stades. Les pics indiquent l’indice global du sommet.
 
@@ -71,11 +69,16 @@ Les variantes de capture lisent les mêmes valeurs intermédiaires dans la réso
 
 ## Brume realHD
 
-Le jeu lit une seule archive XPD4. Le haut et le bas restent deux pièces indépendantes. Le chargeur vérifie les références de la pose, les masses, les lignes de matière, les couleurs de calcul et la topologie des coutures. Il conserve l’ordre des faces utilisé par le motif et les tranches. Une évolution du solveur doit conserver ce contrat et le chargement de l’archive publiée.
+Le jeu charge une tenue, sa surface détaillée et sa grille mécanique. Le haut et le bas restent deux pièces indépendantes. Le chargeur vérifie les références de la pose, les masses, les lignes de matière, les couleurs de calcul et la topologie des coutures. Il conserve l’ordre des faces utilisé par le motif et les tranches. Une évolution du solveur doit conserver ce contrat et le chargement de l’archive publiée.
 
-`python tools/social/brume.py` produit uniquement `art/social/Lara17.brume.xpbd`. Le plafond de 70 000 triangles inclut les deux faces et la fermeture des 868 bords libres. Les 13 968 triangles du haut et 17 048 du bas alimentent le solveur habituel.
+Le générateur de Brume écrit deux fichiers à partir du même patron.
 
-Chaque bonnet est taillé sur une demi-enveloppe du buste. Trois plis de maille forment une coque de 1,95 mm. Le pont doublé stabilise les bonnets sans souder les deux coques en un seul bloc rigide. La bretelle de 12,7 mm de large fait 1,30 mm d’épaisseur nominale. Ses quatre points d’attache par extrémité sont partagés avec le bonnet et le dos. Le patron spécifie un allongement longitudinal nul à l’avant et une limite de 20 % après le sommet de l’épaule. Les limites du patron ne garantissent pas leur respect exact à chaque image.
+* « Lara17.brume.xpbd » conserve les 15 939 sommets et les 31 016 triangles de la surface médiane, les coordonnées du motif et 868 arêtes libres. Les deux faces et les tranches arrondies totalisent 68 976 triangles affichés.
+* « Lara17.brume.drape » associe chaque sommet visuel à un triangle par ses coordonnées dans le patron, puis contient la grille XPD4 mécanique. Le pas de construction vaut la largeur de la bretelle, soit un demi-pouce. Les deux pièces comptent ensemble 1 911 sommets et 3 536 triangles. Les masses sont de 65,4 et 44,4 g.
+
+Après la simulation, le triangle transporte son point barycentrique et le décalage de détail dans son repère local. Les normales sont recalculées sur les faces HD. Les contacts et les plis sont résolus sur la grille mécanique. Les détails plus fins que cette grille peuvent traverser la peau. Les patrons XPD4 dépourvus de liaison et les matériaux dont la rupture est activée utilisent leur grille native pour que les triangles arrachés correspondent aux faces dessinées.
+
+Chaque bonnet est taillé sur une demi-enveloppe du buste. Trois plis de maille forment une coque de 1,95 mm. Le pont doublé stabilise les bonnets sans souder les deux coques en un seul bloc rigide. La bretelle de 12,7 mm de large fait 1,30 mm d’épaisseur nominale. Ses quatre points visuels par extrémité sont partagés avec le bonnet et le dos. Le patron spécifie un allongement longitudinal nul à l’avant et une limite de 20 % après le sommet de l’épaule. Les limites du patron ne garantissent pas leur respect exact à chaque image.
 
 Ces choix adaptent [le pont stabilisé de Make Bra](https://learning.makebra.com/instructions/full-band-bra/), [les bretelles mixtes de Bra-Makers Supply](https://www.braandcorsetsupplies.com/wp-content/uploads/2016/09/What-do-I-need-to-make-a-bra.pdf) et [les ailes de maintien](https://brasewingbee.com/wp-content/uploads/2021/08/Adding-Support-to-a-Bralette.pdf). La largeur reprend le demi-pouce de Brume. Les tissus du projet servent de substituts aux étoffes de confection.
 
@@ -85,10 +88,9 @@ La densité, l’épaisseur, la flexion et les limites d’allongement viennent 
 
 ### Épaisseur et plis
 
-Un sommet partagé conserve le rayon de la pile la plus épaisse à sa couture. Les deux faces restent écartées de l’épaisseur prévue en mètres. Quatre facettes ferment chaque tranche en demi-cercle. La charnière résout la flexion et la limite de courbure par une seule rotation relative autour de l’arête commune. Les deux coins libres se partagent la rotation selon leurs inerties inverses. Les deux triangles conservent leurs longueurs pendant cette opération. Les contacts ultérieurs peuvent modifier l’angle final.
+Un sommet partagé conserve le rayon de la pile la plus épaisse à sa couture. Les deux faces restent écartées de l’épaisseur prévue en mètres. Quatre facettes ferment chaque tranche en demi-cercle. La charnière applique le gradient de l’angle dièdre aux quatre sommets de la paire de triangles. L’impulsion angulaire de flexion est bornée dans le même calcul par la courbure admissible du pli, à partir de la plus petite hauteur et de l’épaisseur de la couture. Cette linéarisation et les contacts ultérieurs peuvent laisser un écart angulaire.
 
-
-Le volume de recherche englobe le coin le plus épais. Pour un contact entre plis HD, le solveur additionne le rayon du point et le rayon interpolé là où il touche le triangle opposé. Deux triangles cousus le long d’une arête peuvent entrer en contact lorsque le sommet opposé se replie au-delà de cette arête. La couture commune reste exclue. Quand deux plis se chevauchent au repos, la correction de distance est répartie entre le sommet et les trois coins opposés selon les masses et les coordonnées barycentriques. Les corrections simultanées sont moyennées par sommet. Cette séparation géométrique reste distincte de la vitesse. Une détection sommet-face peut encore manquer un croisement entre deux arêtes.
+Le volume de recherche englobe le coin le plus épais. Pour un contact entre plis, le solveur additionne le rayon du point et le rayon interpolé là où il touche le triangle opposé. Deux triangles cousus le long d’une arête peuvent entrer en contact lorsque le sommet opposé se replie au-delà de cette arête. La couture commune reste exclue. Quand deux plis se chevauchent au repos, la correction de distance est répartie entre le sommet et les trois coins opposés selon les masses et les coordonnées barycentriques. Les corrections simultanées sont moyennées par sommet. Cette séparation géométrique reste distincte de la vitesse. Une détection sommet-face peut encore manquer un croisement entre deux arêtes.
 
 Le [modèle de Wang, O’Brien et Ramamoorthi, section 3.2](https://graphics.berkeley.edu/papers/Wang-DDE-2011-08/Wang-DDE-2011-08.pdf) décrit la flexion selon la courbure et l’orientation. Les [tableaux de paramètres](https://jamesobrien.com/papers/Wang-DDE-2011-08/material_parameters.pdf) donnent cinq coefficients par direction pour Ivory Rib Knit et White Swim Solid. OASIS conserve le premier coefficient par direction et la loi de flexion existante. Aucun rayon minimal de pli n’est déduit de ces données.
 
@@ -111,35 +113,11 @@ Les allongements de travail interviennent à la coupe. Les bretelles suivent la 
 
 ### Solveur commun des vêtements
 
-Le chargeur regroupe les sommets reliés par les triangles et les coutures. Chaque composante reçoit un groupe de calcul, avec zéro, une ou plusieurs bandes fermées. Un groupe écrit uniquement ses propres sommets. Les deux lots de matière du format XPD4 peuvent chacun contenir plusieurs composantes. Le catalogue et le rendu de cette branche restent réservés à Brume realHD.
+La pose sert à enfiler le vêtement. Le patron fournit ensuite les masses, les directions du fil, les dimensions au repos, les rigidités et les épaisseurs. Les sommets cousus sont partagés. La simulation ignore le nom du patron et le nombre de boucles. Le catalogue de cette branche contient uniquement Brume realHD.
 
-La pose sert une fois à enfiler la tenue. Ensuite le mouvement libre vient de la vitesse du tissu et de la gravité. La projection des mouvements sur une translation et une rotation reprend le centrage par masse de [Müller et coll.](https://matthias-research.github.io/pages/publications/MeshlessDeformations_SIG05.pdf). Ici, les moments sont calculés entre deux positions successives. La rotation est déduite du moment cinétique et du tenseur d’inertie à mi-trajet. Aucune position de repos n’est recalculée sur la peau.
+Le solveur reprend le calcul local de la [version du 30 décembre](https://github.com/Tabernacle666/PooLabVR/blob/ae0264653cef58f6467a4dea676ed9dae0644dfd/shaders/garment.hlsli). Chaque triangle marqué élastique travaille en extension selon son fil U, y compris sur une bande fermée. Le module du ruban est exprimé en N/m dans XPD4. Son énergie vaut $KA\max(0,\lVert u\rVert-1)^2/2$ pour une aire de référence $A$ comptée une fois, même si le fourreau est doublé. La membrane du tissu conserve ses propres plis de matière. Les forces se transmettent par les sommets communs. Au contact du corps ou du gant, la réaction normale du point limite le frottement tangentiel.
 
-Le déplacement interne est amorti par le facteur implicite $1/(1+2h\sqrt{k/M})$. Le pas $h$ vient du moteur, $M$ est la masse de la composante et $k$ le plus faible module axial en N/m. C’est une approximation de l’amortissement critique pour un carré du matériau. La translation et la rotation collectives en sont exclues.
-
-Les triangles de peau trouvés au contact précédent sont revérifiés avec le mouvement prédit. Seuls les contacts qui se referment contribuent à la normale commune, pondérée par la masse et la distance bloquée. Le frottement tangentiel est borné par la réaction normale. Ce mécanisme peut transmettre l’appui d’une bretelle même sans élastique. Le balayage local qui suit la déformation des panneaux reste indépendant.
-
-### Bandes fermées
-
-Le chargement retrouve les triangles marqués comme élastiques dans XPD4. Il regroupe ceux qui partagent une arête et reconnaît une bande fermée par ses deux contours et sa caractéristique d’Euler nulle. Le bit 30 du marquage en mémoire identifie ces faces. Le fichier de patron reste inchangé. La ceinture et la bande sous-poitrine ont chacune leur propre boucle. Les bordures ouvertes gardent leur loi locale.
-
-`TextileLoops` mesure l’allongement signé de chaque triangle dans la direction circonférentielle du patron. Avec l’aire au repos du ruban simple $A_i$, le rapport de longueur $l_i$ et le module $K$ en N/m, la déformation commune est $e=\max(0,\sum_i A_i(l_i-1)/\sum_i A_i)$. À largeur constante, elle correspond à la variation relative du tour complet. La tension par unité de largeur vaut $K e$ et l’énergie vaut $K e^2\sum_i A_i/2$. Un pli de tissu supplémentaire dans la gaine ne double donc pas le caoutchouc.
-
-La pression sur un cylindre de rayon $r$ vaut $Ke/r$ dans le modèle de [Teyeme et coll., §3.4.1](https://www.mdpi.com/1996-1944/14/16/4461). OASIS approxime le rayon par la distance au centre de la bande pondéré par les aires au repos. Au début du pas, chaque sommet sonde sur la peau précédente la contraction libre $re/(1+e)$. La fraction de cette course bloquée par la peau pondère la pression sur son tiers de chaque triangle incident. L’intégrale donne une charge normale estimée $N$. La sonde ne déplace ni le tissu ni la peau. Le balayage ultérieur porte sur une autre trajectoire et couvre le mouvement de Lara.
-
-Le mouvement des points porteurs est mesuré sur les triangles réellement rencontrés, avec pondération par la charge. La friction limite le changement collectif à $\mu N h^2/M$ en déplacement quadratique moyen, rotation comprise. Les charges des bandes d’une même composante sont réunies avant la résolution. Une bande rompue ou détendue ne contribue plus. Les pressions et le mouvement commun restent des approximations, notamment quand plusieurs bandes reposent sur des parties du corps qui bougent différemment.
-
-Sur la ligne `TextileLoops` de Y, `capacite_N` et `demande_N` additionnent les forces des composantes à boucle du même lot. `glissement_mm` indique le plus grand déplacement relatif résiduel avant les appuis ponctuels et la résolution des panneaux.
-
-### Prise et relâchement
-
-À pleine pression, le premier contact saisit les sommets touchés. Le gant mémorise leur position locale et fixe leur cible au début du pas. Les sommets gardent leur masse pendant la résolution de la membrane et des contacts, ce qui laisse le tissu résister au geste. Un contact ultérieur peut pousser le tissu sans étendre la prise. Une gâchette relâchée ou la perte du suivi libère la main. Les autres sommets continuent de subir la gravité, la flexion et les contacts.
-
-La limitation de l’allongement pendant une traction adapte les [Long Range Attachments de Kim, Chentanez et Müller-Fischer](https://matthias-research.github.io/pages/publications/sca2012cloth.pdf). Le trajet vers chaque main se propage d’une arête cousue par pas depuis les points tenus. La distance est mesurée dans le maillage du patron enfilé. Deux plis proches dans l’espace restent distincts sur le trajet. La contrainte unilatérale est active seulement pendant la prise. Elle laisse se former du mou. La propagation par arêtes peut retarder la transmission d’un geste rapide sur un maillage dense.
-
-Pour un trajet de longueur $L$, la portée en un pas est estimée par $d=h\sqrt{kA/M}$ avec $A$ l’aire de la composante enfilée et $M/A$ sa masse surfacique. La fraction de l’excès de longueur précédent à résorber est $(d/(L+d))^2$, la réponse implicite d’un ressort à amortissement critique sur ce trajet. Le calcul utilise le module axial le plus faible de la composante. Les trajets sont recalculés sur les faces intactes. Le regroupement pour les mouvements collectifs reste celui du patron initial si une déchirure sépare deux morceaux.
-
-Pendant Y, `Er` compte une fois chaque boucle intacte et les bordures ouvertes. `boucles` et `tension_max_N_m` décrivent l’état mesuré au stade indiqué. `ruban_pct` reste la moyenne des allongements positifs locaux, bordures comprises. La tension calculée à partir de l’allongement diffère de la réaction normale réellement obtenue au contact.
+La capture Y additionne les énergies des triangles de ruban dans `Er`. Les boucles servent uniquement au relevé. La valeur `tension_max_N_m` donne la plus grande des tensions moyennes des anneaux intacts, pondérées par leur aire au repos. Les bordures ouvertes entrent aussi dans le calcul de l’énergie.
 
 La membrane utilise les déformations par triangle de [Baraff et Witkin](https://publications.ri.cmu.edu/large-steps-in-cloth-simulation) avec [XPBD](https://mmacklin.com/xpbd.pdf) sur GPU. Les groupes de calcul partagent les particules de couture. Les épaisseurs par couche sont des spécifications du patron de 0,65 mm pour la maille côtelée et de 0,55 mm pour la maille de bain.
 
@@ -147,29 +125,28 @@ Dans `art/social/Lara17.materials.json`, le multiplicateur global `compliance` s
 
 ### Cadence et recherche des contacts
 
-Le moteur utilise la [fréquence active du casque](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrGetDisplayRefreshRateFB.html) ou la fréquence demandée si la lecture est indisponible. Les [prédictions OpenXR](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrFrameState.html) restent disponibles pour le suivi et la présentation. Le corps et la tenue partagent un pas par image active. À 72 Hz, chaque pas dure 1/72 s, même si deux prédictions sont presque identiques ou espacées de plusieurs périodes. Un changement de fréquence du casque adapte le pas. Si le jeu fournit durablement moins d’images, la simulation de Lara ralentit sans rattrapage.
+Le moteur utilise la [fréquence active du casque](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrGetDisplayRefreshRateFB.html) ou la fréquence demandée si la lecture est indisponible. Les [prédictions OpenXR](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrFrameState.html) restent disponibles pour le suivi et la présentation. Le corps, les mains et le tissu avancent sur le même intervalle par image active. À 72 Hz, chaque pas dure 1/72 s, même si deux prédictions sont presque identiques ou espacées de plusieurs périodes. Un changement de fréquence du casque adapte le pas. Si le jeu fournit durablement moins d’images, la simulation de Lara ralentit sans rattrapage.
 
-La pose initiale, la pause, la perte de focus et une nouvelle préparation du même identifiant d’image ne font pas avancer la physique. Le champ historique de fréquence est réservé et ignoré. Le chargeur et le fichier de patrons XPD4 sont à mettre à jour ensemble. La télémétrie conserve la clé `sous_pas` avec 1 en simulation textile et 0 sans pas. À temps nul, une tenue déjà en place garde son drapé. Sans pas actif, la première pose vient du patron et les contacts prennent effet au premier pas.
+La pose initiale, la pause, la perte de focus et une nouvelle préparation du même identifiant d’image ne font pas avancer la physique. La scène, les poses et l’arbre de collision corporel sont mis à jour une fois. La subdivision est interne au solveur textile.
 
-Le principe repris de [Macklin et coll., Small Steps in Physics Simulation, §4.2](https://mmacklin.com/smallsteps.pdf) est la réutilisation des contacts prévus sur l’intervalle de l’image. Le papier les partage entre plusieurs sous-pas. OASIS partage les triangles candidats entre deux contrôles géométriques du même pas.
+Pour chaque pièce, le chargeur retrouve la longueur moyenne des arêtes au repos $\ell$ à partir des gradients de coupe et calcule la masse par aire de matière $\rho$ en comptant les couches. Il estime $c=\sqrt{\max(C_{11},C_{22},C_{33})/\rho}$. La fréquence de calcul est celle d’une onde parcourant deux arêtes moyennes, soit $c/(2\ell)$. Les deux arêtes représentent une crête et un creux sur la grille. Cette approximation numérique ignore le détail des charnières, du ruban et des contacts. Elle ne garantit pas la convergence. Le maximum des deux fréquences donne le même nombre de sous-pas aux deux pièces, arrondi au supérieur sur la durée de l’image. Avec les réglages livrés, Brume donne environ 615,4 Hz et neuf sous-pas internes pour une image à 72 Hz.
 
-1. `Dress` initialise les positions à l’enfilage. En mouvement continu, le pas part de la position et de la vitesse du tissu. La gravité intervient une fois, y compris aux coutures.
-2. `TextileLoops` traite chaque composante cousue et les prises actives. `Textile` traite ensuite chaque triangle et charnière du patron une fois, dans une tuile ou sur une couture.
-3. `TextileContact` parcourt l’arbre de Lara et des gants. Chaque appui utilise le déplacement du point matériel de la surface pendant le pas. Le frottement annule le glissement si la réaction normale le permet. La séparation libère le contact. Seuls les sommets saisis conservent une position dans le repère du gant.
-4. Les sommets partagent leurs candidats avec les faces adjacentes. `TextileEnvelope` complète la recherche lorsque la face corrigée sort de la zone prévue ou lorsque la liste est pleine. `TextileLift` retire la part du trajet qui referme le contact avec une arête de la peau.
-5. `HairFaces` actualise les ruptures et l’arbre du vêtement. `TextilePairs` retient les contacts entre plis. `TextileResolve` utilise les vitesses relatives et répartit les impulsions opposées. `TextileFinish` les applique à la vitesse et calcule les normales de rendu.
+Le principe repris de [Macklin et coll., Small Steps in Physics Simulation, §4.2](https://mmacklin.com/smallsteps.pdf) est de conserver les candidats de collision sur une image et de résoudre les contraintes sur des intervalles plus courts. La règle de fréquence et la mise en cache des feuilles sont propres à OASIS.
+
+1. Au premier intervalle, Dress initialise la prédiction. Chaque sous-pas applique la gravité une fois, résout les rangées de membrane et de charnière, puis traite les contacts ponctuels au temps interpolé de la peau et des gants.
+2. Chaque sommet garde sa boîte de recherche et sa liste de triangles pour l’image. À chaque intervalle, il vérifie si la boîte couvre son trajet, puis réévalue les contacts sur les triangles aux positions courantes. Si la boîte est dépassée, la recherche reprend sur la nouvelle zone. Une liste pleine reprend le parcours après la dernière feuille stockée.
+3. Au dernier intervalle, la liste couvre aussi les faces voisines. TextileEnvelope complète la recherche pour les faces sorties du volume après le contact. TextileLift traite les déplacements qui referment les contacts.
+4. La mise à jour des ruptures, les contacts entre plis et la reconstruction de la surface HD ont lieu une fois par image. Les impulsions changent la vitesse et les dégagements entre plis changent la position.
+
+La capture Y conserve les états après la gravité, les tuiles, les coutures éventuelles et les contacts de chaque sous-pas. Le champ « sous_pas » indique le total par image, puis l’indice sur les lignes de détail. La durée « pas_ms » reste celle de l’image. Les travaux sont cumulés jusqu’au stade indiqué. La somme des impulsions normales divisée par la durée de l’image donne la charge moyenne.
+
+### Rejeu CPU
+
+Sur les maillages de Lara17 et de Brume, la transposition des calculs à 72 images simulées par seconde utilise une respiration synthétique. La hauteur moyenne du ruban du haut passe de 1,26236 à 1,22179 m après une seconde, puis à 1,22197 m après six secondes. La ceinture passe de 1,19780 à 1,19757 puis à 1,19760 m. Sur 7 429 968 recherches ponctuelles, 5 798 137 réutilisent la liste entière sans nouveau parcours de l’arbre. Cette proportion ne mesure pas un gain de temps GPU.
+
+Un second rejeu applique la translation verticale du saut sans animer les jambes. Les deux pièces restent portées. Sans corps, les deux touchent le sol avant 0,69 s. Le contrôle de la surface extérieure détecte encore des pénétrations locales, dont 37 sommets à la sixième seconde. Ce contrôle ne couvre pas toutes les intersections. Un triangle présente une normale opposée aux normales moyennes de ses sommets pendant les quatre premières images actives. Le rendu et le coût VR restent à mesurer.
 
 La [figure 4 de Macklin et coll., Unified Particle Physics for Real-Time Applications](https://mmacklin.com/uppfrta_preprint.pdf) illustre le rebond artificiel produit quand un déplacement de dégagement devient une vitesse. Hair02 adapte le principe de séparation entre position et vitesse au pas existant.
-
-### Rejeu CPU du solveur commun
-
-Le rejeu transpose le calcul des shaders sur processeur avec 72 pas par seconde simulée. Il utilise le maillage de Lara17 et une respiration synthétique. Avec Brume, la hauteur moyenne de la bande du haut passe de 1,262 à 1,252 m et celle de la ceinture de 1,198 à 1,200 m en cinq secondes. Un essai séparé applique la translation verticale du saut, sans reproduire la pose des jambes.
-
-Quatre patrons XPD4 archivés, un patron privé du marquage élastique et une variante à trois boucles réparties sur deux composantes restent portés pendant les deux secondes du rejeu commun. Aucun sommet ne touche le sol. Un sommet d’un ancien haut se déplace toutefois de 39,3 mm au neuvième pas. Ces patrons servent uniquement au rejeu.
-
-Deux essais distincts sur Brume emploient un carré de contact de 25,4 mm de côté en translation. À la fin d’une traction de 50 mm en 36 pas, le déplacement moyen des sommets saisis sur cet axe vaut 47,5 mm en haut et 49,3 mm en bas. La prise dure encore 18 pas. Environ deux secondes après sa libération, les décalages par rapport à la prise initiale sont encore de 26,8 et 18,7 mm. Ils incluent le mouvement du corps et le glissement du vêtement.
-
-Deux triangles parallèles de 0,65 mm d’épaisseur, initialement sans vitesse et espacés de 0,325 mm entre surfaces médianes, retrouvent un espacement de 0,65 mm sans acquérir de vitesse. Il s’agit d’une coque à épaisseur finie. Le modèle ne simule pas la compression d’un volume de fibres. Le rendu, les gants suivis et le coût GPU restent à mesurer en VR.
 
 ## Marche et contacts au sol
 

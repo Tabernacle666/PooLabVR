@@ -72,7 +72,7 @@ struct LaraTelemetry {
         unsigned look{},pose{},weather{},steps{};
         unsigned skin{},cloth{},split{};
         double surfaceMs{},clothMs{},contactMs{},finishMs{},copyMs{};
-        unsigned clothHand{},pairs{},held[2]{};
+        unsigned clothHand{},pairs{};
         bool timed=false,dressing=false;
         std::array<float,4> pad{},floor{};
         SupportSample support[2]{};
@@ -171,12 +171,14 @@ struct LaraTelemetry {
             size_t steps=0;
             for(const auto& f:frames)if(f.look==look&&f.steps&&!f.dressing){
                 auto& t=f.trace;
-                auto& first=t.pieces[initial][part];auto& last=t.pieces[acceptedStep][part];
+                auto& first=t.pieces[initial][part];auto& last=t.pieces.back()[part];
                 double delta=last.total()-first.total();
                 ++steps;total.add(delta,f.id,false);work+=last.work();
                 double prev=first.total();
-                for(unsigned s=1;s<stageCount;s++)if(PassTrace::active(s,true,false,t.seams)){
-                    double value=t.pieces[s][part].total();
+                for(unsigned index=1;index<t.samples;index++){
+                    unsigned s=stageKind(index,f.steps);
+                    if(!PassTrace::active(s,true,false,t.seams))continue;
+                    double value=t.pieces[index][part].total();
                     gains[s].add(value-prev,f.id,delta>0);
                     prev=value;
                 }
@@ -198,8 +200,8 @@ struct LaraTelemetry {
         out<<"OASIS Lara17 | "<<frames.size()<<" images | XYZ monde en metres | temps en ms\n"
            <<"intervalle = ecart des predictions XR. casque_Hz = cadence de session. pas_ms = duree envoyee a la physique GPU.\n"
            <<"GPU = surface + tissu + finition.\n"
-           <<"contacts_ms inclus dans tissu. simulation_ms = duree cumulee des pas depuis le premier echantillon.\n"
-           <<"Impulsions de contact par image. peau = sommets en charge, glisse = parmi eux, normale_N = somme des forces normales ponctuelles, hors pression des boucles.\n"
+           <<"contacts_ms = enveloppe et plis. Les contacts ponctuels sont inclus dans tissu avec les sous-pas. simulation_ms = duree cumulee des pas depuis le premier echantillon.\n"
+           <<"Impulsions de contact par image. peau = sommets en charge, glisse = parmi eux, normale_N = somme des forces normales ponctuelles.\n"
            <<"ruban_pct = extension positive moyenne du ruban elastique. y_min/y_max en m, sous_sol_mm = profondeur maximale des centres.\n"
            <<"ecart_mm = maximum de |deplacement - vitesse finale x pas|, mesure distincte de la vitesse et des penetrations.\n"
            <<"Hors reste du jeu. copie_GPU et lecture_CPU = couts de capture separes.\n"
@@ -227,7 +229,6 @@ struct LaraTelemetry {
                    <<" surface="<<f.surfaceMs<<" tissu="<<f.clothMs
                    <<" finition="<<f.finishMs<<" copie_GPU="<<f.copyMs
                    <<" contacts_ms="<<f.contactMs<<" main_tissu="<<f.clothHand
-                   <<" prise_gauche="<<f.held[0]<<" prise_droite="<<f.held[1]
                    <<" plis="<<f.pairs;
             else out<<" GPU=NA";
             out<<"\ncasque=";xyz(f.head);

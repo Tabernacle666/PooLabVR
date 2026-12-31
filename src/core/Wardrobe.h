@@ -56,7 +56,14 @@ struct Outfit {
     std::vector<uint32_t> indices,batches;
     std::vector<MaterialRow> rows;
 };
+struct DrapeLink {uint32_t face;float u,v;};
+static_assert(sizeof(DrapeLink)==12);
 struct Wardrobe {
+    std::array<Outfit,std::size(looks)> controls;
+    std::array<std::vector<DrapeLink>,std::size(looks)> links;
+    const Outfit& mechanics(size_t i)const{
+        return links[i].empty()?outfits[i]:controls[i];
+    }
     std::array<Outfit,std::size(looks)> outfits;
     void load(std::istream& file,const std::array<unsigned,3>& sizes){
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.brume.xpbd");};
@@ -124,6 +131,41 @@ struct Wardrobe {
             o.batches.push_back(uint32_t(o.batches.size()-1)); // last sentinel, second piece
         }
         check(file.peek()==std::char_traits<char>::eof());
+    }
+    // Optional companion: per-vertex coordinates in the paper pattern
+    // followed by an ordinary XPD4 wardrobe, with one grid per simulation.
+    void loadDrape(std::istream& file,const std::array<unsigned,3>& sizes){
+        auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid textile drape binding");};
+        auto read=[&](void* dst,size_t n){check(bool(file.read(static_cast<char*>(dst),std::streamsize(n))));};
+        uint32_t magic;
+        read(&magic,4);check(magic==0x31505244u);
+        for(size_t k=0;k<outfits.size();k++){
+            auto& fine=outfits[k];
+            uint32_t counts[2];read(counts,sizeof counts);
+            check(counts[0]==fine.split&&counts[1]==fine.vertices.size()-fine.split);
+            links[k].resize(fine.vertices.size());
+            read(links[k].data(),links[k].size()*sizeof(DrapeLink));
+        }
+        Wardrobe grid;
+        grid.load(file,sizes);
+        for(size_t k=0;k<outfits.size();k++){
+            auto& fine=outfits[k];auto& mesh=grid.outfits[k];
+            for(size_t j=0;j<links[k].size();j++){
+                auto& b=links[k][j];
+                size_t limit=j<fine.split?mesh.firstFaces:mesh.indices.size()/3-mesh.firstFaces;
+                check(b.face<limit&&b.u>=0&&b.v>=0&&b.u+b.v<=1);
+                if(j>=fine.split)b.face+=mesh.firstFaces;
+            }
+            for(unsigned part=0;part<2;part++){
+                check(fine.swatch[part].name==mesh.swatch[part].name);
+                mesh.swatch[part]=fine.swatch[part];
+            }
+            // A destructible surface needs one failure flag per drawn face.
+            if(fine.swatch[0].breakWork>0||fine.swatch[1].breakWork>0){links[k].clear();continue;}
+            mesh.mesh=fine.mesh;
+            mesh.tapeModulus=fine.tapeModulus;
+            controls[k]=std::move(mesh);
+        }
     }
 };
 }

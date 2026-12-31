@@ -10,11 +10,7 @@ from patterns import Cut, inch, pitch, rib, swim, stretch, plain, fold, shell, t
 
 # Brume's 1/2" strapping, shoulder length and 6" cup height. One third of
 # a strap width per interval. The two inside rails carry the shoulder curve.
-rails=3
-step=pitch/rails
-around=56*rails
-height=12*rails
-length=24*rails
+detail=3
 # Four woven fields of the atlas. No motif spans a seam or a stretch insert.
 jersey, mesh, jacquard, tape=range(4)
 stable=(0.,0.)
@@ -66,7 +62,7 @@ class Real(Cut):
             self.piece(i,stock,plies,limits,ease,field,np.asarray(uv)[tri],across)
             if elastic:self.tape.add(i)
 
-def front_block(fit,base):
+def front_block(fit,base,height,step):
     # A separate convex envelope for each breast retains the centre bridge.
     # Intersect the torso with the sagittal plane for the two ends of each
     # half-section, rather than spanning both cups with one straight chord.
@@ -106,10 +102,11 @@ def front_block(fit,base):
         paths.append((q,d))
     return paths
 
-def upper(fit):
+def upper(fit,rails=detail):
+    step,around,height,length=pitch/rails,56*rails,12*rails,24*rails
     p=Real(True)
     base=fit.apex-3*inch
-    paths=front_block(fit,base)
+    paths=front_block(fit,base,height,step)
     side=around//4
     half=around//2
     start=(side-rails)//2
@@ -185,6 +182,7 @@ def upper(fit):
                 if tab:p.panel(ids,rib,fold,stable,1,jersey,uv)
                 elif binding:p.panel(ids,rib,fold,rib.extension,band,tape,uv,True)
                 else:p.panel(ids,swim,plain,swim.extension,band,mesh,uv)
+    p.grid=(around,height+rails,start,end,length,rails)
     placed=np.asarray(p.dressed)
     for sign in (-1,1):
         front=[rings[-1][sign*k] for k in range(start,end+1)]
@@ -212,7 +210,8 @@ def upper(fit):
             previous=row
     return p
 
-def lower(fit,top):
+def lower(fit,top,rails=detail,source=None):
+    step,around,length=pitch/rails,56*rails,24*rails
     p=Real(False)
     # Natural waist centred in a half-inch double casing. The original
     # 2 x 4 inch gusset and two-inch leg arch stay in garment coordinates.
@@ -224,6 +223,9 @@ def lower(fit,top):
     top_edges=2*around+4*(length-rails)
     reserved=2*len(top.faces)+4*gw*gl+8*(top_edges+2*(gl-gw))
     count=4*((budget-reserved)//(4*(4*(rows+rails)+16)))
+    if source is not None:
+        count=4*round(source.grid[0]*rails/(4*detail))
+    p.grid=(count,rows+rails,gw,gl,rows)
     assert count>2*gw
     rings=[]
     for j in range(rows+rails+1):
@@ -282,6 +284,57 @@ def lower(fit,top):
         previous=row
     return p
 
+def binding(surface,control):
+    # Every quad uses (lower left, upper left, upper right, lower right).
+    # Match the two cuts in the paper chart, never by 3D proximity.
+    # In particular the two sides of the gusset cannot swap in a fold.
+    refs=[None]*len(surface.dressed)
+    def grid(first,base,wide,tall,w,h,x,y,reverse=False):
+        for j in range(tall):
+            for i in range(wide):
+                k=first+2*(j*wide+i)
+                ids=[*surface.faces[k],surface.faces[k+1][2]]
+                for a,(di,dj) in zip(ids,((0,0),(0,1),(1,1),(1,0))):
+                    if refs[a] is not None:continue
+                    t=x[i+di] if not reverse else w-x[i+1-di]
+                    z=y[j+dj]
+                    col=min(int(t),w-1)
+                    row=min(int(z),h-1)
+                    dx=t-col if not reverse else col+1-t
+                    dy=z-row
+                    face=base+2*(row*w+col)
+                    refs[a]=(face,dy-dx,dx) if dy>=dx else (face+1,dy,dx-dy)
+    n,m,*f=surface.grid
+    w,h,*c=control.grid
+    def mirror(xs):
+        half=n//2
+        return np.array([np.interp(min(i,n-i),xs[0],xs[1]) if i<=half else
+                         w-np.interp(n-i,xs[0],xs[1]) for i in range(n+1)])
+    if surface.top:
+        def seams(count,start,end,length,rails):
+            mid=count//2
+            return [0,rails,start,end,count//4,mid-end,mid-start,mid-rails,mid]
+        x=mirror((seams(n,*f),seams(w,*c)))
+        grid(0,0,n,m,w,h,x,np.linspace(0,h,m+1))
+        for side in range(2):
+            a,b=f[3],f[2]
+            u,v=c[3],c[2]
+            grid(2*(n*m+side*a*b),2*(w*h+side*u*v),a,b,u,v,
+                 np.linspace(0,u,a+1),np.linspace(0,v,b+1))
+    else:
+        a,b,row=f
+        u,v,r=c
+        def seams(count,width):
+            return [0,width//2,count//2-width//2,count//2]
+        x=mirror((seams(n,a),seams(w,u)))
+        grid(0,0,n,m,w,h,x,np.interp(np.arange(m+1),[0,row,m],[0,r,h]))
+        grid(2*n*m,2*w*h,a,b,u,v,np.linspace(u,0,a+1),np.linspace(0,v,b+1),True)
+    assert None not in refs
+    # Each corner shared by two panels has exactly one embedding.
+    assert all(0<=face<len(control.faces) and min(u,v)>=0 and u+v<=1 for face,u,v in refs)
+    return b''.join(struct.pack('<Iff',*v) for v in refs)
+
+
 def bake(root):
     from dress import write_piece
     fit=Fitting(root)
@@ -299,6 +352,17 @@ def bake(root):
             total+=2*len(faces)+8*rim
     print(total,'drawn triangles')
     assert total<=budget
+    # The half-inch construction grid has one span across a strap. Only
+    # shading, outlines and the turned edge need the two interior rails.
+    coarse=upper(fit,1)
+    pieces=(coarse,lower(fit,coarse,1,bottom))
+    with (root/'Lara17.brume.drape').open('wb') as out:
+        out.write(struct.pack('<4sII',b'DRP1',len(top.dressed),len(bottom.dressed)))
+        for fine,cut in zip((top,bottom),pieces):
+            out.write(binding(fine,cut))
+        out.write(struct.pack('<4sIf',b'XPD4',1,tape_modulus))
+        for cut in pieces:
+            write_piece(out,fit,cut,'Brume',cut.top)
 
 if __name__=='__main__':
     bake(Path(sys.argv[1] if len(sys.argv)>1 else 'art/social'))

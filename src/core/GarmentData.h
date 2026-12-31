@@ -1,6 +1,7 @@
 #pragma once
 #include "HairScene.h"
 #include <map>
+#include <set>
 
 namespace OASIS::Hair02 {
 struct ChestPoint {uint32_t vertex;float mass,left,right;};
@@ -156,6 +157,80 @@ inline void tileRows(Outfit& o){
         for(auto [id,index]:local)table[first+index]=id;
     }
 }
+// Estimate a common internal rate from the shortest sampled material
+// wavelength (two mean rest edges). Reconstruct the metric from the
+// stored gradients, including zero-compliance shells. Units: m, kg, N/m.
+inline double materialRate(const Outfit& o){
+    double rate=0;
+    for(unsigned part=0;part<2;part++){
+        unsigned first=part?o.split:0,last=part?unsigned(o.vertices.size()):o.split;
+        double mass=0,area=0,edges=0;
+        for(unsigned i=first;i<last;i++)mass+=1./o.vertices[i].inverseMass;
+        unsigned start=o.batches[o.batches[2*part]],end=o.batches[o.batches[2*part+1]];
+        for(unsigned j=start;j<end;j++){
+            const auto& r=o.rows[j];
+            double a=r.u[1],b=r.u[2],c=r.v[1],d=r.v[2],det=std::abs(a*d-b*c);
+            if(!(det>0))throw std::runtime_error("Singular fabric chart");
+            area+=(r.id[3]&3u)/(2*det);
+            edges+=(std::hypot(d,b)+std::hypot(c,a)+std::hypot(d+c,a+b))/det;
+        }
+        const auto& k=o.swatch[part].tensor;
+        double speed=std::sqrt(std::max({k[0],k[2],k[3]})*area/mass);
+        rate=std::max(rate,speed/(2*edges/(3*(end-start))));
+    }
+    return rate;
+}
+
+// The renderer uses its own corner order and rounded edge strips. A
+// vertex is carried by one material triangle and its local rest offset.
+// No avatar bindings are consumed by this pass.
+struct DrapeData {
+    std::vector<PatternVertex> vertices;
+    std::vector<unsigned> topology;
+    DrapeData(const Outfit& surface,const Outfit& grid,const std::vector<DrapeLink>& links){
+        const unsigned n=unsigned(surface.vertices.size()),faces=unsigned(surface.rim.size());
+        vertices.resize(n);
+        auto pos=[](const PatternVertex& v){return V{v.start[0],v.start[1],v.start[2]};};
+        auto dot=[](V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+        for(unsigned i=0;i<n;i++){
+            auto& dst=vertices[i];dst.radius=surface.vertices[i].radius;
+            if(links.empty()){dst.bind[0]=i;continue;}
+            const auto& link=links[i];
+            auto t=&grid.indices[3*link.face];
+            for(unsigned k=0;k<3;k++)dst.bind[k]=t[k];
+            dst.bind[3]=1;
+            V a=pos(grid.vertices[t[0]]),b=pos(grid.vertices[t[1]]),c=pos(grid.vertices[t[2]]);
+            V x=b-a,z=cross(x,c-a);
+            if(!(norm(z)>0))throw std::runtime_error("Degenerate textile binding");
+            x=x*(1/norm(x));z=z*(1/norm(z));
+            V delta=pos(surface.vertices[i])-(a+(b-a)*link.u+(c-a)*link.v);
+            dst.offset[0]=float(dot(x,delta));dst.offset[1]=float(dot(cross(z,x),delta));
+            dst.offset[2]=float(dot(z,delta));dst.start[0]=link.u;dst.start[1]=link.v;
+        }
+        // Four words per face, n+1 fan offsets, then two rim neighbours per vertex.
+        const size_t edge=4ull*faces+n+1;
+        topology.resize(edge+2*n);
+        std::vector<std::vector<unsigned>> fans(n);
+        unsigned cursor=0;
+        for(unsigned f=0;f<faces;f++){
+            const auto* t=&surface.indices[3*f];
+            unsigned rim=surface.rim[f];
+            topology[4*f+3]=(cursor<<3)|rim;
+            cursor+=6+2*Outfit::rimSections*std::popcount(rim);
+            for(unsigned k=0;k<3;k++){
+                unsigned a=t[k],b=t[(k+1)%3],c=t[(k+2)%3];
+                topology[4*f+k]=a;
+                fans[a].insert(fans[a].end(),{b,c,f});
+                if(rim&(1u<<k)){topology[edge+2*a+1]=b;topology[edge+2*b]=a;}
+            }
+        }
+        for(unsigned i=0;i<n;i++){
+            topology[4*faces+i]=unsigned(topology.size());
+            topology.insert(topology.end(),fans[i].begin(),fans[i].end());
+        }
+        topology[4*faces+n]=unsigned(topology.size());
+    }
+};
 struct FabricData {
     // BVH order, material row order and draw order differ.
     struct Face {uint32_t id[3],draw;uint32_t surface;float workWeight;uint32_t part,row;};
@@ -167,15 +242,14 @@ struct FabricData {
     unsigned tiles{},joins{};
     using Key=std::array<uint32_t,3>;
     unsigned elements{};
-    unsigned loopTable{},loopCount{},islandCount{};
+    unsigned loopTable{},loopCount{};
 
     // The archive marks sewn elastic, including OPEN leg and back bindings.
     // Recover a closed ribbon only from an annulus of edge-adjacent tape
     // triangles. A corner touching another band is not a seam between them.
-    // Store material faces and unique vertices per loop. No avatar coordinates or
-    // assumptions about row order, tile boundaries or the number of rails.
-    void closedTapes(const std::vector<Key>& faces,const std::vector<unsigned>& rowId,const std::vector<PatternVertex>& verticesIn){
-        unsigned vertexCount=unsigned(verticesIn.size());
+    // Y reports mean tensile strain for each annulus. The simulation
+    // always uses the individual material rows, even on a closed ribbon.
+    void closedTapes(const std::vector<Key>& faces,const std::vector<unsigned>& rowId){
         using Edge=std::pair<unsigned,unsigned>;
         auto edge=[](unsigned a,unsigned b){return Edge{std::min(a,b),std::max(a,b)};};
         std::map<Edge,std::vector<unsigned>> incident;
@@ -189,44 +263,18 @@ struct FabricData {
         }
         std::vector<unsigned char> seen(faces.size());
         std::vector<unsigned> headers;
-        // A material island is connected by stitches (shared vertices).
-        // It can carry any number of closed ribbons, including none.
-        std::vector<unsigned> parent(vertexCount);
-        for(unsigned i=0;i<vertexCount;i++)parent[i]=i;
-        auto root=[&](unsigned i){
-            while(i!=parent[i])i=parent[i]=parent[parent[i]];
-            return i;
-        };
-        for(auto t:faces){
-            auto a=root(t[0]);
-            parent[root(t[1])]=a;
-            parent[root(t[2])]=a;
-        }
-        struct Island {std::vector<unsigned> nodes,loops;double area{};};
-        std::map<unsigned,Island> islands;
-        for(unsigned i=0;i<vertexCount;i++)islands[root(i)].nodes.push_back(i);
-        // Compute the areal mass scale once per sewn component. The
-        // neutral geometry also exists for moulded zero-compliance faces.
-        auto pos=[&](unsigned i){auto a=verticesIn[i].start;return V{a[0],a[1],a[2]};};
-        for(auto t:faces){
-            V a=pos(t[0]);
-            islands.at(root(t[0])).area+=norm(cross(pos(t[1])-a,pos(t[2])-a))/2;
-        }
         for(auto seed:tape){
             if(seen[seed])continue;
             std::vector<unsigned> piece{seed};
             seen[seed]=1;
-            std::map<unsigned,float> vertices;
+            std::set<unsigned> vertices;
             std::map<unsigned,std::vector<unsigned>> rim;
             bool manifold=true;
             for(size_t j=0;j<piece.size();++j){
                 auto t=faces[piece[j]];
-                const auto& r=rows[rowId[piece[j]]];
-                // Lump one third of the single tape area at each corner.
-                float share=1.f/(3.f*r.u[3]*float(r.id[3]&3u));
                 for(unsigned k=0;k<3;++k){
                     unsigned a=t[k],b=t[(k+1)%3];
-                    vertices[a]+=share;
+                    vertices.insert(a);
                     const auto& fan=incident.at(edge(a,b));
                     if(fan.size()==1){rim[a].push_back(b);rim[b].push_back(a);}
                     if(fan.size()>2)manifold=false;
@@ -251,36 +299,15 @@ struct FabricData {
                 }
             }
             if(boundaries!=2)continue;
-            islands.at(root(vertices.begin()->first)).loops.push_back(unsigned(headers.size()));
             headers.push_back(unsigned(batches.size()));
             batches.push_back(unsigned(piece.size()));
-            for(auto f:piece){
-                // XPD4 uses bits 2..15 and 16..29 for the working draws.
-                // Bit 30 belongs only to the runtime copy of a closed tape.
-                rows[rowId[f]].id[3]|=0x40000000u;
-                batches.push_back(f);
-            }
-            batches.push_back(unsigned(vertices.size()));
-            for(auto& entry:vertices)batches.push_back(entry.first);
-            for(auto& entry:vertices)batches.push_back(std::bit_cast<unsigned>(entry.second));
+            batches.insert(batches.end(),piece.begin(),piece.end());
         }
-        std::vector<unsigned> components;
-        for(const auto& entry:islands){
-            const auto& block=entry.second;
-            components.push_back(unsigned(batches.size()));
-            batches.push_back(unsigned(block.nodes.size()));
-            batches.push_back(unsigned(block.loops.size()));
-            batches.push_back(std::bit_cast<unsigned>(float(block.area)));
-            batches.insert(batches.end(),block.loops.begin(),block.loops.end());
-            batches.insert(batches.end(),block.nodes.begin(),block.nodes.end());
-        }
-        islandCount=unsigned(components.size());
         loopTable=unsigned(batches.size());
         loopCount=unsigned(headers.size());
         batches.push_back(loopCount);
         batches.push_back(elements);
         batches.insert(batches.end(),headers.begin(),headers.end());
-        batches.insert(batches.end(),components.begin(),components.end());
     }
 
     explicit FabricData(const Outfit& cut){
@@ -336,17 +363,9 @@ struct FabricData {
         }
         if(std::find(rowId.begin(),rowId.end(),~0u)!=rowId.end())
             throw std::runtime_error("Missing textile material row");
-        // Preserve draw offsets and the three free-edge flags in BVH order.
-        std::vector<uint32_t> surface(o.rim.size());
-        unsigned cursor=0;
-        for(size_t f=0;f<surface.size();f++){
-            surface[f]=(cursor<<3)|o.rim[f];
-            cursor+=6;
-            cursor+=2*Outfit::rimSections*std::popcount(unsigned(o.rim[f]));
-        }
         for(auto t:sortedFaces(std::move(items))){
             unsigned row=rowId[t.part];
-            indices.push_back({{t.a,t.b,t.c},t.part,surface[t.part],
+            indices.push_back({{t.a,t.b,t.c},t.part,0,
                 float(o.rows[row].id[3]&3u),unsigned(t.a>=o.split),row});
         }
         rows=std::move(o.rows);batches=std::move(o.batches);
@@ -356,19 +375,8 @@ struct FabricData {
             auto f=material[i];
             batches.insert(batches.end(),{f[0],f[1],f[2],rowId[i]});
         }
-        closedTapes(material,rowId,o.vertices);
-        const size_t border=2*(fan.size()+1);
-        adjacent.resize(border+2*fan.size());
-        {
-            // The two incident boundary edges give the same tangent on
-            // both sides of a seam, including the strap attachments.
-            for(size_t f=0;f<o.rim.size();f++)for(unsigned k=0;k<3;k++)
-                if(o.rim[f]&(1u<<k)){
-                    unsigned a=o.indices[3*f+k],b=o.indices[3*f+(k+1)%3];
-                    adjacent[border+2*a+1]=b;
-                    adjacent[border+2*b]=a;
-                }
-        }
+        closedTapes(material,rowId);
+        adjacent.resize(2*(fan.size()+1));
         for(size_t i=0;i<fan.size();i++){
             adjacent[i]=unsigned(adjacent.size());
             adjacent.insert(adjacent.end(),fan[i].begin(),fan[i].end());

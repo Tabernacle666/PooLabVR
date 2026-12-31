@@ -259,6 +259,9 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             m.ranges.push_back(r);m.motions.push_back({0u,0u,uint32_t(channels)});m.deformations.emplace_back();
         }
     }
+    auto drapePath=path;drapePath.replace_extension(".brume.drape");
+    std::ifstream drape(drapePath,std::ios::binary);
+    if(drape)hair->wardrobe.loadDrape(drape,hair->sizes);
     live=s.nodes;s.liveNodePoses=&live;
     check(rig.peek()==std::char_traits<char>::eof());
     check(!parts.empty());m.skin.resize(m.vertices.size());

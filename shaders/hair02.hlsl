@@ -50,7 +50,7 @@ cbuffer FrameH:register(b0){
     float4 control; // index triggers, views, elastic tape modulus (N/m)
     float2 failure; // critical tensile work per area of each piece, J/m²
     float hairLengthRatio,chestOmega;
-    uint tissueCount,framePadding;
+    uint tissueCount,clothSteps;
     float chestDecay;
     uint loopTableH; // runtime tape topology in batches
 };
@@ -138,14 +138,10 @@ uint skinIndex(uint i){
     return firstH[part]+i-bases[part];
 }
 float3 posed(uint i){return skinH[skinIndex(i)].p+positionH.xyz;}
-// Fold impulses, incidence counts, damage, grasp state and separation.
+// Fold impulses, incidence counts, damage and separation.
 uint degreeIndex(uint i){return 3*fabricH.y+i;}
 uint damageIndex(uint face){return degreeIndex(fabricH.y)+face;}
-uint heldIndex(uint i){return damageIndex(clothTree.y)+i;}
-uint gripMask(){return heldIndex(fabricH.y);}
-uint gapIndex(uint i){return gripMask()+2+3*i;}
-uint supportFace(uint i){return gapIndex(fabricH.y)+i;}
-uint pathIndex(uint i,uint hand){return supportFace(fabricH.y)+4*i+2*(hand-3);}
+uint gapIndex(uint i){return damageIndex(clothTree.y)+3*i;}
 bool broken(uint face){return reaction[damageIndex(face)]!=0;}
 void clearForce(uint i){
     [unroll]for(uint q=0;q<3;q++){
@@ -227,6 +223,7 @@ void SkinHistory(uint i:SV_DispatchThreadID){
     body[i]=b;
 }
 #ifndef OASIS_NO_GARMENT
+float clothStep(){return extentH.z/float(max(1u,clothSteps));}
 // Pattern coordinates on the avatar are used at donning only.
 float3 donningPoint(Pattern cut){
     uint3 v=cut.bind.xyz+bases[cut.bind.w];
@@ -241,28 +238,17 @@ void Dress(uint i:SV_DispatchThreadID){
     clearForce(i);
     reaction[degreeIndex(i)]=0;
     Particle p=(Particle)0;
-    if(!i&&(clothTree.z||extentH.z>0)){
-        uint mask=gripMask();
-        reaction[mask]=clothTree.z?0:reaction[mask+1]&firstH.w;
-        reaction[mask+1]=0;
-    }
     if(clothTree.z){
         Pattern cut=pattern[i];
-        reaction[heldIndex(i)]=0;
-        reaction[supportFace(i)]=0;
         for(uint f=i;f<clothTree.y;f+=fabricH.y)reaction[damageIndex(f)]=0;
         p.p=donningPoint(cut);
         p.w=cut.w;p.radius=cut.radius;
     }else p=cloth[i];
     p.old=p.p;
-    float h=extentH.z;
-    // Y can read the previous load sign before TextileContact overwrites it.
-    // No prediction uses this field.
+    float h=clothStep();
     if(h==0)p.skinLoad=0;
     cloth[i]=p;
     workH[i]=p.p+h*(p.v-float3(0,physicsH.y*h,0));
-    uint hand=reaction[heldIndex(i)];
-    if(hand!=0&&(firstH.w&(1u<<hand))==0)reaction[heldIndex(i)]=0;
 }
 #endif
 float3 atH(uint index,uint part){

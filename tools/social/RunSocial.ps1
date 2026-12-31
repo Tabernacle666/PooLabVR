@@ -13,12 +13,13 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.face'))) { throw 'Missing art/social/Lara17.face' }
         # Integration packages the literal asset paths in this script.
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.brume.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.brume.xpbd' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.brume.drape') -PathType Leaf)) { throw 'Missing art/social/Lara17.brume.drape' }
         Write-Host 'Lara 17 | A saute, Start cycle ragdoll / marche / freeze. L3 relache, R3 vol. Y gamepad demarre la telemetrie, Y a nouveau ecrit et ouvre le TXT.'
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
         Write-Host 'Tenue et souffle au depart. Back change de page : tenue / souffle, bouche / sourcils, vent / pluie, pose / limites.'
         Write-Host 'Tenue unique | Brume realHD. Croix haut / bas pour le souffle.'
-        Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette analogique pour contact et pince, poignee pour saisir et relacher.'
+        Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette analogique pour contact textile, poignee pour saisir et relacher.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
         Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | Where-Object { $_ -notlike 'xpbd *' } | ForEach-Object { Write-Host $_ }

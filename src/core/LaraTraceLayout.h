@@ -7,8 +7,19 @@ struct float3 {float x,y,z;};
 struct float4 {float x,y,z,w;};
 #endif
 static const uint trackedNode=30479;
-static const uint initial=0,gravityStep=1,loopStep=2,tilesStep=3,seamsStep=4,contactStep=5,
-    liftStep=6,damageStep=7,acceptedStep=8,stageCount=9;
+static const uint initial=0,gravityStep=1,tilesStep=2,seamsStep=3,contactStep=4,
+    liftStep=5,damageStep=6,acceptedStep=7,stageCount=8;
+// Initial, then [gravity, tiles, seams, contact] for every internal
+// interval, then panel lift, damage and finish once for the frame.
+static const uint localStages=contactStep-gravityStep+1;
+static inline uint stepIndex(uint kind,uint step){return kind+step*localStages;}
+static inline uint tailStage(uint kind,uint steps){return kind+(steps?steps-1:0)*localStages;}
+static inline uint traceStages(uint steps){return steps?tailStage(stageCount,steps):1;}
+static inline uint stageKind(uint index,uint steps){
+    if(index==initial)return initial;
+    uint tail=tailStage(liftStep,steps);
+    return index<tail?gravityStep+(index-gravityStep)%localStages:liftStep+(index-tail);
+}
 static const uint guideStart=0,guidePredict=1,guideSolve=2,guideProject=3,guideFinish=4,guideImpulse=5,guideCount=6;
 struct GuideSample {
     float3 p;uint plane;

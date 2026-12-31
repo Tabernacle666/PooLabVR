@@ -6,22 +6,21 @@
 [numthreads(64,1,1)]
 void TraceCloth(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
-    uint stage=layerH;
+    uint stage=layerH,kind=stageKind(stage,clothSteps);
     Particle a=cloth[i];
-    float h=extentH.z;
     ClothSample r=stateY(a.p,a.v);
-    if(stage==initial){
+    if(kind==initial){
         r.modes=a.skinLoad<0?1u:a.skinLoad>0?2u:0u;
         for(uint f=i;f<clothTree.y;f+=fabricH.y)traceH.Store(damageOffset(f),uint(broken(f)));
-        if(h>0)saveY(gravityStep,i,stateY(workH[i],a.v-float3(0,physicsH.y*h,0)));
-    }else if(stage<=seamsStep){
-        r=stateY(workH[i],(workH[i]-a.p)/h);
+    }else if(kind<=seamsStep){
+        float h=clothStep();
+        r=stateY(workH[i],kind==gravityStep?a.v-float3(0,physicsH.y*h,0):(workH[i]-a.p)/h);
     }else{
-        ClothSample hit=traceH.Load<ClothSample>(sampleOffset(contactStep,i));
+        ClothSample hit=traceH.Load<ClothSample>(sampleOffset(tailStage(contactStep,clothSteps),i));
         r.modes=hit.modes;
         r.skinWork=hit.skinWork;
         r.handWork=hit.handWork;
-        r.repair=a.p-traceH.Load<ClothSample>(sampleOffset(initial,i)).p-h*a.v;
+        r.repair=a.p-traceH.Load<ClothSample>(sampleOffset(initial,i)).p-extentH.z*a.v;
     }
     saveY(stage,i,r);
 }
@@ -29,16 +28,16 @@ void TraceCloth(uint i:SV_DispatchThreadID){
 // HairFaces only changes damage. A missing dispatch inherits the state
 // actually used by the next stage, including the first active dressing.
 uint mappedStage(uint stage){
-    if(stage==damageStep)stage=liftStep;
-    if(stage==liftStep&&clothTree.z)return contactStep;
-    if(stage==seamsStep&&!passH)return tilesStep;
+    if(stage==tailStage(damageStep,clothSteps))stage--;
+    if(stage==tailStage(liftStep,clothSteps)&&clothTree.z)stage--;
+    if(stageKind(stage,clothSteps)==seamsStep&&!passH)stage--;
     return stage;
 }
 ClothSample sampleY(uint stage,uint i){
     return traceH.Load<ClothSample>(sampleOffset(mappedStage(stage),i));
 }
 bool lostY(uint stage,uint f){
-    return stage<damageStep?traceH.Load(damageOffset(f))!=0:broken(f);
+    return stage<tailStage(damageStep,clothSteps)?traceH.Load(damageOffset(f))!=0:broken(f);
 }
 void measureMaterial(inout Totals result,uint stage,uint tile,uint lane){
     uint header=tile*6;
@@ -59,8 +58,7 @@ void measureMaterial(inout Totals result,uint stage,uint tile,uint lane){
             float x=length(u)-1,y=length(v)-1,z=dot(u,v);
             float area=.5/row.u.w;
             result.energy.z+=area*(D.x*x*x+2*D.y*x*y+D.z*y*y+D.w*z*z);
-            if(!closedTape(row.ids.w))
-                result.extra.x+=area*tapeStiffness(row.ids.w)*max(x,0)*max(x,0);
+            result.extra.x+=area*tapeStiffness(row.ids.w)*max(x,0)*max(x,0);
         }else{
             float3 q=sampleY(stage,batches[ids+row.ids.w]).p-a;
             float3 u=cross(e,p),v=cross(q,e);
@@ -72,7 +70,7 @@ void measureMaterial(inout Totals result,uint stage,uint tile,uint lane){
     }
 }
 // Each loop owns one reduction group per snapshot, only during Y. Store
-// signed strain integral, rest area and break flag
+// positive strain integral, rest area and break flag
 // in the temporary energy vector. None of these are membrane contributions.
 void measureLoop(inout Totals r,uint stage,uint header,uint lane){
     uint count=batches[header];
@@ -83,7 +81,7 @@ void measureLoop(inout Totals r,uint stage,uint header,uint lane){
         Row row=rows[batches[at+3]];
         float e=length(alongTape(sampleY(stage,batches[at]).p,sampleY(stage,batches[at+1]).p,
                               sampleY(stage,batches[at+2]).p,row))-1;
-        r.energy.xy+=tapeArea(row)*float2(e,1);
+        r.energy.xy+=tapeArea(row)*float2(max(0.,e),1);
     }
 }
 void mergePeak(inout Totals r,float4 peak,float4 ids){
@@ -105,8 +103,8 @@ void measureMotion(inout Totals r,uint stage,uint part,uint lane){
         uint3 modes=(a.modes>>uint3(0,2,4))&3;
         r.support+=float4(modes.x==2,modes.x==1,modes.y==2,modes.y==1);
         r.floorModes.xy+=float2(modes.z==2,modes.z==1);
-        if(stage==contactStep){
-            uint prior=sampleY(initial,i).modes;
+        if(stageKind(stage,clothSteps)==contactStep){
+            uint prior=sampleY(stage==contactStep?initial:stage-localStages,i).modes;
             r.floorModes.z+=prior==2&&modes.x==1;
             r.floorModes.w+=prior==1&&modes.x==2;
         }
@@ -138,16 +136,10 @@ void TraceReduce(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
         if(k>=firstLoop){
             uint header=tapeHeader(k-firstLoop);
             r.ids.x=float(batches[tapeElement(batches[header+1])]>=fabricH.z);
-            float pos=max(0.,r.energy.x);
-            float integral=0;
             if(r.energy.w==0&&r.energy.y>0){
-                integral=pos*pos/r.energy.y;
-                r.ids.y=1; // one intact loop, including when slack
-                r.ids.z=control.w*pos/r.energy.y; // tension per width (N/m)
+                r.ids.y=1;
+                r.ids.z=control.w*r.energy.x/r.energy.y;
             }
-            // Loop summaries have no per-vertex peaks.
-            if(stage==loopStep)r.peak.xyz=workH[loopReport(k-firstLoop)];
-            r.extra.x=.5*control.w*integral;
             r.energy=0;
         }else if(k>=2)r.ids.x=float(batches[6*(k-2)+5]);
         uint index=stage*(firstLoop+batches[loopTableH])+k;
