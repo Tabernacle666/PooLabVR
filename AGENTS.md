@@ -7,6 +7,14 @@ Ces consignes s’appliquent dès le début de chaque conversation et à chaque 
 - Dès que la modification est faite et les vérifications indispensables terminées, crée le commit et publie-le immédiatement sur la branche de l’équipe concernée, sauf consigne contraire du créateur.
 - Distingue clairement ce qui est modifié, compilé, publié et validé en VR. Signale toute compilation impossible ou non effectuée. Réserve « prêt à pull » au moment où le commit est publié et où tu as vérifié sa présence sur la bonne branche GitHub. Donne la branche et le lien du commit.
 
+## Revue du code et recul en cas de régression
+
+- Examine le code existant avec le même esprit critique que le nouveau. Sa présence dans le dépôt, son ancienneté ou le nom « correction » ne lui donnent aucun statut d’invariant. Retrouve la demande du créateur, la contrainte technique ou la loi physique qui justifie chaque mécanisme que tu touches.
+- Suis les données de leur origine jusqu’au résultat en jeu. Repère le code douteux, les calculs en double, les corrections qui se contredisent et les effets sur les autres systèmes. Une correction qui détruit un objet, casse un acquis ou déplace le défaut ailleurs constitue une régression, même si son indicateur local s’améliore.
+- Seul le créateur peut fixer une constante arbitraire. Justifie toute valeur introduite ou conservée dans le mécanisme repris par son origine, son unité et son effet. Aucun plafond, seuil, temporisateur ou fréquence propre à un objet ne doit masquer un défaut. La cadence appartient au moteur. Distingue les limites matérielles et les valeurs dérivées des choix qui exigent l’accord du créateur.
+- Isole le changement dans un commit réversible. Si une régression est constatée, reviens au dernier comportement fonctionnel du mécanisme en cause avant de reprendre le travail. Annule uniquement la modification fautive, sans réécrire l’historique ni écraser les travaux parallèles. Supprime ou réécris la cause au lieu d’empiler des compensations. Si un invariant explicite est en jeu, demande l’arbitrage du créateur avant de le modifier.
+- Indique le comportement perdu, la version de référence, les faits établis et ce qui reste à vérifier. Conserve ces consignes dans chaque nouvelle branche.
+
 # Lara dans OASIS — mémoire à transmettre
 
 À chaque agent qui reprend Lara, lis cette histoire avant de décider quoi préserver. Transmets-la à ton successeur avec le mandat du créateur. Garde les mesures, les incidents et les travaux en cours dans la relève technique séparée. Ce texte doit rester vrai quand le moteur aura changé.
