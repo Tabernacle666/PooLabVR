@@ -9,7 +9,12 @@ namespace OASIS::Hair02 {
 // sample. The four lids have one sample each and use absolute indices.
 struct HairGroom {
     static constexpr double longest=.060; // metres, upper end of the pelvic length range
-    enum SiteId : uint32_t { axilla, pelvis, lash, browLeft, browRight };
+    // Values starting at upperBase index the upper-lid mounts.
+    enum SiteId : uint32_t { axilla, pelvis, lash, browLeft, browRight, upperBase };
+    using Axis=std::array<float,3>;
+    struct UpperLash {Axis shift,forward,up;};
+    static_assert(sizeof(UpperLash)==36);
+    std::vector<UpperLash> upper;
     using Ids=std::array<uint32_t,3>;
     using Pair=std::array<float,2>;
     struct Strand {
@@ -190,19 +195,41 @@ struct GroomBuilder : HairGroom {
                 if(q.lo<q.hi)spansY.push_back(q);
             }
             std::sort(spansY.begin(),spansY.end(),[](Band a,Band b){return a.lo<b.lo;});
-            double from=eyeY.lo,clear=0;
+            Band clear{eyeY.lo,eyeY.lo};
+            double from=eyeY.lo;
+            auto gap=[&](double to){
+                if(to-from>clear.hi-clear.lo)clear={from,to};
+            };
             for(auto q:spansY){
-                clear=std::max(clear,std::min(eyeY.hi,q.lo)-from);
+                gap(std::min(eyeY.hi,q.lo));
                 from=std::max(q.hi,from);
             }
-            return std::max(clear,eyeY.hi-from);
+            gap(eyeY.hi);
+            return clear;
+        };
+        // The rolling shell starts behind the upper fold. Locate the
+        // exposed edge on the front surface, including the width of each
+        // row. Use the moving shell wherever it already forms the contour.
+        auto margin=[&](V root,double rowRise){
+            Band slit=opening(root.x);
+            if(slit.hi<=slit.lo||root.y<=slit.hi)return root;
+            V edge{root.x,std::min(root.y,slit.hi+rowRise),root.z};
+            for(const auto& face:rim){
+                V b=face.b-face.a,c=face.c-face.a,d=edge-face.a;
+                double det=b.x*c.y-b.y*c.x;
+                if(!det)continue;
+                double u=(d.x*c.y-d.y*c.x)/det,w=(b.x*d.y-b.y*d.x)/det;
+                if(u>=0&&w>=0&&u+w<=1)edge.z=std::min(edge.z,face.a.z+u*b.z+w*c.z);
+            }
+            return edge;
         };
         for(const auto& lid:lids){
             size_t firstRoot=roots.size();
             const auto& p=lid.p;
             std::vector<double> arc(lid.row),gap;
             for(unsigned j=0;j<lid.row;j++){
-                gap.push_back(opening(p[j].x));
+                auto slit=opening(p[j].x);
+                gap.push_back(slit.hi-slit.lo);
                 if(j)arc[j]=arc[j-1]+(gap[j]&&gap[j-1]?norm(p[j]-p[j-1]):0);
             }
             if(!arc.back())throw std::runtime_error("Lara17 eyelid has no visible margin");
@@ -225,7 +252,23 @@ struct GroomBuilder : HairGroom {
                 double width=std::lerp(gap[j],gap[j+1],u)/widest;
                 double length=(lid.upper?.00747:.00556)*std::sqrt(width);
                 double angle=std::atan2(std::abs(p[j].y-pivot.y),pivot.z-p[j].z);
-                roots.push_back({f.v,lash,bary,direction(f,{fan,lid.upper?1.:-1.,0}),
+                unsigned site=lash;
+                if(lid.upper){
+                    V root=f.a+(f.b-f.a)*bary[0]+(f.c-f.a)*bary[1];
+                    V edge=margin(root,root.y-std::lerp(p[j].y,p[j+1].y,u));
+                    // Encode in an orthonormal frame of this lid triangle.
+                    // Rebuild it from finalSkin so the entire fan rotates
+                    // with the blink, independently of the camera and pose.
+                    V ab=f.b-f.a,n=normal(f);
+                    if(!norm(ab)||!norm(n))continue;
+                    V xAxis=ab*(1/norm(ab)),zAxis=n*(1/norm(n)),yAxis=cross(zAxis,xAxis);
+                    auto local=[&](V d){
+                        return Axis{float(dot(d,xAxis)),float(dot(d,yAxis)),float(dot(d,zAxis))};
+                    };
+                    site=upperBase+unsigned(upper.size());
+                    upper.push_back({local(edge-root),local({fan,0,-1}),local({0,1,0})});
+                }
+                roots.push_back({f.v,site,bary,direction(f,{fan,lid.upper?1.:-1.,0}),
                     float(length),float(angle*(1+sample(key,5))),tint(x,w)});
             }
             add(firstRoot);
@@ -251,7 +294,12 @@ struct GroomBuilder : HairGroom {
         if(!count||z.lo>=z.hi)throw std::runtime_error("Invalid Lara17 axillary span");
         center=center*(1./count);
         center.z=(z.lo+z.hi)/2;
-        auto local=[&](V p){V d=p-center;return V{d.x/radius,d.y/radius,2*d.z/(z.hi-z.lo)};};
+        // Retain the inner half of the elliptical field. Both axes
+        // scale by sqrt(1/2), preserving the shape of the measured vault.
+        auto local=[&](V p){
+            V d=p-center;
+            return V{d.x/radius,d.y/radius,2*d.z/(z.hi-z.lo)}*std::sqrt(2.);
+        };
         auto jointAt=[&](unsigned j){return s.joint[j]==1||s.joint[j]==joint;};
         scatter(s,[&](const Face& f){
             return std::any_of(f.v.begin(),f.v.end(),jointAt)&&
@@ -265,7 +313,7 @@ struct GroomBuilder : HairGroom {
             // Down both walls of the fold, fanning from the vault.
             double grain=2*sample(key,11)-1;
             V d{n.x, -1, q.z+grain};
-            double length=std::lerp(.010,.050,coverage*sample(key,13));
+            double length=std::lerp(.010,.050,coverage*sample(key,13))/2;
             roots.push_back({f.v,axilla,uv,direction(f,d),float(length),
                 float(grain*pi/2),tint((q.z+1)/2,q.y)});
         });
@@ -277,19 +325,28 @@ struct GroomBuilder : HairGroom {
         double base=waist.y;
         for(auto p:s.p)if(p.x==0)base=std::min(base,p.y);
         if(!(base<waist.y&&hip.x>0))throw std::runtime_error("Invalid Lara17 pelvic landmarks");
+        // Lower the stencil in bind space by the requested 20 mm.
+        // Re-sample the curved underside instead of translating follicles
+        // below the skin. Reject the thigh side of the inguinal crease.
+        constexpr double descent=.020;
+        const double top=waist.y-descent,tip=base-descent;
         scatter(s,[&](const Face& f){
-            return std::min({f.a.y,f.b.y,f.c.y})<=waist.y&&std::max({f.a.y,f.b.y,f.c.y})>=base&&
-                std::min({f.a.z,f.b.z,f.c.z})<hip.z&&normal(f).z<0&&
+            return std::min({f.a.y,f.b.y,f.c.y})<=top&&std::max({f.a.y,f.b.y,f.c.y})>=tip&&
+                std::min({f.a.z,f.b.z,f.c.z})<hip.z&&
                 std::any_of(f.v.begin(),f.v.end(),[&](unsigned i){return s.joint[i]==0;});
         },[&](const Face& f,V p,V n,Pair uv){
-            double y=(p.y-base)/(waist.y-base),x=p.x/hip.x;
-            if(y<=0||y>=1||std::abs(x)>=y||p.z>=hip.z||-n.z<std::abs(n.x))return;
+            double y=(p.y-tip)/(top-tip),x=p.x/hip.x;
+            if(y<=0||y>=1||std::abs(x)>=y||p.z>=hip.z)return;
+            if(std::hypot(std::min(n.y,0.),std::min(n.z,0.))<std::abs(n.x))return;
+            double pelvic=(s.joint[f.v[0]]==0?1-uv[0]-uv[1]:0)+
+                          (s.joint[f.v[1]]==0?uv[0]:0)+(s.joint[f.v[2]]==0?uv[1]:0);
+            if(pelvic<1-pelvic)return;
             // Distance to the two groin lines and to the upper edge.
             double inside=std::min(y-std::abs(x),1-y);
             double coverage=edgeFade(1-std::sqrt(2*inside));
             if(sample(key,5)>=coverage)return;
             double grain=2*sample(key,11)-1;
-            V d{grain-x,-1,0};
+            V d{grain-x,n.z,-n.y}; // follow the meridian around the underside
             double length=std::lerp(.010,longest,coverage*sample(key,13));
             roots.push_back({f.v,pelvis,uv,direction(f,d),float(length),
                 float(grain*pi),tint((x+1)/2,y)});

@@ -346,7 +346,7 @@ struct Controls {
             if(e.ud)Hair02::gauge=std::clamp(int(Hair02::gauge.load())+e.ud,0,int(std::size(Hair02::Scalp::gauges))-1);
             break;
         case Page::Style:
-            if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,3);
+            if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,2);
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Colour:
@@ -492,6 +492,7 @@ struct Controls {
             blink=std::clamp(std::min(beat/.061f,(.207f-beat)/.146f),0.f,1.f);
         }
         blink=blink*blink*(3-2*blink);
+        Hair02::lidClosure=blink;
         const float lift=std::sin(3.14159f*std::clamp((t-browAt)/.76f,0.f,1.f));
         for(int i=0;i<2;i++){
             const float offset=brow==1?.0045f:brow==2?-.003f:brow==3&&!i?.005f:brow==4&&i?.005f:0.f;

@@ -90,7 +90,8 @@ public:
         const int n=model->hair.cutRange();
         lengthMode=get("length",0,-n,n);
         density=get("density",2,0,4);
-        hairstyle=get("clip",0,0,2);
+        // The retired value 2 was pinned. Restore the remaining pinned style.
+        hairstyle=unsigned(get("clip",0,0,2)!=0);
         resolution=get("grid",0,0,int(std::size(Scalp::grids))-1);
         gauge=get("calibre",Scalp::normalGauge,0,int(std::size(Scalp::gauges))-1);
         colour.hue=get("colour",0,0,int(std::size(HairColour::ramps))-1);

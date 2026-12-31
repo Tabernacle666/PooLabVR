@@ -51,9 +51,10 @@ struct Hair02DX {
     Pipe cull;
     BufferPtr work,headMap,tissue;
     Pipe chestMotion,clipDraw,groomDraw;
-    BufferPtr groomRoots,browSpans;
+    BufferPtr groomRoots,browSpans,upperLashes;
+    float lidClosure=0;
     BufferPtr clipPaths,clipVertices;
-    std::array<unsigned,3> clipFirst{},clipCount{};
+    unsigned clipCount=0;
     unsigned fittedStyle=0;
     BufferPtr fibreSteps;
     unsigned tissueCount=0;
@@ -224,12 +225,13 @@ struct Hair02DX {
         check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&groomDraw)),"Hair02 attached fibres");
         groomRoots=immutable(dev,layout->groom.roots);
         browSpans=immutable(dev,layout->groom.spans);
+        upperLashes=immutable(dev,layout->groom.upper);
         auto clipVS=load(L"ClipVS"),clipPS=load(L"ClipPS");
         p.vs.data={clipVS.data(),clipVS.size()};p.ps.data={clipPS.data(),clipPS.size()};
         check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&clipDraw)),"Hair02 barrettes");
         Hair02::HairClips clips;
         clips.build(layout->hair);
-        clipFirst=clips.first;clipCount=clips.count;
+        clipCount=unsigned(clips.mesh.size());
         clipPaths=immutable(dev,clips.paths);
         clipVertices=immutable(dev,clips.mesh);
         auto items=layout->items;
@@ -472,6 +474,7 @@ struct Hair02DX {
         data.fabric.x=level;
         data.fabric.w=unsigned(level!=previousLevel||gauge!=previousGauge);
         data.control.w=float(Hair02::Scalp::gauges[gauge])*1.e-6f;
+        lidClosure=Hair02::lidClosure.load();
         for(unsigned i=0;i<2;i++)data.browTravel[i]=Hair02::browTravel[i].load();
         data.padding=float(Hair02::Scalp::gauges[gauge])/Hair02::Scalp::gauges[Hair02::Scalp::normalGauge];
         if(dt>0||restart){previousLevel=level;previousGauge=gauge;}
@@ -672,17 +675,19 @@ struct Hair02DX {
         // solver nodes, contact entries, indirect counters or new passes.
         l->SetPipelineState(groomDraw.Get());
         l->SetGraphicsRootShaderResourceView(1,vertices->GetGPUVirtualAddress());
+        l->SetGraphicsRootShaderResourceView(7,addr(upperLashes));
         l->SetGraphicsRootShaderResourceView(8,addr(browSpans));
         l->SetGraphicsRootShaderResourceView(9,addr(groomRoots));
         const unsigned segments=unsigned(std::ceil(Hair02::HairGroom::longest*(current.groom.z-1)/layout->hair.reference()));
-        l->SetGraphicsRoot32BitConstant(23,segments,0);
+        const unsigned curve[2]={segments,std::bit_cast<unsigned>(lidClosure)};
+        l->SetGraphicsRoot32BitConstants(23,2,curve,0);
         l->DrawInstanced(2*(segments+1),layout->groom.counts[current.fabric.x],0,0);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        if(unsigned style=current.groom.x){
+        if(current.groom.x){
             l->SetPipelineState(clipDraw.Get());
             l->SetGraphicsRootShaderResourceView(8,addr(clipVertices));
-            l->DrawInstanced(clipCount[style],1,clipFirst[style],0);
+            l->DrawInstanced(clipCount,1,0,0);
         }
         stamp(l,slot,10);
         if(timed(slot))l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+9,2,times[slot].Get(),9*sizeof(UINT64));

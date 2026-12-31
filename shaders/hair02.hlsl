@@ -22,7 +22,10 @@ StructuredBuffer<float4> clipPaths:register(t6);
 struct ClipVertex {float4 p,n;};
 StructuredBuffer<ClipVertex> clipMesh:register(t7);
 StructuredBuffer<SkinH> finalSkin:register(t0);
-// t7 is rebound to the clip mesh only in ClipVS.
+// GroomVS shares slots with the clip paths (compute) and mesh (ClipVS).
+struct UpperLash {float3 shift,forward,up;};
+StructuredBuffer<UpperLash> upperLashes:register(t6);
+static const uint upperBase=5;
 struct BrowSpan {uint3 v;float lo;float2 uv,rate,dir;float hi,depth;};
 struct ShortRoot {uint3 v;uint part;float2 uv,dir;float extent,turn;float2 dye;};
 StructuredBuffer<BrowSpan> browSpans:register(t7);
@@ -71,7 +74,7 @@ RootH physicalRoot(uint i){
     RootH r=guidesH[i];r.diameter*=gaugeScale;return r;
 }
 static const uint fitSamples=38;
-uint clipStart(uint guide){return ((groom.x-1)*countsH.z+guide)*fitSamples;}
+uint clipStart(uint guide){return guide*fitSamples;}
 uint clasp(uint guide,float ds){
     [branch]if(!groom.x)return HAIR_POINTS;
     float d=clipPaths[clipStart(guide)].w;
@@ -1633,7 +1636,7 @@ RasterH GroomVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewI
     ShortRoot r=attached[instance];
     uint3 ids=r.v;
     float2 uv=r.uv,dir=r.dir;
-    [branch]if(r.part>=3){
+    [branch]if(r.part>=3&&r.part<upperBase){
         float lift=browTravel[r.part-3];
         bool found=false;
         // Spans are ordered from the outside towards the eye socket.
@@ -1659,9 +1662,18 @@ RasterH GroomVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewI
     // length, so the full head-hair slider also works on millimetre fibres.
     float extent=r.extent*sqrt(physicsH.x);
     float3 tangent,p;
-    if(r.part==2){
-        // The normal and the meridian rotate with the actual lid, including
-        // lower-lid motion. Curl away from the cornea towards the lid.
+    if(r.part==2||r.part>=upperBase){
+        [branch]if(r.part>=upperBase){
+            UpperLash mount=upperLashes[r.part-upperBase];
+            float3 xAxis=normalize(ab),zAxis=normalize(cross(ab,ac));
+            float3x3 frame=float3x3(xAxis,cross(zAxis,xAxis),zAxis);
+            // Open at the visible rim, close on the rolling lid itself.
+            origin+=mul(mount.shift,frame)*(1-asfloat(passH));
+            n=normalize(mul(mount.forward,frame));
+            along=mul(mount.up,frame);
+        }
+        // Both rows follow the lid. Launch upper lashes out of the
+        // opening before curling upward, not into the overlying fold.
         float sn,cs;sincos(t*r.turn,sn,cs);
         tangent=n*cs+along*sn;
         p=origin+(r.turn>0?(n*sn+along*(1-cs))*(extent/r.turn):n*t*extent);
@@ -1699,8 +1711,8 @@ RasterClip ClipVS(uint i:SV_VertexID,uint eye:SV_ViewID){
     float3 n=v.n.x*h.X+v.n.y*h.Y+v.n.z*h.Z;
     float3 lamp=normalize(float3(-1.35,2.99,3.18)-p);
     float3 halfWay=normalize(lamp+normalize(eyeH[eye].xyz-p));
-    // Enamel, brass, steel and cyan end caps (sRGB swatches).
-    float3 colors[4]={float3(38,26,33),float3(218,163,89),float3(182,199,219),float3(51,240,255)};
+    // Classic enamel and brass (sRGB swatches).
+    float3 colors[2]={float3(38,26,33),float3(218,163,89)};
     RasterClip o;o.pos=mul(float4(p,1),vpH[eye]);
     o.rgb=pow(colors[uint(v.p.w)]/255.,2.2)*(1+saturate(dot(n,lamp)))+pow(saturate(dot(n,halfWay)),2/(.34*.34)-2);
     return o;
