@@ -16,7 +16,11 @@ struct Look {
     const char* id;
     uint32_t color[2];
 };
-inline constexpr Look looks[]={{"BRUME REALHD","brume_realhd",{0xd1b7a9,0xd1b7a9}}};
+inline constexpr Look looks[]={
+    {"BRUME REALHD","brume_realhd",{0xd1b7a9,0xd1b7a9}},
+    {"BRUME BUSTIER","brume_bustier",{0xd1b7a9,0xd1b7a9}},
+    {"BRUME V","brume_v",{0xd1b7a9,0xd1b7a9}}
+};
 struct Swatch {
     std::string name;
     float tensor[4]{};

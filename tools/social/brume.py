@@ -20,6 +20,7 @@ trim=.15+2*pitch  # Original 15 cm trim plus two half-inch rows of rise.
 strap_takeup=.05  # Front of each strap, from cup to shoulder seam, metres.
 back_takeup=.10   # Total across both wings of the underband, metres.
 hip_lift=.02      # Additional waistband lift at donning only, metres.
+coverage=.03      # Observed vertical loss at the cup edge in VR, metres.
 budget=70000
 
 def atlas(field,st):
@@ -107,7 +108,7 @@ def front_block(fit,base,height,step):
         paths.append((q,d))
     return paths
 
-def neckline(fit,root):
+def neckline(fit,root,tilt=None):
     # The front of the neck belongs to the face mesh. Include both sides
     # of its seam with the torso over the full width of the neckband.
     low=fit.shoulder[:,1].max()
@@ -120,22 +121,40 @@ def neckline(fit,root):
         if g==1:continue
         skin=x[0]
         shoulders.append(skin[skin[:,1]<=low])
+        if tilt is not None:
+            origin,axes=tilt
+            skin=(skin-origin)@axes+origin
         a=skin[f.ravel()]
         b=skin[np.roll(f,-1,axis=1).ravel()]
         up=a[:,1]<b[:,1]
         edges=a[up],b[up]
         points.extend([fit.section(edges,low),fit.section(edges,high),
                        skin[(skin[:,1]>low)&(skin[:,1]<high)]])
-    return low,np.vstack(points)[:,[0,2]],np.vstack(shoulders)
+    return low,np.vstack(points)[:,[0,2]],np.vstack(shoulders),tilt
+
+def v_neck(fit,root,neck):
+    # The collar rests above the nape and dips to the hollow of the
+    # throat. Measure that plane before cutting the two front straps.
+    low,q,skin,_=neck
+    profile=skin[(abs(skin[:,0])<=pitch/2)&(skin[:,2]<q[:,1].mean())&
+                 (skin[:,1]>fit.apex+3*inch)]
+    front=profile[profile[:,2].argmax()]
+    nape=np.array([0,low,q[:,1].max()])
+    z=unit((nape-front)*[0,1,1])
+    x=np.array([1,0,0])
+    return neckline(fit,root,(nape,np.column_stack([x,np.cross(z,x),z])))
 
 def collar(p,neck,shoulders,rails):
-    low,q,_=neck
+    low,q,_,tilt=neck
+    halter=shoulders is None
     # Space the vertices by polar angle. Intersect each ray with the
     # neck, then clear the chord between rays by half the folded caliper.
     hull=ConvexHull(q)
     count=4*int(np.ceil(hull.area/(4*pitch)))*rails
     centre=(q.min(0)+q.max(0))/2
-    angle=2*np.pi*(np.arange(count)-rails/2)/count
+    # The V straddles a centre-front stitch. Brume's side tabs are
+    # centred on spans instead, so keep their half-span rotation.
+    angle=2*np.pi*(np.arange(count)-(0 if halter else rails/2))/count
     rays=np.stack([np.sin(angle),-np.cos(angle)],axis=1)
     normals=hull.equations[:,:2]
     depth=-(normals@centre+hull.equations[:,2])
@@ -151,13 +170,19 @@ def collar(p,neck,shoulders,rails):
         for j,(a,b) in enumerate(zip(rows,rows[1:])):
             for i in range(width):
                 uv=np.array([[i,j],[i,j+1],[i+1,j+1],[i+1,j]])*pitch*p.repeat/rails
-                p.panel([a[i],b[i],b[i+1],a[i+1]],rib,fold,rib.extension,1,jersey,uv)
+                p.panel([a[i],b[i],b[i+1],a[i+1]],rib,fold,rib.extension,1,jersey,uv,
+                        elastic=halter)
 
     rings=[]
     for j in range(rails+1):
-        ring=[p.node([x,low+j*pitch/rails,z]) for x,z in contour]
+        row=np.array([[x,low+j*pitch/rails,z] for x,z in contour])
+        if tilt is not None:
+            origin,axes=tilt
+            row=(row-origin)@axes.T+origin
+        ring=[p.node(v) for v in row]
         rings.append(ring+[ring[0]])
     sew(rings)
+    if halter:return rings[0][:-1]
     for sign,edge in shoulders:
         start=sign*count//4 % count
         end=rings[0][start:start+rails+1]
@@ -170,7 +195,29 @@ def collar(p,neck,shoulders,rails):
             rows.append([p.node(v) for v in a+(b-a)*(j/length)])
         sew(rows+[end])
 
-def upper(fit,neck,rails=detail,source=None):
+def front_v(p,neck,peaks,start,end,rails,source):
+    # Two adjacent seams share the centre stitch. Each strap is cut
+    # directly between its own sewn edges, including their angle.
+    rim=collar(p,neck,None,rails)
+    for sign in (-1,1):
+        cols=range(start,end+1) if sign>0 else range(-end,-start+1)
+        cup=[peaks[i] for i in cols]
+        first=-rails if sign<0 else 0
+        tab=[rim[first+i] for i in range(rails+1)]
+        a,b=(np.asarray([p.dressed[i] for i in edge]) for edge in (cup,tab))
+        spans=round(np.linalg.norm((b-a).mean(0))/pitch) if source is None else source.inserts[len(p.inserts)][2]
+        length=spans*rails
+        p.inserts.append((len(p.faces),rails,length))
+        prev=cup
+        for j in range(1,length+1):
+            row=tab if j==length else [p.node(v) for v in a+(b-a)*(j/length)]
+            for i in range(rails):
+                uv=np.array([[j-1,i],[j,i],[j,i+1],[j-1,i+1]])*[pitch*p.repeat/rails,1/rails]
+                p.panel([prev[i],row[i],row[i+1],prev[i+1]],rib,fold,stable,1,
+                        tape,uv,elastic=True,lengthwise=True)
+            prev=row
+
+def upper(fit,neck,rails=detail,source=None,style='brume'):
     step,around,height,length=pitch/rails,56*rails,12*rails,24*rails
     p=Real(True)
     base=fit.apex-3*inch
@@ -178,7 +225,8 @@ def upper(fit,neck,rails=detail,source=None):
     # both grids. The wing is shallower than the cup, so interpolating
     # between whole cup rows would cut across the curve of the ribs.
     stride=detail//rails
-    wings=front_block(fit,base,height*stride,pitch/detail)
+    extra=coverage if style!='brume' else 0
+    wings=front_block(fit,base,(height+int(np.ceil(extra/step)))*stride,pitch/detail)
     cups=wings[::stride]
     side=around//4
     half=around//2
@@ -209,8 +257,17 @@ def upper(fit,neck,rails=detail,source=None):
         for i in range(around):
             col=min(i,around-i)
             h=j*rise(col)/6 if j>0 else j
+            if extra and j>0:
+                # Continue both cup sections over the chest, tapering the
+                # added coverage to zero at centre back. Keep the cradle.
+                width=min(1,(half-col)/side)
+                h+=(extra/step)*(j/height)*np.sin(width*np.pi/2)**2
             y=base+h*step
             if j<0:
+                # Double the depth of the folded cradle under each cup.
+                # Return to the original band at the bridge and side seam.
+                if style!='brume' and rails<col<side:
+                    y+=j*step*np.sin(np.pi*(col-rails)/(side-rails))**2
                 ring.append(p.wrap(fit,y,i/around))
                 continue
             paths=cups if col<=side else wings
@@ -228,6 +285,10 @@ def upper(fit,neck,rails=detail,source=None):
     rear_edge=np.asarray(p.dressed)[rings[0][side:around-side+1]]
     rear_span=np.linalg.norm(np.diff(rear_edge,axis=0),axis=1).sum()
     rear_band=band-back_takeup/rear_span
+    if style!='brume':
+        rim=np.asarray(p.dressed)[rings[-1]]
+        upper_span=np.linalg.norm(rim-np.roll(rim,1,axis=0),axis=1).sum()
+        upper_band=band-back_takeup/upper_span
     # Bridge only. Reserve the peak transverse stretch ratio measured on
     # the original bridge (7341b80, donning + 6 s breathing at 72 Hz).
     # Fitted / relaxed times motion / fitted must fit the knit's draw.
@@ -245,6 +306,11 @@ def upper(fit,neck,rails=detail,source=None):
                 # Continuous underband, one sewn elastic in a folded casing.
                 uv[:,1]=(idx[:,1]+rails)/rails
                 p.panel(ids,rib,fold,rib.extension,band if col<side else rear_band,tape,uv,True)
+            elif style!='brume' and j>=height-rails:
+                # The upper casing continues over the bridge and centre
+                # back to form a second closed loop around the bust.
+                uv[:,1]=(idx[:,1]-height+rails)/rails
+                p.panel(ids,rib,fold,rib.extension,upper_band,tape,uv,True)
             elif col<rails:
                 p.panel(ids,swim,fold,swim.extension,bridge_ease,mesh,uv)
             elif col<side:
@@ -268,6 +334,11 @@ def upper(fit,neck,rails=detail,source=None):
                 elif binding:p.panel(ids,rib,fold,rib.extension,band,tape,uv,True)
                 # Double only the power mesh, between the two bound edges.
                 else:p.panel(ids,swim,fold,swim.extension,band,mesh,uv)
+    if style!='brume':
+        p.grid=(around,height+rails,start,end,0,rails)
+        p.inserts=[]
+        if style=='v':front_v(p,neck,rings[-1],start,end,rails,source)
+        return p
     placed=np.asarray(p.dressed)
     shoulders=[]
     ends={}
@@ -585,32 +656,44 @@ def bake(root):
     from dress import write_piece
     fit=Fitting(root)
     neck=neckline(fit,root)
-    coarse=upper(fit,neck,1)
-    top=upper(fit,neck,source=coarse)
-    bottom=lower(fit,top)
-    total=0
-    with (root/'Lara17.brume.xpbd').open('wb') as out:
-        out.write(struct.pack('<4sIf',b'XPD4',1,tape_modulus))
-        for cut in (top,bottom):
-            outer=None if cut.top else finish_lower(cut)
-            write_piece(out,fit,cut,'Brume realHD',cut.top,outer=outer)
-            # Paired interior edges occur twice, free edges once.
-            faces=np.asarray(cut.faces)
-            edges=np.sort(np.vstack([faces[:,[k,(k+1)%3]] for k in range(3)]),axis=1)
-            rim=2*len(np.unique(edges,axis=0))-len(edges)
-            total+=2*len(faces)+8*rim
-    print(total,'drawn triangles')
-    assert total<=budget
-    # The half-inch construction grid has one span across a strap. Only
-    # shading, outlines and the turned edge need the two interior rails.
-    pieces=(coarse,lower(fit,coarse,1,bottom))
-    with (root/'Lara17.brume.drape').open('wb') as out:
-        out.write(struct.pack('<4sII',b'DRP1',len(top.dressed),len(bottom.dressed)))
-        for fine,cut in zip((top,bottom),pieces):
-            out.write(binding(fine,cut))
-        out.write(struct.pack('<4sIf',b'XPD4',1,tape_modulus))
-        for cut in pieces:
-            write_piece(out,fit,cut,'Brume',cut.top)
+    from io import BytesIO
+    styles=('brume','bustier','v')  # Wardrobe.h, in D-pad order.
+    header=struct.pack('<4sIf',b'XPD4',len(styles),tape_modulus)
+
+    def piece(cut,name,outer=None):
+        out=BytesIO()
+        write_piece(out,fit,cut,name,cut.top,outer=outer)
+        return out.getvalue()
+
+    def triangles(cut):
+        faces=np.asarray(cut.faces)
+        edges=np.sort(np.vstack([faces[:,[k,(k+1)%3]] for k in range(3)]),axis=1)
+        rim=2*len(np.unique(edges,axis=0))-len(edges)
+        return 2*len(faces)+8*rim
+
+    # Cut and bind the bottom once. All three looks use the exact same
+    # bytes, independently of the amount of trim on the upper piece.
+    visual,controls,links=BytesIO(),BytesIO(),BytesIO()
+    for style in styles:
+        neckline_cut=v_neck(fit,root,neck) if style=='v' else neck
+        coarse=upper(fit,neckline_cut,1,style=style)
+        top=upper(fit,neckline_cut,source=coarse,style=style)
+        if style=='brume':
+            bottom=lower(fit,top)
+            base=lower(fit,coarse,1,bottom)
+            bottom_hd=piece(bottom,'Brume realHD',finish_lower(bottom))
+            bottom_grid=piece(base,'Brume')
+            bottom_links=binding(bottom,base)
+        assert triangles(top)+triangles(bottom)<=budget
+        visual.write(piece(top,style+' realHD'))
+        visual.write(bottom_hd)
+        controls.write(piece(coarse,style))
+        controls.write(bottom_grid)
+        links.write(struct.pack('<II',len(top.dressed),len(bottom.dressed)))
+        links.write(binding(top,coarse))
+        links.write(bottom_links)
+    (root/'Lara17.brume.xpbd').write_bytes(header+visual.getvalue())
+    (root/'Lara17.brume.drape').write_bytes(b'DRP1'+links.getvalue()+header+controls.getvalue())
 
 if __name__=='__main__':
     bake(Path(sys.argv[1] if len(sys.argv)>1 else 'art/social'))

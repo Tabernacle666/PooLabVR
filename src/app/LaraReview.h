@@ -278,7 +278,7 @@ struct Controls {
     unsigned mouth=0,locked=0;
     int brow=0;
     bool limits=true;
-    static constexpr unsigned look=0;
+    unsigned look=0;
     bool visible(unsigned layer)const{
         return layer==0||layer==look+1;
     }
@@ -386,6 +386,7 @@ struct Controls {
         const bool leavingMotion=walking||puppet;
         if(e.lr||e.ud)switch(e.page){
         case Page::Style:
+            look=LaraPad::cycle(look,e.lr,int(std::size(Hair02::looks)));
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Face:

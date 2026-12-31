@@ -82,7 +82,8 @@ static void controls(){
         check(!pad.read(0).show&&pad.page==change.page,"L3 changed page");
         check(pad.read(XINPUT_GAMEPAD_DPAD_DOWN).ud==-1,"dpad down");
         pad.read(0);
-        check(pad.read(XINPUT_GAMEPAD_DPAD_RIGHT).lr==(pad.page==LaraPad::Page::Style?0:1),"dpad right");
+        check(pad.read(XINPUT_GAMEPAD_DPAD_RIGHT).lr==1,"dpad right");
+        check(!pad.read(XINPUT_GAMEPAD_DPAD_RIGHT).lr,"held dpad repeated");
         pad.read(0);
     }
     pad.read(XINPUT_GAMEPAD_BACK);

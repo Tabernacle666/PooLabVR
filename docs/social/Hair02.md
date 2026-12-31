@@ -8,7 +8,7 @@ Au départ, Lara porte Brume realHD. La branche ne charge pas les cheveux et ne 
 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
-| Tenue et souffle | Brume realHD, tenue unique | Silence et dix profils audio. **Profil 2 au départ** |
+| Tenue et souffle | Brume realHD → Brume Bustier → Brume V | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte Marche ou Freeze | Limites articulaires désactivées ou activées |
@@ -70,16 +70,22 @@ Les variantes de capture lisent les mêmes valeurs intermédiaires dans la réso
 
 ## Brume realHD
 
-Le jeu charge une tenue, sa surface détaillée et sa grille mécanique. Le haut et le bas restent deux pièces indépendantes. Le chargeur vérifie les références de la pose, les masses, les lignes de matière, les couleurs de calcul et la topologie des coutures. Il conserve l’ordre des faces utilisé par le motif et les tranches. Une évolution du solveur doit conserver ce contrat et le chargement de l’archive publiée.
+Sur la page **Tenue et souffle**, droite passe au haut suivant et gauche revient au précédent. Chaque changement renfile les deux pièces. Les trois choix utilisent la même culotte, y compris son patron au repos, son placement et sa finition.
 
-Le générateur de Brume écrit deux fichiers à partir du même patron.
+* **Brume realHD** conserve le patron de référence, les bretelles sur les épaules et le tour de cou.
+* **Brume Bustier** conserve les coques et la résille. La bande doublée s’élargit en courbe sous chaque bonnet. Un second élastique ferme le bord supérieur sur tout le tour, du pont au dos. La coupe ajoute 3 cm de couverture devant pour la descente observée en VR. Ce supplément diminue sur les flancs jusqu’au milieu du dos.
+* **Brume V** reprend le bustier. Deux bretelles partent de coutures voisines au centre du tour de cou renforcé et rejoignent directement les bonnets. Le col suit la pente de la nuque au creux de la gorge. Chaque bretelle est coupée à la longueur de ce trajet, sans reprise ni retour sur l’épaule ou au dos.
 
-* « Lara17.brume.xpbd » contient les 11 607 sommets et les 22 152 triangles de la surface médiane, les coordonnées du motif et 1 072 arêtes libres. Les deux faces et les tranches arrondies totalisent 52 880 triangles affichés.
-* « Lara17.brume.drape » associe chaque sommet visuel à un triangle par ses coordonnées dans le patron, puis contient la grille XPD4 mécanique. Le pas de construction vaut la largeur de la bretelle, soit un demi-pouce. Les deux pièces comptent ensemble 1 419 sommets et 2 488 triangles. La masse du haut est de 71,6 g et celle du bas de 18,9 g.
+La bande haute reprend la même réduction totale que la bande basse, répartie sur tout le périmètre supérieur. Le jeu charge les trois tenues et simule celle qui est sélectionnée. Le haut et le bas restent deux pièces indépendantes. Le chargeur vérifie les références de la pose, les masses, les lignes de matière, les couleurs de calcul et la topologie des coutures. Il conserve l’ordre des faces utilisé par le motif et les tranches. Une évolution du solveur doit conserver ce contrat et le chargement de l’archive publiée.
+
+Le générateur écrit deux archives communes. Les chiffres ci-dessous décrivent la première tenue, Brume realHD.
+
+* « Lara17.brume.xpbd » contient pour cette tenue les 11 607 sommets et les 22 152 triangles de la surface médiane, les coordonnées du motif et 1 072 arêtes libres. Les deux faces et les tranches arrondies totalisent 52 880 triangles affichés.
+* « Lara17.brume.drape » associe chaque sommet visuel à un triangle par ses coordonnées dans le patron, puis contient la grille XPD4 mécanique. Le pas de construction vaut la largeur de la bretelle, soit un demi-pouce. Les deux pièces comptent ensemble 1 419 sommets et 2 488 triangles. La masse du haut est de 71,1 g et celle du bas de 18,9 g.
 
 Après la simulation, le triangle transporte son point barycentrique et le décalage de détail dans son repère local. Les normales sont recalculées sur les faces HD. Les contacts et les plis sont résolus sur la grille mécanique. Les détails plus fins que cette grille peuvent traverser la peau. Les patrons XPD4 dépourvus de liaison et les matériaux dont la rupture est activée utilisent leur grille native pour que les triangles arrachés correspondent aux faces dessinées.
 
-Chaque bonnet est taillé sur une demi-enveloppe du buste. Trois plis de maille forment une coque de 1,95 mm. Le pont doublé stabilise les bonnets sans souder les deux coques en un seul bloc rigide. La bretelle de 12,7 mm de large fait 1,30 mm d’épaisseur nominale. Ses quatre points visuels par extrémité sont partagés avec le bonnet et le dos. Un ruban cousu dans le sens de la longueur renforce chaque bretelle. La coupe au repos reprend 5 cm entre le bonnet et la couture de l’épaule. Le segment qui redescend vers le dos garde sa longueur de parcours sans reprise. Le devant de l’épaule se partage entre les maillages du buste et du visage. Les deux grilles suivent désormais un tracé commun sur leur enveloppe. Pour concentrer les points sur le sommet de l’épaule, on espace les coutures sur une courbe parallèle distante d’une largeur de bretelle. Chaque bretelle conserve ses 24 intervalles mécaniques.
+Chaque bonnet est taillé sur une demi-enveloppe du buste. Trois plis de maille forment une coque de 1,95 mm. Le pont en maille élastique doublée est préétiré entre les deux coques. La bretelle de 12,7 mm de large fait 1,30 mm d’épaisseur nominale. Ses quatre points visuels par extrémité sont partagés avec le bonnet et le dos. Un ruban cousu dans le sens de la longueur renforce chaque bretelle. La coupe au repos reprend 5 cm entre le bonnet et la couture de l’épaule. Le segment qui redescend vers le dos garde sa longueur de parcours sans reprise. Le devant de l’épaule se partage entre les maillages du buste et du visage. Les deux grilles suivent désormais un tracé commun sur leur enveloppe. Pour concentrer les points sur le sommet de l’épaule, on espace les coutures sur une courbe parallèle distante d’une largeur de bretelle. Chaque bretelle conserve ses 24 intervalles mécaniques.
 
 Les flancs et le dos utilisent une double épaisseur de maille de bain. Le ruban sous les bonnets perd 10 cm sur sa moitié arrière, soit 5 cm de chaque côté. La maille et sa bordure supérieure gardent leur largeur de coupe. La surface détaillée et la grille mécanique suivent les mêmes sections du buste aux flancs. Le devant de la bande, les coques et le tour de cou gardent leurs dimensions.
 
@@ -120,7 +126,7 @@ Les allongements de travail interviennent à la coupe. Les bretelles suivent la 
 
 ### Solveur commun des vêtements
 
-La pose sert à enfiler le vêtement. Le patron fournit ensuite les masses, les directions du fil, les dimensions au repos, les rigidités et les épaisseurs. Les sommets cousus sont partagés. La simulation ignore le nom du patron et le nombre de boucles. Le catalogue de cette branche contient uniquement Brume realHD.
+La pose sert à enfiler le vêtement. Le patron fournit ensuite les masses, les directions du fil, les dimensions au repos, les rigidités et les épaisseurs. Les sommets cousus sont partagés. La simulation ignore le nom du patron et le nombre de boucles.
 
 Le solveur reprend le calcul local de la [version du 30 décembre](https://github.com/Tabernacle666/PooLabVR/blob/ae0264653cef58f6467a4dea676ed9dae0644dfd/shaders/garment.hlsli). Chaque triangle marqué élastique travaille en extension selon son fil U, y compris sur une bande fermée. Le module du ruban est exprimé en N/m dans XPD4. Son énergie vaut $KA\max(0,\lVert u\rVert-1)^2/2$ pour une aire de référence $A$ comptée une fois, même si le fourreau est doublé. La membrane du tissu conserve ses propres plis de matière. Les forces se transmettent par les sommets communs. Au contact du corps ou du gant, la réaction normale du point limite le frottement tangentiel.
 
