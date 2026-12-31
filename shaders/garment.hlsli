@@ -906,14 +906,17 @@ float3 yarnContact(uint i,float3 pull){
 // Accept the motion once, after the very last yarn change. Project against
 // the incident displacement in the selected support frame. Corrections may
 // dissipate separating motion but cannot become an outward launch impulse.
-void acceptCloth(uint i,float3 position){
+void acceptCloth(uint i,float3 cleared){
     if(detached(i))return;
     Particle a=cloth[i];
     ClothSupport s=textileHit[i];
     Lambda skin=s.normalSkin,hand=s.normalHand,ground=s.normalFloor;
-    Hit slab=floorHit(position,a.radius);
+    // Yarn and the support solve own the physical endpoint. The last
+    // clearance is positional only. Feeding it to contactTravel would
+    // change the pressure sent to the body as well as the next velocity.
+    Hit slab=floorHit(s.physical,a.radius);
     recall(slab,s.memory.slab,a.old);
-    float3 travel=contactTravel(a,s,position,skin,hand,ground);
+    float3 travel=contactTravel(a,s,s.physical,skin,hand,ground);
     float3 carrier=0;
     bool sticking=false;
     if(skin.normal>0){carrier=s.skin.move-s.skin.w*loadVector(s.skin,skin);sticking=!skin.sliding;}
@@ -921,7 +924,7 @@ void acceptCloth(uint i,float3 position){
     if(ground.normal>0){carrier=0;sticking=!ground.sliding;}
     float3 accepted=projectedTravel(s.incident,travel,carrier);
     if(sticking)accepted=carrier;
-    if(position.y<=floorH(position)+a.radius)accepted.y=max(0.,accepted.y);
+    if(cleared.y<=floorH(cleared)+a.radius)accepted.y=max(0.,accepted.y);
     if(!clothTree.z){
         transmit(s.skin,skin,extentH.z,9);
         transmit(s.glove,hand,extentH.z,10);
@@ -930,12 +933,12 @@ void acceptCloth(uint i,float3 position){
         s.memory.slab=remember(slab,ground,a.old);
         textileHit[i].memory=s.memory;
     }
-    a.p=position;
+    a.p=cleared;
     a.v=clothTree.z?0:accepted/extentH.z;
     a.contactInv=clothTree.z?0:(skin.sliding?-skin.normal:skin.normal);
 #ifdef LARA_TRACE
-    traceContact(yarnStep,i,position,clothTree.z?0:travel/extentH.z,position-s.physical,s.skin,s.glove,skin,hand,ground);
-    traceContact(acceptedStep,i,position,a.v,position-a.old-a.v*extentH.z,s.skin,s.glove,skin,hand,ground);
+    traceContact(yarnStep,i,cleared,clothTree.z?0:travel/extentH.z,cleared-s.physical,s.skin,s.glove,skin,hand,ground);
+    traceContact(acceptedStep,i,cleared,a.v,cleared-a.old-a.v*extentH.z,s.skin,s.glove,skin,hand,ground);
 #endif
     cloth[i]=a;
 }
