@@ -103,6 +103,23 @@ inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
         counts[base+i]={unsigned(counts.size()),unsigned(scalp.adjacent[i].size()),capacity[i],0};
         for(auto other:scalp.adjacent[i])counts.push_back({other,0,0,0});
     }
+    // Append a drawing-only directory after all physical neighbourhoods.
+    // Per guide a header holds edge/all counts followed by source slots
+    // and barycentric coordinates. The edge cohort is a prefix.
+    for(unsigned g=0;g<cursor.size();++g){
+        unsigned at=unsigned(counts.size());
+        counts[base+g][3]=at;
+        counts.push_back({});
+        for(unsigned group:{HairStyle::Part,HairStyle::ScalpCover}){
+            for(unsigned k=0;k<capacity[g];++k){
+                unsigned slot=unsigned(cursor.size())+cursor[g][3]+k;
+                const auto& extra=scalp.infill[counts[slot][0]];
+                if(extra.group!=group)continue;
+                counts.push_back({slot,std::bit_cast<unsigned>(extra.u),std::bit_cast<unsigned>(extra.w),0});
+            }
+            counts[at][group-1]=unsigned(counts.size())-at-1;
+        }
+    }
     return counts;
 }
 inline std::vector<Triangle> sortedFaces(std::vector<Item> items){

@@ -1,8 +1,10 @@
 #pragma once
+#include "HairStyle.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <map>
+#include <limits>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -32,6 +34,14 @@ struct Scalp {
     double cut(int notch)const{return reference()+std::clamp(notch*cutStep,-span(),span());}
     static constexpr unsigned gauges[]={60,65,70,75,80,85};
     static constexpr unsigned normalGauge=4;
+    // Drawing-only, same skin triangle as its source. Zero means that
+    // this triangle had no distinct candidate inside the guide envelope.
+    struct Infill {float u,w; unsigned group;};
+    std::vector<Infill> infill;
+    unsigned edgeCount=0,infillCount=0;
+    unsigned drawCount(unsigned level,unsigned cover)const{
+        return drawCount(level)+(cover==HairStyle::None?0:cover==HairStyle::Part?edgeCount:infillCount);
+    }
     unsigned sparse=0;
     unsigned drawCount(unsigned level)const{
         if(!level)return sparse;
@@ -227,6 +237,7 @@ struct Scalp {
         double sum[4]{};uint32_t extra[2][4]{};
         struct Candidate {Root root;unsigned zone;};
         std::vector<Candidate> fill;
+        std::vector<const Patch*> cells,denseCells;
         for(auto& t:patches){
             auto z=t.zone;
             sum[z]+=t.area;
@@ -252,7 +263,7 @@ struct Scalp {
                 double u=std::sqrt(radical(key,2)),w=radical(key,3);
                 Root r=make(t.a*(1-u)+(t.b*(1-w)+t.c*w)*u);
                 r.guide|=((unsigned(j<n[0])|(unsigned(j<n[1])<<1)|(unsigned(j<n[2])<<2))<<29);
-                roots.push_back(r);
+                roots.push_back(r);cells.push_back(&t);
                 // Cycle the three barycentric weights within the clipped
                 // triangle. This preserves area and never crosses the rim.
                 fill.push_back({make(t.b*(1-u)+(t.c*(1-w)+t.a*w)*u),z});
@@ -321,11 +332,11 @@ struct Scalp {
             if(extended){
                 // A zero density mask is the new maximum's suffix.
                 r.guide=g;
-                dense.push_back(r);
+                dense.push_back(r);denseCells.push_back(cells[i]);
                 continue;
             }
             r.guide=source.guide;
-            roots.push_back(r);
+            roots.push_back(r);cells.push_back(cells[i]);
             ++added[g];
             for(unsigned k=0;k<3;k++)counts[k][z]+=(r.guide>>(29+k))&1;
         }
@@ -336,6 +347,46 @@ struct Scalp {
         for(unsigned g=0;g<guides.size();g++)
             width[g]=guides[g].diameter*std::sqrt(float(original[g])/(original[g]+added[g]));
         roots.insert(roots.end(),dense.begin(),dense.end());
+        cells.insert(cells.end(),denseCells.begin(),denseCells.end());
+        // Greedy best candidate, once at load. Try the cyclic permutations
+        // of a fresh area-uniform sample on this clipped scalp triangle.
+        // Bound the search to the guide, including earlier infill points.
+        std::vector<std::vector<V>> occupied(guides.size());
+        for(auto& r:roots)occupied[r.guide&0x1fffffffu].push_back(position(r));
+        infill.resize(roots.size());
+        for(unsigned i=0;i<roots.size();++i){
+            auto r=roots[i];
+            unsigned g=r.guide&0x1fffffffu;
+            const auto& t=*cells[i];
+            double u=std::sqrt(radical(unsigned(roots.size())+i+1,2));
+            double w=radical(unsigned(roots.size())+i+1,3);
+            V weights{1-u,u*(1-w),u*w},best{};
+            double room=0;
+            auto square=[](V d){return d.x*d.x+d.y*d.y+d.z*d.z;};
+            for(unsigned k=0;k<3;++k){
+                V b=t.a*weights.x+t.b*weights.y+t.c*weights.z;
+                weights={weights.y,weights.z,weights.x};
+                r.u=float(b.y);r.w=float(b.z);
+                V q=position(r);
+                if((q.x<part)!=(centers[g].x<part)||norm(q-centers[g])>reach[g])continue;
+                double nearest=std::numeric_limits<double>::max();
+                for(auto v:occupied[g]){
+                    nearest=std::min(nearest,square(q-v));
+                    if(nearest<=room)break;
+                }
+                if(nearest<=room)continue;
+                room=nearest;best=q;
+                infill[i]={r.u,r.w,HairStyle::ScalpCover};
+            }
+            if(!room)continue;
+            occupied[g].push_back(best);
+            ++infillCount;
+            double pitch=guides[g].drop/(pointsPerGuide-1);
+            if(std::abs(best.x-part)<=pitch||distance(best)<=pitch){
+                infill[i].group=HairStyle::Part;
+                ++edgeCount;
+            }
+        }
         std::vector<unsigned> lowDensityByGuide(guides.size());
         const double tau=2*std::acos(-1.);
         const double breadth=norm(p[right]-p[left]),depth=norm(p[rear]-p[front]);

@@ -3,7 +3,7 @@
 #include <cstdint>
 
 namespace OASIS::Social {
-// Scene controls are deliberately separate from the saved character.
+// The preview saves the two scene controls with the character preferences.
 struct CandleSettings {
     enum Balance : uint8_t { Ballet, Portrait, Rim, Still, Count };
     static constexpr const char* labels[]={"BALLET","PORTRAIT","CONTOUR","FIXE"};

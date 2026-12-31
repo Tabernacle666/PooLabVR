@@ -639,21 +639,28 @@ float Halton(uint32_t index,uint32_t base){
             }else{
                 // Both eyes intersect the same plane. Reuse the otherwise idle
                 // menu text slots and 16-byte phosphor glyph encoding.
-                auto text=Hair02::describe(hint,Hair02::model->hair,Hair02::lengthMode.load(),Hair02::hairstyle.load());
+                auto text=Hair02::describe(hint,Hair02::model->hair,Hair02::lengthMode.load());
                 auto pack=[](const std::string& label){
                     XMUINT4 out{};
                     std::memcpy(&out,label.data(),std::min(sizeof(out),label.size()));
                     return out;
                 };
-                c.pauseMeta={2u,unsigned(hint.active),unsigned(hint.page==Hair02::Page::Mode),0u};
-                if(hint.page==Hair02::Page::Colour||hint.page==Hair02::Page::Pattern){
+                using Page=Hair02::Page;
+                bool mode=hint.page==Page::Mode;
+                float progress=hint.last?float(hint.position)/hint.last:0.f;
+                c.pauseMeta={2u,std::bit_cast<unsigned>(progress),unsigned(mode),0u};
+                if(mode)c.pauseRows[2]=pack("LARA");
+                else for(int i=0;i<5;++i){
+                    auto row=Hair02::adjacentPage(hint.page,i-2);
+                    c.pauseRows[i]=pack(Hair02::rowNames[unsigned(row)]);
+                }
+                c.pauseValues[2]=pack(text);
+                if(hint.page>=Page::Colour&&hint.page<=Page::Pattern){
                     auto swatches=Hair02::colour.palette();
                     auto rgb=[](const auto& v){return (unsigned(v[0])<<16)|(unsigned(v[1])<<8)|unsigned(v[2]);};
                     c.pauseMeta.w=1;
                     c.pauseTitle={rgb(swatches[4]),rgb(swatches[2]),rgb(swatches[5]),Hair02::colour.variation.load()};
                 }
-                c.pauseRows[0]=pack(text.lr);c.pauseValues[0]=pack(text.valueLR);
-                c.pauseRows[1]=pack(text.ud);c.pauseValues[1]=pack(text.valueUD);
             }
         }
         if(xr.input.organicTubeMode==1u){

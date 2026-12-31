@@ -4,30 +4,26 @@
 
 Hair02 ne charge aucun vêtement. Les patrons, le solveur textile et la capture des changements de tenue sont retirés du parcours de lancement.
 
-Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à la longueur de référence et à la densité centrale. Les 73 384 fibres de référence déterminent les masses. Le panneau Cheveux indique le nombre de racines dessinables avec le renfort de densité. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
+Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à la longueur de référence et à la densité centrale. Les 73 384 fibres de référence déterminent les masses. La ligne Densité indique le nombre de racines dessinables avec le renfort de densité. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
 
-**Back seul** change de page au relâchement. Le panneau vertical est à droite du centre sur le plan stéréo du menu. La croix du haut montre l'axe horizontal et celle du bas l'axe vertical. Quand le panneau est masqué, une première pression sur la croix rappelle la page courante et ses deux valeurs. Il faut relâcher la croix avant de régler, même en diagonale ou avec Back maintenu. Ce réveil seul n’écrit aucune préférence. Les pressions suivantes éclairent l’axe utilisé et affichent la nouvelle valeur. La page initiale est Cheveux.
+**Back** ouvre ou ferme le panneau latéral au relâchement. Haut et bas parcourent les lignes. Gauche et droite modifient le réglage central d’un cran. Pour un interrupteur, gauche désactive et droite active. La sélection boucle aux extrémités de la liste. Une croix seule avec le menu fermé laisse les réglages intacts.
 
-| Page | Gauche et droite | Bas et haut |
-|---|---|---|
-| Cheveux | Cinq densités, mêmes 878 guides | Longueur par pas de 5 cm |
-| Attache et souffle | Libre, classique, romantique, écolière, asymétrique, demi-queue, couronne, queue, queue haute, ondulé, ondulé 2, volume ×2 | Silence et dix profils audio. **Profil 2 au départ** |
-| Fibre | Segment plus court à gauche, plus long à droite | Diamètre nominal en micromètres |
-| Couleur | Onze familles de couleurs | Nuance du foncé au clair |
-| Variation | Amplitude des écarts de teinte | Du chaos par fibre aux vagues cohérentes |
-| Finition | Du mat au brillant | Exposition des cheveux par rapport au décor |
-| Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
-| Météo | Vent coupé ou actif | Pluie coupée ou active |
-| Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
-| Bougies | Ballet, Portrait, Contour, Fixe | Intensité des deux sources de −2 à +2 EV par tiers de diaphragme |
+| Groupe | Lignes dans l’ordre du panneau |
+|---|---|
+| Coiffure | Attache, douceur, ondulation, relief, racines |
+| Fibres | Densité, longueur par 5 cm, segment, diamètre |
+| Aspect | Couleur, nuance, variation, motif, reflet, contraste |
+| Visage et voix | Bouche, sourcils, souffle |
+| Corps | Pose, limites articulaires |
+| Atelier | Vent, pluie, bougies, intensité |
 
-**Atelier aux bougies.** Au lancement, Ballet fait passer la lumière de la bougie sur pied à gauche à l’applique à droite, derrière Lara. Portrait privilégie la première et Contour la seconde. Fixe partage la puissance à égalité et immobilise les deux flammes pour comparer les reflets. Ces réglages de scène reviennent à Ballet et à l’intensité neutre au lancement. La page Finition garde son rôle et ses préférences.
+**Attache** garde Libre, Classique, Romance, Écolière, Asymétrie, Demi-queue, Couronne, Queue et Queue haute. Toutes acceptent les mêmes réglages de forme et de couverture. Sur les bougies, Ballet fait circuler la lumière, Portrait et Contour privilégient chacun un côté, Fixe immobilise les flammes. Gauche et droite parcourent les choix de style et de couleur en boucle. Les curseurs numériques s’arrêtent à leurs bornes.
 
 Les préférences de Hair02 se trouvent dans `%LOCALAPPDATA%\OASIS\Hair02\preferences.ini`. Elles sont enregistrées à chaque réglage explicite, sur un fil d’écriture séparé, avec remplacement du fichier et vidage de la dernière demande à la fermeture. Elles survivent aux compilations et aux changements de dossier du dépôt. Les valeurs absentes ou hors plage reprennent leur valeur initiale.
 
-Sont conservés la coiffure, la longueur, la résolution, le diamètre, la densité, les six paramètres d’aspect, le choix de bouche ou sourire, les sourcils, le souffle, le vent, la pluie, la pose choisie et les limites articulaires. Le mouvement des mèches, la dernière caresse, les interactions passagères du visage, la marche et les captures ne sont pas enregistrés.
+Le profil conserve les 24 réglages et la ligne sélectionnée. Les anciens choix Ondulé et Ondulé 2 ouvrent Libre avec leur niveau d’ondulation. Volume ×2 ouvre Libre avec Ondulé 2, relief actif et racines longues. La longueur, le calibre, la densité et les autres choix déjà enregistrés gardent leur valeur. Les gestes, les mouvements et l’état instantané du brossage restent transitoires.
 
-Les axes cycliques reviennent au début après la dernière valeur. Sur un réglage binaire, gauche ou bas coupe, droite ou haut active. Les anciens raccourcis Back maintenu avec gauche, droite ou bas restent disponibles pour commuter le vent, commuter la pluie ou réinitialiser la pose et les cheveux. Ils conservent la page sélectionnée. Les réglages de coiffure et de météo survivent au retour initial.
+Back maintenu avec gauche, droite ou bas conserve les raccourcis vent, pluie et réinitialisation de la pose et des cheveux. Un raccourci conserve la ligne et la visibilité du menu.
 
 | Commande | Action |
 |---|---|
@@ -39,7 +35,7 @@ Les axes cycliques reviennent au début après la dernière valeur. Sur un régl
 | Manettes Quest | X change la posture du joueur, Y capture. Chaque gâchette règle le contact de son gant et la traction de la pince. La poignée saisit et relâche Lara indépendamment |
 | Gamepad de Lara | Y démarre la télémétrie. Un deuxième appui la termine et ouvre le TXT. B, X, L1, R1, L2 et R2 restent libres. Les gâchettes sont disponibles pour des actions analogiques |
 
-La durée de l'avis vient du paramètre Windows d'accessibilité des notifications. Si la lecture échoue, le repli utilise la durée système du double-clic. Le vrai menu de pause reste prioritaire. Le panneau réutilise son plan stéréo à 1,4 m, sa grille de 720 × 480, ses marges, sa palette et ses lignes de 42 unités. Chaque bloc superpose son axe, le réglage et sa valeur, avec neuf caractères par ligne. Les croix occupent trois cases sur trois avec une marge. Le choix de page et les valeurs passent ensemble au rendu.
+Le panneau affiche cinq lignes sur le plan stéréo à 1,4 m. La ligne centrale montre sa valeur, les flèches de réglage et le curseur. Les lignes de couleur à motif affichent le nuancier. Le panneau reste ouvert, sauf en cas de déconnexion ou de perte du focus. Le vrai menu de pause reste prioritaire. La durée Windows des notifications concerne seulement l’avis de changement de mode quand le panneau est fermé.
 
 Les dix jeux de filtres audio sont repris de [LaraBreath.h dans Social](https://github.com/Tabernacle666/PooLabVR/blob/dff0cdce29ed7dd0be9f2ac30fcbf57ba38ac9e1/src/app/LaraBreath.h). Le cycle respiratoire visuel est conservé. Le délai de 95 ms entre les poses intermédiaires et les plages du visage viennent du contrôleur précédent.
 
@@ -154,7 +150,7 @@ Le principe de [Clump Hair Curves](https://docs.blender.org/manual/en/5.1/modeli
 
 Le nœud retenu par la barrette est celui de la simulation. La section dessinée se resserre vers le diamètre équivalent des fibres présentes, puis se rouvre par interpolation cubique. La distance de transition est la moyenne géométrique de la largeur et de la longueur du guide, limitée par la distance à la racine et résolue sur au moins une arête. Ces décalages précèdent les protections de peau, de tête et de sol. Aucune nouvelle attache physique.
 
-### Volume et ondulations des douze coiffures
+### Volume et ondulations des neuf attaches
 
 Chaque coiffure, y compris Libre, utilise le dessin de Couronne2. Les préférences 7 et 8 chargent toutes deux Couronne. Les enregistrements suivants emploient la clé 7 pour ce choix unique. Les autres clés conservent leur sens.
 
@@ -168,17 +164,28 @@ Le regroupement prend pour point de départ les [courbes guides de Blender](http
 - Les mèches retenues se renflent avant la pince et convergent vers leur point réel de serrage. Un guide trop court pour atteindre la barrette garde sa liberté.
 - Le rapprochement vers le meneur ouvre des intervalles entre groupes. Il s’annule quand le brossage sépare les guides d’un diamètre de groupe.
 
-Avant chaque barrette, HairCull mesure la longueur du guide simulé et celle de la ligne centrale dessinée. Le premier segment appartient au brossage. Après lui, l’arc dispose de la distance mesurée sur le trajet vers la pince avant arrondi au segment. Il lui faut un diamètre de mèche pour s’ouvrir puis la longueur de la zone de serrage pour se refermer. On conserve les deux tiers du surplus positif au prorata de la place disponible, jusqu’à concurrence de ces deux tiers. Pour un guide de 100 mm et un dessin de 130 mm, la cible est de 120 mm avec toute la place et de 110 mm avec la moitié. Le calcul est séparé pour les mèches rebelles. Il tient compte du regroupement sous la pluie.
+Avant chaque barrette, HairCull mesure la longueur du guide simulé et celle de la ligne centrale dessinée. Le premier segment appartient au brossage. Après lui, l’arc dispose de la distance mesurée sur le trajet vers la pince avant arrondi au segment. Il lui faut un diamètre de mèche pour s’ouvrir puis la longueur de la zone de serrage pour se refermer. À 50 % de douceur, on conserve les deux tiers du surplus positif au prorata de la place disponible, jusqu’à concurrence de ces deux tiers. Pour un guide de 100 mm et un dessin de 130 mm, la cible est de 120 mm avec toute la place et de 110 mm avec la moitié. Le calcul est séparé pour les mèches rebelles. Il tient compte du regroupement sous la pluie.
 
 Inspiré du principe d’[espacement régulier à nombre de points constant](https://docs.blender.org/manual/sl/3.4/modeling/geometry_nodes/curve/resample_curve.html), le rééquilibrage local déplace un point vers le côté le plus long, au maximum de la moitié de la différence et dans la limite de l’allongement ajouté. La racine, le départ brossé, le point retenu et la suite libre restent fixes. Une interpolation entre les profils vise la longueur demandée par la méthode de Newton, avec le rayon de la fibre comme tolérance avant quantification. Le résultat porte sur les axes des mèches avant les corrections de contact individuelles. Le pas du solveur et les trois résolutions restent inchangés.
 
-HairCull et HairVS assurent le dessin des douze coiffures. Le calcul des formes et des tangentes est partagé par les deux yeux. Les décalages locaux, leurs dérivées, la direction lumineuse et son énergie sont stockés en demi-précision dans les mêmes deux blocs par point. Les positions physiques restent en simple précision. Les mèches rebelles ont leur propre profil de dessin et partagent l’éclairage du meneur. L’auto-ombrage reste estimé sur les guides simulés. La marge de mémoire pour ces profils est de 32 octets par guide et par point à la résolution maximale. Le coût GPU et la tenue de 72 Hz restent à vérifier en VR.
+HairCull et HairVS assurent le dessin des neuf attaches. Le calcul des formes et des tangentes est partagé par les deux yeux. Les décalages locaux, leurs dérivées, la direction lumineuse et son énergie sont stockés en demi-précision dans les mêmes deux blocs par point. Les positions physiques restent en simple précision. Les mèches rebelles ont leur propre profil de dessin et partagent l’éclairage du meneur. L’auto-ombrage reste estimé sur les guides simulés. La marge de mémoire pour ces profils est de 32 octets par guide et par point à la résolution maximale. Le coût GPU et la tenue de 72 Hz restent à vérifier en VR.
 
-### Essais au D-pad
+### Forme et couverture indépendantes
 
-Les trois variantes libres partagent les guides et le brossage de Libre. Sur le modèle des réglages de [fréquence et de rayon des boucles de Blender](https://docs.blender.org/manual/en/3.6/modeling/geometry_nodes/hair/guides/curl_hair_curves.html), Ondulé et Ondulé 2 multiplient ensemble la fréquence et l’amplitude de la vague collective par √2 puis 2. La variation individuelle reste celle des fibres d’origine. Le changement de niveau entre ces coupes ne demande aucune nouvelle mise en place physique.
+**Douceur** règle uniquement le surplus dessiné entre racine et pince. À 0 %, on garde deux tiers de ce surplus quelle que soit la distance. À 50 %, on retrouve la correction selon la proximité. À 100 %, on vise la longueur du guide. Les crans intermédiaires interpolent ces cibles. Libre ne comporte aucune pince.
 
-Volume ×2 reprend Ondulé 2. Comme dans [Nalu](https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-23-hair-animation-and-rendering-nalu-demo), la population rendue est séparée des guides animés. Ici, chaque follicule donne deux fibres. La deuxième consacre la moitié de sa marge de courbure à s’écarter de la première et décale sa phase d’un demi-tour. Le relief augmente de √2 pour le double de section. Le HUD compte les fibres avant sélection par couverture de pixel. Les racines physiques, le réglage de densité et les contacts restent inchangés. La mémoire des listes de dessin est réservée au chargement pour éviter une réallocation pendant le changement de coupe.
+**Ondulation** applique à chaque groupe une vague naturelle, une vague amplifiée ou une vague plus serrée à phase variable. Le dernier choix reprend le principe d’un [bruit le long des courbes](https://docs.blender.org/manual/fr/latest/modeling/geometry_nodes/hair/deformation/hair_curves_noise.html). Chaque longueur d’onde de référence reçoit un déphasage propre au meneur, entre −½ et +½ tour. L’interpolation cubique entre deux valeurs reste solidaire du cheveu. Le temps et la caméra n’entrent pas dans le calcul. **Relief** conserve séparément le gain de hauteur √2 de l’ancien Volume ×2.
+
+**Racines** ajoute des implantations au nombre choisi dans **Densité**. Le total indiqué précède la sélection selon la couverture à l’écran.
+
+| Choix | Implantation et longueur des fibres supplémentaires |
+|---|---|
+| OFF | Population initiale seule |
+| RAIE | Dans une bande d’un segment de référence près de la raie et de la lisière, sur un diamètre de mèche au maximum |
+| CRANE | Même couche courte sur toute la surface |
+| LONG | Mêmes emplacements que Crâne, jusqu’à la longueur des fibres sources |
+
+Au chargement, une adaptation locale du [meilleur candidat de Mitchell](https://bost.ocks.org/mike/algorithms/) essaie les trois permutations cycliques d’un nouveau point de chaque triangle découpé. On retient le point le plus éloigné de son voisin le plus proche dans le guide, en incluant les ajouts précédents. Les candidats hors du rayon ou de l’autre côté de la raie sont exclus. Chaque nouvelle fibre suit son propre point barycentrique sur la peau animée. Les fibres courtes contribuent à l’atténuation optique uniquement jusqu’à leur pointe. Le nombre de guides, leurs masses, leurs contacts et les grilles restent inchangés. Le coût en VR et la couverture visuelle restent à évaluer.
 
 Queue et Queue Hte utilisent chacune un seul élastique. Son centre se trouve à l’arrière, à hauteur du haut des oreilles ou à mi-chemin entre ce repère et le sommet. Le diamètre intérieur dépend de la section cumulée des fibres et de la marge des guides. Les points d’attache répartis dans le disque conservent l’ordre des racines gauche-droite et nuque-sommet. La queue après l’élastique reste libre. Ces placements et le coût des variantes restent à évaluer en VR.
 
@@ -210,7 +217,7 @@ Les trois densités initiales conservent leur population et leurs identifiants. 
 
 Les deux [barrettes obliques](https://i.pinimg.com/736x/da/fe/a0/dafea0ee8d6a3a2f294cfa2cdcc1080c.jpg) reprennent la position de la barrette visible et son reflet de l’autre côté, qui est une hypothèse. Le tracé est recalé sur le sommet et le centre de l’oreille. La profondeur s’appuie sur les plans crâniens de Lara. La marge correspond au rayon maximal d’un faisceau. La monture et les couleurs sont une interprétation de la photo.
 
-Le choix enregistré prime toujours. Sans choix, la classique est active. Les valeurs historiques `clip=0` et `clip=1` restent libre et classique. La valeur 2 de l’ancienne coupe cyberpunk continue d’ouvrir la classique. Les cinq choix supplémentaires utilisent 3 à 7. Le HUD abrège les noms à neuf caractères.
+Le choix enregistré prime toujours. Sans choix, la classique est active. Les valeurs historiques `clip=0` et `clip=1` restent libre et classique. La valeur 2 de l’ancienne coupe cyberpunk continue d’ouvrir la classique. Les cinq choix supplémentaires utilisent 3 à 7. Les queues de cheval utilisent 12 et 13.
 
 | Choix et référence | Placement sur Lara | Section retenue |
 |---|---|---|

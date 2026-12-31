@@ -8,61 +8,62 @@
 #include <string>
 
 namespace OASIS::Hair02 {
-// The two axes travel together between the input and render threads.
-enum class Page : uint8_t { Hair, Style, Fibre, Colour, Pattern, Finish, Face, Weather, Posture, Candles, Count, Mode };
-enum class Axis : uint8_t { Both, Horizontal, Vertical };
+enum class Page : uint8_t {
+    Style, Softness, Wave, Lift, Cover, Density, Length, Segment, Gauge,
+    Colour, Shade, Variation, Pattern, Gloss, Exposure, Mouth, Brow, Breath,
+    Pose, Limits, Wind, Rain, Candles, Light, Count, Mode
+};
+inline constexpr const char* rowNames[]={
+    "ATTACHE","DOUCEUR","ONDULATION","RELIEF","RACINES","DENSITE","LONGUEUR","SEGMENT","DIAMETRE",
+    "COULEUR","NUANCE","VARIATION","MOTIF","REFLET","CONTRASTE","BOUCHE","SOURCILS","SOUFFLE",
+    "POSE","LIMITES","VENT","PLUIE","BOUGIES","INTENSITE"
+};
+static_assert(std::size(rowNames)==unsigned(Page::Count));
+inline Page adjacentPage(Page page,int step){
+    constexpr int count=int(Page::Count);
+    return Page((int(page)+step+count)%count);
+}
+// Publish a coherent selection, value and slider position to both eyes.
 struct Panel {
-    Page page;
-    Axis active;
-    uint8_t horizontal,vertical;
+    Page page=Page::Count;
+    uint8_t value=0,position=0,last=0;
 };
 static_assert(sizeof(Panel)==4);
-inline std::atomic<Panel> notice{Panel{Page::Count,Axis::Both,0,0}};
-inline void dismiss(){notice.store({Page::Count,Axis::Both,0,0});}
-struct Labels {
-    std::string lr,valueLR,ud,valueUD;
-};
-inline Labels describe(Panel p,const Scalp& scalp,int length,unsigned style=HairStyle::Classic){
+inline std::atomic<Panel> notice{Panel{}};
+inline void dismiss(){notice.store(Panel{});}
+inline std::string describe(Panel p,const Scalp& scalp,int length){
+    using std::to_string;
     auto tenth=[](double x){
         auto n=std::lround(x*10);
         return std::to_string(n/10)+"."+std::to_string(n%10);
     };
-    using std::to_string;
-    const auto a=p.horizontal,b=p.vertical;
+    auto exposure=[&](int ev,int thirds){
+        return !ev?std::string("NEUTRE"):(ev<0?"-":"")+tenth(double(std::abs(ev))/thirds)+" EV";
+    };
+    unsigned a=p.value;
+    auto percent=[&](){return to_string(100*p.position/p.last)+"%";};
+    using C=Social::CandleSettings;
     switch(p.page){
-    case Page::Hair:
-        return {"DENSITE",to_string(scalp.drawCount(a)*HairStyle::fibres(style)),"LONGUEUR",tenth(100*scalp.cut(int(b)-scalp.cutRange()))+" CM"};
-    case Page::Fibre:
-        return {"SEGMENT",tenth(1000*scalp.cut(length)/(Scalp::grids[a]-1))+" MM","DIAMETRE",to_string(Scalp::gauges[b])+" UM"};
-    case Page::Style:{
-        return {"ATTACHE",HairStyle::choices[a].label,"SOUFFLE",b?to_string(b):"SILENCE"};
-    }
-    case Page::Colour:
-        return {"COULEUR",HairColour::ramps[a].name,"NUANCE",
-            b==HairColour::neutral?"NATUREL":b<HairColour::neutral?"FONCE "+to_string(HairColour::neutral-b):"CLAIR "+to_string(b-HairColour::neutral)};
-    case Page::Pattern:
-        return {"VARIATION",to_string(100*a/HairColour::steps)+"%","MOTIF",
-            !b?"CHAOS":b==HairColour::steps?"VAGUES":to_string(100*b/HairColour::steps)+"% VAGUE"};
-    case Page::Finish:{
-        int ev=int(b)-HairColour::zeroEV;
-        return {"REFLET",!a?"MAT":a==HairColour::steps?"GLOSSY":to_string(100*a/HairColour::steps)+"%",
-            "CONTRASTE",!ev?"NEUTRE":(ev<0?"-":"")+tenth(double(std::abs(ev))/HairColour::thirds)+" EV"};
-    }
-    case Page::Face:
-        return {"BOUCHE",a?to_string(a):"AUTO","SOURCILS",b?to_string(b):"AUTO"};
-    case Page::Weather:
-        return {"VENT",a?"OUI":"NON","PLUIE",b?"OUI":"NON"};
-    case Page::Posture:
-        return {"POSE",to_string(a+1),"LIMITES",b?"OUI":"NON"};
-    case Page::Candles:{
-        using C=Social::CandleSettings;
-        int ev=int(b)-C::neutral;
-        return {"BOUGIES",C::labels[a],"INTENSITE",!ev?"NEUTRE":
-            (ev<0?"-":"+")+tenth(double(std::abs(ev))/C::thirds)+" EV"};
-    }
-    case Page::Mode:
-        return {"LARA",a==2?"MARCHE":a==1?"FREEZE":"RAGDOLL","",""};
-    default:return {};
+    case Page::Style:return HairStyle::choices[a].label;
+    case Page::Wave:return HairStyle::waves[a];
+    case Page::Cover:return HairStyle::covers[a];
+    case Page::Softness:case Page::Variation:return percent();
+    case Page::Density:return to_string(scalp.drawCount(a,rootCover.load()));
+    case Page::Length:return tenth(100*scalp.cut(int(a)-scalp.cutRange()))+" CM";
+    case Page::Segment:return tenth(1000*scalp.cut(length)/(Scalp::grids[a]-1))+" MM";
+    case Page::Gauge:return to_string(Scalp::gauges[a])+" UM";
+    case Page::Breath:return a?to_string(a):"SILENCE";
+    case Page::Colour:return HairColour::ramps[a].name;
+    case Page::Shade:return a==HairColour::neutral?"NATUREL":a<HairColour::neutral?"FONCE "+to_string(HairColour::neutral-a):"CLAIR "+to_string(a-HairColour::neutral);
+    case Page::Pattern:return !a?"CHAOS":a==HairColour::steps?"VAGUES":percent()+" VAGUE";
+    case Page::Gloss:return !a?"MAT":a==HairColour::steps?"GLOSSY":percent();
+    case Page::Exposure:return exposure(int(a)-HairColour::zeroEV,HairColour::thirds);
+    case Page::Mouth:case Page::Brow:return a?to_string(a):"AUTO";
+    case Page::Pose:return to_string(a+1);
+    case Page::Candles:return C::labels[a];
+    case Page::Light:return exposure(int(a)-C::neutral,C::thirds);
+    case Page::Mode:return a==2?"MARCHE":a==1?"FREEZE":"RAGDOLL";
+    default:return a?"ON":"OFF";
     }
 }
 }

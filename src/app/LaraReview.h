@@ -243,7 +243,7 @@ struct Controls {
         if(preferences||!Hair02::model)return;
         preferences=std::make_unique<HairPreferences>();
         preferences->restore(locked,brow,sound.profile,limits,int(std::size(anchors)),BreathSound::profiles);
-        pose=target=preferences->pose;
+        pose=target=preferences->pose;gamepad.page=preferences->row;
         mouth=locked;
     }
     Controls(){
@@ -299,32 +299,74 @@ struct Controls {
         if(SystemParametersInfoW(SPI_GETMESSAGEDURATION,0,&seconds,0)&&seconds)return double(seconds);
         return double(GetDoubleClickTime())/1000.;
     }
-    void notify(Hair02::Page page,Hair02::Axis axis,double now){
-        using Hair02::Page;
-        unsigned h=0,v=0;
+    // One definition supplies both the value being edited and its HUD range.
+    void slider(int step){
+        using namespace Hair02;
+        using C=HairColour;
+        using S=HairStyle;
+        auto page=gamepad.page;
+        auto set=[&](int old,int last,bool wrap=false,bool reverse=false){
+            int d=reverse?-step:step;
+            int v=wrap?LaraPad::cycle(old,d,last+1):std::clamp(old+d,0,last);
+            notice.store({page,uint8_t(v),uint8_t(reverse?last-v:v),uint8_t(last)});
+            return v;
+        };
+        auto adjust=[&](std::atomic_uint& value,int last,bool wrap=false,bool reverse=false){
+            int v=set(int(value.load()),last,wrap,reverse);
+            if(step)value=unsigned(v);
+        };
+        auto toggle=[&](std::atomic_bool& value){
+            int v=set(value.load(),1);
+            if(step)value=v!=0;
+        };
         switch(page){
-        case Page::Hair:h=Hair02::density.load();v=Hair02::lengthMode.load()+Hair02::model->hair.cutRange();break;
-        case Page::Fibre:h=Hair02::resolution.load();v=Hair02::gauge.load();break;
-        case Page::Style:h=Hair02::hairstyle.load();v=sound.profile;break;
-        case Page::Colour:h=Hair02::colour.hue.load();v=Hair02::colour.shade.load();break;
-        case Page::Pattern:h=Hair02::colour.variation.load();v=Hair02::colour.coherence.load();break;
-        case Page::Finish:h=Hair02::colour.gloss.load();v=Hair02::colour.exposure.load();break;
-        case Page::Face:h=locked;v=brow;break;
-        case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
-        case Page::Posture:h=target;v=limits;break;
-        case Page::Candles:{
-            auto light=candleSettings.load();h=light.mode;v=light.level;break;
+        case Page::Style:adjust(hairstyle,S::FitCount-1,true);break;
+        case Page::Softness:adjust(softness,S::steps);break;
+        case Page::Wave:adjust(waveMode,S::Deep);break;
+        case Page::Lift:toggle(extraLift);break;
+        case Page::Cover:adjust(rootCover,S::Full);break;
+        case Page::Density:adjust(density,4);break;
+        case Page::Length:{
+            int n=model->hair.cutRange();
+            int value=set(lengthMode.load()+n,2*n);
+            if(step)lengthMode=value-n;
+            break;
         }
-        case Page::Mode:h=walking?2:puppet&&puppet->frozen?1:0;break;
-        default:return;
+        case Page::Segment:adjust(resolution,int(std::size(Scalp::grids))-1,false,true);break;
+        case Page::Gauge:adjust(gauge,int(std::size(Scalp::gauges))-1);break;
+        case Page::Colour:adjust(colour.hue,int(std::size(C::ramps))-1,true);break;
+        case Page::Shade:adjust(colour.shade,C::steps);break;
+        case Page::Variation:adjust(colour.variation,C::steps);break;
+        case Page::Pattern:adjust(colour.coherence,C::steps);break;
+        case Page::Gloss:adjust(colour.gloss,C::steps);break;
+        case Page::Exposure:adjust(colour.exposure,2*C::zeroEV);break;
+        case Page::Mouth:locked=set(locked,13,true);break;
+        case Page::Brow:brow=set(brow,4,true);break;
+        case Page::Breath:sound.profile=set(sound.profile,BreathSound::profiles,true);break;
+        case Page::Pose:{
+            int value=set(target,int(std::size(anchors))-1,true);
+            if(step){puppet.reset();walking=false;walk=Walk{};target=value;}
+            break;
         }
-        Hair02::notice.store({page,axis,uint8_t(h),uint8_t(v)});
-        hideAt=now+noticeDuration();
+        case Page::Limits:
+            limits=set(limits,1)!=0;
+            if(step&&puppet)puppet->setLimits(limits);
+            break;
+        case Page::Wind:toggle(wind);break;
+        case Page::Rain:toggle(rain);break;
+        case Page::Candles:case Page::Light:{
+            auto light=candleSettings.load();
+            if(page==Page::Candles)light.mode=uint8_t(set(light.mode,CandleSettings::Count-1,true));
+            else light.level=uint8_t(set(light.level,2*CandleSettings::neutral));
+            if(step)candleSettings.store(light);
+            break;
+        }
+        default:break;
+        }
     }
     void sample(const XINPUT_GAMEPAD& pad,double now){
         using Hair02::Page;
-        using Hair02::Axis;
-        const auto e=gamepad.read(pad.wButtons,Hair02::notice.load().page!=Page::Count);
+        const auto e=gamepad.read(pad.wButtons);
         if(e.telemetry)++Hair02::telemetryEdges;
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
@@ -332,77 +374,31 @@ struct Controls {
         }
         if(e.wind)Hair02::wind=!Hair02::wind.load();
         if(e.rain)Hair02::rain=!Hair02::rain.load();
-        using Colour=Hair02::HairColour;
-        auto& colour=Hair02::colour;
-        auto adjust=[](std::atomic_uint& value,int delta,int end=Colour::steps){
-            if(delta)value=unsigned(std::clamp(int(value.load())+delta,0,end));
-        };
-        if(e.lr||e.ud)switch(e.page){
-        case Page::Hair:
-            if(e.lr)Hair02::density=std::clamp(int(Hair02::density.load())+e.lr,0,4);
-            if(e.ud){
-                int n=Hair02::model->hair.cutRange();
-                Hair02::lengthMode=std::clamp(Hair02::lengthMode.load()+e.ud,-n,n);
-            }
-            break;
-        case Page::Fibre:
-            if(e.lr)Hair02::resolution=std::clamp(int(Hair02::resolution.load())-e.lr,0,int(std::size(Hair02::Scalp::grids))-1);
-            if(e.ud)Hair02::gauge=std::clamp(int(Hair02::gauge.load())+e.ud,0,int(std::size(Hair02::Scalp::gauges))-1);
-            break;
-        case Page::Style:
-            if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,Hair02::HairStyle::Count);
-            sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
-            break;
-        case Page::Colour:
-            if(e.lr)colour.hue=LaraPad::cycle(int(colour.hue.load()),e.lr,int(std::size(Colour::ramps)));
-            adjust(colour.shade,e.ud);break;
-        case Page::Pattern:
-            adjust(colour.variation,e.lr);adjust(colour.coherence,e.ud);break;
-        case Page::Finish:
-            adjust(colour.gloss,e.lr);adjust(colour.exposure,e.ud,2*Colour::zeroEV);break;
-        case Page::Face:
-            locked=LaraPad::cycle(locked,e.lr,14);
-            brow=LaraPad::cycle(brow,e.ud,5);
-            break;
-        case Page::Weather:
-            if(e.lr)Hair02::wind=e.lr>0;
-            if(e.ud)Hair02::rain=e.ud>0;
-            break;
-        case Page::Candles:{
-            auto light=candleSettings.load();
-            light.mode=uint8_t(LaraPad::cycle(light.mode,e.lr,CandleSettings::Count));
-            light.level=uint8_t(std::clamp(int(light.level)+e.ud,0,2*CandleSettings::neutral));
-            candleSettings.store(light);
-            break;
+        if(e.refresh){
+            hideAt=-1;
+            if(gamepad.open)slider(e.step);
+            else Hair02::dismiss();
         }
-        case Page::Posture:
-            if(e.lr){
-                puppet.reset();walking=false;walk=Walk{};
-                target=LaraPad::cycle(target,e.lr,int(std::size(anchors)));
-            }
-            if(e.ud){limits=e.ud>0;if(puppet)puppet->setLimits(limits);}
-            break;
-        default:break;
-        }
-        if(preferences&&e.page!=Page::Candles&&(e.lr||e.ud||e.reset||e.wind||e.rain)){
-            if(e.reset||(e.page==Page::Posture&&e.lr))preferences->pose=target;
+        bool moved=e.step&&gamepad.page==Page::Pose;
+        if(preferences&&e.refresh){
+            if(e.reset||moved)preferences->pose=target;
+            preferences->row=gamepad.page;
             preferences->save(locked,brow,sound.profile,limits);
         }
-        if(pose!=target&&(now>=next||(e.lr&&e.page!=Page::Candles))){
+        if(pose!=target&&(now>=next||moved)){
             pose+=target>pose?1:-1;next=now+.095;
         }
-        if(e.show){
-            const bool h=e.lr||e.wind||e.reset,v=e.ud||e.rain;
-            notify(e.page,h==v?Axis::Both:h?Axis::Horizontal:Axis::Vertical,now);
-        }
         if(e.mode||e.drop){
-            // Start cycles from a still pose through ragdoll, walk and freeze.
             setMode(e.drop?0:walking?1:puppet&&!puppet->frozen?2:0);
-            notify(Page::Mode,Axis::Both,now);
+            if(!gamepad.open){
+                Hair02::notice.store({Page::Mode,uint8_t(walking?2:puppet&&puppet->frozen?1:0)});
+                hideAt=now+noticeDuration();
+            }
         }else if(e.jump){
             if(!walking)setMode(2);
             walk.requestJump();
         }
+        if(gamepad.open&&(e.jump||e.mode||e.drop))slider(0);
         mouth=locked;
     }
     void update(const FrameInput& input,const Grip* hands,double stepSeconds){
@@ -584,7 +580,9 @@ struct Controls {
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         if(auto h=Hair02::model){
             unsigned level=Hair02::density.load();
-            j["hair02"]={{"level",level},{"roots",h->hair.drawCount(level)},
+            j["hair02"]={{"level",level},{"roots",h->hair.drawCount(level,Hair02::rootCover.load())},
+                {"rootCover",Hair02::rootCover.load()},{"wave",Hair02::waveMode.load()},
+                {"extraLift",Hair02::extraLift.load()},{"softness",Hair02::softness.load()},
                 {"referenceMetres",h->hair.cut(Hair02::lengthMode.load())},
                 {"segments",Hair02::Scalp::grids[Hair02::resolution.load()]-1},
                 {"nominalMicrons",Hair02::Scalp::gauges[Hair02::gauge.load()]},

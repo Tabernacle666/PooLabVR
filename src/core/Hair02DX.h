@@ -32,7 +32,7 @@ struct Hair02DX {
         float skyAmbient,gaugeStep;
     };
     static_assert(sizeof(FrameData)==928);
-    struct Stats {bool valid=false;unsigned level{},weather{},length{},nodes{};};
+    struct Stats {bool valid=false;unsigned level{},weather{},length{},nodes{},cover{};};
     static constexpr unsigned maxPoints=Hair02::Scalp::grids[2];
     unsigned grid=0,previousLevel=2,previousGauge=Hair02::Scalp::normalGauge;
     static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=12;
@@ -305,9 +305,8 @@ struct Hair02DX {
         // consumed directly by ExecuteIndirect as a draw argument.
         static_assert(sizeof(D3D12_DRAW_ARGUMENTS)==sizeof(XMUINT4));
         constexpr UINT64 drawStride=4*sizeof(XMUINT4);
-        // The second fibre shares its follicle and simulation. Only the
-        // visible records and the ordering directory need twice the space.
-        const UINT64 drawCapacity=Hair02::HairStyle::fibres(Hair02::HairStyle::Volume)*layout->hair.roots.size();
+        // At most one extra scalp site per source, each with its own slot.
+        const UINT64 drawCapacity=2*layout->hair.roots.size();
         const UINT64 guideCount=layout->hair.guides.size();
         // Match guideAt, masksAt and orderAt in hair02.hlsl. Allocate for
         // either sample mode so a live mode change never resets simulation.
@@ -446,7 +445,7 @@ struct Hair02DX {
             f.hairCloth=hits[8];f.clothHand=hits[10];f.pairs=hits[11];f.repaired=hits[15];
         }
         if(log){
-            unsigned roots=layout->hair.drawCount(s.level);
+            unsigned roots=layout->hair.drawCount(s.level,s.cover);
             std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u draw_ms=%.4f total_ms=%.4f\r\n",
                 s.level,roots,layout->hair.guides.size(),s.nodes,s.length,s.weather,"none",
                 hits[12],hits[13],hits[14],
@@ -543,13 +542,12 @@ struct Hair02DX {
         data.physics={float(hair.cut(notch)/hair.reference()),9.81f,1300.f,4.0e9f};
         // A length change only resamples hair.
         if(!restart&&dt==0)data.physics.x=appliedLength;
-        using Style=Hair02::HairStyle;
-        unsigned selected=fittedStyle;
-        if(restart||dt>0){
-            unsigned choice=Hair02::hairstyle.load();
-            selected=Style::attachment(choice);
-            drawVariant=choice<Style::FitCount?0:choice-Style::Wavy+1;
-        }
+        unsigned selected=restart||dt>0?Hair02::hairstyle.load():fittedStyle;
+        // HairCull only. Two bits each for wave and cover, one for lift,
+        // followed by the distance trim in tenths. No attachment refit.
+        unsigned cover=Hair02::rootCover.load();
+        drawVariant=Hair02::waveMode.load()|(cover<<2)|(unsigned(Hair02::extraLift.load())<<4)
+                    |(Hair02::softness.load()<<5);
         unsigned before=grid;
         if(dt>0||restart)grid=Hair02::resolution.load();
         data.groom={selected,unsigned(selected!=fittedStyle||restart),
@@ -572,7 +570,7 @@ struct Hair02DX {
         appliedLength=data.physics.x;
         previousParts=parts;
         copy(uniforms[slot].Get(),&data,sizeof data);
-        samples[slot]={true,level,weather,style,data.groom.z};
+        samples[slot]={true,level,weather,style,data.groom.z,cover};
         if(recording)startCapture(slot,xr,data,pose);
         current=data;
         return true;

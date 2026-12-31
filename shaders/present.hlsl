@@ -31,40 +31,46 @@ float3 ViewRay(float2 uv,uint view){
     return normalize(Unproject(uv,.0001f,view)-eye[view].xyz);
 }
 
-// Same logical canvas, type size, margin and row pitch as the pause panel.
-// The cross is illuminated on the axis that edits the adjacent value.
+// Five rows on the right of the shared stereo plane. The middle row
+// expands to show its value and a track between the left/right chevrons.
 float3 LaraSelector(float3 world,float2 p,float z,inout float depth){
-    const float pitch=42.f,margin=18.f;
+    const float pitch=42.f,margin=18.f,glyphSize=2.65f;
+    const float width=2*margin+10*6*glyphSize;
     const bool mode=pauseMeta.z!=0;
-    const float glyphSize=2.65f;
-    // A narrow stack on the right, inside the central half-height. Keep
-    // the text size and binocular convergence of the existing pause plane.
-    const float width=2*margin+9*6*glyphSize;
-    const float block=3*pitch;
-    float height=mode?block:2*block;
+    float height=(mode?2:7)*pitch;
     float2 local=p-float2(360.f+2*pitch,(480.f-height)*.5f);
     if(any(local<0)||local.x>=width||local.y>=height)return world;
     depth=z;
-    uint row=uint(local.y/block);
-    local.y-=block*row;
-    bool active=pauseMeta.y==0u||pauseMeta.y==row+1;
-    float3 ink=active?float3(.58f,.86f,.79f):float3(.64f,.73f,.74f);
-    float3 color=active?float3(.058f,.090f,.103f):float3(.024f,.036f,.045f);
-    float2 crossPos=abs(local-float2(margin+pitch*.5f,pitch*.5f))/(pitch/8.f);
-    if(row==1u)crossPos=crossPos.yx;
-    if(!mode&&min(crossPos.x,crossPos.y)<1.f&&max(crossPos.x,crossPos.y)<3.f)
-        color=crossPos.y<1.f&&crossPos.x>=1.f?ink:float3(.13f,.27f,.29f);
-    if(active&&local.x<margin/3.f)color=ink;
-    if(pauseMeta.w!=0&&local.x>=margin+pitch+margin&&local.x<width-margin&&abs(local.y-pitch*.5f)<margin*.5f){
-        float u=2*(local.x-margin*2-pitch)/(width-margin*3-pitch)-1;
-        uint a=pauseTitle.y,b=u<0?pauseTitle.x:pauseTitle.z;
-        float3 base=float3(uint3(a>>16,a>>8,a)&255);
-        float3 end=float3(uint3(b>>16,b>>8,b)&255);
-        color=lerp(base,end,abs(u)*pauseTitle.w/10.)/255.;
+    float3 mint=float3(.58f,.86f,.79f),paper=float3(.83f,.94f,.94f);
+    float3 base=float3(.024f,.036f,.045f),field=float3(.058f,.090f,.103f);
+    uint bandRow=uint(local.y/pitch);
+    float2 text=float2(margin,(pitch-7*glyphSize)*.5f);
+    float2 cell=float2(local.x,local.y-bandRow*pitch);
+    if(!mode&&(bandRow<2||bandRow>4)){
+        uint row=bandRow<2?bandRow:bandRow-2;
+        float3 ink=lerp(base,paper,bandRow==0||bandRow==6?.55f:.78f);
+        return lerp(base,ink,Word(cell,text,pauseRows[row],glyphSize));
     }
-    float glyph=Word(local,float2(margin,pitch+margin*.5f),pauseRows[row],glyphSize);
-    float value=Word(local,float2(margin,2*pitch+margin*.5f),pauseValues[row],glyphSize);
-    return lerp(lerp(color,float3(.83f,.94f,.94f),glyph),ink,value);
+    uint part=mode?bandRow:bandRow-2;
+    float3 color=local.x<margin/3?mint:field;
+    if(part==0)return lerp(color,paper,Word(cell,text,pauseRows[2],glyphSize));
+    if(part==1)return lerp(color,mint,Word(cell,text,pauseValues[2],glyphSize));
+    float2 d=float2(abs(cell.x-width*.5f),abs(cell.y-pitch*.5f));
+    float x=width*.5f-margin-d.x;
+    if(d.y<margin*.5f&&abs(x-d.y)<glyphSize)return mint;
+    float u=(cell.x-2*margin)/(width-4*margin);
+    float pixel=abs(u-asfloat(pauseMeta.y))*(width-4*margin);
+    if(pixel<glyphSize*1.5f&&d.y<margin*.6f)return paper;
+    if(u>=0&&u<=1){
+        if(pauseMeta.w!=0&&d.y<margin*.4f){
+            uint a=pauseTitle.y,b=u<.5f?pauseTitle.x:pauseTitle.z;
+            float3 mid=float3(uint3(a>>16,a>>8,a)&255);
+            float3 end=float3(uint3(b>>16,b>>8,b)&255);
+            return lerp(mid,end,abs(2*u-1)*pauseTitle.w/10.)/255.;
+        }
+        if(d.y<glyphSize)return u<=asfloat(pauseMeta.y)?mint:lerp(field,mint,.25f);
+    }
+    return color;
 }
 
 // VR-only pause panel: the same physical plane is sampled from both eyes.

@@ -1,6 +1,6 @@
 #pragma once
 #include "../core/HairScene.h"
-#include "../core/HairColour.h"
+#include "../core/LaraPanel.h"
 #include <windows.h>
 #include <condition_variable>
 #include <filesystem>
@@ -64,6 +64,7 @@ class HairPreferences {
     }
 public:
     int pose=0;
+    Hair02::Page row=Hair02::Page::Style;
     HairPreferences():file(location()){
         if(file.empty())return;
         std::ifstream in(file);
@@ -90,8 +91,16 @@ public:
         const int n=model->hair.cutRange();
         lengthMode=get("length",0,-n,n);
         density=get("density",2,0,4);
-        const auto saved=selected.find("clip");
-        hairstyle=saved==selected.end()?HairStyle::Classic:HairStyle::fromKey(saved->second);
+        const int clip=get("clip",1,0,13);
+        hairstyle=HairStyle::fromKey(clip);
+        // Legacy loose presets carried the wave, lift and density together.
+        waveMode=get("wave",clip==9?1:clip==10||clip==11?2:0,0,HairStyle::Deep);
+        rootCover=get("rootCover",clip==11?HairStyle::Full:HairStyle::None,0,HairStyle::Full);
+        extraLift=get("lift",clip==11,0,1)!=0;
+        softness=get("softness",HairStyle::steps/2,0,HairStyle::steps);
+        row=Page(get("row",0,0,int(Page::Count)-1));
+        candleSettings.store({uint8_t(get("candles",CandleSettings::Ballet,0,CandleSettings::Count-1)),
+                              uint8_t(get("light",CandleSettings::neutral,0,2*CandleSettings::neutral))});
         resolution=get("grid",0,0,int(std::size(Scalp::grids))-1);
         gauge=get("calibre",Scalp::normalGauge,0,int(std::size(Scalp::gauges))-1);
         colour.hue=get("colour",0,0,int(std::size(HairColour::ramps))-1);
@@ -109,7 +118,10 @@ public:
     void save(unsigned mouth,int brow,unsigned breath,bool limits){
         if(file.empty())return;
         using namespace OASIS::Hair02;
+        auto light=candleSettings.load();
         Values next{
+            {"wave",int(waveMode.load())},{"lift",extraLift.load()},{"rootCover",int(rootCover.load())},
+            {"softness",int(softness.load())},{"row",int(row)},{"candles",light.mode},{"light",light.level},
             {"length",lengthMode.load()},{"density",int(density.load())},{"clip",HairStyle::choices[hairstyle.load()].key},
             {"grid",int(resolution.load())},{"calibre",int(gauge.load())},
             {"colour",int(colour.hue.load())},{"shade",int(colour.shade.load())},
