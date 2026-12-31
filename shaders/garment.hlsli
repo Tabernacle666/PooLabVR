@@ -109,10 +109,15 @@ FoldSection sectionOf(float3 a,float3 b,float3 p,float3 q){
     }
     return s;
 }
-bool fitsFold(FoldSection s,float thickness){
-    // Half-angle identity, well conditioned even near a complete fold.
+// Zero for a regular admissible section or a collapsed face with no
+// defined dihedral. For an obstructed fold rank the relative shortfall
+// in squared radius, reserving a nonzero vote for exact equality.
+uint foldViolation(FoldSection s,float thickness){
+    if(s.height2==0)return 0;
     float3 sum=s.u+s.v,diff=s.u-s.v;
-    return s.height2*dot(sum,sum)>thickness*thickness*dot(diff,diff);
+    float lhs=s.height2*dot(sum,sum),rhs=thickness*thickness*dot(diff,diff);
+    if(lhs>rhs||rhs==0)return 0;
+    return 1u+asuint((rhs-lhs)/rhs);
 }
 float3 turnDelta(float3 r,float3 axis,float angle){
     float sn,cs;
@@ -127,7 +132,7 @@ bool limitFold(float4 x[4],float thickness,out float3 dx[4]){
     [unroll]for(uint i=0;i<4;i++)dx[i]=0;
     float3 p=x[2].xyz-x[0].xyz,q=x[3].xyz-x[0].xyz;
     FoldSection s=sectionOf(x[0].xyz,x[1].xyz,x[2].xyz,x[3].xyz);
-    if(fitsFold(s,thickness)||s.height2==0)return false;
+    if(!foldViolation(s,thickness))return false;
     float angle=atan2(dot(s.axis,cross(s.u,s.v)),dot(s.u,s.v));
     float bound=2*atan2(sqrt(s.height2),thickness);
     // Strictly inside the open interval, by one representable angle.
@@ -1089,8 +1094,6 @@ float3 yarnContact(uint i,float3 pull){
     textileHit[i].normalFloor=s.normalFloor;
     return p;
 }
-// The low eight bits of active describe the four support modes.
-static const uint foldClipped=1u<<8;
 // Accept the motion once, after the very last yarn change. Project against
 // the incident displacement in the selected support frame. Corrections may
 // dissipate separating motion but cannot become an outward launch impulse.
@@ -1110,10 +1113,6 @@ void finishCloth(uint i){
     if(ground.normal>0){carrier=0;sticking=!ground.sliding;}
     float3 accepted=projectedTravel(s.incident,travel,carrier);
     if(sticking)accepted=carrier;
-    // A vetoed part of carrier travel must not return as velocity or
-    // as a sticking anchor in the next frame.
-    bool clipped=(s.active&foldClipped)!=0;
-    if(clipped)accepted=projectedTravel(accepted,s.physical-a.old,0);
     if(s.physical.y<=floorH(s.physical)+a.radius)accepted.y=max(0.,accepted.y);
     if(!clothTree.z){
         transmit(s.skin,skin,extentH.z,9);
@@ -1121,12 +1120,6 @@ void finishCloth(uint i){
         s.memory.skin=remember(s.skin,skin,a.old);
         s.memory.hand=remember(s.glove,hand,a.old);
         s.memory.slab=remember(slab,ground,a.old);
-        if(clipped){
-            float3 move=s.physical-a.old;
-            if(any(move!=s.skin.move))s.memory.skin=(Anchor)0;
-            if(any(move!=s.glove.move))s.memory.hand=(Anchor)0;
-            if(any(move))s.memory.slab=(Anchor)0;
-        }
         textileHit[i].memory=s.memory;
     }
     a.p=s.physical;
@@ -1218,99 +1211,57 @@ uint4 foldIds(uint at,uint first){
 bool tornFold(uint at,uint part){
     return failure[part]>0&&(broken(batches[at+3])||broken(batches[at+4]));
 }
-bool acceptsFold(float3 p[4],float t){
-    return fitsFold(sectionOf(p[0],p[1],p[2],p[3]),t);
-}
-// Find a feasible fraction of a simultaneous four-point proposal. Only
-// reached when a contact or a neighbouring hinge defeats the angular stop.
-// Bisect to floating-point resolution, with no spatial tolerance.
-float foldFraction(float3 start[4],float3 goal[4],float t){
-    float lo=0,hi=1;
-    [loop]while(true){
-        float mid=(lo+hi)*.5;
-        if(mid==lo||mid==hi)break;
-        float3 p[4];
-        [unroll]for(uint k=0;k<4;k++)p[k]=start[k]+mid*(goal[k]-start[k]);
-        if(acceptsFold(p,t))lo=mid;
-        else hi=mid;
-    }
-    return lo;
-}
-// Inside TextileYarn, before velocity, friction memory and body impulses
-// are committed. drawPeak is zero on exit from the yarn convergence loop.
-// No new dispatch, contact query, elastic solve or integration step.
-void acceptFolds(uint part,uint lane,uint first,uint end){
+// A hinge constrains only relative geometry. Always use the current
+// contact solution, including at seams. Never rewind world positions,
+// velocities or friction anchors to resolve a neighbouring fold.
+void acceptFolds(uint part,uint lane,uint first){
     uint header=passH+batches[passH+2+part],colors=batches[header];
     uint begin=passH+batches[header+1],last=passH+batches[header+1+colors];
     const uint stride=5; // two index pairs, caliper, two damage indices
-    [loop]for(uint roundId=0;;roundId++){
-        // One parallel read of the converged proposal on the ordinary path.
-        // The old position is still immutable throughout this whole group.
+    uint previous=~0u;
+    [loop]while(true){
+        // The last sewing colour can disturb an earlier hinge. Recheck
+        // the shared result and continue only while the worst violation
+        // decreases. A blocked contact must not lock the layer in space.
+        uint worst=0;
         for(uint at=begin+stride*lane;at<last;at+=stride*256){
             if(tornFold(at,part))continue;
             uint4 id=foldIds(at,first);
-            float t=asfloat(batches[at+2]);
             float3 p[4];
             [unroll]for(uint j=0;j<4;j++)p[j]=drawPoint(id[j],first).xyz;
-            if(acceptsFold(p,t))continue;
-            if(roundId!=0){
-                float3 start[4];
-                [unroll]for(uint j=0;j<4;j++)start[j]=cloth[id[j]].old;
-                // A singular input is not a feasible fallback (e.g. dress).
-                if(!acceptsFold(start,t))continue;
-                // Different fractions on shared vertices can invalidate a
-                // neighbour. On conflict withdraw only those proposals. Each
-                // further conflict retires at least one more moving vertex.
-                float step=0;
-                if(roundId==1)step=foldFraction(start,p,t);
-                [unroll]for(uint j=0;j<4;j++)InterlockedMin(reaction[degreeIndex(id[j])],asuint(step));
-            }
-            InterlockedOr(drawPeak,1u);
+            FoldSection s=sectionOf(p[0],p[1],p[2],p[3]);
+            worst=max(worst,foldViolation(s,asfloat(batches[at+2])));
         }
+        if(worst)InterlockedMax(drawPeak,worst);
         AllMemoryBarrierWithGroupSync();
-        // Latch the vote before any lane can clear it for the next round.
-        if(lane==0){drawAgain=drawPeak;drawPeak=0;}
+        if(lane==0){
+            drawAgain=drawPeak>0&&drawPeak<previous?1u:0u;
+            previous=drawPeak;
+            drawPeak=0;
+        }
         GroupMemoryBarrierWithGroupSync();
         if(!drawAgain)break;
-        if(roundId==0){
-            // Reopen only obstructed hinges, in disjoint sewing colours.
-            // The support law owns the admissible part of each displacement.
-            for(uint c=0;c<colors;c++){
-                uint h=header+1+c;
-                for(uint at=passH+batches[h]+stride*lane;at<passH+batches[h+1];at+=stride*256){
-                    if(tornFold(at,part))continue;
-                    uint4 id=foldIds(at,first);
-                    float4 x[4];
-                    [unroll]for(uint j=0;j<4;j++)x[j]=drawPoint(id[j],first);
-                    float3 dx[4];
-                    if(!limitFold(x,asfloat(batches[at+2]),dx))continue;
-                    [unroll]for(uint k=0;k<4;k++){
-                        float3 pull=yarnDirection(id[k],x[k].xyz,dx[k],false);
-                        if(any(pull)){
-                            x[k].xyz=yarnContact(id[k],pull);
-                            putDrawPoint(id[k],first,x[k]);
-                        }
+        // Reopen only obstructed hinges, in disjoint sewing colours.
+        // The support law owns the admissible part of each displacement.
+        for(uint c=0;c<colors;c++){
+            uint h=header+1+c;
+            for(uint at=passH+batches[h]+stride*lane;at<passH+batches[h+1];at+=stride*256){
+                if(tornFold(at,part))continue;
+                uint4 id=foldIds(at,first);
+                float4 x[4];
+                [unroll]for(uint j=0;j<4;j++)x[j]=drawPoint(id[j],first);
+                float3 dx[4];
+                if(!limitFold(x,asfloat(batches[at+2]),dx))continue;
+                [unroll]for(uint k=0;k<4;k++){
+                    float3 pull=yarnDirection(id[k],x[k].xyz,dx[k],false);
+                    if(any(pull)){
+                        x[k].xyz=yarnContact(id[k],pull);
+                        putDrawPoint(id[k],first,x[k]);
                     }
                 }
-                AllMemoryBarrierWithGroupSync();
             }
+            AllMemoryBarrierWithGroupSync();
         }
-        // Contact counts have been consumed by TextileResolve. Reuse
-        // their words for the minimum local fraction, reset by Dress.
-        for(uint i=first+lane;i<end;i+=256){
-            if(roundId!=0){
-                float step=asfloat(reaction[degreeIndex(i)]);
-                if(step<1){
-                    float3 start=cloth[i].old;
-                    float3 p=step==0?start:start+step*(textileHit[i].physical-start);
-                    textileHit[i].physical=p;
-                    textileHit[i].active|=foldClipped;
-                    putDrawPoint(i,first,float4(p,cloth[i].w));
-                }
-            }
-            reaction[degreeIndex(i)]=asuint(1.);
-        }
-        AllMemoryBarrierWithGroupSync();
     }
 }
 // Each group owns its entire layer. Resolve its yarn limits and publish the
@@ -1367,7 +1318,7 @@ void TextileYarn(uint part:SV_GroupID,uint lane:SV_GroupIndex){
         GroupMemoryBarrierWithGroupSync();
         if(!drawAgain)break;
     }
-    acceptFolds(part,lane,first,end);
+    acceptFolds(part,lane,first);
     // The last colour barrier made every contact multiplier visible. No
     // cross-layer read is needed to emit a particle or transmit a skin load.
     for(uint i=first+lane;i<end;i+=256)finishCloth(i);
