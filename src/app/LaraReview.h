@@ -3,6 +3,7 @@
 #include "../core/HairScene.h"
 #include "LaraWalk.h"
 #include "LaraPad.h"
+#include "HairPreferences.h"
 #include "LaraSurface.h"
 #include "LaraBreath.h"
 #include <nlohmann/json.hpp>
@@ -213,7 +214,18 @@ struct Controls {
     bool walking=false;
     Walk walk;
     Tr lastBody[countBones];
-    Controls(){for(auto& d:lastBody)d.setIdentity();}
+    std::unique_ptr<HairPreferences> preferences;
+    void restorePreferences(){
+        if(preferences||!Hair02::model)return;
+        preferences=std::make_unique<HairPreferences>();
+        preferences->restore(locked,brow,sound.profile,limits,int(std::size(anchors)),BreathSound::profiles);
+        pose=target=preferences->pose;
+        mouth=locked;
+    }
+    Controls(){
+        for(auto& d:lastBody)d.setIdentity();
+        restorePreferences();
+    }
     void setMode(int m){
         if(m==2){
             if(puppet){
@@ -338,6 +350,10 @@ struct Controls {
             break;
         default:break;
         }
+        if(preferences&&(e.lr||e.ud||e.reset||e.wind||e.rain)){
+            if(e.reset||(e.page==Page::Posture&&e.lr))preferences->pose=target;
+            preferences->save(locked,brow,sound.profile,limits);
+        }
         if(pose!=target&&(now>=next||e.lr)){
             pose+=target>pose?1:-1;next=now+.095;
         }
@@ -356,6 +372,7 @@ struct Controls {
         mouth=locked;
     }
     void update(const FrameInput& input,const Grip* hands,double stepSeconds){
+        restorePreferences();
         const double now=input.time; // UI deadlines stay on the real clock.
         const double dt=frameClock.advance(input.frameId,stepSeconds);
         XINPUT_STATE state{};bool found=false;
@@ -534,6 +551,9 @@ struct Controls {
                 {"referenceMetres",h->hair.cut(Hair02::lengthMode.load())},
                 {"segments",Hair02::Scalp::grids[Hair02::resolution.load()]-1},
                 {"nominalMicrons",Hair02::Scalp::gauges[Hair02::gauge.load()]},
+                {"hue",Hair02::colour.hue.load()},{"shade",Hair02::colour.shade.load()},
+                {"variation",Hair02::colour.variation.load()},{"pattern",Hair02::colour.coherence.load()},
+                {"gloss",Hair02::colour.gloss.load()},{"exposure",Hair02::colour.exposure.load()},
                 {"guides",h->hair.guides.size()},{"clip",Hair02::hairstyle.load()},{"length",Hair02::lengthMode.load()},
                 {"wind",Hair02::wind.load()},{"wet",Hair02::rain.load()}};
         }

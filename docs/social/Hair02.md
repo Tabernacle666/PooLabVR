@@ -4,7 +4,7 @@
 
 Hair02 ne charge aucun vêtement. Les patrons, le solveur textile et la capture des changements de tenue sont retirés du parcours de lancement.
 
-Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de référence et à la densité centrale. Les 73 384 fibres de référence déterminent les masses. Le panneau Cheveux indique le nombre de racines dessinables avec le renfort de densité. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
+Au premier lancement, Lara est en pose fixe, les cheveux libres à sec, à la longueur de référence et à la densité centrale. Les 73 384 fibres de référence déterminent les masses. Le panneau Cheveux indique le nombre de racines dessinables avec le renfort de densité. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
 
 **Back seul** change de page au relâchement. Le panneau vertical est à droite du centre sur le plan stéréo du menu. La croix du haut montre l'axe horizontal et celle du bas l'axe vertical. Chaque pression éclaire l'axe utilisé et affiche la nouvelle valeur. La page initiale est Cheveux.
 
@@ -20,6 +20,10 @@ Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de 
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
 
+Les préférences de Hair02 se trouvent dans `%LOCALAPPDATA%\OASIS\Hair02\preferences.ini`. Elles sont enregistrées à chaque réglage explicite, sur un fil d’écriture séparé, avec remplacement du fichier et vidage de la dernière demande à la fermeture. Elles survivent aux compilations et aux changements de dossier du dépôt. Les valeurs absentes ou hors plage reprennent leur valeur initiale.
+
+Sont conservés la coiffure, la longueur, la résolution, le diamètre, la densité, les six paramètres d’aspect, le choix de bouche ou sourire, les sourcils, le souffle, le vent, la pluie, la pose choisie et les limites articulaires. Le mouvement des mèches, la dernière caresse, les interactions passagères du visage, la marche et les captures ne sont pas enregistrés.
+
 Les axes cycliques reviennent au début après la dernière valeur. Sur un réglage binaire, gauche ou bas coupe, droite ou haut active. Les anciens raccourcis Back maintenu avec gauche, droite ou bas restent disponibles pour commuter le vent, commuter la pluie ou réinitialiser la pose et les cheveux. Ils conservent la page sélectionnée. Les réglages de coiffure et de météo survivent au retour initial.
 
 | Commande | Action |
@@ -32,7 +36,7 @@ Les axes cycliques reviennent au début après la dernière valeur. Sur un régl
 | Manettes Quest | X change la posture du joueur, Y capture. Chaque gâchette règle le contact de son gant et la traction de la pince. La poignée saisit et relâche Lara indépendamment |
 | Gamepad de Lara | Y démarre la télémétrie. Un deuxième appui la termine et ouvre le TXT. B, X, L1, R1, L2 et R2 restent libres. Les gâchettes sont disponibles pour des actions analogiques |
 
-La durée de l'avis vient du paramètre Windows d'accessibilité des notifications. Si la lecture échoue, le repli utilise la durée système du double-clic. Le vrai menu de pause reste prioritaire. Le panneau réutilise son plan stéréo à 1,4 m, sa grille de 720 × 480, ses marges, sa palette et ses lignes de 42 unités. Les deux colonnes prévoient neuf caractères pour le mot le plus long et un espace. Les croix occupent trois cases sur trois avec une marge. Le choix de page et les valeurs passent ensemble au rendu.
+La durée de l'avis vient du paramètre Windows d'accessibilité des notifications. Si la lecture échoue, le repli utilise la durée système du double-clic. Le vrai menu de pause reste prioritaire. Le panneau réutilise son plan stéréo à 1,4 m, sa grille de 720 × 480, ses marges, sa palette et ses lignes de 42 unités. Chaque bloc superpose son axe, le réglage et sa valeur, avec neuf caractères par ligne. Les croix occupent trois cases sur trois avec une marge. Le choix de page et les valeurs passent ensemble au rendu.
 
 Les dix jeux de filtres audio sont repris de [LaraBreath.h dans Social](https://github.com/Tabernacle666/PooLabVR/blob/dff0cdce29ed7dd0be9f2ac30fcbf57ba38ac9e1/src/app/LaraBreath.h). Le cycle respiratoire visuel est conservé. Le délai de 95 ms entre les poses intermédiaires et les plages du visage viennent du contrôleur précédent.
 
