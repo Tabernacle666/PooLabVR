@@ -4,7 +4,7 @@
 #include "LaraWalk.h"
 #include "LaraPad.h"
 #include "LaraSurface.h"
-#include "BrumeWeave.h"
+#include "StreetWeave.h"
 #include "LaraBreath.h"
 #include <nlohmann/json.hpp>
 #include <chrono>
@@ -172,10 +172,14 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     wardrobe.firstMesh=unsigned(m.ranges.size());
     BrumeWeave weave,ribbed;
     ribbed.ribbed=true;
+    BrumeWeave shirts,jeans;
+    shirts.collection=StreetWeave::shirts;
+    jeans.collection=StreetWeave::jeans;
     auto materialPath=path;materialPath.replace_extension(".materials.json");
     std::ifstream settings(materialPath);
     nlohmann::json tuning;
     if(settings)settings>>tuning;
+    const nlohmann::json defaults={{"compliance",1.f},{"breakWorkJm2",nullptr}};
     for(auto& outfit:wardrobe.outfits){
         if(!tuning.is_null()){
             outfit.tapeModulus/=tuning.value("elasticTapeCompliance",1.f);
@@ -185,9 +189,11 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             auto& swatch=outfit.swatch[part];
             if(!tuning.is_null()){
                 const auto& materials=tuning.at("materials");
-                // Keep existing local material files usable when adding the new knit.
-                const auto& cloth=materials.at(swatch.name=="stretch"&&!materials.contains("stretch")
-                                               ?"rib":swatch.name);
+                // New swatches also work with an earlier local settings file.
+                const auto& name=swatch.name;
+                const bool street=name=="denim"||name=="cord"||name=="cable";
+                const auto& cloth=street&&!materials.contains(name)?defaults:
+                    materials.at(name=="stretch"&&!materials.contains(name)?"rib":name);
                 float flexibility=tuning.at("compliance").get<float>()*cloth.at("compliance").get<float>();
                 check(std::isfinite(flexibility)&&flexibility>0);
                 for(auto& c:swatch.tensor)c/=flexibility;
@@ -213,7 +219,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         AssetMaterial material{};
         material.doubleSided=1;
         const bool ribs=source==3||source==5||source==7;
-        (ribs?ribbed:weave).bind(s,material);
+        if(design.street)(part?jeans:shirts).bind(s,material);
+        else (ribs?ribbed:weave).bind(s,material);
         auto channel=[&](unsigned bit){return std::pow(float((design.color>>bit)&255)/255.f,2.2f);};
         material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
         s.materials.push_back(material);s.materialNames.emplace_back(design.label);

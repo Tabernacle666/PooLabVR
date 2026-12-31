@@ -24,6 +24,10 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.rivage.drape') -PathType Leaf)) { throw 'Missing art/social/Lara17.rivage.drape' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.iris.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.iris.xpbd' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.iris.drape') -PathType Leaf)) { throw 'Missing art/social/Lara17.iris.drape' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.intello.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.intello.xpbd' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.intello.drape') -PathType Leaf)) { throw 'Missing art/social/Lara17.intello.drape' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.artiste.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.artiste.xpbd' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.artiste.drape') -PathType Leaf)) { throw 'Missing art/social/Lara17.artiste.drape' }
         Write-Host 'Lara 17 | A saute, Start alterne marche / freeze. L3 remet Lara debout et lui renfile sa tenue. R3 vol. Y gamepad demarre la telemetrie, Y a nouveau ecrit et ouvre le TXT.'
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'

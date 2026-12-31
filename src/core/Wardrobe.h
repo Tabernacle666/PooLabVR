@@ -17,6 +17,7 @@ struct Design {
     const char* label;
     const char* id;
     uint32_t color;
+    bool street=false;
 };
 inline constexpr Design tops[]={
     {"BRUME HD","brume_realhd",0xd1b7a9},
@@ -26,10 +27,12 @@ inline constexpr Design tops[]={
     {"AUBE","aube",0xffefd8},
     {"SILLAGE","sillage",0xa42136},
     {"RIVAGE","rivage",0x2952bc},
-    {"IRIS","iris",0x702e65}
+    {"IRIS","iris",0x702e65},
+    {"INTELLO","intello",0xffffff,true},
+    {"ARTISTE","artiste",0xffffff,true}
 };
 // The first three archives in Brume contain the very same bottom.
-inline constexpr unsigned bottomSource[]={0,3,4,5,6,7};
+inline constexpr unsigned bottomSource[]={0,3,4,5,6,7,8,9};
 inline constexpr unsigned topCount=unsigned(std::size(tops)),bottomCount=unsigned(std::size(bottomSource));
 inline constexpr unsigned pairIndex(unsigned top,unsigned bottom){return top+topCount*bottom;}
 struct Look {std::string id;};

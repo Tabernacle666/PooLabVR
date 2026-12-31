@@ -109,11 +109,44 @@ Le ruban reprend la réduction de la [finition Kiki](https://sinclairpatterns.co
 
 La maille de bain reprend le matériau `swim` de 0,55 mm par couche. Les autres modèles emploient `rib` de 0,65 mm. Les bordures et le fond sont doubles, les bonnets moulés triples. Les côtes, le jacquard et les ouvertures de la résille relèvent de l’atlas visuel. XPD4 conserve un tenseur de membrane par pièce. Ces propriétés de référence ne constituent pas un étalonnage de produits du commerce.
 
-Le jeu partage 14 maillages de rendu et prépare les 48 associations au chargement. Une seule est simulée et dessinée par image. Les identifiants de capture Y conservent les noms historiques des trois tenues Brume, puis utilisent le nom du haut suivi du bas. Les associations vont de 32 736 à 66 864 triangles affichés. Les grilles ont été dimensionnées pour conserver les nombres de sous-pas de Brume avec les matières livrées. Le calcul existant donne 9 à 72 Hz, 8 à 80 Hz, 7 à 90 Hz et 6 à 120 Hz. Ces résultats ne mesurent pas le débit GPU.
+Le jeu partage 18 maillages de rendu et prépare les 80 associations au chargement. Une seule est simulée et dessinée par image. Les identifiants de capture Y conservent les noms historiques des trois tenues Brume, puis utilisent le nom du haut suivi du bas. Les associations vont de 32 736 à 127 824 triangles affichés. Les grilles ont été dimensionnées pour conserver les nombres de sous-pas de Brume avec les matières livrées. Le calcul existant donne 9 à 72 Hz, 8 à 80 Hz, 7 à 90 Hz et 6 à 120 Hz. Ces résultats ne mesurent pas le débit GPU.
+
+### Intello et Artiste
+
+![Intello et Artiste sur la forme Lara17](Ville94.jpg)
+
+Le mannequin gris reprend le maillage de référence à la pose zéro. Les deux vues de chaque tenue utilisent les archives HD et leurs coordonnées de matière. Éclairage indicatif, échelle agrandie pour Artiste. La projection montre le placement initial avant toute respiration ou action du solveur.
+
+| Depuis Brume, panneau visible | Haut | Bas | Sommets simulés | Triangles dessinés |
+|---|---|---|---:|---:|
+| Gauche et bas une fois | Artiste, jersey anthracite à encolure plongeante et motif original | Short en denim délavé, trois déchirures et franges | 1 083 | 110 472 |
+| Gauche et bas deux fois | Intello, torsades crème, col roulé, manches bouffantes et poignets ajustés | Pantalon brun en velours côtelé taille basse, jambe évasée | 1 839 | 115 776 |
+
+Chaque sélection remplace sa pièce. Seuls le haut et le bas choisis sont présents. Si le panneau est masqué, la première pression le réveille. L3 réenfile la tenue courante.
+
+Depuis la racine, `python tools/social/streetwear.py` produit les deux paires indépendamment de Brume. Le patron se ferme aux épaules et à la fourche. Le devant et le dos ont des largeurs distinctes. Les manches et les jambes suivent les sections réelles des membres. La ceinture à bouton se ferme à sa hauteur de port. Le bas du chandail et du t-shirt reprend la réduction du ruban de l’atelier. Les calages de départ sont calculés hors jeu. Sur les hauts, la préparation examine également les milieux d’arêtes et les centres des triangles, là où le tissu tendu peut couper une épaule bombée.
+
+| Étoffe | Épaisseur choisie | Référence mécanique |
+|---|---:|---|
+| Maille crème | 2,2 mm, col et poignets 4,4 mm | Maille côtelée du projet |
+| Jersey anthracite | 0,65 mm | Même référence de maille |
+| Velours brun | 1,6 mm, ceinture et revers 3,2 mm | Approximation par le fond denim extensible |
+| Denim délavé | 1 mm, ceinture 2 mm | [Wang et coll., 11oz Black Denim, page 2](https://jamesobrien.com/papers/Wang-DDE-2011-08/material_parameters.pdf), masse surfacique de 324 g/m², tenseur initial et flexion b0 |
+
+Le velours reprend le dessin à [huit côtes par pouce et l’extension transversale de 15 %](https://formerlatterfabrics.ca/products/8-wale-stretch-corduroy-jungle). Les deux bas utilisent cette même limite de coupe transversale et une chaîne sans allongement prévu. Les épaisseurs et ces limites sont des choix de confection. Il manque des essais sur les coupons réels pour certifier les valeurs et la tenue en mouvement.
+
+Le rendu forme deux faces et ferme les chants arrondis. Les surpiqûres en relief, les poches plaquées au dos, les ouvertures devant, la poche de montre, les cinq passants, les rivets, le bouton et la braguette suivent le panneau porteur. La glissière est décorative. Les franges et les fils des accrocs suivent le bord de coupe. Les ouvertures sont découpées dans le maillage visible, la grille mécanique reste continue. Les torsades, les côtes, le sergé et le motif imprimé viennent des cartes de couleur, de normales et de rugosité partagées entre les deux ensembles.
+
+Repères photographiques de coupe et de finition utilisés pour le dessin original des pièces
+
+* [Chandail torsadé et manches amples](https://shop-list.com/women/orientaltraffic/ac2503/)
+* [Velours brun taille basse, ouverture de jambe](https://www.pacsun.com/pacsun/jade-low-rise-bootcut-jeans-stretch-corduroy-brown-0860454210394.html)
+* [T-shirt de concert rééchancré](https://www.missingaudreyvintage.com/listing/559412842/led-zeppelin-hand-distressed-one-of-a)
+* [Denim éclairci, trame apparente et bord franc](https://charmingcharlie.com/products/distressed-raw-hem-denim-shorts-15)
 
 ## Brume realHD
 
-Les trois hauts historiques partagent le même bas de référence. Ils peuvent également se porter avec les cinq nouveaux bas.
+Les trois hauts historiques partagent le même bas de référence. Ils peuvent également se porter avec les sept autres bas.
 
 * **Brume realHD** conserve le patron de référence, les bretelles sur les épaules et le tour de cou.
 * **Brume Bustier** conserve les coques et la résille. La bande doublée s’élargit en courbe sous chaque bonnet. Un second élastique ferme le bord supérieur sur tout le tour, du pont au dos. La coupe ajoute 3 cm de couverture devant pour la descente observée en VR. Ce supplément diminue sur les flancs jusqu’au milieu du dos.

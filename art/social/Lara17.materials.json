@@ -4,6 +4,9 @@
   "materials": {
     "rib":   { "compliance": 1, "breakWorkJm2": null },
     "stretch": { "compliance": 1, "breakWorkJm2": null },
+    "cord": { "compliance": 1, "breakWorkJm2": null },
+    "denim": { "compliance": 1, "breakWorkJm2": null },
+    "cable": { "compliance": 1, "breakWorkJm2": null },
     "swim":  { "compliance": 1, "breakWorkJm2": null }
   },
   "tearReference": {

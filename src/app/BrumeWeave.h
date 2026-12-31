@@ -15,6 +15,7 @@ struct BrumeWeave {
     struct Yarn {float r,g,b,coverage,height,rough;};
     std::array<uint32_t,Count> slots{};
     bool ribbed=false;
+    Yarn (*collection)(unsigned,unsigned,unsigned)=nullptr;
     static float phase(float x){return x-std::floor(x)-.5f;}
     static float ridge(float x){return std::max(0.f,1.f-x*x);}
     static Yarn swatch(unsigned kind,unsigned x,unsigned y){
@@ -64,6 +65,7 @@ struct BrumeWeave {
                 .17f*cord+.4f*thread+.08f*grain,.49f+.31f*thread};
     }
     Yarn sample(unsigned kind,unsigned x,unsigned y)const{
+        if(collection)return collection(kind,x,y);
         if(!ribbed||kind==3)return swatch(kind,x,y);
         // Aube and Brume use the original leaf atlas. The alternate atlas
         // has a plain centre on Iris and matching two-by-two rib side gores.
