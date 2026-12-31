@@ -1608,23 +1608,66 @@ float2 clipSection(uint j){
     float t=saturate(abs(d));
     return float2(lerp(lockRatio,1,t*t*(3-2*t)),(1-lockRatio)*6*t*(1-t)*sign(d)/lockSpan);
 }
-void storeScalpLight(uint i,float3 p,float2 section){
+// Optical support counts the whole drawable population, before coverage
+// selection. Turning an eye must not change the amount of light in a lock.
+uint drawPopulation(uint g,uint4 range){
+    if(fabricH.x==4)return population[2*countsH.z+countsH.w+g].z;
+    uint n=range[firstbithigh(configH.z)-29];
+    return fabricH.x==0?(n+1)/2:n;
+}
+// Cross-section of the local lock. The packed area sets the lower
+// bound on breadth even at a clasp or at the end of a wet guide.
+float sectionBreadth(uint g,float n,float width,float scale){
+    return max(2*asfloat(guidesH[g].guide)*scale,sqrt(n)*width);
+}
+float sectionVisibility(uint guide,uint j,uint count,float3 p,float3 l,float pinch){
+    float u=float(j)/(HAIR_POINTS-1);
+    float wet=(configH.w&2)?1-u:1;
+    float span=sectionBreadth(guide,count,ribbonWidth,wet*pinch);
+    float taper=sqrt(saturate((1-u)*(fitSamples-1)));
+    // Average exp(-tau*x) over the full cross-section. A lone fibre
+    // cannot shadow itself. Subtract it before evaluating the optical path.
+    float tau=(count-1)*ribbonWidth*taper/span;
+    float own=tau>0?(1-exp(-tau))/tau:1;
+    float depth=0;
+    // Use the existing scalp neighbourhood, but after HairFinish and
+    // ApplyLoads. It is a local estimate, not a scene-wide shadow query.
+    uint2 fan=population[2*countsH.z+countsH.w+guide].xy;
+    [loop]for(uint k=0;k<fan.y;k++){
+        uint g=population[fan.x+k].x;
+        uint4 range=population[countsH.z+countsH.w+g];
+        uint n=drawPopulation(g,range);
+        if(!n)continue;
+        float width=rootsH[population[countsH.z+range.w].x].diameter*gaugeScale;
+        float other=sectionBreadth(g,n,width,wet);
+        float radius=(span+other)*.5;
+        float3 d=storeH[g*HAIR_POINTS+j].p-p;
+        float along=dot(d,l);
+        // A parabolic projected footprint integrates to half a disc.
+        // Double its weight so the kernel preserves total optical area.
+        float overlap=saturate(1-dot(d,d)/(radius*radius));
+        float front=saturate(.5+.5*along/radius);
+        depth+=2*overlap*front*n*width*other/(radius*radius)*taper;
+    }
+    return own*exp(-depth);
+}
+void storeScalpLight(uint guide,uint j,uint count,float3 p,float2 section){
     float3 flux=0,moment=0;
     [loop]for(uint k=0;k<localLights;k++)addScalpLight(scalpLights[k],p,flux,moment);
     if(hasSun)addScalpLight(scalpSun,p,flux,moment);
     float total=flux.r+flux.g+flux.b;
     float direct=total>0?saturate(length(moment)/total):0;
-    uint at=lightAt(i);
-    drawList[at]=asuint(float4(unitH(moment,float3(0,1,0)),direct));
+    float3 l=unitH(moment,float3(0,1,0));
+    float transmission=sectionVisibility(guide,j,count,p,l,section.x);
+    uint at=lightAt(guide*HAIR_POINTS+j);
+    drawList[at]=uint4(asuint(l),f32tof16(direct)|(f32tof16(transmission)<<16));
     drawList[at+1]=uint4(asuint(flux),f32tof16(section.x)|(f32tof16(section.y)<<16));
 }
 [numthreads(64,1,1)]
 void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     uint4 range=population[countsH.z+countsH.w+guide];
-    uint count=range[firstbithigh(configH.z)-29];
+    uint count=drawPopulation(guide,range);
     bool sparse=fabricH.x==0;
-    if(sparse)count=(count+1)/2;
-    if(fabricH.x==4)count=population[2*countsH.z+countsH.w+guide].z;
     uint index=guide*HAIR_POINTS+lane;
     float3 origin=storeH[guide*HAIR_POINTS].p;
     if(!count)return;
@@ -1663,7 +1706,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     GroupMemoryBarrierWithGroupSync();
     if(lane<HAIR_POINTS){
         float3 p=storeH[index].p;
-        storeScalpLight(index,p,clipSection(lane));
+        storeScalpLight(guide,lane,count,p,clipSection(lane));
         float width=0;
         for(uint eye=0;eye<uint(control.z);eye++)
             width=max(width,boundH(p,asfloat(radiusBits),ribbonWidth*(1+gaugeStep)*.5,eye));
@@ -1753,8 +1796,10 @@ RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,f
 // Use the two existing Lara roughness endpoints and a Gaussian in sine space.
 float3 scalpLighting(uint i,float3 t,float3 view,float3 tint,float rough){
     uint at=lightAt(i);
-    float4 incoming=asfloat(visible[at]),energy=asfloat(visible[at+1]);
-    float3 l=incoming.xyz;
+    uint4 incoming=visible[at];
+    float3 energy=asfloat(visible[at+1].xyz);
+    float direct=f16tof32(incoming.w),transmission=f16tof32(incoming.w>>16);
+    float3 l=asfloat(incoming.xyz);
     float tl=dot(t,l),tv=dot(t,view);
     float incidence=sqrt(saturate(1-tl*tl));
     float projected=sqrt(saturate(1-tv*tv));
@@ -1768,14 +1813,22 @@ float3 scalpLighting(uint i,float3 t,float3 view,float3 tint,float rough){
     float3 angle=float3(slope+sin(2*tilt),slope-sin(tilt),slope-sin(4*tilt));
     float3 lobes=exp(-.5*angle*angle/(rough*rough));
     float3 r=finishH.z*f*lobes.x*forward;
-    float3 tt=sqrt(tint)*lobes.y;
+    float3 a=sqrt(tint);
+    float3 tt=a*lobes.y;
     float3 trt=finishH.z*f*tint*lobes.z*forward;
     float3 scattered=lerp(tint,tt,back);
     float3 response=incidence*(r+(1-f)*(1-f)*(scattered+trt));
     // Opposing lights cancel the directional moment, never their energy.
     // The sky uses the mean of the scene's up/down ambient endpoints.
-    float3 fill=tint*((.026+.018*.5)*skyAmbient+energy.rgb*(1-incoming.w));
-    return finishH.w*(fill+energy.rgb*incoming.w*response);
+    float3 fill=tint*((.026+.018*.5)*skyAmbient+energy*(1-direct));
+    // Split incident energy instead of adding a second light. Sum repeated
+    // diffuse returns with single-crossing attenuation a and occlusion q:
+    // T * (1 + q*a + (q*a)^2 + ...). Stable also for white dye and T=0.
+    float3 loss=1-a;
+    // FLT_MIN guards only the removable white/zero-transmission singularity.
+    float3 survival=1-(1-transmission)*loss/max(loss+transmission*a,asfloat(0x00800000u));
+    float3 bounce=tint*max(0,survival-transmission);
+    return finishH.w*(survival*fill+energy*direct*(transmission*response+bounce));
 }
 RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
     uint at=visibleAt(instance);

@@ -143,6 +143,12 @@ Le principe de [Clump Hair Curves](https://docs.blender.org/manual/en/5.1/modeli
 
 Le nœud retenu par la barrette est celui de la simulation. La section dessinée se resserre vers le diamètre équivalent des fibres présentes, puis se rouvre par interpolation cubique. La distance de transition est la moyenne géométrique de la largeur et de la longueur du guide, limitée par la distance à la racine et résolue sur au moins une arête. Ces décalages précèdent les protections de peau, de tête et de sol. Aucune nouvelle attache physique.
 
+### Profondeur optique locale
+
+HairCull utilise la population dessinable avant toute sélection selon les yeux, le diamètre, la section mouillée ou comprimée et les positions finales des guides. La profondeur optique d'une section est le rapport entre la largeur cumulée des autres fibres et celle de la mèche. On moyenne la [transmission exponentielle](https://pbr-book.org/4ed/Volume_Scattering/Transmittance) sur cette section. Pour les guides voisins au repos, le recouvrement courant des sections de même rang et leur position vers la lumière pondèrent l'atténuation. Une séparation par la main réduit le recouvrement. Un rapprochement de deux guides éloignés sur le crâne échappe à cette estimation locale.
+
+La lumière directe et la lumière rediffusée partagent la même énergie. La somme géométrique des retours teintés est une approximation locale inspirée de la distinction entre transmission et diffusion de [Zinke et al.](https://www.cemyuksel.com/research/dualscattering/dualscattering.pdf). Elle ne reproduit ni le traçage de leurs rayons ni leur modèle angulaire complet. La visibilité et le profil de la pince partagent les deux blocs de 16 octets par nœud. Les quatre blocs de 16 octets par racine contiennent le dessin et les attributs individuels. Ces tailles décrivent les tampons GPU et ne préjugent pas des performances.
+
 ## Réglages de la fibre en direct
 
 La longueur affichée correspond à la référence front–pointe. Les 17 positions gardent les deux extrémités historiques et la coupe initiale de 50,56 cm. Le pas est de 5 cm depuis cette coupe. Les deux derniers pas sont raccourcis à 3,70 cm pour atteindre exactement 11,87 et 89,26 cm. Les différences de longueur entre les racines restent proportionnelles.
