@@ -23,7 +23,7 @@ struct Hair02DX {
         XMUINT4 fabric,bases,clothTree;
         XMFLOAT4 earLo,earHi,control;
         float browTravel[2],hairLengthRatio,chestOmega;
-        unsigned tissueCount,siteCount;
+        unsigned tissueCount,recordEvents;
         float chestDecay,padding;
         XMUINT4 groom;
         XMFLOAT4 palette[6],finish;
@@ -275,8 +275,10 @@ struct Hair02DX {
         UINT64 hitBytes=layout->hair.guides.size()*maxPoints*2*hitStride;
         fibreSteps=writable(layout->hair.guides.size()*maxPoints*fibreStride);
         hitsByGuide=writable(hitBytes);
-        // Two blocks per instance, each containing a uint and float3.
-        constexpr UINT64 drawStride=2*(sizeof(UINT)+sizeof(XMFLOAT3));
+        // Match visibleAt in HairCull and HairVS. The leading uint4 is
+        // consumed directly by ExecuteIndirect as a draw argument.
+        static_assert(sizeof(D3D12_DRAW_ARGUMENTS)==sizeof(XMUINT4));
+        constexpr UINT64 drawStride=3*sizeof(XMUINT4);
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*drawStride);
         work=writable(12ull*layout->hair.guides.size()*maxPoints);
         motion=writable(layout->hair.guides.size()*maxPoints*48ull);
@@ -509,7 +511,8 @@ struct Hair02DX {
         data.chestOmega=layout->chestOmega;
         data.chestDecay=std::exp(-data.chestOmega*data.extent.z);
         data.tissueCount=tissueCount;
-        data.siteCount=tissueCount;
+        // The counters only have a consumer in a timed Y capture.
+        data.recordEvents=unsigned(recording&&timestamps);
         appliedLength=data.physics.x;
         previousParts=parts;
         copy(uniforms[slot].Get(),&data,sizeof data);
@@ -669,7 +672,6 @@ struct Hair02DX {
         l->SetGraphicsRootSignature(signature.Get());l->SetPipelineState(draw.Get());
         l->SetGraphicsRootConstantBufferView(0,cb);
         l->SetGraphicsRootShaderResourceView(25,addr(drawList));
-        l->SetGraphicsRootShaderResourceView(5,addr(rootBuffer));
         l->SetGraphicsRootShaderResourceView(6,addr(motion));
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         l->ExecuteIndirect(drawCommand.Get(),1,drawList.Get(),0,nullptr,0);

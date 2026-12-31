@@ -46,8 +46,10 @@ RWStructuredBuffer<SkinH> skinH:register(u4);
 RWStructuredBuffer<Particle> cloth:register(u5);
 RWStructuredBuffer<uint> reaction:register(u6);
 RWStructuredBuffer<Particle> body:register(u7);
-RWStructuredBuffer<uint> drawList:register(u9);
-StructuredBuffer<uint> visible:register(t13);
+// One D3D12_DRAW_ARGUMENTS followed by three uint4 blocks per fibre.
+RWStructuredBuffer<uint4> drawList:register(u9);
+StructuredBuffer<uint4> visible:register(t13);
+uint visibleAt(uint instance){return 1+3*instance;}
 // One prediction per guide node.
 RWStructuredBuffer<float3> workH:register(u10);
 cbuffer FrameH:register(b0){
@@ -62,7 +64,7 @@ cbuffer FrameH:register(b0){
     float4 control; // index triggers, views, nominal fibre diameter in metres
     float2 browTravel; // metres along the two animated forehead tracks
     float hairLengthRatio,chestOmega;
-    uint tissueCount,siteCount;
+    uint tissueCount,recordEvents;
     float chestDecay,gaugeScale;
     uint4 groom; // style, refit, points now, points before
     float4 colours[6],finishH; // variation, coherence, gloss, exposure multiplier
@@ -244,16 +246,16 @@ void ChestMotion(uint lane:SV_GroupIndex){
         tissueShift[lane]=state.p;
     }
     AllMemoryBarrierWithGroupSync();
-    for(uint k=lane;k<siteCount;k+=256){
+    for(uint k=lane;k<tissueCount;k+=256){
         ChestPoint s=tissueH[k];
-        uint index=k<tissueCount?skinIndex(s.vertex):s.vertex;
+        uint index=skinIndex(s.vertex);
         skinH[index].p+=s.blend.x*tissueShift[0]+s.blend.y*tissueShift[1];
     }
 }
 [numthreads(64,1,1)]
 void PredictSkin(uint i:SV_DispatchThreadID){
-    if(i<16)eventsH[i]=0;
-    if(i<4)drawList[i]=i==0?HAIR_POINTS*2:0;
+    if(recordEvents&&i<16)eventsH[i]=0;
+    if(!i)drawList[0]=uint4(HAIR_POINTS*2,0,0,0);
     if(i>=bases.w)return;
     clearForce(i);
     Patch m=patches[i];
@@ -746,8 +748,12 @@ void inelastic(inout float3 travel,Hit hit,float inv,inout Lambda L){
 }
 void transmit(Hit hit,Lambda L,float h,uint eventId){
     if(L.normal<=0)return;
-    InterlockedAdd(eventsH[eventId],1);
-    InterlockedAdd(eventsH[L.sliding?3:2],1);
+#ifdef LARA_TRACE
+    if(recordEvents){
+        InterlockedAdd(eventsH[eventId],1);
+        InterlockedAdd(eventsH[L.sliding?3:2],1);
+    }
+#endif
     if(hit.w>0){
         float3 impulse=-loadVector(hit,L)/h;
         [unroll]for(uint j=0;j<3;j++)addForce(hit.ids[j],impulse*hit.bary[j]);
@@ -798,9 +804,7 @@ groupshared uint wakeH;
 groupshared float4 equations[2][HAIR_GROUP];
 groupshared float3 direction[HAIR_GROUP];
 groupshared float deltaLength[HAIR_GROUP];
-groupshared float3 bendsH[HAIR_GROUP];
 groupshared uint movingH;
-groupshared float lengthsH[HAIR_GROUP];
 [numthreads(HAIR_GROUP,1,1)]
 void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     RootH r=physicalRoot(group.x);
@@ -877,7 +881,6 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     // Predict in world coordinates. The departure direction is applied
     // below once all lanes have contributed to the stroke.
     positionsH[j]=j==0?root:x;
-    lengthsH[j]=0;bendsH[j]=0;
     GroupMemoryBarrierWithGroupSync();
     uint strands=population[group.x][firstbithigh(configH.z)-29];
     float inv=4/(3.14159265*diameter*diameter*ds*rho*max(1u,strands));
@@ -1039,16 +1042,22 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         // cancels here, while actual represented mass enters every contact.
         float stretch=rho*ds*ds/(E*dt*dt);
         float bend=16*stretch*ds*ds/(diameter*diameter);
-        [loop]for(uint sweep=0;sweep<(HAIR_POINTS+1)/2;sweep++){
+        // Length and bending multipliers belong to one lane for the
+        // entire solve. Only the neighbouring rows need shared storage.
+        float lengthLambda=0;
+        float3 bendLambda=0;
+        [loop]for(uint sweep=0;sweep<(HAIR_GROUP+1)/2;sweep++){
             float3 startSweep=positionsH[j];
-            if(!j)movingH=0;
+            // All lanes have read the previous convergence flag and
+            // captured their position before any of the three colors.
             GroupMemoryBarrierWithGroupSync();
+            if(!j)movingH=0;
             [unroll]for(uint color=0;color<3;color++){
                 if(j>0&&j+1<HAIR_POINTS&&j%3==color){
                     bool freeA=j>fixedEnd+1&&j-1!=pin,freeB=j>fixedEnd&&j!=pin,freeC=j+1!=pin;
                     float3 second=positionsH[j-1]-2*positionsH[j]+positionsH[j+1];
-                    float3 dl=(-second-bend*bendsH[j])/(float(freeA)+4*float(freeB)+float(freeC)+bend);
-                    bendsH[j]+=dl;
+                    float3 dl=(-second-bend*bendLambda)/(float(freeA)+4*float(freeB)+float(freeC)+bend);
+                    bendLambda+=dl;
                     if(freeA)positionsH[j-1]+=dl;
                     if(freeB)positionsH[j]-=2*dl;
                     if(freeC)positionsH[j+1]+=dl;
@@ -1060,37 +1069,40 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
             float3 edge=positionsH[j]-positionsH[j?j-1:0];
             direction[j]=unitH(edge,normal);
             GroupMemoryBarrierWithGroupSync();
+            float4 row=0;
             if(j>fixedEnd){
                 float lower=j>fixedEnd+1&&j-1!=pin?-dot(direction[j],direction[j-1]):0;
-                float upper=j!=pin&&j+1<HAIR_POINTS?-dot(direction[j],direction[min(j+1,HAIR_POINTS-1)]):0;
-                equations[0][j]=float4(lower,float(j>fixedEnd+1&&j-1!=pin)+float(j!=pin)+stretch,upper,ds-length(edge)-stretch*lengthsH[j]);
-                if(!sweep){
+                float upper=j!=pin&&j+1<HAIR_GROUP?-dot(direction[j],direction[min(j+1,HAIR_GROUP-1)]):0;
+                row=float4(lower,float(j>fixedEnd+1&&j-1!=pin)+float(j!=pin)+stretch,upper,ds-length(edge)-stretch*lengthLambda);
+                if(recordEvents&&!sweep){
                     uint error=WaveActiveMax(asuint(abs(length(edge)-ds)));
                     if(WaveIsFirstLane())InterlockedMax(eventsH[5],error);
                 }
             }
-            GroupMemoryBarrierWithGroupSync();
+            // Publish the input of each stride. Alternating buffers keep
+            // earlier reads intact. The final row has no neighbour reader.
             uint read=0;
             [unroll]for(uint stride=1;stride<HAIR_GROUP;stride*=2){
+                if(j>fixedEnd)equations[read][j]=row;
+                GroupMemoryBarrierWithGroupSync();
                 if(j>fixedEnd){
-                    float4 eq=equations[read][j],next=float4(0,eq.y,0,eq.w);
+                    float4 next=float4(0,row.y,0,row.w);
                     if(j>stride+fixedEnd){
                         float4 left=equations[read][j-stride];
-                        next.xyw-=left.xzw*(eq.x/left.y);
+                        next.xyw-=left.xzw*(row.x/left.y);
                     }
-                    if(j+stride<HAIR_POINTS){
+                    if(j+stride<HAIR_GROUP){
                         float4 right=equations[read][j+stride];
-                        next.yzw-=right.xzw*(eq.z/right.y);
+                        next.yzw-=right.xzw*(row.z/right.y);
                     }
-                    equations[1-read][j]=next;
+                    row=next;
                 }
                 read=1-read;
-                GroupMemoryBarrierWithGroupSync();
             }
             if(j>fixedEnd){
-                float4 eq=equations[read][j];
-                deltaLength[j]=eq.w/eq.y;
-                lengthsH[j]+=deltaLength[j];
+                float dl=row.w/row.y;
+                deltaLength[j]=dl;
+                lengthLambda+=dl;
             }
             GroupMemoryBarrierWithGroupSync();
             if(j>fixedEnd&&j!=pin){
@@ -1099,8 +1111,12 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
                 support(p,prev,x,axis,inv,hits.glove,glove);
                 support(p,prev,x,axis,inv,hits.skin,skin);
                 p=outsideHead(p,gatesH[j],gatesH[j+1],diameter*.5);
-                float3 reference=float3(p.x,floorH(p),p.z);
-                support(p,prev,reference,axis,inv,slab,ground);
+                // Above both surfaces a new ground reaction is impossible.
+                // Always release a multiplier from a previous sweep.
+                [branch]if(ground.normal>0||p.y<=max(groundH.x,groundH.y)+diameter*.5){
+                    float3 reference=float3(p.x,floorH(p),p.z);
+                    support(p,prev,reference,axis,inv,slab,ground);
+                }
                 positionsH[j]=p;
                 float3 step=p-startSweep;
                 if(WaveActiveAnyTrue(dot(step,step)>diameter*diameter*.25)&&WaveIsFirstLane())
@@ -1108,7 +1124,6 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
             }
             GroupMemoryBarrierWithGroupSync();
             if(!movingH)break;
-            GroupMemoryBarrierWithGroupSync();
         }
     }
     NodeH next=(NodeH)0;
@@ -1210,7 +1225,7 @@ void HairProject(uint i:SV_DispatchThreadID){
         // Keep the skull and eye inequalities active even inside the ear box.
         if(gap<0){
             s.p-=gap*shell.xyz;
-            if(gap< -radius)InterlockedAdd(eventsH[15],1);
+            if(recordEvents&&gap< -radius)InterlockedAdd(eventsH[15],1);
         }
         s.contact=packH(shell.xyz)|skinPlaneBit;
         if(gap<0&&extentH.z>0&&!configH.x&&!clothTree.w){
@@ -1230,22 +1245,34 @@ void HairProject(uint i:SV_DispatchThreadID){
     float4 entrance=0;
     float3 edgeLo=min(parent,p)-reach,edgeHi=max(parent,p)+reach;
     float3 closest=0,normal=0,move=0;
-    // Near child first. One pending-sibling bit per depth replaces a stack.
+    // A direct child was just admitted using this point, chord and
+    // best distance. Only a deferred sibling needs retesting: another
+    // leaf may have tightened best while we were away.
     uint k=1,pending=0;
+    bool admitted=false,onEdge=false;
     [loop]while(k){
-        BoxH box=boxH[k].skin;
-        bool onEdge=localEar&&all(box.hi.xyz>=edgeLo)&&all(box.lo.xyz<=edgeHi);
-        if(onEdge||boxDistance2(p,box)<=best){
+        [branch]if(!admitted){
+            BoxH box=boxH[k].skin;
+            onEdge=localEar&&all(box.hi>=edgeLo)&&all(box.lo<=edgeHi);
+            admitted=onEdge||boxDistance2(p,box)<=best;
+        }
+        if(admitted){
             if(k<countsH.x){
                 BoxH l=boxH[2*k].skin,rBox=boxH[2*k+1].skin;
                 float left=boxDistance2(p,l),right=boxDistance2(p,rBox);
-                bool takeL=left<=best,takeR=right<=best;
+                bool edgeL=false,edgeR=false;
                 [branch]if(onEdge){
-                    takeL=takeL||(all(l.hi.xyz>=edgeLo)&&all(l.lo.xyz<=edgeHi));
-                    takeR=takeR||(all(rBox.hi.xyz>=edgeLo)&&all(rBox.lo.xyz<=edgeHi));
+                    edgeL=all(l.hi>=edgeLo)&&all(l.lo<=edgeHi);
+                    edgeR=all(rBox.hi>=edgeLo)&&all(rBox.lo<=edgeHi);
                 }
+                bool takeL=edgeL||left<=best,takeR=edgeR||right<=best;
                 if(takeL&&takeR)pending|=1u<<firstbithigh(k);
-                if(takeL||takeR){k=2*k+uint(!takeL||(takeR&&right<left));continue;}
+                if(takeL||takeR){
+                    bool goRight=!takeL||(takeR&&right<left);
+                    k=2*k+uint(goRight);
+                    onEdge=goRight?edgeR:edgeL;
+                    continue;
+                }
             }else if(sourceH[k-countsH.x].w<3){
                 TriH t=triH[k-countsH.x];
                 float3 a=t.a.xyz,b=t.b.xyz,c=t.c.xyz;
@@ -1254,6 +1281,10 @@ void HairProject(uint i:SV_DispatchThreadID){
                     // Reuse the same BVH leaf for all three sites, without
                     // shrinking the chord search to the nearest endpoint.
                     [branch]if(onEdge){
+                        // Same final-pose bounds as HairFaces, directly
+                        // from the three vertices already in registers.
+                        BoxH box;
+                        box.lo=min(a,min(b,c));box.hi=max(a,max(b,c));
                         if(boxDistance2(siteA,box)<=A.d2)earSite(A,siteA,a,b,c,N);
                         if(boxDistance2(siteB,box)<=B.d2)earSite(B,siteB,a,b,c,N);
                         float left=dot(parent-a,N),right=dot(p-a,N);
@@ -1282,6 +1313,7 @@ void HairProject(uint i:SV_DispatchThreadID){
         uint level=firstbithigh(pending);
         pending^=1u<<level;
         k=(k>>(firstbithigh(k)-level-1))^1u;
+        admitted=false;
     }
     if(any(normal)){
         float3 delta=p-closest;
@@ -1293,7 +1325,7 @@ void HairProject(uint i:SV_DispatchThreadID){
                 s.p=closest+radius*n;
                 if(extentH.z>0&&!configH.x)
                     s.velocity=move/extentH.z; // late plane carrier, consumed by HairFinish
-                if(inside)InterlockedAdd(eventsH[15],1);
+                if(recordEvents&&inside)InterlockedAdd(eventsH[15],1);
             }
             s.contact=packH(n)|skinPlaneBit;
             if(gap<0)s.contact|=latePlaneBit;
@@ -1482,7 +1514,9 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             // contact exchange or a nonzero velocity must still be resolved.
             if(any(motion)||any(v)||step.skin.normal>0||step.hand.normal>0||impact.normal>0)
                 InterlockedOr(movingH,1);
-            if(lane==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(motion)));
+#ifdef LARA_TRACE
+            if(recordEvents&&lane==HAIR_POINTS-1)InterlockedMax(eventsH[7],asuint(length(motion)));
+#endif
         }
         fibreStep[index].memory=memory;
         storeH[index].p=p;
@@ -1496,13 +1530,19 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         storeH[index].velocity=v;
     }
     GroupMemoryBarrierWithGroupSync();
-    positionsH[lane]=p;
-    GroupMemoryBarrierWithGroupSync();
-    if(lane>fixedEnd&&advance){
-        float residual=abs(length(p-positionsH[lane-1])-r.drop*physicsH.x/(HAIR_POINTS-1));
-        uint error=WaveActiveMax(asuint(residual));
-        if(WaveIsFirstLane())InterlockedMax(eventsH[6],error);
+#ifdef LARA_TRACE
+    // Only the Y pipeline reads final edge residuals. The barrier above
+    // still publishes movingH for the sleep decision in both pipelines.
+    if(recordEvents){
+        positionsH[lane]=p;
+        GroupMemoryBarrierWithGroupSync();
+        if(lane>fixedEnd&&advance){
+            float residual=abs(length(p-positionsH[lane-1])-r.drop*physicsH.x/(HAIR_POINTS-1));
+            uint error=WaveActiveMax(asuint(residual));
+            if(WaveIsFirstLane())InterlockedMax(eventsH[6],error);
+        }
     }
+#endif
     if(!lane&&pin==HAIR_POINTS&&!movingH&&advance&&!configH.w)
         storeH[index].gate=float4(control.xy,follicle.gate.z,1);
 }
@@ -1519,11 +1559,12 @@ float3 liftRoot(float3 offset){
     flat-=dot(flat,n)*n;
     return flat+sqrt(max(0.,dot(offset,offset)-dot(flat,flat)))*n;
 }
-uint fibreColour(uint id,float2 dye){
+float3 fibreColour(uint id,float2 dye){
     float hue=lerp(dye.x,dye.y,finishH.y);
     float3 tint=lerp(colours[id%4].rgb,colours[hue<0?4:5].rgb,abs(hue)*finishH.x);
     uint3 rgb=uint3(round(tint));
-    return (rgb.x<<16)|(rgb.y<<8)|rgb.z;
+    // Preserve the same 8-bit quantization before conversion to linear.
+    return pow(float3(rgb&255)/255.,2.2);
 }
 [numthreads(64,1,1)]
 void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
@@ -1544,15 +1585,26 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         liftAlong=departure-dot(departure,liftNormal)*liftNormal;
     }
     GroupMemoryBarrierWithGroupSync();
-    for(uint k=lane;k<count;k+=64)
-        InterlockedMax(radiusBits,asuint(length(rootH(rootsH[population[countsH.z+range.w+k*(sparse?2:1)].x])-origin)));
+    // Combine the same unsigned maxima locally before updating the group.
+    // Keep the first batch of offsets live through the coverage reduction.
+    uint largest=0;
+    float3 firstOffset=0;
+    for(uint k=lane;k<count;k+=64){
+        uint id=population[countsH.z+range.w+k*(sparse?2:1)].x;
+        float3 offset=rootH(rootsH[id])-origin;
+        if(k==lane)firstOffset=offset;
+        largest=max(largest,asuint(length(offset)));
+    }
+    uint radiusMax=WaveActiveMax(largest);
+    if(WaveIsFirstLane())InterlockedMax(radiusBits,radiusMax);
     GroupMemoryBarrierWithGroupSync();
     if(lane<HAIR_POINTS){
         float3 p=storeH[index].p;
         float width=0;
         for(uint eye=0;eye<uint(control.z);eye++)
             width=max(width,boundH(p,asfloat(radiusBits),ribbonWidth*.5,eye));
-        InterlockedMax(coverageBits,asuint(width));
+        uint coverageMax=WaveActiveMax(asuint(width));
+        if(WaveIsFirstLane())InterlockedMax(coverageBits,coverageMax);
     }
     GroupMemoryBarrierWithGroupSync();
     for(uint j=lane;j<count;j+=64){
@@ -1563,25 +1615,25 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         bool keep=rankH(id)<=asfloat(coverageBits);
         uint survivors=WaveActiveCountBits(keep),base=0;
         if(WaveIsFirstLane()&&survivors){
-            InterlockedAdd(drawList[1],survivors,base);
-            InterlockedMax(eventsH[14],base+survivors);
+            InterlockedAdd(drawList[0].y,survivors,base);
+            if(recordEvents)InterlockedMax(eventsH[14],base+survivors);
         }
         uint dst=WaveReadLaneFirst(base)+WavePrefixCountBits(keep);
         if(keep){
             // After ApplyLoads the UAV contains the final rendered skin.
             // Reconstruct once for both eyes and all ribbon vertices.
-            float3 offset=rootH(rootsH[id])-origin;
+            float3 offset=firstOffset;
+            [branch]if(j!=lane)offset=rootH(rootsH[id])-origin;
             float3 loft=(configH.w&2)?offset:liftRoot(offset);
-            uint at=4+8*dst;
-            drawList[at+7]=fibreColour(id,asfloat(item.yz));
-            drawList[at]=id;
-            drawList[at+1]=asuint(offset.x);drawList[at+2]=asuint(offset.y);drawList[at+3]=asuint(offset.z);
-            drawList[at+4]=asuint(loft.x);drawList[at+5]=asuint(loft.y);drawList[at+6]=asuint(loft.z);
+            uint at=visibleAt(dst);
+            drawList[at]=uint4(guide*HAIR_POINTS,asuint(offset));
+            drawList[at+1]=asuint(float4(ribbonWidth,loft));
+            drawList[at+2]=uint4(id,asuint(fibreColour(id,asfloat(item.yz))));
         }
     }
 }
 struct RasterH {float4 pos:SV_Position;float4 color:COLOR0;nointerpolation float rank:TEXCOORD0;};
-RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,uint rgb){
+RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,float3 tint){
     RasterH o=(RasterH)0;
     float3 side=unitH(cross(tangent,eyeH[eye].xyz-p),float3(1,0,0));
     float4 center=mul(float4(p,1),vpH[eye]);
@@ -1598,7 +1650,6 @@ RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,u
     // One stable coverage rank per render fibre, shared by both eyes.
     // Golden-ratio permutation, independent of pixels, time and head pose.
     o.rank=rankH(id);
-    float3 tint=pow(float3(uint3(rgb>>16,rgb>>8,rgb)&255)/255.,2.2);
     float3 light=normalize(float3(-1.35,2.99,3.18)-p);
     float cosine=dot(tangent,light);
     float diffuse=sqrt(saturate(1-cosine*cosine));
@@ -1616,13 +1667,13 @@ RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,u
     return o;
 }
 RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
-    uint at=4+8*instance;
-    uint id=visible[at];
-    RootH r=rootsH[id];r.diameter*=gaugeScale;
-    uint j=v/2,idx=(r.guide&0x1fffffff)*HAIR_POINTS+j;
+    uint at=visibleAt(instance);
+    uint4 root=visible[at],colour=visible[at+2];
+    float4 shape=asfloat(visible[at+1]);
+    uint j=v/2,idx=root.x+j;
     NodeH s=stateH[idx];
-    float3 offset=asfloat(uint3(visible[at+1],visible[at+2],visible[at+3]));
-    float3 loft=asfloat(uint3(visible[at+4],visible[at+5],visible[at+6]));
+    float3 offset=asfloat(root.yzw),loft=shape.yzw;
+    float diameter=shape.x;
     // Leave the exact follicle fixed, open over the first rest segment
     // and relax along the remaining length. Wet strands still converge.
     if(j)offset=lerp(loft,offset,float(j-1)/(HAIR_POINTS-2));
@@ -1634,12 +1685,12 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     float3 p=s.p+offset;
     if(j){
         float4 following=j+1<HAIR_POINTS?stateH[idx+uint(j+1<HAIR_POINTS)].gate:0;
-        p=outsideHead(p,s.gate,following,r.diameter*.5);
-        if(p.y<=max(groundH.x,groundH.y)+.5*r.diameter)
-            p.y=max(p.y,floorH(p)+.5*r.diameter);
+        p=outsideHead(p,s.gate,following,diameter*.5);
+        if(p.y<=max(groundH.x,groundH.y)+.5*diameter)
+            p.y=max(p.y,floorH(p)+.5*diameter);
     }
     float3 tangent=unitH(stateH[idx+(j+1<HAIR_POINTS?1:0)].p-stateH[idx-(j>0?1:0)].p,float3(0,-1,0));
-    return ribbonH(v,eye,p,tangent,r.diameter,id,visible[at+7]);
+    return ribbonH(v,eye,p,tangent,diameter,colour.x,asfloat(colour.yzw));
 }
 // Site ids and layout match HairGroom.h. No contacts, time or history.
 // Every point of a short fibre is evaluated on its current skin triangle.
