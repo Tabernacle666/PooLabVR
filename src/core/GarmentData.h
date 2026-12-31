@@ -1,71 +1,42 @@
 #pragma once
 #include "HairScene.h"
-#include <numbers>
 #include <map>
 
 namespace OASIS::Hair02 {
-struct Patch {float mass,k,damping;uint32_t part;float left=0,right=0;};
 struct ChestPoint {uint32_t vertex;float mass,left,right;};
-static_assert(sizeof(Patch)==24 && sizeof(ChestPoint)==16);
-// Lump the existing surface masses onto two translations. The average
-// lateral distance supplies the blend width across the sternum.
-inline std::vector<ChestPoint> makeChest(const Layout& avatar,std::vector<Patch>& skin){
+static_assert(sizeof(ChestPoint)==16);
+// Area-lumped tissue masses are used only by the animated carrier.
+inline std::vector<ChestPoint> makeChest(const Layout& avatar){
     const auto& n=avatar.sizes;
     const unsigned base[]={0,n[0],n[0]+n[1]};
-    std::vector<ChestPoint> sites;
-    double moment=0,total=0;
-    for(unsigned part=0;part<avatar.chest.size();part++){
-        for(auto s:avatar.chest[part]){
-            unsigned i=base[part]+s.vertex;
-            double mass=skin[i].mass*s.weight;
-            total+=mass;moment+=mass*std::abs(s.x);
-        }
-    }
-    if(!(moment>0))return {};
-    const double width=moment/total;
-    double left=0,right=0;
-    auto add=[&](Layout::Site s,unsigned vertex,float mass){
-        float b=s.weight*float(std::clamp((s.x/width+1)*.5,0.,1.));
-        float a=s.weight-b;
-        left+=mass*a;right+=mass*b;
-        sites.push_back({vertex,mass,a,b});
-    };
-    for(unsigned part=0;part<avatar.chest.size();part++){
-        for(auto s:avatar.chest[part]){
-            unsigned i=base[part]+s.vertex;
-            add(s,i,skin[i].mass);
-        }
-    }
-    if(!(left>0&&right>0))return {};
-    for(auto s:sites){
-        Patch& p=skin[s.vertex];
-        // Interpolate the two shape weights before forming contact masses.
-        p.left=s.left;p.right=s.right;
-    }
-    return sites;
-}
-inline std::vector<Patch> makePatches(const Layout& avatar){
-    // Lump the unaccessorized body mass over rest surface area. An effective
-    // circular punch has stiffness 2 E* r. Boyer et al. 2007, PMID 18003026:
-    // midpoint effective modulus and ratio of midpoint damping to stiffness.
-    constexpr double modulus=(13.2e3+33.4e3)/2,relaxation=(.08+.121)/(47.3+128.3);
-    const auto& n=avatar.sizes;
-    const unsigned base[]={0,n[0],n[0]+n[1]};
-    std::vector<double> areas(n[0]+n[1]+n[2]);
-    double total=0;
+    std::vector<double> area(n[0]+n[1]+n[2]);
+    double surface=0;
     for(auto& item:avatar.items){
         auto [a,b,c,part]=item.triangle;
-        unsigned first=base[part];
-        for(unsigned j:{a,b,c})areas[first+j]+=item.area/3;
-        total+=item.area;
+        for(unsigned j:{a,b,c})area[base[part]+j]+=item.area/3;
+        surface+=item.area;
     }
-    std::vector<Patch> patches;
-    for(unsigned i=0;i<areas.size();i++){
-        double k=2*modulus*std::sqrt(areas[i]/std::numbers::pi);
-        unsigned part=unsigned(i>=base[1])+unsigned(i>=base[2]);
-        patches.push_back({float(avatar.mass*areas[i]/total),float(k),float(k*relaxation),part});
-    }
-    return patches;
+    double moment=0,total=0;
+    for(unsigned part=0;part<avatar.chest.size();part++)
+        for(auto s:avatar.chest[part]){
+            double w=area[base[part]+s.vertex]*s.weight;
+            total+=w;moment+=w*std::abs(s.x);
+        }
+    if(!(moment>0))return {};
+    const double width=moment/total;
+    std::vector<ChestPoint> sites;
+    double left=0,right=0;
+    for(unsigned part=0;part<avatar.chest.size();part++)
+        for(auto s:avatar.chest[part]){
+            unsigned i=base[part]+s.vertex;
+            float mass=float(avatar.mass*area[i]/surface);
+            float b=s.weight*float(std::clamp((s.x/width+1)*.5,0.,1.));
+            float a=s.weight-b;
+            left+=mass*a;right+=mass*b;
+            sites.push_back({i,mass,a,b});
+        }
+    if(!(left>0&&right>0))return {};
+    return sites;
 }
 inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
     std::vector<std::array<unsigned,4>> counts(scalp.guides.size());
@@ -195,15 +166,15 @@ struct FabricData {
     std::vector<unsigned> batches;
     unsigned tiles{},joins{};
     using Key=std::array<uint32_t,3>;
-    unsigned graph{},nodes{},arcs{},islands{},elements{},vertexNodes{},limits{},straps{},stripCount{};
+    unsigned elements{};
     unsigned loopTable{},loopCount{};
 
     // The archive marks sewn elastic, including OPEN leg and back bindings.
     // Recover a closed ribbon only from an annulus of edge-adjacent tape
     // triangles. A corner touching another band is not a seam between them.
-    // Store one list of material faces per loop. No avatar coordinates or
+    // Store material faces and unique vertices per loop. No avatar coordinates or
     // assumptions about row order, tile boundaries or the number of rails.
-    void closedTapes(const std::vector<Key>& faces,const std::vector<unsigned>& rowId){
+    void closedTapes(const std::vector<Key>& faces,const std::vector<unsigned>& rowId,unsigned split){
         using Edge=std::pair<unsigned,unsigned>;
         auto edge=[](unsigned a,unsigned b){return Edge{std::min(a,b),std::max(a,b)};};
         std::map<Edge,std::vector<unsigned>> incident;
@@ -217,6 +188,7 @@ struct FabricData {
         }
         std::vector<unsigned char> seen(faces.size());
         std::vector<unsigned> headers;
+        std::array<bool,2> found{};
         for(auto seed:tape){
             if(seen[seed])continue;
             std::vector<unsigned> piece{seed};
@@ -253,6 +225,12 @@ struct FabricData {
                 }
             }
             if(boundaries!=2)continue;
+            // Brume owns one closed ribbon on each disjoint piece. The
+            // per-vertex kernel can gather all closed faces of its fan.
+            unsigned part=unsigned(vertices.begin()->first>=split);
+            if(found[part]||unsigned(vertices.rbegin()->first>=split)!=part)
+                throw std::runtime_error("Invalid Brume realHD elastic topology");
+            found[part]=true;
             headers.push_back(unsigned(batches.size()));
             batches.push_back(unsigned(piece.size()));
             for(auto f:piece){
@@ -261,7 +239,10 @@ struct FabricData {
                 rows[rowId[f]].id[3]|=0x40000000u;
                 batches.push_back(f);
             }
+            batches.push_back(unsigned(vertices.size()));
+            for(auto& entry:vertices)batches.push_back(entry.first);
         }
+        if(!found[0]||!found[1])throw std::runtime_error("Missing Brume realHD closed elastic");
         loopTable=unsigned(batches.size());
         loopCount=unsigned(headers.size());
         batches.push_back(loopCount);
@@ -269,211 +250,18 @@ struct FabricData {
         batches.insert(batches.end(),headers.begin(),headers.end());
     }
 
-    // A constraint is |sum(g_i x_i)| <= reach. The Schur matrix of the
-    // draw constraints is G M^-1 G'. For a simultaneous dual step use
-    // H_j = sum_i |g_ji| sum_k |g_ki| / m_i. H-G M^-1 G' is PSD by
-    // Cauchy-Schwarz. These are mobilities, not material spring constants.
-    // Condense the gradients BEFORE taking absolute values. In particular,
-    // a rigid cup has one mass, even at a seam with several corner ids.
-    void drawGraph(const Outfit& o,const std::vector<Key>& faces,
-                   const std::vector<unsigned>& rowId,const std::vector<unsigned>& node){
-        std::vector<double> mass(nodes),weight(nodes);
-        for(unsigned i=0;i<node.size();i++)mass[node[i]]+=1./o.vertices[i].inverseMass;
-        auto coefficients=[&](unsigned f,unsigned axis){
-            auto& r=rows[rowId[f]];
-            auto g=axis?r.v:r.u;
-            std::array<double,3> c={-double(g[1])-g[2],g[1],g[2]};
-            for(unsigned k=1;k<3;k++)for(unsigned j=0;j<k;j++)
-                if(node[faces[f][j]]==node[faces[f][k]]){
-                    c[j]+=c[k];c[k]=0;break;
-                }
-            return c;
-        };
-        for(unsigned f=0;f<faces.size();f++)for(unsigned a=0;a<2;a++){
-            auto c=coefficients(f,a);
-            for(unsigned k=0;k<3;k++)weight[node[faces[f][k]]]+=std::abs(c[k]);
-        }
-        limits=unsigned(batches.size());
-        for(unsigned f=0;f<faces.size();f++)for(unsigned a=0;a<2;a++){
-            auto c=coefficients(f,a);
-            double h=0;
-            for(unsigned k=0;k<3;k++){
-                auto id=node[faces[f][k]];
-                h+=std::abs(c[k])*weight[id]/mass[id];
-            }
-            batches.push_back(std::bit_cast<unsigned>(float(h>0?1/h:0)));
-        }
-
-        // XPD4 upper cuts: patterns.upper and brume.upper write complete
-        // circumferential rings first, then the two shoulder strips. Infer
-        // their sections from the shared seams, independently of resolution.
-        // Triangle pairs are (a,b,c),(a,c,d), with either winding of the
-        // longitudinal direction. An unstructured cut keeps the full G solve.
-        const unsigned quads=o.firstFaces/2;
-        if(!quads||o.firstFaces%2)return;
-        auto quad=[&](unsigned q){return &o.indices[6*q];};
-        unsigned around=quad(0)[1],start=0;
-        if(!around)return;
-        while(start<quads&&quad(start)[0]==start&&quad(start)[1]==start+around)++start;
-        if(start==0||start%around||start==quads)return;
-        const unsigned ringEnd=start+around;
-        std::vector<unsigned> strips;
-        // One longitudinal constraint per section, integrated over its
-        // width. Average the V derivatives in material coordinates, never
-        // the straight distance from cup to back. The triangle inequality
-        // makes this a necessary bound already implied by the yarn limits.
-        struct Section {
-            std::map<unsigned,double> corner,gradient;
-            double diagonal{},lower{};
-        };
-        std::map<unsigned,unsigned> owner;
-        unsigned sectionIndex=0;
-        auto bits=[](double x){return std::bit_cast<unsigned>(float(x));};
-        while(start<quads){
-            unsigned width=0;
-            while(start+width<quads&&quad(start+width)[0]<ringEnd)++width;
-            if(!width)return;
-            unsigned scratch=6*start; // three edge blocks per triangle
-            std::vector<Section> sections;
-            do{
-                if(start+width>quads)return;
-                Section s;
-                double span=0;
-                for(unsigned f=2*start;f<2*(start+width);f++){
-                    const auto& r=rows[rowId[f]];
-                    if(r.u[3]==0)return;
-                    // Inverse ply area cancels when normalizing the mean.
-                    double area=1./r.u[3];
-                    span+=area*(1+double((r.id[3]>>16)&0x3fff)/10000.);
-                    auto id=faces[f];
-                    for(unsigned k=1;k<3;k++){
-                        double g=area*r.v[k];
-                        s.corner[id[k]]+=g;s.corner[id[0]]-=g;
-                    }
-                }
-                for(auto& [i,g]:s.corner){g/=span;s.gradient[node[i]]+=g;}
-                for(auto [i,g]:s.gradient){
-                    s.diagonal+=g*g/mass[i];
-                    if(!sections.empty()){
-                        auto& prior=sections.back().gradient;
-                        if(auto j=prior.find(i);j!=prior.end())s.lower+=g*j->second/mass[i];
-                    }
-                    // Two sections can share a cross-section, two independent
-                    // dispatch groups must never write the same condensed node.
-                    unsigned at=sectionIndex;
-                    auto [it,fresh]=owner.emplace(i,at);
-                    if(!fresh&&it->second+1!=at)return;
-                    it->second=at;
-                }
-                if(!(s.diagonal>0))return;
-                sections.push_back(std::move(s));
-                ++sectionIndex;start+=width;
-            }while(quad(start-1)[2]>=ringEnd);
-            ++sectionIndex; // a separate strip cannot share the preceding row
-            unsigned length=unsigned(sections.size());
-            unsigned base=unsigned(batches.size());
-            strips.push_back(base);
-            batches.insert(batches.end(),{length,scratch});
-            batches.resize(batches.size()+length*5);
-            batches.push_back(2*width); // triangle count per interval for damage
-            for(unsigned j=0;j<length;j++){
-                auto& s=sections[j];
-                unsigned h=base+2+5*j;
-                batches[h]=bits(s.diagonal);batches[h+1]=bits(s.lower);
-                batches[h+2]=unsigned(batches.size());
-                for(auto [i,g]:s.corner)batches.insert(batches.end(),{i,bits(g)});
-                batches[h+3]=unsigned(batches.size());
-                for(auto [i,g]:s.gradient){
-                    if(j&&sections[j-1].gradient.count(i))continue;
-                    double next=0;
-                    if(j+1<length){
-                        auto& after=sections[j+1].gradient;
-                        if(auto k=after.find(i);k!=after.end())next=k->second;
-                    }
-                    batches.insert(batches.end(),{i,bits(g/mass[i]),bits(next/mass[i])});
-                }
-                batches[h+4]=unsigned(batches.size());
-            }
-        }
-        straps=unsigned(batches.size());
-        stripCount=unsigned(strips.size());
-        batches.insert(batches.end(),strips.begin(),strips.end());
-    }
-    // Build one sparse system per connected piece before any tile renumbering.
-    // A zero-compliance shell has already had its shape/rotation solved in
-    // XPBD. Give it one translation for this correction, never an anchor or
-    // a finite substitute stiffness. Use material winding for all three blocks.
-    void tensionGraph(const Outfit& o,const std::vector<Key>& faces,const std::vector<bool>& hard,
-                      const std::vector<unsigned>& rowId){
-        std::vector<unsigned> parent(o.vertices.size());
-        for(unsigned i=0;i<parent.size();i++)parent[i]=i;
-        auto root=[&](unsigned i){
-            while(i!=parent[i])i=parent[i]=parent[parent[i]];
-            return i;
-        };
-        for(unsigned i=0;i<faces.size();i++)if(hard[i]){
-            auto f=faces[i];
-            parent[root(f[1])]=root(f[0]);parent[root(f[2])]=root(f[0]);
-        }
-        std::vector<std::vector<unsigned>> members(parent.size());
-        for(unsigned i=0;i<parent.size();i++)members[root(i)].push_back(i);
-        std::vector<std::map<unsigned,std::vector<unsigned>>> links(parent.size());
-        for(unsigned i=0;i<faces.size();i++)for(unsigned k=0;k<3;k++){
-            unsigned a=root(faces[i][k]),b=root(faces[i][(k+1)%3]);
-            if(a==b)continue;
-            links[a][b].push_back(3*i+k);
-            links[b][a].push_back((3*i+k)|0x80000000u); // transpose
-        }
-        // Pack each island contiguously. No iteration or readback on the CPU.
-        std::vector<unsigned> id(parent.size(),~0u),order,starts;
-        for(unsigned i=0;i<parent.size();i++)if(!members[i].empty()&&id[i]==~0u){
-            starts.push_back(unsigned(order.size()));
-            id[i]=unsigned(order.size());order.push_back(i);
-            for(size_t n=starts.back();n<order.size();n++)
-                for(auto& [j,blocks]:links[order[n]])if(id[j]==~0u){
-                    id[j]=unsigned(order.size());order.push_back(j);
-                }
-        }
-        nodes=unsigned(order.size());islands=unsigned(starts.size());starts.push_back(nodes);
-        graph=unsigned(batches.size());
-        batches.insert(batches.end(),starts.begin(),starts.end());
-        auto table=batches.size();
-        batches.resize(table+4*nodes);
-        for(unsigned i:order){
-            size_t h=table+4*id[i];
-            batches[h]=unsigned(batches.size());
-            batches.insert(batches.end(),members[i].begin(),members[i].end());
-            batches[h+1]=unsigned(batches.size());
-            batches[h+3]=arcs;
-            for(auto& [j,blocks]:links[i]){
-                batches.push_back(id[j]);batches.push_back(unsigned(blocks.size()));
-                batches.insert(batches.end(),blocks.begin(),blocks.end());
-                ++arcs;
-            }
-            batches[h+2]=unsigned(batches.size());
-        }
-        std::vector<unsigned> vertexNode(parent.size());
-        for(unsigned i=0;i<parent.size();i++)vertexNode[i]=id[root(i)];
-        vertexNodes=unsigned(batches.size());
-        batches.insert(batches.end(),vertexNode.begin(),vertexNode.end());
-        drawGraph(o,faces,rowId,vertexNode);
-    }
     explicit FabricData(const Outfit& cut){
         auto o=cut;
         std::vector<Key> material(o.indices.size()/3);
-        std::vector<bool> hard(material.size());
-
         auto key=[](unsigned a,unsigned b,unsigned c){Key t{a,b,c};std::sort(t.begin(),t.end());return t;};
-
         std::map<Key,unsigned> lookup;
-
-
         std::vector<Item> items;
         std::vector<std::vector<unsigned>> fan(o.vertices.size()),corners(o.vertices.size());
         auto start=[&](uint32_t i){auto p=o.vertices[i].start;return V{p[0],p[1],p[2]};};
         for(size_t i=0;i<o.indices.size();i+=3){
             auto p=o.indices.data()+i;
-            lookup.emplace(key(p[0],p[1],p[2]),unsigned(i/3));
+            if(!lookup.emplace(key(p[0],p[1],p[2]),unsigned(i/3)).second)
+                throw std::runtime_error("Duplicate Brume realHD triangle");
             // The first corner owns the body candidates of this face. Its
             // other corners bound the patch, independently of BVH/draw order.
             auto& patch=corners[p[0]];
@@ -504,24 +292,24 @@ struct FabricData {
                 }
                 r.v[3]=float(face);
                 material[face]={a,b,c};
-                hard[face]=r.u[3]==0;
             }
         }
         tileRows(o);
-        std::vector<unsigned> rowId(o.indices.size()/3);
+        std::vector<unsigned> rowId(o.indices.size()/3,~0u);
         for(unsigned j=0;j<o.tiles+o.joins;j++){
             auto t=&o.batches[6*j];
             for(unsigned i=o.batches[t[0]];i<o.batches[t[1]];i++)
                 rowId[unsigned(o.rows[i].v[3])]=i;
         }
-        // Geometry is emitted in pattern order. Keep the first output
-        // vertex and four flags with the face when it moves into BVH order.
+        if(std::find(rowId.begin(),rowId.end(),~0u)!=rowId.end())
+            throw std::runtime_error("Missing Brume realHD material row");
+        // Preserve draw offsets and the three free-edge flags in BVH order.
         std::vector<uint32_t> surface(o.rim.size());
         unsigned cursor=0;
         for(size_t f=0;f<surface.size();f++){
-            surface[f]=(cursor<<4)|(unsigned(o.rounded)<<3)|o.rim[f];
+            surface[f]=(cursor<<3)|o.rim[f];
             cursor+=6;
-            if(o.rounded)cursor+=2*Outfit::rimSections*std::popcount(unsigned(o.rim[f]));
+            cursor+=2*Outfit::rimSections*std::popcount(unsigned(o.rim[f]));
         }
         for(auto t:sortedFaces(std::move(items))){
             unsigned row=rowId[t.part];
@@ -530,16 +318,15 @@ struct FabricData {
         }
         rows=std::move(o.rows);batches=std::move(o.batches);
         tiles=o.tiles;joins=o.joins;
-        tensionGraph(o,material,hard,rowId);
         elements=unsigned(batches.size());
         for(unsigned i=0;i<material.size();i++){
             auto f=material[i];
             batches.insert(batches.end(),{f[0],f[1],f[2],rowId[i]});
         }
-        closedTapes(material,rowId);
+        closedTapes(material,rowId,o.split);
         const size_t border=2*(fan.size()+1);
-        adjacent.resize(border+(o.rounded?2*fan.size():0));
-        if(o.rounded){
+        adjacent.resize(border+2*fan.size());
+        {
             // The two incident boundary edges give the same tangent on
             // both sides of a seam, including the strap attachments.
             for(size_t f=0;f<o.rim.size();f++)for(unsigned k=0;k<3;k++)

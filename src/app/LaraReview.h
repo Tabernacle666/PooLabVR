@@ -167,11 +167,9 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             uint32_t n;take(&n,4);rig.ignore(std::streamsize(n)*2);check(bool(rig));
         }
     }
-    auto patternPath=path;patternPath.replace_extension(".xpbd");
-    std::ifstream patterns(patternPath,std::ios::binary);
     auto brumePath=path;brumePath.replace_extension(".brume.xpbd");
     std::ifstream brume(brumePath,std::ios::binary);
-    hair->wardrobe.load(patterns,brume,hair->sizes);
+    hair->wardrobe.load(brume,hair->sizes);
     BrumeWeave weave;
     auto materialPath=path;materialPath.replace_extension(".materials.json");
     std::ifstream settings(materialPath);
@@ -206,8 +204,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,layer});
             AssetMaterial material{};
             material.doubleSided=1;
-            if(look.woven)weave.bind(s,material);
-            else surfaces.textile(s,material);
+            weave.bind(s,material);
             auto channel=[&](unsigned bit){return std::pow(float((look.color[part]>>bit)&255)/255.f,2.2f);};
             material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
             s.materials.push_back(material);s.materialNames.emplace_back(look.label);
@@ -231,7 +228,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                         for(auto id:{u,x,y,u,y,v})m.indices.push_back(id);
                     };
                     unsigned u=a,v=b;
-                    if(outfit.rounded){
+                    {
                         // Continue the knit across each quarter-circle and
                         // mirror at the equator, where the two skins meet.
                         const auto A=m.vertices[a].uv,B=m.vertices[b].uv,C=m.vertices[first+(k+2)%3].uv;
@@ -246,7 +243,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                                 auto id=outfit.indices[3*i+base-first];
                                 float angle=std::numbers::pi_v<float>*std::min(j+1,sections-j)/(sections+1);
                                 // Same nine repeats per metre as the knit in Cut.
-                                float repeat=look.woven?BrumeWeave::repeatsPerMetre:9.f;
+                                float repeat=BrumeWeave::repeatsPerMetre;
                                 float scale=len>0?angle*outfit.vertices[id].radius*repeat/len:0;
                                 rail.uv.x+=dx*scale;rail.uv.y+=dy*scale;
                                 m.vertices.push_back(rail);m.skin.emplace_back();
@@ -278,7 +275,7 @@ struct Controls {
     unsigned mouth=0,locked=0;
     int brow=0;
     bool limits=true;
-    unsigned look=unsigned(std::size(Hair02::looks)-1);
+    static constexpr unsigned look=0;
     bool visible(unsigned layer)const{
         return layer==0||layer==look+1;
     }
@@ -360,7 +357,6 @@ struct Controls {
         if(e.rain)Hair02::rain=!Hair02::rain.load();
         if(e.lr||e.ud)switch(e.page){
         case Page::Style:
-            look=unsigned(LaraPad::cycle(int(look),e.lr,int(std::size(Hair02::looks))));
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Face:

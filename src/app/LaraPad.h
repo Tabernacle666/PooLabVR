@@ -40,6 +40,7 @@ struct LaraPad {
                 chord=false;
             }
             e.lr=int(bool(pressed&XINPUT_GAMEPAD_DPAD_RIGHT))-int(bool(pressed&XINPUT_GAMEPAD_DPAD_LEFT));
+            if(page==Page::Style)e.lr=0;
             e.ud=int(bool(pressed&XINPUT_GAMEPAD_DPAD_UP))-int(bool(pressed&XINPUT_GAMEPAD_DPAD_DOWN));
             e.show|=e.lr!=0||e.ud!=0;
         }

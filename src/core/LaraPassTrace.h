@@ -9,10 +9,8 @@
 
 namespace OASIS::Hair02::YTrace {
 inline constexpr const char* stages[]={
-    "Dress","Textile.gravite","Textile.preprojection","Textile.tuiles","Textile.coutures","TextileContact","TextileLift",
-    "HairFaces.tissu","TextileResolve.impulsion","TextileBalance.entree",
-    "TextileBalance.coutures","TextileBalance.tuiles","TextileGather.fils",
-    "TextileEquilibrium.base","TextileEquilibrium.correction","TextileCandidate","TextileCandidate.final"
+    "Dress","Dress.gravite","TextileLoops","Textile.tuiles","Textile.coutures",
+    "TextileContact","TextileLift","HairFaces.tissu","TextileFinish"
 };
 static_assert(std::size(stages)==stageCount);
 struct Piece {
@@ -44,9 +42,9 @@ struct PassTrace {
         return size_t(vertices)*stageCount*sampleBytes+sizeof(uint)*faces+summarySize();
     }
     static bool active(uint stage,bool step,bool dressing,bool seams){
-        if(!step)return stage==initial||(stage==liftStep&&dressing);
-        if(stage==seamsStep||stage==reverseSeams)return seams;
-        return stage!=foldImpulse||!dressing;
+        if(!step)return stage==initial;
+        if(stage==seamsStep)return seams;
+        return stage!=liftStep||!dressing;
     }
     void collect(const unsigned char* data,bool step,bool dressing){
         if(!groups)return;
@@ -65,13 +63,11 @@ struct PassTrace {
            <<"Tissu en J par piece. Ec = cinetique, Eg = gravite rapportee a Dress, Em = membrane, Ef = flexion, Er = ruban. "
            <<"Er compte chaque boucle une fois et chaque bord ouvert localement. Les contraintes rigides n'ont pas d'energie elastique finie. dE = difference depuis la ligne precedente.\n"
            <<"boucles = anneaux intacts, meme detendus. tension_max_N_m = tension maximale par unite de largeur des anneaux.\n"
-           <<"Les etats de travail ne sont pas des pas de temps. Gravite et entree de balance reconstruites. "
-           <<"TextileEquilibrium = correction globale recuperee dans TextileCandidate avant les appuis, vitesse d essai = trajet/pas.\n"
-           <<"Impulsion = Ec si la quantite de mouvement en attente etait appliquee. HairFaces actualise les ruptures.\n"
-           <<"W_peau, W_gant = impulsion de contact . vitesse de surface imposee, total au stade indique. "
-           <<"Seule la derniere ligne engage ces travaux. Sol immobile. Le bilan n'isole pas la dissipation ni tous les echanges internes.\n"
-           <<"corr_mm = maximum de la preprojection (Textile), chevauchement detecte (TextileLift, impulsions, balance) "
-           <<"ou ecart deplacement-v*pas (final). Pics avec indice global. Appuis = adhere/glisse.\n"
+           <<"Vitesses avant contact = trajet propose / pas. HairFaces actualise les ruptures.\n"
+           <<"W_peau, W_gant = travail des contacts ponctuels, reporte jusqu en fin de pas. "
+           <<"Le bilan inclut aussi les contacts de panneau et la dissipation, non isoles.\n"
+           <<"corr_mm = ecart deplacement-v*pas. Pics avec indice global. Appuis = adhere/glisse.\n"
+           <<"decroche / raccroche = transitions adhere / glisse sur la peau depuis le pas precedent.\n"
            <<"Les chronos des passes incluent les sondes actives. copie_GPU comprend la reduction et le transfert final.\n";
     }
     void write(std::ostream& out,double dt,bool dressing)const{
@@ -91,15 +87,15 @@ struct PassTrace {
                    <<" Em="<<a.membrane<<" Ef="<<a.bend<<" Er="<<a.tape<<" E="<<a.total();
                 if(prev)out<<" dEc="<<a.kinetic-prev->kinetic<<" dEg="<<a.potential-prev->potential
                            <<" dEl="<<a.elastic()-prev->elastic()<<" dE="<<a.total()-prev->total();
-                if(s==contactStep||(s>=trialStep&&s<=drawStep)||s>=coupledStep){
+                if(s>=contactStep){
                     out<<" W_peau="<<a.skin<<" W_gant="<<a.hand
                        <<" peau="<<unsigned(m.support.x)<<'/'<<unsigned(m.support.y)
                        <<" gant="<<unsigned(m.support.z)<<'/'<<unsigned(m.support.w)
-                       <<" sol="<<unsigned(m.floorModes.x)<<'/'<<unsigned(m.floorModes.y)
-                       <<" decroche="<<unsigned(m.floorModes.z)<<" raccroche="<<unsigned(m.floorModes.w);
+                       <<" sol="<<unsigned(m.floorModes.x)<<'/'<<unsigned(m.floorModes.y);
+                    if(s==contactStep)out<<" decroche="<<unsigned(m.floorModes.z)<<" raccroche="<<unsigned(m.floorModes.w);
                 }
                 if(s==initial||s==damageStep)out<<" ruptures="<<a.broken;
-                if(s==initial||s==drawStep||s==acceptedStep)
+                if(s==initial||s==loopStep||s==acceptedStep)
                     out<<" boucles="<<a.loops<<" tension_max_N_m="<<a.maxTapeTension;
                 if(m.peak.x>0)out<<" corr_mm="<<1000.*std::sqrt(m.peak.x)<<" id_corr="<<unsigned(m.ids.x);
                 if(m.peak.y>0)out<<" dp_mm="<<1000.*std::sqrt(m.peak.y)<<" id_dp="<<unsigned(m.ids.y);

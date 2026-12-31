@@ -24,7 +24,7 @@ inline Labels describe(Panel p){
     const auto a=p.horizontal,b=p.vertical;
     switch(p.page){
     case Page::Style:{
-        return {"TENUE",looks[a].label,"SOUFFLE",b?to_string(b):"SILENCE"};
+        return {"TENUE",looks[0].label,"SOUFFLE",b?to_string(b):"SILENCE"};
     }
     case Page::Face:
         return {"BOUCHE",a?to_string(a):"AUTO","SOURCILS",b?to_string(b):"AUTO"};

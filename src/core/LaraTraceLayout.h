@@ -7,9 +7,8 @@ struct float3 {float x,y,z;};
 struct float4 {float x,y,z,w;};
 #endif
 static const uint trackedNode=30479;
-static const uint initial=0,gravityStep=1,warmStep=2,tilesStep=3,seamsStep=4,contactStep=5,liftStep=6,
-    damageStep=7,foldImpulse=8,trialStep=9,reverseSeams=10,reverseTiles=11,
-    drawStep=12,baseStep=13,driveStep=14,coupledStep=15,acceptedStep=16,stageCount=17;
+static const uint initial=0,gravityStep=1,loopStep=2,tilesStep=3,seamsStep=4,contactStep=5,
+    liftStep=6,damageStep=7,acceptedStep=8,stageCount=9;
 static const uint guideStart=0,guidePredict=1,guideSolve=2,guideProject=3,guideFinish=4,guideImpulse=5,guideCount=6;
 struct GuideSample {
     float3 p;uint plane;
@@ -31,7 +30,7 @@ struct Totals {
     float4 peak;   // squared repair, displacement, velocity change, kinetic gain
     float4 ids;
     float4 support; // skin stick, slide, glove stick, slide
-    float4 floorModes; // floor stick, slide, stick->slide, slide->stick
+    float4 floorModes; // floor stick/slide, skin stick->slide and slide->stick
 };
 static const uint guideBytes=96,sampleBytes=48,totalBytes=96;
 #ifdef __cplusplus

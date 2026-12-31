@@ -1,9 +1,9 @@
 """Bake measured patterns and initial donning maps. Python + NumPy + SciPy, offline only."""
 import sys
 from functools import lru_cache
-from scipy.optimize import brentq, minimize_scalar
+from scipy.optimize import minimize_scalar
 from scipy.spatial import ConvexHull, cKDTree
-from patterns import cut, styles, shell, pitch, inch, waist_extension, tape_modulus
+from patterns import shell, pitch, inch, waist_extension
 from pathlib import Path
 import numpy as np, struct
 scale=1.6002/(1.806-.0159375)
@@ -71,15 +71,6 @@ class Fitting:
     @lru_cache(None)
     def tour(self,y):
         return ConvexHull(self.section(self.edges,y)[:,[0,2]]).area/inch
-
-    @lru_cache(None)
-    def high_hip(self,waist):
-        # Use the upper branch of the hip profile. The same circumference
-        # can also occur below the seat, where a band would slide off.
-        return brentq(lambda h:self.tour(h)-waist,self.seat,self.natural)
-
-    def relaxed(self,y):
-        return self.tour(y)*self.ease
 
     @lru_cache(None)
     def envelope(self,bottom,top):
@@ -265,16 +256,6 @@ def mechanics(pattern):
     return mass,radius,rows,offsets,len(stretch)
 
 
-def bake(root):
-    fit=Fitting(root)
-    with (root/'Lara17.xpbd').open('wb') as out:
-        out.write(struct.pack('<4sIf',b'XPD4',len(styles),tape_modulus))
-        for style,name in enumerate(styles):
-            for top in (True,False):
-                pattern=cut(style,top,fit)
-                write_piece(out,fit,pattern,name,top)
-
-
 def write_piece(out,fit,pattern,name,top):
     mass,radius,rows,offsets,ns=mechanics(pattern)
     p=np.asarray(pattern.dressed)
@@ -295,4 +276,5 @@ def write_piece(out,fit,pattern,name,top):
 
 
 if __name__=='__main__':
+    from brume import bake
     bake(Path(sys.argv[1] if len(sys.argv)>1 else 'art/social'))

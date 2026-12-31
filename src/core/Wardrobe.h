@@ -15,16 +15,8 @@ struct Look {
     const char* label;
     const char* id;
     uint32_t color[2];
-    bool rounded=false;
-    bool woven=false;
 };
-inline constexpr Look looks[]={
-    {"BRUME","brume",{0xd1b7a9,0xd1b7a9}},
-    {"GALBE","galbe",{0x653349,0x422236}},
-    {"BRUME HD","brume_hd",{0xd1b7a9,0xd1b7a9},true},
-    {"GALBE HD","galbe_hd",{0x653349,0x422236},true},
-    {"BRUME REALHD","brume_realhd",{0xd1b7a9,0xd1b7a9},true,true}
-};
+inline constexpr Look looks[]={{"BRUME REALHD","brume_realhd",{0xd1b7a9,0xd1b7a9}}};
 struct Swatch {
     std::string name;
     float tensor[4]{};
@@ -40,8 +32,7 @@ static_assert(sizeof(PatternVertex)==48&&sizeof(MaterialRow)==48);
 struct Outfit {
     uint32_t mesh{},split{},firstFaces{},tiles{},joins{},rimEdges{};
     Swatch swatch[2];
-    bool rounded{};
-    // A semicircle bisected in each quadrant joins the two faces in HD.
+    // A semicircle bisected in each quadrant joins the two faces in Brume realHD.
     // The three intermediate sections share the radius of the physical edge.
     static constexpr unsigned rimSections=3;
     std::vector<uint8_t> rim;
@@ -67,24 +58,15 @@ struct Outfit {
 };
 struct Wardrobe {
     std::array<Outfit,std::size(looks)> outfits;
-    void load(std::istream& original,std::istream& brume,const std::array<unsigned,3>& sizes){
-        // Keep the published four-cut archive intact. The fifth look owns
-        // its data, while both archives share the same XPD4 reader.
-        readCuts(original,sizes,0,outfits.size()-1);
-        readCuts(brume,sizes,outfits.size()-1,outfits.size());
-    }
-private:
-    void readCuts(std::istream& file,const std::array<unsigned,3>& sizes,size_t begin,size_t end){
-        auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.xpbd");};
+    void load(std::istream& file,const std::array<unsigned,3>& sizes){
+        auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.brume.xpbd");};
         auto read=[&](void* p,size_t n){check(bool(file.read(static_cast<char*>(p),std::streamsize(n))));};
         auto word=[&](){uint32_t x;read(&x,4);return x;};
-        check(word()==0x34445058u&&word()==end-begin);
+        check(word()==0x34445058u&&word()==outfits.size());
         float tape;
         read(&tape,sizeof tape);
         check(tape>0&&std::isfinite(tape));
-        for(size_t look=begin;look<end;look++){
-            auto& o=outfits[look];
-            o.rounded=looks[look].rounded;
+        for(auto& o:outfits){
             o.tapeModulus=tape;
             o.batches.resize(4); // two (first colour, first bend) pairs
             for(unsigned part=0;part<2;part++){
@@ -102,7 +84,7 @@ private:
                 read(&o.vertices[first],n*sizeof(PatternVertex));
                 for(unsigned j=first;j<first+n;j++){
                     auto& v=o.vertices[j];
-                    check(v.inverseMass>0&&v.radius>0&&std::isfinite(v.radius)&&v.bind[3]<sizes.size());
+                    check(v.inverseMass>0&&std::isfinite(v.inverseMass)&&v.radius>0&&std::isfinite(v.radius)&&v.bind[3]<sizes.size());
                     for(unsigned k=0;k<3;k++)check(v.bind[k]<sizes[v.bind[3]]&&
                         std::isfinite(v.offset[k])&&std::isfinite(v.start[k]));
                 }
@@ -126,7 +108,10 @@ private:
                     check(starts[c]>starts[c-1]&&starts[c]<=starts.back());
                     for(unsigned i=starts[c-1];i<starts[c];i++){
                         auto& row=o.rows[base+i];
-                        if(i<starts[stretch])check((row.id[3]&3u)!=0);
+                        for(float x:row.u)check(std::isfinite(x));
+                        for(float x:row.v)check(std::isfinite(x));
+                        if(i<faces)check((row.id[3]&3u)!=0&&!(row.id[3]&0x40000000u)&&row.u[3]>=0);
+                        else check(row.u[1]>=0);
                         for(unsigned j=0;j<(i<faces?3u:4u);j++){
                             auto k=row.id[j];
                             check(k<n&&written[k]!=c);

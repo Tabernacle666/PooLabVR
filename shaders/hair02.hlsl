@@ -9,8 +9,7 @@ struct NodeH {float3 p;uint contact;float3 velocity;float load;float4 gate;};
 struct BoxH {float4 lo,hi;};
 struct Pattern {uint4 bind;float3 offset;float w;float3 initial;float radius;};
 struct Row {uint4 ids;float4 u,v;};
-struct Particle {float3 p;float w;float3 v;float radius;float3 old;float contactInv;};
-struct Patch {float mass,k,damping;uint part;float2 blend;};
+struct Particle {float3 p;float w;float3 v;float radius;float3 old;float skinLoad;};
 struct ChestPoint {uint vertex;float mass;float2 blend;};
 StructuredBuffer<ChestPoint> tissueH:register(t15);
 StructuredBuffer<SkinH> rendered:register(t0);
@@ -22,7 +21,6 @@ StructuredBuffer<NodeH> stateH:register(t5);
 StructuredBuffer<Pattern> pattern:register(t6);
 StructuredBuffer<Row> rows:register(t7);
 StructuredBuffer<uint> batches:register(t8);
-StructuredBuffer<Patch> patches:register(t9);
 StructuredBuffer<uint> adjacency:register(t10);
 StructuredBuffer<uint4> population:register(t11);
 struct ClothFace {uint3 ids;uint draw,surface;float plies;uint part,row;};
@@ -49,10 +47,10 @@ cbuffer FrameH:register(b0){
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
     float4 tensor; // C11,C12,C22,C33
     float4 bottomTensor;
-    float4 control; // index triggers, views, elastic tape stiffness ratio
+    float4 control; // index triggers, views, elastic tape modulus (N/m)
     float2 failure; // critical tensile work per area of each piece, J/m²
     float hairLengthRatio,chestOmega;
-    uint tissueCount,siteCount;
+    uint tissueCount,framePadding;
     float chestDecay;
     uint loopTableH; // runtime tape topology in batches
 };
@@ -135,16 +133,14 @@ float floorH(float3 x){
     if(all(abs(x.xz-padBoundsH.xy)<=padBoundsH.zw))return groundH.x;
     return all(abs(x.xz)<=groundH.zw)?groundH.y:-3.402823466e+38F;
 }
-uint skinIndex(uint i){uint part=patches[i].part;return firstH[part]+i-bases[part];}
+uint skinIndex(uint i){
+    uint part=uint(i>=bases.y)+uint(i>=bases.z);
+    return firstH[part]+i-bases[part];
+}
 float3 posed(uint i){return skinH[skinIndex(i)].p+positionH.xyz;}
-// Vector slots: skin and textile impulses (kg m/s), then textile-only
-// position corrections (kg m). Only the first bank can change velocity.
-uint repairSlot(uint i){return bases.w+fabricH.y+i;}
-uint degreeIndex(uint i){return 3*repairSlot(fabricH.y)+i;}
+// Fold impulses xyz, incidence counts, damage bits. Only textile IDs.
+uint degreeIndex(uint i){return 3*fabricH.y+i;}
 uint damageIndex(uint face){return degreeIndex(fabricH.y)+face;}
-// Scalar participation masses follow the damage bits. Skin sites first,
-// then the two shared modes, in the same order as the body buffer.
-uint shareIndex(uint i){return damageIndex(clothTree.y)+i;}
 bool broken(uint face){return reaction[damageIndex(face)]!=0;}
 void clearForce(uint i){[unroll]for(uint q=0;q<3;q++)reaction[3*i+q]=0;}
 // Float CAS keeps the native units of each bank.
@@ -160,19 +156,17 @@ void addForce(uint i,float3 impulse){
     [unroll]for(uint q=0;q<3;q++)addScalar(3*i+q,impulse[q]);
 }
 float3 forceAt(uint i){return asfloat(uint3(reaction[3*i],reaction[3*i+1],reaction[3*i+2]));}
-// Superpose the free motion and this step's contact impulse in the same
-// critically damped solution. Only ChestMotion advances time and gravity.
-// The two reductions share storage and the same skinning weights.
+// The animated body supplies moving contacts. Only its prescribed motion
+// and gravity drive the two critically damped tissue coordinates.
 groupshared float4 tissueSum[2][256];
 groupshared float3 tissueShift[2];
-void chestResponse(uint lane,bool loaded){
+[numthreads(256,1,1)]
+void ChestMotion(uint lane:SV_GroupIndex){
     float4 a=0,b=0;
     float dt=extentH.z;
     for(uint k=lane;k<tissueCount;k+=256){
         ChestPoint s=tissueH[k];
-        float4 value;
-        if(loaded)value=float4(forceAt(s.vertex),0);
-        else value=s.mass*float4(skinH[skinIndex(s.vertex)].p,1);
+        float4 value=s.mass*float4(skinH[skinIndex(s.vertex)].p,1);
         a+=s.blend.x*value;b+=s.blend.y*value;
     }
     tissueSum[0][lane]=a;tissueSum[1][lane]=b;
@@ -187,87 +181,50 @@ void chestResponse(uint lane,bool loaded){
         float4 sum=tissueSum[lane][0];
         uint id=bases.w+lane;
         Particle state=(Particle)0;
-        if(loaded){
-            state=body[id];
-            // Response to impulse J at the start of this step:
-            // dx = h exp(-omega h) J/M, dv = (1-omega h) exp(-omega h) J/M.
-            float3 dv=state.w*sum.xyz;
-            tissueShift[lane]=dt*dv;
-            state.p+=tissueShift[lane];
-            state.v+=(1-dt*chestOmega)*dv;
-        }else{
-            float3 target=positionH.xyz+sum.xyz/sum.w;
-            if(!clothTree.w)state=body[id];
-            else state.old=target;
-            if(dt>0){
-                float3 carrier=(target-state.old)/dt;
-                float3 relative=state.v-carrier;
-                float3 equilibrium=float3(0,-physicsH.y/(chestOmega*chestOmega),0);
-                float3 x=state.p-equilibrium;
-                float3 q=relative+chestOmega*x;
-                state.p=equilibrium+(x+dt*q)*chestDecay;
-                state.v=carrier+(relative-dt*chestOmega*q)*chestDecay;
-            }
-            state.w=chestDecay/sum.w;
-            state.old=target;
-            tissueShift[lane]=state.p;
+        float3 target=positionH.xyz+sum.xyz/sum.w;
+        if(!clothTree.w)state=body[id];
+        else state.old=target;
+        if(dt>0){
+            float3 carrier=(target-state.old)/dt;
+            float3 relative=state.v-carrier;
+            float3 equilibrium=float3(0,-physicsH.y/(chestOmega*chestOmega),0);
+            float3 x=state.p-equilibrium;
+            float3 q=relative+chestOmega*x;
+            state.p=equilibrium+(x+dt*q)*chestDecay;
+            state.v=carrier+(relative-dt*chestOmega*q)*chestDecay;
         }
+        state.old=target;
+        tissueShift[lane]=state.p;
         body[id]=state;
     }
     AllMemoryBarrierWithGroupSync();
-    for(uint k=lane;k<siteCount;k+=256){
+    for(uint k=lane;k<tissueCount;k+=256){
         ChestPoint s=tissueH[k];
-        uint index=k<tissueCount?skinIndex(s.vertex):s.vertex;
+        uint index=skinIndex(s.vertex);
         skinH[index].p+=s.blend.x*tissueShift[0]+s.blend.y*tissueShift[1];
     }
 }
-[numthreads(256,1,1)]
-void ChestMotion(uint lane:SV_GroupIndex){chestResponse(lane,false);}
-[numthreads(256,1,1)]
-void ChestLoads(uint lane:SV_GroupIndex){chestResponse(lane,true);}
+// Capture both ends before refitting. Rendering and collision use exactly
+// the same carrier, including the autonomous chest motion.
 [numthreads(64,1,1)]
-void PredictSkin(uint i:SV_DispatchThreadID){
+void SkinHistory(uint i:SV_DispatchThreadID){
     if(i<16)eventsH[i]=0;
     if(i>=bases.w)return;
-    clearForce(i);
-    if(fabricH.y){
-        reaction[shareIndex(i)]=0;
-        if(i<2)reaction[shareIndex(bases.w+i)]=0;
-    }
-    Patch m=patches[i];
     Particle b=(Particle)0;
-    float dt=extentH.z;
-    float3 target=posed(i);
-    b.old=target;
-    if(!clothTree.w)b=body[i];
-    // Local Kelvin-Voigt deformation relative to prescribed animation.
-    // Eliminate the implicit skin spring in the effective contact mass.
-    if(dt>0&&m.mass>0){
-        float local=rcp(m.mass+dt*(m.damping+dt*m.k));
-        b.v=(m.mass*b.v-dt*m.k*b.p)*local;
-        b.p+=dt*b.v;
-        // ApplyLoads and ChestLoads act on complementary coordinates.
-        b.w=local*max(0.,1-m.blend.x-m.blend.y);
-        b.contactInv=b.w;
-        if(any(m.blend)){
-            float2 w=float2(body[bases.w].w,body[bases.w+1].w);
-            b.contactInv+=dot(m.blend*m.blend,w);
-        }
-    }else {b.w=0;b.contactInv=0;}
+    b.old=posed(i);
+    b.p=b.old;
+    if(!clothTree.w)b.p=body[i].old;
     body[i]=b;
 }
 #ifndef OASIS_NO_GARMENT
-void clearTextileMemory(uint i);
 [numthreads(64,1,1)]
 void Dress(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
-    clearForce(bases.w+i);
-    clearForce(repairSlot(i));
+    clearForce(i);
     reaction[degreeIndex(i)]=0;
     Particle p=(Particle)0;
     if(clothTree.z){
         for(uint f=i;f<clothTree.y;f+=fabricH.y)reaction[damageIndex(f)]=0;
-        clearTextileMemory(i);
         Pattern cut=pattern[i];
         uint3 v=cut.bind.xyz+bases[cut.bind.w];
         float3 a=posed(v.x),b=posed(v.y),c=posed(v.z);
@@ -277,17 +234,21 @@ void Dress(uint i:SV_DispatchThreadID){
         p.w=cut.w;p.radius=cut.radius;
     }else p=cloth[i];
     p.old=p.p;
-    p.contactInv=0;
+    float h=extentH.z;
+    // Y can read the previous load sign before TextileContact overwrites it.
+    // No prediction uses this field.
+    if(h==0)p.skinLoad=0;
     cloth[i]=p;
+    workH[i]=p.p+h*(p.v-float3(0,physicsH.y*h,0));
 }
 #endif
 float3 atH(uint index,uint part){
-    if(part<3){uint i=index+bases[part];return posed(i)+body[i].p;}
+    if(part<3)return body[index+bases[part]].old;
     if(part==5)return cloth[index].p;
     return mul(float4(handsH[index],1),gloveH[part-3]).xyz;
 }
 float3 priorH(uint i,uint part,float3 now,float3 last){
-    if(part<3)return body[i+bases[part]].old;
+    if(part<3)return body[i+bases[part]].p;
     if(part==5)return cloth[i].old;
     return (configH.y&(1u<<part))&& !clothTree.w?last:now;
 }
@@ -299,11 +260,9 @@ void HairFaces(uint k:SV_DispatchThreadID){
     BoxH b;b.lo=3.402823466e+38F;b.hi=-b.lo;
     if(k<(textile?clothTree.y:countsH.y)){
         uint4 src;
-        bool rounded=false;
         if(textile){
             ClothFace face=clothFaces[k];
             src=uint4(face.ids,5);
-            rounded=(face.surface&8u)!=0;
             if(failure[face.part]>0&&!clothTree.z&&!broken(face.draw)){
                 // Material axes of the rest pattern. Evaluate only after
                 // contact resolution, never on the donning envelope.
@@ -335,7 +294,7 @@ void HairFaces(uint k:SV_DispatchThreadID){
                 pad=max(r.x,max(r.y,r.z));
                 // The bound encloses the thickest corner. Keep the actual
                 // calipers with this snapshot for a contact on a folded edge.
-                if(rounded){t.oldA.w=r.x;t.oldB.w=r.y;t.oldC.w=r.z;}
+                t.oldA.w=r.x;t.oldB.w=r.y;t.oldC.w=r.z;
             }
             t.b.w=pad;
             triH[index]=t;
@@ -474,7 +433,6 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
         [loop]for(uint j=adjacency[self];j<adjacency[self+1];j+=3){
             bool3 left=src.xyz==adjacency[j],right=src.xyz==adjacency[j+1];
             if(!any(left)&&!any(right))continue;
-            if(t.oldA.w==0)return; // original cuts exclude the whole ring
             adjacent=true;
             if(any(left)&&any(right)){
                 opposite=!(left.x||right.x)?0:!(left.y||right.y)?1:2;
@@ -501,8 +459,7 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
     if(part>=3&&old<0){old=-old;n=-n;}
     float gap=radius+t.b.w;
     float dist=dot(x-a,n),depth=gap-dist;
-    // Include near, still separated skin planes for the later tension
-    // solve and for fibres whose roots are offset from the guide.
+    // Fibres can request an extra margin around a guide.
     float margin=part<5?max(0.,-hit.depth):0;
     if(depth<=-margin)return;
     // Closest surface point, or a crossing of a moving face during the step.
@@ -550,15 +507,7 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
     hit.n=n;hit.depth=depth;hit.bary=bc;hit.part=part;hit.face=leaf+1;
     hit.move=(a-u)*bc.x+(b-v)*bc.y+(c-w)*bc.z;
     hit.w=0;
-    if(part==5)hit.ids=src.xyz+bases.w;
-    else if(part<3){
-        hit.ids=src.xyz+bases[part];
-        // Cloth evaluates the mobility once all retained points are known.
-        if(self==~0u){
-            float3 inv=float3(body[hit.ids.x].contactInv,body[hit.ids.y].contactInv,body[hit.ids.z].contactInv);
-            hit.w=dot(bc*bc,inv);
-        }
-    }
+    if(part==5)hit.ids=src.xyz;
 }
 // One simultaneous support per surface family, plus the analytic ground.
 void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,float r,float2 time,uint self,float brush){
@@ -587,7 +536,7 @@ void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,fl
 RWStructuredBuffer<Hit> guideHit:register(u8);
 void countFabric(Hit hit){
     [unroll]for(uint j=0;j<3;j++)
-        if(hit.bary[j]>0)InterlockedAdd(reaction[degreeIndex(hit.ids[j]-bases.w)],1);
+        if(hit.bary[j]>0)InterlockedAdd(reaction[degreeIndex(hit.ids[j])],1);
 }
 float splitInverse(uint i){return cloth[i].w*reaction[degreeIndex(i)];}
 // The swept displacement was needed for crossing and wake-up only.
@@ -596,7 +545,7 @@ void fabricMotion(inout Hit hit){
     float3 v=0;
     hit.w=0;
     [unroll]for(uint j=0;j<3;j++){
-        uint i=hit.ids[j]-bases.w;
+        uint i=hit.ids[j];
         float b=hit.bary[j];
         v+=b*cloth[i].v;
         hit.w+=b*b*splitInverse(i);
@@ -771,7 +720,7 @@ void transmit(Hit hit,Lambda L,float h,uint eventId){
     if(L.normal<=0)return;
     InterlockedAdd(eventsH[eventId],1);
     InterlockedAdd(eventsH[L.sliding?3:2],1);
-    if(hit.w>0){
+    if(hit.part==5&&hit.w>0){
         float3 impulse=-loadVector(hit,L)/h;
         [unroll]for(uint j=0;j<3;j++)addForce(hit.ids[j],impulse*hit.bary[j]);
     }

@@ -70,6 +70,6 @@ for layer in range(4):
  V=tri.reshape(-1,3)
  surface(0,['301911','372016','44271c','532e1d'][layer],[V],binding(len(V),3),F)
 aux.close();o.write(bytes([255]));o.close()
-from dress import bake
+from brume import bake
 from pathlib import Path
 bake(Path('.'))

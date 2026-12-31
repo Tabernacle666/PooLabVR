@@ -1,4 +1,4 @@
-"""Build the optional Brume realHD cut. Units are metres, including the
+"""Build the Brume realHD cut for Clothe01. Units are metres, including the
 neutral surface and its immutable calipers. No pose or force is authored."""
 from pathlib import Path
 import struct

@@ -9,7 +9,7 @@
 
 namespace OASIS::Hair02 {
 // Keep only the previous XYZ and per-frame summaries after GPU retirement.
-// Particle.old is the final world-space skin position after ApplyLoads.
+// Particle.old is the final world-space skin position from SkinHistory.
 // For cloth particles the position is the first float3.
 struct LaraTelemetry {
     struct XYZ {float x,y,z;};
@@ -71,7 +71,7 @@ struct LaraTelemetry {
         bool tracked[2]{},focused{};
         unsigned look{},pose{},weather{},steps{};
         unsigned skin{},cloth{},split{};
-        double surfaceMs{},clothMs{},balanceMs{},finishMs{},copyMs{};
+        double surfaceMs{},clothMs{},contactMs{},finishMs{},copyMs{};
         unsigned clothHand{},pairs{};
         bool timed=false,dressing=false;
         std::array<float,4> pad{},floor{};
@@ -198,7 +198,7 @@ struct LaraTelemetry {
         out<<"OASIS Lara17 | "<<frames.size()<<" images | XYZ monde en metres | temps en ms\n"
            <<"intervalle = ecart des predictions XR. casque_Hz = cadence de session. pas_ms = duree envoyee a la physique GPU.\n"
            <<"GPU = surface + tissu + finition.\n"
-           <<"equilibre_ms inclus dans tissu. simulation_ms = duree cumulee des pas depuis le premier echantillon.\n"
+           <<"contacts_ms inclus dans tissu. simulation_ms = duree cumulee des pas depuis le premier echantillon.\n"
            <<"Impulsions de contact par image. peau = sommets en charge, glisse = parmi eux, normale_N = somme des forces normales estimees.\n"
            <<"ruban_pct = extension positive moyenne du ruban elastique. y_min/y_max en m, sous_sol_mm = profondeur maximale des centres.\n"
            <<"ecart_mm = maximum de |deplacement - vitesse finale x pas|, mesure distincte de la vitesse et des penetrations.\n"
@@ -226,7 +226,7 @@ struct LaraTelemetry {
             if(f.timed)out<<" GPU="<<f.surfaceMs+f.clothMs+f.finishMs
                    <<" surface="<<f.surfaceMs<<" tissu="<<f.clothMs
                    <<" finition="<<f.finishMs<<" copie_GPU="<<f.copyMs
-                   <<" equilibre_ms="<<f.balanceMs<<" main_tissu="<<f.clothHand
+                   <<" contacts_ms="<<f.contactMs<<" main_tissu="<<f.clothHand
                    <<" plis="<<f.pairs;
             else out<<" GPU=NA";
             out<<"\ncasque=";xyz(f.head);
