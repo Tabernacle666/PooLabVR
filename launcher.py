@@ -555,7 +555,7 @@ class Launcher:
             self.active = key
 
         def work():
-            if action in ('Installer', 'Pull'):
+            if action in ('Installer', 'Pull', 'Reculer'):
                 ws.advance(key, state)
             elif action in ('Compiler', 'Jouer'):
                 notify = self.flat_progress if key == ws.FLAT else lambda update: self.progress(key, update[0])

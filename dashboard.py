@@ -638,6 +638,9 @@ class Dashboard:
             detail = ('À jour' if state.behind == 0 else 'À installer' if state.behind is None
                       else f'{state.behind} commit{"s" if state.behind>1 else ""} en attente')
             revision = state.built or state.head or state.target
+            if state.action == 'Reculer':
+                revision = state.target
+                detail = f'Retour de #{state.head[:7]} à #{revision[:7]} · Ancienne révision conservée'
             actions.append((key,state.action,'#'+revision[:7],'▶' if state.action=='Jouer' else '↓'))
             resume = owner == 'team/planete-visites' and a.planet_paused and state.built
             if state.needs_compile or resume:

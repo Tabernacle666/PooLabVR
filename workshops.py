@@ -265,6 +265,9 @@ def describe(path, target, head, signature):
         commit, *links = row.split()
         parents[commit] = links
     if target not in parents:
+        # A remote rewind has no commits on the target side. A fork does.
+        if not git(ROOT, 'rev-list', '--max-count=1', span):
+            return State(path, target, None, 'Reculer', head=head, signature=signature)
         return State(path, target, None, 'Bloqué', f'Historique divergent · {path}')
     steps = []
     current = target
@@ -285,6 +288,17 @@ def advance(branch, state):
             git(ROOT, 'worktree', 'add', '-b', branch, str(path), 'origin/' + branch)
         return
     validate(branch, state)
+    if state.action == 'Reculer':
+        target = state.target
+        if git(ROOT, 'rev-parse', 'refs/remotes/origin/' + branch) != target:
+            raise RuntimeError('Cible modifiée, actualiser les équipes')
+        git(path, 'merge-base', '--is-ancestor', target, state.head)
+        # Retain the entire old tip, including any commits made only locally.
+        git(path, 'update-ref', f'refs/oasis/avant-recul/{branch}/{state.head}', state.head)
+        git(path, 'reset', '--keep', target)
+        if git(path, 'rev-parse', 'HEAD') != target:
+            raise RuntimeError(f'Révision locale différente · {path}')
+        return
     if not target or target == state.head:
         raise RuntimeError('Aucun commit à tirer')
     try:

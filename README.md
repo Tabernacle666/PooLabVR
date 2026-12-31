@@ -179,6 +179,12 @@ git worktree list puis cherche les clones frères OASIS-*. À défaut, il
 crée OASIS-NOM à côté du lanceur. Installer peut télécharger les assets.
 
 Pull avance seulement la branche sélectionnée jusqu'à la révision affichée.
+Quand la cible GitHub est un ancêtre de la copie locale, **Reculer** permet de
+revenir directement à la révision affichée. Le lanceur vérifie les modifications
+locales et conserve le commit de départ sous `refs/oasis/avant-recul/<branche>/<commit>`.
+L’actualisation seule ne déplace aucune branche locale. Deux historiques qui ont
+chacun leurs propres commits restent bloqués. Après le retour, utiliser **Compiler**
+si **Jouer** affiche encore la révision précédente.
 Compiler appelle son build.bat puis vérifie OASIS.exe et inscrit son identité.
 Les tâches d'équipes différentes peuvent se
 chevaucher. Une partie à la fois dans le lanceur. Les journaux des scripts
