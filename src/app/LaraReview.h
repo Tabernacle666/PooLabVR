@@ -18,10 +18,12 @@ struct Part { uint32_t mesh,material,group; };
 // Published once by BuildStreet before the render thread starts.
 inline std::vector<Part> parts;
 inline std::vector<SceneNode> live;
+inline Vec lidCenter(){return metric*Vec(0,1.69385f,-.129f);}
 inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     Walk::beginSkin();
     auto hair=std::make_shared<Hair02::Layout>();
+    Hair02::GroomBuilder groom;
     for(int i=0;i<16;i++)hair->mass+=segmentMass[i]; // exclude the old braid
     hair->chestOmega=Jump::Chest::omega;
     Hair02::dismiss();
@@ -98,32 +100,51 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         }
         const auto first=m.vertices.size();
         const auto rgb=(unsigned(color[0])<<16)|(unsigned(color[1])<<8)|color[2];
+        const unsigned joint0=skin.front().joints.x;
+        // tools/social/export.py gives the two brows exclusive channels
+        // 25/26. Only keep their projected stencil. Retire both old lash
+        // ribbons too, leaving the four animated eyelid shells intact.
+        const bool stencil=!group&&rgb==0x301911&&(joint0==25||joint0==26);
+        const bool ribbon=!group&&rgb==0x281814&&joint0==27;
+        const bool lid=!group&&rgb==0xbd835f&&(joint0==27||joint0==28);
         bool retired=false;
         if(!group){
-            retired=(rgb==0x301911&&(nv==28226||nv==52480||nv==54388||nv==5040))||
+            retired=stencil||ribbon||(rgb==0x301911&&(nv==28226||nv==52480||nv==54388||nv==5040))||
                     (rgb==0x1d100e&&(nv==13504||nv==376||nv==1216))||
                     (rgb==0x532e1d&&(nv==8928||nv==8736))||nv==34428;
         }
         const unsigned boneStart=group==3?unsigned(channels):0u;
-        s.materials.push_back(material);s.materialNames.emplace_back("Social / Lara 09");
+        if(!stencil&&!ribbon){
+            s.materials.push_back(material);s.materialNames.emplace_back("Social / Lara 09");
+        }
         std::vector<unsigned char> data(nv*9);
         const unsigned samples=group==1?9u:group==2?21u:1u;
         if(retired)parts.pop_back();
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
-            if(!j&&((retired&&(nv==28226||nv==54388))||rgb==0xb87956)){
+            if(!j&&(stencil||lid||(retired&&(nv==28226||nv==54388))||rgb==0xb87956)){
                 std::vector<Hair02::V> points(nv);
                 for(unsigned k=0;k<nv;k++){
                     int16_t v[3];std::memcpy(v,data.data()+9*k,6);
                     points[k]={v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f};
                 }
-                if(retired){
+                if(stencil){
+                    groom.brows.p=std::move(points);groom.brows.ids=idx;
+                }else if(lid){
+                    // The diagonal of the first exported quad is [0,row+1].
+                    const unsigned row=std::max({idx[0],idx[1],idx[2]})-1u;
+                    check(row>=2&&nv>=2*row&&nv%row==0);
+                    groom.lids.push_back({std::move(points),unsigned(first),row,joint0==27});
+                }else if(retired){
                     if(nv==28226)hair->hair.crown(points);
                     else hair->hair.tip=std::min_element(points.begin(),points.end(),
                         [](auto a,auto b){return a.y<b.y;})->y;
                 }else if(group<3){
                     hair->body[group]={uint32_t(m.ranges.size()),samples};
                     hair->add(group,points,idx);
+                    auto& region=groom.skin[group];
+                    region.p=points;region.ids=idx;
+                    for(auto& sample:skin)region.joint.push_back(sample.joints.x);
                     if(group==0||group==2)
                         hair->hair.addEarPatch(points,idx,[&](unsigned k){return skin[k].joints.x;});
                     // Feet and palms are mirrored. Retain one side in joint space.
@@ -199,6 +220,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     check(!hair->hair.guides.empty());
     hair->hair.splitHead();
     hair->hair.buildHead();
+    auto point=[](const Vec& v){return Hair02::V{v.x(),v.y(),v.z()};};
+    hair->groom=groom.build(hair->hair,[&](unsigned k){return point(anchors[0][k]);},point(lidCenter()));
     Hair02::model=std::move(hair);
 }
 
@@ -428,7 +451,7 @@ struct Controls {
         }
         for(int i=0;i<countBones;i++)lastBody[i]=delta[i];
         const Vec viewer(input.head.p.x,input.head.p.y,input.head.p.z);
-        const Vec local=delta[3].invXform(viewer)-root-metric*Vec(0,1.69385f,-.129f);
+        const Vec local=delta[3].invXform(viewer)-root-lidCenter();
         const float distance=local.length();
         auto listener=input.head.q;
         btQuaternion facing(listener.x,listener.y,listener.z,listener.w);
@@ -473,8 +496,10 @@ struct Controls {
         for(int i=0;i<2;i++){
             const float offset=brow==1?.0045f:brow==2?-.003f:brow==3&&!i?.005f:brow==4&&i?.005f:0.f;
             float curious=walking?(i?.0006f:.0024f):0.f;
-            delta[25+i]=delta[3]*at({0,offset+(brow==0?curious+lift*lift*browMotion:0.f),0});
-            Vec center=root+metric*Vec(0,1.69385f,-.129f);
+            const float travel=offset+(brow==0?curious+lift*lift*browMotion:0.f);
+            Hair02::browTravel[i]=travel;
+            delta[25+i]=delta[3]*at({0,travel,0});
+            Vec center=root+lidCenter();
             delta[27+i]=delta[3]*at(center)*Tr(btQuaternion(Vec(1,0,0),blink*(i?.25f:-.63f)))*at(-center);
         }
         // The skinned thorax drives both masses, including during a jump.

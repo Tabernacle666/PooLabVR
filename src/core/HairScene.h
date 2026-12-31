@@ -1,5 +1,5 @@
 #pragma once
-#include "HairScalp.h"
+#include "HairGroom.h"
 #include "Wardrobe.h"
 #include <atomic>
 #include <bit>
@@ -11,6 +11,7 @@ struct Item { Triangle triangle; V center; double area{}; };
 struct Region { uint32_t mesh=0,variants=0; };
 struct Layout {
     Scalp hair;
+    HairGroom groom;
     float mass{};
     std::vector<Item> items;
     // Skinning channel 23 supplies the moving tissue, in bind coordinates.
@@ -47,6 +48,7 @@ inline std::atomic_uint telemetryEdges{0};
 inline std::atomic_uint hairstyle{0};
 inline std::atomic_uint density{2},resolution{0},gauge{Scalp::normalGauge};
 inline std::atomic_int lengthMode{0};
+inline std::atomic<float> browTravel[2]{};
 inline std::atomic_bool wind{false},rain{false};
 struct Glove {std::vector<V> vertices;std::vector<Triangle> triangles;};
 inline Glove gloves[2];

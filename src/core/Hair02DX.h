@@ -22,7 +22,7 @@ struct Hair02DX {
         XMFLOAT4 physics,padBounds,ground;
         XMUINT4 fabric,bases,clothTree;
         XMFLOAT4 earLo,earHi,control;
-        float failure[2],hairLengthRatio,chestOmega;
+        float browTravel[2],hairLengthRatio,chestOmega;
         unsigned tissueCount,siteCount;
         float chestDecay,padding;
         XMUINT4 groom;
@@ -50,7 +50,8 @@ struct Hair02DX {
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull;
     BufferPtr work,headMap,tissue;
-    Pipe chestMotion,clipDraw;
+    Pipe chestMotion,clipDraw,groomDraw;
+    BufferPtr groomRoots,browSpans;
     BufferPtr clipPaths,clipVertices;
     std::array<unsigned,3> clipFirst{},clipCount{};
     unsigned fittedStyle=0;
@@ -218,6 +219,11 @@ struct Hair02DX {
         p.views.data={views,eyes,D3D12_VIEW_INSTANCING_FLAG_NONE};
         D3D12_PIPELINE_STATE_STREAM_DESC stream{sizeof p,&p};
         check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&draw)),"Hair02 stereo");
+        auto groomVS=load(L"GroomVS");
+        p.vs.data={groomVS.data(),groomVS.size()};
+        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&groomDraw)),"Hair02 attached fibres");
+        groomRoots=immutable(dev,layout->groom.roots);
+        browSpans=immutable(dev,layout->groom.spans);
         auto clipVS=load(L"ClipVS"),clipPS=load(L"ClipPS");
         p.vs.data={clipVS.data(),clipVS.size()};p.ps.data={clipPS.data(),clipPS.size()};
         check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&clipDraw)),"Hair02 barrettes");
@@ -465,6 +471,8 @@ struct Hair02DX {
         data.config={unsigned(restart),previousParts,1u<<(28u+std::clamp(level,1u,3u)),weather};
         data.fabric.x=level;
         data.fabric.w=unsigned(level!=previousLevel||gauge!=previousGauge);
+        data.control.w=float(Hair02::Scalp::gauges[gauge])*1.e-6f;
+        for(unsigned i=0;i<2;i++)data.browTravel[i]=Hair02::browTravel[i].load();
         data.padding=float(Hair02::Scalp::gauges[gauge])/Hair02::Scalp::gauges[Hair02::Scalp::normalGauge];
         if(dt>0||restart){previousLevel=level;previousGauge=gauge;}
         data.counts={leafCount,numTriangles,unsigned(layout->hair.guides.size()),unsigned(layout->hair.roots.size())};
@@ -660,11 +668,19 @@ struct Hair02DX {
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
         l->ExecuteIndirect(drawCommand.Get(),1,drawList.Get(),0,nullptr,0);
         transition(l,drawList.Get(),readList,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        // Fixed curves share the final skin and the stereo hair PS. No
+        // solver nodes, contact entries, indirect counters or new passes.
+        l->SetPipelineState(groomDraw.Get());
+        l->SetGraphicsRootShaderResourceView(1,vertices->GetGPUVirtualAddress());
+        l->SetGraphicsRootShaderResourceView(8,addr(browSpans));
+        l->SetGraphicsRootShaderResourceView(9,addr(groomRoots));
+        const unsigned segments=unsigned(std::ceil(Hair02::HairGroom::longest*(current.groom.z-1)/layout->hair.reference()));
+        l->SetGraphicsRoot32BitConstant(23,segments,0);
+        l->DrawInstanced(2*(segments+1),layout->groom.counts[current.fabric.x],0,0);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         if(unsigned style=current.groom.x){
             l->SetPipelineState(clipDraw.Get());
-            l->SetGraphicsRootShaderResourceView(1,vertices->GetGPUVirtualAddress());
             l->SetGraphicsRootShaderResourceView(8,addr(clipVertices));
             l->DrawInstanced(clipCount[style],1,clipFirst[style],0);
         }

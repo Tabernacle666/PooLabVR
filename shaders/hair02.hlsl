@@ -22,7 +22,11 @@ StructuredBuffer<float4> clipPaths:register(t6);
 struct ClipVertex {float4 p,n;};
 StructuredBuffer<ClipVertex> clipMesh:register(t7);
 StructuredBuffer<SkinH> finalSkin:register(t0);
-StructuredBuffer<uint> batches:register(t8);
+// t7 is rebound to the clip mesh only in ClipVS.
+struct BrowSpan {uint3 v;float lo;float2 uv,rate,dir;float hi,depth;};
+struct ShortRoot {uint3 v;uint part;float2 uv,dir;float extent,turn;float2 dye;};
+StructuredBuffer<BrowSpan> browSpans:register(t7);
+StructuredBuffer<ShortRoot> attached:register(t8);
 StructuredBuffer<Patch> patches:register(t9);
 StructuredBuffer<uint> adjacency:register(t10);
 StructuredBuffer<uint4> population:register(t11);
@@ -49,8 +53,8 @@ cbuffer FrameH:register(b0){
     uint4 bases; // first compact vertex for each skin part, skin count
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
     float4 earLo,earHi; // mirrored head-space bounds, earLo.w = pinch reach
-    float4 control; // index triggers, views, elastic tape stiffness ratio
-    float2 failure; // critical tensile work per area of each piece, J/m²
+    float4 control; // index triggers, views, nominal fibre diameter in metres
+    float2 browTravel; // metres along the two animated forehead tracks
     float hairLengthRatio,chestOmega;
     uint tissueCount,siteCount;
     float chestDecay,gaugeScale;
@@ -1501,6 +1505,12 @@ float3 liftRoot(float3 offset){
     flat-=dot(flat,n)*n;
     return flat+sqrt(max(0.,dot(offset,offset)-dot(flat,flat)))*n;
 }
+uint fibreColour(uint id,float2 dye){
+    float hue=lerp(dye.x,dye.y,finishH.y);
+    float3 tint=lerp(colours[id%4].rgb,colours[hue<0?4:5].rgb,abs(hue)*finishH.x);
+    uint3 rgb=uint3(round(tint));
+    return (rgb.x<<16)|(rgb.y<<8)|rgb.z;
+}
 [numthreads(64,1,1)]
 void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     uint4 range=population[countsH.z+countsH.w+guide];
@@ -1548,11 +1558,8 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             // Reconstruct once for both eyes and all ribbon vertices.
             float3 offset=rootH(rootsH[id])-origin;
             float3 loft=(configH.w&2)?offset:liftRoot(offset);
-            float hue=lerp(asfloat(item.y),asfloat(item.z),finishH.y);
-            float3 tint=lerp(colours[id%4].rgb,colours[hue<0?4:5].rgb,abs(hue)*finishH.x);
-            uint3 rgb=uint3(round(tint));
             uint at=4+8*dst;
-            drawList[at+7]=(rgb.x<<16)|(rgb.y<<8)|rgb.z;
+            drawList[at+7]=fibreColour(id,asfloat(item.yz));
             drawList[at]=id;
             drawList[at+1]=asuint(offset.x);drawList[at+2]=asuint(offset.y);drawList[at+3]=asuint(offset.z);
             drawList[at+4]=asuint(loft.x);drawList[at+5]=asuint(loft.y);drawList[at+6]=asuint(loft.z);
@@ -1560,8 +1567,41 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     }
 }
 struct RasterH {float4 pos:SV_Position;float4 color:COLOR0;nointerpolation float rank:TEXCOORD0;};
-RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
+RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,uint rgb){
     RasterH o=(RasterH)0;
+    float3 side=unitH(cross(tangent,eyeH[eye].xyz-p),float3(1,0,0));
+    float4 center=mul(float4(p,1),vpH[eye]);
+    float4 edge=mul(float4(side*diameter*.5,0),vpH[eye]);
+    // Expand only in the image plane. Never amplify clip depth or w at a
+    // grazing angle, and leave behind-eye vertices for homogeneous clipping.
+    float width=0;
+    o.pos=center;
+    if(center.w>0){
+        float2 delta=edge.xy-center.xy*(edge.w/center.w);
+        width=length(delta*extentH.xy)/center.w;
+        if(width>0)o.pos.xy+=delta*((v&1)?1.:-1.)/saturate(width);
+    }
+    // One stable coverage rank per render fibre, shared by both eyes.
+    // Golden-ratio permutation, independent of pixels, time and head pose.
+    o.rank=rankH(id);
+    float3 tint=pow(float3(uint3(rgb>>16,rgb>>8,rgb)&255)/255.,2.2);
+    float3 light=normalize(float3(-1.35,2.99,3.18)-p);
+    float cosine=dot(tangent,light);
+    float diffuse=sqrt(saturate(1-cosine*cosine));
+    float3 lamp=float3(1,.83,.67);
+    float3 lit=tint*(1+lamp*diffuse);
+    [branch]if(finishH.z>0){
+        // Longitudinal lobe on the hair tangent. Use the roughness range
+        // of Lara17's existing matte and polished materials.
+        float3 h=unitH(light+unitH(eyeH[eye].xyz-p,light),light);
+        float th=dot(tangent,h);
+        float rough=lerp(.71,.34,finishH.z);
+        lit+=lamp*finishH.z*pow(saturate(1-th*th),1/(rough*rough)-1);
+    }
+    o.color=float4(lit*finishH.w,saturate(width));
+    return o;
+}
+RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
     uint at=4+8*instance;
     uint id=visible[at];
     RootH r=rootsH[id];r.diameter*=gaugeScale;
@@ -1585,38 +1625,61 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
             p.y=max(p.y,floorH(p)+.5*r.diameter);
     }
     float3 tangent=unitH(stateH[idx+(j+1<HAIR_POINTS?1:0)].p-stateH[idx-(j>0?1:0)].p,float3(0,-1,0));
-    float3 side=unitH(cross(tangent,eyeH[eye].xyz-p),float3(1,0,0));
-    float4 center=mul(float4(p,1),vpH[eye]);
-    float4 edge=mul(float4(side*r.diameter*.5,0),vpH[eye]);
-    // Expand only in the image plane. Never amplify clip depth or w at a
-    // grazing angle, and leave behind-eye vertices for homogeneous clipping.
-    float width=0;
-    o.pos=center;
-    if(center.w>0){
-        float2 delta=edge.xy-center.xy*(edge.w/center.w);
-        width=length(delta*extentH.xy)/center.w;
-        if(width>0)o.pos.xy+=delta*((v&1)?1.:-1.)/saturate(width);
+    return ribbonH(v,eye,p,tangent,r.diameter,id,visible[at+7]);
+}
+// Site ids and layout match HairGroom.h. No contacts, time or history.
+// Every point of a short fibre is evaluated on its current skin triangle.
+RasterH GroomVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
+    ShortRoot r=attached[instance];
+    uint3 ids=r.v;
+    float2 uv=r.uv,dir=r.dir;
+    [branch]if(r.part>=3){
+        float lift=browTravel[r.part-3];
+        bool found=false;
+        // Spans are ordered from the outside towards the eye socket.
+        [loop]for(uint i=r.v.x;i<r.v.y;i++){
+            BrowSpan section=browSpans[i];
+            if(lift<section.lo||lift>section.hi)continue;
+            ids=firstH.x+section.v;
+            uv=section.uv+section.rate*lift;
+            dir=section.dir;
+            found=true;
+            break;
+        }
+        if(!found)return (RasterH)0;
+    }else if(r.part<2)ids+=firstH[r.part];
+    SkinH a=finalSkin[ids.x],b=finalSkin[ids.y],c=finalSkin[ids.z];
+    float3 ab=b.p-a.p,ac=c.p-a.p;
+    float3 origin=positionH.xyz+a.p+uv.x*ab+uv.y*ac;
+    float3 n=unitH(a.n+(b.n-a.n)*uv.x+(c.n-a.n)*uv.y,unitH(cross(ab,ac),a.n));
+    float3 along=dir.x*ab+dir.y*ac;
+    along=unitH(along-n*dot(n,along),unitH(ab,0));
+    float t=float(v/2)/layerH;
+    // Geometric mean of local rest length and the proportionally cut
+    // length, so the full head-hair slider also works on millimetre fibres.
+    float extent=r.extent*sqrt(physicsH.x);
+    float3 tangent,p;
+    if(r.part==2){
+        // The normal and the meridian rotate with the actual lid, including
+        // lower-lid motion. Curl away from the cornea towards the lid.
+        float sn,cs;sincos(t*r.turn,sn,cs);
+        tangent=n*cs+along*sn;
+        p=origin+(r.turn>0?(n*sn+along*(1-cs))*(extent/r.turn):n*t*extent);
+    }else{
+        // Circular arc of prescribed length. The front rows lie against
+        // the forehead, body curls alternate their lateral winding.
+        float3 bend=n;
+        if(r.part<2)bend=unitH(n+cross(n,along)*r.turn,n);
+        float angle=abs(r.turn);
+        float s0,c0,s1,c1;
+        sincos(angle*.5,s0,c0);
+        sincos(angle*(.5-t),s1,c1);
+        tangent=along*c1+bend*s1;
+        p=origin+(angle>0?(along*(s0-s1)+bend*(c1-c0))*(extent/angle):along*t*extent);
     }
-    // One stable coverage rank per render fibre, shared by both eyes.
-    // Golden-ratio permutation, independent of pixels, time and head pose.
-    o.rank=rankH(id);
-    uint rgb=visible[at+7];
-    float3 tint=pow(float3(uint3(rgb>>16,rgb>>8,rgb)&255)/255.,2.2);
-    float3 light=normalize(float3(-1.35,2.99,3.18)-p);
-    float cosine=dot(tangent,light);
-    float diffuse=sqrt(saturate(1-cosine*cosine));
-    float3 lamp=float3(1,.83,.67);
-    float3 lit=tint*(1+lamp*diffuse);
-    [branch]if(finishH.z>0){
-        // Longitudinal lobe on the hair tangent. Use the roughness range
-        // of Lara17's existing matte and polished materials.
-        float3 h=unitH(light+unitH(eyeH[eye].xyz-p,light),light);
-        float th=dot(tangent,h);
-        float rough=lerp(.71,.34,finishH.z);
-        lit+=lamp*finishH.z*pow(saturate(1-th*th),1/(rough*rough)-1);
-    }
-    o.color=float4(lit*finishH.w,saturate(width));
-    return o;
+    uint id=countsH.w+instance;
+    float diameter=control.w*sqrt(saturate(1-t*t));
+    return ribbonH(v,eye,p,tangent,diameter,id,fibreColour(id,r.dye));
 }
 float4 HairPS(RasterH f):SV_Target0{
     // A covered sample owns its real depth. Uncovered samples leave BOTH
