@@ -52,7 +52,7 @@ struct Hair02DX {
     UINT64 frameLights=0;
     BufferPtr reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
-    Pipe cull;
+    Pipe cull,orderHair;
     BufferPtr work,headMap,tissue;
     Pipe chestMotion,clipDraw,groomDraw;
     BufferPtr groomRoots,browSpans,upperLashes,rootDetails;
@@ -128,6 +128,49 @@ struct Hair02DX {
         destinations.push_back(dst);
         return dst;
     }
+    UINT drawSamples=0;
+    // The renderer waits for outstanding work before swapping sample
+    // targets. Only the graphics PSOs depend on the sample count.
+    template<class Load>
+    void setSamples(ID3D12Device10* dev,Load load,UINT views,UINT msaa){
+        if(drawSamples==msaa)return;
+        auto vs=load(L"HairVS"),ps=load(msaa==1?L"ScalpPS":L"ScalpMsaaPS");
+        graphics_internal::PresentPipeline p{};
+        p.root.data=signature.Get();p.vs.data={vs.data(),vs.size()};p.ps.data={ps.data(),ps.size()};
+        p.mask.data=UINT_MAX;p.raster.data.FillMode=D3D12_FILL_MODE_SOLID;p.raster.data.CullMode=D3D12_CULL_MODE_NONE;
+        p.raster.data.DepthClipEnable=TRUE;p.raster.data.MultisampleEnable=msaa>1;
+        p.depth.data.DepthEnable=TRUE;p.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
+        p.depth.data.DepthFunc=D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+        p.topology.data=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        p.formats.data.NumRenderTargets=1;p.formats.data.RTFormats[0]=DXGI_FORMAT_R16G16B16A16_FLOAT;
+        p.depthFormat.data=DXGI_FORMAT_D32_FLOAT;p.samples.data={msaa,0};
+        auto& b=p.blend.data.RenderTarget[0];b.BlendEnable=FALSE;
+        b.SrcBlend=b.SrcBlendAlpha=D3D12_BLEND_ONE;
+        b.DestBlend=b.DestBlendAlpha=D3D12_BLEND_ZERO;
+        b.BlendOp=b.BlendOpAlpha=D3D12_BLEND_OP_ADD;b.LogicOp=D3D12_LOGIC_OP_NOOP;
+        b.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
+        D3D12_VIEW_INSTANCE_LOCATION eyes[4]{};
+        for(UINT i=0;i<views;i++)eyes[i]={0,i};
+        p.views.data={views,eyes,D3D12_VIEW_INSTANCING_FLAG_NONE};
+        D3D12_PIPELINE_STATE_STREAM_DESC stream{sizeof p,&p};
+        if(msaa==1){
+            b.BlendEnable=TRUE;
+            b.SrcBlend=D3D12_BLEND_SRC_ALPHA;
+            b.DestBlend=b.DestBlendAlpha=D3D12_BLEND_INV_SRC_ALPHA;
+        }
+        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&draw)),"Hair02 stereo");
+        // Restore the unblended material and shader for all attached fibres.
+        b.BlendEnable=FALSE;b.SrcBlend=D3D12_BLEND_ONE;
+        b.DestBlend=b.DestBlendAlpha=D3D12_BLEND_ZERO;
+        auto groomVS=load(L"GroomVS"),groomPS=load(L"HairPS");
+        p.ps.data={groomPS.data(),groomPS.size()};
+        p.vs.data={groomVS.data(),groomVS.size()};
+        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&groomDraw)),"Hair02 attached fibres");
+        auto clipVS=load(L"ClipVS"),clipPS=load(L"ClipPS");
+        p.vs.data={clipVS.data(),clipVS.size()};p.ps.data={clipPS.data(),clipPS.size()};
+        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&clipDraw)),"Hair02 barrettes");
+        drawSamples=msaa;
+    }
     template<class Load>
     void init(ID3D12Device10* dev,ID3D12CommandQueue* q,
               Load load,UINT views,UINT msaa,unsigned slot){
@@ -201,38 +244,14 @@ struct Hair02DX {
         check(dev->CreateCommandSignature(&command,nullptr,IID_PPV_ARGS(&drawCommand)),"Hair02 indirect draw");
         variants(kernel,L"HairFinish",finishHair);
         kernel(L"HairProject",project);kernel(L"HairCull",cull);
+        kernel(L"HairOrder",orderHair);
         kernel(L"HairFaces",faces);kernel(L"HairParents",parents);variants(kernel,L"HairSolve",solve);kernel(L"FibreContacts",fibres);
         kernel(L"PredictSkin",predict);
         kernel(L"ApplyLoads",apply);
-        auto vs=load(L"HairVS"),ps=load(L"HairPS");
-        graphics_internal::PresentPipeline p{};
-        p.root.data=signature.Get();p.vs.data={vs.data(),vs.size()};p.ps.data={ps.data(),ps.size()};
-        p.mask.data=UINT_MAX;p.raster.data.FillMode=D3D12_FILL_MODE_SOLID;p.raster.data.CullMode=D3D12_CULL_MODE_NONE;
-        p.raster.data.DepthClipEnable=TRUE;p.raster.data.MultisampleEnable=msaa>1;
-        p.depth.data.DepthEnable=TRUE;p.depth.data.DepthWriteMask=D3D12_DEPTH_WRITE_MASK_ALL;
-        p.depth.data.DepthFunc=D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-        p.topology.data=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        p.formats.data.NumRenderTargets=1;p.formats.data.RTFormats[0]=DXGI_FORMAT_R16G16B16A16_FLOAT;
-        p.depthFormat.data=DXGI_FORMAT_D32_FLOAT;p.samples.data={msaa,0};
-        auto& b=p.blend.data.RenderTarget[0];b.BlendEnable=FALSE;
-        b.SrcBlend=b.SrcBlendAlpha=D3D12_BLEND_ONE;
-        b.DestBlend=b.DestBlendAlpha=D3D12_BLEND_ZERO;
-        b.BlendOp=b.BlendOpAlpha=D3D12_BLEND_OP_ADD;b.LogicOp=D3D12_LOGIC_OP_NOOP;
-        b.RenderTargetWriteMask=D3D12_COLOR_WRITE_ENABLE_ALL;
-        D3D12_VIEW_INSTANCE_LOCATION eyes[4]{};
-        for(UINT i=0;i<views;i++)eyes[i]={0,i};
-        p.views.data={views,eyes,D3D12_VIEW_INSTANCING_FLAG_NONE};
-        D3D12_PIPELINE_STATE_STREAM_DESC stream{sizeof p,&p};
-        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&draw)),"Hair02 stereo");
-        auto groomVS=load(L"GroomVS");
-        p.vs.data={groomVS.data(),groomVS.size()};
-        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&groomDraw)),"Hair02 attached fibres");
+        setSamples(dev,load,views,msaa);
         groomRoots=immutable(dev,layout->groom.roots);
         browSpans=immutable(dev,layout->groom.spans);
         upperLashes=immutable(dev,layout->groom.upper);
-        auto clipVS=load(L"ClipVS"),clipPS=load(L"ClipPS");
-        p.vs.data={clipVS.data(),clipVS.size()};p.ps.data={clipPS.data(),clipPS.size()};
-        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&clipDraw)),"Hair02 barrettes");
         const auto& clips=layout->clips;
         clipRanges=clips.ranges;
         clipPaths=immutable(dev,clips.paths);
@@ -284,8 +303,12 @@ struct Hair02DX {
         // consumed directly by ExecuteIndirect as a draw argument.
         static_assert(sizeof(D3D12_DRAW_ARGUMENTS)==sizeof(XMUINT4));
         constexpr UINT64 drawStride=4*sizeof(XMUINT4);
-        drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*drawStride+
-                          layout->hair.guides.size()*maxPoints*2*sizeof(XMUINT4));
+        const UINT64 rootCount=layout->hair.roots.size(),guideCount=layout->hair.guides.size();
+        // Match guideAt, masksAt and orderAt in hair02.hlsl. Allocate for
+        // either sample mode so a live mode change never resets simulation.
+        const UINT64 orderSlots=2*guideCount+rootCount/64+1+rootCount;
+        drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+rootCount*drawStride+
+                          (guideCount*maxPoints*2+orderSlots)*sizeof(XMUINT4));
         work=writable(12ull*layout->hair.guides.size()*maxPoints);
         motion=writable(layout->hair.guides.size()*maxPoints*48ull);
         contacts=writable(eventCount*sizeof(UINT));
@@ -660,7 +683,11 @@ struct Hair02DX {
         if constexpr(Y)l->SetComputeRootUnorderedAccessView(24,addr(drawList));
         l->SetComputeRootShaderResourceView(1,frameLights);
         bindSrv(8,rootDetails);
-        dispatch("HairCull",cull,data.counts.z);
+        dispatch("HairCull",cull,data.counts.z,drawSamples);
+        if(drawSamples==1){
+            order(l,drawList.Get());
+            dispatch("HairOrder",orderHair,1);
+        }
         stamp(l,slot,8);
         if constexpr(Y){
             copyCapture(l,slot);
@@ -695,6 +722,8 @@ struct Hair02DX {
         l->SetGraphicsRootShaderResourceView(25,addr(drawList));
         l->SetGraphicsRootShaderResourceView(6,addr(motion));
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        const unsigned coverage[2]={drawSamples,0};
+        l->SetGraphicsRoot32BitConstants(23,2,coverage,0);
         l->ExecuteIndirect(drawCommand.Get(),1,drawList.Get(),0,nullptr,0);
         transition(l,drawList.Get(),readList,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         // Fixed curves share the final skin and the stereo hair PS. No

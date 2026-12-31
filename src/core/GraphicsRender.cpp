@@ -1394,6 +1394,9 @@ float Halton(uint32_t index,uint32_t base){
                     hair02=std::make_shared<Hair02DX>();
                     hair02->init(device.Get(),direct.queue.Get(),[this](const wchar_t* id){return Shader(id);},
                                  viewCount,MsaaSamples,frameSlot);
+                }else if(hair02->drawSamples!=MsaaSamples){
+                    hair02->setSamples(device.Get(),[this](const wchar_t* id){return Shader(id);},
+                                       viewCount,MsaaSamples);
                 }
                 simulateLara=hair02->prepare(f,meshes,xr,frameSlot);
             }

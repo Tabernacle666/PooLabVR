@@ -149,6 +149,14 @@ HairCull utilise la population dessinable avant toute sélection selon les yeux,
 
 La lumière directe et la lumière rediffusée partagent la même énergie. La somme géométrique des retours teintés est une approximation locale inspirée de la distinction entre transmission et diffusion de [Zinke et al.](https://www.cemyuksel.com/research/dualscattering/dualscattering.pdf). Elle ne reproduit ni le traçage de leurs rayons ni leur modèle angulaire complet. La visibilité et le profil de la pince partagent les deux blocs de 16 octets par nœud. Les quatre blocs de 16 octets par racine contiennent le dessin et les attributs individuels. Ces tailles décrivent les tampons GPU et ne préjugent pas des performances.
 
+### Couverture stéréo des cheveux
+
+La sélection tient compte du plus grand étirement de la projection dans chaque vue et du même rang par fibre dans les deux yeux. Le filtre remplace le saut au seuil par une transition symétrique bornée par la diagonale du pixel. La largeur moyenne attendue reste celle du ruban. Le rang ne dépend ni du temps ni du numéro du pixel.
+
+En 1×, le principe des [lignes préfiltrées de Chan et Durand](https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-22-fast-prefiltered-lines) est adapté avec un filtre boîte transversal calculé analytiquement. La couverture non nulle mélange la couleur avec la scène et écrit la profondeur du ruban. L'ordre variable des vagues GPU rendrait le mélange instable. HairCull conserve donc deux masques par groupe de 64 racines. HairOrder calcule les sommes préfixes par guide et écrit les indices visibles dans l'ordre permanent des racines. Ce coût est inclus entre les horodatages 7 et 8. Les fibres translucides ne sont pas triées par distance. Un bord qui écrit sa profondeur peut encore masquer une fibre plus lointaine.
+
+En MSAA 4×, [SV_Coverage](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-semantics) limite le masque tourné par fibre aux échantillons réellement touchés. La couleur et la profondeur des autres échantillons restent intactes. HairOrder est inutile dans ce mode. Changer de mode recrée uniquement les états graphiques associés aux cheveux sans réinitialiser les guides. La pilosité fixe conserve son shader et sa couverture d'origine. La stabilité en mouvement, le coût GPU et les 72 Hz restent à vérifier en VR avec les réglages du créateur.
+
 ## Réglages de la fibre en direct
 
 La longueur affichée correspond à la référence front–pointe. Les 17 positions gardent les deux extrémités historiques et la coupe initiale de 50,56 cm. Le pas est de 5 cm depuis cette coupe. Les deux derniers pas sont raccourcis à 3,70 cm pour atteindre exactement 11,87 et 89,26 cm. Les différences de longueur entre les racines restent proportionnelles.

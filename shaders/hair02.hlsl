@@ -1367,9 +1367,13 @@ float boundH(float3 p,float radius,float halfDiameter,uint eye){
     if(wMin<=0)return 1;
     float3 dx=m._m00_m10_m20-w*(clipPos.x/clipPos.w);
     float3 dy=m._m01_m11_m21-w*(clipPos.y/clipPos.w);
-    float2 axes=extentH.xy*float2(length(dx),length(dy));
+    // Largest singular value of the 2 x 3 pixel Jacobian. The old
+    // Frobenius norm included both axes even for an isotropic view.
+    dx*=extentH.x;dy*=extentH.y;
+    float a=dot(dx,dx),b=dot(dy,dy),c=dot(dx,dy);
+    float major=sqrt(.5*(a+b+length(float2(a-b,2*c))));
     // ||J(p+d)|| <= ||J(p)|| * w(p)/wMin before the final divide.
-    return length(axes)*(halfDiameter/wMin)*(clipPos.w/wMin);
+    return major*(halfDiameter/wMin)*(clipPos.w/wMin);
 }
 // Points outside a convex surface can still form a chord through it.
 // Use the two already computed supporting planes. The combination
@@ -1663,6 +1667,14 @@ void storeScalpLight(uint guide,uint j,uint count,float3 p,float2 section){
     drawList[at]=uint4(asuint(l),f32tof16(direct)|(f32tof16(transmission)<<16));
     drawList[at+1]=uint4(asuint(flux),f32tof16(section.x)|(f32tof16(section.y)<<16));
 }
+// Blending needs repeatable submission order at 1x. Store one header per
+// guide, two 32-bit masks per 64 roots and a compact list of drawing slots.
+// Each guide starts on its own mask boundary even for sparse populations.
+uint guideAt(uint g){return lightAt(countsH.z*HAIR_POINTS)+g;}
+uint masksAt(uint g,uint start){return guideAt(countsH.z+g)+start/64;}
+uint orderAt(uint dst){return masksAt(countsH.z,countsH.w)+1+dst;}
+groupshared uint selectedMask[2];
+groupshared uint selectedCount;
 [numthreads(64,1,1)]
 void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     uint4 range=population[countsH.z+countsH.w+guide];
@@ -1670,8 +1682,13 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     bool sparse=fabricH.x==0;
     uint index=guide*HAIR_POINTS+lane;
     float3 origin=storeH[guide*HAIR_POINTS].p;
-    if(!count)return;
+    bool ordered=layerH==1;
+    if(!count){
+        if(ordered&&!lane)drawList[guideAt(guide)]=0;
+        return;
+    }
     if(!lane){
+        selectedCount=0;selectedMask[0]=selectedMask[1]=0;
         radiusBits=0;coverageBits=0;
         // Nominal width before individual grain and longitudinal modulation.
         ribbonWidth=rootsH[population[countsH.z+range.w].x].diameter*gaugeScale;
@@ -1714,18 +1731,32 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         if(WaveIsFirstLane())InterlockedMax(coverageBits,coverageMax);
     }
     GroupMemoryBarrierWithGroupSync();
-    for(uint j=lane;j<count;j+=64){
-        uint4 item=population[countsH.z+range.w+j*(sparse?2:1)];
+    for(uint block=0;block<count;block+=64){
+        uint j=block+lane;
+        uint4 item=population[countsH.z+range.w+min(j,count-1)*(sparse?2:1)];
         uint id=item.x;
-        // A triangle interpolates three endpoint widths. If none reaches
-        // this rank in any view the pixel shader would discard every sample.
-        bool keep=rankH(id)<=asfloat(coverageBits);
-        uint survivors=WaveActiveCountBits(keep),base=0;
-        if(WaveIsFirstLane()&&survivors){
-            InterlockedAdd(drawList[0].y,survivors,base);
-            if(recordEvents)InterlockedMax(eventsH[14],base+survivors);
+        // The filtered rank extends at most to the diagonal of a pixel.
+        // Keep the whole transition band for either eye, including tips.
+        bool keep=j<count&&rankH(id)<=sqrt(2.)*asfloat(coverageBits);
+        uint dst=range.w+j;
+        if(ordered){
+            if(keep)InterlockedOr(selectedMask[lane/32],1u<<(lane%32));
+            GroupMemoryBarrierWithGroupSync();
+            if(!lane){
+                uint2 bits=uint2(selectedMask[0],selectedMask[1]);
+                drawList[masksAt(guide,range.w)+block/64]=uint4(bits,0,0);
+                selectedCount+=countbits(bits.x)+countbits(bits.y);
+                selectedMask[0]=selectedMask[1]=0;
+            }
+            GroupMemoryBarrierWithGroupSync();
+        }else{
+            uint survivors=WaveActiveCountBits(keep),base=0;
+            if(WaveIsFirstLane()&&survivors){
+                InterlockedAdd(drawList[0].y,survivors,base);
+                if(recordEvents)InterlockedMax(eventsH[14],base+survivors);
+            }
+            dst=WaveReadLaneFirst(base)+WavePrefixCountBits(keep);
         }
-        uint dst=WaveReadLaneFirst(base)+WavePrefixCountBits(keep);
         if(keep){
             // After ApplyLoads the UAV contains the final rendered skin.
             // Reconstruct once for both eyes and all ribbon vertices.
@@ -1749,9 +1780,58 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
                                  asuint(detail.x));
         }
     }
+    if(ordered&&!lane)drawList[guideAt(guide)]=uint4(selectedCount,range.w,count,0);
 }
-struct RasterH {float4 pos:SV_Position;float4 color:COLOR0;nointerpolation float rank:TEXCOORD0;};
-RasterH projectRibbon(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id){
+// A single group performs an exclusive scan over the small guide directory.
+// 1024 is D3D12's thread-group capacity, not a cap on the number of guides.
+// The stable list contains indices only. No vertex or light data is copied.
+#define ORDER_THREADS 1024
+groupshared uint prefixH[2][ORDER_THREADS];
+[numthreads(ORDER_THREADS,1,1)]
+void HairOrder(uint lane:SV_GroupIndex){
+    uint start=0;
+    for(uint groupStart=0;groupStart<countsH.z;groupStart+=ORDER_THREADS){
+        uint g=groupStart+lane;
+        uint4 entry=0;
+        if(g<countsH.z)entry=drawList[guideAt(g)];
+        uint bank=0,sum=entry.x;
+        prefixH[bank][lane]=sum;
+        GroupMemoryBarrierWithGroupSync();
+        [unroll]for(uint stride=1;stride<ORDER_THREADS;stride*=2){
+            if(lane>=stride)sum+=prefixH[bank][lane-stride];
+            bank^=1;
+            prefixH[bank][lane]=sum;
+            GroupMemoryBarrierWithGroupSync();
+        }
+        uint dst=start+sum-entry.x;
+        start+=prefixH[bank][ORDER_THREADS-1];
+        GroupMemoryBarrierWithGroupSync();
+        for(uint block=0;block<entry.z;block+=64){
+            uint2 bits=drawList[masksAt(g,entry.y)+block/64].xy;
+            [unroll]for(uint k=0;k<2;k++){
+                uint mask=bits[k];
+                while(mask){
+                    uint j=block+32*k+firstbitlow(mask);
+                    drawList[orderAt(dst++)]=uint4(visibleAt(entry.y+j),0,0,0);
+                    mask&=mask-1;
+                }
+            }
+        }
+    }
+    if(!lane){
+        drawList[0].y=start;
+        if(recordEvents)eventsH[14]=start;
+    }
+}
+#undef ORDER_THREADS
+struct RasterH {
+    float4 pos:SV_Position;
+    float4 color:COLOR0;
+    nointerpolation float rank:TEXCOORD0;
+    noperspective float2 edge:TEXCOORD1;
+    nointerpolation uint rotation:TEXCOORD2;
+};
+RasterH projectRibbon(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,bool scalp){
     RasterH o=(RasterH)0;
     float3 side=unitH(cross(tangent,eyeH[eye].xyz-p),float3(1,0,0));
     float4 center=mul(float4(p,1),vpH[eye]);
@@ -1763,17 +1843,27 @@ RasterH projectRibbon(uint v,uint eye,float3 p,float3 tangent,float diameter,uin
     if(center.w>0){
         float2 delta=edge.xy-center.xy*(edge.w/center.w);
         width=length(delta*extentH.xy)/center.w;
-        if(width>0)o.pos.xy+=delta*((v&1)?1.:-1.)/saturate(width);
+        if(width>0){
+            float signSide=(v&1)?1.:-1.;
+            if(scalp){
+                // In single-sample mode the pixel footprint reaches half
+                // a pixel past each edge. MSAA supplies its own edge mask.
+                float support=max(width,1.)+float(layerH==1);
+                o.pos.xy+=delta*(signSide*support/width);
+                o.edge=float2(signSide,1)*(.5*support);
+            }else o.pos.xy+=delta*signSide/saturate(width);
+        }
     }
     // One stable coverage rank per render fibre, shared by both eyes.
     // Golden-ratio permutation, independent of pixels, time and head pose.
     o.rank=rankH(id);
+    if(scalp)o.rotation=(id>>2)&3;
     o.color.a=saturate(width);
     return o;
 }
 // Fixed facial and body fibres keep their original material.
 RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,float3 tint){
-    RasterH o=projectRibbon(v,eye,p,tangent,diameter,id);
+    RasterH o=projectRibbon(v,eye,p,tangent,diameter,id,false);
     float3 light=normalize(float3(-1.35,2.99,3.18)-p);
     float cosine=dot(tangent,light);
     float diffuse=sqrt(saturate(1-cosine*cosine));
@@ -1832,6 +1922,7 @@ float3 scalpLighting(uint i,float3 t,float3 view,float3 tint,float rough){
 }
 RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
     uint at=visibleAt(instance);
+    [branch]if(layerH==1)at=visible[orderAt(instance)].x;
     uint4 root=visible[at],colour=visible[at+2];
     uint4 shape=visible[at+1];
     uint j=v/2,idx=root.x+j;
@@ -1886,7 +1977,7 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     uint before=uint(j>0),after=uint(j+1<HAIR_POINTS);
     float3 axis=stateH[idx+after].p-stateH[idx-before].p;
     float3 tangent=unitH(axis+(before+after)*tangentDelta,float3(0,-1,0));
-    RasterH o=projectRibbon(v,eye,p,tangent,diameter,colour.x);
+    RasterH o=projectRibbon(v,eye,p,tangent,diameter,colour.x,true);
     float3 view=unitH(eyeH[eye].xyz-p,float3(0,0,1));
     o.color.rgb=scalpLighting(idx,tangent,view,asfloat(colour.yzw),grain.z);
     return o;
@@ -1953,6 +2044,32 @@ RasterH GroomVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewI
     uint id=countsH.w+instance;
     float diameter=control.w*sqrt(saturate(1-t*t));
     return ribbonH(v,eye,p,tangent,diameter,id,fibreColour(id,r.dye));
+}
+// Symmetric integration of the binary rank over a band from the side
+// to the diagonal of a square pixel. Its mean over all ranks is coverage.
+// Never use the pixel, eye or frame number to select a different hair.
+float filteredRank(float coverage,float rank){
+    float w=saturate(coverage);
+    float band=min((sqrt(2.)-1)*w,1-w);
+    if(band<=0)return w;
+    return saturate(.5+(w-rank)/(2*band));
+}
+float4 ScalpPS(RasterH f):SV_Target0{
+    // Box-filter the one-pixel-or-wider strip across its projected normal.
+    // Only positive coverage can modify the existing scene and its depth.
+    float footprint=saturate(f.edge.y-abs(f.edge.x));
+    float alpha=filteredRank(f.color.a*footprint,f.rank);
+    if(alpha<=0)discard;
+    return float4(f.color.rgb,alpha);
+}
+float4 ScalpMsaaPS(RasterH f,uint raster:SV_Coverage,out uint mask:SV_Coverage):SV_Target0{
+    // OASIS supports 1x and 4x. Intersect the rotated per-strand mask with
+    // the triangle samples. Accepted samples retain actual reverse-Z depth.
+    float alpha=filteredRank(f.color.a,f.rank);
+    uint samples=uint(round(4*alpha));
+    uint bits=(1u<<samples)-1u;
+    mask=raster&((bits<<f.rotation)|(bits>>(4-f.rotation)));
+    return float4(f.color.rgb,1);
 }
 float4 HairPS(RasterH f):SV_Target0{
     // A covered sample owns its real depth. Uncovered samples leave BOTH
