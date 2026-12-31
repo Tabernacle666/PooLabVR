@@ -25,7 +25,7 @@ StructuredBuffer<uint> batches:register(t8);
 StructuredBuffer<Patch> patches:register(t9);
 StructuredBuffer<uint> adjacency:register(t10);
 StructuredBuffer<uint4> population:register(t11);
-struct ClothFace {uint3 ids;uint draw,rim;float plies;uint part,row;};
+struct ClothFace {uint3 ids;uint draw,surface;float plies;uint part,row;};
 StructuredBuffer<ClothFace> clothFaces:register(t12);
 RWStructuredBuffer<BoxH> boxH:register(u0);
 RWStructuredBuffer<TriH> triH:register(u1);
@@ -284,9 +284,11 @@ void HairFaces(uint k:SV_DispatchThreadID){
     BoxH b;b.lo=3.402823466e+38F;b.hi=-b.lo;
     if(k<(textile?clothTree.y:countsH.y)){
         uint4 src;
+        bool rounded=false;
         if(textile){
             ClothFace face=clothFaces[k];
             src=uint4(face.ids,5);
+            rounded=(face.surface&8u)!=0;
             if(failure[face.part]>0&&!clothTree.z&&!broken(face.draw)){
                 // Material axes of the rest pattern. Evaluate only after
                 // contact resolution, never on the donning envelope.
@@ -313,7 +315,13 @@ void HairFaces(uint k:SV_DispatchThreadID){
             t.oldB.xyz=priorH(src.y,s,t.b.xyz,old.b.xyz);
             t.oldC.xyz=priorH(src.z,s,t.c.xyz,old.c.xyz);
             float pad=0;
-            if(textile)pad=max(cloth[src.x].radius,max(cloth[src.y].radius,cloth[src.z].radius));
+            if(textile){
+                float3 r=float3(cloth[src.x].radius,cloth[src.y].radius,cloth[src.z].radius);
+                pad=max(r.x,max(r.y,r.z));
+                // The bound encloses the thickest corner. Keep the actual
+                // calipers with this snapshot for a contact on a folded edge.
+                if(rounded){t.oldA.w=r.x;t.oldB.w=r.y;t.oldC.w=r.z;}
+            }
             t.b.w=pad;
             triH[index]=t;
             b.lo.xyz=min(min(t.a.xyz,min(t.b.xyz,t.c.xyz)),min(t.oldA.xyz,min(t.oldB.xyz,t.oldC.xyz)))-pad;
@@ -444,11 +452,23 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
                float radius,float2 time,uint self,uint leaf){
     uint part=src.w;
     bool pair=part==5&&self!=~0u;
+    uint opposite=3;
     if(pair){
         if(any(src.xyz==self))return;
-        // Exclude the one-ring: a folded binding must not repel its own seam.
-        [loop]for(uint j=adjacency[self];j<adjacency[self+1];j+=3)
-            if(any(src.xyz==adjacency[j])||any(src.xyz==adjacency[j+1]))return;
+        // A sewn point cannot collide with itself. Across an actual hinge
+        // only the portion folded over the opposing face can make contact.
+        bool adjacent=false;
+        [loop]for(uint j=adjacency[self];j<adjacency[self+1];j+=3){
+            bool3 left=src.xyz==adjacency[j],right=src.xyz==adjacency[j+1];
+            if(!any(left)&&!any(right))continue;
+            if(t.oldA.w==0)return; // original cuts exclude the whole ring
+            adjacent=true;
+            if(any(left)&&any(right)){
+                opposite=!(left.x||right.x)?0:!(left.y||right.y)?1:2;
+                break;
+            }
+        }
+        if(adjacent&&opposite==3)return;
     }
     float3 a=lerp(t.oldA.xyz,t.a.xyz,time.y),b=lerp(t.oldB.xyz,t.b.xyz,time.y),c=lerp(t.oldC.xyz,t.c.xyz,time.y);
     float3 u=lerp(t.oldA.xyz,t.a.xyz,time.x),v=lerp(t.oldB.xyz,t.b.xyz,time.x),w=lerp(t.oldC.xyz,t.c.xyz,time.x);
@@ -474,6 +494,11 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
     if(depth<=-margin)return;
     // Closest surface point, or a crossing of a moving face during the step.
     float3 bc=crossed?crossing:barycentric(x,a,b,c,N);
+    // A point on its own side of the hinge has not folded over, even
+    // if an obtuse corner makes a non-shared edge the nearest feature.
+    if(opposite<3){
+        if(bc[opposite]<=0)return;
+    }
     if(any(bc<0)){
         float3 probe=from;
         float side=dot(probe-a,n);
@@ -494,6 +519,18 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
             if(depth<=-margin)return;
             n=unitH(diff,n);
         }
+    }
+    // With zero weight across the hinge, the closest point belongs
+    // to the shared seam itself. There is no second thickness there.
+    if(opposite<3){
+        if(bc[opposite]<=0)return;
+    }
+    if(pair&&t.oldA.w>0){
+        // Radius of the querying point plus that of the opposing sheet
+        // at the material contact. A thicker seam cannot inflate a full face.
+        float facing=dot(bc,float3(t.oldA.w,t.oldB.w,t.oldC.w));
+        depth-=t.b.w-facing;
+        if(depth<=0)return;
     }
     if(old<0&&dist< -gap&&dot(from-a,n)<0&&dist< -gap-margin)return;
     if(hit.depth>=depth)return;

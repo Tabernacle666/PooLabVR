@@ -1027,17 +1027,46 @@ void TextileNormals(uint i:SV_DispatchThreadID){
 void TextileSurface(uint i:SV_DispatchThreadID){
     if(i>=clothTree.y)return;
     ClothFace f=clothFaces[i];
-    uint start=fabricH.x+f.draw*6;
+    uint start=fabricH.x+(f.surface>>4);
+    uint rim=f.surface&7u;
+    bool rounded=(f.surface&8u)!=0;
     bool hole=broken(f.draw);
     [unroll]for(uint k=0;k<3;k++){
         uint a=hole?f.ids.x:f.ids[k];
         float3 p=cloth[a].p-positionH.xyz,n=cloth[a].old;
-        float3 halfWall=n*cloth[a].radius;
+        // The solver's caliper is in metres. Neither screen coverage nor
+        // in-plane strain can change the distance between these two skins.
+        float3 halfWall=hole?0:n*cloth[a].radius;
         skinH[start+k].p=p+halfWall;
         skinH[start+k].n=n;
         skinH[start+k+3].p=p-halfWall;
         skinH[start+k+3].n=-n;
     }
+    if(rounded&&rim){
+        uint rail=start+6;
+        [loop]for(uint k=0;k<3;k++)if(rim&(1u<<k)){
+            [unroll]for(uint end=0;end<2;end++){
+                uint a=f.ids[(k+end)%3];
+                uint strip=2*(fabricH.y+1+a);
+                float3 p=cloth[a].p,n=cloth[a].old;
+                float3 before=p-cloth[adjacency[strip]].p;
+                float3 after=cloth[adjacency[strip+1]].p-p;
+                float3 tangent=unitH(before,0)+unitH(after,0);
+                float3 axis=abs(n.x)<abs(n.y)?float3(1,0,0):float3(0,1,0);
+                float3 side=unitH(cross(tangent,n),unitH(cross(axis,n),0));
+                // The two half-angle directions and equator lie on the
+                // same circular section as the collision envelope.
+                float3 dirs[3]={unitH(side+n,side),side,unitH(side-n,side)};
+                [unroll]for(uint j=0;j<3;j++){
+                    uint dst=rail+2*j+end;
+                    float3 center=hole?cloth[f.ids.x].p:p;
+                    skinH[dst].p=center-positionH.xyz+(hole?0:dirs[j]*cloth[a].radius);
+                    skinH[dst].n=dirs[j];
+                }
+            }
+            rail+=6;
+        }
+    }
     if(hole)InterlockedAdd(eventsH[13],1);
-    else InterlockedAdd(eventsH[12],2+2*countbits(f.rim));
+    else InterlockedAdd(eventsH[12],2+(rounded?8:2)*countbits(rim));
 }

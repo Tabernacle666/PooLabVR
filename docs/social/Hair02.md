@@ -9,7 +9,7 @@ Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | 66 598, 73 384 ou 80 170 fibres, mêmes guides | Court, référence ou long. La coupe conserve la direction brossée |
-| Tenue et souffle | Brume, Galbe, Riviera, Opale, Minuit, Tennis et Noël (au départ) | Silence et dix profils audio. **Profil 2 au départ** |
+| Tenue et souffle | Brume, Galbe, Brume HD et Galbe HD (au départ) | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -82,15 +82,22 @@ Chaque cran correspond à une coupe physique. La seconde colonne compte la membr
 |---|---:|---:|---|
 | Brume | 2 552 | 5 736 | Brassière souple en maille et culotte |
 | Galbe | 4 816 | 10 376 | Bonnets moulés à trois couches, pont, dos et bretelles extensibles |
-| Riviera | 2 352 | 5 160 | Camisole et short en denim, bassin de 29 pouces, grille de coupe du short au pouce |
-| Opale | 5 032 | 10 480 | Robe cocktail fermée |
-| Minuit | 6 936 | 14 412 | Robe longue évasée, fente de 22 pouces avec deux bords libres |
-| Tennis | 11 216 | 23 456 | Débardeur ivoire, jupe verte à 20 plis et short intérieur indépendant |
-| Noël | 5 568 | 11 776 | Caraco court à décolleté en V, short taille haute, maille brossée à flocons |
+| Brume HD | 10 208 | 25 472 | Maille souple, bretelles et bords arrondis |
+| Galbe HD | 19 264 | 44 480 | Bonnets moulés, bretelles doubles et bords arrondis |
 
-La ceinture de Tennis mesure 1,5 pouce de large. Son ruban au repos de 35,56 cm pour un tour de taille de 37,78 cm donne la réduction commune. Les culottes Brume, Opale et Minuit gardent 4 pouces de hauteur et celle de Galbe 5 pouces. La hauteur du patron détermine la couverture. La ligne de port se trouve sur le versant supérieur des hanches, au niveau du tour prévu par le patron, entre le bassin et la taille. Les ouvertures remontent sur les côtés pour garder la longueur de couture d’origine. La maille `stretch` utilise les propriétés de la maille côtelée sans assouplissement lié à la hauteur du patron.
+Les deux versions HD divisent chaque intervalle du patron en deux dans chaque direction. Les deux bandes de la bretelle partagent une rangée centrale. Les longueurs sur papier restent de 12 pouces pour Brume et de 11 pouces pour Galbe. La hauteur de la culotte reste de 4 pouces pour Brume et de 5 pouces pour Galbe. Le tour prévu situe la ceinture sur le versant supérieur des hanches.
 
-Les bretelles mesurent 12 pouces sur le patron Brume, 11 sur Galbe, 10 sur Riviera et Tennis. Pour Noël, le trajet du milieu de la bretelle passe par l’épaule entre les deux points de couture. Chaque bande de tissu est taillée avec son axe longitudinal V dans le sens de la longueur.
+#### Épaisseur et plis
+
+La coque a une surface médiane mobile et deux faces séparées par l’épaisseur du patron. Les bretelles ont une épaisseur nominale de 0,65 mm pour Brume et de 1,10 mm pour Galbe. Les trois épaisseurs du bonnet moulé totalisent 1,65 mm. Un sommet partagé conserve le rayon de la pile la plus épaisse qui arrive à la couture. Ce rayon reste fixe en mètres pendant la simulation. La projection peut occuper moins d’un pixel selon la distance et l’angle de vue.
+
+Sur les deux versions HD, quatre facettes ferment chaque tranche en demi-cercle. Le rendu suit la position résolue et le rayon de contact du sommet. Le volume total peut varier avec la surface du tissu. Le modèle ne simule pas un solide tétraédrique.
+
+Le volume de recherche englobe le coin le plus épais. Pour un contact entre plis HD, le solveur additionne le rayon du point et le rayon interpolé là où il touche le triangle opposé. Deux triangles cousus le long d’une arête peuvent entrer en contact lorsque le sommet opposé se replie au-delà de cette arête. La couture commune reste exclue. Aucun ressort ni déplacement après résolution ne vient ouvrir le pli. Une détection sommet-face peut encore manquer un croisement entre deux arêtes.
+
+Le [modèle de Wang, O’Brien et Ramamoorthi, section 3.2](https://graphics.berkeley.edu/papers/Wang-DDE-2011-08/Wang-DDE-2011-08.pdf) décrit la flexion selon la courbure et l’orientation. Les [tableaux de paramètres](https://jamesobrien.com/papers/Wang-DDE-2011-08/material_parameters.pdf) donnent cinq coefficients par direction pour Ivory Rib Knit et White Swim Solid. OASIS conserve le premier coefficient par direction et la loi de flexion existante. Aucun rayon minimal de pli n’est déduit de ces données.
+
+Quand les coutures dépassent la mémoire partagée d’un groupe GPU, le chargement les répartit par composantes sans sommet commun dans la même passe. Chaque contrainte conserve ses points et sa couleur.
 
 #### Allongements de travail
 
@@ -100,24 +107,18 @@ Les valeurs sont des références de confection de tissus comparables. Les épro
 |---|---:|---:|---|
 | Maille et maille des culottes | 100 % | 20 % | [Gala Fabrics, côte 2×2 coton 95 %, élasthanne 5 %](https://www.galafabrics.com/shop/fabrics/fashion/cotton-fabrics/cotton-rib-knit-2x2-white/) |
 | Maille de bain | 50,80 % | 58,24 % | [Materials 15, 6512, tableau 5](https://doi.org/10.3390/ma15196512), limite élastique WE14 |
-| Denim | 15,30 % | 11,40 % | [Ancutiene et coll., tableau 2](https://nopr.niscair.res.in/bitstream/123456789/42064/1/IJFTR%2042%282%29%20175-182.pdf), extension EMT du denim M1 à la charge d’essai |
-| Satin | 10 % | 0 % | [Yardblox B002303](https://www.yardblox.com/products/solid-stretch-polyester-satin-b002303), satin extensible en largeur |
 
 Le [tableau III du devis canadien W8486-207133](https://buyandsell.gc.ca/cds/public/2021/03/02/f2c64939fbad69a784cc14b976339e88/ABES.PROD.PW__PR.B770.F79785.ATTA1.PDF) donne 125 % d’allongement nominal du ruban. Un ruban cousu et son fourreau partagent la plus petite des deux limites. Le module sécant du ruban provient de la borne basse de [Balaji Super Spandex](https://www.narrowfabrics.co.in/faqpage.html), 240 grammes-force par centimètre de largeur à 50 % d’allongement, soit 470,72 N/m. Il agit une seule fois, quel que soit le nombre de plis. `elasticTapeCompliance` règle sa souplesse.
 
-`dress.py` conserve le patron de référence et ajoute la longueur manquante dans chaque direction quand le trajet d’enfilage l’exige. La coque moulée reprend la forme ajustée. Le fichier XPD4 conserve le module de ruban, les deux allongements et les coordonnées du motif dans le repère des panneaux. Les bretelles utilisent leur propre longueur de tissu. Les débardeurs et le caraco gardent un ourlet double sans ruban. Les soutiens et les ceintures ont un élastique.
+`dress.py` conserve le patron de référence et ajoute la longueur manquante dans chaque direction quand le trajet d’enfilage l’exige. La coque moulée reprend la forme ajustée. Le fichier XPD4 conserve le module de ruban, les deux allongements et les coordonnées du motif dans le repère des panneaux. Les bretelles utilisent leur propre longueur de tissu. La bande sous la poitrine et la ceinture ont un élastique.
 
 Auparavant, les contacts pouvaient encore allonger les bretelles après le calcul de leur limite. Le relevé CPU de dix secondes de la version `3042bda` donnait 41,5 et 44,9 cm pour une cible de 33,1 cm. Ces chiffres précèdent la nouvelle résolution.
 
 Dans `TextileYarn`, les positions proposées par les contacts servent à résoudre les deux bornes d’allongement par couche cousue. Le chargement conserve les groupes de triangles sans sommet commun, y compris ceux qui traversent les frontières de tuiles. Cette décomposition reprend le [Gauss-Seidel par coloration de graphe](https://matthias-research.github.io/pages/publications/PBDTutorial2017-CourseNotes.pdf). Chaque traction se répartit selon la masse inverse. Les coins déplacés réévaluent la pression et le frottement sur les plans déjà trouvés. La vitesse et la réaction transmise à la peau sont calculées après la dernière traction. Les parcours alternés cessent quand le déplacement maximal tombe sous le rayon de contact ou ne baisse plus à cette résolution. Des écarts restent possibles si des appuis bloquent la traction. Aucun temps ne s’écoule pendant la résolution.
 
-Les repères d’enfilage excluent les triangles des bras et des mains. Les plis démarrent dans l’espace libre entre le tronc et les bras. Les bretelles partent au-dessus de l’épaule. Le contact d’une main extérieure peut ensuite repousser une face vers l’intérieur, tandis qu’une hanche la pousse vers l’extérieur.
+À la fabrication, `dress.py` coupe les triangles du corps au niveau de chaque bande. Le périmètre de l’enveloppe convexe exclut les bras. Le rapport entre le ruban de référence de 35,56 cm et la taille naturelle de Lara donne la réduction commune des bandes et ceintures au repos. Les bretelles suivent l’épaule lors de l’enfilage. Les contacts et les tensions déterminent ensuite leur maintien.
 
-Les deux robes gardent huit panneaux, une taille plus cintrée et moins d’ampleur au bas. La grille passe du demi-pouce au pouce sous la taille en conservant les bords de l’ourlet et la pointe de la fente. La robe seule compte 4 032 triangles pour Opale et 5 936 pour Minuit.
-
-À la fabrication, `dress.py` coupe les triangles du corps au niveau de chaque bande. Le périmètre de l’enveloppe convexe exclut les bras. Le rapport entre le ruban Tennis de 35,56 cm et la taille naturelle de Lara (environ 37,78 cm) donne la réduction commune des bandes et ceintures au repos. Les plis de jupe, les bonnets et les panneaux des robes gardent leurs coupes. Le pyjama Noël utilise aussi les sections du buste, des hanches et du bassin, la distance taille-entrejambe et le trajet des bretelles sur les épaules. Les motifs sont calculés au chargement. Après la pose, la gravité, les tensions et les contacts agissent librement. Le canal 23 du squelette répartit le mouvement de la poitrine sur la peau, indépendamment de la tenue. Le maintien obtenu et les traversées en mouvement restent à évaluer en VR.
-
-La membrane utilise les déformations par triangle de [Baraff et Witkin](https://publications.ri.cmu.edu/large-steps-in-cloth-simulation) avec [XPBD](https://mmacklin.com/xpbd.pdf) sur GPU. Les groupes de calcul partagent les particules de couture. Les coefficients de [Wang et coll.](https://graphics.berkeley.edu/papers/Wang-DDE-2011-08/material_parameters.pdf) servent de substituts. Les épaisseurs de patron par couche sont de 0,65 mm pour la maille, 0,55 pour les bonnets, 1,12 pour le denim et 0,30 pour le satin. La coque a deux faces et des tranches. Les contacts utilisent sa demi-épaisseur. Les contacts sommet-face ne garantissent pas l’absence de traversée entre deux instants.
+La membrane utilise les déformations par triangle de [Baraff et Witkin](https://publications.ri.cmu.edu/large-steps-in-cloth-simulation) avec [XPBD](https://mmacklin.com/xpbd.pdf) sur GPU. Les groupes de calcul partagent les particules de couture. Les épaisseurs par couche sont des spécifications du patron de 0,65 mm pour la maille côtelée et de 0,55 mm pour la maille de bain.
 
 Dans `art/social/Lara17.materials.json`, le multiplicateur global `compliance` se combine par produit avec celui de chaque matière. Une valeur supérieure à 1 assouplit la membrane. Les coques moulées gardent leur forme au repos. `breakWorkJm2` définit le travail de traction par unité de surface qui retire un triangle. La valeur nulle désactive la rupture en attendant son étalonnage. L’ancien Sport correspond au ressenti de la pellicule alimentaire. L’ordre perçu et les anciens seuils sont conservés dans `tearReference`.
 

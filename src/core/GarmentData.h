@@ -126,7 +126,32 @@ inline void tileRows(Outfit& o){
                 shared|=!local;
             }
         }
-        if(shared)joins.push_back(std::move(join));
+        if(!shared)continue;
+        // A seam can exceed thread-group storage while its independent
+        // components fit. Never put the same point in concurrent groups.
+        std::vector<unsigned> parent(n),used(n);
+        for(unsigned i=0;i<n;i++)parent[i]=i;
+        auto root=[&](unsigned i){
+            while(i!=parent[i])i=parent[i]=parent[parent[i]];
+            return i;
+        };
+        for(size_t c=0;c<join.rows.size();c++)for(auto& row:join.rows[c]){
+            auto a=root(row.id[0]);
+            for(unsigned k=1;k<(c<join.colors?3u:4u);k++)parent[root(row.id[k])]=a;
+            for(unsigned k=0;k<(c<join.colors?3u:4u);k++)used[row.id[k]]=1;
+        }
+        std::vector<unsigned> count(n);
+        for(unsigned i=0;i<n;i++)if(used[i])count[root(i)]++;
+        unsigned free=0;
+        std::vector<size_t> group(n);
+        for(unsigned i=0;i<n;i++)if(count[i]){
+            if(count[i]>capacity)throw std::runtime_error("Connected textile seam exceeds group storage");
+            if(count[i]>free){joins.push_back(make());free=capacity;}
+            group[i]=joins.size()-1;
+            free-=count[i];
+        }
+        for(size_t c=0;c<join.rows.size();c++)for(auto& row:join.rows[c])
+            joins[group[root(row.id[0])]].rows[c].push_back(row);
     }
     o.tiles=unsigned(tiles.size());o.joins=unsigned(joins.size());
     for(auto& join:joins)tiles.push_back(std::move(join));
@@ -162,7 +187,7 @@ inline void tileRows(Outfit& o){
 }
 struct FabricData {
     // BVH order, material row order and draw order differ.
-    struct Face {uint32_t id[3],draw;uint32_t rim;float workWeight;uint32_t part,row;};
+    struct Face {uint32_t id[3],draw;uint32_t surface;float workWeight;uint32_t part,row;};
     static_assert(sizeof(Face)==32);
     std::vector<Face> indices;
     std::vector<unsigned> adjacent;
@@ -295,9 +320,18 @@ struct FabricData {
             for(unsigned i=o.batches[t[0]];i<o.batches[t[1]];i++)
                 rowId[unsigned(o.rows[i].v[3])]=i;
         }
+        // Geometry is emitted in pattern order. Keep the first output
+        // vertex and four flags with the face when it moves into BVH order.
+        std::vector<uint32_t> surface(o.rim.size());
+        unsigned cursor=0;
+        for(size_t f=0;f<surface.size();f++){
+            surface[f]=(cursor<<4)|(unsigned(o.rounded)<<3)|o.rim[f];
+            cursor+=6;
+            if(o.rounded)cursor+=2*Outfit::rimSections*std::popcount(unsigned(o.rim[f]));
+        }
         for(auto t:sortedFaces(std::move(items))){
             unsigned row=rowId[t.part];
-            indices.push_back({{t.a,t.b,t.c},t.part,o.rim[t.part],
+            indices.push_back({{t.a,t.b,t.c},t.part,surface[t.part],
                 float(o.rows[row].id[3]&3u),unsigned(t.a>=o.split),row});
         }
         rows=std::move(o.rows);batches=std::move(o.batches);
@@ -310,7 +344,18 @@ struct FabricData {
         }
         draws=unsigned(batches.size());
         batches.insert(batches.end(),drawOrder.begin(),drawOrder.end());
-        adjacent.resize(2*(fan.size()+1));
+        const size_t border=2*(fan.size()+1);
+        adjacent.resize(border+(o.rounded?2*fan.size():0));
+        if(o.rounded){
+            // The two incident boundary edges give the same tangent on
+            // both sides of a seam, including the strap attachments.
+            for(size_t f=0;f<o.rim.size();f++)for(unsigned k=0;k<3;k++)
+                if(o.rim[f]&(1u<<k)){
+                    unsigned a=o.indices[3*f+k],b=o.indices[3*f+(k+1)%3];
+                    adjacent[border+2*a+1]=b;
+                    adjacent[border+2*b]=a;
+                }
+        }
         for(size_t i=0;i<fan.size();i++){
             adjacent[i]=unsigned(adjacent.size());
             adjacent.insert(adjacent.end(),fan[i].begin(),fan[i].end());

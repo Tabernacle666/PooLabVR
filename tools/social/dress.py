@@ -43,7 +43,6 @@ class Fitting:
         self.skin=np.concatenate([x[keep] for g,x,keep,f in blocks])
         self.faces=np.concatenate([x[f] for g,x,keep,f in blocks])
         self.ids=[(a,b,c,g) for g,x,keep,f in blocks for a,b,c in f.tolist()]
-        self.limbs=self.bodies[0][1][0][~blocks[0][2]]
         self.near=cKDTree(self.faces.mean(axis=1))
         trunk=self.bodies[0]
         chest=trunk[1][0][trunk[2][:,0]==23]
@@ -59,7 +58,7 @@ class Fitting:
         self.natural=minimize_scalar(self.tour,bounds=(hollow-pitch,hollow+pitch),
                                      method="bounded").x
         self.seat=legs[legs[:,2].argmax(),1]
-        # Keep the negative ease of the original tennis waistband.
+        # Keep the original 14 inch relaxed waistband as the common ease reference.
         self.ease=14/self.tour(self.natural)
 
     @staticmethod
@@ -125,29 +124,6 @@ class Fitting:
         hull=ConvexHull(q)
         return (q.max(0)+q.min(0))/2,hull.equations
 
-    @lru_cache(None)
-    def clearance(self,y):
-        # In each transverse slice find the separating direction between
-        # the trunk/legs and each arm. Use the available space all the way
-        # to the arm so a loose outer layer can keep its pleats.
-        ring=self.contour(y,self.natural)[0][:-1]
-        result=[]
-        for side in (-1,1):
-            v=self.limbs
-            a=v[(abs(v[:,1]-y)<=pitch/2)&(side*v[:,0]>0)][:,[0,2]]
-            if not len(a):continue
-            e=np.roll(ring,-1,axis=0)-ring
-            d=a[:,None,:]-ring
-            t=np.clip((d*e).sum(2)/(e*e).sum(1),0,1)
-            diff=d-t[:,:,None]*e
-            k=np.unravel_index((diff*diff).sum(2).argmin(),t.shape)
-            if not np.any(diff[k]):continue
-            n=unit(diff[k])
-            inside=(ring@n).max()
-            outside=(a@n).min()
-            if outside>inside:result.append((n,outside))
-        return result
-
     def shoulder_path(self,front,back):
         # One path across the whole strap width. Keep the exact attachment
         # edges at either end, even on a sloping neckline.
@@ -196,7 +172,7 @@ def colour(indices):
 def grade(pattern,faces,plies):
     # The pattern specifies ease and grain. Give each panel enough yarn to
     # reach the fitting surface in both directions without exceeding its
-    # working draw. Never take material away from a looser cut or a pleat.
+    # working draw. Never take material away from a looser cut.
     paper=np.asarray(pattern.rest)
     target=np.asarray(pattern.dressed)[faces]
     extension=np.tile(np.array(pattern.material.extension,float),(len(faces),1))
@@ -244,6 +220,8 @@ def mechanics(pattern):
     hinges=[]
     for j,t in enumerate(faces):
         mass[t]+=area[j]*density*plies[j]/3
+        # Fixed caliper through the cloth. A sewn point includes the
+        # thickest stack that reaches it, even at a strap attachment.
         radius[t]=np.maximum(radius[t],thickness*plies[j]/2)
         for k in range(3):
             i,l,r=t[k],t[(k+1)%3],t[(k+2)%3]
@@ -257,8 +235,7 @@ def mechanics(pattern):
                 continue
             other,s,bo,do=edges.pop((l,i))
             rigid=plies[j]==plies[other]==shell
-            pressed=j in pattern.creases and other in pattern.creases
-            rest=np.arctan2((edge/d)@np.cross(n[j],n[other]),n[j]@n[other]) if rigid or pressed else 0
+            rest=np.arctan2((edge/d)@np.cross(n[j],n[other]),n[j]@n[other]) if rigid else 0
             # Two half triangles in series. Folded layers can slide in bending.
             compliance=0 if rigid else 2*(area[j]/(bend*plies[j])+area[other]/(bo*plies[other]))/(3*d*do)
             hinges.append(((i,l,r,s),rest,compliance))

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <fstream>
 #include <cmath>
+#include <numbers>
 
 namespace OASIS::Social::Review {
 struct Part { uint32_t mesh,material,group,kit; };
@@ -223,12 +224,12 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,layer});
             AssetMaterial material{};
             material.doubleSided=1;
-            surfaces.textile(s,material,swatch.name,look.nordic);
+            surfaces.textile(s,material);
             auto channel=[&](unsigned bit){return std::pow(float((look.color[part]>>bit)&255)/255.f,2.2f);};
             material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
             s.materials.push_back(material);s.materialNames.emplace_back(look.label);
-            // Front and back are contiguous across the two draw ranges. Sew
-            // the thickness at every actual boundary, including each slit lip.
+            // Keep the same pattern order as FabricData, including the
+            // intermediate sections along rounded free edges.
             auto begin=part?outfit.firstFaces:0u;
             auto end=part?unsigned(outfit.indices.size()/3):outfit.firstFaces;
             for(unsigned i=begin;i<end;i++){
@@ -243,7 +244,34 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 for(unsigned k:{0u,1u,2u,3u,5u,4u})m.indices.push_back(first+k);
                 for(unsigned k=0;k<3;k++)if(outfit.rim[i]&(1u<<k)){
                     unsigned a=first+k,b=first+(k+1)%3;
-                    for(auto id:{a,a+3,b+3,a,b+3,b})m.indices.push_back(id);
+                    auto wall=[&](unsigned u,unsigned v,unsigned x,unsigned y){
+                        for(auto id:{u,x,y,u,y,v})m.indices.push_back(id);
+                    };
+                    unsigned u=a,v=b;
+                    if(outfit.rounded){
+                        // Continue the knit across each quarter-circle and
+                        // mirror at the equator, where the two skins meet.
+                        const auto A=m.vertices[a].uv,B=m.vertices[b].uv,C=m.vertices[first+(k+2)%3].uv;
+                        float dx=B.y-A.y,dy=A.x-B.x;
+                        float len=std::hypot(dx,dy);
+                        if(dx*(C.x-A.x)+dy*(C.y-A.y)>0){dx=-dx;dy=-dy;}
+                        constexpr unsigned sections=Hair02::Outfit::rimSections;
+                        for(unsigned j=0;j<sections;j++){
+                            unsigned x=uint32_t(m.vertices.size());
+                            for(unsigned base:{a,b}){
+                                Vertex rail=m.vertices[base];
+                                auto id=outfit.indices[3*i+base-first];
+                                float angle=std::numbers::pi_v<float>*std::min(j+1,sections-j)/(sections+1);
+                                // Same nine repeats per metre as the knit in Cut.
+                                float scale=len>0?angle*outfit.vertices[id].radius*9.f/len:0;
+                                rail.uv.x+=dx*scale;rail.uv.y+=dy*scale;
+                                m.vertices.push_back(rail);m.skin.emplace_back();
+                            }
+                            wall(u,v,x,x+1);
+                            u=x;v=x+1;
+                        }
+                    }
+                    wall(u,v,a+3,b+3);
                 }
             }
             FinishRange(m,r);

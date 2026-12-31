@@ -15,16 +15,13 @@ struct Look {
     const char* label;
     const char* id;
     uint32_t color[2];
-    bool nordic=false;
+    bool rounded=false;
 };
 inline constexpr Look looks[]={
     {"BRUME","brume",{0xd1b7a9,0xd1b7a9}},
     {"GALBE","galbe",{0x653349,0x422236}},
-    {"RIVIERA","riviera",{0xf2e5c6,0x374f70}},
-    {"OPALE","opale",{0x26847e,0x244746}},
-    {"MINUIT","minuit",{0x321d4c,0x271929}},
-    {"TENNIS","tennis",{0xfff9e9,0x15533d}},
-    {"NOEL","noel",{0xffffff,0xffffff},true}
+    {"BRUME HD","brume_hd",{0xd1b7a9,0xd1b7a9},true},
+    {"GALBE HD","galbe_hd",{0x653349,0x422236},true}
 };
 struct Swatch {
     std::string name;
@@ -41,6 +38,10 @@ static_assert(sizeof(PatternVertex)==48&&sizeof(MaterialRow)==48);
 struct Outfit {
     uint32_t mesh{},split{},firstFaces{},tiles{},joins{},rimEdges{};
     Swatch swatch[2];
+    bool rounded{};
+    // A semicircle bisected in each quadrant joins the two faces in HD.
+    // The three intermediate sections share the radius of the physical edge.
+    static constexpr unsigned rimSections=3;
     std::vector<uint8_t> rim;
     void boundaries(){
         std::map<std::pair<unsigned,unsigned>,size_t> edges;
@@ -72,7 +73,9 @@ struct Wardrobe {
         float tape;
         read(&tape,sizeof tape);
         check(tape>0&&std::isfinite(tape));
+        size_t look=0;
         for(auto& o:outfits){
+            o.rounded=looks[look++].rounded;
             o.tapeModulus=tape;
             o.batches.resize(4); // two (first colour, first bend) pairs
             for(unsigned part=0;part<2;part++){
@@ -90,7 +93,7 @@ struct Wardrobe {
                 read(&o.vertices[first],n*sizeof(PatternVertex));
                 for(unsigned j=first;j<first+n;j++){
                     auto& v=o.vertices[j];
-                    check(v.inverseMass>0&&v.radius>0&&v.bind[3]<sizes.size());
+                    check(v.inverseMass>0&&v.radius>0&&std::isfinite(v.radius)&&v.bind[3]<sizes.size());
                     for(unsigned k=0;k<3;k++)check(v.bind[k]<sizes[v.bind[3]]&&
                         std::isfinite(v.offset[k])&&std::isfinite(v.start[k]));
                 }
