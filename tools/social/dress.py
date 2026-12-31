@@ -115,14 +115,15 @@ class Fitting:
         hull=ConvexHull(q)
         return (q.max(0)+q.min(0))/2,hull.equations
 
-    def shoulder_path(self,front,back):
+    def shoulder_path(self,front,back,skin=None):
+        if skin is None:skin=self.shoulder
         # One path across the whole strap width. Keep the exact attachment
         # edges at either end, even on a sloping neckline.
         ends=np.vstack([front,back])
-        x=self.shoulder[:,0]
+        x=skin[:,0]
         a,b=front.mean(0),back.mean(0)
-        s=self.shoulder[(x>=ends[:,0].min()-pitch/2)&(x<=ends[:,0].max()+pitch/2)
-                        &(self.shoulder[:,1]>=min(a[1],b[1]))]
+        s=skin[(x>=ends[:,0].min()-pitch/2)&(x<=ends[:,0].max()+pitch/2)
+                        &(skin[:,1]>=min(a[1],b[1]))]
         q=np.vstack([a[1:],s[:,1:],b[1:]])
         hull=q[ConvexHull(q).vertices]
         hull=np.roll(hull,-np.argmin(np.linalg.norm(hull-a[1:],axis=1)),axis=0)

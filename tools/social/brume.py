@@ -16,7 +16,7 @@ jersey, mesh, jacquard, tape=range(4)
 stable=(0.,0.)
 # Sinclair Kiki control waist finish. The hip follows Brume's own ease.
 waist_ease=.85
-trim=.15  # Requested reduction in rise, metres.
+trim=.15+2*pitch  # Original 15 cm trim plus two half-inch rows of rise.
 strap_takeup=.03  # Front of each strap, from cup to shoulder seam, metres.
 back_takeup=.06   # Total across both wings of the underband, metres.
 budget=70000
@@ -112,19 +112,23 @@ def neckline(fit,root):
     low=fit.shoulder[:,1].max()
     high=low+pitch
     points=[]
+    # The same seam crosses the front of both shoulders. Stop at the
+    # collar base to exclude the head from the strap envelope.
+    shoulders=[]
     for g,x,_,f in mannequin(root):
         if g==1:continue
         skin=x[0]
+        shoulders.append(skin[skin[:,1]<=low])
         a=skin[f.ravel()]
         b=skin[np.roll(f,-1,axis=1).ravel()]
         up=a[:,1]<b[:,1]
         edges=a[up],b[up]
         points.extend([fit.section(edges,low),fit.section(edges,high),
                        skin[(skin[:,1]>low)&(skin[:,1]<high)]])
-    return low,np.vstack(points)[:,[0,2]]
+    return low,np.vstack(points)[:,[0,2]],np.vstack(shoulders)
 
 def collar(p,neck,shoulders,rails):
-    low,q=neck
+    low,q,_=neck
     # Space the vertices by polar angle. Intersect each ray with the
     # neck, then clear the chord between rays by half the folded caliper.
     hull=ConvexHull(q)
@@ -258,29 +262,40 @@ def upper(fit,neck,rails=detail,source=None):
                 elif binding:p.panel(ids,rib,fold,rib.extension,band,tape,uv,True)
                 # Double only the power mesh, between the two bound edges.
                 else:p.panel(ids,swim,fold,swim.extension,band,mesh,uv)
-    p.grid=(around,height+rails,start,end,length,rails)
     placed=np.asarray(p.dressed)
     shoulders=[]
-    p.landings={}
+    ends={}
+    p.routes={} if source is None else source.routes
     for sign in (-1,1):
         front=[rings[-1][sign*k] for k in range(start,end+1)]
         rear=[rings[-1][half-sign*k] for k in range(start,end+1)]
         if sign<0:front.reverse();rear.reverse()
+        ends[sign]=front,rear
+        if source is not None:continue
         first,last=placed[front],placed[rear]
-        arc,d=fit.shoulder_path(first,last)
-        summit=d[arc[:,0].argmax()]
-        # Sew the same span in both charts, even when sampling the
-        # shoulder at higher resolution moves the apparent summit.
-        p.landings[sign]=(int(summit/d[-1]*(length//rails)) if source is None
-                          else source.landings[sign])
-        first_row=p.landings[sign]*rails
-        front_span=d[-1]*first_row/length
+        arc,d=fit.shoulder_path(first,last,neck[2])
+        # Space stitches by arc length one strap width outside the bend.
+        # Turning by theta adds pitch*theta there, refining the crown.
+        tangent=unit(np.diff(arc,axis=0))
+        theta=np.arccos(np.clip((tangent[1:]*tangent[:-1]).sum(1),-1,1))
+        seam=d+pitch*np.cumsum(np.r_[0,theta,0])
+        p.routes[sign]=first,last,arc,d,seam
+    for sign,(front,rear) in ends.items():
+        first,last,arc,d,seam=p.routes[sign]
+        # Share the physical track. Blend out the difference between cup
+        # and wing grids on the straight runs before they reach the skin.
+        if source is not None:
+            front_offset=placed[front]-np.linspace(*first,rails+1)
+            rear_offset=placed[rear]-np.linspace(*last,rails+1)
+        stations=np.interp(np.linspace(0,seam[-1],length+1),seam,d)
+        first_row=int(seam[arc[:,0].argmax()]/seam[-1]*(length//rails))*rails
+        front_span=stations[first_row]
         front_ease=1-strap_takeup/front_span
         inside=[front[0 if sign>0 else -1]]
         previous=front
         for j in range(1,length+1):
-            t=j/length
-            dist=t*d[-1]
+            dist=stations[j]
+            t=dist/d[-1]
             if j==length:row=rear
             else:
                 yz=np.array([np.interp(dist,d,axis) for axis in arc.T])
@@ -288,6 +303,10 @@ def upper(fit,neck,rails=detail,source=None):
                 normal=np.array([tangent[1],-tangent[0]])
                 rail=(1-t)*first+t*last
                 rail[:,1:]+=yz-rail[:,1:].mean(0)+normal*p.thickness
+                if source is not None:
+                    rail=np.linspace(*rail,rails+1)
+                    rail+=front_offset*max(0,1-dist/d[1])
+                    rail+=rear_offset*max(0,(dist-d[-2])/(d[-1]-d[-2]))
                 row=[p.node(a) for a in rail]
             # Only take up the length in front of the collar seam.
             ease=front_ease if j<=first_row else 1
@@ -299,6 +318,7 @@ def upper(fit,neck,rails=detail,source=None):
             inside.append(row[0 if sign>0 else -1])
         edge=inside[first_row:first_row+rails+1]
         shoulders.append((sign,edge[::sign]))
+    p.grid=(around,height+rails,start,end,length,rails)
     p.inserts=[]
     collar(p,neck,shoulders,rails)
     return p
@@ -307,7 +327,7 @@ def lower(fit,top,rails=detail,source=None):
     step,around,length=pitch/rails,56*rails,24*rails
     p=Real(False)
     # Remove the upper panels and transfer the original half-inch casing.
-    # Retain the leg arch, gusset and circumferential sampling of Brume.
+    # Keep the original circumferential sampling of Brume.
     full_rise=fit.natural-fit.crotch-pitch/2
     rise=full_rise-trim
     rows=round(rise/step)
@@ -325,19 +345,36 @@ def lower(fit,top,rails=detail,source=None):
     a,b=fit.edges
     cross=(a[:,0]<0)!=(b[:,0]<0)
     a,b=a[cross],b[cross]
-    crotch=np.min(a[:,1]-a[:,0]*(b[:,1]-a[:,1])/(b[:,0]-a[:,0]))
+    mid=a-a[:,:1]*(b-a)/(b[:,:1]-a[:,:1])
+    crotch=mid[:,1].min()
     waist=crotch+rise
     casing=Real(False)
     for j in range(rails+1):
         for i in range(count):
             casing.wrap(fit,fit.natural+j*step-pitch/2,i/count)
+    # Split the chord between the thighs at centre front. Use the same
+    # half-inch centre strip on the pattern and the donning surface.
+    def wrap_front(cut,y,i):
+        k=cut.wrap(fit,y,i/count)
+        v=cut.dressed[k]
+        if min(i,count-i)<count//4 and y<waist:
+            section=fit.section(fit.edges,y)
+            x,z=np.abs(section[:,0]),section[:,2]
+            thigh=z.argmin()
+            if abs(v[0])<x[thigh]:
+                centre=z[x<=pitch/2].min()
+                v[2]=np.interp(abs(v[0]),[0,x[thigh]],[centre,z[thigh]])-cut.thickness
+        return k
     rings=[]
     for j in range(rows+rails+1):
         ring=[]
         for i in range(count):
             arch=2*inch*np.sin(2*np.pi*i/count)**2
+            if min(i,count-i)<=count//4:
+                # Turn the front half a gusset width above the crotch.
+                arch=max(arch,step*gw/2)
             y=crotch+arch+(rise-arch)*j/rows if j<rows else waist+(j-rows)*step
-            ring.append(p.wrap(fit,y,i/count))
+            ring.append(wrap_front(p,y,i))
         rings.append(ring)
     for j in range(rows+rails):
         lo,hi=rings[j:j+2]
@@ -366,25 +403,43 @@ def lower(fit,top,rails=detail,source=None):
     front=[rings[0][i] for i in span]
     back=[rings[0][count//2-i] for i in span]
     previous=front
+
     y=crotch-p.thickness
     walls=[]
     for side in (-1,1):
         _,eq=fit.thigh(y,side)
         walls.append(eq[eq[:,0]*side<0])
+    # Follow the lower sagittal envelope between the two seams. Cut
+    # the folded knit lengthwise on the original four-inch block.
+    ends=np.array([p.dressed[seam[gw//2]] for seam in (front,back)])[:,1:]
+    section=np.vstack([ends,mid[mid[:,1]<=ends[0,0],1:]-[p.thickness,0]])
+    hull=ConvexHull(section)
+    edge=hull.simplices[hull.equations[:,0]<0]
+    arc=section[np.unique(edge)]
+    arc=arc[arc[:,1].argsort()]
+    distance=np.cumsum(np.r_[0,np.linalg.norm(np.diff(arc,axis=0),axis=1)])
+    ease=min(1,gl*step/distance[-1])
+    # Resolve the two inner-leg curves at the cut spacing. The turning
+    # and the narrow centre must have the same width on both grids.
+    stations=np.arange(0,gl+1,rails)
+    zs=np.interp(stations*distance[-1]/gl,distance,arc[:,1])
+    widths=[np.max((wall[:,1,None]*zs+wall[:,2,None])/abs(wall[:,0,None]),axis=0)
+            for wall in walls]
     for j in range(1,gl+1):
         if j==gl:row=back
         else:
             row=[]
+            h,z=np.array([np.interp(j*distance[-1]/gl,distance,c) for c in arc.T])
             for i,a,b in zip(span,front,back):
-                t=j/gl
-                x,_,z=(1-t)*p.dressed[a]+t*p.dressed[b]
-                wall=walls[int(i>0)]
-                half=np.max((wall[:,1]*z+wall[:,2])/abs(wall[:,0]))
+                x=(1-j/gl)*p.dressed[a][0]+j/gl*p.dressed[b][0]
+                half=np.interp(j,stations,widths[int(i>0)])
                 x=np.sign(i)*min(abs(x),max(0.,half-p.thickness)*abs(i)/(gw/2))
-                row.append(p.node([x,y,z]))
+                row.append(p.node([x,h,z]))
+
         for i in range(gw):
             uv=np.array([[i,j-1],[i,j],[i+1,j],[i+1,j-1]])*step*p.repeat
-            p.panel([previous[i+1],row[i+1],row[i],previous[i]],rib,fold,rib.extension,1,jersey,uv[::-1])
+            p.panel([previous[i+1],row[i+1],row[i],previous[i]],rib,fold,rib.extension,
+                    ease,jersey,uv[::-1],lengthwise=True)
         previous=row
     # At donning only, pull the casing up by its own width. Keep the leg
     # openings and gusset in place and follow the new hip sections.
@@ -392,7 +447,7 @@ def lower(fit,top,rails=detail,source=None):
     for j,ring in enumerate(rings):
         lift=pitch*min(j/rows,1)
         for i,k in enumerate(ring):
-            placement.wrap(fit,p.dressed[k][1]+lift,i/count)
+            wrap_front(placement,p.dressed[k][1]+lift,i)
     p.dressed[:len(placement.dressed)]=placement.dressed
     return p
 
