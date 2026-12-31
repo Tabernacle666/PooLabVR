@@ -994,32 +994,17 @@ void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak)
     float len=sqrt(sq);
     float3 axis=d/len;
     float3 w=float3(x[0].w,x[1].w,x[2].w);
-    float3 dir[3];
-    float3 mobility=1;
-    [unroll]for(uint j=0;j<3;j++){
-        dir[j]=axis;
-        if(g[j]==0)continue;
-        float side=g[j]>0?-1.:1.;
-        dir[j]=side*yarnDirection(id[j],x[j].xyz,side*axis);
-        if(any(dir[j]!=axis))mobility[j]=dot(dir[j],dir[j]);
-    }
-    // Only the projected gradients contribute to the inverse mass.
-    float3 weights=w*(g*g);
-    float inv=dot(weights,mobility);
+    // Keep the free yarn denominator. Dividing by the remaining mobility
+    // can amplify a nearly blocked pull when tangential terms cancel.
+    float inv=dot(w,g*g);
     if(inv<=0)return;
     float excess=len-reach;
-    if(any(mobility!=1)){
-        // Stop at the shortest length attainable along the projected
-        // pulls, even when their axial component is nearly zero.
-        float3 response=weights.x*dir[0]+weights.y*dir[1]+weights.z*dir[2];
-        float slope=dot(d,response),speed2=dot(response,response);
-        if(slope<=0||speed2<=0)return;
-        excess=min(excess,inv*(slope/speed2));
-    }
     [unroll]for(uint k=0;k<3;k++){
-        if(g[k]==0||mobility[k]<=0)continue;
+        if(g[k]==0)continue;
         uint i=id[k];
-        float3 dx=-dir[k]*(excess*g[k]*w[k]/inv);
+        float3 pull=-axis*(excess*g[k]*w[k]/inv);
+        float3 dx=yarnDirection(i,x[k].xyz,pull);
+        if(!any(dx))continue;
         float3 q=yarnContact(i,dx);
         float3 step=q-x[k].xyz;
         x[k].xyz=q;
