@@ -36,7 +36,8 @@ struct BrowSpan {uint3 v;float lo;float2 uv,rate,dir;float hi,depth;};
 struct ShortRoot {uint3 v;uint part;float2 uv,dir;float extent,turn;float2 dye;};
 StructuredBuffer<BrowSpan> browSpans:register(t7);
 StructuredBuffer<ShortRoot> attached:register(t8);
-StructuredBuffer<float4> rootDetails:register(t8); // end, phase, grain, bend in metres
+struct FibreDetail {float4 shape;float3 target;};
+StructuredBuffer<FibreDetail> rootDetails:register(t8);
 StructuredBuffer<Patch> patches:register(t9);
 StructuredBuffer<uint> adjacency:register(t10);
 StructuredBuffer<uint4> population:register(t11);
@@ -1555,6 +1556,9 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
 groupshared uint radiusBits,coverageBits;
 groupshared float3 liftNormal,liftAlong;
 groupshared float ribbonWidth;
+groupshared float3 lockX,lockY,lockZ;
+groupshared uint lockPin;
+groupshared float lockSpan,lockRatio;
 // On leaving the scalp, a flat translation along the comb direction
 // puts neighbouring hairs on top of each other. Roll that component
 // out from the skin, keeping the lateral spacing and the original radius.
@@ -1596,7 +1600,15 @@ void addScalpLight(ScalpLight light,float3 p,inout float3 flux,inout float3 mome
     flux+=rgb;
     moment+=l*(rgb.r+rgb.g+rgb.b);
 }
-void storeScalpLight(uint i,float3 p){
+// Pinch the drawn section to the area of its fibres and then let it
+// open again. Return radius scale and its derivative per guide edge.
+float2 clipSection(uint j){
+    if(lockPin>=HAIR_POINTS)return float2(1,0);
+    float d=(float(j)-lockPin)/lockSpan;
+    float t=saturate(abs(d));
+    return float2(lerp(lockRatio,1,t*t*(3-2*t)),(1-lockRatio)*6*t*(1-t)*sign(d)/lockSpan);
+}
+void storeScalpLight(uint i,float3 p,float2 section){
     float3 flux=0,moment=0;
     [loop]for(uint k=0;k<localLights;k++)addScalpLight(scalpLights[k],p,flux,moment);
     if(hasSun)addScalpLight(scalpSun,p,flux,moment);
@@ -1604,7 +1616,7 @@ void storeScalpLight(uint i,float3 p){
     float direct=total>0?saturate(length(moment)/total):0;
     uint at=lightAt(i);
     drawList[at]=asuint(float4(unitH(moment,float3(0,1,0)),direct));
-    drawList[at+1]=asuint(float4(flux,1));
+    drawList[at+1]=uint4(asuint(flux),f32tof16(section.x)|(f32tof16(section.y)<<16));
 }
 [numthreads(64,1,1)]
 void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
@@ -1623,6 +1635,17 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         liftNormal=normalize(unpackH(storeH[index].contact));
         float3 departure=unitH(storeH[index+1].p-origin,liftNormal);
         liftAlong=departure-dot(departure,liftNormal)*liftNormal;
+        HeadFrame h=headFrameH();
+        lockX=h.X;lockY=h.Y;lockZ=h.Z;
+        float ds=guidesH[guide].drop*physicsH.x/(HAIR_POINTS-1);
+        lockPin=clasp(guide,ds);
+        if(lockPin<HAIR_POINTS){
+            float span=2*asfloat(guidesH[guide].guide);
+            // Geometric mean of lock breadth and length. Clamp to the
+            // actual distance to the root so it cannot move the follicle.
+            lockSpan=min(float(lockPin),max(1.,sqrt((HAIR_POINTS-1)*span/ds)));
+            lockRatio=span>0?saturate(ribbonWidth*sqrt(float(count))/span):1;
+        }
     }
     GroupMemoryBarrierWithGroupSync();
     // Combine the same unsigned maxima locally before updating the group.
@@ -1633,14 +1656,14 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         uint id=population[countsH.z+range.w+k*(sparse?2:1)].x;
         float3 offset=rootH(rootsH[id])-origin;
         if(k==lane)firstOffset=offset;
-        largest=max(largest,asuint(length(offset)+rootDetails[id].w));
+        largest=max(largest,asuint(max(length(offset),length(rootDetails[id].target))+rootDetails[id].shape.w));
     }
     uint radiusMax=WaveActiveMax(largest);
     if(WaveIsFirstLane())InterlockedMax(radiusBits,radiusMax);
     GroupMemoryBarrierWithGroupSync();
     if(lane<HAIR_POINTS){
         float3 p=storeH[index].p;
-        storeScalpLight(index,p);
+        storeScalpLight(index,p,clipSection(lane));
         float width=0;
         for(uint eye=0;eye<uint(control.z);eye++)
             width=max(width,boundH(p,asfloat(radiusBits),ribbonWidth*(1+gaugeStep)*.5,eye));
@@ -1666,7 +1689,10 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             float3 offset=firstOffset;
             [branch]if(j!=lane)offset=rootH(rootsH[id])-origin;
             float3 loft=(configH.w&2)?offset:liftRoot(offset);
-            float4 detail=rootDetails[id];
+            FibreDetail strand=rootDetails[id];
+            float4 detail=strand.shape;
+            float3 target=strand.target.x*lockX+strand.target.y*lockY+strand.target.z*lockZ;
+            if(configH.w&2)target=offset;
             float3 bend=unitH(cross(liftNormal,offset),liftNormal)*detail.w;
             // Half precision for the bounded local displacement and material
             // parameters only. Positions and the end coordinate stay FP32.
@@ -1674,7 +1700,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             float rough=lerp(.71,.34,polished);
             uint at=visibleAt(dst);
             drawList[at]=uint4(guide*HAIR_POINTS,asuint(offset));
-            drawList[at+1]=asuint(float4(ribbonWidth,loft));
+            drawList[at+1]=uint4(asuint(ribbonWidth),f32tof16(loft)|(f32tof16(target)<<16));
             drawList[at+2]=uint4(id,asuint(fibreColour(id,asfloat(item.yz))));
             drawList[at+3]=uint4(f32tof16(bend)|(f32tof16(float3(detail.y,detail.z,rough))<<16),
                                  asuint(detail.x));
@@ -1754,10 +1780,11 @@ float3 scalpLighting(uint i,float3 t,float3 view,float3 tint,float rough){
 RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
     uint at=visibleAt(instance);
     uint4 root=visible[at],colour=visible[at+2];
-    float4 shape=asfloat(visible[at+1]);
+    uint4 shape=visible[at+1];
     uint j=v/2,idx=root.x+j;
     NodeH s=stateH[idx];
-    float3 offset=asfloat(root.yzw),loft=shape.yzw;
+    float3 offset=asfloat(root.yzw),loft=f16tof32(shape.yzw);
+    float3 target=f16tof32(shape.yzw>>16);
     uint4 detail=visible[at+3];
     float3 bend=f16tof32(detail.xyz),grain=f16tof32(detail.xyz>>16);
     float u=float(j)/(HAIR_POINTS-1);
@@ -1768,14 +1795,14 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     float wave=4*x*(1-abs(x));
     float slope=8*cycles*(1-2*abs(x));
     float taper=saturate((asfloat(detail.w)-u)*(fitSamples-1));
-    float diameter=shape.x*(1+gaugeStep*.5*(grain.y+wave))*sqrt(taper);
+    float diameter=asfloat(shape.x)*(1+gaugeStep*.5*(grain.y+wave))*sqrt(taper);
     float3 tangentDelta=0;
     // Leave the exact follicle fixed, open over the first rest segment
     // and relax along the remaining length. Wet strands still converge.
     if(j){
         float open=float(j-1)/(HAIR_POINTS-2);
-        float3 base=lerp(loft,offset,open);
-        tangentDelta=(offset-loft)/(HAIR_POINTS-2);
+        float3 base=lerp(loft,target,open);
+        tangentDelta=(target-loft)/(HAIR_POINTS-2);
         // A wet strand keeps its original convergence. Fade in the
         // perturbation along a dry strand, inside its guide's reach.
         if((configH.w&2)==0){
@@ -1783,6 +1810,10 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
             tangentDelta+=bend*((wave+u*slope)/(HAIR_POINTS-1));
         }
         offset=base;
+        uint profile=visible[lightAt(idx)+1].w;
+        float2 section=f16tof32(uint2(profile,profile>>16));
+        tangentDelta=tangentDelta*section.x+offset*section.y;
+        offset*=section.x;
     }else tangentDelta=loft-offset;
     if(j&&s.contact!=0){
         float3 n=normalize(unpackH(s.contact));

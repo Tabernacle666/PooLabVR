@@ -54,8 +54,8 @@ struct Scalp {
     std::vector<float> reach;
     std::vector<std::array<float,2>> dye; // independent grain and coherent wave in bind space
     // Drawing attributes only. Root and guide data stay independent of them.
-    struct Detail {float end,phase,grain,bend;};
-    static_assert(sizeof(Detail)==16);
+    struct Detail {float end,phase,grain,bend;float lockX{},lockY{},lockZ{};};
+    static_assert(sizeof(Detail)==28);
     std::vector<Detail> details;
     std::vector<V> origins; // guide roots in the local head frame
     std::vector<std::vector<unsigned>> adjacent;
@@ -341,6 +341,12 @@ struct Scalp {
         const double breadth=norm(p[right]-p[left]),depth=norm(p[rear]-p[front]);
         dye.reserve(roots.size());
         details.reserve(roots.size());
+        // Bin once on the bind surface. A cell spans the geometric mean
+        // of one follicle and the area per guide. Never cross a guide.
+        struct Lock {V sum{};unsigned count=0;};
+        std::map<std::array<int,4>,Lock> locks;
+        std::vector<Lock*> membership;
+        membership.reserve(roots.size());
         for(auto& r:roots){
             // One wavelength across the scalp, bent through one cycle
             // front to back. Never use a view, frame time or coverage rank.
@@ -368,11 +374,30 @@ struct Scalp {
             // radial clearance for individual flyaways.
             double n=original[g]+added[g];
             double space=reach[g]*std::sqrt(std::acos(-1.)/n);
-            double bend=std::min(std::max(0.,reach[g]-norm(v+headCenter-centers[g])),
-                                 space*std::sqrt(-std::log(radical(key,13))));
+            V delta=v+headCenter-centers[g];
+            double cell=space*std::sqrt(std::sqrt(n));
+            auto bin=[cell](double x){return cell>0?int(std::round(x/cell)):0;};
+            Lock& lock=locks[{int(g),bin(delta.x),bin(delta.y),bin(delta.z)}];
+            lock.sum=lock.sum+delta;
+            ++lock.count;
+            membership.push_back(&lock);
+            double bend=space*std::sqrt(-std::log(radical(key,13)));
             details.push_back({float(end),float(radical(key,17)),float(2*radical(key,19)-1),float(bend)});
             r.diameter=width[g];
             if(r.guide&(1u<<29))++lowDensityByGuide[g];
+        }
+        for(unsigned i=0;i<details.size();i++){
+            auto& detail=details[i];
+            unsigned g=roots[i].guide&0x1fffffffu;
+            const Lock& lock=*membership[i];
+            V delta=position(roots[i])-centers[g],mean=lock.sum*(1./lock.count);
+            // Projected area of one gathered section vs its members.
+            // Keep individual offsets inside the section. Never extend the
+            // contact envelope, even where the centre is near its edge.
+            V target=mean+(delta-mean)*(1./std::sqrt(double(lock.count)));
+            detail.bend=std::min(detail.bend,float(std::max(0.,reach[g]-std::max(norm(delta),norm(target)))));
+            auto axis=[&](V d){return float(target.x*d.x+target.y*d.y+target.z*d.z);};
+            detail.lockX=axis(headX);detail.lockY=axis(headY);detail.lockZ=axis(headZ);
         }
         for(auto n:lowDensityByGuide)sparse+=(n+1)/2;
         // Rest neighbours only. Contact additionally requires the moving

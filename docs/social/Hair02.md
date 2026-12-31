@@ -137,6 +137,12 @@ Un seul dessin instancié supplémentaire réutilise la couverture stéréo et l
 
 Les dimensions suivantes de la suite de Halton sur la peau au repos fixent le décalage de pointe, la courbure, la phase et le grain. Un seul cran relatif du calibre existant borne la somme des variations de section et le grain du poli. Les pointes s'effilent sur un pas de référence. Les racines de renfort près du contour avant latéral suivent la distance à la ligne de cheveux de Lara. Les autres racines conservent leur longueur locale dans la limite du guide. L'ondulation utilise une longueur d'onde égale à la moyenne géométrique du pas et de la longueur de référence. Son amplitude dépend de l'espacement moyen des follicules et de la place disponible autour du guide. Sa dérivée oriente les reflets. C'est une construction visuelle inspirée des [déformations de courbes de Blender](https://docs.blender.org/manual/en/5.0/modeling/geometry_nodes/hair/deformation/frizz_hair_curves.html). Elle ne change ni les masses ni les contacts. Les petits cheveux suivent les mêmes guides.
 
+### Sous-mèches et attaches
+
+Le principe de [Clump Hair Curves](https://docs.blender.org/manual/en/5.1/modeling/geometry_nodes/hair/guides/clump_hair_curves.html) est adapté aux fibres déjà liées à un guide. Au chargement, chaque cellule locale regroupe des racines du même guide. Son aire est la moyenne géométrique des aires par guide et par follicule. Les pointes convergent vers le centre de leur cellule et gardent une dispersion proportionnelle à l'inverse de la racine carrée de l'effectif. La racine reste sur son triangle. La pluie garde sa convergence initiale.
+
+Le nœud retenu par la barrette est celui de la simulation. La section dessinée se resserre vers le diamètre équivalent des fibres présentes, puis se rouvre par interpolation cubique. La distance de transition est la moyenne géométrique de la largeur et de la longueur du guide, limitée par la distance à la racine et résolue sur au moins une arête. Ces décalages précèdent les protections de peau, de tête et de sol. Aucune nouvelle attache physique.
+
 ## Réglages de la fibre en direct
 
 La longueur affichée correspond à la référence front–pointe. Les 17 positions gardent les deux extrémités historiques et la coupe initiale de 50,56 cm. Le pas est de 5 cm depuis cette coupe. Les deux derniers pas sont raccourcis à 3,70 cm pour atteindre exactement 11,87 et 89,26 cm. Les différences de longueur entre les racines restent proportionnelles.
