@@ -955,6 +955,37 @@ void putDrawPoint(uint i,uint first,float4 q){
     if(i-first<drawCache)drawn[i-first]=q;
     else cloth[i].p=q.xyz;
 }
+// Project the signed pull onto the current unilateral supports. Release
+// stays free and yarnContact still owns the tangential friction law.
+float3 yarnDirection(uint i,float3 p,float3 pull){
+    ClothSupport s=textileHit[i];
+    float3 planes[5];
+    uint count=0;
+    if(s.normalSkin.normal>0)planes[count++]=s.skin.n;
+    if(s.normalHand.normal>0)planes[count++]=s.glove.n;
+    if(s.normalFloor.normal>0||p.y<=floorH(p)+cloth[i].radius)planes[count++]=float3(0,1,0);
+    if(any(s.lift)&&dot(s.physical-s.origin,s.lift)<=0)planes[count++]=unitH(s.lift,0);
+    float3 fold=forceAt(repairSlot(i));
+    if(any(fold))planes[count++]=unitH(fold,0);
+
+    float3 q=pull;
+    [loop]for(uint a=0;a<count;a++){
+        float3 n=planes[a];
+        if(dot(q,n)>=0)continue;
+        // A violated plane binds. Reproject the original pull on it,
+        // then on its intersection with any earlier plane it violates.
+        q=cross(n,cross(pull,n))/dot(n,n);
+        [loop]for(uint b=0;b<a;b++){
+            if(dot(q,planes[b])>=0)continue;
+            float3 edge=cross(n,planes[b]);
+            float sq=dot(edge,edge);
+            if(sq<=0)continue;
+            q=edge*(dot(pull,edge)/sq);
+            [loop]for(uint c=0;c<b;c++)if(dot(q,planes[c])<0)return 0;
+        }
+    }
+    return q;
+}
 // The yarn constraint acts on the same contact state as the membrane.
 void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak){
     float3 d=(x[1].xyz-x[0].xyz)*g.y+(x[2].xyz-x[0].xyz)*g.z;
@@ -963,13 +994,32 @@ void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak)
     float len=sqrt(sq);
     float3 axis=d/len;
     float3 w=float3(x[0].w,x[1].w,x[2].w);
-    float inv=dot(w,g*g);
+    float3 dir[3];
+    float3 mobility=1;
+    [unroll]for(uint j=0;j<3;j++){
+        dir[j]=axis;
+        if(g[j]==0)continue;
+        float side=g[j]>0?-1.:1.;
+        dir[j]=side*yarnDirection(id[j],x[j].xyz,side*axis);
+        if(any(dir[j]!=axis))mobility[j]=dot(dir[j],dir[j]);
+    }
+    // Only the projected gradients contribute to the inverse mass.
+    float3 weights=w*(g*g);
+    float inv=dot(weights,mobility);
     if(inv<=0)return;
     float excess=len-reach;
+    if(any(mobility!=1)){
+        // Stop at the shortest length attainable along the projected
+        // pulls, even when their axial component is nearly zero.
+        float3 response=weights.x*dir[0]+weights.y*dir[1]+weights.z*dir[2];
+        float slope=dot(d,response),speed2=dot(response,response);
+        if(slope<=0||speed2<=0)return;
+        excess=min(excess,inv*(slope/speed2));
+    }
     [unroll]for(uint k=0;k<3;k++){
-        if(g[k]==0)continue;
+        if(g[k]==0||mobility[k]<=0)continue;
         uint i=id[k];
-        float3 dx=-axis*(excess*g[k]*w[k]/inv);
+        float3 dx=-dir[k]*(excess*g[k]*w[k]/inv);
         float3 q=yarnContact(i,dx);
         float3 step=q-x[k].xyz;
         x[k].xyz=q;
