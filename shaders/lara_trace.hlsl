@@ -67,7 +67,7 @@ void TraceCloth(uint i:SV_DispatchThreadID){
         float3 q=supportedPoint(a,s,a.w*forceAt(repairSlot(i)),p,unused);
         float3 travel=contactTravel(a,s,p,skin,hand,ground);
         // Report the position used to measure strain. Keep the clearance
-        // vector available separately, including on the lower panel.
+        // vector available separately, including on the upper panel.
         traceContact(stage,i,physicalStrain(i)?p:q,clothTree.z?0:travel/h,q-p,s.skin,s.glove,skin,hand,ground);
         return;
     }

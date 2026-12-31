@@ -510,10 +510,9 @@ float3 supportedPoint(Particle a,ClothSupport s,float3 separation,float3 p,out u
     return result;
 }
 uint supportMode(Lambda l){return l.normal>0?(l.sliding?1u:2u):0u;}
-// The lower panel starts at the outfit split. Its membrane and yarn must
-// measure the same contact solution, before skin lift and fold clearance.
-// Keep the upper panel on its existing path.
-bool physicalStrain(uint i){return i>=fabricH.z;}
+// As in LaraTelemetry, vertices before the outfit split belong to the top.
+// Only the top measures strain before skin lift and fold clearance.
+bool physicalStrain(uint i){return i<fabricH.z;}
 float3 trialPoint(uint i,float3 delta){
     Particle a=cloth[i];
     float3 motion=extentH.z*a.w*forceAt(bases.w+i);
