@@ -24,7 +24,7 @@ Les axes cycliques reviennent au début après la dernière valeur. Sur un régl
 | Stick droit vers le bas | S'accroupir, passer à quatre pattes et ramper. Relâcher au niveau voulu. Haut inverse la progression |
 | L3 seul, R3 seul | L3 lâche le corps en ragdoll, R3 commute le vol du joueur |
 | Manettes Quest | X change la posture du joueur, Y capture. Chaque gâchette règle le contact de son gant et la traction de la pince. La poignée saisit et relâche Lara indépendamment |
-| Gamepad de Lara | La capture démarre avec Lara. Le premier Y enregistre et ouvre le TXT. Les suivants alternent entre démarrer et enregistrer. B, X, L1, R1, L2 et R2 restent libres. Les gâchettes sont disponibles pour des actions analogiques |
+| Gamepad de Lara | Y démarre la télémétrie. Un deuxième appui la termine et ouvre le TXT. B, X, L1, R1, L2 et R2 restent libres. Les gâchettes sont disponibles pour des actions analogiques |
 
 La durée de l'avis vient du paramètre Windows d'accessibilité des notifications. Si la lecture échoue, le repli utilise la durée système du double-clic. Le vrai menu de pause reste prioritaire. Le panneau réutilise son plan stéréo à 1,4 m, sa grille de 720 × 480, ses marges, sa palette et ses lignes de 42 unités. Les deux colonnes prévoient neuf caractères pour le mot le plus long et un espace. Les croix occupent trois cases sur trois avec une marge. Le choix de page et les valeurs passent ensemble au rendu.
 
@@ -32,9 +32,17 @@ Les dix jeux de filtres audio sont repris de [LaraBreath.h dans Social](https://
 
 Comparer d'abord la raie, les tempes, les contours des oreilles et la nuque à distance identique. Écarter les cheveux en pressant la gâchette, glisser une mèche derrière l'oreille puis retirer la main. Observer si le contact résiste au repos et si une secousse de tête le défait. Répéter après mouillage. Le test échoue visuellement si la mèche se remet automatiquement en place, traverse la peau ou demeure soudée à l'oreille. Il n'y a ni attache temporisée ni seuil de secousse.
 
+## Vidéo des changements de tenue
+
+Chaque changement de tenue visible démarre un clip dès la première image de la nouvelle tenue. La tenue de démarrage ne déclenche rien. Le clip comprend 300 images de jeu consécutives, soit environ 4,17 s à 72 Hz. Si la tenue change à nouveau, le clip en cours continue et un autre commence. Les deux utilisent les mêmes images pendant le chevauchement.
+
+La vidéo reprend le rendu final de l’œil gauche, mains comprises. Le GPU réduit la résolution par moyennage si elle dépasse le nombre de pixels du Full HD et range les images NV12 en mémoire. Une fois les 300 images rendues, un fil séparé attend la fin de leur transfert puis utilise [Media Foundation](https://learn.microsoft.com/windows/win32/medfound/tutorial--using-the-sink-writer-to-encode-video) pour créer un MP4 H.264 sans audio. Le débit cible reprend le budget par pixel et par image de cet exemple. La capture ajoute du travail GPU et de la mémoire, sans attente du codeur dans le rendu.
+
+Le fichier est publié après finalisation dans `.oasis-local` avec le nom de la tenue, la révision de l’exécutable fournie par le lanceur et un identifiant de prise. En lancement direct sans journal, le dossier temporaire de Windows sert de destination. Une sortie normale termine les clips complets et abandonne les prises incomplètes.
+
 ## Télémétrie sur Y du gamepad
 
-La première capture commence à la pose initiale, en mémoire. Y la ferme après réception des images déjà en cours et ouvre le TXT. Les captures suivantes gardent la même commande. Le coût de lecture et la mémoire occupée par les résumés s’appliquent tant que la capture est active.
+La télémétrie est désactivée au démarrage. Y la lance en mémoire. Y la ferme après réception des images déjà en cours et ouvre le TXT. Le coût de lecture et la mémoire occupée par les résumés s’appliquent tant que la capture est active.
 
 Pour distinguer une chute d’un glissement ou d’une correction géométrique, lire ensemble les champs suivants.
 

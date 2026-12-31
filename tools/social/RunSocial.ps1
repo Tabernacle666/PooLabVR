@@ -15,6 +15,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         # Integration packages the literal asset paths in this script.
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.brume.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.brume.xpbd' }
         Write-Host 'Lara 17 | A saute, Start cycle ragdoll / marche / freeze. L3 relache, R3 vol. Y gamepad demarre la telemetrie, Y a nouveau ecrit et ouvre le TXT.'
+        Write-Host "Changement de tenue | 300 images en MP4 dans $localDir (tenue et commit)."
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
         Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, tenue / souffle (2), bouche / sourcils, vent / pluie, pose / limites.'

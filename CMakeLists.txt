@@ -286,6 +286,7 @@ shader(scene.hlsl DepthMeshMain ms_6_6 64)
 shader(scene.hlsl DepthSeedMain ms_6_6 64)
 shader(scene.hlsl CameraSolarDepthPixel ps_6_6 64)
 shader(scene.hlsl CameraSolarSeedPixel ps_6_6 64)
+shader(lara_video.hlsl LaraVideoNV12 cs_6_6)
 shader(hair02.hlsl ChestMotion cs_6_6)
 shader(hair02.hlsl PredictSkin cs_6_6)
 shader(hair02.hlsl Dress cs_6_6)
@@ -484,6 +485,7 @@ oasis_bake_key(campus_bake_key
     src/core/building/BuildingPlan.cpp src/core/building/BuildingPlan.h)
 set_source_files_properties(src/app/AppSession.cpp PROPERTIES COMPILE_DEFINITIONS "OASIS_CAMPUS_BAKE_KEY=\"${campus_bake_key}\"")
 add_library(Core STATIC
+    src/core/LaraVideo.cpp
     src/core/Agility.cpp src/core/InputMapping.cpp src/core/InputSystem.cpp src/core/XR.cpp src/core/Graphics.cpp src/core/GraphicsFrameGraph.cpp src/core/GraphicsResources.cpp src/core/GraphicsSetup.cpp src/core/GraphicsDomains.cpp src/core/GraphicsRender.cpp src/core/GraphicsPresent.cpp src/core/GraphicsDiagnostics.cpp src/core/GraphicsSolarFrame.cpp src/core/GraphicsResidentTiles.cpp src/core/GraphicsRayTracing.cpp src/core/GraphicsPrepare.cpp src/core/GraphicsLighting.cpp src/core/GraphicsCut.cpp src/core/GraphicsDlss.cpp src/core/GraphicsPhosphorOrbit.cpp
     src/core/Assets.cpp src/core/PhysicalMaterials.cpp src/core/SpectacleGeometry.cpp src/core/LaserSweep.cpp src/core/Jobs.cpp
     src/core/GpuMemory.cpp src/core/GpuSceneCache.cpp src/core/GpuRayScene.cpp src/core/WorldRegistry.cpp
@@ -499,7 +501,7 @@ target_include_directories(Core PUBLIC src/core "${CMAKE_CURRENT_BINARY_DIR}/gen
 # /EHsc is necessary for reliable C++ unwinding and destructor cleanup.
 target_compile_definitions(Core PUBLIC WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE _WIN32_WINNT=0x0A00 KHRONOS_STATIC _HAS_EXCEPTIONS=1)
 target_compile_options(Core PUBLIC "$<$<COMPILE_LANGUAGE:CXX>:/W4;/utf-8;/permissive-;/O2;/GL;/GR-;/EHsc;/arch:AVX2>")
-target_link_libraries(Core PUBLIC ktx d3d12 dxgi dxguid ole32 shell32 user32 advapi32 Synchronization windowscodecs openxr_loader
+target_link_libraries(Core PUBLIC ktx d3d12 dxgi dxguid ole32 shell32 user32 advapi32 Synchronization windowscodecs openxr_loader mfplat mfreadwrite mfuuid
     PRIVATE "${ngx_SOURCE_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
 target_link_options(Core INTERFACE /INCLUDE:D3D12SDKVersion /INCLUDE:D3D12SDKPath)
 

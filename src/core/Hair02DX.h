@@ -1,6 +1,7 @@
 #pragma once
 #include "GarmentData.h"
 #include "LaraTelemetry.h"
+#include "LaraVideo.h"
 #include <filesystem>
 #include <functional>
 #include <thread>
@@ -63,11 +64,12 @@ struct Hair02DX {
         Recording::Frame frame;
     };
     std::array<CaptureSlot,3> capture;
-    std::shared_ptr<Recording> recording=std::make_shared<Recording>();
+    std::shared_ptr<Recording> recording; // gamepad Y only
+    LaraVideo video;
     std::filesystem::path outputDir;
     Microsoft::WRL::ComPtr<ID3D12Device10> captureDevice;
     unsigned edges=0;
-    bool timed(unsigned slot)const{return timestamps&&(log||capture[slot].session);}
+    bool timed(unsigned slot)const{return timestamps&&capture[slot].session;}
     std::vector<BufferPtr> staging;
     unsigned uploadSlot=0,leafCount=0,numTriangles=0,previousParts=0;
     Hair02::FrameClock frameClock;
@@ -325,8 +327,6 @@ struct Hair02DX {
             releaseCapture(c.session);
             c.pipelines.reset();
         }
-        // Even a Y edge on the very first frame must include the initial pose.
-        if(!initializedHair)return;
         unsigned target=Hair02::telemetryEdges.load();
         while(edges!=target){
             ++edges;
