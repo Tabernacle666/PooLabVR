@@ -242,6 +242,7 @@ void PredictSkin(uint i:SV_DispatchThreadID){
     }else {b.w=0;b.contactInv=0;}
     body[i]=b;
 }
+#ifndef OASIS_NO_GARMENT
 void clearTextileMemory(uint i);
 [numthreads(64,1,1)]
 void Dress(uint i:SV_DispatchThreadID){
@@ -265,6 +266,7 @@ void Dress(uint i:SV_DispatchThreadID){
     p.contactInv=0;
     cloth[i]=p;
 }
+#endif
 float3 atH(uint index,uint part){
     if(part<3){uint i=index+bases[part];return posed(i)+body[i].p;}
     if(part==5)return cloth[index].p;
@@ -772,7 +774,9 @@ float3 projectedTravel(float3 incident,float3 accepted,float3 carrier){
 #ifdef LARA_TRACE
 #include "lara_trace.hlsli"
 #endif
+#ifndef OASIS_NO_GARMENT
 #include "garment.hlsli"
+#endif
 // Normal packing uses 30 bits. Only actual skin planes support a chord.
 static const uint skinPlaneBit=1u<<30;
 static const uint latePlaneBit=1u<<31;

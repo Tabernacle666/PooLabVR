@@ -89,87 +89,11 @@ void membrane(Row row,float4 fabric,float limit,uint indices,bool balance){
         else P[id[j]].xyz=x[j];
     }
 }
-// Polygonal MinRad (Millett, Piatek & Rawdon, def. 2.5), applied to
-// the section normal to the hinge. The tangent arc reaches the midpoint
-// of the shorter projected side. 2R = min(height)/tan(|dihedral|/2).
-// Use the *current* faces, including on a mould with nonzero rest angle.
-struct FoldSection {
-    float3 axis,u,v;
-    float height2;
-};
-FoldSection sectionOf(float3 a,float3 b,float3 p,float3 q){
-    float3 e=b-a,u=cross(e,p-a),v=cross(q-a,e);
-    float ee=dot(e,e),uu=dot(u,u),vv=dot(v,v);
-    FoldSection s=(FoldSection)0;
-    if(min(ee,min(uu,vv))>0){
-        s.axis=e*rsqrt(ee);
-        s.u=u*rsqrt(uu);
-        s.v=v*rsqrt(vv);
-        s.height2=min(uu,vv)/ee;
-    }
-    return s;
-}
-// Zero for a regular admissible section or a collapsed face with no
-// defined dihedral. For an obstructed fold rank the relative shortfall
-// in squared radius, reserving a nonzero vote for exact equality.
-uint foldViolation(FoldSection s,float thickness){
-    if(s.height2==0)return 0;
-    float3 sum=s.u+s.v,diff=s.u-s.v;
-    float lhs=s.height2*dot(sum,sum),rhs=thickness*thickness*dot(diff,diff);
-    if(lhs>rhs||rhs==0)return 0;
-    return 1u+asuint((rhs-lhs)/rhs);
-}
-float3 turnDelta(float3 r,float3 axis,float angle){
-    float sn,cs;
-    sincos(angle,sn,cs);
-    float3 tangent=cross(axis,r);
-    return sn*tangent+(1-cs)*cross(axis,tangent);
-}
-// Unilateral angular stop. Keep both triangle metrics by rotating their
-// free corners about the edge. Share the angle by inverse inertia, then
-// remove the translation of the centre of mass. No elastic term here.
-bool limitFold(float4 x[4],float thickness,out float3 dx[4]){
-    [unroll]for(uint i=0;i<4;i++)dx[i]=0;
-    float3 p=x[2].xyz-x[0].xyz,q=x[3].xyz-x[0].xyz;
-    FoldSection s=sectionOf(x[0].xyz,x[1].xyz,x[2].xyz,x[3].xyz);
-    if(!foldViolation(s,thickness))return false;
-    float angle=atan2(dot(s.axis,cross(s.u,s.v)),dot(s.u,s.v));
-    float bound=2*atan2(sqrt(s.height2),thickness);
-    // Strictly inside the open interval, by one representable angle.
-    float excess=sign(angle)*max(0.,abs(angle)-asfloat(asuint(bound)-1u));
-    float3 u=cross(s.axis,p),v=cross(s.axis,q);
-    float ip=dot(u,u)/x[2].w,iq=dot(v,v)/x[3].w;
-    dx[2]=turnDelta(p,s.axis,excess*iq/(ip+iq));
-    dx[3]=turnDelta(q,s.axis,-excess*ip/(ip+iq));
-    float mass=1/x[0].w+1/x[1].w+1/x[2].w+1/x[3].w;
-    float3 drift=(dx[2]/x[2].w+dx[3]/x[3].w)/mass;
-    [unroll]for(uint j=0;j<4;j++)dx[j]-=drift;
-    return true;
-}
-void fold(Row row,float limit){
-    if(limit>0&&(broken(uint(row.v.x))||broken(uint(row.v.y))))return;
-    uint4 id=row.ids;
-    float3 a=P[id.x].xyz,e=P[id.y].xyz-a,p=P[id.z].xyz-a,q=P[id.w].xyz-a;
-    float3 u=cross(e,p),v=cross(q,e);
-    float uu=dot(u,u),vv=dot(v,v),l=length(e);
-    if(uu==0||vv==0||l==0)return;
-    float3 g[4];
-    g[2]=u*(-l/uu);g[3]=v*(-l/vv);
-    g[1]=-(g[2]*dot(p,e)+g[3]*dot(q,e))/(l*l);
-    g[0]=-g[1]-g[2]-g[3];
-    float angle=atan2(dot(e/l,cross(u,v)),dot(u,v))-row.u.x;
-    float denom=row.u.y/(extentH.z*extentH.z);
-    [unroll]for(uint k=0;k<4;k++)denom+=P[id[k]].w*dot(g[k],g[k]);
-    float dl=-atan2(sin(angle),cos(angle))/denom;
-    float4 x[4];
-    [unroll]for(uint j=0;j<4;j++){
-        x[j]=P[id[j]];
-        x[j].xyz+=x[j].w*dl*g[j];
-    }
-    float3 dx[4];
-    limitFold(x,row.u.z,dx);
-    [unroll]for(uint k=0;k<4;k++)P[id[k]].xyz=x[k].xyz+dx[k];
-}
+#if defined(OASIS_TEXTILE_PREDICT) || defined(OASIS_TEXTILE_YARN)
+#include "garment_curvature.hlsli"
+#endif
+#ifdef OASIS_TEXTILE_PREDICT
+#include "garment_fold.hlsli"
 // An adhered point starts the membrane sweep in the frame of the actual
 // support. Remove this predictor contribution before measuring the new
 // pressure: adhesion has to pay for itself again at the end of the step.
@@ -254,6 +178,7 @@ void Textile(uint group:SV_GroupID,uint j:SV_GroupIndex){
 #endif
     }
 }
+#endif // OASIS_TEXTILE_PREDICT
 bool detached(uint i){
     if(failure[uint(i>=fabricH.z)]<=0)return false;
     [loop]for(uint k=adjacency[i];k<adjacency[i+1];k+=3)
@@ -1202,68 +1127,8 @@ void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak)
         peak=max(peak,dot(step,step)/(r*r));
     }
 }
-// The same hinge can straddle prediction tiles. Vertex ids here are local
-// to the whole piece, packed in pairs by FabricData before tile remapping.
-uint4 foldIds(uint at,uint first){
-    uint a=batches[at],b=batches[at+1];
-    return first+uint4(a&65535u,a>>16,b&65535u,b>>16);
-}
-bool tornFold(uint at,uint part){
-    return failure[part]>0&&(broken(batches[at+3])||broken(batches[at+4]));
-}
-// A hinge constrains only relative geometry. Always use the current
-// contact solution, including at seams. Never rewind world positions,
-// velocities or friction anchors to resolve a neighbouring fold.
-void acceptFolds(uint part,uint lane,uint first){
-    uint header=passH+batches[passH+2+part],colors=batches[header];
-    uint begin=passH+batches[header+1],last=passH+batches[header+1+colors];
-    const uint stride=5; // two index pairs, caliper, two damage indices
-    uint previous=~0u;
-    [loop]while(true){
-        // The last sewing colour can disturb an earlier hinge. Recheck
-        // the shared result and continue only while the worst violation
-        // decreases. A blocked contact must not lock the layer in space.
-        uint worst=0;
-        for(uint at=begin+stride*lane;at<last;at+=stride*256){
-            if(tornFold(at,part))continue;
-            uint4 id=foldIds(at,first);
-            float3 p[4];
-            [unroll]for(uint j=0;j<4;j++)p[j]=drawPoint(id[j],first).xyz;
-            FoldSection s=sectionOf(p[0],p[1],p[2],p[3]);
-            worst=max(worst,foldViolation(s,asfloat(batches[at+2])));
-        }
-        if(worst)InterlockedMax(drawPeak,worst);
-        AllMemoryBarrierWithGroupSync();
-        if(lane==0){
-            drawAgain=drawPeak>0&&drawPeak<previous?1u:0u;
-            previous=drawPeak;
-            drawPeak=0;
-        }
-        GroupMemoryBarrierWithGroupSync();
-        if(!drawAgain)break;
-        // Reopen only obstructed hinges, in disjoint sewing colours.
-        // The support law owns the admissible part of each displacement.
-        for(uint c=0;c<colors;c++){
-            uint h=header+1+c;
-            for(uint at=passH+batches[h]+stride*lane;at<passH+batches[h+1];at+=stride*256){
-                if(tornFold(at,part))continue;
-                uint4 id=foldIds(at,first);
-                float4 x[4];
-                [unroll]for(uint j=0;j<4;j++)x[j]=drawPoint(id[j],first);
-                float3 dx[4];
-                if(!limitFold(x,asfloat(batches[at+2]),dx))continue;
-                [unroll]for(uint k=0;k<4;k++){
-                    float3 pull=yarnDirection(id[k],x[k].xyz,dx[k],false);
-                    if(any(pull)){
-                        x[k].xyz=yarnContact(id[k],pull);
-                        putDrawPoint(id[k],first,x[k]);
-                    }
-                }
-            }
-            AllMemoryBarrierWithGroupSync();
-        }
-    }
-}
+#ifdef OASIS_TEXTILE_YARN
+#include "garment_accept_folds.hlsli"
 // Each group owns its entire layer. Resolve its yarn limits and publish the
 // resulting motion directly, with no subsequent vertex displacement.
 [numthreads(256,1,1)]
@@ -1323,6 +1188,7 @@ void TextileYarn(uint part:SV_GroupID,uint lane:SV_GroupIndex){
     // cross-layer read is needed to emit a particle or transmit a skin load.
     for(uint i=first+lane;i<end;i+=256)finishCloth(i);
 }
+#endif // OASIS_TEXTILE_YARN
 [numthreads(64,1,1)]
 void ApplyLoads(uint i:SV_DispatchThreadID){
     if(i>=bases.w)return;
