@@ -1582,7 +1582,10 @@ float3 fibreColour(uint id,float2 dye){
 }
 // Tail after the maximum draw range. One light field for all fibres of
 // this section and both eyes. The direction is the first angular moment.
-uint lightAt(uint i){return visibleAt(countsH.w)+2*i;}
+// Volume X2 has two drawing slots per follicle. Offsets stay the same
+// across all styles and both sample modes. Source tables remain single.
+uint drawCapacity(){return 2*countsH.w;}
+uint lightAt(uint i){return visibleAt(drawCapacity())+2*i;}
 void addScalpLight(ScalpLight light,float3 p,inout float3 flux,inout float3 moment){
     // scene.hlsl ShadeLight: same directional bit, finite source, range
     // and spotlight cone. This pass does not sample the scene shadow atlas.
@@ -1614,6 +1617,9 @@ float2 clipSection(uint j){
 }
 // Optical support counts the whole drawable population, before coverage
 // selection. Turning an eye must not change the amount of light in a lock.
+// HairCull passH is 0 for the original drawing, 1 and 2 for the
+// two wave steps and 3 for the double-density version of the second.
+uint fibresPerRoot(){return passH==3?2:1;}
 uint drawPopulation(uint g,uint4 range){
     if(fabricH.x==4)return population[2*countsH.z+countsH.w+g].z;
     uint n=range[firstbithigh(configH.z)-29];
@@ -1640,7 +1646,7 @@ float sectionVisibility(uint guide,uint j,uint count,float3 p,float3 l,float pin
     [loop]for(uint k=0;k<fan.y;k++){
         uint g=population[fan.x+k].x;
         uint4 range=population[countsH.z+countsH.w+g];
-        uint n=drawPopulation(g,range);
+        uint n=drawPopulation(g,range)*fibresPerRoot();
         if(!n)continue;
         float width=rootsH[population[countsH.z+range.w].x].diameter*gaugeScale;
         float other=sectionBreadth(g,n,width,wet);
@@ -1660,10 +1666,10 @@ float sectionVisibility(uint guide,uint j,uint count,float3 p,float3 l,float pin
 // Each guide starts on its own mask boundary even for sparse populations.
 uint guideAt(uint g){return lightAt(countsH.z*HAIR_POINTS)+g;}
 uint masksAt(uint g,uint start){return guideAt(countsH.z+g)+start/64;}
-uint orderAt(uint dst){return masksAt(countsH.z,countsH.w)+1+dst;}
+uint orderAt(uint dst){return masksAt(countsH.z,drawCapacity())+1+dst;}
 // Append a second copy of the packed node lighting only
 // for the wisps of a lead guide. The vertex shader reads one of the two.
-uint wispAt(uint i){return orderAt(countsH.w)+2*i;}
+uint wispAt(uint i){return orderAt(drawCapacity())+2*i;}
 static const uint wispBit=0x80000000u;
 struct CrownLock {
     uint leader;
@@ -1673,7 +1679,7 @@ struct CrownLock {
 StructuredBuffer<CrownLock> crownLocks:register(t7);
 groupshared CrownLock crown;
 groupshared float3 crownCenter,crownPin;
-groupshared float crownStep,crownReach;
+groupshared float crownStep,crownReach,claspRoom;
 groupshared uint leaderPin;
 groupshared float3 silhouette[64],escape[64];
 
@@ -1694,11 +1700,15 @@ void shapeCrown(uint guide,uint j,uint index){
     // The root and brushed departure are untouched. Let the crown rise
     // across one lock diameter and subside over the width of the head.
     float crest=1-smoothstep(diameter,diameter+2*crownReach,distance);
-    float3 offset=radial*(crown.lift*crest);
+    // Two equal steps in log space reach twice the original wave.
+    // Twice the cross-sectional area scales linear relief by sqrt(2).
+    float strength=passH==0?1.:passH==1?sqrt(2.):2.;
+    float volume=passH==3?sqrt(2.):1.;
+    float3 offset=radial*(crown.lift*crest*volume);
     // Same phase and wavelength for all guides in this lock. The wave
     // starts on the outside of the scalp and alternates on the free fall.
-    float wave=sin(6.28318530718*(crown.phase+u*physicsH.x*crown.cycles));
-    offset+=outAxis*(radius*.5*(wave+crest));
+    float wave=sin(6.28318530718*(crown.phase+u*physicsH.x*crown.cycles*strength));
+    offset+=outAxis*(radius*.5*(wave*strength+crest)*volume);
 
     // Draw neighbouring guides towards the moving leader. If brushing
     // separates the trajectories by a lock diameter, the attraction
@@ -1797,7 +1807,7 @@ float2 fitExtraLength(bool tuft){
     }
     lengths=WaveActiveSum(lengths);
     if(lengths.y<=lengths.x)return float2(1,0);
-    float target=lengths.x+(lengths.y-lengths.x)*(2./3.);
+    float target=lengths.x+(lengths.y-lengths.x)*((2./3.)*claspRoom);
     // If redistribution already trimmed more than requested, blend back
     // towards the initial shape. Otherwise blend towards the bare guide.
     bool restore=lengths.z<target;
@@ -1879,7 +1889,8 @@ groupshared uint selectedCount;
 [numthreads(64,1,1)]
 void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     uint4 range=population[countsH.z+countsH.w+guide];
-    uint count=drawPopulation(guide,range);
+    uint follicles=drawPopulation(guide,range);
+    uint count=follicles*fibresPerRoot(),outputBase=range.w*fibresPerRoot();
     bool sparse=fabricH.x==0;
     uint index=guide*HAIR_POINTS+lane;
     float3 origin=storeH[guide*HAIR_POINTS].p;
@@ -1910,6 +1921,11 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             // Geometric mean of lock breadth and length. Clamp to the
             // actual distance to the root so it cannot move the follicle.
             lockSpan=min(float(lockPin),max(1.,sqrt((HAIR_POINTS-1)*span/ds)));
+            // The first segment belongs to the brush. A full arch needs
+            // one diameter to open, then the taper into the clasp. Use
+            // the fitted distance, without rounding up to a whole edge.
+            float room=clipPaths[clipStart(guide)].w-ds;
+            claspRoom=saturate(room/(2*group.radius+lockSpan*ds));
             lockRatio=span>0?saturate(ribbonWidth*sqrt(float(count))/span):1;
         }
     }
@@ -1918,7 +1934,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     // Keep the first batch of offsets live through the coverage reduction.
     uint largest=0;
     float3 firstOffset=0;
-    for(uint k=lane;k<count;k+=64){
+    for(uint k=lane;k<follicles;k+=64){
         uint id=population[countsH.z+range.w+k*(sparse?2:1)].x;
         float3 offset=rootH(rootsH[id])-origin;
         if(k==lane)firstOffset=offset;
@@ -1950,18 +1966,20 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     GroupMemoryBarrierWithGroupSync();
     for(uint block=0;block<count;block+=64){
         uint j=block+lane;
-        uint4 item=population[countsH.z+range.w+min(j,count-1)*(sparse?2:1)];
-        uint id=item.x;
+        bool twin=j>=follicles;
+        uint source=min(twin?j-follicles:j,follicles-1);
+        uint4 item=population[countsH.z+range.w+source*(sparse?2:1)];
+        uint id=item.x+(twin?countsH.w:0);
         // The filtered rank extends at most to the diagonal of a pixel.
         // Keep the whole transition band for either eye, including tips.
         bool keep=j<count&&rankH(id)<=sqrt(2.)*asfloat(coverageBits);
-        uint dst=range.w+j;
+        uint dst=outputBase+j;
         if(ordered){
             if(keep)InterlockedOr(selectedMask[lane/32],1u<<(lane%32));
             GroupMemoryBarrierWithGroupSync();
             if(!lane){
                 uint2 bits=uint2(selectedMask[0],selectedMask[1]);
-                drawList[masksAt(guide,range.w)+block/64]=uint4(bits,0,0);
+                drawList[masksAt(guide,outputBase)+block/64]=uint4(bits,0,0);
                 selectedCount+=countbits(bits.x)+countbits(bits.y);
                 selectedMask[0]=selectedMask[1]=0;
             }
@@ -1978,13 +1996,23 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             // After ApplyLoads the UAV contains the final rendered skin.
             // Reconstruct once for both eyes and all ribbon vertices.
             float3 offset=firstOffset;
-            [branch]if(j!=lane)offset=rootH(rootsH[id])-origin;
+            [branch]if(source!=lane)offset=rootH(rootsH[item.x])-origin;
             float3 loft=(configH.w&2)?offset:liftRoot(offset);
-            FibreDetail strand=rootDetails[id];
+            FibreDetail strand=rootDetails[item.x];
             float4 detail=strand.shape;
             float3 target=strand.target.x*lockX+strand.target.y*lockY+strand.target.z*lockZ;
             if(configH.w&2)target=offset;
             float3 bend=unitH(cross(liftNormal,offset),liftNormal)*detail.w;
+            if(twin){
+                // Split after the shared follicle. Spend half the existing
+                // bend allowance on separation, keeping the original bound.
+                float3 split=liftNormal*(detail.w*.5);
+                loft+=split;
+                target+=split;
+                bend*=.5;
+                detail.y=frac(detail.y+.5);
+                detail.z=-detail.z;
+            }
             // Half precision for the bounded local displacement and material
             // parameters only. Positions and the end coordinate stay FP32.
             float polished=saturate(finishH.z*(1+detail.z*gaugeStep));
@@ -2003,7 +2031,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
                                  asuint(detail.x));
         }
     }
-    if(ordered&&!lane)drawList[guideAt(guide)]=uint4(selectedCount,range.w,count,0);
+    if(ordered&&!lane)drawList[guideAt(guide)]=uint4(selectedCount,outputBase,count,0);
 }
 // A single group performs an exclusive scan over the small guide directory.
 // 1024 is D3D12's thread-group capacity, not a cap on the number of guides.
@@ -2314,10 +2342,11 @@ RasterClip ClipVS(uint i:SV_VertexID,uint eye:SV_ViewID){
     float3 n=v.n.x*h.X+v.n.y*h.Y+v.n.z*h.Z;
     float3 lamp=normalize(float3(-1.35,2.99,3.18)-p);
     float3 halfWay=normalize(lamp+normalize(eyeH[eye].xyz-p));
-    // Classic enamel and brass (sRGB swatches).
-    float3 colors[2]={float3(38,26,33),float3(218,163,89)};
+    // The elastic uses the dark enamel dye with the matte fibre finish.
+    float3 color=v.p.w==1?float3(218,163,89):float3(38,26,33);
+    float rough=v.p.w==2?.71:.34;
     RasterClip o;o.pos=mul(float4(p,1),vpH[eye]);
-    o.rgb=pow(colors[uint(v.p.w)]/255.,2.2)*(1+saturate(dot(n,lamp)))+pow(saturate(dot(n,halfWay)),2/(.34*.34)-2);
+    o.rgb=pow(color/255.,2.2)*(1+saturate(dot(n,lamp)))+pow(saturate(dot(n,halfWay)),2/(rough*rough)-2);
     return o;
 }
 float4 ClipPS(RasterClip f):SV_Target0{return float4(f.rgb,1);}

@@ -12,7 +12,7 @@ struct CrownLock {
 static_assert(sizeof(CrownLock)==32);
 
 inline std::vector<CrownLock> crownLocks(const Scalp& s,const HairClips& clips){
-    std::vector<CrownLock> result(HairStyle::Count*s.guides.size());
+    std::vector<CrownLock> result(HairStyle::FitCount*s.guides.size());
     // Keep the same lock scale across all styles, including loose hair.
     // Use the crown barrette's actual width, including its rim, and the
     // radius used to stand it off the head. Their geometric mean is the
@@ -56,7 +56,7 @@ inline std::vector<CrownLock> crownLocks(const Scalp& s,const HairClips& clips){
             lock.cycles=span>0?float(std::sqrt(s.guides[leader].drop/span)):0;
         }
     };
-    for(unsigned style=0;style<HairStyle::Count;++style)build(style);
+    for(unsigned style=0;style<HairStyle::FitCount;++style)build(style);
     return result;
 }
 }

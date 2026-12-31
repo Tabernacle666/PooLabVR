@@ -22,7 +22,7 @@ inline void dismiss(){notice.store({Page::Count,Axis::Both,0,0});}
 struct Labels {
     std::string lr,valueLR,ud,valueUD;
 };
-inline Labels describe(Panel p,const Scalp& scalp,int length){
+inline Labels describe(Panel p,const Scalp& scalp,int length,unsigned style=HairStyle::Classic){
     auto tenth=[](double x){
         auto n=std::lround(x*10);
         return std::to_string(n/10)+"."+std::to_string(n%10);
@@ -31,7 +31,7 @@ inline Labels describe(Panel p,const Scalp& scalp,int length){
     const auto a=p.horizontal,b=p.vertical;
     switch(p.page){
     case Page::Hair:
-        return {"DENSITE",to_string(scalp.drawCount(a)),"LONGUEUR",tenth(100*scalp.cut(int(b)-scalp.cutRange()))+" CM"};
+        return {"DENSITE",to_string(scalp.drawCount(a)*HairStyle::fibres(style)),"LONGUEUR",tenth(100*scalp.cut(int(b)-scalp.cutRange()))+" CM"};
     case Page::Fibre:
         return {"SEGMENT",tenth(1000*scalp.cut(length)/(Scalp::grids[a]-1))+" MM","DIAMETRE",to_string(Scalp::gauges[b])+" UM"};
     case Page::Style:{

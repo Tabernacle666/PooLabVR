@@ -639,7 +639,7 @@ float Halton(uint32_t index,uint32_t base){
             }else{
                 // Both eyes intersect the same plane. Reuse the otherwise idle
                 // menu text slots and 16-byte phosphor glyph encoding.
-                auto text=Hair02::describe(hint,Hair02::model->hair,Hair02::lengthMode.load());
+                auto text=Hair02::describe(hint,Hair02::model->hair,Hair02::lengthMode.load(),Hair02::hairstyle.load());
                 auto pack=[](const std::string& label){
                     XMUINT4 out{};
                     std::memcpy(&out,label.data(),std::min(sizeof(out),label.size()));

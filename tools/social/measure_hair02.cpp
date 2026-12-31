@@ -76,7 +76,7 @@ int main(int argc,char** argv){
     hair.populate(skin,0);
     if(argc>2&&std::string(argv[2])=="--clips"){
         HairClips clips;clips.build(hair);
-        for(unsigned i=HairStyle::Classic;i<HairStyle::Count;i++){
+        for(unsigned i=HairStyle::Classic;i<HairStyle::FitCount;i++){
             const auto& range=clips.ranges[i];
             std::cout<<HairStyle::choices[i].label<<" held "<<range.held<<" of "<<hair.guides.size()
                      <<" max fitted edge error mm "<<range.worst*1000<<"\n";

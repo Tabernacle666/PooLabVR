@@ -59,8 +59,8 @@ struct Hair02DX {
     BufferPtr groomRoots,browSpans,upperLashes,rootDetails;
     float lidClosure=0;
     BufferPtr clipPaths,clipVertices;
-    std::array<Hair02::HairClips::Range,Hair02::HairStyle::Count> clipRanges{};
-    unsigned fittedStyle=0;
+    std::array<Hair02::HairClips::Range,Hair02::HairStyle::FitCount> clipRanges{};
+    unsigned fittedStyle=0,drawVariant=0;
     BufferPtr fibreSteps;
     unsigned tissueCount=0;
     bool initializedHair=false;
@@ -305,14 +305,17 @@ struct Hair02DX {
         // consumed directly by ExecuteIndirect as a draw argument.
         static_assert(sizeof(D3D12_DRAW_ARGUMENTS)==sizeof(XMUINT4));
         constexpr UINT64 drawStride=4*sizeof(XMUINT4);
-        const UINT64 rootCount=layout->hair.roots.size(),guideCount=layout->hair.guides.size();
+        // The second fibre shares its follicle and simulation. Only the
+        // visible records and the ordering directory need twice the space.
+        const UINT64 drawCapacity=Hair02::HairStyle::fibres(Hair02::HairStyle::Volume)*layout->hair.roots.size();
+        const UINT64 guideCount=layout->hair.guides.size();
         // Match guideAt, masksAt and orderAt in hair02.hlsl. Allocate for
         // either sample mode so a live mode change never resets simulation.
-        const UINT64 orderSlots=2*guideCount+rootCount/64+1+rootCount;
+        const UINT64 orderSlots=2*guideCount+drawCapacity/64+1+drawCapacity;
         // Separate packed profile for the flyaway cohort of each lead
         // guide. Index by guide so the vertex shader needs no indirection.
         const UINT64 flyawaySlots=guideCount*maxPoints*2;
-        drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+rootCount*drawStride+
+        drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+drawCapacity*drawStride+
                           (guideCount*maxPoints*2+orderSlots+flyawaySlots)*sizeof(XMUINT4));
         work=writable(12ull*layout->hair.guides.size()*maxPoints);
         motion=writable(layout->hair.guides.size()*maxPoints*48ull);
@@ -540,7 +543,13 @@ struct Hair02DX {
         data.physics={float(hair.cut(notch)/hair.reference()),9.81f,1300.f,4.0e9f};
         // A length change only resamples hair.
         if(!restart&&dt==0)data.physics.x=appliedLength;
-        unsigned selected=restart||dt>0?Hair02::hairstyle.load():fittedStyle;
+        using Style=Hair02::HairStyle;
+        unsigned selected=fittedStyle;
+        if(restart||dt>0){
+            unsigned choice=Hair02::hairstyle.load();
+            selected=Style::attachment(choice);
+            drawVariant=choice<Style::FitCount?0:choice-Style::Wavy+1;
+        }
         unsigned before=grid;
         if(dt>0||restart)grid=Hair02::resolution.load();
         data.groom={selected,unsigned(selected!=fittedStyle||restart),
@@ -691,7 +700,7 @@ struct Hair02DX {
         // The active style's table follows the same physical index as the clip paths.
         const UINT64 lockOffset=UINT64(data.groom.x)*data.counts.z*sizeof(Hair02::CrownLock);
         l->SetComputeRootShaderResourceView(8,addr(crownLocks)+lockOffset);
-        dispatch("HairCull",cull,data.counts.z,drawSamples);
+        dispatch("HairCull",cull,data.counts.z,drawSamples,drawVariant);
         if(drawSamples==1){
             order(l,drawList.Get());
             dispatch("HairOrder",orderHair,1);

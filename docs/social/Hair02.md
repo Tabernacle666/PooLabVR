@@ -11,7 +11,7 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | Cinq densités, mêmes 878 guides | Longueur par pas de 5 cm |
-| Attache et souffle | Libre, classique, romantique, écolière, asymétrique, demi-queue, couronne | Silence et dix profils audio. **Profil 2 au départ** |
+| Attache et souffle | Libre, classique, romantique, écolière, asymétrique, demi-queue, couronne, queue, queue haute, ondulé, ondulé 2, volume ×2 | Silence et dix profils audio. **Profil 2 au départ** |
 | Fibre | Segment plus court à gauche, plus long à droite | Diamètre nominal en micromètres |
 | Couleur | Onze familles de couleurs | Nuance du foncé au clair |
 | Variation | Amplitude des écarts de teinte | Du chaos par fibre aux vagues cohérentes |
@@ -154,7 +154,7 @@ Le principe de [Clump Hair Curves](https://docs.blender.org/manual/en/5.1/modeli
 
 Le nœud retenu par la barrette est celui de la simulation. La section dessinée se resserre vers le diamètre équivalent des fibres présentes, puis se rouvre par interpolation cubique. La distance de transition est la moyenne géométrique de la largeur et de la longueur du guide, limitée par la distance à la racine et résolue sur au moins une arête. Ces décalages précèdent les protections de peau, de tête et de sol. Aucune nouvelle attache physique.
 
-### Volume et ondulations des sept coiffures
+### Volume et ondulations des douze coiffures
 
 Chaque coiffure, y compris Libre, utilise le dessin de Couronne2. Les préférences 7 et 8 chargent toutes deux Couronne. Les enregistrements suivants emploient la clé 7 pour ce choix unique. Les autres clés conservent leur sens.
 
@@ -168,11 +168,19 @@ Le regroupement prend pour point de départ les [courbes guides de Blender](http
 - Les mèches retenues se renflent avant la pince et convergent vers leur point réel de serrage. Un guide trop court pour atteindre la barrette garde sa liberté.
 - Le rapprochement vers le meneur ouvre des intervalles entre groupes. Il s’annule quand le brossage sépare les guides d’un diamètre de groupe.
 
-Avant chaque barrette, HairCull mesure la longueur du guide simulé et celle de la ligne centrale dessinée. La cible est la longueur du guide augmentée des deux tiers du surplus positif du dessin. Par exemple, 100 mm et 130 mm donnent une cible de 120 mm. Le calcul est séparé pour les mèches rebelles. Il tient compte du regroupement sous la pluie.
+Avant chaque barrette, HairCull mesure la longueur du guide simulé et celle de la ligne centrale dessinée. Le premier segment appartient au brossage. Après lui, l’arc dispose de la distance mesurée sur le trajet vers la pince avant arrondi au segment. Il lui faut un diamètre de mèche pour s’ouvrir puis la longueur de la zone de serrage pour se refermer. On conserve les deux tiers du surplus positif au prorata de la place disponible, jusqu’à concurrence de ces deux tiers. Pour un guide de 100 mm et un dessin de 130 mm, la cible est de 120 mm avec toute la place et de 110 mm avec la moitié. Le calcul est séparé pour les mèches rebelles. Il tient compte du regroupement sous la pluie.
 
 Inspiré du principe d’[espacement régulier à nombre de points constant](https://docs.blender.org/manual/sl/3.4/modeling/geometry_nodes/curve/resample_curve.html), le rééquilibrage local déplace un point vers le côté le plus long, au maximum de la moitié de la différence et dans la limite de l’allongement ajouté. La racine, le départ brossé, le point retenu et la suite libre restent fixes. Une interpolation entre les profils vise la longueur demandée par la méthode de Newton, avec le rayon de la fibre comme tolérance avant quantification. Le résultat porte sur les axes des mèches avant les corrections de contact individuelles. Le pas du solveur et les trois résolutions restent inchangés.
 
-HairCull et HairVS assurent le dessin des sept coiffures. Le calcul des formes et des tangentes est partagé par les deux yeux. Les décalages locaux, leurs dérivées, la direction lumineuse et son énergie sont stockés en demi-précision dans les mêmes deux blocs par point. Les positions physiques restent en simple précision. Les mèches rebelles ont leur propre profil de dessin et partagent l’éclairage du meneur. L’auto-ombrage reste estimé sur les guides simulés. La marge de mémoire pour ces profils est de 32 octets par guide et par point à la résolution maximale. Le coût GPU et la tenue de 72 Hz restent à vérifier en VR.
+HairCull et HairVS assurent le dessin des douze coiffures. Le calcul des formes et des tangentes est partagé par les deux yeux. Les décalages locaux, leurs dérivées, la direction lumineuse et son énergie sont stockés en demi-précision dans les mêmes deux blocs par point. Les positions physiques restent en simple précision. Les mèches rebelles ont leur propre profil de dessin et partagent l’éclairage du meneur. L’auto-ombrage reste estimé sur les guides simulés. La marge de mémoire pour ces profils est de 32 octets par guide et par point à la résolution maximale. Le coût GPU et la tenue de 72 Hz restent à vérifier en VR.
+
+### Essais au D-pad
+
+Les trois variantes libres partagent les guides et le brossage de Libre. Sur le modèle des réglages de [fréquence et de rayon des boucles de Blender](https://docs.blender.org/manual/en/3.6/modeling/geometry_nodes/hair/guides/curl_hair_curves.html), Ondulé et Ondulé 2 multiplient ensemble la fréquence et l’amplitude de la vague collective par √2 puis 2. La variation individuelle reste celle des fibres d’origine. Le changement de niveau entre ces coupes ne demande aucune nouvelle mise en place physique.
+
+Volume ×2 reprend Ondulé 2. Comme dans [Nalu](https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-23-hair-animation-and-rendering-nalu-demo), la population rendue est séparée des guides animés. Ici, chaque follicule donne deux fibres. La deuxième consacre la moitié de sa marge de courbure à s’écarter de la première et décale sa phase d’un demi-tour. Le relief augmente de √2 pour le double de section. Le HUD compte les fibres avant sélection par couverture de pixel. Les racines physiques, le réglage de densité et les contacts restent inchangés. La mémoire des listes de dessin est réservée au chargement pour éviter une réallocation pendant le changement de coupe.
+
+Queue et Queue Hte utilisent chacune un seul élastique. Son centre se trouve à l’arrière, à hauteur du haut des oreilles ou à mi-chemin entre ce repère et le sommet. Le diamètre intérieur dépend de la section cumulée des fibres et de la marge des guides. Les points d’attache répartis dans le disque conservent l’ordre des racines gauche-droite et nuque-sommet. La queue après l’élastique reste libre. Ces placements et le coût des variantes restent à évaluer en VR.
 
 ### Profondeur optique locale
 

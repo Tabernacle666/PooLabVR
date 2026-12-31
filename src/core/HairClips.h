@@ -15,7 +15,7 @@ struct HairClips {
     std::vector<Point> paths;
     std::vector<Vertex> mesh;
     struct Range {unsigned first=0,count=0,held=0;double worst=0;};
-    std::array<Range,HairStyle::Count> ranges{};
+    std::array<Range,HairStyle::FitCount> ranges{};
     static size_t pathStart(unsigned style,size_t guides){
         return (style?style-1:0)*guides*samples;
     }
@@ -114,11 +114,13 @@ struct HairClips {
     }
     // A tube follows the profile of the head. Ring pitch is inherited
     // from the scalp's quarter-turn tessellation.
-    void tube(const std::vector<V>& line,double radius,unsigned finish,V axis){
+    void tube(const std::vector<V>& line,double radius,unsigned finish,V axis,bool closed=false){
         constexpr unsigned sides=Scalp::ring/4;
         std::array<Vertex,sides> last{},ring{};
         for(unsigned i=0;i<line.size();i++){
-            V p=line[i],t=unit(line[std::min<size_t>(i+1,line.size()-1)]-line[i?i-1:0]);
+            size_t prev=i?i-1:closed?line.size()-2:0;
+            size_t next=i+1<line.size()?i+1:closed?1:i;
+            V p=line[i],t=unit(line[next]-line[prev]);
             V u=unit(cross(t,axis)),v=cross(t,u);
             for(unsigned j=0;j<sides;j++){
                 double a=j*2*std::numbers::pi/sides;
@@ -128,7 +130,7 @@ struct HairClips {
             for(unsigned j=0;j<sides;j++){
                 unsigned k=(j+1)%sides;
                 if(i)mesh.insert(mesh.end(),{last[j],last[k],ring[j],ring[j],last[k],ring[k]});
-                if(!i||i+1==line.size()){
+                if(!closed&&(!i||i+1==line.size())){
                     Vertex c{point(p,finish),point(t*(i?1:-1),0)};
                     mesh.insert(mesh.end(),{c,ring[j],ring[k]});
                 }
@@ -171,10 +173,13 @@ struct HairClips {
     }
     void build(const Scalp& s){
         using Style=HairStyle;
-        paths.assign(pathStart(Style::Count,s.guides.size()),Point{});
+        paths.assign(pathStart(Style::FitCount,s.guides.size()),Point{});
         mesh.clear();ranges={};
-        double top=0,breadth=0;
-        for(V p:s.origins){top=std::max(top,p.y);breadth=std::max(breadth,std::abs(p.x));}
+        double top=0,breadth=0,nape=std::numeric_limits<double>::max();
+        for(V p:s.origins){
+            top=std::max(top,p.y);nape=std::min(nape,p.y);
+            breadth=std::max(breadth,std::abs(p.x));
+        }
         V ear=(s.earMin+s.earMax)*.5;
         const double gap=*std::max_element(s.reach.begin(),s.reach.end());
         // Photo coordinates and landmark sources are in docs/social/Hair02.md.
@@ -222,13 +227,28 @@ struct HairClips {
         auto posterior=[&](unsigned style,double y,double span,double width){
             auto& range=ranges[style];
             range.first=unsigned(mesh.size());
-            barrette(span,width,gap,{0,0,1},[&](double u,double shift){
-                return rear(s,(u-.5)*span,y+shift,2*gap);
-            });
+            // One elastic, normal to the outgoing tail. Reserve a guide
+            // radius inside the rim for fibres around each anchor.
+            bool pony=style==Style::Pony||style==Style::HighPony;
+            V center{};
+            if(pony){
+                center=rear(s,0,y,span);
+                std::vector<V> band;
+                for(unsigned j=0;j<Scalp::ring;j++){
+                    double a=j*2*std::numbers::pi/Scalp::ring;
+                    band.push_back(center+V{std::cos(a),std::sin(a),0}*((span+width)/2));
+                }
+                band.push_back(band.front());
+                tube(band,width/2,2,{0,0,1},true);
+            }else{
+                barrette(span,width,gap,{0,0,1},[&](double u,double shift){
+                    return rear(s,(u-.5)*span,y+shift,2*gap);
+                });
+            }
             range.count=unsigned(mesh.size())-range.first;
             for(unsigned g=0;g<s.guides.size();g++){
                 V q=s.origins[g];
-                if(q.y<s.earMax.y)continue;
+                if(!pony&&q.y<s.earMax.y)continue;
                 // Keep each side on its own half of the clip. The crown
                 // collects only two temple sections, leaving the top loose.
                 double rank=q.x/breadth;
@@ -236,7 +256,13 @@ struct HairClips {
                     if(q.z>=ear.z||std::abs(q.x)<s.earMin.x)continue;
                     rank=std::copysign((top-q.y)/(top-s.earMax.y),q.x);
                 }
-                V anchor=rear(s,rank*span/2,y,gap);
+                V anchor;
+                if(pony){
+                    // Preserve lateral and vertical ordering through the tie.
+                    double row=(q.y-y)/(q.y>=y?top-y:y-nape);
+                    V section{rank*std::sqrt(1-row*row/2),row*std::sqrt(1-rank*rank/2),0};
+                    anchor=center+section*(span/2-gap);
+                }else anchor=rear(s,rank*span/2,y,gap);
                 V route{};
                 if(q.z<ear.z){
                     // A temple root sweeps around the side, a medial root
@@ -258,6 +284,13 @@ struct HairClips {
         double crownScale=(top-s.earMax.y)/(153-58);
         posterior(Style::Crown,s.earMax.y+(153-121)*crownScale,
                   2*breadth*(875-840)/(922-798),12*crownScale);
+        // Inner diameter from the combined dry cross-sections at the
+        // reference gauge. The cord is one guide radius thick.
+        double sumSquares=0;
+        for(const auto& r:s.roots)sumSquares+=double(r.diameter)*r.diameter;
+        double opening=std::sqrt(sumSquares)+2*gap;
+        posterior(Style::Pony,s.earMax.y,opening,gap);
+        posterior(Style::HighPony,(s.earMax.y+top)/2,opening,gap);
     }
 };
 }
