@@ -746,6 +746,7 @@ void TextileEquilibrium(uint group:SV_GroupID,uint lane:SV_GroupIndex){
         // The residual in filtered directions is reaction, even when the
         // whole piece sticks and no Krylov direction is needed.
         elasticNode[v].x=(n.x-mul(n.response,n.r))/n.diagonal-drift;
+        elasticNode[v].p=0; // Start the global inequality solve without prestress.
     }
 }
 // The elastic diagonal gives the normal reaction of the coupled mesh.
@@ -824,6 +825,193 @@ void TextileCandidate(uint i:SV_DispatchThreadID){
     traceContact(coupledStep,i,p,v,0,s.skin,s.glove,skin,hand,ground);
 #endif
 }
+// The primal PCG step and contact response give the free point of the
+// constrained problem. Solve the unilateral draw block in the SAME global
+// node space. Reuse PCG's p for a displacement, never for velocity.
+// One group per strip. Each interval has at least two triangles, hence
+// six free edge records in u8. Cache the first group of intervals in shared memory
+// and spill longer strips into their own records without cutting the chain.
+groupshared float4 strapCache[4][256];
+groupshared uint strapFlags;
+float4 readStrip(uint base,uint slot,uint i){
+    if(i<256)return strapCache[slot][i];
+    ElasticBlock e=elasticBlock[base+4*(i-256)+slot];
+    return float4(e.block,e.load);
+}
+void writeStrip(uint base,uint slot,uint i,float4 v){
+    if(i<256)strapCache[slot][i]=v;
+    else{
+        ElasticBlock e;e.block=v.x;e.load=v.yzw;
+        elasticBlock[base+4*(i-256)+slot]=e;
+    }
+}
+void stripSync(uint count){
+    if(count>256)AllMemoryBarrierWithGroupSync();
+    else GroupMemoryBarrierWithGroupSync();
+}
+// Parallel cyclic reduction of a tridiagonal principal submatrix. An
+// inactive equation sets its own tension to zero. The other coefficients
+// are the Jacobian products J M^-1 J', with no spring or penalty term.
+[numthreads(256,1,1)]
+void TextileStrap(uint group:SV_GroupID,uint lane:SV_GroupIndex){
+    uint base=batches[layerH+group],count=batches[base],scratch=batches[base+1];
+    if(lane==0)strapFlags=0;
+    GroupMemoryBarrierWithGroupSync();
+    for(uint i=lane;i<count;i+=256){
+        uint h=base+2+5*i;
+        float3 fibre=0;
+        uint first=batches[h+2],end=batches[h+3];
+        float3 origin=textileHit[batches[first]].physical;
+        for(uint k=first;k<end;k+=2)
+            fibre+=asfloat(batches[k+1])*(textileHit[batches[k]].physical-origin);
+        if(failure.x>0){
+            uint faces=batches[base+2+5*count],firstFace=scratch/3+i*faces;
+            for(uint f=firstFace;f<firstFace+faces;f++)if(broken(f))fibre=0;
+        }
+        float excess=length(fibre)-1;
+        writeStrip(scratch,0,i,float4(unitH(fibre,0),excess));
+        if(excess>0)InterlockedOr(strapFlags,1);
+    }
+    stripSync(count);
+    if(!strapFlags)return;
+    for(uint i=lane;i<count;i+=256){
+        uint h=base+2+5*i;
+        float3 axis=readStrip(scratch,0,i).xyz;
+        float lo=0,hi=0;
+        if(i>0)lo=asfloat(batches[h+1])*dot(readStrip(scratch,0,i-1).xyz,axis);
+        if(i+1<count)hi=asfloat(batches[h+6])*dot(readStrip(scratch,0,i+1).xyz,axis);
+        writeStrip(scratch,1,i,float4(lo,hi,0,1));
+    }
+    stripSync(count);
+
+    // Feasible active set. Start with the entire strap so initially slack
+    // sections can take up load in the first direct solve. On compression
+    // advance only to the first zero multiplier, release and solve again.
+    // An inactive interval can rejoin only if its draw bound is violated.
+    float previousWork=asfloat(0xff7fffffu);
+    [loop]for(;;){
+        for(uint i=lane;i<count;i+=256){
+            float4 state=readStrip(scratch,1,i);
+            float d=asfloat(batches[base+2+5*i]);
+            float4 row=float4(state.x,d,state.y,readStrip(scratch,0,i).w);
+            writeStrip(scratch,2,i,state.w>0?row:float4(0,1,0,0));
+        }
+        uint src=2;
+        stripSync(count);
+        [loop]for(uint step=1;step<count;step<<=1){
+            for(uint i=lane;i<count;i+=256){
+                float4 row=readStrip(scratch,src,i);
+                float4 l=readStrip(scratch,src,i>=step?i-step:i);
+                float4 r=readStrip(scratch,src,i+step<count?i+step:i);
+                float a=l.y>0?row.x/l.y:0;
+                float b=r.y>0?row.z/r.y:0;
+                writeStrip(scratch,src^1u,i,float4(-a*l.x,row.y-a*l.z-b*r.x,-b*r.z,row.w-a*l.w-b*r.w));
+            }
+            src^=1u;
+            stripSync(count);
+        }
+        if(lane==0)strapFlags=0xffffffffu;
+        GroupMemoryBarrierWithGroupSync();
+        for(uint i=lane;i<count;i+=256){
+            float4 row=readStrip(scratch,src,i);
+            float x=row.y>0?row.w/row.y:0;
+            float prior=readStrip(scratch,1,i).z;
+            float alpha=x<0?prior/(prior-x):asfloat(0x7f800000u);
+            if(x<0)InterlockedMin(strapFlags,asuint(alpha));
+            writeStrip(scratch,src^1u,i,float4(x,alpha,0,0));
+        }
+        stripSync(count);
+        uint stepBits=strapFlags;
+        float work=0;
+        GroupMemoryBarrierWithGroupSync();
+        if(lane==0)strapFlags=0;
+        GroupMemoryBarrierWithGroupSync();
+        for(uint i=lane;i<count;i+=256){
+            float4 state=readStrip(scratch,1,i);
+            float2 trial=readStrip(scratch,src^1u,i).xy;
+            if(stepBits!=0xffffffffu){
+                if(trial.y<=asfloat(stepBits))state.zw=0;
+                else state.z=max(0.,lerp(state.z,trial.x,asfloat(stepBits)));
+            }else{
+                state.z=trial.x;
+                work+=state.z*readStrip(scratch,0,i).w;
+                if(state.w==0){
+                    float draw=readStrip(scratch,0,i).w;
+                    if(i>0)draw-=state.x*readStrip(scratch,src^1u,i-1).x;
+                    if(i+1<count)draw-=state.y*readStrip(scratch,src^1u,i+1).x;
+                    if(draw>0){state.w=1;InterlockedOr(strapFlags,1);}
+                }
+            }
+            writeStrip(scratch,1,i,state);
+        }
+        stripSync(count);
+        if(stepBits==0xffffffffu){
+            if(!strapFlags)break;
+            // At a feasible principal solution twice the dual objective
+            // equals lambda' * excess. A binding set cannot be revisited
+            // with the same objective, even at floating-point ties.
+            float value=pieceSum(float4(work,0,0,0),lane).x;
+            if(!(value>previousWork))break;
+            previousWork=value;
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    for(uint i=lane;i<count;i+=256){
+        uint h=base+2+5*i;
+        float3 pull=readStrip(scratch,0,i).xyz*readStrip(scratch,1,i).z,other=0;
+        if(i+1<count)other=readStrip(scratch,0,i+1).xyz*readStrip(scratch,1,i+1).z;
+        for(uint k=batches[h+3];k<batches[h+4];k+=3){
+            uint node=batches[k];
+            elasticNode[node].p=-asfloat(batches[k+1])*pull-asfloat(batches[k+2])*other;
+        }
+    }
+}
+
+float3 limitLoad(float3 d,float reach,float mobility){
+    float sq=dot(d,d);
+    return sq>reach*reach?d*(mobility*(reach*rsqrt(sq)-1)):0;
+}
+// Global projected dual step on both material axes, evaluated on the
+// direct strip solution. Every row sees one coherent iterate, including
+// across tile seams. The existing sparse incidence sums the reactions.
+[numthreads(64,1,1)]
+void TextileLimits(uint f:SV_DispatchThreadID){
+    if(f>=clothTree.y)return;
+    uint at=layerH+4*f;
+    Row row=rows[batches[at+3]];
+    float3 pull[3];
+    pull[0]=pull[1]=pull[2]=0;
+    if(row.u.w!=0&&!broken(f)){
+        float3 p[3];
+        [unroll]for(uint k=0;k<3;k++){
+            uint i=batches[at+k];
+            p[k]=textileHit[i].physical+elasticNode[textileHit[i].node].p;
+        }
+        float3 b=p[1]-p[0],c=p[2]-p[0];
+        float3 u=limitLoad(b*row.u.y+c*row.u.z,maxAcross(row.ids.w),asfloat(batches[passH+2*f]));
+        float3 v=limitLoad(b*row.v.y+c*row.v.z,maxAlong(row.ids.w),asfloat(batches[passH+2*f+1]));
+        pull[1]=row.u.y*u+row.v.y*v;
+        pull[2]=row.u.z*u+row.v.z*v;
+        pull[0]=-pull[1]-pull[2];
+    }
+    [unroll]for(uint j=0;j<3;j++)elasticBlock[3*f+j].load=(pull[j]-pull[(j+1)%3])/3;
+}
+[numthreads(64,1,1)]
+void TextileGather(uint i:SV_DispatchThreadID){
+    if(i>=passH)return;
+    uint at=layerH+4*i;
+    float3 load=0;
+    for(uint j=batches[at+1];j<batches[at+2];){
+        uint end=j+2+batches[j+1];
+        for(j+=2;j<end;j++){
+            uint tag=batches[j];
+            float3 l=elasticBlock[tag&0x7fffffffu].load;
+            load+=(tag&0x80000000u)?-l:l;
+        }
+    }
+    elasticNode[i].p+=load/elasticNode[i].mass;
+}
+
 // Use the already selected planes for every change of yarn load. Tangent
 // pressure is total, so a nonzero pull can break static friction, remove a
 // contact or create one. No impulse is sent during these local iterations.
@@ -898,12 +1086,12 @@ void putDrawPoint(uint i,uint first,float4 q){
 }
 // Project the signed pull onto the current unilateral supports. Release
 // stays free and yarnContact still owns the tangential friction law.
-float3 yarnDirection(uint i,float3 p,float3 pull){
+float3 yarnDirection(uint i,float3 p,float3 pull,bool globalDraw){
     ClothSupport s=textileHit[i];
     float3 planes[5];
     uint count=0;
-    if(s.normalSkin.normal>0)planes[count++]=s.skin.n;
-    if(s.normalHand.normal>0)planes[count++]=s.glove.n;
+    if(s.normalSkin.normal>0&&(!globalDraw||s.skin.w==0))planes[count++]=s.skin.n;
+    if(s.normalHand.normal>0&&(!globalDraw||gloveMobility(s.glove,cloth[i].w)==0))planes[count++]=s.glove.n;
     if(s.normalFloor.normal>0||p.y<=floorH(p)+cloth[i].radius)planes[count++]=float3(0,1,0);
     if(panelBlocked(s))planes[count++]=unitH(s.lift,0);
     float3 fold=forceAt(repairSlot(i));
@@ -944,7 +1132,7 @@ void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak)
         if(g[k]==0)continue;
         uint i=id[k];
         float3 pull=-axis*(excess*g[k]*w[k]/inv);
-        float3 dx=yarnDirection(i,x[k].xyz,pull);
+        float3 dx=yarnDirection(i,x[k].xyz,pull,false);
         if(!any(dx))continue;
         float3 q=yarnContact(i,dx);
         float3 step=q-x[k].xyz;
@@ -958,8 +1146,18 @@ void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak)
 [numthreads(256,1,1)]
 void TextileYarn(uint part:SV_GroupID,uint lane:SV_GroupIndex){
     uint first=part?fabricH.z:0,end=part?fabricH.y:fabricH.z;
-    for(uint i=first+lane;i<end&&i-first<drawCache;i+=256)
-        drawn[i-first]=float4(textileHit[i].physical,cloth[i].w);
+    // Recover the global displacement once, through the current contact
+    // multipliers. A compliant support takes its share of the load. Keep
+    // the pre-draw incident travel for finishCloth's inelastic projection.
+    for(uint i=first+lane;i<end;i+=256){
+        float3 q=textileHit[i].physical;
+        float3 pull=elasticNode[textileHit[i].node].p;
+        if(any(pull)&&!detached(i)){
+            float3 dx=yarnDirection(i,q,pull,true);
+            if(any(dx))q=yarnContact(i,dx);
+        }
+        putDrawPoint(i,first,float4(q,cloth[i].w));
+    }
     uint header=passH+batches[passH+part],colors=batches[header];
     if(lane==0)drawPeak=0;
     AllMemoryBarrierWithGroupSync();

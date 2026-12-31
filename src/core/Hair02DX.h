@@ -35,13 +35,13 @@ struct Hair02DX {
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull,surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium;
     BufferPtr work,headMap,tissue,textileHits,tension,elasticNodes,elasticBlocks,elasticEdges;
-    Pipe foldState,separate,trialCloth,candidateCloth,yarn;
+    Pipe foldState,separate,trialCloth,candidateCloth,strap,limits,gather,yarn;
     Pipe chestMotion,finishHair;
     BufferPtr fibreSteps;
     unsigned tissueCount=0,candidateWords=0;
     bool initializedHair=false;
     float appliedLength=1;
-    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{},graph{},nodes{},islands{},elements{},draws{};};
+    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{},graph{},nodes{},islands{},elements{},draws{},limits{},straps{},stripCount{};};
     std::array<Garment,std::size(Hair02::looks)> kit;
     unsigned previousLook=0,previousPose=~0u;
     std::vector<BufferPtr> destinations;
@@ -193,7 +193,8 @@ struct Hair02DX {
         kernel(L"TextileTrial",trialCloth);
         kernel(L"TextileBalance",balance);kernel(L"TextileTangent",tangent);
         kernel(L"TextileAssemble",assemble);kernel(L"TextileEquilibrium",equilibrium);
-        kernel(L"TextileCandidate",candidateCloth);kernel(L"TextileYarn",yarn);
+        kernel(L"TextileCandidate",candidateCloth);kernel(L"TextileStrap",strap);
+        kernel(L"TextileLimits",limits);kernel(L"TextileGather",gather);kernel(L"TextileYarn",yarn);
         kernel(L"ApplyLoads",apply);kernel(L"TextileNormals",normals);
         auto vs=load(L"HairVS"),ps=load(L"HairPS");
         graphics_internal::PresentPipeline p{};
@@ -243,7 +244,8 @@ struct Hair02DX {
             Hair02::FabricData data(cut);
             kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
                     immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins,
-                    data.graph,data.nodes,data.islands,data.elements,data.draws};
+                    data.graph,data.nodes,data.islands,data.elements,data.draws,
+                    data.limits,data.straps,data.stripCount};
             maxArcs=std::max(maxArcs,data.arcs);
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
@@ -724,6 +726,18 @@ struct Hair02DX {
             l->SetComputeRootUnorderedAccessView(22,addr(hitsByGuide));
             dispatch("TextileCandidate",candidateCloth,groups);
             separateFolds();
+            // Reuse the sparse elastic graph and the very same contacts.
+            // u8 can hold dual loads after the final fold scatter.
+            l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
+            if(garment.stripCount){
+                dispatch("TextileStrap",strap,garment.stripCount,garment.straps);
+                order(l,nullptr);
+            }
+            dispatch("TextileLimits",limits,(data.clothTree.y+63)/64,garment.elements,garment.limits);
+            order(l,nullptr);
+            dispatch("TextileGather",gather,(garment.nodes+63)/64,table,garment.nodes);
+            order(l,elasticNodes.Get());
+            l->SetComputeRootUnorderedAccessView(22,addr(hitsByGuide));
             dispatch("TextileYarn",yarn,2,garment.elements,garment.draws);
             l->SetComputeRootUnorderedAccessView(26,addr(work));
             l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));

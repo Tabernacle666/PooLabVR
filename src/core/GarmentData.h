@@ -195,12 +195,143 @@ struct FabricData {
     std::vector<unsigned> batches;
     unsigned tiles{},joins{};
     using Key=std::array<uint32_t,3>;
-    unsigned graph{},nodes{},arcs{},islands{},elements{},draws{};
+    unsigned graph{},nodes{},arcs{},islands{},elements{},draws{},limits{},straps{},stripCount{};
+    // A constraint is |sum(g_i x_i)| <= reach. The Schur matrix of the
+    // draw constraints is G M^-1 G'. For a simultaneous dual step use
+    // H_j = sum_i |g_ji| sum_k |g_ki| / m_i. H-G M^-1 G' is PSD by
+    // Cauchy-Schwarz. These are mobilities, not material spring constants.
+    // Condense the gradients BEFORE taking absolute values. In particular,
+    // a rigid cup has one mass, even at a seam with several corner ids.
+    void drawGraph(const Outfit& o,const std::vector<Key>& faces,
+                   const std::vector<unsigned>& rowId,const std::vector<unsigned>& node){
+        std::vector<double> mass(nodes),weight(nodes);
+        for(unsigned i=0;i<node.size();i++)mass[node[i]]+=1./o.vertices[i].inverseMass;
+        auto coefficients=[&](unsigned f,unsigned axis){
+            auto& r=rows[rowId[f]];
+            auto g=axis?r.v:r.u;
+            std::array<double,3> c={-double(g[1])-g[2],g[1],g[2]};
+            for(unsigned k=1;k<3;k++)for(unsigned j=0;j<k;j++)
+                if(node[faces[f][j]]==node[faces[f][k]]){
+                    c[j]+=c[k];c[k]=0;break;
+                }
+            return c;
+        };
+        for(unsigned f=0;f<faces.size();f++)for(unsigned a=0;a<2;a++){
+            auto c=coefficients(f,a);
+            for(unsigned k=0;k<3;k++)weight[node[faces[f][k]]]+=std::abs(c[k]);
+        }
+        limits=unsigned(batches.size());
+        for(unsigned f=0;f<faces.size();f++)for(unsigned a=0;a<2;a++){
+            auto c=coefficients(f,a);
+            double h=0;
+            for(unsigned k=0;k<3;k++){
+                auto id=node[faces[f][k]];
+                h+=std::abs(c[k])*weight[id]/mass[id];
+            }
+            batches.push_back(std::bit_cast<unsigned>(float(h>0?1/h:0)));
+        }
+
+        // XPD4 upper cuts: patterns.upper and brume.upper write complete
+        // circumferential rings first, then the two shoulder strips. Infer
+        // their sections from the shared seams, independently of resolution.
+        // Triangle pairs are (a,b,c),(a,c,d), with either winding of the
+        // longitudinal direction. An unstructured cut keeps the full G solve.
+        const unsigned quads=o.firstFaces/2;
+        if(!quads||o.firstFaces%2)return;
+        auto quad=[&](unsigned q){return &o.indices[6*q];};
+        unsigned around=quad(0)[1],start=0;
+        if(!around)return;
+        while(start<quads&&quad(start)[0]==start&&quad(start)[1]==start+around)++start;
+        if(start==0||start%around||start==quads)return;
+        const unsigned ringEnd=start+around;
+        std::vector<unsigned> strips;
+        // One longitudinal constraint per section, integrated over its
+        // width. Average the V derivatives in material coordinates, never
+        // the straight distance from cup to back. The triangle inequality
+        // makes this a necessary bound already implied by the yarn limits.
+        struct Section {
+            std::map<unsigned,double> corner,gradient;
+            double diagonal{},lower{};
+        };
+        std::map<unsigned,unsigned> owner;
+        unsigned sectionIndex=0;
+        auto bits=[](double x){return std::bit_cast<unsigned>(float(x));};
+        while(start<quads){
+            unsigned width=0;
+            while(start+width<quads&&quad(start+width)[0]<ringEnd)++width;
+            if(!width)return;
+            unsigned scratch=6*start; // three edge blocks per triangle
+            std::vector<Section> sections;
+            do{
+                if(start+width>quads)return;
+                Section s;
+                double span=0;
+                for(unsigned f=2*start;f<2*(start+width);f++){
+                    const auto& r=rows[rowId[f]];
+                    if(r.u[3]==0)return;
+                    // Inverse ply area cancels when normalizing the mean.
+                    double area=1./r.u[3];
+                    span+=area*(1+double((r.id[3]>>16)&0x3fff)/10000.);
+                    auto id=faces[f];
+                    for(unsigned k=1;k<3;k++){
+                        double g=area*r.v[k];
+                        s.corner[id[k]]+=g;s.corner[id[0]]-=g;
+                    }
+                }
+                for(auto& [i,g]:s.corner){g/=span;s.gradient[node[i]]+=g;}
+                for(auto [i,g]:s.gradient){
+                    s.diagonal+=g*g/mass[i];
+                    if(!sections.empty()){
+                        auto& prior=sections.back().gradient;
+                        if(auto j=prior.find(i);j!=prior.end())s.lower+=g*j->second/mass[i];
+                    }
+                    // Two sections can share a cross-section, two independent
+                    // dispatch groups must never write the same condensed node.
+                    unsigned at=sectionIndex;
+                    auto [it,fresh]=owner.emplace(i,at);
+                    if(!fresh&&it->second+1!=at)return;
+                    it->second=at;
+                }
+                if(!(s.diagonal>0))return;
+                sections.push_back(std::move(s));
+                ++sectionIndex;start+=width;
+            }while(quad(start-1)[2]>=ringEnd);
+            ++sectionIndex; // a separate strip cannot share the preceding row
+            unsigned length=unsigned(sections.size());
+            unsigned base=unsigned(batches.size());
+            strips.push_back(base);
+            batches.insert(batches.end(),{length,scratch});
+            batches.resize(batches.size()+length*5);
+            batches.push_back(2*width); // triangle count per interval for damage
+            for(unsigned j=0;j<length;j++){
+                auto& s=sections[j];
+                unsigned h=base+2+5*j;
+                batches[h]=bits(s.diagonal);batches[h+1]=bits(s.lower);
+                batches[h+2]=unsigned(batches.size());
+                for(auto [i,g]:s.corner)batches.insert(batches.end(),{i,bits(g)});
+                batches[h+3]=unsigned(batches.size());
+                for(auto [i,g]:s.gradient){
+                    if(j&&sections[j-1].gradient.count(i))continue;
+                    double next=0;
+                    if(j+1<length){
+                        auto& after=sections[j+1].gradient;
+                        if(auto k=after.find(i);k!=after.end())next=k->second;
+                    }
+                    batches.insert(batches.end(),{i,bits(g/mass[i]),bits(next/mass[i])});
+                }
+                batches[h+4]=unsigned(batches.size());
+            }
+        }
+        straps=unsigned(batches.size());
+        stripCount=unsigned(strips.size());
+        batches.insert(batches.end(),strips.begin(),strips.end());
+    }
     // Build one sparse system per connected piece before any tile renumbering.
     // A zero-compliance shell has already had its shape/rotation solved in
     // XPBD. Give it one translation for this correction, never an anchor or
     // a finite substitute stiffness. Use material winding for all three blocks.
-    void tensionGraph(const Outfit& o,const std::vector<Key>& faces,const std::vector<bool>& hard){
+    void tensionGraph(const Outfit& o,const std::vector<Key>& faces,const std::vector<bool>& hard,
+                      const std::vector<unsigned>& rowId){
         std::vector<unsigned> parent(o.vertices.size());
         for(unsigned i=0;i<parent.size();i++)parent[i]=i;
         auto root=[&](unsigned i){
@@ -248,6 +379,9 @@ struct FabricData {
             }
             batches[h+2]=unsigned(batches.size());
         }
+        std::vector<unsigned> vertexNode(parent.size());
+        for(unsigned i=0;i<parent.size();i++)vertexNode[i]=id[root(i)];
+        drawGraph(o,faces,rowId,vertexNode);
     }
     explicit FabricData(const Outfit& cut){
         auto o=cut;
@@ -336,7 +470,7 @@ struct FabricData {
         }
         rows=std::move(o.rows);batches=std::move(o.batches);
         tiles=o.tiles;joins=o.joins;
-        tensionGraph(o,material,hard);
+        tensionGraph(o,material,hard,rowId);
         elements=unsigned(batches.size());
         for(unsigned i=0;i<material.size();i++){
             auto f=material[i];
