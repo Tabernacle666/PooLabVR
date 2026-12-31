@@ -36,6 +36,7 @@ struct BrowSpan {uint3 v;float lo;float2 uv,rate,dir;float hi,depth;};
 struct ShortRoot {uint3 v;uint part;float2 uv,dir;float extent,turn;float2 dye;};
 StructuredBuffer<BrowSpan> browSpans:register(t7);
 StructuredBuffer<ShortRoot> attached:register(t8);
+StructuredBuffer<float4> rootDetails:register(t8); // end, phase, grain, bend in metres
 StructuredBuffer<Patch> patches:register(t9);
 StructuredBuffer<uint> adjacency:register(t10);
 StructuredBuffer<uint4> population:register(t11);
@@ -49,10 +50,10 @@ RWStructuredBuffer<SkinH> skinH:register(u4);
 RWStructuredBuffer<Particle> cloth:register(u5);
 RWStructuredBuffer<uint> reaction:register(u6);
 RWStructuredBuffer<Particle> body:register(u7);
-// One D3D12_DRAW_ARGUMENTS followed by three uint4 blocks per fibre.
+// One D3D12_DRAW_ARGUMENTS followed by four uint4 blocks per fibre.
 RWStructuredBuffer<uint4> drawList:register(u9);
 StructuredBuffer<uint4> visible:register(t13);
-uint visibleAt(uint instance){return 1+3*instance;}
+uint visibleAt(uint instance){return 1+4*instance;}
 // One prediction per guide node.
 RWStructuredBuffer<float3> workH:register(u10);
 cbuffer FrameH:register(b0){
@@ -73,7 +74,7 @@ cbuffer FrameH:register(b0){
     float4 colours[6],finishH; // variation, coherence, gloss, exposure multiplier
     ScalpLight scalpSun;
     uint localLights,hasSun;
-    float skyAmbient,reservedFrame;
+    float skyAmbient,gaugeStep;
 };
 cbuffer Pass:register(b1){uint layerH,passH;}
 #ifndef HAIR_GROUP
@@ -1617,7 +1618,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     if(!count)return;
     if(!lane){
         radiusBits=0;coverageBits=0;
-        // All ribbons of a guide share one render diameter.
+        // Nominal width before individual grain and longitudinal modulation.
         ribbonWidth=rootsH[population[countsH.z+range.w].x].diameter*gaugeScale;
         liftNormal=normalize(unpackH(storeH[index].contact));
         float3 departure=unitH(storeH[index+1].p-origin,liftNormal);
@@ -1632,7 +1633,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         uint id=population[countsH.z+range.w+k*(sparse?2:1)].x;
         float3 offset=rootH(rootsH[id])-origin;
         if(k==lane)firstOffset=offset;
-        largest=max(largest,asuint(length(offset)));
+        largest=max(largest,asuint(length(offset)+rootDetails[id].w));
     }
     uint radiusMax=WaveActiveMax(largest);
     if(WaveIsFirstLane())InterlockedMax(radiusBits,radiusMax);
@@ -1642,7 +1643,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         storeScalpLight(index,p);
         float width=0;
         for(uint eye=0;eye<uint(control.z);eye++)
-            width=max(width,boundH(p,asfloat(radiusBits),ribbonWidth*.5,eye));
+            width=max(width,boundH(p,asfloat(radiusBits),ribbonWidth*(1+gaugeStep)*.5,eye));
         uint coverageMax=WaveActiveMax(asuint(width));
         if(WaveIsFirstLane())InterlockedMax(coverageBits,coverageMax);
     }
@@ -1665,10 +1666,18 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             float3 offset=firstOffset;
             [branch]if(j!=lane)offset=rootH(rootsH[id])-origin;
             float3 loft=(configH.w&2)?offset:liftRoot(offset);
+            float4 detail=rootDetails[id];
+            float3 bend=unitH(cross(liftNormal,offset),liftNormal)*detail.w;
+            // Half precision for the bounded local displacement and material
+            // parameters only. Positions and the end coordinate stay FP32.
+            float polished=saturate(finishH.z*(1+detail.z*gaugeStep));
+            float rough=lerp(.71,.34,polished);
             uint at=visibleAt(dst);
             drawList[at]=uint4(guide*HAIR_POINTS,asuint(offset));
             drawList[at+1]=asuint(float4(ribbonWidth,loft));
             drawList[at+2]=uint4(id,asuint(fibreColour(id,asfloat(item.yz))));
+            drawList[at+3]=uint4(f32tof16(bend)|(f32tof16(float3(detail.y,detail.z,rough))<<16),
+                                 asuint(detail.x));
         }
     }
 }
@@ -1749,15 +1758,40 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     uint j=v/2,idx=root.x+j;
     NodeH s=stateH[idx];
     float3 offset=asfloat(root.yzw),loft=shape.yzw;
-    float diameter=shape.x;
+    uint4 detail=visible[at+3];
+    float3 bend=f16tof32(detail.xyz),grain=f16tof32(detail.xyz>>16);
+    float u=float(j)/(HAIR_POINTS-1);
+    // A continuous periodic parabola and its analytic derivative. One wave
+    // spans the geometric mean of a reference edge and the whole fibre.
+    const float cycles=sqrt(float(fitSamples-1));
+    float x=2*frac(u*cycles+grain.x)-1;
+    float wave=4*x*(1-abs(x));
+    float slope=8*cycles*(1-2*abs(x));
+    float taper=saturate((asfloat(detail.w)-u)*(fitSamples-1));
+    float diameter=shape.x*(1+gaugeStep*.5*(grain.y+wave))*sqrt(taper);
+    float3 tangentDelta=0;
     // Leave the exact follicle fixed, open over the first rest segment
     // and relax along the remaining length. Wet strands still converge.
-    if(j)offset=lerp(loft,offset,float(j-1)/(HAIR_POINTS-2));
+    if(j){
+        float open=float(j-1)/(HAIR_POINTS-2);
+        float3 base=lerp(loft,offset,open);
+        tangentDelta=(offset-loft)/(HAIR_POINTS-2);
+        // A wet strand keeps its original convergence. Fade in the
+        // perturbation along a dry strand, inside its guide's reach.
+        if((configH.w&2)==0){
+            base+=bend*(u*wave);
+            tangentDelta+=bend*((wave+u*slope)/(HAIR_POINTS-1));
+        }
+        offset=base;
+    }else tangentDelta=loft-offset;
     if(j&&s.contact!=0){
         float3 n=normalize(unpackH(s.contact));
         offset-=min(dot(offset,n)+s.load,0)*n;
     }
-    if((configH.w&2)!=0)offset*=1-float(j)/(HAIR_POINTS-1);
+    if((configH.w&2)!=0){
+        tangentDelta=tangentDelta*(1-u)-offset/(HAIR_POINTS-1);
+        offset*=1-u;
+    }
     float3 p=s.p+offset;
     if(j){
         float4 following=j+1<HAIR_POINTS?stateH[idx+uint(j+1<HAIR_POINTS)].gate:0;
@@ -1765,10 +1799,12 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
         if(p.y<=max(groundH.x,groundH.y)+.5*diameter)
             p.y=max(p.y,floorH(p)+.5*diameter);
     }
-    float3 tangent=unitH(stateH[idx+(j+1<HAIR_POINTS?1:0)].p-stateH[idx-(j>0?1:0)].p,float3(0,-1,0));
+    uint before=uint(j>0),after=uint(j+1<HAIR_POINTS);
+    float3 axis=stateH[idx+after].p-stateH[idx-before].p;
+    float3 tangent=unitH(axis+(before+after)*tangentDelta,float3(0,-1,0));
     RasterH o=projectRibbon(v,eye,p,tangent,diameter,colour.x);
     float3 view=unitH(eyeH[eye].xyz-p,float3(0,0,1));
-    o.color.rgb=scalpLighting(idx,tangent,view,asfloat(colour.yzw),lerp(.71,.34,finishH.z));
+    o.color.rgb=scalpLighting(idx,tangent,view,asfloat(colour.yzw),grain.z);
     return o;
 }
 // Site ids and layout match HairGroom.h. No contacts, time or history.

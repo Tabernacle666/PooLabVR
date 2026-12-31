@@ -53,6 +53,10 @@ struct Scalp {
     unsigned physicalRoots=0;
     std::vector<float> reach;
     std::vector<std::array<float,2>> dye; // independent grain and coherent wave in bind space
+    // Drawing attributes only. Root and guide data stay independent of them.
+    struct Detail {float end,phase,grain,bend;};
+    static_assert(sizeof(Detail)==16);
+    std::vector<Detail> details;
     std::vector<V> origins; // guide roots in the local head frame
     std::vector<std::vector<unsigned>> adjacent;
     // Support planes of the head in a rigid frame obtained from four scalp
@@ -336,6 +340,7 @@ struct Scalp {
         const double tau=2*std::acos(-1.);
         const double breadth=norm(p[right]-p[left]),depth=norm(p[rear]-p[front]);
         dye.reserve(roots.size());
+        details.reserve(roots.size());
         for(auto& r:roots){
             // One wavelength across the scalp, bent through one cycle
             // front to back. Never use a view, frame time or coverage rank.
@@ -344,6 +349,28 @@ struct Scalp {
             double wave=std::sin(tau*axis(headX)/breadth+std::sin(tau*axis(headZ)/depth));
             dye.push_back({float(2*radical(unsigned(dye.size())+1,7)-1),float(wave)});
             unsigned g=r.guide&0x1fffffffu;
+            // Independent Halton dimensions after position, fill and dye.
+            // The existing reference pitch sets trim and taper, independent
+            // of the live node count. Only reinforcement roots can become
+            // wisps on the lateral, forward part of the real hairline.
+            unsigned id=unsigned(details.size()),key=id+1;
+            double pitch=guides[g].drop/(pointsPerGuide-1);
+            double end=std::min(1.,(r.drop-pitch*radical(key,11))/guides[g].drop);
+            if(id>=physicalRoots&&axis(headZ)<0&&std::abs(axis(headX))>std::abs(axis(headZ))){
+                double rimDistance=std::max(0.,distance(v+headCenter));
+                if(rimDistance<pitch){
+                    double local=(pitch+rimDistance)/guides[g].drop;
+                    end=std::lerp(local,end,rimDistance/pitch);
+                }
+            }
+            // A characteristic follicle spacing from guide area and
+            // population. The tail of the distribution uses the remaining
+            // radial clearance for individual flyaways.
+            double n=original[g]+added[g];
+            double space=reach[g]*std::sqrt(std::acos(-1.)/n);
+            double bend=std::min(std::max(0.,reach[g]-norm(v+headCenter-centers[g])),
+                                 space*std::sqrt(-std::log(radical(key,13))));
+            details.push_back({float(end),float(radical(key,17)),float(2*radical(key,19)-1),float(bend)});
             r.diameter=width[g];
             if(r.guide&(1u<<29))++lowDensityByGuide[g];
         }

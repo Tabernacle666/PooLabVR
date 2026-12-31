@@ -29,7 +29,7 @@ struct Hair02DX {
         XMFLOAT4 palette[6],finish;
         XMFLOAT4 sunPosition,sunPower,sunDirection,sunParameters;
         unsigned localLights,hasSun;
-        float skyAmbient,reserved;
+        float skyAmbient,gaugeStep;
     };
     static_assert(sizeof(FrameData)==928);
     struct Stats {bool valid=false;unsigned level{},weather{},length{},nodes{};};
@@ -55,7 +55,7 @@ struct Hair02DX {
     Pipe cull;
     BufferPtr work,headMap,tissue;
     Pipe chestMotion,clipDraw,groomDraw;
-    BufferPtr groomRoots,browSpans,upperLashes;
+    BufferPtr groomRoots,browSpans,upperLashes,rootDetails;
     float lidClosure=0;
     BufferPtr clipPaths,clipVertices;
     std::array<Hair02::HairClips::Range,Hair02::HairStyle::Count> clipRanges{};
@@ -262,6 +262,7 @@ struct Hair02DX {
         vertexBuffer=immutable(dev,hands);source=immutable(dev,ids);
         headMap=immutable(dev,layout->hair.headMap);
         rootBuffer=immutable(dev,layout->hair.roots);
+        rootDetails=immutable(dev,layout->hair.details);
         auto guides=layout->hair.guides;
         for(size_t i=0;i<guides.size();i++)guides[i].guide=std::bit_cast<unsigned>(layout->hair.reach[i]);
         guideBuffer=immutable(dev,guides);
@@ -282,7 +283,7 @@ struct Hair02DX {
         // Match visibleAt in HairCull and HairVS. The leading uint4 is
         // consumed directly by ExecuteIndirect as a draw argument.
         static_assert(sizeof(D3D12_DRAW_ARGUMENTS)==sizeof(XMUINT4));
-        constexpr UINT64 drawStride=3*sizeof(XMUINT4);
+        constexpr UINT64 drawStride=4*sizeof(XMUINT4);
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*drawStride+
                           layout->hair.guides.size()*maxPoints*2*sizeof(XMUINT4));
         work=writable(12ull*layout->hair.guides.size()*maxPoints);
@@ -492,6 +493,8 @@ struct Hair02DX {
         data.fabric.x=level;
         data.fabric.w=unsigned(level!=previousLevel||gauge!=previousGauge);
         data.control.w=float(Hair02::Scalp::gauges[gauge])*1.e-6f;
+        using Scalp=Hair02::Scalp;
+        data.gaugeStep=float(Scalp::gauges[1]-Scalp::gauges[0])/Scalp::gauges[Scalp::normalGauge];
         lidClosure=Hair02::lidClosure.load();
         for(unsigned i=0;i<2;i++)data.browTravel[i]=Hair02::browTravel[i].load();
         data.padding=float(Hair02::Scalp::gauges[gauge])/Hair02::Scalp::gauges[Hair02::Scalp::normalGauge];
@@ -656,6 +659,7 @@ struct Hair02DX {
         order(l,nullptr);
         if constexpr(Y)l->SetComputeRootUnorderedAccessView(24,addr(drawList));
         l->SetComputeRootShaderResourceView(1,frameLights);
+        bindSrv(8,rootDetails);
         dispatch("HairCull",cull,data.counts.z);
         stamp(l,slot,8);
         if constexpr(Y){

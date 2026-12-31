@@ -66,7 +66,7 @@ HairFaces et HairParents construisent deux bornes sur les mêmes nœuds. FibreCo
 * En dehors d’une capture Y chronométrée, les compteurs GPU de diagnostic ne reçoivent aucune écriture. La réduction de l’erreur finale appartient à la variante d’enregistrement. Les réactions physiques et le nombre de fibres à dessiner restent actifs.
 * `HairCull` combine les maxima du rayon et de la couverture avec [WaveActiveMax](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/waveallmax). Le premier lot réutilise les décalages de racine déjà calculés. Chaque fibre retenue fournit au dessin son indice de départ, son diamètre et sa teinte linéaire après la même quantification sur huit bits. Cela remplace une lecture indirecte des racines et une conversion de couleur par sommet. L’éclairage, le reflet et la largeur projetée dépendent toujours du sommet et de la vue.
 
-Le tampon de dessin réserve 48 octets par racine au lieu de 32. À 37 segments, chaque ruban a 76 sommets par vue. Ces nombres décrivent le format et la quantité de travail dans le code. Le gain réel sur GPU et la stabilité à 72 Hz restent à mesurer. Pendant une capture Y, le journal GPU distingue `contacts_ms`, `solve_ms`, `projection_ms` (projection et finition des guides) et `draw_ms`.
+Au commit d1d703c, le tampon de dessin réservait 48 octets par racine au lieu de 32. À 37 segments, chaque ruban a 76 sommets par vue. Ces nombres décrivent le format et la quantité de travail dans le code. Le gain réel sur GPU et la stabilité à 72 Hz restent à mesurer. Pendant une capture Y, le journal GPU distingue `contacts_ms`, `solve_ms`, `projection_ms` (projection et finition des guides) et `draw_ms`.
 
 ## Marche et contacts au sol
 
@@ -132,6 +132,10 @@ Les plages du [manuel de San Diego, annexe sur les fibres humaines](https://www.
 À la densité centrale, la cible maximale par surface est le double de celle du sommet du crâne, soit 2 × 162,6 racines/cm² avant atténuation aux bords. Les cinq niveaux suivent les rapports des effectifs de la chevelure. Une permutation de Halton indépendante par zone et par paupière conserve les racines existantes en montant d’un cran. Les premiers nombres premiers servent aux coordonnées de surface, à la sélection, au grain, à la courbure, à la longueur et au rang.
 
 Un seul dessin instancié supplémentaire réutilise la couverture stéréo et la lumière des cheveux. Aucune passe de simulation, aucun contact, aucune écriture dans la peau ou les 878 guides. Les poils suivent la pose et les expressions. Leur courbure ne réagit ni aux mains ni au vent. Une pointe peut être masquée ou traverser le pli du bras fermé. L’aspect des bords, le clignement et le coût GPU restent à vérifier dans le casque.
+
+### Individualité des fibres
+
+Les dimensions suivantes de la suite de Halton sur la peau au repos fixent le décalage de pointe, la courbure, la phase et le grain. Un seul cran relatif du calibre existant borne la somme des variations de section et le grain du poli. Les pointes s'effilent sur un pas de référence. Les racines de renfort près du contour avant latéral suivent la distance à la ligne de cheveux de Lara. Les autres racines conservent leur longueur locale dans la limite du guide. L'ondulation utilise une longueur d'onde égale à la moyenne géométrique du pas et de la longueur de référence. Son amplitude dépend de l'espacement moyen des follicules et de la place disponible autour du guide. Sa dérivée oriente les reflets. C'est une construction visuelle inspirée des [déformations de courbes de Blender](https://docs.blender.org/manual/en/5.0/modeling/geometry_nodes/hair/deformation/frizz_hair_curves.html). Elle ne change ni les masses ni les contacts. Les petits cheveux suivent les mêmes guides.
 
 ## Réglages de la fibre en direct
 
