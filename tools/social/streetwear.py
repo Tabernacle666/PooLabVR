@@ -10,9 +10,9 @@ import struct
 import numpy as np
 from scipy.spatial import ConvexHull, cKDTree
 from atelier import Block, Pattern, at, lengths, edge_uv
-from brume import waist_ease
+from brume import waist_ease, detail as shirt_detail
 from dress import unit, write_piece, mannequin
-from patterns import Material, rib, plain, fold, tape_modulus
+from patterns import Material, rib, plain, fold, tape_modulus, waist_extension
 
 @dataclass(frozen=True)
 class Cut:
@@ -26,6 +26,7 @@ denim=Material('denim',.324,1.,(205.352005,10.234077,1013.88629,53.387184),
 cord=replace(denim,name='cord',mm=1.6)
 knit=replace(rib,name='cable',mm=2.2)
 pi=np.pi
+rise_offset=.030  # requested change of donning height, metres
 
 def slices(tri):
     a=tri.reshape(-1,3)
@@ -40,6 +41,9 @@ def outline(points):
 def polar(poly,angle):
     c=(poly.min(0)+poly.max(0))/2
     ray=np.array([np.sin(angle),-np.cos(angle)])
+    return intersect(poly,c,ray)
+
+def intersect(poly,c,ray):
     # Intersect a radial line with the support planes of the convex section.
     delta=np.diff(poly,axis=0)
     n=delta[:,::-1]*[1,-1]
@@ -54,17 +58,61 @@ class Tailor(Block):
         _,x,w,f=torso
         arm=np.isin(w[:,0],[13,14,15,35])
         self.arm_edges=slices(x[0][f[arm[f].any(1)]])
+        # Forearm / hand overlap in the bind rig gives the wrist window.
+        joint=x[0][(w[:,:4]==15).any(1)&(w[:,:4]==14).any(1),1]
+        self.wrist=min(np.unique(joint),key=lambda y:lengths(self.limb(y,True))[-1])
         self.body_edges=slices(np.concatenate([self.faces,head[1][0][head[3]]]))
         # Unlike the bust block, the initial dressing frame includes arms
         # and neck. The paper measurements above still exclude the arms.
         self.faces=self.triangles
         self.ids=[(a,b,c,g) for g,_,_,fs in (torso,legs,head) for a,b,c in fs.tolist()]
         self.near=self.skin_tree
+        self.chest_top=x[0][w[:,0]==23,1].max()
+        # Sagittal sections cross the split between the animated face file
+        # and the torso. Use every shoulder triangle, including the arm.
+        self.shoulder_edges=slices(self.triangles[:,:,[1,0,2]])
+        a=self.triangles.reshape(-1,3)
+        c=np.roll(self.triangles,-1,axis=1).reshape(-1,3)
+        up=(a[:,1]<=self.chest_top)&(c[:,1]>self.chest_top)
+        down=(c[:,1]<=self.chest_top)&(a[:,1]>self.chest_top)
+        def level(a,c):
+            return (a+(c-a)*((self.chest_top-a[:,1])/(c[:,1]-a[:,1]))[:,None])[:,[1,0,2]]
+        u,v=level(a[up],c[up]),level(c[down],a[down])
+        left=u[:,1]<v[:,1]
+        self.root_edges=np.where(left[:,None],u,v),np.where(left[:,None],v,u)
 
+    @lru_cache(None)
+    def cap(self,x):
+        yz=self.section(self.shoulder_edges,x)[:,[0,2]]
+        # Intersect with the horizontal chest seam before taking the
+        # hull so the bust cannot bridge the hollow below the collar.
+        yz=yz[(yz[:,0]>=self.chest_top)&(yz[:,0]<=self.neck[0])]
+        return outline(np.vstack([yz,self.section(self.root_edges,x)[:,[0,2]]]))
+
+    def over_shoulder(self,x,y,end,z1,front):
+        # Roll the shoulder over the combined section instead of drawing
+        # a straight chord from the chest to the top seam inside the body.
+        root=self.chest_top
+        centre=np.array([root,-.009])
+        side=-1 if front else 1
+        stop=np.arctan2(abs(z1-centre[1]),end-root)
+        a=side*(pi/2+(stop-pi/2)*(y-root)/(end-root))
+        return intersect(self.cap(float(x)),centre,np.array([np.cos(a),np.sin(a)]))
 
     def lay(self,p):
         super().lay(p)
-        if not p.top:return
+        if not p.top:
+            # Only the waistband was drafted on a higher section. Keep its
+            # new width instead of expanding it on the original lower hip.
+            belt=np.array(p.waist[-p.res-1:])
+            p.placement[belt]=np.asarray(p.dressed)[belt]
+            p.placement[:,1]+=rise_offset
+            return
+        if p.res!=1:return
+        # Use the fitted skin sections as the paper reference, before
+        # allowing for sag across straight mechanical edges.
+        fitted=p.fitted()
+        p.dressed,p.rest=fitted.dressed,fitted.rest
         # On a convex shoulder the chord can enter the body even with
         # both endpoints clear. Carry the largest local clearance needed
         # at a midside or centroid back to its incident corners. Only the
@@ -75,8 +123,13 @@ class Tailor(Block):
         for ids in tri.T:
             np.maximum.at(radius,ids,p.thickness*np.asarray(p.layers)/2)
         delta=np.zeros_like(p.placement)
-        for ids in (edges,tri):
-            centres=p.placement[ids].mean(1)
+        # Include all thirds used by the HD sewing chart. A midpoint
+        # alone can miss a curved contact close to a seam endpoint.
+        stations={.5}|{i/shirt_detail for i in range(1,shirt_detail)}
+        samples=[(edges,(1-t,t)) for t in sorted(stations)]
+        samples.append((tri,(1/3,1/3,1/3)))
+        for ids,w in samples:
+            centres=np.einsum('ijk,j->ik',p.placement[ids],w)
             # Distance to a vertex bounds the possible sag at the centre.
             span=np.linalg.norm(p.placement[ids]-centres[:,None],axis=2).max(1)
             close=self.skin_tree.query(centres)[0] <= span+radius[ids].max(1)+self.face_radius.max()
@@ -141,7 +194,10 @@ def sleeve(p,b,seam,sign,long,steps):
     m=len(seam)
     # Walk the armhole from the underarm over the front shoulder to the
     # crown and back. The outer half of the cap has the longer seam.
-    hem=.892 if long else 1.115
+    # The flare starts at the narrowest wrist section. The hem crosses
+    # the base of the hand, including the thumb, 30 mm below the wrist.
+    wrist=b.wrist
+    hem=wrist-.030 if long else 1.115
     armpit=p.dressed[seam[0]][1]
     rows=[seam]
     crown=4*r
@@ -165,32 +221,56 @@ def sleeve(p,b,seam,sign,long,steps):
             else:
                 y=1.153+(hem-1.153)*(j-crown)/(steps*r-crown)
                 ray=np.array([-np.cos(a),-np.sin(a)])
-                # Extend the wrist section along the forearm. A horizontal
-                # slice lower than the wrist would include the thumb.
-                wrist=max(y,.910)
-                x,z=polar(b.limb(wrist,True),a-pi/2)
-                z+=(y-wrist)*.52
+                x,z=polar(b.limb(y,True),a-pi/2)
                 if long:
-                    # 5 cm wrist rib, a gathered 3 cm turn, excess length
-                    # distributed in folds above the cuff.
-                    ease=np.interp(y,[hem,hem+.05,hem+.08,1.04,1.15,1.153],
-                                   [.002,.002,.029,.019,.009,.004])
-                    gather=np.interp(y,[hem+.05,hem+.08,1.05],[0,1,0])
-                    ease+=gather*(.005*np.cos(7*a+34*y)+.003*np.sin(93*y+2*a))
-                    y+=gather*.005*np.cos(6*a)
+                    # One knit caliper of ease down the arm. At the wrist
+                    # open into a short bell following the palm itself.
+                    opening=max(0,(wrist-y)/(wrist-hem))
+                    ease=p.thickness+.010*opening**2
                 else:ease=np.interp(y,[hem,1.153],[.010,.004])
                 x,z=np.array([x,z])+ray*(ease+p.thickness/2)
             row.append(p.node([sign*x,y,z]))
         rows.append(row)
     if sign<0:rows=[row[:1]+row[:0:-1] for row in rows]
     def finish(i,j,field):
-        cuff=(j<3*r if long else j<r)
-        if cuff:return (1 if long else 2,fold,waist_ease if long else 1.,long)
+        if j<r:return (1 if long else 2,fold,1.,False)
         return field,plain,1.,False
     join(p,rows[::-1],0 if long else 2,2,np.linspace(0,(armpit-hem+.08)*9,len(rows)),finish)
 
+class Shirt(Pattern):
+    def __init__(self,style,r):
+        super().__init__(style,True,r)
+        self.panels=[]
+
+    def stitch(self,*args):
+        self.panels.append(args)
+        super().stitch(*args)
+
+    def fitted(self):
+        # Unfold the measured path over the shoulders. Cutting the shorter
+        # chord and moving just the initial positions preloads the seam.
+        cut=Pattern(self.style,True,self.res)
+        cut.patches=self.patches
+        cut.dressed=list(self.placement)
+        for panel in self.panels:cut.stitch(*panel)
+        return cut
+
+    def bind(self,grid):
+        # Preserve the cloth's sewing coordinates, with only outward
+        # curvature in the normal of the actual supporting triangle.
+        # Independent fine/coarse fits could leave the visible shirt
+        # several millimetres inside a perfectly supported shoulder.
+        links=super().bind(grid)
+        indices=np.frombuffer(links,dtype=[('face','<u4'),('u','<f4'),('v','<f4')])
+        a,b,c=grid.placement[np.asarray(grid.faces)[indices['face']]].transpose(1,0,2)
+        base=a+(b-a)*indices['u'][:,None]+(c-a)*indices['v'][:,None]
+        normal=unit(np.cross(b-a,c-a))
+        rise=np.sum((np.asarray(self.dressed)-base)*normal,axis=1)
+        self.dressed=list(base+normal*np.maximum(0,rise)[:,None])
+        return links
+
 def upper(b,style,r,w=13,h=8,depth=9):
-    p=Pattern(style,True,r)
+    p=Shirt(style,r)
     long=style.name=='intello'
     field=0 if long else 2
     # Front and back share the side seams below the armhole. More paper
@@ -243,13 +323,18 @@ def upper(b,style,r,w=13,h=8,depth=9):
                         target=collar*np.sin(u*pi/2)
                         z1=-.009+(-.060 if front else .030)*np.cos(u*pi/2)
                     else:z1=-.009
-                    blend=max(0,(s-.55)/.45) if long or not front or u==1 else s
-                    x=x+(target-x)*blend
-                    if long or not front or u==1:z=z+(z1-z)*max(0,(s-.75)/.25)
-                    if not long and front and u<1:
-                        # Carry the stretched neckline to the front of
-                        # the breast instead of spanning the hollow.
-                        z=z+(z1-z)*s*u**6
+                    # Keep the cutout on the front of the bust while
+                    # narrowing its width toward the neck.
+                    if y>b.chest_top:
+                        a=(y-b.chest_top)/(end-b.chest_top)
+                        x0=b.arc(b.chest_top,front,cut,t)[0]
+                        x=x0+(target-x0)*a
+                        y,z=b.over_shoulder(x,y,end,z1,front)
+                    elif not long and front and u<1:
+                        # Blend into the scoop along the measured tape.
+                        # X and Z must travel together around the section.
+                        factor=max(0,(b.chest_top-y)/(b.chest_top-pivot))
+                        x,z=b.arc(y,front,cut,t+(target/.119-t)*s*factor)
                 allowance=p.thickness+(.003 if long else .001)
                 x,z=np.array([x,z])+unit(np.array([x,z+.034]))*allowance
                 if y<1.27 and x>.09:
@@ -323,13 +408,20 @@ def trousers(b,style,r,n=16,height=3,bridge=4,leg=20):
             t=i/n
             y1=rise(t)-.033
             y=seat+(y1-seat)*j/(height-r) if j<=height-r else y1+(j-height+r)*.033/r
-            x,y,z=b.ring(y,t,.003+p.thickness)
+            # Recut only the folded 33 mm band at the new wearing height.
+            # The rise, fork and both legs retain their original pattern.
+            section=y+rise_offset if j>=height-r else y
+            x,_,z=b.ring(section,t,.003+p.thickness)
             row.append(p.node([x,y,z]))
         rows.append(row)
     count=6
+    # Share the available crosswise draw between initial tension and
+    # movement in equal ratios. The existing tape follows the U yarn.
+    draw=1+min(p.material.extension[0],waist_extension)/100
+    belt_ease=1/np.sqrt(draw)
     def finish(i,j,f):
         band=j>=height-r
-        return f,fold if band else plain,1.,False
+        return f,fold if band else plain,belt_ease if band else 1.,band
     join(p,rows,fabric,count,np.linspace(0,(rise(.25)-seat)*9,height+1),finish)
     p.waist=rows
     p.seam('belt',rows[-1]+rows[-1][:1])
@@ -586,13 +678,14 @@ def bake(root):
                                           ('artiste',rib,denim,(16,4,4,2),8)]:
         visual,controls,links=BytesIO(),BytesIO(),BytesIO()
         counts=[]
-        for cut,cloth,args,detail in [(upper,shirt,(),3),(trousers,pants,grid,refine)]:
+        for cut,cloth,args,detail in [(upper,shirt,(),shirt_detail),(trousers,pants,grid,refine)]:
             style=Cut(name,cloth)
             control=cut(b,style,1,*args)
             surface=cut(b,style,detail,*args)
             b.lay(control)
-            b.lay(surface)
             bindings=surface.bind(control)
+            # Check skin clearance on the actual interpolated positions.
+            b.lay(surface)
             if not control.top:bindings=Finish(surface,bindings).sew()
             counts.append(len(surface.dressed))
             links.write(bindings)

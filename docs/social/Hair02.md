@@ -120,15 +120,19 @@ Le mannequin gris reprend le maillage de référence à la pose zéro. Les deux 
 | Depuis Brume, panneau visible | Haut | Bas | Sommets simulés | Triangles dessinés |
 |---|---|---|---:|---:|
 | Gauche et bas une fois | Artiste, jersey anthracite à encolure plongeante et motif original | Short en denim délavé, trois déchirures et franges | 1 083 | 110 472 |
-| Gauche et bas deux fois | Intello, torsades crème, col roulé, manches bouffantes et poignets ajustés | Pantalon brun en velours côtelé taille basse, jambe évasée | 1 839 | 115 776 |
+| Gauche et bas deux fois | Intello, torsades crème, col roulé, manches ajustées puis évasées sur la main | Pantalon brun en velours côtelé taille basse, jambe évasée | 1 839 | 115 776 |
 
 Chaque sélection remplace sa pièce. Seuls le haut et le bas choisis sont présents. Si le panneau est masqué, la première pression le réveille. L3 réenfile la tenue courante.
 
-Depuis la racine, `python tools/social/streetwear.py` produit les deux paires indépendamment de Brume. Le patron se ferme aux épaules et à la fourche. Le devant et le dos ont des largeurs distinctes. Les manches et les jambes suivent les sections réelles des membres. La ceinture à bouton se ferme à sa hauteur de port. Le bas du chandail et du t-shirt reprend la réduction du ruban de l’atelier. Les calages de départ sont calculés hors jeu. Sur les hauts, la préparation examine également les milieux d’arêtes et les centres des triangles, là où le tissu tendu peut couper une épaule bombée.
+Depuis la racine, `python tools/social/streetwear.py` produit les deux paires indépendamment de Brume. Le patron se ferme aux épaules et à la fourche. Le devant et le dos ont des largeurs distinctes. Les manches et les jambes suivent les sections réelles des membres. Le bord de la manche crème se termine 30 mm sous la section la plus étroite du poignet. Il épouse le départ de la main et s’élargit autour du pouce.
+
+Le maillage facial de Lara17 contient aussi la partie avant des épaules. Les 634 sommets communs avec le corps ont les mêmes poids de squelette. Les deux groupes participent aux contacts. Le patron suit leurs sections réunies. Le devant et le dos se rejoignent en passant sur le sommet de l’épaule. La surface détaillée est construite sur les triangles mécaniques, en conservant le relief extérieur avant le contrôle du dégagement sur la peau. La préparation est entièrement hors jeu.
+
+Les bas reprennent la coupe de `3c13a0a` sous la ceinture. La position d’enfilage monte de 30 mm partout, y compris à la fourche et aux ourlets. Seule la ceinture de 33 mm est retaillée sur les sections plus étroites de Lara. Le tour supérieur du maillage détaillé à l’enfilage passe de 65,5 à 58,7 cm pour le pantalon et de 59,3 à 52,3 cm pour le short. Le ruban est coupé à la longueur portée divisée par la racine de 1,15. Cela partage les 15 % de capacité d’allongement en deux rapports égaux, soit 7,24 % d’allongement initial et autant de marge relative. La remontée conserve les coordonnées horizontales des sommets mécaniques sous les ceintures. Dans la pose initiale, cette translation produit des intersections avec le mannequin à la fourche et au siège des deux bas et aux genoux du pantalon. Le gris sur la planche montre ces zones avant le premier contact. Le dégagement et le maintien après mouvement restent à évaluer en VR.
 
 | Étoffe | Épaisseur choisie | Référence mécanique |
 |---|---:|---|
-| Maille crème | 2,2 mm, col et poignets 4,4 mm | Maille côtelée du projet |
+| Maille crème | 2,2 mm, col et ourlets 4,4 mm | Maille côtelée du projet |
 | Jersey anthracite | 0,65 mm | Même référence de maille |
 | Velours brun | 1,6 mm, ceinture et revers 3,2 mm | Approximation par le fond denim extensible |
 | Denim délavé | 1 mm, ceinture 2 mm | [Wang et coll., 11oz Black Denim, page 2](https://jamesobrien.com/papers/Wang-DDE-2011-08/material_parameters.pdf), masse surfacique de 324 g/m², tenseur initial et flexion b0 |
