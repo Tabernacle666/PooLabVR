@@ -9,18 +9,40 @@
 #include <fstream>
 #include <stdexcept>
 #include <vector>
+#include <span>
+#include <filesystem>
 
 namespace OASIS::Hair02 {
-struct Look {
+struct Design {
     const char* label;
     const char* id;
-    uint32_t color[2];
+    uint32_t color;
 };
-inline constexpr Look looks[]={
-    {"BRUME REALHD","brume_realhd",{0xd1b7a9,0xd1b7a9}},
-    {"BRUME BUSTIER","brume_bustier",{0xd1b7a9,0xd1b7a9}},
-    {"BRUME V","brume_v",{0xd1b7a9,0xd1b7a9}}
+inline constexpr Design tops[]={
+    {"BRUME HD","brume_realhd",0xd1b7a9},
+    {"BUSTIER","brume_bustier",0xd1b7a9},
+    {"BRUME V","brume_v",0xd1b7a9},
+    {"ELAN","elan",0x14716b},
+    {"AUBE","aube",0xffefd8},
+    {"SILLAGE","sillage",0xa42136},
+    {"RIVAGE","rivage",0x2952bc},
+    {"IRIS","iris",0x702e65}
 };
+// The first three archives in Brume contain the very same bottom.
+inline constexpr unsigned bottomSource[]={0,3,4,5,6,7};
+inline constexpr unsigned topCount=unsigned(std::size(tops)),bottomCount=unsigned(std::size(bottomSource));
+inline constexpr unsigned pairIndex(unsigned top,unsigned bottom){return top+topCount*bottom;}
+struct Look {std::string id;};
+inline const auto looks=[]{
+    std::array<Look,topCount*bottomCount> table;
+    for(unsigned b=0;b<bottomCount;b++)for(unsigned t=0;t<topCount;t++){
+        auto& id=table[pairIndex(t,b)].id;
+        id=tops[t].id;
+        if(b)id+="_"+std::string(tops[bottomSource[b]].id);
+        else if(t>=bottomSource[1])id+="_brume";
+    }
+    return table;
+}();
 struct Swatch {
     std::string name;
     float tensor[4]{};
@@ -34,7 +56,7 @@ struct PatternVertex {
 struct MaterialRow {uint32_t id[4];float u[4],v[4];};
 static_assert(sizeof(PatternVertex)==48&&sizeof(MaterialRow)==48);
 struct Outfit {
-    uint32_t mesh{},split{},firstFaces{},tiles{},joins{},rimEdges{};
+    uint32_t split{},firstFaces{},tiles{},joins{},rimEdges{};
     Swatch swatch[2];
     // A semicircle bisected in each quadrant joins the two faces in Brume realHD.
     // The three intermediate sections share the radius of the physical edge.
@@ -63,21 +85,22 @@ struct Outfit {
 struct DrapeLink {uint32_t face;float u,v;};
 static_assert(sizeof(DrapeLink)==12);
 struct Wardrobe {
-    std::array<Outfit,std::size(looks)> controls;
-    std::array<std::vector<DrapeLink>,std::size(looks)> links;
-    const Outfit& mechanics(size_t i)const{
-        return links[i].empty()?outfits[i]:controls[i];
-    }
-    std::array<Outfit,std::size(looks)> outfits;
-    void load(std::istream& file,const std::array<unsigned,3>& sizes){
-        auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17.brume.xpbd");};
+    std::array<Outfit,topCount> outfits,grids;
+    std::array<std::vector<DrapeLink>,topCount> links;
+    unsigned firstMesh{};
+    std::array<unsigned,topCount+bottomCount> firstVertex{};
+    bool textile(unsigned mesh)const{return mesh>=firstMesh&&mesh-firstMesh<firstVertex.size();}
+    // Keep a single copy of every detailed garment, even when mixed with
+    // different partners. File-local indices are validated before assembly.
+    static void load(std::istream& file,const std::array<unsigned,3>& sizes,std::span<Outfit> dest){
+        auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17 textile archive");};
         auto read=[&](void* p,size_t n){check(bool(file.read(static_cast<char*>(p),std::streamsize(n))));};
         auto word=[&](){uint32_t x;read(&x,4);return x;};
-        check(word()==0x34445058u&&word()==outfits.size());
+        check(word()==0x34445058u&&word()==dest.size());
         float tape;
         read(&tape,sizeof tape);
         check(tape>0&&std::isfinite(tape));
-        for(auto& o:outfits){
+        for(auto& o:dest){
             o.tapeModulus=tape;
             o.batches.resize(4); // two (first colour, first bend) pairs
             for(unsigned part=0;part<2;part++){
@@ -138,22 +161,21 @@ struct Wardrobe {
     }
     // Optional companion: per-vertex coordinates in the paper pattern
     // followed by an ordinary XPD4 wardrobe, with one grid per simulation.
-    void loadDrape(std::istream& file,const std::array<unsigned,3>& sizes){
+    void loadDrape(std::istream& file,const std::array<unsigned,3>& sizes,unsigned start,unsigned count){
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid textile drape binding");};
         auto read=[&](void* dst,size_t n){check(bool(file.read(static_cast<char*>(dst),std::streamsize(n))));};
         uint32_t magic;
         read(&magic,4);check(magic==0x31505244u);
-        for(size_t k=0;k<outfits.size();k++){
+        for(size_t k=start;k<start+count;k++){
             auto& fine=outfits[k];
             uint32_t counts[2];read(counts,sizeof counts);
             check(counts[0]==fine.split&&counts[1]==fine.vertices.size()-fine.split);
             links[k].resize(fine.vertices.size());
             read(links[k].data(),links[k].size()*sizeof(DrapeLink));
         }
-        Wardrobe grid;
-        grid.load(file,sizes);
-        for(size_t k=0;k<outfits.size();k++){
-            auto& fine=outfits[k];auto& mesh=grid.outfits[k];
+        load(file,sizes,std::span(grids).subspan(start,count));
+        for(size_t k=start;k<start+count;k++){
+            auto& fine=outfits[k];auto& mesh=grids[k];
             for(size_t j=0;j<links[k].size();j++){
                 auto& b=links[k][j];
                 size_t limit=j<fine.split?mesh.firstFaces:mesh.indices.size()/3-mesh.firstFaces;
@@ -164,12 +186,83 @@ struct Wardrobe {
                 check(fine.swatch[part].name==mesh.swatch[part].name);
                 mesh.swatch[part]=fine.swatch[part];
             }
-            // A destructible surface needs one failure flag per drawn face.
-            if(fine.swatch[0].breakWork>0||fine.swatch[1].breakWork>0){links[k].clear();continue;}
-            mesh.mesh=fine.mesh;
-            mesh.tapeModulus=fine.tapeModulus;
-            controls[k]=std::move(mesh);
         }
+    }
+    void read(const std::filesystem::path& path,const std::array<unsigned,3>& sizes){
+        for(unsigned i=0;i<topCount;){
+            unsigned count=i?1:bottomSource[1];
+            std::string stem="."+std::string(i?tops[i].id:"brume");
+            auto asset=path;
+            std::ifstream surface(asset.replace_extension(stem+".xpbd"),std::ios::binary);
+            load(surface,sizes,std::span(outfits).subspan(i,count));
+            asset=path;
+            std::ifstream drape(asset.replace_extension(stem+".drape"),std::ios::binary);
+            if(drape)loadDrape(drape,sizes,i,count);
+            i+=count;
+        }
+    }
+    // The solver consumes two consecutive pieces. Remap only global indices.
+    // Constraint rows already carry indices local to their own part.
+    static Outfit join(const Outfit& a,const Outfit& b,bool mechanics){
+        Outfit o;
+        o.split=a.split;o.firstFaces=a.firstFaces;
+        o.vertices.assign(a.vertices.begin(),a.vertices.begin()+a.split);
+        o.vertices.insert(o.vertices.end(),b.vertices.begin()+b.split,b.vertices.end());
+        o.indices.assign(a.indices.begin(),a.indices.begin()+3*a.firstFaces);
+        for(size_t j=3*b.firstFaces;j<b.indices.size();j++)
+            o.indices.push_back(b.indices[j]-b.split+a.split);
+        if(!mechanics){
+            o.rim.assign(a.rim.begin(),a.rim.begin()+a.firstFaces);
+            o.rim.insert(o.rim.end(),b.rim.begin()+b.firstFaces,b.rim.end());
+            return o;
+        }
+        o.batches.resize(4);
+        for(unsigned part=0;part<2;part++){
+            const auto& src=part?b:a;
+            unsigned begin=src.batches[2*part],end=part?src.batches.back():src.batches[2]-1;
+            unsigned base=unsigned(o.rows.size()),offset=src.batches[begin];
+            o.batches[2*part]=unsigned(o.batches.size());
+            o.batches[2*part+1]=unsigned(o.batches.size())+src.batches[2*part+1]-begin;
+            for(unsigned i=begin;i<=end;i++)o.batches.push_back(base+src.batches[i]-offset);
+            o.rows.insert(o.rows.end(),src.rows.begin()+offset,src.rows.begin()+src.batches[end]);
+        }
+        o.batches.push_back(unsigned(o.batches.size()-1));
+        return o;
+    }
+    struct Pair {
+        Outfit visual,cut;
+        std::vector<DrapeLink> binding;
+        unsigned bottomOffset;
+        // TextileSurface addresses the draw stream relative to the top.
+        // The two selected ranges need not be adjacent in the vertex buffer.
+        void address(std::vector<unsigned>& topology)const{
+            const unsigned contiguous=topology[4*visual.firstFaces+3]>>3;
+            if(bottomOffset<contiguous)throw std::runtime_error("Overlapping garment draw ranges");
+            for(size_t i=visual.firstFaces;i<visual.rim.size();i++)
+                topology[4*i+3]+=(bottomOffset-contiguous)<<3;
+        }
+    };
+    Pair assemble(unsigned index)const{
+        const unsigned t=index%topCount,b=index/topCount,k=bottomSource[b];
+        const auto& a=outfits[t];const auto& z=outfits[k];
+        const bool mapped=!links[t].empty()&&!links[k].empty()&&
+                          !a.swatch[0].breakWork&&!z.swatch[1].breakWork;
+        Pair pair;
+        pair.visual=join(a,z,false);
+        pair.cut=mapped?join(grids[t],grids[k],true):join(a,z,true);
+        pair.bottomOffset=firstVertex[topCount+b]-firstVertex[t];
+        pair.cut.swatch[0]=a.swatch[0];pair.cut.swatch[1]=z.swatch[1];
+        if(a.tapeModulus!=z.tapeModulus)throw std::runtime_error("Mixed elastic stock");
+        pair.cut.tapeModulus=a.tapeModulus;
+        if(mapped){
+            pair.binding.assign(links[t].begin(),links[t].begin()+a.split);
+            for(size_t i=z.split;i<links[k].size();i++){
+                auto link=links[k][i];
+                link.face=link.face-grids[k].firstFaces+grids[t].firstFaces;
+                pair.binding.push_back(link);
+            }
+        }
+        return pair;
     }
 };
 }

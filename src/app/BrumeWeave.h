@@ -4,7 +4,7 @@
 #include <numbers>
 
 namespace OASIS::Social::Review {
-// Material atlas exclusively for Brume realHD. Each of the four fields has
+// Material atlas of Brume realHD and the separate rib-knit atlas. Each of the four fields has
 // one knit repeat and a half repeat of padding on each side, as in brume.py.
 // The palette and relief describe the yarn finish, never contact or motion.
 struct BrumeWeave {
@@ -14,6 +14,7 @@ struct BrumeWeave {
     enum Map { Dye, Relief, Finish, Count };
     struct Yarn {float r,g,b,coverage,height,rough;};
     std::array<uint32_t,Count> slots{};
+    bool ribbed=false;
     static float phase(float x){return x-std::floor(x)-.5f;}
     static float ridge(float x){return std::max(0.f,1.f-x*x);}
     static Yarn swatch(unsigned kind,unsigned x,unsigned y){
@@ -62,6 +63,20 @@ struct BrumeWeave {
         return {shade,shade*(.85f+.15f*thread),shade*(.87f+.13f*thread),1,
                 .17f*cord+.4f*thread+.08f*grain,.49f+.31f*thread};
     }
+    Yarn sample(unsigned kind,unsigned x,unsigned y)const{
+        if(!ribbed||kind==3)return swatch(kind,x,y);
+        // Aube and Brume use the original leaf atlas. The alternate atlas
+        // has a plain centre on Iris and matching two-by-two rib side gores.
+        auto yarn=swatch(0,x,y);
+        if(kind==2)return yarn;
+        const float u=float(x)/repeat,v=float(y)/repeat;
+        const float courses=tau*(repeat/8)*v;
+        const float wale=tau*(repeat/16)*u;
+        const float rib=std::cos(wale);
+        const float crown=rib*std::cos(2*wale+std::sin(courses));
+        float dye=yarn.r*(.92f+.08f*rib)+.025f*crown;
+        return {dye,dye,dye,1,yarn.height+.35f*rib+.068f*crown,yarn.rough-.08f*rib};
+    }
     static void mips(TextureData& t){
         for(size_t size=width/2;size;size/=2){
             size_t prev=t.offsets.back();
@@ -87,7 +102,7 @@ struct BrumeWeave {
         std::vector<Yarn> patch(repeat*repeat);
         for(unsigned kind=0;kind<4;kind++){
             auto at=[&](unsigned x,unsigned y)->Yarn&{return patch[(y%repeat)*repeat+(x%repeat)];};
-            for(unsigned y=0;y<repeat;y++)for(unsigned x=0;x<repeat;x++)at(x,y)=swatch(kind,x,y);
+            for(unsigned y=0;y<repeat;y++)for(unsigned x=0;x<repeat;x++)at(x,y)=sample(kind,x,y);
             for(unsigned y=0;y<repeat;y++)for(unsigned x=0;x<repeat;x++){
                 const auto& yarn=at(x,y);
                 float a=at(x-1,y).height-at(x+1,y).height,b=at(x,y-1).height-at(x,y+1).height;

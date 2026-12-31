@@ -8,20 +8,28 @@ struct LaraPad {
     using Axis=Hair02::Axis;
     Page page=Page::Style;
     unsigned previous=0;
-    bool chord=false;
+    bool chord=false,waking=false;
     struct Event {
         Page page;
         int lr=0,ud=0;
         bool show=false,mode=false,jump=false,reset=false,wind=false,rain=false,telemetry=false;
     };
-    void disconnect(){previous=0;chord=false;}
-    Event read(unsigned keys){
+    void disconnect(){previous=0;chord=waking=false;}
+    Event read(unsigned keys,bool visible=true){
         constexpr unsigned dirs=XINPUT_GAMEPAD_DPAD_LEFT|XINPUT_GAMEPAD_DPAD_RIGHT|
                                 XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN;
-        const unsigned pressed=keys&~previous,released=previous&~keys;
+        unsigned pressed=keys&~previous;
+        const unsigned released=previous&~keys;
         previous=keys;
         const bool back=(keys&XINPUT_GAMEPAD_BACK)!=0;
         Event e{page};
+        // Hair02 consumes the entire waking gesture, including diagonals.
+        if(!(keys&dirs))waking=false;
+        if(!visible&&(pressed&dirs)){
+            waking=true;e.show=true;
+            if(released&XINPUT_GAMEPAD_BACK)chord=true;
+        }
+        if(waking)pressed&=~dirs;
         // Keep the original shortcuts. Every adjustment is also reachable
         // sequentially with a single thumb, without a held modifier.
         if(back&&(keys&dirs))chord=true;

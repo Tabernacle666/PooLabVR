@@ -1,17 +1,18 @@
-# Lara17 • Clothe01 • Brume realHD
+# Lara17 • Clothe01 • Brume et Atelier 94
 
 ## Essai sur Quest 3S
 
 Au départ, Lara porte Brume realHD. La branche ne charge pas les cheveux et ne lance aucune vidéo automatique. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. **Start** lance la marche depuis une pose fixe, puis alterne entre Marche et Freeze. Freeze garde la posture affichée et permet de la manipuler avec les poignées. La pause de Lara garde le casque et les commandes actifs.
 
-**Back seul** change de page au relâchement. La croix du haut montre l'axe horizontal et celle du bas l'axe vertical. Chaque pression éclaire l'axe utilisé et affiche la nouvelle valeur. La page initiale est Tenue et souffle.
+**Back seul** change de page au relâchement. La croix du haut montre l'axe horizontal et celle du bas l'axe vertical. La page initiale est Haut et bas. Comme dans Hair02, quand le panneau est masqué, le premier appui sur la croix le réveille. Relâcher la croix avant de modifier une valeur.
 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
-| Tenue et souffle | Brume realHD → Brume Bustier → Brume V | Silence et dix profils audio. **Profil 2 au départ** |
+| Haut et bas | Brume HD → Bustier → Brume V → Élan → Aube → Sillage → Rivage → Iris | Brume → Élan → Aube → Sillage → Rivage → Iris |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte Marche ou Freeze | Limites articulaires désactivées ou activées |
+| Souffle | — | Silence et dix profils audio. **Profil 2 au départ** |
 
 Les axes cycliques reviennent au début après la dernière valeur. Sur un réglage binaire, gauche ou bas coupe, droite ou haut active. Les raccourcis Back avec gauche ou droite commutent le vent ou la pluie. **L3 seul** remet Lara debout et lui renfile les deux pièces de la tenue courante, même si elles sont tombées. La demande attend que le haut et le bas soient présents dans la scène. Le nom de la tenue apparaît et la page sélectionnée est conservée. Les réglages de météo survivent au retour initial.
 
@@ -68,15 +69,57 @@ Chaque ligne décompose la variation en énergie cinétique, gravité et énergi
 
 Les variantes de capture lisent les mêmes valeurs intermédiaires dans la résolution. Les autres sondes observent les tampons sans écrire dans la simulation. Les résumés sont réduits sur le GPU et lus une fois l’image terminée. Pendant Y les temps des passes comprennent l’instrumentation et `copie_GPU` inclut la réduction finale. En dehors de Y, le moteur utilise les shaders ordinaires et n’émet aucune commande de sonde. Les ressources sont libérées à la retraite des dernières images enregistrées.
 
+## Atelier 94
+
+Gauche et droite changent le haut. Haut et bas changent le bas. Les deux sélections sont indépendantes. Le mécanisme d’enfilage existant replace les deux pièces au changement de combinaison. Depuis Brume, trois pressions à droite puis une vers le haut sélectionnent Élan quand le panneau est visible. Droite et haut font ensuite défiler les autres paires dans l’ordre de la planche.
+
+![Face et dos des dix pièces en pose de départ](Atelier94.jpg)
+
+La projection utilise les positions initiales et les coordonnées de tricot des archives HD, sans gravité, simulation ni rendu du casque. Les chiffres décrivent les archives livrées.
+
+| Paire | Haut | Bas | Sommets simulés | Triangles dessinés |
+|---|---|---|---:|---:|
+| Brume realHD | Tour de cou cousu | Référence | 1 419 | 52 880 |
+| Élan | Maille côtelée jade, dos nageur | Taille basse sport | 1 429 | 53 424 |
+| Aube | Encolure cœur et jacquard ivoire | Résille latérale et gousset doublé | 1 487 | 55 536 |
+| Sillage | Une épaule et côtes obliques | Ceinture en V | 1 495 | 55 392 |
+| Rivage | Maille de bain, tour de nuque continu | Coupe échancrée | 872 | 32 736 |
+| Iris | Bandeau long sans bretelles | Taille naturelle, côtés côtelés | 1 723 | 63 312 |
+
+### Mensurations du maillage Lara17
+
+Les valeurs viennent des sections de la pose de référence à l’échelle du jeu. Le ruban suit le périmètre de l’enveloppe convexe de chaque section sans les bras. Les hauteurs sont dans le repère du fichier. Le gousset est repéré à l’intersection des jambes avec le plan médian.
+
+| Repère | Hauteur (cm) | Tour (cm) |
+|---|---:|---:|
+| Maximum de poitrine | 120,11 | 85,41 |
+| Pointes | 119,92 | 85,38 |
+| Ligne sous-poitrine de Brume | 112,30 | 50,74 |
+| Taille naturelle | 105,20 | 37,78 |
+| Saillie arrière du bassin | 89,67 | 66,66 |
+| Maximum du bassin au-dessus de l’entrejambe | 82,09 | 70,17 |
+
+La stature vaut 160,02 cm. La distance verticale taille–entrejambe vaut 24,11 cm. L’enveloppe du cou au niveau du col mesure 27,41 cm. La ligne sous-poitrine reprend le repère de coupe de Brume, à 7,62 cm sous les pointes. Le patron conserve les proportions de cette silhouette stylisée.
+
+### Fabrication
+
+Depuis la racine, `python tools/social/atelier.py` avec NumPy et SciPy régénère uniquement les cinq paires. Les cotes de style dans `Style` et les courbes d’encolure sont exprimées sur le quadrillage de confection d’un demi-pouce de Brume. Les coupes sont originales. L’atelier développe localement les panneaux sur le bloc morphologique, forme les bonnets, oriente le fil et coud les bords par sommets communs. Il produit des archives de jeu, sans patron industriel imprimable.
+
+Le ruban reprend la réduction de la [finition Kiki](https://sinclairpatterns.com/products/kiki-underwear-briefs-knickers-undies-pdf-sewing-pattern) comme choix de coupe. Chaque ceinture part du tour mesuré à sa propre hauteur et réserve la longueur nécessaire pour passer le bassin dans la plage d’allongement déclarée. La pose d’enfilage est calculée séparément des dimensions au repos. La coupe dégage les bras en mesurant les intersections latérales entre cage thoracique et bras. Le placement tient compte du demi-calibre de la matière. Le contrôle statique porte sur les centres des sommets mécaniques, sans garantie de dégagement sur toute la surface ou en mouvement.
+
+La maille de bain reprend le matériau `swim` de 0,55 mm par couche. Les autres modèles emploient `rib` de 0,65 mm. Les bordures et le fond sont doubles, les bonnets moulés triples. Les côtes, le jacquard et les ouvertures de la résille relèvent de l’atlas visuel. XPD4 conserve un tenseur de membrane par pièce. Ces propriétés de référence ne constituent pas un étalonnage de produits du commerce.
+
+Le jeu partage 14 maillages de rendu et prépare les 48 associations au chargement. Une seule est simulée et dessinée par image. Les identifiants de capture Y conservent les noms historiques des trois tenues Brume, puis utilisent le nom du haut suivi du bas. Les associations vont de 32 736 à 66 864 triangles affichés. Les grilles ont été dimensionnées pour conserver les nombres de sous-pas de Brume avec les matières livrées. Le calcul existant donne 9 à 72 Hz, 8 à 80 Hz, 7 à 90 Hz et 6 à 120 Hz. Ces résultats ne mesurent pas le débit GPU.
+
 ## Brume realHD
 
-Sur la page **Tenue et souffle**, droite passe au haut suivant et gauche revient au précédent. Chaque changement renfile les deux pièces. Les trois choix utilisent la même culotte, y compris son patron au repos, son placement et sa finition.
+Les trois hauts historiques partagent le même bas de référence. Ils peuvent également se porter avec les cinq nouveaux bas.
 
 * **Brume realHD** conserve le patron de référence, les bretelles sur les épaules et le tour de cou.
 * **Brume Bustier** conserve les coques et la résille. La bande doublée s’élargit en courbe sous chaque bonnet. Un second élastique ferme le bord supérieur sur tout le tour, du pont au dos. La coupe ajoute 3 cm de couverture devant pour la descente observée en VR. Ce supplément diminue sur les flancs jusqu’au milieu du dos.
 * **Brume V** reprend le bustier. Deux bretelles partent de coutures voisines au centre du tour de cou renforcé et rejoignent directement les bonnets. Le col suit la pente de la nuque au creux de la gorge. Chaque bretelle est coupée à la longueur de ce trajet, sans reprise ni retour sur l’épaule ou au dos.
 
-La bande haute reprend la même réduction totale que la bande basse, répartie sur tout le périmètre supérieur. Le jeu charge les trois tenues et simule celle qui est sélectionnée. Le haut et le bas restent deux pièces indépendantes. Le chargeur vérifie les références de la pose, les masses, les lignes de matière, les couleurs de calcul et la topologie des coutures. Il conserve l’ordre des faces utilisé par le motif et les tranches. Une évolution du solveur doit conserver ce contrat et le chargement de l’archive publiée.
+La bande haute reprend la même réduction totale que la bande basse, répartie sur tout le périmètre supérieur. Le haut et le bas restent deux pièces indépendantes. Le chargeur vérifie les références de la pose, les masses, les lignes de matière, les couleurs de calcul et la topologie des coutures. Il conserve l’ordre des faces utilisé par le motif et les tranches. Une évolution du solveur doit conserver ce contrat et le chargement de l’archive publiée.
 
 Le générateur écrit deux archives communes. Les chiffres ci-dessous décrivent la première tenue, Brume realHD.
 

@@ -167,22 +167,20 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             uint32_t n;take(&n,4);rig.ignore(std::streamsize(n)*2);check(bool(rig));
         }
     }
-    auto brumePath=path;brumePath.replace_extension(".brume.xpbd");
-    std::ifstream brume(brumePath,std::ios::binary);
-    hair->wardrobe.load(brume,hair->sizes);
-    BrumeWeave weave;
+    auto& wardrobe=hair->wardrobe;
+    wardrobe.read(path,hair->sizes);
+    wardrobe.firstMesh=unsigned(m.ranges.size());
+    BrumeWeave weave,ribbed;
+    ribbed.ribbed=true;
     auto materialPath=path;materialPath.replace_extension(".materials.json");
     std::ifstream settings(materialPath);
     nlohmann::json tuning;
     if(settings)settings>>tuning;
-    unsigned layer=0;
-    for(auto& outfit:hair->wardrobe.outfits){
+    for(auto& outfit:wardrobe.outfits){
         if(!tuning.is_null()){
             outfit.tapeModulus/=tuning.value("elasticTapeCompliance",1.f);
             check(std::isfinite(outfit.tapeModulus)&&outfit.tapeModulus>0);
         }
-        outfit.mesh=uint32_t(m.ranges.size());
-        const auto& look=Hair02::looks[layer++];
         for(unsigned part=0;part<2;part++){
             auto& swatch=outfit.swatch[part];
             if(!tuning.is_null()){
@@ -198,70 +196,77 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     check(swatch.breakWork>0&&std::isfinite(swatch.breakWork));
                 }
             }
-            MeshRange r{};
-            r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
-            r.firstMeshlet=uint32_t(m.meshlets.size());
-            parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,layer});
-            AssetMaterial material{};
-            material.doubleSided=1;
-            weave.bind(s,material);
-            auto channel=[&](unsigned bit){return std::pow(float((look.color[part]>>bit)&255)/255.f,2.2f);};
-            material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
-            s.materials.push_back(material);s.materialNames.emplace_back(look.label);
-            // Keep the same pattern order as FabricData, including the
-            // intermediate sections along rounded free edges.
-            auto begin=part?outfit.firstFaces:0u;
-            auto end=part?unsigned(outfit.indices.size()/3):outfit.firstFaces;
-            for(unsigned i=begin;i<end;i++){
-                const auto first=uint32_t(m.vertices.size());
-                for(unsigned j=0;j<6;j++){
-                    auto a=outfit.vertices[outfit.indices[3*i+j%3]].start;
-                    Vertex v{};v.position={a[0],a[1],a[2]};
-                    auto uv=outfit.yarnUV[3*i+j%3];
-                    v.normal={0,1,0};v.uv={uv[0],uv[1]};
-                    m.vertices.push_back(v);m.skin.emplace_back();
-                }
-                for(unsigned k:{0u,1u,2u,3u,5u,4u})m.indices.push_back(first+k);
-                for(unsigned k=0;k<3;k++)if(outfit.rim[i]&(1u<<k)){
-                    unsigned a=first+k,b=first+(k+1)%3;
-                    auto wall=[&](unsigned u,unsigned v,unsigned x,unsigned y){
-                        for(auto id:{u,x,y,u,y,v})m.indices.push_back(id);
-                    };
-                    unsigned u=a,v=b;
-                    {
-                        // Continue the knit across each quarter-circle and
-                        // mirror at the equator, where the two skins meet.
-                        const auto A=m.vertices[a].uv,B=m.vertices[b].uv,C=m.vertices[first+(k+2)%3].uv;
-                        float dx=B.y-A.y,dy=A.x-B.x;
-                        float len=std::hypot(dx,dy);
-                        if(dx*(C.x-A.x)+dy*(C.y-A.y)>0){dx=-dx;dy=-dy;}
-                        constexpr unsigned sections=Hair02::Outfit::rimSections;
-                        for(unsigned j=0;j<sections;j++){
-                            unsigned x=uint32_t(m.vertices.size());
-                            for(unsigned base:{a,b}){
-                                Vertex rail=m.vertices[base];
-                                auto id=outfit.indices[3*i+base-first];
-                                float angle=std::numbers::pi_v<float>*std::min(j+1,sections-j)/(sections+1);
-                                // Same nine repeats per metre as the knit in Cut.
-                                float repeat=BrumeWeave::repeatsPerMetre;
-                                float scale=len>0?angle*outfit.vertices[id].radius*repeat/len:0;
-                                rail.uv.x+=dx*scale;rail.uv.y+=dy*scale;
-                                m.vertices.push_back(rail);m.skin.emplace_back();
-                            }
-                            wall(u,v,x,x+1);
-                            u=x;v=x+1;
-                        }
-                    }
-                    wall(u,v,a+3,b+3);
-                }
-            }
-            FinishRange(m,r);
-            m.ranges.push_back(r);m.motions.push_back({0u,0u,uint32_t(channels)});m.deformations.emplace_back();
         }
     }
-    auto drapePath=path;drapePath.replace_extension(".brume.drape");
-    std::ifstream drape(drapePath,std::ios::binary);
-    if(drape)hair->wardrobe.loadDrape(drape,hair->sizes);
+    // The detailed meshes are shared by all combinations. Tops precede
+    // bottoms so every draw address is relative to the selected top.
+    for(unsigned slot=0;slot<wardrobe.firstVertex.size();slot++){
+        const unsigned part=unsigned(slot>=Hair02::topCount);
+        const unsigned source=part?Hair02::bottomSource[slot-Hair02::topCount]:slot;
+        const auto& outfit=wardrobe.outfits[source];
+        const auto& design=Hair02::tops[source];
+        MeshRange r{};
+        r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
+        r.firstMeshlet=uint32_t(m.meshlets.size());
+        wardrobe.firstVertex[slot]=r.firstVertex;
+        parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,slot+1});
+        AssetMaterial material{};
+        material.doubleSided=1;
+        const bool ribs=source==3||source==5||source==7;
+        (ribs?ribbed:weave).bind(s,material);
+        auto channel=[&](unsigned bit){return std::pow(float((design.color>>bit)&255)/255.f,2.2f);};
+        material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
+        s.materials.push_back(material);s.materialNames.emplace_back(design.label);
+        // Keep the same pattern order as FabricData, including the
+        // intermediate sections along rounded free edges.
+        auto begin=part?outfit.firstFaces:0u;
+        auto end=part?unsigned(outfit.indices.size()/3):outfit.firstFaces;
+        for(unsigned i=begin;i<end;i++){
+            const auto first=uint32_t(m.vertices.size());
+            for(unsigned j=0;j<6;j++){
+                auto a=outfit.vertices[outfit.indices[3*i+j%3]].start;
+                Vertex v{};v.position={a[0],a[1],a[2]};
+                auto uv=outfit.yarnUV[3*i+j%3];
+                v.normal={0,1,0};v.uv={uv[0],uv[1]};
+                m.vertices.push_back(v);m.skin.emplace_back();
+            }
+            for(unsigned k:{0u,1u,2u,3u,5u,4u})m.indices.push_back(first+k);
+            for(unsigned k=0;k<3;k++)if(outfit.rim[i]&(1u<<k)){
+                unsigned a=first+k,b=first+(k+1)%3;
+                auto wall=[&](unsigned u,unsigned v,unsigned x,unsigned y){
+                    for(auto id:{u,x,y,u,y,v})m.indices.push_back(id);
+                };
+                unsigned u=a,v=b;
+                {
+                    // Continue the knit across each quarter-circle and
+                    // mirror at the equator, where the two skins meet.
+                    const auto A=m.vertices[a].uv,B=m.vertices[b].uv,C=m.vertices[first+(k+2)%3].uv;
+                    float dx=B.y-A.y,dy=A.x-B.x;
+                    float len=std::hypot(dx,dy);
+                    if(dx*(C.x-A.x)+dy*(C.y-A.y)>0){dx=-dx;dy=-dy;}
+                    constexpr unsigned sections=Hair02::Outfit::rimSections;
+                    for(unsigned j=0;j<sections;j++){
+                        unsigned x=uint32_t(m.vertices.size());
+                        for(unsigned base:{a,b}){
+                            Vertex rail=m.vertices[base];
+                            auto id=outfit.indices[3*i+base-first];
+                            float angle=std::numbers::pi_v<float>*std::min(j+1,sections-j)/(sections+1);
+                            // Same nine repeats per metre as the knit in Cut.
+                            float repeat=BrumeWeave::repeatsPerMetre;
+                            float scale=len>0?angle*outfit.vertices[id].radius*repeat/len:0;
+                            rail.uv.x+=dx*scale;rail.uv.y+=dy*scale;
+                            m.vertices.push_back(rail);m.skin.emplace_back();
+                        }
+                        wall(u,v,x,x+1);
+                        u=x;v=x+1;
+                    }
+                }
+                wall(u,v,a+3,b+3);
+            }
+        }
+        FinishRange(m,r);
+        m.ranges.push_back(r);m.motions.push_back({0u,0u,uint32_t(channels)});m.deformations.emplace_back();
+    }
     live=s.nodes;s.liveNodePoses=&live;
     check(rig.peek()==std::char_traits<char>::eof());
     check(!parts.empty());m.skin.resize(m.vertices.size());
@@ -280,7 +285,8 @@ struct Controls {
     bool limits=true;
     unsigned look=0;
     bool visible(unsigned layer)const{
-        return layer==0||layer==look+1;
+        return !layer||layer==1+look%Hair02::topCount||
+               layer==1+Hair02::topCount+look/Hair02::topCount;
     }
     bool walking=false;
     Walk walk;
@@ -357,7 +363,8 @@ struct Controls {
         using Hair02::Page;
         unsigned h=0,v=0;
         switch(page){
-        case Page::Style:h=look;v=sound.profile;break;
+        case Page::Style:h=look%Hair02::topCount;v=look/Hair02::topCount;break;
+        case Page::Breath:v=sound.profile;break;
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
         case Page::Posture:h=target;v=limits;break;
@@ -370,7 +377,7 @@ struct Controls {
     void sample(const XINPUT_GAMEPAD& pad,double now){
         using Hair02::Page;
         using Hair02::Axis;
-        const auto e=gamepad.read(pad.wButtons);
+        const auto e=gamepad.read(pad.wButtons,Hair02::notice.load().page!=Page::Count);
         if(e.telemetry)++Hair02::telemetryEdges;
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
@@ -378,7 +385,7 @@ struct Controls {
             for(auto& pin:pinch)pin=Pinch{};
             for(auto& d:lastBody)d.setIdentity();
             redress=true;
-            notify(Page::Style,Axis::Horizontal,now);
+            notify(Page::Style,Axis::Both,now);
             return;
         }
         if(e.wind)Hair02::wind=!Hair02::wind.load();
@@ -386,7 +393,10 @@ struct Controls {
         const bool leavingMotion=walking||puppet;
         if(e.lr||e.ud)switch(e.page){
         case Page::Style:
-            look=LaraPad::cycle(look,e.lr,int(std::size(Hair02::looks)));
+            look=Hair02::pairIndex(LaraPad::cycle(look%Hair02::topCount,e.lr,Hair02::topCount),
+                                   LaraPad::cycle(look/Hair02::topCount,e.ud,Hair02::bottomCount));
+            break;
+        case Page::Breath:
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Face:
@@ -590,7 +600,7 @@ struct Controls {
         unsigned garments=0;
         for(const auto& part:parts){
             if(!visible(part.kit))continue;
-            if(part.kit==look+1)++garments;
+            if(part.kit)++garments;
             RenderObject o{};
             o.mesh=part.mesh+(part.group==1?unsigned(pose):part.group==2?mouth:0u);
             o.material=part.material;o.flags=DynamicObject|NoCollision|DeformedObject;
@@ -602,7 +612,7 @@ struct Controls {
         scene.count=uint32_t(scene.objects.size());
         // A fallen piece still has the right mesh ID. Force a fresh donning
         // once the reset pose and both parts of the selected look are submitted.
-        if(redress&&garments==std::size(Hair02::looks[look].color)){
+        if(redress&&garments==2){
             Hair02::reset=true;
             redress=false;
         }

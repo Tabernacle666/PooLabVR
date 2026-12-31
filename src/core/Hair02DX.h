@@ -42,6 +42,9 @@ struct Hair02DX {
         BufferPtr drape,topology;
         unsigned drawPoints{},drawFaces{};
         double rate{};
+        unsigned particles{},split{},faces{};
+        Hair02::Swatch swatch[2];
+        float tapeModulus{};
     };
     std::array<Garment,std::size(Hair02::looks)> kit;
     unsigned previousLook=0,previousPose=~0u;
@@ -203,15 +206,19 @@ struct Hair02DX {
         }
         size_t particles=0,clothFaces=0,workVectors=0;
         for(size_t i=0;i<kit.size();i++){
-            const auto& cut=layout->wardrobe.mechanics(i);
-            const auto& visual=layout->wardrobe.outfits[i];
-            Hair02::DrapeData drape(visual,cut,layout->wardrobe.links[i]);
+            auto pair=layout->wardrobe.assemble(unsigned(i));
+            const auto& cut=pair.cut;
+            const auto& visual=pair.visual;
+            Hair02::DrapeData drape(visual,cut,pair.binding);
+            pair.address(drape.topology);
             bands[i]=Recording::bands(cut); // before tile-local renumbering
             Hair02::FabricData data(cut);
             kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
                     immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins,
                     data.loopTable,data.loopCount,immutable(dev,drape.vertices),immutable(dev,drape.topology),
-                    unsigned(visual.vertices.size()),unsigned(visual.rim.size()),Hair02::materialRate(cut)};
+                    unsigned(visual.vertices.size()),unsigned(visual.rim.size()),Hair02::materialRate(cut),
+                    unsigned(cut.vertices.size()),cut.split,unsigned(cut.indices.size()/3),
+                    {cut.swatch[0],cut.swatch[1]},cut.tapeModulus};
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
             // Predictions, panel contacts and HD positions/normals reuse this storage.
@@ -355,7 +362,7 @@ struct Hair02DX {
         }
         if(log){
             std::fprintf(log,"xpbd outfit=%s triangles=%u broken=%u drawn=%u textile_skin=%u textile_hand=%u textile_pair=%u surface_ms=%.4f cloth_gpu_ms=%.4f finish_ms=%.4f total_ms=%.4f\r\n",
-                s.look?Hair02::looks[s.look-1].id:"none",hits[12],hits[13],hits[14],hits[9],hits[10],hits[11],
+                s.look?Hair02::looks[s.look-1].id.c_str():"none",hits[12],hits[13],hits[14],hits[9],hits[10],hits[11],
                 (tick[1]-tick[0])*k,clothMs,(tick[4]-tick[3])*k,(tick[4]-tick[0])*k);
         }
     }
@@ -365,17 +372,14 @@ struct Hair02DX {
         FrameData data{};
         unsigned parts=0,look=0,pose=0;
         auto& regions=layout->body;
+        const auto& wardrobe=layout->wardrobe;
+        unsigned top=Hair02::topCount,bottom=Hair02::bottomCount;
         for(unsigned i=0;i<f.dynamicCount;i++){
             auto& o=f.objects[i];
-            for(unsigned k=0;k<kit.size();k++){
-                const auto& piece=layout->wardrobe.mechanics(k);
-                if(o.mesh==piece.mesh){
-                    look=k+1;parts|=1u<<5;
-                    auto vertices=unsigned(piece.vertices.size());
-                    data.fabric={meshes.ranges[o.mesh].firstVertex,vertices,piece.split,candidateWords/vertices};
-                    auto faces=unsigned(piece.indices.size()/3);
-                    data.clothTree={std::bit_ceil(faces),faces,0,0};
-                }
+            if(wardrobe.textile(o.mesh)){
+                unsigned index=o.mesh-wardrobe.firstMesh;
+                if(index<Hair02::topCount)top=index;
+                else bottom=index-Hair02::topCount;
             }
             for(unsigned k=0;k<3;k++)if(o.mesh>=regions[k].mesh&&o.mesh-regions[k].mesh<regions[k].variants){
                 if(k==0){auto v=o.positionRadius;data.translation={v.x,v.y,v.z,0};data.first.x=meshes.ranges[o.mesh].firstVertex;}
@@ -383,6 +387,13 @@ struct Hair02DX {
                 if(k==2)data.first.z=meshes.ranges[o.mesh].firstVertex;
                 parts|=1u<<k;
             }
+        }
+        if(top<Hair02::topCount&&bottom<Hair02::bottomCount){
+            look=1+Hair02::pairIndex(top,bottom);parts|=1u<<5;
+            const auto& piece=kit[look-1];
+            data.fabric={meshes.ranges[wardrobe.firstMesh+top].firstVertex,piece.particles,
+                         piece.split,candidateWords/piece.particles};
+            data.clothTree={std::bit_ceil(piece.faces),piece.faces,0,0};
         }
         // Retire telemetry even when the current body is incomplete.
         report(slot);retireCapture(slot);samples[slot]={};
@@ -392,12 +403,12 @@ struct Hair02DX {
         data.bases={0,n[0],n[0]+n[1],n[0]+n[1]+n[2]};
         if(look){
             data.loopTable=kit[look-1].loopTable;
-            auto& cloths=layout->wardrobe.mechanics(look-1).swatch;
+            auto& cloths=kit[look-1].swatch;
             std::memcpy(&data.tensor,cloths[0].tensor,sizeof data.tensor);
             std::memcpy(&data.bottomTensor,cloths[1].tensor,sizeof data.bottomTensor);
             data.failure[0]=cloths[0].breakWork;data.failure[1]=cloths[1].breakWork;
         }
-        data.control={xr.glovePressure[0],xr.glovePressure[1],float(xr.viewCount),look?layout->wardrobe.mechanics(look-1).tapeModulus:0.f};
+        data.control={xr.glovePressure[0],xr.glovePressure[1],float(xr.viewCount),look?kit[look-1].tapeModulus:0.f};
         for(unsigned i=0;i<2;i++)if(xr.input.focused&&xr.glovePoses[i]&&xr.glovePressure[i]>0){
             parts|=1u<<(3+i);
             auto u=xr.input.sceneUnitsPerMeter;
