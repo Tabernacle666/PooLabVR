@@ -52,9 +52,8 @@ struct Hair02DX {
     UINT64 frameLights=0;
     BufferPtr reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
-    Pipe cull,orderHair,crownCull,crownDraw;
+    Pipe cull,orderHair;
     BufferPtr crownLocks;
-    bool volumeCrown=false;
     BufferPtr work,headMap,tissue;
     Pipe chestMotion,clipDraw,groomDraw;
     BufferPtr groomRoots,browSpans,upperLashes,rootDetails;
@@ -161,9 +160,6 @@ struct Hair02DX {
             b.DestBlend=b.DestBlendAlpha=D3D12_BLEND_INV_SRC_ALPHA;
         }
         check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&draw)),"Hair02 stereo");
-        auto crownVS=load(L"CrownVS");
-        p.vs.data={crownVS.data(),crownVS.size()};
-        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&crownDraw)),"Hair02 crown stereo");
         // Restore the unblended material and shader for all attached fibres.
         b.BlendEnable=FALSE;b.SrcBlend=D3D12_BLEND_ONE;
         b.DestBlend=b.DestBlendAlpha=D3D12_BLEND_ZERO;
@@ -249,7 +245,6 @@ struct Hair02DX {
         check(dev->CreateCommandSignature(&command,nullptr,IID_PPV_ARGS(&drawCommand)),"Hair02 indirect draw");
         variants(kernel,L"HairFinish",finishHair);
         kernel(L"HairProject",project);kernel(L"HairCull",cull);
-        kernel(L"CrownCull",crownCull);
         kernel(L"HairOrder",orderHair);
         kernel(L"HairFaces",faces);kernel(L"HairParents",parents);variants(kernel,L"HairSolve",solve);kernel(L"FibreContacts",fibres);
         kernel(L"PredictSkin",predict);
@@ -545,11 +540,7 @@ struct Hair02DX {
         data.physics={float(hair.cut(notch)/hair.reference()),9.81f,1300.f,4.0e9f};
         // A length change only resamples hair.
         if(!restart&&dt==0)data.physics.x=appliedLength;
-        // The draw choice can change even on a paused pose. An A/B
-        // switch never changes groom.x or raises the refit bit groom.y.
-        const unsigned choice=Hair02::hairstyle.load();
-        unsigned selected=restart||dt>0?Hair02::HairStyle::attachment(choice):fittedStyle;
-        volumeCrown=choice==Hair02::HairStyle::CrownVolume&&selected==Hair02::HairStyle::Crown;
+        unsigned selected=restart||dt>0?Hair02::hairstyle.load():fittedStyle;
         unsigned before=grid;
         if(dt>0||restart)grid=Hair02::resolution.load();
         data.groom={selected,unsigned(selected!=fittedStyle||restart),
@@ -697,10 +688,10 @@ struct Hair02DX {
         if constexpr(Y)l->SetComputeRootUnorderedAccessView(24,addr(drawList));
         l->SetComputeRootShaderResourceView(1,frameLights);
         bindSrv(8,rootDetails);
-        if(volumeCrown){
-            bindSrv(7,crownLocks);
-            dispatch("CrownCull",crownCull,data.counts.z,drawSamples);
-        }else dispatch("HairCull",cull,data.counts.z,drawSamples);
+        // The active style's table follows the same physical index as the clip paths.
+        const UINT64 lockOffset=UINT64(data.groom.x)*data.counts.z*sizeof(Hair02::CrownLock);
+        l->SetComputeRootShaderResourceView(8,addr(crownLocks)+lockOffset);
+        dispatch("HairCull",cull,data.counts.z,drawSamples);
         if(drawSamples==1){
             order(l,drawList.Get());
             dispatch("HairOrder",orderHair,1);
@@ -734,7 +725,7 @@ struct Hair02DX {
         stamp(l,slot,9);
         auto cb=addr(uniforms[slot]);
         l->OMSetRenderTargets(1,&color,FALSE,&depth);
-        l->SetGraphicsRootSignature(signature.Get());l->SetPipelineState(volumeCrown?crownDraw.Get():draw.Get());
+        l->SetGraphicsRootSignature(signature.Get());l->SetPipelineState(draw.Get());
         l->SetGraphicsRootConstantBufferView(0,cb);
         l->SetGraphicsRootShaderResourceView(25,addr(drawList));
         l->SetGraphicsRootShaderResourceView(6,addr(motion));

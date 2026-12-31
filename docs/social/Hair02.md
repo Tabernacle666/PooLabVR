@@ -11,7 +11,7 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | Cinq densités, mêmes 878 guides | Longueur par pas de 5 cm |
-| Attache et souffle | Libre, classique, romantique, écolière, asymétrique, demi-queue, couronne, couronne2 | Silence et dix profils audio. **Profil 2 au départ** |
+| Attache et souffle | Libre, classique, romantique, écolière, asymétrique, demi-queue, couronne | Silence et dix profils audio. **Profil 2 au départ** |
 | Fibre | Segment plus court à gauche, plus long à droite | Diamètre nominal en micromètres |
 | Couleur | Onze familles de couleurs | Nuance du foncé au clair |
 | Variation | Amplitude des écarts de teinte | Du chaos par fibre aux vagues cohérentes |
@@ -154,11 +154,11 @@ Le principe de [Clump Hair Curves](https://docs.blender.org/manual/en/5.1/modeli
 
 Le nœud retenu par la barrette est celui de la simulation. La section dessinée se resserre vers le diamètre équivalent des fibres présentes, puis se rouvre par interpolation cubique. La distance de transition est la moyenne géométrique de la largeur et de la longueur du guide, limitée par la distance à la racine et résolue sur au moins une arête. Ces décalages précèdent les protections de peau, de tête et de sol. Aucune nouvelle attache physique.
 
-### Couronne2, comparaison en direct
+### Volume et ondulations des sept coiffures
 
-Sur **Attache et souffle**, depuis **COURONNE**, droite affiche **COURONNE2** et gauche revient à **COURONNE**. Si le panneau est masqué, la première pression le réveille. La page Bougies en mode Fixe permet de comparer les silhouettes sous la même lumière. Les petites mèches détachées se voient à sec. Le choix explicite est enregistré sous la clé 8. La clé 7 reste Couronne et les autres valeurs conservent leur sens.
+Chaque coiffure, y compris Libre, utilise le dessin de Couronne2. Les préférences 7 et 8 chargent toutes deux Couronne. Les enregistrements suivants emploient la clé 7 pour ce choix unique. Les autres clés conservent leur sens.
 
-Les deux options désignent la même attache dans la table physique. Passer de l’une à l’autre ne demande aucun réajustement des guides. Les 878 guides, les appuis, la direction brossée et les points pris par la barrette restent communs. Les écarts visuels au-delà du rayon de chaque guide ne créent aucun contact supplémentaire avec la main.
+Les groupes de mèches sont préparés pour chaque coiffure au chargement. La largeur de la pince de Couronne reste la référence d’échelle pour toutes. Les guides pris par une barrette sont déterminés par les attaches propres à la coiffure. Une mèche trop courte pour rejoindre la pince reste libre. Le relief dessiné au-delà du rayon de chaque guide ne crée aucun contact supplémentaire avec la main.
 
 Le regroupement prend pour point de départ les [courbes guides de Blender](https://docs.blender.org/manual/fr/latest/modeling/geometry_nodes/hair/guides/clump_hair_curves.html) et la [variation du regroupement le long des mèches de XGen](https://help.autodesk.com/view/MAYAUL/2026/ENU/?guid=GUID-809D1ADA-4D78-45E5-9900-9997089DFC3F). Les proportions suivantes sont des choix de dessin adaptés à Lara. Au chargement, le rayon R d’un groupe est la moyenne géométrique de la largeur de la barrette ajustée et de son écart au crâne. Chaque guide rejoint le meneur le plus proche à portée sur la même moitié du cuir chevelu et dans la même catégorie d’attache.
 
@@ -168,7 +168,11 @@ Le regroupement prend pour point de départ les [courbes guides de Blender](http
 - Les mèches retenues se renflent avant la pince et convergent vers leur point réel de serrage. Un guide trop court pour atteindre la barrette garde sa liberté.
 - Le rapprochement vers le meneur ouvre des intervalles entre groupes. Il s’annule quand le brossage sépare les guides d’un diamètre de groupe.
 
-Pour cette variante, CrownCull et CrownVS remplacent HairCull et HairVS dans les passes existantes. Le calcul des formes et des tangentes est partagé par les deux yeux. Les décalages locaux, leurs dérivées, la direction lumineuse et son énergie sont stockés en demi-précision dans les mêmes deux blocs par point. Les positions physiques restent en simple précision. Les mèches rebelles ont leur propre profil de dessin et partagent l’éclairage du meneur. L’auto-ombrage reste estimé sur les guides simulés. La marge de mémoire pour ces profils est de 32 octets par guide et par point à la résolution maximale. Le coût GPU et la tenue de 72 Hz restent à vérifier en VR.
+Avant chaque barrette, HairCull mesure la longueur du guide simulé et celle de la ligne centrale dessinée. La cible est la longueur du guide augmentée des deux tiers du surplus positif du dessin. Par exemple, 100 mm et 130 mm donnent une cible de 120 mm. Le calcul est séparé pour les mèches rebelles. Il tient compte du regroupement sous la pluie.
+
+Inspiré du principe d’[espacement régulier à nombre de points constant](https://docs.blender.org/manual/sl/3.4/modeling/geometry_nodes/curve/resample_curve.html), le rééquilibrage local déplace un point vers le côté le plus long, au maximum de la moitié de la différence et dans la limite de l’allongement ajouté. La racine, le départ brossé, le point retenu et la suite libre restent fixes. Une interpolation entre les profils vise la longueur demandée par la méthode de Newton, avec le rayon de la fibre comme tolérance avant quantification. Le résultat porte sur les axes des mèches avant les corrections de contact individuelles. Le pas du solveur et les trois résolutions restent inchangés.
+
+HairCull et HairVS assurent le dessin des sept coiffures. Le calcul des formes et des tangentes est partagé par les deux yeux. Les décalages locaux, leurs dérivées, la direction lumineuse et son énergie sont stockés en demi-précision dans les mêmes deux blocs par point. Les positions physiques restent en simple précision. Les mèches rebelles ont leur propre profil de dessin et partagent l’éclairage du meneur. L’auto-ombrage reste estimé sur les guides simulés. La marge de mémoire pour ces profils est de 32 octets par guide et par point à la résolution maximale. Le coût GPU et la tenue de 72 Hz restent à vérifier en VR.
 
 ### Profondeur optique locale
 
