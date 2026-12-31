@@ -135,8 +135,7 @@ class Fitting:
         return arc,d
 
     def attach(self,p):
-        # The moving frame provides the initial placement and the fitted
-        # shape at both ends of each step, including seated samples.
+        # Transport the cut to the current pose once at donning.
         f=self.near.query(p)[1]
         a,b,c=self.faces[f].transpose(1,0,2)
         x=unit(b-a)

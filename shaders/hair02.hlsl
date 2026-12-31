@@ -138,11 +138,21 @@ uint skinIndex(uint i){
     return firstH[part]+i-bases[part];
 }
 float3 posed(uint i){return skinH[skinIndex(i)].p+positionH.xyz;}
-// Fold impulses xyz, incidence counts, damage bits. Only textile IDs.
+// Fold impulses, incidence counts, damage, grasp state and separation.
 uint degreeIndex(uint i){return 3*fabricH.y+i;}
 uint damageIndex(uint face){return degreeIndex(fabricH.y)+face;}
+uint heldIndex(uint i){return damageIndex(clothTree.y)+i;}
+uint gripMask(){return heldIndex(fabricH.y);}
+uint gapIndex(uint i){return gripMask()+2+3*i;}
+uint supportFace(uint i){return gapIndex(fabricH.y)+i;}
+uint pathIndex(uint i,uint hand){return supportFace(fabricH.y)+4*i+2*(hand-3);}
 bool broken(uint face){return reaction[damageIndex(face)]!=0;}
-void clearForce(uint i){[unroll]for(uint q=0;q<3;q++)reaction[3*i+q]=0;}
+void clearForce(uint i){
+    [unroll]for(uint q=0;q<3;q++){
+        reaction[3*i+q]=0;
+        reaction[gapIndex(i)+q]=0;
+    }
+}
 // Float CAS keeps the native units of each bank.
 void addScalar(uint k,float value){
     uint old=0,seen;
@@ -217,13 +227,10 @@ void SkinHistory(uint i:SV_DispatchThreadID){
     body[i]=b;
 }
 #ifndef OASIS_NO_GARMENT
-// Both copies use exactly the carrier consumed by contact, including
-// ChestMotion. The pose defines the shape, never the piece translation.
-float3 fittedPoint(Pattern cut,bool previous){
+// Pattern coordinates on the avatar are used at donning only.
+float3 donningPoint(Pattern cut){
     uint3 v=cut.bind.xyz+bases[cut.bind.w];
-    float3 a=previous?body[v.x].p:body[v.x].old;
-    float3 b=previous?body[v.y].p:body[v.y].old;
-    float3 c=previous?body[v.z].p:body[v.z].old;
+    float3 a=posed(v.x),b=posed(v.y),c=posed(v.z);
     float3 axis=unitH(b-a,float3(1,0,0));
     float3 n=unitH(cross(axis,c-a),float3(0,0,1));
     return a+axis*cut.offset.x+cross(n,axis)*cut.offset.y+n*cut.offset.z;
@@ -234,11 +241,17 @@ void Dress(uint i:SV_DispatchThreadID){
     clearForce(i);
     reaction[degreeIndex(i)]=0;
     Particle p=(Particle)0;
-    Pattern cut=pattern[i];
-    float3 shape=fittedPoint(cut,false);
+    if(!i&&(clothTree.z||extentH.z>0)){
+        uint mask=gripMask();
+        reaction[mask]=clothTree.z?0:reaction[mask+1]&firstH.w;
+        reaction[mask+1]=0;
+    }
     if(clothTree.z){
+        Pattern cut=pattern[i];
+        reaction[heldIndex(i)]=0;
+        reaction[supportFace(i)]=0;
         for(uint f=i;f<clothTree.y;f+=fabricH.y)reaction[damageIndex(f)]=0;
-        p.p=shape;
+        p.p=donningPoint(cut);
         p.w=cut.w;p.radius=cut.radius;
     }else p=cloth[i];
     p.old=p.p;
@@ -248,8 +261,8 @@ void Dress(uint i:SV_DispatchThreadID){
     if(h==0)p.skinLoad=0;
     cloth[i]=p;
     workH[i]=p.p+h*(p.v-float3(0,physicsH.y*h,0));
-    workH[fabricH.y+i]=shape;
-    workH[2*fabricH.y+i]=clothTree.z?0:p.p-fittedPoint(cut,true);
+    uint hand=reaction[heldIndex(i)];
+    if(hand!=0&&(firstH.w&(1u<<hand))==0)reaction[heldIndex(i)]=0;
 }
 #endif
 float3 atH(uint index,uint part){

@@ -1,5 +1,6 @@
 #pragma once
 #include "LaraTraceLayout.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -24,9 +25,9 @@ struct Piece {
     double work()const{return skin+hand;}
     void add(const Totals& t,bool vertices){
         if(vertices)motion=t;
-        else if(t.ids.y>0){
-            ++loops;
-            grip=t.peak.x;demand=t.peak.y;slip=t.peak.z;
+        else{
+            if(t.ids.y>0)++loops;
+            grip+=t.peak.x;demand+=t.peak.y;slip=std::max(slip,t.peak.z);
             if(t.ids.z>maxTapeTension)maxTapeTension=t.ids.z;
         }
         kinetic+=t.energy.x;potential+=t.energy.y;membrane+=t.energy.z;bend+=t.energy.w;
@@ -65,10 +66,10 @@ struct PassTrace {
            <<"Tissu en J par piece. Ec = cinetique, Eg = gravite rapportee a Dress, Em = membrane, Ef = flexion, Er = ruban. "
            <<"Er compte chaque boucle une fois et chaque bord ouvert localement. Les contraintes rigides n'ont pas d'energie elastique finie. dE = difference depuis la ligne precedente.\n"
            <<"boucles = anneaux intacts, meme detendus. tension_max_N_m = tension maximale par unite de largeur des anneaux.\n"
-           <<"TextileLoops compare la capacite de frottement de la boucle et la force requise pour suivre Lara. glissement_mm mesure le trajet relatif restant avant les panneaux.\n"
+           <<"TextileLoops additionne capacite et demande des composants avec boucle. glissement_mm = plus grand trajet relatif residuel avant les appuis locaux.\n"
            <<"Vitesses avant contact = trajet propose / pas. HairFaces actualise les ruptures.\n"
            <<"W_peau, W_gant = travail des contacts ponctuels, reporte jusqu en fin de pas. "
-           <<"Le travail de la forme animee, les appuis des boucles, les contacts de panneau et la dissipation restent dans le residu.\n"
+           <<"La prise, les appuis collectifs, les contacts de panneau et la dissipation restent dans le residu.\n"
            <<"corr_mm = ecart deplacement-v*pas. Pics avec indice global. Appuis = adhere/glisse.\n"
            <<"decroche / raccroche = transitions adhere / glisse sur la peau depuis le pas precedent.\n"
            <<"Les chronos des passes incluent les sondes actives. copie_GPU comprend la reduction et le transfert final.\n";

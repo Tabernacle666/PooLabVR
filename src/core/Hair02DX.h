@@ -38,7 +38,7 @@ struct Hair02DX {
     unsigned tissueCount=0,candidateWords=0;
     struct Garment {
         BufferPtr pattern,rows,batches,adjacency,tri;
-        unsigned tiles{},joins{},loopTable{},loopCount{};
+        unsigned tiles{},joins{},loopTable{},loopCount{},islandCount{};
     };
     std::array<Garment,std::size(Hair02::looks)> kit;
     unsigned previousLook=0,previousPose=~0u;
@@ -205,13 +205,13 @@ struct Hair02DX {
             Hair02::FabricData data(cut);
             kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
                     immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins,
-                    data.loopTable,data.loopCount};
+                    data.loopTable,data.loopCount,data.islandCount};
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
-            // Three vectors per particle until the membrane pass, then
-            // two per face for the envelope. Y reads one extra per loop.
+            // Prediction and two grasp paths reuse the face-contact prefix.
+            // Y stores one report per band. The last block persists glove coordinates.
             auto scratch=std::max(3*cut.vertices.size(),2*data.indices.size());
-            workVectors=std::max(workVectors,scratch+data.loopCount);
+            workVectors=std::max(workVectors,scratch+data.loopCount+cut.vertices.size());
         }
         numTriangles=unsigned(ids.size());leafCount=std::bit_ceil(numTriangles);
         vertexBuffer=immutable(dev,hands);source=immutable(dev,ids);
@@ -219,8 +219,9 @@ struct Hair02DX {
         tree=writable(2ull*(leafCount+std::bit_ceil(clothFaces))*32);
         triangles=writable((numTriangles+clothFaces)*96ull);
         cloth=writable(particles*48);body=writable((skinCount+2)*48);
-        // Fold impulse slots, incidence counts, damage flags.
-        reactions=writable((4*particles+clothFaces)*sizeof(UINT));
+        // Momentum, contact degree, rupture, held hand, two capture masks,
+        // separation, last supporting triangle and two (source, length) paths.
+        reactions=writable((13*particles+clothFaces+2)*sizeof(UINT));
         // Panel candidate list, then one Hit per particle.
         constexpr UINT64 hitStride=76;
         UINT64 hitBytes=particles*hitStride;
@@ -347,6 +348,7 @@ struct Hair02DX {
             f.finishMs=(tick[4]-tick[3])*k;
             f.copyMs=(tick[5]-tick[4])*k;
             f.clothHand=hits[10];f.pairs=hits[11];
+            f.held[0]=hits[0];f.held[1]=hits[1];
         }
         if(log){
             std::fprintf(log,"xpbd outfit=%s triangles=%u broken=%u drawn=%u textile_skin=%u textile_hand=%u textile_pair=%u surface_ms=%.4f cloth_gpu_ms=%.4f finish_ms=%.4f total_ms=%.4f\r\n",
@@ -508,10 +510,7 @@ struct Hair02DX {
         }
         dispatch("SkinHistory",history,(data.bases.w+63)/64);
         unsigned groups=(data.fabric.y+63)/64;
-        if(look){
-            order(l,body.Get());
-            dispatch("Dress",dress,groups);
-        }
+        if(look)dispatch("Dress",dress,groups);
         order(l,nullptr);
         if constexpr(Y){
             l->SetComputeRootUnorderedAccessView(24,addr(capture[slot].scratch));
@@ -524,7 +523,7 @@ struct Hair02DX {
         const bool active=look&&data.extent.z>0;
         const bool moving=active&&!data.clothTree.z;
         if(active){
-            dispatch("TextileLoops",loops,garment.loopCount,0,UINT(Y));
+            dispatch("TextileLoops",loops,garment.islandCount,0,UINT(Y));
             order(l,nullptr);
             if constexpr(Y)observe(loopStep);
             dispatch("Textile",textile,garment.tiles);

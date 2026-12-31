@@ -72,7 +72,7 @@ struct LaraTelemetry {
         unsigned look{},pose{},weather{},steps{};
         unsigned skin{},cloth{},split{};
         double surfaceMs{},clothMs{},contactMs{},finishMs{},copyMs{};
-        unsigned clothHand{},pairs{};
+        unsigned clothHand{},pairs{},held[2]{};
         bool timed=false,dressing=false;
         std::array<float,4> pad{},floor{};
         SupportSample support[2]{};
@@ -227,6 +227,7 @@ struct LaraTelemetry {
                    <<" surface="<<f.surfaceMs<<" tissu="<<f.clothMs
                    <<" finition="<<f.finishMs<<" copie_GPU="<<f.copyMs
                    <<" contacts_ms="<<f.contactMs<<" main_tissu="<<f.clothHand
+                   <<" prise_gauche="<<f.held[0]<<" prise_droite="<<f.held[1]
                    <<" plis="<<f.pairs;
             else out<<" GPU=NA";
             out<<"\ncasque=";xyz(f.head);

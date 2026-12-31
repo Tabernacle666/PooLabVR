@@ -167,14 +167,15 @@ struct FabricData {
     unsigned tiles{},joins{};
     using Key=std::array<uint32_t,3>;
     unsigned elements{};
-    unsigned loopTable{},loopCount{};
+    unsigned loopTable{},loopCount{},islandCount{};
 
     // The archive marks sewn elastic, including OPEN leg and back bindings.
     // Recover a closed ribbon only from an annulus of edge-adjacent tape
     // triangles. A corner touching another band is not a seam between them.
     // Store material faces and unique vertices per loop. No avatar coordinates or
     // assumptions about row order, tile boundaries or the number of rails.
-    void closedTapes(const std::vector<Key>& faces,const std::vector<unsigned>& rowId,unsigned split){
+    void closedTapes(const std::vector<Key>& faces,const std::vector<unsigned>& rowId,const std::vector<PatternVertex>& verticesIn){
+        unsigned vertexCount=unsigned(verticesIn.size());
         using Edge=std::pair<unsigned,unsigned>;
         auto edge=[](unsigned a,unsigned b){return Edge{std::min(a,b),std::max(a,b)};};
         std::map<Edge,std::vector<unsigned>> incident;
@@ -188,7 +189,29 @@ struct FabricData {
         }
         std::vector<unsigned char> seen(faces.size());
         std::vector<unsigned> headers;
-        std::array<bool,2> found{};
+        // A material island is connected by stitches (shared vertices).
+        // It can carry any number of closed ribbons, including none.
+        std::vector<unsigned> parent(vertexCount);
+        for(unsigned i=0;i<vertexCount;i++)parent[i]=i;
+        auto root=[&](unsigned i){
+            while(i!=parent[i])i=parent[i]=parent[parent[i]];
+            return i;
+        };
+        for(auto t:faces){
+            auto a=root(t[0]);
+            parent[root(t[1])]=a;
+            parent[root(t[2])]=a;
+        }
+        struct Island {std::vector<unsigned> nodes,loops;double area{};};
+        std::map<unsigned,Island> islands;
+        for(unsigned i=0;i<vertexCount;i++)islands[root(i)].nodes.push_back(i);
+        // Compute the areal mass scale once per sewn component. The
+        // neutral geometry also exists for moulded zero-compliance faces.
+        auto pos=[&](unsigned i){auto a=verticesIn[i].start;return V{a[0],a[1],a[2]};};
+        for(auto t:faces){
+            V a=pos(t[0]);
+            islands.at(root(t[0])).area+=norm(cross(pos(t[1])-a,pos(t[2])-a))/2;
+        }
         for(auto seed:tape){
             if(seen[seed])continue;
             std::vector<unsigned> piece{seed};
@@ -228,11 +251,7 @@ struct FabricData {
                 }
             }
             if(boundaries!=2)continue;
-            // Each group writes all the vertices of its piece exclusively.
-            unsigned part=unsigned(vertices.begin()->first>=split);
-            if(found[part]||unsigned(vertices.rbegin()->first>=split)!=part)
-                throw std::runtime_error("Invalid Brume realHD elastic topology");
-            found[part]=true;
+            islands.at(root(vertices.begin()->first)).loops.push_back(unsigned(headers.size()));
             headers.push_back(unsigned(batches.size()));
             batches.push_back(unsigned(piece.size()));
             for(auto f:piece){
@@ -245,12 +264,23 @@ struct FabricData {
             for(auto& entry:vertices)batches.push_back(entry.first);
             for(auto& entry:vertices)batches.push_back(std::bit_cast<unsigned>(entry.second));
         }
-        if(!found[0]||!found[1])throw std::runtime_error("Missing Brume realHD closed elastic");
+        std::vector<unsigned> components;
+        for(const auto& entry:islands){
+            const auto& block=entry.second;
+            components.push_back(unsigned(batches.size()));
+            batches.push_back(unsigned(block.nodes.size()));
+            batches.push_back(unsigned(block.loops.size()));
+            batches.push_back(std::bit_cast<unsigned>(float(block.area)));
+            batches.insert(batches.end(),block.loops.begin(),block.loops.end());
+            batches.insert(batches.end(),block.nodes.begin(),block.nodes.end());
+        }
+        islandCount=unsigned(components.size());
         loopTable=unsigned(batches.size());
         loopCount=unsigned(headers.size());
         batches.push_back(loopCount);
         batches.push_back(elements);
         batches.insert(batches.end(),headers.begin(),headers.end());
+        batches.insert(batches.end(),components.begin(),components.end());
     }
 
     explicit FabricData(const Outfit& cut){
@@ -264,7 +294,7 @@ struct FabricData {
         for(size_t i=0;i<o.indices.size();i+=3){
             auto p=o.indices.data()+i;
             if(!lookup.emplace(key(p[0],p[1],p[2]),unsigned(i/3)).second)
-                throw std::runtime_error("Duplicate Brume realHD triangle");
+                throw std::runtime_error("Duplicate textile triangle");
             // The first corner owns the body candidates of this face. Its
             // other corners bound the patch, independently of BVH/draw order.
             auto& patch=corners[p[0]];
@@ -305,7 +335,7 @@ struct FabricData {
                 rowId[unsigned(o.rows[i].v[3])]=i;
         }
         if(std::find(rowId.begin(),rowId.end(),~0u)!=rowId.end())
-            throw std::runtime_error("Missing Brume realHD material row");
+            throw std::runtime_error("Missing textile material row");
         // Preserve draw offsets and the three free-edge flags in BVH order.
         std::vector<uint32_t> surface(o.rim.size());
         unsigned cursor=0;
@@ -326,7 +356,7 @@ struct FabricData {
             auto f=material[i];
             batches.insert(batches.end(),{f[0],f[1],f[2],rowId[i]});
         }
-        closedTapes(material,rowId,o.split);
+        closedTapes(material,rowId,o.vertices);
         const size_t border=2*(fan.size()+1);
         adjacent.resize(border+2*fan.size());
         {
