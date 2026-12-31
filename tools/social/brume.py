@@ -17,6 +17,8 @@ stable=(0.,0.)
 # Sinclair Kiki control waist finish. The hip follows Brume's own ease.
 waist_ease=.85
 trim=.15  # Requested reduction in rise, metres.
+strap_takeup=.03  # Front of each strap, from cup to shoulder seam, metres.
+back_takeup=.06   # Total across both wings of the underband, metres.
 budget=70000
 
 def atlas(field,st):
@@ -35,7 +37,7 @@ class Real(Cut):
 
     def piece(self,i,stock,plies,limits,ease,field,uv,across,xyz):
         # Flatten this fitted triangle isometrically in its local grain.
-        # Shorten the cross-grain only. Do not preload the lengthwise yarn.
+        # Apply the requested take-up only along U.
         edge=xyz[1:]-xyz[0]
         normal=unit(np.cross(*edge))
         u=unit(across-normal*(normal@across))
@@ -47,12 +49,14 @@ class Real(Cut):
         self.stock.append(stock)
         self.limits.append(limits)
 
-    def panel(self,ids,stock,plies,limits,ease,field,uv,elastic=False,pattern=None):
+    def panel(self,ids,stock,plies,limits,ease,field,uv,elastic=False,pattern=None,
+              lengthwise=False):
         # Lower edge runs from corner 0 to 3. The two ends of a strap
         # are sewn to the full width of the cup and wing, including rails.
         paper=np.asarray([self.dressed[k] for k in ids] if pattern is None else pattern)
         a,b,c,d=paper
-        across=(d-a)+(c-b)
+        # The existing sewn tape resists extension along the U yarn.
+        across=(b-a)+(c-d) if lengthwise else (d-a)+(c-b)
         for tri in ([0,1,2],[0,2,3]):
             i=len(self.faces)
             self.faces.append([ids[k] for k in tri])
@@ -165,14 +169,19 @@ def upper(fit,neck,rails=detail,source=None):
     step,around,height,length=pitch/rails,56*rails,12*rails,24*rails
     p=Real(True)
     base=fit.apex-3*inch
-    paths=front_block(fit,base,height,step)
+    # Read the same sections on both sides of the sewn back band in
+    # both grids. The wing is shallower than the cup, so interpolating
+    # between whole cup rows would cut across the curve of the ribs.
+    stride=detail//rails
+    wings=front_block(fit,base,height*stride,pitch/detail)
+    cups=wings[::stride]
     side=around//4
     half=around//2
     start=(side-rails)//2
     end=start+rails
     band=fit.ease
-    def sample(j,col):
-        q,d=paths[j]
+    def sample(section,col):
+        q,d=section
         # Preserve a half-inch landing at both ends of the strap.
         mid=(start+end)/2
         run=mid*d[-1]/half
@@ -199,14 +208,21 @@ def upper(fit,neck,rails=detail,source=None):
             if j<0:
                 ring.append(p.wrap(fit,y,i/around))
                 continue
-            k=min(int(h),height-1)
-            xz=sample(k,col)*(1-h+k)+sample(k+1,col)*(h-k)
+            paths=cups if col<=side else wings
+            if col>side:h*=stride
+            k=min(int(h),len(paths)-2)
+            xz=sample(paths[k],col)*(1-h+k)+sample(paths[k+1],col)*(h-k)
             xz[0]*=1 if i<=half else -1
             q=paths[k][0]
             centre=np.array([0,(q[:,1].min()+q[:,1].max())/2])
             xz+=unit(xz-centre)*p.thickness*(shell if col<=side else fold)/2
             ring.append(p.node([xz[0],y,xz[1]]))
         rings.append(ring)
+    # Take the entire circumference adjustment out of the rear half.
+    # Use the actual lower edge of the sewn band, including its clearance.
+    rear_edge=np.asarray(p.dressed)[rings[0][side:around-side+1]]
+    rear_span=np.linalg.norm(np.diff(rear_edge,axis=0),axis=1).sum()
+    rear_band=band-back_takeup/rear_span
     for j in range(-rails,height):
         lo,hi=rings[j+rails:j+rails+2]
         for i in range(around):
@@ -218,7 +234,7 @@ def upper(fit,neck,rails=detail,source=None):
             if j<0:
                 # Continuous underband, one sewn elastic in a folded casing.
                 uv[:,1]=(idx[:,1]+rails)/rails
-                p.panel(ids,rib,fold,rib.extension,band,tape,uv,True)
+                p.panel(ids,rib,fold,rib.extension,band if col<side else rear_band,tape,uv,True)
             elif col<rails:
                 p.panel(ids,rib,fold,stable,1,jersey,uv)
             elif col<side:
@@ -240,7 +256,8 @@ def upper(fit,neck,rails=detail,source=None):
                 if binding:uv[:,1]=(idx[:,1]-height+rails)/rails
                 if tab:p.panel(ids,rib,fold,stable,1,jersey,uv)
                 elif binding:p.panel(ids,rib,fold,rib.extension,band,tape,uv,True)
-                else:p.panel(ids,swim,plain,swim.extension,band,mesh,uv)
+                # Double only the power mesh, between the two bound edges.
+                else:p.panel(ids,swim,fold,swim.extension,band,mesh,uv)
     p.grid=(around,height+rails,start,end,length,rails)
     placed=np.asarray(p.dressed)
     shoulders=[]
@@ -257,6 +274,8 @@ def upper(fit,neck,rails=detail,source=None):
         p.landings[sign]=(int(summit/d[-1]*(length//rails)) if source is None
                           else source.landings[sign])
         first_row=p.landings[sign]*rails
+        front_span=d[-1]*first_row/length
+        front_ease=1-strap_takeup/front_span
         inside=[front[0 if sign>0 else -1]]
         previous=front
         for j in range(1,length+1):
@@ -270,10 +289,12 @@ def upper(fit,neck,rails=detail,source=None):
                 rail=(1-t)*first+t*last
                 rail[:,1:]+=yz-rail[:,1:].mean(0)+normal*p.thickness
                 row=[p.node(a) for a in rail]
+            # Only take up the length in front of the collar seam.
+            ease=front_ease if j<=first_row else 1
             for i in range(rails):
                 chart=np.array([[j-1,i],[j,i],[j,i+1],[j-1,i+1]])*[step*p.repeat,1/rails]
-                limits=stable if dist<=summit else (0,rib.extension[1])
-                p.panel([previous[i],row[i],row[i+1],previous[i+1]],rib,fold,limits,1,tape,chart)
+                p.panel([previous[i],row[i],row[i+1],previous[i+1]],rib,fold,(rib.extension[0],0),ease,
+                        tape,chart,elastic=True,lengthwise=True)
             previous=row
             inside.append(row[0 if sign>0 else -1])
         edge=inside[first_row:first_row+rails+1]
@@ -365,6 +386,14 @@ def lower(fit,top,rails=detail,source=None):
             uv=np.array([[i,j-1],[i,j],[i+1,j],[i+1,j-1]])*step*p.repeat
             p.panel([previous[i+1],row[i+1],row[i],previous[i]],rib,fold,rib.extension,1,jersey,uv[::-1])
         previous=row
+    # At donning only, pull the casing up by its own width. Keep the leg
+    # openings and gusset in place and follow the new hip sections.
+    placement=Real(False)
+    for j,ring in enumerate(rings):
+        lift=pitch*min(j/rows,1)
+        for i,k in enumerate(ring):
+            placement.wrap(fit,p.dressed[k][1]+lift,i/count)
+    p.dressed[:len(placement.dressed)]=placement.dressed
     return p
 
 def binding(surface,control):
