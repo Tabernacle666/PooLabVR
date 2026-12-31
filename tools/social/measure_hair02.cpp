@@ -41,16 +41,21 @@ int main(int argc,char** argv){
             if(count!=v)return 7;
             bool eye=group==0&&rgb==0xd0dae0u;
             if(eye)eyes++;
+            std::vector<unsigned char> primary;
             for(auto p:points){
                 unsigned char channels[8];
                 rig.read(reinterpret_cast<char*>(channels),8);
+                primary.push_back(channels[0]);
                 if(eye||((group==0||group==2)&&rgb==0x5679b8u&&channels[0]==3))
-                    hair.headPoints.push_back(p);
+                    (eye?hair.eyePoints:hair.headPoints).push_back(p);
             }
+            if((group==0||group==2)&&rgb==0x5679b8u)
+                hair.addEarPatch(points,indices,[&](unsigned i){return primary[i];});
             int poses[]={1,9,21,1};f.ignore((poses[group&3]-1)*v*9);
         }
     }
     if(eyes!=2)return 8;
+    hair.splitHead();
     auto cloud=hair.headPoints;
     hair.buildHead();
     if(hair.headMap.size()!=1+6*Scalp::headGrid*Scalp::headGrid)return 9;

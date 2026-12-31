@@ -123,6 +123,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 }else if(group<3){
                     hair->body[group]={uint32_t(m.ranges.size()),samples};
                     hair->add(group,points,idx);
+                    if(group==0||group==2)
+                        hair->hair.addEarPatch(points,idx,[&](unsigned k){return skin[k].joints.x;});
                     // Feet and palms are mirrored. Retain one side in joint space.
                     if(group<2)for(unsigned k=0;k<nv;++k){
                         const auto& w=skin[k].weights;
@@ -156,7 +158,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                 for(unsigned k=0;k<nv;k++){
                     if(rgb!=0xe0dad0&&skin[k].joints.x!=3)continue;
                     int16_t v[3];std::memcpy(v,data.data()+9*k,6);
-                    hair->hair.headPoints.push_back({v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f});
+                    auto& cloud=rgb==0xe0dad0?hair->hair.eyePoints:hair->hair.headPoints;
+                    cloud.push_back({v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f});
                 }
             }
             if(retired)continue;
@@ -193,6 +196,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     check(!parts.empty());m.skin.resize(m.vertices.size());
     for(auto region:hair->body)check(region.variants>0);
     check(!hair->hair.guides.empty());
+    hair->hair.splitHead();
     hair->hair.buildHead();
     Hair02::model=std::move(hair);
 }
@@ -446,7 +450,7 @@ struct Controls {
             if(k==4)opening=hands[h].pressure*std::clamp(-pull.y()*11.f,0.f,.425f);
             else{
                 if(k>4)--k;
-                float cap=k>=4?.012f:k<2?.017f:.021f;
+                float cap=k>=4?Hair02::Scalp::upperEarTravel:k<2?Hair02::Scalp::lowerEarTravel:.021f;
                 goal[k]=pull*(hands[h].pressure*cap/std::sqrt(cap*cap+pull.length2()));
             }
         }

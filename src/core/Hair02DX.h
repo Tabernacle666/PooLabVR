@@ -19,7 +19,7 @@ struct Hair02DX {
         XMUINT4 first,config,counts,landmarks;
         XMFLOAT4 physics,padBounds,ground;
         XMUINT4 fabric,bases,clothTree;
-        XMFLOAT4 tensor,bottomTensor,control;
+        XMFLOAT4 earLo,earHi,control;
         float failure[2],hairLengthRatio,chestOmega;
         unsigned tissueCount,siteCount;
         float chestDecay,padding;
@@ -236,8 +236,8 @@ struct Hair02DX {
         // DXC structured strides. Hit includes a one-based leaf and the
         // tangential error. Anchors persist only for a loaded material point.
         constexpr UINT64 hitStride=76,anchorStride=16,lambdaStride=20;
-        constexpr UINT64 memoryStride=4*anchorStride;
-        constexpr UINT64 fibreStride=memoryStride+2*12+16+4*lambdaStride;
+        constexpr UINT64 memoryStride=3*anchorStride;
+        constexpr UINT64 fibreStride=memoryStride+2*12+16+3*lambdaStride+16+4;
         UINT64 hitBytes=layout->hair.guides.size()*points*2*hitStride;
         fibreSteps=writable(layout->hair.guides.size()*points*fibreStride);
         hitsByGuide=writable(hitBytes);
@@ -434,6 +434,11 @@ struct Hair02DX {
         data.counts={leafCount,numTriangles,unsigned(layout->hair.guides.size()),unsigned(layout->hair.roots.size())};
         auto& hair=layout->hair;
         data.landmarks={hair.left,hair.right,hair.front,hair.rear};
+        // Allow the entire reach of either pinch. Narrow phase always reads
+        // the current and previous skin from HairFaces, including deformation.
+        data.earLo={float(hair.earMin.x),float(hair.earMin.y),float(hair.earMin.z),
+                    std::max(Hair02::Scalp::lowerEarTravel,Hair02::Scalp::upperEarTravel)};
+        data.earHi={float(hair.earMax.x),float(hair.earMax.y),float(hair.earMax.z),0};
         const float span=float(layout->hair.rim[0].y-layout->hair.tip);
         const float crown=float(layout->hair.rim[Hair02::Scalp::ring/2].y-layout->hair.tip);
         data.translation.w=std::sqrt(2.f*9.81f*crown);

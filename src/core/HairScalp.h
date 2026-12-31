@@ -40,7 +40,49 @@ struct Scalp {
     // follows the existing crown ring, one quadrant per face.
     static constexpr unsigned headGrid=ring/4+1;
     using Plane=std::array<float,4>;
-    std::vector<V> headPoints;
+    std::vector<V> headPoints,eyePoints,earPoints;
+    // Lara17's two pairs of pinch channels (tools/social/export.py).
+    // Include triangles meeting each patch, so the attachment is covered too.
+    // Existing Lara17 pinch travel in metres, also used by Controls.
+    static constexpr float lowerEarTravel=.017f,upperEarTravel=.012f;
+    static bool pinna(unsigned channel){
+        return channel==38||channel==39||channel==43||channel==44;
+    }
+    template<class Channel>
+    void addEarPatch(const std::vector<V>& p,const std::vector<uint16_t>& ids,Channel channel){
+        for(size_t i=0;i<ids.size();i+=3){
+            if(!pinna(channel(ids[i]))&&!pinna(channel(ids[i+1]))&&!pinna(channel(ids[i+2])))continue;
+            for(unsigned j=0;j<3;j++)earPoints.push_back(p[ids[i+j]]);
+        }
+    }
+    // Fold both sides onto the positive lateral axis in the same frame as
+    // headPlaneH. The search box is only a broad phase, never a contact.
+    V earMin{},earMax{};
+    void splitHead(){
+        if(earPoints.empty()||eyePoints.empty())throw std::runtime_error("Missing Lara17 ear or eye geometry");
+        auto local=[this](V p){
+            auto dot=[](V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+            V d=p-headCenter;
+            return V{std::abs(dot(d,headX)),dot(d,headY),dot(d,headZ)};
+        };
+        earMin=earMax=local(earPoints.front());
+        for(auto v:earPoints){
+            V p=local(v);
+            earMin={std::min(earMin.x,p.x),std::min(earMin.y,p.y),std::min(earMin.z,p.z)};
+            earMax={std::max(earMax.x,p.x),std::max(earMax.y,p.y),std::max(earMax.z,p.z)};
+        }
+        // Exclude the pinna and its intervening skull samples from the
+        // convex fit. The intact skin triangles still participate in the BVH.
+        std::erase_if(headPoints,[&](V v){
+            V p=local(v);
+            return p.x>=earMin.x&&p.y>=earMin.y&&p.y<=earMax.y&&p.z>=earMin.z&&p.z<=earMax.z;
+        });
+        // Every support inequality must contain both complete eyes, even
+        // when the near ear and an eye overlap in a projected view.
+        headPoints.insert(headPoints.end(),eyePoints.begin(),eyePoints.end());
+        std::vector<V>().swap(earPoints);
+        std::vector<V>().swap(eyePoints);
+    }
     std::vector<Plane> headMap;
     V headCenter{},headX{},headY{},headZ{};
     void headFrame(const std::vector<V>& p){

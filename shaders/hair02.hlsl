@@ -47,8 +47,7 @@ cbuffer FrameH:register(b0){
     uint4 fabricH; // render offset, particle count, first bottom node, scratch words per vertex
     uint4 bases; // first compact vertex for each skin part, skin count
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
-    float4 tensor; // C11,C12,C22,C33
-    float4 bottomTensor;
+    float4 earLo,earHi; // mirrored head-space bounds, earLo.w = pinch reach
     float4 control; // index triggers, views, elastic tape stiffness ratio
     float2 failure; // critical tensile work per area of each piece, J/m²
     float hairLengthRatio,chestOmega;
@@ -94,6 +93,15 @@ float3 inHead(HeadFrame f,float3 p){
 }
 float3 onHead(HeadFrame f,float3 p){
     return f.center+f.X*p.x+f.Y*p.y+f.Z*p.z;
+}
+bool earRegion(HeadFrame frame,float3 a,float3 b,float reach){
+    float3 u=inHead(frame,a),v=inHead(frame,b);
+    float3 lo=min(u,v),hi=max(u,v);
+    // Mirror the whole segment interval, including a crossing of x=0.
+    float x=max(abs(lo.x),abs(hi.x));
+    lo.x=max(0.,max(lo.x,-hi.x));hi.x=x;
+    float pad=reach+earLo.w;
+    return all(hi>=earLo.xyz-pad)&&all(lo<=earHi.xyz+pad);
 }
 float4 headPlaneH(HeadFrame h,float3 x,float reach){
     float3 d=x-h.center;
@@ -311,13 +319,15 @@ struct Hit {
 };
 static const uint scalpFace=~0u,slabFace=~1u;
 struct Anchor {float3 local;uint face;};
-struct ContactMemory {Anchor skin,hand,slab,fabric;};
+struct ContactMemory {Anchor skin,hand,slab;};
 struct Lambda {float normal;float3 tangent;bool sliding;};
 struct FibreStep {
     ContactMemory memory;
     float3 before,solved;
     float4 shell;
-    Lambda skin,hand,ground,fabric;
+    Lambda skin,hand,ground;
+    float4 earPlane;
+    float earU;
 };
 RWStructuredBuffer<FibreStep> fibreStep:register(u11);
 // HairSolve writes one immutable endpoint per non-root node. Both later
@@ -610,7 +620,6 @@ void FibreContacts(uint i:SV_DispatchThreadID){
     if(!count)return;
     ContactMemory memory=(ContactMemory)0;
     if(!clothTree.w)memory=fibreStep[i].memory;
-    if(clothTree.z)memory.fabric=(Anchor)0;
     if(!(configH.y&firstH.w&24))memory.hand=(Anchor)0;
     // The post-solve skin projection handles follower clearance. Sweeping
     // the guide radius here keeps large bundles out of the narrow phase.
@@ -712,7 +721,18 @@ float3 projectedTravel(float3 incident,float3 accepted,float3 carrier){
 #ifdef LARA_TRACE
 #include "lara_trace.hlsli"
 #endif
-#include "garment.hlsli"
+[numthreads(64,1,1)]
+void ApplyLoads(uint i:SV_DispatchThreadID){
+    if(i>=bases.w)return;
+    float3 impulse=forceAt(i);
+    Particle b=body[i];
+    b.v+=b.w*impulse;
+    b.p+=extentH.z*b.w*impulse;
+    b.old=posed(i)+b.p;
+    body[i]=b;
+    skinH[skinIndex(i)].p=b.old-positionH.xyz;
+}
+
 // Normal packing uses 30 bits. Only actual skin planes support a chord.
 static const uint skinPlaneBit=1u<<30;
 static const uint latePlaneBit=1u<<31;
@@ -799,7 +819,6 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     float3 U=unitH(b-a,float3(1,0,0)),V=cross(normal,U);
     ContactMemory memory=(ContactMemory)0;
     if(j&&integrate&&!clothTree.w)memory=fibreStep[index].memory;
-    if(clothTree.z)memory.fabric=(Anchor)0;
     if(!(configH.y&firstH.w&24))memory.hand=(Anchor)0;
     // A sleeping guide still observes its supports and every new stroke.
     // Never cache a changed boundary, including the loss of an old contact.
@@ -817,12 +836,11 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
             float3 delta=root-anchor.p;
             if(any(delta)||clothTree.z||clothTree.w||configH.w||
                ((firstH.w^configH.y)&24)||any(anchor.gate.xy!=control.xy)||
-               any(hits.glove.move)||hits.skin.depth>0||hits.fabric.depth>0||
+               any(hits.glove.move)||hits.skin.depth>0||
                (hits.glove.depth>0&&anchor.gate.z==0)||
                (memory.skin.face&&!samePatch(memory.skin.face,hits.skin.face))||
                (memory.hand.face&&!samePatch(memory.hand.face,hits.glove.face))||
-               (memory.fabric.face&&!samePatch(memory.fabric.face,hits.fabric.face))||
-               any(hits.skin.move)||any(hits.fabric.move))InterlockedOr(wakeH,1);
+               any(hits.skin.move))InterlockedOr(wakeH,1);
             GroupMemoryBarrierWithGroupSync();
             if(!wakeH)return;
         }
@@ -864,7 +882,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         // local/world round trips used to change the part even at rest.
         brushH[0]=float4(local,0);
     }
-    Lambda skin=(Lambda)0,glove=(Lambda)0,fabric=(Lambda)0,ground=(Lambda)0;
+    Lambda skin=(Lambda)0,glove=(Lambda)0,ground=(Lambda)0;
     GroupMemoryBarrierWithGroupSync();
     // A brushed root is a boundary direction, not a spring that loses
     // against gravity. Leave the rest of the guide completely free.
@@ -899,7 +917,10 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         shell=gatesH[j+1];
     if(j&&integrate&&strands&&any(shell.xyz)){
         float depth=.5*diameter-headGap(shell,x);
-        if(depth>=hits.skin.depth-asfloat(r.guide)){
+        // Real pressure against either face of a pinna must survive even
+        // when an offset follower also reaches the convex skull underneath.
+        bool localSkin=hits.skin.face!=0&&earRegion(headFrameH(),x,x,asfloat(r.guide));
+        if(depth>=hits.skin.depth-(localSkin?0:asfloat(r.guide))){
             hits.skin=(Hit)0;
             hits.skin.n=shell.xyz;hits.skin.depth=depth;
             hits.skin.face=scalpFace;
@@ -1012,9 +1033,9 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         if(any(hits.skin.n)){
             next.contact=packH(hits.skin.n)|skinPlaneBit;
             next.load=max(0.,dot(next.p-x,hits.skin.n)-hits.skin.depth);
-        }else if(glove.normal+fabric.normal+ground.normal>0)
+        }else if(glove.normal+ground.normal>0)
             next.contact=packH(unitH(glove.normal*hits.glove.n+
-                fabric.normal*hits.fabric.n+float3(0,ground.normal,0),float3(0,1,0)));
+                float3(0,ground.normal,0),float3(0,1,0)));
     }
     if(!j){
         next.velocity=brushH[0].xyz;
@@ -1025,7 +1046,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
         FibreStep step=(FibreStep)0;
         step.memory=memory;
         step.before=prev;step.solved=next.p;step.shell=shell;
-        step.skin=skin;step.hand=glove;step.ground=ground;step.fabric=fabric;
+        step.skin=skin;step.hand=glove;step.ground=ground;
         fibreStep[index]=step;
         next.gate=gatesH[j];
     }
@@ -1046,6 +1067,29 @@ float boxDistance2(float3 p,BoxH box){
     float3 d=max(0,max(box.lo.xyz-p,p-box.hi.xyz));
     return dot(d,d);
 }
+// Three equal intervals per local rest edge. The longest central cut gives
+// 15.08 mm / 3 < the 6.1 mm opening in the reference ear section. Exact
+// finite-face intersections below also cover a rim between two samples.
+// These sites have no state, mass, integration step or independent length.
+struct EarSite {float d2;float3 closest,normal;};
+void earSite(inout EarSite site,float3 p,float3 a,float3 b,float3 c,float3 N){
+    float3 bc=closestSkin(p,a,b,c,N);
+    float3 q=a+(b-a)*bc.y+(c-a)*bc.z;
+    float d=dot(p-q,p-q);
+    if(d<site.d2){site.d2=d;site.closest=q;site.normal=N;}
+}
+void considerEar(EarSite site,float3 p,float u,float radius,inout float clearance,
+                 inout float4 supportPlane,inout float location){
+    if(!any(site.normal))return;
+    float3 delta=p-site.closest;
+    bool inside=dot(delta,site.normal)<0;
+    float gap=(inside?-1:1)*sqrt(site.d2)-radius;
+    if(gap>=clearance)return;
+    float3 n=normalize(site.normal);
+    if(!inside)n=unitH(delta,n);
+    supportPlane=float4(n,dot(n,site.closest));
+    location=u;clearance=gap;
+}
 // After longitudinal and bending corrections the guide can lie behind
 // another triangle. Recompute the finite surface and follower clearance
 // here. This is a position repair, never a second contact impulse.
@@ -1064,13 +1108,15 @@ void HairProject(uint i:SV_DispatchThreadID){
     float ds=r.drop*physicsH.x/(HAIR_POINTS-1);
     float bound=max(reach,(configH.x?ds:length(p-ref))+radius);
     HeadFrame frame=headFrameH();
+    float3 parent=solvedParent(i);
+    bool localEar=earRegion(frame,parent,p,reach);
     float4 shell=fibreStep[i].shell;
     // An edge that moved into the head during length resolution can
     // fall outside the predictor's coverage. Only then find a new plane.
     if(!any(shell.xyz))shell=headPlaneH(frame,p,reach);
     if(any(shell.xyz)&&headGap(shell,p)<=reach){
         float gap=headGap(shell,p)-radius;
-        // No nearest-skin search behind a closed supporting plane.
+        // Keep the skull and eye inequalities active even inside the ear box.
         if(gap<0){
             s.p-=gap*shell.xyz;
             if(gap< -radius)InterlockedAdd(eventsH[15],1);
@@ -1082,24 +1128,55 @@ void HairProject(uint i:SV_DispatchThreadID){
             s.contact|=latePlaneBit;
         }
         s.load=max(0.,gap);
-        storeH[i]=s;
-        return;
+        if(!localEar){storeH[i]=s;return;}
+        p=s.p;
     }
     float best=bound*bound;
+    float3 siteA=lerp(parent,p,1./3.),siteB=lerp(parent,p,2./3.);
+    EarSite A=(EarSite)0,B=(EarSite)0;
+    A.d2=B.d2=reach*reach;
+    float entry=1,exitU=0;
+    float4 entrance=0;
+    float3 edgeLo=min(parent,p)-reach,edgeHi=max(parent,p)+reach;
     float3 closest=0,normal=0,move=0;
     // Near child first. One pending-sibling bit per depth replaces a stack.
     uint k=1,pending=0;
     [loop]while(k){
-        if(boxDistance2(p,boxH[k])<=best){
+        BoxH box=boxH[k];
+        bool onEdge=localEar&&all(box.hi.xyz>=edgeLo)&&all(box.lo.xyz<=edgeHi);
+        if(onEdge||boxDistance2(p,box)<=best){
             if(k<countsH.x){
                 float left=boxDistance2(p,boxH[2*k]),right=boxDistance2(p,boxH[2*k+1]);
-                if(max(left,right)<=best)pending|=1u<<firstbithigh(k);
-                if(min(left,right)<=best){k=2*k+uint(right<left);continue;}
+                bool takeL=left<=best,takeR=right<=best;
+                [branch]if(onEdge){
+                    BoxH l=boxH[2*k],rBox=boxH[2*k+1];
+                    takeL=takeL||(all(l.hi.xyz>=edgeLo)&&all(l.lo.xyz<=edgeHi));
+                    takeR=takeR||(all(rBox.hi.xyz>=edgeLo)&&all(rBox.lo.xyz<=edgeHi));
+                }
+                if(takeL&&takeR)pending|=1u<<firstbithigh(k);
+                if(takeL||takeR){k=2*k+uint(!takeL||(takeR&&right<left));continue;}
             }else if(sourceH[k-countsH.x].w<3){
                 TriH t=triH[k-countsH.x];
                 float3 a=t.a.xyz,b=t.b.xyz,c=t.c.xyz;
                 float3 N=cross(b-a,c-a);
                 if(any(N)){
+                    // Reuse the same BVH leaf for all three sites, without
+                    // shrinking the chord search to the nearest endpoint.
+                    [branch]if(onEdge){
+                        if(boxDistance2(siteA,box)<=A.d2)earSite(A,siteA,a,b,c,N);
+                        if(boxDistance2(siteB,box)<=B.d2)earSite(B,siteB,a,b,c,N);
+                        float left=dot(parent-a,N),right=dot(p-a,N);
+                        if(left*right<0){
+                            float u=left/(left-right);
+                            if(all(barycentric(lerp(parent,p,u),a,b,c,N)>=0)){
+                                if(left>0&&u<entry){
+                                    float3 n=normalize(N);
+                                    entrance=float4(n,dot(n,a));entry=u;
+                                }
+                                if(right>0)exitU=max(exitU,u);
+                            }
+                        }
+                    }
                     float3 bc=closestSkin(p,a,b,c,N);
                     float3 q=a+(b-a)*bc.y+(c-a)*bc.z;
                     float d=dot(p-q,p-q);
@@ -1132,6 +1209,19 @@ void HairProject(uint i:SV_DispatchThreadID){
             s.load=max(0.,gap);
         }
     }
+    if(localEar){
+        // A newly found support stays active after a real-skin correction.
+        if(any(shell.xyz)&&headGap(shell,p)<=reach&&!any(s.gate.xyz))s.gate=shell;
+        float4 ear=0;
+        float u=0,clearance=reach;
+        considerEar(A,siteA,1./3.,radius,clearance,ear,u);
+        considerEar(B,siteB,2./3.,radius,clearance,ear,u);
+        // Two external endpoints can straddle the entire thin rim.
+        // Keep the entry side for a finite through-crossing.
+        if(entry<exitU&&clearance>=0){ear=entrance;u=(entry+exitU)*.5;}
+        fibreStep[i].earPlane=ear;
+        fibreStep[i].earU=u;
+    }
     storeH[i]=s;
 }
 
@@ -1157,6 +1247,25 @@ float boundH(float3 p,float radius,float halfDiameter,uint eye){
 // constant along the segment. Nonnegative clearance puts every point
 // outside at least one of the two planes, including between nodes.
 groupshared float4 skinPlaneH[HAIR_POINTS];
+groupshared float4 earPlanes[HAIR_POINTS+1];
+groupshared float earLocations[HAIR_POINTS+1];
+// Map a virtual contact to the free endpoints. The denominator is the
+// squared barycentric gradient with equal nodal masses. A fixed endpoint
+// contributes no inverse mass. Separated sites restrict follower offsets only.
+float4 earLimit(uint edge,uint lane,uint fixedEnd,float radius,float ds){
+    float4 plane=earPlanes[edge];
+    if(!any(plane.xyz)||lane<=fixedEnd)return 0;
+    float u=earLocations[edge];
+    float a=edge-1>fixedEnd?1-u:0,b=u;
+    float w=edge==lane?b:a;
+    if(w==0)return 0;
+    float gap=headGap(plane,lerp(positionsH[edge-1],positionsH[edge],u))-radius;
+    // At a fixed follicle a crossing very near u=0 can request an
+    // arbitrarily long edge. Only enforce attainable half-spaces.
+    if(a==0&&headGap(plane,positionsH[edge-1])+u*ds<radius)return 0;
+    float change=gap<0?-gap*w/(a*a+b*b):-gap/(a+b);
+    return float4(plane.xyz,dot(positionsH[lane],plane.xyz)+change);
+}
 float3 supportEdge(uint j,float3 dp){
     float4 A=skinPlaneH[j-1],B=skinPlaneH[j];
     float3 edge=positionsH[j]-positionsH[j-1];
@@ -1188,7 +1297,13 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     float3 n=(node.contact&skinPlaneBit)?normalize(unpackH(node.contact)):0;
     skinPlaneH[lane]=float4(n,node.load);
     gatesH[lane]=lane?node.gate:0;
-    if(!lane){movingH=0;gatesH[HAIR_POINTS]=0;}
+    if(!lane){
+        movingH=0;gatesH[HAIR_POINTS]=0;
+        earPlanes[0]=earPlanes[HAIR_POINTS]=0;
+    }else{
+        earPlanes[lane]=fibreStep[index].earPlane;
+        earLocations[lane]=fibreStep[index].earU;
+    }
     GroupMemoryBarrierWithGroupSync();
     float3 p=node.p;
     if(lane){
@@ -1207,6 +1322,19 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             if(firstH.w&24)hits.glove=guideHit[index+countsH.z*HAIR_POINTS];
             if(any(hits.glove.n)&&control[hits.glove.part-3]==1)
                 p+=max(0.,hits.glove.depth-dot(p-workH[index],hits.glove.n))*hits.glove.n;
+        }
+        // Resolve local offsets after the glove, before enforcing the
+        // protected skull. Never feed this clearance back as velocity.
+        float4 ear=0;
+        [branch]if(lane>fixedEnd&&(any(earPlanes[lane].xyz)||any(earPlanes[lane+1].xyz))){
+            float ds=r.drop*physicsH.x/(HAIR_POINTS-1);
+            float4 a=earLimit(lane,lane,fixedEnd,radius,ds);
+            float4 b=earLimit(lane+1,lane,fixedEnd,radius,ds);
+            // Unlike adjacent convex supports, opposite sides of a fold
+            // need not intersect. Never invert their nearly singular pair.
+            p-=min(0.,headGap(a,p))*a.xyz;
+            p-=min(0.,headGap(b,p))*b.xyz;
+            ear=(!any(a.xyz)||(any(b.xyz)&&headGap(b,p)<headGap(a,p)))?b:a;
         }
         p=outsideHead(p,gatesH[lane],gatesH[lane+1],radius);
         p.y=max(p.y,floorH(p)+radius);
@@ -1265,6 +1393,12 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         }
         fibreStep[index].memory=memory;
         storeH[index].p=p;
+        // Reconstruct followers on the same side of the ear. Their skull
+        // planes are independently enforced in HairVS.
+        if(any(ear.xyz)&&(!node.contact||headGap(ear,p)<node.load)){
+            node.contact=packH(ear.xyz)|skinPlaneBit;
+            storeH[index].load=max(0.,headGap(ear,p));
+        }
         storeH[index].contact=node.contact&~latePlaneBit;
         storeH[index].velocity=v;
     }
