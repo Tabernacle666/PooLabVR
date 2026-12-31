@@ -510,22 +510,15 @@ float3 supportedPoint(Particle a,ClothSupport s,float3 separation,float3 p,out u
     return result;
 }
 uint supportMode(Lambda l){return l.normal>0?(l.sliding?1u:2u):0u;}
-// As in LaraTelemetry, vertices before the outfit split belong to the top.
-// Only the top measures strain before skin lift and fold clearance.
-bool physicalStrain(uint i){return i<fabricH.z;}
+// Measure strain on the contact solution before skin lift and fold clearance.
 float3 trialPoint(uint i,float3 delta){
     Particle a=cloth[i];
     float3 motion=extentH.z*a.w*forceAt(bases.w+i);
     ClothSupport s=textileHit[i];
-    float3 separation=0;
-    if(!physicalStrain(i))separation=a.w*forceAt(repairSlot(i));
     // a.p already includes TextileLift, even for a zero elastic increment.
-    if(!any(delta)&&!any(motion)&&!any(physicalStrain(i)?s.lift:separation))return a.p;
+    if(!any(delta)&&!any(motion)&&!any(s.lift))return a.p;
     Lambda skin,hand,ground;
-    float3 p=contactPoint(a,s,s.predicted+delta+motion,skin,hand,ground);
-    if(physicalStrain(i))return p;
-    uint ignored;
-    return supportedPoint(a,s,separation,p,ignored);
+    return contactPoint(a,s,s.predicted+delta+motion,skin,hand,ground);
 }
 // The seam and tile sweeps can update different subsets of a pair.
 // Publish one coherent trial for the whole garment before each scatter.
@@ -587,8 +580,8 @@ void TextileTrial(uint i:SV_DispatchThreadID){
     ClothSupport s=textileHit[i];
     uint active;
     // Classify blocked directions even when clearance is excluded from strain.
-    float3 cleared=supportedPoint(a,s,a.w*forceAt(repairSlot(i)),s.physical,active);
-    elasticNode[i].x=physicalStrain(i)?s.physical:cleared;
+    supportedPoint(a,s,a.w*forceAt(repairSlot(i)),s.physical,active);
+    elasticNode[i].x=s.physical;
     textileHit[i].active=s.active|active;
 }
 // Incremental potential of this frame. Use the actual membrane impulse
@@ -909,8 +902,7 @@ float3 yarnContact(uint i,float3 pull){
     textileHit[i].normalSkin=s.normalSkin;
     textileHit[i].normalHand=s.normalHand;
     textileHit[i].normalFloor=s.normalFloor;
-    if(physicalStrain(i))return p;
-    return mechanicalPoint(a,s,i);
+    return p;
 }
 // Accept the motion once, after the very last yarn change. Project against
 // the incident displacement in the selected support frame. Corrections may
@@ -1037,10 +1029,9 @@ void TextileYarn(uint part:SV_GroupID,uint lane:SV_GroupIndex){
         if(!detached(i)){
             // Seed the cache in the same space returned by yarnContact.
             // TextileCommit still resolves clearance after both panels finish.
-            if(physicalStrain(i))q=s.physical;
-            else q=mechanicalPoint(a,s,i);
+            q=s.physical;
 #ifdef LARA_TRACE
-            float3 cleared=physicalStrain(i)?mechanicalPoint(a,s,i):q;
+            float3 cleared=mechanicalPoint(a,s,i);
             ClothSample sample=traceH.Load<ClothSample>(sampleOffset(coupledStep,i));
             sample.p=cleared;sample.repair=cleared-s.physical;
             saveY(clearanceStep,i,sample);
