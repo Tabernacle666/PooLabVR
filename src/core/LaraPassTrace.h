@@ -12,8 +12,8 @@ inline constexpr const char* stages[]={
     "Dress","Textile.gravite","Textile.preprojection","Textile.tuiles","Textile.coutures","TextileContact","TextileLift",
     "HairFaces.tissu","TextileResolve.impulsion","HairFinish.impulsion","TextileBalance.entree",
     "TextileBalance.coutures","TextileBalance.tuiles","TextileEquilibrium.base",
-    "TextileEquilibrium.correction","TextileCommit.candidat","TextileCommit.degagement",
-    "TextileCommit.fils","TextileCommit.final"
+    "TextileEquilibrium.correction","TextileCandidate",
+    "TextileYarn.fils","TextileYarn.final"
 };
 static_assert(std::size(stages)==stageCount);
 struct Piece {
@@ -69,11 +69,11 @@ struct PassTrace {
            <<"Tissu en J par piece. Ec = cinetique, Eg = gravite rapportee a Dress, Em = membrane, Ef = flexion, Er = ruban. "
            <<"Les contraintes rigides n'ont pas d'energie elastique finie. dE = difference depuis la ligne precedente.\n"
            <<"Les etats de travail ne sont pas des pas de temps. Gravite et entree de balance reconstruites. "
-           <<"TextileEquilibrium = correction globale recuperee dans TextileCommit avant les appuis, vitesse d essai = trajet/pas.\n"
+           <<"TextileEquilibrium = correction globale recuperee dans TextileCandidate avant les appuis, vitesse d essai = trajet/pas.\n"
            <<"Impulsion = Ec si la quantite de mouvement en attente etait appliquee. HairFaces actualise les ruptures.\n"
            <<"W_peau, W_gant = impulsion de contact . vitesse de surface imposee, total au stade indique. "
            <<"Seule la derniere ligne engage ces travaux. Sol immobile. Le bilan n'isole pas la dissipation ni tous les echanges internes.\n"
-           <<"corr_mm = maximum de la preprojection (Textile), cible de separation (impulsions), correction geometrique "
+           <<"corr_mm = maximum de la preprojection (Textile), chevauchement detecte (TextileLift, impulsions, balance) "
            <<"ou ecart deplacement-v*pas (final). Pics avec indice global. Appuis = adhere/glisse.\n"
            <<"Les chronos des passes incluent les sondes actives. copie_GPU comprend la reduction et le transfert final.\n";
     }

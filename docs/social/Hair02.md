@@ -62,11 +62,11 @@ Pour une pièce posée au sol, lire `bilan` sur plusieurs images. `dE_pas` compa
 |---|---|
 | `Dress`, `Textile.gravite`, `Textile.preprojection` | Départ, prédiction libre reconstruite, puis mouvement sur les ancrages existants avant la membrane. |
 | `Textile.tuiles`, `Textile.coutures` | Prédiction déchargée destinée au contact, vitesse d’essai déduite du trajet. |
-| `TextileContact`, `TextileLift`, `HairFaces.tissu` | Mouvement provisoire, dégagement géométrique à vitesse inchangée, puis retrait des éléments rompus. |
+| `TextileContact`, `TextileLift`, `HairFaces.tissu` | Position provisoire du solveur, détection des appuis de face sans déplacement, puis retrait des éléments rompus. |
 | `TextileResolve.impulsion`, `HairFinish.impulsion` | Effet cinétique des impulsions en attente en les appliquant virtuellement à la vitesse provisoire. La différence entre les deux isole la contribution des guides. |
 | `TextileBalance` | Évaluation sur les plans retenus avant et après les balayages inverses. |
-| `TextileEquilibrium` | Base et déplacement global récupérés au début de TextileCommit, avant la réaction couplée des appuis. TextileTangent et TextileAssemble construisent le système sans déplacer la pièce. |
-| `TextileCommit` | Réaction couplée, dégagement, correction des fils puis vitesse acceptée. Seul le dernier état est transmis au pas suivant. |
+| `TextileEquilibrium` | Position de départ et déplacement global avant la réaction couplée des appuis. |
+| `TextileCandidate`, `TextileYarn.fils`, `TextileYarn.final` | Réaction couplée, tensions et vitesse acceptée. Les deux derniers relevés partagent la même position. |
 
 Chaque ligne décompose la variation en énergie cinétique, gravité et énergie élastique. La gravité est relative au début du pas. Le calcul élastique utilise le tenseur de la pièce, le cisaillement, le ruban en extension et l’angle signé des charnières. Il exclut les contraintes de compliance nulle et les éléments rompus. Les travaux de contact sont des estimations cumulées au stade indiqué, à ne pas additionner entre stades. Les pics indiquent l’indice global du sommet. `decroche` et `raccroche` comptent les transitions entre adhérence et glissement au cours de la résolution.
 
@@ -109,7 +109,7 @@ Le [tableau III du devis canadien W8486-207133](https://buyandsell.gc.ca/cds/pub
 
 Auparavant, les contacts pouvaient encore allonger les bretelles après le calcul de leur limite. Le relevé CPU de dix secondes de la version `3042bda` donnait 41,5 et 44,9 cm pour une cible de 33,1 cm. Ces chiffres précèdent la nouvelle résolution.
 
-Dans `TextileCommit`, les positions proposées par les contacts servent à résoudre les deux bornes d’allongement par couche cousue. Le chargement conserve les groupes de triangles sans sommet commun, y compris ceux qui traversent les frontières de tuiles. Cette décomposition reprend le [Gauss-Seidel par coloration de graphe](https://matthias-research.github.io/pages/publications/PBDTutorial2017-CourseNotes.pdf). Chaque traction se répartit selon la masse inverse. Les coins déplacés réévaluent la pression et le frottement sur les plans déjà trouvés. La vitesse et la réaction transmise à la peau sont calculées après la dernière traction. Les parcours alternés cessent quand le déplacement maximal tombe sous le rayon de contact ou ne baisse plus à cette résolution. Des écarts restent possibles si des appuis bloquent la traction. Aucun temps ne s’écoule pendant la résolution.
+Dans `TextileYarn`, les positions proposées par les contacts servent à résoudre les deux bornes d’allongement par couche cousue. Le chargement conserve les groupes de triangles sans sommet commun, y compris ceux qui traversent les frontières de tuiles. Cette décomposition reprend le [Gauss-Seidel par coloration de graphe](https://matthias-research.github.io/pages/publications/PBDTutorial2017-CourseNotes.pdf). Chaque traction se répartit selon la masse inverse. Les coins déplacés réévaluent la pression et le frottement sur les plans déjà trouvés. La vitesse et la réaction transmise à la peau sont calculées après la dernière traction. Les parcours alternés cessent quand le déplacement maximal tombe sous le rayon de contact ou ne baisse plus à cette résolution. Des écarts restent possibles si des appuis bloquent la traction. Aucun temps ne s’écoule pendant la résolution.
 
 Les repères d’enfilage excluent les triangles des bras et des mains. Les plis démarrent dans l’espace libre entre le tronc et les bras. Les bretelles partent au-dessus de l’épaule. Le contact d’une main extérieure peut ensuite repousser une face vers l’intérieur, tandis qu’une hanche la pousse vers l’extérieur.
 
@@ -125,22 +125,22 @@ Dans `art/social/Lara17.materials.json`, le multiplicateur global `compliance` s
 
 Le moteur utilise la [fréquence active du casque](https://registry.khronos.org/OpenXR/specs/1.1/man/html/xrGetDisplayRefreshRateFB.html) ou la fréquence demandée si la lecture est indisponible. Les [prédictions OpenXR](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrFrameState.html) restent disponibles pour le suivi et la présentation. Le corps, les cheveux et les vêtements partagent un pas par image active. À 72 Hz, chaque pas dure 1/72 s, même si deux prédictions sont presque identiques ou espacées de plusieurs périodes. Un changement de fréquence du casque adapte le pas. Si le jeu fournit durablement moins d’images, la simulation de Lara ralentit sans rattrapage.
 
-La pose initiale, la pause, la perte de focus et une nouvelle préparation du même identifiant d’image ne font pas avancer la physique. Le champ historique de fréquence est réservé et ignoré. Le chargeur et le fichier de patrons XPD4 sont à mettre à jour ensemble. La télémétrie conserve la clé `sous_pas` avec 1 en simulation textile et 0 sans pas. À temps nul, une tenue déjà en place garde son drapé. L’enfilage initial conserve son contrôle de pénétration.
+La pose initiale, la pause, la perte de focus et une nouvelle préparation du même identifiant d’image ne font pas avancer la physique. Le champ historique de fréquence est réservé et ignoré. Le chargeur et le fichier de patrons XPD4 sont à mettre à jour ensemble. La télémétrie conserve la clé `sous_pas` avec 1 en simulation textile et 0 sans pas. À temps nul, une tenue déjà en place garde son drapé. Sans pas actif, la première pose vient du patron et les contacts prennent effet au premier pas.
 
 Le principe repris de [Macklin et coll., Small Steps in Physics Simulation, §4.2](https://mmacklin.com/smallsteps.pdf) est la réutilisation des contacts prévus sur l’intervalle de l’image. Le papier les partage entre plusieurs sous-pas. OASIS partage les triangles candidats entre deux contrôles géométriques du même pas.
 
 1. Le chargement associe chaque face à son premier sommet et enregistre les sommets voisins qui en délimitent la zone.
 2. `TextileContact` parcourt l’arbre corps et gants avec la trajectoire du sommet et les positions prévues des faces associées. Les candidats de peau sont conservés dans l’espace temporaire disponible avant la passe des cheveux. Les plans de soutien proches sont conservés jusqu’à une épaisseur de tissu. La pression reste nulle tant que le jeu est positif.
-3. `TextileEnvelope` consulte ces candidats après déplacement des sommets pour traiter les arêtes et l’intérieur des faces. Une sortie de zone complète la recherche sur la partie non couverte. Si la liste remplit l’espace disponible, le parcours reprend après la dernière feuille mémorisée lorsque la face reste dans la zone prévue. À l’enfilage sans pas, il utilise directement l’arbre du corps.
-4. Les autocollisions et les cheveux interrogent le maillage textile après correction. Ils utilisent l’arbre textile commun, distinct des candidats de peau.
+3. `TextileEnvelope` consulte ces candidats après déplacement des sommets pour traiter les arêtes et l’intérieur des faces. Une sortie de zone complète la recherche sur la partie non couverte. Si la liste remplit l’espace disponible, le parcours reprend après la dernière feuille mémorisée lorsque la face reste dans la zone prévue. Cette recherche a lieu pendant les pas actifs.
+4. Les autocollisions et les cheveux interrogent le maillage provisoire issu des contacts. Ils utilisent l’arbre textile commun, distinct des candidats de peau.
 
 ### Contacts entre cheveux et tissu et entre plis
 
 La [figure 4 de Macklin et coll., Unified Particle Physics for Real-Time Applications](https://mmacklin.com/uppfrta_preprint.pdf) illustre le rebond artificiel produit quand un déplacement de dégagement devient une vitesse. Hair02 adapte le principe de séparation entre position et vitesse au pas existant.
 
-Les positions avant et après correction servent à détecter les traversées et à réveiller les guides. Pour la réponse, `fabricMotion` interpole les vitesses des trois sommets du triangle. `fabricImpact` ne transmet une impulsion que si les surfaces se rapprochent. Le frottement est borné par cette impulsion. La projection géométrique des guides précède le calcul de l’impulsion dans `HairFinish`.
+Les positions initiales et provisoires servent à détecter les traversées et à réveiller les guides. Pour la réponse, `fabricMotion` interpole les vitesses des trois sommets du triangle. `fabricImpact` ne transmet une impulsion que si les surfaces se rapprochent. Le frottement est borné par cette impulsion. La projection géométrique des guides précède le calcul de l’impulsion dans `HairFinish`.
 
-`TextilePairs` conserve chaque contact retenu. Les plis et les fibres comptent ensemble les contacts de chaque sommet pour partager sa masse lors des résolutions parallèles. `TextileResolve` relit les contacts sans reparcourir l’arbre. Pour deux plis immobiles qui se chevauchent, le dégagement se répartit des deux côtés et l’impulsion vaut zéro.
+`TextilePairs` conserve chaque contact retenu. Les plis et les fibres comptent ensemble les contacts de chaque sommet pour partager sa masse lors des résolutions parallèles. `TextileResolve` relit les contacts sans reparcourir l’arbre. Pour deux plis immobiles qui se chevauchent, l’impulsion vaut zéro. Le chevauchement fournit les directions à contraindre dans la résolution des tensions.
 
 ### Mémoire du contact et équilibre
 
@@ -148,7 +148,7 @@ Le principe de [mémoire de l’erreur tangentielle de PhysX](https://nvidia-omn
 
 Le tissu en appui commence le balayage de membrane avec le déplacement permis par cet appui. La prédiction retire cette contribution avant de calculer la nouvelle pression. La gravité agit une fois. Un pli qui traverse un triangle conserve son côté antérieur si le croisement interpolé est intérieur et que le triangle ne se retourne pas. Ce calcul utilise les triangles déjà sélectionnés et reste approximatif pour les rotations rapides.
 
-Les contraintes de fil et les contacts partagent la même position physique dans `TextileCommit`. Les dégagements géométriques sont conservés séparément. La vitesse retenue dépend du mouvement incident et du déplacement accepté dans le repère du support. La peau reçoit la réaction finale une fois. Le tissu poursuit la résolution à chaque pas actif, même posé. Aucun délai de mise en veille de la pièce.
+`TextileLift` fournit la direction et la profondeur des appuis de face. `TextileSeparate` calcule les directions de contact entre plis après prise en compte du déplacement relatif. Ces deux passes laissent les sommets en place. Le solveur utilise les directions dans le calcul global et les tractions des fils. La vitesse dépend du mouvement incident et du déplacement accepté dans le repère du support.
 
 ### Tension et appuis dans le même pas
 
@@ -156,7 +156,7 @@ Le principe des plans réutilisables vient de [Chris Lewin, Frostbite, GDC 2018,
 
 La prédiction conserve les multiplicateurs de la membrane et du ruban. Une fois les charges des plis et des cheveux connues, `TextileBalance` revient sur les coutures puis les panneaux dans l’ordre inverse. Chaque triangle évalue la déformation de ses sommets en tenant compte des appuis et du frottement. Seul l’incrément élastique est reporté aux voisins. Le temps, la gravité, la flexion et la recherche des contacts ne sont pas répétés.
 
-`TextileCommit` applique la même réponse aux positions retenues, limite les dégagements à l’espace disponible et transmet une seule fois la réaction à la peau. `ApplyLoads` applique les réactions au corps. Cette résolution sur plans conservés reste approximative lorsque les surfaces changent fortement d’orientation ou que les contraintes sont incompatibles. Son coût et son effet sur le maintien restent à évaluer en VR.
+`TextileYarn` termine la résolution des fils et publie la position physique, la vitesse et la réaction de contact. `ApplyLoads` transmet cette réaction au corps. Les passes de rendu lisent la position telle quelle. Si des surfaces se chevauchent déjà, une restriction de direction peut laisser subsister une pénétration. Le maintien et le repos restent à évaluer en VR.
 
 Régénérer les patrons avec `python tools/social/dress.py` depuis la racine avec NumPy et SciPy.
 

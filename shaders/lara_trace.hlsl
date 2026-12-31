@@ -5,7 +5,6 @@
 #define TextileContact RecordTextileContact
 #define TextileCandidate RecordTextileCandidate
 #define TextileYarn RecordTextileYarn
-#define TextileCommit RecordTextileCommit
 #include "hair02.hlsl"
 
 // This observer never writes a simulation resource. The selected point is
@@ -49,7 +48,7 @@ void TraceCloth(uint i:SV_DispatchThreadID){
             for(uint k=gravityStep;k<=seamsStep;k++)saveY(k,i,free);
         }
     }else if(stage==liftStep){
-        r.repair=h>0?textileHit[i].lift:a.p-a.old;
+        r.repair=textileHit[i].lift;
         if(h>0)r.modes=traceH.Load<ClothSample>(sampleOffset(contactStep,i)).modes;
     }else if(stage==foldImpulse||stage==hairImpulse){
         // Pending momentum and clearance target, not an accepted velocity.
@@ -63,11 +62,9 @@ void TraceCloth(uint i:SV_DispatchThreadID){
         Lambda skin,hand,ground;
         float3 trial=s.predicted+s.delta+h*a.w*forceAt(bases.w+i);
         float3 p=contactPoint(a,s,trial,skin,hand,ground);
-        uint unused;
-        float3 q=supportedPoint(a,s,a.w*forceAt(repairSlot(i)),p,unused);
         float3 travel=contactTravel(a,s,p,skin,hand,ground);
-        // Record the strain position and geometric clearance separately.
-        traceContact(stage,i,p,clothTree.z?0:travel/h,q-p,s.skin,s.glove,skin,hand,ground);
+        // The fold constraint is a diagnostic direction, never a position.
+        traceContact(stage,i,p,clothTree.z?0:travel/h,a.w*forceAt(repairSlot(i)),s.skin,s.glove,skin,hand,ground);
         return;
     }
     saveY(stage,i,r);

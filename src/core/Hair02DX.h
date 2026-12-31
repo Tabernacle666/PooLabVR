@@ -33,7 +33,7 @@ struct Hair02DX {
     Pipe faces,parents,solve,draw,predict,dress,textile,contact,pairs,apply,normals,fibres,project;
     BufferPtr cloth,reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
-    Pipe cull,surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium,commitCloth;
+    Pipe cull,surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium;
     BufferPtr work,headMap,tissue,textileHits,tension,elasticNodes,elasticBlocks,elasticEdges;
     Pipe foldState,separate,trialCloth,candidateCloth,yarn;
     Pipe chestMotion,finishHair;
@@ -52,7 +52,7 @@ struct Hair02DX {
     using Recording=Hair02::LaraTelemetry;
     std::array<Recording::Bands,std::size(Hair02::looks)> bands;
     struct Observers {
-        Pipe guide,fabric,reduce,finish,predict,contact,candidate,yarn,commit;
+        Pipe guide,fabric,reduce,finish,predict,contact,candidate,yarn;
     };
     std::function<std::shared_ptr<Observers>()> makeObservers;
     std::shared_ptr<Observers> observers;
@@ -176,7 +176,6 @@ struct Hair02DX {
             create(L"RecordTextile",result->predict);
             create(L"RecordTextileContact",result->contact);
             create(L"RecordTextileCandidate",result->candidate);create(L"RecordTextileYarn",result->yarn);
-            create(L"RecordTextileCommit",result->commit);
             return result;
         };
         D3D12_INDIRECT_ARGUMENT_DESC argument{};
@@ -195,7 +194,6 @@ struct Hair02DX {
         kernel(L"TextileBalance",balance);kernel(L"TextileTangent",tangent);
         kernel(L"TextileAssemble",assemble);kernel(L"TextileEquilibrium",equilibrium);
         kernel(L"TextileCandidate",candidateCloth);kernel(L"TextileYarn",yarn);
-        kernel(L"TextileCommit",commitCloth);
         kernel(L"ApplyLoads",apply);kernel(L"TextileNormals",normals);
         auto vs=load(L"HairVS"),ps=load(L"HairPS");
         graphics_internal::PresentPipeline p{};
@@ -583,7 +581,6 @@ struct Hair02DX {
                 if(p.Get()==contact.Get())return launch(t.contact,count,layer,pass);
                 if(p.Get()==candidateCloth.Get())return launch(t.candidate,count,layer,pass);
                 if(p.Get()==yarn.Get())return launch(t.yarn,count,layer,pass);
-                if(p.Get()==commitCloth.Get())return launch(t.commit,count,layer,pass);
                 if(p.Get()==finishHair.Get())return launch(t.finish,count,layer,pass);
             }
             launch(p,count,layer,pass);
@@ -626,8 +623,8 @@ struct Hair02DX {
         }
         refit(leafCount,0);
         stamp(l,slot,1);
-        // Donning needs an initial envelope even when no simulation time
-        // elapsed. On a paused, unchanged frame keep the established drape.
+        // Dress supplies the initial surface even when no time has elapsed.
+        // Only an active solve consumes panel constraints.
         const bool selfContact=look&&data.extent.z>0&&!data.clothTree.z;
         if(look&&(data.extent.z>0||data.clothTree.z)){
             if(data.extent.z>0){
@@ -638,11 +635,11 @@ struct Hair02DX {
                 }
                 order(l,nullptr);
                 dispatch("TextileContact",contact,groups);
+                order(l,nullptr);
+                dispatch("TextileEnvelope",envelope,(data.clothTree.y+63)/64);
+                order(l,work.Get());
+                dispatch("TextileLift",lift,groups);
             }
-            order(l,nullptr); // Retained support planes and provisional positions.
-            dispatch("TextileEnvelope",envelope,(data.clothTree.y+63)/64);
-            order(l,work.Get());
-            dispatch("TextileLift",lift,groups);
             if constexpr(Y)observe(false,liftStep);
             order(l,nullptr);
             refit(data.clothTree.x,1);
@@ -695,13 +692,19 @@ struct Hair02DX {
                 dispatch("TextileFoldState",foldState,groups,0,UINT(classify));
                 separateFolds();
             };
-            if(selfContact)foldTrial(false);
-            if constexpr(Y)observe(false,trialStep);
+            // The reverse sweep reads the physical trial. Only Y needs the
+            // intermediate fold diagnostics before the final classification.
+            if constexpr(Y){
+                if(selfContact)foldTrial(false);
+                observe(false,trialStep);
+            }
             if(garment.joins){
                 dispatch("TextileBalance",balance,garment.joins,garment.tiles);
                 order(l,nullptr);
-                if(selfContact)foldTrial(false);
-                if constexpr(Y)observe(false,reverseSeams);
+                if constexpr(Y){
+                    if(selfContact)foldTrial(false);
+                    observe(false,reverseSeams);
+                }
             }
             dispatch("TextileBalance",balance,garment.tiles);
             order(l,nullptr);
@@ -722,8 +725,6 @@ struct Hair02DX {
             dispatch("TextileCandidate",candidateCloth,groups);
             separateFolds();
             dispatch("TextileYarn",yarn,2,garment.elements,garment.draws);
-            separateFolds();
-            dispatch("TextileCommit",commitCloth,groups);
             l->SetComputeRootUnorderedAccessView(26,addr(work));
             l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));
             order(l,nullptr); // Skin reactions and final cloth positions.
