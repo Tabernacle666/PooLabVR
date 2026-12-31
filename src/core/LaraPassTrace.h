@@ -17,6 +17,7 @@ struct Piece {
     double kinetic{},potential{},membrane{},bend{},tape{},skin{},hand{};
     unsigned broken{},loops{};
     float maxTapeTension{};
+    float grip{},demand{},slip{};
     Totals motion{};
     double elastic()const{return membrane+bend+tape;}
     double total()const{return kinetic+potential+elastic();}
@@ -25,6 +26,7 @@ struct Piece {
         if(vertices)motion=t;
         else if(t.ids.y>0){
             ++loops;
+            grip=t.peak.x;demand=t.peak.y;slip=t.peak.z;
             if(t.ids.z>maxTapeTension)maxTapeTension=t.ids.z;
         }
         kinetic+=t.energy.x;potential+=t.energy.y;membrane+=t.energy.z;bend+=t.energy.w;
@@ -63,9 +65,10 @@ struct PassTrace {
            <<"Tissu en J par piece. Ec = cinetique, Eg = gravite rapportee a Dress, Em = membrane, Ef = flexion, Er = ruban. "
            <<"Er compte chaque boucle une fois et chaque bord ouvert localement. Les contraintes rigides n'ont pas d'energie elastique finie. dE = difference depuis la ligne precedente.\n"
            <<"boucles = anneaux intacts, meme detendus. tension_max_N_m = tension maximale par unite de largeur des anneaux.\n"
+           <<"TextileLoops compare la capacite de frottement de la boucle et la force requise pour suivre Lara. glissement_mm mesure le trajet relatif restant avant les panneaux.\n"
            <<"Vitesses avant contact = trajet propose / pas. HairFaces actualise les ruptures.\n"
            <<"W_peau, W_gant = travail des contacts ponctuels, reporte jusqu en fin de pas. "
-           <<"Le bilan inclut aussi les contacts de panneau et la dissipation, non isoles.\n"
+           <<"Le travail de la forme animee, les appuis des boucles, les contacts de panneau et la dissipation restent dans le residu.\n"
            <<"corr_mm = ecart deplacement-v*pas. Pics avec indice global. Appuis = adhere/glisse.\n"
            <<"decroche / raccroche = transitions adhere / glisse sur la peau depuis le pas precedent.\n"
            <<"Les chronos des passes incluent les sondes actives. copie_GPU comprend la reduction et le transfert final.\n";
@@ -97,6 +100,8 @@ struct PassTrace {
                 if(s==initial||s==damageStep)out<<" ruptures="<<a.broken;
                 if(s==initial||s==loopStep||s==acceptedStep)
                     out<<" boucles="<<a.loops<<" tension_max_N_m="<<a.maxTapeTension;
+                if(s==loopStep)
+                    out<<" capacite_N="<<a.grip<<" demande_N="<<a.demand<<" glissement_mm="<<1000.*a.slip;
                 if(m.peak.x>0)out<<" corr_mm="<<1000.*std::sqrt(m.peak.x)<<" id_corr="<<unsigned(m.ids.x);
                 if(m.peak.y>0)out<<" dp_mm="<<1000.*std::sqrt(m.peak.y)<<" id_dp="<<unsigned(m.ids.y);
                 if(m.peak.z>0)out<<" dv="<<std::sqrt(m.peak.z)<<" id_dv="<<unsigned(m.ids.z);

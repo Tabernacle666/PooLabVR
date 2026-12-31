@@ -217,20 +217,28 @@ void SkinHistory(uint i:SV_DispatchThreadID){
     body[i]=b;
 }
 #ifndef OASIS_NO_GARMENT
+// Both copies use exactly the carrier consumed by contact, including
+// ChestMotion. The pose defines the shape, never the piece translation.
+float3 fittedPoint(Pattern cut,bool previous){
+    uint3 v=cut.bind.xyz+bases[cut.bind.w];
+    float3 a=previous?body[v.x].p:body[v.x].old;
+    float3 b=previous?body[v.y].p:body[v.y].old;
+    float3 c=previous?body[v.z].p:body[v.z].old;
+    float3 axis=unitH(b-a,float3(1,0,0));
+    float3 n=unitH(cross(axis,c-a),float3(0,0,1));
+    return a+axis*cut.offset.x+cross(n,axis)*cut.offset.y+n*cut.offset.z;
+}
 [numthreads(64,1,1)]
 void Dress(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     clearForce(i);
     reaction[degreeIndex(i)]=0;
     Particle p=(Particle)0;
+    Pattern cut=pattern[i];
+    float3 shape=fittedPoint(cut,false);
     if(clothTree.z){
         for(uint f=i;f<clothTree.y;f+=fabricH.y)reaction[damageIndex(f)]=0;
-        Pattern cut=pattern[i];
-        uint3 v=cut.bind.xyz+bases[cut.bind.w];
-        float3 a=posed(v.x),b=posed(v.y),c=posed(v.z);
-        float3 axis=unitH(b-a,float3(1,0,0));
-        float3 n=unitH(cross(axis,c-a),float3(0,0,1));
-        p.p=a+axis*cut.offset.x+cross(n,axis)*cut.offset.y+n*cut.offset.z;
+        p.p=shape;
         p.w=cut.w;p.radius=cut.radius;
     }else p=cloth[i];
     p.old=p.p;
@@ -240,6 +248,8 @@ void Dress(uint i:SV_DispatchThreadID){
     if(h==0)p.skinLoad=0;
     cloth[i]=p;
     workH[i]=p.p+h*(p.v-float3(0,physicsH.y*h,0));
+    workH[fabricH.y+i]=shape;
+    workH[2*fabricH.y+i]=clothTree.z?0:p.p-fittedPoint(cut,true);
 }
 #endif
 float3 atH(uint index,uint part){

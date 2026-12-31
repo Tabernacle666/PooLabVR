@@ -198,7 +198,7 @@ struct Hair02DX {
             tissue=immutable(dev,sites);
             kernel(L"ChestMotion",chestMotion);
         }
-        size_t particles=0,clothFaces=0;
+        size_t particles=0,clothFaces=0,workVectors=0;
         for(size_t i=0;i<kit.size();i++){
             auto& cut=layout->wardrobe.outfits[i];
             bands[i]=Recording::bands(cut); // before tile-local renumbering
@@ -208,6 +208,10 @@ struct Hair02DX {
                     data.loopTable,data.loopCount};
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
+            // Three vectors per particle until the membrane pass, then
+            // two per face for the envelope. Y reads one extra per loop.
+            auto scratch=std::max(3*cut.vertices.size(),2*data.indices.size());
+            workVectors=std::max(workVectors,scratch+data.loopCount);
         }
         numTriangles=unsigned(ids.size());leafCount=std::bit_ceil(numTriangles);
         vertexBuffer=immutable(dev,hands);source=immutable(dev,ids);
@@ -222,9 +226,7 @@ struct Hair02DX {
         UINT64 hitBytes=particles*hitStride;
         foldPairs=writable(hitBytes);
         candidateWords=unsigned(hitBytes/sizeof(UINT));
-        // Free positions and band gradients by vertex, then depth vectors
-        // and carrier travel by face. A dispatch boundary separates uses.
-        work=writable(2*12ull*std::max(particles,clothFaces));
+        work=writable(12ull*workVectors);
         contacts=writable(eventCount*sizeof(UINT));
         D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,stampCount*3,0};
         if(SUCCEEDED(q->GetTimestampFrequency(&freq))&&freq)dev->CreateQueryHeap(&query,IID_PPV_ARGS(&timestamps));
@@ -506,7 +508,10 @@ struct Hair02DX {
         }
         dispatch("SkinHistory",history,(data.bases.w+63)/64);
         unsigned groups=(data.fabric.y+63)/64;
-        if(look)dispatch("Dress",dress,groups);
+        if(look){
+            order(l,body.Get());
+            dispatch("Dress",dress,groups);
+        }
         order(l,nullptr);
         if constexpr(Y){
             l->SetComputeRootUnorderedAccessView(24,addr(capture[slot].scratch));
@@ -519,7 +524,7 @@ struct Hair02DX {
         const bool active=look&&data.extent.z>0;
         const bool moving=active&&!data.clothTree.z;
         if(active){
-            dispatch("TextileLoops",loops,garment.loopCount);
+            dispatch("TextileLoops",loops,garment.loopCount,0,UINT(Y));
             order(l,nullptr);
             if constexpr(Y)observe(loopStep);
             dispatch("Textile",textile,garment.tiles);

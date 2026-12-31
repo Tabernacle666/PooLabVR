@@ -193,14 +193,17 @@ struct FabricData {
             if(seen[seed])continue;
             std::vector<unsigned> piece{seed};
             seen[seed]=1;
-            std::map<unsigned,unsigned> vertices;
+            std::map<unsigned,float> vertices;
             std::map<unsigned,std::vector<unsigned>> rim;
             bool manifold=true;
             for(size_t j=0;j<piece.size();++j){
                 auto t=faces[piece[j]];
+                const auto& r=rows[rowId[piece[j]]];
+                // Lump one third of the single tape area at each corner.
+                float share=1.f/(3.f*r.u[3]*float(r.id[3]&3u));
                 for(unsigned k=0;k<3;++k){
                     unsigned a=t[k],b=t[(k+1)%3];
-                    ++vertices[a];
+                    vertices[a]+=share;
                     const auto& fan=incident.at(edge(a,b));
                     if(fan.size()==1){rim[a].push_back(b);rim[b].push_back(a);}
                     if(fan.size()>2)manifold=false;
@@ -225,8 +228,7 @@ struct FabricData {
                 }
             }
             if(boundaries!=2)continue;
-            // Brume owns one closed ribbon on each disjoint piece. The
-            // per-vertex kernel can gather all closed faces of its fan.
+            // Each group writes all the vertices of its piece exclusively.
             unsigned part=unsigned(vertices.begin()->first>=split);
             if(found[part]||unsigned(vertices.rbegin()->first>=split)!=part)
                 throw std::runtime_error("Invalid Brume realHD elastic topology");
@@ -241,6 +243,7 @@ struct FabricData {
             }
             batches.push_back(unsigned(vertices.size()));
             for(auto& entry:vertices)batches.push_back(entry.first);
+            for(auto& entry:vertices)batches.push_back(std::bit_cast<unsigned>(entry.second));
         }
         if(!found[0]||!found[1])throw std::runtime_error("Missing Brume realHD closed elastic");
         loopTable=unsigned(batches.size());

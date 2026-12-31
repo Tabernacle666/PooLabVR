@@ -135,8 +135,8 @@ class Fitting:
         return arc,d
 
     def attach(self,p):
-        # Local moving frame transports the initial placement to the current
-        # animated pose, including seated samples, on change of outfit only.
+        # The moving frame provides the initial placement and the fitted
+        # shape at both ends of each step, including seated samples.
         f=self.near.query(p)[1]
         a,b,c=self.faces[f].transpose(1,0,2)
         x=unit(b-a)

@@ -199,7 +199,7 @@ struct LaraTelemetry {
            <<"intervalle = ecart des predictions XR. casque_Hz = cadence de session. pas_ms = duree envoyee a la physique GPU.\n"
            <<"GPU = surface + tissu + finition.\n"
            <<"contacts_ms inclus dans tissu. simulation_ms = duree cumulee des pas depuis le premier echantillon.\n"
-           <<"Impulsions de contact par image. peau = sommets en charge, glisse = parmi eux, normale_N = somme des forces normales estimees.\n"
+           <<"Impulsions de contact par image. peau = sommets en charge, glisse = parmi eux, normale_N = somme des forces normales ponctuelles, hors pression des boucles.\n"
            <<"ruban_pct = extension positive moyenne du ruban elastique. y_min/y_max en m, sous_sol_mm = profondeur maximale des centres.\n"
            <<"ecart_mm = maximum de |deplacement - vitesse finale x pas|, mesure distincte de la vitesse et des penetrations.\n"
            <<"Hors reste du jeu. copie_GPU et lecture_CPU = couts de capture separes.\n"

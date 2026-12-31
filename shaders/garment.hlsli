@@ -5,67 +5,97 @@ float tapeStiffness(uint tag){
     // The area in row.u.w includes the plies. A casing has just one tape.
     return (tag&0x80000000u)?control.w/float(tag&3u):0;
 }
+uint loopReport(uint group){return max(3*fabricH.y,2*clothTree.y)+group;}
 uint tapeHeader(uint group){return batches[loopTableH+2+group];}
 uint tapeElement(uint face){return batches[loopTableH+1]+4*face;}
 float3 alongTape(float3 a,float3 b,float3 c,Row r){
     return (b-a)*r.u.y+(c-a)*r.u.z;
 }
-// A single XPBD coordinate per annulus: C = sum A_i (|u_i|-1).
-// Assemble the whole gradient at a sewn vertex BEFORE squaring it.
-// A_i excludes casing plies. All reads use the same free prediction.
-groupshared float4 loopSum[128];
-groupshared uint released;
+// One group owns the whole piece, not just the vertices of its band.
+groupshared float4 bandSum[128],pieceSum[128];
+void reducePiece(uint lane,inout float4 a,inout float4 b){
+    bandSum[lane]=a;
+    pieceSum[lane]=b;
+    GroupMemoryBarrierWithGroupSync();
+    for(uint stride=64;stride;stride>>=1){
+        if(lane<stride){
+            bandSum[lane]+=bandSum[lane+stride];
+            pieceSum[lane]+=pieceSum[lane+stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    a=bandSum[0];
+    b=pieceSum[0];
+    GroupMemoryBarrierWithGroupSync();
+}
 [numthreads(128,1,1)]
 void TextileLoops(uint group:SV_GroupID,uint lane:SV_GroupIndex){
     uint header=tapeHeader(group),count=batches[header];
-    uint list=header+1+count,n=batches[list];
-    float4 sum=0;
-    if(!lane)released=0;
-    for(uint j=lane;j<n;j+=128){
-        uint i=batches[list+1+j];
-        float3 g=0;
-        for(uint k=adjacency[i];k<adjacency[i+1];k+=3){
-            uint at=tapeElement(adjacency[k+2]);
-            Row r=rows[batches[at+3]];
-            if(!closedTape(r.ids.w))continue;
-            uint a=batches[at],b=batches[at+1],c=batches[at+2];
-            float3 u=alongTape(workH[a],workH[b],workH[c],r);
-            float grad=i==a?r.u.x:i==b?r.u.y:r.u.z;
-            g+=tapeArea(r)*grad*unitH(u,0);
-        }
-        float3 d=cloth[i].w*g;
-        workH[fabricH.y+i]=d;
-        sum.z+=dot(g,d);
-    }
-    AllMemoryBarrierWithGroupSync();
+    uint list=header+1+count,n=batches[list],first=batches[list+1];
+    bool bottom=first>=fabricH.z;
+    uint lo=bottom?fabricH.z:0,hi=bottom?fabricH.y:fabricH.z;
+    // Integrate the band on the last accepted configuration. Work
+    // relative to one vertex to avoid summing world coordinates.
+    float3 origin=cloth[first].p;
+    float4 moment=0,extension=0;
     for(uint j=lane;j<count;j+=128){
         uint f=batches[header+1+j],at=tapeElement(f);
         Row r=rows[batches[at+3]];
-        uint a=batches[at],b=batches[at+1],c=batches[at+2];
-        float len=length(alongTape(workH[a],workH[b],workH[c],r));
-        // A cut releases the loop. A collapsed material axis has no
-        // derivative. The membrane solve still owns the individual faces.
-        if(broken(f)||len==0){InterlockedOr(released,1u);continue;}
-        float3 du=alongTape(workH[fabricH.y+a],workH[fabricH.y+b],workH[fabricH.y+c],r);
-        sum.xyw+=tapeArea(r)*float3(len-1,1,dot(du,du)/len);
+        float3 a=cloth[batches[at]].p-origin;
+        float3 b=cloth[batches[at+1]].p-origin;
+        float3 c=cloth[batches[at+2]].p-origin;
+        float area=tapeArea(r),len=length(alongTape(a,b,c,r));
+        moment+=float4((a+b+c)*(area/3),area);
+        extension.x+=area*(len-1);
+        if(broken(f)||len==0)extension.y+=1;
     }
-    loopSum[lane]=sum;
-    AllMemoryBarrierWithGroupSync();
-    for(uint stride=64;stride;stride>>=1){
-        if(lane<stride)loopSum[lane]+=loopSum[lane+stride];
-        GroupMemoryBarrierWithGroupSync();
+    reducePiece(lane,moment,extension);
+    float e=max(0.,extension.x/moment.w);
+    float3 center=origin+moment.xyz/moment.w;
+    // The unloaded stroke is radial in the equivalent hoop. Only the
+    // part blocked by the previous skin can sustain pressure K*e/r.
+    // Probe this segment without actually displacing any vertex.
+    float bearing=0;
+    if(e>0&&extension.y==0){
+        for(uint j=lane;j<n;j+=128){
+            uint i=batches[list+1+j];
+            float3 p=cloth[i].p,d=center-p;
+            float radius=length(d);
+            if(radius==0)continue;
+            float stroke=radius*(e/(1+e));
+            Contacts hits=(Contacts)0;
+            queryH(hits,false,p,p,p+d*(e/(1+e)),cloth[i].radius,float2(0,0),i,0);
+            float area=asfloat(batches[list+1+n+j]);
+            bearing+=area*saturate(hits.skin.depth/stroke)/radius;
+        }
     }
-    float4 total=loopSum[0];
-    float C=total.x,A=total.y,D=total.z,B=total.w;
-    if(released||C<=0||A<=0||D<=0)return;
-    // Along -d, |u-t du| <= |u|-t dot(unit(u),du)+t^2 |du|^2/(2|u|).
-    // Use the resulting upper bound on the directional curvature in the
-    // XPBD denominator. No displacement limit or stiffness per vertex.
-    float alpha=A/(control.w*extentH.z*extentH.z);
-    float t=C/(D+alpha+C*B/D);
-    for(uint j=lane;j<n;j+=128){
-        uint i=batches[list+1+j];
-        workH[i]-=t*workH[fabricH.y+i];
+    // Separate the common translation from all internal deformation.
+    float4 before=0,after=float4(0,0,0,bearing);
+    for(uint j=lane;j<hi-lo;j+=128){
+        uint i=lo+j;
+        float mass=rcp(cloth[i].w);
+        before+=float4(mass*workH[2*fabricH.y+i],mass);
+        after+=float4(mass*(workH[i]-workH[fabricH.y+i]),0);
+    }
+    reducePiece(lane,before,after);
+    float normal=control.w*e*after.w;
+    float M=before.w,h=extentH.z;
+    float3 oldMean=before.xyz/M,freeMean=after.xyz/M;
+    float3 travel=freeMean-oldMean;
+    float distanceMoved=length(travel);
+    float grip=clothFriction*normal*h*h/M;
+    float3 slip=distanceMoved>grip?travel*(1-grip/distanceMoved):0;
+    if(passH&&!lane)
+        workH[loopReport(group)]=float3(clothFriction*normal,M*distanceMoved/(h*h),length(slip));
+    if(normal<=0)return;
+    // Backward Euler for a fitted sheet. Use the softer material axis
+    // and the mean nodal mass. The internal mode has zero mass mean.
+    float4 fabric=bottom?bottomTensor:tensor;
+    float keep=rcp(1+h*h*min(fabric.x,fabric.z)*(hi-lo)/M);
+    for(uint j=lane;j<hi-lo;j+=128){
+        uint i=lo+j;
+        float3 shape=workH[fabricH.y+i];
+        workH[i]=shape+(oldMean+slip)+keep*(workH[i]-shape-freeMean);
     }
 }
 #ifdef OASIS_TEXTILE_PREDICT
@@ -77,7 +107,7 @@ void membrane(Row row,float4 fabric,float limit){
     float3 x[3];
     [unroll]for(uint k=0;k<3;k++)x[k]=P[id[k]].xyz;
     // Rubber on an open binding has a local stretch mode. A closed
-    // ribbon has already spent its single multiplier in TextileLoops.
+    // ribbon supplies distributed bearing pressure in TextileLoops.
     if((row.ids.w&0xc0000000u)==0x80000000u){
         float3 u=alongTape(x[0],x[1],x[2],row);
         float l=length(u);

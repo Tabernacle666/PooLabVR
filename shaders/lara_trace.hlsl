@@ -145,6 +145,8 @@ void TraceReduce(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
                 r.ids.y=1; // one intact loop, including when slack
                 r.ids.z=control.w*pos/r.energy.y; // tension per width (N/m)
             }
+            // Loop summaries have no per-vertex peaks.
+            if(stage==loopStep)r.peak.xyz=workH[loopReport(k-firstLoop)];
             r.extra.x=.5*control.w*integral;
             r.energy=0;
         }else if(k>=2)r.ids.x=float(batches[6*(k-2)+5]);
