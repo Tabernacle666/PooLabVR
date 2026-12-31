@@ -24,7 +24,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     for(int i=0;i<16;i++)hair->mass+=segmentMass[i]; // exclude the old braid
     hair->chestOmega=Jump::Chest::omega;
     Hair02::dismiss();
-    Hair02::density=1;
+
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
         if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara17.bin");
@@ -267,7 +267,8 @@ struct Controls {
         using Hair02::Page;
         unsigned h=0,v=0;
         switch(page){
-        case Page::Hair:h=Hair02::density.load();v=Hair02::lengthMode.load();break;
+        case Page::Hair:h=Hair02::density.load();v=Hair02::lengthMode.load()+Hair02::model->hair.cutRange();break;
+        case Page::Fibre:h=Hair02::resolution.load();v=Hair02::gauge.load();break;
         case Page::Style:h=Hair02::hairstyle.load();v=sound.profile;break;
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
@@ -291,8 +292,15 @@ struct Controls {
         if(e.rain)Hair02::rain=!Hair02::rain.load();
         if(e.lr||e.ud)switch(e.page){
         case Page::Hair:
-            if(e.lr)Hair02::density=LaraPad::cycle(Hair02::density.load(),e.lr,3);
-            if(e.ud)Hair02::lengthMode=LaraPad::cycle(Hair02::lengthMode.load(),e.ud,3);
+            if(e.lr)Hair02::density=std::clamp(int(Hair02::density.load())+e.lr,0,4);
+            if(e.ud){
+                int n=Hair02::model->hair.cutRange();
+                Hair02::lengthMode=std::clamp(Hair02::lengthMode.load()+e.ud,-n,n);
+            }
+            break;
+        case Page::Fibre:
+            if(e.lr)Hair02::resolution=std::clamp(int(Hair02::resolution.load())-e.lr,0,int(std::size(Hair02::Scalp::grids))-1);
+            if(e.ud)Hair02::gauge=std::clamp(int(Hair02::gauge.load())+e.ud,0,int(std::size(Hair02::Scalp::gauges))-1);
             break;
         case Page::Style:
             if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,3);
@@ -507,8 +515,10 @@ struct Controls {
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         if(auto h=Hair02::model){
             unsigned level=Hair02::density.load();
-            auto& count=h->hair.counts[level];
-            j["hair02"]={{"level",level},{"roots",count[0]+count[1]+count[2]+count[3]},
+            j["hair02"]={{"level",level},{"roots",h->hair.drawCount(level)},
+                {"referenceMetres",h->hair.cut(Hair02::lengthMode.load())},
+                {"segments",Hair02::Scalp::grids[Hair02::resolution.load()]-1},
+                {"nominalMicrons",Hair02::Scalp::gauges[Hair02::gauge.load()]},
                 {"guides",h->hair.guides.size()},{"clip",Hair02::hairstyle.load()},{"length",Hair02::lengthMode.load()},
                 {"wind",Hair02::wind.load()},{"wet",Hair02::rain.load()}};
         }

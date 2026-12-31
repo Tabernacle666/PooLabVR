@@ -7,16 +7,18 @@
 // sampled at each writer. Between writers the report references that sample.
 [numthreads(1,1,1)]
 void TraceGuide(){
-    uint i=trackedNode,stage=layerH;
+    uint stage=layerH;
+    uint nodes=stage<guideSolve?groom.w:HAIR_POINTS;
+    uint i=trackedAt(nodes);
     if(stage==guideStart)traceH.Store<GuideSample>(guideImpulse*guideBytes,(GuideSample)0);
-    if(i>=countsH.z*HAIR_POINTS||(configH.x&&stage<guideSolve))return;
-    uint g=i/HAIR_POINTS;
+    if(i>=countsH.z*nodes||(configH.x&&stage<guideSolve))return;
+    uint g=i/nodes;
     NodeH a=storeH[i];
     GuideSample s=(GuideSample)0;
     s.p=a.p;s.velocity=a.velocity;s.plane=a.contact;s.gap=a.load;
     s.strands=population[g][firstbithigh(configH.z)-29];
-    s.asleep=storeH[g*HAIR_POINTS].gate.w!=0;
-    if(stage>=guidePredict&&extentH.z>0&&!configH.x)s.prediction=workH[i];
+    s.asleep=storeH[g*nodes].gate.w!=0;
+    if(stage>=guidePredict&&extentH.z>0&&!configH.x)s.prediction=workH[trackedAt(HAIR_POINTS)];
     if(stage>=guideSolve&&(extentH.z>0||configH.x)){
         FibreStep f=fibreStep[i];
         s.before=f.before;

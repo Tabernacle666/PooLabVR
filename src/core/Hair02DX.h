@@ -27,17 +27,28 @@ struct Hair02DX {
         XMUINT4 groom;
     };
     static_assert(sizeof(FrameData)==736);
-    struct Stats {bool valid=false;unsigned level{},weather{},length{};};
+    struct Stats {bool valid=false;unsigned level{},weather{},length{},nodes{};};
+    static constexpr unsigned maxPoints=Hair02::Scalp::grids[2];
+    unsigned grid=0,previousLevel=2,previousGauge=Hair02::Scalp::normalGauge;
     static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=12;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
-    Pipe faces,parents,solve,draw,predict,apply,fibres,project;
+    Pipe faces,parents,draw,predict,apply,fibres,project;
+    using Grids=std::array<Pipe,std::size(Hair02::Scalp::grids)>;
+    Grids solve,finishHair;
+    template<class Create> static void variants(Create& create,const wchar_t* name,Grids& shaders){
+        for(unsigned g=0;g<shaders.size();g++){
+            std::wstring id=name;
+            if(g)id+=L"_"+std::to_wstring(Hair02::Scalp::grids[g]);
+            create(id.c_str(),shaders[g]);
+        }
+    }
     BufferPtr reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull;
     BufferPtr work,headMap,tissue;
-    Pipe chestMotion,finishHair,clipDraw;
+    Pipe chestMotion,clipDraw;
     BufferPtr clipPaths,clipVertices;
     std::array<unsigned,3> clipFirst{},clipCount{};
     unsigned fittedStyle=0;
@@ -53,7 +64,7 @@ struct Hair02DX {
     std::array<Stats,3> samples{};
     using Recording=Hair02::LaraTelemetry;
     struct Observers {
-        Pipe guide,finish;
+        Pipe guide;Grids finish;
     };
     std::function<std::shared_ptr<Observers>()> makeObservers;
     std::shared_ptr<Observers> observers;
@@ -173,16 +184,16 @@ struct Hair02DX {
                 check(captureDevice->CreateComputePipelineState(&d,IID_PPV_ARGS(&pipeline)),"Lara Y compute");
             };
             create(L"TraceGuide",result->guide);
-            create(L"RecordHairFinish",result->finish);
+            variants(create,L"RecordHairFinish",result->finish);
             return result;
         };
         D3D12_INDIRECT_ARGUMENT_DESC argument{};
         argument.Type=D3D12_INDIRECT_ARGUMENT_TYPE_DRAW;
         D3D12_COMMAND_SIGNATURE_DESC command{sizeof(D3D12_DRAW_ARGUMENTS),1,&argument,0};
         check(dev->CreateCommandSignature(&command,nullptr,IID_PPV_ARGS(&drawCommand)),"Hair02 indirect draw");
-        kernel(L"HairFinish",finishHair);
+        variants(kernel,L"HairFinish",finishHair);
         kernel(L"HairProject",project);kernel(L"HairCull",cull);
-        kernel(L"HairFaces",faces);kernel(L"HairParents",parents);kernel(L"HairSolve",solve);kernel(L"FibreContacts",fibres);
+        kernel(L"HairFaces",faces);kernel(L"HairParents",parents);variants(kernel,L"HairSolve",solve);kernel(L"FibreContacts",fibres);
         kernel(L"PredictSkin",predict);
         kernel(L"ApplyLoads",apply);
         auto vs=load(L"HairVS"),ps=load(L"HairPS");
@@ -251,14 +262,14 @@ struct Hair02DX {
         constexpr UINT64 hitStride=76,anchorStride=16,lambdaStride=20;
         constexpr UINT64 memoryStride=3*anchorStride;
         constexpr UINT64 fibreStride=memoryStride+2*12+16+3*lambdaStride+16+4;
-        UINT64 hitBytes=layout->hair.guides.size()*points*2*hitStride;
-        fibreSteps=writable(layout->hair.guides.size()*points*fibreStride);
+        UINT64 hitBytes=layout->hair.guides.size()*maxPoints*2*hitStride;
+        fibreSteps=writable(layout->hair.guides.size()*maxPoints*fibreStride);
         hitsByGuide=writable(hitBytes);
         // HairCull stores an ID and two float3 offsets per visible strand.
         constexpr UINT64 drawStride=sizeof(UINT)+2*sizeof(XMFLOAT3);
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*drawStride);
-        work=writable(12ull*layout->hair.guides.size()*points);
-        motion=writable(layout->hair.guides.size()*points*48ull);
+        work=writable(12ull*layout->hair.guides.size()*maxPoints);
+        motion=writable(layout->hair.guides.size()*maxPoints*48ull);
         contacts=writable(eventCount*sizeof(UINT));
         D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,stampCount*3,0};
         if(SUCCEEDED(q->GetTimestampFrequency(&freq))&&freq)dev->CreateQueryHeap(&query,IID_PPV_ARGS(&timestamps));
@@ -323,11 +334,13 @@ struct Hair02DX {
         }
         f.pose=pose;f.style=samples[slot].length;f.weather=samples[slot].weather;
         f.steps=unsigned(data.extent.z>0&&data.fabric.y!=0);
-        f.skin=data.bases.w;f.hair=data.counts.z*points;
+        f.skin=data.bases.w;f.nodes=data.groom.z;f.hair=data.counts.z*f.nodes;
+        f.hairReset|=data.groom.y!=0||data.groom.z!=data.groom.w;
+        f.trace.index=Hair02::YTrace::trackedAt(f.nodes);
         f.cloth=data.fabric.y;f.split=data.fabric.z;
         if(!observers)observers=makeObservers();
         c.pipelines=observers;
-        f.trace.resize=data.hairLengthRatio!=1;
+        f.trace.resize=data.hairLengthRatio!=1||data.groom.z!=data.groom.w;
         f.trace.jump=data.clothTree.w!=0;
         auto bytes=f.trace.scratchBytes(f.cloth,data.clothTree.y);
         if(!c.scratch||c.scratch->GetDesc().Width<bytes)
@@ -384,9 +397,9 @@ struct Hair02DX {
             f.hairCloth=hits[8];f.clothHand=hits[10];f.pairs=hits[11];f.repaired=hits[15];
         }
         if(log){
-            auto& c=layout->hair.counts[s.level];
+            unsigned roots=layout->hair.drawCount(s.level);
             std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u draw_ms=%.4f total_ms=%.4f\r\n",
-                s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,"none",
+                s.level,roots,layout->hair.guides.size(),s.nodes,s.length,s.weather,"none",
                 hits[12],hits[13],hits[14],
                 hits[0],hits[1],hits[8],hits[2],hits[3],hits[4],hits[9],hits[10],hits[11],
                 1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),1000.*std::bit_cast<float>(hits[7]),
@@ -427,7 +440,9 @@ struct Hair02DX {
             auto u=xr.input.sceneUnitsPerMeter;
             XMStoreFloat4x4(&data.glove[i],XMMatrixScaling(u,u,u)*Matrix(*xr.glovePoses[i]));
         }
-        const unsigned level=Hair02::density.load(),style=Hair02::lengthMode.load();
+        const unsigned level=Hair02::density.load(),gauge=Hair02::gauge.load();
+        const int notch=Hair02::lengthMode.load();
+        const unsigned style=unsigned(notch+layout->hair.cutRange());
         const unsigned weather=unsigned(Hair02::wind.load())+2u*unsigned(Hair02::rain.load());
         const bool firstSample=!frameClock.previous;
         const double dt=frameClock.advance(xr.input.frameId,xr.fixedStepSeconds());
@@ -445,7 +460,11 @@ struct Hair02DX {
         data.ground={pad.y+pad.height*.5f,street.y+street.height*.5f,street.width*.5f,street.depth*.5f};
         data.extent={float(c.dimensions.x),float(c.dimensions.y),float(dt),float(layout->hair.rim[0].y)};
         data.first.w=parts;
-        data.config={unsigned(restart),previousParts,1u<<(29u+level),weather};
+        data.config={unsigned(restart),previousParts,1u<<(28u+std::clamp(level,1u,3u)),weather};
+        data.fabric.x=level;
+        data.fabric.w=unsigned(level!=previousLevel||gauge!=previousGauge);
+        data.padding=float(Hair02::Scalp::gauges[gauge])/Hair02::Scalp::gauges[Hair02::Scalp::normalGauge];
+        if(dt>0||restart){previousLevel=level;previousGauge=gauge;}
         data.counts={leafCount,numTriangles,unsigned(layout->hair.guides.size()),unsigned(layout->hair.roots.size())};
         auto& hair=layout->hair;
         data.landmarks={hair.left,hair.right,hair.front,hair.rear};
@@ -454,14 +473,16 @@ struct Hair02DX {
         data.earLo={float(hair.earMin.x),float(hair.earMin.y),float(hair.earMin.z),
                     std::max(Hair02::Scalp::lowerEarTravel,Hair02::Scalp::upperEarTravel)};
         data.earHi={float(hair.earMax.x),float(hair.earMax.y),float(hair.earMax.z),0};
-        const float span=float(layout->hair.rim[0].y-layout->hair.tip);
         const float crown=float(layout->hair.rim[Hair02::Scalp::ring/2].y-layout->hair.tip);
         data.translation.w=std::sqrt(2.f*9.81f*crown);
-        data.physics={style==0?1.f-span/crown:style==2?1.f+span/crown:1.f,9.81f,1300.f,4.0e9f};
+        data.physics={float(hair.cut(notch)/hair.reference()),9.81f,1300.f,4.0e9f};
         // A length change only resamples hair.
         if(!restart&&dt==0)data.physics.x=appliedLength;
         unsigned selected=restart||dt>0?Hair02::hairstyle.load():fittedStyle;
-        data.groom={selected,unsigned(selected!=fittedStyle||restart),points,points};
+        unsigned before=grid;
+        if(dt>0||restart)grid=Hair02::resolution.load();
+        data.groom={selected,unsigned(selected!=fittedStyle||restart),
+                    Hair02::Scalp::grids[grid],Hair02::Scalp::grids[restart?grid:before]};
         fittedStyle=selected;
         data.hairLengthRatio=restart?1.f:data.physics.x/appliedLength;
         data.chestOmega=layout->chestOmega;
@@ -471,7 +492,7 @@ struct Hair02DX {
         appliedLength=data.physics.x;
         previousParts=parts;
         copy(uniforms[slot].Get(),&data,sizeof data);
-        samples[slot]={true,level,weather,style};
+        samples[slot]={true,level,weather,style,data.groom.z};
         if(recording)startCapture(slot,xr,data,pose);
         current=data;
         return true;
@@ -528,7 +549,7 @@ struct Hair02DX {
                 auto& c=capture[slot];
                 c.frame.trace.passes.push_back({name,layer,pass});
                 const auto& t=*c.pipelines;
-                if(p.Get()==finishHair.Get())return launch(t.finish,count,layer,pass);
+                if(p.Get()==finishHair[grid].Get())return launch(t.finish[grid],count,layer,pass);
             }
             launch(p,count,layer,pass);
         };
@@ -567,20 +588,20 @@ struct Hair02DX {
         stamp(l,slot,1);
         stamp(l,slot,2);
         const bool fibreContact=data.extent.z>0&&!data.config.x;
-        if(fibreContact)dispatch("FibreContacts",fibres,(data.counts.z*points+63)/64);
+        if(fibreContact)dispatch("FibreContacts",fibres,(data.counts.z*data.groom.z+63)/64);
         if constexpr(Y)if(fibreContact)observe(guidePredict);
         if(fibreContact)order(l,nullptr);
         stamp(l,slot,3);
         stamp(l,slot,4);
-        dispatch("HairSolve",solve,data.counts.z);
+        dispatch("HairSolve",solve[grid],data.counts.z);
         if constexpr(Y)observe(guideSolve);
         order(l,nullptr);
         stamp(l,slot,5);
         if(data.extent.z>0||data.config.x){
-            dispatch("HairProject",project,(data.counts.z*points+63)/64);
+            dispatch("HairProject",project,(data.counts.z*data.groom.z+63)/64);
             if constexpr(Y)observe(guideProject);
             order(l,nullptr);
-            dispatch("HairFinish",finishHair,data.counts.z);
+            dispatch("HairFinish",finishHair[grid],data.counts.z);
             if constexpr(Y){
                 observe(guideFinish);
             }

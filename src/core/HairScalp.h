@@ -22,6 +22,22 @@ struct Root {
 static_assert(sizeof(Root)==32);
 struct Scalp {
     static constexpr unsigned pointsPerGuide=38;
+    // The existing cull group has 64 lanes, one per node. Also offer
+    // the midpoint between the original resolution and that capacity.
+    static constexpr unsigned grids[]={pointsPerGuide,(pointsPerGuide+64)/2,64};
+    static constexpr double cutStep=.05;
+    double reference()const{return rim[ring/2].y-tip;}
+    double span()const{return rim[0].y-tip;}
+    int cutRange()const{return int(std::ceil(span()/cutStep));}
+    double cut(int notch)const{return reference()+std::clamp(notch*cutStep,-span(),span());}
+    static constexpr unsigned gauges[]={60,65,70,75,80,85};
+    static constexpr unsigned normalGauge=4;
+    unsigned sparse=0;
+    unsigned drawCount(unsigned level)const{
+        if(!level)return sparse;
+        if(level==4)return unsigned(roots.size());
+        auto& c=counts[level-1];return c[0]+c[1]+c[2]+c[3];
+    }
     static constexpr unsigned ring=112, start=31*ring;
     std::array<V,ring> rim{};
     std::array<double,ring+1> angles{};
@@ -282,6 +298,7 @@ struct Scalp {
         // Away from these bands, sample one regional density increment
         // with Halton's next independent prime base.
         physicalRoots=unsigned(roots.size());
+        std::vector<Root> dense;
         std::vector<unsigned> original(guides.size()),added(guides.size());
         for(unsigned i=0;i<physicalRoots;i++){
             const Root source=roots[i];
@@ -290,12 +307,18 @@ struct Scalp {
             Root r=fill[i].root;
             V q=position(r);
             double ds=guides[g].drop/(pointsPerGuide-1);
-            if(std::abs(q.x-part)>ds&&distance(q)>ds&&
-               radical(i+1,5)*sites[z].mean>=sites[z].sd)continue;
+            bool extended=std::abs(q.x-part)>ds&&distance(q)>ds&&
+                          radical(i+1,5)*sites[z].mean>=sites[z].sd;
             // Never widen a contact envelope or couple the two sides of
             // a brushed part. Each added root inherits an active guide.
             if((q.x<part)!=(centers[g].x<part)||norm(q-centers[g])>reach[g])continue;
             if(r.u==source.u&&r.w==source.w)continue;
+            if(extended){
+                // A zero density mask is the new maximum's suffix.
+                r.guide=g;
+                dense.push_back(r);
+                continue;
+            }
             r.guide=source.guide;
             roots.push_back(r);
             ++added[g];
@@ -307,7 +330,14 @@ struct Scalp {
         std::vector<float> width(guides.size());
         for(unsigned g=0;g<guides.size();g++)
             width[g]=guides[g].diameter*std::sqrt(float(original[g])/(original[g]+added[g]));
-        for(auto& r:roots)r.diameter=width[r.guide&0x1fffffffu];
+        roots.insert(roots.end(),dense.begin(),dense.end());
+        std::vector<unsigned> small(guides.size());
+        for(auto& r:roots){
+            unsigned g=r.guide&0x1fffffffu;
+            r.diameter=width[g];
+            if(r.guide&(1u<<29))++small[g];
+        }
+        for(auto n:small)sparse+=(n+1)/2;
         // Rest neighbours only. Contact additionally requires the moving
         // sections of the two bundles to overlap in the current frame.
         adjacent.resize(guides.size());

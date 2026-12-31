@@ -32,7 +32,7 @@ struct Piece {
 struct PassTrace {
     struct Pass {const char* name;unsigned layer,part,guide=guideStart;};
     std::vector<Pass> passes;
-    unsigned groups{};
+    unsigned groups{},index=trackedNode;
     bool seams{},resize{},jump{};
     std::array<GuideSample,guideCount> guide{};
     std::vector<std::array<Piece,2>> pieces;
@@ -78,9 +78,9 @@ struct PassTrace {
            <<"Les chronos des passes incluent les sondes actives. copie_GPU comprend la reduction et le transfert final.\n";
     }
     void writeGuide(std::ostream& out,unsigned count,bool reset,double dt)const{
-        bool available=trackedNode<count;
+        bool available=index<count;
         unsigned at=reset?guideCount:guideStart;
-        out<<"ordre_"<<trackedNode<<"=";
+        out<<"ordre_"<<index<<"=";
         for(auto& p:passes){
             if(p.guide!=guideStart)at=p.guide;
             out<<p.name;
@@ -90,7 +90,7 @@ struct PassTrace {
             out<<' ';
         }
         out<<"\n";
-        if(!available){out<<"noeud="<<trackedNode<<" hors_plage\n";return;}
+        if(!available){out<<"noeud="<<index<<" hors_plage\n";return;}
         auto xyz=[&](float3 v){out<<v.x<<','<<v.y<<','<<v.z;};
         auto diff=[](float3 a,float3 b){return float3{a.x-b.x,a.y-b.y,a.z-b.z};};
         float3 prev{};
@@ -100,7 +100,7 @@ struct PassTrace {
             bool pred=stage==guidePredict;
             bool solving=(stage==guideSolve||stage==guideProject)&&(dt>0||reset)&&!h.asleep;
             auto p=pred?h.prediction:h.p;
-            out<<"noeud="<<trackedNode<<" @"<<stage<<" apres="<<name<<" p=";xyz(p);
+            out<<"noeud="<<index<<" @"<<stage<<" apres="<<name<<" p=";xyz(p);
             if(valid){out<<" dp=";xyz(diff(p,prev));}
             else out<<" dp=NA";
             if(stage>=guidePredict&&dt>0&&!reset&&!resize&&!guide[guideSolve].asleep){

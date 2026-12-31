@@ -70,7 +70,7 @@ struct LaraTelemetry {
         XYZ head{},hands[2]{},origin{};
         bool tracked[2]{},focused{};
         unsigned look{},pose{},style{},weather{},steps{};
-        unsigned skin{},hair{},cloth{},split{};
+        unsigned skin{},hair{},cloth{},split{},nodes=Scalp::pointsPerGuide;
         double surfaceMs{},clothMs{},balanceMs{},hairMs{},finishMs{},drawMs{},copyMs{};
         unsigned hairCloth{},clothHand{},pairs{},repaired{};
         bool timed=false,dressing=false,hairReset=false;
@@ -127,10 +127,10 @@ struct LaraTelemetry {
         for(unsigned part=0;part<3;part++)
             for(unsigned i=0;i<sizes[part];i++)
                 add(RegionId(part),i,skinOffset,last&&(part!=Legs||last->pose==frame.pose));
-        constexpr unsigned nodes=Scalp::pointsPerGuide;
+        unsigned nodes=frame.nodes;
         for(unsigned i=0;i<frame.hair;i++){
             unsigned j=i%nodes;
-            add(j==0?Roots:j==nodes-1?Tips:Lengths,i,0,last&&!frame.hairReset&&last->style==frame.style);
+            add(j==0?Roots:j==nodes-1?Tips:Lengths,i,0,last&&!frame.hairReset&&last->style==frame.style&&last->nodes==nodes);
         }
         const size_t first=index;
         for(unsigned i=0;i<frame.cloth;i++)
@@ -212,7 +212,7 @@ struct LaraTelemetry {
            <<"Par groupe : point fixe suivi (premier indice), mouvement de tous les points depuis l'image precedente, "
              "puis point au plus grand deplacement. mobiles = XYZ changes, sans seuil.\n"
            <<"Indices locaux au bloc de peau, globaux dans la tenue ou dans les guides (guide * "
-           <<Scalp::pointsPerGuide<<" + noeud). NA = pas de comparaison ou mesure indisponible.\n"
+           <<"nodes + noeud). NA = pas de comparaison ou mesure indisponible.\n"
            <<std::fixed<<std::setprecision(6);
         YTrace::PassTrace::legend(out,Scalp::pointsPerGuide);
         if(frames.empty())return;
@@ -225,7 +225,7 @@ struct LaraTelemetry {
             out<<"\nimage="<<f.id<<" t="<<(f.time-frames.front().time)*1000
                <<" intervalle="<<(f.time-previousTime)*1000<<" focus="<<f.focused
                <<" tenue="<<(f.look?looks[f.look-1].id:"aucune")<<" pose="<<f.pose
-               <<" longueur="<<f.style<<" vent="<<(f.weather&1)<<" pluie="<<(f.weather>>1)
+               <<" nodes="<<f.nodes<<" longueur="<<f.style<<" vent="<<(f.weather&1)<<" pluie="<<(f.weather>>1)
                <<" sous_pas="<<f.steps<<" casque_Hz="<<f.headsetHz<<" pas_ms="<<f.stepMs
                <<" simulation_ms="<<simulationMs<<" enfilage="<<f.dressing<<" reset_cheveux="<<f.hairReset
                <<" lecture_CPU="<<f.readMs;

@@ -104,7 +104,7 @@ int main(int argc,char** argv){
         }
     }
     for(auto& r:hair.roots){
-        if((r.guide>>29)!=4&&(r.guide>>29)!=6&&(r.guide>>29)!=7)return 4;
+        if((r.guide>>29)!=0&&(r.guide>>29)!=4&&(r.guide>>29)!=6&&(r.guide>>29)!=7)return 4;
         if(r.u<0||r.w<0||r.u+r.w>1||r.drop<=0||(r.guide&0x1fffffffu)>=hair.guides.size())return 2;
         for(int k=0;k<3;k++)if(r.guide&(1u<<(29+k)))totals[k]++;
         low=std::min(low,double(r.drop));high=std::max(high,double(r.drop));

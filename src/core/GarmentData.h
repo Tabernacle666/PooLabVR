@@ -69,20 +69,24 @@ inline std::vector<Patch> makePatches(const Layout& avatar){
 }
 inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
     std::vector<std::array<unsigned,4>> counts(scalp.guides.size());
-    for(auto& r:scalp.roots)for(unsigned i=0;i<3;i++)
-        counts[r.guide&0x1fffffff][i]+=(r.guide>>(29+i))&1;
+    std::vector<unsigned> capacity(counts.size());
+    for(auto& r:scalp.roots){
+        unsigned g=r.guide&0x1fffffff;
+        ++capacity[g];
+        for(unsigned i=0;i<3;i++)counts[g][i]+=(r.guide>>(29+i))&1;
+    }
     unsigned start=0;
-    for(auto& c:counts){c[3]=start;start+=c[2];}
+    for(unsigned g=0;g<counts.size();g++){counts[g][3]=start;start+=capacity[g];}
     // The first n entries are headers. Store a permutation of the immutable
     // root IDs after them. Each density is a prefix of its guide's list.
     auto cursor=counts;
     counts.resize(counts.size()+scalp.roots.size());
-    for(unsigned mask:{7u,6u,4u})for(unsigned i=0;i<scalp.roots.size();i++){
+    for(unsigned mask:{7u,6u,4u,0u})for(unsigned i=0;i<scalp.roots.size();i++){
         unsigned tag=scalp.roots[i].guide;
         if((tag>>29)==mask)counts[cursor.size()+cursor[tag&0x1fffffff][3]++][0]=i;
     }
     for(unsigned i=0;i<cursor.size();i++)
-        if(cursor[i][3]!=counts[i][3]+counts[i][2])throw std::runtime_error("Non-nested hair density");
+        if(cursor[i][3]!=counts[i][3]+capacity[i])throw std::runtime_error("Non-nested hair density");
     // Preserve the draw ranges immediately after the permutation. Solver
     // headers count only the original population, including in Y captures.
     std::copy_n(counts.begin(),cursor.size(),cursor.begin());
@@ -95,7 +99,7 @@ inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
     size_t base=counts.size();
     counts.resize(base+scalp.adjacent.size());
     for(size_t i=0;i<scalp.adjacent.size();i++){
-        counts[base+i]={unsigned(counts.size()),unsigned(scalp.adjacent[i].size()),0,0};
+        counts[base+i]={unsigned(counts.size()),unsigned(scalp.adjacent[i].size()),capacity[i],0};
         for(auto other:scalp.adjacent[i])counts.push_back({other,0,0,0});
     }
     return counts;

@@ -7,6 +7,13 @@ struct float3 {float x,y,z;};
 struct float4 {float x,y,z,w;};
 #endif
 static const uint trackedNode=30479;
+#ifdef __cplusplus
+inline
+#endif
+uint trackedAt(uint nodes){
+    // Follow the same guide and nearest material fraction at each resolution.
+    return (trackedNode/38)*nodes+((trackedNode%38)*(nodes-1)+37/2)/37;
+}
 static const uint initial=0,gravityStep=1,warmStep=2,tilesStep=3,seamsStep=4,contactStep=5,liftStep=6,
     damageStep=7,foldImpulse=8,hairImpulse=9,trialStep=10,reverseSeams=11,reverseTiles=12,
     baseStep=13,driveStep=14,coupledStep=15,yarnStep=16,acceptedStep=17,stageCount=18;

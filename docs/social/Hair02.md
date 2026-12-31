@@ -10,8 +10,9 @@ Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de 
 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
-| Cheveux | Trois densités, mêmes 878 guides | Court, référence ou long. La coupe conserve la direction brossée |
+| Cheveux | Cinq densités, mêmes 878 guides | Longueur par pas de 5 cm |
 | Attache et souffle | Libre, classique, cyber | Silence et dix profils audio. **Profil 2 au départ** |
+| Fibre | Segment plus court à gauche, plus long à droite | Diamètre nominal en micromètres |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -78,6 +79,16 @@ La réponse verticale isolée du saut reste dans le calcul hors jeu. Le champ de
 | 90 Hz | 33,837 cm | 41,12 mm | 0,294 m/s |
 | 120 Hz | 33,840 cm | 41,20 mm | 0,295 m/s |
 
+## Réglages de la fibre en direct
+
+La longueur affichée correspond à la référence front–pointe. Les 17 positions gardent les deux extrémités historiques et la coupe initiale de 50,56 cm. Le pas est de 5 cm depuis cette coupe. Les deux derniers pas sont raccourcis à 3,70 cm pour atteindre exactement 11,87 et 89,26 cm. Les différences de longueur entre les racines restent proportionnelles.
+
+Au choix, 37, 50 ou 63 segments pour la même longueur. La première résolution est celle du projet, la dernière occupe les 64 fils du groupe de sélection avec la racine, la deuxième est le milieu des deux. La page Fibre indique le pas de référence en mm. Les variantes sont compilées à l’avance. FibreContacts lit l’ancien espacement et écrit les nouvelles positions ainsi que le départ brossé avant tout réemploi du tampon. Le suivi Y reste sur le même guide et choisit le nœud le plus proche de sa fraction de longueur. Le coût des résolutions fines reste à établir en jeu.
+
+Le calibre nominal de 80 µm conserve les diamètres régionaux d’origine. Les positions de 60 à 85 µm utilisent la graduation de 5 µm encadrant les profils mesurés de 59,8 à 81,2 µm, avec une position au-dessus du calibre d’origine. Le rapport au calibre initial agit sur la masse, la flexion, le contact, la traînée et le dessin. Le partage des sections entre les fibres de dessin reste en vigueur.
+
+Les trois densités initiales conservent leur population et leurs identifiants. L’extrémité basse dessine une racine sur deux de la population basse de chaque guide. L’extrémité haute utilise tous les emplacements supplémentaires admissibles dans le rayon du guide. Ces deux extrêmes étendent le dessin avec les charges physiques du niveau voisin.
+
 ## Attaches de coiffure
 
 Les deux [barrettes obliques](https://i.pinimg.com/736x/da/fe/a0/dafea0ee8d6a3a2f294cfa2cdcc1080c.jpg) reprennent la position de la barrette visible et son reflet de l’autre côté, qui est une hypothèse. Les 19 épingles [en éventail](https://www.jessicabader.de/?itemId=0in5ro7n25hepbvxejbk5i6xcme2wf) reprennent un côté du portrait de Jessica Bader. Les tracés sont relevés sur des profils 2D, recalés sur le sommet et le centre de l’oreille. La profondeur prend appui sur les plans crâniens de Lara. La marge correspond au rayon maximal d’un faisceau. La monture et les couleurs sont une interprétation des photos.
@@ -119,12 +130,12 @@ Le principe de produire plusieurs fibres à partir d’un guide est apparenté a
 | Calcul | Valeur ou règle | Justification et limite |
 |---|---|---|
 | Racines | Arrondi cumulatif des surfaces par région. Séquence de Halton en bases 2 et 3 convertie en coordonnées barycentriques par racine carrée | Densité par aire réelle, échantillons stables entre essais. Les deux premières bases premières donnent les deux coordonnées de surface. Répartition de fibres individuelles sans modéliser les bouquets folliculaires. |
-| Guides | 878 | Rayon limité à un demi-segment au repos, même diamètre et même côté de la raie. Les trois densités partagent ces guides. Convergence visuelle et coût à mesurer. |
-| Discrétisation | 38 points, 37 segments par guide, 33 364 points simulés | Même résolution longitudinale que tools/social/hair17.py et style17.py pour la coiffure de référence. Un groupe par guide. Les passes de boîtes GPU reprennent les 64 fils de DeformMain, sans limite sur la population. |
+| Guides | 878 | Rayon limité à un demi-segment au repos, même diamètre et même côté de la raie. Les cinq densités partagent ces guides. Convergence visuelle et coût à mesurer. |
+| Discrétisation | Par défaut 38 points, 37 segments par guide, 33 364 points simulés | Même résolution longitudinale que tools/social/hair17.py et style17.py pour la coiffure de référence. Un groupe par guide. Les passes de boîtes GPU reprennent les 64 fils de DeformMain, sans limite sur la population. |
 | Longueur libre | 38,73 à 55,78 cm en mode central | Distance verticale de chaque ancrage à la pointe de la tresse fournie. Cette approximation de longueur ne tient pas compte de son enroulement. Les variantes ajoutent ou retranchent la proportion de longueur comprise entre nuque et pointe, rapportée à la hauteur front-pointe. |
 | Pose initiale | Raie centrale, peigne vers le côté et l'arrière, puis chute derrière les épaules | Proposition artistique. Le rayon de courbure initial vient de la demi-largeur du cuir chevelu. Les repères sont issus de la peau animée. La courbe initiale ne sert jamais de collision ou de rappel élastique. |
 | Gravité, masse volumique et module | 9,81 m/s², 1 300 kg/m³ et 4 GPa | Même gravité que LaraPhysics.h. Ordres de grandeur du [modèle de Goldstein et coll.](https://arxiv.org/abs/1204.0371) pour des fibres humaines. La section circulaire est une approximation. |
-| [XPBD](https://mmacklin.com/xpbd.pdf) | Un pas par image active à la fréquence de la session. Le maximum reste de 19 balayages. Chaque guide arrête les balayages lorsque tous ses points se déplacent d’au plus un rayon de fibre au cours du balayage. | Bloc tridiagonal de longueur par réduction cyclique parallèle et trois couleurs de flexion. Compliance déduite de EA et EI. |
+| [XPBD](https://mmacklin.com/xpbd.pdf) | Un pas par image active à la fréquence de la session. Le nombre de balayages possibles suit la moitié du nombre de points, arrondie au supérieur, soit 19 par défaut. Chaque guide arrête les balayages lorsque tous ses points se déplacent d’au plus un rayon de fibre au cours du balayage. | Bloc tridiagonal de longueur par réduction cyclique parallèle et trois couleurs de flexion. Compliance déduite de EA et EI. |
 | Inertie | Le follicule suit le crâne. Le premier segment retient aussi la direction donnée par la brosse. | Intégration dans le monde, contacts inclus dans les balayages. La réparation d’un chevauchement ne crée pas de vitesse de rebond. |
 | Frottement | 0,14 et 0,23 selon le sens du glissement | [Bhushan, figure 5.1a](https://ndl.ethernet.edu.et/bitstream/123456789/54670/1/2.pdf#page=102), cheveux vierges contre film de polyuréthane. Substitut expérimental pour les surfaces du banc. À chaque balayage, la correction tangentielle cumulée est bornée par le coefficient multiplié par la réaction normale cumulée. Le déplacement se mesure par rapport à la surface mobile. Les deux multiplicateurs repartent de zéro à chaque image. Le point matériel d’adhérence persiste sous charge. Voir le [traitement des contacts XPBD](https://matthias-research.github.io/pages/publications/PBDBodies.pdf#page=7). |
 | Vent | Air standard 1,225 kg/m³. Traînée quadratique par largeur projetée avec coefficient unitaire | Le calcul utilise la vitesse relative perpendiculaire au segment. Pour N fibres, le diamètre du cylindre de même section vaut d √N et la masse est multipliée par N. Cette approximation du faisceau compact ignore sa porosité et la traînée axiale. Le banc impose un flux vers +Z équivalent à la vitesse de chute sur la hauteur front-pointe, environ 3,15 m/s. Le déplacement réel contribue via la vitesse relative. Ce mode ne pilote aucune moto. |
