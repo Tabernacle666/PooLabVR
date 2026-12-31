@@ -337,7 +337,6 @@ struct Walk {
                 for(int j=end;j<=baseJoint+2;j++)d[j]=at(shift)*d[j];
             }
         }
-        for(int k=16;k<21;k++)d[k]=d[k==16?3:k-1]*turn(k,{0,0,1},.028f*weight*std::sin(6.2831853f*stride-.48f*(k-16)));
         return leap.body; // vertical input for offline calibration
     }
 };

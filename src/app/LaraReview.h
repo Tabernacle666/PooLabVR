@@ -22,10 +22,9 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     Walk::beginSkin();
     auto hair=std::make_shared<Hair02::Layout>();
-    for(int i=0;i<16;i++)hair->mass+=segmentMass[i]; // exclude the old braid
+    for(float mass:segmentMass)hair->mass+=mass;
     hair->chestOmega=Jump::Chest::omega;
     Hair02::dismiss();
-    Hair02::density=1;
     std::ifstream file(path,std::ios::binary);
     auto read=[&](void* p,size_t bytes){
         if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara17.bin");
@@ -37,8 +36,12 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     std::ifstream rig(rigFile,std::ios::binary);
     auto take=[&](void* data,size_t n){check(bool(rig.read(static_cast<char*>(data),std::streamsize(n))));};
     uint32_t magic;take(&magic,4);check(magic==0x41373152u);
-    for(auto& row:anchors)for(auto& a:row){
-        float v[3];take(v,sizeof(v));a=metric*Vec(v[0],v[1],v[2]);
+    for(auto& row:anchors){
+        for(auto& a:row){
+            float v[3];take(v,sizeof(v));a=metric*Vec(v[0],v[1],v[2]);
+        }
+        rig.seekg(std::streamoff(rigBones-countBones)*3*sizeof(float),std::ios::cur);
+        check(bool(rig));
     }
     check(s.nodes.empty()&&s.bones.empty());
     auto extend=[&](unsigned count){
@@ -69,12 +72,17 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         uint8_t color[4];read(color,4);
         const auto nv=word(),ni=word();
         check(nv && nv<=65535 && ni && ni<=600000 && ni%3==0);
-        // Skip the embedded skinned outfits in both streams before allocating
-        // mesh, material or skin data. All wearable layers now come from XPD4.
-        if(kit){
+        // The old groom and the baked outfits are embedded in both streams.
+        // Seek past their payloads before decoding indices, skin or materials.
+        const auto rgb=(unsigned(color[0])<<16)|(unsigned(color[1])<<8)|color[2];
+        const bool retired=!group&&(
+            (rgb==0x301911&&(nv==28226||nv==52480||nv==54388||nv==5040))||
+            (rgb==0x1d100e&&(nv==13504||nv==376||nv==1216))||
+            (rgb==0x532e1d&&(nv==8928||nv==8736))||nv==34428);
+        if(kit||retired){
             uint32_t count;take(&count,4);check(count==nv);
-            rig.ignore(std::streamsize(nv)*8);
-            file.ignore(std::streamsize(ni)*2+std::streamsize(nv)*9*(group==1?9:1));
+            rig.seekg(std::streamoff(nv)*8,std::ios::cur);
+            file.seekg(std::streamoff(ni)*2+std::streamoff(nv)*9*(group==1?9:1),std::ios::cur);
             check(bool(file)&&bool(rig));
             continue;
         }
@@ -97,49 +105,29 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             v.weights={w[4]/sum,w[5]/sum,w[6]/sum,w[7]/sum};
         }
         const auto first=m.vertices.size();
-        const auto rgb=(unsigned(color[0])<<16)|(unsigned(color[1])<<8)|color[2];
-        bool retired=false;
-        if(!group){
-            retired=(rgb==0x301911&&(nv==28226||nv==52480||nv==54388||nv==5040))||
-                    (rgb==0x1d100e&&(nv==13504||nv==376||nv==1216))||
-                    (rgb==0x532e1d&&(nv==8928||nv==8736))||nv==34428;
-        }
         const unsigned boneStart=group==3?unsigned(channels):0u;
         s.materials.push_back(material);s.materialNames.emplace_back("Social / Lara 09");
         std::vector<unsigned char> data(nv*9);
         const unsigned samples=group==1?9u:group==2?21u:1u;
-        if(retired)parts.pop_back();
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
-            if(!j&&((retired&&(nv==28226||nv==54388))||rgb==0xb87956)){
+            if(!j&&group<3&&rgb==0xb87956){
                 std::vector<Hair02::V> points(nv);
                 for(unsigned k=0;k<nv;k++){
                     int16_t v[3];std::memcpy(v,data.data()+9*k,6);
                     points[k]={v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f};
                 }
-                if(retired){
-                    if(nv==28226)hair->hair.crown(points);
-                    else hair->hair.tip=std::min_element(points.begin(),points.end(),
-                        [](auto a,auto b){return a.y<b.y;})->y;
-                }else if(group<3){
-                    hair->body[group]={uint32_t(m.ranges.size()),samples};
-                    hair->add(group,points,idx);
-                    // Feet and palms are mirrored. Retain one side in joint space.
-                    if(group<2)for(unsigned k=0;k<nv;++k){
-                        const auto& w=skin[k].weights;
-                        const auto& joints=skin[k].joints;
-                        if(w.x<std::max({w.y,w.z,w.w}))continue;
-                        float thigh=joints.x==4?w.x:joints.y==4?w.y:joints.z==4?w.z:joints.w==4?w.w:0.f;
-                        auto v=points[k];
-                        Walk::sampleSkin({float(v.x),float(v.y),float(v.z)},joints.x,thigh);
-                    }
-                    if(!group){
-                        hair->hair.measure(points,idx,uint32_t(first));
-                        hair->hair.populate(points,uint32_t(first));
-                    }
+                hair->body[group]={uint32_t(m.ranges.size()),samples};
+                hair->add(group,points,idx);
+                // Feet and palms are mirrored. Retain one side in joint space.
+                if(group<2)for(unsigned k=0;k<nv;++k){
+                    const auto& w=skin[k].weights;
+                    const auto& joints=skin[k].joints;
+                    if(w.x<std::max({w.y,w.z,w.w}))continue;
+                    float thigh=joints.x==4?w.x:joints.y==4?w.y:joints.z==4?w.z:joints.w==4?w.w:0.f;
+                    auto v=points[k];
+                    Walk::sampleSkin({float(v.x),float(v.y),float(v.z)},joints.x,thigh);
                 }
-            }
-            if(!j&&!retired&&group<3&&rgb==0xb87956){
                 auto& sites=hair->chest[group];
                 for(unsigned k=0;k<nv;k++){
                     const auto& w=skin[k].weights;
@@ -151,16 +139,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     sites.push_back({k,x*metric/16000.f,influence});
                 }
             }
-            // Include the eye meshes as well as the skin. Ignore the inside
-            // of the mouth, old hairstyles, and clothing when enclosing the head.
-            if(!j&&(rgb==0xe0dad0||((group==0||group==2)&&rgb==0xb87956))){
-                for(unsigned k=0;k<nv;k++){
-                    if(rgb!=0xe0dad0&&skin[k].joints.x!=3)continue;
-                    int16_t v[3];std::memcpy(v,data.data()+9*k,6);
-                    hair->hair.headPoints.push_back({v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f});
-                }
-            }
-            if(retired)continue;
             MeshRange r{};
             r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
             r.firstMeshlet=uint32_t(m.meshlets.size());
@@ -288,8 +266,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     check(rig.peek()==std::char_traits<char>::eof());
     check(!parts.empty());m.skin.resize(m.vertices.size());
     for(auto region:hair->body)check(region.variants>0);
-    check(!hair->hair.guides.empty());
-    hair->hair.buildHead();
     Hair02::model=std::move(hair);
 }
 
@@ -343,8 +319,6 @@ struct Controls {
     Pinch pinch[2];
     Vec stretch[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
     float jaw=0,eyeTouch=-2.f;
-    Vec lockOffset[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}},lockSpeed[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}},previousHead{0,0,0};
-    bool hadHead=false;
     BreathSound sound;
     float cycle=0,duration=4.65f,swallowAt=6.f,strength=.85f;
     float yaw[2]{},pitch[2]{};
@@ -363,7 +337,6 @@ struct Controls {
         using Hair02::Page;
         unsigned h=0,v=0;
         switch(page){
-        case Page::Hair:h=Hair02::density.load();v=Hair02::lengthMode.load();break;
         case Page::Style:h=look;v=sound.profile;break;
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
@@ -386,10 +359,6 @@ struct Controls {
         if(e.wind)Hair02::wind=!Hair02::wind.load();
         if(e.rain)Hair02::rain=!Hair02::rain.load();
         if(e.lr||e.ud)switch(e.page){
-        case Page::Hair:
-            if(e.lr)Hair02::density=LaraPad::cycle(Hair02::density.load(),e.lr,3);
-            if(e.ud)Hair02::lengthMode=LaraPad::cycle(Hair02::lengthMode.load(),e.ud,3);
-            break;
         case Page::Style:
             look=unsigned(LaraPad::cycle(int(look),e.lr,int(std::size(Hair02::looks))));
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
@@ -480,7 +449,6 @@ struct Controls {
             const Vec pivot=root+anchors[pose][2];
             Tr nod=at(pivot)*Tr(btQuaternion(Vec(1,0,0),.014f*(breath-.5f)))*at(-pivot);
             delta[2]=delta[3]=nod;
-            for(int i=16;i<21;i++)delta[i]=nod;
         }
         for(int i=0;i<countBones;i++)lastBody[i]=delta[i];
         const Vec viewer(input.head.p.x,input.head.p.y,input.head.p.z);
@@ -511,10 +479,6 @@ struct Controls {
             float bend=delta[child].getRotation().angleShortestPath(delta[parent[child]].getRotation());
             if(k>=2)bend+=.18f*pose;
             delta[34+k]=delta[child]*at({0,0,(k<2?.002f:-.0025f)*std::min(1.f,bend)});
-        }
-        if(!puppet&&!walking)for(int k=16;k<21;k++){
-            float lag=t*2.14f-.37f*(k-16);
-            delta[k]=delta[3]*at({.0013f*(k-15)*std::sin(lag),0,.00065f*(k-15)*std::cos(lag)});
         }
         if(t>blinkAt+.205f)blinkAt=t+1.25f+random01()*4.7f;
         if(t>browAt+.76f){browAt=t+2.f+random01()*6.f;browMotion=(random01()-.33f)*.004f;}
@@ -564,27 +528,12 @@ struct Controls {
         }
         Vec hinge=root+metric*Vec(0,1.66f,-.057f);
         delta[42]=delta[3]*at(hinge)*Tr(btQuaternion(Vec(1,0,0),-(!mouth&&!inhale?.013f*flow:0.f)))*at(-hinge);
-        // The old panel channels are unused in the packed body rig.
-        for(int i=45;i<249;i++)delta[i].setIdentity();
-        const Vec head=delta[3]*(root+anchors[pose][3]);
-        Vec move=hadHead?head-previousHead:Vec(0,0,0);
-        previousHead=head;hadHead=true;
-        for(int k=0;k<6;k++){
-            const float h=input.focused?float(dt):0.f;
-            if(h>0){
-                if(move.length2()<.01f)lockOffset[k]-=move*(.52f+.12f*(k%3));
-                else lockOffset[k].setZero();
-                Vec gravity=Vec(0,-1,0)-delta[3].getBasis()*Vec(0,-1,0);
-                lockSpeed[k]+=(gravity*3.2f-lockOffset[k]*(180.f+35.f*(k%3)))*h;
-                lockSpeed[k]*=std::exp(-12.f*h);
-                lockOffset[k]+=lockSpeed[k]*h;
-                if(lockOffset[k].length2()>.0004f)lockOffset[k]=lockOffset[k].normalized()*.02f;
-            }
-            delta[249+k]=at(lockOffset[k])*delta[3];
-        }
         for(int bank=0;bank<2;bank++){
             Vec p=base(bank?0:pose);
-            for(int i=0;i<channels;i++){
+            // Preserve R17A skin indices. Channel 44 ends the facial rig.
+            // Leave the retired braid, panels and temple locks untouched.
+            for(int i=0;i<=44;i++){
+                if(i>=countBones&&i<rigBones)continue;
                 Tr d=at(-p-shift)*delta[i]*at(p);
                 auto q=d.getRotation();auto v=d.getOrigin();
                 // SceneAnimation mirrors glTF Z on both sides of each bone matrix.
@@ -601,13 +550,6 @@ struct Controls {
              {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",Hair02::looks[look].id},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
-        if(auto h=Hair02::model){
-            unsigned level=Hair02::density.load();
-            auto& count=h->hair.counts[level];
-            j["hair02"]={{"level",level},{"roots",count[0]+count[1]+count[2]+count[3]},
-                {"guides",h->hair.guides.size()},{"length",Hair02::lengthMode.load()},
-                {"wind",Hair02::wind.load()},{"wet",Hair02::rain.load()}};
-        }
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
         for(int i=0;i<countBones;i++){
             Vec v=base(pose)+anchors[pose][i];auto q=btQuaternion::getIdentity();

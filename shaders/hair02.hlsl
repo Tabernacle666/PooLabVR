@@ -221,7 +221,6 @@ void ChestMotion(uint lane:SV_GroupIndex){
 [numthreads(64,1,1)]
 void PredictSkin(uint i:SV_DispatchThreadID){
     if(i<16)eventsH[i]=0;
-    if(i<4)drawList[i]=i==0?HAIR_POINTS*2:0;
     if(i>=bases.w)return;
     clearForce(i);
     Patch m=patches[i];
@@ -411,8 +410,7 @@ bool samePatch(uint f,uint g){
 void recall(inout Hit h,Anchor anchor,float3 before){
     if(!h.face||!anchor.face||!samePatch(h.face,anchor.face))return;
     float3 target=anchor.local;
-    if(h.face==scalpFace)target=onHead(headFrameH(),target);
-    else if(h.face!=slabFace)target=triangleAt(triH[anchor.face-1],target);
+    if(h.face!=slabFace)target=triangleAt(triH[anchor.face-1],target);
     h.bias=tangentH(before+h.move-target,h.n);
 }
 Anchor remember(Hit h,Lambda load,float3 before){
@@ -420,8 +418,7 @@ Anchor remember(Hit h,Lambda load,float3 before){
     if(!h.face||load.normal<=0||load.sliding)return a;
     a.face=h.face;
     float3 target=before+h.move-h.bias;
-    if(h.face==scalpFace)a.local=inHead(headFrameH(),target);
-    else if(h.face==slabFace)a.local=target;
+    if(h.face==slabFace)a.local=target;
     else{
         TriH t=triH[h.face-1];
         float3 u=t.a.xyz,v=t.b.xyz,w=t.c.xyz,N=cross(v-u,w-u);

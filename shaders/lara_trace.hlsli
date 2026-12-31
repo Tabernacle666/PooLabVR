@@ -1,8 +1,7 @@
-// Only included by the recording variants. u9 is free after PredictSkin
-// initializes the indirect draw and before HairCull consumes that list.
+// Clothe01 uses u9 only for the on-demand textile recording.
 #include "../src/core/LaraTraceLayout.h"
 RWByteAddressBuffer traceH:register(u9);
-uint sampleOffset(uint stage,uint i){return guideCount*guideBytes+(stage*fabricH.y+i)*sampleBytes;}
+uint sampleOffset(uint stage,uint i){return (stage*fabricH.y+i)*sampleBytes;}
 uint damageOffset(uint i){return sampleOffset(stageCount,0)+4*i;}
 uint traceMode(Lambda a){return a.normal>0?(a.sliding?1:2):0;}
 uint traceModes(Lambda skin,Lambda hand,Lambda ground,Lambda fabric){

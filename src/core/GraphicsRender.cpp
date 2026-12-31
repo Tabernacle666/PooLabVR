@@ -639,10 +639,7 @@ float Halton(uint32_t index,uint32_t base){
             }else{
                 // Both eyes intersect the same plane. Reuse the otherwise idle
                 // menu text slots and 16-byte phosphor glyph encoding.
-                unsigned roots=0;
-                if(hint.page==Hair02::Page::Hair)
-                    for(auto n:Hair02::model->hair.counts[hint.horizontal])roots+=n;
-                auto text=Hair02::describe(hint,roots);
+                auto text=Hair02::describe(hint);
                 auto pack=[](const std::string& label){
                     XMUINT4 out{};
                     std::memcpy(&out,label.data(),std::min(sizeof(out),label.size()));
@@ -1384,26 +1381,13 @@ float Halton(uint32_t index,uint32_t base){
             timeGpuPass(list,GraphQueue::Direct,pass,end);
         };
 
-        D3D12_BOX laraEye{0,0,0,width,height,1};
-        if(Hair02::model&&!outputSurface.desktop){
-            const auto& r=xr.presentRects[0];
-            if(r.extent.width>0&&r.extent.height>0)
-                laraEye={UINT(r.offset.x),UINT(r.offset.y),0,
-                    UINT(r.offset.x+r.extent.width),UINT(r.offset.y+r.extent.height),1};
-        }
         bool simulateLara=false;
         if(coreSceneWork&&!f.deformationWork.Empty()){
             if(Hair02::model&&f.dynamicVertices){
                 if(!hair02){
                     hair02=std::make_shared<Hair02DX>();
                     hair02->init(device.Get(),direct.queue.Get(),[this](const wchar_t* id){return Shader(id);},
-                                 viewCount,MsaaSamples,frameSlot);
-                    // Prepare capture resources with Lara, before any change of clothes.
-                    try{
-                        auto pack=Shader(L"LaraVideoNV12");
-                        hair02->video.init(device.Get(),direct.fence.Get(),hair02->outputDir,pack,
-                                           laraEye.right-laraEye.left,laraEye.bottom-laraEye.top);
-                    }catch(...){DiagnosticLine("social_gpu_video_error=shader\r\n");}
+                                 frameSlot);
                 }
                 simulateLara=hair02->prepare(f,meshes,xr,frameSlot);
             }
@@ -2430,16 +2414,6 @@ float Halton(uint32_t index,uint32_t base){
                         Bind(l,f,true);l->SetGraphicsRoot32BitConstants(1,4,params,0);
                         l->SetGraphicsRoot32BitConstant(1,0,4);
                     }
-                    // Depth-writing fibres must follow all opaque batches and
-                    // precede transparent panels. Restore the scene root bindings.
-                    if(simulateLara){
-                        bindVrs(l,true);
-                        hair02->render(l,f.dynamicVertices.Get(),frameSlot,targets[0],depthHandle);
-                        Bind(l,f,true);
-                        l->SetGraphicsRoot32BitConstants(1,4,params,0);
-                        l->SetGraphicsRoot32BitConstant(1,0,4);
-                        l->OMSetRenderTargets(passPlan.reflections?2u:1u,targets,FALSE,&depthHandle);
-                    }
                     if(prismProfile!=6u&&f.transparentCount){
                         timeDirectPass(l,DirectGpuPass::Transparent);
                         l->SetPipelineState((passPlan.reflections?
@@ -2453,10 +2427,6 @@ float Halton(uint32_t index,uint32_t base){
                     }
                     timeDirectPass(l,DirectGpuPass::OpaqueTail,true);
                 });
-            const bool drawHair=simulateLara;
-            if(drawHair)useBuffer(opaqueTailNode,f.dynamicVertices.Get(),GraphMode::Read,
-                D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
-                D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             frameGraph.Dependency(opaqueTileNode,opaqueTailNode);
             if(drawContinental)frameGraph.Dependency(depthNode,opaqueTailNode);
             if(sampleForest){
@@ -2670,8 +2640,8 @@ float Halton(uint32_t index,uint32_t base){
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE,
                     D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
             if(passPlan.rayQueries&&f.rayInstanceCount)waitRayBuild(opaqueTailNode);
-            if(passPlan.rayQueries&&f.rayInstanceCount)useBuffer(opaqueTailNode,f.tlas.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);if(passPlan.shadowAtlas)useTexture(opaqueTailNode,shadow,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useTexture(opaqueTailNode,depth,drawHair?GraphMode::ReadWrite:GraphMode::Read,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,
-                D3D12_BARRIER_SYNC_DEPTH_STENCIL,drawHair?(D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ|D3D12_BARRIER_ACCESS_DEPTH_STENCIL_WRITE):D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ);useTexture(opaqueTailNode,hdr,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);if(passPlan.reflections)useTexture(opaqueTailNode,reflections,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
+            if(passPlan.rayQueries&&f.rayInstanceCount)useBuffer(opaqueTailNode,f.tlas.Get(),GraphMode::Read,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_RAYTRACING_ACCELERATION_STRUCTURE_READ);if(passPlan.shadowAtlas)useTexture(opaqueTailNode,shadow,GraphMode::Read,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_PIXEL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);useTexture(opaqueTailNode,depth,GraphMode::Read,D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE,
+                D3D12_BARRIER_SYNC_DEPTH_STENCIL,D3D12_BARRIER_ACCESS_DEPTH_STENCIL_READ);useTexture(opaqueTailNode,hdr,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);if(passPlan.reflections)useTexture(opaqueTailNode,reflections,GraphMode::Write,D3D12_BARRIER_LAYOUT_RENDER_TARGET,D3D12_BARRIER_SYNC_RENDER_TARGET,D3D12_BARRIER_ACCESS_RENDER_TARGET);
 
             if(MsaaSamples>1){frameGraph.TransitionTexture(opaqueTailNode,hdr,D3D12_BARRIER_LAYOUT_RESOLVE_SOURCE,D3D12_BARRIER_SYNC_RESOLVE,D3D12_BARRIER_ACCESS_RESOLVE_SOURCE);if(passPlan.reflections)frameGraph.TransitionTexture(opaqueTailNode,reflections,D3D12_BARRIER_LAYOUT_RESOLVE_SOURCE,D3D12_BARRIER_SYNC_RESOLVE,D3D12_BARRIER_ACCESS_RESOLVE_SOURCE);}else{frameGraph.TransitionTexture(opaqueTailNode,hdr,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);if(passPlan.reflections)frameGraph.TransitionTexture(opaqueTailNode,reflections,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);}frameGraph.TransitionTexture(opaqueTailNode,depth,D3D12_BARRIER_LAYOUT_SHADER_RESOURCE,D3D12_BARRIER_SYNC_ALL_SHADING,D3D12_BARRIER_ACCESS_SHADER_RESOURCE);
 
@@ -3360,10 +3330,6 @@ float Halton(uint32_t index,uint32_t base){
             timeDirectPass(l,DirectGpuPass::Present,true);
             RecordCapture(l,output);
             if(spectator.mode)RecordSpectator(l,output,xr,viewModels);
-            if(hair02&&!xr.captureOnly){
-                hair02->video.record(l,output,colorFormat,laraEye,
-                    simulateLara?hair02->samples[frameSlot].look:0,xr.headsetTargetHz,xr.displayTime);
-            }
             if(outputSurface.desktop){
                 displayBarrier.SyncBefore=D3D12_BARRIER_SYNC_ALL;displayBarrier.SyncAfter=D3D12_BARRIER_SYNC_NONE;
                 displayBarrier.AccessBefore=D3D12_BARRIER_ACCESS_RENDER_TARGET;displayBarrier.AccessAfter=D3D12_BARRIER_ACCESS_NO_ACCESS;
@@ -3690,7 +3656,6 @@ float Halton(uint32_t index,uint32_t base){
             membrane.waveTime=waveTime;
         }
 if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicGeometryRevision[dynamicIndex]=f.pendingDynamicRevision[dynamicIndex];if(passPlan.rayQueries)for(uint32_t dynamicIndex:f.blasWork.Active())f.dynamicBlasRevision[dynamicIndex]=f.pendingDynamicRevision[dynamicIndex];f.queueFences=frameGraph.LastFences();f.fenceValue=frameGraph.Signal(presentNode);if(!f.fenceValue)Fail("Frame graph present pass missing fence");
-        if(hair02)hair02->video.submitted(f.fenceValue);
 
 
         if(coreSceneWork&&bvhSortNeeded){

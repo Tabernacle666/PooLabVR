@@ -6,7 +6,7 @@ namespace OASIS::Social::Review {
 struct LaraPad {
     using Page=Hair02::Page;
     using Axis=Hair02::Axis;
-    Page page=Page::Hair;
+    Page page=Page::Style;
     unsigned previous=0;
     bool chord=false;
     struct Event {

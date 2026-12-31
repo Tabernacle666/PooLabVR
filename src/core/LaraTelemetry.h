@@ -10,12 +10,12 @@
 namespace OASIS::Hair02 {
 // Keep only the previous XYZ and per-frame summaries after GPU retirement.
 // Particle.old is the final world-space skin position after ApplyLoads.
-// For guide nodes and cloth particles it is the first float3 instead.
+// For cloth particles the position is the first float3.
 struct LaraTelemetry {
     struct XYZ {float x,y,z;};
     static constexpr size_t stride=48,skinOffset=32;
     static_assert(sizeof(XYZ)==12);
-    enum RegionId { Torso,Legs,Face,Roots,Lengths,Tips,Top,Bottom,RegionCount };
+    enum RegionId { Torso,Legs,Face,Top,Bottom,RegionCount };
     // Keep only the circumferential material gradients of actual elastic
     // tapes. Ids are in capture order, independent of draw and GPU tile order.
     struct Gauge {unsigned a,b,c;float u,v;};
@@ -69,17 +69,17 @@ struct LaraTelemetry {
         float headsetHz{};
         XYZ head{},hands[2]{},origin{};
         bool tracked[2]{},focused{};
-        unsigned look{},pose{},style{},weather{},steps{};
-        unsigned skin{},hair{},cloth{},split{};
-        double surfaceMs{},clothMs{},balanceMs{},hairMs{},finishMs{},drawMs{},copyMs{};
-        unsigned hairCloth{},clothHand{},pairs{},repaired{};
-        bool timed=false,dressing=false,hairReset=false;
+        unsigned look{},pose{},weather{},steps{};
+        unsigned skin{},cloth{},split{};
+        double surfaceMs{},clothMs{},balanceMs{},finishMs{},copyMs{};
+        unsigned clothHand{},pairs{};
+        bool timed=false,dressing=false;
         std::array<float,4> pad{},floor{};
         SupportSample support[2]{};
         RegionSample groups[RegionCount]{};
         YTrace::PassTrace trace;
-        size_t xyzBytes()const{return stride*(skin+hair+cloth);}
-        size_t bytes()const{return xyzBytes()+trace.guideSize+trace.summarySize();}
+        size_t xyzBytes()const{return stride*(skin+cloth);}
+        size_t bytes()const{return xyzBytes()+trace.summarySize();}
     };
     std::deque<Frame> frames;
     std::vector<XYZ> previous;
@@ -88,7 +88,7 @@ struct LaraTelemetry {
         auto start=std::chrono::steady_clock::now();
         auto* p=static_cast<const unsigned char*>(mapped);
         const Frame* last=frames.empty()?nullptr:&frames.back();
-        previous.resize(frame.skin+frame.hair+frame.cloth);
+        previous.resize(frame.skin+frame.cloth);
         const float dt=float(frame.stepMs*.001);
         const double invStep2=dt>0?1./(double(dt)*dt):0.;
         size_t index=0;
@@ -97,9 +97,8 @@ struct LaraTelemetry {
             const auto* record=p+index*stride;
             std::memcpy(&point,record+offset,sizeof(point));
             auto& g=frame.groups[group];
-            if(compare&&dt>0&&group>=Lengths){
-                // Offset 16 is physical velocity for cloth and free guide
-                // nodes. Root velocity stores the comb direction instead.
+            if(compare&&dt>0&&group>=Top){
+                // Offset 16 is the physical velocity of a cloth particle.
                 XYZ v;
                 std::memcpy(&v,record+16,sizeof(v));
                 float x=point.x-previous[index].x-dt*v.x;
@@ -127,11 +126,6 @@ struct LaraTelemetry {
         for(unsigned part=0;part<3;part++)
             for(unsigned i=0;i<sizes[part];i++)
                 add(RegionId(part),i,skinOffset,last&&(part!=Legs||last->pose==frame.pose));
-        constexpr unsigned nodes=Scalp::pointsPerGuide;
-        for(unsigned i=0;i<frame.hair;i++){
-            unsigned j=i%nodes;
-            add(j==0?Roots:j==nodes-1?Tips:Lengths,i,0,last&&!frame.hairReset&&last->style==frame.style);
-        }
         const size_t first=index;
         for(unsigned i=0;i<frame.cloth;i++)
             add(i<frame.split?Top:Bottom,i,0,last&&!frame.dressing&&last->look==frame.look);
@@ -200,10 +194,10 @@ struct LaraTelemetry {
         out<<std::fixed<<std::setprecision(6);
     }
     void write(std::ostream& out)const{
-        static constexpr const char* names[]={"torse","jambes","visage","racines","longueurs","pointes","haut","bas"};
+        static constexpr const char* names[]={"torse","jambes","visage","haut","bas"};
         out<<"OASIS Lara17 | "<<frames.size()<<" images | XYZ monde en metres | temps en ms\n"
            <<"intervalle = ecart des predictions XR. casque_Hz = cadence de session. pas_ms = duree envoyee a la physique GPU.\n"
-           <<"GPU = surface + tissu + cheveux (contacts, resolution, projection) + finition + dessin cheveux.\n"
+           <<"GPU = surface + tissu + finition.\n"
            <<"equilibre_ms inclus dans tissu. simulation_ms = duree cumulee des pas depuis le premier echantillon.\n"
            <<"Impulsions de contact par image. peau = sommets en charge, glisse = parmi eux, normale_N = somme des forces normales estimees.\n"
            <<"ruban_pct = extension positive moyenne du ruban elastique. y_min/y_max en m, sous_sol_mm = profondeur maximale des centres.\n"
@@ -211,10 +205,9 @@ struct LaraTelemetry {
            <<"Hors reste du jeu. copie_GPU et lecture_CPU = couts de capture separes.\n"
            <<"Par groupe : point fixe suivi (premier indice), mouvement de tous les points depuis l'image precedente, "
              "puis point au plus grand deplacement. mobiles = XYZ changes, sans seuil.\n"
-           <<"Indices locaux au bloc de peau, globaux dans la tenue ou dans les guides (guide * "
-           <<Scalp::pointsPerGuide<<" + noeud). NA = pas de comparaison ou mesure indisponible.\n"
+           <<"Indices locaux au bloc de peau, globaux dans la tenue. NA = mesure indisponible.\n"
            <<std::fixed<<std::setprecision(6);
-        YTrace::PassTrace::legend(out,Scalp::pointsPerGuide);
+        YTrace::PassTrace::legend(out);
         if(frames.empty())return;
         writePassSummary(out);
         auto xyz=[&](XYZ v){out<<v.x<<','<<v.y<<','<<v.z;};
@@ -225,16 +218,16 @@ struct LaraTelemetry {
             out<<"\nimage="<<f.id<<" t="<<(f.time-frames.front().time)*1000
                <<" intervalle="<<(f.time-previousTime)*1000<<" focus="<<f.focused
                <<" tenue="<<(f.look?looks[f.look-1].id:"aucune")<<" pose="<<f.pose
-               <<" longueur="<<f.style<<" vent="<<(f.weather&1)<<" pluie="<<(f.weather>>1)
+               <<" vent="<<(f.weather&1)<<" pluie="<<(f.weather>>1)
                <<" sous_pas="<<f.steps<<" casque_Hz="<<f.headsetHz<<" pas_ms="<<f.stepMs
-               <<" simulation_ms="<<simulationMs<<" enfilage="<<f.dressing<<" reset_cheveux="<<f.hairReset
+               <<" simulation_ms="<<simulationMs<<" enfilage="<<f.dressing
                <<" lecture_CPU="<<f.readMs;
             previousTime=f.time;
-            if(f.timed)out<<" GPU="<<f.surfaceMs+f.clothMs+f.hairMs+f.finishMs+f.drawMs
-                   <<" surface="<<f.surfaceMs<<" tissu="<<f.clothMs<<" cheveux="<<f.hairMs
-                   <<" finition="<<f.finishMs<<" dessin="<<f.drawMs<<" copie_GPU="<<f.copyMs
-                   <<" equilibre_ms="<<f.balanceMs<<" cheveux_tissu="<<f.hairCloth<<" main_tissu="<<f.clothHand
-                   <<" plis="<<f.pairs<<" projections_peau_cheveux="<<f.repaired;
+            if(f.timed)out<<" GPU="<<f.surfaceMs+f.clothMs+f.finishMs
+                   <<" surface="<<f.surfaceMs<<" tissu="<<f.clothMs
+                   <<" finition="<<f.finishMs<<" copie_GPU="<<f.copyMs
+                   <<" equilibre_ms="<<f.balanceMs<<" main_tissu="<<f.clothHand
+                   <<" plis="<<f.pairs;
             else out<<" GPU=NA";
             out<<"\ncasque=";xyz(f.head);
             for(unsigned i=0;i<2;i++){
@@ -251,7 +244,7 @@ struct LaraTelemetry {
                        <<" max_mm="<<1000*std::sqrt(g.peak2)<<" id="<<g.peakId<<" avant=";
                     xyz(g.before);out<<" apres=";xyz(g.peak);
                 }else out<<" mouvement=NA";
-                if(i>=Lengths&&g.compared&&f.stepMs>0){
+                if(i>=Top&&g.compared&&f.stepMs>0){
                     out<<" ecart_mm="<<1000.*std::sqrt(g.residual2);
                     if(g.residual2>0)out<<" id_ecart="<<g.residualId;
                 }
@@ -263,7 +256,7 @@ struct LaraTelemetry {
                 }
                 out<<'\n';
             }
-            f.trace.write(out,f.hair,f.hairReset,f.stepMs*.001,f.dressing);
+            f.trace.write(out,f.stepMs*.001,f.dressing);
         }
     }
 };

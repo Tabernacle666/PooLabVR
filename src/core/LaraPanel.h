@@ -6,7 +6,7 @@
 
 namespace OASIS::Hair02 {
 // The two axes travel together between the input and render threads.
-enum class Page : uint8_t { Hair, Style, Face, Weather, Posture, Count, Mode };
+enum class Page : uint8_t { Style, Face, Weather, Posture, Count, Mode };
 enum class Axis : uint8_t { Both, Horizontal, Vertical };
 struct Panel {
     Page page;
@@ -19,12 +19,10 @@ inline void dismiss(){notice.store({Page::Count,Axis::Both,0,0});}
 struct Labels {
     std::string lr,valueLR,ud,valueUD;
 };
-inline Labels describe(Panel p,unsigned roots){
+inline Labels describe(Panel p){
     using std::to_string;
     const auto a=p.horizontal,b=p.vertical;
     switch(p.page){
-    case Page::Hair:
-        return {"DENSITE",to_string(roots),"LONGUEUR",b==0?"COURT":b==1?"REFERENCE":"LONG"};
     case Page::Style:{
         return {"TENUE",looks[a].label,"SOUFFLE",b?to_string(b):"SILENCE"};
     }

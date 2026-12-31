@@ -15,10 +15,9 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         # Integration packages the literal asset paths in this script.
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.brume.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.brume.xpbd' }
         Write-Host 'Lara 17 | A saute, Start cycle ragdoll / marche / freeze. L3 relache, R3 vol. Y gamepad demarre la telemetrie, Y a nouveau ecrit et ouvre le TXT.'
-        Write-Host "Changement de tenue | 300 images en MP4 dans $localDir (tenue et commit)."
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
-        Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, tenue / souffle (2), bouche / sourcils, vent / pluie, pose / limites.'
+        Write-Host 'Tenue et souffle au depart. Back change de page : tenue / souffle, bouche / sourcils, vent / pluie, pose / limites.'
         Write-Host 'Tenue | Brume / Galbe / Brume HD / Galbe HD / Brume realHD (depart). Croix G-D pour changer de coupe.'
         Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette analogique pour contact et pince, poignee pour saisir et relacher.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
@@ -26,8 +25,6 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | Where-Object { $_ -notlike 'xpbd *' } | ForEach-Object { Write-Host $_ }
         $samples = @{}
         $stages = @{}
-        $peakBefore = @{}
-        $peakAfter = @{}
         $culture = [Globalization.CultureInfo]::InvariantCulture
         foreach ($line in [System.IO.File]::ReadLines($env:OASIS_SOCIAL_GPU_LOG)) {
             if ($line -notlike 'xpbd *') { continue }
@@ -37,11 +34,11 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
                 if ($pair.Count -eq 2) { $fields[$pair[0]]=$pair[1] }
             }
             if ($fields.ContainsKey('total_ms')) {
-                $key = 'roots={0} style={1} weather={2} outfit={3}' -f $fields.roots,$fields.style,$fields.weather,$fields.outfit
+                $key = 'outfit={0}' -f $fields.outfit
                 if (!$samples.ContainsKey($key)) {
                     $samples[$key]=[System.Collections.Generic.List[double]]::new()
                     $stages[$key]=@{}
-                    foreach ($metric in 'surface_ms','cloth_gpu_ms','contacts_ms','solve_ms','projection_ms','finish_ms','repaired','draw_ms','drawn','triangles','broken') {
+                    foreach ($metric in 'surface_ms','cloth_gpu_ms','finish_ms','drawn','triangles','broken') {
                         $stages[$key][$metric]=[System.Collections.Generic.List[double]]::new()
                     }
                 }
@@ -49,16 +46,12 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
                     $stages[$key][$metric].Add([double]::Parse($fields[$metric],$culture))
                 }
                 $samples[$key].Add([double]::Parse($fields.total_ms,$culture))
-                if ($line -match 'max_err_before_mm=([0-9.]+) max_err_after_mm=([0-9.]+)') {
-                    $peakBefore[$key]=[Math]::Max([double]$peakBefore[$key],[double]::Parse($Matches[1],$culture))
-                    $peakAfter[$key]=[Math]::Max([double]$peakAfter[$key],[double]::Parse($Matches[2],$culture))
-                }
             }
         }
         foreach ($name in $samples.Keys) {
             $a=$samples[$name]
             $a.Sort()
-            $stats = foreach ($metric in 'surface_ms','cloth_gpu_ms','contacts_ms','solve_ms','projection_ms','finish_ms','repaired','draw_ms','drawn','triangles','broken') {
+            $stats = foreach ($metric in 'surface_ms','cloth_gpu_ms','finish_ms','drawn','triangles','broken') {
                 $values=$stages[$name][$metric]
                 $values.Sort()
                 $median=$values[[math]::Ceiling($values.Count/2)-1]
@@ -67,11 +60,8 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
                 elseif ($metric -eq 'broken') { 'broken_max={0}' -f $values[-1] }
                 else { '{0}={1}' -f $metric,$median }
             }
-            Write-Host ("Hair02 {0} median/p95 {1}" -f $name,($stats -join ' '))
-            Write-Host ("Hair02 {0} n={1} GPU ms median={2:F3} p95={3:F3} max={4:F3}" -f $name,$a.Count,$a[[math]::Ceiling($a.Count/2)-1],$a[[math]::Ceiling($a.Count*0.95)-1],$a[$a.Count-1])
-            if ($peakAfter.ContainsKey($name)) {
-                Write-Host ("Hair02 {0} max segment error mm before={1:F6} after={2:F6}" -f $name,$peakBefore[$name],$peakAfter[$name])
-            }
+            Write-Host ("Clothe01 {0} median/p95 {1}" -f $name,($stats -join ' '))
+            Write-Host ("Clothe01 {0} n={1} GPU ms median={2:F3} p95={3:F3} max={4:F3}" -f $name,$a.Count,$a[[math]::Ceiling($a.Count/2)-1],$a[[math]::Ceiling($a.Count*0.95)-1],$a[$a.Count-1])
         }
         Write-Host "SOCIAL GPU exit=$code log=$env:OASIS_SOCIAL_GPU_LOG"
         exit $code

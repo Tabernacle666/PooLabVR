@@ -10,7 +10,6 @@ struct Triangle { uint32_t a,b,c,part; };
 struct Item { Triangle triangle; V center; double area{}; };
 struct Region { uint32_t mesh=0,variants=0; };
 struct Layout {
-    Scalp hair;
     float mass{};
     std::vector<Item> items;
     // Skinning channel 23 supplies the moving tissue, in bind coordinates.
@@ -45,8 +44,6 @@ struct FrameClock {
 };
 inline std::atomic_bool reset{false};
 inline std::atomic_uint telemetryEdges{0};
-inline std::atomic_uint density{1};
-inline std::atomic_uint lengthMode{1};
 inline std::atomic_bool wind{false},rain{false};
 struct Glove {std::vector<V> vertices;std::vector<Triangle> triangles;};
 inline Glove gloves[2];

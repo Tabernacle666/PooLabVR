@@ -463,9 +463,6 @@ void TextileLift(uint i:SV_DispatchThreadID){
     // Keep the same physical points for strain, face queries and fold motion.
     textileHit[i].lift=dp;
 }
-// One frozen contact per vertex, beyond the three guide contact arrays.
-// Finish counting all textile and fibre contacts before splitting masses.
-uint pairIndex(uint i){return 3*countsH.z*HAIR_POINTS+i;}
 [numthreads(64,1,1)]
 void TextilePairs(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
@@ -477,8 +474,8 @@ void TextilePairs(uint i:SV_DispatchThreadID){
     if(hits.fabric.depth>0){
         InterlockedAdd(reaction[degreeIndex(i)],1);
         countFabric(hits.fabric);
-        guideHit[pairIndex(i)]=hits.fabric;
-    }else guideHit[pairIndex(i)].depth=0;
+        guideHit[i]=hits.fabric;
+    }else guideHit[i].depth=0;
 }
 void shareClearance(uint i,Hit hit,float3 separation){
     addForce(repairSlot(i),separation);
@@ -488,7 +485,7 @@ void shareClearance(uint i,Hit hit,float3 separation){
 [numthreads(64,1,1)]
 void TextileResolve(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
-    Hit hit=guideHit[pairIndex(i)];
+    Hit hit=guideHit[i];
     Anchor prior=textileHit[i].memory.fabric;
     textileHit[i].memory.fabric=(Anchor)0;
     if(hit.depth<=0)return;
@@ -505,8 +502,8 @@ void TextileResolve(uint i:SV_DispatchThreadID){
         addForce(bases.w+i,loadVector(hit,impact)/dt);
     }
     // The pair still owns its normal, depth and material coordinates.
-    // Cache the split inverse mass before the guide buffer changes roles.
-    guideHit[pairIndex(i)].w=inv+hit.w;
+    // Cache the split inverse mass before the pair buffer changes roles.
+    guideHit[i].w=inv+hit.w;
     // The impulse probes report the initial overlap, before relative travel.
     if(passH)shareClearance(i,hit,pressure*hit.n);
 }
@@ -518,7 +515,7 @@ float3 foldTravel(uint i){
 [numthreads(64,1,1)]
 void TextileSeparate(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
-    Hit hit=guideHit[pairIndex(i)];
+    Hit hit=guideHit[i];
     if(hit.depth<=0||hit.w<=0)return;
     float3 pointTravel=foldTravel(i),relative=0;
     [unroll]for(uint j=0;j<3;j++)
