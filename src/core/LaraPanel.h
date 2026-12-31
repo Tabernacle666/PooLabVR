@@ -1,6 +1,7 @@
 #pragma once
 #include "HairScalp.h"
 #include "HairStyle.h"
+#include "CandleSettings.h"
 #include "HairColour.h"
 #include <atomic>
 #include <cstdint>
@@ -8,7 +9,7 @@
 
 namespace OASIS::Hair02 {
 // The two axes travel together between the input and render threads.
-enum class Page : uint8_t { Hair, Style, Fibre, Colour, Pattern, Finish, Face, Weather, Posture, Count, Mode };
+enum class Page : uint8_t { Hair, Style, Fibre, Colour, Pattern, Finish, Face, Weather, Posture, Candles, Count, Mode };
 enum class Axis : uint8_t { Both, Horizontal, Vertical };
 struct Panel {
     Page page;
@@ -53,6 +54,12 @@ inline Labels describe(Panel p,const Scalp& scalp,int length){
         return {"VENT",a?"OUI":"NON","PLUIE",b?"OUI":"NON"};
     case Page::Posture:
         return {"POSE",to_string(a+1),"LIMITES",b?"OUI":"NON"};
+    case Page::Candles:{
+        using C=Social::CandleSettings;
+        int ev=int(b)-C::neutral;
+        return {"BOUGIES",C::labels[a],"INTENSITE",!ev?"NEUTRE":
+            (ev<0?"-":"+")+tenth(double(std::abs(ev))/C::thirds)+" EV"};
+    }
     case Page::Mode:
         return {"LARA",a==2?"MARCHE":a==1?"FREEZE":"RAGDOLL","",""};
     default:return {};

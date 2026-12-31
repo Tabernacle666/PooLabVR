@@ -1,4 +1,5 @@
 #pragma once
+#include "CandleRoomLayout.h"
 #include <btBulletDynamicsCommon.h>
 #include <BulletDynamics/ConstraintSolver/btGeneric6DofSpring2Constraint.h>
 #include <array>
@@ -11,7 +12,7 @@ namespace OASIS::Social::Review {
 using Vec=btVector3;
 using Tr=btTransform;
 inline Tr at(Vec p){return Tr(btQuaternion::getIdentity(),p);}
-// Bare soles to scalp, excluding hair. The shelter floor is at 0.16 m.
+// Bare soles to scalp, excluding hair. The room floor is at 0.16 m.
 inline constexpr float metric=1.6002f/(1.806f-.0159375f);
 inline Vec base(int pose){return {0,.16f-metric*(.0159375f+.305f*pose/8),5.707f+metric*.383f*pose/8};}
 inline constexpr int countBones=21, channels=255;
@@ -131,14 +132,11 @@ public:
         }
         box({0,.08f,5.4f},{10,.16f,5});
         box({0,.04f,0},{80,.08f,80});
-        box({0,.60f,6.22f},{3.05f,.12f,.42f});
-        box({0,1.39f,6.65f},{3.8f,2.3f,.025f});
-        box({0,2.62f,5.65f},{4.05f,.15f,2.25f});
-        for(float x:{-1.f,1.f}){
-            box({1.9f*x,1.39f,5.65f},{.05f,2.3f,2});
-            box({1.25f*x,.365f,6.22f},{.09f,.41f,.28f});
-        }
-        box({-2.24f,1.69f,3.18f},{.1f,3.06f,.1f});
+        for(const auto& w:CandleRoom::walls)
+            box({w.x,w.y,w.z},{w.width,w.height,w.depth});
+        for(float z:CandleRoom::ties)
+            box({0,CandleRoom::tieBottom+CandleRoom::beam/2,z},
+                {2*CandleRoom::half,CandleRoom::beam,CandleRoom::beam});
     }
     void adopt(const Tr* pose){
         for(int i=0;i<countBones;i++){

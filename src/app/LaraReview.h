@@ -312,6 +312,9 @@ struct Controls {
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
         case Page::Posture:h=target;v=limits;break;
+        case Page::Candles:{
+            auto light=candleSettings.load();h=light.mode;v=light.level;break;
+        }
         case Page::Mode:h=walking?2:puppet&&puppet->frozen?1:0;break;
         default:return;
         }
@@ -365,6 +368,13 @@ struct Controls {
             if(e.lr)Hair02::wind=e.lr>0;
             if(e.ud)Hair02::rain=e.ud>0;
             break;
+        case Page::Candles:{
+            auto light=candleSettings.load();
+            light.mode=uint8_t(LaraPad::cycle(light.mode,e.lr,CandleSettings::Count));
+            light.level=uint8_t(std::clamp(int(light.level)+e.ud,0,2*CandleSettings::neutral));
+            candleSettings.store(light);
+            break;
+        }
         case Page::Posture:
             if(e.lr){
                 puppet.reset();walking=false;walk=Walk{};
@@ -374,11 +384,11 @@ struct Controls {
             break;
         default:break;
         }
-        if(preferences&&(e.lr||e.ud||e.reset||e.wind||e.rain)){
+        if(preferences&&e.page!=Page::Candles&&(e.lr||e.ud||e.reset||e.wind||e.rain)){
             if(e.reset||(e.page==Page::Posture&&e.lr))preferences->pose=target;
             preferences->save(locked,brow,sound.profile,limits);
         }
-        if(pose!=target&&(now>=next||e.lr)){
+        if(pose!=target&&(now>=next||(e.lr&&e.page!=Page::Candles))){
             pose+=target>pose?1:-1;next=now+.095;
         }
         if(e.show){

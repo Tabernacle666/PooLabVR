@@ -19,6 +19,9 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
+| Bougies | Ballet, Portrait, Contour, Fixe | Intensité des deux sources de −2 à +2 EV par tiers de diaphragme |
+
+**Atelier aux bougies.** Au lancement, Ballet fait passer la lumière de la bougie sur pied à gauche à l’applique à droite, derrière Lara. Portrait privilégie la première et Contour la seconde. Fixe partage la puissance à égalité et immobilise les deux flammes pour comparer les reflets. Ces réglages de scène reviennent à Ballet et à l’intensité neutre au lancement. La page Finition garde son rôle et ses préférences.
 
 Les préférences de Hair02 se trouvent dans `%LOCALAPPDATA%\OASIS\Hair02\preferences.ini`. Elles sont enregistrées à chaque réglage explicite, sur un fil d’écriture séparé, avec remplacement du fichier et vidage de la dernière demande à la fermeture. Elles survivent aux compilations et aux changements de dossier du dépôt. Les valeurs absentes ou hors plage reprennent leur valeur initiale.
 
@@ -41,6 +44,14 @@ La durée de l'avis vient du paramètre Windows d'accessibilité des notificatio
 Les dix jeux de filtres audio sont repris de [LaraBreath.h dans Social](https://github.com/Tabernacle666/PooLabVR/blob/dff0cdce29ed7dd0be9f2ac30fcbf57ba38ac9e1/src/app/LaraBreath.h). Le cycle respiratoire visuel est conservé. Le délai de 95 ms entre les poses intermédiaires et les plages du visage viennent du contrôleur précédent.
 
 Comparer d'abord la raie, les tempes, les contours des oreilles et la nuque à distance identique. Écarter les cheveux en pressant la gâchette, glisser une mèche derrière l'oreille puis retirer la main. Observer si le contact résiste au repos et si une secousse de tête le défait. Répéter après mouillage. Le test échoue visuellement si la mèche se remet automatiquement en place, traverse la peau ou demeure soudée à l'oreille. Il n'y a ni attache temporisée ni seuil de secousse.
+
+## Construction de l’atelier
+
+Les murs découpent des cellules de Voronoï étirées de la largeur d’une pierre de champ, puis creusent les joints entre les pierres, avec des flancs et une face biseautée. Chaque matériau regroupe sa géométrie statique au chargement. Les lames ont des chants chanfreinés et un fil orienté dans leur longueur. Le haut du plancher reste à 0,16 m. Les obstacles fixes du ragdoll suivent le plan nominal des quatre murs et les trois entraits. Les éclats des pierres et les bougeoirs sont décoratifs.
+
+Le diamètre de cire de 21 mm et la hauteur de flamme de 42 mm prennent pour repère l’[étude du NIST sur les flammes de bougies](https://tsapps.nist.gov/publication/get_pdf.cfm?pub_id=861302). Le mouvement est une animation artistique sur le temps du moteur. L’[interpolation quintique de Ken Perlin](https://developer.nvidia.com/gpugems/gpugems/part-i-natural-effects/chapter-5-implementing-improved-perlin-noise) relie des valeurs indépendantes pour l’inclinaison et l’étirement de chaque flamme. Les échelles de temps viennent de la chute sur une hauteur de flamme et de la période d’un pendule de la longueur séparant les bougies.
+
+Au neutre, les deux sources se partagent les 32 unités de puissance du décor précédent, avec sa portée de 9 m. Le rapport varie entre 4 pour 1 et 1 pour 4 avant le vacillement individuel. La direction lumineuse reçue par la coiffure évolue avec cette répartition. Les origines des ombres restent fixes aux mèches. Le rendu en casque et le coût GPU de cette salle restent à mesurer.
 
 ## Télémétrie sur Y du gamepad
 
@@ -230,7 +241,7 @@ Le principe de produire plusieurs fibres à partir d’un guide est apparenté a
 | Frottement | 0,14 et 0,23 selon le sens du glissement | [Bhushan, figure 5.1a](https://ndl.ethernet.edu.et/bitstream/123456789/54670/1/2.pdf#page=102), cheveux vierges contre film de polyuréthane. Substitut expérimental pour les surfaces du banc. À chaque balayage, la correction tangentielle cumulée est bornée par le coefficient multiplié par la réaction normale cumulée. Le déplacement se mesure par rapport à la surface mobile. Les deux multiplicateurs repartent de zéro à chaque image. Le point matériel d’adhérence persiste sous charge. Voir le [traitement des contacts XPBD](https://matthias-research.github.io/pages/publications/PBDBodies.pdf#page=7). |
 | Vent | Air standard 1,225 kg/m³. Traînée quadratique par largeur projetée avec coefficient unitaire | Le calcul utilise la vitesse relative perpendiculaire au segment. Pour N fibres, le diamètre du cylindre de même section vaut d √N et la masse est multipliée par N. Cette approximation du faisceau compact ignore sa porosité et la traînée axiale. Le banc impose un flux vers +Z équivalent à la vitesse de chute sur la hauteur front-pointe, environ 3,15 m/s. Le déplacement réel contribue via la vitesse relative. Ce mode ne pilote aucune moto. |
 | Mouillage | Masse supplémentaire de 30 %, rapprochement progressif des fibres vers leur guide de la racine à la pointe | [Mesures de sorption rapportées à Manchester](https://pure.manchester.ac.uk/ws/portalfiles/portal/75066660/FULL_TEXT.PDF#page=30). La valeur représente une hypothèse de fibre mouillée. Le regroupement linéaire est une approximation visuelle. Le banc commute deux états sans simulation de gouttes ni séchage. |
-| Rendu mat | Quatre bruns de style17.py, exposant 2,2 de LaraReview.h, lampe de SocialLab.h | Rubans stéréo avec couverture sous le pixel et écriture de la profondeur des échantillons couverts. Lumière diffuse simplifiée. Le reflet directionnel est désactivé à la position mate. La couleur de la lampe reste celle du décor initial. |
+| Rendu mat | Quatre bruns de style17.py, exposant 2,2 de LaraReview.h, éclairage de CandleRoom.h | Rubans stéréo avec couverture sous le pixel et écriture de la profondeur des échantillons couverts. Lumière diffuse simplifiée. Le reflet directionnel est désactivé à la position mate. La teinte de la lumière dépend des deux bougies. |
 
 ## Vérifications et limites
 
