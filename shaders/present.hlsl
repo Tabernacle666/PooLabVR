@@ -36,26 +36,34 @@ float3 ViewRay(float2 uv,uint view){
 float3 LaraSelector(float3 world,float2 p,float z,inout float depth){
     const float pitch=42.f,margin=18.f;
     const bool mode=pauseMeta.z!=0;
-    float rows=mode?1.f:2.f;
-    // Word advances six units. REFERENCE plus a space sets a column.
-    const float column=6.f*2.65f*10.f;
-    const float width=2.f*margin+pitch+2.f*column;
-    float2 local=p-float2((720.f-width)*.5f,480.f-margin-rows*pitch);
-    if(any(local<0)||local.x>=width||local.y>=rows*pitch)return world;
+    const float glyphSize=2.65f;
+    // A narrow stack on the right, inside the central half-height. Keep
+    // the text size and binocular convergence of the existing pause plane.
+    const float width=2*margin+9*6*glyphSize;
+    const float block=3*pitch;
+    float height=mode?block:2*block;
+    float2 local=p-float2(360.f+2*pitch,(480.f-height)*.5f);
+    if(any(local<0)||local.x>=width||local.y>=height)return world;
     depth=z;
-    uint row=uint(local.y/pitch);
-    local.y-=pitch*row;
+    uint row=uint(local.y/block);
+    local.y-=block*row;
     bool active=pauseMeta.y==0u||pauseMeta.y==row+1;
     float3 ink=active?float3(.58f,.86f,.79f):float3(.64f,.73f,.74f);
     float3 color=active?float3(.058f,.090f,.103f):float3(.024f,.036f,.045f);
-    float2 crossPos=abs(local-pitch*.5f)/(pitch/8.f);
+    float2 crossPos=abs(local-float2(margin+pitch*.5f,pitch*.5f))/(pitch/8.f);
     if(row==1u)crossPos=crossPos.yx;
-    if(!mode&&min(crossPos.x,crossPos.y)<1.f&&max(crossPos.x,crossPos.y)<3.f){
+    if(!mode&&min(crossPos.x,crossPos.y)<1.f&&max(crossPos.x,crossPos.y)<3.f)
         color=crossPos.y<1.f&&crossPos.x>=1.f?ink:float3(.13f,.27f,.29f);
-    }
     if(active&&local.x<margin/3.f)color=ink;
-    float glyph=Word(local,float2(pitch+margin,9.f),pauseRows[row],2.65f);
-    float value=Word(local,float2(pitch+margin+column,9.f),pauseValues[row],2.65f);
+    if(pauseMeta.w!=0&&local.x>=margin+pitch+margin&&local.x<width-margin&&abs(local.y-pitch*.5f)<margin*.5f){
+        float u=2*(local.x-margin*2-pitch)/(width-margin*3-pitch)-1;
+        uint a=pauseTitle.y,b=u<0?pauseTitle.x:pauseTitle.z;
+        float3 base=float3(uint3(a>>16,a>>8,a)&255);
+        float3 end=float3(uint3(b>>16,b>>8,b)&255);
+        color=lerp(base,end,abs(u)*pauseTitle.w/10.)/255.;
+    }
+    float glyph=Word(local,float2(margin,pitch+margin*.5f),pauseRows[row],glyphSize);
+    float value=Word(local,float2(margin,2*pitch+margin*.5f),pauseValues[row],glyphSize);
     return lerp(lerp(color,float3(.83f,.94f,.94f),glyph),ink,value);
 }
 

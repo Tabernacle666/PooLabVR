@@ -270,6 +270,9 @@ struct Controls {
         case Page::Hair:h=Hair02::density.load();v=Hair02::lengthMode.load()+Hair02::model->hair.cutRange();break;
         case Page::Fibre:h=Hair02::resolution.load();v=Hair02::gauge.load();break;
         case Page::Style:h=Hair02::hairstyle.load();v=sound.profile;break;
+        case Page::Colour:h=Hair02::colour.hue.load();v=Hair02::colour.shade.load();break;
+        case Page::Pattern:h=Hair02::colour.variation.load();v=Hair02::colour.coherence.load();break;
+        case Page::Finish:h=Hair02::colour.gloss.load();v=Hair02::colour.exposure.load();break;
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
         case Page::Posture:h=target;v=limits;break;
@@ -290,6 +293,11 @@ struct Controls {
         }
         if(e.wind)Hair02::wind=!Hair02::wind.load();
         if(e.rain)Hair02::rain=!Hair02::rain.load();
+        using Colour=Hair02::HairColour;
+        auto& colour=Hair02::colour;
+        auto adjust=[](std::atomic_uint& value,int delta,int end=Colour::steps){
+            if(delta)value=unsigned(std::clamp(int(value.load())+delta,0,end));
+        };
         if(e.lr||e.ud)switch(e.page){
         case Page::Hair:
             if(e.lr)Hair02::density=std::clamp(int(Hair02::density.load())+e.lr,0,4);
@@ -306,6 +314,13 @@ struct Controls {
             if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,3);
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
+        case Page::Colour:
+            if(e.lr)colour.hue=LaraPad::cycle(int(colour.hue.load()),e.lr,int(std::size(Colour::ramps)));
+            adjust(colour.shade,e.ud);break;
+        case Page::Pattern:
+            adjust(colour.variation,e.lr);adjust(colour.coherence,e.ud);break;
+        case Page::Finish:
+            adjust(colour.gloss,e.lr);adjust(colour.exposure,e.ud,2*Colour::zeroEV);break;
         case Page::Face:
             locked=LaraPad::cycle(locked,e.lr,14);
             brow=LaraPad::cycle(brow,e.ud,5);

@@ -1,6 +1,7 @@
 #pragma once
 #include "GarmentData.h"
 #include "HairClips.h"
+#include "HairColour.h"
 #include "LaraTelemetry.h"
 #include <filesystem>
 #include <functional>
@@ -25,8 +26,9 @@ struct Hair02DX {
         unsigned tissueCount,siteCount;
         float chestDecay,padding;
         XMUINT4 groom;
+        XMFLOAT4 palette[6],finish;
     };
-    static_assert(sizeof(FrameData)==736);
+    static_assert(sizeof(FrameData)==848);
     struct Stats {bool valid=false;unsigned level{},weather{},length{},nodes{};};
     static constexpr unsigned maxPoints=Hair02::Scalp::grids[2];
     unsigned grid=0,previousLevel=2,previousGauge=Hair02::Scalp::normalGauge;
@@ -265,8 +267,8 @@ struct Hair02DX {
         UINT64 hitBytes=layout->hair.guides.size()*maxPoints*2*hitStride;
         fibreSteps=writable(layout->hair.guides.size()*maxPoints*fibreStride);
         hitsByGuide=writable(hitBytes);
-        // HairCull stores an ID and two float3 offsets per visible strand.
-        constexpr UINT64 drawStride=sizeof(UINT)+2*sizeof(XMFLOAT3);
+        // Two blocks per instance, each containing a uint and float3.
+        constexpr UINT64 drawStride=2*(sizeof(UINT)+sizeof(XMFLOAT3));
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*drawStride);
         work=writable(12ull*layout->hair.guides.size()*maxPoints);
         motion=writable(layout->hair.guides.size()*maxPoints*48ull);
@@ -484,6 +486,14 @@ struct Hair02DX {
         data.groom={selected,unsigned(selected!=fittedStyle||restart),
                     Hair02::Scalp::grids[grid],Hair02::Scalp::grids[restart?grid:before]};
         fittedStyle=selected;
+        auto& colour=Hair02::colour;
+        auto palette=colour.palette();
+        for(unsigned i=0;i<palette.size();i++)
+            data.palette[i]={palette[i][0],palette[i][1],palette[i][2],0};
+        constexpr float steps=Hair02::HairColour::steps;
+        const float stops=(float(colour.exposure.load())-Hair02::HairColour::zeroEV)/Hair02::HairColour::thirds;
+        data.finish={colour.variation.load()/steps,colour.coherence.load()/steps,
+                     colour.gloss.load()/steps,std::exp2(stops)};
         data.hairLengthRatio=restart?1.f:data.physics.x/appliedLength;
         data.chestOmega=layout->chestOmega;
         data.chestDecay=std::exp(-data.chestOmega*data.extent.z);

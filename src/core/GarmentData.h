@@ -83,7 +83,8 @@ inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
     counts.resize(counts.size()+scalp.roots.size());
     for(unsigned mask:{7u,6u,4u,0u})for(unsigned i=0;i<scalp.roots.size();i++){
         unsigned tag=scalp.roots[i].guide;
-        if((tag>>29)==mask)counts[cursor.size()+cursor[tag&0x1fffffff][3]++][0]=i;
+        if((tag>>29)==mask)counts[cursor.size()+cursor[tag&0x1fffffff][3]++]=
+            {i,std::bit_cast<unsigned>(scalp.dye[i][0]),std::bit_cast<unsigned>(scalp.dye[i][1]),0};
     }
     for(unsigned i=0;i<cursor.size();i++)
         if(cursor[i][3]!=counts[i][3]+capacity[i])throw std::runtime_error("Non-nested hair density");

@@ -6,13 +6,16 @@ Hair02 ne charge aucun vêtement. Les patrons, le solveur textile et la capture 
 
 Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de référence et à la densité centrale. Les 73 384 fibres de référence déterminent les masses. Le panneau Cheveux indique le nombre de racines dessinables avec le renfort de densité. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
 
-**Back seul** change de page au relâchement. La croix du haut montre l'axe horizontal et celle du bas l'axe vertical. Chaque pression éclaire l'axe utilisé et affiche la nouvelle valeur. La page initiale est Cheveux.
+**Back seul** change de page au relâchement. Le panneau vertical est à droite du centre sur le plan stéréo du menu. La croix du haut montre l'axe horizontal et celle du bas l'axe vertical. Chaque pression éclaire l'axe utilisé et affiche la nouvelle valeur. La page initiale est Cheveux.
 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | Cinq densités, mêmes 878 guides | Longueur par pas de 5 cm |
 | Attache et souffle | Libre, classique, cyber | Silence et dix profils audio. **Profil 2 au départ** |
 | Fibre | Segment plus court à gauche, plus long à droite | Diamètre nominal en micromètres |
+| Couleur | Onze familles de couleurs | Nuance du foncé au clair |
+| Variation | Amplitude des écarts de teinte | Du chaos par fibre aux vagues cohérentes |
+| Finition | Du mat au brillant | Exposition des cheveux par rapport au décor |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -79,6 +82,14 @@ La réponse verticale isolée du saut reste dans le calcul hors jeu. Le champ de
 | 90 Hz | 33,837 cm | 41,12 mm | 0,294 m/s |
 | 120 Hz | 33,840 cm | 41,20 mm | 0,295 m/s |
 
+## Couleur et lumière
+
+Les nuanciers sRGB sont des choix graphiques. Le brun naturel de départ conserve les quatre valeurs du rendu précédent. La nuance va du mélange à parts égales avec le noir à celui avec le blanc, par dixièmes. Le ruban coloré du panneau illustre la plage de variation. En brun, les extrêmes vont du chocolat au miel. En violet, ils vont de l’écarlate au bleu nacré.
+
+L’amplitude et la cohérence sont graduées de 0 à 100 %. Le grain individuel vient de la quatrième dimension de Halton (base 7). Le motif continu ondule sur la largeur de la tête avec une phase qui dépend de la position avant-arrière. Le mélange se fait sur les coordonnées de repos, une fois par fibre visible dans HairCull. La teinte suit donc la racine pendant le brossage et reste identique dans les deux yeux.
+
+Le reflet longitudinal emploie la tangente du cheveu et la demi-direction entre la lampe et l’œil, dans l’esprit du [rendu de Nalu](https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-23-hair-animation-and-rendering-nalu-demo). Les bornes de rugosité sont celles des matériaux mats et polis de Lara17. Le contraste relatif est interprété comme une exposition locale de −2 à +2 EV par tiers de diaphragme. Il multiplie uniquement la lumière des fibres. Les valeurs neutres rendent le brun mat d’origine.
+
 ## Réglages de la fibre en direct
 
 La longueur affichée correspond à la référence front–pointe. Les 17 positions gardent les deux extrémités historiques et la coupe initiale de 50,56 cm. Le pas est de 5 cm depuis cette coupe. Les deux derniers pas sont raccourcis à 3,70 cm pour atteindre exactement 11,87 et 89,26 cm. Les différences de longueur entre les racines restent proportionnelles.
@@ -140,7 +151,7 @@ Le principe de produire plusieurs fibres à partir d’un guide est apparenté a
 | Frottement | 0,14 et 0,23 selon le sens du glissement | [Bhushan, figure 5.1a](https://ndl.ethernet.edu.et/bitstream/123456789/54670/1/2.pdf#page=102), cheveux vierges contre film de polyuréthane. Substitut expérimental pour les surfaces du banc. À chaque balayage, la correction tangentielle cumulée est bornée par le coefficient multiplié par la réaction normale cumulée. Le déplacement se mesure par rapport à la surface mobile. Les deux multiplicateurs repartent de zéro à chaque image. Le point matériel d’adhérence persiste sous charge. Voir le [traitement des contacts XPBD](https://matthias-research.github.io/pages/publications/PBDBodies.pdf#page=7). |
 | Vent | Air standard 1,225 kg/m³. Traînée quadratique par largeur projetée avec coefficient unitaire | Le calcul utilise la vitesse relative perpendiculaire au segment. Pour N fibres, le diamètre du cylindre de même section vaut d √N et la masse est multipliée par N. Cette approximation du faisceau compact ignore sa porosité et la traînée axiale. Le banc impose un flux vers +Z équivalent à la vitesse de chute sur la hauteur front-pointe, environ 3,15 m/s. Le déplacement réel contribue via la vitesse relative. Ce mode ne pilote aucune moto. |
 | Mouillage | Masse supplémentaire de 30 %, rapprochement progressif des fibres vers leur guide de la racine à la pointe | [Mesures de sorption rapportées à Manchester](https://pure.manchester.ac.uk/ws/portalfiles/portal/75066660/FULL_TEXT.PDF#page=30). La valeur représente une hypothèse de fibre mouillée. Le regroupement linéaire est une approximation visuelle. Le banc commute deux états sans simulation de gouttes ni séchage. |
-| Rendu mat | Quatre bruns de style17.py, exposant 2,2 de LaraReview.h, lampe de SocialLab.h | Rubans stéréo avec couverture sous le pixel et écriture de la profondeur des échantillons couverts. Lumière diffuse simplifiée. Ni passe d'ombre capillaire ni reflet spéculaire dédié. La couleur de la lampe reste celle du décor initial. |
+| Rendu mat | Quatre bruns de style17.py, exposant 2,2 de LaraReview.h, lampe de SocialLab.h | Rubans stéréo avec couverture sous le pixel et écriture de la profondeur des échantillons couverts. Lumière diffuse simplifiée. Le reflet directionnel est désactivé à la position mate. La couleur de la lampe reste celle du décor initial. |
 
 ## Vérifications et limites
 

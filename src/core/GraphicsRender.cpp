@@ -646,6 +646,12 @@ float Halton(uint32_t index,uint32_t base){
                     return out;
                 };
                 c.pauseMeta={2u,unsigned(hint.active),unsigned(hint.page==Hair02::Page::Mode),0u};
+                if(hint.page==Hair02::Page::Colour||hint.page==Hair02::Page::Pattern){
+                    auto swatches=Hair02::colour.palette();
+                    auto rgb=[](const auto& v){return (unsigned(v[0])<<16)|(unsigned(v[1])<<8)|unsigned(v[2]);};
+                    c.pauseMeta.w=1;
+                    c.pauseTitle={rgb(swatches[4]),rgb(swatches[2]),rgb(swatches[5]),Hair02::colour.variation.load()};
+                }
                 c.pauseRows[0]=pack(text.lr);c.pauseValues[0]=pack(text.valueLR);
                 c.pauseRows[1]=pack(text.ud);c.pauseValues[1]=pack(text.valueUD);
             }

@@ -55,6 +55,7 @@ cbuffer FrameH:register(b0){
     uint tissueCount,siteCount;
     float chestDecay,gaugeScale;
     uint4 groom; // style, refit, points now, points before
+    float4 colours[6],finishH; // variation, coherence, gloss, exposure multiplier
 
 };
 cbuffer Pass:register(b1){uint layerH,passH;}
@@ -1513,7 +1514,8 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     }
     GroupMemoryBarrierWithGroupSync();
     for(uint j=lane;j<count;j+=64){
-        uint id=population[countsH.z+range.w+j*(sparse?2:1)].x;
+        uint4 item=population[countsH.z+range.w+j*(sparse?2:1)];
+        uint id=item.x;
         // A triangle interpolates three endpoint widths. If none reaches
         // this rank in any view the pixel shader would discard every sample.
         bool keep=rankH(id)<=asfloat(coverageBits);
@@ -1528,7 +1530,11 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             // Reconstruct once for both eyes and all ribbon vertices.
             float3 offset=rootH(rootsH[id])-origin;
             float3 loft=(configH.w&2)?offset:liftRoot(offset);
-            uint at=4+7*dst;
+            float hue=lerp(asfloat(item.y),asfloat(item.z),finishH.y);
+            float3 tint=lerp(colours[id%4].rgb,colours[hue<0?4:5].rgb,abs(hue)*finishH.x);
+            uint3 rgb=uint3(round(tint));
+            uint at=4+8*dst;
+            drawList[at+7]=(rgb.x<<16)|(rgb.y<<8)|rgb.z;
             drawList[at]=id;
             drawList[at+1]=asuint(offset.x);drawList[at+2]=asuint(offset.y);drawList[at+3]=asuint(offset.z);
             drawList[at+4]=asuint(loft.x);drawList[at+5]=asuint(loft.y);drawList[at+6]=asuint(loft.z);
@@ -1538,7 +1544,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
 struct RasterH {float4 pos:SV_Position;float4 color:COLOR0;nointerpolation float rank:TEXCOORD0;};
 RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
     RasterH o=(RasterH)0;
-    uint at=4+7*instance;
+    uint at=4+8*instance;
     uint id=visible[at];
     RootH r=rootsH[id];r.diameter*=gaugeScale;
     uint j=v/2,idx=(r.guide&0x1fffffff)*HAIR_POINTS+j;
@@ -1576,12 +1582,22 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     // One stable coverage rank per render fibre, shared by both eyes.
     // Golden-ratio permutation, independent of pixels, time and head pose.
     o.rank=rankH(id);
-    float3 palette[4]={float3(48,25,17),float3(55,32,22),float3(68,39,28),float3(83,46,29)};
-    float3 tint=pow(palette[id%4]/255.,2.2);
+    uint rgb=visible[at+7];
+    float3 tint=pow(float3(uint3(rgb>>16,rgb>>8,rgb)&255)/255.,2.2);
     float3 light=normalize(float3(-1.35,2.99,3.18)-p);
     float cosine=dot(tangent,light);
     float diffuse=sqrt(saturate(1-cosine*cosine));
-    o.color=float4(tint*(1+float3(1,.83,.67)*diffuse),saturate(width));
+    float3 lamp=float3(1,.83,.67);
+    float3 lit=tint*(1+lamp*diffuse);
+    [branch]if(finishH.z>0){
+        // Longitudinal lobe on the hair tangent. Use the roughness range
+        // of Lara17's existing matte and polished materials.
+        float3 h=unitH(light+unitH(eyeH[eye].xyz-p,light),light);
+        float th=dot(tangent,h);
+        float rough=lerp(.71,.34,finishH.z);
+        lit+=lamp*finishH.z*pow(saturate(1-th*th),1/(rough*rough)-1);
+    }
+    o.color=float4(lit*finishH.w,saturate(width));
     return o;
 }
 float4 HairPS(RasterH f):SV_Target0{
@@ -1605,7 +1621,7 @@ RasterClip ClipVS(uint i:SV_VertexID,uint eye:SV_ViewID){
     // Enamel, brass, steel and cyan end caps (sRGB swatches).
     float3 colors[4]={float3(38,26,33),float3(218,163,89),float3(182,199,219),float3(51,240,255)};
     RasterClip o;o.pos=mul(float4(p,1),vpH[eye]);
-    o.rgb=pow(colors[uint(v.p.w)]/255.,2.2)*(1+saturate(dot(n,lamp)))+pow(saturate(dot(n,halfWay)),32);
+    o.rgb=pow(colors[uint(v.p.w)]/255.,2.2)*(1+saturate(dot(n,lamp)))+pow(saturate(dot(n,halfWay)),2/(.34*.34)-2);
     return o;
 }
 float4 ClipPS(RasterClip f):SV_Target0{return float4(f.rgb,1);}

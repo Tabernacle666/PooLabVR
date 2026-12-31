@@ -52,6 +52,7 @@ struct Scalp {
     // Only this immutable prefix contributes to mass, drag and friction.
     unsigned physicalRoots=0;
     std::vector<float> reach;
+    std::vector<std::array<float,2>> dye; // independent grain and coherent wave in bind space
     std::vector<V> origins; // guide roots in the local head frame
     std::vector<std::vector<unsigned>> adjacent;
     // Support planes of the head in a rigid frame obtained from four scalp
@@ -332,7 +333,16 @@ struct Scalp {
             width[g]=guides[g].diameter*std::sqrt(float(original[g])/(original[g]+added[g]));
         roots.insert(roots.end(),dense.begin(),dense.end());
         std::vector<unsigned> small(guides.size());
+        const double tau=2*std::acos(-1.);
+        const double breadth=norm(p[right]-p[left]),depth=norm(p[rear]-p[front]);
+        dye.reserve(roots.size());
         for(auto& r:roots){
+            // One wavelength across the scalp, bent through one cycle
+            // front to back. Never use a view, frame time or coverage rank.
+            V v=position(r)-headCenter;
+            auto axis=[&](V d){return v.x*d.x+v.y*d.y+v.z*d.z;};
+            double wave=std::sin(tau*axis(headX)/breadth+std::sin(tau*axis(headZ)/depth));
+            dye.push_back({float(2*radical(unsigned(dye.size())+1,7)-1),float(wave)});
             unsigned g=r.guide&0x1fffffffu;
             r.diameter=width[g];
             if(r.guide&(1u<<29))++small[g];

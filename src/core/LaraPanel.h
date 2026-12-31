@@ -1,12 +1,13 @@
 #pragma once
 #include "HairScalp.h"
+#include "HairColour.h"
 #include <atomic>
 #include <cstdint>
 #include <string>
 
 namespace OASIS::Hair02 {
 // The two axes travel together between the input and render threads.
-enum class Page : uint8_t { Hair, Style, Fibre, Face, Weather, Posture, Count, Mode };
+enum class Page : uint8_t { Hair, Style, Fibre, Colour, Pattern, Finish, Face, Weather, Posture, Count, Mode };
 enum class Axis : uint8_t { Both, Horizontal, Vertical };
 struct Panel {
     Page page;
@@ -33,6 +34,17 @@ inline Labels describe(Panel p,const Scalp& scalp,int length){
         return {"SEGMENT",tenth(1000*scalp.cut(length)/(Scalp::grids[a]-1))+" MM","DIAMETRE",to_string(Scalp::gauges[b])+" UM"};
     case Page::Style:{
         return {"ATTACHE",a==1?"CLASSIQUE":a==2?"CYBER":"LIBRE","SOUFFLE",b?to_string(b):"SILENCE"};
+    }
+    case Page::Colour:
+        return {"COULEUR",HairColour::ramps[a].name,"NUANCE",
+            b==HairColour::neutral?"NATUREL":b<HairColour::neutral?"FONCE "+to_string(HairColour::neutral-b):"CLAIR "+to_string(b-HairColour::neutral)};
+    case Page::Pattern:
+        return {"VARIATION",to_string(100*a/HairColour::steps)+"%","MOTIF",
+            !b?"CHAOS":b==HairColour::steps?"VAGUES":to_string(100*b/HairColour::steps)+"% VAGUE"};
+    case Page::Finish:{
+        int ev=int(b)-HairColour::zeroEV;
+        return {"REFLET",!a?"MAT":a==HairColour::steps?"GLOSSY":to_string(100*a/HairColour::steps)+"%",
+            "CONTRASTE",!ev?"NEUTRE":(ev<0?"-":"")+tenth(double(std::abs(ev))/HairColour::thirds)+" EV"};
     }
     case Page::Face:
         return {"BOUCHE",a?to_string(a):"AUTO","SOURCILS",b?to_string(b):"AUTO"};
