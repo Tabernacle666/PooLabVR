@@ -429,6 +429,17 @@ float3 edgeBary(float3 p,float3 a,float3 b,float3 ba,float3 bb){
     float3 edge=b-a;
     return lerp(ba,bb,saturate(dot(p-a,edge)/dot(edge,edge)));
 }
+// Same moving-face test for a fold and a fibre. Interpolate the material
+// coordinates at the change of side. Passing a free edge is not a crossing.
+bool panelCrossing(float3 prev,float3 p,TriH t,float3 oldN,float3 N,
+                   float prior,float now,out float3 crossing){
+    crossing=0;
+    if(prior*now>=0||dot(oldN,N)<=0)return false;
+    float3 before=barycentric(prev,t.oldA.xyz,t.oldB.xyz,t.oldC.xyz,oldN);
+    float3 after=barycentric(p,t.a.xyz,t.b.xyz,t.c.xyz,N);
+    crossing=lerp(before,after,prior/(prior-now));
+    return all(crossing>=0);
+}
 void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
                float radius,float2 time,uint self,uint leaf){
     uint part=src.w;
@@ -445,17 +456,13 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
     if(!any(N)||!any(M))return;
     float3 n=normalize(N);
     float old=dot(prev-u,normalize(M));
-    // A resting fold can cross a thinner layer within the gravity
-    // prediction alone. Keep its side only for a finite swept crossing.
-    // A remote infinite plane or a triangle that flipped cannot own it.
+    // Both textile queries use the full step. A signed distance alone
+    // cannot establish that a point crossed a finite panel.
     bool crossed=false;
     float3 crossing=0;
-    if(pair){
+    if(part==5){
         float now=dot(x-a,n);
-        if(old*now<0&&dot(N,M)>0){
-            crossing=lerp(barycentric(prev,u,v,w,M),barycentric(x,a,b,c,N),old/(old-now));
-            crossed=all(crossing>=0);
-        }
+        crossed=panelCrossing(prev,x,t,M,N,old,now,crossing);
         if(!crossed)old=now;
     }
     if(part>=3&&old<0){old=-old;n=-n;}
@@ -1099,26 +1106,24 @@ void outerFabric(inout NodeH s,uint i,float3 prev,float radius,float reach,float
         float gap=t.b.w+radius;
         float d=dot(p-a,n);
         if(d>t.b.w+reach||abs(d)>=best)continue;
-        float3 bc=barycentric(p,a,b,c,N);
-        float3 u=t.oldA.xyz,v=t.oldB.xyz,w=t.oldC.xyz;
-        float3 oldN=cross(v-u,w-u);
-        float prior=dot(prev-u,unitH(oldN,n));
-        float side=dot(from-a,n);
-        if(d<0&&!dressing&&prior<0&&side<0)continue;
-        if(any(bc<0)){
-            // The endpoint may itself have passed the edge after a
-            // crossing. Interpolate barycentrics on the moving triangle.
+        bool overFace=all(barycentric(p,a,b,c,N)>=0);
+        if(d<0&&(!dressing||!overFace)){
+            // The endpoint may project inside the triangle even when
+            // the path went around its edge. Require the actual strand
+            // segment or the point sweep to cross the finite panel.
+            float side=dot(from-a,n);
             bool crossed=false;
-            if(d<=0&&side>0){
-                bc=barycentric(lerp(from,p,side/(side-d)),a,b,c,N);
-                crossed=all(bc>=0);
+            if(side>=0){
+                float3 q=lerp(from,p,side/(side-d));
+                crossed=all(barycentric(q,a,b,c,N)>=0);
             }
-            if(!crossed&&d<=0&&prior>0&&any(oldN)){
-                bc=lerp(barycentric(prev,u,v,w,oldN),barycentric(p,a,b,c,N),prior/(prior-d));
-                crossed=all(bc>=0);
+            if(!crossed){
+                float3 u=t.oldA.xyz,oldN=cross(t.oldB.xyz-u,t.oldC.xyz-u);
+                float prior=dot(prev-u,unitH(oldN,n));
+                float3 crossing;
+                if(!panelCrossing(prev,p,t,oldN,N,prior,d,crossing))continue;
             }
-            if(!crossed)continue;
-        }
+        }else if(!overFace)continue;
         best=abs(d);normal=n;clearance=d-gap;
     }
     if(!any(normal))return;
