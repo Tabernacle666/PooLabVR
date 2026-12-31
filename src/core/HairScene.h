@@ -4,7 +4,6 @@
 #include "Wardrobe.h"
 #include <atomic>
 #include <bit>
-#include <cmath>
 #include <memory>
 #include <optional>
 namespace OASIS::Hair02 {
@@ -36,30 +35,14 @@ inline std::shared_ptr<Layout> model;
 // The render and hair passes use the same two walkable surfaces in the preview.
 struct Slab {float x,y,z,width,height,depth;};
 inline constexpr Slab street{0,.04f,0,80,.08f,80},pad{0,.12f,5.4f,10,.08f,5};
-// Count display periods between consecutive active poses, not render calls.
-// A missed refresh changes the duration of this one update. There is no
-// accumulator, catch-up loop or physics tick during a pause. Quantizing
-// to the headset period keeps ordinary prediction jitter out of XPBD.
+// Body animation and GPU preparation each consume a frame at most once.
+// The first sample establishes the pose. Missing frames incur no time debt.
 struct FrameClock {
     std::optional<uint64_t> previous;
-    std::optional<double> display;
-    double advance(uint64_t frameId,double now,double period){
-        if(previous&&*previous==frameId)return 0.;
-        const bool first=!previous;
-        const bool consecutive=previous&&frameId==*previous+1;
+    double advance(uint64_t frameId,double stepSeconds){
+        const bool advancePose=previous&&*previous!=frameId;
         previous=frameId;
-        if(first||!(period>0)){
-            // Initial GPU upload, lost focus and pause are not motion.
-            display.reset();
-            return 0.;
-        }
-        double step=period;
-        if(consecutive&&display&&now>*display){
-            double periods=std::round((now-*display)/period);
-            if(periods>1)step=periods*period;
-        }
-        display=now;
-        return step;
+        return advancePose?stepSeconds:0.;
     }
 };
 inline std::atomic_bool reset{false};

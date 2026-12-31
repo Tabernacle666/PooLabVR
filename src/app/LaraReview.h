@@ -398,7 +398,7 @@ struct Controls {
     void update(const FrameInput& input,const Grip* hands,double stepSeconds){
         restorePreferences();
         const double now=input.time; // UI deadlines stay on the real clock.
-        const double dt=frameClock.advance(input.frameId,now,stepSeconds);
+        const double dt=frameClock.advance(input.frameId,stepSeconds);
         XINPUT_STATE state{};bool found=false;
         if(input.focused)for(DWORD i=0;i<XUSER_MAX_COUNT;i++)
             if(XInputGetState(i,&state)==ERROR_SUCCESS){found=true;break;}

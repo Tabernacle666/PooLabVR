@@ -437,7 +437,7 @@ struct Hair02DX {
         // Only the scalp mesh owns roots. Missing face/pose geometry must
         // neither suppress the whole groom nor reuse a stale collider.
         report(slot);retireCapture(slot);samples[slot]={};
-        if((parts&7u)!=7u){frameClock={};return false;}
+        if((parts&7u)!=7u){frameClock.previous.reset();return false;}
         if(!pending&&slot==uploadSlot){staging.clear();destinations.clear();}
         auto& n=layout->sizes;
         data.bases={0,n[0],n[0]+n[1],n[0]+n[1]+n[2]};
@@ -455,7 +455,7 @@ struct Hair02DX {
         const unsigned style=unsigned(notch+layout->hair.cutRange());
         const unsigned weather=unsigned(Hair02::wind.load())+2u*unsigned(Hair02::rain.load());
         const bool firstSample=!frameClock.previous;
-        const double dt=frameClock.advance(xr.input.frameId,xr.input.time,xr.fixedStepSeconds());
+        const double dt=frameClock.advance(xr.input.frameId,xr.fixedStepSeconds());
         // A different leg sample or a missing frame must
         // never comb the entire groom back to its initial shape.
         bool explicitReset=Hair02::reset.exchange(false);
