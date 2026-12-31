@@ -41,25 +41,36 @@ struct HairClips {
     // The tail remains completely free in the live solver.
     static double relax(const Scalp& s,Point* path,double ds,double diameter){
         double length=path[0].w;
-        unsigned pin=unsigned(std::ceil(length/ds));
+        unsigned pin=unsigned(std::ceil(float(length)/float(ds)));
         if(pin<2||pin>=samples)return 0;
         std::array<V,samples> x{},n{};
         double h[samples]{};
         auto pos=[&](unsigned j){return V{path[j].x,path[j].y,path[j].z};};
+        // The material point chosen by ceil can leave nearly one edge
+        // of slack. Spread it in a single convex arc instead of buckling
+        // a straight seed at the follicle. Solve the regular polygon chord
+        // ds*sin(pin*t)/sin(t) = |B-A| by monotone interval subdivision.
+        V a=pos(0),b=pos(samples-1),u=unit(b-a),mid=(a+b)*.5;
+        V out=unit(mid-u*dot(mid,u));
+        double chord=norm(b-a),lo=0,hi=std::numbers::pi/pin;
+        while(chord<pin*ds){
+            double t=(lo+hi)/2;
+            if(t==lo||t==hi)break;
+            if(ds*std::sin(pin*t)>chord*std::sin(t))lo=t;else hi=t;
+        }
+        double half=chord<pin*ds?(lo+hi)/2:0;
+        double radius=half>0?ds/(2*std::sin(half)):0;
         for(unsigned j=0;j<=pin;j++){
-            double u=double(j)*(samples-1)/pin;
-            unsigned k=std::min(unsigned(u),samples-2);
-            x[j]=pos(k)+(pos(k+1)-pos(k))*(u-k);
+            double angle=(2*double(j)-pin)*half;
+            x[j]=!j?a:j==pin?b:half==0?a+(b-a)*(double(j)/pin):mid+u*(radius*std::sin(angle))+
+                                out*(radius*(std::cos(angle)-std::cos(pin*half)));
             if(!j||j==pin)continue;
             double nearest=-std::numeric_limits<double>::infinity();
             for(size_t i=1;i<s.headMap.size();i++){
-                auto a=s.headMap[i];V normal{a[0],a[1],a[2]};
-                double gap=dot(normal,x[j])-a[3];
-                if(gap>nearest){nearest=gap;n[j]=normal;h[j]=a[3]+diameter/2;}
+                auto plane=s.headMap[i];V normal{plane[0],plane[1],plane[2]};
+                double gap=dot(normal,x[j])-plane[3];
+                if(gap>nearest){nearest=gap;n[j]=normal;h[j]=plane[3]+diameter/2;}
             }
-            // Distribute available slack along gravity, away from the skull.
-            double v=double(j)/pin;
-            x[j].y-=4*v*(1-v)*(pin*ds-length);
         }
         auto solve=[&](unsigned j){
             V d=x[j]-x[j-1];
@@ -79,12 +90,12 @@ struct HairClips {
             }
             if(error<=diameter/2)break;
         }
-        // Store the reference fit by material fraction, including exact
-        // endpoints. The GPU can resample it for a different cut.
-        for(unsigned j=0;j<samples;j++){
-            double u=double(j)*pin/(samples-1);
-            unsigned k=std::min(unsigned(u),pin-1);
-            path[j]=point(x[k]+(x[k+1]-x[k])*(u-k),length);
+        // Keep the actual material nodes. A second uniform interpolation
+        // would shorten curved segments even on the reference cut.
+        error=0;
+        for(unsigned j=0;j<=pin;j++){
+            path[j]=point(x[j],j==1?double(pin):length);
+            if(j)error=std::max(error,std::abs(norm(pos(j)-pos(j-1))-ds));
         }
         return error;
     }
@@ -187,26 +198,19 @@ struct HairClips {
                     double slot=fan?std::clamp((bar.a.y-q.y)/(bar.a.y-bar.b.y),0.,1.):h;
                     V p=bar.a+(bar.b-bar.a)*slot;
                     V anchor=surface(s,side,p.y,p.z,gap);
-                    // Reduce a taut string on the convex supports. Each
-                    // candidate is projected onto the outside of the head.
-                    // Sample the resulting path at uniform arc length.
-                    std::array<V,samples> route{};
-                    std::array<double,samples> arc{};
-                    for(unsigned j=0;j<samples;j++){
+                    // Estimate the material length needed to pass the
+                    // crown before choosing the first reachable node.
+                    V prev=q;
+                    double length=0;
+                    for(unsigned j=1;j<samples;j++){
                         double u=double(j)/(samples-1);
-                        route[j]=j==0?q:j+1==samples?anchor:shell(s,q+(anchor-q)*u,s.reach[g]);
-                        if(j)arc[j]=arc[j-1]+norm(route[j]-route[j-1]);
+                        V next=j+1==samples?anchor:shell(s,q+(anchor-q)*u,s.reach[g]*u);
+                        length+=norm(next-prev);prev=next;
                     }
-                    if(arc.back()<=s.guides[g].drop/(samples-1)||arc.back()>s.guides[g].drop)continue;
+                    if(length<=s.guides[g].drop/(samples-1)||length>s.guides[g].drop)continue;
                     auto* path=&paths[((style-1)*s.guides.size()+g)*samples];
-                    unsigned k=1;
-                    for(unsigned j=0;j<samples;j++){
-                        double u=arc.back()*j/(samples-1);
-                        while(k+1<samples&&arc[k]<u)++k;
-                        double d=arc[k]-arc[k-1];
-                        V x=route[k-1]+(route[k]-route[k-1])*(d>0?(u-arc[k-1])/d:0.);
-                        path[j]=point(x,arc.back());
-                    }
+                    path[0]=point(q,length);
+                    path[samples-1]=point(anchor,length);
                     worst[style]=std::max(worst[style],relax(s,path,s.guides[g].drop/(samples-1),s.guides[g].diameter));
                     ++held[style];
                 }

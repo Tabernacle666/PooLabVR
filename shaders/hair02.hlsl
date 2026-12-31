@@ -608,7 +608,19 @@ void FibreContacts(uint i:SV_DispatchThreadID){
     float rho=physicsH.z*((configH.w&2)?1.30:1);
     float ratio=hairLengthRatio;
     if(ratio!=1||groom.w!=HAIR_POINTS){
-        float u=(i-base)*ratio*(groom.w-1)/(HAIR_POINTS-1);
+        float spacing=ratio*(groom.w-1)/(HAIR_POINTS-1);
+        float u=(i-base)*spacing;
+        // Resample the free tail from the same material attachment. The
+        // new number of proximal edges can differ by a rounding interval.
+        if(groom.x&&!groom.y){
+            float ds=r.drop*physicsH.x/(HAIR_POINTS-1);
+            uint pin=clasp(guide,ds);
+            if(i-base>pin){
+                float d=clipPaths[clipStart(guide)].w;
+                uint oldPin=max(2u,uint(ceil(d*spacing/ds)));
+                if(oldPin<groom.w)u=oldPin+(i-base-pin)*spacing;
+            }
+        }
         uint edge=min(uint(u),groom.w-2);
         float3 a=storeH[prior+edge].p,b=storeH[prior+edge+1].p;
         float3 q=lerp(a,b,min(1.,u-edge));
@@ -813,25 +825,31 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     }else{
         if(resize){x=j?workH[index]:root;prev=x;}
         else{
-        NodeH old=storeH[index];prev=old.p;
-        if(clothTree.w)carry=root-storeH[index-j].p;
-        prev+=carry;
-        x=j&&dt>0?workH[index]:prev;
+            NodeH old=storeH[index];prev=old.p;
+            if(clothTree.w)carry=root-storeH[index-j].p;
+            prev+=carry;
+            x=j&&dt>0?workH[index]:prev;
         }
     }
     // Fit only the captured section. The initial free tail leaves the
     // clasp towards the back, then drops under its own weight. After
     // fitting, only one material point follows the moving head.
-    [branch]if(pin<HAIR_POINTS&&(j==pin||fitting)){
+    [branch]if(pin<HAIR_POINTS&&(j==pin||(fitting&&(j<pin||groom.y)))){
         HeadFrame hf=headFrameH();
         uint start=clipStart(group.x);
-        float u=min(j,pin)*float(fitSamples-1)/pin;
-        uint k=min(uint(u),fitSamples-2);
-        float3 q=lerp(clipPaths[start+k].xyz,clipPaths[start+k+1].xyz,u-k);
+        float3 q=clipPaths[start+fitSamples-1].xyz;
+        if(j<pin){
+            float u=j*clipPaths[start+1].w/pin;
+            uint k=min(uint(u),fitSamples-2);
+            q=lerp(clipPaths[start+k].xyz,clipPaths[start+k+1].xyz,u-k);
+        }
         x=onHead(hf,q);
         if(j>pin){
-            float3 tangent=unitH(q-clipPaths[start+fitSamples-2].xyz,float3(0,0,1));
-            float3 back=unitH(tangent.x*hf.X+tangent.z*hf.Z,hf.Z);
+            // The incoming arc may point back into the skull. Start
+            // the tail along the outward half of the posterior tangent.
+            float3 radial=unitH(float3(x.x-hf.center.x,0,x.z-hf.center.z),hf.X);
+            float3 rear=float3(hf.Z.x,0,hf.Z.z);
+            float3 back=unitH(rear-min(0.,dot(rear,radial))*radial,radial);
             float drop=(j-pin)*ds,turn=length(q);
             float angle=min(drop/turn,acos(0.));
             x+=back*(turn*sin(angle))-float3(0,turn*(1-cos(angle))+max(0.,drop-turn*angle),0);
