@@ -54,6 +54,7 @@ cbuffer FrameH:register(b0){
     float hairLengthRatio,chestOmega;
     uint tissueCount,siteCount;
     float chestDecay;
+    uint loopTableH; // runtime tape topology in batches
 };
 cbuffer Pass:register(b1){uint layerH,passH;}
 #define HAIR_POINTS 38

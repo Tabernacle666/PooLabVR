@@ -195,7 +195,80 @@ struct FabricData {
     std::vector<unsigned> batches;
     unsigned tiles{},joins{};
     using Key=std::array<uint32_t,3>;
-    unsigned graph{},nodes{},arcs{},islands{},elements{},draws{},limits{},straps{},stripCount{};
+    unsigned graph{},nodes{},arcs{},islands{},elements{},vertexNodes{},limits{},straps{},stripCount{};
+    unsigned loopTable{},loopCount{};
+
+    // The archive marks sewn elastic, including OPEN leg and back bindings.
+    // Recover a closed ribbon only from an annulus of edge-adjacent tape
+    // triangles. A corner touching another band is not a seam between them.
+    // Store one list of material faces per loop. No avatar coordinates or
+    // assumptions about row order, tile boundaries or the number of rails.
+    void closedTapes(const std::vector<Key>& faces,const std::vector<unsigned>& rowId){
+        using Edge=std::pair<unsigned,unsigned>;
+        auto edge=[](unsigned a,unsigned b){return Edge{std::min(a,b),std::max(a,b)};};
+        std::map<Edge,std::vector<unsigned>> incident;
+        std::vector<unsigned> tape;
+        for(unsigned f=0;f<faces.size();++f){
+            const auto& r=rows[rowId[f]];
+            if(!(r.id[3]&0x80000000u)||r.u[3]<=0)continue;
+            tape.push_back(f);
+            const auto& t=faces[f];
+            for(unsigned k=0;k<3;++k)incident[edge(t[k],t[(k+1)%3])].push_back(f);
+        }
+        std::vector<unsigned char> seen(faces.size());
+        std::vector<unsigned> headers;
+        for(auto seed:tape){
+            if(seen[seed])continue;
+            std::vector<unsigned> piece{seed};
+            seen[seed]=1;
+            std::map<unsigned,unsigned> vertices;
+            std::map<unsigned,std::vector<unsigned>> rim;
+            bool manifold=true;
+            for(size_t j=0;j<piece.size();++j){
+                auto t=faces[piece[j]];
+                for(unsigned k=0;k<3;++k){
+                    unsigned a=t[k],b=t[(k+1)%3];
+                    ++vertices[a];
+                    const auto& fan=incident.at(edge(a,b));
+                    if(fan.size()==1){rim[a].push_back(b);rim[b].push_back(a);}
+                    if(fan.size()>2)manifold=false;
+                    for(auto f:fan)if(!seen[f]){seen[f]=1;piece.push_back(f);}
+                }
+            }
+            // For triangles with manifold boundary, 2*chi = 2V - F - B.
+            if(!manifold||rim.empty()||2*vertices.size()!=piece.size()+rim.size())continue;
+            for(const auto& entry:rim)if(entry.second.size()!=2)manifold=false;
+            if(!manifold)continue;
+            unsigned boundaries=0;
+            while(!rim.empty()){
+                ++boundaries;
+                auto prev=rim.begin()->first,cur=prev;
+                while(true){
+                    auto it=rim.find(cur);
+                    if(it==rim.end())break;
+                    auto& next=it->second;
+                    unsigned following=next[next[0]==prev?1:0];
+                    rim.erase(it);
+                    prev=cur;cur=following;
+                }
+            }
+            if(boundaries!=2)continue;
+            headers.push_back(unsigned(batches.size()));
+            batches.push_back(unsigned(piece.size()));
+            for(auto f:piece){
+                // XPD4 uses bits 2..15 and 16..29 for the working draws.
+                // Bit 30 belongs only to the runtime copy of a closed tape.
+                rows[rowId[f]].id[3]|=0x40000000u;
+                batches.push_back(f);
+            }
+        }
+        loopTable=unsigned(batches.size());
+        loopCount=unsigned(headers.size());
+        batches.push_back(loopCount);
+        batches.push_back(elements);
+        batches.insert(batches.end(),headers.begin(),headers.end());
+    }
+
     // A constraint is |sum(g_i x_i)| <= reach. The Schur matrix of the
     // draw constraints is G M^-1 G'. For a simultaneous dual step use
     // H_j = sum_i |g_ji| sum_k |g_ki| / m_i. H-G M^-1 G' is PSD by
@@ -381,6 +454,8 @@ struct FabricData {
         }
         std::vector<unsigned> vertexNode(parent.size());
         for(unsigned i=0;i<parent.size();i++)vertexNode[i]=id[root(i)];
+        vertexNodes=unsigned(batches.size());
+        batches.insert(batches.end(),vertexNode.begin(),vertexNode.end());
         drawGraph(o,faces,rowId,vertexNode);
     }
     explicit FabricData(const Outfit& cut){
@@ -432,42 +507,6 @@ struct FabricData {
                 hard[face]=r.u[3]==0;
             }
         }
-        // Keep the original, disjoint sewing colours before tileRows
-        // splits them into interior and seam batches. Entries are offsets
-        // in the same material table used by the global tangent.
-        // The final yarn group owns a whole piece. Preserve the original
-        // four-point colours across tile seams as well as triangle colours.
-        std::vector<unsigned> drawOrder(4);
-        for(unsigned part=0;part<2;part++){
-            unsigned first=o.batches[2*part],last=o.batches[2*part+1];
-            unsigned header=unsigned(drawOrder.size());
-            drawOrder[part]=header;
-            drawOrder.push_back(last-first);
-            drawOrder.resize(drawOrder.size()+last-first+1);
-            for(unsigned c=first;c<last;c++){
-                drawOrder[header+1+c-first]=unsigned(drawOrder.size());
-                for(unsigned k=o.batches[c];k<o.batches[c+1];k++)
-                    drawOrder.push_back(4u*unsigned(o.rows[k].v[3]));
-            }
-            drawOrder[header+1+last-first]=unsigned(drawOrder.size());
-
-            unsigned end=part?o.batches.back():o.batches[2]-1;
-            header=unsigned(drawOrder.size());
-            drawOrder[2+part]=header;
-            drawOrder.push_back(end-last);
-            drawOrder.resize(drawOrder.size()+end-last+1);
-            for(unsigned c=last;c<end;c++){
-                drawOrder[header+1+c-last]=unsigned(drawOrder.size());
-                for(unsigned k=o.batches[c];k<o.batches[c+1];k++){
-                    const auto& r=o.rows[k];
-                    // Wardrobe bounds each piece to 65535 vertices.
-                    drawOrder.insert(drawOrder.end(),{r.id[0]|(r.id[1]<<16),
-                        r.id[2]|(r.id[3]<<16),std::bit_cast<unsigned>(r.u[2]),
-                        unsigned(r.v[0]),unsigned(r.v[1])});
-                }
-            }
-            drawOrder[header+1+end-last]=unsigned(drawOrder.size());
-        }
         tileRows(o);
         std::vector<unsigned> rowId(o.indices.size()/3);
         for(unsigned j=0;j<o.tiles+o.joins;j++){
@@ -497,8 +536,7 @@ struct FabricData {
             auto f=material[i];
             batches.insert(batches.end(),{f[0],f[1],f[2],rowId[i]});
         }
-        draws=unsigned(batches.size());
-        batches.insert(batches.end(),drawOrder.begin(),drawOrder.end());
+        closedTapes(material,rowId);
         const size_t border=2*(fan.size()+1);
         adjacent.resize(border+(o.rounded?2*fan.size():0));
         if(o.rounded){

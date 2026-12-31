@@ -22,7 +22,8 @@ struct Hair02DX {
         XMFLOAT4 tensor,bottomTensor,control;
         float failure[2],hairLengthRatio,chestOmega;
         unsigned tissueCount,siteCount;
-        float chestDecay,padding;
+        float chestDecay;
+        unsigned loopTable;
     };
     static_assert(sizeof(FrameData)==720);
     struct Stats {bool valid=false;unsigned weather{},look{};};
@@ -34,10 +35,10 @@ struct Hair02DX {
     BufferPtr cloth,reactions,body,patches,foldPairs;
     Pipe surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium;
     BufferPtr work,tissue,textileHits,tension,elasticNodes,elasticBlocks,elasticEdges;
-    Pipe foldState,separate,trialCloth,candidateCloth,strap,limits,gather,yarn;
+    Pipe foldState,separate,loops,candidateCloth,strap,limits,gather;
     Pipe chestMotion;
     unsigned tissueCount=0,candidateWords=0;
-    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{},graph{},nodes{},islands{},elements{},draws{},limits{},straps{},stripCount{};};
+    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{},graph{},nodes{},islands{},elements{},vertexNodes{},limits{},straps{},stripCount{},loopTable{},loopCount{};};
     std::array<Garment,std::size(Hair02::looks)> kit;
     unsigned previousLook=0,previousPose=~0u;
     std::vector<BufferPtr> destinations;
@@ -48,7 +49,7 @@ struct Hair02DX {
     using Recording=Hair02::LaraTelemetry;
     std::array<Recording::Bands,std::size(Hair02::looks)> bands;
     struct Observers {
-        Pipe fabric,reduce,predict,contact,candidate,yarn;
+        Pipe fabric,reduce,predict,contact,candidate;
     };
     std::function<std::shared_ptr<Observers>()> makeObservers;
     std::shared_ptr<Observers> observers;
@@ -169,7 +170,7 @@ struct Hair02DX {
             create(L"TraceReduce",result->reduce);
             create(L"RecordTextile",result->predict);
             create(L"RecordTextileContact",result->contact);
-            create(L"RecordTextileCandidate",result->candidate);create(L"RecordTextileYarn",result->yarn);
+            create(L"RecordTextileCandidate",result->candidate);
             return result;
         };
         kernel(L"TextileSurface",surface);
@@ -179,11 +180,11 @@ struct Hair02DX {
         kernel(L"TextileContact",contact);kernel(L"TextilePairs",pairs);
         kernel(L"TextileResolve",resolvePairs);
         kernel(L"TextileFoldState",foldState);kernel(L"TextileSeparate",separate);
-        kernel(L"TextileTrial",trialCloth);
+        kernel(L"TextileLoops",loops);
         kernel(L"TextileBalance",balance);kernel(L"TextileTangent",tangent);
         kernel(L"TextileAssemble",assemble);kernel(L"TextileEquilibrium",equilibrium);
         kernel(L"TextileCandidate",candidateCloth);kernel(L"TextileStrap",strap);
-        kernel(L"TextileLimits",limits);kernel(L"TextileGather",gather);kernel(L"TextileYarn",yarn);
+        kernel(L"TextileLimits",limits);kernel(L"TextileGather",gather);
         kernel(L"ApplyLoads",apply);kernel(L"TextileNormals",normals);
         auto items=layout->items;
         std::vector<XMFLOAT3> hands;
@@ -213,8 +214,8 @@ struct Hair02DX {
             Hair02::FabricData data(cut);
             kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
                     immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins,
-                    data.graph,data.nodes,data.islands,data.elements,data.draws,
-                    data.limits,data.straps,data.stripCount};
+                    data.graph,data.nodes,data.islands,data.elements,data.vertexNodes,
+                    data.limits,data.straps,data.stripCount,data.loopTable,data.loopCount};
             maxArcs=std::max(maxArcs,data.arcs);
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
@@ -230,9 +231,9 @@ struct Hair02DX {
         // Reuse the panel candidate scratch for one fold hit per cloth vertex.
         // DXC structured strides. Hit includes a one-based leaf and the
         // tangential error. Anchors persist only for a loaded material point.
-        constexpr UINT64 hitStride=76,anchorStride=16,lambdaStride=20;
+        constexpr UINT64 hitStride=76,anchorStride=16;
         constexpr UINT64 memoryStride=4*anchorStride;
-        constexpr UINT64 supportStride=2*hitStride+7*12+2*4+memoryStride+3*lambdaStride;
+        constexpr UINT64 supportStride=2*hitStride+6*12+3*4+memoryStride;
         UINT64 hitBytes=particles*hitStride;
         foldPairs=writable(hitBytes);
         // ClothSupport includes the active directions and condensed node.
@@ -313,7 +314,7 @@ struct Hair02DX {
         f.cloth=data.fabric.y;f.split=data.fabric.z;
         if(!observers)observers=makeObservers();
         c.pipelines=observers;
-        f.trace.groups=look?kit[look-1].tiles+kit[look-1].joins+2:0;
+        f.trace.groups=look?kit[look-1].tiles+kit[look-1].joins+kit[look-1].loopCount+2:0;
         f.trace.seams=look&&kit[look-1].joins;
         f.trace.jump=data.clothTree.w!=0;
         auto bytes=f.trace.scratchBytes(f.cloth,data.clothTree.y);
@@ -406,6 +407,7 @@ struct Hair02DX {
         auto& n=layout->sizes;
         data.bases={0,n[0],n[0]+n[1],n[0]+n[1]+n[2]};
         if(look){
+            data.loopTable=kit[look-1].loopTable;
             auto& cloths=layout->wardrobe.outfits[look-1].swatch;
             std::memcpy(&data.tensor,cloths[0].tensor,sizeof data.tensor);
             std::memcpy(&data.bottomTensor,cloths[1].tensor,sizeof data.bottomTensor);
@@ -504,7 +506,6 @@ struct Hair02DX {
                 if(p.Get()==textile.Get())return launch(t.predict,count,layer,pass);
                 if(p.Get()==contact.Get())return launch(t.contact,count,layer,pass);
                 if(p.Get()==candidateCloth.Get())return launch(t.candidate,count,layer,pass);
-                if(p.Get()==yarn.Get())return launch(t.yarn,count,layer,pass);
             }
             launch(p,count,layer,pass);
         };
@@ -582,8 +583,11 @@ struct Hair02DX {
                 order(l,nullptr);
             };
             auto foldTrial=[&](bool classify){
-                dispatch("TextileFoldState",foldState,groups,0,UINT(classify));
-                separateFolds();
+                dispatch("TextileFoldState",foldState,groups,garment.vertexNodes,UINT(classify));
+                // Earlier separation snapshots are diagnostics only. The
+                // solve uses the state with both straps and yarns loaded.
+                if constexpr(Y)separateFolds();
+                else order(l,nullptr);
             };
             // The reverse sweep reads the physical trial. Only Y needs the
             // intermediate fold diagnostics before the final classification.
@@ -603,22 +607,8 @@ struct Hair02DX {
             order(l,nullptr);
             foldTrial(true);
             if constexpr(Y)observe(reverseTiles);
-            dispatch("TextileTrial",trialCloth,groups);
-            order(l,nullptr);
-            l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
-            l->SetComputeRootUnorderedAccessView(29,addr(elasticEdges));
-            dispatch("TextileTangent",tangent,(data.clothTree.y+63)/64,garment.elements);
-            order(l,nullptr);
+            // Draw limits supply a trial load, never a post-solve move.
             unsigned table=garment.graph+garment.islands+1;
-            dispatch("TextileAssemble",assemble,(garment.nodes+63)/64,table,garment.nodes);
-            order(l,nullptr);
-            dispatch("TextileEquilibrium",equilibrium,garment.islands,table,garment.graph);
-            order(l,elasticNodes.Get());
-            l->SetComputeRootUnorderedAccessView(22,addr(foldPairs));
-            dispatch("TextileCandidate",candidateCloth,groups);
-            separateFolds();
-            // Reuse the sparse elastic graph and the very same contacts.
-            // u8 can hold dual loads after the final fold scatter.
             l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
             if(garment.stripCount){
                 dispatch("TextileStrap",strap,garment.stripCount,garment.straps);
@@ -627,9 +617,22 @@ struct Hair02DX {
             dispatch("TextileLimits",limits,(data.clothTree.y+63)/64,garment.elements,garment.limits);
             order(l,nullptr);
             dispatch("TextileGather",gather,(garment.nodes+63)/64,table,garment.nodes);
-            order(l,elasticNodes.Get());
             l->SetComputeRootUnorderedAccessView(22,addr(foldPairs));
-            dispatch("TextileYarn",yarn,2,garment.elements,garment.draws);
+            separateFolds();
+            if constexpr(Y)observe(drawStep);
+            if(garment.loopCount){
+                dispatch("TextileLoops",loops,garment.loopCount);
+                order(l,tension.Get());
+            }
+            l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
+            l->SetComputeRootUnorderedAccessView(29,addr(elasticEdges));
+            dispatch("TextileTangent",tangent,(data.clothTree.y+63)/64,garment.elements);
+            order(l,nullptr);
+            dispatch("TextileAssemble",assemble,(garment.nodes+63)/64,table,garment.nodes);
+            order(l,nullptr);
+            dispatch("TextileEquilibrium",equilibrium,garment.islands,table,garment.graph);
+            order(l,elasticNodes.Get());
+            dispatch("TextileCandidate",candidateCloth,groups);
             order(l,nullptr); // Skin reactions and final cloth positions.
         }
         stamp(l,slot,3);

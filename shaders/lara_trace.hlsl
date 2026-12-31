@@ -3,7 +3,6 @@
 #define Textile RecordTextile
 #define TextileContact RecordTextileContact
 #define TextileCandidate RecordTextileCandidate
-#define TextileYarn RecordTextileYarn
 #include "hair02.hlsl"
 
 [numthreads(64,1,1)]
@@ -78,7 +77,8 @@ void measureMaterial(inout Totals result,uint stage,uint tile,uint lane){
             float x=length(u)-1,y=length(v)-1,z=dot(u,v);
             float area=.5/row.u.w;
             result.energy.z+=area*(D.x*x*x+2*D.y*x*y+D.z*y*y+D.w*z*z);
-            result.extra.x+=area*tapeStiffness(row.ids.w)*max(x,0)*max(x,0);
+            if(!closedTape(row.ids.w))
+                result.extra.x+=area*tapeStiffness(row.ids.w)*max(x,0)*max(x,0);
         }else{
             float3 q=sampleY(stage,batches[ids+row.ids.w]).p-a;
             float3 u=cross(e,p),v=cross(q,e);
@@ -87,6 +87,21 @@ void measureMaterial(inout Totals result,uint stage,uint tile,uint lane){
             float bend=atan2(sin(angle),cos(angle));
             result.energy.w+=.5*bend*bend/row.u.y;
         }
+    }
+}
+// Each loop owns one reduction group per snapshot, only during Y. Store
+// signed strain integral, rest area, local fallback energy and break flag
+// in the temporary energy vector. None of these are membrane contributions.
+void measureLoop(inout Totals r,uint stage,uint header,uint lane){
+    uint count=batches[header];
+    for(uint j=lane;j<count;j+=128){
+        uint f=batches[header+1+j];
+        if(lostY(stage,f)){r.energy.w=1;continue;}
+        uint at=tapeElement(f);
+        Row row=rows[batches[at+3]];
+        float e=tapeExtension(sampleY(stage,batches[at]).p,sampleY(stage,batches[at+1]).p,
+                              sampleY(stage,batches[at+2]).p,row);
+        r.energy.xyz+=tapeArea(row)*float3(e,1,max(0.,e)*max(0.,e));
     }
 }
 void mergePeak(inout Totals r,float4 peak,float4 ids){
@@ -106,7 +121,7 @@ void measureMotion(inout Totals r,uint stage,uint part,uint lane){
         r.energy.y+=physicsH.y*(a.p.y-sampleY(initial,i).p.y)/w;
         r.extra.yz+=float2(a.skinWork,a.handWork);
         mergePeak(r,float4(dot(a.repair,a.repair),dot(dp,dp),dot(dv,dv),.5*dot(dv,a.v+b.v)/w),float(i).xxxx);
-        if(stage==coupledStep)b.modes=sampleY(reverseTiles,i).modes;
+        if(stage==coupledStep)b.modes=sampleY(drawStep,i).modes;
         uint3 modes=(a.modes>>uint3(0,2,4))&3,old=(b.modes>>uint3(0,2,4))&3;
         r.support+=float4(modes.x==2,modes.x==1,modes.y==2,modes.y==1);
         r.floorModes.xy+=float2(modes.z==2,modes.z==1);
@@ -122,8 +137,10 @@ void TraceReduce(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
     uint k=group.x,stage=group.y;
     if(extentH.z==0&&stage!=initial&&!(stage==liftStep&&clothTree.z))return;
     Totals r=(Totals)0;
+    uint firstLoop=2+layerH+passH;
     if(k<2)measureMotion(r,stage,k,lane);
-    else measureMaterial(r,stage,k-2,lane);
+    else if(k<firstLoop)measureMaterial(r,stage,k-2,lane);
+    else measureLoop(r,stage,tapeHeader(k-firstLoop),lane);
     partialY[lane]=r;
     GroupMemoryBarrierWithGroupSync();
     for(uint width=64;width;width>>=1){
@@ -137,8 +154,20 @@ void TraceReduce(uint3 group:SV_GroupID,uint lane:SV_GroupIndex){
         GroupMemoryBarrierWithGroupSync();
     }
     if(!lane){
-        if(k>=2)r.ids.x=float(batches[6*(k-2)+5]); // material tile owner
-        uint index=stage*(2+layerH+passH)+k;
+        if(k>=firstLoop){
+            uint header=tapeHeader(k-firstLoop);
+            r.ids.x=float(batches[tapeElement(batches[header+1])]>=fabricH.z);
+            float pos=max(0.,r.energy.x);
+            float integral=r.energy.z;
+            if(r.energy.w==0&&r.energy.y>0){
+                integral=pos*pos/r.energy.y;
+                r.ids.y=1; // one intact loop, including when slack
+                r.ids.z=control.w*pos/r.energy.y; // tension per width (N/m)
+            }
+            r.extra.x=.5*control.w*integral;
+            r.energy=0;
+        }else if(k>=2)r.ids.x=float(batches[6*(k-2)+5]);
+        uint index=stage*(firstLoop+batches[loopTableH])+k;
         traceH.Store<Totals>(damageOffset(clothTree.y)+index*totalBytes,r);
     }
 }

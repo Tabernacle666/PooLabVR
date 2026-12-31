@@ -11,20 +11,24 @@ namespace OASIS::Hair02::YTrace {
 inline constexpr const char* stages[]={
     "Dress","Textile.gravite","Textile.preprojection","Textile.tuiles","Textile.coutures","TextileContact","TextileLift",
     "HairFaces.tissu","TextileResolve.impulsion","TextileBalance.entree",
-    "TextileBalance.coutures","TextileBalance.tuiles","TextileEquilibrium.base",
-    "TextileEquilibrium.correction","TextileCandidate",
-    "TextileYarn.fils","TextileYarn.final"
+    "TextileBalance.coutures","TextileBalance.tuiles","TextileGather.fils",
+    "TextileEquilibrium.base","TextileEquilibrium.correction","TextileCandidate","TextileCandidate.final"
 };
 static_assert(std::size(stages)==stageCount);
 struct Piece {
     double kinetic{},potential{},membrane{},bend{},tape{},skin{},hand{};
-    unsigned broken{};
+    unsigned broken{},loops{};
+    float maxTapeTension{};
     Totals motion{};
     double elastic()const{return membrane+bend+tape;}
     double total()const{return kinetic+potential+elastic();}
     double work()const{return skin+hand;}
     void add(const Totals& t,bool vertices){
         if(vertices)motion=t;
+        else if(t.ids.y>0){
+            ++loops;
+            if(t.ids.z>maxTapeTension)maxTapeTension=t.ids.z;
+        }
         kinetic+=t.energy.x;potential+=t.energy.y;membrane+=t.energy.z;bend+=t.energy.w;
         tape+=t.extra.x;skin+=t.extra.y;hand+=t.extra.z;broken+=unsigned(t.extra.w);
     }
@@ -59,7 +63,8 @@ struct PassTrace {
     static void legend(std::ostream& out){
         out<<"Y | Ordre reel des dispatchs et parametres [layer,pass].\n"
            <<"Tissu en J par piece. Ec = cinetique, Eg = gravite rapportee a Dress, Em = membrane, Ef = flexion, Er = ruban. "
-           <<"Les contraintes rigides n'ont pas d'energie elastique finie. dE = difference depuis la ligne precedente.\n"
+           <<"Er compte chaque boucle une fois et chaque bord ouvert localement. Les contraintes rigides n'ont pas d'energie elastique finie. dE = difference depuis la ligne precedente.\n"
+           <<"boucles = anneaux intacts, meme detendus. tension_max_N_m = tension maximale par unite de largeur des anneaux.\n"
            <<"Les etats de travail ne sont pas des pas de temps. Gravite et entree de balance reconstruites. "
            <<"TextileEquilibrium = correction globale recuperee dans TextileCandidate avant les appuis, vitesse d essai = trajet/pas.\n"
            <<"Impulsion = Ec si la quantite de mouvement en attente etait appliquee. HairFaces actualise les ruptures.\n"
@@ -86,7 +91,7 @@ struct PassTrace {
                    <<" Em="<<a.membrane<<" Ef="<<a.bend<<" Er="<<a.tape<<" E="<<a.total();
                 if(prev)out<<" dEc="<<a.kinetic-prev->kinetic<<" dEg="<<a.potential-prev->potential
                            <<" dEl="<<a.elastic()-prev->elastic()<<" dE="<<a.total()-prev->total();
-                if(s==contactStep||(s>=trialStep&&s<=reverseTiles)||s>=coupledStep){
+                if(s==contactStep||(s>=trialStep&&s<=drawStep)||s>=coupledStep){
                     out<<" W_peau="<<a.skin<<" W_gant="<<a.hand
                        <<" peau="<<unsigned(m.support.x)<<'/'<<unsigned(m.support.y)
                        <<" gant="<<unsigned(m.support.z)<<'/'<<unsigned(m.support.w)
@@ -94,6 +99,8 @@ struct PassTrace {
                        <<" decroche="<<unsigned(m.floorModes.z)<<" raccroche="<<unsigned(m.floorModes.w);
                 }
                 if(s==initial||s==damageStep)out<<" ruptures="<<a.broken;
+                if(s==initial||s==drawStep||s==acceptedStep)
+                    out<<" boucles="<<a.loops<<" tension_max_N_m="<<a.maxTapeTension;
                 if(m.peak.x>0)out<<" corr_mm="<<1000.*std::sqrt(m.peak.x)<<" id_corr="<<unsigned(m.ids.x);
                 if(m.peak.y>0)out<<" dp_mm="<<1000.*std::sqrt(m.peak.y)<<" id_dp="<<unsigned(m.ids.y);
                 if(m.peak.z>0)out<<" dv="<<std::sqrt(m.peak.z)<<" id_dv="<<unsigned(m.ids.z);

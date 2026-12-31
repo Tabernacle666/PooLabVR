@@ -71,10 +71,11 @@ Pour une pièce posée au sol, lire `bilan` sur plusieurs images. `dE_pas` compa
 | `Dress`, `Textile.gravite`, `Textile.preprojection` | Départ, prédiction libre reconstruite, puis mouvement sur les ancrages existants avant la membrane. |
 | `Textile.tuiles`, `Textile.coutures` | Prédiction déchargée destinée au contact, vitesse d’essai déduite du trajet. |
 | `TextileContact`, `TextileLift`, `HairFaces.tissu` | Position provisoire du solveur, détection des appuis de face sans déplacement, puis retrait des éléments rompus. |
-| `TextileResolve.impulsion`, `HairFinish.impulsion` | Effet cinétique des impulsions en attente en les appliquant virtuellement à la vitesse provisoire. La différence entre les deux isole la contribution des guides. |
+| `TextileResolve.impulsion` | Effet cinétique des impulsions entre plis en attente. Clothe01 ne lance aucune simulation capillaire. |
 | `TextileBalance` | Évaluation sur les plans retenus avant et après les balayages inverses. |
-| `TextileEquilibrium` | Position de départ et déplacement global avant la réaction couplée des appuis. |
-| `TextileCandidate`, `TextileYarn.fils`, `TextileYarn.final` | Réaction couplée, tensions et vitesse acceptée. Les deux derniers relevés partagent la même position. |
+| `TextileGather.fils` | État chargé par les bretelles et les limites des fils, avant le calcul de la tension des boucles. |
+| `TextileEquilibrium` | Position de départ du calcul global et déplacement proposé avant la réaction couplée des appuis. |
+| `TextileCandidate`, `TextileCandidate.final` | Réaction couplée puis vitesse retenue dans le repère de l’appui. Ces deux lignes ont la même position. |
 
 Chaque ligne décompose la variation en énergie cinétique, gravité et énergie élastique. La gravité est relative au début du pas. Le calcul élastique utilise le tenseur de la pièce, le cisaillement, le ruban en extension et l’angle signé des charnières. Il exclut les contraintes de compliance nulle et les éléments rompus. Les travaux de contact sont des estimations cumulées au stade indiqué, à ne pas additionner entre stades. Les pics indiquent l’indice global du sommet. `decroche` et `raccroche` comptent les transitions entre adhérence et glissement au cours de la résolution.
 
@@ -137,14 +138,22 @@ Le [tableau III du devis canadien W8486-207133](https://buyandsell.gc.ca/cds/pub
 
 Auparavant, les contacts pouvaient encore allonger les bretelles après le calcul de leur limite. Le relevé CPU de dix secondes de la version `3042bda` donnait 41,5 et 44,9 cm pour une cible de 33,1 cm. Ces chiffres précèdent la nouvelle résolution.
 
-Le solveur global sépare le calcul élastique et les limites unilatérales d’allongement. Après `TextileCandidate`, les deux blocs du second calcul réutilisent les nœuds, les masses et les coutures du graphe global. La translation d’un bonnet moulé est commune à ses sommets.
+Clothe01 calcule les limites de travail avant l’équilibre global. La translation d’un bonnet moulé reste commune à ses sommets dans le graphe condensé.
 
 - `TextileStrap` intègre la dérivée longitudinale sur la largeur de chaque section de la bretelle et la normalise par la longueur autorisée par le patron. Deux sections consécutives partagent une rangée de sommets. Le système linéarisé des tensions est donc tridiagonal. Le calcul direct de contraintes voisines reprend le principe de [Deul et al.](https://animation.rwth-aachen.de/publication/0557/). L’adaptation au ruban utilise une réduction cyclique parallèle et libère les sections en compression. Chaque changement d’ensemble actif résout le même instant.
-- `TextileLimits` et `TextileGather` effectuent une mise à jour duale simultanée dans les deux directions de chaque triangle. La matrice des gradients et les masses fixent le pas de cette projection. Une section peut respecter sa moyenne alors qu’un bord dépasse sa limite. Les contraintes locales restent donc nécessaires.
+- `TextileLimits` et `TextileGather` appliquent ensemble les limites des deux axes du patron. Chaque nœud reçoit la somme des tractions divisée par sa masse et la contribution des bretelles. Le solveur réévalue les contacts modifiés sur les plans déjà trouvés.
 
 Ces calculs utilisent le stockage temporaire du solveur. Ils ne modifient ni les modules des tissus, ni les vitesses incidentes, ni la cadence. La convergence complète sous contact et le coût GPU en VR restent à vérifier.
 
-Dans `TextileYarn`, les contacts reçoivent une seule fois le déplacement global et les triangles résolvent les écarts qui restent. Le chargement conserve les groupes de triangles sans sommet commun, y compris ceux qui traversent les frontières de tuiles. Cette décomposition reprend le [Gauss-Seidel par coloration de graphe](https://matthias-research.github.io/pages/publications/PBDTutorial2017-CourseNotes.pdf). Chaque traction se répartit selon la masse inverse. Les coins déplacés réévaluent la pression et le frottement sur les plans déjà trouvés. La vitesse et la réaction transmise à la peau sont calculées après la dernière traction. Les parcours alternés cessent quand le déplacement maximal tombe sous le rayon de contact ou ne baisse plus à cette résolution. Des écarts restent possibles si des appuis bloquent la traction. Aucun temps ne s’écoule pendant la résolution.
+#### Élastiques fermés de Clothe01
+
+Le chargement retrouve les triangles marqués comme élastiques dans XPD4. Il regroupe ceux qui partagent une arête et reconnaît une bande fermée par ses deux contours et sa caractéristique d’Euler nulle. Le bit 30 du marquage en mémoire identifie ces faces. Le fichier de patron reste inchangé. La ceinture et la bande sous-poitrine ont chacune leur propre boucle. Les bordures ouvertes gardent leur loi locale.
+
+`TextileLoops` mesure l’allongement signé de chaque triangle dans la direction circonférentielle du patron. Avec l’aire au repos du ruban simple $A_i$, le rapport de longueur $l_i$ et le module $K$ en N/m, la déformation commune est $e=\max(0,\sum_i A_i(l_i-1)/\sum_i A_i)$. À largeur constante, elle correspond à la variation relative du tour complet. La tension par unité de largeur vaut $K e$ et l’énergie vaut $K e^2\sum_i A_i/2$. Un pli de tissu supplémentaire dans la gaine ne double donc pas le caoutchouc.
+
+Le lien entre tension et pression est illustré sur cylindre dans [la mesure de textiles compressifs de Teyeme et coll., §3.4.1](https://www.mdpi.com/1996-1944/14/16/4461). La réduction à une déformation moyenne est propre à OASIS. Sur Lara, le gradient de cette énergie tire selon les directions réelles des triangles et les contacts produisent la pression. Aucune force radiale supplémentaire, position de taille ou attache au squelette n’intervient. La première face rompue désactive la mise en commun sur ce ruban. Les faces intactes reprennent une traction locale.
+
+Pendant Y, `Er` additionne les énergies de chaque boucle et des élastiques ouverts. Les lignes de départ, de fin de traction des fils et de fin de pas donnent `boucles` (nombre de boucles intactes, même détendues) et `tension_max_N_m` (maximum des tensions par unité de largeur). La valeur après `TextileGather` correspond à l’état utilisé par `TextileLoops`. La valeur finale décrit la déformation après contact. L’ancien `ruban_pct` reste une moyenne des allongements positifs locaux, bordures comprises.
 
 À la fabrication, `dress.py` coupe les triangles du corps au niveau de chaque bande. Le périmètre de l’enveloppe convexe exclut les bras. Le rapport entre le ruban de référence de 35,56 cm et la taille naturelle de Lara donne la réduction commune des bandes et ceintures au repos. Les bretelles suivent l’épaule lors de l’enfilage. Les contacts et les tensions déterminent ensuite leur maintien.
 
@@ -177,19 +186,21 @@ Les positions initiales et provisoires servent à détecter les traversées et �
 
 Le principe de [mémoire de l’erreur tangentielle de PhysX](https://nvidia-omniverse.github.io/PhysX/physx/5.2.1/_build/physx/latest/struct_px_material_flag.html) est adapté au maillage mobile. Un sommet adhérent conserve son point d’appui en coordonnées barycentriques, dans le repère du crâne ou sur le plan fixe de la dalle. Un triangle adjacent peut reprendre le même point. La perte de charge, le changement de surface et le glissement libèrent cet appui. Le décalage intervient dans la loi de Coulomb, sans entrer dans la vitesse de la surface. Les multiplicateurs sont recalculés à chaque pas.
 
-Le tissu en appui commence le balayage de membrane avec le déplacement permis par cet appui. La prédiction retire cette contribution avant de calculer la nouvelle pression. La gravité agit une fois. Un pli qui traverse un triangle conserve son côté antérieur si le croisement interpolé est intérieur et que le triangle ne se retourne pas. Ce calcul utilise les triangles déjà sélectionnés et reste approximatif pour les rotations rapides.
+Au début du pas, un sommet adhérent peut conserver une charge normale même à vitesse nulle. Sur le même point matériel encore en contact, la dernière force normale exprimée en newtons donne une estimation de la traction tangentielle disponible pour la prédiction. Le solveur retire cette préprojection avant de calculer les charges réelles. Le glissement, le décollage et un nouvel enfilage effacent cette mémoire. Seule la réaction finale passe au corps.
 
-`TextileLift` fournit la direction et la profondeur des appuis de face. `TextileSeparate` calcule les directions de contact entre plis après prise en compte du déplacement relatif. Ces deux passes laissent les sommets en place. Le solveur utilise les directions dans le calcul global et les tractions des fils. La vitesse dépend du mouvement incident et du déplacement accepté dans le repère du support.
+`TextileLift` fournit la direction et la profondeur des appuis de face. Après la mise en charge des fils, `TextileSeparate` évalue les directions bloquées entre plis sur le même intervalle. Ces deux passes laissent les sommets en place. Les directions contraignent le calcul global.
 
 ### Tension et appuis dans le même pas
 
 Le principe des plans réutilisables vient de [Chris Lewin, Frostbite, GDC 2018, sections 3 et 4](https://media.contentapi.ea.com/content/dam/eacom/frostbite/files/gdc2018-chrislewin-clothselfcollisionwithpredictivecontacts.pdf). OASIS conserve les plans de ses propres triangles balayés et les déplacements des surfaces. Le calcul de tension reprend le multiplicateur cumulé de [XPBD, équation 18](https://mmacklin.com/xpbd.pdf).
 
-La prédiction conserve les multiplicateurs de la membrane et du ruban. Une fois les charges des plis et des cheveux connues, `TextileBalance` revient sur les coutures puis les panneaux dans l’ordre inverse. Chaque triangle évalue la déformation de ses sommets en tenant compte des appuis et du frottement. Seul l’incrément élastique est reporté aux voisins. Le temps, la gravité, la flexion et la recherche des contacts ne sont pas répétés.
+La prédiction conserve les multiplicateurs de la membrane et des bordures ouvertes. `TextileBalance` reprend les coutures puis les panneaux en ordre inverse sur les contacts existants. Le temps, la gravité, la flexion et la recherche de contacts ne sont pas répétés. La butée de courbure reste dans `fold()` et utilise l’épaisseur à la charnière.
 
-`TextileYarn` termine la résolution des fils et publie la position physique, la vitesse et la réaction de contact. `ApplyLoads` transmet cette réaction au corps. Les passes de rendu lisent la position telle quelle. Si des surfaces se chevauchent déjà, une restriction de direction peut laisser subsister une pénétration. Le maintien et le repos restent à évaluer en VR.
+Une fois les tractions connues, `TextileTangent` assemble la membrane et le gradient de chaque boucle. `TextileEquilibrium` traite la pièce entière. La première direction de descente reste disponible même si le résidu est inférieur au budget lié à l’épaisseur. `TextileCandidate` résout les réactions finales, publie la position et la vitesse et transmet les impulsions à `ApplyLoads`. Aucune reprise des fils ou des plis ne redéplace ensuite les sommets.
 
-Régénérer les patrons avec `python tools/social/dress.py` depuis la racine avec NumPy et SciPy.
+La priorité donnée à l’équilibre autorise des écarts locaux d’allongement et de courbure sous contrainte. Une pénétration préexistante peut subsister. Le solveur approché ne garantit pas une décroissance de l’énergie à chaque pas. Le maintien sur le corps, le repos au sol et le coût GPU de cette version restent à évaluer en VR.
+
+Les archives actuelles suffisent. Pour modifier les coupes hors jeu, les générateurs sont `tools/social/dress.py` et `tools/social/brume.py` (NumPy et SciPy).
 
 ## Marche et contacts au sol
 

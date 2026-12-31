@@ -9,7 +9,7 @@ struct float4 {float x,y,z,w;};
 static const uint trackedNode=30479;
 static const uint initial=0,gravityStep=1,warmStep=2,tilesStep=3,seamsStep=4,contactStep=5,liftStep=6,
     damageStep=7,foldImpulse=8,trialStep=9,reverseSeams=10,reverseTiles=11,
-    baseStep=12,driveStep=13,coupledStep=14,yarnStep=15,acceptedStep=16,stageCount=17;
+    drawStep=12,baseStep=13,driveStep=14,coupledStep=15,acceptedStep=16,stageCount=17;
 static const uint guideStart=0,guidePredict=1,guideSolve=2,guideProject=3,guideFinish=4,guideImpulse=5,guideCount=6;
 struct GuideSample {
     float3 p;uint plane;
