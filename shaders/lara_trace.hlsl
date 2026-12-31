@@ -3,6 +3,8 @@
 #define HairFinish RecordHairFinish
 #define Textile RecordTextile
 #define TextileContact RecordTextileContact
+#define TextileCandidate RecordTextileCandidate
+#define TextileYarn RecordTextileYarn
 #define TextileCommit RecordTextileCommit
 #include "hair02.hlsl"
 

@@ -15,7 +15,7 @@ RWStructuredBuffer<ClothSupport> textileHit:register(u12);
 void clearTextileMemory(uint i){textileHit[i]=(ClothSupport)0;}
 struct MembraneState {float4 lambda;float3 b,c;};
 RWStructuredBuffer<MembraneState> tensionH:register(u13);
-float3 trialPoint(uint i,float3 delta,bool classify,out uint active);
+float3 trialPoint(uint i,float3 delta);
 float3 keepClear(float3 p,float3 target,float3 separation,ClothSupport s,float radius,float3 prior,float3 anchor);
 groupshared float4 P[32768/16];
 // XPD4. Bits 0..1 are plies, the next two fields are extension in
@@ -37,8 +37,7 @@ void membrane(Row row,float4 fabric,float limit,uint indices,bool balance){
     float3 x[3],start[3];
     [unroll]for(uint k=0;k<3;k++){
         float3 q=P[id[k]].xyz;
-        uint ignored;
-        if(balance)q=trialPoint(batches[indices+id[k]],q,false,ignored);
+        if(balance)q=trialPoint(batches[indices+id[k]],q);
         x[k]=start[k]=q;
     }
     // A separate circumferential tape works only in extension. A folded
@@ -430,6 +429,11 @@ void TextilePairs(uint i:SV_DispatchThreadID){
         guideHit[pairIndex(i)]=hits.fabric;
     }else guideHit[pairIndex(i)].depth=0;
 }
+void shareClearance(uint i,Hit hit,float3 separation){
+    addForce(repairSlot(i),separation);
+    [unroll]for(uint j=0;j<3;j++)
+        if(hit.bary[j]>0)addForce(repairSlot(hit.ids[j]-bases.w),-hit.bary[j]*separation);
+}
 [numthreads(64,1,1)]
 void TextileResolve(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
@@ -449,12 +453,11 @@ void TextileResolve(uint i:SV_DispatchThreadID){
         transmit(hit,impact,dt,11);
         addForce(bases.w+i,loadVector(hit,impact)/dt);
     }
-    // Record the normal clearance as a target relative to the frozen
-    // position. The impulse may already have supplied all of this travel.
-    float3 separation=pressure*hit.n;
-    addForce(repairSlot(i),separation);
-    [unroll]for(uint j=0;j<3;j++)
-        if(hit.bary[j]>0)addForce(repairSlot(hit.ids[j]-bases.w),-hit.bary[j]*separation);
+    // The pair still owns its normal, depth and material coordinates.
+    // Cache the split inverse mass before the guide buffer changes roles.
+    guideHit[pairIndex(i)].w=inv+hit.w;
+    // The impulse probes report the initial overlap, before relative travel.
+    if(passH)shareClearance(i,hit,pressure*hit.n);
 }
 // Limit a geometric separation to the room still available on each
 // support plane. A compliant support keeps its already accepted depth.
@@ -463,40 +466,77 @@ float roomFor(float3 p,float3 dx,float3 predicted,Hit hit){
     if(inward<=0)return 1;
     return saturate((dot(p-predicted,hit.n)-hit.depth)/inward);
 }
-float3 keepClear(float3 p,float3 target,float3 separation,ClothSupport s,float radius,float3 prior,float3 anchor){
-    float d=dot(separation,separation);
-    if(d<=0)return p;
-    float gap=dot(target-p,separation);
-    if(gap<=0)return p;
-    float3 step=separation*(gap/d);
+float3 limitedStep(float3 p,float3 step,ClothSupport s,float radius,float3 prior,float3 anchor){
     float fraction=min(roomFor(p,step,s.predicted,s.skin),roomFor(p,step,s.predicted,s.glove));
     float inward=-dot(step,prior);
     if(inward>0)fraction=min(fraction,saturate(dot(p-anchor,prior)/inward));
     if(step.y<0)fraction=min(fraction,saturate((p.y-floorH(p)-radius)/(-step.y)));
     return p+fraction*step;
 }
+float3 keepClear(float3 p,float3 target,float3 separation,ClothSupport s,float radius,float3 prior,float3 anchor){
+    float d=dot(separation,separation);
+    if(d<=0)return p;
+    float gap=dot(target-p,separation);
+    if(gap<=0)return p;
+    return limitedStep(p,separation*(gap/d),s,radius,prior,anchor);
+}
+// Snapshot the unseparated trial on both sides of every retained fold.
+// The skin lift is part of this motion. The fold correction itself is not.
+float3 foldTravel(uint i){
+    ClothSupport s=textileHit[i];
+    return keepClear(s.physical,s.origin,s.lift,s,cloth[i].radius,0,s.origin)-s.origin;
+}
+[numthreads(64,1,1)]
+void TextileSeparate(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y)return;
+    Hit hit=guideHit[pairIndex(i)];
+    if(hit.depth<=0||hit.w<=0)return;
+    float3 pointTravel=foldTravel(i),relative=0;
+    [unroll]for(uint j=0;j<3;j++)
+        if(hit.bary[j]>0)relative+=hit.bary[j]*(pointTravel-foldTravel(hit.ids[j]-bases.w));
+    float remaining=hit.depth-dot(relative,hit.n);
+    if(remaining>0)shareClearance(i,hit,(remaining/hit.w)*hit.n);
+}
 // Evaluate the same prediction with the already detected contacts. A geometric
 // repair limits the available motion but never supplies a launch velocity.
 float3 supportedPoint(Particle a,ClothSupport s,float3 separation,float3 p,out uint active){
     float3 q=keepClear(p,a.p,s.lift,s,a.radius,0,a.p);
     active=any(q!=p)?64u:0u;
-    float3 result=keepClear(q,a.p+separation,separation,s,a.radius,s.lift,a.p);
+    // Hold the relative Jacobi correction during a local sweep. Never
+    // project a moving fold back onto an absolute target from detection.
+    if(!any(separation))return q;
+    float3 result=limitedStep(q,separation,s,a.radius,s.lift,a.p);
     if(any(result!=q))active|=128u;
     return result;
 }
 uint supportMode(Lambda l){return l.normal>0?(l.sliding?1u:2u):0u;}
-float3 trialPoint(uint i,float3 delta,bool classify,out uint active){
+float3 trialPoint(uint i,float3 delta){
     Particle a=cloth[i];
     float3 motion=extentH.z*a.w*forceAt(bases.w+i);
     float3 separation=a.w*forceAt(repairSlot(i));
-    active=0;
-    if(!classify&&!any(delta)&&!any(motion)&&!any(separation))return a.p;
+    if(!any(delta)&&!any(motion)&&!any(separation))return a.p;
     ClothSupport s=textileHit[i];
     Lambda skin,hand,ground;
     float3 p=contactPoint(a,s,s.predicted+delta+motion,skin,hand,ground);
-    float3 q=supportedPoint(a,s,separation,p,active);
-    active|=supportMode(skin)|(supportMode(hand)<<2)|(supportMode(ground)<<4);
-    return q;
+    uint ignored;
+    return supportedPoint(a,s,separation,p,ignored);
+}
+// The seam and tile sweeps can update different subsets of a pair.
+// Publish one coherent trial for the whole garment before each scatter.
+[numthreads(64,1,1)]
+void TextileFoldState(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y)return;
+    // Only the final trial needs the support modes of unpaired vertices.
+    if(!passH&&!reaction[degreeIndex(i)])return;
+    clearForce(repairSlot(i));
+    Particle a=cloth[i];
+    ClothSupport s=textileHit[i];
+    Lambda skin,hand,ground;
+    float3 motion=extentH.z*a.w*forceAt(bases.w+i);
+    float3 p=contactPoint(a,s,s.predicted+s.delta+motion,skin,hand,ground);
+    textileHit[i].origin=a.p;
+    textileHit[i].physical=p;
+    if(passH)textileHit[i].active=supportMode(skin)|(supportMode(hand)<<2)|(supportMode(ground)<<4);
 }
 // These UAV slots are rebound only between hair projection and the cloth
 // commit. Node.x holds the starting position, then load and final drive.
@@ -530,13 +570,18 @@ void TextileBalance(uint group:SV_GroupID,uint j:SV_GroupIndex){
         GroupMemoryBarrierWithGroupSync();
     }
     for(uint i=j;i<n;i+=256){
-        uint k=batches[indices+i];
-        float3 delta=P[i].xyz;
-        uint active;
-        elasticNode[k].x=trialPoint(k,delta,true,active);
-        textileHit[k].active=active;
-        textileHit[k].delta=delta;
+        textileHit[batches[indices+i]].delta=P[i].xyz;
     }
+}
+// Classify the refreshed separation before the elastic tangent uses it.
+[numthreads(64,1,1)]
+void TextileTrial(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y)return;
+    Particle a=cloth[i];
+    ClothSupport s=textileHit[i];
+    uint active;
+    elasticNode[i].x=supportedPoint(a,s,a.w*forceAt(repairSlot(i)),s.physical,active);
+    textileHit[i].active=s.active|active;
 }
 // Incremental potential of this frame. Use the actual membrane impulse
 // already applied, including the directions at which the XPBD modes acted.
@@ -775,13 +820,18 @@ float3 mechanicalPoint(Particle a,ClothSupport s,uint i){
     q.y=max(q.y,floorH(q)+a.radius);
     return q;
 }
-float3 contactCandidate(uint i){
+[numthreads(64,1,1)]
+void TextileCandidate(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y)return;
+    clearForce(repairSlot(i));
     if(detached(i)){
+        textileHit[i].origin=cloth[i].p;
+        textileHit[i].physical=cloth[i].p;
 #ifdef LARA_TRACE
         for(uint stage=baseStep;stage<=acceptedStep;stage++)
             saveY(stage,i,stateY(cloth[i].p,cloth[i].v));
 #endif
-        return cloth[i].p;
+        return;
     }
     Particle a=cloth[i];
     ClothSupport s=textileHit[i];
@@ -828,13 +878,8 @@ float3 contactCandidate(uint i){
     s.incident=contactTravel(a,s,p,skin,hand,ground);
     textileHit[i]=s;
 #ifdef LARA_TRACE
-    float3 q=mechanicalPoint(a,s,i);
     float3 v=clothTree.z?0:s.incident/h;
     traceContact(coupledStep,i,p,v,0,s.skin,s.glove,skin,hand,ground);
-    traceContact(clearanceStep,i,q,v,q-p,s.skin,s.glove,skin,hand,ground);
-    return q;
-#else
-    return mechanicalPoint(a,s,i);
 #endif
 }
 // Use the already selected planes for every change of yarn load. Tangent
@@ -936,11 +981,21 @@ void boundYarn(uint3 id,inout float4 x[3],float3 g,float reach,inout float peak)
 // the next frame. Resolve the shared draw inequalities on those candidates
 // before accepting them. No additional prediction, time or contact query.
 [numthreads(256,1,1)]
-void TextileCommit(uint part:SV_GroupID,uint lane:SV_GroupIndex){
+void TextileYarn(uint part:SV_GroupID,uint lane:SV_GroupIndex){
     uint first=part?fabricH.z:0,end=part?fabricH.y:fabricH.z;
     for(uint i=first+lane;i<end;i+=256){
-        float3 q=contactCandidate(i);
-        putDrawPoint(i,first,float4(q,cloth[i].w));
+        Particle a=cloth[i];
+        ClothSupport s=textileHit[i];
+        float3 q=a.p;
+        if(!detached(i)){
+            q=mechanicalPoint(a,s,i);
+#ifdef LARA_TRACE
+            ClothSample sample=traceH.Load<ClothSample>(sampleOffset(coupledStep,i));
+            sample.p=q;sample.repair=q-s.physical;
+            saveY(clearanceStep,i,sample);
+#endif
+        }
+        putDrawPoint(i,first,float4(q,a.w));
     }
     uint header=passH+batches[passH+part],colors=batches[header];
     if(lane==0)drawPeak=0;
@@ -979,7 +1034,14 @@ void TextileCommit(uint part:SV_GroupID,uint lane:SV_GroupIndex){
         GroupMemoryBarrierWithGroupSync();
         if(!drawAgain)break;
     }
-    for(uint i=first+lane;i<end;i+=256)acceptCloth(i,drawPoint(i,first).xyz);
+    // Yarn pulls updated s.physical. Both layers must finish before the
+    // last relative projection, including contacts across the two groups.
+    for(uint i=first+lane;i<end;i+=256)clearForce(repairSlot(i));
+}
+[numthreads(64,1,1)]
+void TextileCommit(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y)return;
+    acceptCloth(i,mechanicalPoint(cloth[i],textileHit[i],i));
 }
 [numthreads(64,1,1)]
 void ApplyLoads(uint i:SV_DispatchThreadID){

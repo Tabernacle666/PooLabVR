@@ -35,6 +35,7 @@ struct Hair02DX {
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull,surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium,commitCloth;
     BufferPtr work,headMap,tissue,textileHits,tension,elasticNodes,elasticBlocks,elasticEdges;
+    Pipe foldState,separate,trialCloth,candidateCloth,yarn;
     Pipe chestMotion,finishHair;
     BufferPtr fibreSteps;
     unsigned tissueCount=0,candidateWords=0;
@@ -51,7 +52,7 @@ struct Hair02DX {
     using Recording=Hair02::LaraTelemetry;
     std::array<Recording::Bands,std::size(Hair02::looks)> bands;
     struct Observers {
-        Pipe guide,fabric,reduce,finish,predict,contact,commit;
+        Pipe guide,fabric,reduce,finish,predict,contact,candidate,yarn,commit;
     };
     std::function<std::shared_ptr<Observers>()> makeObservers;
     std::shared_ptr<Observers> observers;
@@ -173,7 +174,9 @@ struct Hair02DX {
             create(L"TraceGuide",result->guide);create(L"TraceCloth",result->fabric);
             create(L"TraceReduce",result->reduce);create(L"RecordHairFinish",result->finish);
             create(L"RecordTextile",result->predict);
-            create(L"RecordTextileContact",result->contact);create(L"RecordTextileCommit",result->commit);
+            create(L"RecordTextileContact",result->contact);
+            create(L"RecordTextileCandidate",result->candidate);create(L"RecordTextileYarn",result->yarn);
+            create(L"RecordTextileCommit",result->commit);
             return result;
         };
         D3D12_INDIRECT_ARGUMENT_DESC argument{};
@@ -187,8 +190,11 @@ struct Hair02DX {
         kernel(L"PredictSkin",predict);kernel(L"Dress",dress);kernel(L"Textile",textile);
         kernel(L"TextileContact",contact);kernel(L"TextilePairs",pairs);
         kernel(L"TextileResolve",resolvePairs);
+        kernel(L"TextileFoldState",foldState);kernel(L"TextileSeparate",separate);
+        kernel(L"TextileTrial",trialCloth);
         kernel(L"TextileBalance",balance);kernel(L"TextileTangent",tangent);
         kernel(L"TextileAssemble",assemble);kernel(L"TextileEquilibrium",equilibrium);
+        kernel(L"TextileCandidate",candidateCloth);kernel(L"TextileYarn",yarn);
         kernel(L"TextileCommit",commitCloth);
         kernel(L"ApplyLoads",apply);kernel(L"TextileNormals",normals);
         auto vs=load(L"HairVS"),ps=load(L"HairPS");
@@ -575,6 +581,8 @@ struct Hair02DX {
                 const auto& t=*c.pipelines;
                 if(p.Get()==textile.Get())return launch(t.predict,count,layer,pass);
                 if(p.Get()==contact.Get())return launch(t.contact,count,layer,pass);
+                if(p.Get()==candidateCloth.Get())return launch(t.candidate,count,layer,pass);
+                if(p.Get()==yarn.Get())return launch(t.yarn,count,layer,pass);
                 if(p.Get()==commitCloth.Get())return launch(t.commit,count,layer,pass);
                 if(p.Get()==finishHair.Get())return launch(t.finish,count,layer,pass);
             }
@@ -652,7 +660,7 @@ struct Hair02DX {
         // below only read cached contacts and accumulate reactions atomically.
         if(selfContact||fibreContact)order(l,nullptr);
         stamp(l,slot,3);
-        if(selfContact)dispatch("TextileResolve",resolvePairs,groups);
+        if(selfContact)dispatch("TextileResolve",resolvePairs,groups,0,UINT(Y));
         if constexpr(Y)if(selfContact)observe(false,foldImpulse);
         stamp(l,slot,4);
         dispatch("HairSolve",solve,data.counts.z);
@@ -666,7 +674,7 @@ struct Hair02DX {
             dispatch("HairFinish",finishHair,data.counts.z);
             if constexpr(Y){
                 observe(true,guideFinish);
-                if(look&&data.extent.z>0){observe(false,hairImpulse);observe(false,trialStep);}
+                if(look&&data.extent.z>0)observe(false,hairImpulse);
             }
             order(l,nullptr); // Final hair impulses feed the coupled cloth solve.
         }
@@ -675,16 +683,34 @@ struct Hair02DX {
             // Local XPBD supplies the initial iterate at the retained contacts.
             // Temporarily reuse root slots, leaving the live hair buffers intact.
             l->SetComputeRootUnorderedAccessView(26,addr(elasticNodes));
-            l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
-            l->SetComputeRootUnorderedAccessView(29,addr(elasticEdges));
+            // u8 keeps the original fold pairs except while the elastic
+            // blocks occupy it. Each scatter reads a complete two-sided state.
+            auto separateFolds=[&]{
+                order(l,nullptr);
+                if(!selfContact)return;
+                dispatch("TextileSeparate",separate,groups);
+                order(l,nullptr);
+            };
+            auto foldTrial=[&](bool classify){
+                dispatch("TextileFoldState",foldState,groups,0,UINT(classify));
+                separateFolds();
+            };
+            if(selfContact)foldTrial(false);
+            if constexpr(Y)observe(false,trialStep);
             if(garment.joins){
                 dispatch("TextileBalance",balance,garment.joins,garment.tiles);
-                if constexpr(Y)observe(false,reverseSeams);
                 order(l,nullptr);
+                if(selfContact)foldTrial(false);
+                if constexpr(Y)observe(false,reverseSeams);
             }
             dispatch("TextileBalance",balance,garment.tiles);
-            if constexpr(Y)observe(false,reverseTiles);
             order(l,nullptr);
+            foldTrial(true);
+            if constexpr(Y)observe(false,reverseTiles);
+            dispatch("TextileTrial",trialCloth,groups);
+            order(l,nullptr);
+            l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
+            l->SetComputeRootUnorderedAccessView(29,addr(elasticEdges));
             dispatch("TextileTangent",tangent,(data.clothTree.y+63)/64,garment.elements);
             order(l,nullptr);
             unsigned table=garment.graph+garment.islands+1;
@@ -692,9 +718,13 @@ struct Hair02DX {
             order(l,nullptr);
             dispatch("TextileEquilibrium",equilibrium,garment.islands,table,garment.graph);
             order(l,elasticNodes.Get());
-            dispatch("TextileCommit",commitCloth,2,garment.elements,garment.draws);
-            l->SetComputeRootUnorderedAccessView(26,addr(work));
             l->SetComputeRootUnorderedAccessView(22,addr(hitsByGuide));
+            dispatch("TextileCandidate",candidateCloth,groups);
+            separateFolds();
+            dispatch("TextileYarn",yarn,2,garment.elements,garment.draws);
+            separateFolds();
+            dispatch("TextileCommit",commitCloth,groups);
+            l->SetComputeRootUnorderedAccessView(26,addr(work));
             l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));
             order(l,nullptr); // Skin reactions and final cloth positions.
         }
