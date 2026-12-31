@@ -274,28 +274,78 @@ float3 contactTravel(Particle a,ClothSupport s,float3 p,inout Lambda skin,inout 
     inelastic(travel,floorHit(p,a.radius),a.w,ground);
     return travel;
 }
+// Each point contributes through three local vertices and up to two
+// collective modes. Interpolate a mode BEFORE forming its effective mass.
+float2 chestShape(Hit h){
+    float2 b=0;
+    [unroll]for(uint j=0;j<3;j++)b+=h.bary[j]*patches[h.ids[j]].blend;
+    return b;
+}
+// Parallel mass splitting, weighted by participating cloth mass. For mode
+// k accumulate P_k = sum_j B_jk m_j (kg). At point i the diagonal is
+// sum_k B_ik w_k P_k / m_i. This bounds B W B' by weighted Cauchy-Schwarz,
+// and reduces to B_i W B_i' for one point. The actual body receives the
+// sum of impulses through B' using its original, unsplit mobilities.
+void shareSkin(Hit h,float mass){
+    [unroll]for(uint j=0;j<3;j++){
+        if(h.bary[j]>0)addScalar(shareIndex(h.ids[j]),mass*h.bary[j]);
+    }
+    float2 sharedMass=WaveActiveSum(mass*chestShape(h));
+    if(WaveIsFirstLane()){
+        if(sharedMass.x>0)addScalar(shareIndex(bases.w),sharedMass.x);
+        if(sharedMass.y>0)addScalar(shareIndex(bases.w+1),sharedMass.y);
+    }
+}
+float skinMobility(Hit h,float inverseMass){
+    float w=0;
+    [unroll]for(uint j=0;j<3;j++){
+        uint id=h.ids[j];
+        w+=h.bary[j]*body[id].w*asfloat(reaction[shareIndex(id)]);
+    }
+    float2 shape=chestShape(h);
+    if(any(shape)){
+        float2 total=asfloat(uint2(reaction[shareIndex(bases.w)],reaction[shareIndex(bases.w+1)]));
+        w+=dot(shape*total,float2(body[bases.w].w,body[bases.w+1].w));
+    }
+    return inverseMass*w;
+}
+// One BVH traversal. Include the retained near planes in the partition
+// because loading a neighbouring panel can still activate those contacts.
 [numthreads(64,1,1)]
-void TextileContact(uint i:SV_DispatchThreadID){
+void TextilePlanes(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     Particle a=cloth[i];
     ClothSupport s=(ClothSupport)0;
     if(!clothTree.z)s.memory=textileHit[i].memory;
     if(!(configH.y&firstH.w&24))s.memory.hand=(Anchor)0;
     s.predicted=a.p;
-    if(detached(i)){
-#ifdef LARA_TRACE
-        saveY(contactStep,i,stateY(a.p,0));
-#endif
-        textileHit[i]=s;cloth[i].v=0;return;
-    }
-    float h=extentH.z;
+    if(detached(i)){textileHit[i]=s;return;}
     float3 x=workH[i];
     Contacts hits=(Contacts)0;
     clothContacts(i,a,x,hits);
     s.predicted=x;s.skin=hits.skin;s.glove=hits.glove;
     recall(s.skin,s.memory.skin,a.old);
     if(configH.y&firstH.w&24)recall(s.glove,s.memory.hand,a.old);
+    if(s.skin.face)shareSkin(s.skin,rcp(a.w));
     textileHit[i]=s;
+}
+[numthreads(64,1,1)]
+void TextileContact(uint i:SV_DispatchThreadID){
+    if(i>=fabricH.y)return;
+    Particle a=cloth[i];
+    ClothSupport s=textileHit[i];
+    if(detached(i)){
+#ifdef LARA_TRACE
+        saveY(contactStep,i,stateY(a.p,0));
+#endif
+        cloth[i].v=0;return;
+    }
+    if(s.skin.face){
+        s.skin.w=skinMobility(s.skin,a.w);
+        textileHit[i].skin.w=s.skin.w;
+    }
+    float h=extentH.z;
+    float3 x=s.predicted;
     Lambda skin,hand,ground;
     float3 p=contactPoint(a,s,x,skin,hand,ground);
     float3 travel=contactTravel(a,s,p,skin,hand,ground);
@@ -852,13 +902,15 @@ void TextileCandidate(uint i:SV_DispatchThreadID){
     slab.depth=floorH(p)+a.radius-p.y;
     float3 predicted=p;
     coupledSupport(p,a.old,predicted,inv,a.w,slab,ground);
-    // There is no geometric repair after this solve. Separate pre-existing
-    // overlap from momentum once and publish the very same loaded contacts
-    // to the skin, the next frame and the recording.
+    // Positions are final. Separate pre-existing overlap from momentum
+    // before transmitting the reactions. TextileFinish reads the response
+    // of the assembled support for particles sticking to the skin.
     float3 travel=contactTravel(a,s,p,skin,hand,ground);
     float3 accepted=travel;
-    if(skin.normal>0&&!skin.sliding)
-        accepted=s.skin.move-s.skin.w*loadVector(s.skin,skin);
+    // A split diagonal is a solve metric, not the motion of a skin
+    // triangle. Resolve the sticking carrier after BOTH load reductions.
+    bool carried=skin.normal>0&&!skin.sliding&&hand.normal<=0&&ground.normal<=0;
+    textileHit[i].active=uint(carried);
     if(hand.normal>0&&!hand.sliding)
         accepted=s.glove.move-gloveMobility(s.glove,a.w)*loadVector(s.glove,hand);
     if(ground.normal>0&&!ground.sliding)accepted=0;
@@ -1098,8 +1150,19 @@ void ApplyLoads(uint i:SV_DispatchThreadID){
     skinH[skinIndex(i)].p=b.old-positionH.xyz;
 }
 [numthreads(64,1,1)]
-void TextileNormals(uint i:SV_DispatchThreadID){
+void TextileFinish(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
+    // The same material point at the two ends of the physical step.
+    // This reads all simultaneous reactions, never a provisional per-point
+    // compliance. Positions remain the output of TextileCandidate.
+    if(extentH.z>0&&!clothTree.z&&cloth[i].contactInv>0&&textileHit[i].active!=0){
+        Hit hit=textileHit[i].skin;
+        TriH t=triH[hit.face-1];
+        float3 travel=hit.bary.x*(body[hit.ids.x].old-t.oldA.xyz)
+                     +hit.bary.y*(body[hit.ids.y].old-t.oldB.xyz)
+                     +hit.bary.z*(body[hit.ids.z].old-t.oldC.xyz);
+        cloth[i].v=travel/extentH.z;
+    }
     float3 normal=0,p=cloth[i].p;
     [loop]for(uint k=adjacency[i];k<adjacency[i+1];k+=3)
         if(!broken(adjacency[k+2]))

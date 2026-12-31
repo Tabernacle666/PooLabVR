@@ -31,12 +31,12 @@ struct Hair02DX {
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
-    Pipe faces,parents,predict,dress,textile,contact,pairs,apply,normals;
+    Pipe faces,parents,predict,dress,textile,contact,pairs,apply,finishCloth;
     BufferPtr cloth,reactions,body,patches,foldPairs;
     Pipe surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium;
     BufferPtr work,tissue,textileHits,tension,elasticNodes,elasticBlocks,elasticEdges;
     Pipe foldState,separate,loops,candidateCloth,strap,limits,gather;
-    Pipe chestMotion;
+    Pipe chestMotion,chestLoads,clothPlanes;
     unsigned tissueCount=0,candidateWords=0;
     struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{},graph{},nodes{},islands{},elements{},vertexNodes{},limits{},straps{},stripCount{},loopTable{},loopCount{};};
     std::array<Garment,std::size(Hair02::looks)> kit;
@@ -177,6 +177,7 @@ struct Hair02DX {
         kernel(L"HairFaces",faces);kernel(L"HairParents",parents); // shared body and garment BVHs
         kernel(L"TextileEnvelope",envelope);kernel(L"TextileLift",lift);
         kernel(L"PredictSkin",predict);kernel(L"Dress",dress);kernel(L"Textile",textile);
+        kernel(L"TextilePlanes",clothPlanes);
         kernel(L"TextileContact",contact);kernel(L"TextilePairs",pairs);
         kernel(L"TextileResolve",resolvePairs);
         kernel(L"TextileFoldState",foldState);kernel(L"TextileSeparate",separate);
@@ -185,7 +186,7 @@ struct Hair02DX {
         kernel(L"TextileAssemble",assemble);kernel(L"TextileEquilibrium",equilibrium);
         kernel(L"TextileCandidate",candidateCloth);kernel(L"TextileStrap",strap);
         kernel(L"TextileLimits",limits);kernel(L"TextileGather",gather);
-        kernel(L"ApplyLoads",apply);kernel(L"TextileNormals",normals);
+        kernel(L"ApplyLoads",apply);kernel(L"TextileFinish",finishCloth);
         auto items=layout->items;
         std::vector<XMFLOAT3> hands;
         for(auto& glove:Hair02::gloves){
@@ -204,7 +205,7 @@ struct Hair02DX {
         if(!sites.empty()){
             tissueCount=unsigned(sites.size());
             tissue=immutable(dev,sites);
-            kernel(L"ChestMotion",chestMotion);
+            kernel(L"ChestMotion",chestMotion);kernel(L"ChestLoads",chestLoads);
         }
         patches=immutable(dev,skin);
         size_t particles=0,clothFaces=0;unsigned maxArcs=0;
@@ -227,7 +228,9 @@ struct Hair02DX {
         triangles=writable((numTriangles+clothFaces)*96ull);
         cloth=writable(particles*48);body=writable((skin.size()+2)*48); // two shared tissue states
         // Per textile vertex: impulse xyz, position repair xyz and contact count.
-        reactions=writable((particles*7+skin.size()*3+clothFaces)*sizeof(UINT));
+        // Append one float per local skin site and shared mass for the
+        // parallel contact solve. No CPU readback or frame-to-frame carry.
+        reactions=writable((particles*7+skin.size()*3+clothFaces+skin.size()+2)*sizeof(UINT));
         // Reuse the panel candidate scratch for one fold hit per cloth vertex.
         // DXC structured strides. Hit includes a one-based leaf and the
         // tangential error. Anchors persist only for a loaded material point.
@@ -529,7 +532,7 @@ struct Hair02DX {
         stamp(l,slot,0);
         if(tissueCount){
             l->SetComputeRootShaderResourceView(28,addr(tissue));
-            // Consume last step's reactions before PredictSkin clears them.
+            // Free response. The two centres receive their loads below.
             dispatch("ChestMotion",chestMotion,1);
             order(l,nullptr);
         }
@@ -554,6 +557,8 @@ struct Hair02DX {
                     dispatch("Textile",textile,garment.joins,garment.tiles);
                 }
                 order(l,nullptr);
+                dispatch("TextilePlanes",clothPlanes,groups);
+                order(l,nullptr); // all contacts sharing each skin mode
                 dispatch("TextileContact",contact,groups);
                 order(l,nullptr);
                 dispatch("TextileEnvelope",envelope,(data.clothTree.y+63)/64);
@@ -636,9 +641,14 @@ struct Hair02DX {
             order(l,nullptr); // Skin reactions and final cloth positions.
         }
         stamp(l,slot,3);
+        if(tissueCount&&look&&data.extent.z>0&&!data.clothTree.z){
+            dispatch("ChestLoads",chestLoads,1);
+            order(l,nullptr);
+        }
         dispatch("ApplyLoads",apply,(data.bases.w+63)/64);
         if(look){
-            dispatch("TextileNormals",normals,groups);order(l,cloth.Get());
+            order(l,body.Get()); // actual support travel is now available
+            dispatch("TextileFinish",finishCloth,groups);order(l,cloth.Get());
             dispatch("TextileSurface",surface,(data.clothTree.y+63)/64);
         }
         order(l,nullptr);

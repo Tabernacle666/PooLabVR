@@ -113,6 +113,12 @@ void measureMotion(inout Totals r,uint stage,uint part,uint lane){
     if(stage==liftStep&&extentH.z==0)prev=initial;
     for(uint i=first+lane;i<end;i+=128){
         ClothSample a=sampleY(stage,i),b=sampleY(prev,i);
+        if(stage==acceptedStep){
+            // Sticking skin velocity is known only after ChestLoads and
+            // ApplyLoads. Read the same value that the next prediction sees.
+            a.v=cloth[i].v;
+            a.repair=a.p-sampleY(initial,i).p-extentH.z*a.v;
+        }
         float w=cloth[i].w;
         if(w<=0)continue;
         float3 dp=a.p-b.p,dv=a.v-b.v;

@@ -4,7 +4,7 @@
 #include <map>
 
 namespace OASIS::Hair02 {
-struct Patch {float mass,k,damping;uint32_t part;float sharedWeight=0,sharedInverse=0;};
+struct Patch {float mass,k,damping;uint32_t part;float left=0,right=0;};
 struct ChestPoint {uint32_t vertex;float mass,left,right;};
 static_assert(sizeof(Patch)==24 && sizeof(ChestPoint)==16);
 // Lump the existing surface masses onto two translations. The average
@@ -39,8 +39,8 @@ inline std::vector<ChestPoint> makeChest(const Layout& avatar,std::vector<Patch>
     if(!(left>0&&right>0))return {};
     for(auto s:sites){
         Patch& p=skin[s.vertex];
-        p.sharedWeight=s.left+s.right;
-        p.sharedInverse=float(s.left*s.left/left+s.right*s.right/right);
+        // Interpolate the two shape weights before forming contact masses.
+        p.left=s.left;p.right=s.right;
     }
     return sites;
 }

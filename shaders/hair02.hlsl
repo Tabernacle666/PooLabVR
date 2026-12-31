@@ -10,7 +10,7 @@ struct BoxH {float4 lo,hi;};
 struct Pattern {uint4 bind;float3 offset;float w;float3 initial;float radius;};
 struct Row {uint4 ids;float4 u,v;};
 struct Particle {float3 p;float w;float3 v;float radius;float3 old;float contactInv;};
-struct Patch {float mass,k,damping;uint part;float sharedWeight,sharedInverse;};
+struct Patch {float mass,k,damping;uint part;float2 blend;};
 struct ChestPoint {uint vertex;float mass;float2 blend;};
 StructuredBuffer<ChestPoint> tissueH:register(t15);
 StructuredBuffer<SkinH> rendered:register(t0);
@@ -142,75 +142,77 @@ float3 posed(uint i){return skinH[skinIndex(i)].p+positionH.xyz;}
 uint repairSlot(uint i){return bases.w+fabricH.y+i;}
 uint degreeIndex(uint i){return 3*repairSlot(fabricH.y)+i;}
 uint damageIndex(uint face){return degreeIndex(fabricH.y)+face;}
+// Scalar participation masses follow the damage bits. Skin sites first,
+// then the two shared modes, in the same order as the body buffer.
+uint shareIndex(uint i){return damageIndex(clothTree.y)+i;}
 bool broken(uint face){return reaction[damageIndex(face)]!=0;}
 void clearForce(uint i){[unroll]for(uint q=0;q<3;q++)reaction[3*i+q]=0;}
-// Float CAS avoids a world-unit quantization constant for hair impulses.
-// Contact writes are gathered only after a UAV barrier.
+// Float CAS keeps the native units of each bank.
+void addScalar(uint k,float value){
+    uint old=0,seen;
+    [allow_uav_condition]do{
+        InterlockedCompareExchange(reaction[k],old,asuint(asfloat(old)+value),seen);
+        if(old==seen)break;
+        old=seen;
+    }while(true);
+}
 void addForce(uint i,float3 impulse){
-    [unroll]for(uint q=0;q<3;q++){
-        uint k=3*i+q,old=0,seen;
-        [allow_uav_condition]do{
-            InterlockedCompareExchange(reaction[k],old,asuint(asfloat(old)+impulse[q]),seen);
-            if(old==seen)break;
-            old=seen;
-        }while(true);
-    }
+    [unroll]for(uint q=0;q<3;q++)addScalar(3*i+q,impulse[q]);
 }
 float3 forceAt(uint i){return asfloat(uint3(reaction[3*i],reaction[3*i+1],reaction[3*i+2]));}
-// One group for both sides. Integrate only the two mass centres. The skin
-// and its skinned layers use the same displacement field before collision.
-groupshared float4 tissueCenter[2][256];
-groupshared float3 tissueImpulse[2][256];
+// Superpose the free motion and this step's contact impulse in the same
+// critically damped solution. Only ChestMotion advances time and gravity.
+// The two reductions share storage and the same skinning weights.
+groupshared float4 tissueSum[2][256];
 groupshared float3 tissueShift[2];
-[numthreads(256,1,1)]
-void ChestMotion(uint lane:SV_GroupIndex){
+void chestResponse(uint lane,bool loaded){
     float4 a=0,b=0;
-    float3 left=0,right=0;
     float dt=extentH.z;
     for(uint k=lane;k<tissueCount;k+=256){
         ChestPoint s=tissueH[k];
-        float4 moment=s.mass*float4(skinH[skinIndex(s.vertex)].p,1);
-        a+=s.blend.x*moment;b+=s.blend.y*moment;
-        // These impulses belong to the previous completed step. They are
-        // consumed once, in the same basis that moves the contact surface.
-        if(!clothTree.w&&dt>0){
-            float3 impulse=forceAt(s.vertex);
-            left+=s.blend.x*impulse;right+=s.blend.y*impulse;
-        }
+        float4 value;
+        if(loaded)value=float4(forceAt(s.vertex),0);
+        else value=s.mass*float4(skinH[skinIndex(s.vertex)].p,1);
+        a+=s.blend.x*value;b+=s.blend.y*value;
     }
-    tissueCenter[0][lane]=a;tissueCenter[1][lane]=b;
-    tissueImpulse[0][lane]=left;tissueImpulse[1][lane]=right;
+    tissueSum[0][lane]=a;tissueSum[1][lane]=b;
     GroupMemoryBarrierWithGroupSync();
     [unroll]for(uint step=128;step;step>>=1){
         if(lane<step){
-            [unroll]for(uint j=0;j<2;j++){
-                tissueCenter[j][lane]+=tissueCenter[j][lane+step];
-                tissueImpulse[j][lane]+=tissueImpulse[j][lane+step];
-            }
+            [unroll]for(uint j=0;j<2;j++)tissueSum[j][lane]+=tissueSum[j][lane+step];
         }
         GroupMemoryBarrierWithGroupSync();
     }
     if(lane<2){
-        float4 sum=tissueCenter[lane][0];
-        float3 target=positionH.xyz+sum.xyz/sum.w;
+        float4 sum=tissueSum[lane][0];
         uint id=bases.w+lane;
         Particle state=(Particle)0;
-        if(!clothTree.w)state=body[id];
-        else state.old=target;
-        if(dt>0){
-            // Exact critically damped response to piecewise linear support
-            // motion. The moving thorax includes rotation, gait and breathing.
-            float3 carrier=(target-state.old)/dt;
-            float3 relative=state.v+tissueImpulse[lane][0]/sum.w-carrier;
-            float3 equilibrium=float3(0,-physicsH.y/(chestOmega*chestOmega),0);
-            float3 x=state.p-equilibrium;
-            float3 q=relative+chestOmega*x;
-            state.p=equilibrium+(x+dt*q)*chestDecay;
-            state.v=carrier+(relative-dt*chestOmega*q)*chestDecay;
+        if(loaded){
+            state=body[id];
+            // Response to impulse J at the start of this step:
+            // dx = h exp(-omega h) J/M, dv = (1-omega h) exp(-omega h) J/M.
+            float3 dv=state.w*sum.xyz;
+            tissueShift[lane]=dt*dv;
+            state.p+=tissueShift[lane];
+            state.v+=(1-dt*chestOmega)*dv;
+        }else{
+            float3 target=positionH.xyz+sum.xyz/sum.w;
+            if(!clothTree.w)state=body[id];
+            else state.old=target;
+            if(dt>0){
+                float3 carrier=(target-state.old)/dt;
+                float3 relative=state.v-carrier;
+                float3 equilibrium=float3(0,-physicsH.y/(chestOmega*chestOmega),0);
+                float3 x=state.p-equilibrium;
+                float3 q=relative+chestOmega*x;
+                state.p=equilibrium+(x+dt*q)*chestDecay;
+                state.v=carrier+(relative-dt*chestOmega*q)*chestDecay;
+            }
+            state.w=chestDecay/sum.w;
+            state.old=target;
+            tissueShift[lane]=state.p;
         }
-        state.old=target;
         body[id]=state;
-        tissueShift[lane]=state.p;
     }
     AllMemoryBarrierWithGroupSync();
     for(uint k=lane;k<siteCount;k+=256){
@@ -219,11 +221,19 @@ void ChestMotion(uint lane:SV_GroupIndex){
         skinH[index].p+=s.blend.x*tissueShift[0]+s.blend.y*tissueShift[1];
     }
 }
+[numthreads(256,1,1)]
+void ChestMotion(uint lane:SV_GroupIndex){chestResponse(lane,false);}
+[numthreads(256,1,1)]
+void ChestLoads(uint lane:SV_GroupIndex){chestResponse(lane,true);}
 [numthreads(64,1,1)]
 void PredictSkin(uint i:SV_DispatchThreadID){
     if(i<16)eventsH[i]=0;
     if(i>=bases.w)return;
     clearForce(i);
+    if(fabricH.y){
+        reaction[shareIndex(i)]=0;
+        if(i<2)reaction[shareIndex(bases.w+i)]=0;
+    }
     Patch m=patches[i];
     Particle b=(Particle)0;
     float dt=extentH.z;
@@ -236,10 +246,13 @@ void PredictSkin(uint i:SV_DispatchThreadID){
         float local=rcp(m.mass+dt*(m.damping+dt*m.k));
         b.v=(m.mass*b.v-dt*m.k*b.p)*local;
         b.p+=dt*b.v;
-        // ApplyLoads only indents the local skin with the unshared part.
-        // The contact sees both the local and the collective compliance.
-        b.w=local*(1-m.sharedWeight);
-        b.contactInv=b.w+m.sharedInverse;
+        // ApplyLoads and ChestLoads act on complementary coordinates.
+        b.w=local*max(0.,1-m.blend.x-m.blend.y);
+        b.contactInv=b.w;
+        if(any(m.blend)){
+            float2 w=float2(body[bases.w].w,body[bases.w+1].w);
+            b.contactInv+=dot(m.blend*m.blend,w);
+        }
     }else {b.w=0;b.contactInv=0;}
     body[i]=b;
 }
@@ -540,8 +553,11 @@ void candidate(inout Hit hit,TriH t,uint4 src,float3 prev,float3 from,float3 x,
     if(part==5)hit.ids=src.xyz+bases.w;
     else if(part<3){
         hit.ids=src.xyz+bases[part];
-        float3 inv=float3(body[hit.ids.x].contactInv,body[hit.ids.y].contactInv,body[hit.ids.z].contactInv);
-        hit.w=dot(bc*bc,inv);
+        // Cloth evaluates the mobility once all retained points are known.
+        if(self==~0u){
+            float3 inv=float3(body[hit.ids.x].contactInv,body[hit.ids.y].contactInv,body[hit.ids.z].contactInv);
+            hit.w=dot(bc*bc,inv);
+        }
     }
 }
 // One simultaneous support per surface family, plus the analytic ground.
