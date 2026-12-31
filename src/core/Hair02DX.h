@@ -27,8 +27,11 @@ struct Hair02DX {
         float chestDecay,padding;
         XMUINT4 groom;
         XMFLOAT4 palette[6],finish;
+        XMFLOAT4 sunPosition,sunPower,sunDirection,sunParameters;
+        unsigned localLights,hasSun;
+        float skyAmbient,reserved;
     };
-    static_assert(sizeof(FrameData)==848);
+    static_assert(sizeof(FrameData)==928);
     struct Stats {bool valid=false;unsigned level{},weather{},length{},nodes{};};
     static constexpr unsigned maxPoints=Hair02::Scalp::grids[2];
     unsigned grid=0,previousLevel=2,previousGauge=Hair02::Scalp::normalGauge;
@@ -46,6 +49,7 @@ struct Hair02DX {
             create(id.c_str(),shaders[g]);
         }
     }
+    UINT64 frameLights=0;
     BufferPtr reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull;
@@ -279,7 +283,8 @@ struct Hair02DX {
         // consumed directly by ExecuteIndirect as a draw argument.
         static_assert(sizeof(D3D12_DRAW_ARGUMENTS)==sizeof(XMUINT4));
         constexpr UINT64 drawStride=3*sizeof(XMUINT4);
-        drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*drawStride);
+        drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*drawStride+
+                          layout->hair.guides.size()*maxPoints*2*sizeof(XMUINT4));
         work=writable(12ull*layout->hair.guides.size()*maxPoints);
         motion=writable(layout->hair.guides.size()*maxPoints*48ull);
         contacts=writable(eventCount*sizeof(UINT));
@@ -444,6 +449,17 @@ struct Hair02DX {
         auto& n=layout->sizes;
         data.bases={0,n[0],n[0]+n[1],n[0]+n[1]+n[2]};
         auto& c=*f.constants;
+        // PrepareLights already packed the light stream into this frame's
+        // immutable upload slice. Read it in HairCull, without a second upload
+        // or a state transition on the pixel shader's default-heap lights.
+        frameLights=f.uploadGeneration->resource->GetGPUVirtualAddress()+f.lightsOffset;
+        data.localLights=f.lightCount;
+        data.hasSun=unsigned(f.hasGlobalSun);
+        data.sunPosition=f.globalSun.positionRadius;
+        data.sunPower=f.globalSun.colorPower;
+        data.sunDirection=f.globalSun.directionOuter;
+        data.sunParameters=f.globalSun.parameters;
+        data.skyAmbient=c.nativeSky.z>0.f?c.nativeSky.w:1.f;
         std::memcpy(data.vp,c.vp,xr.viewCount*sizeof(XMFLOAT4X4));
         std::memcpy(data.eye,c.eye,xr.viewCount*sizeof(XMFLOAT4));
         data.control={xr.glovePressure[0],xr.glovePressure[1],float(xr.viewCount),0.f};
@@ -639,6 +655,7 @@ struct Hair02DX {
         dispatch("ApplyLoads",apply,(data.bases.w+63)/64);
         order(l,nullptr);
         if constexpr(Y)l->SetComputeRootUnorderedAccessView(24,addr(drawList));
+        l->SetComputeRootShaderResourceView(1,frameLights);
         dispatch("HairCull",cull,data.counts.z);
         stamp(l,slot,8);
         if constexpr(Y){

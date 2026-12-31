@@ -25,6 +25,9 @@ StructuredBuffer<float4> clipPaths:register(t6);
 struct ClipVertex {float4 p,n;};
 StructuredBuffer<ClipVertex> clipMesh:register(t7);
 StructuredBuffer<SkinH> finalSkin:register(t0);
+// t0 is vertex skin for the attached groom and frame lights for HairCull.
+struct ScalpLight {float4 positionRadius,colorPower,directionOuter,parameters;};
+StructuredBuffer<ScalpLight> scalpLights:register(t0);
 // GroomVS shares slots with the clip paths (compute) and mesh (ClipVS).
 struct UpperLash {float3 shift,forward,up;};
 StructuredBuffer<UpperLash> upperLashes:register(t6);
@@ -68,7 +71,9 @@ cbuffer FrameH:register(b0){
     float chestDecay,gaugeScale;
     uint4 groom; // style, refit, points now, points before
     float4 colours[6],finishH; // variation, coherence, gloss, exposure multiplier
-
+    ScalpLight scalpSun;
+    uint localLights,hasSun;
+    float skyAmbient,reservedFrame;
 };
 cbuffer Pass:register(b1){uint layerH,passH;}
 #ifndef HAIR_GROUP
@@ -1566,6 +1571,40 @@ float3 fibreColour(uint id,float2 dye){
     // Preserve the same 8-bit quantization before conversion to linear.
     return pow(float3(rgb&255)/255.,2.2);
 }
+// Tail after the maximum draw range. One light field for all fibres of
+// this section and both eyes. The direction is the first angular moment.
+uint lightAt(uint i){return visibleAt(countsH.w)+2*i;}
+void addScalpLight(ScalpLight light,float3 p,inout float3 flux,inout float3 moment){
+    // scene.hlsl ShadeLight: same directional bit, finite source, range
+    // and spotlight cone. This pass does not sample the scene shadow atlas.
+    bool sun=(uint(light.parameters.z)&2u)!=0;
+    float3 d=sun?-light.directionOuter.xyz:light.positionRadius.xyz-p;
+    float d2=dot(d,d),r=light.positionRadius.w;
+    if(d2<=0||(!sun&&d2>=r*r)||light.colorPower.w<=0)return;
+    float3 l=d*rsqrt(d2);
+    float power=light.colorPower.w;
+    if(!sun){
+        float ratio2=d2/(r*r);
+        float fade=saturate(1-ratio2*ratio2);
+        power*=fade*fade/max(16.9667263,d2);
+        if(light.directionOuter.w>-1&&(uint(light.parameters.z)&8u)==0)
+            power*=saturate((dot(-l,light.directionOuter.xyz)-light.directionOuter.w)/
+                             max(.00001,light.parameters.x-light.directionOuter.w));
+    }
+    float3 rgb=light.colorPower.rgb*power;
+    flux+=rgb;
+    moment+=l*(rgb.r+rgb.g+rgb.b);
+}
+void storeScalpLight(uint i,float3 p){
+    float3 flux=0,moment=0;
+    [loop]for(uint k=0;k<localLights;k++)addScalpLight(scalpLights[k],p,flux,moment);
+    if(hasSun)addScalpLight(scalpSun,p,flux,moment);
+    float total=flux.r+flux.g+flux.b;
+    float direct=total>0?saturate(length(moment)/total):0;
+    uint at=lightAt(i);
+    drawList[at]=asuint(float4(unitH(moment,float3(0,1,0)),direct));
+    drawList[at+1]=asuint(float4(flux,1));
+}
 [numthreads(64,1,1)]
 void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     uint4 range=population[countsH.z+countsH.w+guide];
@@ -1600,6 +1639,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     GroupMemoryBarrierWithGroupSync();
     if(lane<HAIR_POINTS){
         float3 p=storeH[index].p;
+        storeScalpLight(index,p);
         float width=0;
         for(uint eye=0;eye<uint(control.z);eye++)
             width=max(width,boundH(p,asfloat(radiusBits),ribbonWidth*.5,eye));
@@ -1633,7 +1673,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     }
 }
 struct RasterH {float4 pos:SV_Position;float4 color:COLOR0;nointerpolation float rank:TEXCOORD0;};
-RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,float3 tint){
+RasterH projectRibbon(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id){
     RasterH o=(RasterH)0;
     float3 side=unitH(cross(tangent,eyeH[eye].xyz-p),float3(1,0,0));
     float4 center=mul(float4(p,1),vpH[eye]);
@@ -1650,6 +1690,12 @@ RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,f
     // One stable coverage rank per render fibre, shared by both eyes.
     // Golden-ratio permutation, independent of pixels, time and head pose.
     o.rank=rankH(id);
+    o.color.a=saturate(width);
+    return o;
+}
+// Fixed facial and body fibres keep their original material.
+RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,float3 tint){
+    RasterH o=projectRibbon(v,eye,p,tangent,diameter,id);
     float3 light=normalize(float3(-1.35,2.99,3.18)-p);
     float cosine=dot(tangent,light);
     float diffuse=sqrt(saturate(1-cosine*cosine));
@@ -1663,8 +1709,38 @@ RasterH ribbonH(uint v,uint eye,float3 p,float3 tangent,float diameter,uint id,f
         float rough=lerp(.71,.34,finishH.z);
         lit+=lamp*finishH.z*pow(saturate(1-th*th),1/(rough*rough)-1);
     }
-    o.color=float4(lit*finishH.w,saturate(width));
+    o.color.rgb=lit*finishH.w;
     return o;
+}
+// R, TT, TRT in the longitudinal plane, evaluated for the actual eye.
+// Compact adaptation of PBRT 4 section 9.9 (eta 1.55, scale tilt 2 degrees).
+// The chosen swatch is a two-crossing tint. One crossing uses its square root.
+// Use the two existing Lara roughness endpoints and a Gaussian in sine space.
+float3 scalpLighting(uint i,float3 t,float3 view,float3 tint,float rough){
+    uint at=lightAt(i);
+    float4 incoming=asfloat(visible[at]),energy=asfloat(visible[at+1]);
+    float3 l=incoming.xyz;
+    float tl=dot(t,l),tv=dot(t,view);
+    float incidence=sqrt(saturate(1-tl*tl));
+    float projected=sqrt(saturate(1-tv*tv));
+    float cosPair=dot(view,l)-tv*tl;
+    float back=saturate((incidence*projected-cosPair)*.5);
+    float forward=saturate((incidence*projected+cosPair)*.5);
+    float slope=(tl+tv)*.5;
+    const float tilt=radians(2.);
+    const float eta=1.55,f0=((eta-1)*(eta-1))/((eta+1)*(eta+1));
+    float f=f0+(1-f0)*pow(1-incidence,5);
+    float3 angle=float3(slope+sin(2*tilt),slope-sin(tilt),slope-sin(4*tilt));
+    float3 lobes=exp(-.5*angle*angle/(rough*rough));
+    float3 r=finishH.z*f*lobes.x*forward;
+    float3 tt=sqrt(tint)*lobes.y;
+    float3 trt=finishH.z*f*tint*lobes.z*forward;
+    float3 scattered=lerp(tint,tt,back);
+    float3 response=incidence*(r+(1-f)*(1-f)*(scattered+trt));
+    // Opposing lights cancel the directional moment, never their energy.
+    // The sky uses the mean of the scene's up/down ambient endpoints.
+    float3 fill=tint*((.026+.018*.5)*skyAmbient+energy.rgb*(1-incoming.w));
+    return finishH.w*(fill+energy.rgb*incoming.w*response);
 }
 RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID){
     uint at=visibleAt(instance);
@@ -1690,7 +1766,10 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
             p.y=max(p.y,floorH(p)+.5*diameter);
     }
     float3 tangent=unitH(stateH[idx+(j+1<HAIR_POINTS?1:0)].p-stateH[idx-(j>0?1:0)].p,float3(0,-1,0));
-    return ribbonH(v,eye,p,tangent,diameter,colour.x,asfloat(colour.yzw));
+    RasterH o=projectRibbon(v,eye,p,tangent,diameter,colour.x);
+    float3 view=unitH(eyeH[eye].xyz-p,float3(0,0,1));
+    o.color.rgb=scalpLighting(idx,tangent,view,asfloat(colour.yzw),lerp(.71,.34,finishH.z));
+    return o;
 }
 // Site ids and layout match HairGroom.h. No contacts, time or history.
 // Every point of a short fibre is evaluated on its current skin triangle.
