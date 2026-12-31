@@ -1,5 +1,6 @@
 #pragma once
 #include "GarmentData.h"
+#include "HairClips.h"
 #include "LaraTelemetry.h"
 #include <filesystem>
 #include <functional>
@@ -23,8 +24,9 @@ struct Hair02DX {
         float failure[2],hairLengthRatio,chestOmega;
         unsigned tissueCount,siteCount;
         float chestDecay,padding;
+        XMUINT4 groom;
     };
-    static_assert(sizeof(FrameData)==720);
+    static_assert(sizeof(FrameData)==736);
     struct Stats {bool valid=false;unsigned level{},weather{},length{};};
     static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=12;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
@@ -35,7 +37,10 @@ struct Hair02DX {
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
     Pipe cull;
     BufferPtr work,headMap,tissue;
-    Pipe chestMotion,finishHair;
+    Pipe chestMotion,finishHair,clipDraw;
+    BufferPtr clipPaths,clipVertices;
+    std::array<unsigned,3> clipFirst{},clipCount{};
+    unsigned fittedStyle=0;
     BufferPtr fibreSteps;
     unsigned tissueCount=0;
     bool initializedHair=false;
@@ -200,6 +205,14 @@ struct Hair02DX {
         p.views.data={views,eyes,D3D12_VIEW_INSTANCING_FLAG_NONE};
         D3D12_PIPELINE_STATE_STREAM_DESC stream{sizeof p,&p};
         check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&draw)),"Hair02 stereo");
+        auto clipVS=load(L"ClipVS"),clipPS=load(L"ClipPS");
+        p.vs.data={clipVS.data(),clipVS.size()};p.ps.data={clipPS.data(),clipPS.size()};
+        check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&clipDraw)),"Hair02 barrettes");
+        Hair02::HairClips clips;
+        clips.build(layout->hair);
+        clipFirst=clips.first;clipCount=clips.count;
+        clipPaths=immutable(dev,clips.paths);
+        clipVertices=immutable(dev,clips.mesh);
         auto items=layout->items;
         std::vector<XMFLOAT3> hands;
         for(auto& glove:Hair02::gloves){
@@ -447,6 +460,9 @@ struct Hair02DX {
         data.physics={style==0?1.f-span/crown:style==2?1.f+span/crown:1.f,9.81f,1300.f,4.0e9f};
         // A length change only resamples hair.
         if(!restart&&dt==0)data.physics.x=appliedLength;
+        unsigned selected=restart||dt>0?Hair02::hairstyle.load():fittedStyle;
+        data.groom={selected,unsigned(selected!=fittedStyle||restart),points,points};
+        fittedStyle=selected;
         data.hairLengthRatio=restart?1.f:data.physics.x/appliedLength;
         data.chestOmega=layout->chestOmega;
         data.chestDecay=std::exp(-data.chestOmega*data.extent.z);
@@ -494,6 +510,7 @@ struct Hair02DX {
         bindSrv(2,source);
         bindSrv(3,guideBuffer);
         bindSrv(4,rootBuffer);
+        bindSrv(6,clipPaths);
         bindSrv(9,patches);
         bindSrv(11,counts);
         ID3D12Resource* uavs[]={tree.Get(),triangles.Get(),motion.Get(),contacts.Get(),vertices,nullptr,reactions.Get(),body.Get(),hitsByGuide.Get()};
@@ -596,7 +613,7 @@ struct Hair02DX {
             }
         }
     }
-    void render(ID3D12GraphicsCommandList7* l,unsigned slot,
+    void render(ID3D12GraphicsCommandList7* l,ID3D12Resource* vertices,unsigned slot,
                 D3D12_CPU_DESCRIPTOR_HANDLE color,D3D12_CPU_DESCRIPTOR_HANDLE depth){
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         auto readList=D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
@@ -614,6 +631,12 @@ struct Hair02DX {
         transition(l,drawList.Get(),readList,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        if(unsigned style=current.groom.x){
+            l->SetPipelineState(clipDraw.Get());
+            l->SetGraphicsRootShaderResourceView(1,vertices->GetGPUVirtualAddress());
+            l->SetGraphicsRootShaderResourceView(8,addr(clipVertices));
+            l->DrawInstanced(clipCount[style],1,clipFirst[style],0);
+        }
         stamp(l,slot,10);
         if(timed(slot))l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+9,2,times[slot].Get(),9*sizeof(UINT64));
     }

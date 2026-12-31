@@ -11,7 +11,7 @@ Au départ, Lara est en pose fixe, les cheveux libres à sec, à la longueur de 
 | Page | Gauche et droite | Bas et haut |
 |---|---|---|
 | Cheveux | Trois densités, mêmes 878 guides | Court, référence ou long. La coupe conserve la direction brossée |
-| Souffle | — | Silence et dix profils audio. **Profil 2 au départ** |
+| Attache et souffle | Libre, classique, cyber | Silence et dix profils audio. **Profil 2 au départ** |
 | Visage | Automatique ou l'une des 13 formes de bouche | Automatique ou l'une des quatre expressions des sourcils |
 | Météo | Vent coupé ou actif | Pluie coupée ou active |
 | Posture | Neuf poses de référence. La sélection quitte la marche ou le ragdoll | Limites articulaires désactivées ou activées |
@@ -77,6 +77,14 @@ La réponse verticale isolée du saut reste dans le calcul hors jeu. Le champ de
 | 72 Hz | 33,823 cm | 41,00 mm | 0,292 m/s |
 | 90 Hz | 33,837 cm | 41,12 mm | 0,294 m/s |
 | 120 Hz | 33,840 cm | 41,20 mm | 0,295 m/s |
+
+## Attaches de coiffure
+
+Les deux [barrettes obliques](https://i.pinimg.com/736x/da/fe/a0/dafea0ee8d6a3a2f294cfa2cdcc1080c.jpg) reprennent la position de la barrette visible et son reflet de l’autre côté, qui est une hypothèse. Les 19 épingles [en éventail](https://www.jessicabader.de/?itemId=0in5ro7n25hepbvxejbk5i6xcme2wf) reprennent un côté du portrait de Jessica Bader. Les tracés sont relevés sur des profils 2D, recalés sur le sommet et le centre de l’oreille. La profondeur prend appui sur les plans crâniens de Lara. La marge correspond au rayon maximal d’un faisceau. La monture et les couleurs sont une interprétation des photos.
+
+Au chargement, HairClips place les racines de la section frontale le long des attaches, écarte les parcours hors de portée et relâche chaque tronçon avec deux extrémités fixes, par [projection de distance à masses inverses](https://matthias-research.github.io/pages/publications/posBasedDyn.pdf). Le jeu réutilise la courbe CPU lors de la pose. Un seul nœud intermédiaire reste contraint par guide. La réduction tridiagonale coupe le couplage de ses deux côtés. Les autres nœuds restent libres, avec la direction brossée limitée à ce que la mèche peut atteindre. Retirer une attache libère le nœud sur place.
+
+Sur la coupe de référence à 37 segments, le calcul CPU de Lara17 retient 191 guides en classique et 53 en cyber sur 878. Les erreurs maximales de longueur d’arête des sections attachées sont respectivement 0,064 et 0,040 mm avant rééchantillonnage. Reproduction avec `measure_hair02 art/social --clips`. Ces valeurs ne mesurent ni la ressemblance photographique, ni les vibrations en jeu, ni la performance du GPU. Les boucles, la couleur et les mèches cachées ne peuvent pas se déduire d’une seule vue.
 
 ## Surface et densité
 

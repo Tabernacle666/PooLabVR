@@ -36,6 +36,7 @@ struct Scalp {
     // Only this immutable prefix contributes to mass, drag and friction.
     unsigned physicalRoots=0;
     std::vector<float> reach;
+    std::vector<V> origins; // guide roots in the local head frame
     std::vector<std::vector<unsigned>> adjacent;
     // Support planes of the head in a rigid frame obtained from four scalp
     // landmarks. The six cube faces share their edge samples. The spacing
@@ -270,6 +271,11 @@ struct Scalp {
             }
             reach[best]=std::max(reach[best],float(dist));
             r.guide|=best;
+        }
+        for(auto q:centers){
+            V d=q-headCenter;
+            auto project=[&](V a){return d.x*a.x+d.y*a.y+d.z*a.z;};
+            origins.push_back({project(headX),project(headY),project(headZ)});
         }
         // Finish the physical partition before adding render roots. Use
         // one rest edge on each side of the part and along the hairline.

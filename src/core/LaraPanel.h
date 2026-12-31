@@ -25,7 +25,7 @@ inline Labels describe(Panel p,unsigned roots){
     case Page::Hair:
         return {"DENSITE",to_string(roots),"LONGUEUR",b==0?"COURT":b==1?"REFERENCE":"LONG"};
     case Page::Style:{
-        return {"","","SOUFFLE",b?to_string(b):"SILENCE"};
+        return {"ATTACHE",a==1?"CLASSIQUE":a==2?"CYBER":"LIBRE","SOUFFLE",b?to_string(b):"SILENCE"};
     }
     case Page::Face:
         return {"BOUCHE",a?to_string(a):"AUTO","SOURCILS",b?to_string(b):"AUTO"};

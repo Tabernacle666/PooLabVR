@@ -268,7 +268,7 @@ struct Controls {
         unsigned h=0,v=0;
         switch(page){
         case Page::Hair:h=Hair02::density.load();v=Hair02::lengthMode.load();break;
-        case Page::Style:v=sound.profile;break;
+        case Page::Style:h=Hair02::hairstyle.load();v=sound.profile;break;
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
         case Page::Posture:h=target;v=limits;break;
@@ -295,6 +295,7 @@ struct Controls {
             if(e.ud)Hair02::lengthMode=LaraPad::cycle(Hair02::lengthMode.load(),e.ud,3);
             break;
         case Page::Style:
+            if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,3);
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Face:
@@ -508,7 +509,7 @@ struct Controls {
             unsigned level=Hair02::density.load();
             auto& count=h->hair.counts[level];
             j["hair02"]={{"level",level},{"roots",count[0]+count[1]+count[2]+count[3]},
-                {"guides",h->hair.guides.size()},{"length",Hair02::lengthMode.load()},
+                {"guides",h->hair.guides.size()},{"clip",Hair02::hairstyle.load()},{"length",Hair02::lengthMode.load()},
                 {"wind",Hair02::wind.load()},{"wet",Hair02::rain.load()}};
         }
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));

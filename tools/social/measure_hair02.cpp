@@ -1,4 +1,4 @@
-#include "../../src/core/HairScalp.h"
+#include "../../src/core/HairClips.h"
 #include <iostream>
 #include <fstream>
 #include <iomanip>
@@ -74,6 +74,15 @@ int main(int argc,char** argv){
     std::cout<<cloud.size()<<" head samples, "<<hair.headMap.size()-1<<" planes, max outside "<<outside<<" m\n";
     if(outside>std::numeric_limits<float>::epsilon()*hair.headMap[0][1])return 11;
     hair.populate(skin,0);
+    if(argc>2&&std::string(argv[2])=="--clips"){
+        HairClips clips;clips.build(hair);
+        for(unsigned style:{1u,2u}){
+            std::cout<<"style "<<style<<" held "<<clips.held[style]<<" of "<<hair.guides.size()
+                     <<" max fitted edge error mm "<<clips.worst[style]*1000<<"\n";
+            if(!clips.held[style]||!clips.count[style])return 12;
+        }
+        return 0;
+    }
     std::cout<<std::fixed<<std::setprecision(6);
     unsigned totals[3]{};double area=0;
     for(unsigned z=0;z<4;z++){

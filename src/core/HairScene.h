@@ -44,6 +44,7 @@ struct FrameClock {
 };
 inline std::atomic_bool reset{false};
 inline std::atomic_uint telemetryEdges{0};
+inline std::atomic_uint hairstyle{0};
 inline std::atomic_uint density{1};
 inline std::atomic_uint lengthMode{1};
 inline std::atomic_bool wind{false},rain{false};
