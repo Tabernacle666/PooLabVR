@@ -90,8 +90,8 @@ public:
         const int n=model->hair.cutRange();
         lengthMode=get("length",0,-n,n);
         density=get("density",2,0,4);
-        // The retired value 2 was pinned. Restore the remaining pinned style.
-        hairstyle=unsigned(get("clip",0,0,2)!=0);
+        const auto saved=selected.find("clip");
+        hairstyle=saved==selected.end()?HairStyle::Classic:HairStyle::fromKey(saved->second);
         resolution=get("grid",0,0,int(std::size(Scalp::grids))-1);
         gauge=get("calibre",Scalp::normalGauge,0,int(std::size(Scalp::gauges))-1);
         colour.hue=get("colour",0,0,int(std::size(HairColour::ramps))-1);
@@ -110,7 +110,7 @@ public:
         if(file.empty())return;
         using namespace OASIS::Hair02;
         Values next{
-            {"length",lengthMode.load()},{"density",int(density.load())},{"clip",int(hairstyle.load())},
+            {"length",lengthMode.load()},{"density",int(density.load())},{"clip",HairStyle::choices[hairstyle.load()].key},
             {"grid",int(resolution.load())},{"calibre",int(gauge.load())},
             {"colour",int(colour.hue.load())},{"shade",int(colour.shade.load())},
             {"variation",int(colour.variation.load())},{"pattern",int(colour.coherence.load())},

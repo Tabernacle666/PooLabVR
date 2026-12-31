@@ -220,6 +220,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     check(!hair->hair.guides.empty());
     hair->hair.splitHead();
     hair->hair.buildHead();
+    hair->clips.build(hair->hair);
     auto point=[](const Vec& v){return Hair02::V{v.x(),v.y(),v.z()};};
     hair->groom=groom.build(hair->hair,[&](unsigned k){return point(anchors[0][k]);},point(lidCenter()));
     Hair02::model=std::move(hair);
@@ -320,7 +321,7 @@ struct Controls {
     void sample(const XINPUT_GAMEPAD& pad,double now){
         using Hair02::Page;
         using Hair02::Axis;
-        const auto e=gamepad.read(pad.wButtons);
+        const auto e=gamepad.read(pad.wButtons,Hair02::notice.load().page!=Page::Count);
         if(e.telemetry)++Hair02::telemetryEdges;
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
@@ -346,7 +347,7 @@ struct Controls {
             if(e.ud)Hair02::gauge=std::clamp(int(Hair02::gauge.load())+e.ud,0,int(std::size(Hair02::Scalp::gauges))-1);
             break;
         case Page::Style:
-            if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,2);
+            if(e.lr)Hair02::hairstyle=LaraPad::cycle(Hair02::hairstyle.load(),e.lr,Hair02::HairStyle::Count);
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Colour:
@@ -397,7 +398,7 @@ struct Controls {
     void update(const FrameInput& input,const Grip* hands,double stepSeconds){
         restorePreferences();
         const double now=input.time; // UI deadlines stay on the real clock.
-        const double dt=frameClock.advance(input.frameId,stepSeconds);
+        const double dt=frameClock.advance(input.frameId,now,stepSeconds);
         XINPUT_STATE state{};bool found=false;
         if(input.focused)for(DWORD i=0;i<XUSER_MAX_COUNT;i++)
             if(XInputGetState(i,&state)==ERROR_SUCCESS){found=true;break;}
@@ -580,7 +581,7 @@ struct Controls {
                 {"hue",Hair02::colour.hue.load()},{"shade",Hair02::colour.shade.load()},
                 {"variation",Hair02::colour.variation.load()},{"pattern",Hair02::colour.coherence.load()},
                 {"gloss",Hair02::colour.gloss.load()},{"exposure",Hair02::colour.exposure.load()},
-                {"guides",h->hair.guides.size()},{"clip",Hair02::hairstyle.load()},{"length",Hair02::lengthMode.load()},
+                {"guides",h->hair.guides.size()},{"clip",Hair02::HairStyle::choices[Hair02::hairstyle.load()].key},{"length",Hair02::lengthMode.load()},
                 {"wind",Hair02::wind.load()},{"wet",Hair02::rain.load()}};
         }
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));

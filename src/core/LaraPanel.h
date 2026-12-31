@@ -1,5 +1,6 @@
 #pragma once
 #include "HairScalp.h"
+#include "HairStyle.h"
 #include "HairColour.h"
 #include <atomic>
 #include <cstdint>
@@ -33,7 +34,7 @@ inline Labels describe(Panel p,const Scalp& scalp,int length){
     case Page::Fibre:
         return {"SEGMENT",tenth(1000*scalp.cut(length)/(Scalp::grids[a]-1))+" MM","DIAMETRE",to_string(Scalp::gauges[b])+" UM"};
     case Page::Style:{
-        return {"ATTACHE",a==1?"CLASSIQUE":"LIBRE","SOUFFLE",b?to_string(b):"SILENCE"};
+        return {"ATTACHE",HairStyle::choices[a].label,"SOUFFLE",b?to_string(b):"SILENCE"};
     }
     case Page::Colour:
         return {"COULEUR",HairColour::ramps[a].name,"NUANCE",

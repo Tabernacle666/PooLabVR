@@ -54,7 +54,7 @@ struct Hair02DX {
     BufferPtr groomRoots,browSpans,upperLashes;
     float lidClosure=0;
     BufferPtr clipPaths,clipVertices;
-    unsigned clipCount=0;
+    std::array<Hair02::HairClips::Range,Hair02::HairStyle::Count> clipRanges{};
     unsigned fittedStyle=0;
     BufferPtr fibreSteps;
     unsigned tissueCount=0;
@@ -229,9 +229,8 @@ struct Hair02DX {
         auto clipVS=load(L"ClipVS"),clipPS=load(L"ClipPS");
         p.vs.data={clipVS.data(),clipVS.size()};p.ps.data={clipPS.data(),clipPS.size()};
         check(dev->CreatePipelineState(&stream,IID_PPV_ARGS(&clipDraw)),"Hair02 barrettes");
-        Hair02::HairClips clips;
-        clips.build(layout->hair);
-        clipCount=unsigned(clips.mesh.size());
+        const auto& clips=layout->clips;
+        clipRanges=clips.ranges;
         clipPaths=immutable(dev,clips.paths);
         clipVertices=immutable(dev,clips.mesh);
         auto items=layout->items;
@@ -263,7 +262,8 @@ struct Hair02DX {
         for(size_t i=0;i<guides.size();i++)guides[i].guide=std::bit_cast<unsigned>(layout->hair.reach[i]);
         guideBuffer=immutable(dev,guides);
         auto writable=[&](UINT64 bytes){return buffer(dev,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);};
-        tree=writable(2ull*leafCount*32);
+        // BoundsH stores both intervals, two xyz corners each.
+        tree=writable(2ull*leafCount*2*2*3*sizeof(float));
         triangles=writable(numTriangles*96ull);
         body=writable((skin.size()+2)*48); // two shared tissue states
         reactions=writable(skin.size()*3*sizeof(UINT));
@@ -437,7 +437,7 @@ struct Hair02DX {
         // Only the scalp mesh owns roots. Missing face/pose geometry must
         // neither suppress the whole groom nor reuse a stale collider.
         report(slot);retireCapture(slot);samples[slot]={};
-        if((parts&7u)!=7u){frameClock.previous.reset();return false;}
+        if((parts&7u)!=7u){frameClock={};return false;}
         if(!pending&&slot==uploadSlot){staging.clear();destinations.clear();}
         auto& n=layout->sizes;
         data.bases={0,n[0],n[0]+n[1],n[0]+n[1]+n[2]};
@@ -455,7 +455,7 @@ struct Hair02DX {
         const unsigned style=unsigned(notch+layout->hair.cutRange());
         const unsigned weather=unsigned(Hair02::wind.load())+2u*unsigned(Hair02::rain.load());
         const bool firstSample=!frameClock.previous;
-        const double dt=frameClock.advance(xr.input.frameId,xr.fixedStepSeconds());
+        const double dt=frameClock.advance(xr.input.frameId,xr.input.time,xr.fixedStepSeconds());
         // A different leg sample or a missing frame must
         // never comb the entire groom back to its initial shape.
         bool explicitReset=Hair02::reset.exchange(false);
@@ -552,7 +552,10 @@ struct Hair02DX {
         bindSrv(2,source);
         bindSrv(3,guideBuffer);
         bindSrv(4,rootBuffer);
-        bindSrv(6,clipPaths);
+        // Bind only this style's block. The shader keeps its original
+        // guide-local indexing and performs no extra per-node work.
+        size_t start=Hair02::HairClips::pathStart(data.groom.x,data.counts.z);
+        l->SetComputeRootShaderResourceView(7,addr(clipPaths)+start*sizeof(Hair02::HairClips::Point));
         bindSrv(9,patches);
         bindSrv(11,counts);
         ID3D12Resource* uavs[]={tree.Get(),triangles.Get(),motion.Get(),contacts.Get(),vertices,nullptr,reactions.Get(),body.Get(),hitsByGuide.Get()};
@@ -686,8 +689,9 @@ struct Hair02DX {
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         if(current.groom.x){
             l->SetPipelineState(clipDraw.Get());
-            l->SetGraphicsRootShaderResourceView(8,addr(clipVertices));
-            l->DrawInstanced(clipCount,1,0,0);
+            const auto& clip=clipRanges[current.groom.x];
+            l->SetGraphicsRootShaderResourceView(8,addr(clipVertices)+clip.first*sizeof(Hair02::HairClips::Vertex));
+            l->DrawInstanced(clip.count,1,0,0);
         }
         stamp(l,slot,10);
         if(timed(slot))l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,stampCount*slot+9,2,times[slot].Get(),9*sizeof(UINT64));

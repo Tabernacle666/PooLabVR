@@ -1,8 +1,10 @@
 #pragma once
 #include "HairGroom.h"
+#include "HairClips.h"
 #include "Wardrobe.h"
 #include <atomic>
 #include <bit>
+#include <cmath>
 #include <memory>
 #include <optional>
 namespace OASIS::Hair02 {
@@ -11,6 +13,7 @@ struct Item { Triangle triangle; V center; double area{}; };
 struct Region { uint32_t mesh=0,variants=0; };
 struct Layout {
     Scalp hair;
+    HairClips clips;
     HairGroom groom;
     float mass{};
     std::vector<Item> items;
@@ -33,19 +36,35 @@ inline std::shared_ptr<Layout> model;
 // The render and hair passes use the same two walkable surfaces in the preview.
 struct Slab {float x,y,z,width,height,depth;};
 inline constexpr Slab street{0,.04f,0,80,.08f,80},pad{0,.12f,5.4f,10,.08f,5};
-// Body animation and GPU preparation each consume a frame at most once.
-// The first sample establishes the pose. Missing frames incur no time debt.
+// Count display periods between consecutive active poses, not render calls.
+// A missed refresh changes the duration of this one update. There is no
+// accumulator, catch-up loop or physics tick during a pause. Quantizing
+// to the headset period keeps ordinary prediction jitter out of XPBD.
 struct FrameClock {
     std::optional<uint64_t> previous;
-    double advance(uint64_t frameId,double stepSeconds){
-        const bool advancePose=previous&&*previous!=frameId;
+    std::optional<double> display;
+    double advance(uint64_t frameId,double now,double period){
+        if(previous&&*previous==frameId)return 0.;
+        const bool first=!previous;
+        const bool consecutive=previous&&frameId==*previous+1;
         previous=frameId;
-        return advancePose?stepSeconds:0.;
+        if(first||!(period>0)){
+            // Initial GPU upload, lost focus and pause are not motion.
+            display.reset();
+            return 0.;
+        }
+        double step=period;
+        if(consecutive&&display&&now>*display){
+            double periods=std::round((now-*display)/period);
+            if(periods>1)step=periods*period;
+        }
+        display=now;
+        return step;
     }
 };
 inline std::atomic_bool reset{false};
 inline std::atomic_uint telemetryEdges{0};
-inline std::atomic_uint hairstyle{0};
+inline std::atomic_uint hairstyle{HairStyle::Classic};
 inline std::atomic_uint density{2},resolution{0},gauge{Scalp::normalGauge};
 inline std::atomic_int lengthMode{0};
 inline std::atomic<float> browTravel[2]{},lidClosure{0};

@@ -1,5 +1,6 @@
 #pragma once
 #include "HairScalp.h"
+#include "HairStyle.h"
 #include <numbers>
 #include <limits>
 namespace OASIS::Hair02 {
@@ -13,7 +14,11 @@ struct HairClips {
     struct Rail {V a,b;double width;};
     std::vector<Point> paths;
     std::vector<Vertex> mesh;
-    unsigned held=0;
+    struct Range {unsigned first=0,count=0,held=0;double worst=0;};
+    std::array<Range,HairStyle::Count> ranges{};
+    static size_t pathStart(unsigned style,size_t guides){
+        return (style?style-1:0)*guides*samples;
+    }
     static double dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}
     static V unit(V a){double d=norm(a);return d>0?a*(1/d):V{};}
     static Point point(V p,double w){return {float(p.x),float(p.y),float(p.z),float(w)};}
@@ -35,11 +40,19 @@ struct HairClips {
         }
         return {side*std::max(0.,x),y,z};
     }
+    static V rear(const Scalp& s,double x,double y,double gap){
+        double z=s.headMap[0][1]+gap;
+        for(size_t i=1;i<s.headMap.size();i++){
+            auto h=s.headMap[i];
+            if(h[2]>0)z=std::min(z,(h[3]+gap-h[0]*x-h[1]*y)/h[2]);
+        }
+        return {x,y,z};
+    }
     // Settle the short captured span with the two endpoints kinematic.
     // Edge projections use inverse mass zero at the follicle and clasp.
     // Each free point keeps its separating plane during relaxation.
     // The tail remains completely free in the live solver.
-    static double relax(const Scalp& s,Point* path,double ds,double diameter){
+    static double relax(const Scalp& s,Point* path,double ds,double diameter,V route){
         double length=path[0].w;
         unsigned pin=unsigned(std::ceil(float(length)/float(ds)));
         if(pin<2||pin>=samples)return 0;
@@ -51,7 +64,7 @@ struct HairClips {
         // a straight seed at the follicle. Solve the regular polygon chord
         // ds*sin(pin*t)/sin(t) = |B-A| by monotone interval subdivision.
         V a=pos(0),b=pos(samples-1),u=unit(b-a),mid=(a+b)*.5;
-        V out=unit(mid-u*dot(mid,u));
+        V out=unit(mid+route-u*dot(mid+route,u));
         double chord=norm(b-a),lo=0,hi=std::numbers::pi/pin;
         while(chord<pin*ds){
             double t=(lo+hi)/2;
@@ -99,15 +112,14 @@ struct HairClips {
         }
         return error;
     }
-    double worst=0;
     // A tube follows the profile of the head. Ring pitch is inherited
     // from the scalp's quarter-turn tessellation.
-    void tube(const std::vector<V>& line,double radius,unsigned finish){
+    void tube(const std::vector<V>& line,double radius,unsigned finish,V axis){
         constexpr unsigned sides=Scalp::ring/4;
         std::array<Vertex,sides> last{},ring{};
         for(unsigned i=0;i<line.size();i++){
             V p=line[i],t=unit(line[std::min<size_t>(i+1,line.size()-1)]-line[i?i-1:0]);
-            V u=unit(cross(t,{1,0,0})),v=cross(t,u);
+            V u=unit(cross(t,axis)),v=cross(t,u);
             for(unsigned j=0;j<sides;j++){
                 double a=j*2*std::numbers::pi/sides;
                 V n=u*std::cos(a)+v*std::sin(a);
@@ -124,57 +136,128 @@ struct HairClips {
             last=ring;
         }
     }
-    // Classic profile, digitised in pixels and registered on the ear
-    // and visible crown. Reflect the same bar on the opposite side.
+    // Same frame and pitch for the enamel rim and the brass centerline.
+    template<class At>
+    void barrette(double span,double width,double gap,V axis,At at){
+        const unsigned steps=unsigned(std::ceil(span/gap));
+        std::vector<V> rail;
+        for(unsigned j=0;j<=steps;j++)rail.push_back(at(double(j)/steps,width/2));
+        for(unsigned j=steps+1;j-->0;)rail.push_back(at(double(j)/steps,-width/2));
+        rail.push_back(rail.front());
+        tube(rail,width/6,0,axis);
+        rail.clear();
+        for(unsigned j=0;j<=steps;j++)rail.push_back(at(double(j)/steps,0));
+        tube(rail,width/8,1,axis);
+    }
+    void capture(const Scalp& s,unsigned style,unsigned g,V anchor,V route={}){
+        V q=s.origins[g],prev=q;
+        double length=0;
+        // For rear clips, steer the initial arc over the crown or around
+        // the temple. A straight chord can point through the head center.
+        for(unsigned j=1;j<samples;j++){
+            double u=double(j)/(samples-1);
+            V ray=q+(anchor-q)*u+route*(4*u*(1-u));
+            V next=j+1==samples?anchor:shell(s,ray,s.reach[g]*u);
+            length+=norm(next-prev);prev=next;
+        }
+        double ds=s.guides[g].drop/(samples-1);
+        if(length<=ds||length>s.guides[g].drop)return;
+        auto* path=&paths[pathStart(style,s.guides.size())+g*samples];
+        path[0]=point(q,length);
+        path[samples-1]=point(anchor,length);
+        auto& range=ranges[style];
+        range.worst=std::max(range.worst,relax(s,path,ds,s.guides[g].diameter,route));
+        ++range.held;
+    }
     void build(const Scalp& s){
-        paths.resize(s.guides.size()*samples);
-        double top=0;
-        for(V p:s.origins)top=std::max(top,p.y);
+        using Style=HairStyle;
+        paths.assign(pathStart(Style::Count,s.guides.size()),Point{});
+        mesh.clear();ranges={};
+        double top=0,breadth=0;
+        for(V p:s.origins){top=std::max(top,p.y);breadth=std::max(breadth,std::abs(p.x));}
         V ear=(s.earMin+s.earMax)*.5;
         const double gap=*std::max_element(s.reach.begin(),s.reach.end());
-        const double scale=(top-ear.y)/(94-1);
-        auto photo=[&](double x,double y){
-            return V{0,ear.y+(94-y)*scale,ear.z+(125-x)*scale};
-        };
-        const Rail bar{photo(159,48),photo(112,25),8*scale};
-        const unsigned steps=unsigned(std::ceil(norm(bar.a-bar.b)/gap));
-        for(int side:{-1,1}){
-            auto at=[&](double u,double shift){
-                V d=bar.b-bar.a,p=bar.a+d*u+unit(V{0,-d.z,d.y})*shift;
-                return surface(s,side,p.y,p.z,2*gap);
+        // Photo coordinates and landmark sources are in docs/social/Hair02.md.
+        // Classic uses the ear center. The new profiles use the visible helix.
+        auto profile=[&](double xEar,double yEar,double crown,double height,double facing,
+                         double x0,double y0,double x1,double y1,double width){
+            double scale=(top-height)/(yEar-crown);
+            auto photo=[&](double x,double y){
+                return V{0,height+(yEar-y)*scale,ear.z+facing*(x-xEar)*scale};
             };
-            std::vector<V> rail;
-            for(unsigned j=0;j<=steps;j++)rail.push_back(at(double(j)/steps,bar.width/2));
-            for(unsigned j=steps+1;j-->0;)rail.push_back(at(double(j)/steps,-bar.width/2));
-            rail.push_back(rail.front());
-            tube(rail,bar.width/6,0);
-            rail.clear();
-            for(unsigned j=0;j<=steps;j++)rail.push_back(at(double(j)/steps,0));
-            tube(rail,bar.width/8,1);
-            // Rank across the swept front section sets the rail slot.
+            return Rail{photo(x0,y0),photo(x1,y1),width*scale};
+        };
+        auto lateral=[&](unsigned style,Rail bar){
+            auto& range=ranges[style];
+            range.first=unsigned(mesh.size());
+            V d=bar.b-bar.a;
+            for(int side:{-1,1}){
+                if(style==Style::Asymmetric&&side>0)continue;
+                barrette(norm(d),bar.width,gap,{1,0,0},[&](double u,double shift){
+                    V p=bar.a+d*u+unit(V{0,-d.z,d.y})*shift;
+                    return surface(s,side,p.y,p.z,2*gap);
+                });
+                for(unsigned g=0;g<s.guides.size();g++){
+                    V q=s.origins[g];
+                    if(q.x*side<=0)continue;
+                    double low=s.earMax.y,back=bar.a.z;
+                    if(style==Style::School){low=ear.y;back=ear.z;}
+                    if(q.y<low||q.z>=back)continue;
+                    // Leave the locks between the hairline and the front
+                    // edge of the ear loose below the part in the photo.
+                    if(style==Style::Romantic&&q.z<s.earMin.z&&
+                       q.y<top-(top-low)*(35-5)/(83-5))continue;
+                    double slot=std::clamp((q.y-low)/(top-low),0.,1.);
+                    V p=bar.a+d*slot;
+                    capture(s,style,g,surface(s,side,p.y,p.z,gap));
+                }
+            }
+            range.count=unsigned(mesh.size())-range.first;
+        };
+        lateral(Style::Classic,profile(125,94,1,ear.y,-1,159,48,112,25,8));
+        lateral(Style::Romantic,profile(171,83,5,s.earMax.y,1,167,74,207,62,9));
+        lateral(Style::School,profile(156,102,21,s.earMax.y,1,143,96,169,87,8));
+        lateral(Style::Asymmetric,profile(124,95,16,s.earMax.y,-1,129,93,102,75,3));
+
+        auto posterior=[&](unsigned style,double y,double span,double width){
+            auto& range=ranges[style];
+            range.first=unsigned(mesh.size());
+            barrette(span,width,gap,{0,0,1},[&](double u,double shift){
+                return rear(s,(u-.5)*span,y+shift,2*gap);
+            });
+            range.count=unsigned(mesh.size())-range.first;
             for(unsigned g=0;g<s.guides.size();g++){
                 V q=s.origins[g];
-                if(q.x*side<=0||q.z>=bar.a.z||q.y<s.earMax.y)continue;
-                double slot=std::clamp((q.y-s.earMax.y)/(top-s.earMax.y),0.,1.);
-                V p=bar.a+(bar.b-bar.a)*slot;
-                V anchor=surface(s,side,p.y,p.z,gap);
-                // Estimate the material length needed to pass the
-                // crown before choosing the first reachable node.
-                V prev=q;
-                double length=0;
-                for(unsigned j=1;j<samples;j++){
-                    double u=double(j)/(samples-1);
-                    V next=j+1==samples?anchor:shell(s,q+(anchor-q)*u,s.reach[g]*u);
-                    length+=norm(next-prev);prev=next;
+                if(q.y<s.earMax.y)continue;
+                // Keep each side on its own half of the clip. The crown
+                // collects only two temple sections, leaving the top loose.
+                double rank=q.x/breadth;
+                if(style==Style::Crown){
+                    if(q.z>=ear.z||std::abs(q.x)<s.earMin.x)continue;
+                    rank=std::copysign((top-q.y)/(top-s.earMax.y),q.x);
                 }
-                if(length<=s.guides[g].drop/(samples-1)||length>s.guides[g].drop)continue;
-                auto* path=&paths[g*samples];
-                path[0]=point(q,length);
-                path[samples-1]=point(anchor,length);
-                worst=std::max(worst,relax(s,path,s.guides[g].drop/(samples-1),s.guides[g].diameter));
-                ++held;
+                V anchor=rear(s,rank*span/2,y,gap);
+                V route{};
+                if(q.z<ear.z){
+                    // A temple root sweeps around the side, a medial root
+                    // passes over the top. Taper the detour continuously
+                    // to zero as the follicle reaches the ear plane.
+                    V via=style==Style::Crown?V{std::copysign(s.earMax.x,q.x),y,ear.z}
+                                             :shell(s,{q.x,q.y,ear.z},gap);
+                    double t=(ear.z-q.z)/(anchor.z-q.z);
+                    route=(via-(q+anchor)*.5)*(4*t*(1-t));
+                }
+                capture(s,style,g,anchor,route);
             }
-        }
+        };
+        // Heights relative to the ear, spans relative to the visible
+        // head breadth in the corresponding rear views.
+        double halfScale=(top-s.earMax.y)/(100-29);
+        posterior(Style::HalfUp,s.earMax.y+(100-99)*halfScale,
+                  2*breadth*(378-327)/(440-328),9*halfScale);
+        double crownScale=(top-s.earMax.y)/(153-58);
+        posterior(Style::Crown,s.earMax.y+(153-121)*crownScale,
+                  2*breadth*(875-840)/(922-798),12*crownScale);
     }
 };
 }

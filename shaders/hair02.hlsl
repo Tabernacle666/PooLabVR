@@ -6,7 +6,10 @@ struct TriH {float4 a,b,c,oldA,oldB,oldC;};
 // At the root, velocity stores the material exit direction and gate
 // stores the resting input state. Elsewhere gate is the incoming plane.
 struct NodeH {float3 p;uint contact;float3 velocity;float load;float4 gate;};
-struct BoxH {float4 lo,hi;};
+struct BoxH {float3 lo,hi;};
+// One BVH topology. The predictor queries the entire motion interval,
+// the final nearest point and ear chord use only the current skin.
+struct BoundsH {BoxH swept,skin;};
 struct Pattern {uint4 bind;float3 offset;float w;float3 initial;float radius;};
 struct Row {uint4 ids;float4 u,v;};
 struct Particle {float3 p;float w;float3 v;float radius;float3 old;float contactInv;};
@@ -35,7 +38,7 @@ StructuredBuffer<uint> adjacency:register(t10);
 StructuredBuffer<uint4> population:register(t11);
 struct ClothFace {uint3 ids;uint draw,surface;float plies;uint part,row;};
 StructuredBuffer<ClothFace> clothFaces:register(t12);
-RWStructuredBuffer<BoxH> boxH:register(u0);
+RWStructuredBuffer<BoundsH> boxH:register(u0);
 RWStructuredBuffer<TriH> triH:register(u1);
 RWStructuredBuffer<NodeH> storeH:register(u2);
 RWStructuredBuffer<uint> eventsH:register(u3);
@@ -284,7 +287,9 @@ float3 priorH(uint i,uint part,float3 now,float3 last){
 void HairFaces(uint k:SV_DispatchThreadID){
     uint size=countsH.x;
     if(k>=size)return;
-    BoxH b;b.lo=3.402823466e+38F;b.hi=-b.lo;
+    BoundsH b;
+    b.swept.lo=3.402823466e+38F;b.swept.hi=-b.swept.lo;
+    b.skin=b.swept;
     if(k<countsH.y){
         uint4 src=sourceH[k];
         uint s=src.w,index=k;
@@ -296,31 +301,37 @@ void HairFaces(uint k:SV_DispatchThreadID){
             t.oldB.xyz=priorH(src.y,s,t.b.xyz,old.b.xyz);
             t.oldC.xyz=priorH(src.z,s,t.c.xyz,old.c.xyz);
             triH[index]=t;
-            b.lo.xyz=min(min(t.a.xyz,min(t.b.xyz,t.c.xyz)),min(t.oldA.xyz,min(t.oldB.xyz,t.oldC.xyz)));
-            b.hi.xyz=max(max(t.a.xyz,max(t.b.xyz,t.c.xyz)),max(t.oldA.xyz,max(t.oldB.xyz,t.oldC.xyz)));
+            BoxH now;
+            now.lo=min(t.a.xyz,min(t.b.xyz,t.c.xyz));
+            now.hi=max(t.a.xyz,max(t.b.xyz,t.c.xyz));
+            if(s<3)b.skin=now;
+            b.swept.lo=min(now.lo,min(t.oldA.xyz,min(t.oldB.xyz,t.oldC.xyz)));
+            b.swept.hi=max(now.hi,max(t.oldA.xyz,max(t.oldB.xyz,t.oldC.xyz)));
         }
     }
     boxH[size+k]=b;
 }
 // Each lane first joins its two children. Successive even lanes reduce
 // contiguous sibling pairs locally, leaving one subtree per workgroup.
-groupshared BoxH childrenH[64];
+groupshared BoundsH childrenH[64];
+BoundsH joinH(BoundsH a,BoundsH b){
+    a.swept.lo=min(a.swept.lo,b.swept.lo);a.swept.hi=max(a.swept.hi,b.swept.hi);
+    a.skin.lo=min(a.skin.lo,b.skin.lo);a.skin.hi=max(a.skin.hi,b.skin.hi);
+    return a;
+}
 [numthreads(64,1,1)]
 void HairParents(uint i:SV_DispatchThreadID,uint lane:SV_GroupIndex){
     uint k=i+layerH,base=passH?2*countsH.x:0;
-    BoxH a=(BoxH)0;
+    BoundsH a=(BoundsH)0;
     if(i<layerH){
-        a=boxH[base+k*2];
-        BoxH b=boxH[base+k*2+1];
-        a.lo=min(a.lo,b.lo);a.hi=max(a.hi,b.hi);
+        a=joinH(boxH[base+k*2],boxH[base+k*2+1]);
         boxH[base+k]=a;
         childrenH[lane]=a;
     }
     for(uint stride=1;stride<min(layerH,64u);stride*=2){
         GroupMemoryBarrierWithGroupSync();
         if(i<layerH&&(lane&(2*stride-1))==0){
-            BoxH other=childrenH[lane+stride];
-            a.lo=min(a.lo,other.lo);a.hi=max(a.hi,other.hi);
+            a=joinH(a,childrenH[lane+stride]);
             childrenH[lane]=a;
             k>>=1;
             boxH[base+k]=a;
@@ -525,7 +536,7 @@ void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,fl
     float3 lo=min(prev,min(from,x))-reach,hi=max(prev,max(from,x))+reach;
     uint k=1;
     [loop]while(k){
-        BoxH box=boxH[base+k];
+        BoxH box=boxH[base+k].swept;
         if(any(hi<box.lo.xyz)||any(lo>box.hi.xyz)){k=nextH(k);continue;}
         if(k<size){k*=2;continue;}
         uint idx=k-size;k=nextH(k);
@@ -1222,14 +1233,14 @@ void HairProject(uint i:SV_DispatchThreadID){
     // Near child first. One pending-sibling bit per depth replaces a stack.
     uint k=1,pending=0;
     [loop]while(k){
-        BoxH box=boxH[k];
+        BoxH box=boxH[k].skin;
         bool onEdge=localEar&&all(box.hi.xyz>=edgeLo)&&all(box.lo.xyz<=edgeHi);
         if(onEdge||boxDistance2(p,box)<=best){
             if(k<countsH.x){
-                float left=boxDistance2(p,boxH[2*k]),right=boxDistance2(p,boxH[2*k+1]);
+                BoxH l=boxH[2*k].skin,rBox=boxH[2*k+1].skin;
+                float left=boxDistance2(p,l),right=boxDistance2(p,rBox);
                 bool takeL=left<=best,takeR=right<=best;
                 [branch]if(onEdge){
-                    BoxH l=boxH[2*k],rBox=boxH[2*k+1];
                     takeL=takeL||(all(l.hi.xyz>=edgeLo)&&all(l.lo.xyz<=edgeHi));
                     takeR=takeR||(all(rBox.hi.xyz>=edgeLo)&&all(rBox.lo.xyz<=edgeHi));
                 }
