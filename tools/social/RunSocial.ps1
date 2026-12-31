@@ -11,15 +11,10 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath $env:OASIS_LARA_BIN)) { throw 'Missing art/social/Lara17.bin' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.rig'))) { throw 'Missing art/social/Lara17.rig' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.face'))) { throw 'Missing art/social/Lara17.face' }
-        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.xpbd'))) { throw 'Missing art/social/Lara17.xpbd' }
-        # Integration packages the literal asset paths in this script.
-        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.brume.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.brume.xpbd' }
         Write-Host 'Lara 17 | A saute, Start cycle ragdoll / marche / freeze. L3 relache, R3 vol. Y gamepad demarre la telemetrie, Y a nouveau ecrit et ouvre le TXT.'
-        Write-Host "Changement de tenue | 300 images en MP4 dans $localDir (tenue et commit)."
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
-        Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, tenue / souffle (2), bouche / sourcils, vent / pluie, pose / limites.'
-        Write-Host 'Tenue | Brume / Galbe / Brume HD / Galbe HD / Brume realHD (depart). Croix G-D pour changer de coupe.'
+        Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, souffle (2, B-H), bouche / sourcils, vent / pluie, pose / limites.'
         Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette analogique pour contact et pince, poignee pour saisir et relacher.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode

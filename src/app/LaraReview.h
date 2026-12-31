@@ -4,7 +4,6 @@
 #include "LaraWalk.h"
 #include "LaraPad.h"
 #include "LaraSurface.h"
-#include "BrumeWeave.h"
 #include "LaraBreath.h"
 #include <nlohmann/json.hpp>
 #include <chrono>
@@ -14,7 +13,7 @@
 #include <numbers>
 
 namespace OASIS::Social::Review {
-struct Part { uint32_t mesh,material,group,kit; };
+struct Part { uint32_t mesh,material,group; };
 // Published once by BuildStreet before the render thread starts.
 inline std::vector<Part> parts;
 inline std::vector<SceneNode> live;
@@ -70,7 +69,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         const auto nv=word(),ni=word();
         check(nv && nv<=65535 && ni && ni<=600000 && ni%3==0);
         // Skip the embedded skinned outfits in both streams before allocating
-        // mesh, material or skin data. All wearable layers now come from XPD4.
+        // mesh, material or skin data. Hair02 never allocates the retired layers.
         if(kit){
             uint32_t count;take(&count,4);check(count==nv);
             rig.ignore(std::streamsize(nv)*8);
@@ -80,7 +79,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         }
         std::vector<uint16_t> idx(ni);read(idx.data(),ni*2);
         for(auto i:idx)check(i<nv);
-        parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),group,kit});
+        parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),group});
         AssetMaterial material{};
         auto linear=[](uint8_t c){return std::pow(float(c)/255.f,2.2f);};
         material.colorRoughness={linear(color[0]),linear(color[1]),linear(color[2]),color[3]?.34f:.71f};
@@ -189,101 +188,6 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             uint32_t n;take(&n,4);rig.ignore(std::streamsize(n)*2);check(bool(rig));
         }
     }
-    auto patternPath=path;patternPath.replace_extension(".xpbd");
-    std::ifstream patterns(patternPath,std::ios::binary);
-    auto brumePath=path;brumePath.replace_extension(".brume.xpbd");
-    std::ifstream brume(brumePath,std::ios::binary);
-    hair->wardrobe.load(patterns,brume,hair->sizes);
-    BrumeWeave weave;
-    auto materialPath=path;materialPath.replace_extension(".materials.json");
-    std::ifstream settings(materialPath);
-    nlohmann::json tuning;
-    if(settings)settings>>tuning;
-    unsigned layer=0;
-    for(auto& outfit:hair->wardrobe.outfits){
-        if(!tuning.is_null()){
-            outfit.tapeModulus/=tuning.value("elasticTapeCompliance",1.f);
-            check(std::isfinite(outfit.tapeModulus)&&outfit.tapeModulus>0);
-        }
-        outfit.mesh=uint32_t(m.ranges.size());
-        const auto& look=Hair02::looks[layer++];
-        for(unsigned part=0;part<2;part++){
-            auto& swatch=outfit.swatch[part];
-            if(!tuning.is_null()){
-                const auto& materials=tuning.at("materials");
-                // Keep existing local material files usable when adding the new knit.
-                const auto& cloth=materials.at(swatch.name=="stretch"&&!materials.contains("stretch")
-                                               ?"rib":swatch.name);
-                float flexibility=tuning.at("compliance").get<float>()*cloth.at("compliance").get<float>();
-                check(std::isfinite(flexibility)&&flexibility>0);
-                for(auto& c:swatch.tensor)c/=flexibility;
-                if(!cloth.at("breakWorkJm2").is_null()){
-                    swatch.breakWork=cloth.at("breakWorkJm2").get<float>();
-                    check(swatch.breakWork>0&&std::isfinite(swatch.breakWork));
-                }
-            }
-            MeshRange r{};
-            r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
-            r.firstMeshlet=uint32_t(m.meshlets.size());
-            parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,layer});
-            AssetMaterial material{};
-            material.doubleSided=1;
-            if(look.woven)weave.bind(s,material);
-            else surfaces.textile(s,material);
-            auto channel=[&](unsigned bit){return std::pow(float((look.color[part]>>bit)&255)/255.f,2.2f);};
-            material.colorRoughness={channel(16),channel(8),channel(0),material.colorRoughness.w};
-            s.materials.push_back(material);s.materialNames.emplace_back(look.label);
-            // Keep the same pattern order as FabricData, including the
-            // intermediate sections along rounded free edges.
-            auto begin=part?outfit.firstFaces:0u;
-            auto end=part?unsigned(outfit.indices.size()/3):outfit.firstFaces;
-            for(unsigned i=begin;i<end;i++){
-                const auto first=uint32_t(m.vertices.size());
-                for(unsigned j=0;j<6;j++){
-                    auto a=outfit.vertices[outfit.indices[3*i+j%3]].start;
-                    Vertex v{};v.position={a[0],a[1],a[2]};
-                    auto uv=outfit.yarnUV[3*i+j%3];
-                    v.normal={0,1,0};v.uv={uv[0],uv[1]};
-                    m.vertices.push_back(v);m.skin.emplace_back();
-                }
-                for(unsigned k:{0u,1u,2u,3u,5u,4u})m.indices.push_back(first+k);
-                for(unsigned k=0;k<3;k++)if(outfit.rim[i]&(1u<<k)){
-                    unsigned a=first+k,b=first+(k+1)%3;
-                    auto wall=[&](unsigned u,unsigned v,unsigned x,unsigned y){
-                        for(auto id:{u,x,y,u,y,v})m.indices.push_back(id);
-                    };
-                    unsigned u=a,v=b;
-                    if(outfit.rounded){
-                        // Continue the knit across each quarter-circle and
-                        // mirror at the equator, where the two skins meet.
-                        const auto A=m.vertices[a].uv,B=m.vertices[b].uv,C=m.vertices[first+(k+2)%3].uv;
-                        float dx=B.y-A.y,dy=A.x-B.x;
-                        float len=std::hypot(dx,dy);
-                        if(dx*(C.x-A.x)+dy*(C.y-A.y)>0){dx=-dx;dy=-dy;}
-                        constexpr unsigned sections=Hair02::Outfit::rimSections;
-                        for(unsigned j=0;j<sections;j++){
-                            unsigned x=uint32_t(m.vertices.size());
-                            for(unsigned base:{a,b}){
-                                Vertex rail=m.vertices[base];
-                                auto id=outfit.indices[3*i+base-first];
-                                float angle=std::numbers::pi_v<float>*std::min(j+1,sections-j)/(sections+1);
-                                // Same nine repeats per metre as the knit in Cut.
-                                float repeat=look.woven?BrumeWeave::repeatsPerMetre:9.f;
-                                float scale=len>0?angle*outfit.vertices[id].radius*repeat/len:0;
-                                rail.uv.x+=dx*scale;rail.uv.y+=dy*scale;
-                                m.vertices.push_back(rail);m.skin.emplace_back();
-                            }
-                            wall(u,v,x,x+1);
-                            u=x;v=x+1;
-                        }
-                    }
-                    wall(u,v,a+3,b+3);
-                }
-            }
-            FinishRange(m,r);
-            m.ranges.push_back(r);m.motions.push_back({0u,0u,uint32_t(channels)});m.deformations.emplace_back();
-        }
-    }
     live=s.nodes;s.liveNodePoses=&live;
     check(rig.peek()==std::char_traits<char>::eof());
     check(!parts.empty());m.skin.resize(m.vertices.size());
@@ -302,10 +206,6 @@ struct Controls {
     unsigned mouth=0,locked=0;
     int brow=0;
     bool limits=true;
-    unsigned look=unsigned(std::size(Hair02::looks)-1);
-    bool visible(unsigned layer)const{
-        return layer==0||layer==look+1;
-    }
     bool walking=false;
     Walk walk;
     Tr lastBody[countBones];
@@ -364,7 +264,7 @@ struct Controls {
         unsigned h=0,v=0;
         switch(page){
         case Page::Hair:h=Hair02::density.load();v=Hair02::lengthMode.load();break;
-        case Page::Style:h=look;v=sound.profile;break;
+        case Page::Style:v=sound.profile;break;
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
         case Page::Posture:h=target;v=limits;break;
@@ -391,7 +291,6 @@ struct Controls {
             if(e.ud)Hair02::lengthMode=LaraPad::cycle(Hair02::lengthMode.load(),e.ud,3);
             break;
         case Page::Style:
-            look=unsigned(LaraPad::cycle(int(look),e.lr,int(std::size(Hair02::looks))));
             sound.profile=LaraPad::cycle(sound.profile,e.ud,BreathSound::profiles+1);
             break;
         case Page::Face:
@@ -598,7 +497,7 @@ struct Controls {
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
         J j={{"asset","Lara17"},{"breathProfile",sound.profile},{"padPage",unsigned(gamepad.page)},{"frame",in.frameId},{"time",in.time},{"phase",phase},
              {"stance",walk.stance},{"jump",walk.jump.active},{"jumpTime",walk.jump.time},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
-             {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",Hair02::looks[look].id},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
+             {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit","none"},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         if(auto h=Hair02::model){
@@ -618,7 +517,6 @@ struct Controls {
     }
     void append(RenderScene& scene)const{
         for(const auto& part:parts){
-            if(!visible(part.kit))continue;
             RenderObject o{};
             o.mesh=part.mesh+(part.group==1?unsigned(pose):part.group==2?mouth:0u);
             o.material=part.material;o.flags=DynamicObject|NoCollision|DeformedObject;

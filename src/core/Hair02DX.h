@@ -1,7 +1,6 @@
 #pragma once
 #include "GarmentData.h"
 #include "LaraTelemetry.h"
-#include "LaraVideo.h"
 #include <filesystem>
 #include <functional>
 #include <thread>
@@ -26,34 +25,30 @@ struct Hair02DX {
         float chestDecay,padding;
     };
     static_assert(sizeof(FrameData)==720);
-    struct Stats {bool valid=false;unsigned level{},weather{},length{};unsigned look{};};
+    struct Stats {bool valid=false;unsigned level{},weather{},length{};};
     static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=12;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
     UINT64 freq=0;
-    Pipe faces,parents,solve,draw,predict,dress,textile,contact,pairs,apply,normals,fibres,project;
-    BufferPtr cloth,reactions,body,patches,counts,hitsByGuide,drawList;
+    Pipe faces,parents,solve,draw,predict,apply,fibres,project;
+    BufferPtr reactions,body,patches,counts,hitsByGuide,drawList;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> drawCommand;
-    Pipe cull,surface,envelope,lift,resolvePairs,balance,tangent,assemble,equilibrium;
-    BufferPtr work,headMap,tissue,textileHits,tension,elasticNodes,elasticBlocks,elasticEdges;
-    Pipe foldState,separate,trialCloth,candidateCloth,strap,limits,gather,yarn;
+    Pipe cull;
+    BufferPtr work,headMap,tissue;
     Pipe chestMotion,finishHair;
     BufferPtr fibreSteps;
-    unsigned tissueCount=0,candidateWords=0;
+    unsigned tissueCount=0;
     bool initializedHair=false;
     float appliedLength=1;
-    struct Garment {BufferPtr pattern,rows,batches,adjacency,tri;unsigned tiles{},joins{},graph{},nodes{},islands{},elements{},draws{},limits{},straps{},stripCount{};};
-    std::array<Garment,std::size(Hair02::looks)> kit;
-    unsigned previousLook=0,previousPose=~0u;
+    unsigned previousPose=~0u;
     std::vector<BufferPtr> destinations;
     bool pending=true;
     BufferPtr vertexBuffer,source,tree,triangles,motion,rootBuffer,guideBuffer,contacts;
     std::array<BufferPtr,3> uniforms,times;
     std::array<Stats,3> samples{};
     using Recording=Hair02::LaraTelemetry;
-    std::array<Recording::Bands,std::size(Hair02::looks)> bands;
     struct Observers {
-        Pipe guide,fabric,reduce,finish,predict,contact,candidate,yarn;
+        Pipe guide,finish;
     };
     std::function<std::shared_ptr<Observers>()> makeObservers;
     std::shared_ptr<Observers> observers;
@@ -65,7 +60,6 @@ struct Hair02DX {
     };
     std::array<CaptureSlot,3> capture;
     std::shared_ptr<Recording> recording; // gamepad Y only
-    LaraVideo video;
     std::filesystem::path outputDir;
     Microsoft::WRL::ComPtr<ID3D12Device10> captureDevice;
     unsigned edges=0;
@@ -173,11 +167,8 @@ struct Hair02DX {
                 d.CS={code.data(),code.size()};
                 check(captureDevice->CreateComputePipelineState(&d,IID_PPV_ARGS(&pipeline)),"Lara Y compute");
             };
-            create(L"TraceGuide",result->guide);create(L"TraceCloth",result->fabric);
-            create(L"TraceReduce",result->reduce);create(L"RecordHairFinish",result->finish);
-            create(L"RecordTextile",result->predict);
-            create(L"RecordTextileContact",result->contact);
-            create(L"RecordTextileCandidate",result->candidate);create(L"RecordTextileYarn",result->yarn);
+            create(L"TraceGuide",result->guide);
+            create(L"RecordHairFinish",result->finish);
             return result;
         };
         D3D12_INDIRECT_ARGUMENT_DESC argument{};
@@ -185,19 +176,10 @@ struct Hair02DX {
         D3D12_COMMAND_SIGNATURE_DESC command{sizeof(D3D12_DRAW_ARGUMENTS),1,&argument,0};
         check(dev->CreateCommandSignature(&command,nullptr,IID_PPV_ARGS(&drawCommand)),"Hair02 indirect draw");
         kernel(L"HairFinish",finishHair);
-        kernel(L"HairProject",project);kernel(L"HairCull",cull);kernel(L"TextileSurface",surface);
+        kernel(L"HairProject",project);kernel(L"HairCull",cull);
         kernel(L"HairFaces",faces);kernel(L"HairParents",parents);kernel(L"HairSolve",solve);kernel(L"FibreContacts",fibres);
-        kernel(L"TextileEnvelope",envelope);kernel(L"TextileLift",lift);
-        kernel(L"PredictSkin",predict);kernel(L"Dress",dress);kernel(L"Textile",textile);
-        kernel(L"TextileContact",contact);kernel(L"TextilePairs",pairs);
-        kernel(L"TextileResolve",resolvePairs);
-        kernel(L"TextileFoldState",foldState);kernel(L"TextileSeparate",separate);
-        kernel(L"TextileTrial",trialCloth);
-        kernel(L"TextileBalance",balance);kernel(L"TextileTangent",tangent);
-        kernel(L"TextileAssemble",assemble);kernel(L"TextileEquilibrium",equilibrium);
-        kernel(L"TextileCandidate",candidateCloth);kernel(L"TextileStrap",strap);
-        kernel(L"TextileLimits",limits);kernel(L"TextileGather",gather);kernel(L"TextileYarn",yarn);
-        kernel(L"ApplyLoads",apply);kernel(L"TextileNormals",normals);
+        kernel(L"PredictSkin",predict);
+        kernel(L"ApplyLoads",apply);
         auto vs=load(L"HairVS"),ps=load(L"HairPS");
         graphics_internal::PresentPipeline p{};
         p.root.data=signature.Get();p.vs.data={vs.data(),vs.size()};p.ps.data={ps.data(),ps.size()};
@@ -239,19 +221,6 @@ struct Hair02DX {
             kernel(L"ChestMotion",chestMotion);
         }
         patches=immutable(dev,skin);counts=immutable(dev,Hair02::populations(layout->hair));
-        size_t particles=0,clothFaces=0;unsigned maxArcs=0;
-        for(size_t i=0;i<kit.size();i++){
-            auto& cut=layout->wardrobe.outfits[i];
-            bands[i]=Recording::bands(cut); // before tile-local renumbering
-            Hair02::FabricData data(cut);
-            kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
-                    immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins,
-                    data.graph,data.nodes,data.islands,data.elements,data.draws,
-                    data.limits,data.straps,data.stripCount};
-            maxArcs=std::max(maxArcs,data.arcs);
-            particles=std::max(particles,cut.vertices.size());
-            clothFaces=std::max(clothFaces,data.indices.size());
-        }
         numTriangles=unsigned(ids.size());leafCount=std::bit_ceil(numTriangles);
         vertexBuffer=immutable(dev,hands);source=immutable(dev,ids);
         headMap=immutable(dev,layout->hair.headMap);
@@ -260,34 +229,20 @@ struct Hair02DX {
         for(size_t i=0;i<guides.size();i++)guides[i].guide=std::bit_cast<unsigned>(layout->hair.reach[i]);
         guideBuffer=immutable(dev,guides);
         auto writable=[&](UINT64 bytes){return buffer(dev,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);};
-        tree=writable(2ull*(leafCount+std::bit_ceil(clothFaces))*32);
-        triangles=writable((numTriangles+clothFaces)*96ull);
-        cloth=writable(particles*48);body=writable((skin.size()+2)*48); // two shared tissue states
-        // Per textile vertex: impulse xyz, position repair xyz and contact count.
-        reactions=writable((particles*7+skin.size()*3+clothFaces)*sizeof(UINT));
-        // Cloth broad phase and fibre contacts have disjoint lifetimes.
-        // The same scratch bytes serve both, with a UAV barrier before reuse.
+        tree=writable(2ull*leafCount*32);
+        triangles=writable(numTriangles*96ull);
+        body=writable((skin.size()+2)*48); // two shared tissue states
+        reactions=writable(skin.size()*3*sizeof(UINT));
         // DXC structured strides. Hit includes a one-based leaf and the
         // tangential error. Anchors persist only for a loaded material point.
         constexpr UINT64 hitStride=76,anchorStride=16,lambdaStride=20;
         constexpr UINT64 memoryStride=4*anchorStride;
         constexpr UINT64 fibreStride=memoryStride+2*12+16+4*lambdaStride;
-        constexpr UINT64 supportStride=2*hitStride+7*12+2*4+memoryStride+3*lambdaStride;
-        UINT64 hitBytes=(layout->hair.guides.size()*points*3+particles)*hitStride;
+        UINT64 hitBytes=layout->hair.guides.size()*points*2*hitStride;
         fibreSteps=writable(layout->hair.guides.size()*points*fibreStride);
         hitsByGuide=writable(hitBytes);
-        // ClothSupport includes the active directions and condensed node.
-        // MembraneState contains the elastic multipliers and corner loads.
-        textileHits=writable(particles*supportStride);
-        tension=writable(clothFaces*40ull);
-        // Shared by all outfits. ElasticNode, three ElasticBlocks per triangle
-        // and one ElasticEdge per directed pair of connected nodes.
-        elasticNodes=writable(particles*104ull);
-        elasticBlocks=writable(clothFaces*3*16ull);
-        elasticEdges=writable(std::max(1u,maxArcs)*8ull);
-        candidateWords=unsigned(hitBytes/sizeof(UINT));
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+layout->hair.roots.size()*sizeof(UINT));
-        work=writable(12ull*std::max({particles,clothFaces,layout->hair.guides.size()*points}));
+        work=writable(12ull*layout->hair.guides.size()*points);
         motion=writable(layout->hair.guides.size()*points*48ull);
         contacts=writable(eventCount*sizeof(UINT));
         D3D12_QUERY_HEAP_DESC query{D3D12_QUERY_HEAP_TYPE_TIMESTAMP,stampCount*3,0};
@@ -322,7 +277,7 @@ struct Hair02DX {
             void* p=nullptr;
             D3D12_RANGE range{0,c.frame.bytes()},empty{0,0};
             check(c.readback->Map(0,&range,&p),"Lara telemetry");
-            c.session->collect(c.frame,layout->sizes,p,c.frame.look?&bands[c.frame.look-1]:nullptr);
+            c.session->collect(c.frame,layout->sizes,p,nullptr);
             c.readback->Unmap(0,&empty);
             releaseCapture(c.session);
             c.pipelines.reset();
@@ -335,7 +290,7 @@ struct Hair02DX {
         }
         if(!recording&&c.readback){c.readback.Reset();c.scratch.Reset();}
     }
-    void startCapture(unsigned slot,const XRFrame& xr,const FrameData& data,unsigned look,unsigned pose){
+    void startCapture(unsigned slot,const XRFrame& xr,const FrameData& data,unsigned pose){
         auto& c=capture[slot];
         auto& f=c.frame;
         f={};
@@ -351,14 +306,12 @@ struct Hair02DX {
         for(unsigned i=0;i<2;i++)if(xr.glovePoses[i]){
             f.tracked[i]=true;f.hands[i]=xyz(xr.glovePoses[i]->p);
         }
-        f.look=look;f.pose=pose;f.style=samples[slot].length;f.weather=samples[slot].weather;
+        f.pose=pose;f.style=samples[slot].length;f.weather=samples[slot].weather;
         f.steps=unsigned(data.extent.z>0&&data.fabric.y!=0);
         f.skin=data.bases.w;f.hair=data.counts.z*points;
         f.cloth=data.fabric.y;f.split=data.fabric.z;
         if(!observers)observers=makeObservers();
         c.pipelines=observers;
-        f.trace.groups=look?kit[look-1].tiles+kit[look-1].joins+2:0;
-        f.trace.seams=look&&kit[look-1].joins;
         f.trace.resize=data.hairLengthRatio!=1;
         f.trace.jump=data.clothTree.w!=0;
         auto bytes=f.trace.scratchBytes(f.cloth,data.clothTree.y);
@@ -381,7 +334,6 @@ struct Hair02DX {
         };
         append(body.Get(),c.frame.skin);
         append(motion.Get(),c.frame.hair);
-        append(cloth.Get(),c.frame.cloth);
         auto& trace=c.frame.trace;
         auto b=c.scratch.Get();
         transition(l,b,D3D12_RESOURCE_STATE_UNORDERED_ACCESS,D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -419,7 +371,7 @@ struct Hair02DX {
         if(log){
             auto& c=layout->hair.counts[s.level];
             std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u draw_ms=%.4f total_ms=%.4f\r\n",
-                s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,s.look?Hair02::looks[s.look-1].id:"none",
+                s.level,c[0]+c[1]+c[2]+c[3],layout->hair.guides.size(),points,s.length,s.weather,"none",
                 hits[12],hits[13],hits[14],
                 hits[0],hits[1],hits[8],hits[2],hits[3],hits[4],hits[9],hits[10],hits[11],
                 1000.*std::bit_cast<float>(hits[5]),1000.*std::bit_cast<float>(hits[6]),1000.*std::bit_cast<float>(hits[7]),
@@ -433,21 +385,10 @@ struct Hair02DX {
     template<class Frame>
     bool prepare(Frame& f,const MeshData& meshes,const XRFrame& xr,unsigned slot){
         FrameData data{};
-        unsigned parts=0,look=0,pose=0;
+        unsigned parts=0,pose=0;
         auto& regions=layout->body;
         for(unsigned i=0;i<f.dynamicCount;i++){
             auto& o=f.objects[i];
-            for(unsigned k=0;k<kit.size();k++){
-                const auto& piece=layout->wardrobe.outfits[k];
-                if(o.mesh==piece.mesh){
-                    look=k+1;parts|=1u<<5;
-                    // One textile step spans the active frame, including its contact sweep.
-                    auto vertices=unsigned(piece.vertices.size());
-                    data.fabric={meshes.ranges[o.mesh].firstVertex,vertices,piece.split,candidateWords/vertices};
-                    auto faces=unsigned(piece.indices.size()/3);
-                    data.clothTree={std::bit_ceil(faces),faces,0,0};
-                }
-            }
             for(unsigned k=0;k<3;k++)if(o.mesh>=regions[k].mesh&&o.mesh-regions[k].mesh<regions[k].variants){
                 if(k==0){auto v=o.positionRadius;data.translation={v.x,v.y,v.z,0};data.first.x=meshes.ranges[o.mesh].firstVertex;}
                 if(k==1){data.first.y=meshes.ranges[o.mesh].firstVertex;pose=o.mesh-regions[k].mesh;}
@@ -458,20 +399,14 @@ struct Hair02DX {
         // Only the scalp mesh owns roots. Missing face/pose geometry must
         // neither suppress the whole groom nor reuse a stale collider.
         report(slot);retireCapture(slot);samples[slot]={};
-        if((parts&7u)!=7u){frameClock.previous.reset();previousLook=0;return false;}
+        if((parts&7u)!=7u){frameClock.previous.reset();return false;}
         if(!pending&&slot==uploadSlot){staging.clear();destinations.clear();}
         auto& n=layout->sizes;
         data.bases={0,n[0],n[0]+n[1],n[0]+n[1]+n[2]};
-        if(look){
-            auto& cloths=layout->wardrobe.outfits[look-1].swatch;
-            std::memcpy(&data.tensor,cloths[0].tensor,sizeof data.tensor);
-            std::memcpy(&data.bottomTensor,cloths[1].tensor,sizeof data.bottomTensor);
-            data.failure[0]=cloths[0].breakWork;data.failure[1]=cloths[1].breakWork;
-        }
         auto& c=*f.constants;
         std::memcpy(data.vp,c.vp,xr.viewCount*sizeof(XMFLOAT4X4));
         std::memcpy(data.eye,c.eye,xr.viewCount*sizeof(XMFLOAT4));
-        data.control={xr.glovePressure[0],xr.glovePressure[1],float(xr.viewCount),look?layout->wardrobe.outfits[look-1].tapeModulus:0.f};
+        data.control={xr.glovePressure[0],xr.glovePressure[1],float(xr.viewCount),0.f};
         for(unsigned i=0;i<2;i++)if(xr.input.focused&&xr.glovePoses[i]&&xr.glovePressure[i]>0){
             parts|=1u<<(3+i);
             auto u=xr.input.sceneUnitsPerMeter;
@@ -481,15 +416,14 @@ struct Hair02DX {
         const unsigned weather=unsigned(Hair02::wind.load())+2u*unsigned(Hair02::rain.load());
         const bool firstSample=!frameClock.previous;
         const double dt=frameClock.advance(xr.input.frameId,xr.fixedStepSeconds());
-        // A different leg sample, an outfit switch or a missing frame must
+        // A different leg sample or a missing frame must
         // never comb the entire groom back to its initial shape.
         bool explicitReset=Hair02::reset.exchange(false);
         bool jump=explicitReset||firstSample||pose!=previousPose;
         bool restart=explicitReset||!initializedHair;
         initializedHair=true;
         data.clothTree.w=unsigned(jump);
-        data.clothTree.z=unsigned(jump||look!=previousLook);
-        previousPose=pose;previousLook=look;
+        previousPose=pose;
         const auto& pad=Hair02::pad;
         const auto& street=Hair02::street;
         data.padBounds={pad.x,pad.z,pad.width*.5f,pad.depth*.5f};
@@ -514,8 +448,8 @@ struct Hair02DX {
         appliedLength=data.physics.x;
         previousParts=parts;
         copy(uniforms[slot].Get(),&data,sizeof data);
-        samples[slot]={true,level,weather,style,look};
-        if(recording)startCapture(slot,xr,data,look,pose);
+        samples[slot]={true,level,weather,style};
+        if(recording)startCapture(slot,xr,data,pose);
         current=data;
         return true;
     }
@@ -540,8 +474,6 @@ struct Hair02DX {
             }
         }
         auto& data=current;
-        auto look=samples[slot].look;
-        auto& garment=kit[look?look-1:0];
         l->SetComputeRootSignature(signature.Get());
         l->SetComputeRootConstantBufferView(0,addr(uniforms[slot]));
         // Borrow resources by reference. WRL's operator& prepares an output
@@ -555,20 +487,13 @@ struct Hair02DX {
         bindSrv(2,source);
         bindSrv(3,guideBuffer);
         bindSrv(4,rootBuffer);
-        bindSrv(6,garment.pattern);
-        bindSrv(7,garment.rows);
-        bindSrv(8,garment.batches);
         bindSrv(9,patches);
-        bindSrv(10,garment.adjacency);
         bindSrv(11,counts);
-        bindSrv(12,garment.tri);
-        ID3D12Resource* uavs[]={tree.Get(),triangles.Get(),motion.Get(),contacts.Get(),vertices,cloth.Get(),reactions.Get(),body.Get(),hitsByGuide.Get()};
-        for(UINT i=0;i<std::size(uavs);i++)l->SetComputeRootUnorderedAccessView(14+i,uavs[i]->GetGPUVirtualAddress());
+        ID3D12Resource* uavs[]={tree.Get(),triangles.Get(),motion.Get(),contacts.Get(),vertices,nullptr,reactions.Get(),body.Get(),hitsByGuide.Get()};
+        for(UINT i=0;i<std::size(uavs);i++)if(uavs[i])l->SetComputeRootUnorderedAccessView(14+i,uavs[i]->GetGPUVirtualAddress());
         l->SetComputeRootUnorderedAccessView(24,addr(drawList));
         l->SetComputeRootUnorderedAccessView(26,addr(work));
-        l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));
-        l->SetComputeRootUnorderedAccessView(30,addr(textileHits));
-        l->SetComputeRootUnorderedAccessView(31,addr(tension));
+        l->SetComputeRootUnorderedAccessView(29,addr(fibreSteps));
         auto launch=[&](const Pipe& p,unsigned groups,unsigned layer=0,unsigned pass=0){
             UINT params[]={layer,pass};
             l->SetComputeRoot32BitConstants(23,2,params,0);
@@ -579,22 +504,16 @@ struct Hair02DX {
                 auto& c=capture[slot];
                 c.frame.trace.passes.push_back({name,layer,pass});
                 const auto& t=*c.pipelines;
-                if(p.Get()==textile.Get())return launch(t.predict,count,layer,pass);
-                if(p.Get()==contact.Get())return launch(t.contact,count,layer,pass);
-                if(p.Get()==candidateCloth.Get())return launch(t.candidate,count,layer,pass);
-                if(p.Get()==yarn.Get())return launch(t.yarn,count,layer,pass);
                 if(p.Get()==finishHair.Get())return launch(t.finish,count,layer,pass);
             }
             launch(p,count,layer,pass);
         };
-        auto observe=[&](bool hair,UINT stage){
+        auto observe=[&](UINT stage){
             if constexpr(Y){
                 auto& c=capture[slot];
                 order(l,nullptr);
-                if(hair){
-                    launch(c.pipelines->guide,1,stage);
-                    if(stage!=guideStart)c.frame.trace.passes.back().guide=stage;
-                }else launch(c.pipelines->fabric,(data.fabric.y+63)/64,stage);
+                launch(c.pipelines->guide,1,stage);
+                if(stage!=guideStart)c.frame.trace.passes.back().guide=stage;
                 order(l,nullptr);
             }
         };
@@ -615,155 +534,42 @@ struct Hair02DX {
             order(l,nullptr);
         }
         dispatch("PredictSkin",predict,(data.bases.w+63)/64);
-        unsigned groups=(data.fabric.y+63)/64;
-        if(look)dispatch("Dress",dress,groups);
         order(l,nullptr);
         if constexpr(Y){
             l->SetComputeRootUnorderedAccessView(24,addr(capture[slot].scratch));
-            observe(true,guideStart);
-            if(look)observe(false,initial);
+            observe(guideStart);
         }
         refit(leafCount,0);
         stamp(l,slot,1);
-        // Dress supplies the initial surface even when no time has elapsed.
-        // Only an active solve consumes panel constraints.
-        const bool selfContact=look&&data.extent.z>0&&!data.clothTree.z;
-        if(look&&(data.extent.z>0||data.clothTree.z)){
-            if(data.extent.z>0){
-                dispatch("Textile",textile,garment.tiles);
-                if(garment.joins){
-                    order(l,nullptr); // Velocities and predicted positions feed seams.
-                    dispatch("Textile",textile,garment.joins,garment.tiles);
-                }
-                order(l,nullptr);
-                dispatch("TextileContact",contact,groups);
-                order(l,nullptr);
-                dispatch("TextileEnvelope",envelope,(data.clothTree.y+63)/64);
-                order(l,work.Get());
-                dispatch("TextileLift",lift,groups);
-            }
-            if constexpr(Y)observe(false,liftStep);
-            order(l,nullptr);
-            refit(data.clothTree.x,1);
-            order(l,reactions.Get());
-            if(selfContact)dispatch("TextilePairs",pairs,groups);
-        }
         stamp(l,slot,2);
-        // u11 switches from the finished skin-patch scratch to the
-        // persistent fibre history. No change to the root signature.
-        l->SetComputeRootUnorderedAccessView(29,addr(fibreSteps));
         const bool fibreContact=data.extent.z>0&&!data.config.x;
         if(fibreContact)dispatch("FibreContacts",fibres,(data.counts.z*points+63)/64);
-        if constexpr(Y)if(fibreContact)observe(true,guidePredict);
-        // Both searches contribute to the same vertex counts. The solves
-        // below only read cached contacts and accumulate reactions atomically.
-        if(selfContact||fibreContact)order(l,nullptr);
+        if constexpr(Y)if(fibreContact)observe(guidePredict);
+        if(fibreContact)order(l,nullptr);
         stamp(l,slot,3);
-        if(selfContact)dispatch("TextileResolve",resolvePairs,groups,0,UINT(Y));
-        if constexpr(Y)if(selfContact)observe(false,foldImpulse);
         stamp(l,slot,4);
         dispatch("HairSolve",solve,data.counts.z);
-        if constexpr(Y)observe(true,guideSolve);
+        if constexpr(Y)observe(guideSolve);
         order(l,nullptr);
         stamp(l,slot,5);
         if(data.extent.z>0||data.config.x){
             dispatch("HairProject",project,(data.counts.z*points+63)/64);
-            if constexpr(Y)observe(true,guideProject);
+            if constexpr(Y)observe(guideProject);
             order(l,nullptr);
             dispatch("HairFinish",finishHair,data.counts.z);
             if constexpr(Y){
-                observe(true,guideFinish);
-                if(look&&data.extent.z>0)observe(false,hairImpulse);
+                observe(guideFinish);
             }
-            order(l,nullptr); // Final hair impulses feed the coupled cloth solve.
+            order(l,nullptr); // Apply skin reactions only after the last guide.
         }
         stamp(l,slot,6);
-        if(look&&data.extent.z>0){
-            // Local XPBD supplies the initial iterate at the retained contacts.
-            // Temporarily reuse root slots, leaving the live hair buffers intact.
-            l->SetComputeRootUnorderedAccessView(26,addr(elasticNodes));
-            // u8 keeps the original fold pairs except while the elastic
-            // blocks occupy it. Each scatter reads a complete two-sided state.
-            auto separateFolds=[&]{
-                order(l,nullptr);
-                if(!selfContact)return;
-                dispatch("TextileSeparate",separate,groups);
-                order(l,nullptr);
-            };
-            auto foldTrial=[&](bool classify){
-                dispatch("TextileFoldState",foldState,groups,0,UINT(classify));
-                separateFolds();
-            };
-            // The reverse sweep reads the physical trial. Only Y needs the
-            // intermediate fold diagnostics before the final classification.
-            if constexpr(Y){
-                if(selfContact)foldTrial(false);
-                observe(false,trialStep);
-            }
-            if(garment.joins){
-                dispatch("TextileBalance",balance,garment.joins,garment.tiles);
-                order(l,nullptr);
-                if constexpr(Y){
-                    if(selfContact)foldTrial(false);
-                    observe(false,reverseSeams);
-                }
-            }
-            dispatch("TextileBalance",balance,garment.tiles);
-            order(l,nullptr);
-            foldTrial(true);
-            if constexpr(Y)observe(false,reverseTiles);
-            dispatch("TextileTrial",trialCloth,groups);
-            order(l,nullptr);
-            l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
-            l->SetComputeRootUnorderedAccessView(29,addr(elasticEdges));
-            dispatch("TextileTangent",tangent,(data.clothTree.y+63)/64,garment.elements);
-            order(l,nullptr);
-            unsigned table=garment.graph+garment.islands+1;
-            dispatch("TextileAssemble",assemble,(garment.nodes+63)/64,table,garment.nodes);
-            order(l,nullptr);
-            dispatch("TextileEquilibrium",equilibrium,garment.islands,table,garment.graph);
-            order(l,elasticNodes.Get());
-            l->SetComputeRootUnorderedAccessView(22,addr(hitsByGuide));
-            dispatch("TextileCandidate",candidateCloth,groups);
-            separateFolds();
-            // Reuse the sparse elastic graph and the very same contacts.
-            // u8 can hold dual loads after the final fold scatter.
-            l->SetComputeRootUnorderedAccessView(22,addr(elasticBlocks));
-            if(garment.stripCount){
-                dispatch("TextileStrap",strap,garment.stripCount,garment.straps);
-                order(l,nullptr);
-            }
-            dispatch("TextileLimits",limits,(data.clothTree.y+63)/64,garment.elements,garment.limits);
-            order(l,nullptr);
-            dispatch("TextileGather",gather,(garment.nodes+63)/64,table,garment.nodes);
-            order(l,elasticNodes.Get());
-            l->SetComputeRootUnorderedAccessView(22,addr(hitsByGuide));
-            dispatch("TextileYarn",yarn,2,garment.elements,garment.draws);
-            l->SetComputeRootUnorderedAccessView(26,addr(work));
-            l->SetComputeRootUnorderedAccessView(29,addr(hitsByGuide));
-            order(l,nullptr); // Skin reactions and final cloth positions.
-        }
         stamp(l,slot,7);
         dispatch("ApplyLoads",apply,(data.bases.w+63)/64);
-        if(look){
-            dispatch("TextileNormals",normals,groups);order(l,cloth.Get());
-            dispatch("TextileSurface",surface,(data.clothTree.y+63)/64);
-        }
         order(l,nullptr);
         if constexpr(Y)l->SetComputeRootUnorderedAccessView(24,addr(drawList));
         dispatch("HairCull",cull,data.counts.z);
         stamp(l,slot,8);
         if constexpr(Y){
-            auto& c=capture[slot];
-            if(look){
-                order(l,nullptr);
-                l->SetComputeRootUnorderedAccessView(24,addr(c.scratch));
-                UINT params[]={garment.tiles,garment.joins};
-                l->SetComputeRoot32BitConstants(23,2,params,0);
-                l->SetPipelineState(c.pipelines->reduce.Get());
-                l->Dispatch(c.frame.trace.groups,stageCount,1);
-                l->SetComputeRootUnorderedAccessView(24,addr(drawList));
-            }
             copyCapture(l,slot);
             stamp(l,slot,11);
             if(timestamps)l->ResolveQueryData(timestamps.Get(),D3D12_QUERY_TYPE_TIMESTAMP,

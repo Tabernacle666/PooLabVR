@@ -1384,13 +1384,6 @@ float Halton(uint32_t index,uint32_t base){
             timeGpuPass(list,GraphQueue::Direct,pass,end);
         };
 
-        D3D12_BOX laraEye{0,0,0,width,height,1};
-        if(Hair02::model&&!outputSurface.desktop){
-            const auto& r=xr.presentRects[0];
-            if(r.extent.width>0&&r.extent.height>0)
-                laraEye={UINT(r.offset.x),UINT(r.offset.y),0,
-                    UINT(r.offset.x+r.extent.width),UINT(r.offset.y+r.extent.height),1};
-        }
         bool simulateLara=false;
         if(coreSceneWork&&!f.deformationWork.Empty()){
             if(Hair02::model&&f.dynamicVertices){
@@ -1398,12 +1391,6 @@ float Halton(uint32_t index,uint32_t base){
                     hair02=std::make_shared<Hair02DX>();
                     hair02->init(device.Get(),direct.queue.Get(),[this](const wchar_t* id){return Shader(id);},
                                  viewCount,MsaaSamples,frameSlot);
-                    // Prepare capture resources with Lara, before any change of clothes.
-                    try{
-                        auto pack=Shader(L"LaraVideoNV12");
-                        hair02->video.init(device.Get(),direct.fence.Get(),hair02->outputDir,pack,
-                                           laraEye.right-laraEye.left,laraEye.bottom-laraEye.top);
-                    }catch(...){DiagnosticLine("social_gpu_video_error=shader\r\n");}
                 }
                 simulateLara=hair02->prepare(f,meshes,xr,frameSlot);
             }
@@ -3360,10 +3347,6 @@ float Halton(uint32_t index,uint32_t base){
             timeDirectPass(l,DirectGpuPass::Present,true);
             RecordCapture(l,output);
             if(spectator.mode)RecordSpectator(l,output,xr,viewModels);
-            if(hair02&&!xr.captureOnly){
-                hair02->video.record(l,output,colorFormat,laraEye,
-                    simulateLara?hair02->samples[frameSlot].look:0,xr.headsetTargetHz,xr.displayTime);
-            }
             if(outputSurface.desktop){
                 displayBarrier.SyncBefore=D3D12_BARRIER_SYNC_ALL;displayBarrier.SyncAfter=D3D12_BARRIER_SYNC_NONE;
                 displayBarrier.AccessBefore=D3D12_BARRIER_ACCESS_RENDER_TARGET;displayBarrier.AccessAfter=D3D12_BARRIER_ACCESS_NO_ACCESS;
@@ -3690,7 +3673,6 @@ float Halton(uint32_t index,uint32_t base){
             membrane.waveTime=waveTime;
         }
 if(coreSceneWork)for(uint32_t dynamicIndex:f.deformationWork.Active())f.dynamicGeometryRevision[dynamicIndex]=f.pendingDynamicRevision[dynamicIndex];if(passPlan.rayQueries)for(uint32_t dynamicIndex:f.blasWork.Active())f.dynamicBlasRevision[dynamicIndex]=f.pendingDynamicRevision[dynamicIndex];f.queueFences=frameGraph.LastFences();f.fenceValue=frameGraph.Signal(presentNode);if(!f.fenceValue)Fail("Frame graph present pass missing fence");
-        if(hair02)hair02->video.submitted(f.fenceValue);
 
 
         if(coreSceneWork&&bvhSortNeeded){

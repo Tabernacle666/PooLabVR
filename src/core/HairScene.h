@@ -19,7 +19,6 @@ struct Layout {
     float chestOmega{};
     Region body[3]{};
     std::array<unsigned,3> sizes{};
-    Wardrobe wardrobe;
     void add(uint32_t part,const std::vector<V>& points,const std::vector<uint16_t>& indices){
         sizes[part]=unsigned(points.size());
         for(size_t i=0;i<indices.size();i+=3){
