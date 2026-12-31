@@ -364,11 +364,17 @@ struct ContactMemory {Anchor skin,hand,slab,fabric;};
 struct Lambda {float normal;float3 tangent;bool sliding;};
 struct FibreStep {
     ContactMemory memory;
-    float3 before,from;
+    float3 before,solved;
     float4 shell;
     Lambda skin,hand,ground,fabric;
 };
 RWStructuredBuffer<FibreStep> fibreStep:register(u11);
+// HairSolve writes one immutable endpoint per non-root node. Both later
+// stages can recover its incoming edge without reading a neighbour while
+// HairProject is changing that neighbour's position in storeH.
+float3 solvedParent(uint i){
+    return i%HAIR_POINTS==1?storeH[i-1].p:fibreStep[i-1].solved;
+}
 struct Contacts {Hit skin,glove,fabric;};
 float3 barycentric(float3 q,float3 a,float3 b,float3 c,float3 crossN){
     float3 d=crossN/dot(crossN,crossN);
@@ -1043,7 +1049,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     if(j&&(dt>0||configH.x)){
         FibreStep step=(FibreStep)0;
         step.memory=memory;
-        step.before=prev;step.from=positionsH[j-1];step.shell=shell;
+        step.before=prev;step.solved=next.p;step.shell=shell;
         step.skin=skin;step.hand=glove;step.ground=ground;step.fabric=fabric;
         fibreStep[index]=step;
         next.gate=gatesH[j];
@@ -1069,8 +1075,9 @@ float boxDistance2(float3 p,BoxH box){
 // though the strand crossed a panel. Retain the exterior side at the
 // moment of dressing and check both the temporal and spatial segment.
 // Only a finite triangle can block passage. Free edges stay open.
-void outerFabric(inout NodeH s,float3 prev,float3 from,float radius,float reach,float ds){
+void outerFabric(inout NodeH s,uint i,float3 prev,float radius,float reach,float ds){
     if(!clothTree.x)return;
+    float3 from=solvedParent(i);
     bool dressing=clothTree.z||configH.x;
     float3 p=s.p;
     float extent=dressing?max(ds,reach):reach;
@@ -1159,7 +1166,7 @@ void HairProject(uint i:SV_DispatchThreadID){
             s.contact|=latePlaneBit;
         }
         s.load=max(0.,gap);
-        outerFabric(s,fibreStep[i].before,fibreStep[i].from,radius,reach,ds);
+        outerFabric(s,i,ref,radius,reach,ds);
         storeH[i]=s;
         return;
     }
@@ -1210,7 +1217,7 @@ void HairProject(uint i:SV_DispatchThreadID){
             s.load=max(0.,gap);
         }
     }
-    outerFabric(s,fibreStep[i].before,fibreStep[i].from,radius,reach,r.drop*physicsH.x/(HAIR_POINTS-1));
+    outerFabric(s,i,ref,radius,reach,ds);
     storeH[i]=s;
 }
 
@@ -1303,7 +1310,10 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             float3 prev=step.before;
             Hit floor=floorHit(p,radius);
             recall(floor,step.memory.slab,prev);
-            float3 travel=p-prev-inv*loadVector(hits.fabric,step.fabric);
+            // Keep the physical step and its contact loads together.
+            // Neither HairProject nor the final chord clearance is motion
+            // that can be given back to the body or the cloth as an impulse.
+            float3 travel=step.solved-prev-inv*loadVector(hits.fabric,step.fabric);
             inelastic(travel,hits.skin,inv,step.skin);
             inelastic(travel,hits.glove,inv,step.hand);
             inelastic(travel,floor,inv,step.ground);
@@ -1316,7 +1326,9 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             if(step.hand.normal>0){carrier=hits.glove.move;stuck=!step.hand.sliding;}
             if(step.ground.normal>0){carrier=0;stuck=!step.ground.sliding;}
             float3 incident=stuck?carrier:projectedTravel(workH[index]-prev,travel,carrier);
-            Lambda impact=fabricImpact(incident,p-step.from,inv,hits.fabric,step.fabric.normal);
+            Lambda impact=(Lambda)0;
+            if(step.fabric.normal>0)
+                impact=fabricImpact(incident,step.solved-solvedParent(index),inv,hits.fabric,step.fabric.normal);
             v=(incident+inv*loadVector(hits.fabric,impact))/dt;
 #ifdef LARA_TRACE
             if(index==trackedNode){
