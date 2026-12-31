@@ -332,7 +332,7 @@ struct Scalp {
         for(unsigned g=0;g<guides.size();g++)
             width[g]=guides[g].diameter*std::sqrt(float(original[g])/(original[g]+added[g]));
         roots.insert(roots.end(),dense.begin(),dense.end());
-        std::vector<unsigned> small(guides.size());
+        std::vector<unsigned> lowDensityByGuide(guides.size());
         const double tau=2*std::acos(-1.);
         const double breadth=norm(p[right]-p[left]),depth=norm(p[rear]-p[front]);
         dye.reserve(roots.size());
@@ -345,9 +345,9 @@ struct Scalp {
             dye.push_back({float(2*radical(unsigned(dye.size())+1,7)-1),float(wave)});
             unsigned g=r.guide&0x1fffffffu;
             r.diameter=width[g];
-            if(r.guide&(1u<<29))++small[g];
+            if(r.guide&(1u<<29))++lowDensityByGuide[g];
         }
-        for(auto n:small)sparse+=(n+1)/2;
+        for(auto n:lowDensityByGuide)sparse+=(n+1)/2;
         // Rest neighbours only. Contact additionally requires the moving
         // sections of the two bundles to overlap in the current frame.
         adjacent.resize(guides.size());
