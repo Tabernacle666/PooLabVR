@@ -17,8 +17,9 @@ stable=(0.,0.)
 # Sinclair Kiki control waist finish. The hip follows Brume's own ease.
 waist_ease=.85
 trim=.15+2*pitch  # Original 15 cm trim plus two half-inch rows of rise.
-strap_takeup=.03  # Front of each strap, from cup to shoulder seam, metres.
-back_takeup=.06   # Total across both wings of the underband, metres.
+strap_takeup=.05  # Front of each strap, from cup to shoulder seam, metres.
+back_takeup=.10   # Total across both wings of the underband, metres.
+hip_lift=.02      # Additional waistband lift at donning only, metres.
 budget=70000
 
 def atlas(field,st):
@@ -441,14 +442,18 @@ def lower(fit,top,rails=detail,source=None):
             p.panel([previous[i+1],row[i+1],row[i],previous[i]],rib,fold,rib.extension,
                     ease,jersey,uv[::-1],lengthwise=True)
         previous=row
-    # At donning only, pull the casing up by its own width. Keep the leg
-    # openings and gusset in place and follow the new hip sections.
-    placement=Real(False)
+    # Keep the original fit for grading and the fabric chart. Only the
+    # donning map follows the higher hip sections, tapering to zero lift
+    # at the leg openings so the gusset stays outside the body.
+    fitted,placement=Real(False),Real(False)
     for j,ring in enumerate(rings):
-        lift=pitch*min(j/rows,1)
+        fraction=min(j/rows,1)
         for i,k in enumerate(ring):
-            wrap_front(placement,p.dressed[k][1]+lift,i)
-    p.dressed[:len(placement.dressed)]=placement.dressed
+            y=p.dressed[k][1]+pitch*fraction
+            wrap_front(fitted,y,i)
+            wrap_front(placement,y+hip_lift*fraction,i)
+    p.dressed[:len(fitted.dressed)]=fitted.dressed
+    p.placement=placement.dressed+p.dressed[len(fitted.dressed):]
     return p
 
 def finish_lower(p):

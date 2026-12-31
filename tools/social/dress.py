@@ -258,7 +258,7 @@ def mechanics(pattern):
 
 def write_piece(out,fit,pattern,name,top,*,outer=None):
     mass,radius,rows,offsets,ns=mechanics(pattern)
-    p=np.asarray(pattern.dressed)
+    p=np.asarray(getattr(pattern,"placement",pattern.dressed))
     faces=np.asarray(pattern.faces,dtype='<u4')
     if outer is not None:
         # An outer facing on the detailed surface adds its full caliper
