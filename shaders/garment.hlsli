@@ -318,7 +318,9 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
         // until TextilePairs, which precedes every fold impulse write.
         if(bary[k0]>0)InterlockedAdd(reaction[3*id],1u);
     }
-    float closing=max(0.,dot(carrier/extentH.z-velocity,normal));
+    // Only cancel the travel into this panel during the current step.
+    // An older overlap cannot supply mechanical displacement or momentum.
+    float closing=clamp(dot(carrier-extentH.z*velocity,normal),0.,depth);
     triH[contact].a=float4(normal,depth);
     triH[contact].b=float4(bary,closing);
     triH[contact].c.xyz=float3(f.ids);
@@ -329,8 +331,9 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
 [numthreads(64,1,1)]
 void TextileLift(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y||clothTree.z||extentH.z<=0)return;
+    workH[i]=0;
     if(reaction[3*i]==0)return;
-    float3 dp=0,dv=0;
+    float3 stopped=0,clearance=0;
     [loop]for(uint j=adjacency[i];j<adjacency[i+1];j+=3){
         uint contact=countsH.y+adjacency[j+2];
         float4 plane=triH[contact].a;
@@ -347,12 +350,14 @@ void TextileLift(uint i:SV_DispatchThreadID){
         float inv=dot(b*b,w*degree);
         if(inv<=0)continue;
         float3 share=plane.xyz*(pattern[i].w*weight/inv);
-        dp+=share*plane.w;
-        dv+=share*sampleH.w;
+        stopped+=share*sampleH.w;
+        clearance+=share*(plane.w-sampleH.w);
     }
-    // A static overlap only changes position. Never turn dp/h into speed.
-    cloth[i].p+=dp;
-    cloth[i].v+=dv;
+    // Putting static clearance into cloth.p would stretch the next
+    // frame's membrane even if cloth.v were left completely untouched.
+    cloth[i].p+=stopped;
+    cloth[i].v+=stopped/extentH.z;
+    workH[i]=clearance;
 }
 // A contact between two thick sheets has a positional constraint
 // even at rest. Distribute the minimum mass-weighted displacement to
@@ -396,6 +401,9 @@ void TextileResolve(uint i:SV_DispatchThreadID){
         cloth[i].p+=asfloat(uint3(reaction[a],reaction[a+1],reaction[a+2]))/float(degree);
     }
     Hit hit=guideHit[i];
+    // The fold query has been consumed. Reuse its slot for the render
+    // displacement before Finish repurposes workH for the detailed mesh.
+    guideHit[i].move=workH[i];
     if(hit.depth<=0)return;
     fabricMotion(hit);
     float inv=splitInverse(i);
@@ -416,14 +424,24 @@ bool holeAt(uint face){
     if(!any(failure>0))return false;
     return broken(face); // tear-enabled materials always use their native grid
 }
+float3 dressedCorner(uint id){
+    float3 p=cloth[id].p;
+    if(!clothTree.z)p+=guideHit[id].move;
+    return p;
+}
 [numthreads(64,1,1)]
 void TextileFinish(uint i:SV_DispatchThreadID){
-    if(i<fabricH.y&&extentH.z>0&&!clothTree.z)cloth[i].v+=cloth[i].w*forceAt(i);
+    if(i<fabricH.y){
+        // Reset frames skip Lift/Resolve. Preserve the last displacement
+        // on paused frames, where the contact passes do not run either.
+        if(clothTree.z)guideHit[i].move=0;
+        else if(extentH.z>0)cloth[i].v+=cloth[i].w*forceAt(i);
+    }
     if(i>=layerH)return;
     Pattern link=pattern[i];
-    float3 a=cloth[link.bind.x].p;
+    float3 a=dressedCorner(link.bind.x);
     if(!link.bind.w){workH[i]=a;return;}
-    float3 ab=cloth[link.bind.y].p-a,ac=cloth[link.bind.z].p-a;
+    float3 ab=dressedCorner(link.bind.y)-a,ac=dressedCorner(link.bind.z)-a;
     float3 u=unitH(ab,0),n=unitH(cross(ab,ac),0);
     workH[i]=a+ab*link.initial.x+ac*link.initial.y+
              u*link.offset.x+cross(n,u)*link.offset.y+n*link.offset.z;
