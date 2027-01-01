@@ -162,8 +162,9 @@ void addForce(uint i,float3 impulse){
     [unroll]for(uint q=0;q<3;q++)addScalar(3*i+q,impulse[q]);
 }
 float3 forceAt(uint i){return asfloat(uint3(reaction[3*i],reaction[3*i+1],reaction[3*i+2]));}
-// The animated body supplies moving contacts. Only its prescribed motion
-// and gravity drive the two critically damped tissue coordinates.
+// Lara17 is sculpted at static gravitational equilibrium. Integrate only
+// departures from it, in world space, as in Jump::Chest. The prescribed
+// thorax velocity still drives both critically damped tissue coordinates.
 groupshared float4 tissueSum[2][256];
 groupshared float3 tissueShift[2];
 [numthreads(256,1,1)]
@@ -193,10 +194,8 @@ void ChestMotion(uint lane:SV_GroupIndex){
         if(dt>0){
             float3 carrier=(target-state.old)/dt;
             float3 relative=state.v-carrier;
-            float3 equilibrium=float3(0,-physicsH.y/(chestOmega*chestOmega),0);
-            float3 x=state.p-equilibrium;
-            float3 q=relative+chestOmega*x;
-            state.p=equilibrium+(x+dt*q)*chestDecay;
+            float3 q=relative+chestOmega*state.p;
+            state.p=(state.p+dt*q)*chestDecay;
             state.v=carrier+(relative-dt*chestOmega*q)*chestDecay;
         }
         state.old=target;

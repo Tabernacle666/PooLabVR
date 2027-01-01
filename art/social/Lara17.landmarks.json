@@ -1,0 +1,32 @@
+{
+  "asset": "Lara17",
+  "parts": ["torso", "legs", "face"],
+  "points": {
+    "saddle": [1, 333],
+    "pubic_front": [1, 10658],
+    "hip.L": [1, 13626],
+    "hip.R": [1, 11723],
+    "iliac_surface.L": [1, 2161],
+    "iliac_surface.R": [1, 240],
+    "waist.L": [1, 13412],
+    "waist.R": [1, 11557],
+    "bust_apex.L": [0, 4940],
+    "bust_apex.R": [0, 1109],
+    "bust_root_upper.L": [0, 17555],
+    "bust_root_upper.R": [0, 15573],
+    "bust_root_medial.L": [0, 13899],
+    "bust_root_medial.R": [0, 12050],
+    "fold_inner.L": [0, 11181],
+    "fold_inner.R": [0, 9296],
+    "fold_mid.L": [0, 22715],
+    "fold_mid.R": [0, 9295],
+    "fold_outer.L": [0, 18862],
+    "fold_outer.R": [0, 20783],
+    "axilla.L": [0, 27603],
+    "axilla.R": [0, 23810],
+    "clavicle_surface.L": [2, 5025],
+    "clavicle_surface.R": [2, 4534],
+    "shoulder.L": [0, 4708],
+    "shoulder.R": [0, 870]
+  }
+}

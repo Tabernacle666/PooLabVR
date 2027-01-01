@@ -4,6 +4,7 @@
 #include <atomic>
 #include <bit>
 #include <memory>
+#include <map>
 #include <optional>
 namespace OASIS::Hair02 {
 struct Triangle { uint32_t a,b,c,part; };
@@ -19,8 +20,31 @@ struct Layout {
     Region body[3]{};
     std::array<unsigned,3> sizes{};
     Wardrobe wardrobe;
-    void add(uint32_t part,const std::vector<V>& points,const std::vector<uint16_t>& indices){
+    // Bind positions on the two cut borders are exact copies after decoding.
+    // Keep the original local IDs for skinning, mass integration and dressing.
+    using SkinIndex=std::map<std::array<double,3>,unsigned>;
+    std::array<std::vector<unsigned>,3> physical;
+    std::vector<Item> collisionItems()const{
+        auto result=items;
+        for(auto& item:result){
+            auto& t=item.triangle;
+            const auto& ids=physical[t.part];
+            // The BVH uses a single skin in the existing flat body buffer.
+            // bases[0] is zero. Shared corners now agree across both cuts.
+            t={ids[t.a],ids[t.b],ids[t.c],0};
+        }
+        return result;
+    }
+    void add(SkinIndex& skin,uint32_t part,const std::vector<V>& points,const std::vector<uint16_t>& indices){
         sizes[part]=unsigned(points.size());
+        auto& ids=physical[part];
+        ids.reserve(points.size());
+        unsigned base=0;
+        for(unsigned i=0;i<part;++i)base+=sizes[i];
+        for(const auto& p:points){
+            const std::array<double,3> key{p.x,p.y,p.z};
+            ids.push_back(skin.try_emplace(key,base+unsigned(ids.size())).first->second);
+        }
         for(size_t i=0;i<indices.size();i+=3){
             unsigned a=indices[i],b=indices[i+1],c=indices[i+2];
             items.push_back({{a,b,c,part},(points[a]+points[b]+points[c])*(1./3),

@@ -56,6 +56,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     Surfaces surfaces;
     auto& m=s.meshes;
     m.skin.resize(m.vertices.size());
+    Hair02::Layout::SkinIndex skinIndex;
     bool facial=false;
     for(;;){
         uint8_t group;read(&group,1);
@@ -118,7 +119,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     points[k]={v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f};
                 }
                 hair->body[group]={uint32_t(m.ranges.size()),samples};
-                hair->add(group,points,idx);
+                hair->add(skinIndex,group,points,idx);
                 // Feet and palms are mirrored. Retain one side in joint space.
                 if(group<2)for(unsigned k=0;k<nv;++k){
                     const auto& w=skin[k].weights;

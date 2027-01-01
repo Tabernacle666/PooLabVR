@@ -183,7 +183,7 @@ struct Hair02DX {
         kernel(L"TextileContact",contact);kernel(L"TextilePairs",pairs);
         kernel(L"TextileResolve",resolvePairs);
         kernel(L"TextileFinish",finishCloth);
-        auto items=layout->items;
+        auto items=layout->collisionItems();
         std::vector<XMFLOAT3> hands;
         for(auto& glove:Hair02::gloves){
             auto offset=unsigned(hands.size());
