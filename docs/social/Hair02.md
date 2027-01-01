@@ -140,7 +140,11 @@ La population des cils, des sourcils et des autres poils reste celle de l’anci
 
 ### Individualité des fibres
 
-Chaque cran répartit son effectif complet sur la surface du cuir chevelu au repos. Les arrondis sur l’aire cumulée donnent à chaque triangle découpé l’entier inférieur ou supérieur à sa part théorique. On coupe son côté le plus long au prorata des deux effectifs enfants, jusqu’à obtenir une racine au centre de chaque sous-triangle de même aire dans ce triangle. L’espacement entre voisins peut varier. Changer de cran peut déplacer les implantations. Revenir au même cran retrouve les mêmes racines. Le brossage et les attaches restent sur les guides communs aux sept crans.
+Les sept implantations indépendantes sont livrées dans `art/social/Lara17.roots`. Au chargement, le jeu vérifie les effectifs et les indices des triangles, décode deux coordonnées par racine et conserve le rattachement au guide actif le plus proche. Changer de densité sélectionne une implantation déjà chargée. Revenir au même cran retrouve les mêmes racines. Les guides du brossage et des attaches restent communs. Aucune recherche de voisins entre racines ni relaxation par image.
+
+La commande `python tools/social/bake_hair02.py` régénère le fichier hors jeu à partir de Lara17 avec NumPy et SciPy. Pour chaque cran, on initialise par subdivision à aire égale dans chaque triangle découpé. La relaxation s’applique ensuite au cuir chevelu entier. Le générateur cherche les [paires voisines](https://docs.scipy.org/doc/scipy/reference/generated/scipy.spatial.cKDTree.query_pairs.html) dans l’espace 3D. Il reprend la correction de distance par déplacement de deux points de même poids de [Müller et al.](https://matthias-research.github.io/pages/publications/posBasedDyn.pdf), uniquement pour les paires trop proches. Il moyenne les corrections par racine, extrapole tant que le mouvement accompagne la correction et reprojette sur la peau. Les points peuvent changer de triangle sans sortir de la ligne des cheveux.
+
+Pour une aire totale A et un effectif N, le pas cible vaut √(A/N), celui d’une grille carrée de même densité. La tolérance au cran 1 vaut un demi-pas de quantification des sommets de Lara17. Aux autres crans elle diminue proportionnellement au pas cible. Le générateur exige que la distance minimale atteigne le pas cible moins cette tolérance après encodage sur deux entiers de 16 bits et reconstruction des coordonnées de peau en flottants. Les minima du tableau portent sur la distance droite entre racines au repos, avant animation. Les distances entre voisines restent variables.
 
 La suite de Halton donne deux phases, deux fréquences, un rayon, une ellipticité, un grain et un angle propres au cheveu. Ces paramètres restent stables dans les deux yeux et d’une image à l’autre.
 
@@ -179,6 +183,7 @@ HairCull et HairVS assurent le dessin des neuf attaches. Le calcul des formes et
 | Cran | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Cheveux | 35 190 | 55 861 | 88 674 | 140 761 | 223 444 | 354 695 | 563 044 |
+| Minimum mesuré au repos (mm) | 1,15867 | 0,91996 | 0,72995 | 0,57924 | 0,45990 | 0,36523 | 0,28980 |
 
 **Chaos** remplace Racines et Ondulation. La forme individuelle se développe après le départ brossé. Le diamètre, le nombre d’implantations et les points de capture restent indépendants du mode.
 
@@ -237,7 +242,7 @@ Sur la coupe de référence à 37 segments, le calcul CPU de Lara17 retient 191 
 
 ## Surface et densité
 
-La version de départ de team/hair02 est 1f2b9117. Le lanceur utilise Lara17.bin, Lara17.face, Lara17.rig. La surface capillaire est une estimation sur le vrai maillage. Lara17 ne comporte pas de masque biologique des follicules.
+La version de départ de team/hair02 est 1f2b9117. Le lanceur utilise Lara17.bin, Lara17.face, Lara17.rig et Lara17.roots. La surface capillaire est une estimation sur le vrai maillage. Lara17 ne comporte pas de masque biologique des follicules.
 
 HairScalp.h utilise les 112 sommets du dernier anneau extérieur de la coiffe sculptée, indices 3472 à 3583 du bloc 28226. Ce contour définit des hauteurs selon l'azimut. Le centre transversal est celui du modèle et l'origine en profondeur est à mi-chemin entre les deux tempes du contour. Le calcul découpe chaque triangle de peau selon les hauteurs interpolées à ses sommets. Il conserve la composante connectée au sommet de la tête. Il exclut ainsi 17 sommets internes et 1,44 cm² de faux cuir chevelu. La coiffe et les accessoires de tresse sont retirés du rendu.
 
@@ -263,7 +268,7 @@ La séparation entre guides simulés et cheveux dessinés reprend le principe g�
 
 | Calcul | Valeur ou règle | Justification et limite |
 |---|---|---|
-| Racines | Pour chaque cran, répartition proportionnelle à l’aire du cuir chevelu entier puis subdivision des triangles par aire égale | Chaque implantation est stable pour le cran choisi. Les distances entre racines voisines peuvent varier, notamment aux frontières des triangles. |
+| Racines | Sept implantations relaxées indépendamment sur le cuir chevelu entier | Les minima sont vérifiés sur les coordonnées quantifiées. Chaque implantation est stable pour le cran choisi. |
 | Guides | 878 | Rayon limité à un demi-segment au repos, diamètre physique régional. Les sept densités partagent ces guides. Convergence visuelle et coût à mesurer. |
 | Discrétisation | Par défaut 38 points, 37 segments par guide, 33 364 points simulés | Même résolution longitudinale que tools/social/hair17.py et style17.py pour la coiffure de référence. Un groupe par guide. Les passes de boîtes GPU reprennent les 64 fils de DeformMain, sans limite sur la population. |
 | Longueur libre | 38,73 à 55,78 cm en mode central | Distance verticale de chaque ancrage à la pointe de la tresse fournie. Cette approximation de longueur ne tient pas compte de son enroulement. Les variantes ajoutent ou retranchent la proportion de longueur comprise entre nuque et pointe, rapportée à la hauteur front-pointe. |

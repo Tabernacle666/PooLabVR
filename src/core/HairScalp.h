@@ -5,6 +5,8 @@
 #include <cmath>
 #include <map>
 #include <limits>
+#include <filesystem>
+#include <fstream>
 #include <cstdint>
 #include <stdexcept>
 #include <vector>
@@ -232,7 +234,25 @@ struct Scalp {
         while(n){f/=base;r+=double(n%base)*f;n/=base;}
         return r;
     }
-    void populate(const std::vector<V>& p,uint32_t first){
+    void populate(const std::vector<V>& p,uint32_t first,const std::filesystem::path& rootFile){
+        // HR01, little endian. Read at asset load only. Each pair of
+        // UNORM16 coordinates is relative to a clipped scalp triangle.
+        std::ifstream baked(rootFile,std::ios::binary);
+        auto read=[&](void* dst,size_t bytes){
+            if(!baked.read(static_cast<char*>(dst),std::streamsize(bytes)))
+                throw std::runtime_error("Missing or truncated Lara17.roots");
+        };
+        uint32_t header[2+levels];
+        read(header,sizeof(header));
+        if(header[0]!=0x31305248u||header[1]!=patches.size()||
+           !std::equal(header+2,header+2+levels,densities))
+            throw std::runtime_error("Incompatible Hair02 root file");
+        std::vector<uint16_t> faces(3*patches.size());
+        read(faces.data(),faces.size()*sizeof(uint16_t));
+        for(size_t i=0;i<patches.size();++i)for(unsigned k=0;k<3;++k)
+            if(first+faces[3*i+k]!=patches[i].v[k])
+                throw std::runtime_error("Lara17.roots does not match scalp topology");
+
         double sum[4]{};uint32_t extra[2][4]{};
         // Reproduce the physical guides, clip fit and brush indices.
         // These seeds are never submitted as render fibres.
@@ -312,7 +332,6 @@ struct Scalp {
         // patch of radius R, a centre farther than nearest + 2R cannot
         // win anywhere on it (triangle inequality). Cache this once.
         std::vector<std::vector<unsigned>> nearby(patches.size());
-        double surface=0;
         for(size_t j=0;j<patches.size();++j){
             const Patch& t=patches[j];
             auto point=[&](V w){return p[t.v[0]-first]*w.x+p[t.v[1]-first]*w.y+p[t.v[2]-first]*w.z;};
@@ -324,27 +343,29 @@ struct Scalp {
             for(unsigned g=0;g<centers.size();++g)if(massCounts[g][2]&&reach[g]>0&&
                 norm(centers[g]-mid)<=nearest+2*radius)nearby[j].push_back(g);
             if(nearby[j].empty())throw std::runtime_error("Missing active scalp guide");
-            surface+=t.area;
         }
 
-        // Each population is laid out from scratch. Round the cumulative
-        // area once per boundary so every patch gets floor or ceil of its
-        // own quota and the last boundary gives exactly the requested N.
+        // Reuse the same guide matching and drawing attributes for all
+        // seven relaxed layouts. No neighbourhood search in the renderer.
+        std::vector<uint32_t> perPatch(patches.size());
+        std::vector<std::array<uint16_t,2>> packed;
+        constexpr unsigned unit=std::numeric_limits<uint16_t>::max();
         const double tau=2*std::acos(-1.);
         const double breadth=norm(p[right]-p[left]),depth=norm(p[rear]-p[front]);
         roots.reserve(rootStart(levels));dye.reserve(rootStart(levels));
         for(unsigned level=0;level<levels;++level){
             const unsigned count=drawCount(level),base=rootStart(level);
-            double cumulative=0;
-            unsigned assigned=0;
+            read(perPatch.data(),perPatch.size()*sizeof(uint32_t));
+            packed.resize(count);
+            read(packed.data(),packed.size()*sizeof(packed[0]));
+            unsigned cursor=0;
             for(size_t j=0;j<patches.size();++j){
                 const auto& t=patches[j];
-                cumulative+=t.area;
-                unsigned end=unsigned(std::lround(count*cumulative/surface));
-                unsigned n=end-assigned;
-                assigned=end;
-                if(!n)continue;
-                auto plant=[&](V b){
+                if(perPatch[j]>count-cursor)throw std::runtime_error("Invalid Hair02 root count");
+                for(unsigned k=0;k<perPatch[j];++k){
+                    const auto [u,w]=packed[cursor++];
+                    if(unsigned(u)+w>unit)throw std::runtime_error("Invalid Hair02 root coordinates");
+                    V b=t.a+(t.b-t.a)*(double(u)/unit)+(t.c-t.a)*(double(w)/unit);
                     Root r{{t.v[0],t.v[1],t.v[2]},0,float(b.y),float(b.z),
                            float(gauges[normalGauge]*1e-6),0};
                     V q=position(r);
@@ -361,26 +382,9 @@ struct Scalp {
                     auto axis=[&](V d){return v.x*d.x+v.y*d.y+v.z*d.z;};
                     double motif=std::sin(tau*axis(headX)/breadth+std::sin(tau*axis(headZ)/depth));
                     dye.push_back({float(2*radical(key,7)-1),float(motif)});
-                };
-                // Bisect the longest edge in skin space in proportion to
-                // the two child counts. The area per leaf is t.area / n.
-                // Carry barycentric coordinates to the original skin face.
-                auto length2=[&](V d){
-                    V v=p[t.v[0]-first]*d.x+p[t.v[1]-first]*d.y+p[t.v[2]-first]*d.z;
-                    return v.x*v.x+v.y*v.y+v.z*v.z;
-                };
-                auto distribute=[&](auto&& self,V a,V b,V c,unsigned number)->void{
-                    if(number==1){plant((a+b+c)*(1./3));return;}
-                    double ab=length2(a-b),bc=length2(b-c),ca=length2(c-a);
-                    if(bc>ab&&bc>=ca)std::swap(a,c);
-                    else if(ca>ab&&ca>bc)std::swap(b,c);
-                    unsigned leftCount=number/2;
-                    V cut=a+(b-a)*(double(leftCount)/number);
-                    self(self,a,cut,c,leftCount);
-                    self(self,cut,b,c,number-leftCount);
-                };
-                distribute(distribute,t.a,t.b,t.c,n);
+                }
             }
+            if(cursor!=count)throw std::runtime_error("Incomplete Hair02 root distribution");
         }
         // Only one level is drawn at a time. Share the sequence of shape
         // parameters, using a unique local ID for each fibre in that level.

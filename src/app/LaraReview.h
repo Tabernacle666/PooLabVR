@@ -158,7 +158,9 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     }
                     if(!group){
                         hair->hair.measure(points,idx,uint32_t(first));
-                        hair->hair.populate(points,uint32_t(first));
+                        auto roots=path;
+                        roots.replace_extension(".roots");
+                        hair->hair.populate(points,uint32_t(first),roots);
                     }
                 }
             }
