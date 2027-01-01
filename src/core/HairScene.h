@@ -1,6 +1,6 @@
 #pragma once
 #include "HairGroom.h"
-#include "HairClips.h"
+#include "HairGuides.h"
 #include "Wardrobe.h"
 #include <atomic>
 #include <bit>
@@ -13,6 +13,7 @@ struct Region { uint32_t mesh=0,variants=0; };
 struct Layout {
     Scalp hair;
     HairClips clips;
+    GuideBank bank;
     HairGroom groom;
     float mass{};
     std::vector<Item> items;
@@ -48,6 +49,7 @@ struct FrameClock {
 inline std::atomic_bool reset{false};
 inline std::atomic_uint telemetryEdges{0};
 inline std::atomic_uint hairstyle{HairStyle::Classic};
+inline std::atomic_uint guideLevel{GuideBank::middle};
 inline std::atomic_uint density{Scalp::middle},resolution{0},gauge{Scalp::normalGauge};
 inline std::atomic_int lengthMode{0};
 inline std::atomic<float> browTravel[2]{},lidClosure{0};

@@ -73,36 +73,16 @@ struct DrawRoot {
     std::array<float,2> dye;
 };
 static_assert(sizeof(DrawRoot)==32);
-inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp,std::vector<DrawRoot>& ordered){
-    // G physical headers, G neighbour headers, one range per level
-    // and guide, then adjacency lists. Match HairCull and fibreSlip.
-    const unsigned groups=unsigned(scalp.guides.size());
-    std::vector<std::array<unsigned,4>> counts((2+Scalp::levels)*groups);
-    for(unsigned g=0;g<groups;++g){
-        const auto& mass=scalp.massCounts[g];
-        counts[g]={mass[0],mass[1],mass[2],0};
-        counts[groups+g]={unsigned(counts.size()),unsigned(scalp.adjacent[g].size()),0,0};
-        for(auto other:scalp.adjacent[g])counts.push_back({other,0,0,0});
-    }
-    ordered.resize(scalp.roots.size());
-    std::vector<unsigned> cursor(groups);
+inline std::vector<DrawRoot> drawRoots(const Scalp& scalp){
+    std::vector<DrawRoot> result(scalp.roots.size());
     for(unsigned k=0;k<Scalp::levels;++k){
-        const unsigned base=Scalp::rootStart(k),n=Scalp::drawCount(k);
-        auto* ranges=counts.data()+(2+k)*groups;
-        for(unsigned i=0;i<n;++i)++ranges[scalp.roots[base+i].guide][0];
-        unsigned offset=0;
-        for(unsigned g=0;g<groups;++g){
-            // Count, address in immutable roots, slot in active draw list.
-            cursor[g]=ranges[g][1]=base+offset;
-            ranges[g][2]=offset;
-            offset+=ranges[g][0];
-        }
-        for(unsigned i=0;i<n;++i){
+        const unsigned base=Scalp::rootStart(k);
+        for(unsigned i=0;i<Scalp::drawCount(k);++i){
             const auto& r=scalp.roots[base+i];
-            ordered[cursor[r.guide]++]={{r.v[0],r.v[1],r.v[2]},i,r.u,r.w,scalp.dye[base+i]};
+            result[base+i]={{r.v[0],r.v[1],r.v[2]},i,r.u,r.w,scalp.dye[base+i]};
         }
     }
-    return counts;
+    return result;
 }
 inline std::vector<Triangle> sortedFaces(std::vector<Item> items){
     partition(items,0,items.size());

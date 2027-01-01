@@ -197,17 +197,19 @@ struct HairClips {
         range.worst=std::max(range.worst,relax(s,path,ds,s.guides[g].diameter,route));
         ++range.held;
     }
-    void build(const Scalp& s){
+    void build(const Scalp& s,size_t reference=0){
+        if(!reference)reference=s.guides.size();
         using Style=HairStyle;
         paths.assign(pathStart(Style::FitCount,s.guides.size()),Point{});
         mesh.clear();ranges={};
         double top=0,breadth=0,nape=std::numeric_limits<double>::max();
-        for(V p:s.origins){
+        for(size_t i=0;i<reference;i++){
+            V p=s.origins[i];
             top=std::max(top,p.y);nape=std::min(nape,p.y);
             breadth=std::max(breadth,std::abs(p.x));
         }
         V ear=(s.earMin+s.earMax)*.5;
-        const double gap=*std::max_element(s.reach.begin(),s.reach.end());
+        const double gap=*std::max_element(s.reach.begin(),s.reach.begin()+reference);
         // Photo coordinates and landmark sources are in docs/social/Hair02.md.
         // Classic uses the ear center. The new profiles use the visible helix.
         auto profile=[&](double xEar,double yEar,double crown,double height,double facing,
@@ -280,15 +282,15 @@ struct HairClips {
                 if(!pony&&q.y<s.earMax.y)continue;
                 // Keep each side on its own half of the clip. The crown
                 // collects only two temple sections, leaving the top loose.
-                double rank=q.x/breadth;
+                double rank=std::clamp(q.x/breadth,-1.,1.);
                 if(style==Style::Crown){
                     if(q.z>=ear.z||std::abs(q.x)<s.earMin.x)continue;
-                    rank=std::copysign((top-q.y)/(top-s.earMax.y),q.x);
+                    rank=std::copysign(std::clamp((top-q.y)/(top-s.earMax.y),0.,1.),q.x);
                 }
                 V anchor;
                 if(pony){
                     // Preserve lateral and vertical ordering through the tie.
-                    double row=(q.y-y)/(q.y>=y?top-y:y-nape);
+                    double row=std::clamp((q.y-y)/(q.y>=y?top-y:y-nape),-1.,1.);
                     V section{rank*std::sqrt(1-row*row/2),row*std::sqrt(1-rank*rank/2),0};
                     anchor=seat(s,center+section*(span/2-gap),{0,0,1},width/2);
                 }else anchor=seat(s,{rank*span/2,y,0},{0,0,1},width/8);

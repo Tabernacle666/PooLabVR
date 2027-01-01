@@ -92,17 +92,19 @@ public:
         lengthMode=get("length",0,-n,n);
         // New keys: the old maximum becomes the centre. Neither the
         // legacy infill length nor the lock wave defines a fibre shape.
+        guideLevel=get("guides",GuideBank::middle,0,GuideBank::levels-1);
         density=get("density7",Scalp::middle,0,Scalp::levels-1);
         const int clip=get("clip",1,0,13);
         hairstyle=HairStyle::fromKey(clip);
-        chaos=get("chaos",HairStyle::Smooth,0,HairStyle::Storm);
+        chaos=get("chaos",HairStyle::Smooth,0,HairStyle::Storm2);
         constexpr int steps=HairStyle::steps;
         relief=get("relief",get("lift",clip==11,0,1)*steps/2,0,steps);
         puff=get("puff",steps-get("softness",steps/2,0,steps),0,steps);
         // The separate lock wave row was removed before Relief.
         int oldRow=get("row",0,0,int(Page::Count));
         int initial=oldRow==2?int(Page::Chaos):oldRow-int(oldRow>2);
-        row=Page(get("panelRow",initial,0,int(Page::Count)-1));
+        int prior=get("panelRow",initial,0,int(Page::Count)-2);
+        row=Page(get("guideRow",prior+int(prior>=int(Page::Guides)),0,int(Page::Count)-1));
         candleSettings.store({uint8_t(get("candles",CandleSettings::Ballet,0,CandleSettings::Count-1)),
                               uint8_t(get("light",CandleSettings::neutral,0,2*CandleSettings::neutral))});
         resolution=get("grid",0,0,int(std::size(Scalp::grids))-1);
@@ -125,7 +127,7 @@ public:
         auto light=candleSettings.load();
         Values next{
             {"chaos",int(chaos.load())},{"relief",int(relief.load())},
-            {"puff",int(puff.load())},{"panelRow",int(row)},{"candles",light.mode},{"light",light.level},
+            {"puff",int(puff.load())},{"guideRow",int(row)},{"guides",int(guideLevel.load())},{"candles",light.mode},{"light",light.level},
             {"length",lengthMode.load()},{"density7",int(density.load())},{"clip",HairStyle::choices[hairstyle.load()].key},
             {"grid",int(resolution.load())},{"calibre",int(gauge.load())},
             {"colour",int(colour.hue.load())},{"shade",int(colour.shade.load())},

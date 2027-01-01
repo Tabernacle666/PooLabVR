@@ -146,7 +146,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     region.p=points;region.ids=idx;
                     for(auto& sample:skin)region.joint.push_back(sample.joints.x);
                     if(group==0||group==2)
-                        hair->hair.addHeadPatch(points,idx,[&](unsigned k){return skin[k].joints.x;});
+                        hair->hair.addHeadPatch(points,idx,[&](unsigned k){return skin[k].joints.x;},false);
                     // Feet and palms are mirrored. Retain one side in joint space.
                     if(group<2)for(unsigned k=0;k<nv;++k){
                         const auto& w=skin[k].weights;
@@ -160,7 +160,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                         hair->hair.measure(points,idx,uint32_t(first));
                         auto roots=path;
                         roots.replace_extension(".roots");
-                        hair->hair.populate(points,uint32_t(first),roots);
+                        hair->hair.populate(points,uint32_t(first),roots,nullptr,false);
+                        hair->bank.load(path,uint32_t(first),hair->clips);
                     }
                 }
             }
@@ -219,12 +220,9 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     check(rig.peek()==std::char_traits<char>::eof());
     check(!parts.empty());m.skin.resize(m.vertices.size());
     for(auto region:hair->body)check(region.variants>0);
-    check(!hair->hair.guides.empty());
+    check(!hair->bank.sets[Hair02::GuideBank::middle].guides.empty());
     hair->hair.splitHead();
     hair->hair.buildHead();
-    hair->clips.build(hair->hair);
-    hair->hair.clipSkin.clear();
-    hair->hair.clipSkin.shrink_to_fit();
     auto point=[](const Vec& v){return Hair02::V{v.x(),v.y(),v.z()};};
     hair->groom=groom.build([&](unsigned k){return point(anchors[0][k]);},point(lidCenter()));
     Hair02::model=std::move(hair);
@@ -327,7 +325,8 @@ struct Controls {
         case Page::Style:adjust(hairstyle,S::FitCount-1,true);break;
         case Page::Puff:adjust(puff,S::steps);break;
         case Page::Lift:adjust(relief,S::steps);break;
-        case Page::Chaos:adjust(chaos,S::Storm);break;
+        case Page::Chaos:adjust(chaos,S::Storm2);break;
+        case Page::Guides:adjust(guideLevel,GuideBank::levels-1);break;
         case Page::Density:adjust(density,Scalp::levels-1);break;
         case Page::Length:{
             int n=model->hair.cutRange();
@@ -592,7 +591,7 @@ struct Controls {
                 {"hue",Hair02::colour.hue.load()},{"shade",Hair02::colour.shade.load()},
                 {"variation",Hair02::colour.variation.load()},{"pattern",Hair02::colour.coherence.load()},
                 {"gloss",Hair02::colour.gloss.load()},{"exposure",Hair02::colour.exposure.load()},
-                {"guides",h->hair.guides.size()},{"clip",Hair02::HairStyle::choices[Hair02::hairstyle.load()].key},{"length",Hair02::lengthMode.load()},
+                {"guides",Hair02::GuideBank::sizes[Hair02::guideLevel.load()]},{"clip",Hair02::HairStyle::choices[Hair02::hairstyle.load()].key},{"length",Hair02::lengthMode.load()},
                 {"wind",Hair02::wind.load()},{"wet",Hair02::rain.load()}};
         }
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));

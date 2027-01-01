@@ -86,10 +86,10 @@ struct Scalp {
         return channel==38||channel==39||channel==43||channel==44;
     }
     template<class Channel>
-    void addHeadPatch(const std::vector<V>& p,const std::vector<uint16_t>& ids,Channel channel){
+    void addHeadPatch(const std::vector<V>& p,const std::vector<uint16_t>& ids,Channel channel,bool collect=true){
         for(size_t i=0;i<ids.size();i+=3){
             auto head=[](unsigned c){return c==3||pinna(c);};
-            if(head(channel(ids[i]))||head(channel(ids[i+1]))||head(channel(ids[i+2])))
+            if(collect&&(head(channel(ids[i]))||head(channel(ids[i+1]))||head(channel(ids[i+2]))))
                 clipSkin.push_back({p[ids[i]],p[ids[i+1]],p[ids[i+2]]});
             if(!pinna(channel(ids[i]))&&!pinna(channel(ids[i+1]))&&!pinna(channel(ids[i+2])))continue;
             for(unsigned j=0;j<3;j++)earPoints.push_back(p[ids[i+j]]);
@@ -243,25 +243,11 @@ struct Scalp {
         while(n){f/=base;r+=double(n%base)*f;n/=base;}
         return r;
     }
-    void populate(const std::vector<V>& p,uint32_t first,const std::filesystem::path& rootFile){
-        // HR01, little endian. Read at asset load only. Each pair of
-        // UNORM16 coordinates is relative to a clipped scalp triangle.
-        std::ifstream baked(rootFile,std::ios::binary);
-        auto read=[&](void* dst,size_t bytes){
-            if(!baked.read(static_cast<char*>(dst),std::streamsize(bytes)))
-                throw std::runtime_error("Missing or truncated Lara17.roots");
-        };
-        uint32_t header[2+levels];
-        read(header,sizeof(header));
-        if(header[0]!=0x31305248u||header[1]!=patches.size()||
-           !std::equal(header+2,header+2+levels,densities))
-            throw std::runtime_error("Incompatible Hair02 root file");
-        std::vector<uint16_t> faces(3*patches.size());
-        read(faces.data(),faces.size()*sizeof(uint16_t));
-        for(size_t i=0;i<patches.size();++i)for(unsigned k=0;k<3;++k)
-            if(first+faces[3*i+k]!=patches[i].v[k])
-                throw std::runtime_error("Lara17.roots does not match scalp topology");
-
+    // Only the offline generator and diagnostic tool construct the
+    // reference physics. In game every guide set comes from the bank.
+    template<class Position>
+    std::vector<V> referenceGuides(const std::vector<V>& p,uint32_t first,Position position,
+                                   std::vector<Root>* physical){
         double sum[4]{};uint32_t extra[2][4]{};
         // Reproduce the physical guides, clip fit and brush indices.
         // These seeds are never submitted as render fibres.
@@ -294,14 +280,11 @@ struct Scalp {
                 seeds.push_back(r);
             }
         }
+        if(physical)*physical=seeds;
         // The sampling pitch follows the longitudinal discretization. A
         // bundle spans at most one rest segment. Keep the original grid
         // partition for stable physical IDs only, independent of styling.
         // The grid is only a lookup accelerator during asset loading.
-        auto position=[&](const Root& r){
-            auto a=p[r.v[0]-first];
-            return a+(p[r.v[1]-first]-a)*r.u+(p[r.v[2]-first]-a)*r.w;
-        };
         double cell=0;
         for(auto& r:seeds)cell=std::max(cell,.5*r.drop/(pointsPerGuide-1));
         if(!(cell>0))throw std::runtime_error("Missing hair length");
@@ -336,12 +319,39 @@ struct Scalp {
             origins.push_back({project(headX),project(headY),project(headZ)});
         }
         if(guides.empty()||!(tip>0))throw std::runtime_error("Missing Lara17 scalp or plait landmarks");
+        return centers;
+    }
+    void populate(const std::vector<V>& p,uint32_t first,const std::filesystem::path& rootFile,
+                  std::vector<Root>* physical=nullptr,bool match=true){
+        // HR01, little endian. Read at asset load only. Each pair of
+        // UNORM16 coordinates is relative to a clipped scalp triangle.
+        std::ifstream baked(rootFile,std::ios::binary);
+        auto read=[&](void* dst,size_t bytes){
+            if(!baked.read(static_cast<char*>(dst),std::streamsize(bytes)))
+                throw std::runtime_error("Missing or truncated Lara17.roots");
+        };
+        uint32_t header[2+levels];
+        read(header,sizeof(header));
+        if(header[0]!=0x31305248u||header[1]!=patches.size()||
+           !std::equal(header+2,header+2+levels,densities))
+            throw std::runtime_error("Incompatible Hair02 root file");
+        std::vector<uint16_t> faces(3*patches.size());
+        read(faces.data(),faces.size()*sizeof(uint16_t));
+        for(size_t i=0;i<patches.size();++i)for(unsigned k=0;k<3;++k)
+            if(first+faces[3*i+k]!=patches[i].v[k])
+                throw std::runtime_error("Lara17.roots does not match scalp topology");
 
+        auto position=[&](const Root& r){
+            auto a=p[r.v[0]-first];
+            return a+(p[r.v[1]-first]-a)*r.u+(p[r.v[2]-first]-a)*r.w;
+        };
+        std::vector<V> centers;
+        if(match)centers=referenceGuides(p,first,position,physical);
         // Assign each new follicle to its nearest active guide. For a
         // patch of radius R, a centre farther than nearest + 2R cannot
         // win anywhere on it (triangle inequality). Cache this once.
         std::vector<std::vector<unsigned>> nearby(patches.size());
-        for(size_t j=0;j<patches.size();++j){
+        if(match)for(size_t j=0;j<patches.size();++j){
             const Patch& t=patches[j];
             auto point=[&](V w){return p[t.v[0]-first]*w.x+p[t.v[1]-first]*w.y+p[t.v[2]-first]*w.z;};
             V a=point(t.a),b=point(t.b),c=point(t.c),mid=(a+b+c)*(1./3);
@@ -384,7 +394,7 @@ struct Scalp {
                         double d2=d.x*d.x+d.y*d.y+d.z*d.z;
                         if(d2<best){best=d2;r.guide=g;}
                     }
-                    r.drop=guides[r.guide].drop;
+                    r.drop=match?guides[r.guide].drop:float(q.y-tip);
                     roots.push_back(r);
                     unsigned key=unsigned(roots.size())-base;
                     V v=q-headCenter;

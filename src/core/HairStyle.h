@@ -16,9 +16,9 @@ struct HairStyle {
         for(unsigned i=0;i<FitCount;i++)if(choices[i].key==key)return i;
         return Classic;
     }
-    enum Chaos : unsigned { Smooth, Wavy, Curly, Storm };
-    static constexpr const char* shapes[]={"LISSE","ONDULE","FRISE","TEMPETE"};
-    // A tenth per click, centre is the original distance-dependent trim.
+    enum Chaos : unsigned { Smooth, Wavy, Curly, Curly2, Storm, Storm2 };
+    static constexpr const char* shapes[]={"LISSE","ONDULE","FRISE","FRISE 2","TEMPETE","TEMPETE 2"};
+    // Both fibre spread controls use tenths.
     static constexpr unsigned steps=10;
 };
 inline std::atomic_uint chaos{HairStyle::Smooth},puff{HairStyle::steps/2},relief{0};

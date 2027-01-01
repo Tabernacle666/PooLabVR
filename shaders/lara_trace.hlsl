@@ -11,7 +11,7 @@ void TraceGuide(){
     uint nodes=stage<guideSolve?groom.w:HAIR_POINTS;
     uint i=trackedAt(nodes);
     if(stage==guideStart)traceH.Store<GuideSample>(guideImpulse*guideBytes,(GuideSample)0);
-    if(i>=countsH.z*nodes||(configH.x&&stage<guideSolve))return;
+    if(i>=countsH.z*nodes||((configH.x||guideTransfer())&&stage<guideSolve))return;
     uint g=i/nodes;
     NodeH a=storeH[i];
     GuideSample s=(GuideSample)0;

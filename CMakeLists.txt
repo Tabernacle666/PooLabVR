@@ -381,6 +381,7 @@ set(OASIS_PIPELINE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/HairScene.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/HairGroom.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/HairScalp.h"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/core/HairGuides.h"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsPresent.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsSolarFrame.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/core/GraphicsResidentTiles.cpp"

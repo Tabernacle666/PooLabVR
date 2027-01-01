@@ -63,7 +63,7 @@ cbuffer FrameH:register(b0){
     float4 eyeH[4],positionH,extentH;
     uint4 firstH,configH,countsH,landmarksH;
     float4 physicsH,padBoundsH,groundH;
-    uint4 fabricH; // scalp density, particle count, first bottom node, gauge change
+    uint4 fabricH; // scalp density, particle count, first bottom node, gauge bit + source guide set
     uint4 bases; // first compact vertex for each skin part, skin count
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
     float4 earLo,earHi; // mirrored head-space bounds, earLo.w = pinch reach
@@ -87,7 +87,8 @@ RootH physicalRoot(uint i){
     RootH r=guidesH[i];r.diameter*=gaugeScale;return r;
 }
 static const uint fitSamples=38;
-uint clipStart(uint guide){return guide*fitSamples;}
+uint clipStart(uint guide){return population[guide].w*fitSamples;}
+uint guideTransfer(){return fabricH.w>>1;}
 uint clasp(uint guide,float ds){
     [branch]if(!groom.x)return HAIR_POINTS;
     float d=clipPaths[clipStart(guide)].w;
@@ -627,17 +628,32 @@ float3 fibreSlip(uint i,RootH r,NodeH s,uint level){
 [numthreads(64,1,1)]
 void FibreContacts(uint i:SV_DispatchThreadID){
     if(i>=countsH.z*HAIR_POINTS)return;
-    uint guide=i/HAIR_POINTS,base=guide*HAIR_POINTS,prior=guide*groom.w;
-    // Carry the brushed tangent in the free root slot before HairSolve
-    // repacks the variable-stride state in place. No cross-group read there.
+    uint guide=i/HAIR_POINTS,base=guide*HAIR_POINTS;
+    uint transfer=guideTransfer();
+    uint4 source=0;
+    if(transfer)source=population[population[countsH.z+guide].z+transfer-1];
+    uint prior=(transfer?source.x:guide)*groom.w;
+    RootH r=physicalRoot(guide);
+    // Snapshot the old material direction before HairSolve repacks the
+    // state. Shared roots keep it exactly. A new root inherits the nearby
+    // brushed tangent in its own triangle frame, never the old local axes.
     if(i==base){
-        if(groom.w!=HAIR_POINTS)workH[i]=storeH[prior].velocity;
+        if(transfer||groom.w!=HAIR_POINTS){
+            float3 comb=storeH[prior].velocity;
+            if(transfer&&source.y!=population[guide].w&&any(comb)){
+                float3 a=skinH[r.v.x].p,b=skinH[r.v.y].p,c=skinH[r.v.z].p;
+                float3 u=unitH(b-a,float3(1,0,0)),n=unitH(cross(b-a,c-a),float3(0,1,0));
+                float3 t=unitH(storeH[prior+1].p-storeH[prior].p,n);
+                comb=unitH(float3(dot(t,u),dot(t,cross(n,u)),max(0.,dot(t,n))),float3(0,0,1));
+            }
+            workH[i]=comb;
+        }
         return;
     }
-    RootH r=physicalRoot(guide);
     float rho=physicsH.z*((configH.w&2)?1.30:1);
     float ratio=hairLengthRatio;
-    if(ratio!=1||groom.w!=HAIR_POINTS){
+    if(transfer||ratio!=1||groom.w!=HAIR_POINTS){
+        if(transfer)ratio*=r.drop/asfloat(source.z);
         float spacing=ratio*(groom.w-1)/(HAIR_POINTS-1);
         float u=(i-base)*spacing;
         // Resample the free tail from the same material attachment. The
@@ -646,9 +662,23 @@ void FibreContacts(uint i:SV_DispatchThreadID){
             float ds=r.drop*physicsH.x/(HAIR_POINTS-1);
             uint pin=clasp(guide,ds);
             if(i-base>pin){
-                float d=clipPaths[clipStart(guide)].w;
+                uint src=transfer?source.y:population[guide].w;
+                float d=clipPaths[src*fitSamples].w;
                 uint oldPin=max(2u,uint(ceil(d*spacing/ds)));
-                if(oldPin<groom.w)u=oldPin+(i-base-pin)*spacing;
+                if(d>0&&oldPin<groom.w){
+                    u=oldPin+(i-base-pin)*spacing;
+                    if(transfer){
+                        // Preserve the loose length relative to its actual
+                        // clasp, even if the nearest guide has a different pin.
+                        float3 newPin=onHead(headFrameH(),clipPaths[clipStart(guide)+fitSamples-1].xyz);
+                        uint k=min(uint(u),groom.w-2);
+                        float3 a=storeH[prior+k].p,b=storeH[prior+k+1].p;
+                        float3 tail=lerp(a,b,min(1.,u-k));
+                        if(u>groom.w-1)tail+=unitH(b-a,float3(0,-1,0))*(ds/spacing)*(u-(groom.w-1));
+                        workH[i]=newPin+(tail-storeH[prior+oldPin].p);
+                        return;
+                    }
+                }
             }
         }
         uint edge=min(uint(u),groom.w-2);
@@ -828,27 +858,29 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     float ds=length0/(HAIR_POINTS-1),dt=extentH.z;
     float diameter=r.diameter;
     float3 x,prev,carry=0;
-    bool resize=(hairLengthRatio!=1||groom.w!=HAIR_POINTS)&&dt>0;
+    bool resize=(guideTransfer()!=0||hairLengthRatio!=1||groom.w!=HAIR_POINTS)&&dt>0;
     uint pin=clasp(group.x,ds);
     bool fitting=pin<HAIR_POINTS&&(groom.y||resize);
     bool integrate=dt>0&&!configH.x&&!resize&&!groom.y;
     if(configH.x!=0){
-        float3 left=skinH[firstH.x+landmarksH.x].p,right=skinH[firstH.x+landmarksH.y].p;
-        float3 side=unitH(right-left,float3(1,0,0));
-        float3 rear=skinH[firstH.x+landmarksH.w].p-skinH[firstH.x+landmarksH.z].p;
-        // Sweep backwards continuously at reset. Only a brush stroke
-        // writes the persistent material direction below.
-        float3 back=unitH(rear-side*dot(rear,side),float3(0,0,1));
-        float3 comb=unitH(normal+back,normal);
-        float3 axis=unitH(float3(comb.x,0,comb.z),unitH(float3(back.x,0,back.z),side));
-        float turn=length(right-left)*.5;
-        float start=atan2(comb.y,length(comb.xz));
-        float arc=(start+1.57079632679)*turn;
-        float along=j*ds,theta=start-min(along,arc)/turn;
-        x=root+axis*turn*(sin(start)-sin(theta));
-        x.y+=turn*(cos(theta)-cos(start));
-        float tail=max(0.,along-arc);
-        x.y-=tail;
+        // Reset only. Follow gravity in the free half-space of the
+        // current skin, then let go as soon as down is unobstructed.
+        // No bilateral part, posterior sweep, preset arc or target pose.
+        if(!j){
+            HeadFrame hf=headFrameH();
+            float3 p=root,down=float3(0,-1,0),n=normal;
+            float3 tangent=unitH(b-a,hf.X);
+            positionsH[0]=root;
+            [loop]for(uint k=1;k<HAIR_POINTS;k++){
+                float3 dir=down-min(dot(down,n),0)*n;
+                p+=ds*unitH(dir,tangent);
+                positionsH[k]=p;
+                float4 face=headPlaneH(hf,p,ds);
+                n=any(face.xyz)&&headGap(face,p)<ds?face.xyz:0;
+            }
+        }
+        GroupMemoryBarrierWithGroupSync();
+        x=positionsH[j];
         prev=x;
     }else{
         if(resize){x=j?workH[index]:root;prev=x;}
@@ -927,7 +959,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
     bool touched=false;
     if(!j){
         float3 local=0;
-        if(!configH.x)local=groom.w!=HAIR_POINTS?workH[index]:storeH[index].velocity;
+        if(!configH.x)local=(guideTransfer()||groom.w!=HAIR_POINTS)?workH[index]:storeH[index].velocity;
         combH=local.x*U+local.y*V+local.z*normal;
         if(firstH.w&24){
             float4 stroke=0;
@@ -939,7 +971,7 @@ void HairSolve(uint3 group:SV_GroupID,uint j:SV_GroupIndex){
             touched=touches!=0;
             // A stationary hand does not re-comb the part when Lara breathes.
             if(stroke.w>0&&dot(stroke.xyz,stroke.xyz)>radius2*stroke.w*stroke.w){
-                float3 headStep=configH.x?0:root-storeH[index].p;
+                float3 headStep=(configH.x||resize)?0:root-storeH[index].p;
                 float3 motion=(stroke.xyz-stroke.w*headStep)/touches;
                 motion-=normal*dot(motion,normal);
                 if(dot(motion,motion)>radius2){
@@ -1420,7 +1452,7 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     uint count=population[guide][firstbithigh(configH.z)-29];
     uint fixedEnd=any(follicle.velocity)?1:0;
     uint pin=clasp(guide,r.drop*physicsH.x/(HAIR_POINTS-1));
-    bool advance=dt>0&&!configH.x&&!groom.y&&hairLengthRatio==1&&groom.w==HAIR_POINTS;
+    bool advance=dt>0&&!configH.x&&!groom.y&&!guideTransfer()&&hairLengthRatio==1&&groom.w==HAIR_POINTS;
     positionsH[lane]=node.p;
     float3 n=(node.contact&skinPlaneBit)?normalize(unpackH(node.contact)):0;
     skinPlaneH[lane]=float4(n,node.load);
@@ -1551,20 +1583,15 @@ void HairFinish(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         storeH[index].gate=float4(control.xy,follicle.gate.z,1);
 }
 groupshared uint radiusBits,coverageBits;
-groupshared float3 liftNormal,liftAlong;
+groupshared float3 liftNormal,departureHalf;
 groupshared float ribbonWidth;
-groupshared float3 lockX,lockY,lockZ;
 groupshared uint lockPin;
 groupshared float lockSpan,lockRatio;
-// On leaving the scalp, a flat translation along the comb direction
-// puts neighbouring hairs on top of each other. Roll that component
-// out from the skin, keeping the lateral spacing and the original radius.
-// The projected tangent vanishes continuously at normal incidence.
+// Transport the individual skin offset into the departure plane. Keep
+// its sign: folding both halves outward used to build a common ridge.
 float3 liftRoot(float3 offset){
-    float3 n=liftNormal;
-    float3 flat=offset-dot(offset,liftAlong)*liftAlong;
-    flat-=dot(flat,n)*n;
-    return flat+sqrt(max(0.,dot(offset,offset)-dot(flat,flat)))*n;
+    float3 flat=offset-liftNormal*dot(offset,liftNormal);
+    return flat-2*dot(flat,departureHalf)*departureHalf;
 }
 float3 fibreColour(uint id,float2 dye){
     float hue=lerp(dye.x,dye.y,finishH.y);
@@ -1598,18 +1625,35 @@ void addScalpLight(ScalpLight light,float3 p,inout float3 flux,inout float3 mome
     flux+=rgb;
     moment+=l*(rgb.r+rgb.g+rgb.b);
 }
-// Pinch the drawn section to the area of its fibres and then let it
-// open again. Return radius scale and its derivative per guide edge.
+// Scale the individual offsets around the physical guide. Neither
+// control moves its centre or specifies a direction in head space.
+float sectionScale(uint j){
+    if(j<=1)return 1;
+    float relief=float((passH>>3)&15)/10.;
+    float t=smoothstep(0.,sqrt(float(fitSamples-1)),float(j-1));
+    float scale=exp2(relief*t);
+    if(lockPin<HAIR_POINTS){
+        if(j<lockPin){
+            float u=float(j-1)/(lockPin-1);
+            float puff=float(passH>>7)/10.;
+            float window=4*u*(1-u);
+            scale*=1+puff*window*window;
+        }
+        scale=lerp(lockRatio,scale,smoothstep(0.,lockSpan,abs(float(j)-lockPin)));
+    }
+    return scale;
+}
 float2 clipSection(uint j){
-    if(lockPin>=HAIR_POINTS)return float2(1,0);
-    float d=(float(j)-lockPin)/lockSpan;
-    float t=saturate(abs(d));
-    return float2(lerp(lockRatio,1,t*t*(3-2*t)),(1-lockRatio)*6*t*(1-t)*sign(d)/lockSpan);
+    uint a=j-uint(j!=0),b=min(j+1,HAIR_POINTS-1);
+    return float2(sectionScale(j),j<=1||j==lockPin?0:(sectionScale(b)-sectionScale(a))/(b-a));
 }
 // Optical support counts the whole drawable population, before coverage
 // selection. Turning an eye must not change the amount of light in a lock.
 // Count, root buffer start and draw list start for this density.
-uint3 drawRange(uint g){return population[(2+fabricH.x)*countsH.z+g].xyz;}
+uint4 drawRange(uint g){return population[(2+fabricH.x)*countsH.z+g];}
+DrawRootH orderedRoot(uint table,uint slot){
+    return rootsH[population[table+slot/4][slot%4]];
+}
 // Cross-section of the local lock. The packed area sets the lower
 // bound on breadth even at a clasp or at the end of a wet guide.
 float sectionBreadth(uint g,float n,float width,float scale){
@@ -1651,228 +1695,20 @@ float sectionVisibility(uint guide,uint j,float count,float3 p,float3 l,float pi
 uint guideAt(uint g){return lightAt(countsH.z*HAIR_POINTS)+g;}
 uint masksAt(uint g,uint start){return guideAt(countsH.z+g)+start/64;}
 uint orderAt(uint dst){return masksAt(countsH.z,drawCapacity())+1+dst;}
-// Append a second copy of the packed node lighting only
-// for the wisps of a lead guide. The vertex shader reads one of the two.
-uint wispAt(uint i){return orderAt(drawCapacity())+2*i;}
-uint frameAt(uint i){return wispAt(countsH.z*HAIR_POINTS)+i;}
-static const uint wispBit=0x80000000u;
-struct CrownLock {
-    uint leader;
-    float radius,lift,gather;
-    float side,back,phase,cycles;
-};
-StructuredBuffer<CrownLock> crownLocks:register(t7);
-groupshared CrownLock crown;
-groupshared float3 crownCenter,crownPin;
-groupshared float crownStep,crownReach,claspRoom;
-groupshared uint leaderPin;
-groupshared float3 silhouette[64],escape[64];
-
-// Both displacements are relative to the final simulated position. All
-// coordinates follow the moving scalp or the current section of a lock.
-void shapeCrown(uint guide,uint j,uint index){
-    silhouette[j]=escape[j]=0;
-    // No leader attraction, crest or scripted loop below a clasp.
-    if(j<=1||j>=lockPin||crown.radius<=0)return;
-    NodeH node=storeH[index];
-    // A supported hand/floor sample follows the physical brush exactly.
-    if(node.contact!=0&&(node.contact&skinPlaneBit)==0)return;
-    float3 p=node.p,radial=unitH(p-crownCenter,liftNormal);
-    float3 outAxis=crown.side*lockX+crown.back*lockZ;
-    float radius=crown.radius,diameter=2*radius;
-    float distance=(j-1)*crownStep;
-    float open=smoothstep(0,diameter,distance);
-    float u=float(j)/(HAIR_POINTS-1);
-    // The root and brushed departure are untouched. Let the crown rise
-    // across one lock diameter and subside over the width of the head.
-    float crest=1-smoothstep(diameter,diameter+2*crownReach,distance);
-    uint mode=passH&3;
-    float volume=exp2(float((passH>>2)&15)/10.);
-    float3 offset=radial*(crown.lift*crest*volume);
-    // Only Ondulé has a common planar wave. Curly fibres turn around
-    // the transported axis instead of amplifying that wave.
-    float wave=mode==1?sin(6.28318530718*(crown.phase+u*physicsH.x*crown.cycles)):0;
-    offset+=outAxis*(radius*.5*(wave+crest)*volume);
-
-    // Draw neighbouring guides towards the moving leader. If brushing
-    // separates the trajectories by a lock diameter, the attraction
-    // at that sample is zero. No write to the guide or contact buffers.
-    if(guide!=crown.leader&&(lockPin<HAIR_POINTS)==(leaderPin<HAIR_POINTS)){
-        float3 d=storeH[crown.leader*HAIR_POINTS+j].p-p;
-        float join=1-smoothstep(radius,diameter,length(d));
-        // Divergent strokes open the part wherever the player combs.
-        uint leader=crown.leader*HAIR_POINTS,base=guide*HAIR_POINTS;
-        float3 here=unitH(storeH[base+1].p-storeH[base].p,liftNormal);
-        float3 there=unitH(storeH[leader+1].p-storeH[leader].p,here);
-        offset+=d*(crown.gather*join*saturate(dot(here,there)));
-    }
-
-    // Pin position and capture length come from the current fit. Gather
-    // the full lock in the plane of its clasp, peaking just upstream.
-    float freeSection=1;
-    if(lockPin<HAIR_POINTS){
-        float t=saturate(abs(float(j)-lockPin)/lockSpan);
-        freeSection=t*t*(3-2*t);
-        offset*=freeSection;
-        if(j<lockPin){
-            float3 n=unitH(crownPin-crownCenter,lockZ);
-            float3 toPin=crownPin-p;
-            float peak=4*freeSection*(1-freeSection);
-            offset+=(toPin-n*dot(n,toPin))*(1-freeSection)+radial*(radius*peak);
-        }
-    }
-    // An outward loop leaves a small cohort of a leading guide and
-    // rejoins it with zero slope, either before the pin or at the tip.
-    float3 loop=0;
-    if(mode==1&&guide==crown.leader&&(configH.w&2)==0){
-        float end=float(lockPin<HAIR_POINTS?lockPin:HAIR_POINTS-1);
-        // Vary the departure along the lock. One wavelength is enough
-        // to lift and return. On a short section use the available span.
-        float waves=max(1.,crown.cycles*physicsH.x*(end-1)/(HAIR_POINTS-1));
-        float arc=saturate((j-1)*waves/(end-1)-crown.phase*(waves-1));
-        float window=4*arc*(1-arc);
-        float3 away=unitH(outAxis+radial*crest,outAxis);
-        loop=away*(diameter*window*window*freeSection);
-    }
-    // Prevent inward motion near the skull even when the original guide
-    // was too far from the skin to need a contact plane. The usual gate,
-    // ear, floor and hand clips still run on the final vertex positions.
-    float slack=max(0.,length(p-crownCenter)-crownReach);
-    offset-=radial*min(0.,dot(offset,radial)+slack);
-    loop-=radial*min(0.,dot(loop,radial));
-    // Preserve the space around the helix. Fade across the group's
-    // physical radius instead of snapping as the head crosses a sample.
-    float3 h=p-crownCenter;
-    float3 local=float3(abs(dot(h,lockX)),dot(h,lockY),dot(h,lockZ));
-    float3 ear=max(earLo.xyz-local,max(local-earHi.xyz,0));
-    open*=smoothstep(0,diameter,length(ear));
-    open*=smoothstep(0,diameter,p.y-floorH(p));
-    float3 bodyShift=offset*open,tuftShift=(offset+loop)*open;
-    if(node.contact!=0){
-        float3 n=normalize(unpackH(node.contact));
-        bodyShift-=min(dot(bodyShift,n)+node.load,0)*n;
-        tuftShift-=min(dot(tuftShift,n)+node.load,0)*n;
-    }
-    // Match the coordinates HairVS unpacks when bounding the ribbons.
-    silhouette[j]=f16tof32(f32tof16(bodyShift));
-    escape[j]=f16tof32(f32tof16(tuftShift));
-}
-// Only the span from follicle to clasp is re-spaced. Work on the two
-// visible centre lines, including wet convergence, never on storeH.
-groupshared float3 clipEdge[64],evenMain[64],evenTuft[64];
-groupshared float2 fitMain,fitTuft;
-float wetScale(uint j){return (configH.w&2)?1-float(j)/(HAIR_POINTS-1):1;}
-float3 drawnShift(uint j,bool tuft){
-    return (tuft?escape[j]:silhouette[j])*wetScale(j);
-}
-// Let a long edge give up half its difference with its shorter neighbour.
-// The point slides along the longer edge, at most to its midpoint and
-// never beyond the amount added to that edge. Keep both ends, the brush
-// direction, hand contacts and the protected ear region in place.
-float3 balanceEdges(uint j,bool tuft){
-    float3 x=drawnShift(j,tuft);
-    if(j<=1||j==lockPin||!any(x))return x;
-    float3 a=clipEdge[j]+x-drawnShift(j-1,tuft);
-    float3 b=clipEdge[j+1]+drawnShift(j+1,tuft)-x;
-    float left=length(a),right=length(b);
-    float longer=max(left,right);
-    float rest=length(left>right?clipEdge[j]:clipEdge[j+1]);
-    if(longer<=rest)return x;
-    float shift=min(longer-rest,.5*abs(left-right));
-    return x+(left>right?-a:b)*(shift/longer);
-}
-float3 evenShift(uint j,bool tuft){return tuft?evenTuft[j]:evenMain[j];}
-// One wave sums arc lengths across the entire captured section, even if
-// the hardware wave is narrower than the guide. Return weights of the
-// original and re-spaced profiles, relative to the physical guide.
-float2 fitExtraLength(bool tuft){
-    uint first=1+WavePrefixCountBits(true),stride=WaveActiveCountBits(true);
-    float3 lengths=0;
-    for(uint j=first;j<=lockPin;j+=stride){
-        float3 e=clipEdge[j];
-        lengths+=float3(length(e),length(e+drawnShift(j,tuft)-drawnShift(j-1,tuft)),
-                        length(e+evenShift(j,tuft)-evenShift(j-1,tuft)));
-    }
-    lengths=WaveActiveSum(lengths);
-    if(claspRoom==0)return 0;
-    if(lengths.y<=lengths.x)return float2(1,0);
-    float target=lengths.x+(lengths.y-lengths.x)*((2./3.)*claspRoom);
-    // If redistribution already trimmed more than requested, blend back
-    // towards the initial shape. Otherwise blend towards the bare guide.
-    bool restore=lengths.z<target;
-    float t=1;
-    // Sum of norms of affine edges is convex. Newton from the longer
-    // end approaches the target from above. Stop at one fibre radius or
-    // when the next value cannot be represented at smaller magnitude.
-    [loop]while(true){
-        float2 arc=0;
-        for(uint k=first;k<=lockPin;k+=stride){
-            float3 even=evenShift(k,tuft)-evenShift(k-1,tuft);
-            float3 delta=restore?drawnShift(k,tuft)-drawnShift(k-1,tuft)-even:even;
-            float3 edge=clipEdge[k]+(restore?even:0)+t*delta;
-            float len=length(edge);
-            arc+=float2(len,len>0?dot(edge,delta)/len:0);
-        }
-        arc=WaveActiveSum(arc);
-        float error=arc.x-target;
-        if(!(error>ribbonWidth*.5&&arc.y>0))break;
-        float next=max(0.,t-error/arc.y);
-        if(!(next<t))break;
-        t=next;
-    }
-    return restore?float2(t,1-t):float2(0,t);
-}
-void trimAtClasp(uint guide,uint lane){
-    bool tuft=(passH&3)==1&&guide==crown.leader&&(configH.w&2)==0;
-    if(lane<=lockPin){
-        evenMain[lane]=balanceEdges(lane,false);
-        if(tuft)evenTuft[lane]=balanceEdges(lane,true);
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if(WaveActiveAnyTrue(lane==0)){
-        float2 body=fitExtraLength(false);
-        if(!lane)fitMain=body;
-        if(tuft){
-            float2 loose=fitExtraLength(true);
-            if(!lane)fitTuft=loose;
-        }
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if(lane>1&&lane<lockPin){
-        float3 main=fitMain.x*silhouette[lane]+fitMain.y*evenMain[lane]/wetScale(lane);
-        silhouette[lane]=f16tof32(f32tof16(main));
-        if(tuft)escape[lane]=f16tof32(f32tof16(fitTuft.x*escape[lane]+fitTuft.y*evenTuft[lane]));
-    }
-    GroupMemoryBarrierWithGroupSync();
-}
-float3 crownSlope(uint j,bool fly){
-    if(j>=lockPin)return 0;
-    uint a=j-uint(j!=0),b=min(j+1,HAIR_POINTS-1);
-    float3 d=fly?escape[b]-escape[a]:silhouette[b]-silhouette[a];
-    return d/(b-a);
-}
-// HairVS consumes just two uint4 loads per node. Store
-// local metre deltas and their per-edge derivatives beside half-float
-// lighting. World coordinates and the actual simulated state remain FP32.
-void crownProfile(uint at,uint4 incoming,uint4 energy,float3 shift,float3 slope){
-    drawList[at]=uint4(incoming.xyz|(f32tof16(shift)<<16),incoming.w);
-    drawList[at+1]=uint4(energy.xyz|(f32tof16(slope)<<16),energy.w);
-}
-void storeScalpLight(uint guide,uint j,float count,float3 centre,float2 section){
-    float3 p=centre+drawnShift(j,false);
+uint frameAt(uint i){return orderAt(drawCapacity())+i;}
+void storeScalpLight(uint guide,uint j,float count,float3 p,float2 section){
     float3 flux=0,moment=0;
     [loop]for(uint k=0;k<localLights;k++)addScalpLight(scalpLights[k],p,flux,moment);
     if(hasSun)addScalpLight(scalpSun,p,flux,moment);
     float total=flux.r+flux.g+flux.b;
     float direct=total>0?saturate(length(moment)/total):0;
     float3 l=unitH(moment,float3(0,1,0));
-    float transmission=count>0?sectionVisibility(guide,j,count,centre,l,section.x):1;
+    float transmission=count>0?sectionVisibility(guide,j,count,p,l,section.x):1;
     uint at=lightAt(guide*HAIR_POINTS+j);
     uint4 incoming=uint4(f32tof16(l),f32tof16(direct)|(f32tof16(transmission)<<16));
     uint4 energy=uint4(f32tof16(flux),f32tof16(section.x)|(f32tof16(section.y)<<16));
-    crownProfile(at,incoming,energy,silhouette[j],crownSlope(j,false));
-    if((passH&3)==1&&guide==crown.leader&&(configH.w&2)==0)
-        crownProfile(wispAt(guide*HAIR_POINTS+j),incoming,energy,escape[j],crownSlope(j,true));
+    drawList[at]=incoming;
+    drawList[at+1]=energy;
 }
 // One moving normal plane per solved node, shared by all its fibres
 // and both eyes. Reflect the previous transverse axis in the tangent
@@ -1880,7 +1716,7 @@ void storeScalpLight(uint guide,uint j,float count,float3 centre,float2 section)
 groupshared float3 pathT[64],pathU[64];
 void carryAxes(uint guide){
     RootH r=guidesH[guide];
-    float3 u=unitH(skinH[r.v.y].p-skinH[r.v.x].p,lockX);
+    float3 u=unitH(skinH[r.v.y].p-skinH[r.v.x].p,float3(1,0,0));
     float3 prev=liftNormal;
     [loop]for(uint k=0;k<HAIR_POINTS;k++){
         float3 t=pathT[k],bisector=unitH(prev+t,0);
@@ -1894,7 +1730,7 @@ groupshared uint selectedMask[2];
 groupshared uint selectedCount;
 [numthreads(64,1,1)]
 void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
-    uint3 slots=drawRange(guide);
+    uint4 slots=drawRange(guide);
     uint count=slots.x,inputBase=slots.y,outputBase=slots.z;
     uint index=guide*HAIR_POINTS+lane;
     float3 origin=storeH[guide*HAIR_POINTS].p;
@@ -1910,29 +1746,14 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         ribbonWidth=control.w;
         liftNormal=normalize(unpackH(storeH[index].contact));
         float3 departure=unitH(storeH[index+1].p-origin,liftNormal);
-        liftAlong=departure-dot(departure,liftNormal)*liftNormal;
-        HeadFrame h=headFrameH();
-        lockX=h.X;lockY=h.Y;lockZ=h.Z;
+        departureHalf=unitH(liftNormal+departure,0);
         float ds=guidesH[guide].drop*physicsH.x/(HAIR_POINTS-1);
         lockPin=clasp(guide,ds);
-        CrownLock group=crownLocks[guide];
-        crown=group;crownCenter=h.center;crownReach=headMapH[0].y;crownStep=ds;
-        float leaderStep=guidesH[group.leader].drop*physicsH.x/(HAIR_POINTS-1);
-        leaderPin=clasp(group.leader,leaderStep);
         if(lockPin<HAIR_POINTS){
-            crownPin=storeH[index+lockPin].p;
             float span=2*asfloat(guidesH[guide].guide);
             // Geometric mean of lock breadth and length. Clamp to the
             // actual distance to the root so it cannot move the follicle.
             lockSpan=min(float(lockPin),max(1.,sqrt((HAIR_POINTS-1)*span/ds)));
-            // The first segment belongs to the brush. A full arch needs
-            // one diameter to open, then the taper into the clasp. Use
-            // the fitted distance, without rounding up to a whole edge.
-            float room=clipPaths[clipStart(guide)].w-ds;
-            float space=saturate(room/(2*group.radius+lockSpan*ds));
-            // Increasing Bouffant restores more of the drawn arc.
-            float puff=float(passH>>6)/10.;
-            claspRoom=puff<=.5?2*puff*space:lerp(space,1.,2*puff-1);
             lockRatio=span>0?saturate(ribbonWidth*sqrt(float(count))/span):1;
         }
     }
@@ -1941,40 +1762,33 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     uint largest=asuint(reach);
     float3 firstOffset=0;
     for(uint k=lane;k<count;k+=64){
-        float3 offset=drawRootH(rootsH[inputBase+k])-origin;
+        float3 offset=drawRootH(orderedRoot(slots.w,inputBase+k))-origin;
         if(k==lane)firstOffset=offset;
         // A real skin attachment may be outside the physical disk at
         // node zero. Include it in projection bounds without moving it.
         largest=max(largest,asuint(length(offset)));
     }
     if(lane<HAIR_POINTS){
-        shapeCrown(guide,lane,index);
         uint before=uint(lane>0),after=uint(lane+1<HAIR_POINTS);
         pathT[lane]=unitH(storeH[index+after].p-storeH[index-before].p,liftNormal);
     }
-    bool captured=lockPin<HAIR_POINTS&&lockPin>2;
-    if(captured&&lane&&lane<=lockPin)clipEdge[lane]=storeH[index].p-storeH[index-1].p;
     uint radiusMax=WaveActiveMax(largest);
     if(WaveIsFirstLane())InterlockedMax(radiusBits,radiusMax);
     GroupMemoryBarrierWithGroupSync();
     if(!lane)carryAxes(guide);
     GroupMemoryBarrierWithGroupSync();
-    if(captured)trimAtClasp(guide,lane);
     if(lane<HAIR_POINTS){
         float3 p=storeH[index].p;
         float3 u=pathU[lane],v=cross(pathT[lane],u);
         drawList[frameAt(index)]=uint4(f32tof16(u)|(f32tof16(v)<<16),0);
-        storeScalpLight(guide,lane,float(count),p,clipSection(lane));
-        // Move the projection centre with each lock. Enlarging every
-        // guide's radius by the full lift would overdraw fine fibres at
-        // close range. Only lead guides have a second centre to bound.
-        float3 centre=p+drawnShift(lane,false);
+        float2 section=clipSection(lane);
+        storeScalpLight(guide,lane,float(count),p,section);
         float width=0,halfWidth=ribbonWidth*(1+gaugeStep)*.5;
-        for(uint eye=0;eye<uint(control.z);eye++){
-            width=max(width,boundH(centre,asfloat(radiusBits),halfWidth,eye));
-            if((passH&3)==1&&guide==crown.leader&&(configH.w&2)==0)
-                width=max(width,boundH(p+escape[lane],asfloat(radiusBits),halfWidth,eye));
-        }
+        // Tempête 2 adds a drift in the unit square to the unit disk.
+        float extent=(passH&7)==5?1+sqrt(2.):1.;
+        float radius=max(asfloat(radiusBits),reach*section.x*extent);
+        for(uint eye=0;eye<uint(control.z);eye++)
+            width=max(width,boundH(p,radius,halfWidth,eye));
         uint coverageMax=WaveActiveMax(asuint(width));
         if(WaveIsFirstLane())InterlockedMax(coverageBits,coverageMax);
     }
@@ -1983,15 +1797,15 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     // Use the larger eye projection and half a pixel (or half a
     // resolved hair width). Only the dry curl draw is subdivided.
     // Keep the root-to-brush edge and all original guide vertices.
-    if(!lane&&(passH&3)>=2&&(configH.w&2)==0){
+    if(!lane&&(passH&7)>=1&&(configH.w&2)==0){
         float pixels=reach*saturate(asfloat(coverageBits))/(ribbonWidth*(1+gaugeStep));
-        float turns=sqrt(2.*(fitSamples-1));
+        float turns=(passH&7)==1?sqrt(sqrt(float(fitSamples-1))):sqrt(2.*(fitSamples-1));
         uint steps=max(1u,uint(ceil(3.14159265*turns*sqrt(pixels)/(HAIR_POINTS-1))));
         InterlockedMax(drawList[0].x,2u*(2u+(HAIR_POINTS-2)*steps));
     }
     for(uint block=0;block<count;block+=64){
         uint j=block+lane;
-        DrawRootH item=rootsH[inputBase+min(j,count-1)];
+        DrawRootH item=orderedRoot(slots.w,inputBase+min(j,count-1));
         uint id=item.id;
         // The filtered rank extends at most to the diagonal of a pixel.
         // Keep the whole transition band for either eye, including tips.
@@ -2026,9 +1840,11 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             // One full turn, random material orientation. Smooth varies
             // within one follicle spacing, waves at the geometric mean
             // of spacing and radius, curls throughout the guide disk.
-            uint mode=passH&3;
+            uint mode=passH&7;
             float spacing=rsqrt(float(max(1u,population[guide].z)));
             float amount=mode==0?spacing:mode==1?sqrt(spacing):1;
+            // Save the eccentricity once per fibre for both eyes.
+            if(mode==5)amount=pow(rankH(id*id+countsH.w),sqrt(float(fitSamples-1)));
             float angle=6.28318530718*strand.turn;
             float3 spin=float3(cos(angle),sin(angle),amount);
             float radius=reach*sqrt(strand.amplitude);
@@ -2036,11 +1852,6 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             float rough=lerp(.71,.34,polished);
             uint at=visibleAt(dst);
             uint start=guide*HAIR_POINTS;
-            // A stable Halton subset of the leader leaves together.
-            // Fraction = guide radius / lock diameter. The phase is
-            // independent of both coverage rank and density selection.
-            if(mode==1&&guide==crown.leader&&(configH.w&2)==0&&
-               strand.phase.x<(1-crown.gather)*.5)start|=wispBit;
             drawList[at]=uint4(start,asuint(offset));
             drawList[at+1]=uint4(asuint(ribbonWidth),f32tof16(loft)|(f32tof16(spin)<<16));
             drawList[at+2]=uint4(id,asuint(fibreColour(id,item.dye)));
@@ -2193,12 +2004,12 @@ float3 scalpLighting(uint4 incoming,uint3 power,float3 t,float3 view,float3 tint
     float3 bounce=tint*max(0,survival-transmission);
     return finishH.w*(survival*fill+energy*direct*(transmission*response+bounce));
 }
-// Two continuous parabolic waves and their derivatives per edge.
-// Each component is periodic with matching slopes at the wrap.
+// Independent smooth sinusoids in a moving plane. No lock phase.
 float2 fibreWave(float2 phase,float2 rate,float u,out float2 slope){
-    float2 x=2*frac(phase+rate*u)-1;
-    slope=(8./(HAIR_POINTS-1))*rate*(1-2*abs(x));
-    return 4*x*(1-abs(x));
+    float2 wave,c;
+    sincos(6.28318530718*(phase+rate*u),wave,c);
+    slope=(6.28318530718/(HAIR_POINTS-1))*rate*c;
+    return wave;
 }
 float2 spinFibre(float2 v,float2 r){
     return float2(v.x*r.x-v.y*r.y,v.x*r.y+v.y*r.x);
@@ -2261,33 +2072,30 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     [branch]if(layerH==1)at=visible[orderAt(instance)].x;
     uint4 root=visible[at],colour=visible[at+2];
     uint4 shape=visible[at+1],detail=visible[at+3];
-    uint mode=passH&3;
-    bool curled=mode>=2&&(configH.w&2)==0;
+    uint mode=passH&7;
+    bool subdivide=mode>=1&&(configH.w&2)==0;
     uint sampleID=v/2,j=sampleID;
     float f=0;
-    if(curled&&sampleID){
+    if(subdivide&&sampleID){
         uint steps=(visible[0].x/2-2)/(HAIR_POINTS-2);
         j=1+(sampleID-1)/steps;
         f=float((sampleID-1)%steps)/steps;
     }
-    uint idx=(root.x&~wispBit)+j;
-    uint lit=(root.x&wispBit)!=0?wispAt(idx):lightAt(idx);
+    uint idx=root.x+j;
+    uint lit=lightAt(idx);
     uint4 incoming=visible[lit],energy=visible[lit+1];
     NodeH s=stateH[idx];
     uint before=uint(j>0),after=uint(j+1<HAIR_POINTS);
     NodeH next=stateH[idx+after];
     float3 axis=(next.p-stateH[idx-before].p)/(before+after);
-    float3 shift=f16tof32(incoming.xyz>>16),shiftSlope=f16tof32(energy.xyz>>16);
     float2 section=f16tof32(uint2(energy.w,energy.w>>16));
     float3 position=s.p;
     [branch]if(f>0){
         uint4 lightB=visible[lit+2],energyB=visible[lit+3];
         uint ahead=uint(j+2<HAIR_POINTS);
         float3 endSlope=(stateH[idx+1+ahead].p-s.p)/(1+ahead);
-        float3 startSlope=axis,startShift=shift,startShiftSlope=shiftSlope;
+        float3 startSlope=axis;
         position=alongGuide(s.p,next.p,startSlope,endSlope,f,axis);
-        shift=alongGuide(startShift,f16tof32(lightB.xyz>>16),startShiftSlope,
-                         f16tof32(energyB.xyz>>16),f,shiftSlope);
         section=lerp(section,f16tof32(uint2(energyB.w,energyB.w>>16)),f);
         // Interpolate the common lighting at the new material samples.
         incoming.xyz=f32tof16(lerp(f16tof32(incoming.xyz),f16tof32(lightB.xyz),f));
@@ -2309,19 +2117,54 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
         offset=loft;
         if(edge>1&&(configH.w&2)==0){
             float2 local,delta;
-            if(curled){
-                float2 velocity;
-                float2 orbit=curlOrbit(colour.x,u,lo.xy,hi.xy,hi.z,mode==3,velocity);
-                local=spinFibre(orbit,spin.xy)*lo.z;
-                delta=spinFibre(velocity,spin.xy)*lo.z;
-            }else{
+            if(mode<2){
                 float2 slope;
                 float2 wave=fibreWave(lo.xy,hi.xy,u,slope);
                 float2 axes=float2(1,rsqrt(1+hi.z));
                 float2 gain=axes*rsqrt(dot(axes,axes))*spin.z;
-                local=spinFibre(float2(1-spin.z,0)+gain*wave,spin.xy)*lo.z;
-                delta=spinFibre(gain*slope,spin.xy)*lo.z;
+                local=float2(1-spin.z,0)+gain*wave;
+                delta=gain*slope;
+            }else{
+                local=curlOrbit(colour.x,u,lo.xy,hi.xy,hi.z,mode>=3,delta);
+                if(mode>=4){
+                    // Independent long wave underneath intermittent curls.
+                    // Each fibre has its own bias and transition locations.
+                    float2 slope;
+                    float2 slow=hi.yx/sqrt(2.*sqrt(float(fitSamples-1)));
+                    float2 wave=fibreWave(lo.yx,slow,u,slope);
+                    float2 axes=float2(1,rsqrt(1+hi.z));
+                    axes*=rsqrt(dot(axes,axes));
+                    wave*=axes;slope*=axes;
+                    float track=slow.x*u+lo.x;
+                    uint knot=uint(track);
+                    float4 a=curlKnot(colour.x,2*knot+1);
+                    float4 b=curlKnot(colour.x,2*knot+3);
+                    float f0=frac(track),h=f0*f0*(3-2*f0);
+                    float dh=6*f0*(1-f0)*slow.x/(HAIR_POINTS-1);
+                    float bias=rankH(colour.x+countsH.w);
+                    float blend=(bias+lerp(a.x,b.x,h))*.5;
+                    float weight=smoothstep(0.,1.,blend);
+                    float dw=3*blend*(1-blend)*(b.x-a.x)*dh;
+                    delta=lerp(slope,delta,weight)+dw*(local-wave);
+                    local=lerp(wave,local,weight);
+                    if(mode==5){
+                        // Independent wandering centre. A continuous tail
+                        // of the distribution produces occasional outliers,
+                        // with no prescribed side, guide or escape path.
+                        float wild=spin.z;
+                        float2 drift=2*lerp(a.yz,b.yz,h)-1;
+                        float2 driftSlope=2*(b.yz-a.yz)*dh;
+                        float2 side=float2(-wave.y,wave.x);
+                        float2 sideSlope=float2(-slope.y,slope.x);
+                        float2 rotated=spinFibre(local,side);
+                        float2 rotationRate=spinFibre(delta,side)+spinFibre(local,sideSlope);
+                        local=lerp(local,rotated,wild)+wild*drift;
+                        delta=lerp(delta,rotationRate,wild)+wild*driftSlope;
+                    }
+                }
             }
+            local=spinFibre(local,spin.xy)*lo.z;
+            delta=spinFibre(delta,spin.xy)*lo.z;
             uint3 frame=visible[frameAt(idx)].xyz;
             float3 axisU=f16tof32(frame),axisV=f16tof32(frame>>16);
             [branch]if(f>0){
@@ -2340,8 +2183,6 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
         tangentDelta=tangentDelta*section.x+offset*section.y;
         offset*=section.x;
     }else tangentDelta=loft-offset;
-    offset+=shift;
-    tangentDelta+=shiftSlope;
     // Carry endpoint contact corrections continuously across the edge.
     float3 raw=offset;
     if(j&&s.contact!=0){

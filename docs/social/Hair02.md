@@ -11,7 +11,7 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 | Groupe | Lignes dans l’ordre du panneau |
 |---|---|
 | Coiffure | Attache, bouffant, relief, chaos |
-| Fibres | Densité, longueur par 5 cm, segment, diamètre |
+| Fibres | Densité, guides, longueur par 5 cm, segment, diamètre |
 | Aspect | Couleur, nuance, variation, motif, reflet, contraste |
 | Visage et voix | Bouche, sourcils, souffle |
 | Corps | Pose, limites articulaires |
@@ -21,7 +21,7 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 
 Les préférences de Hair02 se trouvent dans `%LOCALAPPDATA%\OASIS\Hair02\preferences.ini`. Elles sont enregistrées à chaque réglage explicite, sur un fil d’écriture séparé, avec remplacement du fichier et vidage de la dernière demande à la fermeture. Elles survivent aux compilations et aux changements de dossier du dépôt. Les valeurs absentes ou hors plage reprennent leur valeur initiale.
 
-Le profil conserve les 23 réglages et la ligne sélectionnée. Les clés `density7` et `chaos` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. Les autres préférences, dont l’attache, le bouffant et le relief, sont conservées. Les gestes et le brossage restent transitoires.
+Le profil conserve les 24 réglages et la ligne sélectionnée. Les clés `density7`, `guides` et `chaos` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. Les autres préférences, dont l’attache, le bouffant et le relief, sont conservées. Les gestes et le brossage restent transitoires.
 
 Back maintenu avec gauche, droite ou bas conserve les raccourcis vent, pluie et réinitialisation de la pose et des cheveux. Un raccourci conserve la ligne et la visibilité du menu.
 
@@ -154,31 +154,19 @@ La suite de Halton donne deux phases, deux fréquences, un rayon, une ellipticit
 
 Le nœud retenu par la barrette est celui de la simulation. La section dessinée se resserre vers le diamètre équivalent des fibres présentes, puis se rouvre par interpolation cubique. La distance de transition est la moyenne géométrique de la largeur et de la longueur du guide, limitée par la distance à la racine et résolue sur au moins une arête. Ces décalages précèdent les protections de peau, de tête et de sol. Aucune nouvelle attache physique.
 
-### Volume et ondulations des neuf attaches
+### Guides et chute libre
 
-Chaque coiffure, y compris Libre, utilise le dessin de Couronne2. Les préférences 7 et 8 chargent toutes deux Couronne. Les enregistrements suivants emploient la clé 7 pour ce choix unique. Les autres clés conservent leur sens.
+**Guides** règle le nombre de mèches simulées indépendamment. Les cinq crans suivent un rapport de √2, arrondi à l’entier le plus proche autour des 878 guides de référence. Ils donnent 439, 621, 878, 1 242 et 1 756 guides. Le changement garde les racines visibles de la densité choisie. Les guides conservés reprennent leur brossage. Un nouveau guide hérite de la direction du guide précédent le plus proche, transposée dans son repère de peau. Une réduction du nombre de guides peut perdre des détails locaux du brossage.
 
-Les groupes de mèches sont préparés pour chaque coiffure au chargement. La largeur de la pince de Couronne reste la référence d’échelle pour toutes. Les guides pris par une barrette sont déterminés par les attaches propres à la coiffure. Une mèche trop courte pour rejoindre la pince reste libre. Le relief dessiné au-delà du rayon de chaque guide ne crée aucun contact supplémentaire avec la main.
+Après une modification des implantations ou des attaches, `measure_hair02 art/social --bake-guides` régénère les cinq fichiers `Lara17.guides1` à `Lara17.guides5` et `Lara17.clips`. Ils contiennent les guides, les charges, les voisins, les correspondances pour les sept densités, les transferts entre crans et les trajets des attaches. Le chargement regroupe les indices des fibres par guide. Seul le cran actif est simulé. Plus de guides demandent plus de travail par image. Le coût GPU reste à mesurer en VR.
 
-Le regroupement prend pour point de départ les [courbes guides de Blender](https://docs.blender.org/manual/fr/latest/modeling/geometry_nodes/hair/guides/clump_hair_curves.html) et la [variation du regroupement le long des mèches de XGen](https://help.autodesk.com/view/MAYAUL/2026/ENU/?guid=GUID-809D1ADA-4D78-45E5-9900-9997089DFC3F). Les proportions suivantes sont des choix de dessin adaptés à Lara. Au chargement, le rayon R d’un groupe est la moyenne géométrique de la largeur de la barrette ajustée et du rayon maximal des guides. Chaque guide rejoint le meneur le plus proche à portée dans la même catégorie d’attache. Le produit scalaire des directions de départ réduit le regroupement quand la brosse sépare deux mèches.
-
-- Le dessus se soulève après le premier segment, jusqu’à R au sommet. Le relief décroît sur un diamètre de tête.
-- En Ondulé, une vague commune accompagne les ondulations individuelles. Sa longueur d’onde dérive de la longueur de référence du meneur et de la largeur de la barrette.
-- En Ondulé à sec, une fraction stable des fibres du meneur s’écarte en arc, puis revient avant la pince ou à la pointe. Sa proportion est le rapport entre le rayon maximal des guides et le diamètre du groupe.
-- Les mèches retenues se renflent avant la pince et convergent vers leur point réel de serrage. Un guide trop court pour atteindre la barrette garde sa liberté.
-- Le rapprochement vers le meneur ouvre des intervalles entre groupes. Il s’annule quand le brossage sépare les guides d’un diamètre de groupe.
-
-Avant chaque barrette, HairCull mesure la longueur du guide simulé et celle de la ligne centrale dessinée. Le premier segment appartient au brossage. Après lui, l’arc dispose de la distance mesurée sur le trajet vers la pince avant arrondi au segment. Il lui faut un diamètre de mèche pour s’ouvrir puis la longueur de la zone de serrage pour se refermer. À 50 % de bouffant, on conserve les deux tiers du surplus positif au prorata de la place disponible, jusqu’à concurrence de ces deux tiers. Pour un guide de 100 mm et un dessin de 130 mm, la cible est de 120 mm avec toute la place et de 110 mm avec la moitié. Le calcul est séparé pour les mèches rebelles. Il tient compte du regroupement sous la pluie.
-
-Inspiré du principe d’[espacement régulier à nombre de points constant](https://docs.blender.org/manual/sl/3.4/modeling/geometry_nodes/curve/resample_curve.html), le rééquilibrage local déplace un point vers le côté le plus long, au maximum de la moitié de la différence et dans la limite de l’allongement ajouté. La racine, le départ brossé, le point retenu et la suite libre restent fixes. Une interpolation entre les profils vise la longueur demandée par la méthode de Newton, avec le rayon de la fibre comme tolérance avant quantification. Le résultat porte sur les axes des mèches avant les corrections de contact individuelles. Le pas du solveur et les trois résolutions restent inchangés.
-
-HairCull et HairVS assurent le dessin des neuf attaches. Le calcul des formes et des tangentes est partagé par les deux yeux. Les décalages locaux, leurs dérivées, la direction lumineuse et son énergie sont stockés en demi-précision dans les mêmes deux blocs par point. Les positions physiques restent en simple précision. Les mèches rebelles ont leur propre profil de dessin et partagent l’éclairage du meneur. L’auto-ombrage reste estimé sur les guides simulés. La marge de mémoire pour ces profils est de 32 octets par guide et par point à la résolution maximale. Le coût GPU et la tenue de 72 Hz restent à vérifier en VR.
+Au départ, les segments libres suivent la pesanteur projetée sur la surface en cas de contact. La direction brossée et les points retenus par les accessoires restent des contraintes. Le dessin conserve le signe des décalages individuels autour du guide. Le profil commun qui soulevait les mèches et les rapprochait d’un guide voisin a été retiré.
 
 ### Forme et couverture indépendantes
 
-**Bouffant** augmente le volume dessiné entre le départ brossé et la pince. À 0 %, la mèche suit le guide. À 50 %, elle se gonfle en fonction de la place disponible. À 100 %, elle conserve deux tiers du surplus. L’ancien curseur Douceur est inversé à la lecture du profil. Libre ne comporte aucune pince.
+**Bouffant** écarte les fibres autour du guide entre le départ brossé et la pince. Cet effet s’annule aux deux extrémités et en mode Libre.
 
-**Relief** propose onze positions de 0 à 100 % par pas de 10 %. Le multiplicateur de soulèvement suit une progression géométrique de 1 à 2. L’ancien OFF correspond à 0 %, l’ancien ON à 50 % (√2). Les clés `puff` et `relief` conservent les crans choisis.
+**Relief** règle l’écartement transversal des fibres autour de leur guide sur onze positions de 0 à 100 %. Le facteur passe progressivement de 1 à 2. Les deux commandes laissent l’axe du guide à la position simulée.
 
 **Densité** sélectionne des cheveux entiers, de la peau jusqu’à la pointe de la coupe. Le nombre affiché précède la sélection des rubans selon leur largeur à l’écran.
 
@@ -192,13 +180,15 @@ HairCull et HairVS assurent le dessin des neuf attaches. Le calcul des formes et
 | Mode | Forme individuelle à sec |
 |---|---|
 | Lisse | Deux variations lentes de faible amplitude autour d’un décalage propre au cheveu |
-| Ondulé | Fréquences indépendantes sur les deux axes, excursion plus ample |
-| Frisé | Hélice elliptique autour de la tangente mobile, avec sens, pas, rayon et orientation propres à la fibre |
-| Tempête | Hélice dont le pas, le rayon, l’orientation de la section et le centre évoluent le long de la fibre |
+| Ondulé | Deux oscillations lentes et légères dans des directions perpendiculaires, avec des phases et fréquences propres à chaque cheveu |
+| Frisé | Hélice elliptique de sens, de pas, de rayon et d’orientation propres à chaque cheveu |
+| Frisé 2 | Ancien cran Tempête. Le pas, le rayon, l’orientation et le centre de l’hélice varient le long de la fibre |
+| Tempête | Mélange variable d’ondulations longues et de boucles, avec des transitions à des endroits différents sur chaque cheveu |
+| Tempête 2 | Même mélange avec des écarts et des rotations supplémentaires. Certaines fibres s’éloignent nettement de leur guide |
 
-À sec, les deux derniers profils font entre √37 et √74 tours de base sur la coupe, en reprenant le rapport √2 des fréquences. Les variations de Tempête sont interpolées entre des valeurs propres au cheveu et au tour. Elles ne dépendent ni du temps ni de l’œil. Les pointes ne reçoivent plus la vague plane du profil Ondulé.
+Les variations restent stables dans le temps et communes aux deux yeux. Les préférences qui sélectionnaient l’ancien cran Tempête retrouvent Frisé 2.
 
-Pour éviter les angles, HairCull utilise le rayon projeté le plus grand des deux yeux pour choisir une subdivision commune du dessin. Le critère vient de l’écart entre l’arc circulaire de référence et sa corde, estimé par Rθ²/8, avec une cible d’un demi-pixel ou d’un demi-diamètre visible si la fibre est résolue. Ce critère ne borne pas toutes les variations de Tempête. HairVS suit une [cubique d’Hermite](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.CubicHermiteSpline.html) entre les points physiques et évalue l’hélice à chaque échantillon. Le premier segment brossé reste entier. La passe de dessin traite davantage de sommets en gros plan, sans ajout de pas physique. Le coût GPU reste à vérifier.
+Pour éviter les angles, HairCull utilise le rayon projeté le plus grand des deux yeux pour choisir une subdivision commune du dessin. Le critère vient de l’écart entre l’arc circulaire de référence et sa corde, estimé par Rθ²/8, avec une cible d’un demi-pixel ou d’un demi-diamètre visible si la fibre est résolue. Ce critère ne borne pas toutes les variations de Tempête. HairVS suit une [cubique d’Hermite](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.CubicHermiteSpline.html) entre les points physiques et évalue la courbe individuelle à chaque échantillon. Le premier segment brossé reste entier. La passe de dessin traite davantage de sommets en gros plan, sans ajout de pas physique. Le coût GPU reste à vérifier.
 
 Queue et Queue Hte utilisent chacune un seul élastique. Son centre se trouve à l’arrière, à hauteur du haut des oreilles ou à mi-chemin entre ce repère et le sommet. Le diamètre intérieur dépend de la section cumulée des fibres et de la marge des guides. Les points d’attache répartis dans le disque conservent l’ordre des racines gauche-droite et nuque-sommet. La queue après l’élastique reste libre. Ces placements et le coût des variantes restent à évaluer en VR.
 
@@ -263,7 +253,7 @@ Sur la coupe de référence à 37 segments, le calcul CPU de Lara17 retient 191 
 
 ## Surface et densité
 
-La version de départ de team/hair02 est 1f2b9117. Le lanceur utilise Lara17.bin, Lara17.face, Lara17.rig et Lara17.roots. La surface capillaire est une estimation sur le vrai maillage. Lara17 ne comporte pas de masque biologique des follicules.
+La version de départ de team/hair02 est 1f2b9117. Le lanceur utilise Lara17.bin, Lara17.face, Lara17.rig, Lara17.roots, les cinq fichiers de guides et Lara17.clips. La surface capillaire est une estimation sur le vrai maillage. Lara17 ne comporte pas de masque biologique des follicules.
 
 HairScalp.h utilise les 112 sommets du dernier anneau extérieur de la coiffe sculptée, indices 3472 à 3583 du bloc 28226. Ce contour définit des hauteurs selon l'azimut. Le centre transversal est celui du modèle et l'origine en profondeur est à mi-chemin entre les deux tempes du contour. Le calcul découpe chaque triangle de peau selon les hauteurs interpolées à ses sommets. Il conserve la composante connectée au sommet de la tête. Il exclut ainsi 17 sommets internes et 1,44 cm² de faux cuir chevelu. La coiffe et les accessoires de tresse sont retirés du rendu.
 
@@ -283,17 +273,17 @@ Deux contrôles de plausibilité donnent une idée des différences humaines. Ch
 
 ## Densité de dessin et volume
 
-La séparation entre guides simulés et cheveux dessinés reprend le principe général de [Nalu, GPU Gems 2, chapitre 23](https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-23-hair-animation-and-rendering-nalu-demo). Ici, chaque implantation est liée au guide actif le plus proche, avec sa propre courbe dans le repère mobile de celui-ci. Les quatre régions historiques servent uniquement à reproduire les guides physiques et leurs charges. Le dessin utilise une répartition uniforme sur toute la surface. La partition historique des guides conserve leurs identifiants. Aucune séparation médiane ne commande le sens du peigne. Le rendu et le coût des sept crans restent à vérifier en VR.
+La séparation entre guides simulés et cheveux dessinés reprend le principe général de [Nalu, GPU Gems 2, chapitre 23](https://developer.nvidia.com/gpugems/gpugems2/part-iii-high-quality-rendering/chapter-23-hair-animation-and-rendering-nalu-demo). Ici, chaque implantation est liée au guide actif le plus proche, avec sa propre courbe dans le repère mobile de celui-ci. Les quatre régions historiques servent uniquement à reproduire les guides physiques et leurs charges. Le dessin utilise une répartition uniforme sur toute la surface. Le cran central conserve les identifiants de référence. Aucune séparation médiane ne commande le sens du peigne. Le rendu et le coût des sept crans restent à vérifier en VR.
 
 ## Paramètres et provenance
 
 | Calcul | Valeur ou règle | Justification et limite |
 |---|---|---|
 | Racines | Sept implantations relaxées indépendamment sur le cuir chevelu entier | Les minima sont vérifiés sur les coordonnées quantifiées. Chaque implantation est stable pour le cran choisi. |
-| Guides | 878 | Rayon limité à un demi-segment au repos, diamètre physique régional. Les sept densités partagent ces guides. Convergence visuelle et coût à mesurer. |
-| Discrétisation | Par défaut 38 points, 37 segments par guide, 33 364 points simulés | Même résolution longitudinale que tools/social/hair17.py et style17.py pour la coiffure de référence. Un groupe par guide. Les passes de boîtes GPU reprennent les 64 fils de DeformMain, sans limite sur la population. |
+| Guides | 439 à 1 756, centre à 878 | Les sept densités partagent le même choix de guides. |
+| Discrétisation | Par défaut 38 points, 37 segments par guide, 33 364 points simulés à 878 guides | Même résolution longitudinale que tools/social/hair17.py et style17.py pour la coiffure de référence. Un groupe par guide. Les passes de boîtes GPU reprennent les 64 fils de DeformMain, sans limite sur la population. |
 | Longueur libre | 38,73 à 55,78 cm en mode central | Distance verticale de chaque ancrage à la pointe de la tresse fournie. Cette approximation de longueur ne tient pas compte de son enroulement. Les variantes ajoutent ou retranchent la proportion de longueur comprise entre nuque et pointe, rapportée à la hauteur front-pointe. |
-| Pose initiale | Peigne vers l’arrière, puis chute derrière les épaules | Proposition artistique. Le rayon de courbure initial vient de la demi-largeur du cuir chevelu. Les repères sont issus de la peau animée. La courbe initiale ne sert jamais de collision ou de rappel élastique. |
+| Pose initiale | Chute sous la pesanteur, en suivant la peau aux contacts | Seuls les tronçons retenus utilisent les trajets calculés pour les attaches. |
 | Gravité, masse volumique et module | 9,81 m/s², 1 300 kg/m³ et 4 GPa | Même gravité que LaraPhysics.h. Ordres de grandeur du [modèle de Goldstein et coll.](https://arxiv.org/abs/1204.0371) pour des fibres humaines. La section circulaire est une approximation. |
 | [XPBD](https://mmacklin.com/xpbd.pdf) | Un pas fixe par image active à la fréquence de la session. Le nombre de balayages possibles suit la moitié du nombre de points, arrondie au supérieur, soit 19 par défaut. Chaque guide arrête les balayages lorsque tous ses points se déplacent d’au plus un rayon de fibre au cours du balayage. | Bloc tridiagonal de longueur par réduction cyclique parallèle et trois couleurs de flexion. Compliance déduite de EA et EI. |
 | Inertie | Le follicule suit le crâne. Le premier segment retient aussi la direction donnée par la brosse. | Intégration dans le monde, contacts inclus dans les balayages. La réparation d’un chevauchement ne crée pas de vitesse de rebond. |

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <numbers>
 #include <limits>
+#include "bake_guides.h"
 using namespace OASIS::Hair02;
 int main(int argc,char** argv){
     std::string dir=argc>1?argv[1]:"art/social";
@@ -57,6 +58,13 @@ int main(int argc,char** argv){
     }
     if(eyes!=2)return 8;
     hair.splitHead();
+    if(argc>2&&std::string(argv[2])=="--bake-guides"){
+        std::vector<Root> seeds;
+        hair.buildHead();
+        hair.populate(skin,0,dir+"/Lara17.roots",&seeds);
+        bakeGuides(hair,skin,seeds,dir+"/Lara17.bin");
+        return 0;
+    }
     auto cloud=hair.headPoints;
     hair.buildHead();
     if(hair.headMap.size()!=1+6*Scalp::headGrid*Scalp::headGrid)return 9;

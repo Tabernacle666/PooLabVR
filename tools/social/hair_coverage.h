@@ -5,7 +5,7 @@
 namespace OASIS::Hair02 {
 // Geometric coverage, independent of lighting and pixel filtering. Rebuild
 // the first dry, loose edge of the reset pose, before the contact solve.
-// shapeCrown leaves both of these nodes untouched. Later lengths are
+// The texture leaves both of these nodes untouched. Later lengths are
 // deliberately excluded so they can't hide a hole at the roots.
 inline void measureCoverage(const Scalp& hair,const std::vector<V>& skin,double pitch){
     auto dot=HairClips::dot;
@@ -16,7 +16,6 @@ inline void measureCoverage(const Scalp& hair,const std::vector<V>& skin,double 
     };
     struct Edge {V a,b;double radius;unsigned mode;};
     std::vector<Edge> edges;
-    double turn=norm(skin[hair.right]-skin[hair.left])*.5;
     unsigned level=0;
     for(unsigned i=0;i<hair.roots.size();++i){
         if(i==hair.rootStart(level+1))++level;
@@ -25,18 +24,13 @@ inline void measureCoverage(const Scalp& hair,const std::vector<V>& skin,double 
         auto guide=hair.guides[g];
         V origin=point(guide),a=skin[guide.v[0]];
         V n=unit(cross(skin[guide.v[1]]-a,skin[guide.v[2]]-a));
-        V comb=unit(n+hair.headZ),axis=unit({comb.x,0,comb.z});
-        double start=std::atan2(comb.y,std::hypot(comb.x,comb.z));
+        V down{0,-1,0},direction=down-n*std::min(0.,dot(n,down));
         double ds=guide.drop/(Scalp::pointsPerGuide-1);
-        double angle=start-ds/turn;
-        V step=axis*(turn*(std::sin(start)-std::sin(angle)));
-        step.y=turn*(std::cos(angle)-std::cos(start));
-        V along=unit(step);
-        along=along-n*dot(along,n);
+        V step=unit(norm(direction)>0?direction:skin[guide.v[1]]-a)*ds;
         V q=point(r),delta=q-origin;
-        V flat=delta-along*dot(delta,along);
-        flat=flat-n*dot(flat,n);
-        V loft=flat+n*std::sqrt(std::max(0.,dot(delta,delta)-dot(flat,flat)));
+        V bisector=unit(n+unit(step));
+        V flat=delta-n*dot(delta,n);
+        V loft=flat-bisector*(2*dot(flat,bisector));
         if(norm(loft)>hair.reach[g])loft=unit(loft)*hair.reach[g];
         edges.push_back({q,origin+step+loft,r.diameter*.5,level});
     }
