@@ -146,7 +146,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     region.p=points;region.ids=idx;
                     for(auto& sample:skin)region.joint.push_back(sample.joints.x);
                     if(group==0||group==2)
-                        hair->hair.addEarPatch(points,idx,[&](unsigned k){return skin[k].joints.x;});
+                        hair->hair.addHeadPatch(points,idx,[&](unsigned k){return skin[k].joints.x;});
                     // Feet and palms are mirrored. Retain one side in joint space.
                     if(group<2)for(unsigned k=0;k<nv;++k){
                         const auto& w=skin[k].weights;
@@ -223,6 +223,8 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     hair->hair.splitHead();
     hair->hair.buildHead();
     hair->clips.build(hair->hair);
+    hair->hair.clipSkin.clear();
+    hair->hair.clipSkin.shrink_to_fit();
     auto point=[](const Vec& v){return Hair02::V{v.x(),v.y(),v.z()};};
     hair->groom=groom.build([&](unsigned k){return point(anchors[0][k]);},point(lidCenter()));
     Hair02::model=std::move(hair);
@@ -323,8 +325,8 @@ struct Controls {
         };
         switch(page){
         case Page::Style:adjust(hairstyle,S::FitCount-1,true);break;
-        case Page::Softness:adjust(softness,S::steps);break;
-        case Page::Lift:toggle(extraLift);break;
+        case Page::Puff:adjust(puff,S::steps);break;
+        case Page::Lift:adjust(relief,S::steps);break;
         case Page::Chaos:adjust(chaos,S::Storm);break;
         case Page::Density:adjust(density,Scalp::levels-1);break;
         case Page::Length:{
@@ -583,7 +585,7 @@ struct Controls {
             unsigned level=Hair02::density.load();
             j["hair02"]={{"level",level},{"roots",h->hair.drawCount(level)},
                 {"chaos",Hair02::chaos.load()},
-                {"extraLift",Hair02::extraLift.load()},{"softness",Hair02::softness.load()},
+                {"relief",Hair02::relief.load()},{"puff",Hair02::puff.load()},
                 {"referenceMetres",h->hair.cut(Hair02::lengthMode.load())},
                 {"segments",Hair02::Scalp::grids[Hair02::resolution.load()]-1},
                 {"nominalMicrons",Hair02::Scalp::gauges[Hair02::gauge.load()]},

@@ -32,21 +32,45 @@ struct HairClips {
         }
         return inverse>0&&inverse<1?p*(1/inverse):p;
     }
-    static V surface(const Scalp& s,int side,double y,double z,double gap){
-        double x=s.headMap[0][1]+gap;
-        for(size_t i=1;i<s.headMap.size();i++){
-            auto h=s.headMap[i];
-            if(h[0]*side>0)x=std::min(x,(h[3]+gap-h[1]*y-h[2]*z)/(h[0]*side));
+    // Slide a sphere along the mounting axis until it touches the
+    // visible mesh. Its radius includes half the requested 0..1 mm gap.
+    // The first contact can lie on a face, an edge or a vertex.
+    static constexpr double maxGap=.001;
+    static V seat(const Scalp& s,V p,V axis,double radius){
+        const double r=radius+maxGap/2;
+        double high=-std::numeric_limits<double>::infinity();
+        auto sphere=[&](V delta,V direction){
+            double a=dot(direction,direction),b=dot(delta,direction);
+            double disc=b*b-a*(dot(delta,delta)-r*r);
+            return disc>=0&&a>0?(std::sqrt(disc)-b)/a:-std::numeric_limits<double>::infinity();
+        };
+        auto outside=[&](double a,double b,double c){
+            return std::min({a,b,c})>r||std::max({a,b,c})< -r;
+        };
+        for(const auto& f:s.clipSkin){
+            V a=f[0]-p,b=f[1]-p,c=f[2]-p;
+            if(outside(a.y,b.y,c.y)||(axis.x?outside(a.z,b.z,c.z):outside(a.x,b.x,c.x)))continue;
+            if(std::max({dot(a,axis),dot(b,axis),dot(c,axis)})+r<=high)continue;
+            V n=unit(cross(b-a,c-a));
+            double d=dot(axis,n);
+            if(d!=0){
+                double h=(dot(a,n)+std::copysign(r,d))/d;
+                V q=axis*h;
+                if(h>high&&dot(cross(b-a,q-a),n)>=0&&dot(cross(c-b,q-b),n)>=0&&
+                   dot(cross(a-c,q-c),n)>=0)high=h;
+            }
+            for(unsigned j=0;j<3;++j){
+                V delta=p-f[j],e=f[(j+1)%3]-f[j];
+                high=std::max(high,sphere(delta,axis));
+                double len=dot(e,e);
+                if(!len)continue;
+                double k=dot(delta,e)/len,m=dot(axis,e)/len;
+                double h=sphere(delta-e*k,axis-e*m);
+                if(h>high&&k+h*m>=0&&k+h*m<=1)high=h;
+            }
         }
-        return {side*std::max(0.,x),y,z};
-    }
-    static V rear(const Scalp& s,double x,double y,double gap){
-        double z=s.headMap[0][1]+gap;
-        for(size_t i=1;i<s.headMap.size();i++){
-            auto h=s.headMap[i];
-            if(h[2]>0)z=std::min(z,(h[3]+gap-h[0]*x-h[1]*y)/h[2]);
-        }
-        return {x,y,z};
+        if(!std::isfinite(high))throw std::runtime_error("Hair accessory misses visible head");
+        return p+axis*high;
     }
     // Settle the short captured span with the two endpoints kinematic.
     // Edge projections use inverse mass zero at the follicle and clasp.
@@ -140,15 +164,17 @@ struct HairClips {
     }
     // Same frame and pitch for the enamel rim and the brass centerline.
     template<class At>
-    void barrette(double span,double width,double gap,V axis,At at){
-        const unsigned steps=unsigned(std::ceil(span/gap));
+    void barrette(double span,double width,V axis,At at){
+        unsigned steps=unsigned(std::ceil(span/maxGap)),ends=unsigned(std::ceil(width/maxGap));
         std::vector<V> rail;
-        for(unsigned j=0;j<=steps;j++)rail.push_back(at(double(j)/steps,width/2));
-        for(unsigned j=steps+1;j-->0;)rail.push_back(at(double(j)/steps,-width/2));
+        for(unsigned j=0;j<steps;j++)rail.push_back(at(double(j)/steps,width/2,width/6));
+        for(unsigned j=0;j<ends;j++)rail.push_back(at(1,width*(.5-double(j)/ends),width/6));
+        for(unsigned j=0;j<steps;j++)rail.push_back(at(1-double(j)/steps,-width/2,width/6));
+        for(unsigned j=0;j<ends;j++)rail.push_back(at(0,width*(double(j)/ends-.5),width/6));
         rail.push_back(rail.front());
-        tube(rail,width/6,0,axis);
+        tube(rail,width/6,0,axis,true);
         rail.clear();
-        for(unsigned j=0;j<=steps;j++)rail.push_back(at(double(j)/steps,0));
+        for(unsigned j=0;j<=steps;j++)rail.push_back(at(double(j)/steps,0,width/8));
         tube(rail,width/8,1,axis);
     }
     void capture(const Scalp& s,unsigned style,unsigned g,V anchor,V route={}){
@@ -198,9 +224,10 @@ struct HairClips {
             V d=bar.b-bar.a;
             for(int side:{-1,1}){
                 if(style==Style::Asymmetric&&side>0)continue;
-                barrette(norm(d),bar.width,gap,{1,0,0},[&](double u,double shift){
+                V axis{double(side),0,0};
+                barrette(norm(d),bar.width,axis,[&](double u,double shift,double radius){
                     V p=bar.a+d*u+unit(V{0,-d.z,d.y})*shift;
-                    return surface(s,side,p.y,p.z,2*gap);
+                    return seat(s,p,axis,radius);
                 });
                 for(unsigned g=0;g<s.guides.size();g++){
                     V q=s.origins[g];
@@ -214,7 +241,7 @@ struct HairClips {
                        q.y<top-(top-low)*(35-5)/(83-5))continue;
                     double slot=std::clamp((q.y-low)/(top-low),0.,1.);
                     V p=bar.a+d*slot;
-                    capture(s,style,g,surface(s,side,p.y,p.z,gap));
+                    capture(s,style,g,seat(s,p,axis,bar.width/8));
                 }
             }
             range.count=unsigned(mesh.size())-range.first;
@@ -232,17 +259,19 @@ struct HairClips {
             bool pony=style==Style::Pony||style==Style::HighPony;
             V center{};
             if(pony){
-                center=rear(s,0,y,span);
+                center={0,y,0};
                 std::vector<V> band;
-                for(unsigned j=0;j<Scalp::ring;j++){
-                    double a=j*2*std::numbers::pi/Scalp::ring;
-                    band.push_back(center+V{std::cos(a),std::sin(a),0}*((span+width)/2));
+                unsigned steps=unsigned(std::ceil(std::numbers::pi*(span+width)/maxGap));
+                for(unsigned j=0;j<steps;j++){
+                    double a=j*2*std::numbers::pi/steps;
+                    V p=center+V{std::cos(a),std::sin(a),0}*((span+width)/2);
+                    band.push_back(seat(s,p,{0,0,1},width/2));
                 }
                 band.push_back(band.front());
                 tube(band,width/2,2,{0,0,1},true);
             }else{
-                barrette(span,width,gap,{0,0,1},[&](double u,double shift){
-                    return rear(s,(u-.5)*span,y+shift,2*gap);
+                barrette(span,width,{0,0,1},[&](double u,double shift,double radius){
+                    return seat(s,{(u-.5)*span,y+shift,0},{0,0,1},radius);
                 });
             }
             range.count=unsigned(mesh.size())-range.first;
@@ -261,8 +290,8 @@ struct HairClips {
                     // Preserve lateral and vertical ordering through the tie.
                     double row=(q.y-y)/(q.y>=y?top-y:y-nape);
                     V section{rank*std::sqrt(1-row*row/2),row*std::sqrt(1-rank*rank/2),0};
-                    anchor=center+section*(span/2-gap);
-                }else anchor=rear(s,rank*span/2,y,gap);
+                    anchor=seat(s,center+section*(span/2-gap),{0,0,1},width/2);
+                }else anchor=seat(s,{rank*span/2,y,0},{0,0,1},width/8);
                 V route{};
                 if(q.z<ear.z){
                     // A temple root sweeps around the side, a medial root

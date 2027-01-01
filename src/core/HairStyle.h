@@ -21,6 +21,5 @@ struct HairStyle {
     // A tenth per click, centre is the original distance-dependent trim.
     static constexpr unsigned steps=10;
 };
-inline std::atomic_uint chaos{HairStyle::Smooth},softness{HairStyle::steps/2};
-inline std::atomic_bool extraLift{false};
+inline std::atomic_uint chaos{HairStyle::Smooth},puff{HairStyle::steps/2},relief{0};
 }

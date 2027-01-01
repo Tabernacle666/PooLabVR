@@ -96,8 +96,9 @@ public:
         const int clip=get("clip",1,0,13);
         hairstyle=HairStyle::fromKey(clip);
         chaos=get("chaos",HairStyle::Smooth,0,HairStyle::Storm);
-        extraLift=get("lift",clip==11,0,1)!=0;
-        softness=get("softness",HairStyle::steps/2,0,HairStyle::steps);
+        constexpr int steps=HairStyle::steps;
+        relief=get("relief",get("lift",clip==11,0,1)*steps/2,0,steps);
+        puff=get("puff",steps-get("softness",steps/2,0,steps),0,steps);
         // The separate lock wave row was removed before Relief.
         int oldRow=get("row",0,0,int(Page::Count));
         int initial=oldRow==2?int(Page::Chaos):oldRow-int(oldRow>2);
@@ -123,8 +124,8 @@ public:
         using namespace OASIS::Hair02;
         auto light=candleSettings.load();
         Values next{
-            {"chaos",int(chaos.load())},{"lift",extraLift.load()},
-            {"softness",int(softness.load())},{"panelRow",int(row)},{"candles",light.mode},{"light",light.level},
+            {"chaos",int(chaos.load())},{"relief",int(relief.load())},
+            {"puff",int(puff.load())},{"panelRow",int(row)},{"candles",light.mode},{"light",light.level},
             {"length",lengthMode.load()},{"density7",int(density.load())},{"clip",HairStyle::choices[hairstyle.load()].key},
             {"grid",int(resolution.load())},{"calibre",int(gauge.load())},
             {"colour",int(colour.hue.load())},{"shade",int(colour.shade.load())},

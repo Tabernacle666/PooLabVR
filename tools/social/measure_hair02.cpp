@@ -51,7 +51,7 @@ int main(int argc,char** argv){
                     (eye?hair.eyePoints:hair.headPoints).push_back(p);
             }
             if((group==0||group==2)&&rgb==0x5679b8u)
-                hair.addEarPatch(points,indices,[&](unsigned i){return primary[i];});
+                hair.addHeadPatch(points,indices,[&](unsigned i){return primary[i];});
             int poses[]={1,9,21,1};f.ignore((poses[group&3]-1)*v*9);
         }
     }

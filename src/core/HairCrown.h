@@ -15,7 +15,7 @@ inline std::vector<CrownLock> crownLocks(const Scalp& s,const HairClips& clips){
     std::vector<CrownLock> result(HairStyle::FitCount*s.guides.size());
     // Keep the same lock scale across all styles, including loose hair.
     // Use the crown barrette's actual width, including its rim, and the
-    // radius used to stand it off the head. Their geometric mean is the
+    // physical guide radius. Their geometric mean is the
     // grouping radius, between the scale of a guide and the whole clasp.
     const auto& bar=clips.ranges[HairStyle::Crown];
     double span=0,top=s.earMax.y;

@@ -76,6 +76,8 @@ struct Scalp {
     static constexpr unsigned headGrid=ring/4+1;
     using Plane=std::array<float,4>;
     std::vector<V> headPoints,eyePoints,earPoints;
+    // Visible head triangles before the convex fit drops the ears.
+    std::vector<std::array<V,3>> clipSkin;
     // Lara17's two pairs of pinch channels (tools/social/export.py).
     // Include triangles meeting each patch, so the attachment is covered too.
     // Existing Lara17 pinch travel in metres, also used by Controls.
@@ -84,8 +86,11 @@ struct Scalp {
         return channel==38||channel==39||channel==43||channel==44;
     }
     template<class Channel>
-    void addEarPatch(const std::vector<V>& p,const std::vector<uint16_t>& ids,Channel channel){
+    void addHeadPatch(const std::vector<V>& p,const std::vector<uint16_t>& ids,Channel channel){
         for(size_t i=0;i<ids.size();i+=3){
+            auto head=[](unsigned c){return c==3||pinna(c);};
+            if(head(channel(ids[i]))||head(channel(ids[i+1]))||head(channel(ids[i+2])))
+                clipSkin.push_back({p[ids[i]],p[ids[i+1]],p[ids[i+2]]});
             if(!pinna(channel(ids[i]))&&!pinna(channel(ids[i+1]))&&!pinna(channel(ids[i+2])))continue;
             for(unsigned j=0;j<3;j++)earPoints.push_back(p[ids[i+j]]);
         }
@@ -95,11 +100,15 @@ struct Scalp {
     V earMin{},earMax{};
     void splitHead(){
         if(earPoints.empty()||eyePoints.empty())throw std::runtime_error("Missing Lara17 ear or eye geometry");
-        auto local=[this](V p){
-            auto dot=[](V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+        auto dot=[](V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+        auto local=[this,dot](V p){
             V d=p-headCenter;
             return V{std::abs(dot(d,headX)),dot(d,headY),dot(d,headZ)};
         };
+        for(auto& tri:clipSkin)for(V& p:tri){
+            V d=p-headCenter;
+            p={dot(d,headX),dot(d,headY),dot(d,headZ)};
+        }
         earMin=earMax=local(earPoints.front());
         for(auto v:earPoints){
             V p=local(v);

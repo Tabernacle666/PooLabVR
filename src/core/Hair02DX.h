@@ -551,8 +551,8 @@ struct Hair02DX {
         unsigned selected=restart||dt>0?Hair02::hairstyle.load():fittedStyle;
         // Both eyes and HairCull share a single shape selection. Changing
         // the drawing profile cannot reset a brush stroke or refit a clip.
-        drawVariant=Hair02::chaos.load()|(unsigned(Hair02::extraLift.load())<<2)
-                    |(Hair02::softness.load()<<3);
+        static_assert(Hair02::HairStyle::steps==10);
+        drawVariant=Hair02::chaos.load()|(Hair02::relief.load()<<2)|(Hair02::puff.load()<<6);
         unsigned before=grid;
         if(dt>0||restart)grid=Hair02::resolution.load();
         data.groom={selected,unsigned(selected!=fittedStyle||restart),

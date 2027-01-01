@@ -10,7 +10,7 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 
 | Groupe | Lignes dans l’ordre du panneau |
 |---|---|
-| Coiffure | Attache, douceur, relief, chaos |
+| Coiffure | Attache, bouffant, relief, chaos |
 | Fibres | Densité, longueur par 5 cm, segment, diamètre |
 | Aspect | Couleur, nuance, variation, motif, reflet, contraste |
 | Visage et voix | Bouche, sourcils, souffle |
@@ -21,7 +21,7 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 
 Les préférences de Hair02 se trouvent dans `%LOCALAPPDATA%\OASIS\Hair02\preferences.ini`. Elles sont enregistrées à chaque réglage explicite, sur un fil d’écriture séparé, avec remplacement du fichier et vidage de la dernière demande à la fermeture. Elles survivent aux compilations et aux changements de dossier du dépôt. Les valeurs absentes ou hors plage reprennent leur valeur initiale.
 
-Le profil conserve les 23 réglages et la ligne sélectionnée. Les clés `density7` et `chaos` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. Les autres préférences, dont l’attache, la douceur et le relief, sont conservées. Les gestes et le brossage restent transitoires.
+Le profil conserve les 23 réglages et la ligne sélectionnée. Les clés `density7` et `chaos` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. Les autres préférences, dont l’attache, le bouffant et le relief, sont conservées. Les gestes et le brossage restent transitoires.
 
 Back maintenu avec gauche, droite ou bas conserve les raccourcis vent, pluie et réinitialisation de la pose et des cheveux. Un raccourci conserve la ligne et la visibilité du menu.
 
@@ -160,15 +160,15 @@ Chaque coiffure, y compris Libre, utilise le dessin de Couronne2. Les préféren
 
 Les groupes de mèches sont préparés pour chaque coiffure au chargement. La largeur de la pince de Couronne reste la référence d’échelle pour toutes. Les guides pris par une barrette sont déterminés par les attaches propres à la coiffure. Une mèche trop courte pour rejoindre la pince reste libre. Le relief dessiné au-delà du rayon de chaque guide ne crée aucun contact supplémentaire avec la main.
 
-Le regroupement prend pour point de départ les [courbes guides de Blender](https://docs.blender.org/manual/fr/latest/modeling/geometry_nodes/hair/guides/clump_hair_curves.html) et la [variation du regroupement le long des mèches de XGen](https://help.autodesk.com/view/MAYAUL/2026/ENU/?guid=GUID-809D1ADA-4D78-45E5-9900-9997089DFC3F). Les proportions suivantes sont des choix de dessin adaptés à Lara. Au chargement, le rayon R d’un groupe est la moyenne géométrique de la largeur de la barrette ajustée et de son écart au crâne. Chaque guide rejoint le meneur le plus proche à portée dans la même catégorie d’attache. Le produit scalaire des directions de départ réduit le regroupement quand la brosse sépare deux mèches.
+Le regroupement prend pour point de départ les [courbes guides de Blender](https://docs.blender.org/manual/fr/latest/modeling/geometry_nodes/hair/guides/clump_hair_curves.html) et la [variation du regroupement le long des mèches de XGen](https://help.autodesk.com/view/MAYAUL/2026/ENU/?guid=GUID-809D1ADA-4D78-45E5-9900-9997089DFC3F). Les proportions suivantes sont des choix de dessin adaptés à Lara. Au chargement, le rayon R d’un groupe est la moyenne géométrique de la largeur de la barrette ajustée et du rayon maximal des guides. Chaque guide rejoint le meneur le plus proche à portée dans la même catégorie d’attache. Le produit scalaire des directions de départ réduit le regroupement quand la brosse sépare deux mèches.
 
 - Le dessus se soulève après le premier segment, jusqu’à R au sommet. Le relief décroît sur un diamètre de tête.
-- À partir d’Ondulé, une vague commune accompagne les ondulations individuelles. Sa longueur d’onde dérive de la longueur de référence du meneur et de la largeur de la barrette.
-- Une fraction stable des fibres du meneur s’écarte en arc, puis revient avant la pince ou à la pointe. Sa proportion est le rapport entre l’écart de la pince au crâne et le diamètre du groupe. La pluie et le mode Lisse désactivent ces arcs.
+- En Ondulé, une vague commune accompagne les ondulations individuelles. Sa longueur d’onde dérive de la longueur de référence du meneur et de la largeur de la barrette.
+- En Ondulé à sec, une fraction stable des fibres du meneur s’écarte en arc, puis revient avant la pince ou à la pointe. Sa proportion est le rapport entre le rayon maximal des guides et le diamètre du groupe.
 - Les mèches retenues se renflent avant la pince et convergent vers leur point réel de serrage. Un guide trop court pour atteindre la barrette garde sa liberté.
 - Le rapprochement vers le meneur ouvre des intervalles entre groupes. Il s’annule quand le brossage sépare les guides d’un diamètre de groupe.
 
-Avant chaque barrette, HairCull mesure la longueur du guide simulé et celle de la ligne centrale dessinée. Le premier segment appartient au brossage. Après lui, l’arc dispose de la distance mesurée sur le trajet vers la pince avant arrondi au segment. Il lui faut un diamètre de mèche pour s’ouvrir puis la longueur de la zone de serrage pour se refermer. À 50 % de douceur, on conserve les deux tiers du surplus positif au prorata de la place disponible, jusqu’à concurrence de ces deux tiers. Pour un guide de 100 mm et un dessin de 130 mm, la cible est de 120 mm avec toute la place et de 110 mm avec la moitié. Le calcul est séparé pour les mèches rebelles. Il tient compte du regroupement sous la pluie.
+Avant chaque barrette, HairCull mesure la longueur du guide simulé et celle de la ligne centrale dessinée. Le premier segment appartient au brossage. Après lui, l’arc dispose de la distance mesurée sur le trajet vers la pince avant arrondi au segment. Il lui faut un diamètre de mèche pour s’ouvrir puis la longueur de la zone de serrage pour se refermer. À 50 % de bouffant, on conserve les deux tiers du surplus positif au prorata de la place disponible, jusqu’à concurrence de ces deux tiers. Pour un guide de 100 mm et un dessin de 130 mm, la cible est de 120 mm avec toute la place et de 110 mm avec la moitié. Le calcul est séparé pour les mèches rebelles. Il tient compte du regroupement sous la pluie.
 
 Inspiré du principe d’[espacement régulier à nombre de points constant](https://docs.blender.org/manual/sl/3.4/modeling/geometry_nodes/curve/resample_curve.html), le rééquilibrage local déplace un point vers le côté le plus long, au maximum de la moitié de la différence et dans la limite de l’allongement ajouté. La racine, le départ brossé, le point retenu et la suite libre restent fixes. Une interpolation entre les profils vise la longueur demandée par la méthode de Newton, avec le rayon de la fibre comme tolérance avant quantification. Le résultat porte sur les axes des mèches avant les corrections de contact individuelles. Le pas du solveur et les trois résolutions restent inchangés.
 
@@ -176,7 +176,9 @@ HairCull et HairVS assurent le dessin des neuf attaches. Le calcul des formes et
 
 ### Forme et couverture indépendantes
 
-**Douceur** règle uniquement le surplus dessiné entre racine et pince. À 0 %, on garde deux tiers de ce surplus quelle que soit la distance. À 50 %, on retrouve la correction selon la proximité. À 100 %, on vise la longueur du guide. Les crans intermédiaires interpolent ces cibles. Libre ne comporte aucune pince.
+**Bouffant** augmente le volume dessiné entre le départ brossé et la pince. À 0 %, la mèche suit le guide. À 50 %, elle se gonfle en fonction de la place disponible. À 100 %, elle conserve deux tiers du surplus. L’ancien curseur Douceur est inversé à la lecture du profil. Libre ne comporte aucune pince.
+
+**Relief** propose onze positions de 0 à 100 % par pas de 10 %. Le multiplicateur de soulèvement suit une progression géométrique de 1 à 2. L’ancien OFF correspond à 0 %, l’ancien ON à 50 % (√2). Les clés `puff` et `relief` conservent les crans choisis.
 
 **Densité** sélectionne des cheveux entiers, de la peau jusqu’à la pointe de la coupe. Le nombre affiché précède la sélection des rubans selon leur largeur à l’écran.
 
@@ -191,10 +193,12 @@ HairCull et HairVS assurent le dessin des neuf attaches. Le calcul des formes et
 |---|---|
 | Lisse | Deux variations lentes de faible amplitude autour d’un décalage propre au cheveu |
 | Ondulé | Fréquences indépendantes sur les deux axes, excursion plus ample |
-| Frisé | Quart de tour de déphasage entre les axes, pas, sens et section elliptique propres à la fibre |
-| Tempête | Superposition d’une seconde onde déphasée sur les deux axes de la boucle |
+| Frisé | Hélice elliptique autour de la tangente mobile, avec sens, pas, rayon et orientation propres à la fibre |
+| Tempête | Hélice dont le pas, le rayon, l’orientation de la section et le centre évoluent le long de la fibre |
 
-L’échelle de fréquence de référence est la racine carrée du nombre de segments d’origine. Lisse part d’un cycle sur la coupe, Ondulé de la moyenne géométrique entre un cycle et la référence, Frisé et Tempête de la référence. Le second mouvement de Tempête utilise le facteur √2 déjà utilisé pour les vagues, avec une amplitude inversement proportionnelle à sa fréquence. Les amplitudes individuelles restent dans le rayon physique du guide. **Relief** conserve son réglage séparé.
+À sec, les deux derniers profils font entre √37 et √74 tours de base sur la coupe, en reprenant le rapport √2 des fréquences. Les variations de Tempête sont interpolées entre des valeurs propres au cheveu et au tour. Elles ne dépendent ni du temps ni de l’œil. Les pointes ne reçoivent plus la vague plane du profil Ondulé.
+
+Pour éviter les angles, HairCull utilise le rayon projeté le plus grand des deux yeux pour choisir une subdivision commune du dessin. Le critère vient de l’écart entre l’arc circulaire de référence et sa corde, estimé par Rθ²/8, avec une cible d’un demi-pixel ou d’un demi-diamètre visible si la fibre est résolue. Ce critère ne borne pas toutes les variations de Tempête. HairVS suit une [cubique d’Hermite](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.CubicHermiteSpline.html) entre les points physiques et évalue l’hélice à chaque échantillon. Le premier segment brossé reste entier. La passe de dessin traite davantage de sommets en gros plan, sans ajout de pas physique. Le coût GPU reste à vérifier.
 
 Queue et Queue Hte utilisent chacune un seul élastique. Son centre se trouve à l’arrière, à hauteur du haut des oreilles ou à mi-chemin entre ce repère et le sommet. Le diamètre intérieur dépend de la section cumulée des fibres et de la marge des guides. Les points d’attache répartis dans le disque conservent l’ordre des racines gauche-droite et nuque-sommet. La queue après l’élastique reste libre. Ces placements et le coût des variantes restent à évaluer en VR.
 
@@ -222,7 +226,24 @@ Le calibre nominal de 80 µm conserve les diamètres régionaux d’origine. Les
 
 ## Attaches de coiffure
 
-Les deux [barrettes obliques](https://i.pinimg.com/736x/da/fe/a0/dafea0ee8d6a3a2f294cfa2cdcc1080c.jpg) reprennent la position de la barrette visible et son reflet de l’autre côté, qui est une hypothèse. Le tracé est recalé sur le sommet et le centre de l’oreille. La profondeur s’appuie sur les plans crâniens de Lara. La marge correspond au rayon maximal d’un faisceau. La monture et les couleurs sont une interprétation de la photo.
+Les deux [barrettes obliques](https://i.pinimg.com/736x/da/fe/a0/dafea0ee8d6a3a2f294cfa2cdcc1080c.jpg) reprennent la position de la barrette visible et son reflet de l’autre côté, qui est une hypothèse. Le tracé est recalé sur le sommet et le centre de l’oreille. La profondeur suit les triangles visibles de la tête. La monture et les couleurs sont une interprétation de la photo.
+
+Chaque section de monture est ajustée au chargement. On cherche le premier contact avec la peau en déplaçant une sphère du rayon du tube augmenté de 0,5 mm, au milieu de la plage demandée de 0 à 1 mm. Le calcul inclut les faces, les arêtes et les sommets. Le bord, la tige centrale et le pourtour de l’élastique suivent chacun la peau. Le diamètre de la queue n’intervient plus dans le recul de l’élastique.
+
+Écarts mesurés en millimètres sur Lara17 au repos. Pour chaque section et à mi-chemin entre sections, on retient la plus petite distance des points du pourtour aux triangles de peau visibles. La limite de 1 mm concerne la face intérieure. La monture suit le repère animé de la tête. Les mesures ne couvrent pas les déformations en mouvement.
+
+| Coiffure | Maximum avant | Minimum après | Maximum après |
+|---|---:|---:|---:|
+| Classique | 14,018 | 0,483 | 0,535 |
+| Romance | 14,189 | 0,490 | 0,527 |
+| Écolière | 14,339 | 0,493 | 0,509 |
+| Asymétrie | 14,870 | 0,488 | 0,505 |
+| Demi-queue | 14,150 | 0,472 | 0,520 |
+| Couronne | 14,160 | 0,483 | 0,523 |
+| Queue | 45,151 | 0,480 | 0,532 |
+| Queue haute | 52,467 | 0,481 | 0,526 |
+
+Au changement d’attache, la longueur libre est translatée avec le nouveau point de serrage en gardant sa courbure. Lors de l’initialisation, elle descend dans le sens de la gravité. Le quart de cercle de sortie, la poussée initiale vers l’arrière et les décalages de groupe après la pince ont été retirés. Les guides trop courts ou à moins d’un segment de leur attache restent libres. Sur la coupe de référence, la demi-queue retient 563 guides, chacune des deux queues en retient 867 sur 878.
 
 Le choix enregistré prime toujours. Sans choix, la classique est active. Les valeurs historiques `clip=0` et `clip=1` restent libre et classique. La valeur 2 de l’ancienne coupe cyberpunk continue d’ouvrir la classique. Les cinq choix supplémentaires utilisent 3 à 7. Les queues de cheval utilisent 12 et 13.
 
