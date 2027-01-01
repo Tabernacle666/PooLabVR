@@ -1,4 +1,5 @@
 #include "../../src/core/HairClips.h"
+#include "hair_coverage.h"
 #include <iostream>
 #include <fstream>
 #include <iomanip>
@@ -74,6 +75,10 @@ int main(int argc,char** argv){
     std::cout<<cloud.size()<<" head samples, "<<hair.headMap.size()-1<<" planes, max outside "<<outside<<" m\n";
     if(outside>std::numeric_limits<float>::epsilon()*hair.headMap[0][1])return 11;
     hair.populate(skin,0);
+    if(argc>2&&std::string(argv[2])=="--coverage"){
+        measureCoverage(hair,skin,Scalp::gauges[Scalp::normalGauge]*1e-6/2);
+        return 0;
+    }
     if(argc>2&&std::string(argv[2])=="--clips"){
         HairClips clips;clips.build(hair);
         for(unsigned i=HairStyle::Classic;i<HairStyle::FitCount;i++){

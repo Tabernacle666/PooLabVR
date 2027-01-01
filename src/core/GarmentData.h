@@ -104,21 +104,28 @@ inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
         for(auto other:scalp.adjacent[i])counts.push_back({other,0,0,0});
     }
     // Append a drawing-only directory after all physical neighbourhoods.
-    // Per guide a header holds edge/all counts followed by source slots
-    // and barycentric coordinates. The edge cohort is a prefix.
+    // Per guide a header holds four prefix counts followed by source slots
+    // and barycentric coordinates. LONG includes the short cohort.
     for(unsigned g=0;g<cursor.size();++g){
         unsigned at=unsigned(counts.size());
         counts[base+g][3]=at;
         counts.push_back({});
-        for(unsigned group:{HairStyle::Part,HairStyle::ScalpCover}){
+        // x edge, y all first-layer sites, z both short layers,
+        // w all sites. Long promotes the second layer to full length.
+        unsigned prefix=0;
+        auto append=[&](unsigned layer,unsigned group){
             for(unsigned k=0;k<capacity[g];++k){
                 unsigned slot=unsigned(cursor.size())+cursor[g][3]+k;
-                const auto& extra=scalp.infill[counts[slot][0]];
+                const auto& extra=scalp.infill[layer][counts[slot][0]];
                 if(extra.group!=group)continue;
                 counts.push_back({slot,std::bit_cast<unsigned>(extra.u),std::bit_cast<unsigned>(extra.w),0});
             }
-            counts[at][group-1]=unsigned(counts.size())-at-1;
-        }
+            counts[at][prefix++]=unsigned(counts.size())-at-1;
+        };
+        append(0,HairStyle::Part);
+        append(0,HairStyle::ScalpCover);
+        append(1,HairStyle::ScalpCover);
+        append(1,HairStyle::Full);
     }
     return counts;
 }

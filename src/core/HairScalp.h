@@ -37,10 +37,12 @@ struct Scalp {
     // Drawing-only, same skin triangle as its source. Zero means that
     // this triangle had no distinct candidate inside the guide envelope.
     struct Infill {float u,w; unsigned group;};
-    std::vector<Infill> infill;
-    unsigned edgeCount=0,infillCount=0;
+    // Two additive cohorts per source. Long keeps the scalp layer.
+    static constexpr unsigned drawLayers=3; // original, scalp, length
+    std::array<std::vector<Infill>,drawLayers-1> infill;
+    std::array<unsigned,HairStyle::Full+1> additional{};
     unsigned drawCount(unsigned level,unsigned cover)const{
-        return drawCount(level)+(cover==HairStyle::None?0:cover==HairStyle::Part?edgeCount:infillCount);
+        return drawCount(level)+additional[cover];
     }
     unsigned sparse=0;
     unsigned drawCount(unsigned level)const{
@@ -353,38 +355,43 @@ struct Scalp {
         // Bound the search to the guide, including earlier infill points.
         std::vector<std::vector<V>> occupied(guides.size());
         for(auto& r:roots)occupied[r.guide&0x1fffffffu].push_back(position(r));
-        infill.resize(roots.size());
-        for(unsigned i=0;i<roots.size();++i){
-            auto r=roots[i];
-            unsigned g=r.guide&0x1fffffffu;
-            const auto& t=*cells[i];
-            double u=std::sqrt(radical(unsigned(roots.size())+i+1,2));
-            double w=radical(unsigned(roots.size())+i+1,3);
-            V weights{1-u,u*(1-w),u*w},best{};
-            double room=0;
-            auto square=[](V d){return d.x*d.x+d.y*d.y+d.z*d.z;};
-            for(unsigned k=0;k<3;++k){
-                V b=t.a*weights.x+t.b*weights.y+t.c*weights.z;
-                weights={weights.y,weights.z,weights.x};
-                r.u=float(b.y);r.w=float(b.z);
-                V q=position(r);
-                if((q.x<part)!=(centers[g].x<part)||norm(q-centers[g])>reach[g])continue;
-                double nearest=std::numeric_limits<double>::max();
-                for(auto v:occupied[g]){
-                    nearest=std::min(nearest,square(q-v));
-                    if(nearest<=room)break;
+        for(unsigned layer=0;layer<infill.size();++layer){
+            auto& sitesForLayer=infill[layer];
+            sitesForLayer.resize(roots.size());
+            for(unsigned i=0;i<roots.size();++i){
+                auto r=roots[i];
+                unsigned g=r.guide&0x1fffffffu;
+                const auto& t=*cells[i];
+                unsigned key=(layer+1)*unsigned(roots.size())+i+1;
+                double u=std::sqrt(radical(key,2));
+                double w=radical(key,3);
+                V weights{1-u,u*(1-w),u*w},best{};
+                double room=0;
+                auto square=[](V d){return d.x*d.x+d.y*d.y+d.z*d.z;};
+                for(unsigned k=0;k<3;++k){
+                    V b=t.a*weights.x+t.b*weights.y+t.c*weights.z;
+                    weights={weights.y,weights.z,weights.x};
+                    r.u=float(b.y);r.w=float(b.z);
+                    V q=position(r);
+                    if((q.x<part)!=(centers[g].x<part)||norm(q-centers[g])>reach[g])continue;
+                    double nearest=std::numeric_limits<double>::max();
+                    for(auto v:occupied[g]){
+                        nearest=std::min(nearest,square(q-v));
+                        if(nearest<=room)break;
+                    }
+                    if(nearest<=room)continue;
+                    room=nearest;best=q;
+                    // CRANE also fills the opposite side for every physical
+                    // source. LONG opens the remaining render-only sites.
+                    bool longOnly=layer&&i>=physicalRoots;
+                    sitesForLayer[i]={r.u,r.w,longOnly?HairStyle::Full:HairStyle::ScalpCover};
                 }
-                if(nearest<=room)continue;
-                room=nearest;best=q;
-                infill[i]={r.u,r.w,HairStyle::ScalpCover};
-            }
-            if(!room)continue;
-            occupied[g].push_back(best);
-            ++infillCount;
-            double pitch=guides[g].drop/(pointsPerGuide-1);
-            if(std::abs(best.x-part)<=pitch||distance(best)<=pitch){
-                infill[i].group=HairStyle::Part;
-                ++edgeCount;
+                if(!room)continue;
+                occupied[g].push_back(best);
+                double pitch=guides[g].drop/(pointsPerGuide-1);
+                auto& group=sitesForLayer[i].group;
+                if(!layer&&(std::abs(best.x-part)<=pitch||distance(best)<=pitch))group=HairStyle::Part;
+                for(unsigned mode=group;mode<=HairStyle::Full;++mode)++additional[mode];
             }
         }
         std::vector<unsigned> lowDensityByGuide(guides.size());

@@ -305,8 +305,8 @@ struct Hair02DX {
         // consumed directly by ExecuteIndirect as a draw argument.
         static_assert(sizeof(D3D12_DRAW_ARGUMENTS)==sizeof(XMUINT4));
         constexpr UINT64 drawStride=4*sizeof(XMUINT4);
-        // At most one extra scalp site per source, each with its own slot.
-        const UINT64 drawCapacity=2*layout->hair.roots.size();
+        // One slot per source and per drawing layer, matching drawCapacity().
+        const UINT64 drawCapacity=Hair02::Scalp::drawLayers*layout->hair.roots.size();
         const UINT64 guideCount=layout->hair.guides.size();
         // Match guideAt, masksAt and orderAt in hair02.hlsl. Allocate for
         // either sample mode so a live mode change never resets simulation.

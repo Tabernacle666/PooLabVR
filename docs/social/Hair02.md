@@ -182,10 +182,24 @@ HairCull et HairVS assurent le dessin des neuf attaches. Le calcul des formes et
 |---|---|
 | OFF | Population initiale seule |
 | RAIE | Dans une bande d’un segment de référence près de la raie et de la lisière, sur un diamètre de mèche au maximum |
-| CRANE | Même couche courte sur toute la surface |
-| LONG | Mêmes emplacements que Crâne, jusqu’à la longueur des fibres sources |
+| CRANE | Couche courte sur toute la surface, avec un deuxième départ pour les racines de la population physique lorsque la place le permet |
+| LONG | Garde la première couche courte. Complète la deuxième sur les racines de dessin et la prolonge jusqu’à la coupe locale |
 
-Au chargement, une adaptation locale du [meilleur candidat de Mitchell](https://bost.ocks.org/mike/algorithms/) essaie les trois permutations cycliques d’un nouveau point de chaque triangle découpé. On retient le point le plus éloigné de son voisin le plus proche dans le guide, en incluant les ajouts précédents. Les candidats hors du rayon ou de l’autre côté de la raie sont exclus. Chaque nouvelle fibre suit son propre point barycentrique sur la peau animée. Les fibres courtes contribuent à l’atténuation optique uniquement jusqu’à leur pointe. Le nombre de guides, leurs masses, leurs contacts et les grilles restent inchangés. Le coût en VR et la couverture visuelle restent à évaluer.
+Au chargement, chaque couche reprend la recherche du [meilleur candidat de Mitchell](https://bost.ocks.org/mike/algorithms/) sur le triangle découpé de la racine source. Les trois permutations cycliques d’un nouvel échantillon concourent. Le choix maximise la distance au voisin le plus proche du guide en tenant compte de toutes les implantations précédentes. Chaque site reste dans le rayon du guide et de son côté de la raie. Les 878 guides, leurs masses, leurs contacts et les grilles restent inchangés.
+
+Au sec, les deux couches s’ouvrent en sens opposés dans le plan tangent du guide. Le produit vectoriel avec sa normale unitaire garde le décalage dans le rayon existant. Les nouvelles fibres partent de leur propre implantation sur la peau animée et conservent leur écart dans les longueurs, avec le même resserrement à la pince et sous la pluie. Les trois rangs de sélection sous le pixel sont espacés d’un tiers du cycle pour dissocier une source de ses deux renforts. Les diamètres restent inchangés. La première couche cesse de contribuer à l’atténuation au bout d’un diamètre de mèche, même en Long.
+
+#### Couverture géométrique au départ des cheveux
+
+Compiler `tools/social/measure_hair02.cpp` en C++20 et lancer `measure_hair02 art/social --coverage`. L’outil projette les triangles de cuir chevelu de Lara17 et le premier segment de chaque fibre en cinq vues orthographiques. Chaque échantillon de peau est compté une seule fois si au moins un ruban passe devant lui. Le pas de 40 µm correspond à la moitié du calibre de référence. Densité centrale, cheveux libres et secs, pose initiale avant résolution des contacts, diamètre nominal de chaque ruban. Le calcul exclut les longueurs suivantes, le grain, la sélection sous le pixel, les autres parties du corps et les mouvements. Le rendu final et le coût GPU restent à mesurer au casque.
+
+| Réglage | Racines | Dessus | Face | Gauche | Droite | Arrière |
+|---|---:|---:|---:|---:|---:|---:|
+| OFF | 93 731 | 86,73 % | 88,34 % | 61,56 % | 61,56 % | 72,82 % |
+| RAIE | 134 661 | 91,50 % | 94,23 % | 65,61 % | 65,67 % | 80,17 % |
+| CRANE et LONG avant, cbf040f | 232 899 | 96,41 % | 95,54 % | 87,30 % | 87,36 % | 92,58 % |
+| CRANE | 311 103 | 97,26 % | 96,47 % | 93,31 % | 93,44 % | 95,17 % |
+| LONG | 371 670 | 97,67 % | 97,05 % | 95,18 % | 95,32 % | 96,14 % |
 
 Queue et Queue Hte utilisent chacune un seul élastique. Son centre se trouve à l’arrière, à hauteur du haut des oreilles ou à mi-chemin entre ce repère et le sommet. Le diamètre intérieur dépend de la section cumulée des fibres et de la marge des guides. Les points d’attache répartis dans le disque conservent l’ordre des racines gauche-droite et nuque-sommet. La queue après l’élastique reste libre. Ces placements et le coût des variantes restent à évaluer en VR.
 

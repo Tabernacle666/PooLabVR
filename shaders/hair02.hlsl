@@ -1582,9 +1582,16 @@ float3 fibreColour(uint id,float2 dye){
 }
 // Tail after the maximum draw range. One light field for all fibres of
 // this section and both eyes. The direction is the first angular moment.
-// Each source may add one new root. Directory offsets stay the same
-// across all styles and both sample modes. Source tables remain single.
-uint drawCapacity(){return 2*countsH.w;}
+// Same three disjoint ranges as Scalp::drawLayers. Keep the rank of
+// the original fibre and stagger the two extra ranks evenly around it.
+// Using rankH(id) directly would correlate them with the asset size.
+static const uint drawLayers=3;
+uint drawCapacity(){return drawLayers*countsH.w;}
+float scalpRank(uint id){
+    uint layer=uint(id>=countsH.w)+uint(id>=2*countsH.w);
+    float rank=rankH(id-layer*countsH.w);
+    return layer?frac(rank+float(layer)/drawLayers):rank;
+}
 uint lightAt(uint i){return visibleAt(drawCapacity())+2*i;}
 void addScalpLight(ScalpLight light,float3 p,inout float3 flux,inout float3 moment){
     // scene.hlsl ShadeLight: same directional bit, finite source, range
@@ -1620,19 +1627,24 @@ float2 clipSection(uint j){
 // Drawing options packed by Hair02DX, independent of the physical cut.
 uint coverMode(){return (passH>>2)&3;}
 uint infillTable(uint g){return population[2*countsH.z+countsH.w+g].w;}
-uint extraSites(uint table){
+// Per-guide prefix counts from populations(). CRANE opens the second
+// fan for physical sources. LONG opens it for every source and grows
+// that fan to the cut. The first fan remains a short underlayer.
+uint2 extraSites(uint table){
     if(!coverMode())return 0;
-    uint2 counts=population[table].xy;
-    return coverMode()==1?counts.x:counts.y;
+    uint4 counts=population[table];
+    if(coverMode()==1)return uint2(counts.x,0);
+    return uint2(counts.y,(coverMode()==3?counts.w:counts.z)-counts.y);
 }
-// RAIE and CRANE fill the first lock diameter. LONG follows the cut.
 float coverEnd(uint g,float diameter){
-    return coverMode()==3?1:saturate(diameter/(guidesH[g].drop*physicsH.x));
+    return saturate(diameter/(guidesH[g].drop*physicsH.x));
 }
-float opticalSites(uint g,uint baseCount,uint extra,float u,float diameter){
-    if(!extra)return baseCount;
+float opticalSites(uint g,uint baseCount,uint2 extra,float u,float diameter){
+    if(!any(extra))return baseCount;
     float end=coverEnd(g,diameter);
-    return baseCount+extra*sqrt(saturate((end-u)*(fitSamples-1)));
+    float shortWeight=sqrt(saturate((end-u)*(fitSamples-1)));
+    float secondWeight=coverMode()==3?sqrt(saturate((1-u)*(fitSamples-1))):shortWeight;
+    return baseCount+extra.x*shortWeight+extra.y*secondWeight;
 }
 uint drawPopulation(uint g,uint4 range){
     if(fabricH.x==4)return population[2*countsH.z+countsH.w+g].z;
@@ -1930,8 +1942,8 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     uint4 range=population[countsH.z+countsH.w+guide];
     uint follicles=drawPopulation(guide,range);
     uint table=coverMode()?infillTable(guide):0;
-    uint extra=extraSites(table);
-    uint count=follicles+extra,outputBase=range.w*2;
+    uint2 extra=extraSites(table);
+    uint count=follicles+extra.x+extra.y,outputBase=range.w*drawLayers;
     uint index=guide*HAIR_POINTS+lane;
     float3 origin=storeH[guide*HAIR_POINTS].p;
     bool ordered=layerH==1;
@@ -2016,10 +2028,11 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         bool added=j>=follicles;
         float2 uv;
         uint4 item=drawSource(min(j,count-1),follicles,range.w,table,uv);
-        uint id=item.x+(added?countsH.w:0);
+        uint layer=uint(added)+uint(j>=follicles+extra.x);
+        uint id=item.x+layer*countsH.w;
         // The filtered rank extends at most to the diagonal of a pixel.
         // Keep the whole transition band for either eye, including tips.
-        bool keep=j<count&&rankH(id)<=sqrt(2.)*asfloat(coverageBits);
+        bool keep=j<count&&scalpRank(id)<=sqrt(2.)*asfloat(coverageBits);
         uint dst=outputBase+j;
         if(ordered){
             if(keep)InterlockedOr(selectedMask[lane/32],1u<<(lane%32));
@@ -2044,16 +2057,22 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             // Reconstruct once for both eyes and all ribbon vertices.
             float3 offset=firstOffset;
             [branch]if(j!=lane)offset=siteOffset(item.x,added,uv,origin);
-            float3 loft=(configH.w&2)?offset:liftRoot(offset);
+            // Fan the two layers across the bundle in opposite tangent
+            // directions. The cross product cannot exceed the original
+            // radius. The exact follicle and wet convergence stay fixed.
+            float3 fan=added?cross(liftNormal,offset)*(layer==1?1.:-1.):offset;
+            float3 loft=(configH.w&2)?offset:liftRoot(fan);
             FibreDetail strand=rootDetails[item.x];
             float4 detail=strand.shape;
             float3 target=strand.target.x*lockX+strand.target.y*lockY+strand.target.z*lockZ;
             if(configH.w&2)target=offset;
             if(added){
-                detail.x=min(detail.x,coverEnd(guide,2*crown.radius));
-                detail.y=frac(detail.y+.5);
+                if(layer==1||coverMode()!=3)detail.x=min(detail.x,coverEnd(guide,2*crown.radius));
+                detail.y=frac(detail.y+float(layer)/drawLayers);
                 detail.z=-detail.z;
-                // Keep the new site inside this guide as the lock gathers.
+                // Do not collapse the new long tips onto the donor's lock.
+                // clipSection still pinches all layers at the live clasp.
+                target=loft;
                 detail.w=min(detail.w,max(0.,asfloat(guidesH[guide].guide)-length(offset)));
             }
             float3 bend=unitH(cross(liftNormal,offset),liftNormal)*detail.w;
@@ -2151,7 +2170,7 @@ RasterH projectRibbon(uint v,uint eye,float3 p,float3 tangent,float diameter,uin
     }
     // One stable coverage rank per render fibre, shared by both eyes.
     // Golden-ratio permutation, independent of pixels, time and head pose.
-    o.rank=rankH(id);
+    o.rank=scalp?scalpRank(id):rankH(id);
     if(scalp)o.rotation=(id>>2)&3;
     o.color.a=saturate(width);
     return o;
