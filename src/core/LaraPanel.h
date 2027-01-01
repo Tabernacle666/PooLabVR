@@ -9,12 +9,12 @@
 
 namespace OASIS::Hair02 {
 enum class Page : uint8_t {
-    Style, Puff, Lift, Chaos, Density, Guides, Length, Segment, Gauge,
+    Style, Puff, Lift, Chaos, CurlCorrection, Density, Guides, Length, Segment, Gauge,
     Colour, Shade, Variation, Pattern, Gloss, Exposure, Mouth, Brow, Breath,
     Pose, Limits, Wind, Rain, Candles, Light, Count, Mode
 };
 inline constexpr const char* rowNames[]={
-    "ATTACHE","BOUFFANT","RELIEF","CHAOS","DENSITE","GUIDES","LONGUEUR","SEGMENT","DIAMETRE",
+    "ATTACHE","BOUFFANT","RELIEF","CHAOS","CORR CRANE","DENSITE","GUIDES","LONGUEUR","SEGMENT","DIAMETRE",
     "COULEUR","NUANCE","VARIATION","MOTIF","REFLET","CONTRASTE","BOUCHE","SOURCILS","SOUFFLE",
     "POSE","LIMITES","VENT","PLUIE","BOUGIES","INTENSITE"
 };
@@ -46,7 +46,12 @@ inline std::string describe(Panel p,const Scalp& scalp,int length){
     switch(p.page){
     case Page::Style:return HairStyle::choices[a].label;
     case Page::Chaos:return HairStyle::shapes[a];
-    case Page::Puff:case Page::Lift:case Page::Variation:return percent();
+    case Page::CurlCorrection:return a?percent():"OFF";
+    case Page::Lift:{
+        auto n=std::lround(100*HairStyle::reliefScale(a));
+        return "X"+to_string(n/100)+"."+to_string((n/10)%10)+to_string(n%10);
+    }
+    case Page::Puff:case Page::Variation:return percent();
     case Page::Density:return to_string(a+1)+"/"+to_string(Scalp::levels)+" "+to_string(scalp.drawCount(a));
     case Page::Guides:return to_string(a+1)+"/"+to_string(GuideBank::levels)+" "+to_string(GuideBank::sizes[a]);
     case Page::Length:return tenth(100*scalp.cut(int(a)-scalp.cutRange()))+" CM";

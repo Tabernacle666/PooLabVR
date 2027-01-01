@@ -246,10 +246,10 @@ void ChestMotion(uint lane:SV_GroupIndex){
             // motion. The moving thorax includes rotation, gait and breathing.
             float3 carrier=(target-state.old)/dt;
             float3 relative=state.v+tissueImpulse[lane][0]/sum.w-carrier;
-            float3 equilibrium=float3(0,-physicsH.y/(chestOmega*chestOmega),0);
-            float3 x=state.p-equilibrium;
-            float3 q=relative+chestOmega*x;
-            state.p=equilibrium+(x+dt*q)*chestDecay;
+            // Lara17 already includes static sag. Integrate only departures
+            // from its rest pose, including the previous hair impulses.
+            float3 q=relative+chestOmega*state.p;
+            state.p=(state.p+dt*q)*chestDecay;
             state.v=carrier+(relative-dt*chestOmega*q)*chestDecay;
         }
         state.old=target;
@@ -1625,27 +1625,54 @@ void addScalpLight(ScalpLight light,float3 p,inout float3 flux,inout float3 mome
     flux+=rgb;
     moment+=l*(rgb.r+rgb.g+rgb.b);
 }
-// Scale the individual offsets around the physical guide. Neither
-// control moves its centre or specifies a direction in head space.
-float sectionScale(uint j){
-    if(j<=1)return 1;
-    float relief=float((passH>>3)&15)/10.;
+// Long-axis waves and local curls have different wavelengths. A radius
+// of wavelength/(2*pi) gives equal longitudinal and transverse speeds.
+// Draw from the material length, never from the number of guide nodes.
+// The second setting in each pair doubles the available section area.
+static const float curlTurns=sqrt(2.*(fitSamples-1));
+static const float waveTurns=sqrt(sqrt(float(fitSamples-1)));
+static const float waveRatio=waveTurns/curlTurns;
+groupshared float2 spread;
+float2 drySpread(float lengthH,float reach,uint mode){
+    if(mode<2||(configH.w&2)||reach<=0)return float2(1,0);
+    float scale=lengthH/(6.28318530718*reach);
+    float local=max(1.,scale/curlTurns)*(mode==2?1.:sqrt(2.));
+    float wave=mode<4?0:max(local,scale/waveTurns)*(mode==5?sqrt(2.):1.);
+    return float2(local,wave);
+}
+// Both lobes open around the physical guide. A clasp suppresses the
+// long wave completely and compresses the curl to the captured bundle.
+float reliefOctave(){return float((passH>>3)&15)/10.;}
+float2 sectionScale(uint j){
+    if(j<=1)return float2(1,0);
+    float relief=1.+reliefOctave();
     float t=smoothstep(0.,sqrt(float(fitSamples-1)),float(j-1));
-    float scale=exp2(relief*t);
+    float2 scale=lerp(float2(1,0),spread,t)*exp2(relief*t);
     if(lockPin<HAIR_POINTS){
         if(j<lockPin){
             float u=float(j-1)/(lockPin-1);
-            float puff=float(passH>>7)/10.;
+            float puff=float((passH>>7)&15)/10.;
             float window=4*u*(1-u);
             scale*=1+puff*window*window;
         }
-        scale=lerp(lockRatio,scale,smoothstep(0.,lockSpan,abs(float(j)-lockPin)));
+        scale=lerp(float2(lockRatio,0),scale,smoothstep(0.,lockSpan,abs(float(j)-lockPin)));
     }
     return scale;
 }
-float2 clipSection(uint j){
+float4 clipSection(uint j){
     uint a=j-uint(j!=0),b=min(j+1,HAIR_POINTS-1);
-    return float2(sectionScale(j),j<=1||j==lockPin?0:(sectionScale(b)-sectionScale(a))/(b-a));
+    float2 slope=(sectionScale(b)-sectionScale(a))/(b-a);
+    if(j<=1||j==lockPin)slope=0;
+    return float4(sectionScale(j),slope).xzyw;
+}
+// Use a separate material sequence for each control. Mix both halves
+// of the index before reusing the golden-ratio permutation. Adjacent
+// roots and the coverage rank must not select the same curl phase.
+float4 curlKnot(uint id,uint knot){
+    uint4 r=id+(knot*4+uint4(0,1,2,3))*countsH.w;
+    r=(r^(r>>16))*0x9e3779b9u;
+    r=(r^(r>>16))*0x9e3779b9u;
+    return (float4(r>>8)+.5)/16777216.;
 }
 // Optical support counts the whole drawable population, before coverage
 // selection. Turning an eye must not change the amount of light in a lock.
@@ -1696,14 +1723,17 @@ uint guideAt(uint g){return lightAt(countsH.z*HAIR_POINTS)+g;}
 uint masksAt(uint g,uint start){return guideAt(countsH.z+g)+start/64;}
 uint orderAt(uint dst){return masksAt(countsH.z,drawCapacity())+1+dst;}
 uint frameAt(uint i){return orderAt(drawCapacity())+i;}
-void storeScalpLight(uint guide,uint j,float count,float3 p,float2 section){
+uint drawPlaneAt(uint i){return frameAt(countsH.z*HAIR_POINTS+i);}
+uint correctionStep(){return (passH>>11)&15;}
+bool extraPlane(){return correctionStep()!=0&&(passH&7)>=2&&(configH.w&2)==0;}
+void storeScalpLight(uint guide,uint j,float count,float3 p,float4 section){
     float3 flux=0,moment=0;
     [loop]for(uint k=0;k<localLights;k++)addScalpLight(scalpLights[k],p,flux,moment);
     if(hasSun)addScalpLight(scalpSun,p,flux,moment);
     float total=flux.r+flux.g+flux.b;
     float direct=total>0?saturate(length(moment)/total):0;
     float3 l=unitH(moment,float3(0,1,0));
-    float transmission=count>0?sectionVisibility(guide,j,count,p,l,section.x):1;
+    float transmission=count>0?sectionVisibility(guide,j,count,p,l,length(section.xz)):1;
     uint at=lightAt(guide*HAIR_POINTS+j);
     uint4 incoming=uint4(f32tof16(l),f32tof16(direct)|(f32tof16(transmission)<<16));
     uint4 energy=uint4(f32tof16(flux),f32tof16(section.x)|(f32tof16(section.y)<<16));
@@ -1714,6 +1744,7 @@ void storeScalpLight(uint guide,uint j,float count,float3 p,float2 section){
 // and both eyes. Reflect the previous transverse axis in the tangent
 // bisector to transport it without adding twist. No camera or frame seed.
 groupshared float3 pathT[64],pathU[64];
+groupshared float pathRadius[64];
 void carryAxes(uint guide){
     RootH r=guidesH[guide];
     float3 u=unitH(skinH[r.v.y].p-skinH[r.v.x].p,float3(1,0,0));
@@ -1748,6 +1779,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         float3 departure=unitH(storeH[index+1].p-origin,liftNormal);
         departureHalf=unitH(liftNormal+departure,0);
         float ds=guidesH[guide].drop*physicsH.x/(HAIR_POINTS-1);
+        spread=drySpread(guidesH[guide].drop*physicsH.x,asfloat(guidesH[guide].guide),passH&7);
         lockPin=clasp(guide,ds);
         if(lockPin<HAIR_POINTS){
             float span=2*asfloat(guidesH[guide].guide);
@@ -1768,7 +1800,13 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
         // node zero. Include it in projection bounds without moving it.
         largest=max(largest,asuint(length(offset)));
     }
+    float4 section=0;
+    float halfWidth=ribbonWidth*(1+gaugeStep)*.5;
     if(lane<HAIR_POINTS){
+        section=clipSection(lane);
+        // Include the full wave and, in Tempête 2, the drift square.
+        float extent=(passH&7)==5?1+sqrt(2.):1.;
+        pathRadius[lane]=reach*(section.x+section.z*extent);
         uint before=uint(lane>0),after=uint(lane+1<HAIR_POINTS);
         pathT[lane]=unitH(storeH[index+after].p-storeH[index-before].p,liftNormal);
     }
@@ -1780,13 +1818,24 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     if(lane<HAIR_POINTS){
         float3 p=storeH[index].p;
         float3 u=pathU[lane],v=cross(pathT[lane],u);
-        drawList[frameAt(index)]=uint4(f32tof16(u)|(f32tof16(v)<<16),0);
-        float2 section=clipSection(lane);
+        // Reuse the spare word in the shared moving frame for the wave.
+        drawList[frameAt(index)]=uint4(f32tof16(u)|(f32tof16(v)<<16),
+                                        f32tof16(section.z)|(f32tof16(section.w)<<16));
         storeScalpLight(guide,lane,float(count),p,section);
-        float width=0,halfWidth=ribbonWidth*(1+gaugeStep)*.5;
-        // Tempête 2 adds a drift in the unit square to the unit disk.
-        float extent=(passH&7)==5?1+sqrt(2.):1.;
-        float radius=max(asfloat(radiusBits),reach*section.x*extent);
+        // Keep the solver's separating plane wherever it exists. For a
+        // wider render-only curl, cover the extra reach on this chord once
+        // for both eyes. This plane never enters the mechanical state.
+        [branch]if(extraPlane()&&lane){
+            float4 plane=storeH[index].gate;
+            float reachDraw=max(pathRadius[lane-1],pathRadius[lane]);
+            if(!any(plane.xyz)&&reachDraw>reach){
+                float3 q=storeH[index-1].p;
+                plane=headPlaneH(headFrameH(),(p+q)*.5,reachDraw+halfWidth+.5*length(p-q));
+            }
+            drawList[drawPlaneAt(index)]=asuint(plane);
+        }
+        float width=0;
+        float radius=max(asfloat(radiusBits),pathRadius[lane]);
         for(uint eye=0;eye<uint(control.z);eye++)
             width=max(width,boundH(p,radius,halfWidth,eye));
         uint coverageMax=WaveActiveMax(asuint(width));
@@ -1798,8 +1847,13 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
     // resolved hair width). Only the dry curl draw is subdivided.
     // Keep the root-to-brush edge and all original guide vertices.
     if(!lane&&(passH&7)>=1&&(configH.w&2)==0){
-        float pixels=reach*saturate(asfloat(coverageBits))/(ribbonWidth*(1+gaugeStep));
-        float turns=(passH&7)==1?sqrt(sqrt(float(fitSamples-1))):sqrt(2.*(fitSamples-1));
+        // Chord errors add as radius * frequency squared. The wide,
+        // slow axis does not need the sampling rate of a tight curl.
+        // Keep the old maximum's sampling at step zero. Grow it with
+        // the extra radius of the new Relief octave.
+        float weighted=(spread.x+spread.y*waveRatio*waveRatio)*exp2(reliefOctave());
+        float pixels=reach*weighted*saturate(asfloat(coverageBits))/(ribbonWidth*(1+gaugeStep));
+        float turns=(passH&7)==1?waveTurns:curlTurns;
         uint steps=max(1u,uint(ceil(3.14159265*turns*sqrt(pixels)/(HAIR_POINTS-1))));
         InterlockedMax(drawList[0].x,2u*(2u+(HAIR_POINTS-2)*steps));
     }
@@ -1843,8 +1897,15 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             uint mode=passH&7;
             float spacing=rsqrt(float(max(1u,population[guide].z)));
             float amount=mode==0?spacing:mode==1?sqrt(spacing):1;
-            // Save the eccentricity once per fibre for both eyes.
-            if(mode==5)amount=pow(rankH(id*id+countsH.w),sqrt(float(fitSamples-1)));
+            if(mode>=2){
+                // Scramble the ordered Halton phases once per visible hair.
+                // Reserve separate keys beyond the knots on the strand.
+                float4 seed=curlKnot(id,fitSamples);
+                strand.phase=frac(strand.phase+seed.xy);
+                strand.rate=frac(strand.rate+seed.zw);
+                strand.turn=frac(strand.turn+seed.x+seed.w);
+                if(mode==5)amount=pow(curlKnot(id,fitSamples+1).x,sqrt(float(fitSamples-1)));
+            }
             float angle=6.28318530718*strand.turn;
             float3 spin=float3(cos(angle),sin(angle),amount);
             float radius=reach*sqrt(strand.amplitude);
@@ -1858,8 +1919,7 @@ void HairCull(uint guide:SV_GroupID,uint lane:SV_GroupIndex){
             // Cycles per cut, computed once per visible fibre. Reuse the
             // reference wave scale and its geometric midpoint. Rates vary
             // continuously over an octave of squared frequency.
-            float refCycles=sqrt(float(fitSamples-1));
-            float pace=mode==0?1.:mode==1?sqrt(refCycles):sqrt(2.)*refCycles;
+            float pace=mode==0?1.:mode==1?waveTurns:curlTurns;
             float2 rates=pace*rsqrt(1+strand.rate);
             float4 lo=float4(strand.phase,radius,strand.grain);
             float4 hi=float4(rates,strand.aspect,rough);
@@ -2014,51 +2074,39 @@ float2 fibreWave(float2 phase,float2 rate,float u,out float2 slope){
 float2 spinFibre(float2 v,float2 r){
     return float2(v.x*r.x-v.y*r.y,v.x*r.y+v.y*r.x);
 }
-// Four smooth material controls between successive curls. The same
-// boundary value belongs to both intervals, with zero endpoint slope.
-float4 curlKnot(uint id,uint knot){
-    uint k=id+knot*countsH.w;
-    uint4 r=k*4+uint4(0,1,2,3);
-    return (float4(((r*r+r)*0x9e3779b9u)>>8)+.5)/16777216.;
-}
-float2 curlOrbit(uint id,float u,float2 phase,float2 rate,float aspect,bool storm,out float2 velocity){
+// Each successive turn has its own pitch, radius and axis. The cubic
+// interpolant shares values and slopes across knot boundaries.
+float2 curlOrbit(uint id,float u,float2 phase,float2 rate,float aspect,bool precess,out float2 velocity){
     const float tau=6.28318530718;
     float handed=phase.y<.5?-1.:1.;
-    float angle=tau*(phase.x+rate.x*u),speed=tau*rate.x;
-    float radius=1,dr=0,twist=0,dtwist=0;
-    float2 center=0,dc=0;
-    if(storm){
-        // Stretch/compress the pitch, breathe the radius, precess the
-        // elliptical section and move the local axis within its disk.
-        float track=rate.y*u+phase.y;
-        uint k=uint(track);
-        float f=frac(track);
-        float4 a=curlKnot(id,k),d=curlKnot(id,k+1)-a;
-        float4 q=a+d*f*f*(3-2*f),dq=d*(6*f*(1-f)*rate.y);
-        angle+=tau*.25*(2*q.x-1);
-        speed+=tau*.5*dq.x;
-        radius=(1+q.y)*.5;
-        dr=.5*dq.y;
-        twist=tau*(q.z-.5);
-        dtwist=tau*dq.z;
-        float2 direction;
-        sincos(tau*q.w,direction.y,direction.x);
-        center=(1-radius)*direction;
-        dc=-dr*direction+(1-radius)*tau*dq.w*float2(-direction.y,direction.x);
-    }
+    float track=rate.y*u+phase.y;
+    uint k=uint(track);
+    float f=frac(track);
+    float4 a=curlKnot(id,k),d=curlKnot(id,k+1)-a;
+    float4 q=a+d*f*f*(3-2*f),dq=d*(6*f*(1-f)*rate.y);
+    // At the maximum cubic slope (3/2), the phase correction consumes
+    // at most 3/4 of the forward angular speed, never reversing a turn.
+    float pitch=.5*min(1.,rate.x/rate.y);
+    float angle=tau*(phase.x+rate.x*u+pitch*(q.x-.5));
+    float speed=tau*(rate.x+pitch*dq.x);
+    float radius=(1+q.y)*.5,dr=.5*dq.y;
+    float2 direction=(2*q.zw-1)*rsqrt(2.),dd=2*dq.zw*rsqrt(2.);
     float2 circle;
     sincos(angle,circle.y,circle.x);
     float2 axes=float2(1,handed*rsqrt(1+aspect));
     float2 shape=axes*circle;
     float2 derivative=axes*float2(-circle.y,circle.x)*speed;
-    if(storm){
+    if(precess){
+        // Frisé 2 additionally rotates the ellipse and sweeps its centre.
         float2 turn;
-        sincos(twist,turn.y,turn.x);
+        sincos(tau*(q.z-.5),turn.y,turn.x);
         shape=spinFibre(shape,turn);
-        derivative=spinFibre(derivative,turn)+dtwist*float2(-shape.y,shape.x);
+        derivative=spinFibre(derivative,turn)+tau*dq.z*float2(-shape.y,shape.x);
+        sincos(tau*q.w,direction.y,direction.x);
+        dd=tau*dq.w*float2(-direction.y,direction.x);
     }
-    velocity=(dc+dr*shape+radius*derivative)/(HAIR_POINTS-1);
-    return center+radius*shape;
+    velocity=((1-radius)*dd+dr*(shape-direction)+radius*derivative)/(HAIR_POINTS-1);
+    return (1-radius)*direction+radius*shape;
 }
 // Cubic through two simulated positions with the centred endpoint
 // tangents. Both derivatives below are relative to one guide edge.
@@ -2116,6 +2164,17 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     if(j){
         offset=loft;
         if(edge>1&&(configH.w&2)==0){
+            uint4 frame=visible[frameAt(idx)];
+            float3 axisU=f16tof32(frame.xyz),axisV=f16tof32(frame.xyz>>16);
+            float2 envelope=f16tof32(uint2(frame.w,frame.w>>16));
+            [branch]if(f>0){
+                uint4 last=visible[frameAt(idx+1)];
+                float3 t=unitH(axis,cross(axisU,axisV));
+                float3 side=lerp(axisU,f16tof32(last.xyz),f);
+                axisU=unitH(side-t*dot(side,t),axisU);
+                axisV=cross(t,axisU);
+                envelope=lerp(envelope,f16tof32(uint2(last.w,last.w>>16)),f);
+            }
             float2 local,delta;
             if(mode<2){
                 float2 slope;
@@ -2126,62 +2185,52 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
                 delta=gain*slope;
             }else{
                 local=curlOrbit(colour.x,u,lo.xy,hi.xy,hi.z,mode>=3,delta);
-                if(mode>=4){
-                    // Independent long wave underneath intermittent curls.
-                    // Each fibre has its own bias and transition locations.
-                    float2 slope;
-                    float2 slow=hi.yx/sqrt(2.*sqrt(float(fitSamples-1)));
-                    float2 wave=fibreWave(lo.yx,slow,u,slope);
-                    float2 axes=float2(1,rsqrt(1+hi.z));
-                    axes*=rsqrt(dot(axes,axes));
-                    wave*=axes;slope*=axes;
-                    float track=slow.x*u+lo.x;
-                    uint knot=uint(track);
-                    float4 a=curlKnot(colour.x,2*knot+1);
-                    float4 b=curlKnot(colour.x,2*knot+3);
-                    float f0=frac(track),h=f0*f0*(3-2*f0);
-                    float dh=6*f0*(1-f0)*slow.x/(HAIR_POINTS-1);
-                    float bias=rankH(colour.x+countsH.w);
-                    float blend=(bias+lerp(a.x,b.x,h))*.5;
-                    float weight=smoothstep(0.,1.,blend);
-                    float dw=3*blend*(1-blend)*(b.x-a.x)*dh;
-                    delta=lerp(slope,delta,weight)+dw*(local-wave);
-                    local=lerp(wave,local,weight);
-                    if(mode==5){
-                        // Independent wandering centre. A continuous tail
-                        // of the distribution produces occasional outliers,
-                        // with no prescribed side, guide or escape path.
-                        float wild=spin.z;
-                        float2 drift=2*lerp(a.yz,b.yz,h)-1;
-                        float2 driftSlope=2*(b.yz-a.yz)*dh;
-                        float2 side=float2(-wave.y,wave.x);
-                        float2 sideSlope=float2(-slope.y,slope.x);
-                        float2 rotated=spinFibre(local,side);
-                        float2 rotationRate=spinFibre(delta,side)+spinFibre(local,sideSlope);
-                        local=lerp(local,rotated,wild)+wild*drift;
-                        delta=lerp(delta,rotationRate,wild)+wild*driftSlope;
-                    }
+            }
+            delta=delta*section.x+local*section.y;
+            local*=section.x;
+            if(mode>=4){
+                // Wind the strand around a slowly undulating axis. Adding
+                // the two displacements keeps the axis when the curl opens.
+                float2 slope,slow=hi.yx*waveRatio;
+                float2 wave=fibreWave(lo.yx,slow,u,slope);
+                float2 axes=float2(1,rsqrt(1+hi.z));
+                axes*=rsqrt(dot(axes,axes));
+                wave*=axes;slope*=axes;
+                float track=slow.x*u+lo.x;
+                uint knot=fitSamples+2+uint(track);
+                float4 a=curlKnot(colour.x,knot),d=curlKnot(colour.x,knot+1)-a;
+                float t=frac(track),h=t*t*(3-2*t);
+                float dh=6*t*(1-t)*slow.x/(HAIR_POINTS-1);
+                float4 q=a+d*h,dq=d*dh;
+                // Local curl amplitude moves continuously between a
+                // loose wave and a tight spiral, independent of visibility.
+                float weight=smoothstep(0.,1.,q.x);
+                float dw=6*q.x*(1-q.x)*dq.x;
+                if(mode==5){
+                    float wild=spin.z;
+                    wave+=wild*(2*q.yz-1);
+                    slope+=wild*2*dq.yz;
+                    float2 turn;
+                    sincos(wild*6.28318530718*(q.w-.5),turn.y,turn.x);
+                    local=spinFibre(local,turn);
+                    delta=spinFibre(delta,turn)+wild*6.28318530718*dq.w*float2(-local.y,local.x);
                 }
+                delta=delta*weight+local*dw+slope*envelope.x+wave*envelope.y;
+                local=local*weight+wave*envelope.x;
             }
             local=spinFibre(local,spin.xy)*lo.z;
             delta=spinFibre(delta,spin.xy)*lo.z;
-            uint3 frame=visible[frameAt(idx)].xyz;
-            float3 axisU=f16tof32(frame),axisV=f16tof32(frame>>16);
-            [branch]if(f>0){
-                uint3 last=visible[frameAt(idx+1)].xyz;
-                float3 t=unitH(axis,cross(axisU,axisV));
-                float3 side=lerp(axisU,f16tof32(last),f);
-                axisU=unitH(side-t*dot(side,t),axisU);
-                axisV=cross(t,axisU);
-            }
             float3 curl=local.x*axisU+local.y*axisV;
             float step=sqrt(float(fitSamples-1))/(HAIR_POINTS-1);
             float t=saturate((edge-1)*step),mix=t*t*(3-2*t);
-            offset=lerp(loft,curl,mix);
-            tangentDelta=(curl-loft)*(6*t*(1-t)*step)+mix*(delta.x*axisU+delta.y*axisV);
+            float3 initial=loft*section.x;
+            offset=lerp(initial,curl,mix);
+            tangentDelta=(curl-initial)*(6*t*(1-t)*step)
+                        +lerp(loft*section.y,delta.x*axisU+delta.y*axisV,mix);
+        }else{
+            tangentDelta=offset*section.y;
+            offset*=section.x;
         }
-        tangentDelta=tangentDelta*section.x+offset*section.y;
-        offset*=section.x;
     }else tangentDelta=loft-offset;
     // Carry endpoint contact corrections continuously across the edge.
     float3 raw=offset;
@@ -2199,9 +2248,16 @@ RasterH HairVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewID
     }
     float3 p=position+offset;
     if(j){
-        float4 following=after?next.gate:0;
         // Inside an edge only its own separating plane spans both ends.
-        p=outsideHead(p,f>0?float4(0,0,0,0):s.gate,following,diameter*.5);
+        // OFF keeps the original planes and skips the additional lookup.
+        float4 previous=f>0?float4(0,0,0,0):s.gate,following=after?next.gate:0;
+        float3 base=outsideHead(p,previous,following,diameter*.5);
+        [branch]if(extraPlane()){
+            float4 a=f>0?float4(0,0,0,0):asfloat(visible[drawPlaneAt(idx)]);
+            float4 b=after?asfloat(visible[drawPlaneAt(idx+after)]):0;
+            float3 full=outsideHead(p,a,b,diameter*.5);
+            p=lerp(base,full,float(correctionStep())/10.);
+        }else p=base;
         if(p.y<=max(groundH.x,groundH.y)+.5*diameter)
             p.y=max(p.y,floorH(p)+.5*diameter);
     }
@@ -2239,9 +2295,8 @@ RasterH GroomVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewI
     float3 along=dir.x*ab+dir.y*ac;
     along=unitH(along-n*dot(n,along),unitH(ab,0));
     float t=float(v/2)/layerH;
-    // Geometric mean of local rest length and the proportionally cut
-    // length, so the full head-hair slider also works on millimetre fibres.
-    float extent=r.extent*sqrt(physicsH.x);
+    // Calibrated in the immutable root buffer, independent of the haircut.
+    float extent=r.extent;
     float3 tangent,p;
     if(r.part==2||r.part>=upperBase){
         [branch]if(r.part>=upperBase){
@@ -2317,12 +2372,17 @@ RasterClip ClipVS(uint i:SV_VertexID,uint eye:SV_ViewID){
     float3 p=onHead(h,v.p.xyz);
     float3 n=v.n.x*h.X+v.n.y*h.Y+v.n.z*h.Z;
     float3 lamp=normalize(float3(-1.35,2.99,3.18)-p);
-    float3 halfWay=normalize(lamp+normalize(eyeH[eye].xyz-p));
-    // The elastic uses the dark enamel dye with the matte fibre finish.
-    float3 color=v.p.w==1?float3(218,163,89):float3(38,26,33);
-    float rough=v.p.w==2?.71:.34;
     RasterClip o;o.pos=mul(float4(p,1),vpH[eye]);
-    o.rgb=pow(color/255.,2.2)*(1+saturate(dot(n,lamp)))+pow(saturate(dot(n,halfWay)),2/(rough*rough)-2);
+    float diffuse=1+saturate(dot(n,lamp));
+    // Matte black cord uses the darkest enamel channel and no white highlight.
+    if(v.p.w==2){
+        o.rgb=pow(26./255.,2.2)*diffuse;
+        return o;
+    }
+    float3 halfWay=normalize(lamp+normalize(eyeH[eye].xyz-p));
+    float3 color=v.p.w==1?float3(218,163,89):float3(38,26,33);
+    const float rough=.34;
+    o.rgb=pow(color/255.,2.2)*diffuse+pow(saturate(dot(n,halfWay)),2/(rough*rough)-2);
     return o;
 }
 float4 ClipPS(RasterClip f):SV_Target0{return float4(f.rgb,1);}

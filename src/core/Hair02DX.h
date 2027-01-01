@@ -258,7 +258,7 @@ struct Hair02DX {
         clipRanges=clips.ranges;
         clipPaths=immutable(dev,clips.paths);
         clipVertices=immutable(dev,clips.mesh);
-        auto items=layout->items;
+        auto items=layout->collisionItems();
         std::vector<XMFLOAT3> hands;
         for(auto& glove:Hair02::gloves){
             auto offset=unsigned(hands.size());
@@ -309,14 +309,14 @@ struct Hair02DX {
         // consumed directly by ExecuteIndirect as a draw argument.
         static_assert(sizeof(D3D12_DRAW_ARGUMENTS)==sizeof(XMUINT4));
         constexpr UINT64 drawStride=4*sizeof(XMUINT4);
-        // One slot per unique root. Store two transported axes once per node.
+        // Four words of uint4 per node for lighting, axes and the curl plane.
         const UINT64 drawCapacity=Hair02::Scalp::capacity;
         const UINT64 guideCount=Bank::capacity;
         // Match guideAt, masksAt and orderAt in hair02.hlsl. Allocate for
         // either sample mode so a live mode change never resets simulation.
         const UINT64 orderSlots=2*guideCount+drawCapacity/64+1+drawCapacity;
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+drawCapacity*drawStride+
-                          (guideCount*maxPoints*3+orderSlots)*sizeof(XMUINT4));
+                          (guideCount*maxPoints*4+orderSlots)*sizeof(XMUINT4));
         work=writable(12ull*UINT64(Bank::capacity)*maxPoints);
         motion=writable(UINT64(Bank::capacity)*maxPoints*48ull);
         contacts=writable(eventCount*sizeof(UINT));
@@ -554,7 +554,8 @@ struct Hair02DX {
         // Both eyes and HairCull share a single shape selection. Changing
         // the drawing profile cannot reset a brush stroke or refit a clip.
         static_assert(Hair02::HairStyle::steps==10);
-        drawVariant=Hair02::chaos.load()|(Hair02::relief.load()<<3)|(Hair02::puff.load()<<7);
+        drawVariant=Hair02::chaos.load()|(Hair02::relief.load()<<3)|
+                    (Hair02::puff.load()<<7)|(Hair02::curlCorrection.load()<<11);
         unsigned before=grid;
         if(dt>0||restart)grid=Hair02::resolution.load();
         data.groom={selected,unsigned(selected!=fittedStyle||restart),
@@ -752,7 +753,7 @@ struct Hair02DX {
         l->SetGraphicsRootShaderResourceView(7,addr(upperLashes));
         l->SetGraphicsRootShaderResourceView(8,addr(browSpans));
         l->SetGraphicsRootShaderResourceView(9,addr(groomRoots));
-        const unsigned segments=unsigned(std::ceil(Hair02::HairGroom::longest*(current.groom.z-1)/layout->hair.reference()));
+        const unsigned segments=unsigned(std::ceil(Hair02::HairGroom::longest*(Hair02::Scalp::pointsPerGuide-1)/layout->hair.reference()));
         const unsigned curve[2]={segments,std::bit_cast<unsigned>(lidClosure)};
         l->SetGraphicsRoot32BitConstants(23,2,curve,0);
         l->DrawInstanced(2*(segments+1),UINT(layout->groom.roots.size()),0,0);

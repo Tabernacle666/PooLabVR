@@ -24,7 +24,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     Walk::beginSkin();
     auto hair=std::make_shared<Hair02::Layout>();
     Hair02::GroomBuilder groom;
-    for(int i=0;i<16;i++)hair->mass+=segmentMass[i]; // exclude the old braid
+    for(float mass:segmentMass)hair->mass+=mass;
     hair->chestOmega=Jump::Chest::omega;
     Hair02::dismiss();
 
@@ -55,6 +55,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     Surfaces surfaces;
     auto& m=s.meshes;
     m.skin.resize(m.vertices.size());
+    Hair02::Layout::SkinIndex skinIndex;
     bool facial=false;
     for(;;){
         uint8_t group;read(&group,1);
@@ -141,7 +142,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                         [](auto a,auto b){return a.y<b.y;})->y;
                 }else if(group<3){
                     hair->body[group]={uint32_t(m.ranges.size()),samples};
-                    hair->add(group,points,idx);
+                    hair->add(skinIndex,group,points,idx);
                     auto& region=groom.skin[group];
                     region.p=points;region.ids=idx;
                     for(auto& sample:skin)region.joint.push_back(sample.joints.x);
@@ -225,6 +226,11 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     hair->hair.buildHead();
     auto point=[](const Vec& v){return Hair02::V{v.x(),v.y(),v.z()};};
     hair->groom=groom.build([&](unsigned k){return point(anchors[0][k]);},point(lidCenter()));
+    // Freeze the old short-fibre calibration at the selectable cut nearest 25 cm.
+    const auto& scalp=hair->hair;
+    const int notch=int(std::lround((.25-scalp.reference())/Hair02::Scalp::cutStep));
+    const float factor=std::sqrt(float(scalp.cut(notch)/scalp.reference()));
+    for(auto& strand:hair->groom.roots)strand.length*=factor;
     Hair02::model=std::move(hair);
 }
 
@@ -252,31 +258,57 @@ struct Controls {
         for(auto& d:lastBody)d.setIdentity();
         restorePreferences();
     }
-    void setMode(int m){
-        if(m==2){
-            if(puppet){
-                auto here=puppet->transform(0).getOrigin()-base(0);
-                walk.location={here.x(),0,here.z()};
+    // A reference pose can replace the leg mesh. Express the last visible
+    // skeleton in the new bind frame before easing toward the new pose.
+    Tr departure[countBones];
+    float blendProgress=1,blendDuration=Walk::transition;
+    void transitionTo(int nextPose,float seconds){
+        for(int i=0;i<countBones;i++){
+            auto rotation=lastBody[i].getRotation();
+            if(pose!=nextPose&&(i==4||i==5||i==10||i==11)){
+                auto link=[&](int p){return (anchors[p][i+1]-anchors[p][i]).normalized();};
+                rotation*=shortestArcQuat(link(nextPose),link(pose));
             }
-            puppet.reset();pose=target=0;walking=true;
-            walk.velocity.setZero();walk.weight=0;
-            walk.turnSpeed=walk.steerTime=walk.hold=0;
-            walk.edge=walk.steerEdge=0;walk.toePivot=false;
-            for(auto& c:walk.feet)c=Walk::Contact{};
-            for(auto& c:walk.knees)c=Walk::Contact{};
-            for(auto& c:walk.hands)c=Walk::Contact{};
-            walk.supportLift=0;
-            return;
+            departure[i]=Tr(rotation,lastBody[i]*(base(pose)+anchors[pose][i]));
         }
+        pose=nextPose;blendProgress=0;blendDuration=seconds;
+    }
+    void blend(Tr* body,float dt){
+        if(blendProgress>=1)return;
+        blendProgress=std::min(1.f,blendProgress+dt/blendDuration);
+        if(blendProgress==1)return;
+        const float amount=Walk::ease(blendProgress);
+        for(int i=0;i<countBones;i++){
+            const Vec pivot=base(pose)+anchors[pose][i];
+            const Vec joint=i?body[parent[i]]*pivot:departure[i].getOrigin().lerp(body[i]*pivot,amount);
+            auto rotation=departure[i].getRotation().slerp(body[i].getRotation(),amount).normalized();
+            body[i]=Tr(rotation,joint)*at(-pivot);
+        }
+    }
+    void startWalk(float seconds=Walk::transition){
+        if(puppet){
+            auto here=puppet->transform(0).getOrigin()-base(0);
+            walk.location={here.x(),0,here.z()};
+        }
+        transitionTo(0,seconds);
+        puppet.reset();target=0;walking=true;
+        walk.velocity.setZero();walk.acceleration.setZero();walk.weight=0;
+        walk.turnSpeed=walk.steerTime=walk.hold=0;
+        walk.edge=walk.steerEdge=0;walk.toePivot=false;
+        for(auto& c:walk.feet)c=Walk::Contact{};
+        for(auto& c:walk.knees)c=Walk::Contact{};
+        for(auto& c:walk.hands)c=Walk::Contact{};
+        walk.supportLift=0;
+    }
+    void setMode(int m){
+        if(m==2){startWalk();return;}
         walk.jump={};
         target=pose;
         if(!puppet){
             puppet=std::make_unique<Puppet>(pose);
-            if(walking)puppet->adopt(lastBody);
-            else if(m==1&&pose==0){
-                Walk upright;upright.animate(XINPUT_GAMEPAD{},0,lastBody);puppet->adopt(lastBody);
-            }
+            puppet->adopt(lastBody);
         }
+        blendProgress=1;
         walking=false;
         puppet->setLimits(limits);puppet->freeze(m==1);
         if(!m)puppet->drop();
@@ -326,6 +358,7 @@ struct Controls {
         case Page::Puff:adjust(puff,S::steps);break;
         case Page::Lift:adjust(relief,S::steps);break;
         case Page::Chaos:adjust(chaos,S::Storm2);break;
+        case Page::CurlCorrection:adjust(curlCorrection,S::steps);break;
         case Page::Guides:adjust(guideLevel,GuideBank::levels-1);break;
         case Page::Density:adjust(density,Scalp::levels-1);break;
         case Page::Length:{
@@ -372,10 +405,13 @@ struct Controls {
         if(e.telemetry)++Hair02::telemetryEdges;
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
+            blendProgress=1;next=0;
+            for(auto& d:lastBody)d.setIdentity();
             Hair02::reset=true;
         }
         if(e.wind)Hair02::wind=!Hair02::wind.load();
         if(e.rain)Hair02::rain=!Hair02::rain.load();
+        const bool leavingMotion=walking||puppet;
         if(e.refresh){
             hideAt=-1;
             if(gamepad.open)slider(e.step);
@@ -387,8 +423,11 @@ struct Controls {
             preferences->row=gamepad.page;
             preferences->save(locked,brow,sound.profile,limits);
         }
+        if(moved&&leavingMotion&&pose==target)transitionTo(pose,Walk::transition);
         if(pose!=target&&(now>=next||moved)){
-            pose+=target>pose?1:-1;next=now+.095;
+            constexpr float poseInterval=.095f;
+            transitionTo(pose+(target>pose?1:-1),leavingMotion?Walk::transition:poseInterval);
+            next=now+blendDuration;
         }
         if(e.mode||e.drop){
             setMode(e.drop?0:walking?1:puppet&&!puppet->frozen?2:0);
@@ -397,7 +436,7 @@ struct Controls {
                 hideAt=now+noticeDuration();
             }
         }else if(e.jump){
-            if(!walking)setMode(2);
+            if(!walking)startWalk(Jump::entry);
             walk.requestJump();
         }
         if(gamepad.open&&(e.jump||e.mode||e.drop))slider(0);
@@ -420,7 +459,7 @@ struct Controls {
             {-.042f,1.65f,-.119f},{.042f,1.65f,-.119f},{0,1.601f,-.139f},
             {-.074f,1.698f,-.049f},{.074f,1.698f,-.049f},
             {-.031f,1.694f,-.143f},{.031f,1.694f,-.143f}};
-        const Tr headBefore=puppet?puppet->delta(3):walking?lastBody[3]:Tr::getIdentity();
+        const Tr headBefore=lastBody[3];
         for(int h=0;h<2;h++){
             auto& pin=pinch[h];
             if(!(hands[h].pressure>0)){pin.part=-1;continue;}
@@ -456,8 +495,8 @@ struct Controls {
             const Vec pivot=root+anchors[pose][2];
             Tr nod=at(pivot)*Tr(btQuaternion(Vec(1,0,0),.014f*(breath-.5f)))*at(-pivot);
             delta[2]=delta[3]=nod;
-            for(int i=16;i<21;i++)delta[i]=nod;
         }
+        blend(delta,input.focused?float(dt):0.f);
         for(int i=0;i<countBones;i++)lastBody[i]=delta[i];
         const Vec viewer(input.head.p.x,input.head.p.y,input.head.p.z);
         const Vec local=delta[3].invXform(viewer)-root-lidCenter();
@@ -488,10 +527,8 @@ struct Controls {
             if(k>=2)bend+=.18f*pose;
             delta[34+k]=delta[child]*at({0,0,(k<2?.002f:-.0025f)*std::min(1.f,bend)});
         }
-        if(!puppet&&!walking)for(int k=16;k<21;k++){
-            float lag=t*2.14f-.37f*(k-16);
-            delta[k]=delta[3]*at({.0013f*(k-15)*std::sin(lag),0,.00065f*(k-15)*std::cos(lag)});
-        }
+        // Keep the R17A channel numbering without simulating the retired braid.
+        for(int i=countBones;i<rigBones;i++)delta[i]=delta[3];
         if(t>blinkAt+.205f)blinkAt=t+1.25f+random01()*4.7f;
         if(t>browAt+.76f){browAt=t+2.f+random01()*6.f;browMotion=(random01()-.33f)*.004f;}
         float blink=std::clamp(std::min((t-blinkAt)/.075f,(blinkAt+.205f-t)/.13f),0.f,1.f);
@@ -581,10 +618,10 @@ struct Controls {
              {"mode",walking?"walk":!puppet?"pose":puppet->frozen?"freeze":"ragdoll"},
              {"rootShift",{shift.x(),shift.y(),shift.z()}}};
         if(auto h=Hair02::model){
-            unsigned level=Hair02::density.load();
+            unsigned level=Hair02::density.load(),lift=Hair02::relief.load();
             j["hair02"]={{"level",level},{"roots",h->hair.drawCount(level)},
-                {"chaos",Hair02::chaos.load()},
-                {"relief",Hair02::relief.load()},{"puff",Hair02::puff.load()},
+                {"chaos",Hair02::chaos.load()},{"curlCorrection",Hair02::curlCorrection.load()},
+                {"relief",lift},{"reliefScale",Hair02::HairStyle::reliefScale(lift)},{"puff",Hair02::puff.load()},
                 {"referenceMetres",h->hair.cut(Hair02::lengthMode.load())},
                 {"segments",Hair02::Scalp::grids[Hair02::resolution.load()]-1},
                 {"nominalMicrons",Hair02::Scalp::gauges[Hair02::gauge.load()]},
@@ -597,7 +634,7 @@ struct Controls {
         for(size_t i=1;i<live.size();i++)j["skinLocalMirrorZ"].push_back(poseJson(live[i].pose));
         for(int i=0;i<countBones;i++){
             Vec v=base(pose)+anchors[pose][i];auto q=btQuaternion::getIdentity();
-            if(puppet||walking){auto d=lastBody[i];v=d*v;q=d.getRotation();}
+            if(puppet||walking||blendProgress<1){auto d=lastBody[i];v=d*v;q=d.getRotation();}
             j["worldJointDeltaRotation"][names[i]]={v.x(),v.y(),v.z(),q.x(),q.y(),q.z(),q.w()};
         }
         return j;

@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cmath>
 
 namespace OASIS::Hair02 {
 // Stable profile keys. Old render-only cuts 9..11 are split on restore.
@@ -18,8 +19,10 @@ struct HairStyle {
     }
     enum Chaos : unsigned { Smooth, Wavy, Curly, Curly2, Storm, Storm2 };
     static constexpr const char* shapes[]={"LISSE","ONDULE","FRISE","FRISE 2","TEMPETE","TEMPETE 2"};
-    // Both fibre spread controls use tenths.
+    // Spread and additional scalp correction use tenths.
     static constexpr unsigned steps=10;
+    // The previous maximum is now the origin of the next octave.
+    static double reliefScale(unsigned step){return std::exp2(1.+double(step)/steps);}
 };
-inline std::atomic_uint chaos{HairStyle::Smooth},puff{HairStyle::steps/2},relief{0};
+inline std::atomic_uint chaos{HairStyle::Smooth},puff{HairStyle::steps/2},relief{0},curlCorrection{0};
 }

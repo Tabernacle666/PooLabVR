@@ -256,8 +256,8 @@ struct HairClips {
         auto posterior=[&](unsigned style,double y,double span,double width){
             auto& range=ranges[style];
             range.first=unsigned(mesh.size());
-            // One elastic, normal to the outgoing tail. Reserve a guide
-            // radius inside the rim for fibres around each anchor.
+            // One elastic, normal to the outgoing tail. Reserve half a
+            // packed bundle inside the rim around the outermost anchors.
             bool pony=style==Style::Pony||style==Style::HighPony;
             V center{};
             if(pony){
@@ -292,7 +292,7 @@ struct HairClips {
                     // Preserve lateral and vertical ordering through the tie.
                     double row=std::clamp((q.y-y)/(q.y>=y?top-y:y-nape),-1.,1.);
                     V section{rank*std::sqrt(1-row*row/2),row*std::sqrt(1-rank*rank/2),0};
-                    anchor=seat(s,center+section*(span/2-gap),{0,0,1},width/2);
+                    anchor=seat(s,center+section*((span-width)/2),{0,0,1},width/2);
                 }else anchor=seat(s,{rank*span/2,y,0},{0,0,1},width/8);
                 V route{};
                 if(q.z<ear.z){
@@ -316,7 +316,8 @@ struct HairClips {
         posterior(Style::Crown,s.earMax.y+(153-121)*crownScale,
                   2*breadth*(875-840)/(922-798),12*crownScale);
         // Inner diameter from the combined dry cross-sections at the
-        // reference gauge. The cord is one guide radius thick.
+        // reference gauge. The cord has the diameter of one packed
+        // reference bundle, independent of the active guide resolution.
         double sumSquares=0;
         // One fixed tie for every level. Reserve the centre section,
         // not the size of the entire preallocated drawing buffer.
@@ -324,9 +325,10 @@ struct HairClips {
             double diameter=s.roots[Scalp::rootStart(Scalp::middle)+i].diameter;
             sumSquares+=diameter*diameter;
         }
-        double opening=std::sqrt(sumSquares)+2*gap;
-        posterior(Style::Pony,s.earMax.y,opening,gap);
-        posterior(Style::HighPony,(s.earMax.y+top)/2,opening,gap);
+        double opening=std::sqrt(sumSquares);
+        double cord=opening/std::sqrt(double(reference));
+        posterior(Style::Pony,s.earMax.y,opening,cord);
+        posterior(Style::HighPony,(s.earMax.y+top)/2,opening,cord);
     }
 };
 }

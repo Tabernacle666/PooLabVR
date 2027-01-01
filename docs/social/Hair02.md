@@ -10,7 +10,7 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 
 | Groupe | Lignes dans l’ordre du panneau |
 |---|---|
-| Coiffure | Attache, bouffant, relief, chaos |
+| Coiffure | Attache, bouffant, relief, chaos, corr crâne |
 | Fibres | Densité, guides, longueur par 5 cm, segment, diamètre |
 | Aspect | Couleur, nuance, variation, motif, reflet, contraste |
 | Visage et voix | Bouche, sourcils, souffle |
@@ -21,7 +21,7 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 
 Les préférences de Hair02 se trouvent dans `%LOCALAPPDATA%\OASIS\Hair02\preferences.ini`. Elles sont enregistrées à chaque réglage explicite, sur un fil d’écriture séparé, avec remplacement du fichier et vidage de la dernière demande à la fermeture. Elles survivent aux compilations et aux changements de dossier du dépôt. Les valeurs absentes ou hors plage reprennent leur valeur initiale.
 
-Le profil conserve les 24 réglages et la ligne sélectionnée. Les clés `density7`, `guides` et `chaos` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. Les autres préférences, dont l’attache, le bouffant et le relief, sont conservées. Les gestes et le brossage restent transitoires.
+Le profil conserve les 25 réglages et la ligne sélectionnée. Les clés `density7`, `guides`, `chaos` et `curlCorrection` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. L’attache et le bouffant sont conservés. Relief utilise la nouvelle plage décrite plus bas. Les gestes et le brossage restent transitoires.
 
 Back maintenu avec gauche, droite ou bas conserve les raccourcis vent, pluie et réinitialisation de la pose et des cheveux. Un raccourci conserve la ligne et la visibilité du menu.
 
@@ -77,7 +77,9 @@ Au commit d1d703c, le tampon de dessin réservait 48 octets par racine au lieu d
 
 ## Marche et contacts au sol
 
-Les postures, cadences, angles et seuils de manette proviennent de [team/social, dff0cdce](https://github.com/Tabernacle666/PooLabVR/blob/dff0cdce29ed7dd0be9f2ac30fcbf57ba38ac9e1/src/app/LaraWalk.h). Le squelette et les commandes de la chevelure restent ceux de Lara17. La commande X de la manette Quest agit sur la posture du joueur.
+Le corps, le visage, le rig et la marche proviennent de [team/clothe01, 8aef535](https://github.com/Tabernacle666/PooLabVR/commit/8aef535242bf96f640baec4156fcc8549e27c176). Les contacts emploient un seul indice par position commune aux raccords de la peau. Les seize articulations du corps restent actives. Les cinq anciens ancrages de tresse gardent leur place dans le fichier R17A pour préserver les indices des yeux et du visage. Ils ont été retirés de la physique et de la liste des articulations de la télémétrie.
+
+Les changements de posture utilisent une transition quintique. La marche, le regard et la montée sur la pointe des pieds suivent la commande avec amortissement critique. Les transitions de pose et l’entrée en marche repartent de la dernière posture affichée. Hair02 conserve ses modes ragdoll et Freeze, la pièce aux bougies et les commandes de coiffure. La commande X de la manette Quest agit sur la posture du joueur.
 
 La zone morte est de 17 %. Après remappage, le seuil de butée de 0,965 et le relâchement à 0,84 évitent de basculer près de la limite. Le regard culmine à 45°. La temporisation de 0,34 s sert aussi à séparer regard et pivot en diagonale, au lieu de tester l'égalité avec un angle atteint progressivement. Pour la diagonale, le seuil vertical de 0,50 sert aussi à distinguer une intention latérale franche. Le rayon minimal de 0,81 permet d'utiliser une manette à course circulaire. Le délai entre changements de posture vient de Social et vaut 0,56 s avant la prochaine temporisation.
 
@@ -101,7 +103,7 @@ La rotation du pied de 0,55 rad reste celle de Social. La montée de cheville vi
 
 Le squelette fournit la pose du torse et la respiration. La passe GPU `ChestMotion` utilise deux masses mobiles en trois dimensions. Elles sont estimées à partir de la masse du modèle répartie sur la surface et pondérée par le canal 23. La distance latérale moyenne des points concernés définit la transition entre les côtés. Cette répartition ne mesure pas le volume anatomique.
 
-La gravité agit avec ou sans tenue. Les deux centres suivent le déplacement des points animés avec inertie et amortissement critique. La pulsation du saut est réutilisée pour les trois axes, y compris en marche et en ragdoll. Le changement de tenue ne réinitialise pas cette réponse. Le tissu exerce ses efforts par les contacts existants. La part commune des impulsions est appliquée au pas suivant et la part locale déforme la peau. Aucune bretelle n’est attachée au corps.
+Le corps de Lara17 inclut déjà la déformation statique sous son poids. Les deux centres suivent les déplacements du thorax avec inertie et amortissement critique autour de cette pose. La pulsation du saut est réutilisée pour les trois axes, y compris en marche et en ragdoll. La part commune des impulsions de la chevelure est appliquée au pas suivant et la part locale déforme la peau.
 
 La réponse verticale isolée du saut reste dans le calcul hors jeu. Le champ de capture `chestOffset` a été retiré car il décrivait uniquement cette réponse. Le tableau ne mesure pas le nouveau mouvement en jeu.
 
@@ -123,7 +125,7 @@ Le modèle par sommet s'inspire de [MachineGames, SIGGRAPH 2025](https://advance
 
 ## Pilosité liée à la peau
 
-Les sourcils, les cils supérieurs et inférieurs, les aisselles et le pubis partagent les préférences de la chevelure dès la lecture de `preferences.ini`, puis à chaque réglage en jeu. Aucune nouvelle entrée de manette ou de fichier. La couleur, la nuance, le grain, le motif, la brillance, l’exposition et le diamètre nominal viennent des mêmes données de rendu. La pointe s’affine selon une section elliptique. Le motif ondulé est exprimé dans les coordonnées locales de chaque zone.
+Les sourcils, les cils supérieurs et inférieurs ainsi que la pilosité corporelle conservent la longueur correspondant au cran de coupe le plus proche de 25 cm, soit environ 25,56 cm sur Lara17. Le facteur de longueur est calculé une fois au chargement. La couleur, la nuance, le grain, le motif, la brillance, l’exposition et le diamètre nominal viennent toujours des préférences de la chevelure. Les racines suivent la peau et les paupières animées.
 
 Lara17 fournit les triangles et les articulations. Les implantations restent des estimations. Le principe de [liaison de courbes à une surface](https://docs.blender.org/manual/en/5.1/modeling/geometry_nodes/hair/utility/attach_hair_curves_to_surface.html) est adapté ici aux indices de la peau finale. Les coordonnées barycentriques fixent la racine et deux coefficients dans les arêtes transportent le sens du poil. Les modèles [Houdini de Natallia Sudas](https://80.lv/articles/realistic-wip-eyelashes-eyebrows-groom-setup-made-in-houdini) et [MetaHuman Creator 02](https://www.fab.com/ja/listings/82a4322b-1022-41b8-ae7d-e27e3c982d14) ont servi de références visuelles pour le croisement des rangées et l’éventail des cils. Aucune géométrie de ces modèles n’est importée.
 
@@ -134,7 +136,7 @@ Lara17 fournit les triangles et les articulations. Les implantations restent des
 | Aisselles | Le bas de la jonction thorax–bras (1 avec 7 ou 13) localise chaque creux. La moitié inférieure de cette jonction fournit l’ellipse de référence. Pour réduire la zone et la longueur, on conserve la moitié centrale de son aire en divisant les axes par √2 et on divise la longueur par deux (5–25 mm à la coupe initiale). L’aire réelle sur les deux parois dépend de leur relief. Les poils descendent sur les deux parois avec une courbure allant jusqu’au quart de tour. |
 | Pubis | La [forme triangulaire](https://vulvovaginaldisorders.org/annotation/annotation-f/) suit la face avant du bassin. Le tracé défini par le point bas de l’entrejambe, le bassin et les axes des hanches descend de 20 mm en pose de référence. Les racines sont réimplantées sur la peau jusque sous le pli, du côté où le bassin domine la cuisse sur le triangle. Le sens du poil suit la courbure du bassin. La racine retrouve les mêmes sommets sur chacun des neuf échantillons de pose. Les courbes peuvent atteindre un demi-tour. |
 
-Les plages du [manuel de San Diego, annexe sur les fibres humaines](https://www.sandiego.gov/sites/default/files/2025-07/trace-evidence-manual.pdf#page=26) donnent les longueurs de départ en millimètres, jusqu’à 10 pour les sourcils, 10–50 aux aisselles avant réduction et 10–60 au pubis. Les profils de densité, de longueur et de courbure sont des adaptations graphiques. Le facteur de longueur est la racine carrée du rapport coupe actuelle / coupe initiale. C’est la moyenne géométrique entre la longueur locale et sa mise à l’échelle intégrale. Le pas de la grille choisie sur la coupe initiale détermine le nombre de segments nécessaires pour couvrir les 60 mm de référence.
+Les plages du [manuel de San Diego, annexe sur les fibres humaines](https://www.sandiego.gov/sites/default/files/2025-07/trace-evidence-manual.pdf#page=26) donnent les longueurs de départ en millimètres, jusqu’à 10 pour les sourcils, 10–50 aux aisselles avant réduction et 10–60 au pubis. Les profils de densité, de longueur et de courbure sont des adaptations graphiques. Le facteur de longueur fixe vaut la racine carrée du rapport entre cette coupe de calibration et la coupe de référence. Le pas de la grille de référence détermine la subdivision des courbes courtes, indépendamment du curseur Segment.
 
 La population des cils, des sourcils et des autres poils reste celle de l’ancien maximum de Lara17 (rapport 140 761 / 93 731). Les curseurs Densité et Chaos agissent uniquement sur les cheveux.
 
@@ -166,7 +168,7 @@ Au départ, les segments libres suivent la pesanteur projetée sur la surface en
 
 **Bouffant** écarte les fibres autour du guide entre le départ brossé et la pince. Cet effet s’annule aux deux extrémités et en mode Libre.
 
-**Relief** règle l’écartement transversal des fibres autour de leur guide sur onze positions de 0 à 100 %. Le facteur passe progressivement de 1 à 2. Les deux commandes laissent l’axe du guide à la position simulée.
+**Relief** règle l’écartement transversal des fibres autour de leur guide sur onze positions. Le facteur à pleine ouverture vaut 2 × 2^(cran/10), de ×2,00 à ×4,00 en passant par ×2,83. La progression commence après le départ brossé et s’efface au point de serrage. Les anciennes valeurs commencent au nouveau minimum, égal à l’ancien maximum. Les nouveaux choix sont conservés sous `relief2x`. Les deux commandes laissent l’axe du guide à la position simulée.
 
 **Densité** sélectionne des cheveux entiers, de la peau jusqu’à la pointe de la coupe. Le nombre affiché précède la sélection des rubans selon leur largeur à l’écran.
 
@@ -181,16 +183,22 @@ Au départ, les segments libres suivent la pesanteur projetée sur la surface en
 |---|---|
 | Lisse | Deux variations lentes de faible amplitude autour d’un décalage propre au cheveu |
 | Ondulé | Deux oscillations lentes et légères dans des directions perpendiculaires, avec des phases et fréquences propres à chaque cheveu |
-| Frisé | Hélice elliptique de sens, de pas, de rayon et d’orientation propres à chaque cheveu |
-| Frisé 2 | Ancien cran Tempête. Le pas, le rayon, l’orientation et le centre de l’hélice varient le long de la fibre |
-| Tempête | Mélange variable d’ondulations longues et de boucles, avec des transitions à des endroits différents sur chaque cheveu |
-| Tempête 2 | Même mélange avec des écarts et des rotations supplémentaires. Certaines fibres s’éloignent nettement de leur guide |
+| Frisé | Courbes dont la phase, le pas, le rayon et le centre varient entre deux tours successifs |
+| Frisé 2 | Section plus grande et rotation de l’ellipse pendant la boucle |
+| Tempête | Les boucles s’ouvrent et se resserrent autour d’un axe qui ondule sur une plus grande longueur |
+| Tempête 2 | Oscillations plus amples et déplacements excentrés avec rotation supplémentaire sur les cheveux rebelles |
 
-Les variations restent stables dans le temps et communes aux deux yeux. Les préférences qui sélectionnaient l’ancien cran Tempête retrouvent Frisé 2.
+Les variations restent stables dans le temps et communes aux deux yeux. HairCull décorrèle la phase et la fréquence des fibres voisines. Une interpolation cubique fait varier la courbe entre deux tours, avec la même valeur et la même pente à chaque raccord. Le déphasage local conserve le sens d’enroulement.
+
+Les deux échelles de la courbe reprennent les fréquences de Frisé et Ondulé. Le rayon de référence de chacune vaut sa longueur d’onde divisée par 2π, ce qui donne la même vitesse dans le plan transversal et le long de l’axe à la fréquence maximale. Le rayon local reste au moins égal à celui du guide. Frisé 2 multiplie le rayon local par √2 pour doubler l’aire disponible. Tempête ajoute un déplacement de l’axe puis Tempête 2 multiplie par √2 le rayon de ce déplacement. Il s’agit de l’espace disponible pour le dessin. Le volume apparent dépend aussi des attaches, de la coupe, du brossage et de la pluie.
+
+Le déplacement de l’axe s’annule à la pince. Les plans de protection physique restent prioritaires.
+
+**CORR CRANE**, sous Chaos, règle uniquement le déplacement supplémentaire des boucles sèches susceptibles de traverser le crâne au-delà du rayon physique du guide. OFF est la valeur initiale. Elle saute la recherche et la lecture du plan supplémentaire. De 10 à 100 % par pas de 10 %, le curseur applique la fraction choisie de la différence entre le dessin d’origine et le dessin corrigé. Le contact peut aplatir une boucle. Le curseur laisse les amplitudes, les guides, le brossage et les attaches inchangés. Le tampon réserve 16 octets par point pour ce plan, partagé par les deux yeux.
 
 Pour éviter les angles, HairCull utilise le rayon projeté le plus grand des deux yeux pour choisir une subdivision commune du dessin. Le critère vient de l’écart entre l’arc circulaire de référence et sa corde, estimé par Rθ²/8, avec une cible d’un demi-pixel ou d’un demi-diamètre visible si la fibre est résolue. Ce critère ne borne pas toutes les variations de Tempête. HairVS suit une [cubique d’Hermite](https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.CubicHermiteSpline.html) entre les points physiques et évalue la courbe individuelle à chaque échantillon. Le premier segment brossé reste entier. La passe de dessin traite davantage de sommets en gros plan, sans ajout de pas physique. Le coût GPU reste à vérifier.
 
-Queue et Queue Hte utilisent chacune un seul élastique. Son centre se trouve à l’arrière, à hauteur du haut des oreilles ou à mi-chemin entre ce repère et le sommet. Le diamètre intérieur dépend de la section cumulée des fibres et de la marge des guides. Les points d’attache répartis dans le disque conservent l’ordre des racines gauche-droite et nuque-sommet. La queue après l’élastique reste libre. Ces placements et le coût des variantes restent à évaluer en VR.
+Queue et Queue Hte utilisent chacune un seul élastique noir mat, sans reflet blanc. Son centre se trouve à l’arrière, à hauteur du haut des oreilles ou à mi-chemin entre ce repère et le sommet. Le diamètre intérieur correspond aux sections cumulées de 140 761 fibres de 80 µm, soit environ 30 mm. Le diamètre du cordon équivaut à une mèche compacte du cran central, soit environ 1,01 mm. Les points de serrage gardent l’ordre latéral et vertical des racines. La queue après l’élastique reste libre.
 
 ### Profondeur optique locale
 
@@ -218,9 +226,9 @@ Le calibre nominal de 80 µm conserve les diamètres régionaux d’origine. Les
 
 Les deux [barrettes obliques](https://i.pinimg.com/736x/da/fe/a0/dafea0ee8d6a3a2f294cfa2cdcc1080c.jpg) reprennent la position de la barrette visible et son reflet de l’autre côté, qui est une hypothèse. Le tracé est recalé sur le sommet et le centre de l’oreille. La profondeur suit les triangles visibles de la tête. La monture et les couleurs sont une interprétation de la photo.
 
-Chaque section de monture est ajustée au chargement. On cherche le premier contact avec la peau en déplaçant une sphère du rayon du tube augmenté de 0,5 mm, au milieu de la plage demandée de 0 à 1 mm. Le calcul inclut les faces, les arêtes et les sommets. Le bord, la tige centrale et le pourtour de l’élastique suivent chacun la peau. Le diamètre de la queue n’intervient plus dans le recul de l’élastique.
+Chaque section de monture est ajustée lors du précalcul des attaches. On cherche le premier contact avec la peau en déplaçant une sphère du rayon du tube augmenté de 0,5 mm, au milieu de la plage demandée de 0 à 1 mm. Le calcul inclut les faces, les arêtes et les sommets. Le bord, la tige centrale et le pourtour de l’élastique suivent chacun la peau. Le diamètre de la queue n’intervient plus dans le recul de l’élastique.
 
-Écarts mesurés en millimètres sur Lara17 au repos. Pour chaque section et à mi-chemin entre sections, on retient la plus petite distance des points du pourtour aux triangles de peau visibles. La limite de 1 mm concerne la face intérieure. La monture suit le repère animé de la tête. Les mesures ne couvrent pas les déformations en mouvement.
+Mesures historiques en millimètres au repos, antérieures au changement de corps et au nouvel élastique fin. Pour chaque section et à mi-chemin entre sections, on retient la plus petite distance des points du pourtour aux triangles de peau visibles. La limite de 1 mm concerne la face intérieure. La monture suit le repère animé de la tête. Les mesures ne couvrent pas les déformations en mouvement.
 
 | Coiffure | Maximum avant | Minimum après | Maximum après |
 |---|---:|---:|---:|
@@ -388,3 +396,13 @@ Rejeu des noyaux HLSL avec DXC vers SPIR-V et Vulkan logiciel. Le mannequin de r
 ## Mesures avec la refonte
 
 Le journal `.oasis-local/social-gpu-*.log` sépare surfaces, textile, contacts des guides, résolution, projection, finition et dessin. `repaired` compte les points classés à l’intérieur et reprojetés.
+
+## Piste de tricot pour Clothe01
+
+Le haut Intello de [Clothe01](https://github.com/Tabernacle666/PooLabVR/blob/8aef535242bf96f640baec4156fcc8549e27c176/src/app/StreetWeave.h) dessine déjà ses torsades dans un atlas. La géométrie du fil pourrait reprendre les courbes de Hair02. Le drapé et les contacts resteraient sur la grille du vêtement. Cette piste n’est pas implémentée.
+
+1. Préparer les rangs, les boucles continues et l’ordre dessus-dessous dans les coordonnées du patron. Les coordonnées `yarnUV` repèrent le motif. Les coutures et les changements de panneau demandent des liens explicites pour maintenir la continuité du fil.
+2. Attacher les points de contrôle aux triangles et les déformer dans le repère de surface déjà employé par `TextileFinish`. Aux croisements, préserver la séparation des deux passages dans l’épaisseur du tricot. Le fil suit le vêtement jusque dans les plis.
+3. Reprendre la courbe d’Hermite, le transport des axes, la subdivision projetée commune aux deux yeux et le rendu des fibres. Un gros fil visible en relief demande une section arrondie avec profondeur, car le ruban orienté vers la caméra peut aplatir un croisement. La première comparaison utile serait un revers de manche vu de près et de profil, en flexion.
+
+[Stitch Meshes](https://www.cemyuksel.com/research/stitchmeshes/) décrit la construction des trajets de fil à partir des mailles. [Real-Time Knit Deformation and Rendering](https://kuiwuchn.github.io/rtstitch) part d’un maillage animé et optimise les points de contrôle des fils. Une version limitée au dessin dans OASIS ne simulerait ni le glissement entre mailles ni leurs efforts mutuels. Son coût VR reste inconnu.
