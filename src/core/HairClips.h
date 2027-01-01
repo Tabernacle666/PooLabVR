@@ -287,7 +287,12 @@ struct HairClips {
         // Inner diameter from the combined dry cross-sections at the
         // reference gauge. The cord is one guide radius thick.
         double sumSquares=0;
-        for(const auto& r:s.roots)sumSquares+=double(r.diameter)*r.diameter;
+        // One fixed tie for every level. Reserve the centre section,
+        // not the size of the entire preallocated drawing buffer.
+        for(unsigned i=0;i<Scalp::drawCount(Scalp::middle);++i){
+            double diameter=s.roots[Scalp::rootStart(Scalp::middle)+i].diameter;
+            sumSquares+=diameter*diameter;
+        }
         double opening=std::sqrt(sumSquares)+2*gap;
         posterior(Style::Pony,s.earMax.y,opening,gap);
         posterior(Style::HighPony,(s.earMax.y+top)/2,opening,gap);

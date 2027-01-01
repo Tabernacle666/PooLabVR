@@ -35,7 +35,6 @@ struct HairGroom {
     static_assert(sizeof(Strand)==48&&sizeof(Span)==48);
     std::vector<Strand> roots;
     std::vector<Span> spans;
-    std::array<unsigned,5> counts{};
 };
 
 struct GroomBuilder : HairGroom {
@@ -50,7 +49,9 @@ struct GroomBuilder : HairGroom {
     static constexpr double pi=std::numbers::pi;
     static constexpr auto sample=Scalp::radical;
     unsigned key=0;
-    double scale=0;
+    // Fixed non-scalp population at Lara17's former maximum. Keep the
+    // measured ratio of that preset to the original centre (fe0e861).
+    static constexpr double scale=140761./93731.;
     static double dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}
     static Face face(const Surface& s,size_t i){
         unsigned a=s.ids[i],b=s.ids[i+1],c=s.ids[i+2];
@@ -178,8 +179,7 @@ struct GroomBuilder : HairGroom {
     // Find the clear vertical aperture at each column of the animated lid.
     // The socket and cheek overlap the shell at both corners. Occluders
     // are triangles in front of the blink axis, never the eyeball itself.
-    template<class Add>
-    void eyelashes(V pivot,Add add){
+    void eyelashes(V pivot){
         Band eyeY=empty();
         for(const auto& lid:lids)for(unsigned j=0;j<lid.row;j++)include(eyeY,lid.p[j].y);
         std::vector<Face> rim;
@@ -224,7 +224,6 @@ struct GroomBuilder : HairGroom {
             return edge;
         };
         for(const auto& lid:lids){
-            size_t firstRoot=roots.size();
             const auto& p=lid.p;
             std::vector<double> arc(lid.row),gap;
             for(unsigned j=0;j<lid.row;j++){
@@ -271,7 +270,6 @@ struct GroomBuilder : HairGroom {
                 roots.push_back({f.v,site,bary,direction(f,{fan,lid.upper?1.:-1.,0}),
                     float(length),float(angle*(1+sample(key,5))),tint(x,w)});
             }
-            add(firstRoot);
         }
     }
     void underarm(unsigned joint,V shoulder){
@@ -353,38 +351,13 @@ struct GroomBuilder : HairGroom {
         });
     }
     template<class Joint>
-    HairGroom build(const Scalp& hair,Joint pivot,V eye){
+    HairGroom build(Joint pivot,V eye){
         if(brows.p.empty()||lids.size()!=4)throw std::runtime_error("Missing Lara17 facial hair landmarks");
-        scale=double(hair.drawCount(4))/hair.drawCount(2);
-        // Rank each region independently. Halton base 17 is coprime to
-        // both lash row counts and to the sampling bases 2,3,5,7,11,13.
-        // The next density only appends roots. No surviving rank changes.
-        std::array<std::vector<Strand>,5> layers;
-        auto append=[&](size_t start){
-            std::vector<std::pair<double,size_t>> order;
-            for(size_t i=start;i<roots.size();i++)order.emplace_back(sample(unsigned(i+1),17),i);
-            std::sort(order.begin(),order.end());
-            size_t next=0;
-            for(unsigned k=0;k<layers.size();k++){
-                size_t end=size_t(std::lround(double(order.size())*hair.drawCount(k)/hair.drawCount(4)));
-                while(next<end)layers[k].push_back(roots[order[next++].second]);
-            }
-        };
         forehead();
         if(spans.empty())throw std::runtime_error("Missing Lara17 forehead");
-        append(0);
-        eyelashes(eye,append);
-        for(unsigned arm:{7u,13u}){
-            size_t first=roots.size();
-            underarm(arm,pivot(arm));append(first);
-        }
-        size_t first=roots.size();
-        mons(pivot(10),pivot(0));append(first);
-        roots.clear();
-        for(unsigned k=0;k<layers.size();k++){
-            roots.insert(roots.end(),layers[k].begin(),layers[k].end());
-            counts[k]=unsigned(roots.size());
-        }
+        eyelashes(eye);
+        for(unsigned arm:{7u,13u})underarm(arm,pivot(arm));
+        mons(pivot(10),pivot(0));
         return std::move(static_cast<HairGroom&>(*this));
     }
 };

@@ -9,12 +9,12 @@
 
 namespace OASIS::Hair02 {
 enum class Page : uint8_t {
-    Style, Softness, Wave, Lift, Cover, Density, Length, Segment, Gauge,
+    Style, Softness, Lift, Chaos, Density, Length, Segment, Gauge,
     Colour, Shade, Variation, Pattern, Gloss, Exposure, Mouth, Brow, Breath,
     Pose, Limits, Wind, Rain, Candles, Light, Count, Mode
 };
 inline constexpr const char* rowNames[]={
-    "ATTACHE","DOUCEUR","ONDULATION","RELIEF","RACINES","DENSITE","LONGUEUR","SEGMENT","DIAMETRE",
+    "ATTACHE","DOUCEUR","RELIEF","CHAOS","DENSITE","LONGUEUR","SEGMENT","DIAMETRE",
     "COULEUR","NUANCE","VARIATION","MOTIF","REFLET","CONTRASTE","BOUCHE","SOURCILS","SOUFFLE",
     "POSE","LIMITES","VENT","PLUIE","BOUGIES","INTENSITE"
 };
@@ -45,10 +45,9 @@ inline std::string describe(Panel p,const Scalp& scalp,int length){
     using C=Social::CandleSettings;
     switch(p.page){
     case Page::Style:return HairStyle::choices[a].label;
-    case Page::Wave:return HairStyle::waves[a];
-    case Page::Cover:return HairStyle::covers[a];
+    case Page::Chaos:return HairStyle::shapes[a];
     case Page::Softness:case Page::Variation:return percent();
-    case Page::Density:return to_string(scalp.drawCount(a,rootCover.load()));
+    case Page::Density:return to_string(a+1)+"/"+to_string(Scalp::levels)+" "+to_string(scalp.drawCount(a));
     case Page::Length:return tenth(100*scalp.cut(int(a)-scalp.cutRange()))+" CM";
     case Page::Segment:return tenth(1000*scalp.cut(length)/(Scalp::grids[a]-1))+" MM";
     case Page::Gauge:return to_string(Scalp::gauges[a])+" UM";

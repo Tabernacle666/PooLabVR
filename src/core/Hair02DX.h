@@ -32,9 +32,9 @@ struct Hair02DX {
         float skyAmbient,gaugeStep;
     };
     static_assert(sizeof(FrameData)==928);
-    struct Stats {bool valid=false;unsigned level{},weather{},length{},nodes{},cover{};};
+    struct Stats {bool valid=false;unsigned level{},weather{},length{},nodes{};};
     static constexpr unsigned maxPoints=Hair02::Scalp::grids[2];
-    unsigned grid=0,previousLevel=2,previousGauge=Hair02::Scalp::normalGauge;
+    unsigned grid=0,previousGauge=Hair02::Scalp::normalGauge;
     static constexpr unsigned points=Hair02::Scalp::pointsPerGuide,eventCount=16,stampCount=12;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
@@ -278,11 +278,15 @@ struct Hair02DX {
             tissue=immutable(dev,sites);
             kernel(L"ChestMotion",chestMotion);
         }
-        patches=immutable(dev,skin);counts=immutable(dev,Hair02::populations(layout->hair));
+        patches=immutable(dev,skin);
+        {
+            std::vector<Hair02::DrawRoot> ordered;
+            counts=immutable(dev,Hair02::populations(layout->hair,ordered));
+            rootBuffer=immutable(dev,ordered);
+        }
         numTriangles=unsigned(ids.size());leafCount=std::bit_ceil(numTriangles);
         vertexBuffer=immutable(dev,hands);source=immutable(dev,ids);
         headMap=immutable(dev,layout->hair.headMap);
-        rootBuffer=immutable(dev,layout->hair.roots);
         rootDetails=immutable(dev,layout->hair.details);
         auto guides=layout->hair.guides;
         for(size_t i=0;i<guides.size();i++)guides[i].guide=std::bit_cast<unsigned>(layout->hair.reach[i]);
@@ -305,8 +309,8 @@ struct Hair02DX {
         // consumed directly by ExecuteIndirect as a draw argument.
         static_assert(sizeof(D3D12_DRAW_ARGUMENTS)==sizeof(XMUINT4));
         constexpr UINT64 drawStride=4*sizeof(XMUINT4);
-        // One slot per source and per drawing layer, matching drawCapacity().
-        const UINT64 drawCapacity=Hair02::Scalp::drawLayers*layout->hair.roots.size();
+        // One slot per unique root. Store two transported axes once per node.
+        const UINT64 drawCapacity=Hair02::Scalp::capacity;
         const UINT64 guideCount=layout->hair.guides.size();
         // Match guideAt, masksAt and orderAt in hair02.hlsl. Allocate for
         // either sample mode so a live mode change never resets simulation.
@@ -315,7 +319,7 @@ struct Hair02DX {
         // guide. Index by guide so the vertex shader needs no indirection.
         const UINT64 flyawaySlots=guideCount*maxPoints*2;
         drawList=writable(sizeof(D3D12_DRAW_ARGUMENTS)+drawCapacity*drawStride+
-                          (guideCount*maxPoints*2+orderSlots+flyawaySlots)*sizeof(XMUINT4));
+                          (guideCount*maxPoints*3+orderSlots+flyawaySlots)*sizeof(XMUINT4));
         work=writable(12ull*layout->hair.guides.size()*maxPoints);
         motion=writable(layout->hair.guides.size()*maxPoints*48ull);
         contacts=writable(eventCount*sizeof(UINT));
@@ -445,7 +449,7 @@ struct Hair02DX {
             f.hairCloth=hits[8];f.clothHand=hits[10];f.pairs=hits[11];f.repaired=hits[15];
         }
         if(log){
-            unsigned roots=layout->hair.drawCount(s.level,s.cover);
+            unsigned roots=layout->hair.drawCount(s.level);
             std::fprintf(log,"xpbd level=%u roots=%u guides=%zu nodes=%u style=%u weather=%u outfit=%s triangles=%u broken=%u drawn=%u skin=%u glove=%u cloth=%u stick=%u slip=%u floor=%u textile_skin=%u textile_hand=%u textile_pair=%u max_err_before_mm=%.6f max_err_after_mm=%.6f max_tip_step_mm=%.6f surface_ms=%.4f cloth_gpu_ms=%.4f contacts_ms=%.4f solve_ms=%.4f projection_ms=%.4f finish_ms=%.4f repaired=%u draw_ms=%.4f total_ms=%.4f\r\n",
                 s.level,roots,layout->hair.guides.size(),s.nodes,s.length,s.weather,"none",
                 hits[12],hits[13],hits[14],
@@ -519,17 +523,19 @@ struct Hair02DX {
         data.ground={pad.y+pad.height*.5f,street.y+street.height*.5f,street.width*.5f,street.depth*.5f};
         data.extent={float(c.dimensions.x),float(c.dimensions.y),float(dt),float(layout->hair.rim[0].y)};
         data.first.w=parts;
-        data.config={unsigned(restart),previousParts,1u<<(28u+std::clamp(level,1u,3u)),weather};
+        // Keep the physical population of the former maximum at every
+        // visual density. Only a gauge change invalidates sleeping guides.
+        data.config={unsigned(restart),previousParts,1u<<31,weather};
         data.fabric.x=level;
-        data.fabric.w=unsigned(level!=previousLevel||gauge!=previousGauge);
+        data.fabric.w=unsigned(gauge!=previousGauge);
         data.control.w=float(Hair02::Scalp::gauges[gauge])*1.e-6f;
         using Scalp=Hair02::Scalp;
         data.gaugeStep=float(Scalp::gauges[1]-Scalp::gauges[0])/Scalp::gauges[Scalp::normalGauge];
         lidClosure=Hair02::lidClosure.load();
         for(unsigned i=0;i<2;i++)data.browTravel[i]=Hair02::browTravel[i].load();
         data.padding=float(Hair02::Scalp::gauges[gauge])/Hair02::Scalp::gauges[Hair02::Scalp::normalGauge];
-        if(dt>0||restart){previousLevel=level;previousGauge=gauge;}
-        data.counts={leafCount,numTriangles,unsigned(layout->hair.guides.size()),unsigned(layout->hair.roots.size())};
+        if(dt>0||restart)previousGauge=gauge;
+        data.counts={leafCount,numTriangles,unsigned(layout->hair.guides.size()),Hair02::Scalp::capacity};
         auto& hair=layout->hair;
         data.landmarks={hair.left,hair.right,hair.front,hair.rear};
         // Allow the entire reach of either pinch. Narrow phase always reads
@@ -543,11 +549,10 @@ struct Hair02DX {
         // A length change only resamples hair.
         if(!restart&&dt==0)data.physics.x=appliedLength;
         unsigned selected=restart||dt>0?Hair02::hairstyle.load():fittedStyle;
-        // HairCull only. Two bits each for wave and cover, one for lift,
-        // followed by the distance trim in tenths. No attachment refit.
-        unsigned cover=Hair02::rootCover.load();
-        drawVariant=Hair02::waveMode.load()|(cover<<2)|(unsigned(Hair02::extraLift.load())<<4)
-                    |(Hair02::softness.load()<<5);
+        // Both eyes and HairCull share a single shape selection. Changing
+        // the drawing profile cannot reset a brush stroke or refit a clip.
+        drawVariant=Hair02::chaos.load()|(unsigned(Hair02::extraLift.load())<<2)
+                    |(Hair02::softness.load()<<3);
         unsigned before=grid;
         if(dt>0||restart)grid=Hair02::resolution.load();
         data.groom={selected,unsigned(selected!=fittedStyle||restart),
@@ -570,7 +575,7 @@ struct Hair02DX {
         appliedLength=data.physics.x;
         previousParts=parts;
         copy(uniforms[slot].Get(),&data,sizeof data);
-        samples[slot]={true,level,weather,style,data.groom.z,cover};
+        samples[slot]={true,level,weather,style,data.groom.z};
         if(recording)startCapture(slot,xr,data,pose);
         current=data;
         return true;
@@ -737,7 +742,7 @@ struct Hair02DX {
         l->SetGraphicsRootShaderResourceView(25,addr(drawList));
         l->SetGraphicsRootShaderResourceView(6,addr(motion));
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        const unsigned coverage[2]={drawSamples,0};
+        const unsigned coverage[2]={drawSamples,drawVariant};
         l->SetGraphicsRoot32BitConstants(23,2,coverage,0);
         l->ExecuteIndirect(drawCommand.Get(),1,drawList.Get(),0,nullptr,0);
         transition(l,drawList.Get(),readList,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -751,7 +756,7 @@ struct Hair02DX {
         const unsigned segments=unsigned(std::ceil(Hair02::HairGroom::longest*(current.groom.z-1)/layout->hair.reference()));
         const unsigned curve[2]={segments,std::bit_cast<unsigned>(lidClosure)};
         l->SetGraphicsRoot32BitConstants(23,2,curve,0);
-        l->DrawInstanced(2*(segments+1),layout->groom.counts[current.fabric.x],0,0);
+        l->DrawInstanced(2*(segments+1),UINT(layout->groom.roots.size()),0,0);
         l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         transition(l,motion.Get(),D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         if(current.groom.x){

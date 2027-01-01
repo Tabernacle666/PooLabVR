@@ -48,7 +48,7 @@ struct FrameClock {
 inline std::atomic_bool reset{false};
 inline std::atomic_uint telemetryEdges{0};
 inline std::atomic_uint hairstyle{HairStyle::Classic};
-inline std::atomic_uint density{2},resolution{0},gauge{Scalp::normalGauge};
+inline std::atomic_uint density{Scalp::middle},resolution{0},gauge{Scalp::normalGauge};
 inline std::atomic_int lengthMode{0};
 inline std::atomic<float> browTravel[2]{},lidClosure{0};
 inline std::atomic_bool wind{false},rain{false};

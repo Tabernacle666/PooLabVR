@@ -16,13 +16,11 @@ struct HairStyle {
         for(unsigned i=0;i<FitCount;i++)if(choices[i].key==key)return i;
         return Classic;
     }
-    enum Wave : unsigned { Natural, Wavy, Deep };
-    enum Cover : unsigned { None, Part, ScalpCover, Full };
-    static constexpr const char* waves[]={"NATUREL","ONDULE","ONDULE 2"};
-    static constexpr const char* covers[]={"OFF","RAIE","CRANE","LONG"};
+    enum Chaos : unsigned { Smooth, Wavy, Curly, Storm };
+    static constexpr const char* shapes[]={"LISSE","ONDULE","FRISE","TEMPETE"};
     // A tenth per click, centre is the original distance-dependent trim.
     static constexpr unsigned steps=10;
 };
-inline std::atomic_uint waveMode{0},rootCover{0},softness{HairStyle::steps/2};
+inline std::atomic_uint chaos{HairStyle::Smooth},softness{HairStyle::steps/2};
 inline std::atomic_bool extraLift{false};
 }

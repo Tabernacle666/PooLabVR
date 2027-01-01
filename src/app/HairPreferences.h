@@ -90,15 +90,18 @@ public:
         using namespace OASIS::Hair02;
         const int n=model->hair.cutRange();
         lengthMode=get("length",0,-n,n);
-        density=get("density",2,0,4);
+        // New keys: the old maximum becomes the centre. Neither the
+        // legacy infill length nor the lock wave defines a fibre shape.
+        density=get("density7",Scalp::middle,0,Scalp::levels-1);
         const int clip=get("clip",1,0,13);
         hairstyle=HairStyle::fromKey(clip);
-        // Legacy loose presets carried the wave, lift and density together.
-        waveMode=get("wave",clip==9?1:clip==10||clip==11?2:0,0,HairStyle::Deep);
-        rootCover=get("rootCover",clip==11?HairStyle::Full:HairStyle::None,0,HairStyle::Full);
+        chaos=get("chaos",HairStyle::Smooth,0,HairStyle::Storm);
         extraLift=get("lift",clip==11,0,1)!=0;
         softness=get("softness",HairStyle::steps/2,0,HairStyle::steps);
-        row=Page(get("row",0,0,int(Page::Count)-1));
+        // The separate lock wave row was removed before Relief.
+        int oldRow=get("row",0,0,int(Page::Count));
+        int initial=oldRow==2?int(Page::Chaos):oldRow-int(oldRow>2);
+        row=Page(get("panelRow",initial,0,int(Page::Count)-1));
         candleSettings.store({uint8_t(get("candles",CandleSettings::Ballet,0,CandleSettings::Count-1)),
                               uint8_t(get("light",CandleSettings::neutral,0,2*CandleSettings::neutral))});
         resolution=get("grid",0,0,int(std::size(Scalp::grids))-1);
@@ -120,9 +123,9 @@ public:
         using namespace OASIS::Hair02;
         auto light=candleSettings.load();
         Values next{
-            {"wave",int(waveMode.load())},{"lift",extraLift.load()},{"rootCover",int(rootCover.load())},
-            {"softness",int(softness.load())},{"row",int(row)},{"candles",light.mode},{"light",light.level},
-            {"length",lengthMode.load()},{"density",int(density.load())},{"clip",HairStyle::choices[hairstyle.load()].key},
+            {"chaos",int(chaos.load())},{"lift",extraLift.load()},
+            {"softness",int(softness.load())},{"panelRow",int(row)},{"candles",light.mode},{"light",light.level},
+            {"length",lengthMode.load()},{"density7",int(density.load())},{"clip",HairStyle::choices[hairstyle.load()].key},
             {"grid",int(resolution.load())},{"calibre",int(gauge.load())},
             {"colour",int(colour.hue.load())},{"shade",int(colour.shade.load())},
             {"variation",int(colour.variation.load())},{"pattern",int(colour.coherence.load())},

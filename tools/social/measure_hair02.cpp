@@ -90,7 +90,7 @@ int main(int argc,char** argv){
         return 0;
     }
     std::cout<<std::fixed<<std::setprecision(6);
-    unsigned totals[3]{};double area=0;
+    double area=0;
     for(unsigned z=0;z<4;z++){
         area+=hair.area[z];
         std::cout<<z<<" "<<hair.area[z]<<" cm2";
@@ -101,32 +101,30 @@ int main(int argc,char** argv){
     if(argc>2){
         std::ofstream csv(argv[2]);
         csv.exceptions(std::ios::badbit|std::ios::failbit);
-        csv<<"group,mask,guide,x,y,z,diameter_m,length_m,a,b,c,u,w\n"<<std::setprecision(10);
+        csv<<"group,level,guide,x,y,z,diameter_m,length_m,a,b,c,u,w\n"<<std::setprecision(10);
+        unsigned level=0,id=0;
         for(auto* set:{&hair.guides,&hair.roots})for(auto& r:*set){
             V a=skin.at(r.v[0]),b=skin.at(r.v[1]),c=skin.at(r.v[2]);
             V q=a+(b-a)*r.u+(c-a)*r.w;
-            csv<<(set==&hair.guides?"guide":"root")<<','<<(r.guide>>29)<<','<<(r.guide&0x1fffffffu)
+            bool guide=set==&hair.guides;
+            if(!guide&&id++==hair.rootStart(level+1))++level;
+            csv<<(guide?"guide":"root")<<','<<(guide?0:level+1)<<','<<r.guide
                <<','<<q.x<<','<<q.y<<','<<q.z<<','<<r.diameter<<','<<r.drop<<','<<r.v[0]<<','<<r.v[1]<<','<<r.v[2]<<','<<r.u<<','<<r.w<<'\n';
         }
     }
     for(auto& r:hair.roots){
-        if((r.guide>>29)!=0&&(r.guide>>29)!=4&&(r.guide>>29)!=6&&(r.guide>>29)!=7)return 4;
-        if(r.u<0||r.w<0||r.u+r.w>1||r.drop<=0||(r.guide&0x1fffffffu)>=hair.guides.size())return 2;
-        for(int k=0;k<3;k++)if(r.guide&(1u<<(29+k)))totals[k]++;
+        if(r.u<0||r.w<0||r.u+r.w>1||r.drop<=0||r.guide>=hair.guides.size())return 2;
         low=std::min(low,double(r.drop));high=std::max(high,double(r.drop));
     }
     // Mirror HairVS. The largest deviation over ALL uniform projected widths
     // occurs immediately before or after a rank in the sorted list.
     constexpr auto golden=uint32_t((std::numbers::phi-1.)*4294967296.);
     static_assert(golden==0x9e3779b9u);
-    for(int k=0;k<3;k++){
-        unsigned expected=0;
-        for(auto x:hair.counts[k])expected+=x;
-        if(expected!=totals[k])return 3;
+    if(hair.roots.size()!=Scalp::rootStart(Scalp::levels))return 3;
+    for(unsigned k=0;k<Scalp::levels;k++){
         std::vector<float> ranks;
-        for(uint32_t i=0;i<hair.roots.size();++i)
-            if(hair.roots[i].guide&(1u<<(29+k)))
-                ranks.push_back((float((i*golden)>>8)+.5f)/16777216.f);
+        for(uint32_t i=0;i<hair.drawCount(k);++i)
+            ranks.push_back((float((i*golden)>>8)+.5f)/16777216.f);
         std::sort(ranks.begin(),ranks.end());
         double error=0;
         for(size_t i=0;i<ranks.size();++i){
@@ -134,13 +132,12 @@ int main(int argc,char** argv){
             error=std::max({error,ideal-i,i+1-ideal});
         }
         std::cout<<"worst coverage deviation "<<100*error/ranks.size()<<" percentage points\n";
-        std::cout<<area<<" cm2 "<<totals[k]<<" hairs "<<totals[k]/area<<" per cm2\n";
+        std::cout<<area<<" cm2 "<<hair.drawCount(k)<<" hairs "<<hair.drawCount(k)/area<<" per cm2\n";
     }
     std::cout<<"disconnected vertices "<<hair.discarded<<"\n";
     unsigned physical[3]{};
-    for(unsigned i=0;i<hair.physicalRoots;++i)
-        for(unsigned k=0;k<3;k++)physical[k]+=(hair.roots[i].guide>>(29+k))&1;
-    for(unsigned k=0;k<3;k++)if(totals[k]<=physical[k])return 5;
+    for(auto& mass:hair.massCounts)
+        for(unsigned k=0;k<3;k++)physical[k]+=mass[k];
     if(physical[0]!=66598||physical[1]!=73384||physical[2]!=80170||hair.guides.size()!=878||
        Scalp::pointsPerGuide!=38||hair.guides.size()!=hair.reach.size()||hair.discarded!=17)return 5;
     for(size_t i=0;i<hair.guides.size();i++)

@@ -34,9 +34,9 @@ inline std::vector<CrownLock> crownLocks(const Scalp& s,const HairClips& clips){
             double best=radius;
             for(auto k:leaders){
                 V q=s.origins[k];
-                // Never join the two sides of the part, or join free hair
-                // to a section swept back from the temple.
-                if((q.x<0)!=(p.x<0)||captured(g)!=captured(k))continue;
+                // The live departures decide where a part opens. Never
+                // gather a free section into the half-up clasp.
+                if(captured(g)!=captured(k))continue;
                 double d=norm(p-q);
                 if(d<best){best=d;leader=k;}
             }
@@ -44,7 +44,8 @@ inline std::vector<CrownLock> crownLocks(const Scalp& s,const HairClips& clips){
             V q=s.origins[leader];
             // A common outward direction and wave for each group. One cycle
             // spans the geometric mean of reference length and clip width.
-            V out=HairClips::unit({std::copysign(span,q.x),0,q.z});
+            // Continuous across the midline, including at the apex.
+            V out=HairClips::unit({q.x,span,q.z});
             double height=top>s.earMax.y?std::clamp((p.y-s.earMax.y)/(top-s.earMax.y),0.,1.):0;
             auto& lock=result[style*s.guides.size()+g];
             lock.leader=leader;

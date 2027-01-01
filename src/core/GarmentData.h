@@ -67,65 +67,40 @@ inline std::vector<Patch> makePatches(const Layout& avatar){
     }
     return patches;
 }
-inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp){
-    std::vector<std::array<unsigned,4>> counts(scalp.guides.size());
-    std::vector<unsigned> capacity(counts.size());
-    for(auto& r:scalp.roots){
-        unsigned g=r.guide&0x1fffffff;
-        ++capacity[g];
-        for(unsigned i=0;i<3;i++)counts[g][i]+=(r.guide>>(29+i))&1;
+struct DrawRoot {
+    uint32_t v[3],id;
+    float u,w;
+    std::array<float,2> dye;
+};
+static_assert(sizeof(DrawRoot)==32);
+inline std::vector<std::array<unsigned,4>> populations(const Scalp& scalp,std::vector<DrawRoot>& ordered){
+    // G physical headers, G neighbour headers, one range per level
+    // and guide, then adjacency lists. Match HairCull and fibreSlip.
+    const unsigned groups=unsigned(scalp.guides.size());
+    std::vector<std::array<unsigned,4>> counts((2+Scalp::levels)*groups);
+    for(unsigned g=0;g<groups;++g){
+        const auto& mass=scalp.massCounts[g];
+        counts[g]={mass[0],mass[1],mass[2],0};
+        counts[groups+g]={unsigned(counts.size()),unsigned(scalp.adjacent[g].size()),0,0};
+        for(auto other:scalp.adjacent[g])counts.push_back({other,0,0,0});
     }
-    unsigned start=0;
-    for(unsigned g=0;g<counts.size();g++){counts[g][3]=start;start+=capacity[g];}
-    // The first n entries are headers. Store a permutation of the immutable
-    // root IDs after them. Each density is a prefix of its guide's list.
-    auto cursor=counts;
-    counts.resize(counts.size()+scalp.roots.size());
-    for(unsigned mask:{7u,6u,4u,0u})for(unsigned i=0;i<scalp.roots.size();i++){
-        unsigned tag=scalp.roots[i].guide;
-        if((tag>>29)==mask)counts[cursor.size()+cursor[tag&0x1fffffff][3]++]=
-            {i,std::bit_cast<unsigned>(scalp.dye[i][0]),std::bit_cast<unsigned>(scalp.dye[i][1]),0};
-    }
-    for(unsigned i=0;i<cursor.size();i++)
-        if(cursor[i][3]!=counts[i][3]+capacity[i])throw std::runtime_error("Non-nested hair density");
-    // Preserve the draw ranges immediately after the permutation. Solver
-    // headers count only the original population, including in Y captures.
-    std::copy_n(counts.begin(),cursor.size(),cursor.begin());
-    counts.insert(counts.end(),cursor.begin(),cursor.end());
-    for(unsigned i=scalp.physicalRoots;i<scalp.roots.size();i++){
-        unsigned tag=scalp.roots[i].guide;
-        for(unsigned k=0;k<3;k++)counts[tag&0x1fffffffu][k]-=(tag>>(29+k))&1;
-    }
-    // After both header sets and the permutation, one pair per guide.
-    size_t base=counts.size();
-    counts.resize(base+scalp.adjacent.size());
-    for(size_t i=0;i<scalp.adjacent.size();i++){
-        counts[base+i]={unsigned(counts.size()),unsigned(scalp.adjacent[i].size()),capacity[i],0};
-        for(auto other:scalp.adjacent[i])counts.push_back({other,0,0,0});
-    }
-    // Append a drawing-only directory after all physical neighbourhoods.
-    // Per guide a header holds four prefix counts followed by source slots
-    // and barycentric coordinates. LONG includes the short cohort.
-    for(unsigned g=0;g<cursor.size();++g){
-        unsigned at=unsigned(counts.size());
-        counts[base+g][3]=at;
-        counts.push_back({});
-        // x edge, y all first-layer sites, z both short layers,
-        // w all sites. Long promotes the second layer to full length.
-        unsigned prefix=0;
-        auto append=[&](unsigned layer,unsigned group){
-            for(unsigned k=0;k<capacity[g];++k){
-                unsigned slot=unsigned(cursor.size())+cursor[g][3]+k;
-                const auto& extra=scalp.infill[layer][counts[slot][0]];
-                if(extra.group!=group)continue;
-                counts.push_back({slot,std::bit_cast<unsigned>(extra.u),std::bit_cast<unsigned>(extra.w),0});
-            }
-            counts[at][prefix++]=unsigned(counts.size())-at-1;
-        };
-        append(0,HairStyle::Part);
-        append(0,HairStyle::ScalpCover);
-        append(1,HairStyle::ScalpCover);
-        append(1,HairStyle::Full);
+    ordered.resize(scalp.roots.size());
+    std::vector<unsigned> cursor(groups);
+    for(unsigned k=0;k<Scalp::levels;++k){
+        const unsigned base=Scalp::rootStart(k),n=Scalp::drawCount(k);
+        auto* ranges=counts.data()+(2+k)*groups;
+        for(unsigned i=0;i<n;++i)++ranges[scalp.roots[base+i].guide][0];
+        unsigned offset=0;
+        for(unsigned g=0;g<groups;++g){
+            // Count, address in immutable roots, slot in active draw list.
+            cursor[g]=ranges[g][1]=base+offset;
+            ranges[g][2]=offset;
+            offset+=ranges[g][0];
+        }
+        for(unsigned i=0;i<n;++i){
+            const auto& r=scalp.roots[base+i];
+            ordered[cursor[r.guide]++]={{r.v[0],r.v[1],r.v[2]},i,r.u,r.w,scalp.dye[base+i]};
+        }
     }
     return counts;
 }

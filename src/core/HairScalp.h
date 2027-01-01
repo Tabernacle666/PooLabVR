@@ -34,21 +34,17 @@ struct Scalp {
     double cut(int notch)const{return reference()+std::clamp(notch*cutStep,-span(),span());}
     static constexpr unsigned gauges[]={60,65,70,75,80,85};
     static constexpr unsigned normalGauge=4;
-    // Drawing-only, same skin triangle as its source. Zero means that
-    // this triangle had no distinct candidate inside the guide envelope.
-    struct Infill {float u,w; unsigned group;};
-    // Two additive cohorts per source. Long keeps the scalp layer.
-    static constexpr unsigned drawLayers=3; // original, scalp, length
-    std::array<std::vector<Infill>,drawLayers-1> infill;
-    std::array<unsigned,HairStyle::Full+1> additional{};
-    unsigned drawCount(unsigned level,unsigned cover)const{
-        return drawCount(level)+additional[cover];
-    }
-    unsigned sparse=0;
-    unsigned drawCount(unsigned level)const{
-        if(!level)return sparse;
-        if(level==4)return unsigned(roots.size());
-        auto& c=counts[level-1];return c[0]+c[1]+c[2]+c[3];
+    // Approved full-length populations, centred on the previous maximum
+    // with no infill. Each level owns a contiguous, independent set.
+    static constexpr unsigned densities[]={35190,55861,88674,140761,223444,354695,563044};
+    static constexpr unsigned levels=sizeof(densities)/sizeof(densities[0]);
+    static constexpr unsigned middle=levels/2;
+    static constexpr unsigned drawCount(unsigned level){return densities[level];}
+    static constexpr unsigned capacity=densities[levels-1];
+    static constexpr unsigned rootStart(unsigned level){
+        unsigned n=0;
+        for(unsigned k=0;k<level;++k)n+=densities[k];
+        return n;
     }
     static constexpr unsigned ring=112, start=31*ring;
     std::array<V,ring> rim{};
@@ -61,13 +57,14 @@ struct Scalp {
     uint32_t left=0,right=0,front=0,rear=0,discarded=0;
     uint32_t counts[3][4]{};
     std::vector<Root> guides,roots;
-    // Only this immutable prefix contributes to mass, drag and friction.
-    unsigned physicalRoots=0;
+    // The physical sampling used by contact and the recorded guide IDs
+    // is independent from the uniform scalp sampling used for drawing.
+    std::vector<std::array<unsigned,3>> massCounts;
     std::vector<float> reach;
     std::vector<std::array<float,2>> dye; // independent grain and coherent wave in bind space
     // Drawing attributes only. Root and guide data stay independent of them.
-    struct Detail {float end,phase,grain,bend;float lockX{},lockY{},lockZ{};};
-    static_assert(sizeof(Detail)==28);
+    struct Detail {float phaseX,phaseY,rateX,rateY,amplitude,aspect,grain,turn;};
+    static_assert(sizeof(Detail)==32);
     std::vector<Detail> details;
     std::vector<V> origins; // guide roots in the local head frame
     std::vector<std::vector<unsigned>> adjacent;
@@ -237,9 +234,9 @@ struct Scalp {
     }
     void populate(const std::vector<V>& p,uint32_t first){
         double sum[4]{};uint32_t extra[2][4]{};
-        struct Candidate {Root root;unsigned zone;};
-        std::vector<Candidate> fill;
-        std::vector<const Patch*> cells,denseCells;
+        // Reproduce the physical guides, clip fit and brush indices.
+        // These seeds are never submitted as render fibres.
+        std::vector<Root> seeds;
         for(auto& t:patches){
             auto z=t.zone;
             sum[z]+=t.area;
@@ -261,30 +258,28 @@ struct Scalp {
                 return Root{{t.v[0],t.v[1],t.v[2]},0,float(b.y),float(b.z),float(sites[z].um*1e-6),float(y-tip)};
             };
             for(unsigned j=0;j<std::max({n[0],n[1],n[2]});j++){
-                unsigned key=unsigned(roots.size())+1;
+                unsigned key=unsigned(seeds.size())+1;
                 double u=std::sqrt(radical(key,2)),w=radical(key,3);
                 Root r=make(t.a*(1-u)+(t.b*(1-w)+t.c*w)*u);
-                r.guide|=((unsigned(j<n[0])|(unsigned(j<n[1])<<1)|(unsigned(j<n[2])<<2))<<29);
-                roots.push_back(r);cells.push_back(&t);
-                // Cycle the three barycentric weights within the clipped
-                // triangle. This preserves area and never crosses the rim.
-                fill.push_back({make(t.b*(1-u)+(t.c*(1-w)+t.a*w)*u),z});
+                r.guide=unsigned(j<n[0])|(unsigned(j<n[1])<<1)|(unsigned(j<n[2])<<2);
+                seeds.push_back(r);
             }
         }
         // The sampling pitch follows the longitudinal discretization. A
-        // bundle spans at most one rest segment, never across the part.
+        // bundle spans at most one rest segment. Keep the original grid
+        // partition for stable physical IDs only, independent of styling.
         // The grid is only a lookup accelerator during asset loading.
         auto position=[&](const Root& r){
             auto a=p[r.v[0]-first];
             return a+(p[r.v[1]-first]-a)*r.u+(p[r.v[2]-first]-a)*r.w;
         };
         double cell=0;
-        for(auto& r:roots)cell=std::max(cell,.5*r.drop/(pointsPerGuide-1));
+        for(auto& r:seeds)cell=std::max(cell,.5*r.drop/(pointsPerGuide-1));
         if(!(cell>0))throw std::runtime_error("Missing hair length");
-        double part=(p[left].x+p[right].x)*.5;
+        double splitX=(p[left].x+p[right].x)*.5;
         std::map<std::array<int,3>,std::vector<unsigned>> grid;
         std::vector<V> centers;
-        for(auto& r:roots){
+        for(auto& r:seeds){
             V q=position(r);
             int x=int(std::floor(q.x/cell)),y=int(std::floor(q.y/cell)),z=int(std::floor(q.z/cell));
             unsigned best=unsigned(guides.size());
@@ -293,7 +288,7 @@ struct Scalp {
                 auto it=grid.find({i,j,k});
                 if(it==grid.end())continue;
                 for(auto g:it->second){
-                    if(guides[g].diameter!=r.diameter||(centers[g].x<part)!=(q.x<part))continue;
+                    if(guides[g].diameter!=r.diameter||(centers[g].x<splitX)!=(q.x<splitX))continue;
                     double d=norm(centers[g]-q);
                     if(d<dist&&d<=.5*guides[g].drop/(pointsPerGuide-1)){dist=d;best=g;}
                 }
@@ -301,163 +296,102 @@ struct Scalp {
             if(best==guides.size()){
                 grid[{x,y,z}].push_back(best);
                 guides.push_back(r);guides.back().guide=best;
-                centers.push_back(q);reach.push_back(0);dist=0;
+                centers.push_back(q);reach.push_back(0);massCounts.push_back({});dist=0;
             }
             reach[best]=std::max(reach[best],float(dist));
-            r.guide|=best;
+            for(unsigned k=0;k<3;k++)massCounts[best][k]+=(r.guide>>k)&1u;
         }
         for(auto q:centers){
             V d=q-headCenter;
             auto project=[&](V a){return d.x*a.x+d.y*a.y+d.z*a.z;};
             origins.push_back({project(headX),project(headY),project(headZ)});
         }
-        // Finish the physical partition before adding render roots. Use
-        // one rest edge on each side of the part and along the hairline.
-        // Away from these bands, sample one regional density increment
-        // with Halton's next independent prime base.
-        physicalRoots=unsigned(roots.size());
-        std::vector<Root> dense;
-        std::vector<unsigned> original(guides.size()),added(guides.size());
-        for(unsigned i=0;i<physicalRoots;i++){
-            const Root source=roots[i];
-            unsigned g=source.guide&0x1fffffffu,z=fill[i].zone;
-            ++original[g];
-            Root r=fill[i].root;
-            V q=position(r);
-            double ds=guides[g].drop/(pointsPerGuide-1);
-            bool extended=std::abs(q.x-part)>ds&&distance(q)>ds&&
-                          radical(i+1,5)*sites[z].mean>=sites[z].sd;
-            // Never widen a contact envelope or couple the two sides of
-            // a brushed part. Each added root inherits an active guide.
-            if((q.x<part)!=(centers[g].x<part)||norm(q-centers[g])>reach[g])continue;
-            if(r.u==source.u&&r.w==source.w)continue;
-            if(extended){
-                // A zero density mask is the new maximum's suffix.
-                r.guide=g;
-                dense.push_back(r);denseCells.push_back(cells[i]);
-                continue;
-            }
-            r.guide=source.guide;
-            roots.push_back(r);cells.push_back(cells[i]);
-            ++added[g];
-            for(unsigned k=0;k<3;k++)counts[k][z]+=(r.guide>>(29+k))&1;
+        if(guides.empty()||!(tip>0))throw std::runtime_error("Missing Lara17 scalp or plait landmarks");
+
+        // Assign each new follicle to its nearest active guide. For a
+        // patch of radius R, a centre farther than nearest + 2R cannot
+        // win anywhere on it (triangle inequality). Cache this once.
+        std::vector<std::vector<unsigned>> nearby(patches.size());
+        double surface=0;
+        for(size_t j=0;j<patches.size();++j){
+            const Patch& t=patches[j];
+            auto point=[&](V w){return p[t.v[0]-first]*w.x+p[t.v[1]-first]*w.y+p[t.v[2]-first]*w.z;};
+            V a=point(t.a),b=point(t.b),c=point(t.c),mid=(a+b+c)*(1./3);
+            double radius=std::max({norm(a-mid),norm(b-mid),norm(c-mid)});
+            double nearest=std::numeric_limits<double>::max();
+            for(unsigned g=0;g<centers.size();++g)if(massCounts[g][2]&&reach[g]>0)
+                nearest=std::min(nearest,norm(centers[g]-mid));
+            for(unsigned g=0;g<centers.size();++g)if(massCounts[g][2]&&reach[g]>0&&
+                norm(centers[g]-mid)<=nearest+2*radius)nearby[j].push_back(g);
+            if(nearby[j].empty())throw std::runtime_error("Missing active scalp guide");
+            surface+=t.area;
         }
-        // Preserve the total cross-section of each complete bundle while
-        // sharing it over finer ribbons. The solver keeps the original
-        // diameter stored in guides, even when changing density in game.
-        std::vector<float> width(guides.size());
-        for(unsigned g=0;g<guides.size();g++)
-            width[g]=guides[g].diameter*std::sqrt(float(original[g])/(original[g]+added[g]));
-        roots.insert(roots.end(),dense.begin(),dense.end());
-        cells.insert(cells.end(),denseCells.begin(),denseCells.end());
-        // Greedy best candidate, once at load. Try the cyclic permutations
-        // of a fresh area-uniform sample on this clipped scalp triangle.
-        // Bound the search to the guide, including earlier infill points.
-        std::vector<std::vector<V>> occupied(guides.size());
-        for(auto& r:roots)occupied[r.guide&0x1fffffffu].push_back(position(r));
-        for(unsigned layer=0;layer<infill.size();++layer){
-            auto& sitesForLayer=infill[layer];
-            sitesForLayer.resize(roots.size());
-            for(unsigned i=0;i<roots.size();++i){
-                auto r=roots[i];
-                unsigned g=r.guide&0x1fffffffu;
-                const auto& t=*cells[i];
-                unsigned key=(layer+1)*unsigned(roots.size())+i+1;
-                double u=std::sqrt(radical(key,2));
-                double w=radical(key,3);
-                V weights{1-u,u*(1-w),u*w},best{};
-                double room=0;
-                auto square=[](V d){return d.x*d.x+d.y*d.y+d.z*d.z;};
-                for(unsigned k=0;k<3;++k){
-                    V b=t.a*weights.x+t.b*weights.y+t.c*weights.z;
-                    weights={weights.y,weights.z,weights.x};
-                    r.u=float(b.y);r.w=float(b.z);
-                    V q=position(r);
-                    if((q.x<part)!=(centers[g].x<part)||norm(q-centers[g])>reach[g])continue;
-                    double nearest=std::numeric_limits<double>::max();
-                    for(auto v:occupied[g]){
-                        nearest=std::min(nearest,square(q-v));
-                        if(nearest<=room)break;
-                    }
-                    if(nearest<=room)continue;
-                    room=nearest;best=q;
-                    // CRANE also fills the opposite side for every physical
-                    // source. LONG opens the remaining render-only sites.
-                    bool longOnly=layer&&i>=physicalRoots;
-                    sitesForLayer[i]={r.u,r.w,longOnly?HairStyle::Full:HairStyle::ScalpCover};
-                }
-                if(!room)continue;
-                occupied[g].push_back(best);
-                double pitch=guides[g].drop/(pointsPerGuide-1);
-                auto& group=sitesForLayer[i].group;
-                if(!layer&&(std::abs(best.x-part)<=pitch||distance(best)<=pitch))group=HairStyle::Part;
-                for(unsigned mode=group;mode<=HairStyle::Full;++mode)++additional[mode];
-            }
-        }
-        std::vector<unsigned> lowDensityByGuide(guides.size());
+
+        // Each population is laid out from scratch. Round the cumulative
+        // area once per boundary so every patch gets floor or ceil of its
+        // own quota and the last boundary gives exactly the requested N.
         const double tau=2*std::acos(-1.);
         const double breadth=norm(p[right]-p[left]),depth=norm(p[rear]-p[front]);
-        dye.reserve(roots.size());
-        details.reserve(roots.size());
-        // Bin once on the bind surface. A cell spans the geometric mean
-        // of one follicle and the area per guide. Never cross a guide.
-        struct Lock {V sum{};unsigned count=0;};
-        std::map<std::array<int,4>,Lock> locks;
-        std::vector<Lock*> membership;
-        membership.reserve(roots.size());
-        for(auto& r:roots){
-            // One wavelength across the scalp, bent through one cycle
-            // front to back. Never use a view, frame time or coverage rank.
-            V v=position(r)-headCenter;
-            auto axis=[&](V d){return v.x*d.x+v.y*d.y+v.z*d.z;};
-            double wave=std::sin(tau*axis(headX)/breadth+std::sin(tau*axis(headZ)/depth));
-            dye.push_back({float(2*radical(unsigned(dye.size())+1,7)-1),float(wave)});
-            unsigned g=r.guide&0x1fffffffu;
-            // Independent Halton dimensions after position, fill and dye.
-            // The existing reference pitch sets trim and taper, independent
-            // of the live node count. Only reinforcement roots can become
-            // wisps on the lateral, forward part of the real hairline.
-            unsigned id=unsigned(details.size()),key=id+1;
-            double pitch=guides[g].drop/(pointsPerGuide-1);
-            double end=std::min(1.,(r.drop-pitch*radical(key,11))/guides[g].drop);
-            if(id>=physicalRoots&&axis(headZ)<0&&std::abs(axis(headX))>std::abs(axis(headZ))){
-                double rimDistance=std::max(0.,distance(v+headCenter));
-                if(rimDistance<pitch){
-                    double local=(pitch+rimDistance)/guides[g].drop;
-                    end=std::lerp(local,end,rimDistance/pitch);
-                }
+        roots.reserve(rootStart(levels));dye.reserve(rootStart(levels));
+        for(unsigned level=0;level<levels;++level){
+            const unsigned count=drawCount(level),base=rootStart(level);
+            double cumulative=0;
+            unsigned assigned=0;
+            for(size_t j=0;j<patches.size();++j){
+                const auto& t=patches[j];
+                cumulative+=t.area;
+                unsigned end=unsigned(std::lround(count*cumulative/surface));
+                unsigned n=end-assigned;
+                assigned=end;
+                if(!n)continue;
+                auto plant=[&](V b){
+                    Root r{{t.v[0],t.v[1],t.v[2]},0,float(b.y),float(b.z),
+                           float(gauges[normalGauge]*1e-6),0};
+                    V q=position(r);
+                    double best=std::numeric_limits<double>::max();
+                    for(auto g:nearby[j]){
+                        V d=q-centers[g];
+                        double d2=d.x*d.x+d.y*d.y+d.z*d.z;
+                        if(d2<best){best=d2;r.guide=g;}
+                    }
+                    r.drop=guides[r.guide].drop;
+                    roots.push_back(r);
+                    unsigned key=unsigned(roots.size())-base;
+                    V v=q-headCenter;
+                    auto axis=[&](V d){return v.x*d.x+v.y*d.y+v.z*d.z;};
+                    double motif=std::sin(tau*axis(headX)/breadth+std::sin(tau*axis(headZ)/depth));
+                    dye.push_back({float(2*radical(key,7)-1),float(motif)});
+                };
+                // Bisect the longest edge in skin space in proportion to
+                // the two child counts. The area per leaf is t.area / n.
+                // Carry barycentric coordinates to the original skin face.
+                auto length2=[&](V d){
+                    V v=p[t.v[0]-first]*d.x+p[t.v[1]-first]*d.y+p[t.v[2]-first]*d.z;
+                    return v.x*v.x+v.y*v.y+v.z*v.z;
+                };
+                auto distribute=[&](auto&& self,V a,V b,V c,unsigned number)->void{
+                    if(number==1){plant((a+b+c)*(1./3));return;}
+                    double ab=length2(a-b),bc=length2(b-c),ca=length2(c-a);
+                    if(bc>ab&&bc>=ca)std::swap(a,c);
+                    else if(ca>ab&&ca>bc)std::swap(b,c);
+                    unsigned leftCount=number/2;
+                    V cut=a+(b-a)*(double(leftCount)/number);
+                    self(self,a,cut,c,leftCount);
+                    self(self,cut,b,c,number-leftCount);
+                };
+                distribute(distribute,t.a,t.b,t.c,n);
             }
-            // A characteristic follicle spacing from guide area and
-            // population. The tail of the distribution uses the remaining
-            // radial clearance for individual flyaways.
-            double n=original[g]+added[g];
-            double space=reach[g]*std::sqrt(std::acos(-1.)/n);
-            V delta=v+headCenter-centers[g];
-            double cell=space*std::sqrt(std::sqrt(n));
-            auto bin=[cell](double x){return cell>0?int(std::round(x/cell)):0;};
-            Lock& lock=locks[{int(g),bin(delta.x),bin(delta.y),bin(delta.z)}];
-            lock.sum=lock.sum+delta;
-            ++lock.count;
-            membership.push_back(&lock);
-            double bend=space*std::sqrt(-std::log(radical(key,13)));
-            details.push_back({float(end),float(radical(key,17)),float(2*radical(key,19)-1),float(bend)});
-            r.diameter=width[g];
-            if(r.guide&(1u<<29))++lowDensityByGuide[g];
         }
-        for(unsigned i=0;i<details.size();i++){
-            auto& detail=details[i];
-            unsigned g=roots[i].guide&0x1fffffffu;
-            const Lock& lock=*membership[i];
-            V delta=position(roots[i])-centers[g],mean=lock.sum*(1./lock.count);
-            // Projected area of one gathered section vs its members.
-            // Keep individual offsets inside the section. Never extend the
-            // contact envelope, even where the centre is near its edge.
-            V target=mean+(delta-mean)*(1./std::sqrt(double(lock.count)));
-            detail.bend=std::min(detail.bend,float(std::max(0.,reach[g]-std::max(norm(delta),norm(target)))));
-            auto axis=[&](V d){return float(target.x*d.x+target.y*d.y+target.z*d.z);};
-            detail.lockX=axis(headX);detail.lockY=axis(headY);detail.lockZ=axis(headZ);
+        // Only one level is drawn at a time. Share the sequence of shape
+        // parameters, using a unique local ID for each fibre in that level.
+        details.reserve(capacity);
+        for(unsigned key=1;key<=capacity;++key){
+            // Separate Halton dimensions for both phases, both rates,
+            // radius, ellipticity, diameter grain and curl orientation.
+            details.push_back({float(radical(key,11)),float(radical(key,13)),
+                float(radical(key,17)),float(radical(key,19)),float(radical(key,23)),
+                float(radical(key,29)),float(2*radical(key,31)-1),float(radical(key,37))});
         }
-        for(auto n:lowDensityByGuide)sparse+=(n+1)/2;
         // Rest neighbours only. Contact additionally requires the moving
         // sections of the two bundles to overlap in the current frame.
         adjacent.resize(guides.size());
@@ -466,7 +400,6 @@ struct Scalp {
             adjacent[a].push_back(b);
             adjacent[b].push_back(a);
         }
-        if(guides.empty()||!(tip>0))throw std::runtime_error("Missing Lara17 scalp or plait landmarks");
     }
 };
 }
