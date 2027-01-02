@@ -78,7 +78,7 @@ inline SceneData BuildStreet(){
         b(metal,-1.81f,3.22f,3.18f,.96f,.085f,.085f);
         b(metal,-1.35f,3.15f,3.18f,.42f,.13f,.56f);
         b(glow,-1.35f,3.055f,3.18f,.36f,.065f,.50f,NoShadow|NoCollision);
-        Review::Load(s,preview);
+        Review::Load(s,preview,Env(L"LOCALAPPDATA"));
         return s;
     }
     b(metal,2.65f,1.55f,4.6f,.07f,2.8f,.07f);b(paint,2.65f,2.68f,4.6f,.43f,.56f,.035f);

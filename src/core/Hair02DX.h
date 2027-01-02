@@ -383,7 +383,7 @@ struct Hair02DX {
             }
             for(unsigned k=0;k<3;k++)if(o.mesh>=regions[k].mesh&&o.mesh-regions[k].mesh<regions[k].variants){
                 if(k==0){auto v=o.positionRadius;data.translation={v.x,v.y,v.z,0};data.first.x=meshes.ranges[o.mesh].firstVertex;}
-                if(k==1){data.first.y=meshes.ranges[o.mesh].firstVertex;pose=o.mesh-regions[k].mesh;}
+                if(k==1){data.first.y=meshes.ranges[o.mesh].firstVertex;pose=(o.mesh-regions[k].mesh)%regions[k].samples;}
                 if(k==2)data.first.z=meshes.ranges[o.mesh].firstVertex;
                 parts|=1u<<k;
             }

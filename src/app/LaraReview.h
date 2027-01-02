@@ -14,11 +14,34 @@
 #include <numbers>
 
 namespace OASIS::Social::Review {
-struct Part { uint32_t mesh,material,group,kit; };
+struct Part { uint32_t mesh,material,group,kit,mesh18=0; };
 // Published once by BuildStreet before the render thread starts.
 inline std::vector<Part> parts;
+inline bool hasLara18=false;
 inline std::vector<SceneNode> live;
-inline void Load(SceneData& s,const std::filesystem::path& path){
+inline void Load(SceneData& s,const std::filesystem::path& path,const std::filesystem::path& local={}){
+    // Hair02 exports copies of the original streams with only packed vertices
+    // replaced. Keep the original rig, indices, skin bindings and outfit IDs.
+    auto exported=local/L"OASIS"/L"Hair02"/L"Characters"/L"Lara18"/L"Lara18";
+    std::vector<unsigned char> alternate;
+    auto loadExport=[&](const std::filesystem::path& source){
+        std::error_code error;
+        auto size=std::filesystem::file_size(source,error);
+        if(error||!size)return false;
+        exported.replace_extension(source.extension());
+        if(std::filesystem::file_size(exported,error)!=size||error)return false;
+        std::ifstream in(exported,std::ios::binary);
+        alternate.resize(size_t(size));
+        return bool(in.read(reinterpret_cast<char*>(alternate.data()),std::streamsize(size)));
+    };
+    auto rigFile=path;rigFile.replace_extension(".rig");
+    hasLara18=!local.empty()&&loadExport(rigFile);
+    if(hasLara18){
+        std::ifstream original(rigFile,std::ios::binary);
+        std::vector<unsigned char> bytes(alternate.size());
+        hasLara18=original.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size()))
+                  &&bytes==alternate&&loadExport(path);
+    }
     parts.clear();
     Walk::beginSkin();
     auto hair=std::make_shared<Hair02::Layout>();
@@ -26,13 +49,20 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     hair->chestOmega=Jump::Chest::omega;
     Hair02::dismiss();
     std::ifstream file(path,std::ios::binary);
-    auto read=[&](void* p,size_t bytes){
+    auto read=[&](void* p,size_t bytes,bool vertices=false)->const unsigned char*{
         if(!file.read(static_cast<char*>(p),std::streamsize(bytes)))throw AssetImportError("Missing or truncated Lara17.bin");
+        if(!hasLara18)return nullptr;
+        const auto end=size_t(file.tellg());
+        if(end<bytes||end>alternate.size()){hasLara18=false;return nullptr;}
+        const auto other=alternate.data()+end-bytes;
+        if(!std::memcmp(p,other,bytes))return nullptr;
+        // A different header or index buffer invalidates the entire export.
+        if(!vertices){hasLara18=false;return nullptr;}
+        return other;
     };
     auto word=[&](){uint32_t x;read(&x,4);return x;};
     auto check=[](bool ok){if(!ok)throw AssetImportError("Invalid Lara17.bin");};
     check(word()==0x4137314cu);
-    auto rigFile=path;rigFile.replace_extension(".rig");
     std::ifstream rig(rigFile,std::ios::binary);
     auto take=[&](void* data,size_t n){check(bool(rig.read(static_cast<char*>(data),std::streamsize(n))));};
     uint32_t magic;take(&magic,4);check(magic==0x41373152u);
@@ -64,6 +94,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             check(!facial);facial=true;
             auto side=path;side.replace_extension(".face");
             file.close();file.open(side,std::ios::binary);
+            if(hasLara18)hasLara18=loadExport(side);
             check(word()==0x41373146u);
             continue;
         }
@@ -105,20 +136,30 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
             v.joints={w[0],w[1],w[2],w[3]};
             v.weights={w[4]/sum,w[5]/sum,w[6]/sum,w[7]/sum};
         }
-        const auto first=m.vertices.size();
         const unsigned boneStart=group==3?unsigned(channels):0u;
         s.materials.push_back(material);s.materialNames.emplace_back("Social / Lara 09");
-        std::vector<unsigned char> data(nv*9);
         const unsigned samples=group==1?9u:group==2?21u:1u;
-        for(unsigned j=0;j<samples;++j){
-            read(data.data(),data.size());
-            if(!j&&group<3&&rgb==0xb87956){
+        const size_t stride=size_t(nv)*9;
+        std::vector<unsigned char> packed(stride*samples);
+        const auto other=read(packed.data(),packed.size(),true);
+        // Keep each set of pose/viseme samples contiguous. Only changed
+        // blocks need a second set of mesh ranges.
+        const unsigned variants=other?2*samples:samples;
+        size_t first=m.vertices.size();
+        for(unsigned variant=0;variant<variants;++variant){
+            if(variant==samples){
+                parts.back().mesh18=uint32_t(m.ranges.size());
+                first=m.vertices.size();
+            }
+            const unsigned j=variant%samples;
+            const auto data=(variant<samples?packed.data():other)+j*stride;
+            if(!variant&&group<3&&rgb==0xb87956){
                 std::vector<Hair02::V> points(nv);
                 for(unsigned k=0;k<nv;k++){
-                    int16_t v[3];std::memcpy(v,data.data()+9*k,6);
+                    int16_t v[3];std::memcpy(v,data+9*k,6);
                     points[k]={v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f};
                 }
-                hair->body[group]={uint32_t(m.ranges.size()),samples};
+                hair->body[group]={uint32_t(m.ranges.size()),variants,samples};
                 hair->add(skinIndex,group,points,idx);
                 // Feet and palms are mirrored. Retain one side in joint space.
                 if(group<2)for(unsigned k=0;k<nv;++k){
@@ -136,16 +177,16 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
                     float influence=(joint.x==23?w.x:0)+(joint.y==23?w.y:0)+
                                     (joint.z==23?w.z:0)+(joint.w==23?w.w:0);
                     if(influence<=0)continue;
-                    int16_t x;std::memcpy(&x,data.data()+9*k,sizeof x);
+                    int16_t x;std::memcpy(&x,data+9*k,sizeof x);
                     sites.push_back({k,x*metric/16000.f,influence});
                 }
             }
             MeshRange r{};
             r.firstVertex=uint32_t(m.vertices.size());r.firstIndex=uint32_t(m.indices.size());
             r.firstMeshlet=uint32_t(m.meshlets.size());
-            for(size_t k=0;k<data.size();k+=9){
+            for(size_t k=0;k<stride;k+=9){
                 int16_t p[3];int8_t n[3];
-                std::memcpy(p,data.data()+k,6);std::memcpy(n,data.data()+k+6,3);
+                std::memcpy(p,data+k,6);std::memcpy(n,data+k+6,3);
                 Vertex v{};
                 v.position={p[0]/16000.f,p[1]/16000.f,p[2]/16000.f};
                 v.normal={n[0]/127.f,n[1]/127.f,n[2]/127.f};
@@ -348,7 +389,7 @@ struct Controls {
         puppet->setLimits(limits);
         blendProgress=1;walking=false;
     }
-    bool redress=false;
+    bool redress=false,lara18=false;
     struct Pinch {int part=-1;Vec start{0,0,0};};
     Pinch pinch[2];
     Vec stretch[6]{{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0},{0,0,0}};
@@ -367,7 +408,7 @@ struct Controls {
         if(SystemParametersInfoW(SPI_GETMESSAGEDURATION,0,&seconds,0)&&seconds)return double(seconds);
         return double(GetDoubleClickTime())/1000.;
     }
-    void notify(Hair02::Page page,Hair02::Axis axis,double now){
+    void notify(Hair02::Page page,Hair02::Axis axis,double now,bool unavailable=false){
         using Hair02::Page;
         unsigned h=0,v=0;
         switch(page){
@@ -376,6 +417,7 @@ struct Controls {
         case Page::Face:h=locked;v=brow;break;
         case Page::Weather:h=Hair02::wind.load();v=Hair02::rain.load();break;
         case Page::Posture:h=target;v=limits;break;
+        case Page::Character:h=lara18;v=unavailable;break;
         case Page::Mode:h=walking;break;
         default:return;
         }
@@ -385,7 +427,8 @@ struct Controls {
     void sample(const XINPUT_GAMEPAD& pad,double now){
         using Hair02::Page;
         using Hair02::Axis;
-        const auto e=gamepad.read(pad.wButtons,Hair02::notice.load().page!=Page::Count);
+        const auto shown=Hair02::notice.load().page;
+        const auto e=gamepad.read(pad.wButtons,shown<Page::Count);
         if(e.telemetry)++Hair02::telemetryEdges;
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
@@ -396,10 +439,14 @@ struct Controls {
             notify(Page::Style,Axis::Both,now);
             return;
         }
-        if(e.wind)Hair02::wind=!Hair02::wind.load();
-        if(e.rain)Hair02::rain=!Hair02::rain.load();
         const bool leavingMotion=walking||puppet;
         if(e.lr||e.ud)switch(e.page){
+        case Page::Character:
+            if(hasLara18&&lara18!=(e.lr>0)){
+                lara18=e.lr>0;
+                redress=true;
+            }
+            break;
         case Page::Style:
             look=Hair02::pairIndex(LaraPad::cycle(look%Hair02::topCount,e.lr,Hair02::topCount),
                                    LaraPad::cycle(look/Hair02::topCount,e.ud,Hair02::bottomCount));
@@ -424,14 +471,15 @@ struct Controls {
             break;
         default:break;
         }
-        if(pose!=target&&(now>=next||e.lr)){
+        if(pose!=target&&(now>=next||(e.lr&&e.page!=Page::Character))){
             constexpr float poseInterval=.095f;
             transitionTo(pose+(target>pose?1:-1),leavingMotion?Walk::transition:poseInterval);
             next=now+blendDuration;
         }
         if(e.show){
-            const bool h=e.lr||e.wind,v=e.ud||e.rain;
-            notify(e.page,h==v?Axis::Both:h?Axis::Horizontal:Axis::Vertical,now);
+            const bool h=e.lr!=0,v=e.ud!=0;
+            notify(e.page,h==v?Axis::Both:h?Axis::Horizontal:Axis::Vertical,now,
+                   e.page==Page::Character&&e.lr>0&&!hasLara18);
         }
         if(e.mode){
             if(walking)freeze();else startWalk();
@@ -591,7 +639,7 @@ struct Controls {
     nlohmann::json snapshot(const FrameInput& in)const{
         using J=nlohmann::json;
         auto poseJson=[](const Pose& a){return J::array({a.p.x,a.p.y,a.p.z,a.q.x,a.q.y,a.q.z,a.q.w});};
-        J j={{"asset","Lara17"},{"breathProfile",sound.profile},{"padPage",unsigned(gamepad.page)},{"frame",in.frameId},{"time",in.time},{"phase",phase},
+        J j={{"asset",lara18?"Lara18":"Lara17"},{"breathProfile",sound.profile},{"padPage",unsigned(gamepad.page)},{"frame",in.frameId},{"time",in.time},{"phase",phase},
              {"stance",walk.stance},{"jump",walk.jump.active},{"jumpTime",walk.jump.time},{"heightBlend",walk.level},{"toes",walk.toes},{"turnSpeed",walk.turnSpeed},
              {"look",walk.look},{"tilt",walk.tilt},{"heading",walk.heading},{"stride",walk.stride},{"outfit",Hair02::looks[look].id},{"brow",brow},{"limits",limits},{"sample",pose},{"viseme",mouth},{"head",poseJson(in.head)},{"layout","metres xyz quaternion xyzw"},
              {"mode",walking?"walk":puppet?"freeze":"pose"},
@@ -610,7 +658,8 @@ struct Controls {
             if(!visible(part.kit))continue;
             if(part.kit)++garments;
             RenderObject o{};
-            o.mesh=part.mesh+(part.group==1?unsigned(pose):part.group==2?mouth:0u);
+            const auto mesh=lara18&&part.mesh18?part.mesh18:part.mesh;
+            o.mesh=mesh+(part.group==1?unsigned(pose):part.group==2?mouth:0u);
             o.material=part.material;o.flags=DynamicObject|NoCollision|DeformedObject;
             o.id=0x4c090000u+uint32_t(&part-parts.data());
             auto p=base(part.group==3?0:pose)+shift;

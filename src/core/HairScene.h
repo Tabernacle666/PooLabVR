@@ -9,7 +9,7 @@
 namespace OASIS::Hair02 {
 struct Triangle { uint32_t a,b,c,part; };
 struct Item { Triangle triangle; V center; double area{}; };
-struct Region { uint32_t mesh=0,variants=0; };
+struct Region { uint32_t mesh=0,variants=0,samples=0; };
 struct Layout {
     float mass{};
     std::vector<Item> items;

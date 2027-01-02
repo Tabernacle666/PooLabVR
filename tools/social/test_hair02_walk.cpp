@@ -86,11 +86,16 @@ static void controls(){
         check(!pad.read(XINPUT_GAMEPAD_DPAD_RIGHT).lr,"held dpad repeated");
         pad.read(0);
     }
-    pad.read(XINPUT_GAMEPAD_BACK);
-    check(pad.read(XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_DPAD_LEFT).wind,"weather shortcut");
-    check(!pad.read(0).show&&pad.page==LaraPad::Page::Style,"shortcut changed page");
-    pad.read(XINPUT_GAMEPAD_BACK);
-    check(!pad.read(XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_DPAD_DOWN).reset,"Back must not reset Lara");
+    auto select=pad.read(XINPUT_GAMEPAD_DPAD_RIGHT,false);
+    check(select.page==LaraPad::Page::Character&&select.lr==1,"select Lara18");
+    pad.read(0,false);
+    select=pad.read(XINPUT_GAMEPAD_DPAD_LEFT,false);
+    check(select.page==LaraPad::Page::Character&&select.lr==-1,"select Lara17");
+    pad.read(0,false);
+    pad.read(XINPUT_GAMEPAD_BACK,false);
+    check(!pad.read(XINPUT_GAMEPAD_BACK|XINPUT_GAMEPAD_DPAD_LEFT,false).show,"Back modifier");
+    auto menu=pad.read(0,false);
+    check(menu.show&&menu.page==LaraPad::Page::Style,"Back opens the menu");
 }
 // Reproduce the one fitted parameter on the rig at the target display rate.
 // Bracket first, then bisect until there are no intervening float values.
