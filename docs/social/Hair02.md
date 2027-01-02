@@ -6,7 +6,7 @@ Hair02 ne charge aucun vêtement. Les patrons, le solveur textile et la capture 
 
 Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à la longueur de référence et à la densité centrale. Densité démarre au cran 4 sur 7, soit 140 761 cheveux, et Chaos sur Lisse. Les 80 170 fibres physiques de l’ancien maximum déterminent toujours les masses. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
 
-**Back** passe de Cheveux à Personnage puis ferme le panneau au troisième relâchement. Chaque panneau mémorise sa ligne. Haut et bas parcourent les lignes. Gauche et droite modifient le réglage central d’un cran. Maintenir une direction répète puis accélère le déplacement ou le réglage. Charger et Exporter demandent chacun une pression distincte. Le trait orange indique la valeur initiale de Lara17. Pour un interrupteur, gauche désactive et droite active. La sélection boucle aux extrémités de la liste. Une croix seule avec le menu fermé laisse les réglages intacts.
+**Back** ouvre Cheveux, puis Personnage, puis Visages. Le quatrième relâchement ferme le panneau. Chaque panneau mémorise sa ligne. Haut et bas parcourent les lignes. Gauche et droite modifient le réglage central d’un cran. Maintenir une direction répète puis accélère le déplacement ou le réglage. Charger, Exporter, Générer, Enregistrer et Effacer demandent des pressions distinctes. Le trait orange indique la valeur initiale de Lara17. Pour un interrupteur, gauche désactive et droite active. La sélection boucle aux extrémités de la liste. Une croix seule avec le menu fermé laisse les réglages intacts.
 
 | Groupe | Lignes dans l’ordre du panneau |
 |---|---|
@@ -14,18 +14,28 @@ Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à l
 | Fibres | Densité, guides, longueur par 5 cm, segment, diamètre |
 | Aspect | Couleur, nuance, variation, motif, reflet, contraste |
 | Personnage · buste | Bonnet, projection, écartement, tombé |
-| Personnage · visage | Taille, écartement, hauteur et profondeur des yeux, nez, bouche, menton, mâchoire et pommettes |
-| Détails | Affiche les réglages fins du buste et du visage. Les masquer conserve les valeurs. |
+| Détails | Affiche les réglages fins du buste. Les masquer conserve les valeurs. |
 | Visage et voix | Bouche, sourcils, souffle |
 | Corps | Pose, limites articulaires |
 | Atelier | Vent, pluie, bougies, intensité |
 | Fichiers | Charger, personnage, exporter |
+| Visages | Générer, visages, enregistrer, yeux, lèvres, peau, oreilles elfe, effacer |
 
-**Morphologie** — Le deuxième panneau propose 17 réglages principaux et 21 réglages fins sous Détails. Le bonnet va de AA à KK. JJ et les autres réglages au neutre redonnent Lara17. Les lettres servent de repères visuels à tour de buste fixe. Les autres réglages vont de −20 à +20. Leurs valeurs restent actives en changeant de bonnet.
+**Visages**
 
-Les formes A, D et G proviennent de la [base hm08 de MakeHuman](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data) et de ses cibles CC0. A utilise le minimum, D le modèle féminin adulte et G la moitié de la variation vers le maximum. Entre G et JJ, les points rejoignent ceux de Lara17. AA, K et KK prolongent les courbes au-delà des références. Pour les 14 paires de formes natives du menton, du nez et de la bouche, dix crans atteignent la forme source et vingt doublent son déplacement. Les extrêmes sont exploratoires.
+Sur **Générer**, droite crée une identité, gauche alterne avec l’essai précédent. La génération garde les couleurs et les oreilles. **Visages** parcourt Lara17 et les emplacements utilisés. ESSAI désigne une variante non enregistrée. **Enregistrer** à droite prend le premier numéro libre de Visage1 à Visage99. Pour supprimer un visage, le sélectionner puis appuyer deux fois à droite sur **Effacer**. Gauche ou changer de ligne annule la confirmation. Lara17 reste disponible.
 
-Le fichier `Lara17.morph` contient les déplacements précalculés par `tools/social/bake_character.py` sur les sommets de Lara. Le jeu ne dépend ni de Blender ni d’une installation de MakeHuman. Une recette v1 conserve ses valeurs et reprend les nouvelles formes. Son ancien maillage exporté reste intact.
+Les fichiers `%LOCALAPPDATA%\OASIS\Hair02\Faces\VisageN.ini` ne contiennent que l’identité reproductible, les teintes, le pourcentage d’oreilles elfiques et les anciennes retouches faciales éventuelles. Le même visage peut être repris sur un autre buste. Le panneau conserve le corps en mémoire entre deux visages. La peau colore également le corps et les paupières. Les couleurs se changent sans recalculer le maillage. Le personnage affiché reste unique dans cet atelier.
+
+Les 100 composantes d’identité du [modèle ICT de l’USC](https://github.com/USC-ICT/ICT-FaceKit/tree/da5f95a607f5e6b37755b38d3385d7f2853732e5) décrivent des variations corrélées de visages numérisés. Elles sont centrées sur Lara17 et adaptées aux orbites, à la fermeture des lèvres et aux proportions de la mâchoire. Le champ de déplacement est commun aux 21 expressions et s’atténue aux raccords du cou, des tempes et du front. Les anciens travaux VISAGE de reconstruction multivue servent de référence pour la zone à raccorder. Aucun portrait individuel ne fait partie du générateur.
+
+Le jeu lit directement `art/social/Lara17.identity`. Pour le régénérer depuis la racine du dépôt avec NumPy et SciPy, utiliser `python tools/social/bake_identities.py chemin/vers/ICT-FaceKit/FaceXModel` à la révision liée ci-dessus. Licence dans `art/social/ICT-FaceKit-LICENSE.txt`.
+
+**Morphologie** — Le deuxième panneau propose quatre réglages principaux et six réglages fins sous Détails. Le bonnet va de AA à KK. JJ et les autres réglages au neutre redonnent Lara17. Les lettres servent de repères visuels à tour de buste fixe. Les autres réglages vont de −20 à +20. Leurs valeurs restent actives en changeant de bonnet.
+
+Les formes A, D et G proviennent de la [base hm08 de MakeHuman](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data) et de ses cibles CC0. A utilise le minimum, D le modèle féminin adulte et G la moitié de la variation vers le maximum. Entre G et JJ, les points rejoignent ceux de Lara17. AA, K et KK prolongent les courbes au-delà des références. Les formes faciales manuelles restent lisibles pour les anciennes recettes. Générer une nouvelle identité les remplace.
+
+Le fichier `Lara17.morph` contient les déplacements précalculés par `tools/social/bake_character.py` sur les sommets de Lara. Le jeu ne dépend ni de Blender ni d’une installation de MakeHuman. Les recettes v1 et v2 restent lisibles. Les nouveaux exports v3 incluent le visage.
 
 **Créer Lara18**
 
@@ -37,7 +47,7 @@ Pour reprendre une création, choisir son numéro sur **Personnage**, puis appuy
 
 Les préférences de Hair02 se trouvent dans `%LOCALAPPDATA%\OASIS\Hair02\preferences.ini`. Elles sont enregistrées à chaque réglage explicite, sur un fil d’écriture séparé, avec remplacement du fichier et vidage de la dernière demande à la fermeture. Elles survivent aux compilations et aux changements de dossier du dépôt. Les valeurs absentes ou hors plage reprennent leur valeur initiale.
 
-Le profil conserve les réglages des deux panneaux et leurs lignes sélectionnées. Les clés `density7`, `guides`, `chaos` et `curlCorrection` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. L’attache et le bouffant sont conservés. Relief utilise la nouvelle plage décrite plus bas. Les gestes et le brossage restent transitoires.
+Le profil conserve les réglages des trois panneaux et leurs lignes sélectionnées. Les clés `density7`, `guides`, `chaos` et `curlCorrection` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. L’attache et le bouffant sont conservés. Relief utilise la nouvelle plage décrite plus bas. Les gestes et le brossage restent transitoires.
 
 Back maintenu avec gauche, droite ou bas conserve les raccourcis vent, pluie et réinitialisation de la pose et des cheveux. Un raccourci conserve la ligne et la visibilité du menu.
 

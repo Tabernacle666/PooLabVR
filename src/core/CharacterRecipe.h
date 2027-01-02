@@ -1,5 +1,5 @@
 #pragma once
-#include "HairScalp.h"
+#include "FaceIdentity.h"
 #include <string>
 
 namespace OASIS::Hair02 {
@@ -30,6 +30,10 @@ struct CharacterRecipe {
     static constexpr const char* cups[]={"AA","A","B","C","D","DD","E","F","FF","G","GG","H","HH","J","JJ","K","KK"};
     static constexpr int reference=13,steps=HairStyle::steps,range=2*steps;
     std::array<int,Count> values{reference};
+    FaceLook look;
+    bool sameGeometry(const CharacterRecipe& b)const{
+        return values==b.values&&look.id==b.look.id&&look.elf==b.look.elf;
+    }
     static constexpr int low(int i){return i==Cup?-1:-range;}
     static constexpr int high(int i){return i==Cup?int(std::size(cups))-2:range;}
     bool operator==(const CharacterRecipe&)const=default;
@@ -42,10 +46,7 @@ struct CharacterRecipe {
     static constexpr bool primary(int a){
         switch(a){
         case Cup:case Projection:case Separation:case Drop:
-        case Jaw:case ChinDepth:case CheekWidth:
-        case NoseWidth:case NoseLength:case NoseTip:
-        case MouthWidth:case MouthHeight:case LipDepth:
-        case EyeSize:case EyeSpace:case EyeLevel:case EyeDepth:return true;
+            return true;
         default:return false;
         }
     }

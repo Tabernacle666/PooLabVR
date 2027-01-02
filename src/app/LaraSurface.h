@@ -81,7 +81,7 @@ struct Surfaces {
         case 0xd8bdb0:m.colorRoughness.w=.092f;m.opticalLayers.x=.92f;break;
         case 0xebe1cc:m.colorRoughness.w=.29f;m.opticalLayers.x=.24f;break;
         case 0xeeeae1:k=Knit;m.colorRoughness.w=.8f;break;
-        case 0xbd835f:k=Skin;m.colorRoughness={.57f,.29f,.20f,.51f};break;
+        case 0xbd835f:k=Skin;m.unlit=65;m.colorRoughness={.57f,.29f,.20f,.51f};break;
         case 0xb87956:k=Skin;m.unlit=62;m.colorRoughness={.58f,.305f,.20f,.49f};m.opticalLayers.w=.065f;break;
         case 0xa64740:k=Skin;m.colorRoughness.w=.36f;break;
         case 0x44271c:case 0x65402e:case 0x301911:case 0x1d100e:case 0x532e1d:k=Strand;m.colorRoughness.w=.425f;m.opticalLayers.z=.85f;break;

@@ -123,8 +123,10 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         const unsigned samples=group==1?9u:group==2?21u:1u;
         if(retired)parts.pop_back();
         const bool eye=!group&&(lid||rgb==0xe0dad0||rgb==0xbc7070||rgb==0xd8bdb0);
-        const bool sculpt=!retired&&(eye||(rgb==0xb87956&&group<3));
-        if(sculpt)hair->character.begin(facial,file.tellg(),unsigned(m.ranges.size()),samples,idx,nv,eye?3:group);
+        const bool oral=(group==2&&(rgb==0xb86061||rgb==0xebe1cc||rgb==0x983237))||
+                        (!group&&(rgb==0xad484f||rgb==0xb5585c));
+        const bool sculpt=!retired&&(eye||oral||(rgb==0xb87956&&group<3));
+        if(sculpt)hair->character.begin(facial,file.tellg(),unsigned(m.ranges.size()),samples,idx,skin,eye?3:oral?4:group);
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
             if(sculpt)hair->character.append(j,data.data());
@@ -260,6 +262,7 @@ struct Controls {
         preferences->restore(locked,brow,sound.profile,limits,int(std::size(anchors)),BreathSound::profiles);
         pose=target=preferences->pose;gamepad.page=gamepad.hairPage=preferences->row;
         gamepad.personPage=preferences->personRow;
+        gamepad.facePage=preferences->faceRow;
         mouth=locked;
     }
     Controls(){
@@ -361,6 +364,38 @@ struct Controls {
             int v=set(value.load(),1);
             if(step)value=v!=0;
         };
+        if(page>=Page::Generate&&page<Page::Count){
+            auto& r=preferences->recipe;
+            auto& faces=preferences->faces;
+            switch(page){
+            case Page::Generate:
+                faces.generate(r,step);
+                notice.store({page,uint8_t(faces.previous.has_value())});break;
+            case Page::Faces:{
+                faces.browse(r,step);
+                int id=faces.matching(r);
+                auto rank=id<0?0:std::distance(faces.entries.begin(),faces.entries.find(id));
+                notice.store({page,uint8_t(id<0?255:id),uint8_t(rank),uint8_t(faces.entries.size()-1)});
+                break;
+            }
+            case Page::Iris:r.look.iris=set(r.look.iris,FaceLook::lastEye,true);break;
+            case Page::LipColour:r.look.lips=set(r.look.lips,FaceLook::lastLip,true);break;
+            case Page::Complexion:r.look.skin=set(r.look.skin,FaceLook::lastSkin,true);break;
+            case Page::Elf:r.look.elf=set(r.look.elf,100);break;
+            case Page::SaveFace:case Page::DeleteFace:{
+                if(step<0)faces.cancel();
+                if(step>0){
+                    if(page==Page::SaveFace)faces.save(r);
+                    else faces.remove(r);
+                }
+                int slot=faces.status==FaceStatus::Idle?std::max(0,faces.matching(r)):faces.actionSlot;
+                notice.store({page,uint8_t(slot),uint8_t(faces.status)});
+                break;
+            }
+            default:break;
+            }
+            return;
+        }
         if(page>=Page::Shape&&page<Page::Export){
             int k=int(page)-int(Page::Shape);
             auto& v=preferences->recipe.values[k];
@@ -426,7 +461,10 @@ struct Controls {
     }
     void sample(const XINPUT_GAMEPAD& pad,double now){
         using Hair02::Page;
+        auto oldPage=gamepad.page;
         const auto e=gamepad.read(pad.wButtons,now);
+        if(preferences&&(oldPage!=gamepad.page||!gamepad.open||e.reset||e.wind||e.rain))
+            preferences->faces.cancel();
         if(e.telemetry)++Hair02::telemetryEdges;
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
@@ -446,6 +484,7 @@ struct Controls {
         if(preferences&&e.refresh){
             if(e.reset||moved)preferences->pose=target;
             preferences->row=gamepad.hairPage;preferences->personRow=gamepad.personPage;
+            preferences->faceRow=gamepad.facePage;
             preferences->save(locked,brow,sound.profile,limits);
         }
         if(moved&&leavingMotion&&pose==target)transitionTo(pose,Walk::transition);
@@ -469,7 +508,14 @@ struct Controls {
     }
     void update(const FrameInput& input,const Grip* hands,double stepSeconds){
         restorePreferences();
-        if(preferences)preferences->collectCharacter();
+        if(preferences){
+            preferences->collectCharacter();
+            if(preferences->faces.collect(preferences->recipe)){
+                if(preferences->faces.status==Hair02::FaceStatus::Removed)
+                    preferences->save(locked,brow,sound.profile,limits);
+                if(gamepad.open&&gamepad.page>=Hair02::Page::Generate)slider(0);
+            }
+        }
         const double now=input.time; // UI deadlines stay on the real clock.
         const double dt=frameClock.advance(input.frameId,stepSeconds);
         XINPUT_STATE state{};bool found=false;
@@ -477,7 +523,7 @@ struct Controls {
             if(XInputGetState(i,&state)==ERROR_SUCCESS){found=true;break;}
         if(hideAt>=0&&now>=hideAt){Hair02::dismiss();hideAt=-1;}
         if(found)sample(state.Gamepad,now);
-        else {gamepad.disconnect();Hair02::dismiss();mouth=locked;target=pose;}
+        else {if(preferences)preferences->faces.cancel();gamepad.disconnect();Hair02::dismiss();mouth=locked;target=pose;}
         Grip rigid[2]={hands[0],hands[1]};
         const bool frozen=puppet&&puppet->frozen;
         if(walking&&!mouth)mouth=20;

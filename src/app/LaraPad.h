@@ -5,7 +5,7 @@
 namespace OASIS::Social::Review {
 struct LaraPad {
     using Page=Hair02::Page;
-    Page page=Page::Style,hairPage=Page::Style,personPage=Page::Shape;
+    Page page=Page::Style,hairPage=Page::Style,personPage=Page::Shape,facePage=Page::Generate;
     unsigned previous=0;
     bool open=false,chord=false;
     unsigned held=0;
@@ -28,7 +28,8 @@ struct LaraPad {
             held=dpad;since=now;repeatAt=now+.30;
         }else if(held==dpad&&now>=repeatAt){
             bool moving=bool(held&(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN));
-            if(moving||page<Page::Export||page==Page::Library)pressed|=held;
+            if(moving||page<Page::Export||page==Page::Library||page==Page::Faces||
+               (page>=Page::Iris&&page<=Page::Elf))pressed|=held;
             repeatAt=now+(now-since<1.?1./6.:moving?1./12.:1./15.);
         }
         // Back alone advances on release, so holding it for a shortcut
@@ -43,6 +44,7 @@ struct LaraPad {
             if(!chord){
                 if(!open){open=true;page=hairPage;}
                 else if(page<Page::Mouth)page=personPage;
+                else if(page<Page::Generate)page=facePage;
                 else open=false;
                 e.refresh=true;
             }
@@ -51,7 +53,8 @@ struct LaraPad {
             int move=int(bool(pressed&XINPUT_GAMEPAD_DPAD_DOWN))-int(bool(pressed&XINPUT_GAMEPAD_DPAD_UP));
             if(move){
                 page=Hair02::adjacentPage(page,move);
-                (page<Page::Mouth?hairPage:personPage)=page;
+                if(page>=Page::Generate)facePage=page;
+                else (page<Page::Mouth?hairPage:personPage)=page;
             }
             // A rolling diagonal must never edit the newly selected row.
             if(!(keys&(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN)))

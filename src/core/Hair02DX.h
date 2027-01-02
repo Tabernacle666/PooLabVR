@@ -580,7 +580,8 @@ struct Hair02DX {
         // Allow the entire reach of either pinch. Narrow phase always reads
         // the current and previous skin from HairFaces, including deformation.
         data.earLo={float(hair.earMin.x),float(hair.earMin.y),float(hair.earMin.z),
-                    std::max(Hair02::Scalp::lowerEarTravel,Hair02::Scalp::upperEarTravel)};
+                    std::max(Hair02::Scalp::lowerEarTravel,Hair02::Scalp::upperEarTravel)+
+                    (shape?float(Hair02::FaceIdentity::earSpan*layout->character.metric*shape->recipe.look.elf/100000.):0.f)};
         data.earHi={float(hair.earMax.x),float(hair.earMax.y),float(hair.earMax.z),shape?float(shape->recipe.eyeScale()):1.f};
         const float crown=float(layout->hair.rim[Hair02::Scalp::ring/2].y-layout->hair.tip);
         data.translation.w=std::sqrt(2.f*9.81f*crown);

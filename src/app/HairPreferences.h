@@ -80,8 +80,9 @@ class HairPreferences {
     }
 public:
     CharacterLibrary library;
+    FaceLibrary faces;
     Recipe recipe;
-    Hair02::Page personRow=Hair02::Page::Shape;
+    Hair02::Page personRow=Hair02::Page::Shape,faceRow=Hair02::Page::Generate;
     int pose=0;
     void exportCharacter(){
         if(Hair02::exportStatus.load()==-1)return;
@@ -102,9 +103,11 @@ public:
         Hair02::exportStatus=id;
     }
     void schedule(){
+        Hair02::faceColour=recipe.look.colour();
         if(requested==recipe)return;
-        requested=recipe;
         if(Hair02::exportStatus.load()!=-1)Hair02::exportStatus=0;
+        if(requested.sameGeometry(recipe)){requested=recipe;return;}
+        requested=recipe;
         {
             std::lock_guard guard(lock);rebuild=recipe;
         }
@@ -113,7 +116,10 @@ public:
     Hair02::Page row=Hair02::Page::Style;
     HairPreferences():file(location()){
         Hair02::exportStatus=0;Hair02::selectedCharacter=CharacterLibrary::base;
-        if(!file.empty())library.open(file.parent_path()/L"Characters");
+        if(!file.empty()){
+            library.open(file.parent_path()/L"Characters");
+            faces.open(file.parent_path()/L"Faces");
+        }
         std::ifstream in(file);
         for(std::string row;std::getline(in,row);){
             auto equal=row.find('=');
@@ -159,15 +165,31 @@ public:
         int old=get("correctionRow",guided+int(guided>=int(Page::CurlCorrection)),0,int(Page::Shape)-1);
         row=Page(old<int(Page::Mouth)?old:0);
         showDetails=get("details",0,0,1)!=0;
+        faceRow=Page(int(Page::Generate)+get("faceRow",0,0,int(Page::Count)-int(Page::Generate)-1));
         int priorPerson=get("personRow",old<int(Page::Mouth)?int(Page::Shape):old,int(Page::Mouth),int(Page::Shape)+Recipe::EyeSize-1);
-        personRow=Page(get("personRow2",priorPerson,int(Page::Mouth),int(Page::Count)-1));
-        if(!showDetails&&personRow>=Page::Shape&&personRow<Page::Export&&
-           !Recipe::primary(int(personRow)-int(Page::Shape)))personRow=Page::Shape;
+        personRow=Page(get("personRow2",priorPerson,int(Page::Mouth),int(Page::Details)));
+        if(personRow>=Page::Shape&&personRow<Page::Export){
+            int k=int(personRow)-int(Page::Shape);
+            if(k>=Recipe::Jaw||(!showDetails&&!Recipe::primary(k)))personRow=Page::Shape;
+        }
         // An explicitly loaded baked character already has these coordinates.
         // The standard Hair02 launcher always edits the Lara17 source.
-        if(!std::filesystem::exists(scene->character.source.parent_path()/"recipe.ini"))
+        auto baked=scene->character.source.parent_path()/"recipe.ini";
+        if(!std::filesystem::exists(baked)){
             for(int k=0;k<Recipe::Count;k++)
                 recipe.values[k]=get(Recipe::fields[k].key,recipe.values[k],Recipe::low(k),Recipe::high(k));
+            using Look=Hair02::FaceLook;
+            recipe.look={get("identity",0,0,std::numeric_limits<int>::max()),get("iris",0,0,Look::lastEye),
+                         get("lips",0,0,Look::lastLip),get("skinTone",0,0,Look::lastSkin),get("elf",0,0,100)};
+        }else{
+            std::ifstream input(baked);
+            std::string line;
+            Hair02::FaceLook look;
+            if(std::getline(input,line)&&line=="Lara17.v3"){
+                for(int k=0;k<Recipe::Count;++k)std::getline(input,line);
+                if(Portrait::read(input,look))recipe.look={0,look.iris,look.lips,look.skin,0};
+            }
+        }
         schedule();
         candleSettings.store({uint8_t(get("candles",CandleSettings::Ballet,0,CandleSettings::Count-1)),
                               uint8_t(get("light",CandleSettings::neutral,0,2*CandleSettings::neutral))});
@@ -202,6 +224,9 @@ public:
             {"wind",wind.load()},{"rain",rain.load()},{"mouth",int(mouth)},{"brow",brow},
             {"breath",int(breath)},{"pose",pose},{"limits",limits}
         };
+        next["identity"]=recipe.look.id;next["iris"]=recipe.look.iris;
+        next["lips"]=recipe.look.lips;next["skinTone"]=recipe.look.skin;next["elf"]=recipe.look.elf;
+        next["faceRow"]=int(faceRow)-int(Page::Generate);
         next["personRow2"]=int(personRow);next["details"]=showDetails.load();
         for(int k=0;k<Recipe::Count;k++)next[Recipe::fields[k].key]=recipe.values[k];
         if(next==selected)return;

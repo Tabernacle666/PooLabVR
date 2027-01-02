@@ -26,9 +26,10 @@ struct CharacterMesh {
         std::streamoff fileOffset;
         unsigned mesh,first,count,samples;
         std::vector<uint16_t> indices;
-        unsigned group; // eye assemblies use group 3, outside the three skin cuts
+        unsigned group; // skin 0..2, eye assemblies 3, oral inserts 4
         std::array<std::vector<Move>,2*Recipe::Count> shapes;
         std::map<unsigned,std::array<V,3>> torso;
+        std::vector<float> upperEar;
     };
     struct Shape {
         CharacterRecipe recipe;
@@ -38,6 +39,7 @@ struct CharacterMesh {
     std::atomic<std::shared_ptr<const Shape>> live,ready;
     std::filesystem::path source;
     float metric=1;
+    FaceIdentity identities;
     std::vector<Block> blocks;
     std::vector<Packed> original;
     std::vector<unsigned> headIds;
@@ -54,6 +56,7 @@ struct CharacterMesh {
         frame={scalp.headCenter,scalp.headX,scalp.headY,scalp.headZ};
     }
     void readTargets(){
+        identities.load(source);
         auto path=source;path.replace_extension(".morph");
         std::ifstream in(path,std::ios::binary);
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Missing or incompatible Lara17.morph");};
@@ -81,9 +84,17 @@ struct CharacterMesh {
             }
         }
     }
+    template<class Skin>
     void begin(bool facial,std::streamoff fileOffset,unsigned mesh,unsigned samples,
-               const std::vector<uint16_t>& idx,unsigned n,unsigned group){
-        Block b{facial,fileOffset,mesh,unsigned(original.size()),n,samples,idx,group,{},{}};
+               const std::vector<uint16_t>& idx,const std::vector<Skin>& skin,unsigned group){
+        unsigned n=unsigned(skin.size());
+        Block b{facial,fileOffset,mesh,unsigned(original.size()),n,samples,idx,group,{},{},{}};
+        b.upperEar.reserve(n);
+        for(auto& v:skin){
+            auto ear=[](unsigned j,float weight){return j==43||j==44?weight:0.f;};
+            auto j=v.joints;auto w=v.weights;
+            b.upperEar.push_back(ear(j.x,w.x)+ear(j.y,w.y)+ear(j.z,w.z)+ear(j.w,w.w));
+        }
         blocks.push_back(std::move(b));
         original.resize(original.size()+size_t(n)*samples);
     }
@@ -101,10 +112,13 @@ struct CharacterMesh {
     static double dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}
     // Rotate authored normals by the local change of surface orientation.
     // This preserves split edges, the smoothing of the original and untouched bytes.
-    static void normals(const Block& b,const Packed* src,Packed* dst){
+    // Same neckline as VISAGE's neutral export, in packed units.
+    static constexpr int neck=1565*16;
+    static void normals(const Block& b,const Packed* src,Packed* dst,bool faceOnly){
         std::vector<V> before(b.count),after(b.count);
         for(size_t i=0;i<b.indices.size();i+=3){
             auto ids=b.indices.data()+i;
+            if(faceOnly&&src[ids[0]].position[1]<neck&&src[ids[1]].position[1]<neck&&src[ids[2]].position[1]<neck)continue;
             auto area=[&](const Packed* p){
                 auto a=p[ids[0]].point();
                 return cross(p[ids[1]].point()-a,p[ids[2]].point()-a);
@@ -127,14 +141,45 @@ struct CharacterMesh {
             dst[i].normal[2]=int8_t(std::lround(r.z));
         }
     }
-    std::vector<Packed> bake(const CharacterRecipe& recipe)const{
-        auto out=original;
-        if(recipe==CharacterRecipe{})return out;
+    // Only the preference worker calls bake(). Maintain one shared body
+    // independent of the portrait slots. A face change never refits the chest.
+    std::array<int,Recipe::Jaw> bodyKey{Recipe::reference};
+    std::vector<Packed> editedBody;
+    const std::vector<Packed>& body(const Recipe& r){
+        if(std::equal(bodyKey.begin(),bodyKey.end(),r.values.begin()))
+            return editedBody.empty()?original:editedBody;
+        auto result=original;
+        for(auto& b:blocks)if(!b.torso.empty()){
+            for(auto& [id,target]:b.torso){
+                V v=r.torso(original[b.first+id].point(),target[0],target[1],target[2]);
+                for(unsigned j=0;j<b.samples;j++){
+                    auto p=result[b.first+j*b.count+id].position;
+                    p[0]+=int16_t(std::lround(v.x*16));
+                    p[1]+=int16_t(std::lround(v.y*16));
+                    p[2]+=int16_t(std::lround(v.z*16));
+                }
+            }
+            for(unsigned j=0;j<b.samples;j++){
+                auto base=b.first+j*b.count;
+                normals(b,original.data()+base,result.data()+base,false);
+            }
+        }
+        std::copy_n(r.values.begin(),bodyKey.size(),bodyKey.begin());
+        editedBody.swap(result);
+        return editedBody;
+    }
+    std::vector<Packed> bake(const CharacterRecipe& recipe){
+        const auto& neutral=body(recipe);
+        auto out=neutral;
+        if(!recipe.look.id&&!recipe.look.elf&&
+           std::all_of(recipe.values.begin()+Recipe::Jaw,recipe.values.end(),[](int v){return !v;}))return out;
+        auto coeff=identities.coefficients(recipe.look.id);
+        // Translate rigid oral inserts as a unit with the closed lip seam.
+        V mouth=identities.displacement({0,1629,-150},coeff);
         for(auto& b:blocks){
+            if(b.group==1)continue; // no authored feature on the leg variants
             bool changed=false;
             std::vector<V> shifts(b.count);
-            for(auto& [id,target]:b.torso)
-                shifts[id]=recipe.torso(original[b.first+id].point(),target[0],target[1],target[2]);
             for(int i=Recipe::Jaw;i<Recipe::Count;i++){
                 int value=recipe.values[i];
                 if(!value)continue;
@@ -144,9 +189,14 @@ struct CharacterMesh {
                 for(auto& m:b.shapes[2*i+(value>0)])shifts[m.id]=shifts[m.id]+m.delta*factor;
             }
             for(unsigned k=0;k<b.count;k++){
+                if(original[b.first+k].position[1]<neck)continue;
                 auto p=original[b.first+k].point();
                 V v=shifts[k]+recipe.eyeDelta(p,b.group==3);
-                if(b.group!=3)v=v+recipe.face(p);
+                if(b.group==4)v=mouth;
+                else if(b.group!=3){
+                    v=v+recipe.face(p)+identities.skin(p,coeff,Recipe::ramp);
+                    v=v+FaceIdentity::ear(p,b.upperEar[k],recipe.look.elf,Recipe::ramp);
+                }
                 // Transport a single neutral displacement through every
                 // phoneme. The expression deltas remain byte-exact.
                 long d[]={std::lround(v.x*16),std::lround(v.y*16),std::lround(v.z*16)};
@@ -159,7 +209,7 @@ struct CharacterMesh {
             }
             if(changed)for(unsigned j=0;j<b.samples;j++){
                 auto base=b.first+j*b.count;
-                normals(b,original.data()+base,out.data()+base);
+                normals(b,neutral.data()+base,out.data()+base,true);
             }
         }
         return out;
@@ -174,7 +224,8 @@ struct CharacterMesh {
                                         n[0]/127.f,n[1]/127.f,n[2]/127.f});
         }
         auto last=live.load();
-        if(last&&std::equal(recipe.values.begin()+CharacterRecipe::Jaw,recipe.values.end(),
+        if(last&&recipe.look.id==last->recipe.look.id&&recipe.look.elf==last->recipe.look.elf&&
+           std::equal(recipe.values.begin()+CharacterRecipe::Jaw,recipe.values.end(),
                             last->recipe.values.begin()+CharacterRecipe::Jaw)){
             result->planes=last->planes;
         }else{

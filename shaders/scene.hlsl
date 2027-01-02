@@ -1031,6 +1031,16 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
             surfaceUV-=clamp(.00185f*slope/max(.45f,abs(dot(v,n))),-.045f,.045f)*weightEye;
         }
     }
+    // Hair02 face palette. Index zero leaves the authored material intact.
+    // Linear reflectances, in FaceLook menu order. Apply skin before the
+    // pore map, and tint the lid shells along with the face and shared body.
+    if((s.extra.w==62u||s.extra.w==65u)&&resourceAbi.z){
+        static const float3 skinPalette[]={
+            float3(.58,.305,.20),float3(.83,.59,.49),float3(.74,.46,.34),float3(.62,.35,.17),
+            float3(.46,.275,.145),float3(.38,.156,.081),float3(.21,.085,.046),float3(.09,.038,.025)};
+        uint tone=(resourceAbi.z>>16)&7u;
+        if(tone)base*=skinPalette[tone]/skinPalette[0];
+    }
     // Lip boundary in rest-space millimetres, independent of triangle labels.
     if(s.extra.w==62u){
         float lx=abs(i.uv1.x),ly=i.uv1.y;
@@ -1038,7 +1048,10 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
         float bow=10.3f+1.9f*exp(-.065f*(lx-5.f)*(lx-5.f));
         float rim=min(26.f-lx,min(bow*radiusLip-ly,ly+10.35f*radiusLip));
         float coverage=smoothstep(-.85f,.85f,rim);
-        base=lerp(base,float3(.37f,.064f,.054f),coverage);
+        static const float3 lipPalette[]={
+            float3(.37,.064,.054),float3(.52,.15,.17),float3(.58,.21,.14),float3(.58,.094,.059),
+            float3(.39,.028,.071),float3(.17,.023,.05),float3(.26,.072,.058)};
+        base=lerp(base,lipPalette[min(6u,(resourceAbi.z>>8)&255u)],coverage);
         roughness=lerp(roughness,.32f,coverage);
     }
     float occlusion=1.f;
@@ -1176,6 +1189,18 @@ ColorOut PixelMain(Out i,bool front:SV_IsFrontFace){
 #elif (OASIS_MATERIAL_MASK & 1)
     {float4 color=SampleMaterial(s.albedo,s,0,surfaceUV,i.uv1);base*=color.rgb;alpha*=color.a;}
 #endif
+    if(s.extra.w==61u&&(resourceAbi.z&255u)){
+        // Keep the original fibre contrast, limbal edge, black pupil and
+        // sclera. Use the parallax-corrected UV and LaraSurface's radii.
+        static const float3 irisPalette[]={
+            float3(.19,.082,.027),float3(.21,.154,.056),float3(.37,.163,.029),float3(.077,.188,.106),
+            float3(.065,.17,.32),float3(.17,.205,.23),float3(.083,.034,.015)};
+        float r=length(surfaceUV-.5f);
+        float iris=saturate(.5f+170.f*(r-.132f))*saturate(.5f+170.f*(.361f-r));
+        float fibres=max(0.f,(base.g-.003f)/.082f);
+        float3 pigment=irisPalette[min(6u,resourceAbi.z&255u)];
+        base=lerp(base,float3(.005,.003,.003)+pigment*fibres,iris);
+    }
     base=ApplyForestTint(AuthorColor(s,base),i.forestTint);
     if(s.extra.y==1u){
         // POM modifies material appearance, not the depth silhouette.

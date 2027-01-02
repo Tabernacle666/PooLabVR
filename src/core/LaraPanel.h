@@ -13,7 +13,8 @@ enum class Page : uint8_t {
     Style, Puff, Lift, Chaos, CurlCorrection, Density, Guides, Length, Segment, Gauge,
     Colour, Shade, Variation, Pattern, Gloss, Exposure, Mouth, Brow, Breath,
     Pose, Limits, Wind, Rain, Candles, Light,
-    Shape, Export=Shape+CharacterRecipe::Count, Library, Apply, Details, Count, Mode
+    Shape, Export=Shape+CharacterRecipe::Count, Library, Apply, Details,
+    Generate, Faces, SaveFace, Iris, LipColour, Complexion, Elf, DeleteFace, Count, Mode
 };
 inline constexpr const char* rowNames[]={
     "ATTACHE","BOUFFANT","RELIEF","CHAOS","CORR CRANE","DENSITE","GUIDES","LONGUEUR","SEGMENT","DIAMETRE",
@@ -23,7 +24,12 @@ inline constexpr const char* rowNames[]={
 static_assert(std::size(rowNames)==unsigned(Page::Shape));
 inline std::atomic_int exportStatus{0},selectedCharacter{17};
 inline std::atomic_bool showDetails{false};
+inline constexpr const char* faceRows[]={
+    "GENERER","VISAGES","ENREGISTRER","YEUX","LEVRES","PEAU","OREILLES ELFE","EFFACER"
+};
+static_assert(std::size(faceRows)==int(Page::Count)-int(Page::Generate));
 inline const char* rowName(Page page){
+    if(page>=Page::Generate)return faceRows[int(page)-int(Page::Generate)];
     if(page<Page::Shape)return rowNames[unsigned(page)];
     if(page<Page::Export)return CharacterRecipe::fields[int(page)-int(Page::Shape)].label;
     if(page==Page::Details)return "DETAILS";
@@ -31,18 +37,20 @@ inline const char* rowName(Page page){
 }
 inline Page adjacentPage(Page page,int step){
     if(page<Page::Mouth)return Page((int(page)+step+int(Page::Mouth))%int(Page::Mouth));
+    if(page>=Page::Generate){
+        constexpr int n=int(std::size(faceRows));
+        return Page(int(Page::Generate)+(int(page)-int(Page::Generate)+step+n)%n);
+    }
     // Stable profile IDs. Group the public fields by feature, then expose
     // independent adjustments in the same panel when Details is enabled.
     using R=CharacterRecipe;
     static constexpr auto order=[]{
-        std::array<Page,int(Page::Count)-int(Page::Mouth)> out{};
+        std::array<Page,int(Page::Generate)-int(Page::Mouth)-(R::Count-R::Jaw)> out{};
         unsigned i=0;
         auto field=[&](int k){out[i++]=Page(int(Page::Shape)+k);};
-        for(int k:{R::Cup,R::Projection,R::Separation,R::Drop,R::EyeSize,R::EyeSpace,R::EyeLevel,R::EyeDepth,
-                   R::NoseWidth,R::NoseLength,R::NoseTip,R::MouthWidth,R::MouthHeight,R::LipDepth,
-                   R::ChinDepth,R::Jaw,R::CheekWidth})field(k);
+        for(int k:{R::Cup,R::Projection,R::Separation,R::Drop})field(k);
         out[i++]=Page::Details;
-        for(int k=0;k<R::Count;k++)if(!R::primary(k))field(k);
+        for(int k=0;k<R::Jaw;k++)if(!R::primary(k))field(k);
         for(int k=int(Page::Mouth);k<int(Page::Shape);k++)out[i++]=Page(k);
         for(Page p:{Page::Apply,Page::Library,Page::Export})out[i++]=p;
         return out;
@@ -105,6 +113,26 @@ inline std::string describe(Panel p,const Scalp& scalp,int length){
         return value==0?"LARA17":(value>0?"PLUS ":"MOINS ")+to_string(std::abs(value));
     }
     switch(p.page){
+    case Page::Generate:return p.value?"PREV   NOUVEAU":"DROITE";
+    case Page::Faces:return a==255?"ESSAI":a?"VISAGE"+to_string(a):"LARA17";
+    case Page::Iris:return FaceLook::eyes[a];
+    case Page::LipColour:return FaceLook::mouths[a];
+    case Page::Complexion:return FaceLook::skins[a];
+    case Page::Elf:return percent();
+    case Page::SaveFace:case Page::DeleteFace:{
+        using enum FaceStatus;
+        switch(FaceStatus(p.position)){
+        case Saving:case Removing:return "EN COURS";
+        case Saved:return "VISAGE"+to_string(a)+" OK";
+        case Already:return a?"DEJA VISAGE"+to_string(a):"LARA17";
+        case Removed:return "EFFACE";
+        case Error:return "ERREUR";
+        case Full:return "PLEIN";
+        case Confirm:return "CONFIRMER "+to_string(a);
+        case NoSlot:return "NON ENREGISTRE";
+        default:return p.page==Page::SaveFace?"DROITE":a?"VISAGE"+to_string(a):"NON ENREGISTRE";
+        }
+    }
     case Page::Library:return "LARA"+to_string(selectedCharacter.load());
     case Page::Apply:return a?"CHARGE":"DROITE";
     case Page::Export:{
