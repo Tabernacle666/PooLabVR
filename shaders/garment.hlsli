@@ -101,15 +101,17 @@ void clothContacts(uint i,Particle a,float3 x,inout Contacts hits){
     float2 time=clothTree.z?float2(1,1):float2(float(passH)/clothSteps,float(passH+1)/clothSteps);
     float3 lo=min(a.p,x)-a.radius,hi=max(a.p,x)+a.radius;
     float3 lower=lo,upper=hi;
-    if(passH+1==clothSteps){
-        // Share the final search with the panels owned by this vertex.
-        float3 patchLo=x,patchHi=x;
+    if(passH+1==clothSteps&&!clothTree.z){
+        // Share the final search with each incident panel's frame sweep.
+        float3 prior=workH[n+i];
+        float3 patchLo=min(x,prior),patchHi=max(x,prior);
         float pad=a.radius;
         [loop]for(uint j=adjacency[n+1+i];j<adjacency[n+2+i];j++){
             uint other=adjacency[j];
             float3 q=workH[other];
-            patchLo=min(patchLo,q);
-            patchHi=max(patchHi,q);
+            float3 start=workH[n+other];
+            patchLo=min(patchLo,min(q,start));
+            patchHi=max(patchHi,max(q,start));
             pad=max(pad,pattern[other].radius);
         }
         lower=min(lo,patchLo-2*pad);
@@ -162,6 +164,7 @@ void TextileContact(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
     Particle a=cloth[i];
     if(detached(i)){
+        if(passH+1==clothSteps)workH[2*fabricH.y+i]=0;
         cloth[i].v=0;cloth[i].skinLoad=0;
         if(passH+1<clothSteps)workH[i]=a.p;
 #ifdef LARA_TRACE
@@ -199,6 +202,7 @@ void TextileContact(uint i:SV_DispatchThreadID){
     // Intermediate passes only read their own prediction. The final one
     // leaves all predictions immutable for panel neighbour reads.
     if(passH+1<clothSteps)workH[i]=p+h*(a.v-float3(0,physicsH.y*h,0));
+    else workH[2*fabricH.y+i]=hits.skin.n;
     cloth[i]=a;
 #ifdef LARA_TRACE
     traceContact(stepIndex(contactStep,passH),i,p,a.v,p-before-h*a.v,hits.skin,hits.glove,skin,hand,ground);
@@ -207,9 +211,14 @@ void TextileContact(uint i:SV_DispatchThreadID){
 // Project a skin edge onto the cloth face. Intersect its parameter
 // interval with the three barycentric half-spaces. The gap, including
 // the interpolated material thickness, is linear on the clipped interval.
-void edgeGap(float4 a,float4 b,float3 va,float3 vb,inout float best,
+void edgeGap(float4 a,float4 b,float3 va,float3 vb,float2 prior,inout float best,
              inout float3 carrier,inout float3 bary){
+    // A swept-only edge must have started on the skin side. Clip
+    // the edge itself, since only one endpoint may have crossed.
+    if(max(prior.x,prior.y)<0)return;
     float lo=0,hi=1;
+    if(prior.x<0)lo=prior.x/(prior.x-prior.y);
+    if(prior.y<0)hi=prior.x/(prior.x-prior.y);
     [unroll]for(uint j=0;j<3;j++){
         if(a[j]<0&&b[j]<0)return;
         if(a[j]<0)lo=max(lo,a[j]/(a[j]-b[j]));
@@ -241,7 +250,13 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
     float3 n=normalize(N);
     float3 r=float3(cloth[f.ids.x].radius,cloth[f.ids.y].radius,cloth[f.ids.z].radius);
     float pad=max(r.x,max(r.y,r.z));
-    float3 lo=min(a,min(b,c))-pad,hi=max(a,max(b,c))+pad;
+    uint base=fabricH.y;
+    float3 a0=workH[base+f.ids.x],b0=workH[base+f.ids.y],c0=workH[base+f.ids.z];
+    float3 oldCross=cross(b0-a0,c0-a0);
+    float3 oldN=unitH(oldCross,0);
+    float3 endLo=min(a,min(b,c))-pad,endHi=max(a,max(b,c))+pad;
+    float3 lo=min(endLo,min(a0,min(b0,c0))-pad);
+    float3 hi=max(endHi,max(a0,max(b0,c0))+pad);
     float depth=0;
     float3 carrier=0,normal=0,bary=0;
     // Usually the entire corrected face lies inside the shared search.
@@ -282,11 +297,11 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
             if(j<covered&&all(upper>=box.lo.xyz)&&all(lower<=box.hi.xyz))continue;
             if(sourceH[j].w>=3)continue;
         }
+        // Cached leaves cover the union of the owner's panels.
+        BoxH bounds=boxH[countsH.x+j];
+        if(any(hi<bounds.lo.xyz)||any(lo>bounds.hi.xyz))continue;
         TriH t=triH[j];
         float3 u=t.a.xyz,v=t.b.xyz,w=t.c.xyz;
-        // The body BVH spans the whole step. For the end-of-step
-        // correction discard faces that already moved past this panel.
-        if(any(hi<min(u,min(v,w)))||any(lo>max(u,max(v,w))))continue;
         // Orient the two-sided fabric plane with the skin winding.
         float facing=dot(cross(v-u,w-u),N);
         if(facing==0)continue;
@@ -297,11 +312,33 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
         if(any(max(x,max(y,z))<0))continue;
         float4 A=float4(x,d.x+dot(x,r)),B=float4(y,d.y+dot(y,r)),C=float4(z,d.z+dot(z,r));
         float3 du=u-t.oldA.xyz,dv=v-t.oldB.xyz,dw=w-t.oldC.xyz;
-        float previous=depth;
-        edgeGap(A,B,du,dv,depth,carrier,bary);
-        edgeGap(B,C,dv,dw,depth,carrier,bary);
-        edgeGap(C,A,dw,du,depth,carrier,bary);
-        if(depth>previous)normal=axis;
+        float3 prior=0;
+        bool sweptOnly=any(endHi<min(u,min(v,w)))||any(endLo>max(u,max(v,w)));
+        if(sweptOnly){
+            // Skin may have moved completely through the panel.
+            // Compare signed sides in their own frames, including rotation.
+            float3 axis0=facing>0?oldN:-oldN;
+            float3 u0=t.oldA.xyz,v0=t.oldB.xyz,w0=t.oldC.xyz;
+            if(dot(cross(v0-u0,w0-u0),axis0)<=0)continue;
+            prior=float3(dot(a0-u0,axis0),dot(a0-v0,axis0),dot(a0-w0,axis0));
+        }
+        float best=depth;
+        float3 move=0,weights=0;
+        edgeGap(A,B,du,dv,prior.xy,best,move,weights);
+        edgeGap(B,C,dv,dw,prior.yz,best,move,weights);
+        edgeGap(C,A,dw,du,prior.zx,best,move,weights);
+        if(best<=depth)continue;
+        if(sweptOnly){
+            // As in panelCrossing, interpolate material coordinates at
+            // the change of side. Going around a free hem must stay free.
+            float height=best-dot(weights,r);
+            float3 start=a+(b-a)*weights.y+(c-a)*weights.z+height*axis-move;
+            float side=dot(a0-start,facing>0?oldN:-oldN);
+            if(height<=0||side<0)continue;
+            float3 from=barycentric(start,a0,b0,c0,oldCross);
+            if(any(lerp(from,weights,side/(side+height))<0))continue;
+        }
+        depth=best;normal=axis;carrier=move;bary=weights;
     }
     if(depth<=0)return;
     // Virtual cloth point on the clipped skin edge. Read all velocities
@@ -310,20 +347,22 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
     float sum=bary.x+bary.y+bary.z;
     if(sum<=0)return;
     bary/=sum;
-    float3 velocity=0;
+    float3 velocity=0,travel=0;
     [unroll]for(uint k0=0;k0<3;k0++){
         uint id=f.ids[k0];
         velocity+=bary[k0]*cloth[id].v;
+        travel+=bary[k0]*(cloth[id].p-cloth[id].old);
         // Dress cleared the impulse bank. Its first word is available
         // until TextilePairs, which precedes every fold impulse write.
         if(bary[k0]>0)InterlockedAdd(reaction[3*id],1u);
     }
-    // Only cancel the travel into this panel during the current step.
-    // An older overlap cannot supply mechanical displacement or momentum.
-    float closing=clamp(dot(carrier-extentH.z*velocity,normal),0.,depth);
+    // End velocity can already be zero after a point contact. It cannot
+    // tell how far the panel actually travelled during the whole frame.
+    float motion=clamp(dot(carrier-travel,normal),0.,depth);
+    float impact=clamp(dot(carrier-extentH.z*velocity,normal),0.,depth);
     triH[contact].a=float4(normal,depth);
-    triH[contact].b=float4(bary,closing);
-    triH[contact].c.xyz=float3(f.ids);
+    triH[contact].b=float4(bary,impact);
+    triH[contact].c=float4(float3(f.ids),motion);
 }
 // Split each vertex mass among its active contacts. All three corners
 // use the SAME effective inverse mass. Summing their impulses on the
@@ -332,14 +371,16 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
 void TextileLift(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y||clothTree.z||extentH.z<=0)return;
     workH[i]=0;
+    workH[fabricH.y+i]=0;
     if(reaction[3*i]==0)return;
-    float3 stopped=0,clearance=0;
+    float3 impulse=0,motion=0,visibleShift=0;
     [loop]for(uint j=adjacency[i];j<adjacency[i+1];j+=3){
         uint contact=countsH.y+adjacency[j+2];
         float4 plane=triH[contact].a;
         if(plane.w<=0)continue;
         float4 sampleH=triH[contact].b;
-        uint3 ids=uint3(triH[contact].c.xyz);
+        float4 corners=triH[contact].c;
+        uint3 ids=uint3(corners.xyz);
         float3 b=sampleH.xyz;
         float weight=i==ids.x?b.x:(i==ids.y?b.y:b.z);
         if(weight<=0)continue;
@@ -349,15 +390,24 @@ void TextileLift(uint i:SV_DispatchThreadID){
         float3 degree=float3(reaction[3*ids.x],reaction[3*ids.y],reaction[3*ids.z]);
         float inv=dot(b*b,w*degree);
         if(inv<=0)continue;
-        float3 share=plane.xyz*(pattern[i].w*weight/inv);
-        stopped+=share*sampleH.w;
-        clearance+=share*(plane.w-sampleH.w);
+        float share=pattern[i].w*weight;
+        impulse+=plane.xyz*(share*sampleH.w/inv);
+        // Split mass for impulses only. A shared vertex must satisfy the
+        // gap, not an average of gaps. Project only the missing normal
+        // component so adjacent faces cannot add the same push twice.
+        float portion=share/dot(b*b,w);
+        motion+=plane.xyz*max(0.,portion*corners.w-dot(motion,plane.xyz));
+        visibleShift+=plane.xyz*max(0.,portion*plane.w-dot(visibleShift,plane.xyz));
     }
-    // Putting static clearance into cloth.p would stretch the next
-    // frame's membrane even if cloth.v were left completely untouched.
-    cloth[i].p+=stopped;
-    cloth[i].v+=stopped/extentH.z;
-    workH[i]=clearance;
+    // Preserve the point support already resolved in TextileContact.
+    float3 skin=workH[2*fabricH.y+i];
+    motion-=skin*min(0.,dot(motion,skin));
+    visibleShift-=skin*min(0.,dot(visibleShift,skin));
+    // Leave old clearance out of the next frame's membrane and velocity.
+    cloth[i].p+=motion;
+    cloth[i].v+=impulse/extentH.z;
+    workH[i]=visibleShift-motion;
+    workH[fabricH.y+i]=unitH(visibleShift,0);
 }
 // A contact between two thick sheets has a positional constraint
 // even at rest. Distribute the minimum mass-weighted displacement to
@@ -391,6 +441,24 @@ void TextilePairs(uint i:SV_DispatchThreadID){
         guideHit[i]=hits.fabric;
     }else guideHit[i].depth=0;
 }
+// The fold solve follows skin contact. Keep its displacement in the
+// admissible half-spaces of the point and the panel. A single active
+// plane permits sliding; with two active planes keep their common tangent.
+float3 foldTravel(float3 delta,float3 skin,float3 panel){
+    float a=dot(delta,skin),b=dot(delta,panel);
+    if(a>=0&&b>=0)return delta;
+    if(a<0){
+        float3 slide=delta-a*skin;
+        if(dot(slide,panel)>=0)return slide;
+    }
+    if(b<0){
+        float3 slide=delta-b*panel;
+        if(dot(slide,skin)>=0)return slide;
+    }
+    float3 edge=cross(skin,panel);
+    float length2=dot(edge,edge);
+    return length2>0?edge*(dot(delta,edge)/length2):tangentH(delta,skin);
+}
 [numthreads(64,1,1)]
 void TextileResolve(uint i:SV_DispatchThreadID){
     if(i>=fabricH.y)return;
@@ -398,7 +466,8 @@ void TextileResolve(uint i:SV_DispatchThreadID){
     uint degree=reaction[degreeIndex(i)];
     if(degree){
         uint a=gapIndex(i);
-        cloth[i].p+=asfloat(uint3(reaction[a],reaction[a+1],reaction[a+2]))/float(degree);
+        float3 delta=asfloat(uint3(reaction[a],reaction[a+1],reaction[a+2]))/float(degree);
+        cloth[i].p+=foldTravel(delta,workH[2*fabricH.y+i],workH[fabricH.y+i]);
     }
     Hit hit=guideHit[i];
     // The fold query has been consumed. Reuse its slot for the render

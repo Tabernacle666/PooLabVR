@@ -221,8 +221,9 @@ struct Hair02DX {
                     {cut.swatch[0],cut.swatch[1]},cut.tapeModulus};
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
-            // Predictions, panel contacts and HD positions/normals reuse this storage.
-            workVectors=std::max({workVectors,cut.vertices.size(),2*data.indices.size(),2*visual.vertices.size()});
+            // Prediction, previous panel and skin normal per particle.
+            // Finish reuses the same storage for HD positions/normals.
+            workVectors=std::max({workVectors,3*cut.vertices.size(),2*data.indices.size(),2*visual.vertices.size()});
         }
         numTriangles=unsigned(ids.size());leafCount=std::bit_ceil(numTriangles);
         vertexBuffer=immutable(dev,hands);source=immutable(dev,ids);

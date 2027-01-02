@@ -6,6 +6,14 @@ struct TriH {float4 a,b,c,oldA,oldB,oldC;};
 // At the root, velocity stores the material exit direction and gate
 // stores the resting input state. Elsewhere gate is the incoming plane.
 struct NodeH {float3 p;uint contact;float3 velocity;float load;float4 gate;};
+struct Hit {
+    float3 n,move,bary;
+    uint3 ids;
+    float depth,w;
+    uint part,face; // one-based BVH leaf, or an analytic support
+    float3 bias;    // tangent error only, never a surface velocity
+};
+RWStructuredBuffer<Hit> guideHit:register(u8);
 struct BoxH {float4 lo,hi;};
 struct Pattern {uint4 bind;float3 offset;float w;float3 initial;float radius;};
 struct Row {uint4 ids;float4 u,v;};
@@ -243,6 +251,9 @@ void Dress(uint i:SV_DispatchThreadID){
         p.p=donningPoint(cut);
         p.w=cut.w;p.radius=cut.radius;
     }else p=cloth[i];
+    // The last visible support is only the start of the swept panel.
+    // Keep it out of the membrane, self-collisions and kinetic history.
+    if(!clothTree.z&&clothSteps)workH[fabricH.y+i]=p.p+guideHit[i].move;
     p.old=p.p;
     float h=clothStep();
     if(h==0)p.skinLoad=0;
@@ -341,13 +352,6 @@ uint nextH(uint k){
     uint parent=k>>firstbitlow(~k);
     return parent==0?0u:parent+1u;
 }
-struct Hit {
-    float3 n,move,bary;
-    uint3 ids;
-    float depth,w;
-    uint part,face; // one-based BVH leaf, or an analytic support
-    float3 bias;    // tangent error only, never a surface velocity
-};
 static const uint scalpFace=~0u,slabFace=~1u;
 struct Anchor {float3 local;uint face;};
 struct ContactMemory {Anchor skin,hand,slab,fabric;};
@@ -541,7 +545,6 @@ void queryH(inout Contacts hits,bool textile,float3 prev,float3 from,float3 x,fl
 // The particle at a textile vertex is shared by every contacting fibre and fold.
 // Split its mass for parallel Jacobi contact solves. The final gather uses
 // the unsplit mass and the sum of the equal-and-opposite impulses.
-RWStructuredBuffer<Hit> guideHit:register(u8);
 void countFabric(Hit hit){
     [unroll]for(uint j=0;j<3;j++)
         if(hit.bary[j]>0)InterlockedAdd(reaction[degreeIndex(hit.ids[j])],1);
