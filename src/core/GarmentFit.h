@@ -27,8 +27,58 @@ inline double chain(const std::vector<Point>& sorted){
 }
 inline bool moulded(const Design& d){
     std::string_view id=d.id;
-    return id=="brume_realhd"||id=="iris";
+    return id=="brume_realhd"||id=="brume_v"||id=="iris";
 }
+
+// brume.upper and front_v sew a closed body, then a collar, then two
+// straight slings. Their width is one half-inch in both sewing grids.
+struct BrumeV {
+    unsigned n,rails,top,neck;
+    explicit BrumeV(const Outfit& o):n(o.indices[1]),rails(n/56),top(13*rails),neck((top+1)*n){
+        // 56 columns, one course under the cups and twelve above.
+        if(!rails||neck>=o.split||2*n*top>=o.firstFaces)
+            throw std::runtime_error("Invalid Brume V grid");
+    }
+    bool landing(const MaterialRow& r)const{
+        // The last folded course joins each sling to the mould. Keeping
+        // this tab elastic would leave a gap in the load path.
+        unsigned start=(n/4-rails)/2;
+        for(unsigned j=0;j<3;j++){
+            unsigned k=r.id[j],i=k%n,col=std::min(i,n-i);
+            if(k>=neck||k/n<top-rails||col<start||col>start+rails)return false;
+        }
+        return true;
+    }
+
+    // Each rail runs directly from a stitch on the new cup to a stitch
+    // on the unchanged collar. Read both ends from the actual seam IDs.
+    template<class Place>
+    void slings(const Outfit& o,const std::vector<PatternVertex>& out,Place place)const{
+        unsigned f=2*n*top;
+        auto collar=o.indices.data()+3*f;
+        unsigned width=collar[1]-collar[0];
+        f+=2*width*rails;
+        unsigned end=neck+width*(rails+1);
+        for(unsigned side=0;side<2;side++){
+            auto first=f;
+            do{
+                if(f+2*rails>o.firstFaces)throw std::runtime_error("Incomplete Brume V sling");
+                f+=2*rails;
+            }while(o.indices[3*(f-2*rails)+1]>=end);
+            unsigned spans=(f-first)/(2*rails);
+            for(unsigned i=0;i<=rails;i++){
+                auto ids=[&](unsigned j){
+                    return o.indices.data()+3*(first+2*(j*rails+std::min(i,rails-1)));
+                };
+                // Quad corners [a,b,c,d] are stored as [a,b,c,a,c,d].
+                auto a=pos(out[ids(0)[i==rails?5:0]]);
+                auto b=pos(out[ids(spans-1)[i==rails?2:1]]);
+                for(unsigned j=1;j<spans;j++)
+                    place(ids(j)[i==rails?5:0],a+(b-a)*(double(j)/spans));
+            }
+        }
+    }
+};
 
 struct Mannequin {
     std::array<std::vector<V>,3> skin;
@@ -195,7 +245,6 @@ struct Knit {
     static constexpr double ease=.85; // brume.waist_ease for finished casings
     static constexpr unsigned tape=0x80000000u;
     unsigned around=0,rings=0,firstCup=0;
-    bool vNeck=false;
 
     static double area(const MaterialRow& r){
         return .5/std::abs(double(r.u[1])*r.v[2]-double(r.u[2])*r.v[1]);
@@ -220,8 +269,7 @@ struct Knit {
         chart(*rows.at({ids[3],ids[4]}),a,c,d);
     }
 
-    void light(Outfit& o,const Rows& rows,const Design& design){
-        vNeck=std::string_view(design.id)=="brume_v";
+    void light(Outfit& o,const Rows& rows){
         around=o.indices[1];
         if(!around)throw std::runtime_error("Missing knit circumference");
         while((rings+1)*2*around<=o.firstFaces){
@@ -362,7 +410,43 @@ struct Knit {
         return {twiceArea*norm(edge),twiceArea/(B*(r.id[3]&3u))};
     }
 
+    static void supportV(Outfit& o){
+        BrumeV grid(o);
+        // The XPD4 extension bits are cutting allowances only. membrane()
+        // uses u.w for compliance, including the tape contribution. Set it
+        // to zero without locking hinges or pinning anything to the body.
+        auto first=o.batches[o.batches[0]],end=o.batches[o.batches[1]];
+        for(unsigned j=first;j<end;j++){
+            auto& r=o.rows[j];
+            if(std::max({r.id[0],r.id[1],r.id[2]})<grid.neck){
+                if(!grid.landing(r))continue;
+                // This section used to be cut as a gathered elastic. Use
+                // its sewn dimensions before making it non-extensible.
+                auto a=pos(o.vertices[r.id[0]]);
+                auto b=pos(o.vertices[r.id[1]])-a,c=pos(o.vertices[r.id[2]])-a;
+                auto x=b*r.u[1]+c*r.u[2],normal=cross(b,c);
+                if(!norm(x)||!norm(normal))throw std::runtime_error("Degenerate Brume V tab");
+                x=x*(1/norm(x));
+                auto y=cross(normal*(1/norm(normal)),x);
+                auto old=area(r);
+                chart(r,{},{dot(b,x),dot(b,y),0},{dot(c,x),dot(c,y),0});
+                // Same folded rib as brume.upper, kg/m² from patterns.py.
+                double dm=(area(r)-old)*.276*(r.id[3]&3u)/3;
+                for(unsigned k=0;k<3;k++){
+                    auto& inv=o.vertices[r.id[k]].inverseMass;
+                    inv=float(1./(1./inv+dm));
+                }
+            }
+            r.id[3]&=tape|3u;
+            r.u[3]=0;
+        }
+    }
+
     void flatten(Outfit& o,const Design& design){
+        if(std::string_view(design.id)=="brume_v"){
+            supportV(o);
+            return;
+        }
         if(design.topOnly||moulded(design))return; // archived shells retain their original cut
         auto first=o.batches[o.batches[0]],bend=o.batches[o.batches[1]];
         auto last=o.batches[o.batches[2]-1];
@@ -374,7 +458,7 @@ struct Knit {
             for(unsigned j=0;j<3;j++)rows[{r.id[j],r.id[(j+1)%3]}]=&r;
         }
         if(design.street)shirt(o,rows,design);
-        else light(o,rows,design);
+        else light(o,rows);
 
         // Only the paper changed. Update lumped masses by the actual change
         // in area, including mixed rib/swim seams and folded pieces. Material
@@ -418,8 +502,7 @@ struct Knit {
                 unsigned i=(f.draw/2)%around;
                 if(std::min(i,around-1-i)<around/4)continue;
                 u=std::min(1.f,body.bustScale);
-            }else if((row.id[3]&tape)&&(!vNeck||!(row.id[3]&0x3ffffffcu))){
-                // Only the two V slings have zero declared extension.
+            }else if(row.id[3]&tape){
                 u=std::min(1.f,body.strapScale);
             }
             for(auto& x:row.u)x/=u;
@@ -513,7 +596,9 @@ inline void slice(Sections& cuts,const Layout& model,const Mannequin& fit){
 // Both patterns have 56 columns in the control mesh. The number of
 // subdivisions is also the number of intervals across a Brume strap.
 inline std::vector<PatternVertex> sizeMould(const Outfit& o,const Mannequin& fit,
-                                             const Layout& model,bool brume){
+                                             const Layout& model,const Design& design){
+    bool vNeck=std::string_view(design.id)=="brume_v";
+    bool brume=vNeck||std::string_view(design.id)=="brume_realhd";
     auto n=o.indices[1],res=n/56;
     auto base=(brume?1u:4u)*res,top=base+(brume?12u:11u)*res;
     if(!res||(top+1)*n>o.split)throw std::runtime_error("Unknown bust grid");
@@ -531,14 +616,27 @@ inline std::vector<PatternVertex> sizeMould(const Outfit& o,const Mannequin& fit
         auto& level=cuts.at(q.y)[i>n/2];
         if(level.path.size()<3||level.distance.back()<=0)continue;
         auto centre=(level.path.front()+level.path.back())*.5;
-        auto point=level.at(double(col)/(n/2));
+        double fraction=double(col)/(n/2);
+        if(vNeck){
+            // Preserve the half-inch landing in brume.upper.sample on a
+            // smaller section too. Keep the other panel seams in place.
+            unsigned start=(n/4-res)/2,end=start+res;
+            double centreLine=double(start+end)/n;
+            double halfWidth=Knit::pitch/(2*level.distance.back());
+            if(col<start)fraction=(centreLine-halfWidth)*col/start;
+            else if(col<=end)fraction=centreLine+halfWidth*(2.*(col-start)/res-1);
+            else if(col<n/4)fraction=std::lerp(centreLine+halfWidth,.5,double(col-end)/(n/4-end));
+        }
+        auto point=level.at(fraction);
         auto radial=point-centre;
         if(norm(radial)>0)point=point+radial*(out[k].radius/norm(radial));
         if(i>n/2)point.x=-point.x;
         point.y=q.y;
         place(k,point);
     }
-    if(brume){
+    if(vNeck){
+        BrumeV(o).slings(o,out,place);
+    }else if(brume){
         // Carry each strap landing to its new cup and back seam. The
         // shoulder summit, collar and cross links stay at their old sites.
         auto length=24*res;
@@ -620,9 +718,8 @@ inline void Mannequin::prepareCuts(Layout& model,bool hasAlternate)const{
     for(unsigned i=0;i<topCount;i++){
         if(!changed||!moulded(tops[i]))continue;
         auto& target=model.mould18[i];
-        bool brume=std::string_view(tops[i].id)=="brume_realhd";
-        target.surface=sizeMould(w.outfits[i],*this,model,brume);
-        if(!w.links[i].empty())target.grid=sizeMould(w.grids[i],*this,model,brume);
+        target.surface=sizeMould(w.outfits[i],*this,model,tops[i]);
+        if(!w.links[i].empty())target.grid=sizeMould(w.grids[i],*this,model,tops[i]);
     }
     for(unsigned i:bottomSource){
         if(tops[i].street)continue;
