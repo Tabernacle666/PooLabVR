@@ -22,6 +22,9 @@ struct Layout {
     Wardrobe wardrobe;
     std::vector<uint8_t> distalArm;
     float bustScale=1,strapScale=1;
+    // The surface and control mesh have distinct sewing grids.
+    struct Placement {std::vector<PatternVertex> surface,grid;};
+    std::array<Placement,topCount> mould18,legOpening;
     // Bind positions on the two cut borders are exact copies after decoding.
     // Keep the original local IDs for skinning, mass integration and dressing.
     using SkinIndex=std::map<std::array<double,3>,unsigned>;

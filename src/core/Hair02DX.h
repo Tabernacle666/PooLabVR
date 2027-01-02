@@ -46,7 +46,7 @@ struct Hair02DX {
         unsigned particles{},split{},faces{};
         Hair02::Swatch swatch[2];
         float tapeModulus{};
-        BufferPtr rows18;
+        BufferPtr rows18,pattern18,drape18;
     };
     std::array<Garment,std::size(Hair02::looks)> kit;
     unsigned previousLook=0,previousPose=~0u;
@@ -56,7 +56,7 @@ struct Hair02DX {
     std::array<BufferPtr,3> uniforms,times;
     std::array<Stats,3> samples{};
     using Recording=Hair02::LaraTelemetry;
-    std::array<Recording::Bands,std::size(Hair02::looks)> bands;
+    std::array<Recording::Bands,std::size(Hair02::looks)> bands,bands18;
     struct Observers {
         Pipe fabric,reduce,contact;
     };
@@ -210,8 +210,9 @@ struct Hair02DX {
         for(size_t i=0;i<kit.size();i++){
             auto pair=layout->wardrobe.assemble(unsigned(i));
             auto& cut=pair.cut;
-            const auto& visual=pair.visual;
+            auto& visual=pair.visual;
             const auto rate=Hair02::materialRate(cut);
+            Hair02::Fit::fitLower(pair,*layout,unsigned(i));
             Hair02::Fit::Knit knit;
             knit.flatten(cut,Hair02::tops[i%Hair02::topCount]);
             Hair02::DrapeData drape(visual,cut,pair.binding);
@@ -223,8 +224,20 @@ struct Hair02DX {
                     data.loopTable,data.loopCount,immutable(dev,drape.vertices),immutable(dev,drape.topology),
                     unsigned(visual.vertices.size()),unsigned(visual.rim.size()),rate,
                     unsigned(cut.vertices.size()),cut.split,unsigned(cut.indices.size()/3),
-                    {cut.swatch[0],cut.swatch[1]},cut.tapeModulus,{}};
-            if(knit.rings&&(layout->bustScale!=1||layout->strapScale!=1)){
+                    {cut.swatch[0],cut.swatch[1]},cut.tapeModulus,{},{},{}};
+            const auto& mould=layout->mould18[i%Hair02::topCount];
+            if(!mould.surface.empty()){
+                // Same faces, colours and tile IDs. Only the paper, mass,
+                // donning offsets and HD seam offsets change with the bust.
+                Hair02::Fit::recut(cut,0,pair.binding.empty()?mould.surface:mould.grid);
+                std::copy(mould.surface.begin(),mould.surface.end(),visual.vertices.begin());
+                bands18[i]=Recording::bands(cut);
+                Hair02::FabricData fitted(cut);
+                Hair02::DrapeData surface18(visual,cut,pair.binding);
+                kit[i].pattern18=immutable(dev,cut.vertices);
+                kit[i].rows18=immutable(dev,fitted.rows);
+                kit[i].drape18=immutable(dev,surface18.vertices);
+            }else if(knit.rings&&(layout->bustScale!=1||layout->strapScale!=1)){
                 knit.adjust(data,*layout);
                 kit[i].rows18=immutable(dev,data.rows);
             }
@@ -281,7 +294,8 @@ struct Hair02DX {
             void* p=nullptr;
             D3D12_RANGE range{0,c.frame.bytes()},empty{0,0};
             check(c.readback->Map(0,&range,&p),"Lara telemetry");
-            c.session->collect(c.frame,layout->sizes,p,c.frame.look?&bands[c.frame.look-1]:nullptr);
+            const auto& gauges=c.frame.look&&samples[slot].alternate&&kit[c.frame.look-1].pattern18.Get()?bands18:bands;
+            c.session->collect(c.frame,layout->sizes,p,c.frame.look?&gauges[c.frame.look-1]:nullptr);
             c.readback->Unmap(0,&empty);
             releaseCapture(c.session);
             c.pipelines.reset();
@@ -486,7 +500,8 @@ struct Hair02DX {
         // The shared shader register numbers stay fixed. No fibre resources are bound.
         bindSrv(1,vertexBuffer);
         bindSrv(2,source);
-        bindSrv(6,garment.pattern);
+        const bool fitted=samples[slot].alternate&&garment.pattern18.Get();
+        bindSrv(6,fitted?garment.pattern18:garment.pattern);
         bindSrv(7,samples[slot].alternate&&garment.rows18.Get()?garment.rows18:garment.rows);
         bindSrv(8,garment.batches);
         bindSrv(10,garment.adjacency);
@@ -580,7 +595,7 @@ struct Hair02DX {
         }
         stamp(l,slot,3);
         if(look){
-            bindSrv(6,garment.drape);bindSrv(10,garment.topology);
+            bindSrv(6,fitted?garment.drape18:garment.drape);bindSrv(10,garment.topology);
             auto n=garment.drawPoints,m=garment.drawFaces;
             dispatch("TextileFinish",finishCloth,std::max(groups,(n+63)/64),n,m);
             order(l,nullptr);
