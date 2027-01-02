@@ -165,7 +165,8 @@ def grade(pattern,faces,plies):
     # reach the fitting surface in both directions without exceeding its
     # working draw. Never take material away from a looser cut.
     paper=np.asarray(pattern.rest)
-    target=np.asarray(pattern.dressed)[faces]
+    flat=getattr(pattern,"flat",False)
+    if not flat:target=np.asarray(pattern.dressed)[faces]
     extension=np.tile(np.array(pattern.material.extension,float),(len(faces),1))
     if hasattr(pattern,"limits"):extension=np.asarray(pattern.limits,float)
     tape=np.zeros(len(faces),bool)
@@ -174,7 +175,8 @@ def grade(pattern,faces,plies):
     bounds=1+extension/100
     # Moulded shells retain the fitted shape with zero compliance.
     rigid=plies==shell
-    paper[rigid]=target[rigid]
+    if flat:assert not rigid.any()
+    else:paper[rigid]=target[rigid]
     edges=paper[:,1:]-paper[:,:1]
     n=unit(np.cross(edges[:,0],edges[:,1]))
     u=unit(np.cross([0,1,0],n))
@@ -183,9 +185,12 @@ def grade(pattern,faces,plies):
     # even at the top of the shoulder. The skin is only used at fitting.
     axes=np.stack([u,v],axis=2)
     chart=edges@axes
-    mapping=np.linalg.solve(chart,target[:,1:]-target[:,:1])
-    allowance=np.maximum(1,np.linalg.norm(mapping,axis=2)/bounds)
-    chart*=allowance[:,None,:]
+    # A finished flat pattern has a single chart per panel. Expanding each
+    # face to the donning surface would permanently sew the bust into it.
+    if not flat:
+        mapping=np.linalg.solve(chart,target[:,1:]-target[:,:1])
+        allowance=np.maximum(1,np.linalg.norm(mapping,axis=2)/bounds)
+        chart*=allowance[:,None,:]
     triangles=paper.copy()
     triangles[:,1:]=paper[:,:1]+chart@axes.transpose(0,2,1)
     area=abs(np.linalg.det(chart))/2

@@ -28,12 +28,14 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.intello.drape') -PathType Leaf)) { throw 'Missing art/social/Lara17.intello.drape' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.artiste.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.artiste.xpbd' }
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.artiste.drape') -PathType Leaf)) { throw 'Missing art/social/Lara17.artiste.drape' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.lagon.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.lagon.xpbd' }
+        if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.cerise.xpbd') -PathType Leaf)) { throw 'Missing art/social/Lara17.cerise.xpbd' }
         Write-Host 'Lara 17 | A saute, Start alterne marche / freeze. L3 remet Lara debout et lui renfile sa tenue. R3 vol. Y gamepad demarre la telemetrie, Y a nouveau ecrit et ouvre le TXT.'
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
         Write-Host 'Back change de page | haut / bas, bouche / sourcils, vent / pluie, pose / limites, souffle.'
-        Write-Host 'Brume realHD au depart | Croix gauche / droite pour le haut, haut / bas pour le bas. Premier appui si le panneau est masque : afficher seulement.'
-        Write-Host 'Back + gauche / droite | Vent / pluie. Quest X posture, Y capture, gachette analogique pour contact textile, poignee pour saisir et relacher.'
+        Write-Host 'Brume realHD au depart | Menu tenue ouvert, gauche pour Cote Cerise puis Tee Lagon. Haut / bas pour le bas.'
+        Write-Host 'Menu ferme | Gauche Lara17, droite Lara18. Back ouvre le menu. Quest X posture, Y capture, gachette analogique pour contact textile, poignee pour saisir et relacher.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode
         Get-Content -LiteralPath $env:OASIS_SOCIAL_GPU_LOG | Where-Object { $_ -notlike 'xpbd *' } | ForEach-Object { Write-Host $_ }

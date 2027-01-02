@@ -229,6 +229,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path,const std::files
         }
         for(unsigned part=0;part<2;part++){
             auto& swatch=outfit.swatch[part];
+            if(part&&outfit.split==outfit.vertices.size())continue;
             if(!tuning.is_null()){
                 const auto& materials=tuning.at("materials");
                 // New swatches also work with an earlier local settings file.
@@ -260,7 +261,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path,const std::files
         parts.push_back({uint32_t(m.ranges.size()),uint32_t(s.materials.size()),0,slot+1});
         AssetMaterial material{};
         material.doubleSided=1;
-        const bool ribs=source==3||source==5||source==7;
+        const bool ribs=source==3||source==5||source==7||design.topOnly;
         if(design.street)(part?jeans:shirts).bind(s,material);
         else (ribs?ribbed:weave).bind(s,material);
         auto channel=[&](unsigned bit){return std::pow(float((design.color>>bit)&255)/255.f,2.2f);};

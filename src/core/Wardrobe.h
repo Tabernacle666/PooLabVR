@@ -17,7 +17,7 @@ struct Design {
     const char* label;
     const char* id;
     uint32_t color;
-    bool street=false;
+    bool street=false,topOnly=false;
 };
 inline constexpr Design tops[]={
     {"BRUME HD","brume_realhd",0xd1b7a9},
@@ -29,7 +29,9 @@ inline constexpr Design tops[]={
     {"RIVAGE","rivage",0x2952bc},
     {"IRIS","iris",0x702e65},
     {"INTELLO","intello",0xffffff,true},
-    {"ARTISTE","artiste",0xffffff,true}
+    {"ARTISTE","artiste",0xffffff,true},
+    {"TEE LAGON","lagon",0x37a9aa,false,true},
+    {"COTE CERISE","cerise",0xa92948,false,true}
 };
 // The first three archives in Brume contain the very same bottom.
 inline constexpr unsigned bottomSource[]={0,3,4,5,6,7,8,9};
@@ -95,18 +97,19 @@ struct Wardrobe {
     bool textile(unsigned mesh)const{return mesh>=firstMesh&&mesh-firstMesh<firstVertex.size();}
     // Keep a single copy of every detailed garment, even when mixed with
     // different partners. File-local indices are validated before assembly.
-    static void load(std::istream& file,const std::array<unsigned,3>& sizes,std::span<Outfit> dest){
+    static void load(std::istream& file,const std::array<unsigned,3>& sizes,std::span<Outfit> dest,bool topOnly=false){
         auto check=[](bool ok){if(!ok)throw std::runtime_error("Invalid Lara17 textile archive");};
         auto read=[&](void* p,size_t n){check(bool(file.read(static_cast<char*>(p),std::streamsize(n))));};
         auto word=[&](){uint32_t x;read(&x,4);return x;};
-        check(word()==0x34445058u&&word()==dest.size());
+        // XPT4 stores just the top record of XPD4, with the same row layout.
+        check(word()==(topOnly?0x34545058u:0x34445058u)&&word()==dest.size());
         float tape;
         read(&tape,sizeof tape);
         check(tape>0&&std::isfinite(tape));
         for(auto& o:dest){
             o.tapeModulus=tape;
             o.batches.resize(4); // two (first colour, first bend) pairs
-            for(unsigned part=0;part<2;part++){
+            for(unsigned part=0;part<(topOnly?1u:2u);part++){
                 char name[9]{};read(name,8);
                 auto& swatch=o.swatch[part];swatch.name=name;
                 auto& tensor=swatch.tensor;read(tensor,sizeof tensor);
@@ -157,6 +160,10 @@ struct Wardrobe {
                     }
                 }
             }
+            if(topOnly){
+                o.split=unsigned(o.vertices.size());
+                o.batches[2]=unsigned(o.batches.size()); // one past the top sentinel
+            }
             o.boundaries();
             o.batches.push_back(uint32_t(o.batches.size()-1)); // last sentinel, second piece
         }
@@ -197,7 +204,17 @@ struct Wardrobe {
             std::string stem="."+std::string(i?tops[i].id:"brume");
             auto asset=path;
             std::ifstream surface(asset.replace_extension(stem+".xpbd"),std::ios::binary);
-            load(surface,sizes,std::span(outfits).subspan(i,count));
+            load(surface,sizes,std::span(outfits).subspan(i,count),tops[i].topOnly);
+            if(tops[i].topOnly){
+                // The jersey's draw surface is its actual contact mesh. Use
+                // exact corner bindings so a detailed bottom still uses DRP1.
+                const auto& top=outfits[i];
+                links[i].resize(top.split);
+                for(unsigned j=0;j<top.indices.size();j++)
+                    links[i][top.indices[j]]={j/3,float(j%3==1),float(j%3==2)};
+                ++i;
+                continue;
+            }
             asset=path;
             std::ifstream drape(asset.replace_extension(stem+".drape"),std::ios::binary);
             if(drape)loadDrape(drape,sizes,i,count);
@@ -252,7 +269,8 @@ struct Wardrobe {
                           !a.swatch[0].breakWork&&!z.swatch[1].breakWork;
         Pair pair;
         pair.visual=join(a,z,false);
-        pair.cut=mapped?join(grids[t],grids[k],true):join(a,z,true);
+        const auto& grid=tops[t].topOnly?a:grids[t];
+        pair.cut=mapped?join(grid,grids[k],true):join(a,z,true);
         pair.bottomOffset=firstVertex[topCount+b]-firstVertex[t];
         pair.cut.swatch[0]=a.swatch[0];pair.cut.swatch[1]=z.swatch[1];
         if(a.tapeModulus!=z.tapeModulus)throw std::runtime_error("Mixed elastic stock");
@@ -261,7 +279,7 @@ struct Wardrobe {
             pair.binding.assign(links[t].begin(),links[t].begin()+a.split);
             for(size_t i=z.split;i<links[k].size();i++){
                 auto link=links[k][i];
-                link.face=link.face-grids[k].firstFaces+grids[t].firstFaces;
+                link.face=link.face-grids[k].firstFaces+grid.firstFaces;
                 pair.binding.push_back(link);
             }
         }
