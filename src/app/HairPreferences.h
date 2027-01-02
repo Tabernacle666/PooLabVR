@@ -64,8 +64,7 @@ class HairPreferences {
             if(build)try{
                 auto& mesh=scene->character;
                 auto shape=mesh.preview(*build,mesh.bake(*build));
-                std::lock_guard guard(lock);
-                if(!rebuild)mesh.live.store(std::move(shape));
+                mesh.ready.store(std::move(shape));
             }catch(const std::exception&){OutputDebugStringW(L"Character preview failed.\n");}
             if(write)try{
                 auto& mesh=scene->character;
@@ -159,7 +158,11 @@ public:
         const int guided=get("guideRow",prior+int(prior>=int(Page::Guides)-1),0,int(Page::Shape)-2);
         int old=get("correctionRow",guided+int(guided>=int(Page::CurlCorrection)),0,int(Page::Shape)-1);
         row=Page(old<int(Page::Mouth)?old:0);
-        personRow=Page(get("personRow",old<int(Page::Mouth)?int(Page::Shape):old,int(Page::Mouth),int(Page::Count)-1));
+        showDetails=get("details",0,0,1)!=0;
+        int priorPerson=get("personRow",old<int(Page::Mouth)?int(Page::Shape):old,int(Page::Mouth),int(Page::Shape)+Recipe::EyeSize-1);
+        personRow=Page(get("personRow2",priorPerson,int(Page::Mouth),int(Page::Count)-1));
+        if(!showDetails&&personRow>=Page::Shape&&personRow<Page::Export&&
+           !Recipe::primary(int(personRow)-int(Page::Shape)))personRow=Page::Shape;
         // An explicitly loaded baked character already has these coordinates.
         // The standard Hair02 launcher always edits the Lara17 source.
         if(!std::filesystem::exists(scene->character.source.parent_path()/"recipe.ini"))
@@ -199,7 +202,7 @@ public:
             {"wind",wind.load()},{"rain",rain.load()},{"mouth",int(mouth)},{"brow",brow},
             {"breath",int(breath)},{"pose",pose},{"limits",limits}
         };
-        next["personRow"]=int(personRow);
+        next["personRow2"]=int(personRow);next["details"]=showDetails.load();
         for(int k=0;k<Recipe::Count;k++)next[Recipe::fields[k].key]=recipe.values[k];
         if(next==selected)return;
         selected=next;

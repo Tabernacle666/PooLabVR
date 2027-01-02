@@ -122,8 +122,9 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         std::vector<unsigned char> data(nv*9);
         const unsigned samples=group==1?9u:group==2?21u:1u;
         if(retired)parts.pop_back();
-        const bool sculpt=!retired&&rgb==0xb87956&&group<3;
-        if(sculpt)hair->character.begin(facial,file.tellg(),unsigned(m.ranges.size()),samples,idx,skin);
+        const bool eye=!group&&(lid||rgb==0xe0dad0||rgb==0xbc7070||rgb==0xd8bdb0);
+        const bool sculpt=!retired&&(eye||(rgb==0xb87956&&group<3));
+        if(sculpt)hair->character.begin(facial,file.tellg(),unsigned(m.ranges.size()),samples,idx,nv,eye?3:group);
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
             if(sculpt)hair->character.append(j,data.data());
@@ -227,6 +228,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     for(auto region:hair->body)check(region.variants>0);
     check(!hair->bank.sets[Hair02::GuideBank::middle].guides.empty());
     hair->hair.splitHead();
+    hair->character.readTargets();
     hair->character.head(hair->hair);
     hair->hair.buildHead();
     auto point=[](const Vec& v){return Hair02::V{v.x(),v.y(),v.z()};};
@@ -367,6 +369,7 @@ struct Controls {
             return;
         }
         switch(page){
+        case Page::Details:toggle(showDetails);break;
         case Page::Export:
             if(step>0)preferences->exportCharacter();
             notice.store({page});break;
@@ -423,7 +426,7 @@ struct Controls {
     }
     void sample(const XINPUT_GAMEPAD& pad,double now){
         using Hair02::Page;
-        const auto e=gamepad.read(pad.wButtons);
+        const auto e=gamepad.read(pad.wButtons,now);
         if(e.telemetry)++Hair02::telemetryEdges;
         if(e.reset){
             puppet.reset();walking=false;walk=Walk{};locked=0;target=pose=0;brow=0;
@@ -478,10 +481,20 @@ struct Controls {
         Grip rigid[2]={hands[0],hands[1]};
         const bool frozen=puppet&&puppet->frozen;
         if(walking&&!mouth)mouth=20;
+        // Latch a single worker result for the eye pivots and skinning.
+        auto& character=Hair02::model->character;
+        auto shape=character.ready.load();
+        if(shape!=character.live.load())character.live.store(shape);
+        const auto recipe=shape?shape->recipe:Hair02::CharacterRecipe{};
+        auto eyeCenter=[&](int side){
+            auto c=recipe.eyeCenter(side);
+            return Vec(float(c.x/1000),float(c.y/1000),float(c.z/1000));
+        };
+        const Vec centre=metric*eyeCenter(0);
         const Vec facePoints[9]={{-.071f,1.653f,-.051f},{.071f,1.653f,-.051f},
             {-.042f,1.65f,-.119f},{.042f,1.65f,-.119f},{0,1.601f,-.139f},
             {-.074f,1.698f,-.049f},{.074f,1.698f,-.049f},
-            {-.031f,1.694f,-.143f},{.031f,1.694f,-.143f}};
+            eyeCenter(-1)+Vec(0,0,-.014f),eyeCenter(1)+Vec(0,0,-.014f)};
         const Tr headBefore=lastBody[3];
         for(int h=0;h<2;h++){
             auto& pin=pinch[h];
@@ -522,7 +535,7 @@ struct Controls {
         blend(delta,input.focused?float(dt):0.f);
         for(int i=0;i<countBones;i++)lastBody[i]=delta[i];
         const Vec viewer(input.head.p.x,input.head.p.y,input.head.p.z);
-        const Vec local=delta[3].invXform(viewer)-root-lidCenter();
+        const Vec local=delta[3].invXform(viewer)-root-centre;
         const float distance=local.length();
         auto listener=input.head.q;
         btQuaternion facing(listener.x,listener.y,listener.z,listener.w);
@@ -531,8 +544,9 @@ struct Controls {
         sound.play(!sound.profile||!input.focused?0.f:flow*(inhale?.79f:1.f)/(1.f+source.length2()*1.65f),inhale,pan);
         const float focus=std::clamp((-local.z()/std::max(.10f,distance)-.30f)*3.f,0.f,1.f);
         for(int i=0;i<2;i++){
-            const float x=i?.031f:-.031f;
-            const Vec c=root+metric*Vec(x,1.69385f,-.129f);
+            const Vec eye=eyeCenter(i?1:-1);
+            const float x=eye.x();
+            const Vec c=root+metric*eye;
             const float depth=std::max(.22f,-local.z());
             const float follow=1.f-std::exp(-float(dt)*11.f);
             yaw[i]+=follow*(focus*std::clamp(std::atan2(metric*x-local.x(),depth),-.445f,.445f)-yaw[i]);
@@ -569,7 +583,7 @@ struct Controls {
             const float travel=offset+(brow==0?curious+lift*lift*browMotion:0.f);
             Hair02::browTravel[i]=travel;
             delta[25+i]=delta[3]*at({0,travel,0});
-            Vec center=root+lidCenter();
+            Vec center=root+centre;
             delta[27+i]=delta[3]*at(center)*Tr(btQuaternion(Vec(1,0,0),blink*(i?.25f:-.63f)))*at(-center);
         }
         // The skinned thorax drives both masses, including during a jump.

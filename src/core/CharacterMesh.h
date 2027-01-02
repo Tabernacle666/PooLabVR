@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstring>
 #include <memory>
+#include <string_view>
 
 namespace OASIS::Hair02 {
 // Source records stay immutable. One replacement stream for the same vertex
@@ -18,40 +19,71 @@ struct CharacterMesh {
 #pragma pack(pop)
     struct VertexPN {float x,y,z,nx,ny,nz;};
     static_assert(sizeof(Packed)==9&&sizeof(VertexPN)==24);
+    struct Move {unsigned id; V delta;};
+    using Recipe=CharacterRecipe;
     struct Block {
         bool facial;
         std::streamoff fileOffset;
         unsigned mesh,first,count,samples;
         std::vector<uint16_t> indices;
-        std::vector<float> spine;
+        unsigned group; // eye assemblies use group 3, outside the three skin cuts
+        std::array<std::vector<Move>,2*Recipe::Count> shapes;
+        std::map<unsigned,std::array<V,3>> torso;
     };
     struct Shape {
         CharacterRecipe recipe;
         std::vector<VertexPN> vertices;
         std::vector<Scalp::Plane> planes;
     };
-    std::atomic<std::shared_ptr<const Shape>> live;
+    std::atomic<std::shared_ptr<const Shape>> live,ready;
     std::filesystem::path source;
     float metric=1;
     std::vector<Block> blocks;
     std::vector<Packed> original;
-    std::vector<V> headPoints;
+    std::vector<unsigned> headIds;
     std::array<V,4> frame;
     void head(const Scalp& scalp){
-        headPoints=scalp.headPoints;
+        // Retain the exact vertices used by the existing head collider.
+        std::map<std::array<int16_t,3>,unsigned> lookup;
+        for(auto& b:blocks)for(unsigned k=0;k<b.count;k++){
+            auto p=original[b.first+k].position;
+            lookup.try_emplace({p[0],p[1],p[2]},b.first+k);
+        }
+        auto packed=[&](double a){return int16_t(std::lround(a*16000/metric));};
+        for(auto p:scalp.headPoints)headIds.push_back(lookup.at({packed(p.x),packed(p.y),packed(p.z)}));
         frame={scalp.headCenter,scalp.headX,scalp.headY,scalp.headZ};
     }
-    template<class Skin>
-    void begin(bool facial,std::streamoff fileOffset,unsigned mesh,unsigned samples,
-               const std::vector<uint16_t>& idx,const std::vector<Skin>& skin){
-        auto n=unsigned(skin.size());
-        Block b{facial,fileOffset,mesh,unsigned(original.size()),n,samples,idx,{}};
-        b.spine.reserve(n);
-        for(const auto& v:skin){
-            auto spine=[](unsigned j,float w){return (j==1||j==23)?w:0.f;};
-            auto w=v.weights;auto j=v.joints;
-            b.spine.push_back(spine(j.x,w.x)+spine(j.y,w.y)+spine(j.z,w.z)+spine(j.w,w.w));
+    void readTargets(){
+        auto path=source;path.replace_extension(".morph");
+        std::ifstream in(path,std::ios::binary);
+        auto check=[](bool ok){if(!ok)throw std::runtime_error("Missing or incompatible Lara17.morph");};
+        auto read=[&](auto& value){check(bool(in.read(reinterpret_cast<char*>(&value),sizeof value)));};
+        uint32_t magic,count;read(magic);read(count);
+        check(magic==0x3230484du&&count==3+2*14);
+        Block* skin[3]{};
+        for(auto& b:blocks)if(b.group<3)skin[b.group]=&b;
+        for(unsigned i=0;i<count;i++){
+            char name[16];uint32_t records;read(name);read(records);
+            check(!name[15]&&records<=original.size());
+            auto torso=std::string_view("ADG").find(name[0]);
+            int k=0;
+            if(torso==std::string_view::npos){
+                check(name[0]=='-'||name[0]=='+');
+                while(k<Recipe::Count&&std::string_view(name+1)!=Recipe::fields[k].key)++k;
+                check(k<Recipe::Count);
+            }
+            for(unsigned j=0;j<records;j++){
+                uint8_t group;uint16_t id;int16_t v[3];read(group);read(id);read(v);
+                check(group<3&&skin[group]&&id<skin[group]->count);
+                V delta{v[0]/16.,v[1]/16.,v[2]/16.};
+                if(torso!=std::string_view::npos)skin[group]->torso[id][torso]=delta;
+                else skin[group]->shapes[2*k+(name[0]=='+')].push_back({id,delta});
+            }
         }
+    }
+    void begin(bool facial,std::streamoff fileOffset,unsigned mesh,unsigned samples,
+               const std::vector<uint16_t>& idx,unsigned n,unsigned group){
+        Block b{facial,fileOffset,mesh,unsigned(original.size()),n,samples,idx,group,{},{}};
         blocks.push_back(std::move(b));
         original.resize(original.size()+size_t(n)*samples);
     }
@@ -100,9 +132,21 @@ struct CharacterMesh {
         if(recipe==CharacterRecipe{})return out;
         for(auto& b:blocks){
             bool changed=false;
+            std::vector<V> shifts(b.count);
+            for(auto& [id,target]:b.torso)
+                shifts[id]=recipe.torso(original[b.first+id].point(),target[0],target[1],target[2]);
+            for(int i=Recipe::Jaw;i<Recipe::Count;i++){
+                int value=recipe.values[i];
+                if(!value)continue;
+                // A full native morph at ten detents; the extended range
+                // deliberately lets the artist go past either authored endpoint.
+                double factor=double(std::abs(value))/Recipe::steps;
+                for(auto& m:b.shapes[2*i+(value>0)])shifts[m.id]=shifts[m.id]+m.delta*factor;
+            }
             for(unsigned k=0;k<b.count;k++){
                 auto p=original[b.first+k].point();
-                V v=recipe.face(p)+recipe.torso(p,b.spine[k]);
+                V v=shifts[k]+recipe.eyeDelta(p,b.group==3);
+                if(b.group!=3)v=v+recipe.face(p);
                 // Transport a single neutral displacement through every
                 // phoneme. The expression deltas remain byte-exact.
                 long d[]={std::lround(v.x*16),std::lround(v.y*16),std::lround(v.z*16)};
@@ -136,10 +180,10 @@ struct CharacterMesh {
         }else{
             Scalp scalp;
             scalp.headCenter=frame[0];scalp.headX=frame[1];scalp.headY=frame[2];scalp.headZ=frame[3];
-            scalp.headPoints=headPoints;
-            for(auto& p:scalp.headPoints){
-                V v=recipe.face(p*(1000./metric));
-                p=p+V{std::round(v.x*16),std::round(v.y*16),std::round(v.z*16)}*(metric/16000.);
+            scalp.headPoints.reserve(headIds.size());
+            for(auto id:headIds){
+                const auto& p=result->vertices[id];
+                scalp.headPoints.push_back({p.x,p.y,p.z});
             }
             scalp.buildHead();
             result->planes=std::move(scalp.headMap);

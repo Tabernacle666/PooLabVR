@@ -13,7 +13,7 @@ enum class Page : uint8_t {
     Style, Puff, Lift, Chaos, CurlCorrection, Density, Guides, Length, Segment, Gauge,
     Colour, Shade, Variation, Pattern, Gloss, Exposure, Mouth, Brow, Breath,
     Pose, Limits, Wind, Rain, Candles, Light,
-    Shape, Export=Shape+CharacterRecipe::Count, Library, Apply, Count, Mode
+    Shape, Export=Shape+CharacterRecipe::Count, Library, Apply, Details, Count, Mode
 };
 inline constexpr const char* rowNames[]={
     "ATTACHE","BOUFFANT","RELIEF","CHAOS","CORR CRANE","DENSITE","GUIDES","LONGUEUR","SEGMENT","DIAMETRE",
@@ -22,22 +22,42 @@ inline constexpr const char* rowNames[]={
 };
 static_assert(std::size(rowNames)==unsigned(Page::Shape));
 inline std::atomic_int exportStatus{0},selectedCharacter{17};
+inline std::atomic_bool showDetails{false};
 inline const char* rowName(Page page){
     if(page<Page::Shape)return rowNames[unsigned(page)];
     if(page<Page::Export)return CharacterRecipe::fields[int(page)-int(Page::Shape)].label;
+    if(page==Page::Details)return "DETAILS";
     return page==Page::Export?"EXPORTER":page==Page::Library?"PERSONNAGE":"CHARGER";
 }
 inline Page adjacentPage(Page page,int step){
     if(page<Page::Mouth)return Page((int(page)+step+int(Page::Mouth))%int(Page::Mouth));
-    // Keep the old IDs for profiles. Put Export one step above Bonnet.
-    constexpr int count=int(Page::Count)-int(Page::Mouth);
-    constexpr int sculpt=CharacterRecipe::Count,options=int(Page::Shape)-int(Page::Mouth);
-    int row=page<Page::Shape?sculpt+int(page)-int(Page::Mouth):
-            page<Page::Export?int(page)-int(Page::Shape):count-1-(int(page)-int(Page::Export));
-    row=(row+step+count)%count;
-    if(row<sculpt)return Page(int(Page::Shape)+row);
-    if(row<sculpt+options)return Page(int(Page::Mouth)+row-sculpt);
-    return Page(int(Page::Export)+count-1-row);
+    // Stable profile IDs. Group the public fields by feature, then expose
+    // independent adjustments in the same panel when Details is enabled.
+    using R=CharacterRecipe;
+    static constexpr auto order=[]{
+        std::array<Page,int(Page::Count)-int(Page::Mouth)> out{};
+        unsigned i=0;
+        auto field=[&](int k){out[i++]=Page(int(Page::Shape)+k);};
+        for(int k:{R::Cup,R::Projection,R::Separation,R::Drop,R::EyeSize,R::EyeSpace,R::EyeLevel,R::EyeDepth,
+                   R::NoseWidth,R::NoseLength,R::NoseTip,R::MouthWidth,R::MouthHeight,R::LipDepth,
+                   R::ChinDepth,R::Jaw,R::CheekWidth})field(k);
+        out[i++]=Page::Details;
+        for(int k=0;k<R::Count;k++)if(!R::primary(k))field(k);
+        for(int k=int(Page::Mouth);k<int(Page::Shape);k++)out[i++]=Page(k);
+        for(Page p:{Page::Apply,Page::Library,Page::Export})out[i++]=p;
+        return out;
+    }();
+    constexpr int count=int(order.size());
+    int row=int(std::find(order.begin(),order.end(),page)-order.begin());
+    bool details=showDetails.load();
+    int dir=step<0?-1:1;
+    while(step){
+        row=(row+dir+count)%count;
+        auto p=order[row];
+        if(!details&&p>=Page::Shape&&p<Page::Export&&!R::primary(int(p)-int(Page::Shape)))continue;
+        step-=dir;
+    }
+    return order[row];
 }
 // Publish a coherent selection, value and slider position to both eyes.
 struct Panel {
@@ -45,6 +65,26 @@ struct Panel {
     uint8_t value=0,position=0,last=0;
 };
 static_assert(sizeof(Panel)==4);
+inline float referencePosition(Panel p){
+    if(!p.last)return -1.f;
+    int n=0;
+    if(p.page>=Page::Shape&&p.page<Page::Export){
+        int k=int(p.page)-int(Page::Shape);
+        n=CharacterRecipe{}.values[k]-CharacterRecipe::low(k);
+    }else switch(p.page){
+    case Page::Style:n=HairStyle::Classic;break;
+    case Page::Puff:case Page::Length:case Page::Shade:case Page::Exposure:case Page::Light:n=p.last/2;break;
+    case Page::Density:n=Scalp::middle;break;
+    case Page::Guides:n=GuideBank::middle;break;
+    case Page::Segment:n=p.last;break;
+    case Page::Gauge:n=Scalp::normalGauge;break;
+    case Page::Breath:n=2;break;
+    case Page::Limits:n=1;break;
+    case Page::Candles:n=Social::CandleSettings::Ballet;break;
+    default:break;
+    }
+    return float(n)/p.last;
+}
 inline std::atomic<Panel> notice{Panel{}};
 inline void dismiss(){notice.store(Panel{});}
 inline std::string describe(Panel p,const Scalp& scalp,int length){
@@ -60,9 +100,9 @@ inline std::string describe(Panel p,const Scalp& scalp,int length){
     auto percent=[&](){return to_string(100*p.position/p.last)+"%";};
     using C=Social::CandleSettings;
     if(p.page>=Page::Shape&&p.page<Page::Export){
-        if(p.page==Page::Shape)return CharacterRecipe::cups[a];
-        int value=int(a)-CharacterRecipe::steps;
-        return value==0?"NEUTRE":(value>0?"PLUS ":"MOINS ")+to_string(std::abs(value));
+        if(p.page==Page::Shape)return int(a)==CharacterRecipe::reference-CharacterRecipe::low(0)?"JJ LARA17":CharacterRecipe::cups[a];
+        int value=int(a)-CharacterRecipe::range;
+        return value==0?"LARA17":(value>0?"PLUS ":"MOINS ")+to_string(std::abs(value));
     }
     switch(p.page){
     case Page::Library:return "LARA"+to_string(selectedCharacter.load());

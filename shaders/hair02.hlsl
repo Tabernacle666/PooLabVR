@@ -66,7 +66,7 @@ cbuffer FrameH:register(b0){
     uint4 fabricH; // scalp density, particle count, first bottom node, gauge bit + source guide set
     uint4 bases; // first compact vertex for each skin part, skin count
     uint4 clothTree; // leaf capacity, triangle count, reset cloth, body discontinuity
-    float4 earLo,earHi; // mirrored head-space bounds, earLo.w = pinch reach
+    float4 earLo,earHi; // mirrored head-space bounds, earLo.w = pinch reach, earHi.w = eye scale
     float4 control; // index triggers, views, nominal fibre diameter in metres
     float2 browTravel; // metres along the two animated forehead tracks
     float hairLengthRatio,chestOmega;
@@ -2306,7 +2306,7 @@ RasterH GroomVS(uint v:SV_VertexID,uint instance:SV_InstanceID,uint eye:SV_ViewI
             float3 xAxis=normalize(ab),zAxis=normalize(cross(ab,ac));
             float3x3 frame=float3x3(xAxis,cross(zAxis,xAxis),zAxis);
             // Open at the visible rim, close on the rolling lid itself.
-            origin+=mul(mount.shift,frame)*(1-asfloat(passH));
+            origin+=mul(mount.shift,frame)*earHi.w*(1-asfloat(passH));
             n=normalize(mul(mount.forward,frame));
             along=mul(mount.up,frame);
         }

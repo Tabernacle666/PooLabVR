@@ -581,7 +581,7 @@ struct Hair02DX {
         // the current and previous skin from HairFaces, including deformation.
         data.earLo={float(hair.earMin.x),float(hair.earMin.y),float(hair.earMin.z),
                     std::max(Hair02::Scalp::lowerEarTravel,Hair02::Scalp::upperEarTravel)};
-        data.earHi={float(hair.earMax.x),float(hair.earMax.y),float(hair.earMax.z),0};
+        data.earHi={float(hair.earMax.x),float(hair.earMax.y),float(hair.earMax.z),shape?float(shape->recipe.eyeScale()):1.f};
         const float crown=float(layout->hair.rim[Hair02::Scalp::ring/2].y-layout->hair.tip);
         data.translation.w=std::sqrt(2.f*9.81f*crown);
         data.physics={float(hair.cut(notch)/hair.reference()),9.81f,1300.f,4.0e9f};

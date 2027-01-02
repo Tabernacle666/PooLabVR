@@ -60,6 +60,9 @@ float3 LaraSelector(float3 world,float2 p,float z,inout float depth){
     float x=width*.5f-margin-d.x;
     if(d.y<margin*.5f&&abs(x-d.y)<glyphSize)return mint;
     float u=(cell.x-2*margin)/(width-4*margin);
+    float original=asfloat(pauseValues[0].x);
+    if(original>=0&&abs(u-original)*(width-4*margin)<glyphSize&&d.y>margin*.4f&&d.y<margin)
+        return float3(1.f,.64f,.22f);
     float pixel=abs(u-asfloat(pauseMeta.y))*(width-4*margin);
     if(pixel<glyphSize*1.5f&&d.y<margin*.6f)return paper;
     if(u>=0&&u<=1){

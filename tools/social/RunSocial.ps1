@@ -14,6 +14,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         if (!(Test-Path -LiteralPath (Join-Path $Repo 'art/social/Lara17.roots'))) { throw 'Missing art/social/Lara17.roots' }
         # The launcher discovers literal paths and redirects them to the packaged session.
         foreach ($asset in @(
+            Join-Path $Repo 'art/social/Lara17.morph'
             Join-Path $Repo 'art/social/Lara17.clips'
             Join-Path $Repo 'art/social/Lara17.guides1'
             Join-Path $Repo 'art/social/Lara17.guides2'

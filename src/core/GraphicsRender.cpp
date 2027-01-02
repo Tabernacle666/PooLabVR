@@ -655,6 +655,7 @@ float Halton(uint32_t index,uint32_t base){
                     c.pauseRows[i]=pack(Hair02::rowName(row));
                 }
                 c.pauseValues[2]=pack(text);
+                c.pauseValues[0].x=std::bit_cast<unsigned>(Hair02::referencePosition(hint));
                 if(hint.page>=Page::Colour&&hint.page<=Page::Pattern){
                     auto swatches=Hair02::colour.palette();
                     auto rgb=[](const auto& v){return (unsigned(v[0])<<16)|(unsigned(v[1])<<8)|unsigned(v[2]);};

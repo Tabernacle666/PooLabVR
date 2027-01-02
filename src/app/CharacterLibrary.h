@@ -24,10 +24,11 @@ struct CharacterLibrary {
             if(parsed.ec!=std::errc{}||parsed.ptr!=p+text.size()||id<=base)continue;
             std::ifstream file(it->path()/"recipe.ini");
             std::string line;
-            if(!std::getline(file,line)||line!="Lara17.v1")continue;
+            if(!std::getline(file,line)||(line!="Lara17.v1"&&line!="Lara17.v2"))continue;
+            const int fields=line=="Lara17.v1"?int(Recipe::EyeSize):int(Recipe::Count);
             Recipe recipe;
             int k=0;
-            while(k<Recipe::Count&&std::getline(file,line)){
+            while(k<fields&&std::getline(file,line)){
                 auto key=std::string(Recipe::fields[k].key)+"=";
                 if(!line.starts_with(key))break;
                 int v;
@@ -35,7 +36,7 @@ struct CharacterLibrary {
                 if(result.ec!=std::errc{}||result.ptr!=line.data()+line.size()||v<Recipe::low(k)||v>Recipe::high(k))break;
                 recipe.values[k++]=v;
             }
-            if(k==Recipe::Count)entries.emplace(id,recipe);
+            if(k==fields)entries.emplace(id,recipe);
         }
     }
     int adjacent(int id,int direction)const{
@@ -72,11 +73,11 @@ struct CharacterLibrary {
                 }
                 out.close();
             }
-            for(auto ext:{".rig",".roots",".clips"})duplicate(ext);
+            for(auto ext:{".rig",".roots",".clips",".morph"})duplicate(ext);
             for(unsigned k=1;k<=Hair02::GuideBank::levels;k++)duplicate(".guides"+std::to_string(k));
             std::ofstream out;
             out.exceptions(std::ios::badbit|std::ios::failbit);
-            out.open(tmp/"recipe.ini");out<<"Lara17.v1\n";
+            out.open(tmp/"recipe.ini");out<<"Lara17.v2\n";
             for(int i=0;i<Recipe::Count;i++)out<<Recipe::fields[i].key<<'='<<recipe.values[i]<<'\n';
             out.close();
             std::filesystem::rename(tmp,folder);

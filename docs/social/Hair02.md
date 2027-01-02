@@ -6,21 +6,28 @@ Hair02 ne charge aucun vêtement. Les patrons, le solveur textile et la capture 
 
 Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à la longueur de référence et à la densité centrale. Densité démarre au cran 4 sur 7, soit 140 761 cheveux, et Chaos sur Lisse. Les 80 170 fibres physiques de l’ancien maximum déterminent toujours les masses. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
 
-**Back** passe de Cheveux à Personnage puis ferme le panneau au troisième relâchement. Chaque panneau mémorise sa ligne. Haut et bas parcourent les lignes. Gauche et droite modifient le réglage central d’un cran. Pour un interrupteur, gauche désactive et droite active. La sélection boucle aux extrémités de la liste. Une croix seule avec le menu fermé laisse les réglages intacts.
+**Back** passe de Cheveux à Personnage puis ferme le panneau au troisième relâchement. Chaque panneau mémorise sa ligne. Haut et bas parcourent les lignes. Gauche et droite modifient le réglage central d’un cran. Maintenir une direction répète puis accélère le déplacement ou le réglage. Charger et Exporter demandent chacun une pression distincte. Le trait orange indique la valeur initiale de Lara17. Pour un interrupteur, gauche désactive et droite active. La sélection boucle aux extrémités de la liste. Une croix seule avec le menu fermé laisse les réglages intacts.
 
 | Groupe | Lignes dans l’ordre du panneau |
 |---|---|
 | Coiffure | Attache, bouffant, relief, chaos, corr crâne |
 | Fibres | Densité, guides, longueur par 5 cm, segment, diamètre |
 | Aspect | Couleur, nuance, variation, motif, reflet, contraste |
-| Personnage · buste | Bonnet, base, projection, hauteur, écartement, plein haut et bas, tombé, orientation, asymétrie |
-| Personnage · visage | Mâchoire, menton, pommettes, joues, nez, lèvres et asymétries |
+| Personnage · buste | Bonnet, projection, écartement, tombé |
+| Personnage · visage | Taille, écartement, hauteur et profondeur des yeux, nez, bouche, menton, mâchoire et pommettes |
+| Détails | Affiche les réglages fins du buste et du visage. Les masquer conserve les valeurs. |
 | Visage et voix | Bouche, sourcils, souffle |
 | Corps | Pose, limites articulaires |
 | Atelier | Vent, pluie, bougies, intensité |
 | Fichiers | Charger, personnage, exporter |
 
-**Créer Lara18** — Dans le deuxième panneau, Bonnet va de A à JJ. JJ avec les autres réglages au neutre correspond au corps original. Ces lettres repèrent des silhouettes sur le même thorax. Les autres réglages vont de moins 10 à plus 10 et restent actifs en changeant de bonnet.
+**Morphologie** — Le deuxième panneau propose 17 réglages principaux et 21 réglages fins sous Détails. Le bonnet va de AA à KK. JJ et les autres réglages au neutre redonnent Lara17. Les lettres servent de repères visuels à tour de buste fixe. Les autres réglages vont de −20 à +20. Leurs valeurs restent actives en changeant de bonnet.
+
+Les formes A, D et G proviennent de la [base hm08 de MakeHuman](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data) et de ses cibles CC0. A utilise le minimum, D le modèle féminin adulte et G la moitié de la variation vers le maximum. Entre G et JJ, les points rejoignent ceux de Lara17. AA, K et KK prolongent les courbes au-delà des références. Pour les 14 paires de formes natives du menton, du nez et de la bouche, dix crans atteignent la forme source et vingt doublent son déplacement. Les extrêmes sont exploratoires.
+
+Le fichier `Lara17.morph` contient les déplacements précalculés par `tools/social/bake_character.py` sur les sommets de Lara. Le jeu ne dépend ni de Blender ni d’une installation de MakeHuman. Une recette v1 conserve ses valeurs et reprend les nouvelles formes. Son ancien maillage exporté reste intact.
+
+**Créer Lara18**
 
 Depuis Bonnet, remonter d’une ligne puis appuyer à droite sur **Exporter**. Attendre **LARA18 OK**. Le dossier `%LOCALAPPDATA%\OASIS\Hair02\Characters\Lara18` contient `recipe.ini`, le maillage binaire, ses expressions et les fichiers de squelette et de coiffure. Chaque nouvel export utilise un autre numéro. La recette couvre la morphologie. Les préférences de coiffure, les gestes et l’ambiance restent indépendants.
 

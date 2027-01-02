@@ -8,15 +8,29 @@ struct LaraPad {
     Page page=Page::Style,hairPage=Page::Style,personPage=Page::Shape;
     unsigned previous=0;
     bool open=false,chord=false;
+    unsigned held=0;
+    double since=0,repeatAt=0;
     struct Event {
         int step=0;
         bool refresh=false,mode=false,drop=false,jump=false,reset=false,wind=false,rain=false,telemetry=false;
     };
-    void disconnect(){previous=0;chord=open=false;}
-    Event read(unsigned keys){
+    void disconnect(){previous=held=0;chord=open=false;}
+    Event read(unsigned keys,double now=0){
         unsigned pressed=keys&~previous,released=previous&~keys;
         previous=keys;
         Event e;
+        // Same initial delay and progressive detents as OrbitTool. Real
+        // input time, never simulation ticks. Only solitary directions repeat.
+        unsigned dpad=keys&(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN|
+                            XINPUT_GAMEPAD_DPAD_LEFT|XINPUT_GAMEPAD_DPAD_RIGHT);
+        if(!open||(keys&XINPUT_GAMEPAD_BACK)||!dpad||(dpad&(dpad-1)))held=0;
+        else if(pressed&dpad){
+            held=dpad;since=now;repeatAt=now+.30;
+        }else if(held==dpad&&now>=repeatAt){
+            bool moving=bool(held&(XINPUT_GAMEPAD_DPAD_UP|XINPUT_GAMEPAD_DPAD_DOWN));
+            if(moving||page<Page::Export||page==Page::Library)pressed|=held;
+            repeatAt=now+(now-since<1.?1./6.:moving?1./12.:1./15.);
+        }
         // Back alone advances on release, so holding it for a shortcut
         // never flashes the menu or changes the selected row.
         if(keys&XINPUT_GAMEPAD_BACK){
