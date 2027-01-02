@@ -93,7 +93,18 @@ RWStructuredBuffer<uint> patchH:register(u11);
 static const uint patchHeader=7;
 void pointCandidate(inout Contacts hits,uint leaf,uint i,Particle a,float3 x,float2 time){
     uint4 src=sourceH[leaf];
-    if(src.w<3)candidate(hits.skin,triH[leaf],src,a.p,a.p,x,a.radius,time,i,leaf);
+    if(src.w==1&&i>=fabricH.z){
+        // A passing hand contacts the outside of trousers. Do not let
+        // the far side of a finger steal support from the thigh.
+        TriH t=triH[leaf];
+        float3 u=lerp(t.oldA.xyz,t.a.xyz,time.x);
+        float3 v=lerp(t.oldB.xyz,t.b.xyz,time.x);
+        float3 w=lerp(t.oldC.xyz,t.c.xyz,time.x);
+        if(dot(a.p-u,cross(v-u,w-u))<0)return;
+        // Fabric is unused in this skin-only query.
+        candidate(hits.fabric,t,src,a.p,a.p,x,a.radius,time,i,leaf);
+    }
+    else if(src.w<3)candidate(hits.skin,triH[leaf],src,a.p,a.p,x,a.radius,time,i,leaf);
     else candidate(hits.glove,triH[leaf],src,a.p,a.p,x,a.radius,time,i,leaf);
 }
 void clothContacts(uint i,Particle a,float3 x,inout Contacts hits){
@@ -179,6 +190,11 @@ void TextileContact(uint i:SV_DispatchThreadID){
     // Relative displacement over this step includes the carrier motion.
     // Static friction cancels it only within the current Coulomb disk.
     Lambda skin=(Lambda)0,hand=(Lambda)0,ground=(Lambda)0;
+    // Only block approach to an external hand. Keep tangential slip
+    // free and let the underlying body support win in a closed gap.
+    Hit outside=hits.fabric;
+    float push=clamp(dot(outside.move-(x-before),outside.n),0.,outside.depth);
+    p+=outside.n*push;
     support(p,before,x,0,a.w,hits.skin,skin);
     support(p,before,x,0,a.w,hits.glove,hand);
     Hit slab=floorHit(p,a.radius);
@@ -258,6 +274,7 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
     float3 lo=min(endLo,min(a0,min(b0,c0))-pad);
     float3 hi=max(endHi,max(a0,max(b0,c0))+pad);
     float depth=0;
+    bool outerHit=false;
     float3 carrier=0,normal=0,bary=0;
     // Usually the entire corrected face lies inside the shared search.
     // Only search uncovered space if a contact pushed it outside.
@@ -305,16 +322,23 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
         // Orient the two-sided fabric plane with the skin winding.
         float facing=dot(cross(v-u,w-u),N);
         if(facing==0)continue;
+        bool external=f.part==1&&sourceH[j].w==1;
+        // Bottoms are sewn with outward winding. The palm can press
+        // inward but the back of the hand must never pull the hem out.
+        if(external&&(facing>=0||(!outerHit&&depth>0)))continue;
+        // An interior support has priority when there is no space
+        // between thigh and hand, regardless of BVH traversal order.
+        float threshold=outerHit&&!external?0:depth;
         float3 axis=facing>0?n:-n;
         float3 d=float3(dot(u-a,axis),dot(v-a,axis),dot(w-a,axis));
-        if(max(d.x,max(d.y,d.z))+pad<=depth)continue;
+        if(max(d.x,max(d.y,d.z))+pad<=threshold)continue;
         float3 x=barycentric(u,a,b,c,N),y=barycentric(v,a,b,c,N),z=barycentric(w,a,b,c,N);
         if(any(max(x,max(y,z))<0))continue;
         float4 A=float4(x,d.x+dot(x,r)),B=float4(y,d.y+dot(y,r)),C=float4(z,d.z+dot(z,r));
         float3 du=u-t.oldA.xyz,dv=v-t.oldB.xyz,dw=w-t.oldC.xyz;
         float3 prior=0;
         bool sweptOnly=any(endHi<min(u,min(v,w)))||any(endLo>max(u,max(v,w)));
-        if(sweptOnly){
+        if(sweptOnly||external){
             // Skin may have moved completely through the panel.
             // Compare signed sides in their own frames, including rotation.
             float3 axis0=facing>0?oldN:-oldN;
@@ -322,13 +346,13 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
             if(dot(cross(v0-u0,w0-u0),axis0)<=0)continue;
             prior=float3(dot(a0-u0,axis0),dot(a0-v0,axis0),dot(a0-w0,axis0));
         }
-        float best=depth;
+        float best=threshold;
         float3 move=0,weights=0;
         edgeGap(A,B,du,dv,prior.xy,best,move,weights);
         edgeGap(B,C,dv,dw,prior.yz,best,move,weights);
         edgeGap(C,A,dw,du,prior.zx,best,move,weights);
-        if(best<=depth)continue;
-        if(sweptOnly){
+        if(best<=threshold)continue;
+        if(sweptOnly||(external&&best>dot(weights,r))){
             // As in panelCrossing, interpolate material coordinates at
             // the change of side. Going around a free hem must stay free.
             float height=best-dot(weights,r);
@@ -338,7 +362,7 @@ void TextileEnvelope(uint i:SV_DispatchThreadID){
             float3 from=barycentric(start,a0,b0,c0,oldCross);
             if(any(lerp(from,weights,side/(side+height))<0))continue;
         }
-        depth=best;normal=axis;carrier=move;bary=weights;
+        depth=best;normal=axis;carrier=move;bary=weights;outerHit=external;
     }
     if(depth<=0)return;
     // Virtual cloth point on the clipped skin edge. Read all velocities

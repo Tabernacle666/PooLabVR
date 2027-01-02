@@ -1,5 +1,6 @@
 #pragma once
 #include "GarmentData.h"
+#include "GarmentFit.h"
 #include "LaraTelemetry.h"
 #include <filesystem>
 #include <functional>
@@ -26,7 +27,7 @@ struct Hair02DX {
         unsigned loopTable;
     };
     static_assert(sizeof(FrameData)==720);
-    struct Stats {bool valid=false;unsigned weather{},look{};};
+    struct Stats {bool valid=false;unsigned weather{},look{};bool alternate=false;};
     static constexpr unsigned eventCount=16,stampCount=6;
     Microsoft::WRL::ComPtr<ID3D12RootSignature> signature;
     Microsoft::WRL::ComPtr<ID3D12QueryHeap> timestamps;
@@ -45,6 +46,7 @@ struct Hair02DX {
         unsigned particles{},split{},faces{};
         Hair02::Swatch swatch[2];
         float tapeModulus{};
+        BufferPtr rows18;
     };
     std::array<Garment,std::size(Hair02::looks)> kit;
     unsigned previousLook=0,previousPose=~0u;
@@ -207,8 +209,11 @@ struct Hair02DX {
         size_t particles=0,clothFaces=0,workVectors=0;
         for(size_t i=0;i<kit.size();i++){
             auto pair=layout->wardrobe.assemble(unsigned(i));
-            const auto& cut=pair.cut;
+            auto& cut=pair.cut;
             const auto& visual=pair.visual;
+            const auto rate=Hair02::materialRate(cut);
+            Hair02::Fit::Knit knit;
+            knit.flatten(cut,Hair02::tops[i%Hair02::topCount]);
             Hair02::DrapeData drape(visual,cut,pair.binding);
             pair.address(drape.topology);
             bands[i]=Recording::bands(cut); // before tile-local renumbering
@@ -216,9 +221,13 @@ struct Hair02DX {
             kit[i]={immutable(dev,cut.vertices),immutable(dev,data.rows),immutable(dev,data.batches),
                     immutable(dev,data.adjacent),immutable(dev,data.indices),data.tiles,data.joins,
                     data.loopTable,data.loopCount,immutable(dev,drape.vertices),immutable(dev,drape.topology),
-                    unsigned(visual.vertices.size()),unsigned(visual.rim.size()),Hair02::materialRate(cut),
+                    unsigned(visual.vertices.size()),unsigned(visual.rim.size()),rate,
                     unsigned(cut.vertices.size()),cut.split,unsigned(cut.indices.size()/3),
-                    {cut.swatch[0],cut.swatch[1]},cut.tapeModulus};
+                    {cut.swatch[0],cut.swatch[1]},cut.tapeModulus,{}};
+            if(knit.rings&&(layout->bustScale!=1||layout->strapScale!=1)){
+                knit.adjust(data,*layout);
+                kit[i].rows18=immutable(dev,data.rows);
+            }
             particles=std::max(particles,cut.vertices.size());
             clothFaces=std::max(clothFaces,data.indices.size());
             // Prediction, previous panel and skin normal per particle.
@@ -438,7 +447,8 @@ struct Hair02DX {
         data.tissueCount=tissueCount;
         previousParts=parts;
         copy(uniforms[slot].Get(),&data,sizeof data);
-        samples[slot]={true,weather,look};
+        bool alternate=data.first.x!=meshes.ranges[regions[0].mesh].firstVertex;
+        samples[slot]={true,weather,look,alternate};
         if(recording&&look)startCapture(slot,xr,data,look,pose);
         current=data;
         return true;
@@ -477,7 +487,7 @@ struct Hair02DX {
         bindSrv(1,vertexBuffer);
         bindSrv(2,source);
         bindSrv(6,garment.pattern);
-        bindSrv(7,garment.rows);
+        bindSrv(7,samples[slot].alternate&&garment.rows18.Get()?garment.rows18:garment.rows);
         bindSrv(8,garment.batches);
         bindSrv(10,garment.adjacency);
         bindSrv(12,garment.tri);

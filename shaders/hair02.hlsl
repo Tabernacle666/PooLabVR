@@ -262,12 +262,12 @@ void Dress(uint i:SV_DispatchThreadID){
 }
 #endif
 float3 atH(uint index,uint part){
-    if(part<3)return body[index+bases[part]].old;
+    if(part<3)return body[index].old; // welded skin, including exterior hands
     if(part==5)return cloth[index].p;
     return mul(float4(handsH[index],1),gloveH[part-3]).xyz;
 }
 float3 priorH(uint i,uint part,float3 now,float3 last){
-    if(part<3)return body[i+bases[part]].p;
+    if(part<3)return body[i].p;
     if(part==5)return cloth[i].old;
     return (configH.y&(1u<<part))&& !clothTree.w?last:now;
 }

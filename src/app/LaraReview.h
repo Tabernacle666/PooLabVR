@@ -1,6 +1,7 @@
 #pragma once
 #include "Assets.h"
 #include "../core/HairScene.h"
+#include "../core/GarmentFit.h"
 #include "LaraWalk.h"
 #include "LaraPad.h"
 #include "LaraSurface.h"
@@ -87,6 +88,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path,const std::files
     auto& m=s.meshes;
     m.skin.resize(m.vertices.size());
     Hair02::Layout::SkinIndex skinIndex;
+    Hair02::Fit::Mannequin fit;
     bool facial=false;
     for(;;){
         uint8_t group;read(&group,1);
@@ -154,10 +156,23 @@ inline void Load(SceneData& s,const std::filesystem::path& path,const std::files
             const unsigned j=variant%samples;
             const auto data=(variant<samples?packed.data():other)+j*stride;
             if(!variant&&group<3&&rgb==0xb87956){
-                std::vector<Hair02::V> points(nv);
-                for(unsigned k=0;k<nv;k++){
-                    int16_t v[3];std::memcpy(v,data+9*k,6);
-                    points[k]={v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f};
+                auto decode=[&](const unsigned char* sample){
+                    std::vector<Hair02::V> points(nv);
+                    for(unsigned k=0;k<nv;k++){
+                        int16_t v[3];std::memcpy(v,sample+9*k,6);
+                        points[k]={v[0]*metric/16000.f,v[1]*metric/16000.f,v[2]*metric/16000.f};
+                    }
+                    return points;
+                };
+                auto& points=fit.skin[group];
+                points=decode(data);
+                if(group==0){
+                    if(other)fit.alternate=decode(other);
+                    for(const auto& v:skin){
+                        unsigned bone=v.joints.x;
+                        fit.joint.push_back(bone);
+                        hair->distalArm.push_back(bone==8||bone==9||bone==14||bone==15);
+                    }
                 }
                 hair->body[group]={uint32_t(m.ranges.size()),variants,samples};
                 hair->add(skinIndex,group,points,idx);
@@ -247,6 +262,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path,const std::files
             }
         }
     }
+    fit.apply(*hair,hasLara18);
     // The detailed meshes are shared by all combinations. Tops precede
     // bottoms so every draw address is relative to the selected top.
     for(unsigned slot=0;slot<wardrobe.firstVertex.size();slot++){

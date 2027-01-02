@@ -20,6 +20,8 @@ struct Layout {
     Region body[3]{};
     std::array<unsigned,3> sizes{};
     Wardrobe wardrobe;
+    std::vector<uint8_t> distalArm;
+    float bustScale=1,strapScale=1;
     // Bind positions on the two cut borders are exact copies after decoding.
     // Keep the original local IDs for skinning, mass integration and dressing.
     using SkinIndex=std::map<std::array<double,3>,unsigned>;
@@ -31,7 +33,10 @@ struct Layout {
             const auto& ids=physical[t.part];
             // The BVH uses a single skin in the existing flat body buffer.
             // bases[0] is zero. Shared corners now agree across both cuts.
-            t={ids[t.a],ids[t.b],ids[t.c],0};
+            // Channel 1 of the compact BVH marks an exterior forearm or
+            // hand. Both skin channels index the same welded vertex array.
+            bool arm=!t.part&&(distalArm[t.a]||distalArm[t.b]||distalArm[t.c]);
+            t={ids[t.a],ids[t.b],ids[t.c],uint32_t(arm)};
         }
         return result;
     }
