@@ -23,6 +23,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     parts.clear();
     Walk::beginSkin();
     auto hair=std::make_shared<Hair02::Layout>();
+    hair->character.source=path;hair->character.metric=metric;
     Hair02::GroomBuilder groom;
     for(float mass:segmentMass)hair->mass+=mass;
     hair->chestOmega=Jump::Chest::omega;
@@ -121,8 +122,11 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
         std::vector<unsigned char> data(nv*9);
         const unsigned samples=group==1?9u:group==2?21u:1u;
         if(retired)parts.pop_back();
+        const bool sculpt=!retired&&rgb==0xb87956&&group<3;
+        if(sculpt)hair->character.begin(facial,file.tellg(),unsigned(m.ranges.size()),samples,idx,skin);
         for(unsigned j=0;j<samples;++j){
             read(data.data(),data.size());
+            if(sculpt)hair->character.append(j,data.data());
             if(!j&&(stencil||lid||(retired&&(nv==28226||nv==54388))||rgb==0xb87956)){
                 std::vector<Hair02::V> points(nv);
                 for(unsigned k=0;k<nv;k++){
@@ -223,6 +227,7 @@ inline void Load(SceneData& s,const std::filesystem::path& path){
     for(auto region:hair->body)check(region.variants>0);
     check(!hair->bank.sets[Hair02::GuideBank::middle].guides.empty());
     hair->hair.splitHead();
+    hair->character.head(hair->hair);
     hair->hair.buildHead();
     auto point=[](const Vec& v){return Hair02::V{v.x(),v.y(),v.z()};};
     hair->groom=groom.build([&](unsigned k){return point(anchors[0][k]);},point(lidCenter()));
@@ -251,7 +256,8 @@ struct Controls {
         if(preferences||!Hair02::model)return;
         preferences=std::make_unique<HairPreferences>();
         preferences->restore(locked,brow,sound.profile,limits,int(std::size(anchors)),BreathSound::profiles);
-        pose=target=preferences->pose;gamepad.page=preferences->row;
+        pose=target=preferences->pose;gamepad.page=gamepad.hairPage=preferences->row;
+        gamepad.personPage=preferences->personRow;
         mouth=locked;
     }
     Controls(){
@@ -353,7 +359,23 @@ struct Controls {
             int v=set(value.load(),1);
             if(step)value=v!=0;
         };
+        if(page>=Page::Shape&&page<Page::Export){
+            int k=int(page)-int(Page::Shape);
+            auto& v=preferences->recipe.values[k];
+            int lo=CharacterRecipe::low(k);
+            v=lo+set(v-lo,CharacterRecipe::high(k)-lo);
+            return;
+        }
         switch(page){
+        case Page::Export:
+            if(step>0)preferences->exportCharacter();
+            notice.store({page});break;
+        case Page::Library:
+            selectedCharacter=preferences->library.adjacent(selectedCharacter.load(),step);
+            notice.store({page});break;
+        case Page::Apply:
+            if(step>0)preferences->recipe=preferences->library.entries.at(selectedCharacter.load());
+            notice.store({page,uint8_t(step>0)});break;
         case Page::Style:adjust(hairstyle,S::FitCount-1,true);break;
         case Page::Puff:adjust(puff,S::steps);break;
         case Page::Lift:adjust(relief,S::steps);break;
@@ -420,7 +442,7 @@ struct Controls {
         bool moved=e.step&&gamepad.page==Page::Pose;
         if(preferences&&e.refresh){
             if(e.reset||moved)preferences->pose=target;
-            preferences->row=gamepad.page;
+            preferences->row=gamepad.hairPage;preferences->personRow=gamepad.personPage;
             preferences->save(locked,brow,sound.profile,limits);
         }
         if(moved&&leavingMotion&&pose==target)transitionTo(pose,Walk::transition);
@@ -444,6 +466,7 @@ struct Controls {
     }
     void update(const FrameInput& input,const Grip* hands,double stepSeconds){
         restorePreferences();
+        if(preferences)preferences->collectCharacter();
         const double now=input.time; // UI deadlines stay on the real clock.
         const double dt=frameClock.advance(input.frameId,stepSeconds);
         XINPUT_STATE state{};bool found=false;

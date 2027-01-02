@@ -26,7 +26,7 @@ if ($env:OASIS_SOCIAL_AGENT -ne '1') {
         Write-Host 'Lara 17 | A saute, Start cycle ragdoll / marche / freeze. L3 relache, R3 vol. Y gamepad demarre la telemetrie, Y a nouveau ecrit et ouvre le TXT.'
         Write-Host 'Marche | Stick gauche pour avancer. Stick droit pour regarder, maintenir en butee pour tourner.'
         Write-Host 'Stick droit | Haut pour les pointes, diagonale haute pour pivoter. Bas pour accroupie / quatre pattes / ramper. Haut pour remonter.'
-        Write-Host 'Back change de page | Croix G-D / B-H | densite / longueur, souffle (2, B-H), bouche / sourcils, vent / pluie, pose / limites.'
+        Write-Host 'Back | Cheveux, personnage, fermer. Haut/bas selectionne, gauche/droite ajuste. Au-dessus de Bonnet, Exporter + droite cree Lara18 puis Lara19...'
         Write-Host 'Back + gauche / droite / bas | Vent / pluie / retour initial. Quest X posture, Y capture, gachette analogique pour contact et pince, poignee pour saisir et relacher.'
         $game=Start-Process -FilePath $Exe -WorkingDirectory $Bin -ArgumentList @('--interactive') -Wait -PassThru
         $code=$game.ExitCode

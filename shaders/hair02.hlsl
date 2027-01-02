@@ -240,7 +240,8 @@ void ChestMotion(uint lane:SV_GroupIndex){
         uint id=bases.w+lane;
         Particle state=(Particle)0;
         if(!clothTree.w)state=body[id];
-        else state.old=target;
+        // A change in bind geometry isn't an acceleration of the chest.
+        if(clothTree.w||(firstH.w&(1u<<6)))state.old=target;
         if(dt>0){
             // Exact critically damped response to piecewise linear support
             // motion. The moving thorax includes rotation, gait and breathing.
@@ -275,6 +276,7 @@ void PredictSkin(uint i:SV_DispatchThreadID){
     float3 target=posed(i);
     b.old=target;
     if(!clothTree.w)b=body[i];
+    if(firstH.w&(1u<<5))b.old=target;
     // Local Kelvin-Voigt deformation relative to prescribed animation.
     // Eliminate the implicit skin spring in the effective contact mass.
     if(dt>0&&m.mass>0){

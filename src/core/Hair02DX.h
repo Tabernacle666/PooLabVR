@@ -91,6 +91,40 @@ struct Hair02DX {
     unsigned edges=0;
     bool timed(unsigned slot)const{return timestamps&&capture[slot].session;}
     std::vector<BufferPtr> staging;
+    // Replacement bind vertices are uploaded only on an edit. The direct
+    // queue owns both resources. Staging follows the frame slot fences.
+    using Character=Hair02::CharacterMesh;
+    std::shared_ptr<const Character::Shape> shape;
+    BufferPtr bindVertices;
+    std::array<BufferPtr,3> editUpload;
+    bool edited=false,firstEdit=false,bustEdited=false;
+    void stageCharacter(ID3D12Device10* dev,unsigned slot){
+        auto next=layout->character.live.load();
+        edited=next&&next!=shape;
+        if(!edited)return;
+        auto previous=shape?shape->recipe:Hair02::CharacterRecipe{};
+        bustEdited=!std::equal(previous.values.begin(),previous.values.begin()+Hair02::CharacterRecipe::Jaw,
+                               next->recipe.values.begin());
+        shape=std::move(next);
+        const auto bytes=shape->vertices.size()*sizeof(Character::VertexPN);
+        const auto headBytes=shape->planes.size()*sizeof(Hair02::Scalp::Plane);
+        firstEdit=!bindVertices;
+        if(firstEdit)bindVertices=buffer(dev,bytes,D3D12_HEAP_TYPE_DEFAULT,D3D12_RESOURCE_STATE_COPY_DEST);
+        auto& stage=editUpload[slot];
+        if(!stage)stage=buffer(dev,bytes+headBytes,D3D12_HEAP_TYPE_UPLOAD,D3D12_RESOURCE_STATE_GENERIC_READ);
+        void* memory=nullptr;D3D12_RANGE empty{0,0};
+        check(stage->Map(0,&empty,&memory),"Character upload");
+        std::memcpy(memory,shape->vertices.data(),bytes);
+        std::memcpy(static_cast<char*>(memory)+bytes,shape->planes.data(),headBytes);
+        stage->Unmap(0,nullptr);
+    }
+    void applyCharacter(ID3D12GraphicsCommandList7* l,unsigned slot){
+        if(!edited)return;
+        auto dst=bindVertices.Get();
+        if(!firstEdit)transition(l,dst,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
+        l->CopyBufferRegion(dst,0,editUpload[slot].Get(),0,dst->GetDesc().Width);
+        transition(l,dst,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    }
     unsigned uploadSlot=0,leafCount=0,numTriangles=0,previousParts=0;
     Hair02::FrameClock frameClock;
     FILE* log=nullptr;
@@ -460,7 +494,7 @@ struct Hair02DX {
     // Prepared before parallel command recording. The two passes execute in
     // order on the direct queue, even when different frame slots are in flight.
     template<class Frame>
-    bool prepare(Frame& f,const MeshData& meshes,const XRFrame& xr,unsigned slot){
+    bool prepare(Frame& f,const MeshData& meshes,const XRFrame& xr,unsigned slot,ID3D12Device10* dev){
         FrameData data{};
         unsigned parts=0,pose=0;
         auto& regions=layout->body;
@@ -519,7 +553,10 @@ struct Hair02DX {
         data.padBounds={pad.x,pad.z,pad.width*.5f,pad.depth*.5f};
         data.ground={pad.y+pad.height*.5f,street.y+street.height*.5f,street.width*.5f,street.depth*.5f};
         data.extent={float(c.dimensions.x),float(c.dimensions.y),float(dt),float(layout->hair.rim[0].y)};
-        data.first.w=parts;
+        stageCharacter(dev,slot);
+        // Bits 0..4 are the three skin pieces and two hands. A bind edit
+        // (5) or chest change (6) is separate from a tracking reset.
+        data.first.w=parts|(unsigned(edited)<<5)|(unsigned(edited&&bustEdited)<<6);
         // Keep the physical population of the former maximum at every
         // visual density. A sampling change transfers the current groom.
         data.config={unsigned(restart),previousParts,1u<<31,weather};
@@ -602,6 +639,13 @@ struct Hair02DX {
                 l->CopyBufferRegion(b,0,staging[i].Get(),0,b->GetDesc().Width);
                 transition(l,b,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             }
+        }
+        if(edited){
+            // After the initial immutable uploads, before the first hair contact.
+            auto dst=headMap.Get();
+            transition(l,dst,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_COPY_DEST);
+            l->CopyBufferRegion(dst,0,editUpload[slot].Get(),bindVertices->GetDesc().Width,dst->GetDesc().Width);
+            transition(l,dst,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
         auto& data=current;
         l->SetComputeRootSignature(signature.Get());

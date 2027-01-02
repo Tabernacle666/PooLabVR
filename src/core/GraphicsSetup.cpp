@@ -719,7 +719,7 @@ void DiagnosticLine(const char*) noexcept;
         forestSpomNormal.fill(Invalid);forestSpomHeight.fill(Invalid);
         forestSpomHero={};forestSpomBlend={};forestSpomTick=0;
         textures.clear();surfaceData.clear();baseSurfaceData.clear();materialSlots.clear();materialSurfacesBySlot.clear();staticOpaqueOrder.clear();shadowSurfaceRevision.clear();dirtySurfaces.clear();release(aaSourceArraySrv);aaSource={};aaSourceLease.reset();visibleMaterialBits.clear();materialResidencyOffsets.clear();materialResidencyPages.clear();residencyPageSeen.clear();requiredResidencyPages.clear();residencyPageGeneration=1;
-        for(auto* handle:{&skinSRV,&morphSRV,&indicesSRV,&verticesSRV,&meshletsSRV,&remapSRV,&trianglesSRV,&rangesSRV,&materialsSRV,&deformationsSRV,&triangleSolidsSRV,&triangleSolidsUAV})release(*handle);
+        for(auto* handle:{&characterSRV,&skinSRV,&morphSRV,&indicesSRV,&verticesSRV,&meshletsSRV,&remapSRV,&trianglesSRV,&rangesSRV,&materialsSRV,&deformationsSRV,&triangleSolidsSRV,&triangleSolidsUAV})release(*handle);
         release(nativeMeshletBoundsSRV);resetResource(nativeMeshletBounds);
         release(nativeCameraBoxesSRV);resetResource(nativeCameraBoxes);
         release(buildingCameraBoxesSRV);resetResource(buildingCameraBoxes);

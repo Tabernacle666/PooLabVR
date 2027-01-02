@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/HairScene.h"
 #include "../core/LaraPanel.h"
+#include "CharacterLibrary.h"
 #include <windows.h>
 #include <condition_variable>
 #include <filesystem>
@@ -22,6 +23,11 @@ class HairPreferences {
     std::mutex lock;
     std::condition_variable wake;
     bool closing=false;
+    using Recipe=Hair02::CharacterRecipe;
+    std::shared_ptr<Hair02::Layout> scene=Hair02::model;
+    Recipe requested,exportRecipe;
+    std::optional<Recipe> rebuild,archive;
+    std::atomic_int completed{0};
     std::thread writer;
     static std::filesystem::path location(){
         DWORD size=GetEnvironmentVariableW(L"LOCALAPPDATA",nullptr,0);
@@ -48,13 +54,24 @@ class HairPreferences {
     void writeLoop(){
         for(;;){
             Values copy;
+            std::optional<Recipe> build,write;
             {
                 std::unique_lock guard(lock);
-                wake.wait(guard,[this]{return closing||!pending.empty();});
-                if(pending.empty())return;
-                copy.swap(pending);
+                wake.wait(guard,[this]{return closing||!pending.empty()||rebuild||archive;});
+                if(closing&&pending.empty()&&!archive)return;
+                copy.swap(pending);build.swap(rebuild);write.swap(archive);
             }
-            if(!publish(copy))OutputDebugStringW(L"Hair02 preferences could not be saved.\n");
+            if(build)try{
+                auto& mesh=scene->character;
+                auto shape=mesh.preview(*build,mesh.bake(*build));
+                std::lock_guard guard(lock);
+                if(!rebuild)mesh.live.store(std::move(shape));
+            }catch(const std::exception&){OutputDebugStringW(L"Character preview failed.\n");}
+            if(write)try{
+                auto& mesh=scene->character;
+                completed=library.write(mesh,*write,mesh.bake(*write));
+            }catch(const std::exception&){completed=-2;}
+            if(!copy.empty()&&!file.empty()&&!publish(copy))OutputDebugStringW(L"Hair02 preferences could not be saved.\n");
         }
     }
     int get(const char* key,int fallback,int lo,int hi)const{
@@ -63,10 +80,41 @@ class HairPreferences {
         return it->second;
     }
 public:
+    CharacterLibrary library;
+    Recipe recipe;
+    Hair02::Page personRow=Hair02::Page::Shape;
     int pose=0;
+    void exportCharacter(){
+        if(Hair02::exportStatus.load()==-1)return;
+        Hair02::exportStatus=-1;
+        exportRecipe=recipe;
+        {
+            std::lock_guard guard(lock);archive=recipe;
+        }
+        wake.notify_one();
+    }
+    void collectCharacter(){
+        int id=completed.exchange(0);
+        if(!id)return;
+        if(id>0){
+            library.entries[id]=exportRecipe;
+            Hair02::selectedCharacter=id;
+        }
+        Hair02::exportStatus=id;
+    }
+    void schedule(){
+        if(requested==recipe)return;
+        requested=recipe;
+        if(Hair02::exportStatus.load()!=-1)Hair02::exportStatus=0;
+        {
+            std::lock_guard guard(lock);rebuild=recipe;
+        }
+        wake.notify_one();
+    }
     Hair02::Page row=Hair02::Page::Style;
     HairPreferences():file(location()){
-        if(file.empty())return;
+        Hair02::exportStatus=0;Hair02::selectedCharacter=CharacterLibrary::base;
+        if(!file.empty())library.open(file.parent_path()/L"Characters");
         std::ifstream in(file);
         for(std::string row;std::getline(in,row);){
             auto equal=row.find('=');
@@ -104,12 +152,20 @@ public:
         relief=get("relief2x",0,0,steps);
         puff=get("puff",steps-get("softness",steps/2,0,steps),0,steps);
         // The separate lock wave row was removed before Relief.
-        const int oldRow=get("row",0,0,int(Page::Count)-2);
+        const int oldRow=get("row",0,0,int(Page::Shape)-2);
         const int initial=oldRow==2?int(Page::Chaos):oldRow-int(oldRow>2);
-        const int prior=get("panelRow",initial,0,int(Page::Count)-3);
+        const int prior=get("panelRow",initial,0,int(Page::Shape)-3);
         // Guides was inserted before Length, then CORR CRANE before Density.
-        const int guided=get("guideRow",prior+int(prior>=int(Page::Guides)-1),0,int(Page::Count)-2);
-        row=Page(get("correctionRow",guided+int(guided>=int(Page::CurlCorrection)),0,int(Page::Count)-1));
+        const int guided=get("guideRow",prior+int(prior>=int(Page::Guides)-1),0,int(Page::Shape)-2);
+        int old=get("correctionRow",guided+int(guided>=int(Page::CurlCorrection)),0,int(Page::Shape)-1);
+        row=Page(old<int(Page::Mouth)?old:0);
+        personRow=Page(get("personRow",old<int(Page::Mouth)?int(Page::Shape):old,int(Page::Mouth),int(Page::Count)-1));
+        // An explicitly loaded baked character already has these coordinates.
+        // The standard Hair02 launcher always edits the Lara17 source.
+        if(!std::filesystem::exists(scene->character.source.parent_path()/"recipe.ini"))
+            for(int k=0;k<Recipe::Count;k++)
+                recipe.values[k]=get(Recipe::fields[k].key,recipe.values[k],Recipe::low(k),Recipe::high(k));
+        schedule();
         candleSettings.store({uint8_t(get("candles",CandleSettings::Ballet,0,CandleSettings::Count-1)),
                               uint8_t(get("light",CandleSettings::neutral,0,2*CandleSettings::neutral))});
         resolution=get("grid",0,0,int(std::size(Scalp::grids))-1);
@@ -127,6 +183,7 @@ public:
         pose=get("pose",0,0,poseCount-1);
     }
     void save(unsigned mouth,int brow,unsigned breath,bool limits){
+        schedule();
         if(file.empty())return;
         using namespace OASIS::Hair02;
         auto light=candleSettings.load();
@@ -142,6 +199,8 @@ public:
             {"wind",wind.load()},{"rain",rain.load()},{"mouth",int(mouth)},{"brow",brow},
             {"breath",int(breath)},{"pose",pose},{"limits",limits}
         };
+        next["personRow"]=int(personRow);
+        for(int k=0;k<Recipe::Count;k++)next[Recipe::fields[k].key]=recipe.values[k];
         if(next==selected)return;
         selected=next;
         {

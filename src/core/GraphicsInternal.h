@@ -284,6 +284,7 @@ using namespace graphics_internal;
 struct Hair02DX;
 struct Graphics::Impl : GpuDomainServices {
     std::shared_ptr<Hair02DX> hair02;
+    DescriptorHandle characterSRV;
     std::vector<ComPtr<ID3D12Resource>> xrColorTargets;
     OutputSurface outputSurface;
     bool outputConfigured{};

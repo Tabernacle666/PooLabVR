@@ -921,6 +921,13 @@ void DeformMain(uint3 id:SV_DispatchThreadID) {
     StructuredBuffer<MeshRange> ranges=ResourceDescriptorHeap[Ranges];MeshRange range=ranges[param0];if(id.x>=range.vertexCount)return;
     StructuredBuffer<Vertex> source=ResourceDescriptorHeap[Vertices];StructuredBuffer<Deformation> deformations=ResourceDescriptorHeap[Deformations];RWStructuredBuffer<Vertex> output=ResourceDescriptorHeap[DynamicVerticesUAV];
     StructuredBuffer<Motion> motions=ResourceDescriptorHeap[Motions];Motion motion=motions[param0];uint index=range.firstVertex+id.x;Vertex v=source[index];
+    if(param1){
+        // The authoring stream replaces only the bind position and normal.
+        // UVs, vertex IDs, the skeleton and all existing passes are shared.
+        StructuredBuffer<MorphVertex> edited=ResourceDescriptorHeap[param1-1];
+        MorphVertex rest=edited[objectIndex+id.x];
+        v.position=rest.position;v.normal=rest.normal;
+    }
     if(motion.binding.x!=0xffffffff){
         StructuredBuffer<MorphVertex> morphs=ResourceDescriptorHeap[Morphs];StructuredBuffer<float> weights=ResourceDescriptorHeap[Weights];
         for(uint target=0;target<motion.morph.x;target++){MorphVertex delta=morphs[motion.binding.w+target*range.vertexCount+id.x];float weight=weights[motion.morph.y+target];v.position+=delta.position*weight;v.normal+=delta.normal*weight;}

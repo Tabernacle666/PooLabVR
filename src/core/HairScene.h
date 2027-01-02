@@ -1,5 +1,6 @@
 #pragma once
 #include "HairGroom.h"
+#include "CharacterMesh.h"
 #include "HairGuides.h"
 #include "Wardrobe.h"
 #include <atomic>
@@ -12,6 +13,7 @@ struct Triangle { uint32_t a,b,c,part; };
 struct Item { Triangle triangle; V center; double area{}; };
 struct Region { uint32_t mesh=0,variants=0; };
 struct Layout {
+    CharacterMesh character;
     Scalp hair;
     HairClips clips;
     GuideBank bank;

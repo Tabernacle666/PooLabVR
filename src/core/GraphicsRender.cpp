@@ -648,11 +648,11 @@ float Halton(uint32_t index,uint32_t base){
                 using Page=Hair02::Page;
                 bool mode=hint.page==Page::Mode;
                 float progress=hint.last?float(hint.position)/hint.last:0.f;
-                c.pauseMeta={2u,std::bit_cast<unsigned>(progress),unsigned(mode),0u};
+                c.pauseMeta={2u,std::bit_cast<unsigned>(progress),mode?1u:hint.page>=Page::Mouth?2u:0u,0u};
                 if(mode)c.pauseRows[2]=pack("LARA");
                 else for(int i=0;i<5;++i){
                     auto row=Hair02::adjacentPage(hint.page,i-2);
-                    c.pauseRows[i]=pack(Hair02::rowNames[unsigned(row)]);
+                    c.pauseRows[i]=pack(Hair02::rowName(row));
                 }
                 c.pauseValues[2]=pack(text);
                 if(hint.page>=Page::Colour&&hint.page<=Page::Pattern){
@@ -1405,12 +1405,26 @@ float Halton(uint32_t index,uint32_t base){
                     hair02->setSamples(device.Get(),[this](const wchar_t* id){return Shader(id);},
                                        viewCount,MsaaSamples);
                 }
-                simulateLara=hair02->prepare(f,meshes,xr,frameSlot);
+                simulateLara=hair02->prepare(f,meshes,xr,frameSlot,device.Get());
+                if(simulateLara&&hair02->bindVertices&&!characterSRV.Valid())
+                    characterSRV=Srv(hair02->bindVertices.Get(),uint32_t(hair02->shape->vertices.size()),
+                                     sizeof(Hair02::CharacterMesh::VertexPN));
             }
             auto deformNode=frameGraph.AddPass("Deform",simulateLara?GraphQueue::Direct:GraphQueue::Compute,15,[&](const CompiledNode&,ID3D12GraphicsCommandList7* l){
+                if(simulateLara)hair02->applyCharacter(l,frameSlot);
                 Bind(l,f,false);l->SetComputeRoot32BitConstants(1,4,params,0);
                 l->SetPipelineState(deformPSO.Get());
-                for(uint32_t dynamicIndex:f.deformationWork.Active()){uint32_t mesh=dynamicMeshes[dynamicIndex];l->SetComputeRoot32BitConstant(1,mesh,2);l->Dispatch((meshes.ranges[mesh].vertexCount+63)/64,1,1);}
+                const unsigned shape=simulateLara&&characterSRV.Valid()?DescriptorIndex(characterSRV)+1:0;
+                for(uint32_t dynamicIndex:f.deformationWork.Active()){
+                    uint32_t mesh=dynamicMeshes[dynamicIndex];
+                    if(shape){
+                        unsigned first=0;
+                        bool skin=hair02->layout->character.offset(mesh,first);
+                        const unsigned args[]={first,0u,mesh,skin?shape:0u};
+                        l->SetComputeRoot32BitConstants(1,4,args,0);
+                    }else l->SetComputeRoot32BitConstant(1,mesh,2);
+                    l->Dispatch((meshes.ranges[mesh].vertexCount+63)/64,1,1);
+                }
                 if(simulateLara){
                     BBarrier(l,f.dynamicVertices.Get(),D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_SYNC_COMPUTE_SHADING,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS,D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
                     hair02->simulate(l,f.dynamicVertices.Get(),frameSlot);

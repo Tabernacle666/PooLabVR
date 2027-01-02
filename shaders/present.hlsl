@@ -35,8 +35,9 @@ float3 ViewRay(float2 uv,uint view){
 // expands to show its value and a track between the left/right chevrons.
 float3 LaraSelector(float3 world,float2 p,float z,inout float depth){
     const float pitch=42.f,margin=18.f,glyphSize=2.65f;
-    const float width=2*margin+10*6*glyphSize;
-    const bool mode=pauseMeta.z!=0;
+    // Keep the hair panel unchanged. The longest character field uses 14 glyphs.
+    const float width=2*margin+(pauseMeta.z==2u?14:10)*6*glyphSize;
+    const bool mode=pauseMeta.z==1u;
     float height=(mode?2:7)*pitch;
     float2 local=p-float2(360.f+2*pitch,(480.f-height)*.5f);
     if(any(local<0)||local.x>=width||local.y>=height)return world;

@@ -6,22 +6,31 @@ Hair02 ne charge aucun vêtement. Les patrons, le solveur textile et la capture 
 
 Au premier lancement, Lara est en pose fixe, les cheveux secs en classique, à la longueur de référence et à la densité centrale. Densité démarre au cran 4 sur 7, soit 140 761 cheveux, et Chaos sur Lisse. Les 80 170 fibres physiques de l’ancien maximum déterminent toujours les masses. Le vent d'essai est coupé. **A seul déclenche le saut**. Si Lara est au sol, elle se relève avant de sauter. Une pression maintenue ne relance pas le saut. Start enchaîne ragdoll, marche, gel du corps (Freeze), puis ragdoll. La pause de Lara garde le casque et les commandes actifs.
 
-**Back** ouvre ou ferme le panneau latéral au relâchement. Haut et bas parcourent les lignes. Gauche et droite modifient le réglage central d’un cran. Pour un interrupteur, gauche désactive et droite active. La sélection boucle aux extrémités de la liste. Une croix seule avec le menu fermé laisse les réglages intacts.
+**Back** passe de Cheveux à Personnage puis ferme le panneau au troisième relâchement. Chaque panneau mémorise sa ligne. Haut et bas parcourent les lignes. Gauche et droite modifient le réglage central d’un cran. Pour un interrupteur, gauche désactive et droite active. La sélection boucle aux extrémités de la liste. Une croix seule avec le menu fermé laisse les réglages intacts.
 
 | Groupe | Lignes dans l’ordre du panneau |
 |---|---|
 | Coiffure | Attache, bouffant, relief, chaos, corr crâne |
 | Fibres | Densité, guides, longueur par 5 cm, segment, diamètre |
 | Aspect | Couleur, nuance, variation, motif, reflet, contraste |
+| Personnage · buste | Bonnet, base, projection, hauteur, écartement, plein haut et bas, tombé, orientation, asymétrie |
+| Personnage · visage | Mâchoire, menton, pommettes, joues, nez, lèvres et asymétries |
 | Visage et voix | Bouche, sourcils, souffle |
 | Corps | Pose, limites articulaires |
 | Atelier | Vent, pluie, bougies, intensité |
+| Fichiers | Charger, personnage, exporter |
+
+**Créer Lara18** — Dans le deuxième panneau, Bonnet va de A à JJ. JJ avec les autres réglages au neutre correspond au corps original. Ces lettres repèrent des silhouettes sur le même thorax. Les autres réglages vont de moins 10 à plus 10 et restent actifs en changeant de bonnet.
+
+Depuis Bonnet, remonter d’une ligne puis appuyer à droite sur **Exporter**. Attendre **LARA18 OK**. Le dossier `%LOCALAPPDATA%\OASIS\Hair02\Characters\Lara18` contient `recipe.ini`, le maillage binaire, ses expressions et les fichiers de squelette et de coiffure. Chaque nouvel export utilise un autre numéro. La recette couvre la morphologie. Les préférences de coiffure, les gestes et l’ambiance restent indépendants.
+
+Pour reprendre une création, choisir son numéro sur **Personnage**, puis appuyer à droite sur **Charger**, juste au-dessus. Choisir Lara17 pour retrouver le corps et le visage d’origine. Exporter d’abord pour garder une copie des retouches en cours. Le chargement réapplique la recette aux coordonnées de Lara17. Les retouches utilisent les mêmes indices de sommets et les mêmes triangles pour l’aperçu et l’export.
 
 **Attache** garde Libre, Classique, Romance, Écolière, Asymétrie, Demi-queue, Couronne, Queue et Queue haute. Toutes acceptent les mêmes réglages de forme et de couverture. Sur les bougies, Ballet fait circuler la lumière, Portrait et Contour privilégient chacun un côté, Fixe immobilise les flammes. Gauche et droite parcourent les choix de style et de couleur en boucle. Les curseurs numériques s’arrêtent à leurs bornes.
 
 Les préférences de Hair02 se trouvent dans `%LOCALAPPDATA%\OASIS\Hair02\preferences.ini`. Elles sont enregistrées à chaque réglage explicite, sur un fil d’écriture séparé, avec remplacement du fichier et vidage de la dernière demande à la fermeture. Elles survivent aux compilations et aux changements de dossier du dépôt. Les valeurs absentes ou hors plage reprennent leur valeur initiale.
 
-Le profil conserve les 25 réglages et la ligne sélectionnée. Les clés `density7`, `guides`, `chaos` et `curlCorrection` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. L’attache et le bouffant sont conservés. Relief utilise la nouvelle plage décrite plus bas. Les gestes et le brossage restent transitoires.
+Le profil conserve les réglages des deux panneaux et leurs lignes sélectionnées. Les clés `density7`, `guides`, `chaos` et `curlCorrection` enregistrent les nouveaux choix à partir de zéro. Les anciens réglages de renfort et d’ondulation sont retirés. L’attache et le bouffant sont conservés. Relief utilise la nouvelle plage décrite plus bas. Les gestes et le brossage restent transitoires.
 
 Back maintenu avec gauche, droite ou bas conserve les raccourcis vent, pluie et réinitialisation de la pose et des cheveux. Un raccourci conserve la ligne et la visibilité du menu.
 
